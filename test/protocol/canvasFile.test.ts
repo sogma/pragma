@@ -127,6 +127,45 @@ describe("reading a canvas", () => {
     const canvas = parseCanvasFile(page) as ParsedCanvas;
     expect(() => writeCanvas(canvas, { width: 10, height: 10, layers: [] }, PATH)).toThrow(/read-only/);
   });
+
+  it("opens read-only for a layer or a layer list that leaves out its end tag", () => {
+    const list = (items: string, end = "</ol>") =>
+      `<html data-format="canvas"><body><ol data-role="layers" data-width="10" data-height="10">${items}${end}</body></html>`;
+    const text = (name: string, said: string) => `<li data-kind="text" data-name="${name}" data-size="20">${said}`;
+    expect(parseCanvasFile(list(`${text("Headline", "Hello")}\n${text("Credit", "From Ben")}</li>`))?.readOnly).toBe(
+      'Layer "Headline" leaves out its </li> end tag.',
+    );
+    expect(parseCanvasFile(list('<li data-src="a.png"><img src="a.png"><li data-src="b.png"></li>'))?.readOnly).toBe(
+      "Layer 1 leaves out its </li> end tag.",
+    );
+    expect(parseCanvasFile(list('<li data-src="a.png"></li>', ""))?.readOnly).toBe("It has no layer list.");
+    expect(
+      parseCanvasFile(list('<li data-kind="group" data-name="Set"><ol><li data-src="a.png"></li></li>'))?.readOnly,
+    ).toBe("It has no layer list.");
+  });
+
+  it("reads an end tag with spaces before its > or in capitals, and patches around it", () => {
+    const canvas = parseCanvasFile(
+      `<html data-format="canvas"><body><ol data-role="layers" data-width="10" data-height="10">\n` +
+        `<li data-kind="text" data-name="Headline" data-size="20">Hello</li >\n` +
+        `<LI data-kind="text" data-name="Credit" data-size="20">From Ben</LI>\n</ol ></body></html>`,
+    ) as ParsedCanvas;
+    const said = (html: string) => parseCanvasFile(html)?.layers.map((layer) => (layer as CanvasTextLayer).text);
+    const [headline, credit] = canvas.layers as CanvasTextLayer[];
+    expect(canvas.readOnly).toBeUndefined();
+    expect([headline.text, credit.text]).toEqual(["Hello", "From Ben"]);
+
+    const removed = writeCanvas(canvas, { width: 10, height: 10, layers: [credit] }, PATH);
+    expect(said(removed)).toEqual(["From Ben"]);
+    expect(removed).toContain(">From Ben</LI>\n</ol >");
+    expect(said(writeCanvas(canvas, { width: 10, height: 10, layers: [credit, headline] }, PATH))).toEqual([
+      "From Ben",
+      "Hello",
+    ]);
+    const typed = writeCanvas(canvas, { width: 10, height: 10, layers: [{ ...headline, text: "Hi" }, credit] }, PATH);
+    expect(typed).toContain(">Hi</li >");
+    expect(said(typed)).toEqual(["Hi", "From Ben"]);
+  });
 });
 
 describe("writing a canvas", () => {

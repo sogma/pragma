@@ -231,6 +231,10 @@ test("adds text from the Layers tab, typed on the canvas, which the PNG sets as 
   await page.keyboard.type("Half price");
   await page.keyboard.press("Enter");
   await page.keyboard.type("today only");
+  await expect
+    .poll(async () => readFile(path.join(root, ...canvasPath.split("/")), "utf8"))
+    .toContain(">Half price\ntoday only</li>");
+  await expect(typed).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(typed).toHaveCount(0);
   await expect(page.locator(".canvas-layer-row").first().locator(".canvas-layer-name")).toHaveText("Half price");
@@ -239,4 +243,45 @@ test("adds text from the Layers tab, typed on the canvas, which the PNG sets as 
     .toContain(">Half price\ntoday only</li>");
   await page.locator(".editor-tab.active .editor-tab-close").click();
   expectAlike(await inEditor(page, canvasPath, 2), await asPng(request, canvasPath), "the typed text in the editor");
+});
+
+test("saves text typed on an infinite canvas as it goes, the canvas growing with it", async ({ page, request }) => {
+  const root = await spaceRoot(request);
+  const folder = `canvas-text-${Date.now()}`;
+  left = folder;
+  const canvasPath = `${folder}/note.canvas.html`;
+  const note: CanvasTextLayer = {
+    kind: "text",
+    name: "One",
+    text: "One",
+    x: 0,
+    y: 0,
+    width: 300,
+    size: 40,
+    lineHeight: 1.25,
+    color: "#000000",
+    align: "left",
+    opacity: 1,
+  };
+  await put(root, canvasPath, newCanvasHtml({ width: 300, height: 50, infinite: true, layers: [note] }, canvasPath));
+  const onDisk = () => readFile(path.join(root, ...canvasPath.split("/")), "utf8");
+  await page.goto("/");
+  await openFolder(page, folder);
+  await (await treeRow(page, canvasPath)).click();
+  await page.locator(".canvas-box li[data-kind='text']").dblclick();
+  const typed = page.locator(".canvas-box li.editing");
+  await expect(typed).toBeFocused();
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Two");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Three");
+
+  await expect.poll(onDisk).toContain(">One\nTwo\nThree</li>");
+  expect(await onDisk()).toContain('data-width="300" data-height="150" data-extent="infinite"');
+  await expect(typed).toBeFocused();
+  await expect(typed).toHaveText("One\nTwo\nThree");
+  await page.keyboard.press("Escape");
+  await expect(typed).toHaveCount(0);
+  await expect(page.locator(".canvas-layer-row").first().locator(".canvas-layer-name")).toHaveText("One");
 });

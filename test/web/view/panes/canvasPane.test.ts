@@ -131,6 +131,7 @@ function setup(
     })),
     noteRevision: vi.fn(),
     scheduleSave: vi.fn(),
+    pendingContent: vi.fn((_path: string): string | undefined => undefined),
     flush: vi.fn(async () => true),
     dialog: () => dialog,
     contextMenu: { open: vi.fn(), isOpen: vi.fn(() => false), close: vi.fn() },
@@ -247,6 +248,70 @@ describe("an open canvas", () => {
     expect(pane.canEdit()).toBe(true);
   });
 
+  it("opens on the copy still queued for it, not the fetch, and builds the next change on that", async () => {
+    const { open, pane, deps, stage, saved } = setup(
+      newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH),
+      BOTH,
+    );
+    const queued = newCanvasHtml({ width: 4, height: 4, layers: [UNDER] }, PATH);
+    deps.pendingContent.mockImplementation((path) => (path === PATH ? queued : undefined));
+    await open();
+
+    expect(stage().map((item) => item.dataset.name)).toEqual(["Under"]);
+    expect(deps.noteRevision).not.toHaveBeenCalled();
+    const opacity = pane.layers?.querySelector<HTMLInputElement>(
+      '.canvas-layer-strip input[type="text"][aria-label="Opacity"]',
+    );
+    if (!opacity) throw new Error("no opacity field");
+    opacity.value = "50";
+    opacity.dispatchEvent(new Event("input"));
+    opacity.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(saved()).toContain('data-name="Under"');
+    expect(saved()).toContain('data-opacity="0.5"');
+    expect(saved()).not.toContain('data-name="Top"');
+  });
+
+  it("keeps a coordinate past the safe integers out of the file", async () => {
+    const { open, pane, deps, stage } = setup(newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH), BOTH);
+    await open();
+    const x = pane.layers?.querySelector<HTMLInputElement>('input[aria-label="X"]') as HTMLInputElement;
+    x.value = "1e21";
+    x.dispatchEvent(new Event("change"));
+
+    expect(x.value).toBe("1");
+    expect(deps.scheduleSave).not.toHaveBeenCalled();
+    expect(stage().map((item) => item.dataset.name)).toEqual(["Top", "Under"]);
+  });
+
+  it("saves no change that would write the file unreadable", async () => {
+    const { open, pane, deps, group } = setup(newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH), BOTH);
+    await open();
+    // Past the field's own check, as a writer that let one through would be.
+    vi.spyOn(Number, "isSafeInteger").mockReturnValue(true);
+    const x = pane.layers?.querySelector<HTMLInputElement>('input[aria-label="X"]') as HTMLInputElement;
+    x.value = "1e21";
+    x.dispatchEvent(new Event("change"));
+
+    expect(deps.scheduleSave).not.toHaveBeenCalled();
+    expect(group.announce).toHaveBeenCalledWith(expect.stringMatching(/^That change can't be saved: .*data-x/));
+    expect(pane.canEdit()).toBe(true);
+    expect(pane.layers?.querySelector<HTMLInputElement>('input[aria-label="X"]')?.value).toBe("1");
+  });
+
+  it("finds the files a queued copy links that the fetch didn't", async () => {
+    const added = layer({ name: "Added", src: "art/added.png" });
+    const { open, deps, stage, replaceImages } = setup(newCanvasHtml({ width: 4, height: 4, layers: [UNDER] }, PATH), {
+      "art/under.png": BOTH["art/under.png"],
+    });
+    replaceImages({ ...BOTH, "art/added.png": { path: "art/added.png", version: "a1" } });
+    deps.pendingContent.mockReturnValue(newCanvasHtml({ width: 4, height: 4, layers: [added, UNDER] }, PATH));
+    await open();
+
+    await vi.waitFor(() =>
+      expect(stage()[0].querySelector("img")?.getAttribute("src")).toBe(stillFileUrl("art/added.png", "a1")),
+    );
+  });
+
   it("saves an opacity change as that layer's data-opacity and style alone", async () => {
     const content = newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH);
     const { open, pane, saved, stage } = setup(content, BOTH);
@@ -287,6 +352,45 @@ describe("an open canvas", () => {
     const after = saved() ?? "";
     expect(after.indexOf('data-name="Under"')).toBeLessThan(after.indexOf('data-name="Top"'));
     expect(after).toContain('data-name="Under" data-src="art/under.png" style="left: 0px; top: 0px; z-index: 2"');
+  });
+
+  it("drops a row dragged on one canvas nowhere once another opens", async () => {
+    const { open, pane, deps, rows } = setup(newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH), BOTH);
+    await open();
+    const list = [...(pane.layers?.querySelectorAll<HTMLElement>(".canvas-layer-row") ?? [])];
+    for (const [index, row] of list.entries()) {
+      vi.spyOn(row, "getBoundingClientRect").mockReturnValue(new DOMRect(0, index * 40, 200, 40));
+    }
+    const pointer = (type: string, target: EventTarget, clientY: number) =>
+      target.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, clientY }));
+
+    pointer("pointerdown", list[0], 20);
+    pointer("pointermove", window, 100);
+    await openOther(pane, newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, "other.canvas.html"));
+    pointer("pointerup", window, 100);
+
+    expect(rows().map(([name]) => name)).toEqual(["Top", "Under"]);
+    expect(deps.scheduleSave).not.toHaveBeenCalled();
+  });
+
+  it("lets a cancelled row drag go without moving or selecting", async () => {
+    const { open, pane, deps, rows } = setup(newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH), BOTH);
+    await open();
+    const list = [...(pane.layers?.querySelectorAll<HTMLElement>(".canvas-layer-row") ?? [])];
+    for (const [index, row] of list.entries()) {
+      vi.spyOn(row, "getBoundingClientRect").mockReturnValue(new DOMRect(0, index * 40, 200, 40));
+    }
+    const pointer = (type: string, target: EventTarget, clientY: number) =>
+      target.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, clientY }));
+
+    pointer("pointerdown", list[0], 20);
+    pointer("pointermove", window, 100);
+    pointer("pointercancel", window, 100);
+    pointer("pointerup", window, 100);
+
+    expect(rows().map(([name]) => name)).toEqual(["Top", "Under"]);
+    expect(pane.layers?.querySelector(".canvas-layer-row.dragging")).toBeNull();
+    expect(deps.scheduleSave).not.toHaveBeenCalled();
   });
 
   it("reads a file that isn't a canvas as one it can't open, and edits nothing", async () => {
@@ -1116,14 +1220,15 @@ describe("text layers", () => {
     expect(rows()[0]).toEqual(["Big sale", ""]);
   });
 
-  it("draws its text as typed in its settings, and saves it, size, line height, align and box width", async () => {
+  it("draws and saves its text as typed in its settings, and saves size, line height, align and box width", async () => {
     const { open, pane, deps, saved, stage } = setup(withSale(), BOTH);
     await open();
     const text = control<HTMLTextAreaElement>(pane, "Text");
     text.value = "Half price\ntoday";
     text.dispatchEvent(new Event("input"));
     expect(stage()[0].textContent).toBe("Half price\ntoday");
-    expect(saved()).toBeUndefined();
+    expect(saved()).toContain(">Half price\ntoday</li>");
+    expect(control<HTMLTextAreaElement>(pane, "Text")).toBe(text);
     change(control<HTMLTextAreaElement>(pane, "Text"), "Half price\ntoday");
     expect(saved()).toContain('data-name="Half price"');
     expect(saved()).toContain(">Half price\ntoday</li>");
@@ -1890,6 +1995,29 @@ describe("selecting, deleting and taking edits back", () => {
     expect(saved()).toBe(added);
     pane.keyEdit("undo");
     expect(saved()).toBe(content);
+  });
+
+  it("saves text typed on the stage as it goes, and takes the typing back as one step", async () => {
+    const setUp = await opened();
+    const { pane, saved, stage } = setUp;
+    press(stageAt(setUp), 90, 70);
+    pane.addText();
+    const added = saved();
+    const typed = stage()[0];
+    typed.replaceChildren("S");
+    typed.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(saved()).toContain(">S</li>");
+    typed.replaceChildren("Sale");
+    typed.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(saved()).toContain('data-name="Sale"');
+    expect(saved()).toContain(">Sale</li>");
+    expect(stage()[0]).toBe(typed);
+    expect(document.activeElement).toBe(typed);
+
+    typed.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(saved()).toContain(">Sale</li>");
+    pane.keyEdit("undo");
+    expect(saved()).toBe(added);
   });
 
   it("takes back what one action changed as one step, and an action that changes it back as none", async () => {

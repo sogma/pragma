@@ -359,7 +359,8 @@ export function parseCanvasFile(html: string): ParsedCanvas | undefined {
       fonts: fonts && { start: fonts.range[0], end: fonts.range[1] },
       filters: filters && { start: filters.range[0], end: filters.range[1] },
       listEnd: list.range[1],
-      headEnd: head && closingTagStart(html, readStartTag(html, head.range[0]).end, head.range[1], "head"),
+      headEnd:
+        head && (closingTagStart(html, readStartTag(html, head.range[0]).end, head.range[1], "head") ?? head.range[1]),
     },
   };
 }
@@ -373,10 +374,12 @@ function readList(
   found: { problems: string[]; undrawn: string[]; sources: LayerSource[] },
 ): { list: ListSource; layers: CanvasLayer[] } {
   const tag = readStartTag(html, list.range[0]);
+  const listEnd = closingTagStart(html, tag.end, list.range[1], "ol");
+  if (listEnd === undefined) found.problems.push("A layer list leaves out its </ol> end tag.");
   const source: ListSource = {
     tag,
     contentStart: tag.end,
-    contentEnd: closingTagStart(html, tag.end, list.range[1], "ol"),
+    contentEnd: listEnd ?? list.range[1],
     layers: [],
   };
   const layers: CanvasLayer[] = [];
@@ -384,7 +387,8 @@ function readList(
     const key = found.sources.length;
     const itemTag = readStartTag(html, item.range[0]);
     const img = item.childNodes.find((node): node is HTMLElement => isElement(node) && node.tagName === "IMG");
-    const contentEnd = closingTagStart(html, itemTag.end, item.range[1], "li");
+    const closed = closingTagStart(html, itemTag.end, item.range[1], "li");
+    const contentEnd = closed ?? item.range[1];
     const layer: LayerSource = {
       start: item.range[0],
       end: item.range[1],
@@ -399,7 +403,7 @@ function readList(
     const read = readLayer(
       itemTag,
       key,
-      decodeHTML(html.slice(itemTag.end, contentEnd)).replace(/\r\n?/g, "\n"),
+      closed === undefined ? undefined : decodeHTML(html.slice(itemTag.end, closed)).replace(/\r\n?/g, "\n"),
       marked,
     );
     if ("problem" in read) {
@@ -422,20 +426,24 @@ function readList(
 
 // A layer's element as a layer, or why the host can't draw it, with the
 // name it goes by. A group's layers are read apart; `content` is what a text
-// layer says, and `marked` whether elements sit in it.
+// layer says, undefined when its end tag is left out, and `marked` whether
+// elements sit in it.
 function readLayer(
   tag: StartTag,
   key: number,
-  content: string,
+  content: string | undefined,
   marked: boolean,
 ): CanvasLayer | { problem: string; name: string } {
   const named = value(tag, "data-name");
   const src = value(tag, "data-src")?.trim();
   const kind = value(tag, "data-kind")?.trim();
-  const fallback = kind === "text" ? textName(content) : src ? imageName(src) : undefined;
+  const fallback = kind === "text" ? textName(content ?? "") : src ? imageName(src) : undefined;
   const name = named || fallback || `Layer ${key + 1}`;
   const label = named ? `Layer "${named}"` : `Layer ${key + 1}`;
   const refuse = (problem: string) => ({ problem, name });
+  // The parser ends such an element at its start tag, so its content and
+  // where the next layer starts aren't known.
+  if (content === undefined) return refuse(`${label} leaves out its </li> end tag.`);
   if (kind !== undefined && kind !== "image" && kind !== "group" && kind !== "text" && kind !== "adjustment") {
     return refuse(`${label} is a ${kind} layer, which this version of Pragma can't draw.`);
   }
@@ -1501,11 +1509,13 @@ function value(tag: StartTag, name: string): string | undefined {
   return tag.attributes.find((a) => a.name === name)?.value;
 }
 
-// Where an element's closing tag `</name>` starts, when its text ends in one;
-// otherwise its end.
-function closingTagStart(html: string, contentStart: number, end: number, name: string): number {
-  const close = end - name.length - 3;
-  return close >= contentStart && html.slice(close, end).toLowerCase() === `</${name}>` ? close : end;
+// Where an element's written closing tag starts, spaces before its `>`
+// allowed. Undefined when its end is left out, or its closing tag is cased
+// unlike its start tag: the parser then ends it at its start tag.
+function closingTagStart(html: string, contentStart: number, end: number, name: string): number | undefined {
+  const close = html.lastIndexOf("</", end - 1);
+  if (close < contentStart) return undefined;
+  return new RegExp(`^</${name}\\s*>$`, "i").test(html.slice(close, end)) ? close : undefined;
 }
 
 // An element the parser found in the text itself, not one it supplied.

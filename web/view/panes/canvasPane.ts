@@ -261,6 +261,8 @@ export interface CanvasPaneDeps {
   fetchImages(path: string, srcs: readonly string[]): Promise<CanvasImagesResponse>;
   noteRevision(path: string, revision: string): void;
   scheduleSave(path: string, content: string): void;
+  /** What is queued or held for `path` and not yet on disk. */
+  pendingContent(path: string): string | undefined;
   /** Writes `path`'s pending save now; false while it is still unwritten. */
   flush(path: string): Promise<boolean>;
   dialog(): DialogService;
@@ -312,7 +314,7 @@ const CHROME = { toolbar: true, readingView: false, statusbar: true, actions: []
 
 export interface CanvasPaneWiring {
   keybindings: Pick<KeybindingRegistry, "register">;
-  saveQueue: Pick<SaveQueue, "noteRevision" | "schedule" | "flush">;
+  saveQueue: Pick<SaveQueue, "noteRevision" | "schedule" | "flush" | "pendingContent">;
   dialog(): DialogService;
   contextMenu: PickerMenus;
   tabs(): Pick<Tabs, "openSpacePath">;
@@ -393,6 +395,7 @@ export function canvasPane(
       createCanvasPane(group, {
         noteRevision: saveQueue.noteRevision,
         scheduleSave: (path, content) => saveQueue.schedule(path, content),
+        pendingContent: (path) => saveQueue.pendingContent(path),
         flush: (path) => saveQueue.flush(path),
         dialog,
         contextMenu,
@@ -891,6 +894,20 @@ export function createCanvasPane(
     changeLayer(typed.at, { text, ...renamedFor(layer, text) });
   }
 
+  // Text being typed is saved as it goes, so a reload or a closed window
+  // keeps it; the layers and history take it as one change once the typing
+  // stops. The stage already draws it: drawing again would move the element
+  // typed in, losing an input method's composition and the typing's undo.
+  function saveTyping(at: LayerPath, text: string): void {
+    const layer = layerAtPath(layers, at);
+    if (!format || !parsed || !path || !canEdit() || layer?.kind !== "text") return;
+    const next = replaceAt(layers, at, { ...layer, text, ...renamedFor(layer, text) });
+    const fit = isInfinite() ? refit(next, true) : undefined;
+    const content = format.writeCanvas(parsed, { ...(fit?.size ?? canvasSize()), layers: fit?.layers ?? next }, path);
+    const read = format.parseCanvasFile(content);
+    if (read && read.readOnly === undefined) deps.scheduleSave(path, content);
+  }
+
   function renamedFor(layer: CanvasTextLayer, text: string): { name?: string } {
     const follows = layer.name === format?.textName(layer.text);
     const name = follows ? format?.textName(text) : undefined;
@@ -906,7 +923,9 @@ export function createCanvasPane(
     }
   });
   box.addEventListener("input", () => {
-    if (editing) drawSelection();
+    if (!editing) return;
+    drawSelection();
+    saveTyping(editing.at, typedText(editing.item));
   });
   box.addEventListener("focusout", (event) => {
     if (!restaging && editing?.item === event.target) stopTyping();
@@ -1264,6 +1283,13 @@ export function createCanvasPane(
     );
     const read = format.parseCanvasFile(content);
     if (!read) return;
+    // A change the parser then refuses would save a file this pane opens
+    // read-only, the layer it can't read left out.
+    if (read.readOnly !== undefined) {
+      group.announce(`That change can't be saved: ${read.readOnly}`);
+      draw();
+      return;
+    }
     const changed = content !== parsed.html;
     parsed = read;
     layers = [...read.layers];
@@ -1331,13 +1357,16 @@ export function createCanvasPane(
 
   // An infinite canvas's size is the bounds of what its layers draw, every
   // layer moved so they start at 0, 0 (docs/protocol.md's "Canvas storage").
-  // Text is measured as the stage sets it, so the stage draws `next` first.
+  // Text is measured as the stage sets it, so the stage draws `next` first,
+  // unless `drawn` says it already does.
+  //
   // While a drawn image's size isn't known yet the canvas keeps its size and
   // places, till an edit once it is: a guess would move every layer.
   function refit(
     next: readonly CanvasLayer[],
+    drawn = false,
   ): { layers: CanvasLayer[]; size: Size; shift: { x: number; y: number }; capped: boolean } | undefined {
-    drawStage(next);
+    if (!drawn) drawStage(next);
     const rects: DOMRect[] = [];
     let unknown = false;
     const walk = (list: readonly CanvasLayer[], parent: LayerPath): void => {
@@ -1806,30 +1835,40 @@ export function createCanvasPane(
   const rowPath = (row: HTMLElement): LayerPath => parsePath(row.dataset.path ?? "");
 
   // A row pressed and dragged past a few pixels moves; pressed and let go, it
-  // selects.
+  // selects. Both land only on the layers the press began on: once another
+  // canvas opens or a change comes in, its paths name other layers.
   list.addEventListener("pointerdown", (event) => {
     const row = (event.target as Element).closest<HTMLElement>(".canvas-layer-row");
     if (!row || event.button !== 0 || (event.target as Element).closest("button, input")) return;
     const from = rowPath(row);
     const startY = event.clientY;
+    const opened = path;
+    const tree = layers;
+    const stale = () => path !== opened || layers !== tree;
     let to: LayerPath | undefined;
     let dragging = false;
     const move = (moveEvent: PointerEvent) => {
       if (!dragging && (Math.abs(moveEvent.clientY - startY) < 4 || !canEdit())) return;
       dragging = true;
       row.classList.add("dragging");
-      to = dropTarget(moveEvent.clientX, moveEvent.clientY, from);
+      to = stale() ? undefined : dropTarget(moveEvent.clientX, moveEvent.clientY, from);
+      if (!to) dropLine.hidden = true;
     };
-    const up = () => {
+    const end = (drop: boolean) => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", cancel);
       row.classList.remove("dragging");
       dropLine.hidden = true;
+      if (!drop || stale()) return;
       if (!dragging) select(from);
       else if (to) moveTo(from, to);
     };
+    const up = () => end(true);
+    const cancel = () => end(false);
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", cancel);
     event.preventDefault();
     list.focus();
   });
@@ -1968,9 +2007,12 @@ export function createCanvasPane(
     input.value = String(value);
     input.setAttribute("aria-label", label);
     input.disabled = !canEdit();
+    // Past the safe integers a number prints in exponent form, which the
+    // file's whole-pixel attributes refuse.
     input.addEventListener("change", () => {
       const next = Math.round(Number(input.value));
-      if (Number.isFinite(next)) apply(next);
+      if (Number.isSafeInteger(next)) apply(next);
+      else input.value = String(value);
     });
     return input;
   }
@@ -2587,8 +2629,11 @@ export function createCanvasPane(
     text.rows = 3;
     text.setAttribute("aria-label", "Text");
     text.disabled = !canEdit();
-    // Drawn as it is typed, saved when the field is left.
-    text.addEventListener("input", () => drawStage(replaceAt(layers, at, { ...layer, text: text.value })));
+    // Drawn and saved as it is typed, one change once the field is left.
+    text.addEventListener("input", () => {
+      drawStage(replaceAt(layers, at, { ...layer, text: text.value }));
+      saveTyping(at, text.value);
+    });
     text.addEventListener("change", () => changeLayer(at, { text: text.value, ...renamedFor(layer, text.value) }));
     const size = numberInput("Text size", layer.size, (value) =>
       changeLayer(at, { size: Math.max(1, Math.min(MAX_TEXT_SIZE, value)) }),
@@ -3134,10 +3179,16 @@ export function createCanvasPane(
     images = file.images;
     fonts = file.fonts;
     luts = file.luts;
-    deps.noteRevision(file.path, file.revision);
-    const read = loaded.parseCanvasFile(file.content);
+    // An edit still queued, or held by a failed save or a conflict, is newer
+    // than the fetch: drawing the fetch would build the next change on a copy
+    // the queue is about to overwrite. Only the fetch's own text takes its
+    // revision; the queue keeps the base it holds for its own copy.
+    const queued = deps.pendingContent(file.path);
+    if (queued === undefined) deps.noteRevision(file.path, file.revision);
+    const content = queued ?? file.content;
+    const read = loaded.parseCanvasFile(content);
     adopt(read);
-    const kept = history.opened(file.path, file.content);
+    const kept = history.opened(file.path, content);
     if (opened) origin = kept?.origin ?? { x: 0, y: 0 };
     const was = layers;
     layers = read ? [...read.layers] : [];
@@ -3152,6 +3203,7 @@ export function createCanvasPane(
     if (fitted) fitCanvas();
     if (opened && isBlank()) showCanvasSettings(false);
     if (layerNodes(layers).some(({ layer }) => layer.kind === "text" && layer.fontFamily)) void listFamilies();
+    if (queued !== undefined) void refreshImages();
   }
 
   const pane: CanvasPane = {
