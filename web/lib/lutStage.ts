@@ -65,7 +65,9 @@ let serial = 0;
 
 // A copy's backdrop filter draws only an SVG filter inside the copy, and an
 // id the page holds twice names the first: each copy's filters take ids of
-// their own, and its layers' styles name those.
+// their own, and its layers' styles name those. A style set through the DOM
+// is written back by the browser in double quotes, so either quote, or none,
+// names one.
 function ownFilters(root: Element): void {
   const renamed = new Map<string, string>();
   for (const filter of root.querySelectorAll("filter[id]")) {
@@ -80,7 +82,7 @@ function ownFilters(root: Element): void {
     const style = element.getAttribute("style") ?? "";
     element.setAttribute(
       "style",
-      style.replace(/url\('#([^']+)'\)/g, (whole, id: string) => {
+      style.replace(/url\((['"]?)#([^'")]+)\1\)/g, (whole, _quote: string, id: string) => {
         const next = renamed.get(id);
         return next ? `url('#${next}')` : whole;
       }),

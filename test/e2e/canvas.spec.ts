@@ -985,6 +985,40 @@ test("adds an SVG from Add image… at its own size, and the editor, the file fr
   expectNear(await asPng(request, canvasPath, points), drawn, "the PNG");
 });
 
+test("draws an SVG sized by its CSS as one sized by its attributes, unstretched, alike in the editor, from disk and as its PNG", async ({
+  page,
+  request,
+}) => {
+  const root = await spaceRoot(request);
+  const folder = `canvas-${Date.now()}`;
+  left = { folder };
+  await put(root, `${folder}/white.png`, await solid("#ffffff", 40, 20));
+  const square = (sized: string) =>
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10" ${sized}><rect width="10" height="10" fill="#00f"/></svg>`;
+  const svgs = { css: square('style="width: 100%; height: 100%"'), attributes: square('width="10" height="10"') };
+  // A square drawn in a box twice as wide sits in its middle half.
+  const points: readonly (readonly [number, number])[] = [
+    [0.1, 0.5],
+    [0.5, 0.5],
+    [0.9, 0.5],
+  ];
+  const drawn: Rgb[] = [[255, 255, 255], BLUE, [255, 255, 255]];
+  await page.goto("/");
+  await noteTabs(page);
+  for (const [name, svg] of Object.entries(svgs)) {
+    await put(root, `${folder}/${name}.svg`, svg);
+    const canvasPath = `${folder}/${name}.canvas.html`;
+    const layers: CanvasLayer[] = [
+      { name: "Mark", src: `${name}.svg`, x: 0, y: 0, width: 40, height: 20, opacity: 1 },
+      { name: "White", src: "white.png", x: 0, y: 0, opacity: 1 },
+    ];
+    await put(root, canvasPath, newCanvasHtml({ width: 40, height: 20, layers }, canvasPath));
+    expectNear(await inEditor(page, canvasPath, points), drawn, `${name}: the editor`);
+    expectNear(await fromDisk(page, path.join(root, ...canvasPath.split("/")), points), drawn, `${name}: from disk`);
+    expectNear(await asPng(request, canvasPath, points), drawn, `${name}: the PNG`);
+  }
+});
+
 test("keeps an adjustment, a LUT file's look among them, on a layer dragged past an infinite canvas's edge", async ({
   page,
   request,
@@ -999,16 +1033,22 @@ test("keeps an adjustment, a LUT file's look among them, on a layer dragged past
     cube(([r, g, b]) => [1 - r, 1 - g, 1 - b]),
   );
   const INVERTED: Rgb = [51, 153, 204];
-  const adjustments: [string, CanvasLayer][] = [
-    ["filter", { kind: "adjustment", name: "Invert", filter: "invert", amount: 100, opacity: 1 }],
-    ["look", { kind: "adjustment", name: "Invert", filter: "lut", lut: "invert.cube", opacity: 1 }],
+  const inverted = ([r, g, b]: Rgb) => r === INVERTED[0] && g === INVERTED[1] && b === INVERTED[2];
+  const gray = ([r, g, b]: Rgb) => r === g && g === b;
+  const look: CanvasLayer = { kind: "adjustment", name: "Invert", filter: "lut", lut: "invert.cube", opacity: 1 };
+  // The look's copy of the layers below holds the Panchromatic filter, whose
+  // reference the drag's restyling rewrites.
+  const adjustments: [string, CanvasLayer[], (shown: Rgb) => boolean][] = [
+    ["filter", [{ kind: "adjustment", name: "Invert", filter: "invert", amount: 100, opacity: 1 }], inverted],
+    ["look", [look], inverted],
+    ["stacked", [look, { kind: "adjustment", name: "Pan", filter: "lut", lut: "panchromatic", opacity: 1 }], gray],
   ];
   await page.goto("/");
   await noteTabs(page);
-  for (const [name, adjustment] of adjustments) {
+  for (const [name, above, drawn] of adjustments) {
     const canvasPath = `${folder}/${name}.canvas.html`;
     const layers: CanvasLayer[] = [
-      adjustment,
+      ...above,
       { name: "Warm", src: "warm.png", x: 0, y: 0, opacity: 1 },
       { name: "Base", src: "warm.png", x: 0, y: CELL, opacity: 1 },
     ];
@@ -1016,9 +1056,9 @@ test("keeps an adjustment, a LUT file's look among them, on a layer dragged past
     await put(root, canvasPath, content);
     await inEditor(page, canvasPath, [[0.5, 0.25]], layers.length);
     const box = page.locator(".editor-canvas .canvas-box");
-    await expect
-      .poll(async () => (await sample(await box.screenshot(), [[0.5, 0.25]]))[0], { timeout: 10_000 })
-      .toEqual(INVERTED);
+    const shownNow = async () => (await sample(await box.screenshot(), [[0.5, 0.25]]))[0];
+    await expect.poll(async () => drawn(await shownNow()), { timeout: 10_000 }).toBe(true);
+    const shown = await shownNow();
 
     // Warm goes half its width past the left edge, held there; let go, the
     // canvas grows to it.
@@ -1031,7 +1071,7 @@ test("keeps an adjustment, a LUT file's look among them, on a layer dragged past
     const past = { x: at.x - (CELL / 2) * zoom, y: at.y, width: (CELL / 2) * zoom, height: CELL * zoom };
     await expect
       .poll(async () => (await sample(await page.screenshot({ clip: past }), [[0.5, 0.5]]))[0], { timeout: 5_000 })
-      .toEqual(INVERTED);
+      .toEqual(shown);
     await page.mouse.up();
     await expect.poll(fileText(root, canvasPath), { timeout: 10_000 }).toContain(`data-width="${CELL * 1.5}"`);
   }

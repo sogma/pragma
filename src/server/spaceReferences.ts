@@ -19,10 +19,10 @@ import {
   type PathIndex,
   resolveWrittenPath,
 } from "../protocol/pathIndex.ts";
-import { formatWrittenPath, type PathForm } from "../protocol/relativeReference.ts";
-import { dirnameOf, isLibraryRoot, type PathRoot } from "../protocol/rootedPath.ts";
+import { formatWrittenPath, type PathForm, readWrittenPath } from "../protocol/relativeReference.ts";
+import { dirnameOf, formatRootedPath, isLibraryRoot, type PathRoot } from "../protocol/rootedPath.ts";
 import { scopeOf } from "../protocol/scopes.ts";
-import { isMarkdownFile } from "../protocol/types.ts";
+import { isCanvasFile, isMarkdownFile } from "../protocol/types.ts";
 import { holdsPaths, rewriteDocumentPaths } from "./documentPaths.ts";
 import { writeDocument } from "./history.ts";
 import { readRevision, resolveWithinSpace, revisionOf, withFileLock } from "./spaceFiles.ts";
@@ -105,8 +105,15 @@ interface Place {
 /** The replacement for one path, or undefined to leave it alone. Only a path
  * that no longer names what it named before is rewritten: still naming it,
  * it stays as written, which is what keeps a moved scope's relative paths
- * between its own files untouched. */
-function rewritePath(raw: string, form: PathForm, { fromDir, toDir }: Place, indexes: MoveIndexes): string | undefined {
+ * between its own files untouched. `exact` takes one naming it in another
+ * case as no longer naming it: a canvas derives URLs from what it spells. */
+function rewritePath(
+  raw: string,
+  form: PathForm,
+  { fromDir, toDir }: Place,
+  indexes: MoveIndexes,
+  exact = false,
+): string | undefined {
   const { path: written, suffix } = splitSuffix(raw.trim(), form);
   if (written === "" || (form === "markdown" && NOT_A_PATH.test(written))) return undefined;
 
@@ -114,7 +121,10 @@ function rewritePath(raw: string, form: PathForm, { fromDir, toDir }: Place, ind
   if (was === undefined) return undefined;
   const nowAt = indexes.moved.get(was.path) ?? was.path;
   if (nowAt === was.path && fromDir === toDir) return undefined;
-  if (resolveWrittenPath(toDir, written, form, spaceOnly(indexes.after))?.path === nowAt) return undefined;
+  if (resolveWrittenPath(toDir, written, form, spaceOnly(indexes.after))?.path === nowAt) {
+    const spelled = readWrittenPath(toDir, written, form)?.target;
+    if (!exact || (spelled && formatRootedPath(spelled) === nowAt)) return undefined;
+  }
 
   const rewritten = formatWrittenPath(
     toDir,
@@ -240,7 +250,7 @@ export async function rewriteMovedReferences(
       const path = (raw: string, form: PathForm) =>
         replace(
           raw,
-          () => rewritePath(raw, form, place, indexes),
+          () => rewritePath(raw, form, place, indexes, isCanvasFile(docPath)),
           (candidate) => namesSamePath(raw, candidate, form, place, indexes),
         );
 

@@ -655,6 +655,29 @@ describe("a Canvas's layers", () => {
     expect(result.rewrites["projects/drafts/poster.canvas.html"]).toEqual([]);
   });
 
+  it("spells a layer's path, and so its src, as a rename that changes only case spells it, a note's link left as written", async () => {
+    const root = await space({
+      "art/logo.png": "png",
+      "projects/poster.canvas.html": canvas("projects/poster.canvas.html", "../art/logo.png"),
+      "notes/plan.md": "![Logo](../art/logo.png)\n",
+    });
+
+    const renamed = await move(root, "art/logo.png", "art/Logo.png");
+    expect(await read(root, "projects/poster.canvas.html")).toBe(
+      canvas("projects/poster.canvas.html", "../art/Logo.png"),
+    );
+    expect(await read(root, "projects/poster.canvas.html")).toContain('<img src="../art/Logo.png"');
+    expect(renamed.rewrites["projects/poster.canvas.html"]).toEqual([
+      { was: "../art/logo.png", now: "../art/Logo.png" },
+    ]);
+    expect(await read(root, "notes/plan.md")).toBe("![Logo](../art/logo.png)\n");
+
+    await move(root, "art", "Art");
+    expect(await read(root, "projects/poster.canvas.html")).toBe(
+      canvas("projects/poster.canvas.html", "../Art/Logo.png"),
+    );
+  });
+
   it("leaves a canvas the move doesn't touch as written, a stale src included", async () => {
     const stale = canvas("poster.canvas.html", "art/logo.png").replace('<img src="art/logo.png"', '<img src="old.png"');
     const root = await space({ "art/logo.png": "png", "poster.canvas.html": stale, "notes/plan.md": "# Plan" });

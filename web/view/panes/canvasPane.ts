@@ -1018,9 +1018,12 @@ export function createCanvasPane(
     return size !== undefined && x >= layer.x && y >= layer.y && x < layer.x + size.width && y < layer.y + size.height;
   }
 
-  // The top image or text layer drawn under the pointer.
+  // The top image or text layer drawn under the pointer. An image that isn't
+  // there draws nothing, though its size is set, so a press goes through it.
   function layerAt(event: MouseEvent): LayerPath | undefined {
-    return drawnNodes().find((node) => covers(node.layer, node.path, event))?.path;
+    return drawnNodes().find(
+      (node) => !(isImage(node.layer) && !imageOf(node.layer)) && covers(node.layer, node.path, event),
+    )?.path;
   }
 
   // A press gives the stage the keyboard, for Delete, Undo and Redo, unless
@@ -1350,6 +1353,21 @@ export function createCanvasPane(
     showingCanvas = shown.showingCanvas;
     draw();
     if (fitted && !isInfinite()) fitCanvas();
+    // A step can bring back a link the files looked up don't hold, which
+    // would show as missing till the next look.
+    if (unlooked()) void refreshImages();
+  }
+
+  function unlooked(): boolean {
+    const srcs = imageNodes().map(({ layer }) => layer.src);
+    const fontPaths = layerNodes(layers).flatMap(({ layer }) =>
+      layer.kind === "text" && layer.font ? [layer.font] : [],
+    );
+    return (
+      srcs.some((src) => !Object.hasOwn(images, src)) ||
+      fontPaths.some((font) => !Object.hasOwn(fonts, font)) ||
+      lutPaths().some((lut) => !Object.hasOwn(luts, lut))
+    );
   }
 
   // Keys are the canvas's while focus is on its stage or in its Layers tab,
@@ -1821,7 +1839,13 @@ export function createCanvasPane(
     return thumb;
   }
 
+  // A row's eye or fold button keeps the keyboard across the redraw its
+  // click makes, the new row's taking it: left on the page, Undo wouldn't
+  // reach the canvas.
   function drawList(): void {
+    const focused = document.activeElement;
+    const button = ["canvas-layer-eye", "canvas-layer-fold"].find((name) => focused?.classList.contains(name));
+    const held = button && list.contains(focused) ? focused?.closest<HTMLElement>(".canvas-layer-row") : undefined;
     list.replaceChildren(
       ...layerNodes(layers, isFolded).map(({ layer, path: at, depth }) => {
         const row = el("div", "canvas-layer-row");
@@ -1850,6 +1874,11 @@ export function createCanvasPane(
     );
     layersPart.toggleAttribute("data-empty", !parsed);
     addButton.disabled = !canEdit();
+    if (held?.dataset.path === undefined) return;
+    const row = [...list.querySelectorAll<HTMLElement>(".canvas-layer-row")].find(
+      (each) => each.dataset.path === held.dataset.path,
+    );
+    (row?.querySelector<HTMLElement>(`.${button}`) ?? list).focus({ preventScroll: true });
   }
 
   const rowPath = (row: HTMLElement): LayerPath => parsePath(row.dataset.path ?? "");

@@ -53,20 +53,30 @@ describe("an SVG drawn at a size", () => {
   it("sizes its root and keeps every other byte, its own viewBox included", () => {
     const text = '<?xml version="1.0"?>\n<svg width="2in" class="logo" height="1in" viewBox="0 0 4 2"><rect/></svg>\n';
     expect(svgAtSize(text, { width: 40, height: 20 })).toBe(
-      '<?xml version="1.0"?>\n<svg class="logo" viewBox="0 0 4 2" width="40" height="20"><rect/></svg>\n',
+      '<?xml version="1.0"?>\n<svg class="logo" viewBox="0 0 4 2" width="40" height="20" style="width: 40px !important; height: 20px !important"><rect/></svg>\n',
     );
-    expect(svgAtSize(text, { width: 40, height: 20 }, 0.75)).toContain('width="30" height="15"');
+    expect(svgAtSize(text, { width: 40, height: 20 }, 0.75)).toContain(
+      'width="30" height="15" style="width: 30px !important; height: 15px !important"',
+    );
+  });
+
+  it("sizes its root over a width and height its own CSS sets, keeping the rest of its style", () => {
+    expect(
+      svgAtSize(`<svg viewBox="0 0 1 1" style='width: 100%; fill: "red" & blue;'/>`, { width: 40, height: 20 }),
+    ).toBe(
+      '<svg viewBox="0 0 1 1" width="40" height="20" style="width: 100%; fill: &quot;red&quot; &amp; blue; width: 40px !important; height: 20px !important"/>',
+    );
   });
 
   it("stretches one with no viewBox from its own width and height, the image's for one it doesn't set", () => {
     expect(svgAtSize('<svg width="10" height="5" preserveAspectRatio="xMinYMin"/>', { width: 60, height: 30 })).toBe(
-      '<svg width="60" height="30" viewBox="0 0 10 5" preserveAspectRatio="none"/>',
+      '<svg width="60" height="30" style="width: 60px !important; height: 30px !important" viewBox="0 0 10 5" preserveAspectRatio="none"/>',
     );
     expect(svgAtSize('<svg width="10"><g/></svg>', { width: 60, height: 30 })).toBe(
-      '<svg width="60" height="30" viewBox="0 0 10 30" preserveAspectRatio="none"><g/></svg>',
+      '<svg width="60" height="30" style="width: 60px !important; height: 30px !important" viewBox="0 0 10 30" preserveAspectRatio="none"><g/></svg>',
     );
     expect(svgAtSize("<svg>", { width: 60, height: 30 })).toBe(
-      '<svg width="60" height="30" viewBox="0 0 60 30" preserveAspectRatio="none">',
+      '<svg width="60" height="30" style="width: 60px !important; height: 30px !important" viewBox="0 0 60 30" preserveAspectRatio="none">',
     );
   });
 

@@ -123,7 +123,7 @@ export function svgAtSize(text: string, size: SvgSize, scale = 1): string | unde
   const box = viewBoxSize(root.viewBox)
     ? undefined
     : `viewBox="0 0 ${own.width ?? size.width} ${own.height ?? size.height}" preserveAspectRatio="none"`;
-  const dropped = new Set(["width", "height", ...(box ? ["viewbox", "preserveaspectratio"] : [])]);
+  const dropped = new Set(["width", "height", "style", ...(box ? ["viewbox", "preserveaspectratio"] : [])]);
   let opened = text.slice(tag.start, tag.insertAt);
   for (const attribute of [...tag.attributes].reverse()) {
     if (!dropped.has(attribute.name)) continue;
@@ -132,6 +132,20 @@ export function svgAtSize(text: string, size: SvgSize, scale = 1): string | unde
     opened = opened.slice(0, from) + opened.slice(attribute.end - tag.start);
   }
   const length = (n: number) => String(Math.round(n * scale * 1000) / 1000);
-  const added = ` width="${length(size.width)}" height="${length(size.height)}"${box ? ` ${box}` : ""}`;
+  const width = length(size.width);
+  const height = length(size.height);
+  // The size goes in the root's style too, as important: a width or height
+  // its CSS sets beats the attributes, and the image would then be drawn at
+  // that size and stretched to `size`.
+  const written = tag.attributes
+    .find((a) => a.name === "style")
+    ?.value.trim()
+    .replace(/;+$/, "");
+  const style = `${written ? `${xmlAttribute(written)}; ` : ""}width: ${width}px !important; height: ${height}px !important`;
+  const added = ` width="${width}" height="${height}" style="${style}"${box ? ` ${box}` : ""}`;
   return text.slice(0, tag.start) + opened + added + text.slice(tag.insertAt);
+}
+
+function xmlAttribute(value: string): string {
+  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
 }

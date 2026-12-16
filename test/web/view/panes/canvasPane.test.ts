@@ -2026,6 +2026,52 @@ describe("selecting, deleting and taking edits back", () => {
     expect(selectedRow(setUp)).toBe("Small");
   });
 
+  it("lets a click through an image that isn't there, though its size is set", async () => {
+    const gone = layer({ name: "Gone", src: "art/gone.png", width: 100, height: 80 });
+    const setUp = await opened(newCanvasHtml({ width: 100, height: 80, layers: [gone, BIG, SMALL] }, PATH));
+    const checker = setUp.pane.element.querySelector(".canvas-checker") as HTMLElement;
+    click(checker, 5, 5);
+    expect(selectedRow(setUp)).toBe("Small");
+    click(checker, 90, 70);
+    expect(selectedRow(setUp)).toBeUndefined();
+  });
+
+  it("keeps the keyboard in the list after a row's eye hides its layer, so Undo shows it again", async () => {
+    const setUp = await opened();
+    const { pane, saved } = setUp;
+    const eye = pane.layers?.querySelector<HTMLButtonElement>(".canvas-layer-eye") as HTMLButtonElement;
+    eye.focus();
+    eye.click();
+    expect(saved()).toContain(
+      'data-name="Big" data-src="art/top.png" data-x="20" data-y="10" data-width="60" data-height="40" data-visibility="hidden"',
+    );
+    expect(document.activeElement?.classList.contains("canvas-layer-eye")).toBe(true);
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("Show Big");
+
+    expect(pane.canKeyEdit("undo")).toBe(true);
+    pane.keyEdit("undo");
+    expect(saved()).toBe(content);
+  });
+
+  it("looks up an image a step brings back that the files looked up on reopening don't hold", async () => {
+    const setUp = await opened();
+    const { pane, saved, stage } = setUp;
+    pressRow(pane, 1);
+    pane.keyEdit("delete");
+    const deleted = saved() as string;
+    await openOther(pane, content);
+    const top = { "art/top.png": BOTH["art/top.png"] };
+    await pane.setInput({ kind: "canvas", path: PATH }, { isCurrent: () => true }, canvasFile(deleted, top));
+    expect(stage().map((item) => item.dataset.name)).toEqual(["Big"]);
+
+    pressRow(pane, 0);
+    pane.keyEdit("undo");
+    expect(saved()).toBe(content);
+    await vi.waitFor(() =>
+      expect(stage()[1]?.querySelector("img")?.getAttribute("src")).toBe(stillFileUrl("art/under.png", "u1")),
+    );
+  });
+
   it("deletes the selected layer with Delete from the stage or the list, the one below taking the selection, never while typing", async () => {
     const setUp = await opened(newCanvasHtml({ width: 100, height: 80, layers: [BIG, SMALL, UNDER] }, PATH));
     const { pane, rows, saved } = setUp;
