@@ -1216,6 +1216,11 @@ describe("text layers", () => {
     input.value = value;
     input.dispatchEvent(new Event("change"));
   };
+  const enter = (input: HTMLInputElement, value: string) => {
+    input.value = value;
+    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  };
   interface Row {
     label: string;
     run(): void;
@@ -1314,18 +1319,63 @@ describe("text layers", () => {
     change(control<HTMLTextAreaElement>(pane, "Text"), "Half price\ntoday");
     expect(saved()).toContain('data-name="Half price"');
     expect(saved()).toContain(">Half price\ntoday</li>");
-    change(control<HTMLInputElement>(pane, "Text size"), "64");
+    enter(control<HTMLInputElement>(pane, "Size"), "64");
     expect(saved()).toContain('data-size="64"');
-    change(control<HTMLInputElement>(pane, "Line height"), "1.5");
+    enter(control<HTMLInputElement>(pane, "Line height"), "1.5");
     expect(saved()).toContain('data-line-height="1.5"');
-    control<HTMLButtonElement>(pane, "Align: Center").click();
-    lastMenu(deps)
-      .find((item) => item.label === "Left")
-      ?.run();
+    control<HTMLButtonElement>(pane, "Left").click();
     expect(saved()).not.toContain("data-align");
-    change(control<HTMLInputElement>(pane, "Box width"), "");
+    expect(control<HTMLButtonElement>(pane, "Left").getAttribute("aria-pressed")).toBe("true");
+    enter(control<HTMLInputElement>(pane, "X"), "30");
+    expect(saved()).toContain('data-x="30"');
+    enter(control<HTMLInputElement>(pane, "Box width"), "");
     expect(saved()).not.toMatch(/data-kind="text"[^>]*data-width/);
     expect(saved()).toContain("width: max-content");
+    expect(deps.contextMenu.open).not.toHaveBeenCalled();
+  });
+
+  it("lays its settings out in four rows, each field labeled inside its box, its color a swatch alone", async () => {
+    const { open, pane } = setup(withSale(), BOTH);
+    await open();
+    const body = pane.layers?.querySelector(".canvas-layer-settings-body");
+    expect(body?.firstElementChild).toBe(control(pane, "Text"));
+    const rows = [...(body?.querySelectorAll<HTMLElement>(".canvas-text-row") ?? [])];
+    const named = (row: HTMLElement) =>
+      [...row.querySelectorAll("[aria-label]")].map((part) => part.getAttribute("aria-label"));
+    expect(rows.map(named)).toEqual([
+      ["Font: DINish", "Text color: #112233"],
+      ["Size", "Line height", "Align", "Left", "Center", "Right", "X", "Y", "Box width"],
+    ]);
+    const swatch = control<HTMLButtonElement>(pane, "Text color: #112233");
+    expect(swatch.textContent).toBe("");
+    expect(swatch.querySelector<HTMLElement>(".canvas-text-swatch-fill")?.style.background).toBe("rgb(17, 34, 51)");
+    expect([...rows[1].querySelectorAll(".number-box-mark")].map((mark) => mark.textContent)).toEqual([
+      "",
+      "",
+      "X",
+      "Y",
+      "W",
+    ]);
+    expect(control<HTMLInputElement>(pane, "Box width").placeholder).toBe("Auto");
+    expect(control<HTMLButtonElement>(pane, "Center").getAttribute("aria-pressed")).toBe("true");
+    expect(body?.querySelector(".canvas-field")).toBeNull();
+  });
+
+  it("draws a size as its label is dragged and saves it once, on release", async () => {
+    const { open, pane, saved, stage } = setup(withSale(), BOTH);
+    await open();
+    const before = saved();
+    const mark = control<HTMLInputElement>(pane, "Size").parentElement?.querySelector<HTMLElement>(".number-box-mark");
+    if (!mark) throw new Error("no Size label");
+    const pointer = (type: string, clientX: number) =>
+      mark.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, button: 0, clientX }));
+    pointer("pointerdown", 100);
+    pointer("pointermove", 120);
+    expect(stage()[0].getAttribute("style")).toContain("font-size: 50px");
+    expect(saved()).toBe(before);
+    pointer("pointerup", 120);
+    expect(saved()).toContain('data-size="50"');
+    expect(control<HTMLInputElement>(pane, "Size").value).toBe("50");
   });
 
   it("offers a font file, the default font and the installed families, and saves the one picked", async () => {

@@ -1,0 +1,71 @@
+/* A number in a box that carries its label (numberBox.ts). The box wears
+   .form-input, padded as a picker is so it stands as tall as one beside it,
+   and shows focus for the number inside it, which draws none. */
+.number-box {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 4px 8px;
+}
+
+.number-box:focus-within {
+  border-color: var(--border-focus);
+}
+
+/* The label is the drag handle, so it reaches over the box's padding to
+   the edges: a press anywhere left of the number takes it. */
+.number-box-mark {
+  flex: none;
+  align-self: stretch;
+  display: grid;
+  place-items: center;
+  min-width: 10px;
+  margin: -4px 0 -4px -8px;
+  padding-left: 8px;
+  color: var(--text-muted);
+  font-size: var(--control-font-size);
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+.number-box-mark:hover {
+  color: var(--text-primary);
+}
+
+.number-box-glyph {
+  width: 14px;
+  height: 14px;
+  background-color: currentColor;
+  mask: var(--glyph) center / contain no-repeat;
+}
+
+/* No width of its own, so a box in an auto grid column or a row of boxes
+   sizes by its label and the space it is given, never by the input's
+   default 20 characters. */
+.number-box-input {
+  flex: 1;
+  width: 0;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  outline: none;
+  user-select: text;
+}
+
+.number-box-input::placeholder {
+  color: var(--text-muted);
+}
+
+.number-box:has(.number-box-input:disabled) {
+  color: var(--text-muted);
+}
+
+.number-box:has(.number-box-input:disabled) .number-box-mark {
+  color: inherit;
+  cursor: default;
+}

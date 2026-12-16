@@ -67,7 +67,6 @@ import { onLibraryRows } from "../../core/libraries.ts";
 import { draggedPathInFlight, isEntryDrop, isReadOnlyTab, readDraggedPath, stripExtension } from "../../core/paths.ts";
 import { pathNames, writePathFrom } from "../../core/spaceTree.ts";
 import { scopeOfTab } from "../../core/tabContext.ts";
-import { createColorChip } from "../../lib/colorChip.ts";
 import { openColorPicker } from "../../lib/colorPicker.ts";
 import { appendMetaRow, createInspectorSection, el, formatDimensions, iconButton, takesTyping } from "../../lib/dom.ts";
 import { moveDotGrid } from "../../lib/dotGrid.ts";
@@ -76,6 +75,7 @@ import { FILE_CHIP_MENU } from "../../lib/fileChip.ts";
 import { type FontMenu, fontMenuItems, type InstalledFonts } from "../../lib/fontPicker.ts";
 import { attachEditInputHandlers } from "../../lib/inlineEdit.ts";
 import { createLutStage, drawsLutFiles, type LutDraw } from "../../lib/lutStage.ts";
+import { createNumberBox, type NumberBoxOptions } from "../../lib/numberBox.ts";
 import { createPanZoom } from "../../lib/panZoom.ts";
 import { createPathLabel } from "../../lib/pathLabel.ts";
 import {
@@ -86,6 +86,7 @@ import {
   setPickerName,
   wireChoicePicker,
 } from "../../lib/picker.ts";
+import { createSegmented, type SegmentedOption } from "../../lib/segmented.ts";
 import { createSliderField } from "../../lib/sliderField.ts";
 import { createSwitch } from "../../lib/toggleRow.ts";
 import { lookLabel } from "../../lib/videoLut.ts";
@@ -204,10 +205,10 @@ function listNames(names: readonly string[]): string {
   return shown.length < 2 ? shown.join("") : `${shown.slice(0, -1).join(", ")} and ${shown.at(-1)}`;
 }
 
-const ALIGN_CHOICES: { value: TextAlign; label: string }[] = [
-  { value: "left", label: "Left" },
-  { value: "center", label: "Center" },
-  { value: "right", label: "Right" },
+const ALIGN_CHOICES: SegmentedOption<TextAlign>[] = [
+  { value: "left", label: "Left", className: "canvas-align-left" },
+  { value: "center", label: "Center", className: "canvas-align-center" },
+  { value: "right", label: "Right", className: "canvas-align-right" },
 ];
 const MAX_TEXT_SIZE = 4000;
 const MAX_LINE_HEIGHT = 10;
@@ -2196,29 +2197,6 @@ export function createCanvasPane(
     ];
   }
 
-  function decimalInput(
-    label: string,
-    value: number,
-    range: { min: number; max: number; step: number },
-    apply: (value: number) => void,
-  ): HTMLInputElement {
-    const input = el("input", "form-input");
-    input.type = "number";
-    input.min = String(range.min);
-    input.max = String(range.max);
-    input.step = String(range.step);
-    input.value = String(value);
-    input.setAttribute("aria-label", label);
-    input.disabled = !canEdit();
-    input.addEventListener("change", () => {
-      const next = Number(input.value);
-      if (input.value.trim() !== "" && Number.isFinite(next) && next > 0) {
-        apply(Math.min(range.max, Math.max(range.min, Math.round(next * 100) / 100)));
-      } else input.value = String(value);
-    });
-    return input;
-  }
-
   // The name of the font a text layer is set in.
   function fontName(layer: CanvasTextLayer): string {
     if (layer.font !== undefined) return stripExtension(basenameOf(fontOf(layer)?.path ?? layer.font));
@@ -2295,9 +2273,11 @@ export function createCanvasPane(
   // The families the server last listed, for the font menu.
   let familyList: string[] | undefined;
 
-  function fontField(at: LayerPath, layer: CanvasTextLayer): HTMLElement {
+  function fontPicker(at: LayerPath, layer: CanvasTextLayer): HTMLButtonElement {
     const button = createPickerButton("form-input settings-select canvas-font-picker");
     setPickerName(button, fontName(layer));
+    button.setAttribute("aria-label", `Font: ${fontName(layer)}`);
+    button.dataset.tooltip = "Font";
     button.disabled = !canEdit();
     button.addEventListener("click", () => {
       if (deps.contextMenu.isOpen(button)) {
@@ -2317,7 +2297,7 @@ export function createCanvasPane(
         });
       });
     });
-    return field("Font", button);
+    return button;
   }
 
   // Why the text isn't set in the font it names, and the way to fix it.
@@ -2672,10 +2652,12 @@ export function createCanvasPane(
     return parts;
   }
 
+  // Four rows, each field's label inside its box: the text, its font and
+  // color, its type, and its place and box.
   function textSettings(at: LayerPath, layer: CanvasTextLayer): HTMLElement[] {
     const text = el("textarea", "form-input canvas-text-input");
     text.value = layer.text;
-    text.rows = 3;
+    text.rows = 2;
     text.setAttribute("aria-label", "Text");
     text.disabled = !canEdit();
     // Drawn and saved as it is typed, one change once the field is left.
@@ -2684,22 +2666,15 @@ export function createCanvasPane(
       saveTyping(at, text.value);
     });
     text.addEventListener("change", () => changeLayer(at, { text: text.value, ...renamedFor(layer, text.value) }));
-    const size = numberInput("Text size", layer.size, (value) =>
-      changeLayer(at, { size: Math.max(1, Math.min(MAX_TEXT_SIZE, value)) }),
-    );
-    size.min = "1";
-    size.max = String(MAX_TEXT_SIZE);
-    const lineHeight = decimalInput(
-      "Line height",
-      layer.lineHeight,
-      { min: 0.5, max: MAX_LINE_HEIGHT, step: 0.05 },
-      (value) => changeLayer(at, { lineHeight: value }),
-    );
-    const color = el("button", "canvas-text-color");
+
+    const color = el("button", "form-input canvas-text-swatch");
     color.type = "button";
     color.setAttribute("aria-label", `Text color: ${layer.color}`);
-    color.append(createColorChip(layer.color));
+    color.dataset.tooltip = "Color";
     color.disabled = !canEdit();
+    const fill = el("span", "canvas-text-swatch-fill");
+    fill.style.background = layer.color;
+    color.append(fill);
     color.addEventListener("click", () =>
       openColorPicker({
         anchor: color,
@@ -2708,44 +2683,64 @@ export function createCanvasPane(
         onPick: (hex) => changeLayer(at, { color: hex || (format?.TEXT_DEFAULTS.color ?? "#000000") }),
       }),
     );
-    const align = pickerButton();
-    wireChoicePicker(align, ALIGN_CHOICES, {
-      role: "Align",
-      contextMenu: deps.contextMenu,
-      pick: (value) => changeLayer(at, { align: value as TextAlign }),
-    }).show(layer.align);
-    const position = el("div", "canvas-pair");
-    const xLabel = el("label", "", "X ");
-    xLabel.append(numberInput("X", layer.x, (x) => changeLayer(at, { x })));
-    const yLabel = el("label", "", "Y ");
-    yLabel.append(numberInput("Y", layer.y, (y) => changeLayer(at, { y })));
-    position.append(xLabel, yLabel);
-    // Left empty, the box is as wide as its longest line.
-    const width = el("input", "form-input");
-    width.type = "number";
-    width.min = "1";
-    width.step = "1";
-    width.placeholder = "Auto";
-    width.value = layer.width === undefined ? "" : String(layer.width);
-    width.setAttribute("aria-label", "Box width");
-    width.disabled = !canEdit();
-    width.addEventListener("change", () => {
-      const next = Math.round(Number(width.value));
-      if (width.value.trim() === "") changeLayer(at, { width: undefined });
-      else if (Number.isFinite(next) && next > 0) changeLayer(at, { width: Math.min(MAX_LAYER_SIDE, next) });
-      else width.value = layer.width === undefined ? "" : String(layer.width);
-    });
-    return [
-      field("Text", text, "top"),
-      fontField(at, layer),
-      ...fontWarning(at, layer),
-      field("Size", size),
-      field("Line height", lineHeight),
-      field("Color", color),
-      field("Align", align),
-      field("Position", position),
-      field("Box width", width),
-    ];
+    const font = el("div", "canvas-text-row canvas-text-font");
+    font.append(fontPicker(at, layer), color);
+
+    const number = (
+      label: string,
+      mark: NumberBoxOptions["mark"],
+      value: number | undefined,
+      range: Pick<NumberBoxOptions, "min" | "max" | "step" | "empty" | "emptyStart">,
+      set: (value: number | undefined) => LayerChange,
+    ) =>
+      createNumberBox({
+        label,
+        mark,
+        value,
+        ...range,
+        disabled: !canEdit(),
+        preview: (next) => drawStage(replaceAt(layers, at, { ...layer, ...set(next) } as CanvasLayer)),
+        change: (next) => changeLayer(at, set(next)),
+        cancel: () => drawStage(),
+      });
+    const whole = { min: -Number.MAX_SAFE_INTEGER, max: Number.MAX_SAFE_INTEGER, step: 1 };
+    const align = createSegmented("Align", ALIGN_CHOICES, (value) => changeLayer(at, { align: value }));
+    align.setCompact(true);
+    align.select(layer.align);
+    for (const button of align.element.querySelectorAll("button")) button.disabled = !canEdit();
+    // Size, line height and align, then X, Y and the box's width, in one
+    // grid so the two rows' columns line up. Left empty, the box is as wide
+    // as its longest line.
+    const fields = el("div", "canvas-text-row canvas-text-fields");
+    fields.append(
+      number(
+        "Size",
+        { glyph: "var(--icon-text-size)" },
+        layer.size,
+        { min: 1, max: MAX_TEXT_SIZE, step: 1 },
+        (size) => ({
+          size: size ?? layer.size,
+        }),
+      ),
+      number(
+        "Line height",
+        { glyph: "var(--icon-line-height)" },
+        layer.lineHeight,
+        { min: 0.5, max: MAX_LINE_HEIGHT, step: 0.05 },
+        (lineHeight) => ({ lineHeight: lineHeight ?? layer.lineHeight }),
+      ),
+      align.element,
+      number("X", { letter: "X" }, layer.x, whole, (x) => ({ x: x ?? layer.x })),
+      number("Y", { letter: "Y" }, layer.y, whole, (y) => ({ y: y ?? layer.y })),
+      number(
+        "Box width",
+        { letter: "W" },
+        layer.width,
+        { min: 1, max: MAX_LAYER_SIDE, step: 1, empty: "Auto", emptyStart: () => sizeOf(layer, at)?.width },
+        (width) => ({ width }),
+      ),
+    );
+    return [text, font, ...fontWarning(at, layer), fields];
   }
 
   function drawSettings(): void {
@@ -2756,7 +2751,6 @@ export function createCanvasPane(
       return;
     }
     settings.hidden = false;
-    settingsBody.classList.toggle("text", !showingCanvas && layer?.kind === "text");
     settingsBody.classList.toggle("adjustment", !showingCanvas && layer?.kind === "adjustment");
     settingsHeading.textContent = showingCanvas
       ? "Canvas"

@@ -1,0 +1,164 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createNumberBox, type NumberBoxOptions } from "../../../web/lib/numberBox.ts";
+
+afterEach(() => {
+  document.body.replaceChildren();
+  document.documentElement.className = "";
+});
+
+function box(options: Partial<NumberBoxOptions> = {}) {
+  const actions = { preview: vi.fn(), change: vi.fn(), cancel: vi.fn() };
+  const element = createNumberBox({
+    label: "Size",
+    mark: { letter: "S" },
+    value: 40,
+    min: 1,
+    max: 400,
+    step: 1,
+    disabled: false,
+    ...actions,
+    ...options,
+  });
+  document.body.append(element);
+  const input = element.querySelector("input") as HTMLInputElement;
+  const mark = element.querySelector(".number-box-mark") as HTMLElement;
+  return { element, input, mark, actions };
+}
+
+const type = (input: HTMLInputElement, text: string) => {
+  input.value = text;
+  input.dispatchEvent(new Event("input"));
+};
+const key = (input: HTMLInputElement, name: string, init: KeyboardEventInit = {}) =>
+  input.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true, ...init }));
+const pointer = (target: HTMLElement, type: string, clientX: number, init: PointerEventInit = {}) =>
+  target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, button: 0, clientX, ...init }));
+
+describe("createNumberBox", () => {
+  it("names the field by its label, shows the label's mark, and its name as the mark's tooltip", () => {
+    const { input, mark } = box({ mark: { glyph: "var(--icon-text-size)" } });
+    expect(input.getAttribute("aria-label")).toBe("Size");
+    expect(input.value).toBe("40");
+    expect(mark.dataset.tooltip).toBe("Size");
+    expect(mark.getAttribute("aria-hidden")).toBe("true");
+    expect(mark.querySelector<HTMLElement>(".number-box-glyph")?.style.getPropertyValue("--glyph")).toBe(
+      "var(--icon-text-size)",
+    );
+    expect(box({ mark: { letter: "X" } }).mark.textContent).toBe("X");
+  });
+
+  it("applies a typed number on Enter or blur, held to its ends, with the step's decimals", () => {
+    const { input, actions } = box();
+    type(input, "64");
+    key(input, "Enter");
+    expect(actions.change).toHaveBeenLastCalledWith(64);
+    type(input, "9000");
+    input.dispatchEvent(new Event("blur"));
+    expect(actions.change).toHaveBeenLastCalledWith(400);
+
+    const decimal = box({ value: 1.2, min: 0.5, max: 10, step: 0.05 });
+    type(decimal.input, "1.234");
+    key(decimal.input, "Enter");
+    expect(decimal.actions.change).toHaveBeenLastCalledWith(1.23);
+  });
+
+  it("puts the number back and keeps nothing when what was typed isn't a new number", () => {
+    const { input, actions } = box();
+    type(input, "lots");
+    key(input, "Enter");
+    expect(input.value).toBe("40");
+    type(input, "40");
+    key(input, "Enter");
+    type(input, "");
+    input.dispatchEvent(new Event("blur"));
+    expect(input.value).toBe("40");
+    expect(actions.change).not.toHaveBeenCalled();
+    expect(actions.cancel).toHaveBeenCalledTimes(3);
+  });
+
+  it("applies an emptied field as no number when it shows a word for empty", () => {
+    const { input, actions } = box({ empty: "Auto" });
+    expect(input.placeholder).toBe("Auto");
+    type(input, " ");
+    key(input, "Enter");
+    expect(actions.change).toHaveBeenCalledWith(undefined);
+  });
+
+  it("drops what was typed on Escape, and leaves an Escape with nothing typed to the pane", () => {
+    const { input, actions } = box();
+    const outside = vi.fn();
+    document.body.addEventListener("keydown", outside);
+    type(input, "70");
+    key(input, "Escape");
+    expect(input.value).toBe("40");
+    expect(actions.cancel).toHaveBeenCalledTimes(1);
+    expect(outside).not.toHaveBeenCalled();
+    key(input, "Escape");
+    expect(outside).toHaveBeenCalledTimes(1);
+  });
+
+  it("steps with the arrow keys, ten with Shift, drawing each and keeping one number when it's applied", () => {
+    const { input, actions } = box();
+    key(input, "ArrowUp");
+    key(input, "ArrowUp", { shiftKey: true });
+    key(input, "ArrowDown");
+    expect(actions.preview.mock.calls).toEqual([[41], [51], [50]]);
+    expect(input.value).toBe("50");
+    expect(actions.change).not.toHaveBeenCalled();
+    input.dispatchEvent(new Event("blur"));
+    expect(actions.change).toHaveBeenCalledTimes(1);
+    expect(actions.change).toHaveBeenCalledWith(50);
+  });
+
+  it("steps an empty field from the number it starts from", () => {
+    const { input, actions } = box({ value: undefined, empty: "Auto", emptyStart: () => 300 });
+    key(input, "ArrowUp");
+    expect(actions.preview).toHaveBeenCalledWith(301);
+  });
+
+  it("changes the number as its label is dragged sideways, a step every two pixels, and keeps it on release", () => {
+    const { mark, input, actions } = box();
+    pointer(mark, "pointerdown", 100);
+    pointer(mark, "pointermove", 102);
+    expect(actions.preview).not.toHaveBeenCalled();
+    pointer(mark, "pointermove", 120);
+    expect(actions.preview).toHaveBeenLastCalledWith(50);
+    expect(input.value).toBe("50");
+    expect(document.documentElement.classList.contains("resizing-ew")).toBe(true);
+    pointer(mark, "pointermove", 110, { shiftKey: true });
+    expect(actions.preview).toHaveBeenLastCalledWith(90);
+    pointer(mark, "pointermove", 0);
+    expect(actions.preview).toHaveBeenLastCalledWith(1);
+    pointer(mark, "pointerup", 0);
+    expect(actions.change).toHaveBeenCalledTimes(1);
+    expect(actions.change).toHaveBeenCalledWith(1);
+    expect(document.documentElement.classList.contains("resizing-ew")).toBe(false);
+  });
+
+  it("puts the caret in the number on a press that doesn't move, and drops a drag the browser cancels", () => {
+    const { mark, input, actions } = box();
+    pointer(mark, "pointerdown", 100);
+    pointer(mark, "pointermove", 101);
+    pointer(mark, "pointerup", 101);
+    expect(document.activeElement).toBe(input);
+    expect(actions.preview).not.toHaveBeenCalled();
+
+    pointer(mark, "pointerdown", 100);
+    pointer(mark, "pointermove", 140);
+    pointer(mark, "pointercancel", 140);
+    expect(input.value).toBe("40");
+    expect(actions.cancel).toHaveBeenCalledTimes(1);
+    expect(actions.change).not.toHaveBeenCalled();
+  });
+
+  it("takes no drag while disabled", () => {
+    const { mark, input, actions } = box({ disabled: true });
+    expect(input.disabled).toBe(true);
+    pointer(mark, "pointerdown", 100);
+    pointer(mark, "pointermove", 140);
+    pointer(mark, "pointerup", 140);
+    expect(actions.preview).not.toHaveBeenCalled();
+    expect(actions.change).not.toHaveBeenCalled();
+  });
+});
