@@ -7,9 +7,8 @@ name: Release desktop app
 # a staging area: download the installers from it, smoke-test them, edit the
 # notes, then run the "Publish release" workflow (publish.yml) from the tag.
 #
-# The tag must already exist. Normal path: `npm version patch` (its `postversion`
-# hook runs `git push --follow-tags`). Manual re-run of a build: the
-# workflow_dispatch form below, passing an existing tag.
+# Rebuild from the release tag (Use workflow from -> Tags). The signing
+# environment checks the run's ref, so a tag input alone cannot authorize it.
 
 on:
   push:
@@ -18,24 +17,31 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing tag to (re)build into its draft release, e.g. v0.1.7"
+        description: "Choose Tags under Use workflow from, then enter the same tag here, e.g. v0.1.7"
         required: true
 
 permissions:
   contents: write
 
 concurrency:
-  group: release-${{ inputs.tag || github.ref_name }}
+  group: release-${{ github.ref_name }}
   cancel-in-progress: false
 
 jobs:
   create-draft:
-    # A pushed tag releases only from sogma/pragma itself: in a fork or mirror
-    # the build couldn't publish to the feed. The jobs below skip with this one,
-    # and a manual run still builds anywhere.
+    # A fork or mirror cannot publish to the feed. Skip its pushed tags.
     if: github.event_name != 'push' || github.repository == 'sogma/pragma'
     runs-on: ubuntu-latest
     steps:
+      - name: Check the run started from the requested release tag
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          if [[ "$GITHUB_REF_TYPE" != tag || "$TAG" != v* || "$TAG" != "$GITHUB_REF_NAME" ]]; then
+            echo "::error::Choose the matching release tag under Use workflow from -> Tags."
+            exit 1
+          fi
+
       # Pre-create the draft so the platform build jobs below all find it by tag
       # and upload into the same release, instead of racing to create it and
       # leaving duplicate drafts (electron-builder matches an existing draft by
@@ -43,11 +49,15 @@ jobs:
       - name: Create the draft release if it does not exist yet
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ inputs.tag || github.ref_name }}
+          TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "Release $TAG already exists — reusing it."
+          if draft=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft); then
+            if [ "$draft" != true ]; then
+              echo "::error::Cannot rebuild $TAG after publication."
+              exit 1
+            fi
+            echo "Reusing draft $TAG."
           else
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
               --draft --verify-tag --title "$TAG" --generate-notes
@@ -58,12 +68,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest, ubuntu-latest]
+        os: [macos-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.tag || github.ref_name }}
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -84,7 +92,7 @@ jobs:
       # electron-builder finds the draft release by tag and uploads the installer
       # + latest*.yml to it (publish.releaseType: draft in electron-builder.yml).
       - name: Package and upload
-        if: runner.os != 'macOS'
+        if: runner.os == 'Linux'
         run: npm run release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -96,9 +104,7 @@ jobs:
       # CSC_IDENTITY_AUTO_DISCOVERY=false skips signing even with CSC_LINK set,
       # so it stays off this step.
       #
-      # The secrets sit on this step alone: npm ci runs dependencies' install
-      # scripts, and a Windows build signs with CSC_LINK when WIN_CSC_LINK is
-      # unset.
+      # Keep the secrets off dependency install scripts.
       - name: Package, sign, notarize and upload
         if: runner.os == 'macOS'
         env:
@@ -128,11 +134,60 @@ jobs:
           name: installers-${{ matrix.os }}
           path: |
             release/*.dmg
-            release/*.exe
             release/*.AppImage
             release/*.zip
             release/*.yml
           if-no-files-found: warn
+          retention-days: 2
+
+  # Only this job may request an Azure token. The environment admits v* tags.
+  windows:
+    needs: create-draft
+    runs-on: windows-latest
+    environment: windows-signing
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - run: npm ci --ignore-scripts
+
+      - name: Install Azure Artifact Signing
+        run: Install-Module -Name ArtifactSigning -RequiredVersion 0.1.22 -Repository PSGallery -Scope CurrentUser -Force
+
+      - uses: Azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Package, sign, verify and upload
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          AZURE_SIGNING_ACCOUNT_NAME: ${{ vars.AZURE_SIGNING_ACCOUNT_NAME }}
+          AZURE_SIGNING_CERTIFICATE_PROFILE: ${{ vars.AZURE_SIGNING_CERTIFICATE_PROFILE }}
+          AZURE_SIGNING_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          AZURE_SIGNING_PUBLISHER_NAME: ${{ vars.AZURE_SIGNING_PUBLISHER_NAME }}
+        # PowerShell can consume the -- that forwards the signing config to electron-builder.
+        shell: cmd
+        run: npm run release -- --config scripts/windows-release.ts
+
+      # Only retain completed, signed builds if uploading the draft fails.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure() && hashFiles('release/latest.yml') != ''
+        with:
+          name: installers-windows-latest
+          path: |
+            release/*.exe
+            release/*.zip
+            release/latest.yml
           retention-days: 2
 
   # One tarball serves every platform: packed, installed and run here, then
@@ -142,8 +197,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.tag || github.ref_name }}
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -159,7 +212,7 @@ jobs:
       - name: Try out the tarball and attach it to the draft release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ inputs.tag || github.ref_name }}
+          TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
           tarball="dist/sogma-pragma-${TAG#v}.tgz"
@@ -171,13 +224,13 @@ jobs:
           gh release upload "$TAG" "$tarball" --clobber --repo "$GITHUB_REPOSITORY"
 
   summary:
-    needs: [build, npm-package]
+    needs: [build, windows, npm-package]
     runs-on: ubuntu-latest
     steps:
       - name: Link the draft and the publish step
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ inputs.tag || github.ref_name }}
+          TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
           URL=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url --jq .url)

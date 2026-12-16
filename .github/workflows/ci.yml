@@ -32,6 +32,10 @@ jobs:
 
       - run: npm run test:unit
 
+      - name: Test Windows signature checks
+        shell: pwsh
+        run: ./test/scripts/windowsSigning.test.ps1
+
       # Packs the dist/web that npm ci built (the prepare script).
       - run: npm run pack:npm
 

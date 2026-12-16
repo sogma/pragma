@@ -40,7 +40,7 @@ Pragma lets a team standardize how its work gets done. Flows, Classes, and Table
 
 Download the Mac disk image, Windows installer, or Linux AppImage from the [latest release](https://github.com/sogma/pragma/releases/latest).
 
-The Windows installer isn't signed during the beta, so Windows may stop it with "Windows protected your PC". Choose **More info**, then **Run anyway**.
+On Windows, right-click the installer and open **Properties → Digital Signatures** to check the publisher before installing.
 
 ### From npm
 

@@ -22,16 +22,52 @@ on:
 
 permissions:
   contents: write
-  id-token: write
 
+# A rebuild must not replace the installer between verification and publication.
 concurrency:
-  group: publish-${{ github.ref_name }}
+  group: release-${{ github.ref_name }}
   cancel-in-progress: false
 
 jobs:
+  # Read the expected publisher from the signing environment without the
+  # OIDC permission to sign. Draft downloads require access to unpublished assets.
+  verify-windows:
+    runs-on: windows-latest
+    environment: windows-signing
+    outputs:
+      digest: ${{ steps.verify.outputs.digest }}
+      sha512: ${{ steps.verify.outputs.sha512 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+
+      - name: Verify the Windows installer on the draft
+        id: verify
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          AZURE_SIGNING_PUBLISHER_NAME: ${{ vars.AZURE_SIGNING_PUBLISHER_NAME }}
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'windows-installer'
+          gh release download $env:GITHUB_REF_NAME --repo $env:GITHUB_REPOSITORY --pattern '*.exe' --dir $dir
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $files = @(Get-ChildItem -LiteralPath $dir -File -Filter '*.exe')
+          if ($files.Count -ne 1) { throw 'Expected one Windows installer on the draft' }
+          $installer = $files[0].FullName
+          ./scripts/windows-signing.ps1 -Path $installer
+          $sha256 = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+          $sha512 = (Get-FileHash -LiteralPath $installer -Algorithm SHA512).Hash
+          "digest=sha256:$sha256" >> $env:GITHUB_OUTPUT
+          "sha512=$([Convert]::ToBase64String([Convert]::FromHexString($sha512)))" >> $env:GITHUB_OUTPUT
+
   publish:
+    needs: verify-windows
     runs-on: ubuntu-latest
     environment: npm
+    permissions:
+      contents: write
+      id-token: write
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       TAG: ${{ github.ref_name }}
@@ -51,6 +87,9 @@ jobs:
       # auto-update: once the release is published, electron-builder skips
       # an upload still to come with only a warning.
       - name: Verify the draft has its updater metadata and npm tarball
+        env:
+          INSTALLER_DIGEST: ${{ needs.verify-windows.outputs.digest }}
+          INSTALLER_SHA512: ${{ needs.verify-windows.outputs.sha512 }}
         run: |
           set -euo pipefail
           view=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets)
@@ -67,6 +106,19 @@ jobs:
               exit 1
             fi
           done
+
+          # Retrying just this job can reuse a verification from before a rebuild.
+          # Match both GitHub's asset digest and the updater's download checksum.
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern latest.yml --dir "$RUNNER_TEMP"
+          if ! yq -o=json "$RUNNER_TEMP/latest.yml" | jq -e --argjson draft "$view" '
+            .version == env.VERSION and (.files | length) == 1 and
+            .files[0].sha512 == env.INSTALLER_SHA512 and
+            [$draft.assets[] | select(.name | ascii_downcase | endswith(".exe")) | {name, digest}] ==
+              [{name: .files[0].url, digest: env.INSTALLER_DIGEST}]
+          ' >/dev/null; then
+            echo "::error::Draft installer or latest.yml does not match the verified Windows build for $TAG"
+            exit 1
+          fi
 
       - name: Check the tarball is this version of the package
         run: |
