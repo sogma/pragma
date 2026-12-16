@@ -1,7 +1,6 @@
-// A canvas layer's Effects section, under its settings in the Layers tab: a
-// stroke, an inner and an outer glow and a shadow, one of each. An effect is listed once added from the
-// section's +; its switch draws it and shows its fields, and its trash
-// removes it.
+// A canvas layer's effects: a stroke, an inner and an outer glow and a
+// shadow, one of each. Each is listed under its layer in the Layers tab, and
+// the one selected there shows its fields in place of the layer's settings.
 import type {
   LayerEffects,
   LayerGlow,
@@ -10,17 +9,48 @@ import type {
   StrokePosition,
 } from "../../src/protocol/canvasFile.ts";
 import { openColorPicker } from "./colorPicker.ts";
-import { el, iconButton } from "./dom.ts";
-import type { PickerMenus } from "./picker.ts";
+import { el } from "./dom.ts";
 import { createSegmented, type SegmentedOption } from "./segmented.ts";
 import { createSliderField, type SliderField, type SliderFieldOptions } from "./sliderField.ts";
-import { createSwitch } from "./toggleRow.ts";
 
-/** What an effect added from the + starts as. */
+export type EffectKey = keyof LayerEffects;
+
+/** Each effect in the order the list and the add menu show it. */
+export const EFFECT_ORDER: readonly EffectKey[] = ["stroke", "innerGlow", "outerGlow", "shadow"];
+
+export const EFFECT_NAMES: Record<EffectKey, string> = {
+  stroke: "Stroke",
+  innerGlow: "Inner glow",
+  outerGlow: "Outer glow",
+  shadow: "Shadow",
+};
+
+/** What an effect added from the menu starts as. */
 export const NEW_STROKE: LayerStroke = { width: 3, color: "#000000", position: "outside" };
 export const NEW_SHADOW: LayerShadow = { angle: 90, distance: 4, blur: 6, color: "#000000", opacity: 0.5 };
 export const NEW_INNER_GLOW: LayerGlow = { size: 6, spread: 0, color: "#ffe680", opacity: 0.75 };
 export const NEW_OUTER_GLOW: LayerGlow = { size: 10, spread: 0, color: "#ffe680", opacity: 0.75 };
+const NEW_EFFECTS: Required<LayerEffects> = {
+  stroke: NEW_STROKE,
+  innerGlow: NEW_INNER_GLOW,
+  outerGlow: NEW_OUTER_GLOW,
+  shadow: NEW_SHADOW,
+};
+
+/** The add menu's rows: each effect, unavailable once the layer has it. */
+export function addEffectItems(effects: () => LayerEffects, add: (key: EffectKey, effect: LayerEffects) => void) {
+  return EFFECT_ORDER.map((key) => ({
+    label: EFFECT_NAMES[key],
+    disabled: () => effects()[key] !== undefined,
+    run: () => add(key, { [key]: { ...NEW_EFFECTS[key] } }),
+  }));
+}
+
+/** The names of `keys`, joined for a sentence: "Stroke and Shadow". */
+export function effectList(keys: readonly EffectKey[]): string {
+  const names = keys.map((key) => EFFECT_NAMES[key]);
+  return names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : (names[0] ?? "");
+}
 
 const POSITIONS: SegmentedOption<StrokePosition>[] = [
   { value: "outside", label: "Outside", className: "canvas-stroke-outside" },
@@ -28,13 +58,10 @@ const POSITIONS: SegmentedOption<StrokePosition>[] = [
   { value: "inside", label: "Inside", className: "canvas-stroke-inside" },
 ];
 
-export interface EffectsOptions {
-  contextMenu: PickerMenus;
+export interface EffectFieldsOptions {
   /** The widest stroke, largest blur and glow and farthest shadow the file
    * takes. */
   limits: { strokeWidth: number; blur: number; distance: number; glow: number };
-  /** Whether the section shows its effects, held across layers. */
-  open: { get(): boolean; set(open: boolean): void };
   /** Draw the layer with these effects, keep nothing. */
   preview(effects: LayerEffects): void;
   /** Keep these effects. */
@@ -43,68 +70,24 @@ export interface EffectsOptions {
   cancel(): void;
 }
 
-export interface EffectsSection {
+export interface EffectFields {
   element: HTMLElement;
-  /** Shows a layer's effects, the fields keeping their focus and typing;
-   * undefined hides the section, for what takes none. */
-  show(layer: LayerEffects | undefined, editable: boolean): void;
+  /** Shows one of a layer's effects, the fields keeping their focus and
+   * typing. */
+  show(key: EffectKey, layer: LayerEffects, editable: boolean): void;
   dispose(): void;
 }
 
-export function createEffectsSection(options: EffectsOptions): EffectsSection {
+export function createEffectFields(options: EffectFieldsOptions): EffectFields {
   const { limits } = options;
   let effects: LayerEffects = {};
-  let editable = false;
   const preview = (next: LayerEffects) => options.preview({ ...effects, ...next });
   const change = (next: LayerEffects) => options.change({ ...effects, ...next });
   const stroked = (next: Partial<LayerStroke>): LayerEffects =>
     effects.stroke ? { stroke: { ...effects.stroke, ...next } } : {};
   const shadowed = (next: Partial<LayerShadow>): LayerEffects =>
     effects.shadow ? { shadow: { ...effects.shadow, ...next } } : {};
-
-  const element = el("div", "canvas-effects");
-  const head = el("div", "canvas-effects-head");
-  const toggle = el("button", "canvas-section-toggle");
-  toggle.type = "button";
-  toggle.append(el("span", "disclosure"), el("span", "section-label", "Effects"));
-  toggle.addEventListener("click", () => {
-    options.open.set(!options.open.get());
-    applyOpen();
-  });
-  const add = iconButton("canvas-effects-add", "Add an effect", "Add an effect");
-  add.setAttribute("aria-haspopup", "menu");
-  add.append(el("span", "canvas-layers-add-glyph"));
-  add.addEventListener("click", () => {
-    if (options.contextMenu.isOpen(add)) {
-      options.contextMenu.close();
-      return;
-    }
-    const added = (next: LayerEffects) => {
-      options.open.set(true);
-      change(next);
-    };
-    options.contextMenu.open({
-      anchor: add,
-      ariaLabel: "Add an effect",
-      items: [
-        { label: "Stroke", disabled: () => !!effects.stroke, run: () => added({ stroke: { ...NEW_STROKE } }) },
-        {
-          label: "Inner glow",
-          disabled: () => !!effects.innerGlow,
-          run: () => added({ innerGlow: { ...NEW_INNER_GLOW } }),
-        },
-        {
-          label: "Outer glow",
-          disabled: () => !!effects.outerGlow,
-          run: () => added({ outerGlow: { ...NEW_OUTER_GLOW } }),
-        },
-        { label: "Shadow", disabled: () => !!effects.shadow, run: () => added({ shadow: { ...NEW_SHADOW } }) },
-      ],
-    });
-  });
-  head.append(toggle, add);
-  const body = el("div", "canvas-effects-body");
-  element.append(head, body);
+  const element = el("div", "canvas-effect-panel");
 
   const slider = (shape: Omit<SliderFieldOptions, "look">, set: (value: number) => LayerEffects): SliderField => {
     const field = createSliderField({ ...shape, look: "boxed" });
@@ -115,13 +98,10 @@ export function createEffectsSection(options: EffectsOptions): EffectsSection {
     });
     return field;
   };
+  const grid = (kind: string) => el("div", `canvas-effect-fields canvas-effect-${kind}`);
 
   // The stroke: its color, width and where it lies against the edge.
-  const stroke = effectRow(
-    "Stroke",
-    () => change({ stroke: undefined }),
-    (on) => change(stroked({ hidden: !on })),
-  );
+  const stroke = grid("stroke");
   const strokeColor = swatch(
     "Stroke color",
     () => effects.stroke?.color,
@@ -142,20 +122,17 @@ export function createEffectsSection(options: EffectsOptions): EffectsSection {
   strokeWidth.element.classList.add("canvas-effect-rightward");
   const position = createSegmented("Stroke position", POSITIONS, (value) => change(stroked({ position: value })));
   position.setCompact(true);
-  stroke.fields.classList.add("canvas-effect-stroke");
-  stroke.fields.append(strokeColor.element, strokeWidth.element, position.element);
+  stroke.append(strokeColor.element, strokeWidth.element, position.element);
 
   // A glow: its color, opacity and size, then its spread.
-  const glowRow = (key: "innerGlow" | "outerGlow", name: string, fresh: LayerGlow) => {
+  const glowFields = (key: "innerGlow" | "outerGlow") => {
+    const name = EFFECT_NAMES[key];
+    const fresh = NEW_EFFECTS[key];
     const glowed = (next: Partial<LayerGlow>): LayerEffects => {
       const was = effects[key];
       return was ? { [key]: { ...was, ...next } } : {};
     };
-    const row = effectRow(
-      name,
-      () => change({ [key]: undefined }),
-      (on) => change(glowed({ hidden: !on })),
-    );
+    const fields = grid("glow");
     const color = swatch(
       `${name} color`,
       () => effects[key]?.color,
@@ -189,36 +166,28 @@ export function createEffectsSection(options: EffectsOptions): EffectsSection {
       (value) => glowed({ spread: value }),
     );
     spread.element.classList.add("canvas-effect-rightward");
-    row.fields.classList.add("canvas-effect-glow");
-    row.fields.append(color.element, glowOpacity.element, size.element, el("span"), spread.element);
-    const fields = [glowOpacity, size, spread];
+    fields.append(color.element, glowOpacity.element, size.element, el("span"), spread.element);
     return {
-      element: row.element,
-      fields,
-      show(glow: LayerGlow | undefined, canEdit: boolean) {
-        row.show(glow, canEdit);
-        if (!glow) return;
-        color.show(glow.color, canEdit);
+      element: fields,
+      sliders: [glowOpacity, size, spread],
+      show(glow: LayerGlow, editable: boolean) {
+        color.show(glow.color, editable);
         for (const [field, value] of [
           [glowOpacity, Math.round(glow.opacity * 100)],
           [size, glow.size],
           [spread, glow.spread],
         ] as const) {
           field.show(value);
-          field.setDisabled(!canEdit);
+          field.setDisabled(!editable);
         }
       },
     };
   };
-  const innerGlow = glowRow("innerGlow", "Inner glow", NEW_INNER_GLOW);
-  const outerGlow = glowRow("outerGlow", "Outer glow", NEW_OUTER_GLOW);
+  const innerGlow = glowFields("innerGlow");
+  const outerGlow = glowFields("outerGlow");
 
   // The shadow: its color, opacity and blur, then where it falls.
-  const shadow = effectRow(
-    "Shadow",
-    () => change({ shadow: undefined }),
-    (on) => change(shadowed({ hidden: !on })),
-  );
+  const shadow = grid("shadow");
   const shadowColor = swatch(
     "Shadow color",
     () => effects.shadow?.color,
@@ -271,40 +240,36 @@ export function createEffectsSection(options: EffectsOptions): EffectsSection {
     },
     (value) => shadowed({ distance: value }),
   );
-  shadow.fields.classList.add("canvas-effect-shadow");
-  shadow.fields.append(shadowColor.element, opacity.element, blur.element, el("span"), angle.element, distance.element);
+  shadow.append(shadowColor.element, opacity.element, blur.element, el("span"), angle.element, distance.element);
 
-  body.append(stroke.element, innerGlow.element, outerGlow.element, shadow.element);
-
-  function applyOpen(): void {
-    toggle.setAttribute("aria-expanded", String(options.open.get()));
-    body.hidden = !options.open.get() || !Object.values(effects).some(Boolean);
-  }
+  const grids: Record<EffectKey, HTMLElement> = {
+    stroke,
+    innerGlow: innerGlow.element,
+    outerGlow: outerGlow.element,
+    shadow,
+  };
+  element.append(stroke, innerGlow.element, outerGlow.element, shadow);
 
   return {
     element,
-    show(layer, canEdit) {
-      element.hidden = layer === undefined;
+    show(key, layer, editable) {
       effects = {
-        stroke: layer?.stroke,
-        innerGlow: layer?.innerGlow,
-        outerGlow: layer?.outerGlow,
-        shadow: layer?.shadow,
+        stroke: layer.stroke,
+        innerGlow: layer.innerGlow,
+        outerGlow: layer.outerGlow,
+        shadow: layer.shadow,
       };
-      editable = canEdit;
-      add.disabled = !editable;
-      stroke.show(effects.stroke, editable);
-      innerGlow.show(effects.innerGlow, editable);
-      outerGlow.show(effects.outerGlow, editable);
-      shadow.show(effects.shadow, editable);
-      if (effects.stroke) {
+      for (const each of EFFECT_ORDER) grids[each].hidden = each !== key;
+      if (key === "stroke" && effects.stroke) {
         strokeColor.show(effects.stroke.color, editable);
         strokeWidth.show(effects.stroke.width);
         strokeWidth.setDisabled(!editable);
         position.select(effects.stroke.position);
         for (const button of position.element.querySelectorAll("button")) button.disabled = !editable;
       }
-      if (effects.shadow) {
+      if (key === "innerGlow" && effects.innerGlow) innerGlow.show(effects.innerGlow, editable);
+      if (key === "outerGlow" && effects.outerGlow) outerGlow.show(effects.outerGlow, editable);
+      if (key === "shadow" && effects.shadow) {
         shadowColor.show(effects.shadow.color, editable);
         for (const [field, value] of [
           [opacity, Math.round(effects.shadow.opacity * 100)],
@@ -316,37 +281,11 @@ export function createEffectsSection(options: EffectsOptions): EffectsSection {
           field.setDisabled(!editable);
         }
       }
-      applyOpen();
     },
     dispose() {
-      for (const field of [strokeWidth, opacity, blur, angle, distance, ...innerGlow.fields, ...outerGlow.fields]) {
+      for (const field of [strokeWidth, opacity, blur, angle, distance, ...innerGlow.sliders, ...outerGlow.sliders]) {
         field.dispose();
       }
-    },
-  };
-}
-
-// An effect's row, its name, trash and switch, over its fields, which show
-// while it is switched on.
-function effectRow(name: string, remove: () => void, switched: (on: boolean) => void) {
-  const element = el("div", "canvas-effect");
-  const row = el("div", "canvas-effect-row");
-  const trash = iconButton("canvas-effect-remove", `Remove the ${name.toLowerCase()}`, "Remove");
-  trash.append(el("span", "canvas-effect-remove-glyph"));
-  trash.addEventListener("click", remove);
-  const toggle = createSwitch(name, false, switched);
-  row.append(el("span", "canvas-effect-name", name), trash, toggle);
-  const fields = el("div", "canvas-effect-fields");
-  element.append(row, fields);
-  return {
-    element,
-    fields,
-    show(effect: { hidden?: boolean } | undefined, editable: boolean) {
-      element.hidden = effect === undefined;
-      toggle.setAttribute("aria-checked", String(effect !== undefined && !effect.hidden));
-      toggle.disabled = !editable;
-      trash.disabled = !editable;
-      fields.hidden = effect === undefined || effect.hidden === true;
     },
   };
 }

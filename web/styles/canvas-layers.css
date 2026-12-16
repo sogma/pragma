@@ -7,7 +7,7 @@
 }
 
 .canvas-layers-head,
-.canvas-effects-head {
+.canvas-layer-settings-head {
   display: flex;
   align-items: center;
   gap: 2px;
@@ -45,7 +45,7 @@
 }
 
 .canvas-layers-add,
-.canvas-effects-add {
+.canvas-effect-remove {
   width: 24px;
   height: 24px;
   display: grid;

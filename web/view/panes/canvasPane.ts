@@ -26,6 +26,7 @@ import type {
   CanvasLayer,
   CanvasLutLayer,
   CanvasTextLayer,
+  LayerEffects,
   ParsedCanvas,
   TextAlign,
 } from "../../../src/protocol/canvasFile.ts";
@@ -69,7 +70,15 @@ import { draggedPathInFlight, isEntryDrop, isReadOnlyTab, readDraggedPath, strip
 import { onPresetsChanged, pragmaSizes } from "../../core/presets.ts";
 import { pathNames, writePathFrom } from "../../core/spaceTree.ts";
 import { scopeOfTab } from "../../core/tabContext.ts";
-import { createEffectsSection, type EffectsSection } from "../../lib/canvasEffects.ts";
+import {
+  addEffectItems,
+  createEffectFields,
+  EFFECT_NAMES,
+  EFFECT_ORDER,
+  type EffectFields,
+  type EffectKey,
+  effectList,
+} from "../../lib/canvasEffects.ts";
 import { clampCanvasSide, MAX_CANVAS_SIDE } from "../../lib/canvasSides.ts";
 import { openColorPicker } from "../../lib/colorPicker.ts";
 import { appendMetaRow, createInspectorSection, el, formatDimensions, iconButton, takesTyping } from "../../lib/dom.ts";
@@ -128,7 +137,7 @@ const MAX_ZOOM = 32;
 const FIT_MARGIN = 32;
 
 // Which of the Layers tab's sections are open, held across canvases.
-const sections = { list: true, settings: true, effects: true };
+const sections = { list: true, settings: true };
 
 // How far each group's layers sit in from it in the list.
 const INDENT = 14;
@@ -149,7 +158,7 @@ type LayerChange = Partial<
   Partial<Pick<CanvasTextLayer, "text" | "font" | "fontFamily" | "size" | "lineHeight" | "color" | "align">> &
   Partial<Pick<CanvasFilterLayer, "amount">> &
   Partial<Pick<CanvasLutLayer, "lut">> &
-  Partial<Pick<CanvasImageLayer, "stroke" | "shadow">> & {
+  LayerEffects & {
     isolation?: CanvasGroup["isolation"];
   };
 
@@ -203,6 +212,10 @@ const MAX_TEXT_SIZE = 4000;
 const MAX_LINE_HEIGHT = 10;
 
 const pathKey = (at: LayerPath) => at.join(".");
+// A layer's row and its effects' rows in the list, told apart by their
+// effect.
+const ROWS = ".canvas-layer-row, .canvas-layer-effect";
+const rowKey = (row: HTMLElement) => `${row.dataset.path ?? ""}/${row.dataset.effect ?? ""}`;
 const parsePath = (key: string): LayerPath => key.split(".").map(Number);
 
 // A group folded in the list carries this mark. An edit's copies spread it
@@ -215,11 +228,24 @@ function setFolded(group: CanvasGroup, folded: boolean): void {
   else delete (group as Foldable)[FOLDED];
 }
 
-// Folds each group in `to` as the group in the same place in `from` is.
+// A layer whose effects are folded away in the list carries this mark, as a
+// folded group carries its own.
+const FX_FOLDED = Symbol("fx folded");
+type FxFoldable = CanvasLayer & { [FX_FOLDED]?: true };
+const isFxFolded = (layer: CanvasLayer) => (layer as FxFoldable)[FX_FOLDED] === true;
+function setFxFolded(layer: CanvasLayer, folded: boolean): void {
+  if (folded) (layer as FxFoldable)[FX_FOLDED] = true;
+  else delete (layer as FxFoldable)[FX_FOLDED];
+}
+
+// Folds each group, and each layer's effects, in `to` as the layer in the
+// same place in `from` is.
 function carryFolds(from: readonly CanvasLayer[], to: readonly CanvasLayer[]): void {
   to.forEach((layer, index) => {
     const was = from[index];
-    if (layer.kind !== "group" || was?.kind !== "group") return;
+    if (!was) return;
+    setFxFolded(layer, isFxFolded(was));
+    if (layer.kind !== "group" || was.kind !== "group") return;
     setFolded(layer, isFolded(was));
     carryFolds(was.layers, layer.layers);
   });
@@ -482,6 +508,9 @@ export function createCanvasPane(
   let families: Promise<string[]> | undefined;
   let installed: Set<string> | undefined;
   let selected: LayerPath | undefined;
+  // The effect selected in the list, which counts while its layer is the
+  // one selected and still has it.
+  let selectedEffect: { at: LayerPath; key: EffectKey } | undefined;
   // The text layer being typed in on the stage, and its element.
   let editing: { at: LayerPath; item: HTMLElement } | undefined;
   // The settings section shows the canvas's own, not a layer's.
@@ -937,6 +966,14 @@ export function createCanvasPane(
     return selected && layerAtPath(layers, selected);
   }
 
+  function currentEffect(): EffectKey | undefined {
+    const layer = selectedLayer();
+    if (!selectedEffect || !layer || layer.kind === "adjustment" || !samePath(selectedEffect.at, selected)) {
+      return undefined;
+    }
+    return layer[selectedEffect.key] ? selectedEffect.key : undefined;
+  }
+
   // The image and text layers drawn, in groups that are shown too, top
   // first.
   function drawnNodes(): (LayerNode & { layer: CanvasImageLayer | CanvasTextLayer })[] {
@@ -1374,7 +1411,9 @@ export function createCanvasPane(
   function keyEdit(edit: CanvasKeyEdit): void {
     if (!canKeyEdit(edit)) return;
     if (edit === "delete") {
-      if (selected) deleteLayer(selected);
+      const effect = currentEffect();
+      if (selected && effect) removeEffect(selected, effect);
+      else if (selected) deleteLayer(selected);
       return;
     }
     const step = edit === "undo" ? history.undo(shownNow()) : history.redo(shownNow());
@@ -1441,10 +1480,14 @@ export function createCanvasPane(
     if (fitted) fitCanvas();
   }
 
-  // Selecting a layer opens the groups it sits in.
-  function select(at: LayerPath | undefined): void {
+  // Selecting a layer opens the groups it sits in; selecting one of its
+  // effects opens its effects too.
+  function select(at: LayerPath | undefined, effect?: EffectKey): void {
     openGroupsTo(at);
+    const layer = at && layerAtPath(layers, at);
+    if (layer && effect) setFxFolded(layer, false);
     selected = at;
+    selectedEffect = at && effect ? { at, key: effect } : undefined;
     showingCanvas = false;
     drawList();
     drawSettings();
@@ -1659,7 +1702,10 @@ export function createCanvasPane(
   const addButton = iconButton("canvas-layers-add", "Add a layer", "Add a layer");
   addButton.setAttribute("aria-haspopup", "menu");
   addButton.append(el("span", "canvas-layers-add-glyph"));
-  head.append(listToggle, addButton);
+  const fxAddButton = iconButton("canvas-layers-fx", "Add an effect", "Add an effect");
+  fxAddButton.setAttribute("aria-haspopup", "menu");
+  fxAddButton.textContent = "fx";
+  head.append(listToggle, fxAddButton, addButton);
   // The selected layer's Blend and Opacity, above the rows, whatever its
   // kind; the settings below hold only what its kind has.
   const strip = el("div", "canvas-layer-strip");
@@ -1679,8 +1725,16 @@ export function createCanvasPane(
   const settings = el("div", "canvas-layer-settings");
   const settingsToggle = sectionToggle("Layer", "settings");
   const settingsHeading = settingsToggle.lastElementChild as HTMLElement;
+  const settingsHead = el("div", "canvas-layer-settings-head");
+  const removeEffectButton = iconButton("canvas-effect-remove", "Remove the effect", "Remove");
+  removeEffectButton.append(el("span", "canvas-effect-remove-glyph"));
+  removeEffectButton.addEventListener("click", () => {
+    const effect = currentEffect();
+    if (selected && effect) removeEffect(selected, effect);
+  });
+  settingsHead.append(settingsToggle, removeEffectButton);
   const settingsBody = el("div", "canvas-layer-settings-body");
-  settings.append(settingsToggle, settingsBody);
+  settings.append(settingsHead, settingsBody);
   layersPart.append(head, strip, listWrap, settings);
 
   function sectionToggle(label: string, which: keyof typeof sections): HTMLButtonElement {
@@ -1724,6 +1778,40 @@ export function createCanvasPane(
     });
   });
 
+  // The selected layer, when it takes effects.
+  function effectsTarget(): { at: LayerPath; layer: CanvasImageLayer | CanvasTextLayer | CanvasGroup } | undefined {
+    const layer = showingCanvas ? undefined : selectedLayer();
+    return selected && layer && layer.kind !== "adjustment" ? { at: selected, layer } : undefined;
+  }
+
+  // An effect added opens selected, its fields in place of the layer's.
+  fxAddButton.addEventListener("click", () => {
+    const target = effectsTarget();
+    if (!target) return;
+    if (deps.contextMenu.isOpen(fxAddButton)) {
+      deps.contextMenu.close();
+      return;
+    }
+    deps.contextMenu.open({
+      anchor: fxAddButton,
+      ariaLabel: `Add an effect to ${target.layer.name}`,
+      items: addEffectItems(
+        () => target.layer,
+        (key, effect) => {
+          setFxFolded(target.layer, false);
+          selectedEffect = { at: target.at, key };
+          changeLayer(target.at, effect);
+          select(target.at, key);
+        },
+      ),
+    });
+  });
+
+  function removeEffect(at: LayerPath, key: EffectKey): void {
+    changeLayer(at, { [key]: undefined });
+    select(at);
+  }
+
   function detailOf(layer: CanvasLayer): string {
     if (isImage(layer) && !imageOf(layer)) return "Missing";
     if (layer.kind === "text" && layer.font !== undefined && !fontOf(layer)) return "Missing font";
@@ -1738,20 +1826,53 @@ export function createCanvasPane(
       .join(" · ");
   }
 
-  // A row's mark for the effects its layer draws, named in its tooltip.
-  function fxMark(layer: CanvasLayer): HTMLElement[] {
-    if (layer.kind === "adjustment" || !format) return [];
-    const shown = format.shownEffects(layer);
-    if (!shown) return [];
-    const mark = el("span", "canvas-layer-fx", "fx");
-    const names = [
-      shown.stroke && "Stroke",
-      shown.innerGlow && "Inner glow",
-      shown.outerGlow && "Outer glow",
-      shown.shadow && "Shadow",
-    ].filter((name): name is string => Boolean(name));
-    mark.dataset.tooltip = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : (names[0] ?? "");
-    return [mark];
+  // A row's fx, which folds the effects listed under it and names them;
+  // faint while none of them draws.
+  function fxButton(at: LayerPath, layer: CanvasLayer): HTMLElement[] {
+    const keys = effectsOf(layer);
+    if (!keys.length || !format) return [];
+    const open = !isFxFolded(layer);
+    const button = iconButton("canvas-layer-fx", `${open ? "Hide" : "Show"} the effects of ${layer.name}`);
+    button.dataset.tooltip = effectList(keys);
+    button.setAttribute("aria-expanded", String(open));
+    button.classList.toggle("off", layer.kind === "adjustment" || !format.shownEffects(layer));
+    button.append("fx", el("span", "canvas-layer-fx-glyph"));
+    button.addEventListener("click", () => foldFx(at, layer, open));
+    return [button];
+  }
+
+  function effectsOf(layer: CanvasLayer): EffectKey[] {
+    return layer.kind === "adjustment" ? [] : EFFECT_ORDER.filter((key) => layer[key] !== undefined);
+  }
+
+  // Folding a layer's effects with one of them selected selects the layer.
+  function foldFx(at: LayerPath, layer: CanvasLayer, folded: boolean): void {
+    setFxFolded(layer, folded);
+    if (folded && currentEffect() && samePath(at, selected)) select(at);
+    else drawList();
+  }
+
+  // An effect's row under its layer's, its eye showing or hiding it alone.
+  function effectRow(at: LayerPath, depth: number, layer: CanvasLayer, key: EffectKey): HTMLElement {
+    const effect = layer.kind === "adjustment" ? undefined : layer[key];
+    const row = el("div", "canvas-layer-effect");
+    row.setAttribute("role", "treeitem");
+    row.setAttribute("aria-level", String(depth + 2));
+    row.setAttribute("aria-selected", String(samePath(at, selected) && currentEffect() === key));
+    row.dataset.path = pathKey(at);
+    row.dataset.effect = key;
+    row.style.setProperty("--indent", `${depth * INDENT}px`);
+    row.classList.toggle("concealed", effect?.hidden === true);
+    row.classList.toggle("muted", layer.hidden === true);
+    const name = EFFECT_NAMES[key];
+    const eye = iconButton("canvas-layer-eye", `${effect?.hidden ? "Show" : "Hide"} the ${name.toLowerCase()}`);
+    eye.append(el("span", "canvas-layer-eye-glyph"));
+    eye.disabled = !canEdit();
+    eye.addEventListener("click", () => {
+      if (effect) changeLayer(at, { [key]: { ...effect, hidden: !effect.hidden } });
+    });
+    row.append(el("span", `canvas-layer-effect-glyph ${key}`), el("span", "canvas-layer-effect-name", name), eye);
+    return row;
   }
 
   // The layer whose name is being typed in its row.
@@ -1864,21 +1985,33 @@ export function createCanvasPane(
     return thumb;
   }
 
+  // The rows the list shows, in order: each layer, then its effects while
+  // they are unfolded.
+  function shownRows(): { node: LayerNode; effect?: EffectKey }[] {
+    return layerNodes(layers, isFolded).flatMap((node) => [
+      { node },
+      ...(isFxFolded(node.layer) ? [] : effectsOf(node.layer).map((effect) => ({ node, effect }))),
+    ]);
+  }
+
   // A row's eye or fold button keeps the keyboard across the redraw its
   // click makes, the new row's taking it: left on the page, Undo wouldn't
   // reach the canvas.
   function drawList(): void {
     const focused = document.activeElement;
-    const button = ["canvas-layer-eye", "canvas-layer-fold"].find((name) => focused?.classList.contains(name));
-    const held = button && list.contains(focused) ? focused?.closest<HTMLElement>(".canvas-layer-row") : undefined;
+    const button = ["canvas-layer-eye", "canvas-layer-fold", "canvas-layer-fx"].find((name) =>
+      focused?.classList.contains(name),
+    );
+    const held = button && list.contains(focused) ? focused?.closest<HTMLElement>(ROWS) : undefined;
     const { width, height } = canvasSize();
     list.style.setProperty("--canvas-ratio", width && height ? String(width / height) : "1");
     list.replaceChildren(
-      ...layerNodes(layers, isFolded).map(({ layer, path: at, depth }) => {
+      ...shownRows().map(({ node: { layer, path: at, depth }, effect }) => {
+        if (effect) return effectRow(at, depth, layer, effect);
         const row = el("div", "canvas-layer-row");
         row.setAttribute("role", "treeitem");
         row.setAttribute("aria-level", String(depth + 1));
-        row.setAttribute("aria-selected", String(samePath(at, selected)));
+        row.setAttribute("aria-selected", String(samePath(at, selected) && !currentEffect()));
         row.dataset.path = pathKey(at);
         row.style.setProperty("--indent", `${depth * INDENT}px`);
         row.classList.toggle("concealed", layer.hidden === true);
@@ -1893,7 +2026,7 @@ export function createCanvasPane(
           layer.kind === "group" ? foldButton(at, layer) : el("span", "canvas-layer-fold"),
           thumbOf(layer),
           samePath(at, renaming) ? nameField(at, layer) : el("span", "canvas-layer-name", layer.name),
-          ...fxMark(layer),
+          ...fxButton(at, layer),
           el("span", "canvas-layer-detail", detailOf(layer)),
           eyeButton(at, layer),
         );
@@ -1902,10 +2035,9 @@ export function createCanvasPane(
     );
     layersPart.toggleAttribute("data-empty", !parsed);
     addButton.disabled = !canEdit();
-    if (held?.dataset.path === undefined) return;
-    const row = [...list.querySelectorAll<HTMLElement>(".canvas-layer-row")].find(
-      (each) => each.dataset.path === held.dataset.path,
-    );
+    fxAddButton.disabled = !canEdit() || !effectsTarget();
+    if (!held) return;
+    const row = [...list.querySelectorAll<HTMLElement>(ROWS)].find((each) => rowKey(each) === rowKey(held));
     (row?.querySelector<HTMLElement>(`.${button}`) ?? list).focus({ preventScroll: true });
   }
 
@@ -1915,8 +2047,16 @@ export function createCanvasPane(
   // selects. Both land only on the layers the press began on: once another
   // canvas opens or a change comes in, its paths name other layers.
   list.addEventListener("pointerdown", (event) => {
-    const row = (event.target as Element).closest<HTMLElement>(".canvas-layer-row");
-    if (!row || event.button !== 0 || (event.target as Element).closest("button, input")) return;
+    const target = event.target as Element;
+    const effectRow = target.closest<HTMLElement>(".canvas-layer-effect");
+    if (effectRow && event.button === 0 && !target.closest("button")) {
+      event.preventDefault();
+      list.focus();
+      select(rowPath(effectRow), effectRow.dataset.effect as EffectKey);
+      return;
+    }
+    const row = target.closest<HTMLElement>(".canvas-layer-row");
+    if (!row || event.button !== 0 || target.closest("button, input")) return;
     const from = rowPath(row);
     const startY = event.clientY;
     const opened = path;
@@ -2040,10 +2180,16 @@ export function createCanvasPane(
     startRename(at);
   }
 
-  // Up and Down step through the rows shown; Left folds a group or steps
-  // out to the one holding the layer, Right opens a group or steps into it.
+  // Up and Down step through the rows shown, effects' too; Left folds a
+  // group or steps out to the one holding the layer, or from an effect to its
+  // layer, Right opens a group or steps into it.
   list.addEventListener("keydown", (event) => {
     const layer = selectedLayer();
+    if (event.key === "ArrowLeft" && selected && currentEffect()) {
+      event.preventDefault();
+      select(selected);
+      return;
+    }
     if (event.key === "F2" && selected && layer) {
       event.preventDefault();
       startRename(selected);
@@ -2058,13 +2204,15 @@ export function createCanvasPane(
       return;
     }
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-    const nodes = layerNodes(layers, isFolded);
-    if (nodes.length === 0) return;
+    const rows = shownRows();
+    if (rows.length === 0) return;
     event.preventDefault();
     const step = event.key === "ArrowDown" ? 1 : -1;
-    const current = nodes.findIndex((node) => samePath(node.path, selected));
-    const next = current === -1 ? (step > 0 ? 0 : nodes.length - 1) : current + step;
-    select(nodes[Math.max(0, Math.min(nodes.length - 1, next))].path);
+    const effect = currentEffect();
+    const current = rows.findIndex((row) => samePath(row.node.path, selected) && row.effect === effect);
+    const next = current === -1 ? (step > 0 ? 0 : rows.length - 1) : current + step;
+    const row = rows[Math.max(0, Math.min(rows.length - 1, next))];
+    select(row.node.path, row.effect);
   });
 
   // ---- The selected layer's settings ----
@@ -2677,38 +2825,13 @@ export function createCanvasPane(
     return parts;
   }
 
-  // The selected layer's Effects section, under its settings, built anew
-  // for each layer selected as its text settings are.
-  let effectsPanel: { at: LayerPath; section: EffectsSection } | undefined;
+  // The selected effect's fields, built anew for each layer selected as its
+  // text settings are.
+  let effectPanel: { at: LayerPath; fields: EffectFields } | undefined;
 
-  function drawEffects(): void {
-    if (!format) return;
-    const layer = showingCanvas || !parsed ? undefined : selectedLayer();
-    const takes = layer && layer.kind !== "adjustment" ? layer : undefined;
-    const at = selected;
-    if (takes && at && !(effectsPanel && samePath(effectsPanel.at, at))) {
-      const section = effectsSection(at, format.EFFECT_LIMITS);
-      if (effectsPanel) {
-        effectsPanel.section.element.replaceWith(section.element);
-        effectsPanel.section.dispose();
-      } else {
-        layersPart.append(section.element);
-      }
-      effectsPanel = { at, section };
-    }
-    effectsPanel?.section.show(takes, canEdit());
-  }
-
-  function effectsSection(at: LayerPath, limits: CanvasFormat["EFFECT_LIMITS"]): EffectsSection {
-    return createEffectsSection({
-      contextMenu: deps.contextMenu,
+  function effectFields(at: LayerPath, limits: CanvasFormat["EFFECT_LIMITS"]): EffectFields {
+    return createEffectFields({
       limits,
-      open: {
-        get: () => sections.effects,
-        set: (open) => {
-          sections.effects = open;
-        },
-      },
       preview: (effects) => {
         const layer = layerAtPath(layers, at);
         if (layer && layer.kind !== "adjustment") drawStage(replaceAt(layers, at, { ...layer, ...effects }));
@@ -2871,16 +2994,33 @@ export function createCanvasPane(
 
   function drawSettings(): void {
     drawStrip();
-    drawEffects();
     const layer = selectedLayer();
     if (!parsed) {
       settings.hidden = true;
       return;
     }
     settings.hidden = false;
-    if (textPanel && (showingCanvas || layer?.kind !== "text" || !samePath(textPanel.at, selected))) {
+    const effect = showingCanvas ? undefined : currentEffect();
+    removeEffectButton.hidden = !effect;
+    removeEffectButton.disabled = !canEdit();
+    if (textPanel && (showingCanvas || effect || layer?.kind !== "text" || !samePath(textPanel.at, selected))) {
       textPanel.dispose();
       textPanel = undefined;
+    }
+    if (effectPanel && (!effect || !samePath(effectPanel.at, selected))) {
+      effectPanel.fields.dispose();
+      effectPanel = undefined;
+    }
+    if (effect && selected && layer && layer.kind !== "adjustment" && format) {
+      settingsBody.classList.remove("adjustment");
+      settingsHeading.textContent = EFFECT_NAMES[effect];
+      removeEffectButton.setAttribute("aria-label", `Remove the ${EFFECT_NAMES[effect].toLowerCase()}`);
+      if (!effectPanel) {
+        effectPanel = { at: selected, fields: effectFields(selected, format.EFFECT_LIMITS) };
+        settingsBody.replaceChildren(effectPanel.fields.element);
+      }
+      effectPanel.fields.show(effect, layer, canEdit());
+      return;
     }
     settingsBody.classList.toggle("adjustment", !showingCanvas && layer?.kind === "adjustment");
     settingsHeading.textContent = showingCanvas
@@ -3378,7 +3518,7 @@ export function createCanvasPane(
       zoom.dispose();
       opacityField.dispose();
       textPanel?.dispose();
-      effectsPanel?.section.dispose();
+      effectPanel?.fields.dispose();
       window.clearTimeout(rescaling);
       lutStage.dispose();
       history.dispose();

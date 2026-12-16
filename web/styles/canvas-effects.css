@@ -1,43 +1,6 @@
-/* A canvas layer's Effects section in the Layers tab
-   (web/lib/canvasEffects.ts): a row per effect added, its name,
-   trash and switch over the fields it shows while switched on, each field
+/* A canvas layer's effects (web/lib/canvasEffects.ts): the fx that folds
+   them in its row, a row each under it, and the selected one's fields, each
    labeled inside its box as a text layer's are. */
-.canvas-effects {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 10px 0 14px;
-  border-top: 1px solid var(--border-color);
-}
-
-.canvas-effects-head {
-  padding: 0;
-}
-
-.canvas-effects-body,
-.canvas-effect {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.canvas-effect-row {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  min-height: 24px;
-}
-
-.canvas-effect-name {
-  flex: 1;
-  min-width: 0;
-}
-
-.canvas-effect-remove {
-  width: 24px;
-  height: 24px;
-}
-
 .canvas-effect-remove-glyph {
   width: 16px;
   height: 16px;
@@ -91,17 +54,114 @@
   --segmented-icon: var(--icon-stroke-inside);
 }
 
-/* A layer row's mark for the effects its layer draws, before its details,
-   which it pushes to the row's end in their place. */
+/* The header's fx adds an effect to the selected layer; a row's folds its
+   layer's effects, before its details, which it pushes to the row's end in
+   their place. */
+.canvas-layers-fx,
 .canvas-layer-fx {
   flex: none;
-  margin-left: auto;
-  color: var(--text-muted);
-  font-size: var(--small-font-size);
+  display: flex;
+  align-items: center;
+  width: auto;
+  height: 24px;
+  padding: 0 6px;
+  color: var(--text-secondary);
   font-style: italic;
   font-weight: 600;
 }
 
+.canvas-layer-fx {
+  gap: 1px;
+  height: 22px;
+  margin-left: auto;
+  padding: 0 3px 0 5px;
+  font-size: var(--small-font-size);
+}
+
+.canvas-layer-fx.off {
+  color: var(--text-faint);
+}
+
 .canvas-layer-fx + .canvas-layer-detail {
   margin-left: 0;
+}
+
+.canvas-layer-fx-glyph {
+  width: 10px;
+  height: 10px;
+  background-color: currentColor;
+  mask: var(--icon-chevron-right) center / contain no-repeat;
+  transition: transform 120ms ease;
+}
+
+.canvas-layer-fx[aria-expanded="true"] .canvas-layer-fx-glyph {
+  transform: rotate(90deg);
+}
+
+/* An effect's row starts partway across its layer's thumbnail, so it reads
+   as the layer's, not as a layer of its own. */
+.canvas-layer-effect {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 6px 0 calc(31px + var(--indent, 0px));
+  border-radius: var(--control-radius);
+  color: var(--text-primary);
+}
+
+.canvas-layer-effect:hover {
+  background: var(--bg-hover);
+}
+
+.canvas-layer-effect[aria-selected="true"] {
+  background: var(--bg-selected);
+}
+
+.canvas-layer-effect-glyph {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  background-color: var(--text-muted);
+  mask: var(--glyph) center / contain no-repeat;
+}
+
+.canvas-layer-effect-glyph.stroke {
+  --glyph: var(--icon-effect-stroke);
+}
+
+.canvas-layer-effect-glyph.innerGlow {
+  --glyph: var(--icon-inner-glow);
+}
+
+.canvas-layer-effect-glyph.outerGlow {
+  --glyph: var(--icon-outer-glow);
+}
+
+.canvas-layer-effect-glyph.shadow {
+  --glyph: var(--icon-effect-shadow);
+}
+
+.canvas-layer-effect-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.canvas-layer-effect:hover .canvas-layer-eye {
+  color: var(--text-muted);
+}
+
+.canvas-layer-effect.concealed .canvas-layer-eye {
+  color: var(--text-secondary);
+}
+
+.canvas-layer-effect.concealed .canvas-layer-eye-glyph {
+  mask-image: var(--icon-eye-off);
+}
+
+.canvas-layer-effect:is(.concealed, .muted) :is(.canvas-layer-effect-name, .canvas-layer-effect-glyph) {
+  opacity: 0.45;
 }
