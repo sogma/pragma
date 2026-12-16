@@ -55,8 +55,9 @@
 }
 
 /* Color, opacity and blur over angle and distance, which sit under the
-   two fields. */
-.canvas-effect-shadow {
+   two fields; a glow's spread sits under its opacity. */
+.canvas-effect-shadow,
+.canvas-effect-glow {
   grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr);
 }
 

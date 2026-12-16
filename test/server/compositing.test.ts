@@ -4,6 +4,8 @@ import { lookMatrix } from "../../src/protocol/looks.ts";
 import type { Lut } from "../../src/protocol/lutFile.ts";
 import {
   composite,
+  effectNeeds,
+  effectReach,
   type PixelAdjustment,
   type PixelGroup,
   type PixelLayer,
@@ -247,6 +249,55 @@ describe("a layer's effects", () => {
   };
   const stroke = (width: number, position: "outside" | "center" | "inside") => ({
     stroke: { width, color: BLUE, position },
+  });
+
+  it("glows around the layer beneath it, and along the inside of its edge over it, a full spread as a hard band", async () => {
+    const glow = (size: number, spread: number) => ({ size, spread, color: BLUE, opacity: 1 });
+    expect(await drawn(6, 6, [block(2, 2, 2, { effects: { outerGlow: glow(1, 100) } })])).toEqual([
+      "......",
+      ".bbbb.",
+      ".brrb.",
+      ".brrb.",
+      ".bbbb.",
+      "......",
+    ]);
+    expect(await drawn(6, 6, [block(4, 1, 1, { effects: { innerGlow: glow(1, 100) } })])).toEqual([
+      "......",
+      ".bbbb.",
+      ".brrb.",
+      ".brrb.",
+      ".bbbb.",
+      "......",
+    ]);
+    // A blurred glow fades: beneath the layer it shows only past its edge,
+    // over it most at the edge and least at its middle.
+    const soft = await composite(20, 20, [block(4, 8, 8, { effects: { outerGlow: glow(2, 0) } })]);
+    const alpha = (x: number, y: number) => soft[(y * 20 + x) * 4 + 3];
+    expect(alpha(7, 9)).toBeGreaterThan(alpha(5, 9));
+    expect(alpha(5, 9)).toBeGreaterThan(0);
+    expect(alpha(1, 9)).toBe(0);
+    expect(Array.from(soft.subarray((9 * 20 + 9) * 4, (9 * 20 + 9) * 4 + 4))).toEqual(RED);
+    const lit = await composite(12, 12, [block(8, 2, 2, { effects: { innerGlow: glow(2, 0) } })]);
+    const blue = (x: number, y: number) => lit[(y * 12 + x) * 4 + 2];
+    expect(blue(2, 5)).toBeGreaterThan(blue(4, 5));
+    expect(blue(4, 5)).toBeGreaterThan(blue(5, 5));
+    expect(lit[(5 * 12 + 1) * 4 + 3]).toBe(0);
+  });
+
+  it("reaches as far as an outer glow draws past a stroke, and reads as far as each effect reads", () => {
+    const glow = { size: 10, spread: 20, color: BLUE, opacity: 1 };
+    // A spread of 20% grows by 2 and blurs by 8: three boxes of 7 each way.
+    const out = 2 + 2 + 21;
+    expect(effectReach({ stroke: { width: 2, color: BLUE, position: "outside" }, outerGlow: glow })).toEqual({
+      left: out,
+      top: out,
+      right: out,
+      bottom: out,
+    });
+    const reads = 2 * (2 + 21) + 2;
+    expect(
+      effectNeeds({ innerGlow: glow, stroke: { width: 2, color: BLUE, position: "outside" }, outerGlow: glow }),
+    ).toEqual({ left: reads, top: reads, right: reads, bottom: reads });
   });
 
   it("strokes outside the layer's edge beneath it, and inside or centered on it over it, on a square", async () => {

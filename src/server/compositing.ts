@@ -6,7 +6,7 @@
 //
 // Each step is rounded back to 8 bits, as a browser's compositor stores what
 // it has drawn so far, so the two agree to a step or two of a channel.
-import { type BlendMode, rgbOf, type StrokePosition } from "../protocol/canvasFile.ts";
+import { type BlendMode, glowParts, rgbOf, type StrokePosition } from "../protocol/canvasFile.ts";
 import type { Lut } from "../protocol/lutFile.ts";
 
 /** Pixels as RGBA, 8 bits a channel, not premultiplied, row by row. */
@@ -16,11 +16,21 @@ export interface Pixels {
   data: Uint8Array;
 }
 
-/** What a layer draws around its pixels, before it blends: a stroke along
- * their edge, then a shadow of them and the stroke beneath both, each
- * `#rrggbb`. A shadow's blur is a Gaussian's standard deviation. */
+/** A glow's size, spread in percent, `#rrggbb` color and opacity. */
+export interface Glow {
+  size: number;
+  spread: number;
+  color: string;
+  opacity: number;
+}
+
+/** What a layer draws with its pixels, before it blends: an inner glow, a
+ * stroke along their edge, an outer glow around both, then a shadow of all
+ * of it beneath, each `#rrggbb`. A blur is a Gaussian's standard deviation. */
 export interface Effects {
+  innerGlow?: Glow;
   stroke?: { width: number; color: string; position: StrokePosition };
+  outerGlow?: Glow;
   shadow?: { x: number; y: number; blur: number; color: string; opacity: number };
 }
 
@@ -524,9 +534,17 @@ function blurReach(blur: number): number {
   return boxes(blur).reduce((sum, [before, after]) => sum + Math.max(before, after), 0);
 }
 
+// How far a glow reads, and an outer one draws, past a pixel: its growth,
+// then its blur's.
+function glowExtent(glow: Glow | undefined): number {
+  if (!glow) return 0;
+  const { grow, blur } = glowParts(glow);
+  return grow + blurReach(blur);
+}
+
 /** How far a layer's effects draw past its pixels, each way. */
 export function effectReach(effects: Effects): Margins {
-  const out = strokeOut(effects.stroke);
+  const out = strokeOut(effects.stroke) + glowExtent(effects.outerGlow);
   const { shadow } = effects;
   if (!shadow) return even(out);
   const spread = out + blurReach(shadow.blur);
@@ -541,7 +559,7 @@ export function effectReach(effects: Effects): Margins {
 /** How far past a box a layer's effects read its pixels to draw the part
  * of the layer in that box, each way. */
 export function effectNeeds(effects: Effects): Margins {
-  const reads = strokeReads(effects.stroke);
+  const reads = glowExtent(effects.innerGlow) + strokeReads(effects.stroke) + glowExtent(effects.outerGlow);
   const { shadow } = effects;
   if (!shadow) return even(reads);
   const spread = blurReach(shadow.blur);
@@ -553,20 +571,32 @@ export function effectNeeds(effects: Effects): Margins {
   };
 }
 
-// The layer with its stroke, then its shadow beneath both: the part in
-// `within`, which the stroke is drawn for where the shadow reads it too.
+// The layer with each effect in turn: the part in `within`. Each step is
+// drawn over what the steps after it read, worked back from the shadow,
+// which reads under its moved area.
 async function withEffects(layer: Placed, effects: Effects, within: Rect): Promise<Placed | undefined> {
   const own = rectOf(layer);
   const area = clip(grow(own, effectReach(effects)), within);
   if (!area) return undefined;
-  const { stroke, shadow } = effects;
-  let stroked = layer;
+  const { innerGlow, stroke, outerGlow, shadow } = effects;
+  const shadowReads = shadow
+    ? union(area, grow(shift(area, -shadow.x, -shadow.y), even(blurReach(shadow.blur))))
+    : area;
+  const glowReads = grow(shadowReads, even(glowExtent(outerGlow)));
+  const strokeReadsFrom = grow(glowReads, even(strokeReads(stroke)));
+  let drawn = layer;
+  const step = async (span: Rect | undefined, draw: (from: Placed, span: Rect) => Promise<Placed>) => {
+    if (span) drawn = await draw(drawn, span);
+  };
+  if (innerGlow) await step(clip(strokeReadsFrom, own), (from, span) => withInnerGlow(from, innerGlow, span));
   if (stroke) {
-    const read = shadow ? union(area, grow(shift(area, -shadow.x, -shadow.y), even(blurReach(shadow.blur)))) : area;
-    const span = clip(read, grow(own, even(strokeOut(stroke))));
-    if (span) stroked = await withStroke(layer, stroke, span);
+    await step(clip(glowReads, grow(own, even(strokeOut(stroke)))), (from, span) => withStroke(from, stroke, span));
   }
-  return shadow ? await withShadow(stroked, shadow, area) : stroked;
+  if (outerGlow) {
+    const out = strokeOut(stroke) + glowExtent(outerGlow);
+    await step(clip(shadowReads, grow(own, even(out))), (from, span) => withOuterGlow(from, outerGlow, span));
+  }
+  return shadow ? await withShadow(drawn, shadow, area) : drawn;
 }
 
 // The layer's alpha over `field`, clear where the layer isn't.
@@ -658,6 +688,69 @@ function without(from: Uint8Array, by: Uint8Array): Uint8Array {
   const out = new Uint8Array(from.length);
   for (let i = 0; i < from.length; i++) out[i] = Math.round((from[i] * (255 - by[i])) / 255);
   return out;
+}
+
+// The layer over its outer glow, drawn over `span`: its coverage grown and
+// blurred, in the glow's color at its opacity.
+async function withOuterGlow(layer: Placed, glow: Glow, span: Rect): Promise<Placed> {
+  const field = grow(span, even(glowExtent(glow)));
+  const width = field.right - field.left;
+  const { grow: spread, blur } = glowParts(glow);
+  let alpha = coverage(layer, field);
+  if (spread) alpha = await morph(alpha, width, field.bottom - field.top, spread, true);
+  const soft = await gaussian(alpha, width, field.bottom - field.top, blur);
+  return await withLight(layer, glow, span, (x, y) => soft[(y - field.top) * width + (x - field.left)], false);
+}
+
+// An inner glow over the layer, drawn over `span`: the clear around its
+// coverage grown and blurred, kept to that coverage, in the glow's color at
+// its opacity. Past the field the clear is taken as none, which no pixel
+// in `span` reads.
+async function withInnerGlow(layer: Placed, glow: Glow, span: Rect): Promise<Placed> {
+  const field = grow(span, even(glowExtent(glow)));
+  const width = field.right - field.left;
+  const { grow: spread, blur } = glowParts(glow);
+  const alpha = coverage(layer, field);
+  let clear = alpha.map((value) => 255 - value);
+  if (spread) clear = await morph(clear, width, field.bottom - field.top, spread, true);
+  const soft = await gaussian(clear, width, field.bottom - field.top, blur);
+  return await withLight(
+    layer,
+    glow,
+    span,
+    (x, y) => {
+      const at = (y - field.top) * width + (x - field.left);
+      return Math.round((soft[at] * alpha[at]) / 255);
+    },
+    true,
+  );
+}
+
+// The layer and a light whose coverage `light` gives, from 0 to 255, in the
+// glow's color at its opacity: over the layer, or beneath it.
+async function withLight(
+  layer: Placed,
+  glow: Glow,
+  span: Rect,
+  light: (x: number, y: number) => number,
+  above: boolean,
+): Promise<Placed> {
+  const [r, g, b] = rgbOf(glow.color);
+  const ink = Uint8Array.of(r, g, b, 0);
+  const own = new Uint8Array(4);
+  const spanWidth = span.right - span.left;
+  const data = new Uint8Array(spanWidth * (span.bottom - span.top) * 4);
+  let to = 0;
+  for (let y = span.top; y < span.bottom; y++) {
+    if (y > span.top && to % (SLICE * 4) < spanWidth * 4) await handBack();
+    for (let x = span.left; x < span.right; x++, to += 4) {
+      ink[3] = Math.round(light(x, y) * glow.opacity);
+      pixelAt(layer, x, y, own);
+      if (above) over(ink, own, data, to);
+      else over(own, ink, data, to);
+    }
+  }
+  return { pixels: { width: spanWidth, height: span.bottom - span.top, data }, x: span.left, y: span.top };
 }
 
 // The layer over its shadow, drawn over `area`: its coverage blurred, moved

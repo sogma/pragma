@@ -619,6 +619,39 @@ test("draws strokes and shadows alike in the editor, from disk and as its PNG, a
   expectNear(await fromDisk(page, path.join(root, ...canvasPath.split("/")), points), wanted, "the file from disk");
 });
 
+test("draws glows alike in the editor, from disk and as its PNG", async ({ page, request }) => {
+  const root = await spaceRoot(request);
+  const folder = `canvas-${Date.now()}`;
+  left = { folder };
+  const canvasPath = `${folder}/glows.canvas.html`;
+  await put(root, `${folder}/paper.png`, await solid("#ffffff", 80, 40));
+  await put(root, `${folder}/red.png`, await solid("#ff0000", 12, 12));
+  const red = (x: number, fields: Partial<CanvasImageLayer>): CanvasImageLayer => ({
+    name: `Red ${x}`,
+    src: "red.png",
+    x,
+    y: 14,
+    opacity: 1,
+    ...fields,
+  });
+  const GREEN: Rgb = [0, 255, 0];
+  // A full spread makes each glow a hard band, which every reader draws alike.
+  const layers: CanvasLayer[] = [
+    red(10, { outerGlow: { size: 4, spread: 100, color: "#0000ff", opacity: 1 } }),
+    red(40, { innerGlow: { size: 3, spread: 100, color: "#00ff00", opacity: 1 } }),
+    { name: "Paper", src: "paper.png", x: 0, y: 0, opacity: 1 },
+  ];
+  await put(root, canvasPath, newCanvasHtml({ width: 80, height: 40, layers }, canvasPath));
+  const at = (x: number, y: number) => [(x + 0.5) / 80, (y + 0.5) / 40] as const;
+  const points = [at(8, 20), at(16, 20), at(41, 20), at(46, 20)];
+  const wanted: Rgb[] = [BLUE, RED, GREEN, RED];
+  expectNear(await asPng(request, canvasPath, points), wanted, "the PNG");
+  await page.goto("/");
+  await noteTabs(page);
+  expectNear(await inEditor(page, canvasPath, points, layers.length), wanted, "the editor");
+  expectNear(await fromDisk(page, path.join(root, ...canvasPath.split("/")), points), wanted, "the file from disk");
+});
+
 test("draws every adjustment alike in the editor, from disk and as its PNG, as far as the nearest isolated group", async ({
   page,
   request,

@@ -2606,6 +2606,8 @@ describe("layer effects", () => {
     expect(listed(pane)).toEqual(["Stroke"]);
     expect(added(pane, deps).map((item) => [item.label, item.disabled?.()])).toEqual([
       ["Stroke", true],
+      ["Inner glow", false],
+      ["Outer glow", false],
       ["Shadow", false],
     ]);
     add(pane, deps, "Shadow");
@@ -2614,6 +2616,18 @@ describe("layer effects", () => {
     const mark = pane.layers?.querySelector<HTMLElement>(".canvas-layer-row .canvas-layer-fx");
     expect(mark?.textContent).toBe("fx");
     expect(mark?.dataset.tooltip).toBe("Stroke and Shadow");
+    add(pane, deps, "Outer glow");
+    expect(saved()).toContain('data-outer-glow="10 0 #ffe680 0.75"');
+    expect(pane.element.querySelector("filter#outer-glow-10-0-ffe680-0_75")).not.toBeNull();
+    add(pane, deps, "Inner glow");
+    expect(saved()).toContain('data-inner-glow="6 0 #ffe680 0.75"');
+    expect(listed(pane)).toEqual(["Stroke", "Inner glow", "Outer glow", "Shadow"]);
+    expect(pane.layers?.querySelector<HTMLElement>(".canvas-layer-fx")?.dataset.tooltip).toBe(
+      "Stroke, Inner glow, Outer glow and Shadow",
+    );
+    enter(control<HTMLInputElement>(pane, "Outer glow spread"), "50");
+    enter(control<HTMLInputElement>(pane, "Outer glow size"), "20");
+    expect(saved()).toContain('data-outer-glow="20 50 #ffe680 0.75"');
   });
 
   it("switches an effect off, keeping it and hiding its fields, and takes it away from its trash", async () => {

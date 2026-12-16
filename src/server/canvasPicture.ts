@@ -514,8 +514,12 @@ async function stackOf(layers: readonly CanvasLayer[], found: Found): Promise<St
 // A layer's shown effects as the image library draws them, its shadow moved
 // by the offsets its angle and distance come to.
 function drawnEffects(layer: LayerEffects): Effects | undefined {
-  const { stroke, shadow } = shownEffects(layer) ?? {};
-  if (!stroke && !shadow) return undefined;
-  const moved = shadow && { ...shadowOffset(shadow), blur: shadow.blur, color: shadow.color, opacity: shadow.opacity };
-  return { ...(stroke ? { stroke } : {}), ...(moved ? { shadow: moved } : {}) };
+  const shown = shownEffects(layer);
+  if (!shown) return undefined;
+  const { shadow, ...rest } = shown;
+  if (!shadow) return rest;
+  return {
+    ...rest,
+    shadow: { ...shadowOffset(shadow), blur: shadow.blur, color: shadow.color, opacity: shadow.opacity },
+  };
 }

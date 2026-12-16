@@ -8,6 +8,7 @@ import {
   cssString,
   derivedSrc,
   fileFontFamily,
+  glowParts,
   groupStyle,
   layerStyle,
   mapLayerPaths,
@@ -1068,6 +1069,48 @@ describe("a layer's effects", () => {
       '<filter id="stroke-outside-4-ffffff" filterUnits="userSpaceOnUse" x="-100000" y="-100000" width="200000" height="200000" color-interpolation-filters="sRGB"><feMorphology in="SourceAlpha" operator="dilate" radius="4" result="band"/><feColorMatrix in="band" type="matrix" values="0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 1 0" result="stroke"/><feMerge><feMergeNode in="stroke"/><feMergeNode in="SourceGraphic"/></feMerge></filter>',
     );
     expect(parseCanvasFile(html)?.layers).toEqual([{ ...BOTTLE, stroke: STROKE, shadow: SHADOW, key: 0 }]);
+  });
+
+  it("writes an inner and an outer glow as data-* and a filter each, drawn around the stroke in order", () => {
+    const INNER = { size: 6, spread: 0, color: "#ffe680", opacity: 0.75 };
+    const OUTER = { size: 10, spread: 25, color: "#00ff00", opacity: 1 };
+    const inside = { width: 4, color: "#ffffff", position: "inside" } as const;
+    const { html } = made([{ ...BOTTLE, innerGlow: INNER, stroke: inside, outerGlow: OUTER, shadow: SHADOW }]);
+    expect(html).toContain(
+      `data-stroke="4 #ffffff inside" data-inner-glow="6 0 #ffe680 0.75" data-outer-glow="10 25 #00ff00 1" data-shadow="90 8 12 #102030 0.5" style="left: 270px; top: 300px; filter: url('#inner-glow-6-0-ffe680-0_75') url('#stroke-inside-4-ffffff') url('#outer-glow-10-25-00ff00-1') drop-shadow(0px 8px 12px rgb(16 32 48 / 0.5));`,
+    );
+    expect(html).toContain(
+      '<filter id="inner-glow-6-0-ffe680-0_75" filterUnits="userSpaceOnUse" x="-100000" y="-100000" width="200000" height="200000" color-interpolation-filters="sRGB"><feComponentTransfer in="SourceAlpha" result="clear"><feFuncA type="table" tableValues="1 0"/></feComponentTransfer><feGaussianBlur in="clear" stdDeviation="6" result="soft"/><feComposite in="soft" in2="SourceAlpha" operator="in" result="edge"/><feColorMatrix in="edge" type="matrix" values="0 0 0 0 1 0 0 0 0 0.902 0 0 0 0 0.502 0 0 0 0.75 0" result="glow"/><feMerge><feMergeNode in="SourceGraphic"/><feMergeNode in="glow"/></feMerge></filter>',
+    );
+    expect(html).toContain(
+      '<feMorphology in="SourceAlpha" operator="dilate" radius="3" result="grown"/><feGaussianBlur in="grown" stdDeviation="7" result="soft"/><feColorMatrix in="soft" type="matrix" values="0 0 0 0 0 0 0 0 0 1 0 0 0 0 0 0 0 0 1 0" result="glow"/><feMerge><feMergeNode in="glow"/><feMergeNode in="SourceGraphic"/></feMerge>',
+    );
+    expect(parseCanvasFile(html)?.layers).toEqual([
+      {
+        ...BOTTLE,
+        innerGlow: INNER,
+        stroke: inside,
+        outerGlow: OUTER,
+        shadow: SHADOW,
+        key: 0,
+      },
+    ]);
+    expect(glowParts({ size: 5, spread: 50 })).toEqual({ grow: 3, blur: 2 });
+    const off = made([{ ...BEACH, outerGlow: { ...OUTER, hidden: true } }]).html;
+    expect(off).toContain('data-outer-glow="10 25 #00ff00 1 hidden"');
+    expect(off).not.toContain("<filter");
+    for (const value of [
+      "0 0 #ffffff 1",
+      "251 0 #ffffff 1",
+      "8 101 #ffffff 1",
+      "8 0 #ffffff 2",
+      "8 0 #fff 1",
+      "8 #ffffff 1",
+    ]) {
+      expect(
+        parseCanvasFile(page(`<li data-name="L" data-src="a.png" data-inner-glow="${value}"></li>`))?.readOnly,
+      ).toBe(`Layer "L" sets data-inner-glow to "${value}", which this version of Pragma can't draw.`);
+    }
   });
 
   it("grows, shrinks or both the coverage by a stroke's width, over the layer but outside", () => {

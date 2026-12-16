@@ -83,15 +83,35 @@ export interface LayerShadow {
   hidden?: boolean;
 }
 
+/** A soft light from what its layer draws: its coverage, or for an inner
+ * glow the clear around it, grown by `spread` percent of `size` and blurred
+ * by the rest, in `color` at `opacity`. An outer glow lies beneath the layer
+ * and around it; an inner one over it, along the inside of its edge. */
+export interface LayerGlow {
+  size: number;
+  /** Whole percent from 0 to 100. */
+  spread: number;
+  /** `#rrggbb`. */
+  color: string;
+  opacity: number;
+  /** Switched off: drawn as nothing, its values kept. */
+  hidden?: boolean;
+}
+
 /** The effects an image, a text layer or a group draws, one of each. */
 export interface LayerEffects {
   stroke?: LayerStroke;
+  innerGlow?: LayerGlow;
+  outerGlow?: LayerGlow;
   shadow?: LayerShadow;
 }
 
-/** The widest stroke and the largest blur the file takes: a browser draws
- * no wider a dilation. A shadow's distance keeps to the same reach. */
-export const EFFECT_LIMITS = { strokeWidth: 250, blur: 250, distance: 250 } as const;
+/** Each effect, in the order a layer draws them. */
+export const EFFECT_KEYS = ["innerGlow", "stroke", "outerGlow", "shadow"] as const;
+
+/** The widest stroke, the largest blur and glow the file takes: a browser
+ * draws no wider a dilation. A shadow's distance keeps to the same reach. */
+export const EFFECT_LIMITS = { strokeWidth: 250, blur: 250, distance: 250, glow: 250 } as const;
 
 /** An image drawn at `width` × `height`, or its own size without them, its
  * top left corner at `x`, `y` in canvas pixels. */
@@ -238,6 +258,8 @@ const LAYER_ATTRIBUTES = new Set([
   "data-visibility",
   "data-blend",
   "data-stroke",
+  "data-inner-glow",
+  "data-outer-glow",
   "data-shadow",
 ]);
 const TEXT_ATTRIBUTES = new Set([
@@ -256,6 +278,8 @@ const TEXT_ATTRIBUTES = new Set([
   "data-color",
   "data-align",
   "data-stroke",
+  "data-inner-glow",
+  "data-outer-glow",
   "data-shadow",
 ]);
 const ADJUSTMENT_ATTRIBUTES = new Set([
@@ -275,6 +299,8 @@ const GROUP_ATTRIBUTES = new Set([
   "data-blend",
   "data-isolation",
   "data-stroke",
+  "data-inner-glow",
+  "data-outer-glow",
   "data-shadow",
 ]);
 const INTEGER = /^-?\d+$/;
@@ -654,6 +680,25 @@ function readEffects(tag: StartTag, label: string): LayerEffects | { problem: st
       ...(stroke.hidden ? { hidden: true } : {}),
     };
   }
+  for (const [key, attribute] of [
+    ["innerGlow", "data-inner-glow"],
+    ["outerGlow", "data-outer-glow"],
+  ] as const) {
+    const glow = words(attribute, 4);
+    if (glow === null) return cant(attribute);
+    if (!glow) continue;
+    const [size, spread, color, opacity] = glow.said;
+    if (!POSITIVE.test(size) || Number(size) > EFFECT_LIMITS.glow) return cant(attribute);
+    if (!WHOLE.test(spread) || Number(spread) > 100 || !COLOR.test(color)) return cant(attribute);
+    if (!OPACITY.test(opacity) || Number(opacity) > 1) return cant(attribute);
+    effects[key] = {
+      size: Number(size),
+      spread: Number(spread),
+      color: color.toLowerCase(),
+      opacity: Number(opacity),
+      ...(glow.hidden ? { hidden: true } : {}),
+    };
+  }
   const shadow = words("data-shadow", 5);
   if (shadow === null) return cant("data-shadow");
   if (shadow) {
@@ -679,6 +724,19 @@ export function strokeValue(stroke: LayerStroke): string {
   return [stroke.width, stroke.color, stroke.position, ...(stroke.hidden ? ["hidden"] : [])].join(" ");
 }
 
+/** A glow's `data-inner-glow` or `data-outer-glow`. */
+export function glowValue(glow: LayerGlow): string {
+  const { size, spread, color, opacity } = glow;
+  return [size, spread, color, formatNumber(opacity), ...(glow.hidden ? ["hidden"] : [])].join(" ");
+}
+
+/** How a glow's size parts: grown by its spread's share, rounded half up,
+ * and blurred by the rest as a Gaussian's standard deviation. */
+export function glowParts(glow: Pick<LayerGlow, "size" | "spread">): { grow: number; blur: number } {
+  const grow = Math.floor((glow.size * glow.spread) / 100 + 0.5);
+  return { grow, blur: glow.size - grow };
+}
+
 /** A shadow's `data-shadow`. */
 export function shadowValue(shadow: LayerShadow): string {
   const { angle, distance, blur, color, opacity } = shadow;
@@ -700,10 +758,12 @@ export function shadowOffset(shadow: Pick<LayerShadow, "angle" | "distance">): {
 /** The effects a layer draws, those it holds switched on; undefined for
  * none. */
 export function shownEffects(layer: LayerEffects): LayerEffects | undefined {
-  const stroke = layer.stroke?.hidden ? undefined : layer.stroke;
-  const shadow = layer.shadow?.hidden ? undefined : layer.shadow;
-  if (!stroke && !shadow) return undefined;
-  return { ...(stroke ? { stroke } : {}), ...(shadow ? { shadow } : {}) };
+  const shown: Record<string, unknown> = {};
+  for (const key of EFFECT_KEYS) {
+    const effect = layer[key];
+    if (effect && !effect.hidden) shown[key] = effect;
+  }
+  return Object.keys(shown).length ? (shown as LayerEffects) : undefined;
 }
 
 /** Whether the layer draws an effect. */
@@ -948,9 +1008,10 @@ export function textStyle(
 // block; then its shadow. `backdrop` asks for the filter that bounds an
 // adjustment's backdrop, which any filter already does.
 function effectStyle(layer: LayerEffects, text: boolean, backdrop = false): string[] {
-  const { stroke, shadow } = shownEffects(layer) ?? {};
+  const { stroke, innerGlow, outerGlow, shadow } = shownEffects(layer) ?? {};
   const parts: string[] = [];
   const filters: string[] = [];
+  if (innerGlow) filters.push(`url('#${glowId("inner", innerGlow)}')`);
   if (stroke && text && stroke.position !== "inside") {
     const outside = stroke.position === "outside";
     parts.push(`-webkit-text-stroke: ${outside ? stroke.width * 2 : stroke.width}px ${stroke.color}`);
@@ -958,6 +1019,7 @@ function effectStyle(layer: LayerEffects, text: boolean, backdrop = false): stri
   } else if (stroke) {
     filters.push(`url('#${strokeId(stroke)}')`);
   }
+  if (outerGlow) filters.push(`url('#${glowId("outer", outerGlow)}')`);
   if (shadow) {
     const { x, y } = shadowOffset(shadow);
     filters.push(`drop-shadow(${x}px ${y}px ${shadow.blur}px ${shadowColor(shadow)})`);
@@ -1014,6 +1076,49 @@ function strokeFilter(stroke: LayerStroke): string {
   const order = position === "outside" ? ["stroke", "SourceGraphic"] : ["SourceGraphic", "stroke"];
   const merge = `<feMerge>${order.map((each) => `<feMergeNode in="${each}"/>`).join("")}</feMerge>`;
   return `<filter id="${strokeId(stroke)}" filterUnits="userSpaceOnUse" x="-100000" y="-100000" width="200000" height="200000" color-interpolation-filters="sRGB">${band}${paint}${merge}</filter>`;
+}
+
+type GlowKind = "inner" | "outer";
+
+// Named by what it draws, as a stroke's is.
+function glowId(kind: GlowKind, glow: LayerGlow): string {
+  const opacity = formatNumber(glow.opacity).replace(".", "_");
+  return `${kind}-glow-${glow.size}-${glow.spread}-${glow.color.slice(1).toLowerCase()}-${opacity}`;
+}
+
+// The coverage, or for an inner glow the clear around it, grown and blurred,
+// in the glow's color at its opacity: an outer glow merged beneath the layer,
+// an inner one kept to its coverage and merged over it. The region spans any
+// layer, as a stroke's does.
+function glowFilter(kind: GlowKind, glow: LayerGlow): string {
+  const { grow, blur } = glowParts(glow);
+  const inner = kind === "inner";
+  const steps: string[] = [];
+  let from = "SourceAlpha";
+  if (inner) {
+    steps.push(
+      `<feComponentTransfer in="SourceAlpha" result="clear"><feFuncA type="table" tableValues="1 0"/></feComponentTransfer>`,
+    );
+    from = "clear";
+  }
+  if (grow) {
+    steps.push(`<feMorphology in="${from}" operator="dilate" radius="${grow}" result="grown"/>`);
+    from = "grown";
+  }
+  if (blur) {
+    steps.push(`<feGaussianBlur in="${from}" stdDeviation="${blur}" result="soft"/>`);
+    from = "soft";
+  }
+  if (inner) {
+    steps.push(`<feComposite in="${from}" in2="SourceAlpha" operator="in" result="edge"/>`);
+    from = "edge";
+  }
+  const [r, g, b] = rgbOf(glow.color).map((channel) => formatNumber(channel / 255));
+  const values = `0 0 0 0 ${r} 0 0 0 0 ${g} 0 0 0 0 ${b} 0 0 0 ${formatNumber(glow.opacity)} 0`;
+  steps.push(`<feColorMatrix in="${from}" type="matrix" values="${values}" result="glow"/>`);
+  const order = inner ? ["SourceGraphic", "glow"] : ["glow", "SourceGraphic"];
+  const merge = `<feMerge>${order.map((each) => `<feMergeNode in="${each}"/>`).join("")}</feMerge>`;
+  return `<filter id="${glowId(kind, glow)}" filterUnits="userSpaceOnUse" x="-100000" y="-100000" width="200000" height="200000" color-interpolation-filters="sRGB">${steps.join("")}${merge}</filter>`;
 }
 
 /** The font-family list a text layer's file writes: its font file's face,
@@ -1161,8 +1266,8 @@ export function filterMatrix(filter: AdjustmentFilter, amount: number): number[]
 }
 
 /** The `<svg data-role="filters">` the layers derive, none when none does:
- * a filter for each stroke but a text layer's outside or centered one, and
- * one for each adjustment in a blend mode or naming one of Pragma's looks.
+ * a filter for each glow, each stroke but a text layer's outside or centered
+ * one, and each adjustment in a blend mode or naming one of Pragma's looks.
  * An adjustment's filters what lies beneath, blends that over it in its mode
  * and keeps the backdrop's coverage, so its drawing composites as a layer's. */
 export function canvasFilters(layers: readonly CanvasLayer[]): string | undefined {
@@ -1170,6 +1275,9 @@ export function canvasFilters(layers: readonly CanvasLayer[]): string | undefine
   for (const layer of everyLayer(layers)) {
     const stroke = filtersStroke(layer);
     if (stroke) filters.set(strokeId(stroke), strokeFilter(stroke));
+    const shown = layer.kind === "adjustment" ? undefined : shownEffects(layer);
+    if (shown?.innerGlow) filters.set(glowId("inner", shown.innerGlow), glowFilter("inner", shown.innerGlow));
+    if (shown?.outerGlow) filters.set(glowId("outer", shown.outerGlow), glowFilter("outer", shown.outerGlow));
     if (layer.kind !== "adjustment" || !drawsFilter(layer)) continue;
     const values = (adjustmentMatrix(layer) ?? [])
       .flatMap((row) => [...row.slice(0, 3), 0, row[3]])
@@ -1450,8 +1558,15 @@ function drawingAttributes(layer: CanvasLayer, was: CanvasLayer): [string, strin
 function effectAttributes(layer: LayerEffects, was?: LayerEffects): [string, string | undefined, boolean][] {
   const stroke = layer.stroke && strokeValue(layer.stroke);
   const shadow = layer.shadow && shadowValue(layer.shadow);
+  const glow = (key: "innerGlow" | "outerGlow", name: string): [string, string | undefined, boolean] => {
+    const written = layer[key] && glowValue(layer[key]);
+    const before = was?.[key];
+    return [name, written, written !== (before && glowValue(before))];
+  };
   return [
     ["data-stroke", stroke, stroke !== (was?.stroke && strokeValue(was.stroke))],
+    glow("innerGlow", "data-inner-glow"),
+    glow("outerGlow", "data-outer-glow"),
     ["data-shadow", shadow, shadow !== (was?.shadow && shadowValue(was.shadow))],
   ];
 }

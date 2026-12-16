@@ -169,7 +169,8 @@ export function createSharpImageProcessor(): ImageProcessor {
 // A text layer's effects but a stroke drawn along its outlines.
 function outlinedApart(effects: Effects | undefined): Effects | undefined {
   if (!effects?.stroke || effects.stroke.position === "inside") return effects;
-  return effects.shadow ? { shadow: effects.shadow } : undefined;
+  const { stroke: _outlined, ...rest } = effects;
+  return Object.keys(rest).length ? rest : undefined;
 }
 
 // A box in whole pixels, at least one each way and inside the picture.

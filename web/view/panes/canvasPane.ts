@@ -1744,7 +1744,13 @@ export function createCanvasPane(
     const shown = format.shownEffects(layer);
     if (!shown) return [];
     const mark = el("span", "canvas-layer-fx", "fx");
-    mark.dataset.tooltip = [shown.stroke ? "Stroke" : "", shown.shadow ? "Shadow" : ""].filter(Boolean).join(" and ");
+    const names = [
+      shown.stroke && "Stroke",
+      shown.innerGlow && "Inner glow",
+      shown.outerGlow && "Outer glow",
+      shown.shadow && "Shadow",
+    ].filter((name): name is string => Boolean(name));
+    mark.dataset.tooltip = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : (names[0] ?? "");
     return [mark];
   }
 
