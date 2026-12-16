@@ -285,8 +285,8 @@ describe("creating", () => {
     });
     deps.dialog = () => createDialogService(document.body);
     await commands.run("tree.newCanvas", emptyContext, { node: notes } satisfies TreeTarget);
-    await vi.waitFor(() => expect(document.querySelector(".new-canvas-dialog")).not.toBeNull());
-    const name = document.querySelector<HTMLInputElement>(".new-canvas-name") as HTMLInputElement;
+    await vi.waitFor(() => expect(document.querySelector(".size-dialog-panel")).not.toBeNull());
+    const name = document.querySelector<HTMLInputElement>(".size-dialog-name") as HTMLInputElement;
     name.value = "Poster";
     const width = document.querySelector<HTMLInputElement>('input[aria-label="Width"]') as HTMLInputElement;
     width.value = "800";
@@ -299,7 +299,7 @@ describe("creating", () => {
     expect(content).toContain('data-width="800" data-height="1080"');
     expect(content).not.toContain("data-extent");
     expect(lastCanvasSize.get()).toEqual({ width: 800, height: 1080 });
-    expect(document.querySelector(".new-canvas-dialog")).toBeNull();
+    expect(document.querySelector(".size-dialog-panel")).toBeNull();
     lastCanvasSize.set(undefined);
   });
 

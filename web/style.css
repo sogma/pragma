@@ -76,7 +76,8 @@
 @import "./styles/canvas-layer-settings.css" layer(components);
 @import "./styles/canvas-effects.css" layer(components);
 @import "./styles/canvas-settings.css" layer(components);
-@import "./styles/new-canvas-dialog.css" layer(components);
+@import "./styles/canvas-size-dialog.css" layer(components);
+@import "./styles/canvas-size-fields.css" layer(components);
 @import "./styles/copy-button.css" layer(primitives);
 @import "./styles/code-block.css" layer(primitives);
 @import "./styles/syntax.css" layer(primitives);

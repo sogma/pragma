@@ -31,7 +31,7 @@ Pragma's own templates, offered under New ▸ Template after a space's own and r
 
 ## `sizes/`
 
-Pragma's own canvas sizes, which New Canvas and a canvas's Presets menu offer after a space's own, read by the same rule as the sizes folders a space's `_presets.json` lists (`docs/protocol.md`, Sizes): each Table is a section, its rows read by the column ids `name`, `group`, `width`, `height` and `ppi`. A row added to a Table here is offered with no other change.
+Pragma's own canvas sizes, which New Canvas and Canvas Size offer after a space's own, read by the same rule as the sizes folders a space's `_presets.json` lists (`docs/protocol.md`, Sizes): each Table is a section, its rows read by the column ids `name`, `group`, `width`, `height` and `ppi`. A row added to a Table here is offered with no other change.
 
 - **Names stay generic.** A size is named for what it is for, never for a service or a brand.
 - **A `group` column is a select**, its options in the order the groups show.

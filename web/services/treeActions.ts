@@ -77,6 +77,7 @@ import {
   SIDE_KEYS,
 } from "../lib/openPlace.ts";
 import type { DropZone, TreeRenderContext } from "../view/fileTreeView.ts";
+import { openNewCanvasDialog } from "./canvasSizeDialog.ts";
 import { saveChatImageCopy } from "./chatImageCopies.ts";
 import type { CommandContext, CommandRegistry } from "./commands.ts";
 import type { ContextCanvasMode } from "./contextPicks.ts";
@@ -86,7 +87,6 @@ import { currentPlatform, type KeybindingRegistry } from "./keybindings.ts";
 import { describeImportProblems, importDroppedFiles as importDropped } from "./mediaImport.ts";
 import { COMMAND_PALETTE, type MenuItem, type MenuRegistry } from "./menus.ts";
 import { createMoveUndo, type MoveDirection } from "./moveUndo.ts";
-import { openNewCanvasDialog } from "./newCanvasDialog.ts";
 import { MANAGE_PRESETS, type PresetRow, type PresetSource, presetMenuItems, presetSearch } from "./presetMenu.ts";
 import { lastCanvasSize, type Setting } from "./settings.ts";
 import type { PlacedOpenOptions } from "./tabs.ts";

@@ -171,7 +171,7 @@ function guideTiles(guides: GuidesChoice): MenuTileSection[] {
 }
 
 /** The Looks row under Guides: None, the LUTs a LOOK badge's picture shows
- * through as its context's look, searched by name, and Manage LUTs. Pointing
+ * through as its context's look, searched by name, and Manage Presets. Pointing
  * at one tries it; picking the one on turns it off but keeps it for the badge,
  * where None forgets it. A vector image has no pixels to grade, so its menu
  * leaves the row out, as does a viewer with no badge. */

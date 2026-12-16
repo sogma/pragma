@@ -132,7 +132,13 @@ describe("lutsMenuItem", () => {
     const arg = { file: "takes/a.mp4", bookmark: "takes/a.mp4", context: "projects/film" };
     const rows = typeof submenu === "function" ? submenu(context, arg) : (submenu ?? []);
     expect(label).toBe("Looks");
-    expect(rows.map((row) => row.label)).toEqual(["None", "Pragma", "Panchromatic", "Orthochromatic", "Manage LUTs"]);
+    expect(rows.map((row) => row.label)).toEqual([
+      "None",
+      "Pragma",
+      "Panchromatic",
+      "Orthochromatic",
+      "Manage Presets",
+    ]);
     const [, , panchromatic, orthochromatic] = rows;
     expect(panchromatic.checked?.(context, undefined)).toBe(false);
 
@@ -156,13 +162,13 @@ describe("lutsMenuItem", () => {
     expect(held.of("").look.get()).toEqual({ lut: null, on: false });
   });
 
-  it("ends Looks with Manage LUTs under a line, opening the Presets section's LUTs, and leaves it out of a search", () => {
+  it("ends Looks with Manage Presets under a line, opening the Presets section's LUTs, and leaves it out of a search", () => {
     const { submenu, search } = lutsMenuItem(memoryViews().views);
     const arg = { file: "stills/a.png", bookmark: "stills/a.png", context: "" };
     const rows = typeof submenu === "function" ? submenu(context, arg) : (submenu ?? []);
     const manage = rows.at(-1);
     expect(manage).toMatchObject({
-      label: "Manage LUTs",
+      label: "Manage Presets",
       command: "presets.manage",
       arg: { kind: "luts" },
       icon: true,
@@ -391,7 +397,7 @@ describe("badgeMenus", () => {
     const rows = typeof submenu === "function" ? submenu(context, listOpen?.arg) : (submenu ?? []);
     expect([listOpen?.flyoutOf?.label, rows.map((row) => row.label), guides.getAttribute("aria-expanded")]).toEqual([
       "Looks",
-      ["None", "Pragma", "Panchromatic", "Orthochromatic", "Manage LUTs"],
+      ["None", "Pragma", "Panchromatic", "Orthochromatic", "Manage Presets"],
       "false",
     ]);
     expect(typeof listOpen?.flyoutOf?.search).toBe("function");

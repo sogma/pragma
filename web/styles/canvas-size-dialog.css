@@ -1,23 +1,24 @@
-/* New Canvas (services/newCanvasDialog.ts): the name, Fixed or Infinite, and
-   the size Tables beside their sizes' tiles. The picker and the Infinite
-   panel share one height with the size line, so switching mode leaves the
-   dialog where it was. */
-.dialog-panel.new-canvas-dialog {
-  width: 760px;
+/* New Canvas and Canvas Size (services/canvasSizeDialog.ts): Fixed or
+   Infinite, the size Tables beside their sizes' tiles, the size line, and for
+   Canvas Size the anchor row. The Infinite panel takes the picker's place at
+   the picker's height, and the anchor row's too, so switching mode leaves
+   the dialog where it was. 800px keeps a tile's resolution whole. */
+.dialog-panel.size-dialog-panel {
+  width: 800px;
 }
 
-.new-canvas {
+.size-dialog {
   display: flex;
   flex-direction: column;
   gap: 16px;
   min-height: 0;
 }
 
-.new-canvas-body {
+.size-dialog-body {
   gap: 12px;
 }
 
-.new-canvas-bar {
+.size-dialog-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -25,37 +26,37 @@
 }
 
 /* Fixed and Infinite wear their glyphs beside their names. */
-.new-canvas-mode .segmented-option {
+.size-dialog-mode .segmented-option {
   gap: 6px;
   padding: 0 10px 0 8px;
 }
 
-.new-canvas-mode .segmented-icon {
+.size-dialog-mode .segmented-icon {
   display: block;
   width: 15px;
   height: 15px;
 }
 
-.new-canvas-fixed {
+.size-dialog-fixed {
   --segmented-icon: var(--icon-frame);
 }
 
-.new-canvas-infinite-mode {
+.size-dialog-infinite-mode {
   --segmented-icon: var(--icon-infinity);
 }
 
-.new-canvas-search {
+.size-dialog-search {
   position: relative;
   display: flex;
   align-items: center;
   width: 240px;
 }
 
-.new-canvas-search[hidden] {
+.size-dialog-search[hidden] {
   display: none;
 }
 
-.new-canvas-search-icon {
+.size-dialog-search-icon {
   position: absolute;
   left: 8px;
   width: 14px;
@@ -65,14 +66,14 @@
   pointer-events: none;
 }
 
-.new-canvas-search-input {
+.size-dialog-search-input {
   width: 100%;
   height: 28px;
   box-sizing: border-box;
   padding: 0 8px 0 28px;
 }
 
-.new-canvas-picker {
+.size-dialog-picker {
   display: flex;
   height: 340px;
   border: 1px solid var(--border-color);
@@ -80,13 +81,18 @@
   overflow: hidden;
 }
 
-.new-canvas-picker[hidden],
-.new-canvas-size[hidden],
-.new-canvas-infinite[hidden] {
+.size-dialog-resize .size-dialog-picker {
+  height: 300px;
+}
+
+.size-dialog-picker[hidden],
+.size-dialog-dims[hidden],
+.size-dialog-anchor-row[hidden],
+.size-dialog-infinite[hidden] {
   display: none;
 }
 
-.new-canvas-tables {
+.size-dialog-tables {
   flex: 0 0 240px;
   box-sizing: border-box;
   display: flex;
@@ -98,7 +104,7 @@
   border-right: 1px solid var(--border-muted);
 }
 
-.new-canvas-source {
+.size-dialog-source {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -108,12 +114,12 @@
   color: var(--text-muted);
 }
 
-.new-canvas-source > [data-entry-icon] {
+.size-dialog-source > [data-entry-icon] {
   width: 14px;
   height: 14px;
 }
 
-.new-canvas-table {
+.size-dialog-table {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -127,17 +133,17 @@
   cursor: pointer;
 }
 
-.new-canvas-table:hover,
-.new-canvas-table.is-selected {
+.size-dialog-table:hover,
+.size-dialog-table.is-selected {
   background: var(--bg-hover);
   color: var(--text-primary);
 }
 
-.new-canvas-table.is-selected {
+.size-dialog-table.is-selected {
   font-weight: 600;
 }
 
-.new-canvas-table-icon {
+.size-dialog-table-icon {
   flex: none;
   width: 14px;
   height: 14px;
@@ -145,7 +151,7 @@
   mask: var(--icon-table) center / contain no-repeat;
 }
 
-.new-canvas-table-label {
+.size-dialog-table-label {
   flex: 1;
   min-width: 0;
   white-space: nowrap;
@@ -153,49 +159,50 @@
   text-overflow: ellipsis;
 }
 
-.new-canvas-table-count {
+.size-dialog-table-count {
   font-size: var(--small-font-size);
   font-weight: 400;
   color: var(--text-muted);
 }
 
-.new-canvas-sizes {
+.size-dialog-sizes {
   flex: 1;
   min-width: 0;
   overflow-y: auto;
   padding: 2px 10px 10px;
 }
 
-.new-canvas-group,
-.new-canvas-matches {
+.size-dialog-group,
+.size-dialog-matches {
   padding: 12px 2px 6px;
   font-size: var(--small-font-size);
   font-weight: 600;
   color: var(--text-muted);
 }
 
-.new-canvas-matches {
+.size-dialog-matches {
   padding-bottom: 0;
 }
 
-.new-canvas-group-gap {
+.size-dialog-group-gap {
   height: 10px;
 }
 
-.new-canvas-empty {
+.size-dialog-empty {
   margin: 0;
   padding: 16px 2px;
   color: var(--text-muted);
 }
 
 /* Three across, each group starting a row of its own. */
-.new-canvas-grid {
+.size-dialog-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
 }
 
-.new-canvas-tile {
+.size-dialog-tile {
+  position: relative;
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -210,17 +217,17 @@
   cursor: pointer;
 }
 
-.new-canvas-tile:hover {
+.size-dialog-tile:hover {
   background: var(--bg-card-hover);
 }
 
 /* The gallery tile's selection ring. */
-.new-canvas-tile.is-selected {
+.size-dialog-tile.is-selected {
   border-color: var(--color-accent);
   box-shadow: 0 0 0 1px var(--color-accent);
 }
 
-.new-canvas-tile-picture {
+.size-dialog-tile-picture {
   height: 58px;
   display: flex;
   align-items: center;
@@ -228,11 +235,11 @@
   color: var(--text-muted);
 }
 
-.new-canvas-tile.is-selected .new-canvas-tile-picture {
+.size-dialog-tile.is-selected .size-dialog-tile-picture {
   color: var(--text-secondary);
 }
 
-.new-canvas-tile-words {
+.size-dialog-tile-words {
   max-width: 100%;
   display: flex;
   flex-direction: column;
@@ -240,60 +247,40 @@
   gap: 2px;
 }
 
-.new-canvas-tile-name,
-.new-canvas-tile-detail {
+.size-dialog-tile-name,
+.size-dialog-tile-detail {
   max-width: 100%;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.new-canvas-tile-name {
+.size-dialog-tile-name {
   font-size: var(--control-font-size);
   font-weight: 600;
 }
 
-.new-canvas-tile-detail {
+.size-dialog-tile-detail {
   font-size: var(--small-font-size);
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
 
-.new-canvas-size {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+.size-dialog-current {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  padding: 1px 6px;
+  border-radius: var(--pill-radius);
+  background: color-mix(in srgb, var(--color-accent) 12%, transparent);
+  color: var(--color-accent);
+  font-size: var(--small-font-size);
+  font-weight: 600;
 }
 
-.new-canvas-side {
-  width: 72px;
-  height: 28px;
-  box-sizing: border-box;
-  padding: 0 8px;
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-
-.new-canvas-unit {
-  color: var(--text-muted);
-}
-
-.new-canvas-ratio {
-  margin-left: 4px;
-}
-
-.new-canvas-from {
-  flex: 1;
-  min-width: 0;
-  text-align: right;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* As tall as the picker and the size line under it. */
-.new-canvas-infinite {
-  height: 380px;
+/* As tall as the picker, and in Canvas Size the anchor row under it. */
+.size-dialog-infinite {
+  height: 340px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -304,7 +291,11 @@
   background-size: 24px 24px;
 }
 
-.new-canvas-infinite-note {
+.size-dialog-resize .size-dialog-infinite {
+  height: 372px;
+}
+
+.size-dialog-infinite-note {
   max-width: 300px;
   margin: 0;
   padding: 10px 14px;
@@ -315,29 +306,29 @@
   text-align: center;
 }
 
-.new-canvas .is-invalid {
+.size-dialog .is-invalid {
   border-color: var(--color-danger);
 }
 
-.new-canvas-error {
+.size-dialog-error {
   margin: 0;
   font-size: var(--small-font-size);
   color: var(--color-danger);
 }
 
-.new-canvas-error[hidden] {
+.size-dialog-error[hidden] {
   display: none;
 }
 
-.new-canvas-actions {
+.size-dialog-actions {
   align-items: center;
 }
 
-.new-canvas-spacer {
+.size-dialog-spacer {
   flex: 1;
 }
 
-.new-canvas-manage {
+.size-dialog-manage {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -349,11 +340,11 @@
   cursor: pointer;
 }
 
-.new-canvas-manage:hover {
+.size-dialog-manage:hover {
   color: var(--text-primary);
 }
 
-.new-canvas-manage-icon {
+.size-dialog-manage-icon {
   width: 14px;
   height: 14px;
   background-color: currentColor;

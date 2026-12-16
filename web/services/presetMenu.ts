@@ -268,14 +268,13 @@ export const PRESET_KIND_NAMES: Record<PresetKind, string> = { templates: "Templ
 /** Opens the Presets section at a kind's heading, given `{ kind }`. */
 export const MANAGE_PRESETS = "presets.manage";
 
-/** The row ending a picker of `kind`: Manage and the name the kind's
- * heading in the Presets section shows, so the word picked is the word
- * that lights up there, beside that section's glyph. */
+/** The row ending a picker of `kind`: Manage Presets, beside the Presets
+ * section's glyph, which opens that section at the kind's heading. */
 export function managePresetsItem(kind: PresetKind): MenuItem {
   return {
     command: MANAGE_PRESETS,
     arg: { kind },
-    label: `Manage ${PRESET_KIND_NAMES[kind]}`,
+    label: "Manage Presets",
     icon: true,
     className: "preset-menu-manage",
     group: "manage",

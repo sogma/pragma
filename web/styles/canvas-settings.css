@@ -1,15 +1,22 @@
 /* A canvas's own settings in the Layers tab (web/view/panes/canvasPane.ts):
-   a wider label column for Resolution, a label set at the top of a field
-   taller than one control, and the ratio tiles under their label, since five
-   abreast need the panel's whole width. */
+   what its size, preset and resolution are, read-only, and Change Size…
+   under them; a layer's settings share the label column and the Size field
+   below. */
 .canvas-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.canvas-summary {
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
 
 .canvas-settings .canvas-field {
-  grid-template-columns: 76px minmax(0, 1fr);
+  grid-template-columns: 84px minmax(0, 1fr);
+  align-items: baseline;
 }
 
 .canvas-field-top {
@@ -20,55 +27,29 @@
   padding-top: 6px;
 }
 
-.canvas-settings .canvas-field-above {
-  grid-template-columns: minmax(0, 1fr);
-  gap: 6px;
-}
-
-.canvas-ratios {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 4px;
-}
-
-.canvas-ratio {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 3px;
-  height: 44px;
-  padding: 4px 0 3px;
-  border: 1px solid var(--border-color);
-  border-radius: var(--control-radius);
-  background: var(--bg-primary);
-  color: var(--text-muted);
-  font: inherit;
-  font-size: var(--small-font-size);
+.canvas-summary-value {
+  min-width: 0;
   font-variant-numeric: tabular-nums;
-  cursor: pointer;
+  overflow-wrap: anywhere;
 }
 
-.canvas-ratio:hover:not(:disabled) {
-  background: var(--bg-hover);
-  color: var(--text-primary);
+.canvas-summary-detail {
+  color: var(--text-muted);
 }
 
-.canvas-ratio[aria-pressed="true"] {
-  border-color: var(--color-accent);
-  color: var(--text-primary);
-  box-shadow: inset 0 0 0 1px var(--color-accent);
+.canvas-change-size {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 30px;
 }
 
-.canvas-ratio-shape {
-  margin: auto 0;
-  border: 1.5px solid currentColor;
-  border-radius: calc(var(--control-radius) / 2);
-}
-
-.canvas-ratio[aria-pressed="true"] .canvas-ratio-shape {
-  border-color: var(--color-accent);
-  background: color-mix(in srgb, var(--color-accent) 16%, transparent);
+.canvas-change-size-icon {
+  width: 14px;
+  height: 14px;
+  background-color: currentColor;
+  mask: var(--icon-frame) center / contain no-repeat;
 }
 
 .canvas-size {
@@ -112,36 +93,4 @@
 
 .canvas-lock[aria-pressed="true"] {
   color: var(--color-accent);
-}
-
-.canvas-anchor-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.canvas-anchor {
-  display: grid;
-  flex: none;
-  grid-template-columns: repeat(3, 16px);
-  gap: 3px;
-}
-
-.canvas-anchor-cell {
-  width: 16px;
-  height: 16px;
-  padding: 0;
-  border: 1px solid var(--border-color);
-  border-radius: var(--control-radius);
-  background: var(--bg-primary);
-  cursor: pointer;
-}
-
-.canvas-anchor-cell:hover:not(:disabled) {
-  background: var(--bg-hover);
-}
-
-.canvas-anchor-cell[aria-pressed="true"] {
-  border-color: var(--color-accent);
-  background: var(--color-accent);
 }

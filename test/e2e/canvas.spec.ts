@@ -310,13 +310,16 @@ test("resizes from ⋮ › Canvas size…, and the editor, the file from disk an
 
   await page.locator('.editor-toolbar-box button[aria-label="More options"]').click();
   await page.locator(".context-menu button", { hasText: "Canvas size…" }).click();
-  const width = page.locator('#inspector-layers input[aria-label="Canvas width"]');
+  const sizeDialog = page.locator(".size-dialog-panel");
+  const width = sizeDialog.locator('input[aria-label="Width"]');
   await expect(width).toBeFocused();
+  await sizeDialog.locator('button[aria-label="Keep the ratio"]').click();
   await width.fill("40");
   await width.press("Enter");
+  await expect(sizeDialog).toHaveCount(0);
 
-  // The ratio is locked, so 20 × 40 becomes 40 × 80, and the centered
-  // anchor moves every layer 10 right and 20 down.
+  // The ratio is kept, so 20 × 40 becomes 40 × 80, and the centered anchor
+  // moves every layer 10 right and 20 down.
   const file = path.join(root, ...canvasPath.split("/"));
   await expect.poll(() => readFile(file, "utf8"), { timeout: 10_000 }).toContain('data-width="40" data-height="80"');
   const text = await readFile(file, "utf8");
@@ -334,9 +337,9 @@ test("resizes from ⋮ › Canvas size…, and the editor, the file from disk an
 
   const readout = page.locator(".editor-statusbar-readout");
   await expect(readout).toHaveText("2 layers · 40 × 80");
-  await width.blur();
   await readout.click();
   await expect(width).toBeFocused();
+  await expect(width).toHaveValue("40");
 });
 
 async function layersTab(page: Page) {
@@ -1124,7 +1127,7 @@ test("keeps an adjustment, a LUT file's look among them, on a layer dragged past
   }
 });
 
-test("switches to Infinite in Canvas settings, grows as a layer is dragged past its edge, the view kept, and the editor, the file from disk and the PNG agree", async ({
+test("switches to Infinite in Canvas Size, grows as a layer is dragged past its edge, the view kept, and the editor, the file from disk and the PNG agree", async ({
   page,
   request,
 }) => {
@@ -1135,14 +1138,13 @@ test("switches to Infinite in Canvas settings, grows as a layer is dragged past 
   const text = fileText(root, canvasPath);
   await page.locator('.editor-toolbar-box button[aria-label="More options"]').click();
   await page.locator(".context-menu button", { hasText: "Canvas size…" }).click();
-  const infinite = page.locator('#inspector-layers button[role="switch"][aria-label="Infinite"]');
-  const width = page.locator('#inspector-layers input[aria-label="Canvas width"]');
-  await expect(infinite).toHaveAttribute("aria-checked", "false");
-  await expect(width).toBeVisible();
+  const sizeDialog = page.locator(".size-dialog-panel");
+  const infinite = sizeDialog.locator(".size-dialog-mode button", { hasText: "Infinite" });
+  await expect(infinite).toHaveAttribute("aria-pressed", "false");
   await infinite.click();
+  await sizeDialog.locator("button", { hasText: "Make Infinite" }).click();
+  await expect(sizeDialog).toHaveCount(0);
   await expect.poll(text, { timeout: 10_000 }).toContain('data-width="20" data-height="40" data-extent="infinite"');
-  await expect(infinite).toHaveAttribute("aria-checked", "true");
-  await expect(width).toBeHidden();
   const readout = page.locator(".editor-statusbar-readout");
   await expect(readout).toHaveText("2 layers · 20 × 40");
 
@@ -1179,9 +1181,10 @@ test("switches to Infinite in Canvas settings, grows as a layer is dragged past 
 
   await expect(readout).toHaveText("2 layers · 35 × 40");
   await readout.click();
-  await expect(infinite).toBeFocused();
-  await infinite.click();
+  await expect(infinite).toHaveAttribute("aria-pressed", "true");
+  await sizeDialog.locator(".size-dialog-mode button", { hasText: "Fixed" }).click();
+  await expect(sizeDialog.locator('input[aria-label="Width"]')).toHaveValue("35");
+  await sizeDialog.locator("button", { hasText: "Resize" }).click();
   await expect.poll(text, { timeout: 10_000 }).not.toContain("data-extent");
   expect(await text()).toContain('data-width="35" data-height="40"');
-  await expect(width).toBeVisible();
 });
