@@ -1,5 +1,5 @@
-/* Only the active rail button and dialog titles keep the logo colours.
-   The inactive rail and the tree's zoom-out button follow their text. */
-.icon-button:not(.active) > .space-icon > * {
+/* The rail and dialog titles keep the logo colors whatever the state.
+   The tree's zoom-out button follows its text. */
+.tree-zoom-out > .space-icon > * {
   fill: currentColor;
 }
