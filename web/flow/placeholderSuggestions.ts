@@ -62,23 +62,18 @@ const promptFields = {
 };
 const mediaFields = {
   label: "Reference label, e.g. @audio_1",
-  type: "image, audio or video",
   description: "Name and caption",
-  index: "Number within this media type",
   name: "Entity name",
   caption: "Original caption or link label",
   filename: "Media filename",
-  path: "Media path",
-  note: "Source note path",
-  state: "Selected state value",
 };
 
-/** What `{{` offers in a field on a node's card: Resolve References' media
- * fields in its format field, then the dates. */
+/** What `{{` offers in a field on a node's card: the dates, or in Resolve
+ * References' format field its media fields, where a date per file says
+ * nothing. */
 export function fieldChoices(type: string, port: string, now: Date): PlaceholderChoice[] {
-  const media = type === RESOLVE_REFERENCES_NODE_TYPE && port === "format";
-  const own = media ? Object.entries(mediaFields).map(([name, detail]) => ({ text: `{{${name}}}`, detail })) : [];
-  return [...own, ...dateChoices(now)];
+  if (type !== RESOLVE_REFERENCES_NODE_TYPE || port !== "format") return dateChoices(now);
+  return Object.entries(mediaFields).map(([name, detail]) => ({ text: `{{${name}}}`, detail }));
 }
 
 export function promptChoices(graph: FlowGraph, nodeId: string, now: Date): PlaceholderChoice[] {

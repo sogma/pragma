@@ -79,7 +79,7 @@ Each `notes` record holds `name`, `path`, `body`, `state` (selected value), `sta
 
 `template` defaults to `GENERATION GOAL: {{text}}`, `REFERENCE LEDGER`, `{{media}}` and `{{notes:Look}}` separated by blank lines. It also fills `{{at}}`, [dates](protocol.md#date-placeholders) and `{{notes}}` (names, paths and bodies). `{{notes:Heading}}` gives each name, state and prose, preferring the main note's first matching section (parenthesized qualifier allowed) through a divider or peer or higher heading.
 
-`{{media}}` joins one `format` per file with blank lines. It accepts the `media` fields `type` (image, video or audio), `index` (from 1 per type), `label` (such as `@audio_1`), `name`, `note` (source path), `path`, `filename` and `caption`, plus the entity's `{{state}}`. Paths are rooted. `{{description}}` combines name and caption, omitting redundant names and filename or stem captions. An empty field uses the new-node text. A wired value is used as it arrives, even empty. Both templates fill once.
+Each `media` record holds `type` (image, video or audio), `index` (from 1 per type), `label` (such as `@audio_1`), `name`, `note` (source path), `path`, `filename` and `caption`. Paths are rooted. `{{media}}` joins one `format` per file with blank lines. It fills `{{label}}`, `{{description}}`, `{{name}}`, `{{caption}}` and `{{filename}}`, and leaves any other placeholder as written. `{{description}}` combines name and caption, omitting redundant names and filename or stem captions. An empty field uses the new-node text. A wired value is used as it arrives, even empty. Both templates fill once.
 
 ### `getField`
 

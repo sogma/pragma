@@ -1068,17 +1068,14 @@ describe("Load Table and Chart", () => {
         node(),
         {
           template: { type: "text", value: "{{media}}" },
-          format: { type: "text", value: "{{type}} {{index}} {{label}} {{description}}" },
+          format: { type: "text", value: "{{label}} {{description}}" },
         },
         ctx,
       );
       expect(prompt).toMatchObject({
-        text: [
-          "audio 1 @audio_1 Lina — Voice",
-          "video 1 @video_1 Lina — Turn",
-          "audio 2 @audio_2 Lina — Song",
-          "image 1 @image_1 Lina — Face",
-        ].join("\n\n"),
+        text: ["@audio_1 Lina — Voice", "@video_1 Lina — Turn", "@audio_2 Lina — Song", "@image_1 Lina — Face"].join(
+          "\n\n",
+        ),
       });
     });
 
@@ -1100,7 +1097,7 @@ describe("Load Table and Chart", () => {
       expect((await run({ format: "{{label}}" }, "")).prompt).toMatchObject({ text: "" });
     });
 
-    it("renders one entry per image with the selected state on both main and state pictures", async () => {
+    it("fills five fields on main and state pictures alike, and leaves the other record keys as typed", async () => {
       const { ctx, referenceNotes } = setup("");
       referenceNotes.mockResolvedValueOnce({
         properties: [],
@@ -1121,7 +1118,7 @@ describe("Load Table and Chart", () => {
         {
           format: {
             type: "text",
-            value: "{{index}} {{name}} [{{state}}] {{note}} → {{path}} ({{caption}}) {{unknown}}",
+            value: "{{label}} {{name}} ({{caption}}) {{filename}} | {{type}} {{index}} {{state}} {{path}} {{note}}",
           },
         },
         ctx,
@@ -1130,9 +1127,9 @@ describe("Load Table and Chart", () => {
         text: expect.stringContaining(
           [
             "REFERENCE LEDGER",
-            "1 Lina [150] /Lina.md → /face.jpg (Face {{text}}) {{unknown}}",
-            "2 Lina [150] /Lina/150.md → /Lina/look.jpg (Coat) {{unknown}}",
-            "3 Rory [] /Rory.md → /sheet.jpg () {{unknown}}",
+            "@image_1 Lina (Face {{text}}) face.jpg | {{type}} {{index}} {{state}} {{path}} {{note}}",
+            "@image_2 Lina (Coat) look.jpg | {{type}} {{index}} {{state}} {{path}} {{note}}",
+            "@image_3 Rory () sheet.jpg | {{type}} {{index}} {{state}} {{path}} {{note}}",
           ].join("\n\n"),
         ),
       });

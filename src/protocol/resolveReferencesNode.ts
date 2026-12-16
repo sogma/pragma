@@ -197,18 +197,11 @@ export function referenceValues(
   media: readonly MediaReference[],
   mediaFormat: string,
 ): Record<string, string> {
-  const states = new Map<string, string>();
-  for (const note of notes) {
-    states.set(note.path, note.state);
-    if (note.state_path) states.set(note.state_path, note.state);
-  }
+  // Only the label follows Generate's renumbering into the model's own
+  // words, so the line offers no type or index to build one from by hand.
   const ledger = media.map((item) => {
-    const fields: Record<string, string> = {
-      ...item,
-      index: String(item.index),
-      state: states.get(item.note) ?? "",
-      description: referenceDescription(item),
-    };
+    const { label, name, caption, filename } = item;
+    const fields: Record<string, string> = { label, description: referenceDescription(item), name, caption, filename };
     return fillPlaceholders(mediaFormat, (key, format) =>
       format === undefined && Object.hasOwn(fields, key) ? fields[key] : undefined,
     );
