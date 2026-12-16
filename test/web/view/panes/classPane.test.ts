@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import type { SpaceTreeNode } from "../../../../src/protocol/api.ts";
 import type { ClassRow } from "../../../../src/protocol/class.ts";
 import { parseClassFile } from "../../../../src/protocol/classFile.ts";
+import { serializeClassFile } from "../../../../src/protocol/classHtml.ts";
 import { metadataText } from "../../../../src/protocol/metadata.ts";
 import type { TagDefinition } from "../../../../src/protocol/tags.ts";
 import { ApiError, type ClassFileResponse, type FileResponse } from "../../../../web/core/apiClient.ts";
@@ -144,7 +145,7 @@ const linkTree: SpaceTreeNode[] = [
 async function setup(
   file: ClassFileResponse = classFile(),
   loaded: ClassRow[] = rows,
-  { reading = false, arrangement }: { reading?: boolean; arrangement?: string[] } = {},
+  { reading = false, arrangement, queued }: { reading?: boolean; arrangement?: string[]; queued?: string } = {},
 ) {
   let hearSort: ((folder: string) => void) | undefined;
   // Its right-click listener goes with the test, so none left by an earlier
@@ -168,6 +169,7 @@ async function setup(
     contextMenu,
     noteRevision: vi.fn(),
     scheduleSave: vi.fn<(path: string, content: string, onWritten?: () => void) => void>(),
+    pendingContent: vi.fn((path: string) => (path === file.path ? queued : undefined)),
     isReadingView: () => reading,
     canLeaveReadingView: () => true,
     cardModes: memoryCardModes(),
@@ -874,6 +876,51 @@ describe("classPane: the Info tab", () => {
   it("adds nothing of its own to it until a preview shows a file", async () => {
     const { pane } = await setup(classFile({ metadata: [DESCRIPTION] }));
     expect(pane.inspector?.hidden).toBe(true);
+  });
+});
+
+describe("classPane: an edit still waiting to save", () => {
+  it("opens on the copy still queued for it, not the fetch, and builds the next change on that", async () => {
+    const { kind: _kind, path: _path, revision: _revision, ...disk } = classFile({ metadata: [DESCRIPTION] });
+    const queued = serializeClassFile({
+      ...disk,
+      metadata: [{ key: "description", values: ["Queued"] }],
+      fields: [
+        { id: "status", type: "text", label: "State" },
+        { id: "take", type: "text", label: "Take" },
+      ],
+      views: [{ name: "All", layout: "list", filter: [] }],
+    });
+    const { pane, deps, saved } = await setup(classFile({ metadata: [DESCRIPTION] }), rows, { queued });
+
+    expect(deps.noteRevision).not.toHaveBeenCalled();
+    expect(texts(pane.element, "thead th:not(.row-gutter, .row-select)")).toEqual(["Title", "State", "Take"]);
+    const field = pane.properties?.querySelector<HTMLTextAreaElement>('[data-key="description"] textarea');
+    if (!field) throw new Error("no description field");
+    expect(field.value).toBe("Queued");
+    field.value = "Every shot.";
+    field.dispatchEvent(new Event("input"));
+
+    expect(metadataText(saved()?.metadata, "description")).toBe("Every shot.");
+    expect(saved()?.fields.map((each) => [each.id, each.label])).toEqual([
+      ["status", "State"],
+      ["take", "Take"],
+    ]);
+    expect(saved()?.views.map((view) => view.name)).toEqual(["All"]);
+  });
+
+  it("types a queued copy's fields as the fetch did, since the file holds no type", async () => {
+    const { kind: _kind, path: _path, revision: _revision, ...disk } = classFile();
+    const queued = serializeClassFile({ ...disk, fields: [{ id: "status", type: "text", label: "State" }] });
+    const { pane } = await setup(classFile(), rows, { queued });
+    expect(texts(pane.element, "thead th:not(.row-gutter, .row-select)")).toEqual(["Title", "State"]);
+    const value = pane.element.querySelector<HTMLElement>("tbody tr:first-child .data-table-value");
+    expect([value?.textContent, value?.dataset.type]).toEqual(["approved", "select"]);
+  });
+
+  it("takes the fetch's revision when nothing is queued for it", async () => {
+    const { deps } = await setup();
+    expect(deps.noteRevision).toHaveBeenCalledWith("shots/shots.class.html", "rev-1");
   });
 });
 

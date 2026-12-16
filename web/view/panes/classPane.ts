@@ -64,6 +64,7 @@ import {
   postCreateEntry,
   postCreateFromTemplate,
 } from "../../core/apiClient.ts";
+import { readClassHtml } from "../../core/htmlFiles.ts";
 import { isWritableRoot } from "../../core/libraries.ts";
 import { DRAGGED_ENTRY_TYPE, pathHint, readDraggedPath, stripExtension } from "../../core/paths.ts";
 import { inTemplateFolders } from "../../core/presets.ts";
@@ -146,6 +147,8 @@ export interface ClassPaneDeps {
   // `onWritten` runs once that content is on disk.
   noteRevision: (path: string, revision: string) => void;
   scheduleSave: (path: string, content: string, onWritten?: () => void) => void;
+  /** What is queued or held for `path` and not yet on disk. */
+  pendingContent: (path: string) => string | undefined;
   // Its group's reading-view toggle.
   isReadingView: () => boolean;
   // Whether the tab may leave reading view at all, which a row's card asks
@@ -201,6 +204,7 @@ export type ClassPaneWiring = Pick<
   | "contextMenu"
   | "noteRevision"
   | "scheduleSave"
+  | "pendingContent"
   | "editProperties"
   | "metadataProperties"
 > & {
@@ -1593,6 +1597,23 @@ export function createClassPane(deps: ClassPaneDeps): ClassPane {
     });
   }
 
+  // An edit still queued, or held by a failed save or a conflict, is newer
+  // than the disk: opening on the disk's copy and taking its revision would
+  // build the next save on it and overwrite that edit. A field's type is its
+  // context's, never the file's, so each keeps the one the server gave it.
+  function withQueued(file: ClassFileResponse): ClassFileResponse {
+    const queued = deps.pendingContent(file.path);
+    const read = queued === undefined ? undefined : readClassHtml(queued);
+    if (queued === undefined) deps.noteRevision(file.path, file.revision);
+    if (!read) return file;
+    const typed = new Map(file.fields.map((field) => [field.id, field]));
+    const fields = read.fields.map(({ id, label, unknownAttributes }) => {
+      const { unknownAttributes: _, ...type } = typed.get(id) ?? { type: "text" as const };
+      return { ...type, id, label, ...(unknownAttributes ? { unknownAttributes } : {}) };
+    });
+    return { ...file, ...read, fields };
+  }
+
   return {
     kind: "class",
     element: frame,
@@ -1602,12 +1623,12 @@ export function createClassPane(deps: ClassPaneDeps): ClassPane {
     toolbarAside: find.host,
     async setInput(tab, ctx, prefetched) {
       if (tab.kind !== "class") throw new Error(`the Class pane can't show a "${tab.kind}" tab`);
-      const file = prefetched ?? (await deps.loadFile(tab.path));
-      if (file.kind !== "class") throw new Error(`${tab.path} is not a Class`);
+      const loaded = prefetched ?? (await deps.loadFile(tab.path));
+      if (loaded.kind !== "class") throw new Error(`${tab.path} is not a Class`);
       readThrough = deps.writesNotified();
-      const rows = file.locked === "unreadable" ? [] : await deps.loadRows(file.path);
+      const rows = loaded.locked === "unreadable" ? [] : await deps.loadRows(loaded.path);
       if (!ctx.isCurrent()) return;
-      deps.noteRevision(file.path, file.revision);
+      const file = withQueued(loaded);
       context = scopeOfTab(tab) ?? "";
       // Asked now, so a card opened soon after finds the mode in hand.
       deps.cardModes(context);
