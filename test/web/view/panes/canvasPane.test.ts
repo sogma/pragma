@@ -1338,7 +1338,7 @@ describe("text layers", () => {
     const { open, pane } = setup(withSale(), BOTH);
     await open();
     const body = pane.layers?.querySelector(".canvas-layer-settings-body");
-    expect(body?.firstElementChild).toBe(control(pane, "Text"));
+    expect(body?.lastElementChild).toBe(control(pane, "Text"));
     const rows = [...(body?.querySelectorAll<HTMLElement>(".canvas-text-row") ?? [])];
     const named = (row: HTMLElement) =>
       [...row.querySelectorAll("[aria-label]")].map((part) => part.getAttribute("aria-label"));

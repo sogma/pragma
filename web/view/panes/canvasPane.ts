@@ -2652,8 +2652,8 @@ export function createCanvasPane(
     return parts;
   }
 
-  // Four rows, each field's label inside its box: the text, its font and
-  // color, its type, and its place and box.
+  // Four rows, each field's label inside its box: the font and its color,
+  // the type, the place and box, then the text.
   function textSettings(at: LayerPath, layer: CanvasTextLayer): HTMLElement[] {
     const text = el("textarea", "form-input canvas-text-input");
     text.value = layer.text;
@@ -2740,7 +2740,7 @@ export function createCanvasPane(
         (width) => ({ width }),
       ),
     );
-    return [text, font, ...fontWarning(at, layer), fields];
+    return [font, ...fontWarning(at, layer), fields, text];
   }
 
   function drawSettings(): void {
