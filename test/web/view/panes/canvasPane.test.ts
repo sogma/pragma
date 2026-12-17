@@ -911,7 +911,7 @@ describe("groups and blend modes", () => {
     await open();
     pane.layers?.querySelector<HTMLButtonElement>(".canvas-layers-add")?.click();
     const items = deps.contextMenu.open.mock.calls.at(-1)?.[0].items ?? [];
-    expect(items.map((item: { label: string }) => item.label)).toEqual(["Image…", "Text", "Adjustment layer", "Group"]);
+    expect(items.map((item: { label: string }) => item.label)).toEqual(["Image…", "Text", "Adjustment", "Group"]);
     items[3].run();
 
     expect(levels(pane)).toEqual([
@@ -2053,7 +2053,7 @@ describe("adjustment layers", () => {
   const addAdjustment = (pane: Pane, deps: { contextMenu: { open: Mock } }, label: string) => {
     pane.layers?.querySelector<HTMLButtonElement>(".canvas-layers-add")?.click();
     const items: Row[] = deps.contextMenu.open.mock.calls.at(-1)?.[0].items ?? [];
-    const submenu = items.find((item) => item.label === "Adjustment layer")?.submenu ?? [];
+    const submenu = items.find((item) => item.label === "Adjustment")?.submenu ?? [];
     return {
       labels: submenu.map((item) => item.label),
       run: () => submenu.find((item) => item.label === label)?.run?.(),
@@ -2464,7 +2464,7 @@ describe("LUT layers", () => {
     await open();
     pane.layers?.querySelector<HTMLButtonElement>(".canvas-layers-add")?.click();
     const items: Row[] = deps.contextMenu.open.mock.calls.at(-1)?.[0].items ?? [];
-    row(row(items, "Adjustment layer").submenu ?? [], "LUT").run?.();
+    row(row(items, "Adjustment").submenu ?? [], "LUT").run?.();
 
     expect(rows()).toEqual([
       ["LUT", "None"],
@@ -3866,7 +3866,7 @@ describe("a layer's own adjustments", () => {
     );
   });
 
-  it("says a group with one is isolated, and offers + › Adjustment layer the same looks", async () => {
+  it("says a group with one is isolated, and offers + › Adjustment the same looks", async () => {
     const things: CanvasGroup = {
       kind: "group",
       name: "Things",
@@ -3886,7 +3886,7 @@ describe("a layer's own adjustments", () => {
     const looks = adjustMenu(pane, deps).map((item) => [item.label, item.glyph, item.group]);
     pane.layers?.querySelector<HTMLButtonElement>(".canvas-layers-add")?.click();
     const items: (Row & { submenu?: Row[] })[] = deps.contextMenu.open.mock.calls.at(-1)?.[0].items ?? [];
-    const submenu = items.find((item) => item.label === "Adjustment layer")?.submenu ?? [];
+    const submenu = items.find((item) => item.label === "Adjustment")?.submenu ?? [];
     expect(submenu.map((item) => [item.label, item.glyph, item.group])).toEqual(looks);
     expect(submenu.every((item) => item.disabled === undefined)).toBe(true);
   });

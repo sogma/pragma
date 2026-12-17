@@ -2233,7 +2233,7 @@ export function createCanvasPane(
         { label: "Image…", glyph: "var(--icon-image)", run: () => addImage(addButton), group: "layer" },
         { label: "Text", glyph: "var(--icon-text-layer)", run: addText, group: "layer" },
         {
-          label: "Adjustment layer",
+          label: "Adjustment",
           glyph: "var(--icon-adjustment)",
           group: "layer",
           submenu: lookItems((kind) => addAdjustment(lookItem(kind).label, newLook(kind))),
@@ -2249,7 +2249,7 @@ export function createCanvasPane(
     return selected && layer && layer.kind !== "adjustment" ? { at: selected, layer } : undefined;
   }
 
-  // The looks an adjustment applies, as + › Adjustment layer and the Adjust
+  // The looks an adjustment applies, as + › Adjustment and the Adjust
   // button list them; `taken` dims one the layer already has.
   function lookItems(run: (kind: LookKind) => void, taken?: (kind: LookKind) => boolean): MenuItem[] {
     return LOOKS.map(({ filter: kind, label, glyph, group }) => ({
