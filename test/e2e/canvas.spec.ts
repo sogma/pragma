@@ -285,6 +285,7 @@ test("opens a canvas with a layer it can't draw read-only, and its export names 
   await expect(page.locator(".editor-canvas .canvas-notice")).toHaveText(
     'This canvas is read-only. Layer "Dot" uses data-filter, which this version of Pragma can\'t draw.',
   );
+  await expect(page.getByRole("button", { name: "Pixel Preview" })).toBeDisabled();
 
   await page.locator('.editor-toolbar-box button[aria-label="More options"]').click();
   await expect(page.locator(".context-menu button", { hasText: "Add image…" })).toHaveCount(0);
@@ -1067,6 +1068,47 @@ test("adds an SVG from Add image… at its own size, and the editor, the file fr
   expectNear(await sample(await box.screenshot(), points), drawn, "the editor");
   expectNear(await fromDisk(page, path.join(root, ...canvasPath.split("/")), points), drawn, "the file from disk");
   expectNear(await asPng(request, canvasPath, points), drawn, "the PNG");
+  await expect(page.locator(".editor-canvas .canvas-proof")).toBeHidden();
+});
+
+test("keeps an SVG's colors in the canvas, Layers and Pixel Preview when the editor theme changes", async ({
+  page,
+  request,
+}) => {
+  const root = await spaceRoot(request);
+  const folder = `canvas-${Date.now()}`;
+  left = { folder };
+  const canvasPath = `${folder}/mark.canvas.html`;
+  await put(
+    root,
+    `${folder}/mark.svg`,
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40">
+      <style>@media (prefers-color-scheme: dark) { .wordmark { fill: #ccc; } }</style>
+      <rect class="wordmark" fill="#1c1c1a" width="40" height="40"/>
+    </svg>`,
+  );
+  const layers: CanvasLayer[] = [{ name: "Mark", src: "mark.svg", x: 0, y: 0, width: 40, height: 40, opacity: 1 }];
+  await put(root, canvasPath, newCanvasHtml({ width: 40, height: 40, layers }, canvasPath));
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.goto("/");
+  await noteTabs(page);
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  const center = [[0.5, 0.5]] as const;
+  const png = await asPng(request, canvasPath, center);
+  expect(png).toEqual([[28, 28, 26]]);
+  expect(await inEditor(page, canvasPath, center, 1)).toEqual(png);
+  const thumb = (await layersTab(page)).locator(".canvas-layer-thumb img");
+  expect(await sample(await thumb.screenshot(), center)).toEqual(png);
+  const preview = page.getByRole("button", { name: "Pixel Preview" });
+  await preview.click();
+  expect(await sample(await page.locator(".editor-canvas .canvas-proof").screenshot(), center)).toEqual(png);
+  await preview.click();
+  const box = page.locator(".editor-canvas .canvas-box");
+  expect(await sample(await box.screenshot(), center)).toEqual(png);
+  await page.emulateMedia({ colorScheme: "light" });
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  expect(await sample(await box.screenshot(), center)).toEqual(png);
+  expect(await sample(await thumb.screenshot(), center)).toEqual(png);
 });
 
 test("draws an SVG sized by its CSS as one sized by its attributes, unstretched, alike in the editor, from disk and as its PNG", async ({

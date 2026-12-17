@@ -43,6 +43,13 @@
   box-shadow: 0 0 0 calc(1px / var(--canvas-zoom, 1)) var(--border-color);
 }
 
+/* An embedded SVG can pick dark-mode fills from the editor theme.
+   Keep the artwork on the same palette as the exported PNG. */
+.canvas-box img,
+.canvas-layer-thumb img {
+  color-scheme: only light;
+}
+
 /* An infinite canvas is as large as what it draws, so it shows no edge and
    no clear parts. */
 .canvas-box.canvas-box-infinite {
@@ -77,9 +84,47 @@
   outline: none;
 }
 
-/* Past 200%, a pixel shows as a square rather than a blur. */
-.canvas-box-pixels img {
+.canvas-pixel-preview::before {
+  content: "";
+  width: 16px;
+  height: 16px;
+  background-color: currentColor;
+  mask: var(--icon-pixel-grid) center / contain no-repeat;
+}
+
+.canvas-pixel-preview[aria-pressed="true"] {
+  background: var(--color-accent-bg);
+  color: var(--color-accent);
+}
+
+/* Magnify the output pixels. Pixelating individual sources changes how
+   a rotated or scaled image samples them. */
+.canvas-proof {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.canvas-box-pixels + .canvas-proof {
   image-rendering: pixelated;
+}
+
+.canvas-box:not(.canvas-box-infinite):has(+ .canvas-proof) {
+  opacity: 0;
+}
+
+.canvas-box:not(.canvas-box-infinite) + .canvas-proof {
+  box-shadow: 0 0 0 calc(1px / var(--canvas-zoom, 1)) var(--border-color);
+}
+
+/* On an infinite canvas, shadows and overflowing ink can extend past
+   the picture. Keep the live drawing outside its edges. */
+.canvas-box-infinite:has(+ .canvas-proof) {
+  mask-image: linear-gradient(black 0 0), linear-gradient(black 0 0);
+  mask-clip: no-clip, border-box;
+  mask-composite: exclude;
 }
 
 .canvas-selection {

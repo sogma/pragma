@@ -134,6 +134,7 @@ function setup(
       luts: Object.fromEntries(srcs.flatMap((src) => (luts[src] ? [[src, luts[src]]] : []))),
     })),
     noteRevision: vi.fn(),
+    settledRevision: vi.fn(() => "r1"),
     scheduleSave: vi.fn(),
     pendingContent: vi.fn((_path: string): string | undefined => undefined),
     flush: vi.fn(async () => true),
@@ -436,6 +437,82 @@ describe("an open canvas", () => {
     expect(pane.isOpen()).toBe(false);
     expect(pane.layers?.hasAttribute("data-empty")).toBe(true);
     expect(group.reportReadout).toHaveBeenLastCalledWith("");
+  });
+});
+
+describe("Pixel Preview", () => {
+  const content = newCanvasHtml({ width: 100, height: 80, layers: [TOP] }, PATH);
+  const toggle = (pane: CanvasPane) =>
+    pane.element.querySelector('.zoom-controls button[aria-label="Pixel Preview"]') as HTMLButtonElement;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.stubGlobal("URL", { createObjectURL: () => "blob:picture", revokeObjectURL: vi.fn() });
+    HTMLImageElement.prototype.decode = vi.fn(async () => {});
+  });
+
+  afterEach(() => {
+    Reflect.deleteProperty(HTMLImageElement.prototype, "decode");
+    vi.useRealTimers();
+  });
+
+  it("keeps an SVG and a bitmap live even when fitting the canvas zooms past 200%", async () => {
+    const size = { width: 48, height: 32 };
+    const logo = layer({ name: "Logo", src: "art/mark.svg", ...size });
+    const { open, pane, deps } = setup(newCanvasHtml({ width: 100, height: 80, layers: [logo, UNDER] }, PATH), {
+      ...BOTH,
+      [logo.src]: { path: logo.src, version: "1", size },
+    });
+    const stage = pane.element.querySelector(".canvas-stage") as HTMLElement;
+    vi.spyOn(stage, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 600, 400));
+    await open();
+    await vi.runAllTimersAsync();
+    const zoom = pane.element.querySelector('input[aria-label="Zoom"]') as HTMLInputElement;
+    expect(Number.parseInt(zoom.value, 10)).toBeGreaterThan(200);
+    expect(toggle(pane).getAttribute("aria-pressed")).toBe("false");
+    expect(deps.fetchPicture).not.toHaveBeenCalled();
+    pane.dispose();
+  });
+
+  it("shows the saved pixels of an untransformed canvas on demand without editing it", async () => {
+    const { open, pane, deps } = setup(content, BOTH);
+    await open();
+    const button = toggle(pane);
+    button.click();
+    expect(button.getAttribute("aria-pressed")).toBe("true");
+    await vi.runAllTimersAsync();
+    expect(deps.fetchPicture).toHaveBeenCalledWith(PATH, "r1");
+    expect(pane.element.querySelector(".canvas-proof")).not.toBeNull();
+    button.click();
+    expect(button.getAttribute("aria-pressed")).toBe("false");
+    expect(pane.element.querySelector(".canvas-proof")).toBeNull();
+    expect(deps.scheduleSave).not.toHaveBeenCalled();
+    pane.dispose();
+  });
+
+  it("keeps the choice across a refresh and resets it when the canvas changes or closes", async () => {
+    const { open, pane } = setup(content, BOTH);
+    await open();
+    toggle(pane).click();
+    await open();
+    expect(toggle(pane).getAttribute("aria-pressed")).toBe("true");
+    await openOther(pane, content);
+    expect(toggle(pane).getAttribute("aria-pressed")).toBe("false");
+    toggle(pane).click();
+    pane.clearInput();
+    expect(toggle(pane).getAttribute("aria-pressed")).toBe("false");
+    pane.dispose();
+  });
+
+  it("turns off the toggle and announces a failed preview", async () => {
+    const { open, pane, deps, group } = setup(content, BOTH);
+    deps.fetchPicture.mockRejectedValueOnce(new Error("Can't render"));
+    await open();
+    toggle(pane).click();
+    await vi.runAllTimersAsync();
+    expect(toggle(pane).getAttribute("aria-pressed")).toBe("false");
+    expect(group.announce).toHaveBeenCalledWith(expect.stringContaining("Pixel Preview"));
+    pane.dispose();
   });
 });
 

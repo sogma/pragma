@@ -6,6 +6,7 @@ import type { CanvasFileResponse, FolderListingResponse, ThumbnailUsageResponse 
 import { type CanvasLayer, newCanvasHtml } from "../../../src/protocol/canvasFile.ts";
 import { createDiskCanvasPictureStore } from "../../../src/server/canvasPictureStore.ts";
 import { createSpaceApiRoutes, type SpaceApp } from "../../../src/server/routes.ts";
+import { revisionOf } from "../../../src/server/spaceFiles.ts";
 import { createFolderFonts, installSystemFonts } from "../../../src/server/systemFonts.ts";
 import { createDiskThumbnailStore } from "../../../src/server/thumbnailStore.ts";
 import { createDiskWaveformStore } from "../../../src/server/waveformStore.ts";
@@ -56,6 +57,16 @@ beforeEach(() => {
 });
 
 describe("a canvas's flattened picture", () => {
+  it("only previews the editor's saved revision, even with a cached picture", async () => {
+    const file = "poster.canvas.html";
+    const content = newCanvasHtml({ width: 10, height: 10, layers: [] }, file);
+    await put(file, content);
+    const url = `/api/canvas/picture?path=${file}&revision=${revisionOf(content)}`;
+    expect((await app.request(url)).status).toBe(200);
+    await put(file, content.replace('data-width="10"', 'data-width="12"'));
+    expect((await app.request(url)).status).toBe(409);
+  });
+
   it("answers a PNG under the version its folder lists, which follows an image it links in another folder", async () => {
     await put("art/beach.png", await solid("#ff0000"));
     await put(

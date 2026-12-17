@@ -7,6 +7,7 @@ import type { CanvasFontsResponse, CanvasImagesResponse, CanvasLayersResponse } 
 import { isCanvasFile } from "../../protocol/types.ts";
 import { canvasLayerReads, canvasPicture, findCanvas, layerFiles, UndrawableCanvas } from "../canvasPicture.ts";
 import { formatWithinRoot, resolveRootedPath } from "../rootedFiles.ts";
+import { revisionOf } from "../spaceFiles.ts";
 import { systemFonts } from "../systemFonts.ts";
 import type { RouteContext } from "./shared.ts";
 
@@ -48,6 +49,8 @@ export function mountCanvasRoutes(app: Hono, { spaceRoot, canvasPictures }: Rout
     if (!isCanvasFile(resolved.filePath)) return c.text("Not a canvas", 400);
     const found = await findCanvas(spaceRoot, formatWithinRoot(resolved, resolved.filePath), resolved.filePath);
     if (!found) return c.text("This file isn't a canvas", 422);
+    const revision = c.req.query("revision");
+    if (revision !== undefined && revision !== revisionOf(found.canvas.html)) return c.text("The canvas changed.", 409);
     const etag = `"${found.version}"`;
     const headers = { etag, "cache-control": "no-cache", "content-security-policy": "sandbox" };
     if (c.req.header("if-none-match") === etag) return c.body(null, 304, headers);

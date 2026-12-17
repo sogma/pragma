@@ -79,6 +79,7 @@ import {
   type EffectKey,
   effectList,
 } from "../../lib/canvasEffects.ts";
+import { createCanvasProof } from "../../lib/canvasProof.ts";
 import { clampCanvasSide, MAX_CANVAS_SIDE } from "../../lib/canvasSides.ts";
 import { openColorPicker } from "../../lib/colorPicker.ts";
 import { appendMetaRow, createInspectorSection, el, formatDimensions, iconButton, takesTyping } from "../../lib/dom.ts";
@@ -293,7 +294,8 @@ export interface CanvasPaneDeps {
   loadFile(path: string): Promise<FileResponse>;
   fetchImages(path: string, srcs: readonly string[]): Promise<CanvasImagesResponse>;
   noteRevision(path: string, revision: string): void;
-  scheduleSave(path: string, content: string): void;
+  scheduleSave(path: string, content: string, written: () => void): void;
+  settledRevision(path: string): string | undefined;
   /** What is queued or held for `path` and not yet on disk. */
   pendingContent(path: string): string | undefined;
   /** Writes `path`'s pending save now; false while it is still unwritten. */
@@ -307,8 +309,8 @@ export interface CanvasPaneDeps {
   pickFont(anchor: HTMLElement, label: string, reveal: string, onPick: (path: string) => void): void;
   /** The installed font families a picture can be drawn in. */
   fetchFonts(): Promise<CanvasFontsResponse>;
-  /** The canvas's flattened picture, for Export. */
-  fetchPicture(path: string): Promise<Blob>;
+  /** A preview names the revision it must match. */
+  fetchPicture(path: string, revision?: string): Promise<Blob>;
   /** A LUT file's table, which the stage draws a LUT layer's look by. */
   readLut(path: string): Promise<LutRead>;
   upload(folder: string, name: string, picture: Blob): Promise<unknown>;
@@ -351,7 +353,7 @@ const CHROME = { toolbar: true, readingView: false, statusbar: true, actions: []
 
 export interface CanvasPaneWiring {
   keybindings: Pick<KeybindingRegistry, "register">;
-  saveQueue: Pick<SaveQueue, "noteRevision" | "schedule" | "flush" | "pendingContent">;
+  saveQueue: Pick<SaveQueue, "noteRevision" | "schedule" | "flush" | "pendingContent" | "settledRevision">;
   dialog(): DialogService;
   contextMenu: PickerMenus;
   tabs(): Pick<Tabs, "openSpacePath">;
@@ -432,7 +434,8 @@ export function canvasPane(
     create: (group) =>
       createCanvasPane(group, {
         noteRevision: saveQueue.noteRevision,
-        scheduleSave: (path, content) => saveQueue.schedule(path, content),
+        scheduleSave: (path, content, written) => saveQueue.schedule(path, content, written),
+        settledRevision: (path) => saveQueue.settledRevision(path),
         pendingContent: (path) => saveQueue.pendingContent(path),
         flush: (path) => saveQueue.flush(path),
         dialog,
@@ -475,8 +478,9 @@ async function readLut(path: string): Promise<LutRead> {
   return readLutFile(await response.text());
 }
 
-async function fetchPicture(path: string): Promise<Blob> {
-  const response = await fetch(canvasPictureUrl(path));
+async function fetchPicture(path: string, revision?: string): Promise<Blob> {
+  const check = revision ? `&revision=${encodeURIComponent(revision)}` : "";
+  const response = await fetch(canvasPictureUrl(path) + check);
   if (!response.ok) throw new Error((await response.text()) || "The canvas couldn't be drawn.");
   return response.blob();
 }
@@ -587,7 +591,15 @@ export function createCanvasPane(
   hint.hidden = true;
   const notice = el("div", "canvas-notice inline-warning");
   notice.hidden = true;
+  const proof = createCanvasProof(box, deps, () => {
+    setPixelPreview(false);
+    group.announce("Pixel Preview couldn't be loaded. Showing live layers.");
+  });
+  let pixelPreview = false;
+  const previewButton = iconButton("canvas-pixel-preview", "Pixel Preview");
+  previewButton.addEventListener("click", () => setPixelPreview(!pixelPreview));
   const zoom = createZoomControls({ min: 0.05, max: MAX_ZOOM, logarithmic: true });
+  zoom.element.prepend(previewButton, el("span", "floating-toolbar-line"));
   element.append(sheet, filters, stage, hint, notice, zoom.element);
 
   let view = { x: 0, y: 0, zoom: 1 };
@@ -766,6 +778,20 @@ export function createCanvasPane(
     return ownSize(layer);
   }
 
+  function setPixelPreview(on: boolean): void {
+    pixelPreview = on;
+    previewButton.setAttribute("aria-pressed", String(on));
+    updateProof();
+  }
+
+  function updateProof(): void {
+    if (!pixelPreview || !path || dragging || editing || staged !== layers) {
+      proof.clear();
+      return;
+    }
+    proof.schedule(path);
+  }
+
   // `tree` stands in for the layers while an edit is previewed.
   function drawStage(tree: readonly CanvasLayer[] = layers): void {
     if (!format) return;
@@ -840,6 +866,7 @@ export function createCanvasPane(
     const typed = editing && document.activeElement === editing.item ? caretIn(editing.item) : undefined;
     restaging = true;
     box.replaceChildren(...items(tree, []));
+    updateProof();
     restaging = false;
     lutStage.draw(showsLutFiles() ? lutDraws(tree, stacks, width, height) : []);
     typed?.();
@@ -909,6 +936,7 @@ export function createCanvasPane(
     const item = stageItems.get(pathKey(at));
     if (layer?.kind !== "text" || !item || !canEdit()) return;
     editing = { at, item };
+    proof.clear();
     item.classList.add("editing");
     item.setAttribute("contenteditable", "plaintext-only");
     item.spellcheck = false;
@@ -952,7 +980,7 @@ export function createCanvasPane(
     const fit = isInfinite() ? refit(next, true) : undefined;
     const content = format.writeCanvas(parsed, { ...(fit?.size ?? canvasSize()), layers: fit?.layers ?? next }, path);
     const read = format.parseCanvasFile(content);
-    if (read && read.readOnly === undefined) deps.scheduleSave(path, content);
+    if (read && read.readOnly === undefined) save(path, content);
   }
 
   function renamedFor(layer: CanvasTextLayer, text: string): { name?: string } {
@@ -1131,6 +1159,7 @@ export function createCanvasPane(
       const dx = moveEvent.clientX - start.x;
       const dy = moveEvent.clientY - start.y;
       if (!moving && Math.hypot(dx, dy) < 4) return;
+      if (!moving) proof.clear();
       if (!moving && !samePath(selected, at)) select(at);
       moving = true;
       offset = { x: layer.x + Math.round(dx / view.zoom), y: layer.y + Math.round(dy / view.zoom) };
@@ -1148,7 +1177,10 @@ export function createCanvasPane(
       });
       if (!current) return;
       if (keep && (offset.x !== layer.x || offset.y !== layer.y)) changeLater(at, layer, offset);
-      else place(layer);
+      else {
+        place(layer);
+        updateProof();
+      }
     };
     const up = () => stop(true);
     const cancel = () => stop(false);
@@ -1235,6 +1267,7 @@ export function createCanvasPane(
     const onMove = (moveEvent: PointerEvent) => {
       const by = { x: (moveEvent.clientX - start.x) / view.zoom, y: (moveEvent.clientY - start.y) / view.zoom };
       if (!moved && Math.hypot(by.x, by.y) * view.zoom < 2) return;
+      if (!moved) proof.clear();
       moved = true;
       move(by, moveEvent);
     };
@@ -1430,6 +1463,12 @@ export function createCanvasPane(
     return parsed?.infinite === true;
   }
 
+  function save(at: string, content: string): void {
+    deps.scheduleSave(at, content, () => {
+      if (path === at && parsed?.html === content && !dragging) updateProof();
+    });
+  }
+
   // Writes the layers, size and resolution into the file's text, reads that
   // back, so the next edit patches what was written, and saves it. A `ppi`
   // left out keeps the file's, and `infinite` the file's extent. An infinite
@@ -1461,7 +1500,7 @@ export function createCanvasPane(
     parsed = read;
     layers = [...read.layers];
     carryFolds(next, layers);
-    if (changed) deps.scheduleSave(path, content);
+    if (changed) save(path, content);
     draw();
     if (fit && (fit.shift.x || fit.shift.y)) panBy(fit.shift);
     if (changed) history.changed(before, { text: content, view: shownNow() });
@@ -1489,7 +1528,7 @@ export function createCanvasPane(
     layers = [...read.layers];
     carryFolds(was, layers);
     renaming = undefined;
-    deps.scheduleSave(path, step.text);
+    save(path, step.text);
     const shown = step.view;
     if (shown.origin.x !== origin.x || shown.origin.y !== origin.y) {
       panBy({ x: shown.origin.x - origin.x, y: shown.origin.y - origin.y });
@@ -3432,6 +3471,8 @@ export function createCanvasPane(
         : parsed?.readOnly && `This canvas is read-only. ${parsed.readOnly}`;
     notice.hidden = !problem;
     notice.textContent = problem || "";
+    previewButton.disabled = !parsed || !!parsed.readOnly;
+    if (previewButton.disabled) setPixelPreview(false);
     drawStage();
     drawList();
     drawSettings();
@@ -3565,6 +3606,7 @@ export function createCanvasPane(
     if (!opened) carryFolds(was, layers);
     renaming = undefined;
     if (opened) {
+      setPixelPreview(false);
       selected = layers.length ? [0] : undefined;
       showingCanvas = isBlank();
       fitted = true;
@@ -3638,6 +3680,7 @@ export function createCanvasPane(
     canKeyEdit,
     keyEdit,
     dispose() {
+      path = undefined;
       offLibraries();
       offPresets();
       faces?.removeEventListener("loadingdone", fontsLoaded);
@@ -3649,6 +3692,7 @@ export function createCanvasPane(
       effectPanel?.fields.dispose();
       window.clearTimeout(rescaling);
       lutStage.dispose();
+      proof.clear();
       history.dispose();
     },
   };
