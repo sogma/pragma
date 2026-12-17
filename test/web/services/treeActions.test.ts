@@ -28,6 +28,7 @@ import { importDroppedFiles } from "../../../web/services/mediaImport.ts";
 import { createMenus, type ResolvedMenuItem } from "../../../web/services/menus.ts";
 import { lastCanvasSize } from "../../../web/services/settings.ts";
 import { createTreeActions, type TreeHost, type TreeTarget } from "../../../web/services/treeActions.ts";
+import { flatTags } from "../../support/canvasLayout.ts";
 import { fakeDrag } from "../support/drag.ts";
 
 vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
@@ -296,7 +297,7 @@ describe("creating", () => {
     await vi.waitFor(() => expect(deps.openBeside).toHaveBeenCalledWith("notes/Poster.canvas.html", true));
     const [parent, fileName, type, content] = vi.mocked(postCreateEntry).mock.calls[0];
     expect([parent, fileName, type]).toEqual(["notes", "Poster.canvas.html", "file"]);
-    expect(content).toContain('data-width="800" data-height="1080"');
+    expect(flatTags(String(content))).toContain('data-width="800" data-height="1080"');
     expect(content).not.toContain("data-extent");
     expect(lastCanvasSize.get()).toEqual({ width: 800, height: 1080 });
     expect(document.querySelector(".size-dialog-panel")).toBeNull();

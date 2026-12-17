@@ -1572,9 +1572,9 @@ function effectAttributes(layer: LayerEffects, was?: LayerEffects): [string, str
 }
 
 // A new layer's attributes for its effects.
-function newEffectAttributes(layer: LayerEffects): string[] {
-  return effectAttributes(layer).flatMap(([name, written]) =>
-    written === undefined ? [] : [`${name}="${escapeHtml(written)}"`],
+function newEffectAttributes(layer: LayerEffects): [string, string][] {
+  return effectAttributes(layer).flatMap(([name, written]): [string, string][] =>
+    written === undefined ? [] : [[name, written]],
   );
 }
 
@@ -1683,6 +1683,10 @@ function patchGroup(writing: Writing, from: LayerSource, was: CanvasGroup, group
 // before `style` and any other at the tag's end, and an undefined value
 // removes it. Attributes not named, and those whose value is already right,
 // keep their bytes.
+//
+// The tag keeps its layout: an attribute added to one laid out a line to an
+// attribute takes a line of its own, and a `style` written a line to a
+// declaration is rewritten so, its unchanged lines as they were.
 function patchTag(html: string, tag: StartTag, changes: [string, string | undefined, boolean][]): string {
   const edits: { start: number; end: number; text: string }[] = [];
   const style = tag.attributes.find((a) => a.name === "style");
@@ -1692,10 +1696,16 @@ function patchTag(html: string, tag: StartTag, changes: [string, string | undefi
     if (next === undefined) {
       if (found) edits.push({ start: spaceBefore(html, found.start), end: found.end, text: "" });
     } else if (!found) {
-      const at = style && name.startsWith("data-") ? spaceBefore(html, style.start) : tag.insertAt;
-      edits.push({ start: at, end: at, text: ` ${name}="${escapeHtml(next)}"` });
-    } else if (found.value !== next) {
-      edits.push({ start: found.start, end: found.end, text: `${name}="${escapeHtml(next)}"` });
+      const before = style && name.startsWith("data-") ? style : undefined;
+      const at = before ? spaceBefore(html, before.start) : tag.insertAt;
+      const gap = attributeGap(html, before ?? tag.attributes.at(-1));
+      const lines = gap === " " ? undefined : `${gap.slice(1)}  `;
+      edits.push({ start: at, end: at, text: `${gap}${attributeHtml(name, next, lines)}` });
+    } else {
+      const lines = /\n([ \t]*)\S/.exec(found.value)?.[1];
+      if (found.value !== laidOut(name, next, lines)) {
+        edits.push({ start: found.start, end: found.end, text: attributeHtml(name, next, lines) });
+      }
     }
   }
   const text = html.slice(tag.start, tag.end);
@@ -1703,6 +1713,59 @@ function patchTag(html: string, tag: StartTag, changes: [string, string | undefi
     text,
     edits.map((e) => ({ start: e.start - tag.start, end: e.end - tag.start, text: e.text })),
   );
+}
+
+// What goes before an attribute added beside `attribute`: a line of its
+// own where that one has one, else a space.
+function attributeGap(html: string, attribute: { start: number } | undefined): string {
+  if (!attribute || !html.slice(spaceBefore(html, attribute.start), attribute.start).includes("\n")) return " ";
+  return `\n${lineIndent(html, attribute.start)}`;
+}
+
+// A start tag a writer writes: one attribute to a line, a `style` one
+// declaration to a line a step further in, so a diff names the value that
+// changed.
+function startTagHtml(name: string, attributes: readonly [string, string][], indent: string): string {
+  const inner = `${indent}  `;
+  const written = attributes.map(([key, value]) => attributeHtml(key, value, `${inner}  `));
+  return `<${name} ${written.join(`\n${inner}`)}>`;
+}
+
+// An attribute as written, a `style` a line to a declaration at `lines`
+// when that is given.
+function attributeHtml(name: string, value: string, lines: string | undefined): string {
+  return `${name}="${escapeHtml(laidOut(name, value, lines))}"`;
+}
+
+function laidOut(name: string, value: string, lines: string | undefined): string {
+  if (name !== "style" || lines === undefined) return value;
+  return declarations(value)
+    .map((declaration) => `\n${lines}${declaration}`)
+    .join(";");
+}
+
+// A style's declarations, split at each `;` outside a string or
+// parentheses: a font's name may hold one.
+function declarations(style: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let quote = "";
+  let from = 0;
+  for (let i = 0; i < style.length; i++) {
+    const c = style[i];
+    if (quote) {
+      if (c === "\\") i++;
+      else if (c === quote) quote = "";
+    } else if (c === "'" || c === '"') quote = c;
+    else if (c === "(") depth++;
+    else if (c === ")") depth--;
+    else if (c === ";" && depth === 0) {
+      parts.push(style.slice(from, i));
+      from = i + 1;
+    }
+  }
+  parts.push(style.slice(from));
+  return parts.map((part) => part.trim()).filter(Boolean);
 }
 
 function spaceBefore(html: string, at: number): number {
@@ -1756,60 +1819,66 @@ function newLayerHtml(
   child: (layer: CanvasLayer, indent: string) => string = (each, at) => newLayerHtml(each, context, at, child),
 ): string {
   const { stacks, canvasPath } = context;
-  if (layer.kind === "text") return newTextHtml(layer, stacks);
-  if (layer.kind === "adjustment") return newAdjustmentHtml(layer, context);
-  const attributes = layer.kind === "group" ? ['data-kind="group"'] : [];
-  attributes.push(`data-name="${escapeHtml(layer.name)}"`);
+  if (layer.kind === "text") return newTextHtml(layer, stacks, indent);
+  if (layer.kind === "adjustment") return newAdjustmentHtml(layer, context, indent);
+  const attributes: [string, string][] = layer.kind === "group" ? [["data-kind", "group"]] : [];
+  attributes.push(["data-name", layer.name]);
   if (layer.kind !== "group") {
-    attributes.push(`data-src="${escapeHtml(layer.src)}"`);
-    if (layer.x !== 0) attributes.push(`data-x="${layer.x}"`);
-    if (layer.y !== 0) attributes.push(`data-y="${layer.y}"`);
+    attributes.push(["data-src", layer.src]);
+    if (layer.x !== 0) attributes.push(["data-x", String(layer.x)]);
+    if (layer.y !== 0) attributes.push(["data-y", String(layer.y)]);
     if (layer.width !== undefined && layer.height !== undefined) {
-      attributes.push(`data-width="${layer.width}"`, `data-height="${layer.height}"`);
+      attributes.push(["data-width", String(layer.width)], ["data-height", String(layer.height)]);
     }
   }
-  if (layer.opacity !== 1) attributes.push(`data-opacity="${formatNumber(layer.opacity)}"`);
-  if (layer.blend && layer.blend !== "normal") attributes.push(`data-blend="${layer.blend}"`);
-  if (layer.kind === "group" && layer.isolation !== "isolate") attributes.push(`data-isolation="${layer.isolation}"`);
-  if (layer.hidden) attributes.push('data-visibility="hidden"');
+  attributes.push(...drawingPairs(layer));
+  if (layer.kind === "group" && layer.isolation !== "isolate") attributes.push(["data-isolation", layer.isolation]);
+  if (layer.hidden) attributes.push(["data-visibility", "hidden"]);
   attributes.push(...newEffectAttributes(layer));
   if (layer.kind !== "group") {
-    attributes.push(`style="${escapeHtml(layerStyle(layer, stacks.get(layer) ?? 1))}"`);
-    return `<li ${attributes.join(" ")}>${imageHtml(derivedSrc(layer.src, canvasPath), layer)}</li>`;
+    attributes.push(["style", layerStyle(layer, stacks.get(layer) ?? 1)]);
+    return `${startTagHtml("li", attributes, indent)}${imageHtml(derivedSrc(layer.src, canvasPath), layer)}</li>`;
   }
   const style = groupStyle(layer, stacks.get(layer));
-  if (style) attributes.push(`style="${escapeHtml(style)}"`);
-  return `<li ${attributes.join(" ")}>${newListHtml(layer.layers, indent, child)}\n${indent}</li>`;
+  if (style) attributes.push(["style", style]);
+  return `${startTagHtml("li", attributes, indent)}${newListHtml(layer.layers, indent, child)}\n${indent}</li>`;
 }
 
-function newAdjustmentHtml(layer: CanvasAdjustmentLayer, { stacks, size }: NewLayers): string {
-  const attributes = [
-    'data-kind="adjustment"',
-    `data-name="${escapeHtml(layer.name)}"`,
-    layer.filter === "lut" ? `data-lut="${escapeHtml(layer.lut)}"` : `data-filter="${filterCss(layer)}"`,
+// A new layer's opacity and blend mode, each left out at its default.
+function drawingPairs(layer: Pick<CanvasLayer, "opacity" | "blend">): [string, string][] {
+  const pairs: [string, string][] = [];
+  if (layer.opacity !== 1) pairs.push(["data-opacity", formatNumber(layer.opacity)]);
+  if (layer.blend && layer.blend !== "normal") pairs.push(["data-blend", layer.blend]);
+  return pairs;
+}
+
+function newAdjustmentHtml(layer: CanvasAdjustmentLayer, { stacks, size }: NewLayers, indent: string): string {
+  const attributes: [string, string][] = [
+    ["data-kind", "adjustment"],
+    ["data-name", layer.name],
+    layer.filter === "lut" ? ["data-lut", layer.lut] : ["data-filter", filterCss(layer)],
+    ...drawingPairs(layer),
   ];
-  if (layer.opacity !== 1) attributes.push(`data-opacity="${formatNumber(layer.opacity)}"`);
-  if (layer.blend && layer.blend !== "normal") attributes.push(`data-blend="${layer.blend}"`);
-  if (layer.hidden) attributes.push('data-visibility="hidden"');
-  const style = adjustmentStyle(layer, stacks.get(layer) ?? 1, size.width, size.height);
-  attributes.push(`style="${escapeHtml(style)}"`);
-  return `<li ${attributes.join(" ")}></li>`;
+  if (layer.hidden) attributes.push(["data-visibility", "hidden"]);
+  attributes.push(["style", adjustmentStyle(layer, stacks.get(layer) ?? 1, size.width, size.height)]);
+  return `${startTagHtml("li", attributes, indent)}</li>`;
 }
 
-function newTextHtml(layer: CanvasTextLayer, stacks: Map<CanvasLayer, number>): string {
-  const attributes = ['data-kind="text"', `data-name="${escapeHtml(layer.name)}"`];
+function newTextHtml(layer: CanvasTextLayer, stacks: Map<CanvasLayer, number>, indent: string): string {
+  const attributes: [string, string][] = [
+    ["data-kind", "text"],
+    ["data-name", layer.name],
+  ];
   for (const [name, written] of typeAttributes(layer)) {
     const skipped =
       written === undefined || (name === "data-x" && layer.x === 0) || (name === "data-y" && layer.y === 0);
-    if (!skipped) attributes.push(`${name}="${escapeHtml(written)}"`);
+    if (!skipped) attributes.push([name, written]);
   }
-  if (layer.opacity !== 1) attributes.push(`data-opacity="${formatNumber(layer.opacity)}"`);
-  if (layer.blend && layer.blend !== "normal") attributes.push(`data-blend="${layer.blend}"`);
-  if (layer.hidden) attributes.push('data-visibility="hidden"');
+  attributes.push(...drawingPairs(layer));
+  if (layer.hidden) attributes.push(["data-visibility", "hidden"]);
   attributes.push(...newEffectAttributes(layer));
-  const style = textStyle(layer, stacks.get(layer) ?? 1, fileFontFamily(layer));
-  attributes.push(`style="${escapeHtml(style)}"`);
-  return `<li ${attributes.join(" ")}>${escapeText(layer.text)}</li>`;
+  attributes.push(["style", textStyle(layer, stacks.get(layer) ?? 1, fileFontFamily(layer))]);
+  return `${startTagHtml("li", attributes, indent)}${escapeText(layer.text)}</li>`;
 }
 
 // A group's new list, on the lines after its element's start at `indent`.
@@ -1830,9 +1899,18 @@ export function newCanvasHtml(
 ): string {
   const context = { stacks: stackPositions(canvas.layers), canvasPath, size: canvas };
   const layers = canvas.layers.map((layer) => `    ${newLayerHtml(layer, context, "    ")}\n`).join("");
-  const ppi = canvas.ppi ? ` data-ppi="${canvas.ppi}"` : "";
-  const extent = canvas.infinite ? ' data-extent="infinite"' : "";
-  const size = `data-width="${canvas.width}" data-height="${canvas.height}"${ppi}${extent}`;
+  const list = startTagHtml(
+    "ol",
+    [
+      ["data-role", "layers"],
+      ["data-width", String(canvas.width)],
+      ["data-height", String(canvas.height)],
+      ...(canvas.ppi ? [["data-ppi", String(canvas.ppi)] as [string, string]] : []),
+      ...(canvas.infinite ? [["data-extent", "infinite"] as [string, string]] : []),
+      ["style", listStyle(canvas.width, canvas.height, canvas.layers)],
+    ],
+    "  ",
+  );
   const faces = fontFaces(canvas.layers, canvasPath);
   const filters = canvasFilters(canvas.layers);
   return `<!DOCTYPE html>
@@ -1848,7 +1926,7 @@ ${CANVAS_STYLESHEET}
 
 ${metadataBlock(canvas.metadata ? [...canvas.metadata] : [])}
 
-  <ol data-role="layers" ${size} style="${listStyle(canvas.width, canvas.height, canvas.layers)}">
+  ${list}
 ${layers}  </ol>${filters ? `\n  ${filters}` : ""}
 
 </body>

@@ -23,11 +23,14 @@ import {
   withInlinedFiles,
   writeCanvas,
 } from "../../src/protocol/canvasFile.ts";
+import { flatTags } from "../support/canvasLayout.ts";
 
 const PATH = "projects/poster.canvas.html";
 
+// Each tag on one line, a layout a canvas may have: a save patches
+// either layout as written.
 function made(layers: CanvasLayer[], size = { width: 900, height: 1200 }): ParsedCanvas {
-  const parsed = parseCanvasFile(newCanvasHtml({ name: "Poster", ...size, layers }, PATH));
+  const parsed = parseCanvasFile(flatTags(newCanvasHtml({ name: "Poster", ...size, layers }, PATH)));
   if (!parsed) throw new Error("not a canvas");
   return parsed;
 }
@@ -171,14 +174,33 @@ describe("reading a canvas", () => {
 });
 
 describe("writing a canvas", () => {
-  it("writes a new canvas that reads back as written", () => {
+  it("writes a new canvas a line to an attribute and to a style's declaration, reading back as written", () => {
     const html = newCanvasHtml({ name: "Poster", width: 900, height: 1200, layers: [BOTTLE, BEACH] }, PATH);
     expect(html).toContain(
-      '<li data-name="Bottle" data-src="generated/bottle-02.png" data-x="270" data-y="300" data-opacity="0.6" style="left: 270px; top: 300px; opacity: 0.6; z-index: 2"><img src="generated/bottle-02.png" alt=""></li>',
+      [
+        '  <ol data-role="layers"',
+        '    data-width="900"',
+        '    data-height="1200"',
+        '    style="',
+        "      width: 900px;",
+        '      height: 1200px">',
+        '    <li data-name="Bottle"',
+        '      data-src="generated/bottle-02.png"',
+        '      data-x="270"',
+        '      data-y="300"',
+        '      data-opacity="0.6"',
+        '      style="',
+        "        left: 270px;",
+        "        top: 300px;",
+        "        opacity: 0.6;",
+        '        z-index: 2"><img src="generated/bottle-02.png" alt=""></li>',
+        '    <li data-name="Background"',
+      ].join("\n"),
     );
-    expect(html).toContain(
-      '<ol data-role="layers" data-width="900" data-height="1200" style="width: 900px; height: 1200px">',
-    );
+    expect(parseCanvasFile(html)?.layers).toEqual([
+      { ...BOTTLE, key: 0 },
+      { ...BEACH, key: 1 },
+    ]);
   });
 
   it("changes nothing in a save that changes nothing", () => {
@@ -248,14 +270,16 @@ describe("writing a canvas", () => {
   it("adds and removes layers in the list's own layout", () => {
     const canvas = made([BEACH]);
     const added = writeCanvas(canvas, { ...canvas, layers: [BOTTLE, ...canvas.layers] }, PATH);
-    expect(added).toBe(newCanvasHtml({ name: "Poster", width: 900, height: 1200, layers: [BOTTLE, BEACH] }, PATH));
+    expect(flatTags(added)).toBe(
+      flatTags(newCanvasHtml({ name: "Poster", width: 900, height: 1200, layers: [BOTTLE, BEACH] }, PATH)),
+    );
     const parsed = parseCanvasFile(added) as ParsedCanvas;
     const removed = writeCanvas(parsed, { ...parsed, layers: [parsed.layers[1]] }, PATH);
     expect(removed).toBe(canvas.html);
     const empty = writeCanvas(canvas, { ...canvas, layers: [] }, PATH);
     expect((parseCanvasFile(empty) as ParsedCanvas).layers).toEqual([]);
     const refilled = writeCanvas(parseCanvasFile(empty) as ParsedCanvas, { ...canvas, layers: [BEACH] }, PATH);
-    expect(refilled).toBe(canvas.html);
+    expect(flatTags(refilled)).toBe(canvas.html);
   });
 
   it("resizes the list and writes a blank file whole", () => {
@@ -301,7 +325,7 @@ describe("writing a canvas", () => {
     const keptFixed = parseCanvasFile(fixed) as ParsedCanvas;
     expect([keptFixed.infinite, keptFixed.readOnly]).toEqual([undefined, undefined]);
     expect(writeCanvas(keptFixed, { width: 900, height: 1200, layers: keptFixed.layers }, PATH)).toBe(fixed);
-    expect(newCanvasHtml({ width: 10, height: 20, infinite: true, layers: [] }, PATH)).toContain(
+    expect(flatTags(newCanvasHtml({ width: 10, height: 20, infinite: true, layers: [] }, PATH))).toContain(
       '<ol data-role="layers" data-width="10" data-height="20" data-extent="infinite" style',
     );
     const blank = { ...(parseCanvasFile("") as ParsedCanvas), infinite: true as const };
@@ -431,7 +455,7 @@ describe("groups and blend modes", () => {
     const html = made([BOTTLE, BEACH]).html.replace('<li data-name="Bottle"', "<li title='kept' data-name=\"Bottle\"");
     const canvas = parseCanvasFile(html) as ParsedCanvas;
     const out = writeCanvas(canvas, { ...canvas, layers: [group([canvas.layers[0]]), canvas.layers[1]] }, PATH);
-    expect(out).toContain(
+    expect(flatTags(out)).toContain(
       [
         '    <li data-kind="group" data-name="Things" data-isolation="pass-through">',
         "      <ol>",
@@ -579,7 +603,7 @@ describe("a canvas with its images inlined", () => {
   });
 
   it("gives a layer written without an img one", () => {
-    const html = newCanvasHtml({ width: 10, height: 10, layers: [BEACH] }, PATH).replace(/<img [^>]*>/, "");
+    const html = flatTags(newCanvasHtml({ width: 10, height: 10, layers: [BEACH] }, PATH)).replace(/<img [^>]*>/, "");
     const canvas = parseCanvasFile(html) as ParsedCanvas;
     expect(withInlinedFiles(canvas, PATH, () => "data:x")).toBe(
       html.replace(
@@ -616,14 +640,14 @@ describe("a text layer", () => {
 
   it("writes its text as the element's content and its type as data-*, reading back as written", () => {
     const html = newCanvasHtml({ name: "Poster", width: 900, height: 1200, layers: [TITLE] }, PATH);
-    expect(html).toContain(TITLE_HTML);
+    expect(flatTags(html)).toContain(TITLE_HTML);
     expect(parseCanvasFile(html)?.layers).toEqual([{ ...TITLE, key: 0 }]);
   });
 
   it("leaves out what is at its default, but its size", () => {
     const plain = { ...TITLE, x: 0, y: 0, width: undefined, font: undefined, fontFamily: undefined, ...TEXT_DEFAULTS };
     const html = newCanvasHtml({ width: 10, height: 10, layers: [{ ...plain, text: "Hi" }] }, PATH);
-    expect(html).toContain(
+    expect(flatTags(html)).toContain(
       '<li data-kind="text" data-name="Title" data-size="48" data-color="#000000" style="left: 0px; top: 0px; width: max-content; font-family: sans-serif; font-size: 48px; line-height: 1.2; color: #000000; text-align: left; z-index: 1">Hi</li>',
     );
     expect(html).not.toContain('data-role="fonts"');
@@ -773,10 +797,10 @@ describe("an adjustment layer", () => {
 
   it("writes its filter function in percent, or degrees for a hue, and reads back as written", () => {
     const html = newCanvasHtml({ width: 900, height: 1200, layers: [WARM, HUE, BEACH] }, PATH);
-    expect(html).toContain(
+    expect(flatTags(html)).toContain(
       '<li data-kind="adjustment" data-name="Warm" data-filter="saturate(150%)" style="width: 900px; height: 1200px; backdrop-filter: saturate(150%); z-index: 3"></li>',
     );
-    expect(html).toContain(
+    expect(flatTags(html)).toContain(
       '<li data-kind="adjustment" data-name="Hue" data-filter="hue-rotate(-16deg)" data-opacity="0.5" style="width: 900px; height: 1200px; backdrop-filter: hue-rotate(-16deg); opacity: 0.5; z-index: 2"></li>',
     );
     expect(parseCanvasFile(html)?.layers).toEqual([
@@ -869,16 +893,16 @@ describe("an adjustment layer", () => {
   it("writes a LUT by its look's name or its file's path, or none, and reads back as written", () => {
     const none: CanvasAdjustmentLayer = { ...FILM, name: "None", lut: "", opacity: 1 };
     const html = newCanvasHtml({ width: 900, height: 1200, layers: [PAN, FILM, none, BEACH] }, PATH);
-    expect(html).toContain(
+    expect(flatTags(html)).toContain(
       `<li data-kind="adjustment" data-name="Pan" data-lut="panchromatic" style="width: 900px; height: 1200px; backdrop-filter: url('#adjustment-lut-panchromatic-normal'); z-index: 4"></li>`,
     );
-    expect(html).toContain(
+    expect(flatTags(html)).toContain(
       '<li data-kind="adjustment" data-name="Film" data-lut="../looks/film.cube" data-opacity="0.5" style="width: 900px; height: 1200px; opacity: 0.5; z-index: 3"></li>',
     );
-    expect(html).toContain(
+    expect(flatTags(html)).toContain(
       '<li data-kind="adjustment" data-name="None" data-lut="" style="width: 900px; height: 1200px; z-index: 2"></li>',
     );
-    expect(html).toContain(
+    expect(flatTags(html)).toContain(
       '<filter id="adjustment-lut-panchromatic-normal" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB"><feColorMatrix in="SourceGraphic" type="matrix" values="0.21 0.72 0.07 0 0 0.21 0.72 0.07 0 0 0.21 0.72 0.07 0 0 0 0 0 0 1"/><feBlend in2="SourceGraphic" mode="normal"/><feComposite in2="SourceGraphic" operator="in"/></filter>',
     );
     expect(html.match(/<filter /g)).toHaveLength(1);
@@ -1062,10 +1086,10 @@ describe("a layer's effects", () => {
       { width: 900, height: 1200, layers: [{ ...BOTTLE, stroke: STROKE, shadow: SHADOW }] },
       PATH,
     );
-    expect(html).toContain(
+    expect(flatTags(html)).toContain(
       'data-opacity="0.6" data-stroke="4 #ffffff outside" data-shadow="90 8 12 #102030 0.5" style="left: 270px; top: 300px; filter: url(\'#stroke-outside-4-ffffff\') drop-shadow(0px 8px 12px rgb(16 32 48 / 0.5)); opacity: 0.6; z-index: 1">',
     );
-    expect(html).toContain(
+    expect(flatTags(html)).toContain(
       '<filter id="stroke-outside-4-ffffff" filterUnits="userSpaceOnUse" x="-100000" y="-100000" width="200000" height="200000" color-interpolation-filters="sRGB"><feMorphology in="SourceAlpha" operator="dilate" radius="4" result="band"/><feColorMatrix in="band" type="matrix" values="0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 1 0" result="stroke"/><feMerge><feMergeNode in="stroke"/><feMergeNode in="SourceGraphic"/></feMerge></filter>',
     );
     expect(parseCanvasFile(html)?.layers).toEqual([{ ...BOTTLE, stroke: STROKE, shadow: SHADOW, key: 0 }]);
@@ -1144,7 +1168,7 @@ describe("a layer's effects", () => {
   it("draws nothing for an effect switched off, and keeps it", () => {
     const off = { ...BEACH, stroke: { ...STROKE, hidden: true }, shadow: { ...SHADOW, hidden: true } };
     const html = newCanvasHtml({ width: 900, height: 1200, layers: [off] }, PATH);
-    expect(html).toContain(
+    expect(flatTags(html)).toContain(
       'data-stroke="4 #ffffff outside hidden" data-shadow="90 8 12 #102030 0.5 hidden" style="left: 0px; top: 0px; z-index: 1"',
     );
     expect(html).not.toContain('data-role="filters"');
@@ -1185,6 +1209,90 @@ describe("a layer's effects", () => {
     });
     expect(groupStyle(adjusted, 2)).toBe("filter: url('#stroke-outside-4-ffffff'); z-index: 2");
     expect(stackPositions([shaded, BEACH]).get(shaded)).toBe(2);
+  });
+});
+
+describe("a canvas laid out a line to an attribute", () => {
+  const laidOut = (layers: CanvasLayer[]) => {
+    const html = newCanvasHtml({ name: "Poster", width: 900, height: 1200, layers }, PATH);
+    return { html, canvas: parseCanvasFile(html) as ParsedCanvas };
+  };
+  // `out` holds `after` where `html` held `before`, and is otherwise `html`.
+  const swapped = (html: string, out: string, before: string, after: string) => {
+    expect(html).toContain(before);
+    expect(out).toContain(after);
+    expect(out.replace(after, before)).toBe(html);
+  };
+
+  it("patches a layer line by line: a value where it stands, one added on a line before style, one removed with its line", () => {
+    const shadow = { angle: 90, distance: 8, blur: 12, color: "#102030", opacity: 0.5 };
+    const { html, canvas } = laidOut([{ ...BOTTLE, shadow }, BEACH]);
+    const [bottle, beach] = canvas.layers;
+    const stroked = {
+      ...bottle,
+      x: 300,
+      opacity: 1,
+      shadow: undefined,
+      stroke: { width: 3, color: "#000000", position: "outside" as const },
+    };
+    const out = writeCanvas(canvas, { ...canvas, layers: [stroked, beach] }, PATH);
+    expect(out).toContain('<filter id="stroke-outside-3-000000"');
+    swapped(
+      html.replace(/\n {2}<svg[\s\S]*<\/svg>/, ""),
+      out.replace(/\n {2}<svg[\s\S]*<\/svg>/, ""),
+      [
+        '      data-x="270"',
+        '      data-y="300"',
+        '      data-opacity="0.6"',
+        '      data-shadow="90 8 12 #102030 0.5"',
+        '      style="',
+        "        left: 270px;",
+        "        top: 300px;",
+        "        filter: drop-shadow(0px 8px 12px rgb(16 32 48 / 0.5));",
+        "        opacity: 0.6;",
+        '        z-index: 2">',
+      ].join("\n"),
+      [
+        '      data-x="300"',
+        '      data-y="300"',
+        '      data-opacity="1"',
+        '      data-stroke="3 #000000 outside"',
+        '      style="',
+        "        left: 300px;",
+        "        top: 300px;",
+        "        filter: url('#stroke-outside-3-000000');",
+        '        z-index: 2">',
+      ].join("\n"),
+    );
+  });
+
+  it("rewrites only the declarations that changed, a font's name holding a semicolon kept in one", () => {
+    const odd = { ...TITLE, fontFamily: "Odd; Name", font: undefined };
+    const { html, canvas } = laidOut([odd]);
+    expect(html).toContain("        font-family: 'Odd; Name', sans-serif;\n");
+    const recolored = { ...canvas.layers[0], color: "#00ff00" } as CanvasLayer;
+    const out = writeCanvas(canvas, { ...canvas, layers: [recolored] }, PATH);
+    expect(lineDiff(html, out)).toEqual([
+      ['      data-color="#c0392b"', '      data-color="#00ff00"'],
+      ["        color: #c0392b;", "        color: #00ff00;"],
+    ]);
+  });
+
+  it("gives a group that comes to need a style one laid out as its tag is", () => {
+    const { html, canvas } = laidOut([group([BEACH])]);
+    const out = writeCanvas(canvas, { ...canvas, layers: [{ ...canvas.layers[0], opacity: 0.5 }] }, PATH);
+    swapped(
+      html,
+      out,
+      '      data-isolation="pass-through">',
+      [
+        '      data-isolation="pass-through"',
+        '      data-opacity="0.5"',
+        '      style="',
+        "        opacity: 0.5;",
+        '        z-index: 1">',
+      ].join("\n"),
+    );
   });
 });
 

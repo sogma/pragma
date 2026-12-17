@@ -975,17 +975,73 @@ ol[data-role="layers"] li[data-kind="text"] { white-space: pre-line; font-weight
   <dl data-role="metadata">
   </dl>
 
-  <ol data-role="layers" data-width="900" data-height="1200" style="width: 900px; height: 1200px; filter: opacity(1)">
-    <li data-kind="text" data-name="Title" data-x="240" data-y="180" data-width="420" data-font="fonts/Display.woff2" data-font-family="Display Sans" data-size="96" data-color="#ffffff" data-align="center" style="left: 240px; top: 180px; width: 420px; font-family: 'fonts/Display.woff2', 'Display Sans', sans-serif; font-size: 96px; line-height: 1.2; color: #ffffff; text-align: center; z-index: 5">Summer sale
+  <ol data-role="layers"
+    data-width="900"
+    data-height="1200"
+    style="
+      width: 900px;
+      height: 1200px;
+      filter: opacity(1)">
+    <li data-kind="text"
+      data-name="Title"
+      data-x="240"
+      data-y="180"
+      data-width="420"
+      data-font="fonts/Display.woff2"
+      data-font-family="Display Sans"
+      data-size="96"
+      data-color="#ffffff"
+      data-align="center"
+      style="
+        left: 240px;
+        top: 180px;
+        width: 420px;
+        font-family: 'fonts/Display.woff2', 'Display Sans', sans-serif;
+        font-size: 96px;
+        line-height: 1.2;
+        color: #ffffff;
+        text-align: center;
+        z-index: 5">Summer sale
 All week</li>
-    <li data-kind="adjustment" data-name="Warm" data-filter="saturate(120%)" style="width: 900px; height: 1200px; backdrop-filter: saturate(120%); z-index: 4"></li>
-    <li data-kind="group" data-name="Product" data-isolation="pass-through">
+    <li data-kind="adjustment"
+      data-name="Warm"
+      data-filter="saturate(120%)"
+      style="
+        width: 900px;
+        height: 1200px;
+        backdrop-filter: saturate(120%);
+        z-index: 4"></li>
+    <li data-kind="group"
+      data-name="Product"
+      data-isolation="pass-through">
       <ol>
-        <li data-name="Shadow" data-src="generated/shadow.png" data-y="900" data-blend="multiply" style="left: 0px; top: 900px; mix-blend-mode: multiply; z-index: 3"><img src="generated/shadow.png" alt=""></li>
-        <li data-name="Bottle" data-src="generated/bottle-02.png" data-x="270" data-y="300" data-opacity="0.6" style="left: 270px; top: 300px; opacity: 0.6; z-index: 2"><img src="generated/bottle-02.png" alt=""></li>
+        <li data-name="Shadow"
+          data-src="generated/shadow.png"
+          data-y="900"
+          data-blend="multiply"
+          style="
+            left: 0px;
+            top: 900px;
+            mix-blend-mode: multiply;
+            z-index: 3"><img src="generated/shadow.png" alt=""></li>
+        <li data-name="Bottle"
+          data-src="generated/bottle-02.png"
+          data-x="270"
+          data-y="300"
+          data-opacity="0.6"
+          style="
+            left: 270px;
+            top: 300px;
+            opacity: 0.6;
+            z-index: 2"><img src="generated/bottle-02.png" alt=""></li>
       </ol>
     </li>
-    <li data-name="Background" data-src="generated/beach-04.png" style="left: 0px; top: 0px; z-index: 1"><img src="generated/beach-04.png" alt=""></li>
+    <li data-name="Background"
+      data-src="generated/beach-04.png"
+      style="
+        left: 0px;
+        top: 0px;
+        z-index: 1"><img src="generated/beach-04.png" alt=""></li>
   </ol>
 
 </body>
@@ -1034,6 +1090,8 @@ A layer's **effects** draw with it before it blends, unless switched off: its in
 #### Writing a canvas
 
 **A save patches the file and re-serializes nothing.** What a save didn't change keeps its bytes: an untouched element keeps its text, and an edited one keeps every attribute it didn't change, unknown ones included, where and as written. A changed value is replaced where it stands; an added `data-*` goes before `style`.
+
+**A writer writes a value to a line.** The start tag of a layer or a layer list it writes puts each attribute, and each declaration of its `style`, on a line of its own, as above, so a diff shows the values a save changed. A tag it edits keeps its layout: in one laid out so, an added attribute takes a line of its own and a rewritten `style` keeps a line to a declaration, its unchanged lines as they were.
 
 **What a host can't draw opens the canvas read-only**, with a notice naming the layer: a `data-*` name this section doesn't define, or a value it doesn't allow, on the layer list or a layer, or one its kind doesn't take; a `data-kind` other than `image`, `text`, `adjustment` or `group`; a text layer or an adjustment holding an element; a layer or a layer list that leaves out its end tag; an adjustment with neither or both of `data-filter` and `data-lut`; a size that isn't two whole numbers; a newer major version. Any other attribute, and any metadata key, leaves it editable and survives. So does a layer whose image, font or LUT file is missing.
 

@@ -4,6 +4,7 @@ import { pathToFileURL } from "node:url";
 import type { APIRequestContext, Page } from "@playwright/test";
 import sharp from "sharp";
 import { type CanvasLayer, type CanvasTextLayer, newCanvasHtml } from "../../src/protocol/canvasFile.ts";
+import { flatTags } from "../support/canvasLayout.ts";
 import { expect, test } from "./fixtures.ts";
 import { openFolder, treeRow } from "./tree.ts";
 
@@ -280,7 +281,7 @@ test("saves text typed on an infinite canvas as it goes, the canvas growing with
     opacity: 1,
   };
   await put(root, canvasPath, newCanvasHtml({ width: 300, height: 50, infinite: true, layers: [note] }, canvasPath));
-  const onDisk = () => readFile(path.join(root, ...canvasPath.split("/")), "utf8");
+  const onDisk = async () => flatTags(await readFile(path.join(root, ...canvasPath.split("/")), "utf8"));
   await page.goto("/");
   await openFolder(page, folder);
   await (await treeRow(page, canvasPath)).click();
@@ -325,7 +326,7 @@ test("scales a text box from its corner, its lines breaking where they did, and 
   const sale = text({ text: "Summer sale on every bottle", font: "fonts/DINish-Regular.woff2", size: 40, width: 300 });
   const layers: CanvasLayer[] = [sale, { name: "Paper", src: "paper.png", x: 0, y: 0, opacity: 1 }];
   await put(root, canvasPath, newCanvasHtml({ ...SIZE, layers }, canvasPath));
-  const onDisk = () => readFile(path.join(root, ...canvasPath.split("/")), "utf8");
+  const onDisk = async () => flatTags(await readFile(path.join(root, ...canvasPath.split("/")), "utf8"));
   await page.goto("/");
   const before = await inEditor(page, canvasPath, layers.length);
   expect(before.lines.length).toBeGreaterThan(1);

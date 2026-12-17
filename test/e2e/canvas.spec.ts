@@ -11,6 +11,7 @@ import {
   type CanvasLayer,
   newCanvasHtml,
 } from "../../src/protocol/canvasFile.ts";
+import { flatTags } from "../support/canvasLayout.ts";
 import { expect, test } from "./fixtures.ts";
 import { openFolder, treeRow } from "./tree.ts";
 
@@ -187,7 +188,7 @@ test("draws alike in the editor, from disk and as its PNG, before and after a mo
     ).ok(),
   ).toBe(true);
   expect((await request.post("/api/space/move", { data: { from: canvasPath, to: moved } })).ok()).toBe(true);
-  const text = await readFile(path.join(root, ...moved.split("/")), "utf8");
+  const text = flatTags(await readFile(path.join(root, ...moved.split("/")), "utf8"));
   expect(text).toContain(`data-src="/${folder}/art/dot.png"`);
   expect(text).toContain('<img src="../../art/dot.png" alt="">');
 
@@ -239,7 +240,7 @@ test("keeps an opacity edit over an image replaced under it, and exports what th
   const exported = await request.get(`/api/file/raw?path=${encodeURIComponent(`${folder}/projects/poster.png`)}`);
   expect(exported.status()).toBe(200);
   expectNear(await sample(await exported.body()), white, "the exported PNG");
-  expect(await readFile(path.join(root, ...canvasPath.split("/")), "utf8")).toContain(
+  expect(flatTags(await readFile(path.join(root, ...canvasPath.split("/")), "utf8"))).toContain(
     `data-name="Dot" data-src="/${folder}/art/dot.png" data-x="5" data-y="8" data-opacity="1"`,
   );
 });
@@ -321,9 +322,9 @@ test("resizes from ⋮ › Canvas size…, and the editor, the file from disk an
   // The ratio is kept, so 20 × 40 becomes 40 × 80, and the centered anchor
   // moves every layer 10 right and 20 down.
   const file = path.join(root, ...canvasPath.split("/"));
-  await expect.poll(() => readFile(file, "utf8"), { timeout: 10_000 }).toContain('data-width="40" data-height="80"');
-  const text = await readFile(file, "utf8");
-  expect(text).toMatch(/data-name="Dot"[^>]*data-x="15" data-y="28"/);
+  const text = async () => flatTags(await readFile(file, "utf8"));
+  await expect.poll(text, { timeout: 10_000 }).toContain('data-width="40" data-height="80"');
+  expect(await text()).toMatch(/data-name="Dot"[^>]*data-x="15" data-y="28"/);
   const moved: readonly (readonly [number, number])[] = [
     [0.375, 0.325],
     [0.5, 0.4125],
@@ -348,8 +349,8 @@ async function layersTab(page: Page) {
   return page.locator("#inspector-layers .canvas-layer-row");
 }
 
-const fileText = (root: string, canvasPath: string) => () =>
-  readFile(path.join(root, ...canvasPath.split("/")), "utf8");
+const fileText = (root: string, canvasPath: string) => async () =>
+  flatTags(await readFile(path.join(root, ...canvasPath.split("/")), "utf8"));
 
 test("moves a layer dragged on the stage, pans from empty stage, and the editor, the file from disk and the PNG agree", async ({
   page,

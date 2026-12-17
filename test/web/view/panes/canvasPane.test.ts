@@ -22,6 +22,7 @@ import { setPresets } from "../../../../web/core/presets.ts";
 import { FILE_CHIP_MENU } from "../../../../web/lib/fileChip.ts";
 import { createDialogService, type DialogService } from "../../../../web/services/dialog.ts";
 import { type CanvasPane, type CanvasPaneDeps, createCanvasPane } from "../../../../web/view/panes/canvasPane.ts";
+import { flatTags } from "../../../support/canvasLayout.ts";
 
 // The gestures need a page laid out, which a test has none of; the pane
 // only hands them a viewport.
@@ -175,7 +176,10 @@ function setup(
       row.querySelector(".meta-key")?.textContent,
       row.querySelector(".meta-value")?.textContent,
     ]);
-  const saved = () => deps.scheduleSave.mock.calls.at(-1)?.[1] as string | undefined;
+  const saved = () => {
+    const text = deps.scheduleSave.mock.calls.at(-1)?.[1] as string | undefined;
+    return text === undefined ? undefined : flatTags(text);
+  };
   const replaceImages = (next: Record<string, CanvasLayerImage>) => {
     found = next;
   };
@@ -361,7 +365,7 @@ describe("an open canvas", () => {
 
     opacity.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     const after = saved() ?? "";
-    expect(changedLines(content, after)).toEqual([
+    expect(changedLines(flatTags(content), after)).toEqual([
       '    <li data-name="Top" data-src="art/top.png" data-x="1" data-y="1" data-opacity="0.5" style="left: 1px; top: 1px; opacity: 0.5; z-index: 2"><img src="art/top.png" alt=""></li>',
     ]);
   });
@@ -752,13 +756,13 @@ describe("groups and blend modes", () => {
       "Component",
     ]);
     row(modes, "Multiply").run();
-    expect(changedLines(content, saved() ?? "")).toEqual([
+    expect(changedLines(flatTags(content), saved() ?? "")).toEqual([
       '    <li data-name="Top" data-src="art/top.png" data-x="1" data-y="1" data-opacity="0.8" data-blend="multiply" style="left: 1px; top: 1px; opacity: 0.8; mix-blend-mode: multiply; z-index: 2"><img src="art/top.png" alt=""></li>',
     ]);
     expect(rows()[0]).toEqual(["Top", "Multiply · 80%"]);
     expect(picker(pane, "Blend mode").getAttribute("aria-label")).toBe("Blend mode: Multiply");
     row(menu(deps, picker(pane, "Blend mode")), "Normal").run();
-    expect(saved()).toBe(content);
+    expect(saved()).toBe(flatTags(content));
   });
 
   it("draws a blend mode pointed at in its menu, and saves nothing until one is picked", async () => {
@@ -821,7 +825,7 @@ describe("groups and blend modes", () => {
       '<li data-kind="group" data-name="Things" data-blend="multiply" style="mix-blend-mode: multiply; z-index: 2">',
     );
     row(menu(deps, picker(pane, "Blend mode")), "Pass through").run();
-    expect(saved()).toBe(nested());
+    expect(saved()).toBe(flatTags(nested()));
 
     const opacity = control<HTMLInputElement>(pane, "Opacity");
     opacity.value = "50";
@@ -904,7 +908,7 @@ describe("groups and blend modes", () => {
       ["Top", "2"],
       ["Under", "1"],
     ]);
-    expect(saved()).toBe(nested());
+    expect(saved()).toBe(flatTags(nested()));
 
     drag(0, 100, 70);
     expect(levels(pane)).toEqual([
@@ -971,7 +975,7 @@ describe("scaling a layer", () => {
     expect(saved()).toContain('data-width="120" data-height="50"');
 
     reset().click();
-    expect(saved()).toBe(content);
+    expect(saved()).toBe(flatTags(content));
   });
 
   it("starts a relinked layer at its new image's own size", async () => {
@@ -1745,7 +1749,7 @@ describe("adjustment layers", () => {
     expect(pane.layers?.querySelector(".canvas-slider output")?.textContent).toBe("40%");
     expect(saved()).toBeUndefined();
     slider.dispatchEvent(new Event("change"));
-    expect(changedLines(content, saved() ?? "")).toEqual([
+    expect(changedLines(flatTags(content), saved() ?? "")).toEqual([
       '    <li data-kind="adjustment" data-name="Warm" data-filter="saturate(40%)" style="width: 4px; height: 4px; backdrop-filter: saturate(40%); z-index: 3"></li>',
     ]);
     expect(rows()[0]).toEqual(["Warm", "40%"]);
@@ -2232,7 +2236,7 @@ describe("an infinite canvas", () => {
   it("refits as a layer moves past its edge, and keeps its size when switched back to Fixed", async () => {
     const infinite = newCanvasHtml({ width: 100, height: 50, infinite: true, layers: [LEFT, RIGHT] }, PATH);
     const { open, pane, saved, group, canvasMode } = setup(
-      infinite.replace('data-x="-10" data-y="20"', 'data-y="0"'),
+      flatTags(infinite).replace('data-x="-10" data-y="20"', 'data-y="0"'),
       BOTH,
     );
     await open();
@@ -2351,7 +2355,7 @@ describe("selecting, deleting and taking edits back", () => {
 
     expect(pane.canKeyEdit("undo")).toBe(true);
     pane.keyEdit("undo");
-    expect(saved()).toBe(content);
+    expect(saved()).toBe(flatTags(content));
   });
 
   it("looks up an image a step brings back that the files looked up on reopening don't hold", async () => {
@@ -2359,7 +2363,7 @@ describe("selecting, deleting and taking edits back", () => {
     const { pane, saved, stage } = setUp;
     pressRow(pane, 1);
     pane.keyEdit("delete");
-    const deleted = saved() as string;
+    const deleted = setUp.deps.scheduleSave.mock.calls.at(-1)?.[1] as string;
     await openOther(pane, content);
     const top = { "art/top.png": BOTH["art/top.png"] };
     await pane.setInput({ kind: "canvas", path: PATH }, { isCurrent: () => true }, canvasFile(deleted, top));
@@ -2367,7 +2371,7 @@ describe("selecting, deleting and taking edits back", () => {
 
     pressRow(pane, 0);
     pane.keyEdit("undo");
-    expect(saved()).toBe(content);
+    expect(saved()).toBe(flatTags(content));
     await vi.waitFor(() =>
       expect(stage()[1]?.querySelector("img")?.getAttribute("src")).toBe(stillFileUrl("art/under.png", "u1")),
     );
@@ -2414,7 +2418,7 @@ describe("selecting, deleting and taking edits back", () => {
     expect(saved()).toBe(moved);
     expect(selectedRow(setUp)).toBe("Small");
     pane.keyEdit("undo");
-    expect(saved()).toBe(content);
+    expect(saved()).toBe(flatTags(content));
     expect(selectedRow(setUp)).toBe("Big");
     expect(pane.canKeyEdit("undo")).toBe(false);
 
@@ -2440,7 +2444,7 @@ describe("selecting, deleting and taking edits back", () => {
     pane.keyEdit("undo");
     expect(saved()).toBe(added);
     pane.keyEdit("undo");
-    expect(saved()).toBe(content);
+    expect(saved()).toBe(flatTags(content));
   });
 
   it("saves text typed on the stage as it goes, and takes the typing back as one step", async () => {
@@ -2473,7 +2477,7 @@ describe("selecting, deleting and taking edits back", () => {
     typeX(setUp, "30");
     typeX(setUp, "40");
     pane.keyEdit("undo");
-    expect(saved()).toBe(content);
+    expect(saved()).toBe(flatTags(content));
 
     press(stageAt(setUp), 90, 70);
     typeX(setUp, "30");
@@ -2483,13 +2487,17 @@ describe("selecting, deleting and taking edits back", () => {
 
   it("keeps a canvas's history across a reopen of the text it saved, and starts it over when the file changed", async () => {
     const setUp = await opened();
-    const { pane, saved } = setUp;
+    const { pane } = setUp;
     press(stageAt(setUp), 90, 70);
     typeX(setUp, "30");
     const tab = { kind: "canvas", path: PATH } as const;
 
     pane.clearInput();
-    await pane.setInput(tab, { isCurrent: () => true }, canvasFile(saved() ?? "", BOTH));
+    await pane.setInput(
+      tab,
+      { isCurrent: () => true },
+      canvasFile(setUp.deps.scheduleSave.mock.calls.at(-1)?.[1] ?? "", BOTH),
+    );
     stageAt(setUp).focus();
     expect(pane.canKeyEdit("undo")).toBe(true);
 
@@ -2499,7 +2507,7 @@ describe("selecting, deleting and taking edits back", () => {
 
   it("keeps the layers where they are on screen as an Undo takes back an infinite canvas's refit", async () => {
     const infinite = newCanvasHtml({ width: 70, height: 50, infinite: true, layers: [BIG, SMALL] }, PATH);
-    const setUp = await opened(infinite.replace('data-x="20" data-y="10"', 'data-x="0" data-y="0"'));
+    const setUp = await opened(flatTags(infinite).replace('data-x="20" data-y="10"', 'data-x="0" data-y="0"'));
     const { pane, saved } = setUp;
     const viewport = pane.element.querySelector(".canvas-viewport") as HTMLElement;
     const before = viewport.style.transform;
