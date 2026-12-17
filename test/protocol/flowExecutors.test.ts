@@ -801,6 +801,25 @@ describe("Load Random Row's pick", () => {
     expect(await picked({ lastRow, regenerating: "image-2" })).toEqual({ type: "text", value: "Two" });
   });
 
+  it("keeps a picked row's table index when weighting skips earlier rows", async () => {
+    sandboxRead.mockResolvedValue({
+      kind: "table",
+      columns: [
+        { id: "scene", label: "Scene", type: "text" },
+        { id: "weight", label: "Weight", type: "integer" },
+      ],
+      rows: [
+        { values: { scene: "One", weight: "0" } },
+        { values: { scene: "Two", weight: "1" } },
+        { values: { scene: "Three", weight: "2" } },
+      ],
+    });
+    const lastRow = () => ({ table: "space:t.table.html", index: 2 });
+    const outputs = await pick({ lastRow, regenerating: "image-2" }, "weight");
+    expect(outputs.selected).toEqual({ type: "text", value: "Three" });
+    expect(rowPlace(outputs.row.type === "object" && outputs.row.value)).toEqual(lastRow());
+  });
+
   it("picks again when the row is gone, out of the pool, or from another Table", async () => {
     const generate = (place: { table: string; index: number; id?: string }) => ({
       lastRow: () => place,
@@ -862,6 +881,32 @@ describe("Load Table and Chart", () => {
       { table: "space:takes.table.html", index: 0, id: "r1" },
       { table: "space:takes.table.html", index: 1, id: "r2" },
     ]);
+  });
+
+  it("keeps only unique row ids without scanning the table for every row", async () => {
+    let reads = 0;
+    const ids = ["copy", undefined, ...Array.from({ length: 64 }, (_, index) => `r${index}`), "copy"];
+    sandboxRead.mockResolvedValue({
+      kind: "table",
+      columns: [{ id: "scene", label: "Scene", type: "text" }],
+      rows: ids.map((id, index) => ({
+        get id() {
+          reads++;
+          return id;
+        },
+        values: { scene: String(index) },
+      })),
+    });
+    const outputs = await NODE_EXECUTORS.loadTableRows(
+      node("loadTableRows", { tablePath: "takes.table.html" }),
+      {},
+      context(),
+    );
+    const handed = outputs.rows.type === "object" ? (outputs.rows.value as object[]) : [];
+    expect(handed.map(rowPlace)).toEqual(
+      ids.map((id, index) => ({ table: "space:takes.table.html", index, ...(id && id !== "copy" ? { id } : {}) })),
+    );
+    expect(reads).toBeLessThanOrEqual(ids.length * 4);
   });
 
   // A Table names a file from its own folder; a node hands it on from the

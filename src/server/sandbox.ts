@@ -34,7 +34,6 @@ import {
   type SandboxKind,
   type SandboxMatchDocumentsResponse,
   type SandboxReadResult,
-  type SandboxUpdateRowRequestBody,
   type UpdateRowResponse,
   type VideoReferencePayload,
   type WriteTableResponse,
@@ -64,17 +63,9 @@ import { isImageResolution } from "../protocol/imageResolution.ts";
 import type { ClassQuery, ClassQueryResult } from "../protocol/loadClassNode.ts";
 import { addTextToNote } from "../protocol/markdownTitle.ts";
 import { documentsNamedIn, type NamedDocument } from "../protocol/matchDocumentsNode.ts";
-import { stampTableDates } from "../protocol/metadata.ts";
 import { textCallOf } from "../protocol/modelProvider.ts";
 import type { MentionKind } from "../protocol/referenceMentions.ts";
-import {
-  formatRootPath,
-  formatWrittenPath,
-  isDeclaredAddress,
-  isHiddenPath,
-  readWrittenPath,
-  resolveDeclaredPath,
-} from "../protocol/relativeReference.ts";
+import { formatRootPath, isDeclaredAddress, isHiddenPath, resolveDeclaredPath } from "../protocol/relativeReference.ts";
 import {
   RESOLVE_REFERENCES_NODE_TYPE,
   type ReferenceQuery,
@@ -90,41 +81,44 @@ import {
   parseRootedPath,
   type RootedPath,
 } from "../protocol/rootedPath.ts";
-import type { ScopeFolders } from "../protocol/scopes.ts";
-import { parseTableFile } from "../protocol/tableFile.ts";
-import { serializeTableFile } from "../protocol/tableHtml.ts";
+import {
+  addRow,
+  emptyTable,
+  type PreparedTable,
+  parseTableFile,
+  prepareTable,
+  RefusedTableChange,
+  type RowUpdate,
+  serializeTableFile,
+  type TableFile,
+  type TableShape,
+  type TableWriteContext,
+  updateRow,
+  writeTable,
+} from "../protocol/tableLibrary.ts";
 import {
   audioMediaTypeForPath,
   type ContextFile,
   type ContextMessage,
   type ContextSent,
-  emptyTable,
   extensionForMediaType,
   type FlowGraph,
   type FlowReadClassCapability,
   type FlowReadColumnCapability,
   type FlowWriteColumnCapability,
   flowCapabilityKey,
-  holdsPath,
   isCanvasFile,
   isClassFile,
   isColumnCapability,
   isFlowFile,
   isInlineImage,
   isMarkdownFile,
-  isNewerFormatVersion,
   isTableFile,
-  newTableRow,
   noFileAt,
   notAVideo,
   RASTER_IMAGE_EXTENSIONS,
   type RasterImageMediaType,
   rasterImageMediaTypeForPath,
-  rowWithId,
-  type TableColumn,
-  type TableFile,
-  type TableRow,
-  type TableShape,
   videoMediaTypeForPath,
 } from "../protocol/types.ts";
 import { type DeclaredVideoInputs, imageJobSettings, jobSettings, startVideoJob } from "../protocol/videoGeneration.ts";
@@ -849,201 +843,79 @@ export async function performSandboxAddToNote(
   });
 }
 
-// A Flow names an entry from its own folder; a Table's media or path cell
-// names one from the Table's, as a note's link does, by the scope rule. The
-// same entry, re-spelled for where it is written, a folder keeping its `/`.
-function cellPath(flowDir: string, tableDir: string, value: string, scopes: ScopeFolders): string {
-  let target: RootedPath;
-  try {
-    target = resolveDeclaredPath(flowDir, value);
-  } catch (error) {
-    throw new SandboxRequestError(400, error instanceof Error ? error.message : String(error));
-  }
-  const folder = /[/\\]$/.test(value);
-  const reference = formatWrittenPath(tableDir, target, { form: "markdown", scopes, folder });
-  if (reference === undefined) {
-    throw new SandboxRequestError(400, `A Table in a library can only name files in that library, not "${value}"`);
-  }
-  return reference;
-}
-
-// What a change to a Table is handed, read under its lock: the Table, the
-// change's instant, and a value a Flow gives a column as the Table writes it.
-// A path-holding cell and a path the Flow names compare as the entries they
-// name, since a Flow spells a path from its folder and the Table from its own.
-interface TableChange {
-  table: TableFile;
-  now: Date;
-  written(column: TableColumn, given: string): string;
-  sameEntry(cell: string, given: string): boolean;
-}
-
-/** Changes a Table the document declares a write of and has been granted,
- * returning its path from the space root, under the lock an editor save
- * takes: a change reads then writes, and a save landing between the two
- * would be overwritten rather than refused as stale.
- *
- * `columns` are the ids the change names. `change` answers whether it
- * changed anything; a Table it left as it was isn't written. */
+// Read under the editor's save lock so a row change sees the latest
+// snapshot and never overwrites a save made between its read and write.
 async function changeGrantedTable(
   spaceRoot: string,
   doc: SandboxDocument,
   targetPath: string,
-  columns: readonly string[],
-  change: (edit: TableChange) => boolean,
+  kind: "row" | "table",
+  change: (prepared: PreparedTable, context: TableWriteContext) => TableFile,
 ): Promise<AddRowResponse> {
   const resolved = resolveDeclared(doc, targetPath);
   await requireWrite(spaceRoot, doc, resolved, targetPath);
-  const flowDir = dirnameOf(doc.path);
   const target = formatRootedPath(resolved);
   if (!isTableFile(target)) throw new SandboxRequestError(400, `"${targetPath}" isn't a table`);
   const { filePath, rooted } = resolveHeldPath(spaceRoot, target, "write");
-  const tableDir = dirnameOf(formatRootedPath(rooted));
-
+  if (kind === "table" && !(await stat(path.dirname(filePath)).catch(() => undefined))?.isDirectory()) {
+    throw new SandboxRequestError(400, `"${formatRootPath(folderOf(resolved), true)}" isn't a folder`);
+  }
+  const written = formatRootedPath(rooted);
   return withFileLock(filePath, async () => {
-    const raw = await readFile(filePath, "utf8").catch(() => undefined);
-    // The resolved path, unlike the messages below: a read's 404 names it so,
-    // and a gone Table should read the same from Add Row as from a loader.
-    if (raw === undefined) throw new SandboxRequestError(400, noFileAt(target));
-    const table = parseTableFile(raw);
-    // Written back whole, as any save is, so a file this build can't fully
-    // read is refused rather than saved over with what it could.
-    if (!table || isNewerFormatVersion(table.version)) {
-      throw new SandboxRequestError(400, `"${targetPath}" is a Table this version of Pragma can't fully read`);
-    }
-    if (table.columns.length === 0) throw new SandboxRequestError(400, `"${targetPath}" has no columns yet`);
-    const unknown = columns.find((id) => !table.columns.some((column) => column.id === id));
-    if (unknown !== undefined) throw new SandboxRequestError(400, `"${targetPath}" has no column "${unknown}"`);
-
-    const scopes = rootScopesOnDisk(spaceRoot, formatRootedPath(rooted));
-    const entry = (dir: string, value: string) => {
-      const read = readWrittenPath(dir, value.trim(), "markdown");
-      return read ? formatRootPath(read.target, read.folder) : value.trim();
-    };
-    const now = new Date();
-    const path = formatRootedPath(rooted);
-    const changed = change({
-      table,
-      now,
-      written: (column, given) =>
-        holdsPath(column.type) && given.trim() ? cellPath(flowDir, tableDir, given.trim(), scopes) : given,
-      sameEntry: (cell, given) => entry(tableDir, cell) === entry(flowDir, given),
+    // Only a whole write may create a missing file. Treating a failed
+    // read as blank could erase the title, metadata and links.
+    const original = await readFile(filePath, "utf8").catch((error: unknown) => {
+      if (kind === "row") throw new SandboxRequestError(400, noFileAt(target));
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return "";
+      throw error;
     });
-    if (!changed) return { path };
-    table.metadata = stampTableDates(table.metadata, now.toISOString().slice(0, 10));
-    const content = serializeTableFile(table);
+    const table = parseTableFile(original);
+    if (!table) {
+      const noun = kind === "row" ? "Table" : "file";
+      throw new SandboxRequestError(400, `"${targetPath}" is a ${noun} this version of Pragma can't fully read`);
+    }
+    let next: TableFile;
+    try {
+      next = change(prepareTable(table), {
+        original,
+        targetPath,
+        now: new Date(),
+        paths: {
+          sourceDir: dirnameOf(doc.path),
+          tableDir: dirnameOf(written),
+          scopes: rootScopesOnDisk(spaceRoot, written),
+        },
+      });
+    } catch (error) {
+      if (error instanceof RefusedTableChange) throw new SandboxRequestError(400, error.message);
+      throw error;
+    }
+    if (next === table) return { path: written };
+    const content = serializeTableFile(next);
     await writeDocument(spaceRoot, filePath, content, { source: "flow", sourceRef: doc.path });
     await recordGrantedWrite(spaceRoot, filePath, rooted, content);
-    return { path };
+    return { path: written };
   });
 }
 
-/** Adds one row to a Table the document declares a write of and has been
- * granted, returning the Table's path from the space root. */
 export async function performSandboxAddRow(
   spaceRoot: string,
   doc: SandboxDocument,
   targetPath: string,
   values: Record<string, string>,
 ): Promise<AddRowResponse> {
-  return changeGrantedTable(spaceRoot, doc, targetPath, Object.keys(values), ({ table, now, written }) => {
-    const given: Record<string, string> = {};
-    for (const column of table.columns) {
-      if (values[column.id] !== undefined) given[column.id] = written(column, values[column.id]);
-    }
-    table.rows.push(newTableRow(table, given, now));
-    return true;
-  });
+  return changeGrantedTable(spaceRoot, doc, targetPath, "row", (table, context) => addRow(table, values, context));
 }
 
-// A long value is cut in a refusal, which a node shows on one line.
-function quotedCell(value: string): string {
-  return JSON.stringify(value.length > 60 ? `${value.slice(0, 59)}…` : value);
-}
-
-// Why no single row holds every field of the row to find, as a node shows it.
-// A row read from the Table names its place, from 1; a lookup by one field
-// names that field's column and value.
-function noSingleRow(targetPath: string, found: number, place: number | undefined, key?: [string, string]): string {
-  if (place !== undefined) {
-    const row = `Row ${place + 1} of "${targetPath}" is no longer as the run read it`;
-    return found === 0 ? row : `${row}, and ${found} rows now match it`;
-  }
-  const what = key ? `${key[0]} ${quotedCell(key[1])}` : "every field of the row to find";
-  if (found === 0) return `No row of "${targetPath}" has ${what}`;
-  return `${found} rows of "${targetPath}" have ${what}. Give a field that tells them apart.`;
-}
-
-/** Sets `values` on one row of a Table the document declares a write of and
- * has been granted: the row with `id` alone, refused with `onlyUnchanged`
- * when it changed; else the one whose cells hold every field of `match`, the
- * row at `place` first. None, or several, refuse the write rather than guess.
- * Returns the Table's path from the space root. */
 export async function performSandboxUpdateRow(
   spaceRoot: string,
   doc: SandboxDocument,
   targetPath: string,
-  request: Pick<SandboxUpdateRowRequestBody, "match" | "place" | "id" | "onlyUnchanged" | "values">,
+  request: RowUpdate,
 ): Promise<UpdateRowResponse> {
-  const { match, place, id, onlyUnchanged, values } = request;
-  const fields = Object.keys(match);
-  if (fields.length === 0) throw new SandboxRequestError(400, "The row to find has no fields to match");
-  return changeGrantedTable(spaceRoot, doc, targetPath, [...fields, ...Object.keys(values)], (edit) => {
-    const { table, written, sameEntry } = edit;
-    const columns = new Map(table.columns.map((column) => [column.id, column]));
-    const holds = (row: TableRow) =>
-      fields.every((id) => {
-        const cell = row.values[id] ?? "";
-        const wanted = match[id];
-        const paths = holdsPath(columns.get(id)?.type ?? "text") && cell.trim() && wanted.trim();
-        return paths ? sameEntry(cell, wanted) : cell === wanted;
-      });
-    // A row read with an id is found by it alone: falling back to its cells
-    // would hand a deleted row's update to a survivor holding the same ones.
-    const withId = id === undefined ? [] : table.rows.filter((row) => row.id === id);
-    if (id !== undefined && withId.length !== 1) {
-      const places = withId.map((row) => table.rows.indexOf(row) + 1);
-      const read =
-        place === undefined ? `The row with id "${id}" in "${targetPath}"` : `Row ${place + 1} of "${targetPath}"`;
-      const shared = `Rows ${places.slice(0, -1).join(", ")} and ${places.at(-1)} of "${targetPath}"`;
-      throw new SandboxRequestError(
-        400,
-        places.length === 0
-          ? `${read} was deleted since the run read it`
-          : `${shared} share the id of the row the run read, so none was changed`,
-      );
-    }
-    const [byId] = withId;
-    if (byId && onlyUnchanged && !holds(byId)) {
-      const shown = `Row ${table.rows.indexOf(byId) + 1} of "${targetPath}"`;
-      throw new SandboxRequestError(400, `${shown} changed since the run read it, so it was left alone`);
-    }
-    const atPlace = place === undefined ? undefined : table.rows[place];
-    const found = byId ? [byId] : atPlace && holds(atPlace) ? [atPlace] : table.rows.filter(holds);
-    if (found.length !== 1) {
-      const column = fields.length === 1 ? columns.get(fields[0]) : undefined;
-      const key: [string, string] | undefined = column && [column.label || column.id, match[column.id]];
-      throw new SandboxRequestError(400, noSingleRow(targetPath, found.length, place, key));
-    }
-    const [row] = found;
-    let changed = false;
-    for (const column of table.columns) {
-      const given = values[column.id];
-      if (given === undefined) continue;
-      const cell = written(column, given);
-      if ((row.values[column.id] ?? "") === cell) continue;
-      row.values[column.id] = cell;
-      changed = true;
-    }
-    return changed;
-  });
+  return changeGrantedTable(spaceRoot, doc, targetPath, "row", (table, context) => updateRow(table, request, context));
 }
 
-/** Writes a whole Table at `targetPath`, in a folder the document declares a
- * write of and has been granted: `shape`'s columns and layouts, and `rows` by
- * column id, a column given none filled as a new row's is. A Table already
- * there keeps its title, metadata and links, and a file this build can't
- * fully read is refused. Returns the Table's path from the space root. */
 export async function performSandboxWriteTable(
   spaceRoot: string,
   doc: SandboxDocument,
@@ -1051,74 +923,9 @@ export async function performSandboxWriteTable(
   shape: TableShape,
   rows: readonly Record<string, string>[],
 ): Promise<WriteTableResponse> {
-  const resolved = resolveDeclared(doc, targetPath);
-  await requireWrite(spaceRoot, doc, resolved, targetPath);
-  const target = formatRootedPath(resolved);
-  if (!isTableFile(target)) throw new SandboxRequestError(400, `"${targetPath}" isn't a table`);
-  if (shape.columns.length === 0) throw new SandboxRequestError(400, "The Table to write has no columns");
-  const ids = new Set(shape.columns.map((column) => column.id));
-  rows.forEach((row, index) => {
-    const unknown = Object.keys(row).find((id) => !ids.has(id));
-    if (unknown !== undefined) throw new SandboxRequestError(400, `Row ${index + 1} has no column "${unknown}"`);
-  });
-  const { filePath, rooted } = resolveHeldPath(spaceRoot, target, "write");
-  if (!(await stat(path.dirname(filePath)).catch(() => undefined))?.isDirectory()) {
-    throw new SandboxRequestError(400, `"${formatRootPath(folderOf(resolved), true)}" isn't a folder`);
-  }
-  const flowDir = dirnameOf(doc.path);
-  const tableDir = dirnameOf(formatRootedPath(rooted));
-  const scopes = rootScopesOnDisk(spaceRoot, tableDir);
-
-  return withFileLock(filePath, async () => {
-    // Only a Table that isn't there starts blank: any other failed read would
-    // write an empty title and metadata over one that is.
-    const before = await readFile(filePath, "utf8").catch((error: unknown) => {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-      throw error;
-    });
-    const kept = before?.trim() ? parseTableFile(before) : emptyTable();
-    if (!kept || isNewerFormatVersion(kept.version)) {
-      throw new SandboxRequestError(400, `"${targetPath}" is a file this version of Pragma can't fully read`);
-    }
-    const now = new Date();
-    // A value the run gives a column, as the Table writes it.
-    const spelled = (row: Record<string, string>) => {
-      const given: Record<string, string> = {};
-      for (const column of shape.columns) {
-        const value = row[column.id];
-        if (value === undefined) continue;
-        given[column.id] =
-          holdsPath(column.type) && value.trim() ? cellPath(flowDir, tableDir, value.trim(), scopes) : value;
-      }
-      return given;
-    };
-    // A row the run writes where one with the same cells stood keeps that
-    // row's id, so a run that changes nothing writes nothing and a run still
-    // holding the row finds it. Every other row is new.
-    const same = (a: TableRow, b: TableRow) =>
-      shape.columns.every(({ id }) => (a.values[id] ?? "") === (b.values[id] ?? ""));
-    const out: TableRow[] = [];
-    for (const [index, row] of rows.entries()) {
-      const made = newTableRow({ columns: shape.columns, rows: [...out, ...kept.rows] }, spelled(row), now);
-      const old = kept.rows[index];
-      out.push(old?.id && rowWithId(kept.rows, old.id) === old && same(old, made) ? { ...made, id: old.id } : made);
-    }
-    const table: TableFile = {
-      version: kept.version,
-      name: kept.name,
-      metadata: kept.metadata ?? [],
-      ...shape,
-      rows: out,
-      links: kept.links,
-    };
-    const written = formatRootedPath(rooted);
-    if (serializeTableFile(table) === before) return { path: written };
-    table.metadata = stampTableDates(table.metadata, now.toISOString().slice(0, 10));
-    const content = serializeTableFile(table);
-    await writeDocument(spaceRoot, filePath, content, { source: "flow", sourceRef: doc.path });
-    await recordGrantedWrite(spaceRoot, filePath, rooted, content);
-    return { path: written };
-  });
+  return changeGrantedTable(spaceRoot, doc, targetPath, "table", (table, context) =>
+    writeTable(table, shape, rows, context),
+  );
 }
 
 /** One `generateText` grant covers generate-options too: a different response

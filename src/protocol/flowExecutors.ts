@@ -92,8 +92,9 @@ import {
   parseRootedPath,
   type RootedPath,
 } from "./rootedPath.ts";
-import { placeRow, type RowPlace, rowPlace, soleRowId } from "./rowPlaces.ts";
+import { placeRow, type RowPlace, rowPlace } from "./rowPlaces.ts";
 import { type ScopeFolders, scopeOf } from "./scopes.ts";
+import { prepareTable, type TableData } from "./tableCompile.ts";
 import {
   type ContextPicture,
   type ContextSent,
@@ -921,6 +922,19 @@ function resolveBooleanInput(inputs: Record<string, PortValue>, node: FlowNodeIn
   return input?.type === "boolean" ? input.value : configBoolean(node, key);
 }
 
+function tableRecords(context: NodeExecutionContext, path: string, file: TableData) {
+  const prepared = prepareTable(file);
+  const address = tableAddress(context, path);
+  const value = documentValues(context.flowPath, path);
+  function rowAt(index: number): Record<string, string> {
+    const { values } = file.rows[index];
+    const row = Object.fromEntries(file.columns.map(({ id, type }) => [id, value(type, values[id] ?? "")]));
+    placeRow(row, address, index, prepared.rowIdAt(index));
+    return row;
+  }
+  return { address, value, rowAt };
+}
+
 // Both outputs describe the same author-picked row: `selected` is its
 // first-column value, `row` the whole row keyed by column id.
 // No table configured, or no row picked, gives `row` as `{}`: empty, not an
@@ -934,18 +948,16 @@ const loadRow: NodeExecutor = async (node, _inputs, context) => {
     const granted = await context.ensureCapability({ type: "readFile", path: tablePath });
     if (!granted) throw new Error(`Permission denied to read "${tablePath}"`);
     const result = await context.sandbox.read("flow", context.flowPath, tablePath);
-    const { columns, rows }: { columns: readonly TableColumn[]; rows: readonly TableRow[] } =
-      result.kind === "table" ? result : { columns: [], rows: [] };
-    const value = documentValues(context.flowPath, tablePath);
-    const firstColumnId = columns[0]?.id;
-    const match =
+    const file: TableData = result.kind === "table" ? result : { columns: [], rows: [] };
+    const firstColumnId = file.columns[0]?.id;
+    const index =
       firstColumnId === undefined
-        ? undefined
-        : rows.find((candidate) => (candidate.values[firstColumnId] ?? "") === selectedValue);
-    if (match) {
-      row = Object.fromEntries(columns.map((column) => [column.id, value(column.type, match.values[column.id] ?? "")]));
-      placeRow(row, tableAddress(context, tablePath), rows.indexOf(match), soleRowId(rows, match));
-      selected = value(columns[0].type, selectedValue);
+        ? -1
+        : file.rows.findIndex((candidate) => (candidate.values[firstColumnId] ?? "") === selectedValue);
+    if (index >= 0) {
+      const { rowAt, value } = tableRecords(context, tablePath, file);
+      row = rowAt(index);
+      selected = value(file.columns[0].type, selectedValue);
     } else if (selectedValue) {
       throw new Error(`"${tablePath}" no longer has a row "${selectedValue}"`);
     }
@@ -967,14 +979,8 @@ const loadTableRows: NodeExecutor = async (node, inputs, context) => {
     if (!granted) throw new Error(`Permission denied to read "${tablePath}"`);
     const result = await context.sandbox.read("flow", context.flowPath, tablePath);
     if (result.kind !== "table") throw new Error(`"${tablePath}" isn't a table`);
-    const value = documentValues(context.flowPath, tablePath);
-    rows = result.rows.map((row) =>
-      Object.fromEntries(result.columns.map((column) => [column.id, value(column.type, row.values[column.id] ?? "")])),
-    );
-    const address = tableAddress(context, tablePath);
-    for (const [index, row] of rows.entries()) {
-      placeRow(row, address, index, soleRowId(result.rows, result.rows[index]));
-    }
+    const { rowAt } = tableRecords(context, tablePath, result);
+    rows = result.rows.map((_, index) => rowAt(index));
   }
   return { rows: { type: "object", value: rows }, path: readPath(context, tablePath) };
 };
@@ -1148,39 +1154,32 @@ const loadRandomRow: NodeExecutor = async (node, inputs, context) => {
     if (result.kind === "table" && result.columns.length > 0 && result.rows.length > 0) {
       const weighted = weightColumn
         ? result.rows
-            .map((candidate) => ({ candidate, weight: Number.parseInt(candidate.values[weightColumn] ?? "", 10) }))
+            .map((candidate, index) => ({ index, weight: Number.parseInt(candidate.values[weightColumn] ?? "", 10) }))
             .filter(({ weight }) => Number.isFinite(weight) && weight > 0)
         : [];
-      const pool = weighted.length > 0 ? weighted : result.rows.map((candidate) => ({ candidate, weight: 1 }));
-      const address = tableAddress(context, tablePath);
+      const pool = weighted.length > 0 ? weighted : result.rows.map((_, index) => ({ index, weight: 1 }));
+      const { address, rowAt, value } = tableRecords(context, tablePath, result);
       // A Generate's run keeps the row picked last, read afresh, while it is
       // still one this pick could give: a new image keeps the prompt it had.
       const last = context.regenerating === undefined ? undefined : context.lastRow?.(node.id);
       let match =
         last?.table === address
-          ? pool.find(({ candidate }) =>
-              last.id ? candidate.id === last.id : result.rows.indexOf(candidate) === last.index,
-            )?.candidate
+          ? pool.find(({ index }) => (last.id ? result.rows[index].id === last.id : index === last.index))
           : undefined;
       if (!match) {
         let pick = Math.random() * pool.reduce((sum, { weight }) => sum + weight, 0);
-        match = pool[pool.length - 1].candidate;
-        for (const { candidate, weight } of pool) {
-          if (pick < weight) {
-            match = candidate;
+        match = pool[pool.length - 1];
+        for (const entry of pool) {
+          if (pick < entry.weight) {
+            match = entry;
             break;
           }
-          pick -= weight;
+          pick -= entry.weight;
         }
       }
-      const picked = match;
-      const value = documentValues(context.flowPath, tablePath);
       const [first] = result.columns;
-      row = Object.fromEntries(
-        result.columns.map((column) => [column.id, value(column.type, picked.values[column.id] ?? "")]),
-      );
-      placeRow(row, address, result.rows.indexOf(picked), soleRowId(result.rows, picked));
-      selected = value(first.type, picked.values[first.id] ?? "");
+      row = rowAt(match.index);
+      selected = value(first.type, result.rows[match.index].values[first.id] ?? "");
     }
   }
   return {

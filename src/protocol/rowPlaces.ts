@@ -7,8 +7,6 @@
 // A node that builds a record afresh hands on no place, as it should: what
 // it hands on is no longer the row as read.
 
-import { rowWithId, type TableRow } from "./types.ts";
-
 export interface RowPlace {
   table: string;
   index: number;
@@ -21,11 +19,6 @@ const places = new WeakMap<object, RowPlace>();
  * with the id it has there. */
 export function placeRow(record: object, table: string, index: number, id?: string): void {
   places.set(record, id ? { table, index, id } : { table, index });
-}
-
-/** `row`'s id among `rows`, when no other row repeats it. */
-export function soleRowId(rows: readonly TableRow[], row: TableRow): string | undefined {
-  return row.id && rowWithId(rows, row.id) === row ? row.id : undefined;
 }
 
 /** Where a row handed on was read, when it is one. */

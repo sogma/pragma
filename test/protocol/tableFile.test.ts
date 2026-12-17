@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { parseClassFile } from "../../src/protocol/classFile.ts";
 import { parseFlowFile } from "../../src/protocol/flowFile.ts";
 import { metadataText } from "../../src/protocol/metadata.ts";
-import { parseTableFile, readTableFile } from "../../src/protocol/tableFile.ts";
+import { parseTableFile } from "../../src/protocol/tableFile.ts";
 import { metadataBlock, serializeTableFile } from "../../src/protocol/tableHtml.ts";
 import { readMetadataBlock } from "../../src/protocol/tableReader.ts";
 import {
@@ -16,6 +16,7 @@ import {
   rowWithId,
   type TableFile,
 } from "../../src/protocol/types.ts";
+import { readTableFile } from "../../src/server/readTableFile.ts";
 import { tempDir } from "../support/isolation.ts";
 
 const dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -304,6 +305,13 @@ describe(".table.html round-tripping", () => {
     expect(parsed.rows.length).toBe(6);
     expect(parsed.rows[0]?.values.value).toBe("A locked door with no key");
   });
+});
+
+it("reads a missing or malformed file as empty for read-only callers", async () => {
+  const file = path.join(tempDir("pragma-tablefile-read-"), "broken.table.html");
+  expect(await readTableFile(file)).toMatchObject({ columns: [], rows: [] });
+  await writeFile(file, "<html></html>", "utf8");
+  expect(await readTableFile(file)).toMatchObject({ columns: [], rows: [] });
 });
 
 // The split a saving caller depends on: blank is a new table to fill in,

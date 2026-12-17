@@ -217,13 +217,14 @@ function readRows(tbody: MarkupElement | null, columns: TableColumn[]): TableRow
   if (!tbody) return [];
   return [...tbody.querySelectorAll("tr")].map((tr) => {
     const cells = [...tr.querySelectorAll("td")];
-    const values: Record<string, string> = {};
-    columns.forEach((column, index) => {
-      const cell = cells[index];
-      values[column.id] = cell ? textOf(cell) : "";
-    });
-    // Kept as written, a repeated one too, so a save leaves the line as it
-    // was: rowWithId (types.ts) is what reads a repeated id as none.
+    const values = Object.fromEntries(
+      columns.map((column, index) => {
+        const cell = cells[index];
+        return [column.id, cell ? textOf(cell) : ""];
+      }),
+    );
+    // A repeated id names no row, but saving an unrelated edit must
+    // still preserve it on disk.
     const id = attr(tr, "data-id");
     return id ? { id, values } : { values };
   });

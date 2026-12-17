@@ -406,6 +406,12 @@ export interface TableRow {
   values: Record<string, string>;
 }
 
+/** Column ids such as "constructor" can name inherited properties.
+ * An omitted cell must stay absent so the column's default applies. */
+export function tableCell(values: Readonly<Record<string, string>>, id: string): string | undefined {
+  return Object.hasOwn(values, id) ? values[id] : undefined;
+}
+
 /** How a host draws a Table's rows: the grid, or one card per row. The
  * file may name the one it opens in; a host's own switch between them is
  * the host's state and never writes the file. */
@@ -627,24 +633,36 @@ export function newRowValue(column: TableColumn, now: Date): string {
     : emptyFieldValue(column);
 }
 
-/** A new row of a Table, the one way a host makes a row, so none is ever
- * made without an id: each column's value, `given` as the Table writes it or
- * a new row's starting value, and an id none of `table.rows` has. */
+/** Fill omitted cells before comparing a whole Table write against the
+ * rows already there. Equal cells can keep the row's identity. */
+export function newRowValues(
+  columns: readonly TableColumn[],
+  given: Readonly<Record<string, string>>,
+  now: Date,
+): Record<string, string> {
+  return Object.fromEntries(
+    columns.map((column) => [column.id, tableCell(given, column.id) ?? newRowValue(column, now)]),
+  );
+}
+
 export function newTableRow(
   table: { readonly columns: readonly TableColumn[]; readonly rows: readonly TableRow[] },
   given: Readonly<Record<string, string>>,
   now: Date,
 ): TableRow {
-  const values: Record<string, string> = {};
-  for (const column of table.columns) values[column.id] = given[column.id] ?? newRowValue(column, now);
-  return { id: newRowId(table.rows), values };
+  return { id: newRowId(table.rows), values: newRowValues(table.columns, given, now) };
 }
 
 /** An id none of `rows` has: `r_` and eight hex digits, drawn at random,
  * never from the row's cells, which change. From getRandomValues, which a
  * page served over plain http has, unlike randomUUID. */
 export function newRowId(rows: readonly TableRow[]): string {
-  const taken = new Set(rows.map((row) => row.id));
+  return unusedRowId(new Set(rows.map((row) => row.id)));
+}
+
+/** A bulk write reserves the ids of both the old rows and the ones just
+ * made. Reusing a deleted row's id would redirect a pending update. */
+export function unusedRowId(taken: ReadonlySet<string | undefined>): string {
   for (;;) {
     const bytes = globalThis.crypto.getRandomValues(new Uint8Array(4));
     const id = `r_${Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")}`;

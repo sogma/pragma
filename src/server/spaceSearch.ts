@@ -20,7 +20,6 @@ import { everyLayer, parseCanvasFile } from "../protocol/canvasFile.ts";
 import { readClassFile } from "../protocol/classFile.ts";
 import { FLOW_NODE_REGISTRY } from "../protocol/flowNodes.ts";
 import { readSearchQuery } from "../protocol/searchQuery.ts";
-import { readTableFile } from "../protocol/tableFile.ts";
 import { isTagOrNested } from "../protocol/tags.ts";
 import {
   fileKindForPath,
@@ -37,6 +36,7 @@ import { hiddenBelow, pathOnDisk } from "./entryOnDisk.ts";
 import { PDF_READS_AT_ONCE, pdfPages } from "./pdfSearchText.ts";
 import { presetPaths } from "./presets.ts";
 import { readFlowFile } from "./readFlowFile.ts";
+import { readTableFile } from "./readTableFile.ts";
 import { resolveWithinSpace } from "./spaceFiles.ts";
 import { isSearchableFile, treeEntries } from "./tree.ts";
 

@@ -5,7 +5,7 @@ import { statSync } from "node:fs";
 import path from "node:path";
 import { PACKAGE_ROOT } from "../config/packageRoot.ts";
 import { readSizes, readSizeTable, type SizeEntry, type SizeSource, sizeTablePaths } from "../protocol/sizePresets.ts";
-import { readTableFile } from "../protocol/tableFile.ts";
+import { readTableFile } from "./readTableFile.ts";
 import { buildTree } from "./tree.ts";
 
 // Pragma's own, beside its templates rather than under src/, so a packaged

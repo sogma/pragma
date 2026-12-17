@@ -24,6 +24,7 @@ const protocol = path.join(root, "src", "protocol");
 const libraries = [
   { name: "Flow", entry: path.join(protocol, "flowLibrary.ts"), required: ["flowRuntime.ts", "flowExecutors.ts"] },
   { name: "Canvas", entry: path.join(protocol, "canvasLibrary.ts"), required: ["canvasFile.ts", "canvasCompile.ts"] },
+  { name: "Table", entry: path.join(protocol, "tableLibrary.ts"), required: ["tableFile.ts", "tableCompile.ts"] },
 ];
 
 // Each allowed package runs in a browser and in Node alike. Every host
@@ -93,7 +94,7 @@ describe.each(libraries)("the $name library's boundary", ({ entry, required }) =
 
 // A Node global in an exported type breaks a browser host just as one
 // in the runtime does.
-it("typechecks both libraries without Node's types", () => {
+it("typechecks the libraries without Node's types", () => {
   const dir = tempDir("pragma-libraries-");
   const config = path.join(dir, "tsconfig.json");
   const compilerOptions = {

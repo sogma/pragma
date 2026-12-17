@@ -1,4 +1,12 @@
-import type { CardTile, FieldDefinition, MetadataEntry, SmallCardTile, TableColumn, TableFile } from "./types.ts";
+import {
+  type CardTile,
+  type FieldDefinition,
+  type MetadataEntry,
+  type SmallCardTile,
+  type TableColumn,
+  type TableFile,
+  tableCell,
+} from "./types.ts";
 
 // Pure string-building, no Node/DOM APIs — isomorphic on purpose, so the
 // server (scaffolding a new file) and the client (persisting an edit) share
@@ -118,7 +126,7 @@ export function serializeTableFile(file: TableFile): string {
   const rowHeight = file.rowHeight === undefined ? "" : ` data-row-height="${escapeHtml(file.rowHeight)}"`;
   const bodyRows = file.rows
     .map((row) => {
-      const cells = file.columns.map((column) => `<td>${escapeHtml(row.values[column.id] ?? "")}</td>`).join("");
+      const cells = file.columns.map(({ id }) => `<td>${escapeHtml(tableCell(row.values, id) ?? "")}</td>`).join("");
       const id = row.id ? ` data-id="${escapeHtml(row.id)}"` : "";
       return `      <tr${id}>${cells}</tr>\n`;
     })
