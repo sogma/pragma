@@ -23,7 +23,16 @@ export interface PanZoomSetup {
   onTransformChange?(transform: Transform): void;
 }
 
+// Text being edited keeps the middle button: on Linux a middle click there
+// pastes.
+const isEditable = (target: EventTarget | null) =>
+  target instanceof HTMLElement && (target.isContentEditable || target.closest("input, textarea, select") !== null);
+
 export function createPanZoom(setup: PanZoomSetup): PanZoomInstance {
+  // Each step of a middle-button pan is a programmatic move, which the
+  // library reports as a gesture's end, and a view saves its layout there:
+  // the view hears one end, at the release.
+  let middlePanning = false;
   const panZoom = XYPanZoom({
     domNode: setup.domNode,
     minZoom: setup.minZoom,
@@ -32,14 +41,17 @@ export function createPanZoom(setup: PanZoomSetup): PanZoomInstance {
     translateExtent: infiniteExtent,
     onDraggingChange: () => {},
     onPanZoom: (_event, viewport) => setup.onPanZoom(viewport),
-    onPanZoomEnd: (_event, viewport) => setup.onPanZoomEnd?.(viewport),
+    onPanZoomEnd: (_event, viewport) => {
+      if (!middlePanning) setup.onPanZoomEnd?.(viewport);
+    },
   });
   panZoom.update({
     noWheelClassName: "nowheel",
     noPanClassName: "nopan",
     preventScrolling: true,
     panOnScroll: false,
-    panOnDrag: true,
+    // The library's drag takes the left button; the middle one is below.
+    panOnDrag: [0],
     panOnScrollMode: PanOnScrollMode.Free,
     panOnScrollSpeed: 0.5,
     userSelectionActive: false,
@@ -55,5 +67,64 @@ export function createPanZoom(setup: PanZoomSetup): PanZoomInstance {
     connectionInProgress: false,
     paneDragThreshold: 0,
   });
-  return panZoom;
+
+  // A middle-button drag pans from anywhere in the view, a node, a layer or
+  // a handle included, which keep every other press ("nopan"). It does
+  // nothing else: the press never reaches what lies under it. The capture
+  // also holds the grabbing cursor over whatever sets its own.
+  function middlePan(event: PointerEvent): void {
+    if (event.button !== 1 || middlePanning || isEditable(event.target)) return;
+    event.stopPropagation();
+    middlePanning = true;
+    const from = panZoom.getViewport();
+    const start = { x: event.clientX, y: event.clientY };
+    const node = setup.domNode;
+    node.setPointerCapture(event.pointerId);
+    node.style.cursor = "grabbing";
+    // With another button still down, letting the middle one go sends no
+    // pointerup, only a move without it.
+    const move = (moveEvent: PointerEvent) => {
+      if (!(moveEvent.buttons & 4)) {
+        stop();
+        return;
+      }
+      void panZoom.setViewport({
+        ...from,
+        x: from.x + moveEvent.clientX - start.x,
+        y: from.y + moveEvent.clientY - start.y,
+      });
+    };
+    const stop = () => {
+      node.removeEventListener("pointermove", move);
+      node.removeEventListener("pointerup", stop);
+      node.removeEventListener("lostpointercapture", stop);
+      if (node.hasPointerCapture(event.pointerId)) node.releasePointerCapture(event.pointerId);
+      node.style.removeProperty("cursor");
+      // The last step's end report waits on a timer: it runs first.
+      window.setTimeout(() => {
+        middlePanning = false;
+        setup.onPanZoomEnd?.(panZoom.getViewport());
+      });
+    };
+    node.addEventListener("pointermove", move);
+    node.addEventListener("pointerup", stop);
+    node.addEventListener("lostpointercapture", stop);
+  }
+  // The browser's own middle press starts autoscroll on Windows.
+  function middlePress(event: MouseEvent): void {
+    if (event.button !== 1 || isEditable(event.target)) return;
+    event.preventDefault();
+    event.stopPropagation();
+  }
+  setup.domNode.addEventListener("pointerdown", middlePan, true);
+  setup.domNode.addEventListener("mousedown", middlePress, true);
+
+  return {
+    ...panZoom,
+    destroy() {
+      setup.domNode.removeEventListener("pointerdown", middlePan, true);
+      setup.domNode.removeEventListener("mousedown", middlePress, true);
+      panZoom.destroy();
+    },
+  };
 }
