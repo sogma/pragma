@@ -1009,7 +1009,10 @@ test("sets a blend mode and wraps a layer in a group from the Layers tab", async
   await mode("Multiply").click();
   await expect.poll(text, { timeout: 10_000 }).toMatch(/data-name="Dot"[^>]*data-blend="multiply"/);
   await expect(blend).toHaveAttribute("aria-label", "Blend mode: Multiply");
-  await expect(rows.first().locator(".canvas-layer-detail")).toHaveText("Multiply · 50%");
+  await expect(rows.first().locator(".canvas-layer-opacity")).toHaveAttribute(
+    "aria-label",
+    "Blend mode: Multiply\nOpacity: 50%",
+  );
   expectNear(await sample(await box.screenshot()), multiplied, "the editor");
   expectNear(await asPng(request, canvasPath), multiplied, "the PNG");
 

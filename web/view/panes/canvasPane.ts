@@ -89,6 +89,7 @@ import { appendMetaRow, createInspectorSection, el, formatDimensions, iconButton
 import { moveDotGrid } from "../../lib/dotGrid.ts";
 import { createEditHistory, type EditStep } from "../../lib/editHistory.ts";
 import { FILE_CHIP_MENU } from "../../lib/fileChip.ts";
+import { flash } from "../../lib/flash.ts";
 import { type FontMenu, fontMenuItems, type InstalledFonts } from "../../lib/fontPicker.ts";
 import { attachEditInputHandlers } from "../../lib/inlineEdit.ts";
 import { createLutStage, drawsLutFiles, type LutDraw } from "../../lib/lutStage.ts";
@@ -2043,10 +2044,17 @@ export function createCanvasPane(
   // kind; the settings below hold only what its kind has.
   const strip = el("div", "canvas-layer-strip");
   const blendSlot = el("div", "canvas-strip-blend");
-  const opacityField = createSliderField({ label: "Opacity", min: 0, max: 100, reset: 100, look: "boxed" });
-  const opacityLabel = el("div", "canvas-strip-opacity");
-  opacityLabel.append(el("span", "canvas-field-label", "Opacity"), opacityField.element);
-  strip.append(blendSlot, opacityLabel);
+  const opacityField = createSliderField({
+    label: "Opacity",
+    min: 0,
+    max: 100,
+    reset: 100,
+    look: "boxed",
+    mark: { glyph: "var(--icon-opacity)" },
+  });
+  const opacitySlot = el("div", "canvas-strip-opacity");
+  opacitySlot.append(opacityField.element);
+  strip.append(blendSlot, opacitySlot);
   const listWrap = el("div", "canvas-layer-list-wrap");
   const list = el("div", "canvas-layer-list");
   list.setAttribute("role", "tree");
@@ -2152,11 +2160,29 @@ export function createCanvasPane(
     return [
       layer.kind === "group" && format?.isIsolated(layer) ? "Isolated" : "",
       layer.kind === "adjustment" ? (layer.filter === "lut" ? lutName(layer) : amountText(layer)) : "",
-      layer.blend && layer.blend !== "normal" ? blendName(layer.blend) : "",
-      layer.opacity < 1 ? `${Math.round(layer.opacity * 100)}%` : "",
     ]
       .filter(Boolean)
       .join(" · ");
+  }
+
+  // A row's blend mode and opacity show as one icon, only while either is
+  // off its default; its tooltip names which. A click selects the layer and
+  // flashes the strip that sets both.
+  function opacityMark(at: LayerPath, layer: CanvasLayer): HTMLElement[] {
+    const text = [
+      layer.blend && layer.blend !== "normal" ? `Blend mode: ${blendName(layer.blend)}` : "",
+      layer.opacity < 1 ? `Opacity: ${Math.round(layer.opacity * 100)}%` : "",
+    ]
+      .filter(Boolean)
+      .join("\n");
+    if (!text) return [];
+    const mark = iconButton("canvas-layer-opacity", text);
+    mark.append(el("span", "canvas-layer-opacity-glyph"));
+    mark.addEventListener("click", () => {
+      select(at);
+      flash(strip);
+    });
+    return [mark];
   }
 
   // A row's fx, which folds the effects listed under it and names them;
@@ -2169,7 +2195,7 @@ export function createCanvasPane(
     button.dataset.tooltip = effectList(keys);
     button.setAttribute("aria-expanded", String(open));
     button.classList.toggle("off", layer.kind === "adjustment" || !format.shownEffects(layer));
-    button.append("fx", el("span", "canvas-layer-fx-glyph"));
+    button.append(el("span", "canvas-layer-fx-glyph"), "fx");
     button.addEventListener("click", () => foldFx(at, layer, open));
     return [button];
   }
@@ -2198,7 +2224,11 @@ export function createCanvasPane(
     row.classList.toggle("concealed", effect?.hidden === true);
     row.classList.toggle("muted", layer.hidden === true);
     const name = EFFECT_NAMES[key];
-    const eye = iconButton("canvas-layer-eye", `${effect?.hidden ? "Show" : "Hide"} the ${name.toLowerCase()}`);
+    const eye = iconButton(
+      "canvas-layer-eye",
+      `${effect?.hidden ? "Show" : "Hide"} the ${name.toLowerCase()}`,
+      "Toggle effect visibility",
+    );
     eye.append(el("span", "canvas-layer-eye-glyph"));
     eye.disabled = !canEdit();
     eye.addEventListener("click", () => {
@@ -2244,7 +2274,11 @@ export function createCanvasPane(
   }
 
   function eyeButton(at: LayerPath, layer: CanvasLayer): HTMLButtonElement {
-    const eye = iconButton("canvas-layer-eye", `${layer.hidden ? "Show" : "Hide"} ${layer.name}`);
+    const eye = iconButton(
+      "canvas-layer-eye",
+      `${layer.hidden ? "Show" : "Hide"} ${layer.name}`,
+      "Toggle layer visibility",
+    );
     eye.append(el("span", "canvas-layer-eye-glyph"));
     eye.disabled = !canEdit();
     eye.addEventListener("click", () => changeLayer(at, { hidden: !layer.hidden }));
@@ -2339,7 +2373,7 @@ export function createCanvasPane(
   // reach the canvas.
   function drawList(): void {
     const focused = document.activeElement;
-    const button = ["canvas-layer-eye", "canvas-layer-fold", "canvas-layer-fx"].find((name) =>
+    const button = ["canvas-layer-eye", "canvas-layer-fold", "canvas-layer-fx", "canvas-layer-opacity"].find((name) =>
       focused?.classList.contains(name),
     );
     const held = button && list.contains(focused) ? focused?.closest<HTMLElement>(ROWS) : undefined;
@@ -2362,12 +2396,16 @@ export function createCanvasPane(
           row.classList.toggle("missing", !imageOf(layer));
           row.dataset.tooltip = imageOf(layer) ? layer.src : `${layer.src}, missing`;
         }
+        // A detail is drawn only with text: an empty one would take a gap of
+        // its own between the icons on either side.
+        const detail = detailOf(layer);
         row.append(
           layer.kind === "group" ? foldButton(at, layer) : el("span", "canvas-layer-fold"),
           thumbOf(layer),
           samePath(at, renaming) ? nameField(at, layer) : el("span", "canvas-layer-name", layer.name),
           ...fxButton(at, layer),
-          el("span", "canvas-layer-detail", detailOf(layer)),
+          ...(detail ? [el("span", "canvas-layer-detail", detail)] : []),
+          ...opacityMark(at, layer),
           eyeButton(at, layer),
         );
         return row;

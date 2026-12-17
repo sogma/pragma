@@ -171,8 +171,12 @@ function setup(
   const rows = () =>
     [...(pane.layers?.querySelectorAll(".canvas-layer-row") ?? [])].map((row) => [
       row.querySelector(".canvas-layer-name")?.textContent,
-      row.querySelector(".canvas-layer-detail")?.textContent,
+      row.querySelector(".canvas-layer-detail")?.textContent ?? "",
     ]);
+  const marks = () =>
+    [...(pane.layers?.querySelectorAll(".canvas-layer-row") ?? [])].map((row) =>
+      row.querySelector(".canvas-layer-opacity")?.getAttribute("aria-label"),
+    );
   const info = () =>
     [...(pane.inspector?.querySelectorAll(".meta-row") ?? [])].map((row) => [
       row.querySelector(".meta-key")?.textContent,
@@ -188,7 +192,7 @@ function setup(
   const replaceFonts = (next: Record<string, CanvasLayerFont>) => {
     foundFonts = next;
   };
-  return { pane, deps, group, dialog, open, stage, rows, info, saved, replaceImages, replaceFonts, canvasMode };
+  return { pane, deps, group, dialog, open, stage, rows, marks, info, saved, replaceImages, replaceFonts, canvasMode };
 }
 
 // A 2-point cube that leaves each color as it is.
@@ -260,7 +264,7 @@ function changedLines(before: string, after: string): string[] {
 
 describe("an open canvas", () => {
   it("draws each layer with its own style, top first, its image as a still under its version", async () => {
-    const { open, pane, stage, rows, info, group, deps } = setup(
+    const { open, pane, stage, rows, marks, info, group, deps } = setup(
       newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH),
       BOTH,
     );
@@ -270,9 +274,10 @@ describe("an open canvas", () => {
     expect(stage()[0].getAttribute("style")).toBe("left: 1px; top: 1px; opacity: 0.8; z-index: 2");
     expect(stage()[0].querySelector("img")?.getAttribute("src")).toBe(stillFileUrl("art/top.png", "t1"));
     expect(rows()).toEqual([
-      ["Top", "80%"],
+      ["Top", ""],
       ["Under", ""],
     ]);
+    expect(marks()).toEqual(["Opacity: 80%", undefined]);
     expect(info()).toEqual([
       ["Dimensions", "4 × 4px (1:1)"],
       ["Layers", "2 images"],
@@ -803,7 +808,7 @@ describe("groups and blend modes", () => {
 
   it("saves a blend mode picked in a layer's settings, and Normal by taking it away", async () => {
     const content = newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH);
-    const { open, pane, deps, saved, rows } = setup(content, BOTH);
+    const { open, pane, deps, saved, rows, marks } = setup(content, BOTH);
     await open();
     const modes = menu(deps, picker(pane, "Blend mode"));
     expect(modes.map((each) => each.label)).toEqual([
@@ -837,10 +842,28 @@ describe("groups and blend modes", () => {
     expect(changedLines(flatTags(content), saved() ?? "")).toEqual([
       '    <li data-name="Top" data-src="art/top.png" data-x="1" data-y="1" data-opacity="0.8" data-blend="multiply" style="left: 1px; top: 1px; opacity: 0.8; mix-blend-mode: multiply; z-index: 2"><img src="art/top.png" alt=""></li>',
     ]);
-    expect(rows()[0]).toEqual(["Top", "Multiply · 80%"]);
+    expect(rows()[0]).toEqual(["Top", ""]);
+    expect(marks()[0]).toBe("Blend mode: Multiply\nOpacity: 80%");
     expect(picker(pane, "Blend mode").getAttribute("aria-label")).toBe("Blend mode: Multiply");
     row(menu(deps, picker(pane, "Blend mode")), "Normal").run();
     expect(saved()).toBe(flatTags(content));
+    expect(marks()[0]).toBe("Opacity: 80%");
+  });
+
+  it("selects a layer from its blend and opacity icon, flashing the strip that sets them", async () => {
+    const { open, pane, rows } = setup(newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH), BOTH);
+    await open();
+    const strip = pane.layers?.querySelector(".canvas-layer-strip");
+    const rowEls = () => [...(pane.layers?.querySelectorAll<HTMLElement>(".canvas-layer-row") ?? [])];
+    rowEls()[1].dispatchEvent(new PointerEvent("pointerdown", { button: 0, bubbles: true }));
+    window.dispatchEvent(new PointerEvent("pointerup"));
+    expect(strip?.classList.contains("flash")).toBe(false);
+
+    rowEls()[0].querySelector<HTMLButtonElement>(".canvas-layer-opacity")?.click();
+    expect(rows()[0][0]).toBe("Top");
+    expect(rowEls().map((row) => row.getAttribute("aria-selected"))).toEqual(["true", "false"]);
+    expect(strip?.querySelector<HTMLInputElement>('input[type="text"][aria-label="Opacity"]')?.value).toBe("80%");
+    expect(strip?.classList.contains("flash")).toBe(true);
   });
 
   it("draws a blend mode pointed at in its menu, and saves nothing until one is picked", async () => {
@@ -2022,7 +2045,7 @@ describe("adjustment layers", () => {
     addAdjustment(pane, deps, "Invert").run();
 
     expect(rows()).toEqual([
-      ["Top", "80%"],
+      ["Top", ""],
       ["Invert", "100%"],
       ["Saturation 2", "100%"],
       ["Saturation", "100%"],
@@ -2162,7 +2185,7 @@ describe("adjustment layers", () => {
 
   it("blends through an SVG filter its style names, every mode offered but Linear dodge (Add)", async () => {
     const content = newCanvasHtml({ width: 4, height: 4, layers: [WARM, TOP] }, PATH);
-    const { open, pane, deps, rows, stage } = setup(content, BOTH);
+    const { open, pane, deps, rows, marks, stage } = setup(content, BOTH);
     await open();
     pick(pane, 0);
     const blend = pane.layers?.querySelector<HTMLButtonElement>('button.picker[aria-label^="Blend mode: "]');
@@ -2172,7 +2195,8 @@ describe("adjustment layers", () => {
     expect(modes).toHaveLength(16);
     modes.find((mode) => mode.label === "Luminosity")?.run?.();
 
-    expect(rows()[0]).toEqual(["Warm", "150% · Luminosity"]);
+    expect(rows()[0]).toEqual(["Warm", "150%"]);
+    expect(marks()[0]).toBe("Blend mode: Luminosity");
     expect(stage()[0].getAttribute("style")).toBe(
       "width: 4px; height: 4px; backdrop-filter: url('#adjustment-saturate-150-luminosity'); z-index: 2",
     );
@@ -2285,7 +2309,7 @@ describe("LUT layers", () => {
 
     expect(rows()).toEqual([
       ["LUT", "None"],
-      ["Top", "80%"],
+      ["Top", ""],
       ["Under", ""],
     ]);
     expect(saved()).toContain(

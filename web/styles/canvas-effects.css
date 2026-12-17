@@ -73,17 +73,12 @@
 .canvas-layer-fx {
   gap: 1px;
   height: 22px;
-  margin-left: auto;
-  padding: 0 3px 0 5px;
+  padding: 0 5px 0 3px;
   font-size: var(--small-font-size);
 }
 
 .canvas-layer-fx.off {
   color: var(--text-faint);
-}
-
-.canvas-layer-fx + .canvas-layer-detail {
-  margin-left: 0;
 }
 
 .canvas-layer-fx-glyph {

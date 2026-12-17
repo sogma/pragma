@@ -81,12 +81,7 @@
 .canvas-strip-opacity {
   display: flex;
   align-items: center;
-  gap: 4px;
   flex: none;
-}
-
-.canvas-strip-opacity .canvas-field-label {
-  margin-right: 2px;
 }
 
 .canvas-layer-list-wrap {
@@ -223,9 +218,11 @@
   mask: var(--icon-triangle-alert) center / contain no-repeat;
 }
 
+/* The name's auto margin sends everything after it to the row's end. */
 .canvas-layer-name {
   flex: 0 1 auto;
   min-width: 2.5em;
+  margin-right: auto;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -237,7 +234,6 @@
 
 .canvas-layer-detail {
   flex: 0 3 auto;
-  margin-left: auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -262,7 +258,26 @@
   outline: none;
 }
 
-.canvas-layer-row:has(.canvas-layer-rename) .canvas-layer-detail {
+.canvas-layer-opacity {
+  width: 20px;
+  height: 20px;
+  flex: none;
+}
+
+/* Icons side by side at a row's end sit closer than the row's gap; text
+   before an icon keeps the whole gap. */
+.canvas-layer-row > :is(.canvas-layer-fx, .canvas-layer-opacity) + :is(.canvas-layer-opacity, .canvas-layer-eye) {
+  margin-left: -4px;
+}
+
+.canvas-layer-opacity-glyph {
+  width: 15px;
+  height: 15px;
+  background-color: currentColor;
+  mask: var(--icon-opacity) center / contain no-repeat;
+}
+
+.canvas-layer-row:has(.canvas-layer-rename) :is(.canvas-layer-detail, .canvas-layer-opacity) {
   display: none;
 }
 
