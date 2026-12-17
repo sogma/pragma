@@ -7,7 +7,7 @@
    the heading stays under the resize strip at the column's edge
    (assistant.css). */
 .canvas-layers {
-  --frost-header-height: 38px;
+  --frost-header-height: 32px;
   flex: 1;
   min-height: 0;
   display: flex;
@@ -36,7 +36,7 @@
 
 .canvas-layers-head {
   height: var(--frost-header-height);
-  padding: 10px 18px 4px 10px;
+  padding: 4px 18px 4px 10px;
 }
 
 .canvas-section-toggle {
