@@ -1004,6 +1004,128 @@ describe("scaling a layer", () => {
   });
 });
 
+describe("scaling a text box", () => {
+  const SALE: CanvasTextLayer = {
+    kind: "text",
+    name: "Big sale",
+    text: "Big sale",
+    x: 10,
+    y: 20,
+    width: 200,
+    size: 40,
+    lineHeight: 1.2,
+    color: "#112233",
+    align: "left",
+    opacity: 1,
+  };
+  const withSale = (fields: Partial<CanvasTextLayer> = {}) =>
+    newCanvasHtml({ width: 600, height: 400, layers: [{ ...SALE, ...fields }, TOP] }, PATH);
+
+  // jsdom sets no text, so an element is as wide as its style says, else
+  // half its size a character, and one line tall.
+  let laidOut: { mockRestore(): void }[] = [];
+  beforeEach(() => {
+    laidOut = [
+      vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (this: HTMLElement) {
+        const set = Number.parseFloat(this.style.width);
+        const size = Number.parseFloat(this.style.fontSize) || 0;
+        return Number.isNaN(set) ? (this.textContent?.length ?? 0) * size * 0.5 : set;
+      }),
+      vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) {
+        return Math.round(Number.parseFloat(this.style.fontSize) * Number.parseFloat(this.style.lineHeight)) || 0;
+      }),
+    ];
+  });
+  afterEach(() => {
+    for (const spy of laidOut) spy.mockRestore();
+  });
+
+  function drag(handle: Element, by: { x: number; y: number }) {
+    handle.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: 0, clientY: 0 }));
+    window.dispatchEvent(new PointerEvent("pointermove", { clientX: by.x, clientY: by.y }));
+    window.dispatchEvent(new PointerEvent("pointerup"));
+  }
+
+  const handle = (pane: ReturnType<typeof setup>["pane"], name: string) =>
+    pane.element.querySelector(`.canvas-handle-${name}`) as HTMLElement;
+
+  it("shows a text box's corners and sides, and an image's corners alone", async () => {
+    const sized = layer({ name: "Top", src: "art/top.png", width: 50, height: 40 });
+    const { open, pane, rows } = setup(newCanvasHtml({ width: 600, height: 400, layers: [SALE, sized] }, PATH), BOTH);
+    await open();
+    expect(handle(pane, "top-left").hidden).toBe(false);
+    expect(handle(pane, "left").hidden).toBe(false);
+    expect(handle(pane, "right").hidden).toBe(false);
+
+    pressRow(pane, 1);
+    expect(rows()[1][0]).toBe("Top");
+    expect(handle(pane, "top-left").hidden).toBe(false);
+    expect(handle(pane, "left").hidden).toBe(true);
+    expect(handle(pane, "right").hidden).toBe(true);
+  });
+
+  it("scales its size and width together from a corner, the corner across from it held", async () => {
+    const { open, pane, saved } = setup(withSale(), BOTH);
+    await open();
+    drag(handle(pane, "bottom-right"), { x: 100, y: 0 });
+    expect(saved()).toContain('data-x="10" data-y="20" data-width="300" data-size="60"');
+
+    // From 300 × 72 at 10, 20 to 360 × 86, its bottom right corner, 310, 92,
+    // held.
+    drag(handle(pane, "top-left"), { x: -60, y: 0 });
+    expect(saved()).toContain('data-x="-50" data-y="6" data-width="360" data-size="72"');
+  });
+
+  it("keeps the width rounded up, so its lines break where they did", async () => {
+    const { open, pane, saved } = setup(withSale({ width: 199, size: 30 }), BOTH);
+    await open();
+    // 30 to 31 px is 3.3% larger: 199 becomes 205.6, kept at 206.
+    drag(handle(pane, "bottom-right"), { x: 6, y: 0 });
+    expect(saved()).toContain('data-width="206" data-size="31"');
+  });
+
+  it("scales a box as wide as its longest line by its size alone", async () => {
+    const { open, pane, saved } = setup(withSale({ width: undefined }), BOTH);
+    await open();
+    // 8 characters at 40 px is 160 wide, so 80 more is half as large again.
+    drag(handle(pane, "bottom-right"), { x: 80, y: 0 });
+    expect(saved()).toContain('data-name="Big sale" data-x="10" data-y="20" data-size="60"');
+    expect(saved()).not.toMatch(/data-kind="text"[^>]*data-width/);
+  });
+
+  it("sets its width from a side, the side across from it held, its size kept", async () => {
+    const { open, pane, saved } = setup(withSale(), BOTH);
+    await open();
+    drag(handle(pane, "right"), { x: 50, y: 30 });
+    expect(saved()).toContain('data-x="10" data-y="20" data-width="250" data-size="40"');
+
+    drag(handle(pane, "left"), { x: 30, y: 0 });
+    expect(saved()).toContain('data-x="40" data-y="20" data-width="220" data-size="40"');
+  });
+
+  it("gives a box as wide as its longest line a width from there", async () => {
+    const { open, pane, saved } = setup(withSale({ width: undefined }), BOTH);
+    await open();
+    drag(handle(pane, "left"), { x: -20, y: 0 });
+    expect(saved()).toContain('data-name="Big sale" data-x="-10" data-y="20" data-size="40"');
+    expect(saved()).toContain('data-width="180" style="left: -10px; top: 20px; width: 180px;');
+  });
+
+  it("saves text being typed before a handle drags its box", async () => {
+    const { open, pane, saved, stage } = setup(withSale(), BOTH);
+    await open();
+    stage()[0].dispatchEvent(new MouseEvent("dblclick", { bubbles: true, clientX: 15, clientY: 25 }));
+    const typed = stage()[0];
+    expect(typed.getAttribute("contenteditable")).toBe("plaintext-only");
+    typed.textContent = "Half price";
+
+    drag(handle(pane, "right"), { x: 50, y: 0 });
+    expect(saved()).toContain('data-width="250"');
+    expect(saved()).toContain(">Half price</li>");
+    expect(stage()[0].hasAttribute("contenteditable")).toBe(false);
+  });
+});
+
 describe("a late pick", () => {
   it("relinks no image layer of the same name that took the asked one's place", async () => {
     const other = layer({ name: "Logo", src: "art/under.png" });

@@ -95,8 +95,24 @@ async function inEditor(page: Page, canvasPath: string, layers: number): Promise
     .locator(".editor-canvas .canvas-stage")
     .evaluate((stage) => stage.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, clientX: 0, clientY: 0 })));
   await expect.poll(() => box.evaluate((element) => element.getBoundingClientRect().width)).toBe(SIZE.width);
-  // The selected layer's outline is no ink of the canvas's.
+  return stageInk(page);
+}
+
+// The selected layer's outline is no ink of the canvas's.
+async function stageInk(page: Page): Promise<Ink> {
+  const box = page.locator(".editor-canvas .canvas-box");
   return inkOf(await box.screenshot({ style: ".canvas-selection { display: none; }" }));
+}
+
+// Drags a handle of the selected layer's outline by `dx` screen pixels.
+async function dragHandle(page: Page, name: string, dx: number): Promise<void> {
+  const handle = await page.locator(`.editor-canvas .canvas-handle-${name}`).boundingBox();
+  if (!handle) throw new Error(`no ${name} handle`);
+  const from = { x: handle.x + handle.width / 2, y: handle.y + handle.height / 2 };
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x + dx, from.y, { steps: 8 });
+  await page.mouse.up();
 }
 
 async function fromDisk(page: Page, file: string): Promise<Ink> {
@@ -284,4 +300,47 @@ test("saves text typed on an infinite canvas as it goes, the canvas growing with
   await page.keyboard.press("Escape");
   await expect(typed).toHaveCount(0);
   await expect(page.locator(".canvas-layer-row").first().locator(".canvas-layer-name")).toHaveText("One");
+});
+
+test("scales a text box from its corner, its lines breaking where they did, and rewraps it from its side", async ({
+  page,
+  request,
+}) => {
+  const root = await spaceRoot(request);
+  const folder = `canvas-text-${Date.now()}`;
+  left = folder;
+  const canvasPath = `${folder}/sale.canvas.html`;
+  await put(
+    root,
+    `${folder}/fonts/DINish-Regular.woff2`,
+    await readFile("web/public/fonts/dinish/DINish-Regular.woff2"),
+  );
+  await put(
+    root,
+    `${folder}/paper.png`,
+    await sharp({ create: { ...SIZE, channels: 3, background: "#ffffff" } })
+      .png()
+      .toBuffer(),
+  );
+  const sale = text({ text: "Summer sale on every bottle", font: "fonts/DINish-Regular.woff2", size: 40, width: 300 });
+  const layers: CanvasLayer[] = [sale, { name: "Paper", src: "paper.png", x: 0, y: 0, opacity: 1 }];
+  await put(root, canvasPath, newCanvasHtml({ ...SIZE, layers }, canvasPath));
+  const onDisk = () => readFile(path.join(root, ...canvasPath.split("/")), "utf8");
+  await page.goto("/");
+  const before = await inEditor(page, canvasPath, layers.length);
+  expect(before.lines.length).toBeGreaterThan(1);
+
+  // At 100%, half as large again: 40 px to 60, 300 wide to 450.
+  await dragHandle(page, "bottom-right", 150);
+  await expect.poll(onDisk).toMatch(/data-x="40" data-y="40" data-width="450"[^>]*data-size="60"/);
+  const scaled = await stageInk(page);
+  expect(scaled.lines.length).toBe(before.lines.length);
+  expectAlike(scaled, await asPng(request, canvasPath), "the scaled text in the editor");
+
+  // 350 wide, its size kept, so it takes more lines.
+  await dragHandle(page, "right", -100);
+  await expect.poll(onDisk).toMatch(/data-x="40" data-y="40" data-width="350"[^>]*data-size="60"/);
+  const narrowed = await stageInk(page);
+  expect(narrowed.lines.length).toBeGreaterThan(before.lines.length);
+  expectAlike(narrowed, await asPng(request, canvasPath), "the rewrapped text in the editor");
 });

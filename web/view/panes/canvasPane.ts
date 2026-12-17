@@ -143,6 +143,7 @@ const sections = { list: true, settings: true };
 const INDENT = 14;
 // The most a layer is scaled to, each side.
 const MAX_LAYER_SIDE = 16000;
+const layerSide = (n: number) => Math.max(1, Math.min(MAX_LAYER_SIDE, Math.round(n)));
 // The selected layer's corners, each with the corner across from it, which a
 // drag on it holds still.
 const CORNERS = [
@@ -150,6 +151,11 @@ const CORNERS = [
   { name: "top-right", x: 1, y: 0 },
   { name: "bottom-left", x: 0, y: 1 },
   { name: "bottom-right", x: 1, y: 1 },
+] as const;
+// A text box's sides, which set its width, the side across held.
+const SIDES = [
+  { name: "left", x: 0 },
+  { name: "right", x: 1 },
 ] as const;
 
 type LayerChange = Partial<
@@ -161,6 +167,16 @@ type LayerChange = Partial<
   LayerEffects & {
     isolation?: CanvasGroup["isolation"];
   };
+
+// The selected layer a handle drags, its element on the stage, the size it
+// is drawn at, and its place in the stack.
+interface HandleTarget<Layer extends CanvasImageLayer | CanvasTextLayer> {
+  at: LayerPath;
+  layer: Layer;
+  item: HTMLElement;
+  from: Size;
+  stack: number;
+}
 
 const isImage = (layer: CanvasLayer | undefined): layer is CanvasImageLayer =>
   layer !== undefined && (layer.kind === undefined || layer.kind === "image");
@@ -555,6 +571,12 @@ export function createCanvasPane(
   const handles = CORNERS.map((corner) => {
     const handle = el("div", `canvas-handle canvas-handle-${corner.name} nopan`);
     handle.addEventListener("pointerdown", (event) => scaleFrom(corner, event));
+    outline.append(handle);
+    return handle;
+  });
+  const sideHandles = SIDES.map((edge) => {
+    const handle = el("div", `canvas-handle canvas-handle-${edge.name} nopan`);
+    handle.addEventListener("pointerdown", (event) => widenFrom(edge, event));
     outline.append(handle);
     return handle;
   });
@@ -1014,8 +1036,9 @@ export function createCanvasPane(
     const rect = shown && selected ? (scaled ?? boundsOf(layer, selected, at)) : undefined;
     outline.hidden = !rect;
     if (!rect) return;
-    const scalable = isImage(layer) && canEdit();
+    const scalable = isPlaced(layer) && canEdit();
     for (const handle of handles) handle.hidden = !scalable;
+    for (const handle of sideHandles) handle.hidden = !scalable || layer.kind !== "text";
     Object.assign(outline.style, {
       left: `${rect.left}px`,
       top: `${rect.top}px`,
@@ -1065,7 +1088,7 @@ export function createCanvasPane(
 
   // A click selects the top layer under the pointer, or none where no layer
   // is drawn. A drag or a pan ends in a click too, which selects nothing;
-  // so does one on a corner handle, which reaches past the layer's edge.
+  // so does one on a handle, which reaches past the layer's edge.
   let dragEnded = false;
   stage.addEventListener("click", (event) => {
     const press = pressedAt;
@@ -1194,58 +1217,29 @@ export function createCanvasPane(
     openLayerMenu(at, { x: event.clientX, y: event.clientY });
   });
 
-  // A drag on a corner scales the selected layer from the corner across from
-  // it, keeping its proportions unless Shift is held. Drawn as it moves,
-  // saved where it stops.
-  function scaleFrom(corner: (typeof CORNERS)[number], event: PointerEvent): void {
-    if (event.button !== 0 || !canEdit() || !format || !selected) return;
-    const at = selected;
-    const layer = selectedLayer();
-    const from = layer && sizeOf(layer, at);
-    const item = stageItems.get(pathKey(at));
-    if (!isImage(layer) || !from || !item) return;
+  // A press on a handle, followed until it lets go: `move` hears how far
+  // the pointer has gone, in canvas pixels, once it has moved two screen
+  // pixels, and `end` whether to keep what it drew, once the pointer has
+  // moved and the canvas is still the one open.
+  function followHandle(
+    event: PointerEvent,
+    move: (by: { x: number; y: number }, moveEvent: PointerEvent) => void,
+    end: (keep: boolean) => void,
+  ): void {
     event.preventDefault();
     event.stopPropagation();
     dragging = true;
     const opened = path;
-    const drawn = format;
-    const stack = drawn.stackPositions(layers).get(layer) ?? 1;
-    const img = item.querySelector("img");
     const start = { x: event.clientX, y: event.clientY };
-    // Which way each side grows as the corner moves out, and the corner held.
-    const out = { x: corner.x ? 1 : -1, y: corner.y ? 1 : -1 };
-    const held = { x: layer.x + (corner.x ? 0 : from.width), y: layer.y + (corner.y ? 0 : from.height) };
-    let next = { x: layer.x, y: layer.y, width: from.width, height: from.height };
     let moved = false;
-    const side = (n: number) => Math.max(1, Math.min(MAX_LAYER_SIDE, Math.round(n)));
-    const place = (rect: typeof next) => {
-      item.setAttribute("style", drawn.layerStyle({ ...layer, ...rect }, stack));
-      if (img) sized(img, { ...layer, ...rect });
-      drawSelection(undefined, new DOMRect(rect.x, rect.y, rect.width, rect.height));
-      if (dragging) reachOver(rect);
-    };
-    const move = (moveEvent: PointerEvent) => {
-      const dx = ((moveEvent.clientX - start.x) / view.zoom) * out.x;
-      const dy = ((moveEvent.clientY - start.y) / view.zoom) * out.y;
-      if (!moved && Math.hypot(dx, dy) * view.zoom < 2) return;
+    const onMove = (moveEvent: PointerEvent) => {
+      const by = { x: (moveEvent.clientX - start.x) / view.zoom, y: (moveEvent.clientY - start.y) / view.zoom };
+      if (!moved && Math.hypot(by.x, by.y) * view.zoom < 2) return;
       moved = true;
-      let width = side(from.width + dx);
-      let height = side(from.height + dy);
-      if (!moveEvent.shiftKey) {
-        const scale = Math.max((from.width + dx) / from.width, (from.height + dy) / from.height);
-        width = side(from.width * scale);
-        height = side(from.height * scale);
-      }
-      next = {
-        x: corner.x ? held.x : held.x - width,
-        y: corner.y ? held.y : held.y - height,
-        width,
-        height,
-      };
-      place(next);
+      move(by, moveEvent);
     };
     const stop = (keep: boolean) => {
-      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", up);
       window.removeEventListener("pointercancel", cancel);
       const current = endDrag(opened);
@@ -1254,15 +1248,141 @@ export function createCanvasPane(
       window.setTimeout(() => {
         dragEnded = false;
       });
-      if (!current) return;
-      if (keep && (next.width !== from.width || next.height !== from.height)) changeLater(at, layer, next);
-      else drawStage();
+      if (current) end(keep);
     };
     const up = () => stop(true);
     const cancel = () => stop(false);
-    window.addEventListener("pointermove", move);
+    window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", up);
     window.addEventListener("pointercancel", cancel);
+  }
+
+  // The selected layer, its element and drawn size, for a handle's drag to
+  // start from; text being typed in is saved first.
+  function handleTarget(): HandleTarget<CanvasImageLayer | CanvasTextLayer> | undefined {
+    if (!canEdit() || !format || !selected) return undefined;
+    stopTyping();
+    const at = selected;
+    const layer = selectedLayer();
+    const item = stageItems.get(pathKey(at));
+    const from = layer && sizeOf(layer, at);
+    if (!isPlaced(layer) || !item || !from?.width || !from.height) return undefined;
+    return { at, layer, item, from, stack: format.stackPositions(layers).get(layer) ?? 1 };
+  }
+
+  // A drag on a corner scales the selected layer from the corner across from
+  // it, keeping its proportions; Shift stretches an image. Drawn as it
+  // moves, saved where it stops.
+  function scaleFrom(corner: (typeof CORNERS)[number], event: PointerEvent): void {
+    if (event.button !== 0) return;
+    const target = handleTarget();
+    if (!target || !format) return;
+    const { layer } = target;
+    if (layer.kind === "text") {
+      scaleText(corner, event, { ...target, layer });
+      return;
+    }
+    const { at, item, from, stack } = target;
+    const drawn = format;
+    const img = item.querySelector("img");
+    // Which way each side grows as the corner moves out, and the corner held.
+    const out = { x: corner.x ? 1 : -1, y: corner.y ? 1 : -1 };
+    const held = { x: layer.x + (corner.x ? 0 : from.width), y: layer.y + (corner.y ? 0 : from.height) };
+    let next = { x: layer.x, y: layer.y, width: from.width, height: from.height };
+    followHandle(
+      event,
+      (by, moveEvent) => {
+        const dx = by.x * out.x;
+        const dy = by.y * out.y;
+        let width = layerSide(from.width + dx);
+        let height = layerSide(from.height + dy);
+        if (!moveEvent.shiftKey) {
+          const scale = Math.max((from.width + dx) / from.width, (from.height + dy) / from.height);
+          width = layerSide(from.width * scale);
+          height = layerSide(from.height * scale);
+        }
+        next = {
+          x: corner.x ? held.x : held.x - width,
+          y: corner.y ? held.y : held.y - height,
+          width,
+          height,
+        };
+        item.setAttribute("style", drawn.layerStyle({ ...layer, ...next }, stack));
+        if (img) sized(img, { ...layer, ...next });
+        drawSelection(undefined, new DOMRect(next.x, next.y, width, height));
+        if (dragging) reachOver(next);
+      },
+      (keep) => {
+        if (keep && (next.width !== from.width || next.height !== from.height)) changeLater(at, layer, next);
+        else drawStage();
+      },
+    );
+  }
+
+  // Text scales as a whole: its size and its box's width by the same
+  // amount, so its lines break where they did. The size stays whole pixels,
+  // as its Size field keeps it, and the width follows the rounded size,
+  // rounded up so no line that fit comes to break.
+  function scaleText(
+    corner: (typeof CORNERS)[number],
+    event: PointerEvent,
+    { at, layer, item, from, stack }: HandleTarget<CanvasTextLayer>,
+  ): void {
+    const out = { x: corner.x ? 1 : -1, y: corner.y ? 1 : -1 };
+    const held = { x: layer.x + (corner.x ? 0 : from.width), y: layer.y + (corner.y ? 0 : from.height) };
+    let next: Pick<CanvasTextLayer, "x" | "y" | "size" | "width"> = layer;
+    followHandle(
+      event,
+      (by) => {
+        const scale = Math.max((from.width + by.x * out.x) / from.width, (from.height + by.y * out.y) / from.height);
+        const size = Math.max(1, Math.min(MAX_TEXT_SIZE, Math.round(layer.size * scale)));
+        const width = layer.width === undefined ? undefined : layerSide(Math.ceil((layer.width * size) / layer.size));
+        // Its height is what its lines take, known once they are set.
+        item.setAttribute("style", styleOf({ ...layer, size, width }, stack));
+        const drawn = { width: item.offsetWidth, height: item.offsetHeight };
+        next = {
+          x: corner.x ? held.x : held.x - drawn.width,
+          y: corner.y ? held.y : held.y - drawn.height,
+          size,
+          width,
+        };
+        item.setAttribute("style", styleOf({ ...layer, ...next }, stack));
+        drawSelection(undefined, new DOMRect(next.x, next.y, drawn.width, drawn.height));
+        if (dragging) reachOver({ ...next, ...drawn });
+      },
+      (keep) => {
+        if (keep && next.size !== layer.size) changeLater(at, layer, next);
+        else drawStage();
+      },
+    );
+  }
+
+  // A drag on a text box's side sets its width, the side across held, and
+  // its lines break again to fit. A box as wide as its longest line starts
+  // from that width.
+  function widenFrom(edge: (typeof SIDES)[number], event: PointerEvent): void {
+    if (event.button !== 0) return;
+    const target = handleTarget();
+    const layer = target?.layer;
+    if (!target || layer?.kind !== "text") return;
+    const { at, item, from, stack } = target;
+    const start = layer.width ?? from.width;
+    let next: Pick<CanvasTextLayer, "x" | "width"> = layer;
+    followHandle(
+      event,
+      (by) => {
+        const width = layerSide(start + (edge.x ? by.x : -by.x));
+        next = { x: edge.x ? layer.x : layer.x + start - width, width };
+        item.setAttribute("style", styleOf({ ...layer, ...next }, stack));
+        const drawn = { width: item.offsetWidth, height: item.offsetHeight };
+        drawSelection(undefined, new DOMRect(next.x, layer.y, drawn.width, drawn.height));
+        if (dragging) reachOver({ x: next.x, y: layer.y, ...drawn });
+      },
+      (keep) => {
+        if (keep && next.width !== layer.width) changeLater(at, layer, next);
+        else drawStage();
+      },
+    );
   }
 
   // ---- Drops from the tree ----
@@ -2246,8 +2366,8 @@ export function createCanvasPane(
   function sizeField(at: LayerPath, layer: CanvasImageLayer): HTMLElement {
     const size = sizeOf(layer, at);
     if (!size) return field("Size", el("span", "", "…"));
-    const side = (n: number) => Math.max(1, Math.min(MAX_LAYER_SIDE, Math.round(n)));
-    const resize = (width: number, height: number) => changeLayer(at, { width: side(width), height: side(height) });
+    const resize = (width: number, height: number) =>
+      changeLayer(at, { width: layerSide(width), height: layerSide(height) });
     const pair = el("div", "canvas-pair canvas-size");
     const widthLabel = el("label", "", "W ");
     widthLabel.append(

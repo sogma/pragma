@@ -88,7 +88,7 @@
   outline: calc(1px / var(--canvas-zoom, 1)) solid var(--color-accent);
 }
 
-/* The same size on screen at any zoom, so a corner stays easy to catch. */
+/* The same size on screen at any zoom, so a handle stays easy to catch. */
 .canvas-handle {
   position: absolute;
   box-sizing: border-box;
@@ -122,6 +122,18 @@
   left: 100%;
   top: 100%;
   cursor: nwse-resize;
+}
+
+.canvas-handle-left {
+  left: 0;
+  top: 50%;
+  cursor: ew-resize;
+}
+
+.canvas-handle-right {
+  left: 100%;
+  top: 50%;
+  cursor: ew-resize;
 }
 
 .canvas-hint {
