@@ -35,7 +35,6 @@ import type {
 } from "./api.ts";
 import { appletNodeConfig } from "./appletNode.ts";
 import { formatAspectRatio, isAspectRatio } from "./aspectRatio.ts";
-import { measureOf } from "./class.ts";
 import { columnPinsConfig, typedFieldValue, wiredFieldValue } from "./columnPins.ts";
 import { type ClockReading, dateFill, fillDates, fillPlaceholders } from "./datePlaceholders.ts";
 import { fileStemFor } from "./entryName.ts";
@@ -72,6 +71,7 @@ import { linkPromptMedia } from "./promptImages.ts";
 import { type MentionKind, mentionedPins, REFERENCE_LIMITS, renumberMentions } from "./referenceMentions.ts";
 import { formatRootPath, formatWrittenPath, readWrittenPath, resolveDeclaredPath } from "./relativeReference.ts";
 import {
+  DEFAULT_CHILD_LIMIT,
   MEDIA_FORMAT,
   REFERENCE_TEMPLATE,
   type ReferenceQuery,
@@ -1033,17 +1033,8 @@ const resolveReferences: NodeExecutor = async (node, inputs, context) => {
   if (!source) throw new Error("Drag a folder or Class onto Resolve References");
   if (!context.sandbox.referenceNotes) throw new Error("This host can't resolve references");
   const query: ReferenceQuery = { text: resolveTextInput(inputs, node, "text", context) };
-  const stateBy = configString(node, "stateBy").trim();
-  if (stateBy) {
-    const at =
-      inputs.at?.type === "number" ? String(inputs.at.value) : resolveTextInput(inputs, node, "at", context).trim();
-    const value = measureOf(at);
-    const date = node.config.atType === "text";
-    if (!value || (date ? !("instant" in value) : !("number" in value) || !Number.isFinite(value.number))) {
-      throw new Error(`Enter ${date ? "an ISO date" : "a number"} for "${stateBy}" to select a state`);
-    }
-    query.stateBy = stateBy;
-    query.at = at;
+  if (node.config.includeChildren === true) {
+    query.children = classQueryOf({ limit: DEFAULT_CHILD_LIMIT, ...node.config }, wiredLineValues(inputs));
   }
   if (!(await context.ensureCapability(source))) throw new Error(`Permission denied to read "${source.path}"`);
   const { notes } = await context.sandbox.referenceNotes("flow", context.flowPath, node.id, query);

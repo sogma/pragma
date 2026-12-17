@@ -5,7 +5,10 @@ import { beforeEach, expect, it } from "vitest";
 import { serializeClassFile } from "../../src/protocol/classHtml.ts";
 import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
 import { runFlowHeadless } from "../../src/server/flowRun.ts";
+import { spaceIdOf } from "../../src/server/generationLog.ts";
+import { generationStore } from "../../src/server/generationStore.ts";
 import { grantCapability } from "../../src/server/grants.ts";
+import { createSpaceApiRoutes } from "../../src/server/routes.ts";
 import {
   declaresCapability,
   performSandboxRead,
@@ -18,7 +21,19 @@ import { isoVideo, trackHeader } from "../support/videoFixtures.ts";
 
 let space: string;
 const flowPath = "tools/references.flow.html";
-const query = { text: "Rory and Lina's arrival. Lina, Kai, Marcus and Stone. Future.", stateBy: "scene", at: "160" };
+const text = "Rory and Lina's arrival. Lina, Kai, Marcus and Stone. Future. Draft.";
+const query = {
+  filters: [{ property: "scene", test: "at-most", values: ["160"] }],
+  sort: { property: "scene", order: "desc" as const },
+};
+const config = {
+  folderPath: "../world",
+  text,
+  includeChildren: true,
+  filters: [{ ...query.filters[0], id: 1, pin: "number" }],
+  sortBy: "scene",
+  sortOrder: "desc",
+};
 
 function write(file: string, content: string) {
   mkdirSync(path.dirname(path.join(space, file)), { recursive: true });
@@ -77,29 +92,108 @@ beforeEach(() => {
 it.each([
   [{ folderPath: "../world/" }, "readDocuments:space:world"],
   [{ classPath: "world.class.html" }, "readClass:space:tools/world.class.html"],
-] as const)(
-  "resolves only the granted collection %j using the exact sibling folder and inclusive cutoff",
-  async (config, grant) => {
-    const doc = await flow(config);
-    const resolve = (at: string) => performSandboxReferenceNotes(space, doc, "refs", { ...query, at });
-    await expect(resolve("160")).rejects.toMatchObject({ status: 403 });
-    await grantCapability(space, doc.subject, grant);
-    await expect(performSandboxReferenceNotes(space, doc, "other", query)).rejects.toMatchObject({ status: 400 });
-    const result = await resolve("160");
-    expect(result.properties.map((option) => option.key)).toEqual(["scene"]);
-    expect(result.notes.map((note) => [note.name, note.state_path, note.state])).toEqual([
-      ["Rory", "/world/Rory/inside.md", "160"],
-      ["Lina", "/world/Lina/look.md", "150"],
-      ["Kai", "", ""],
-    ]);
-    expect(result.notes[1].state_body).toContain("Red coat");
-    expect((await resolve("120")).notes.map((note) => note.state)).toEqual(["", "90", ""]);
-    expect((await performSandboxReferenceNotes(space, doc, "refs", { text: "Lina" })).notes[0].state).toBe("");
-    expect((await performSandboxReferenceNotes(space, doc, "refs", { text: "they" })).notes).toEqual([]);
-  },
-);
+] as const)("queries children separately for every named note in the granted collection %j", async (source, grant) => {
+  const doc = await flow(source);
+  const resolve = (limit: number) =>
+    performSandboxReferenceNotes(space, doc, "refs", { text, children: { ...query, limit } });
+  await expect(resolve(1)).rejects.toMatchObject({ status: 403 });
+  await grantCapability(space, doc.subject, grant);
+  await expect(performSandboxReferenceNotes(space, doc, "other", { text })).rejects.toMatchObject({ status: 400 });
+  const result = await resolve(1);
+  expect(result.keys).toEqual([{ key: "scene", list: false }]);
+  expect(result.types.map((field) => field.id)).toEqual(["scene"]);
+  if ("classPath" in source) expect(result.fields.map((field) => field.label)).toEqual(["Scene", "Region"]);
+  expect(result.notes).toMatchObject([
+    { name: "Rory", children: [{ name: "inside", path: "/world/Rory/inside.md", properties: { scene: "160" } }] },
+    {
+      name: "Lina",
+      children: [
+        {
+          name: "look",
+          body: expect.stringContaining("Red coat"),
+          properties: { scene: "150", "file.path": "/world/Lina/look.md" },
+        },
+      ],
+    },
+    { name: "Kai", children: [] },
+  ]);
+  expect((await resolve(2)).notes.map((note) => note.children.map((child) => child.properties.scene))).toEqual([
+    ["160"],
+    ["150", "90"],
+    [],
+  ]);
+  expect((await performSandboxReferenceNotes(space, doc, "refs", { text: "they" })).notes).toEqual([]);
+});
 
-it("names a folder by its index note and keeps the last state on the day", async () => {
+it("excludes children from name matching before applying filters, only with child queries enabled", async () => {
+  const doc = await flow({ folderPath: "../world/" });
+  await grantCapability(space, doc.subject, "readDocuments:space:world");
+  const text = "Future. Draft. Lina.";
+  const plain = await performSandboxReferenceNotes(space, doc, "refs", { text });
+  expect(plain.notes.map(({ name, children }) => [name, children])).toEqual([
+    ["Future", []],
+    ["draft", []],
+    ["Lina", []],
+  ]);
+  const result = await performSandboxReferenceNotes(space, doc, "refs", {
+    text,
+    children: {
+      filters: [
+        { property: "scene", test: "above", values: ["100"] },
+        { property: "file.name", test: "is", values: ["look"] },
+      ],
+    },
+  });
+  expect(result.notes).toMatchObject([{ name: "Lina", children: [{ name: "look" }] }]);
+});
+
+it("finds the next matching child in the world while keeping nested folder notes independent", async () => {
+  write("world/Lina/Outfits/index.md", "---\nscene: 151\n---\nOutfits");
+  write("world/Lina/Outfits/coat.md", "---\nscene: 152\n---\nCoat");
+  write("world/Lina/Next.md", "---\nscene: 170\n---\nNext");
+  const doc = await flow({ folderPath: "../world/" });
+  await grantCapability(space, doc.subject, "readDocuments:space:world");
+  const result = await performSandboxReferenceNotes(space, doc, "refs", {
+    text: "Lina and Outfits",
+    children: {
+      filters: [
+        { property: "file.folder", test: "within", values: ["world"] },
+        { property: "scene", test: "above", values: ["150"] },
+      ],
+      sort: { property: "scene", order: "asc" },
+      limit: 1,
+    },
+  });
+  expect(result.notes).toMatchObject([
+    { name: "Lina", children: [{ name: "Future" }] },
+    { name: "Outfits", children: [{ name: "coat" }] },
+  ]);
+});
+
+it("checks the child query at the route and records every selected note as a read", async () => {
+  const doc = await flow({ classPath: "world.class.html" });
+  await grantCapability(space, doc.subject, "readClass:space:tools/world.class.html");
+  const app = createSpaceApiRoutes(space, undefined, { ownMachine: true });
+  const resolve = (children: unknown) =>
+    app.request("/api/sandbox/reference-notes", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ kind: "flow", path: flowPath, node: "refs", run: "r", text: "Lina", children }),
+    });
+  expect((await resolve({ filters: [{ property: "scene", test: "above", values: [90] }] })).status).toBe(400);
+  const result = await resolve(query);
+  expect(result.status).toBe(200);
+  expect(await result.json()).toMatchObject({ notes: [{ children: [{ name: "look" }, { name: "arrival" }] }] });
+  const lines = await generationStore().read(spaceIdOf(space) as string, 0);
+  expect(lines.filter((line) => line.kind === "read").map((line) => line.path)).toEqual([
+    "tools/world.class.html",
+    "world/Lina.md",
+    "world/Lina/look.md",
+    "world/Lina/arrival.md",
+  ]);
+});
+
+it("names a folder by its index note and keeps the last child on the day", async () => {
   write("world/High Street/index.md", "Main location");
   write("world/High Street/one.md", "---\nchanged: '2026-11-26'\n---\nDry");
   write("world/High Street/two.md", "---\nchanged: '2026-11-27T15:30:00Z'\n---\nWet");
@@ -108,14 +202,47 @@ it("names a folder by its index note and keeps the last state on the day", async
   await grantCapability(space, doc.subject, "readDocuments:space:world");
   const result = await performSandboxReferenceNotes(space, doc, "refs", {
     text: "HIGH STREET",
-    stateBy: "changed",
-    at: "2026-11-27",
+    children: {
+      filters: [{ property: "changed", test: "at-most", values: ["2026-11-27"] }],
+      sort: { property: "changed", order: "desc" },
+      limit: 1,
+    },
   });
-  expect(result.properties).toContainEqual({ key: "changed", label: "changed", type: "text" });
-  expect(result.notes).toMatchObject([{ name: "High Street", path: "/world/High Street/index.md", state_body: "Wet" }]);
+  expect(result.types).toContainEqual(expect.objectContaining({ id: "changed", type: "date" }));
+  expect(result.notes).toMatchObject([
+    { name: "High Street", path: "/world/High Street/index.md", children: [{ body: "Wet" }] },
+  ]);
 });
 
-it("reads media in main and selected state order with separate file grants and per-kind numbers", async () => {
+it("accepts an exposed Int on a filter pin and applies a blank limit to all matching children", async () => {
+  write("world/Lina.md", "Main");
+  write("world/Lina/look.md", "---\nscene: 150\n---\nRed coat");
+  const position = { x: 0, y: 0 };
+  write(
+    flowPath,
+    serializeFlowFile({
+      version: "1.0",
+      graph: {
+        nodes: [
+          { id: "scene", type: "int", position, config: { value: "120" }, exposed: ["value"] },
+          { id: "refs", type: "resolveReferences", position, config: { ...config, text: "Lina", limit: "" } },
+        ],
+        edges: [{ id: "cutoff", source: "scene", sourcePort: "int", target: "refs", targetPort: "filter_1" }],
+      },
+    }),
+  );
+  const doc = await readSandboxDocument(space, "flow", flowPath);
+  await grantCapability(space, doc.subject, "readDocuments:space:world");
+  const run = async (scene: number) => {
+    const outcome = await runFlowHeadless(space, flowPath, { inputs: { "scene.value": scene } });
+    expect(outcome.errors).toEqual([]);
+    return outcome.outputs[1].values.notes;
+  };
+  expect(await run(120)).toMatchObject({ value: [{ children: [{ name: "arrival" }] }] });
+  expect(await run(160)).toMatchObject({ value: [{ children: [{ name: "look" }, { name: "arrival" }] }] });
+});
+
+it("reads media in main and selected child order with separate file grants and per-kind numbers", async () => {
   write(
     "world/Lina.md",
     [
@@ -134,7 +261,7 @@ it("reads media in main and selected state order with separate file grants and p
   write("world/Lina/laugh.wav", "laugh");
   const video = isoVideo({ tkhd: trackHeader(640, 480), movie: [600, 1200] });
   writeFileSync(path.join(space, "world/Lina/walk.mp4"), video);
-  const doc = await flow({ folderPath: "../world", ...query, text: "Lina" });
+  const doc = await flow({ ...config, text: "Lina" });
   await grantCapability(space, doc.subject, "readDocuments:space:world");
   await expect(performSandboxRead(space, doc, "lib:studio/voice%20%231.mp3")).rejects.toMatchObject({ status: 403 });
   await expect(performSandboxRead(space, doc, "/world/Lina/walk.mp4")).rejects.toMatchObject({ status: 403 });
@@ -182,7 +309,7 @@ it("reads media in main and selected state order with separate file grants and p
 });
 
 it("checks each image separately and passes the ledger and pictures on in the same order", async () => {
-  const doc = await flow({ folderPath: "../world", ...query });
+  const doc = await flow(config);
   await grantCapability(space, doc.subject, "readDocuments:space:world");
   expect(declaresCapability(doc, "readFile:space:elsewhere/Kai.md")).toBe(false);
   expect(declaresCapability(doc, "readFile:space:.hidden/x.png")).toBe(false);

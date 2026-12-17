@@ -272,9 +272,9 @@ export function editorReads(flowPath: () => string | undefined) {
       const path = flowPath();
       return path === undefined ? undefined : sandboxClassRows("flow", path, targetPath, query);
     },
-    referenceProperties: async (node: string) => {
+    referenceFields: async (node: string) => {
       const path = flowPath();
-      return path === undefined ? [] : (await sandboxReferenceNotes("flow", path, node, { text: "" })).properties;
+      return path === undefined ? undefined : sandboxReferenceNotes("flow", path, node, { text: "" });
     },
   };
 }

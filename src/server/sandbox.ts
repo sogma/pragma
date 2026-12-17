@@ -736,12 +736,13 @@ export async function performSandboxReferenceNotes(
   }
   const result = await readReferenceNotes(spaceRoot, target.path, byClass, query);
   if (run !== undefined) {
-    const paths = result.notes
-      .flatMap((note) => [note.path, note.state_path])
-      .filter(Boolean)
-      .map((path) => path.slice(1));
-    if (byClass) paths.unshift(target.path);
-    for (const path of paths) await recordRead(spaceIdOf(spaceRoot), { flow: doc.path, run, path });
+    const spaceId = spaceIdOf(spaceRoot);
+    if (byClass) await recordRead(spaceId, { flow: doc.path, run, path: target.path });
+    for (const note of result.notes) {
+      for (const { path } of [note, ...note.children]) {
+        await recordRead(spaceId, { flow: doc.path, run, path: path.slice(1) });
+      }
+    }
   }
   return result;
 }

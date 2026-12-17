@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { applyRunInputs, FlowInputError, flowRunInputs, flowRunOutputs } from "../../src/protocol/flowInputs.ts";
+import { nodePorts } from "../../src/protocol/flowNodes.ts";
 import type { FlowGraph } from "../../src/protocol/types.ts";
 
 const graph: FlowGraph = {
@@ -31,24 +32,34 @@ const graph: FlowGraph = {
 };
 
 describe("a flow's run inputs", () => {
-  it("exposes the reference cutoff as at only while it has a pin", () => {
+  it("takes the exposed Int feeding a child filter, leaving the filter socket out of the form", () => {
     const refs: FlowGraph = {
       nodes: [
+        { id: "scene", type: "int", position: { x: 0, y: 0 }, config: { value: "99" }, exposed: ["value"] },
         {
           id: "refs",
           type: "resolveReferences",
-          config: { stateBy: "scene" },
-          position: { x: 0, y: 0 },
-          exposed: ["at"],
+          config: {
+            includeChildren: true,
+            filters: [{ id: 2, property: "scene", test: "at-most", values: [], pin: "number" }],
+          },
+          position: { x: 200, y: 0 },
+          exposed: ["filter_2"],
         },
       ],
-      edges: [],
+      edges: [{ id: "e", source: "scene", sourcePort: "int", target: "refs", targetPort: "filter_2" }],
     };
+    expect(nodePorts(refs.nodes[1]).inputs).toContainEqual({
+      id: "filter_2",
+      label: "scene",
+      type: "number",
+      required: false,
+    });
     expect(flowRunInputs(refs)).toEqual([
-      { name: "refs.at", nodeId: "refs", field: "at", label: "Resolve References · at", type: "text" },
+      { name: "scene.value", nodeId: "scene", field: "value", label: "Int · Value", type: "integer" },
     ]);
-    delete refs.nodes[0].config.stateBy;
-    expect(flowRunInputs(refs)).toEqual([]);
+    expect(applyRunInputs(refs, { "scene.value": 160 }).nodes[0].config.value).toBe("160");
+    expect(() => applyRunInputs(refs, { "refs.filter_2": "160" })).toThrow(FlowInputError);
   });
 
   it("are its exposed value-holding fields, typed, in App mode order", () => {

@@ -1,81 +1,85 @@
 import type { PortValue } from "../../src/protocol/flowExecutors.ts";
+import { type ClassQueryFields, classQueryOf } from "../../src/protocol/loadClassNode.ts";
 import {
+  DEFAULT_CHILD_LIMIT,
   type MediaReference,
   type ReferenceNote,
-  type ReferenceProperty,
+  referenceChildLabel,
   referenceSource,
 } from "../../src/protocol/resolveReferencesNode.ts";
 import type { FlowCapabilityDeclaration, FlowNodeInstance } from "../../src/protocol/types.ts";
+import { iconButton, textButton } from "../lib/classFilterLines.ts";
 import { countText, el } from "../lib/dom.ts";
-import { appendSelectOptions, createSelectControl } from "./controls.ts";
+import { createQueryControls, type QueryControlDeps } from "./loadClassCard.ts";
 import { type ClassPicker, isMissingFile } from "./pickers.ts";
 
-interface ReferenceCardDeps {
-  rows: ReadonlyMap<string, HTMLElement>;
+interface ReferenceCardDeps extends QueryControlDeps {
+  pins: ReadonlyMap<string, { row: HTMLElement }>;
   previewResult(path: string): void;
   ensureCapability(capability: FlowCapabilityDeclaration): Promise<boolean>;
-  properties(node: string): Promise<ReferenceProperty[]>;
-  pinsChanged(retyped?: string): void;
-  layoutChanged(): void;
+  fields(node: string): Promise<ClassQueryFields | undefined>;
 }
 
-export function createReferenceCard(node: FlowNodeInstance, picker: ClassPicker, deps: ReferenceCardDeps) {
-  const source = referenceSource(node.config);
-  const stored = typeof node.config.stateBy === "string" ? node.config.stateBy : "";
-  const row = el("label", "flow-config-field flow-reference-state");
-  let properties: ReferenceProperty[] = [];
-  const select = createSelectControl("", [], (key) => {
-    if (key === stored) return;
-    const previousType = node.config.atType ?? "number";
-    if (key) {
-      node.config.stateBy = key;
-      node.config.atType = properties.find((field) => field.key === key)?.type ?? "number";
-    } else {
-      delete node.config.stateBy;
-      delete node.config.atType;
-      if (node.exposed?.includes("at")) node.exposed = node.exposed.filter((id) => id !== "at");
-    }
-    delete node.config.at;
-    deps.pinsChanged(stored && key && previousType !== node.config.atType ? "at" : undefined);
+function childControls(node: FlowNodeInstance, picker: ClassPicker, deps: ReferenceCardDeps): HTMLElement {
+  const query = createQueryControls(node, deps, {
+    hint: "Filters apply to each entity's child notes.",
+    unsorted: "Source order",
+    defaultLimit: DEFAULT_CHILD_LIMIT,
   });
-  select.setAttribute("aria-label", "State by");
-  row.append(el("span", "flow-config-label", "State by"), select);
+  const header = el("div", "flow-reference-children");
+  const remove = iconButton("Stop including child notes", "x");
+  remove.classList.add("nodrag");
+  remove.addEventListener("click", () => {
+    for (const key of ["includeChildren", "filters", "sortBy", "sortOrder", "limit"]) delete node.config[key];
+    deps.pinsChanged();
+  });
+  header.append(el("span", "flow-config-label", "Child notes per entity"), remove);
+  query.el.prepend(header);
 
-  function fill() {
-    const choices = properties.map(({ key, label }) => ({ value: key, label }));
-    if (stored && !choices.some((option) => option.value === stored)) choices.push({ value: stored, label: stored });
-    select.replaceChildren();
-    appendSelectOptions(select, [{ value: "", label: "None" }, ...choices]);
-    select.value = stored;
-    select.disabled = choices.length === 0;
-  }
-  fill();
   async function refresh() {
+    const source = referenceSource(node.config);
     try {
       if (!source || !(await deps.ensureCapability(source))) return;
-      properties = await deps.properties(node.id);
-      fill();
-      if (!properties.length) picker.setDetail("No numeric or date properties found");
+      const fields = await deps.fields(node.id);
+      if (fields) query.setFields(fields);
     } catch (error) {
       if (isMissingFile(error)) picker.setMissing(error.message);
       else picker.setDetail("Couldn't read the source properties");
     }
   }
 
+  void refresh();
+  return query.el;
+}
+
+export function createReferenceCard(node: FlowNodeInstance, picker: ClassPicker, deps: ReferenceCardDeps) {
   const content = el("div", "flow-reference-content");
-  picker.el.append(row, picker.detail);
+  picker.el.append(picker.detail);
+  content.append(picker.el);
+  const includeChildren = node.config.includeChildren === true;
+  if (includeChildren) {
+    content.append(childControls(node, picker, deps));
+  } else {
+    const add = textButton("+ Include child notes", "class-popover-add nodrag");
+    add.addEventListener("click", () => {
+      node.config.includeChildren = true;
+      node.config.limit = DEFAULT_CHILD_LIMIT;
+      deps.pinsChanged();
+    });
+    picker.el.append(add);
+  }
+
   const inputs = el("div", "flow-node-inputs");
-  for (const id of ["at", "template", "format"]) {
-    const pin = deps.rows.get(id);
-    if (pin) inputs.append(pin);
+  for (const id of ["template", "format"]) {
+    const pin = deps.pins.get(id);
+    if (pin) inputs.append(pin.row);
   }
   const body = el("div", "flow-node-body");
   body.append(inputs);
 
   const preview = el("div", "flow-reference-preview nodrag");
   preview.hidden = true;
-  content.append(picker.el, body, preview);
-  void refresh();
+  content.append(body, preview);
 
   function show(outputs?: Record<string, PortValue | undefined>) {
     preview.replaceChildren();
@@ -84,22 +88,11 @@ export function createReferenceCard(node: FlowNodeInstance, picker: ClassPicker,
     if (prompt?.type === "prompt" && media?.type === "object" && notes?.type === "object") {
       const entities = notes.value as ReferenceNote[];
       const items = media.value as MediaReference[];
+      const byNote = Map.groupBy(items, (item) => item.note);
       const count = entities.length === 1 ? "1 entity" : `${entities.length} entities`;
       preview.append(el("div", "flow-config-label", `${count} · ${countText(items.length, "media file")}`));
-      for (const entity of entities) {
-        const group = el("div", "flow-reference-entity");
-        const name = el("strong", undefined, entity.name);
-        name.dataset.tooltip = entity.path;
-        group.append(name);
-        if (entity.state_path) {
-          const property = properties.find((field) => field.key === stored)?.label ?? stored;
-          const state = el("span", "flow-config-label", `${property} ${entity.state}`);
-          state.dataset.tooltip = entity.state_path;
-          group.append(state);
-        }
-        preview.append(group);
-        for (const item of items) {
-          if (item.note !== entity.path && item.note !== entity.state_path) continue;
+      const appendMedia = (container: HTMLElement, path: string) => {
+        for (const item of byNote.get(path) ?? []) {
           const frame = el("button", "flow-reference-picture");
           frame.type = "button";
           frame.dataset.tooltip = `${item.label} · ${item.filename}\n${item.caption}`.trim();
@@ -116,8 +109,28 @@ export function createReferenceCard(node: FlowNodeInstance, picker: ClassPicker,
             frame.append(el("span", `flow-reference-icon ${item.type}`));
           }
           frame.append(el("span", "flow-reference-index", String(item.index)));
-          preview.append(frame);
+          container.append(frame);
         }
+      };
+      const { sort } = classQueryOf(node.config);
+      for (const entity of entities) {
+        const group = el("div", "flow-reference-entity");
+        const name = el("strong", undefined, entity.name);
+        name.dataset.tooltip = entity.path;
+        group.append(name);
+        appendMedia(group, entity.path);
+        if (includeChildren && !entity.children.length) {
+          group.append(el("div", "flow-reference-child flow-config-label", "No matching child notes"));
+        }
+        for (const child of entity.children) {
+          const row = el("div", "flow-reference-child");
+          const label = el("div", "flow-config-label", referenceChildLabel(child, sort));
+          label.dataset.tooltip = child.path;
+          row.append(label);
+          appendMedia(row, child.path);
+          group.append(row);
+        }
+        preview.append(group);
       }
       preview.hidden = false;
     }

@@ -55,7 +55,6 @@ function* textTargets(
 
 const promptFields = {
   text: "Text to match",
-  at: "State cutoff",
   media: "Formatted media ledger",
   "notes:Look": "Prose under a heading",
   notes: "Full notes and paths",

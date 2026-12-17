@@ -568,11 +568,16 @@ export function compareRowNames(a: ClassRow, b: ClassRow): number {
 
 /** A view's rows: the ones its filter keeps, sorted by its property as
  * folder order sorts one when it names one, else in the order given. */
-export function viewRows(rows: readonly ClassRow[], view: ClassView, place?: ClassPlace): ClassRow[] {
+export function viewRows(
+  rows: readonly ClassRow[],
+  view: ClassView,
+  place?: ClassPlace,
+  sortValue = toSortValue,
+): ClassRow[] {
   const kept = rows.filter((row) => matchesRules(row, view.filter, place));
   const sort = view.sort;
   if (!sort) return kept;
-  return orderByProperty([...kept].sort(compareRowNames), sort, (row) => toSortValue(rowValue(row, sort.property)));
+  return orderByProperty([...kept].sort(compareRowNames), sort, (row) => sortValue(rowValue(row, sort.property)));
 }
 
 export interface RowGroup {

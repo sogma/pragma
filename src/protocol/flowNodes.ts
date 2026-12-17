@@ -558,13 +558,25 @@ const matchDocuments = withPathInput(
 const resolveReferences: FlowNodeTypeDefinition = {
   type: RESOLVE_REFERENCES_NODE_TYPE,
   label: "Resolve References",
-  description: "The notes a text names, their state at a number or date and their media in one prompt.",
+  description: "The notes a text names, selected child notes and their media in one prompt.",
   category: "Data",
-  keywords: ["world", "scene", "characters", "images", "audio", "video", "ledger", "class", "folder", "match"],
-  version: "1.0",
+  keywords: [
+    "world",
+    "scene",
+    "characters",
+    "images",
+    "audio",
+    "video",
+    "ledger",
+    "class",
+    "folder",
+    "match",
+    "filter",
+    "children",
+  ],
+  version: "2.0",
   inputs: [
     textPort("text", "Match names in this text only."),
-    numberPort("at", "Use the latest state at or before this value."),
     {
       ...textPort(
         "template",
@@ -580,25 +592,18 @@ const resolveReferences: FlowNodeTypeDefinition = {
   outputs: [
     promptPort("prompt", "The filled template with its numbered images, audio and video."),
     objectPort("media", "One record per distinct media file, in prompt order."),
-    objectPort("notes", "One record per name with the main note and its selected state."),
+    objectPort("notes", "One record per name with the main note and its selected child notes."),
   ],
   configFields: [],
-  configKeys: ["folderPath", "classPath", "stateBy", "atType"],
+  configKeys: ["folderPath", "classPath", "includeChildren", "filters", "sortBy", "sortOrder", "limit"],
   inputWidgets: [
     { portId: "text", type: "text", placeholder: "Text to match" },
-    { portId: "at", type: "text", placeholder: "At or before" },
     { portId: "format", type: "text", defaultValue: MEDIA_FORMAT, placeholder: MEDIA_FORMAT },
   ],
   portsFrom(config) {
-    const property = configString(config, "stateBy").trim();
-    const [text, at, ...templates] = resolveReferences.inputs;
-    const date = config.atType === "text";
-    const pin: FlowPort = {
-      ...at,
-      type: date ? "text" : "number",
-      description: `Use the latest state with ${property} at or before this ${date ? "ISO date" : "number"}.`,
-    };
-    return { inputs: property ? [text, pin, ...templates] : [text, ...templates], outputs: resolveReferences.outputs };
+    const [text, ...templates] = resolveReferences.inputs;
+    const filters = config.includeChildren === true ? classQueryPins(config) : [];
+    return { inputs: [text, ...filters, ...templates], outputs: resolveReferences.outputs };
   },
   capabilityFor: referenceSource,
 };

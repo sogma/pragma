@@ -9,6 +9,7 @@ import {
   type PortValue,
   spendEntry,
 } from "../../src/protocol/flowExecutors.ts";
+import type { ReferenceSelection } from "../../src/protocol/resolveReferencesNode.ts";
 import { placeRow, rowPlace } from "../../src/protocol/rowPlaces.ts";
 import type { FlowCapabilityDeclaration, FlowNodeInstance } from "../../src/protocol/types.ts";
 
@@ -991,33 +992,54 @@ describe("Load Table and Chart", () => {
       config: { folderPath: "world", text: "Lina", ...config },
     });
     function setup(body: string, allow = true) {
-      const referenceNotes = vi.fn(async () => ({
-        properties: [],
-        notes: [{ name: "Lina", path: "/world/Lina.md", body, state: "", state_path: "", state_body: "" }],
-      }));
+      const referenceNotes = vi.fn(
+        async (): Promise<ReferenceSelection> => ({
+          fields: [],
+          types: [],
+          keys: [],
+          notes: [{ name: "Lina", path: "/world/Lina.md", body, children: [] }],
+        }),
+      );
       const ensureCapabilities = vi.fn(async () => allow);
       const ctx = context({ sandbox: { ...context().sandbox, referenceNotes }, ensureCapabilities });
       return { ctx, referenceNotes, ensureCapabilities };
     }
 
-    it("uses wired text, scene and template, filling only once and asking once for each distinct image", async () => {
+    it("uses wired filters, defaults to one child per entity and fills only the template's own fields", async () => {
       const { ctx, referenceNotes, ensureCapabilities } = setup(
         "![Face](a.png) ![Also face](/world/a.png) ![Outfit](b.png)",
       );
       const text = "Lina {{notes}}";
       const result = await NODE_EXECUTORS.resolveReferences(
-        node({ stateBy: "scene", at: "99" }),
+        node({
+          includeChildren: true,
+          filters: [
+            { id: 2, property: "scene", test: "at-most", values: ["99"], pin: "number" },
+            { id: 5, property: "outfit", test: "is", values: [], pin: "text" },
+            { id: 7, property: "status", test: "is", values: ["Approved"], pin: "text" },
+          ],
+          sortBy: "scene",
+          sortOrder: "desc",
+        }),
         {
           text: { type: "text", value: text },
-          at: { type: "number", value: 160 },
+          filter_2: { type: "number", value: 160 },
+          filter_5: { type: "text", value: "Formal, Suit, " },
           template: { type: "text", value: "{{$date}} · {{at}} · {{text}}\n{{media}}" },
         },
         ctx,
       );
       expect(referenceNotes).toHaveBeenCalledWith("flow", "picture.flow.html", "refs", {
         text,
-        stateBy: "scene",
-        at: "160",
+        children: {
+          filters: [
+            { property: "scene", test: "at-most", values: ["160"] },
+            { property: "outfit", test: "is", values: ["Formal", "Suit"] },
+            { property: "status", test: "is", values: ["Approved"] },
+          ],
+          sort: { property: "scene", order: "desc" },
+          limit: 1,
+        },
       });
       expect(ensureCapabilities).toHaveBeenCalledTimes(1);
       expect(ensureCapabilities).toHaveBeenCalledWith([
@@ -1026,7 +1048,7 @@ describe("Load Table and Chart", () => {
       ]);
       expect(result.prompt).toMatchObject({
         type: "prompt",
-        text: "2026-11-09 · 160 · Lina {{notes}}\n@image_1 = Lina — Face\n\n@image_2 = Lina — Outfit",
+        text: "2026-11-09 · {{at}} · Lina {{notes}}\n@image_1 = Lina — Face\n\n@image_2 = Lina — Outfit",
       });
       expect(sandboxRead).toHaveBeenCalledTimes(2);
     });
@@ -1097,24 +1119,27 @@ describe("Load Table and Chart", () => {
       expect((await run({ format: "{{label}}" }, "")).prompt).toMatchObject({ text: "" });
     });
 
-    it("fills five fields on main and state pictures alike, and leaves the other record keys as typed", async () => {
+    it("orders media by entity then child, keeping the first use of each path and the original notes", async () => {
       const { ctx, referenceNotes } = setup("");
-      referenceNotes.mockResolvedValueOnce({
-        properties: [],
-        notes: [
-          {
-            name: "Lina",
-            path: "/Lina.md",
-            body: "![Face {{text}}](face.jpg)",
-            state: "150",
-            state_path: "/Lina/150.md",
-            state_body: "![Coat](look.jpg)",
-          },
-          { name: "Rory", path: "/Rory.md", body: "![](sheet.jpg)", state: "", state_path: "", state_body: "" },
-        ],
-      });
-      const { prompt } = await NODE_EXECUTORS.resolveReferences(
-        node({ stateBy: "scene", at: "160", text: "Lina and Rory" }),
+      const notes = [
+        {
+          name: "Lina",
+          path: "/Lina.md",
+          body: "![Face {{text}}](face.jpg)",
+          children: [
+            { name: "150", path: "/Lina/150.md", body: "![Coat](look.jpg)", properties: { scene: "150" } },
+            { name: "90", path: "/Lina/90.md", body: "![](look.jpg) ![Hat](hat.jpg)", properties: { scene: "90" } },
+          ],
+        },
+        { name: "Rory", path: "/Rory.md", body: "![](sheet.jpg)", children: [] },
+      ];
+      referenceNotes.mockResolvedValueOnce({ fields: [], types: [], keys: [], notes });
+      const {
+        prompt,
+        media,
+        notes: output,
+      } = await NODE_EXECUTORS.resolveReferences(
+        node({ includeChildren: true, limit: "2", text: "Lina and Rory" }),
         {
           format: {
             type: "text",
@@ -1123,13 +1148,23 @@ describe("Load Table and Chart", () => {
         },
         ctx,
       );
+      expect(output).toEqual({ type: "object", value: notes });
+      expect(media).toMatchObject({
+        value: [
+          { note: "/Lina.md", path: "/face.jpg" },
+          { note: "/Lina/150.md", path: "/Lina/look.jpg" },
+          { note: "/Lina/90.md", path: "/Lina/hat.jpg" },
+          { note: "/Rory.md", path: "/sheet.jpg" },
+        ],
+      });
       expect(prompt).toMatchObject({
         text: expect.stringContaining(
           [
             "REFERENCE LEDGER",
             "@image_1 Lina (Face {{text}}) face.jpg | {{type}} {{index}} {{state}} {{path}} {{note}}",
             "@image_2 Lina (Coat) look.jpg | {{type}} {{index}} {{state}} {{path}} {{note}}",
-            "@image_3 Rory () sheet.jpg | {{type}} {{index}} {{state}} {{path}} {{note}}",
+            "@image_3 Lina (Hat) hat.jpg | {{type}} {{index}} {{state}} {{path}} {{note}}",
+            "@image_4 Rory () sheet.jpg | {{type}} {{index}} {{state}} {{path}} {{note}}",
           ].join("\n\n"),
         ),
       });
@@ -1149,8 +1184,9 @@ describe("Load Table and Chart", () => {
         "## Credits",
         "Other details",
       ].join("\n\n");
-      const { ctx } = setup(body);
+      const { ctx, referenceNotes } = setup(body);
       const { prompt } = await NODE_EXECUTORS.resolveReferences(node(), {}, ctx);
+      expect(referenceNotes).toHaveBeenCalledWith("flow", "picture.flow.html", "refs", { text: "Lina" });
       expect(prompt).toMatchObject({
         type: "prompt",
         text: "GENERATION GOAL: Lina\n\nREFERENCE LEDGER\n\n@image_1 = Lina, now: face\n\nLina\nLook (present day)\nHair: red",
@@ -1169,34 +1205,70 @@ describe("Load Table and Chart", () => {
       expect(full.prompt).toMatchObject({ type: "prompt", text: `Lina [/world/Lina.md]\n${body}` });
     });
 
-    it("accepts a wired date and skips image permissions for text-only notes", async () => {
+    it("labels each selected child in heading prose and full notes without repeating the sort value", async () => {
+      const { ctx, referenceNotes } = setup("");
+      const body = "## Look\n\nRed hair\n\n## Plot\n\nHidden";
+      referenceNotes.mockResolvedValue({
+        fields: [],
+        types: [],
+        keys: [],
+        notes: [
+          {
+            name: "Lina",
+            path: "/Lina.md",
+            body,
+            children: [
+              { name: "150", path: "/Lina/150.md", body: "**Red coat**", properties: { scene: "150" } },
+              { name: "Arrival", path: "/Lina/Arrival.md", body: "Blue coat", properties: { scene: "90" } },
+            ],
+          },
+        ],
+      });
+      const children = { includeChildren: true, limit: "2" };
+      const run = (template: string, config: Record<string, unknown>) =>
+        NODE_EXECUTORS.resolveReferences(node(config), { template: { type: "text", value: template } }, ctx);
+      const sorted = { ...children, sortBy: "scene", sortOrder: "desc" };
+      expect((await run("{{notes:Look}}", sorted)).prompt).toMatchObject({
+        text: "Lina\nLook\nRed hair\nLina · Scene 150\nRed coat\nLina · Arrival (Scene 90)\nBlue coat",
+      });
+      expect((await run("{{notes}}", sorted)).prompt).toMatchObject({
+        text: [
+          "Lina [/Lina.md]",
+          body,
+          "Lina · Scene 150 [/Lina/150.md]",
+          "**Red coat**",
+          "Lina · Arrival (Scene 90) [/Lina/Arrival.md]",
+          "Blue coat",
+        ].join("\n"),
+      });
+      expect((await run("{{notes:Look}}", children)).prompt).toMatchObject({
+        text: "Lina\nLook\nRed hair\nLina · 150\nRed coat\nLina · Arrival\nBlue coat",
+      });
+    });
+
+    it("passes a wired date, leaves a blank limit open and skips permissions for text-only notes", async () => {
       const { ctx, referenceNotes, ensureCapabilities } = setup("No pictures");
       await NODE_EXECUTORS.resolveReferences(
-        node({ stateBy: "changed", atType: "text" }),
-        { at: { type: "text", value: "2026-11-01" } },
+        node({
+          includeChildren: true,
+          filters: [{ id: 1, property: "changed", test: "above", values: [], pin: "text" }],
+          limit: "",
+        }),
+        { filter_1: { type: "text", value: "2026-11-01" } },
         ctx,
       );
       expect(referenceNotes).toHaveBeenCalledWith("flow", "picture.flow.html", "refs", {
         text: "Lina",
-        stateBy: "changed",
-        at: "2026-11-01",
+        children: { filters: [{ property: "changed", test: "above", values: ["2026-11-01"] }] },
       });
       expect(ensureCapabilities).not.toHaveBeenCalled();
     });
 
-    it("rejects missing sources and invalid cutoffs before reading", async () => {
+    it("rejects missing sources before reading", async () => {
       const { ctx, referenceNotes } = setup("");
       await expect(NODE_EXECUTORS.resolveReferences(node({ folderPath: "" }), {}, ctx)).rejects.toThrow(
         "Drag a folder or Class",
       );
-      for (const at of ["", "tomorrow", "2026-11-01"]) {
-        await expect(NODE_EXECUTORS.resolveReferences(node({ stateBy: "scene", at }), {}, ctx)).rejects.toThrow(
-          "scene",
-        );
-      }
-      await expect(
-        NODE_EXECUTORS.resolveReferences(node({ stateBy: "changed", at: "160", atType: "text" }), {}, ctx),
-      ).rejects.toThrow("ISO date");
       expect(referenceNotes).not.toHaveBeenCalled();
     });
 

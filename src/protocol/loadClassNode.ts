@@ -1,6 +1,7 @@
 // Load Class's query: the rules a node narrows a Class's rows by, its sort
 // and its limit, read alike by the card, the run and the host that answers.
 import { type ClassPlace, type ClassRow, FILE_FIELDS, rowValue, viewRows } from "./class.ts";
+import type { toSortValue } from "./folderSort.ts";
 import { formatRootPath, readWrittenPath } from "./relativeReference.ts";
 import { dirnameOf } from "./rootedPath.ts";
 import {
@@ -28,16 +29,17 @@ export interface ClassQuery {
   limit?: number;
 }
 
-/** What the host answers: the rows kept, cut to the limit, each as text, and
- * how many matched before the cut. Beside them, as a Table's read gives its
- * columns, what a node's filter editor offers: the Class's fields, the types
- * its context gives, and the keys its rows use, `list` where one holds a list. */
-export interface ClassQueryResult {
-  rows: Record<string, string>[];
-  matched: number;
+/** Filter choices come from the source before the query narrows it.
+ * A rule must stay editable even when it excludes every row. */
+export interface ClassQueryFields {
   fields: TableColumn[];
   types: TableColumn[];
   keys: { key: string; list: boolean }[];
+}
+
+export interface ClassQueryResult extends ClassQueryFields {
+  rows: Record<string, string>[];
+  matched: number;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -136,8 +138,9 @@ export function queryRows(
   rows: readonly ClassRow[],
   query: ClassQuery,
   place?: ClassPlace,
+  sortValue?: typeof toSortValue,
 ): { rows: ClassRow[]; matched: number } {
-  const kept = viewRows(rows, { name: "", layout: "list", filter: query.filters, sort: query.sort }, place);
+  const kept = viewRows(rows, { name: "", layout: "list", filter: query.filters, sort: query.sort }, place, sortValue);
   return { rows: query.limit ? kept.slice(0, query.limit) : kept, matched: kept.length };
 }
 

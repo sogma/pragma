@@ -122,6 +122,14 @@ export function mountSandboxRoutes(app: Hono, { spaceRoot, canvasPictures }: Rou
     return value;
   }
 
+  function requireClassQuery(value: unknown): ClassQuery {
+    try {
+      return readClassQuery(value);
+    } catch (error) {
+      throw new SandboxRequestError(400, error instanceof Error ? error.message : String(error));
+    }
+  }
+
   function requireTake(value: unknown): TakeAsked {
     if (value !== "new" && value !== "newest") throw new SandboxRequestError(400, 'take must be "new" or "newest"');
     return value;
@@ -206,12 +214,7 @@ export function mountSandboxRoutes(app: Hono, { spaceRoot, canvasPictures }: Rou
 
   sandboxRoute("class-rows", async (c, body, doc) => {
     const targetPath = requireString(body.targetPath, "targetPath");
-    let query: ClassQuery;
-    try {
-      query = readClassQuery(body.query);
-    } catch (error) {
-      throw new SandboxRequestError(400, error instanceof Error ? error.message : String(error));
-    }
+    const query = requireClassQuery(body.query);
     const result = await performSandboxClassRows(spaceRoot, doc, targetPath, query, traceOf(body).run);
     return c.json<SandboxClassRowsResponse>(result);
   });
@@ -226,8 +229,7 @@ export function mountSandboxRoutes(app: Hono, { spaceRoot, canvasPictures }: Rou
     const node = requireString(body.node, "node");
     const query = {
       text: requireString(body.text, "text"),
-      stateBy: body.stateBy === undefined ? undefined : requireString(body.stateBy, "stateBy"),
-      at: body.at === undefined ? undefined : requireString(body.at, "at"),
+      children: body.children === undefined ? undefined : requireClassQuery(body.children),
     };
     return c.json<SandboxReferenceNotesResponse>(
       await performSandboxReferenceNotes(spaceRoot, doc, node, query, traceOf(body).run),

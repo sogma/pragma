@@ -66,20 +66,20 @@ Reads each line of `text` as a screenplay reads an action line, against every do
 
 ### `resolveReferences`
 
-**Resolve References**: the notes a text names, their state at a number or date and their media in one prompt.
+**Resolve References**: the notes a text names, selected child notes and their media in one prompt.
 
-- **Inputs:** `text: text` (text widget), `at: number` (text widget, only with `stateBy`), `template: text` (optional), `format: text` (text widget, `"{{label}} = {{description}}"` in a new node)
+- **Inputs:** `text: text` (text widget), `template: text` (optional), `format: text` (text widget, `"{{label}} = {{description}}"` in a new node)
 - **Outputs:** `prompt: prompt`, `media: object`, `notes: object`
-- **Config:** `folderPath`, `classPath`, `stateBy`, `atType`
+- **Config:** `folderPath`, `classPath`, `includeChildren`, `filters`, `sortBy`, `sortOrder`, `limit`
 - **Capability:** readClass(`classPath`) or readDocuments(`folderPath`)
 
-Match Notes in a Class or folder tree in [first mention order](#matchdocuments), skipping private notes. A folder note takes its folder's name. Among notes directly in the entity's same-named folder, select the greatest `stateBy` number or [instant](protocol.md#folder-order) at or before `at`, ties in name order. Dates use a text pin (`atType` of `text`). A missing or invalid cutoff fails.
+Match notes in a Class or folder tree in [first mention order](#matchdocuments), skipping private notes. A folder note takes its folder's name. With `includeChildren` true, ordinary notes directly in an entity's same-named folder are children, excluded from name matching even when filtered out. Apply [Load Class](#loadclass) filters, pins, sort and limit per entity. Numeric text sorts as numbers. Limit defaults to 1, blank keeps all.
 
-Each `notes` record holds `name`, `path`, `body`, `state` (selected value), `state_path` and `state_body`, the last three empty without a state. Collect raster image embeds and audio or video [links](protocol.md#links) or embeds in order, main then state, once per path. A clip may use `[Voice](voice.mp3)` or `[[voice.mp3|Voice]]`. Clip labels stay out of the prose. Each file needs a grant. A prompt holds up to 30 images, 10 videos and 10 audio files.
+Each `notes` record holds `name`, `path`, `body` and `children` (empty if disabled or none match). Each child holds `name`, `path`, `body` and `properties` as a Load Class row. Collect raster image embeds and audio or video [links](protocol.md#links) or embeds once per path, main then children in query order. Clip labels stay out of prose. Each file needs a grant. Maximum 30 images, 10 videos and 10 audio files.
 
-`template` defaults to `GENERATION GOAL: {{text}}`, `REFERENCE LEDGER`, `{{media}}` and `{{notes:Look}}` separated by blank lines. It also fills `{{at}}`, [dates](protocol.md#date-placeholders) and `{{notes}}` (names, paths and bodies). `{{notes:Heading}}` gives each name, state and prose, preferring the main note's first matching section (parenthesized qualifier allowed) through a divider or peer or higher heading.
+`template` defaults to `GENERATION GOAL: {{text}}`, `REFERENCE LEDGER`, `{{media}}` and `{{notes:Look}}` separated by blank lines. It fills [dates](protocol.md#date-placeholders) and `{{notes}}` (names, paths and bodies). `{{notes:Heading}}` gives names and prose, preferring the main note's first matching section (parenthesized qualifier allowed) through a divider or peer or higher heading. Child labels include the sort value when present.
 
-Each `media` record holds `type` (image, video or audio), `index` (from 1 per type), `label` (such as `@audio_1`), `name`, `note` (source path), `path`, `filename` and `caption`. Paths are rooted. `{{media}}` joins one `format` per file with blank lines. It fills `{{label}}`, `{{description}}`, `{{name}}`, `{{caption}}` and `{{filename}}`, and leaves any other placeholder as written. `{{description}}` combines name and caption, omitting redundant names and filename or stem captions. An empty field uses the new-node text. A wired value is used as it arrives, even empty. Both templates fill once.
+Each `media` record holds `type` (image, video or audio), `index` (from 1 per type), `label` (e.g. `@audio_1`), `name` (entity), `note` (source path), `path`, `filename` and `caption`. Paths are rooted. `{{media}}` joins one `format` per file with blank lines. It fills `{{label}}`, `{{description}}`, `{{name}}`, `{{caption}}` and `{{filename}}`, leaving other placeholders intact. `{{description}}` combines name and caption, omitting redundant names and filename or stem captions. Blank uses the default unless wired. Both templates fill once.
 
 ### `getField`
 

@@ -37,7 +37,7 @@ function setup(edges: FlowEdgeInstance[] = []) {
     ensureCapabilities: vi.fn(async () => ({ allowed: true, asked: [] })),
     read: vi.fn(async () => undefined),
     classRows: vi.fn(async () => undefined),
-    referenceProperties: vi.fn(async () => []),
+    referenceFields: vi.fn(async () => undefined),
     pickedImages: new Map(),
     directoryChildren: vi.fn(() => undefined),
     flowPath: () => "story.flow.html",
@@ -2540,65 +2540,129 @@ describe("a Match Documents card", () => {
 });
 
 describe("a Resolve References card", () => {
-  it("offers the source's state properties, adding a labeled cutoff and dropping its wire on None", async () => {
+  const fields = {
+    fields: [{ id: "scene", label: "Scene", type: "number" as const }],
+    types: [{ id: "due", label: "Due", type: "date" as const }],
+    keys: [{ key: "due", list: false }],
+  };
+  const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+  const limit = (card: HTMLElement) => card.querySelector('input[aria-label="Limit"]') as HTMLInputElement;
+
+  it("includes children on request, starting with one in source order and keeping an explicit All", async () => {
     const { cards, deps, graph } = setup();
     const refs = node("resolveReferences", { classPath: "cast.class.html" });
     graph.nodes.push(refs);
-    vi.mocked(deps.referenceProperties).mockResolvedValue([{ key: "scene", label: "Scene", type: "number" }]);
-    const select = (el: HTMLElement) => el.querySelector('select[aria-label="State by"]') as HTMLSelectElement;
+    vi.mocked(deps.referenceFields).mockResolvedValue(fields);
     const first = cards.build(refs);
-    expect(first.querySelector('[data-handleid="at"]')).toBeNull();
-    await vi.waitFor(() => expect(select(first).options).toHaveLength(2));
-    expect(deps.ensureCapability).toHaveBeenCalledWith({ type: "readClass", path: "cast.class.html" });
-    expect(select(first).options[1].label).toBe("Scene");
-    select(first).value = "scene";
-    select(first).dispatchEvent(new Event("change"));
-    expect(refs.config).toMatchObject({ stateBy: "scene", atType: "number" });
+    expect(first.querySelector(".flow-class-query")).toBeNull();
+    expect(deps.ensureCapability).not.toHaveBeenCalled();
+    const add = first.querySelector(".class-popover-add") as HTMLButtonElement;
+    expect(add.textContent).toBe("+ Include child notes");
+    add.click();
+    expect(refs.config).toMatchObject({ includeChildren: true, limit: "1" });
     expect(deps.remount).toHaveBeenCalledWith(refs.id);
     const next = cards.build(refs);
-    const cutoff = next.querySelector('[data-config-key="at"] input') as HTMLInputElement;
-    cutoff.value = "160";
-    cutoff.dispatchEvent(new Event("input"));
-    expect(refs.config.at).toBe("160");
-    graph.edges.push({ id: "edge", source: "int-1", sourcePort: "number", target: refs.id, targetPort: "at" });
-    select(next).value = "";
-    select(next).dispatchEvent(new Event("change"));
-    expect(refs.config).toEqual({ classPath: "cast.class.html" });
-    expect(graph.edges).toEqual([]);
+    await flush();
+    expect(deps.ensureCapability).toHaveBeenCalledWith({ type: "readClass", path: "cast.class.html" });
+    expect(deps.referenceFields).toHaveBeenCalledWith(refs.id);
+    expect(next.textContent).toContain("Child notes per entity");
+    const sort = next.querySelector('select[aria-label="Sort by"]') as HTMLSelectElement;
+    const order = next.querySelector('select[aria-label="Order"]') as HTMLSelectElement;
+    expect(sort.selectedOptions[0].textContent).toBe("Source order");
+    expect(order.hidden).toBe(true);
+    expect(limit(next).value).toBe("1");
+    sort.value = "scene";
+    sort.dispatchEvent(new Event("change"));
+    expect(order.hidden).toBe(false);
+    order.value = "desc";
+    order.dispatchEvent(new Event("change"));
+    limit(next).value = "";
+    limit(next).dispatchEvent(new Event("change"));
+    expect(refs.config).toMatchObject({ sortBy: "scene", sortOrder: "desc", limit: "" });
+    expect(limit(cards.build(refs)).value).toBe("");
   });
 
-  it("keeps the pin names and template wires when the cutoff changes from a number to a date", async () => {
+  it("keeps the template wire when a filter changes type or child notes are turned off", async () => {
     const { cards, deps, graph } = setup();
-    const refs = node("resolveReferences", { folderPath: "world/", stateBy: "scene", atType: "number" });
+    const refs = node("resolveReferences", {
+      folderPath: "world/",
+      includeChildren: true,
+      filters: [{ id: 3, property: "scene", test: "at-most", values: ["160"], pin: "number" }],
+    });
     const template = node("text", { text: "{{media}}" });
-    graph.nodes.push(refs, template);
+    graph.nodes.push(refs, template, node("int", {}, { label: "Shot" }));
     const wire = { id: "template", source: template.id, sourcePort: "text", target: refs.id, targetPort: "template" };
-    graph.edges.push(wire, { id: "cutoff", source: "int-1", sourcePort: "number", target: refs.id, targetPort: "at" });
-    vi.mocked(deps.referenceProperties).mockResolvedValue([{ key: "date", label: "Date", type: "text" }]);
-    const labels = (card: HTMLElement) =>
-      [...card.querySelectorAll(".flow-node-inputs .flow-port-label")].map((el) => el.textContent);
+    graph.edges.push(wire);
+    vi.mocked(deps.referenceFields).mockResolvedValue(fields);
     const card = cards.build(refs);
-    expect(labels(card)).toEqual(["text", "at", "template", "format"]);
-    const atTip = (el: HTMLElement) =>
-      el.querySelector<HTMLElement>('[data-config-key="at"] .flow-port-label')?.dataset.tooltip;
-    expect(atTip(card)).toContain("scene");
-    const select = card.querySelector('select[aria-label="State by"]') as HTMLSelectElement;
-    const order = [...card.querySelectorAll<HTMLElement>('[data-handleid],select[aria-label="State by"]')].map(
-      (el) => el.dataset.handleid ?? el.getAttribute("aria-label"),
-    );
-    expect(order).toEqual(["text", "prompt", "media", "notes", "State by", "at", "template", "format"]);
-    expect(card.querySelector("[hidden] [data-handleid]")).toBeNull();
-    await vi.waitFor(() => expect(select.options).toHaveLength(3));
-    select.value = "date";
-    select.dispatchEvent(new Event("change"));
+    document.body.appendChild(card);
+    await flush();
+    expect(deps.ensureCapability).toHaveBeenCalledWith({ type: "readDocuments", path: "world/" });
+    expect(limit(card).value).toBe("1");
+    const order = [...card.querySelectorAll<HTMLElement>("[data-handleid]")].map((el) => el.dataset.handleid);
+    expect(order).toEqual(["text", "prompt", "media", "notes", "filter_3", "template", "format"]);
+    const chip = card.querySelector(".flow-class-filter") as HTMLButtonElement;
+    expect(chip.textContent).toBe("Scene is at most 160");
+    expect(chip.parentElement?.querySelector<HTMLElement>(".handle")?.dataset.handleid).toBe("filter_3");
+    graph.edges.push({ id: "filter", source: "int-1", sourcePort: "int", target: refs.id, targetPort: "filter_3" });
+    cards.updateSourceDependents(refs.id);
+    expect(chip.textContent).toBe("Scene is at most from Shot");
+    chip.click();
+    const property = document.querySelector(".class-popover .class-filter-property") as HTMLInputElement;
+    property.value = "due";
+    property.dispatchEvent(new Event("input"));
+    property.dispatchEvent(new Event("change"));
+    await flush();
+    document.body.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+    document.body.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     expect(graph.edges).toEqual([wire]);
-    expect(refs.config).toMatchObject({ stateBy: "date", atType: "text" });
+    expect(refs.config.filters).toMatchObject([{ id: 3, property: "due", pin: "text" }]);
+    expect(refs.config.sortBy).toBeUndefined();
+    card.remove();
+
+    graph.edges.push({ ...wire, id: "filter", targetPort: "filter_3" });
+    Object.assign(refs.config, { sortBy: "due", sortOrder: "desc", limit: "2" });
     const next = cards.build(refs);
-    expect(labels(next)).toEqual(labels(card));
-    expect(atTip(next)).toContain("ISO date");
+    await flush();
+    expect(next.querySelector(".flow-class-filter")?.textContent).toBe("due is on or before from Text");
+    (next.querySelector('[aria-label="Stop including child notes"]') as HTMLButtonElement).click();
+    expect(refs.config).toEqual({ folderPath: "world/" });
+    expect(graph.edges).toEqual([wire]);
   });
 
-  it("offers both optional template pins without a state property", () => {
+  it("keeps a date pin wired when adding a numeric filter without source metadata", async () => {
+    const { cards, graph } = setup();
+    const refs = node("resolveReferences", {
+      includeChildren: true,
+      filters: [{ id: 2, property: "due", test: "below", values: [], pin: "text" }],
+    });
+    const date = node("text");
+    graph.nodes.push(refs, date);
+    const wire = { id: "date", source: date.id, sourcePort: "text", target: refs.id, targetPort: "filter_2" };
+    graph.edges.push(wire);
+    const card = cards.build(refs);
+    document.body.appendChild(card);
+    (card.querySelector(".flow-class-add") as HTMLButtonElement).click();
+    const line = document.querySelectorAll(".class-popover .class-filter-line")[1];
+    const property = line.querySelector(".class-filter-property") as HTMLInputElement;
+    property.value = "scene";
+    property.dispatchEvent(new Event("input"));
+    property.dispatchEvent(new Event("change"));
+    const test = line.querySelector("select") as HTMLSelectElement;
+    test.value = "at-most";
+    test.dispatchEvent(new Event("change"));
+    await flush();
+    document.body.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+    document.body.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(refs.config.filters).toMatchObject([
+      { id: 2, pin: "text" },
+      { id: 3, pin: "number" },
+    ]);
+    expect(graph.edges).toEqual([wire]);
+    card.remove();
+  });
+
+  it("offers both optional template pins without child notes", () => {
     const { cards } = setup();
     const card = cards.build(node("resolveReferences", { folderPath: "world/" }));
     const labels = [...card.querySelectorAll<HTMLElement>(".flow-node-inputs .flow-port-label")];
@@ -2612,7 +2676,7 @@ describe("a Resolve References card", () => {
 
   it("previews results from the run and clears them without persisting any pictures", () => {
     const { cards, deps } = setup();
-    const refs = node("resolveReferences", { folderPath: "world/", stateBy: "scene" });
+    const refs = node("resolveReferences", { folderPath: "world/", includeChildren: true, sortBy: "scene", limit: "" });
     const el = cards.build(refs);
     const preview = el.querySelector(".flow-reference-preview") as HTMLElement;
     expect(preview.hidden).toBe(true);
@@ -2625,7 +2689,17 @@ describe("a Resolve References card", () => {
             prompt: { type: "prompt", text: "@image_1", images: [{ data: "YQ==", mediaType: "image/png" }] },
             notes: {
               type: "object",
-              value: [{ name: "Lina", path: "/Lina.md", state: "150", state_path: "/Lina/150.md" }],
+              value: [
+                {
+                  name: "Lina",
+                  path: "/Lina.md",
+                  children: [
+                    { name: "Walk", path: "/Lina/walk.md", properties: { scene: "150" } },
+                    { name: "Costume", path: "/Lina/coat.md", properties: { scene: "90" } },
+                  ],
+                },
+                { name: "Kai", path: "/Kai.md", children: [] },
+              ],
             },
             media: {
               type: "object",
@@ -2645,7 +2719,7 @@ describe("a Resolve References card", () => {
                   label: "@video_1",
                   filename: "walk.mp4",
                   path: "/Lina/walk.mp4",
-                  note: "/Lina/150.md",
+                  note: "/Lina/walk.md",
                   caption: "Walk",
                 },
                 {
@@ -2654,7 +2728,7 @@ describe("a Resolve References card", () => {
                   label: "@image_1",
                   filename: "coat.png",
                   path: "/Lina/coat.png",
-                  note: "/Lina/150.md",
+                  note: "/Lina/coat.md",
                   caption: "Coat",
                 },
               ],
@@ -2664,9 +2738,16 @@ describe("a Resolve References card", () => {
       ]),
     });
     expect(preview.hidden).toBe(false);
-    expect(preview.textContent).toContain("1 entity · 3 media files");
-    expect(preview.textContent).toContain("Lina");
-    expect(preview.textContent).toContain("scene 150");
+    expect(preview.textContent).toContain("2 entities · 3 media files");
+    const [lina, kai] = preview.querySelectorAll(".flow-reference-entity");
+    expect(lina.querySelector("strong")?.textContent).toBe("Lina");
+    expect(lina.querySelector(":scope > .flow-reference-picture .audio")).not.toBeNull();
+    const [walk, coat] = lina.querySelectorAll(".flow-reference-child");
+    expect(walk.textContent).toContain("Walk (Scene 150)");
+    expect(walk.querySelector(".video")).not.toBeNull();
+    expect(coat.textContent).toContain("Costume (Scene 90)");
+    expect(coat.querySelector("img")?.alt).toBe("Coat");
+    expect(kai.textContent).toContain("No matching child notes");
     expect(preview.querySelector("img")?.alt).toBe("Coat");
     expect(preview.querySelector(".flow-reference-picture")?.textContent).toBe("1");
     const buttons = [...preview.querySelectorAll<HTMLButtonElement>(".flow-reference-picture")];

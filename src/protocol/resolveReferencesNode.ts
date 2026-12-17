@@ -1,8 +1,9 @@
-import { type ClassRow, measureOf } from "./class.ts";
+import { type ClassPlace, type ClassRow, FILE_FIELDS, fieldLabel, measureOf } from "./class.ts";
 import { fillPlaceholders } from "./datePlaceholders.ts";
 import { entryNameKey, isNamed } from "./entryName.ts";
+import { toSortValue } from "./folderSort.ts";
 import { resolveGlossaryName } from "./glossaryNames.ts";
-import { queryRows } from "./loadClassNode.ts";
+import { type ClassQuery, type ClassQueryFields, queryRows } from "./loadClassNode.ts";
 import { applyReferenceEdits, findMarkdownReferences } from "./markdownLinks.ts";
 import { noteProse } from "./markdownTitle.ts";
 import { documentsNamedIn } from "./matchDocumentsNode.ts";
@@ -21,6 +22,7 @@ import {
 } from "./types.ts";
 
 export const RESOLVE_REFERENCES_NODE_TYPE = "resolveReferences";
+export const DEFAULT_CHILD_LIMIT = "1";
 export const REFERENCE_TEMPLATE = "GENERATION GOAL: {{text}}\n\nREFERENCE LEDGER\n\n{{media}}\n\n{{notes:Look}}";
 export const MEDIA_FORMAT = "{{label}} = {{description}}";
 
@@ -35,27 +37,24 @@ export function referenceSource(config: Record<string, unknown>): ReferenceSourc
 
 export interface ReferenceQuery {
   text: string;
-  stateBy?: string;
-  at?: string;
+  children?: ClassQuery;
 }
 
-export interface ReferenceProperty {
-  key: string;
-  label: string;
-  type: "number" | "text";
-}
-
-export interface ReferenceNote {
+interface NoteContent {
   name: string;
   path: string;
   body: string;
-  state: string;
-  state_path: string;
-  state_body: string;
 }
 
-export interface ReferenceSelection {
-  properties: ReferenceProperty[];
+export interface ReferenceChild extends NoteContent {
+  properties: Record<string, string>;
+}
+
+export interface ReferenceNote extends NoteContent {
+  children: ReferenceChild[];
+}
+
+export interface ReferenceSelection extends ClassQueryFields {
   notes: ReferenceNote[];
 }
 
@@ -73,27 +72,31 @@ export interface MediaReference {
 const indexed = (path: string) => isNamed(basenameOf(path), "index.md");
 const folderOf = (path: string) => (indexed(path) ? dirnameOf(path) : path.slice(0, -MARKDOWN_EXTENSION.length));
 
-// Match first, including private homonyms. A dated child must never enter
-// the prompt as a second entity just because its own title appears in text.
+// A numeric comparison admits both 10 and "10". Rank them together without
+// changing what an exact filter or the returned properties read.
+function childSortValue(value: unknown) {
+  const measure = measureOf(value);
+  return measure ? ("number" in measure ? measure.number : measure.instant) : toSortValue(value);
+}
+
+// Separate children before matching. A rejected child must never enter as
+// a second entity. Private homonyms still count when resolving a name.
 export function referenceMatches(
   rows: readonly ClassRow[],
   query: ReferenceQuery,
   visible: (row: ClassRow) => boolean,
-): { main: ClassRow; state?: ClassRow }[] {
-  const { stateBy, at } = query;
-  const folders = new Set(rows.map((row) => entryNameKey(folderOf(row.path))));
+  place?: ClassPlace,
+): { main: ClassRow; children: ClassRow[] }[] {
+  const folders = query.children && new Set(rows.map((row) => entryNameKey(folderOf(row.path))));
   const candidates = new Map<string, ClassRow[]>();
   const entities = new Map<string, ClassRow>();
   for (const row of rows) {
     const parent = entryNameKey(dirnameOf(row.path));
-    if (stateBy && folders.has(parent) && Object.hasOwn(row.properties, stateBy) && !indexed(row.path)) {
-      const value = measureOf(row.properties[stateBy]);
-      if (value && visible(row)) {
-        const group = candidates.get(parent) ?? [];
-        // Class comparisons accept both 10 and "10". Rank both numerically.
-        group.push("number" in value ? { ...row, properties: { ...row.properties, [stateBy]: value.number } } : row);
-        candidates.set(parent, group);
-      }
+    if (folders?.has(parent) && !indexed(row.path)) {
+      if (!visible(row)) continue;
+      const group = candidates.get(parent) ?? [];
+      group.push(row);
+      candidates.set(parent, group);
     } else {
       entities.set(row.path, row);
     }
@@ -104,16 +107,9 @@ export function referenceMatches(
   return matches.flatMap(({ path }) => {
     const main = entities.get(path);
     if (!main || !visible(main)) return [];
-    const children = candidates.get(entryNameKey(folderOf(main.path)));
-    const state =
-      children && stateBy && at
-        ? queryRows(children, {
-            filters: [{ property: stateBy, test: "at-most", values: [at] }],
-            sort: { property: stateBy, order: "desc" },
-            limit: 1,
-          }).rows[0]
-        : undefined;
-    return [{ main, state }];
+    const group = candidates.get(entryNameKey(folderOf(path)));
+    const children = group && query.children ? queryRows(group, query.children, place, childSortValue).rows : [];
+    return [{ main, children }];
   });
 }
 
@@ -131,7 +127,6 @@ export function referenceMedia(notes: readonly ReferenceNote[]): {
   const media = new Map<string, MediaReference>();
   const counts = { image: 0, video: 0, audio: 0 };
   function collect(name: string, path: string, body: string): string {
-    if (!path) return body;
     const edits = [];
     const folder = dirnameOf(path.slice(1));
     for (const ref of findMarkdownReferences(body)) {
@@ -163,17 +158,34 @@ export function referenceMedia(notes: readonly ReferenceNote[]): {
   const prose = notes.map((note) => ({
     ...note,
     body: collect(note.name, note.path, note.body),
-    state_body: collect(note.name, note.state_path, note.state_body),
+    children: note.children.map((child) => ({ ...child, body: collect(note.name, child.path, child.body) })),
   }));
   return { references: [...media.values()], prose };
 }
 
+export function referenceChildLabel(child: ReferenceChild, sort?: ClassQuery["sort"]): string {
+  if (!sort || !Object.hasOwn(child.properties, sort.property)) return child.name;
+  const value = child.properties[sort.property];
+  if (!value || sort.property === "file.name") return child.name;
+  const field = FILE_FIELDS.find((field) => field.id === sort.property)?.label ?? fieldLabel(sort.property);
+  const detail = `${field} ${value}`;
+  return isNamed(child.name, value) || isNamed(child.name, detail) ? detail : `${child.name} (${detail})`;
+}
+
 export function referenceProse(query: ReferenceQuery, notes: readonly ReferenceNote[], heading: string): string {
   return notes
-    .map((note) => {
-      const label = note.state_path ? `${note.name} · ${query.stateBy} ${note.state}` : note.name;
-      return [label, noteProse(note.body, heading), noteProse(note.state_body)].filter(Boolean).join("\n");
-    })
+    .map((note) =>
+      [
+        note.name,
+        noteProse(note.body, heading),
+        ...note.children.flatMap((child) => [
+          `${note.name} · ${referenceChildLabel(child, query.children?.sort)}`,
+          noteProse(child.body),
+        ]),
+      ]
+        .filter(Boolean)
+        .join("\n"),
+    )
     .join("\n\n");
 }
 
@@ -208,16 +220,16 @@ export function referenceValues(
   });
   return {
     text: query.text,
-    at: query.at ?? "",
     media: ledger.join("\n\n"),
     notes: notes
       .map((note) =>
         [
           `${note.name} [${note.path}]`,
           note.body.trim(),
-          ...(note.state_path
-            ? [`${note.name} · ${query.stateBy} ${note.state} [${note.state_path}]`, note.state_body.trim()]
-            : []),
+          ...note.children.flatMap((child) => [
+            `${note.name} · ${referenceChildLabel(child, query.children?.sort)} [${child.path}]`,
+            child.body.trim(),
+          ]),
         ].join("\n"),
       )
       .join("\n\n"),

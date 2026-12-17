@@ -1,10 +1,9 @@
-// A Load Class card under its Class: a chip per filter line, reading as a
-// Class view's filter chip does and opening the Class filter editor, then
-// + Add filter, Sort and Limit. What the query keeps is read through the
-// node's grant, as a run reads it, for the line under them.
+// Load Class and Resolve References share query controls. Only Load Class
+// can preview a count before a run knows which entities the text names.
 
 import { FILE_FIELDS } from "../../src/protocol/class.ts";
 import {
+  type ClassQueryFields,
   type ClassQueryLine,
   type ClassQueryResult,
   classQueryLines,
@@ -27,27 +26,24 @@ import { type Flyout, openFlyout } from "../lib/flyout.ts";
 import { createSelectControl } from "./controls.ts";
 import { isMissingFile } from "./pickers.ts";
 
-export interface LoadClassCardDeps {
-  ensureCapability(capability: FlowCapabilityDeclaration, consented?: boolean): Promise<boolean>;
-  // The query's answer for the Class at `targetPath`, read as the run reads it.
-  classRows(targetPath: string, query: ReturnType<typeof classQueryOf>): Promise<ClassQueryResult | undefined>;
+export interface QueryControlDeps {
   persistGraph(): void;
-  // A line went, came or changed its pin's type: the card is drawn again,
-  // with a gone line's wires.
   pinsChanged(): void;
-  // The name of the node wired into a pin, when one is.
   sourceName(portId: string): string | undefined;
-  // Whether a wire brings the Class, which the card then doesn't read.
+  attachChips(chips: ReadonlyMap<string, HTMLElement>, relabel: () => void): void;
+  layoutChanged(): void;
+}
+
+export interface LoadClassCardDeps extends QueryControlDeps {
+  ensureCapability(capability: FlowCapabilityDeclaration, consented?: boolean): Promise<boolean>;
+  classRows(targetPath: string, query: ReturnType<typeof classQueryOf>): Promise<ClassQueryResult | undefined>;
   pathWired(): boolean;
   setDetail(text: string): void;
   setMissing(message: string): void;
-  layoutChanged(): void;
 }
 
 export interface LoadClassCard {
   el: HTMLElement;
-  // Each line's chip, by its pin's id, which the card puts beside its pin.
-  chips: Map<string, HTMLElement>;
   refresh(consented?: boolean): Promise<void>;
 }
 
@@ -62,29 +58,33 @@ const ORDERS = [
   { value: "desc", label: "Descending" },
 ];
 
-export function createLoadClassCard(node: FlowNodeInstance, deps: LoadClassCardDeps): LoadClassCard {
+export function createQueryControls(
+  node: FlowNodeInstance,
+  deps: QueryControlDeps,
+  options: { hint: string; unsorted: string; defaultLimit?: string; changed?(): void },
+) {
   const wrap = el("div", "flow-class-query");
   const filters = el("div", "flow-class-filters");
   const chips = new Map<string, HTMLElement>();
   // What the last read gave the editor: the Class's fields, its context's
   // types and the keys its rows use.
-  let known: Pick<ClassQueryResult, "fields" | "types" | "keys"> = { fields: [], types: [], keys: [] };
+  let known: ClassQueryFields = { fields: [], types: [], keys: [] };
   let flyout: Flyout | undefined;
-
-  const classPath = () => (typeof node.config.classPath === "string" ? node.config.classPath : "");
 
   function edited(): EditedLine[] {
     return classQueryLines(node.config).map((line) => ({ ...line, values: line.values.join(", ") }));
   }
 
-  // The lines written back, each pin typed by its test and key.
-  function save(lines: readonly EditedLine[]): void {
+  // A missing source leaves dates untyped. Recomputing every pin on an
+  // unrelated edit could turn a date into a number and cut its wire.
+  function save(lines: readonly EditedLine[], changed?: EditedLine): void {
+    if (changed) changed.pin = linePinType(changed.test, keyType(changed.property.trim(), known.types));
     node.config.filters = lines.map((line) => ({
       id: line.id,
       property: line.property,
       test: line.test,
       values: lineValues(line.values),
-      pin: linePinType(line.test, keyType(line.property.trim(), known.types)),
+      pin: line.pin,
     }));
     deps.persistGraph();
   }
@@ -116,16 +116,13 @@ export function createLoadClassCard(node: FlowNodeInstance, deps: LoadClassCardD
       keys: () => known.keys,
       types: () => known.types,
       live: "change",
-      changed: () => save(lines),
+      changed: (line) => save(lines, line),
       redraw: draw,
       newLine: () => ({ id: nextLineId(lines), property: "", test: "is", values: "", pin: "text" }),
       valueFrom: (line) => deps.sourceName(linePortId(line)),
     });
     function draw(): void {
-      body.replaceChildren(
-        ...editor.draw(),
-        el("div", "caption class-popover-note", "These only narrow what the Class holds."),
-      );
+      body.replaceChildren(...editor.draw(), el("div", "caption class-popover-note", options.hint));
       flyout?.reposition();
     }
     draw();
@@ -148,6 +145,7 @@ export function createLoadClassCard(node: FlowNodeInstance, deps: LoadClassCardD
   for (const line of lines) {
     const chip = el("button", "flow-class-filter nodrag", chipText(line));
     chip.type = "button";
+    chip.dataset.tooltipOverflow = "";
     chip.addEventListener("click", () => openEditor(chip, false));
     chips.set(linePortId(line), chip);
   }
@@ -159,8 +157,8 @@ export function createLoadClassCard(node: FlowNodeInstance, deps: LoadClassCardD
       const chip = chips.get(linePortId(line));
       if (chip) chip.textContent = chipText(line);
     }
-    deps.layoutChanged();
   }
+  deps.attachChips(chips, relabel);
 
   // Sort's key: none, the Class's fields, the keys its rows use, then a
   // file's facts; a stored one no longer offered stays shown.
@@ -169,31 +167,31 @@ export function createLoadClassCard(node: FlowNodeInstance, deps: LoadClassCardD
     else delete node.config.sortBy;
     order.hidden = value === "";
     deps.persistGraph();
-    void refresh();
+    options.changed?.();
   });
   sortKey.setAttribute("aria-label", "Sort by");
   const order = createSelectControl(node.config.sortOrder === "desc" ? "desc" : "asc", ORDERS, (value) => {
     node.config.sortOrder = value;
     deps.persistGraph();
-    void refresh();
+    options.changed?.();
   });
   order.setAttribute("aria-label", "Order");
   order.classList.add("flow-class-order");
   function fillSortKeys(): void {
     const stored = typeof node.config.sortBy === "string" ? node.config.sortBy : "";
-    const options = [{ value: "", label: "None" }];
+    const choices = [{ value: "", label: options.unsorted }];
     const seen = new Set([""]);
     const offer = (value: string, label: string) => {
       if (seen.has(value)) return;
       seen.add(value);
-      options.push({ value, label });
+      choices.push({ value, label });
     };
     for (const field of known.fields) offer(field.id, field.label);
     for (const { key } of known.keys) offer(key, key);
     for (const fact of FILE_FIELDS) offer(fact.id, fact.label);
     offer(stored, stored);
     sortKey.replaceChildren(
-      ...options.map((option) => Object.assign(el("option", undefined, option.label), { value: option.value })),
+      ...choices.map((option) => Object.assign(el("option", undefined, option.label), { value: option.value })),
     );
     sortKey.value = stored;
     order.hidden = stored === "";
@@ -201,20 +199,21 @@ export function createLoadClassCard(node: FlowNodeInstance, deps: LoadClassCardD
   const sortRow = el("div", "flow-config-field flow-class-query-row");
   sortRow.append(el("span", "flow-config-label", "Sort"), sortKey, order);
 
-  // Blank keeps every row; anything else but a whole number from 1 is kept
-  // as typed and read as blank, as a run reads it.
+  // An explicit blank keeps all children even when an absent limit means one.
   const limit = el("input", "form-input nodrag");
   limit.type = "text";
   limit.inputMode = "numeric";
   limit.placeholder = "All";
   limit.setAttribute("aria-label", "Limit");
-  limit.value = typeof node.config.limit === "string" ? node.config.limit : "";
+  const stored = node.config.limit;
+  limit.value =
+    typeof stored === "string" || typeof stored === "number" ? String(stored) : (options.defaultLimit ?? "");
   limit.addEventListener("change", () => {
     const text = limit.value.trim();
-    if (text) node.config.limit = text;
+    if (text || options.defaultLimit) node.config.limit = text;
     else delete node.config.limit;
     deps.persistGraph();
-    void refresh();
+    options.changed?.();
   });
   const limitRow = el("div", "flow-config-field flow-class-query-row");
   limitRow.append(el("span", "flow-config-label", "Limit"), limit);
@@ -222,11 +221,27 @@ export function createLoadClassCard(node: FlowNodeInstance, deps: LoadClassCardD
   wrap.append(filters, sortRow, limitRow);
   fillSortKeys();
 
+  function setFields({ fields, types, keys }: ClassQueryFields): void {
+    known = { fields, types, keys };
+    fillSortKeys();
+    relabel();
+    deps.layoutChanged();
+  }
+  return { el: wrap, setFields };
+}
+
+export function createLoadClassCard(node: FlowNodeInstance, deps: LoadClassCardDeps): LoadClassCard {
+  const query = createQueryControls(node, deps, {
+    hint: "These only narrow what the Class holds.",
+    unsorted: "None",
+    changed: () => void refresh(),
+  });
+
   // Read only once granted; a drop asks, since a Class holds an open set of
   // files, as a folder does. A wired line's value isn't known here, so the
   // typed one stands in for it.
   async function refresh(consented = false): Promise<void> {
-    const path = classPath();
+    const path = typeof node.config.classPath === "string" ? node.config.classPath : "";
     if (!path || deps.pathWired()) return;
     if (!(await deps.ensureCapability({ type: "readClass", path }, consented))) return;
     let found: ClassQueryResult | undefined;
@@ -238,9 +253,7 @@ export function createLoadClassCard(node: FlowNodeInstance, deps: LoadClassCardD
       return;
     }
     if (!found) return;
-    known = { fields: found.fields, types: found.types, keys: found.keys };
-    fillSortKeys();
-    relabel();
+    query.setFields(found);
     const first = found.rows[0]?.["file.name"];
     const count =
       found.rows.length === found.matched
@@ -249,5 +262,5 @@ export function createLoadClassCard(node: FlowNodeInstance, deps: LoadClassCardD
     deps.setDetail(found.matched === 0 ? "No items match" : first ? `${count} · ${first}` : count);
   }
 
-  return { el: wrap, chips, refresh };
+  return { el: query.el, refresh };
 }

@@ -43,15 +43,16 @@ import {
   missingPortIds,
 } from "../../src/protocol/flowProblems.ts";
 import { perItemNodes } from "../../src/protocol/flowZones.ts";
-import { type ClassQuery, type ClassQueryResult, LOAD_CLASS_NODE_TYPE } from "../../src/protocol/loadClassNode.ts";
+import {
+  type ClassQuery,
+  type ClassQueryFields,
+  type ClassQueryResult,
+  LOAD_CLASS_NODE_TYPE,
+} from "../../src/protocol/loadClassNode.ts";
 import { MAKE_OBJECT_NODE_TYPE } from "../../src/protocol/makeObjectNode.ts";
 import { MATCH_DOCUMENTS_NODE_TYPE } from "../../src/protocol/matchDocumentsNode.ts";
 import { referenceMentions } from "../../src/protocol/referenceMentions.ts";
-import {
-  REFERENCE_TEMPLATE,
-  RESOLVE_REFERENCES_NODE_TYPE,
-  type ReferenceProperty,
-} from "../../src/protocol/resolveReferencesNode.ts";
+import { REFERENCE_TEMPLATE, RESOLVE_REFERENCES_NODE_TYPE } from "../../src/protocol/resolveReferencesNode.ts";
 import type { SetupNeed } from "../../src/protocol/setupNeed.ts";
 import {
   type AppletManifest,
@@ -108,7 +109,7 @@ import {
 import type { FlowMenus, PinMenu } from "./flowMenus.ts";
 import { describeSettings } from "./jobRows.ts";
 import { type JoinedPin, joinedPins } from "./joinedPins.ts";
-import { createLoadClassCard, type LoadClassCard } from "./loadClassCard.ts";
+import { createLoadClassCard, type LoadClassCard, type QueryControlDeps } from "./loadClassCard.ts";
 import { effortFieldOf, type ModelFields, modelKindOf } from "./modelOptions.ts";
 import { createModelSettings, type ModelSettingsView } from "./modelSettings.ts";
 import { NODE_WIDTH } from "./newNodes.ts";
@@ -342,7 +343,7 @@ export interface NodeCardDeps {
   read(targetPath: string): Promise<SandboxReadResult | undefined>;
   // A Class's rows as a Load Class's query keeps them, read as the run does.
   classRows(targetPath: string, query: ClassQuery): Promise<ClassQueryResult | undefined>;
-  referenceProperties(node: string): Promise<ReferenceProperty[]>;
+  referenceFields(node: string): Promise<ClassQueryFields | undefined>;
   pickedImages: Map<string, { mediaType: string; data: string; name: string }>;
   directoryChildren(dirPath: string): SpaceTreeNode[] | undefined;
   // The open Flow's path, which every path a node stores is read from.
@@ -1422,15 +1423,45 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
 
   // The card drawn again for the pins its config gives now, with the wires
   // into a missing or retyped pin dropped.
-  function redrawPins(node: FlowNodeInstance, retyped?: string): void {
-    const kept = new Set(nodePorts(node).inputs.map((port) => port.id));
-    if (retyped) kept.delete(retyped);
+  function redrawPins(node: FlowNodeInstance, previous?: ReadonlyMap<string, PlacedPin>): void {
+    const kept = new Set<string>();
+    for (const port of nodePorts(node).inputs) {
+      const before = previous?.get(port.id);
+      if (!before || before.port.type === port.type) kept.add(port.id);
+    }
     const graph = deps.graph();
     const dropped = graph.edges.filter((edge) => edge.target === node.id && !kept.has(edge.targetPort));
     graph.edges = graph.edges.filter((edge) => !dropped.includes(edge));
     persistGraph();
     deps.remount(node.id);
     for (const edge of dropped) updateOutputHandleVisibility(edge.source, edge.sourcePort);
+  }
+
+  function queryControlDeps(node: FlowNodeInstance, pins: ReadonlyMap<string, PlacedPin>): QueryControlDeps {
+    sourceRefreshers.delete(node.id);
+    return {
+      persistGraph,
+      pinsChanged: () => redrawPins(node, pins),
+      sourceName: (portId) => {
+        const source = sourceIn(deps.graph(), node.id, portId);
+        return source && nodeLabel(source.node);
+      },
+      attachChips: (chips, relabel) => {
+        sourceRefreshers.set(node.id, relabel);
+        for (const [portId, chip] of chips) {
+          const pin = pins.get(portId);
+          if (!pin) continue;
+          pin.row.classList.add("flow-path-row");
+          chip.replaceWith(pin.row);
+          pin.row.appendChild(chip);
+          nameInTooltip(pin);
+        }
+      },
+      layoutChanged: () => {
+        unusedSyncers.get(node.id)?.(false);
+        deps.onLayoutChange(node.id);
+      },
+    };
   }
 
   // A Load Class's Class, then its filter chips, each beside its pin, Sort,
@@ -1444,27 +1475,13 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     const pathPort = FLOW_NODE_REGISTRY[node.type]?.pathInput?.portId;
     const picker = pickers.createClassPicker(node, () => void card?.refresh());
     card = createLoadClassCard(node, {
+      ...queryControlDeps(node, pins),
       ensureCapability: deps.ensureCapability,
       classRows: deps.classRows,
-      persistGraph,
-      pinsChanged: () => redrawPins(node),
-      sourceName: (portId) => {
-        const source = sourceIn(deps.graph(), node.id, portId);
-        return source && nodeLabel(source.node);
-      },
       pathWired: () => deps.graph().edges.some((edge) => edge.target === node.id && edge.targetPort === pathPort),
       setDetail: picker.setDetail,
       setMissing: picker.setMissing,
-      layoutChanged: () => deps.onLayoutChange(node.id),
     });
-    for (const [portId, chip] of card.chips) {
-      const pin = pins.get(portId);
-      if (!pin) continue;
-      pin.row.classList.add("flow-path-row");
-      chip.replaceWith(pin.row);
-      pin.row.appendChild(chip);
-      nameInTooltip(pin);
-    }
     card.el.appendChild(picker.detail);
     void card.refresh();
     return { picker, query: card.el };
@@ -2673,7 +2690,6 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     inputsEl.className = "flow-node-inputs";
     const promptImages = flowNode.type === "prompt" ? createCardPromptImages(flowNode) : undefined;
     const ports = nodePorts(flowNode);
-    const referenceRows = flowNode.type === RESOLVE_REFERENCES_NODE_TYPE ? new Map<string, HTMLElement>() : undefined;
     const columns =
       flowNode.type === MAKE_OBJECT_NODE_TYPE
         ? columnPinsConfig(flowNode.config).columns
@@ -2683,7 +2699,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       spec ? Array.from({ length: spec.max }, (_, i) => spec.portId(i + 1)) : [];
     const referencePorts = new Set([...slotPorts(referenceSlots), ...slotPorts(definition.videoReferenceSlots)]);
     let pathPin: PlacedPin | undefined;
-    const filterPins = new Map<string, PlacedPin>();
+    const queryPins = new Map<string, PlacedPin>();
     let promptTextPin: PlacedPin | undefined;
     let prefixRow: HTMLDivElement | undefined;
     const setOnceRows: HTMLDivElement[] = [];
@@ -2718,10 +2734,9 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       if (flowNode.type === "forEachEnd") continue;
       const widget = definition.inputWidgets?.find((w) => w.portId === port.id);
       const row = widget ? createWidgetPortRow(flowNode, port, widget) : createPortRow(flowNode, port, "target");
-      referenceRows?.set(port.id, row);
       if (port.id === definition.pathInput?.portId) pathPin = { port, row };
-      if (flowNode.type === LOAD_CLASS_NODE_TYPE && port.id !== definition.pathInput?.portId) {
-        filterPins.set(port.id, { port, row });
+      if (flowNode.type === LOAD_CLASS_NODE_TYPE || flowNode.type === RESOLVE_REFERENCES_NODE_TYPE) {
+        queryPins.set(port.id, { port, row });
       }
       if (flowNode.type === "prompt" && port.id === "text") promptTextPin = { port, row };
       if (port.id === "prefix") prefixRow = row;
@@ -2755,7 +2770,6 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       // Get Field's field1-field10 are its slot rows, rendered below.
       if (flowNode.type === "getField" || flowNode.type === "forEachEnd") continue;
       const row = createPortRow(flowNode, port, "source");
-      referenceRows?.set(port.id, row);
       if (port.id === "selected") selectedPortLabelEl = row.querySelector(".flow-port-label") as HTMLElement;
       if (port.id === "rows") rowsPortLabelEl = row.querySelector(".flow-port-label") as HTMLElement;
       if (port.id === "text") textPortLabelEl = row.querySelector(".flow-port-label") as HTMLElement;
@@ -2820,18 +2834,14 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     } else if (flowNode.type === MATCH_DOCUMENTS_NODE_TYPE) {
       pathPicker = pickers.createFolderDropPicker(flowNode, "Drag the folder to match in here");
       contentEl.appendChild(pathPicker.el);
-    } else if (referenceRows) {
+    } else if (flowNode.type === RESOLVE_REFERENCES_NODE_TYPE) {
       const picker = pickers.createReferencePicker(flowNode);
       const card = createReferenceCard(flowNode, picker, {
-        rows: referenceRows,
+        ...queryControlDeps(flowNode, queryPins),
+        pins: queryPins,
         previewResult: deps.previewResult,
         ensureCapability: deps.ensureCapability,
-        properties: deps.referenceProperties,
-        pinsChanged: (retyped) => redrawPins(flowNode, retyped),
-        layoutChanged: () => {
-          unusedSyncers.get(flowNode.id)?.(false);
-          deps.onLayoutChange(flowNode.id);
-        },
+        fields: deps.referenceFields,
       });
       referenceCards.set(flowNode.id, card);
       contentEl.appendChild(card.el);
@@ -2888,7 +2898,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       pathPicker = pickers.createLoadTableRowsPicker(flowNode);
       contentEl.appendChild(pathPicker.el);
     } else if (flowNode.type === LOAD_CLASS_NODE_TYPE) {
-      const { picker, query } = createLoadClassContent(flowNode, filterPins);
+      const { picker, query } = createLoadClassContent(flowNode, queryPins);
       pathPicker = picker;
       contentEl.append(picker.el, query);
     } else if (flowNode.type === MAKE_OBJECT_NODE_TYPE) {
