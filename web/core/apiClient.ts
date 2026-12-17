@@ -28,6 +28,7 @@ import type {
   ChatAllowance,
   ChatAllowRequestBody,
   ChatAllowResponse,
+  ChatCloseRequestBody,
   ChatDeleteRequestBody,
   ChatFileResponse,
   ChatImageRequestBody,
@@ -2018,6 +2019,15 @@ export async function postChatAllow(id: string, folder: string, allow: boolean):
     fallback: allow ? "Failed to let the thread change the folder" : "Failed to take the folder back",
   });
   return allowed;
+}
+
+/** Closes a chat, or reopens it. */
+export async function postCloseChat(id: string, closed: boolean): Promise<void> {
+  await requestVoid("/api/chats/close", {
+    method: "POST",
+    body: { id, closed } satisfies ChatCloseRequestBody,
+    fallback: closed ? "Failed to close the thread" : "Failed to reopen the thread",
+  });
 }
 
 export async function postDeleteChat(id: string): Promise<void> {

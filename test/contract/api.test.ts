@@ -3489,6 +3489,12 @@ describe("API contract — libraries", () => {
     expect((await post("/api/chats/rename", { id: chat, title: "  Act two " })).status).toBe(204);
     const titles = (await (await get("/api/chats")).json()).chats.map((each: { title: string }) => each.title);
     expect(titles).toContain("Act two");
+    expect((await post("/api/chats/close", { id: chat, closed: true })).status).toBe(204);
+    const listed = async () =>
+      (await (await get("/api/chats")).json()).chats.find((each: { id: string }) => each.id === chat);
+    expect((await listed()).closed).toEqual(expect.any(Number));
+    expect((await post("/api/chats/close", { id: chat, closed: false })).status).toBe(204);
+    expect((await listed()).closed).toBeUndefined();
     expect((await post("/api/chats/delete", { id: chat })).status).toBe(204);
     expect((await get(`/api/chats/open?id=${chat}`)).status).toBe(404);
   });
@@ -3533,6 +3539,8 @@ describe("API contract — libraries", () => {
     expect((await post("/api/chats/rename", { id: newChat(), title: "  " })).status).toBe(400);
     expect((await fetch(`${testServer.baseUrl}/api/chats/named?id=x`)).status).toBe(400);
     expect((await post("/api/chats/delete", { id: "x" })).status).toBe(400);
+    expect((await post("/api/chats/close", { id: newChat() })).status).toBe(400);
+    expect((await post("/api/chats/close", { id: newChat(), closed: true })).status).toBe(404);
   });
 
   // An image is only ever made on a model, so the test keeps one in its chat

@@ -220,6 +220,8 @@ export const tagsSectionOpen = createBooleanSetting("pragma:tags-section-open", 
 export const tagsSectionHeight = createSizeSetting("pragma:tags-section-height");
 export const trashSectionOpen = createBooleanSetting("pragma:trash-section-open", (stored) => stored === "true");
 export const trashSectionHeight = createSizeSetting("pragma:trash-section-height");
+export const closedThreadsOpen = createBooleanSetting("pragma:closed-threads-open", (stored) => stored === "true");
+export const closedThreadsHeight = createSizeSetting("pragma:closed-threads-height");
 export const presetsSectionOpen = createBooleanSetting("pragma:presets-section-open", (stored) => stored === "true");
 export const presetsSectionHeight = createSizeSetting("pragma:presets-section-height");
 export const skillsSectionOpen = createBooleanSetting("pragma:skills-section-open", (stored) => stored === "true");

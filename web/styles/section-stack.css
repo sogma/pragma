@@ -131,6 +131,14 @@
   --glyph: var(--icon-trash);
 }
 
+.stack-section-glyph[data-glyph="archive"] {
+  --glyph: var(--icon-archive);
+}
+
+.stack-section-glyph[data-glyph="archive-restore"] {
+  --glyph: var(--icon-archive-restore);
+}
+
 .stack-section-glyph[data-glyph="plus"] {
   --glyph: var(--icon-plus);
 }

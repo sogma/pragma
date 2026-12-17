@@ -4,6 +4,10 @@
 // thread in the assistant, and its right-click opens the Threads list's row
 // menu. The interface says thread; the code and the host keep "chat".
 //
+// A closed thread leaves its context for the Closed section at the foot,
+// most recently closed first, until it is reopened: by its row's button or
+// menu, or carried from one list to the other.
+//
 // Which contexts are folded and which show all their threads is this
 // session's alone.
 import type { ChatSummary } from "../../../src/protocol/api.ts";
@@ -16,7 +20,7 @@ import { shortWhen } from "../../lib/dateText.ts";
 import { buildSpinner, countText, createEntryIcon, el, iconButton } from "../../lib/dom.ts";
 import { Emitter } from "../../lib/emitter.ts";
 import { flash } from "../../lib/flash.ts";
-import { createSectionAction } from "../../lib/sectionStack.ts";
+import { createSectionAction, createSectionStack } from "../../lib/sectionStack.ts";
 import {
   CHAT_ROW_MENU,
   type ChatList,
@@ -28,6 +32,7 @@ import {
 } from "../../services/chatList.ts";
 import type { CommandRegistry } from "../../services/commands.ts";
 import type { ContextMenuService } from "../../services/menus.ts";
+import { closedThreadsHeight, closedThreadsOpen } from "../../services/settings.ts";
 import type { RailStatus, SidebarView } from "../../services/sidebarViews.ts";
 import type { Chat } from "../chat.ts";
 
@@ -41,9 +46,13 @@ const ICON = `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke
 // How many of a context's threads show before Show more.
 const SHOWN = 5;
 
+// What a carried row holds, so a drag can start; the row itself is kept
+// aside, since a drag's data can't be read until it drops.
+const THREAD_DRAG_TYPE = "application/x-pragma-thread";
+
 export interface ThreadsViewDeps {
   // A getter: the chat panel is wired after the sidebar's views register.
-  chat(): Pick<Chat, "open" | "start" | "refresh">;
+  chat(): Pick<Chat, "open" | "start" | "refresh" | "close">;
   contextMenu: Pick<ContextMenuService, "open">;
   commands: Pick<CommandRegistry, "register">;
   // Brings the view up, the sidebar with it.
@@ -53,20 +62,27 @@ export interface ThreadsViewDeps {
 }
 
 // A thread as a row lists it: a kept one with its summary, or one a turn was
-// just sent from, which the host hasn't listed yet.
+// just sent from, which the host hasn't listed yet. `at` is the time it
+// shows: its latest turn's, or a closed one's closing.
 interface Row {
   id: string;
   scope: string;
   title: string;
-  updated: number;
+  at: number;
   summary?: ChatSummary;
 }
 
 function rowsOf({ started, chats }: ChatListState): Row[] {
   return [
-    ...started.map(({ chat, scope, at }) => ({ id: chat, scope, title: "New thread", updated: at })),
-    ...chats.map((summary) => ({ ...summary, summary })),
+    ...started.map(({ chat, scope, at }) => ({ id: chat, scope, title: "New thread", at })),
+    ...chats.flatMap((summary) => (summary.closed === undefined ? [{ ...summary, at: summary.updated, summary }] : [])),
   ];
+}
+
+function closedOf({ chats }: ChatListState): Row[] {
+  return chats
+    .flatMap((summary) => (summary.closed === undefined ? [] : [{ ...summary, at: summary.closed, summary }]))
+    .sort((a, b) => b.at - a.at);
 }
 
 export function createThreadsView(deps: ThreadsViewDeps): SidebarView {
@@ -88,7 +104,24 @@ export function createThreadsView(deps: ThreadsViewDeps): SidebarView {
   // Its rows' hints wait their delay, as the tree's do.
   list.dataset.tooltipWait = "";
   const empty = el("p", "sidebar-panel-empty");
-  panel.append(titleRow, search, list, empty);
+  const closedBody = el("div", "threads-closed");
+  // One section, so no order to keep.
+  const stack = createSectionStack(
+    list,
+    [
+      {
+        id: "closed",
+        title: "Closed",
+        glyph: "archive",
+        body: closedBody,
+        open: closedThreadsOpen,
+        height: closedThreadsHeight,
+      },
+    ],
+    { get: () => [], set: () => {} },
+  );
+  const [closedSection] = stack.sections;
+  panel.append(titleRow, search, list, stack.element);
 
   const known = deps.list ?? chatList;
   const folded = new Set<string>();
@@ -103,28 +136,46 @@ export function createThreadsView(deps: ThreadsViewDeps): SidebarView {
     const state = known.get();
     const focusKey = keyOf(document.activeElement);
     const rows = rowsOf(state);
+    const closed = closedOf(state);
     scopes = [...new Set(rows.map((row) => row.scope))];
-    const names = contextNames(scopes);
+    const names = contextNames([...new Set([...scopes, ...closed.map((row) => row.scope)])]);
     const typed = search.value.trim().toLowerCase();
+    const matches = (row: Row) =>
+      (names.get(row.scope) ?? "").toLowerCase().includes(typed) || row.title.toLowerCase().includes(typed);
     drawn.clear();
     const groups = scopes.flatMap((scope) => {
-      const name = names.get(scope) ?? "";
-      const named = name.toLowerCase().includes(typed);
-      const listed = rows.filter((row) => row.scope === scope && (named || row.title.toLowerCase().includes(typed)));
-      return listed.length > 0 ? [groupElement(scope, name, listed, state, typed !== "")] : [];
+      const listed = rows.filter((row) => row.scope === scope && matches(row));
+      return listed.length > 0 ? [groupElement(scope, names.get(scope) ?? "", listed, state, typed !== "")] : [];
     });
-    list.replaceChildren(...groups);
-    list.hidden = groups.length === 0;
-    empty.hidden = groups.length > 0;
-    empty.textContent = rows.length === 0 ? "No threads yet" : "No threads match";
+    const closedListed = closed.filter(matches);
+    // The list stays the scroller the Closed section trades height with, its
+    // empty words inside it.
+    if (groups.length > 0) list.replaceChildren(...groups);
+    else {
+      empty.textContent =
+        typed !== ""
+          ? closedListed.length > 0
+            ? "No open threads match"
+            : "No threads match"
+          : closed.length > 0
+            ? "No open threads"
+            : "No threads yet";
+      list.replaceChildren(empty);
+    }
+    closedBody.replaceChildren(
+      ...(closedListed.length > 0
+        ? closedListed.map((row) => rowElement(row, state, names.get(row.scope) ?? ""))
+        : [el("p", "threads-closed-empty", typed !== "" ? "No closed threads match" : "No closed threads")]),
+    );
+    closedSection.setCount(closedListed.length > 0 ? closedListed.length.toLocaleString() : "");
     collapse.disabled = typed !== "" || allFolded();
     if (focusKey) {
-      [...list.querySelectorAll<HTMLElement>("[data-focus-key]")]
+      [...panel.querySelectorAll<HTMLElement>("[data-focus-key]")]
         .find((each) => each.dataset.focusKey === focusKey)
         ?.focus();
     }
 
-    const unread = rows.filter((row) => state.unread.has(row.id)).length;
+    const unread = [...rows, ...closed].filter((row) => state.unread.has(row.id)).length;
     status.set(
       unread > 0 ? { badge: { text: String(unread), tone: "count" }, detail: countText(unread, "unread thread") } : {},
     );
@@ -207,22 +258,31 @@ export function createThreadsView(deps: ThreadsViewDeps): SidebarView {
   }
 
   // The thread the assistant shows wears the tree's open-file grey. Working, a
-  // spinner stands where its time would.
-  function rowElement(row: Row, state: ChatListState): HTMLElement {
-    const button = el("button", "threads-row");
+  // spinner stands where its time would. A closed one, listed out of its
+  // context, leads with that context's icon. A kept one's close or reopen
+  // button sits beside the row's own, a button holding none.
+  function rowElement(row: Row, state: ChatListState, context?: string): HTMLElement {
+    const element = el("div", "threads-row");
+    const button = el("button", "threads-row-open");
     button.type = "button";
     button.dataset.focusKey = `thread:${row.id}`;
     button.dataset.tooltip = row.title;
     if (row.id === state.showing) {
-      button.classList.add("is-showing");
+      element.classList.add("is-showing");
       button.setAttribute("aria-current", "true");
+    }
+    if (context !== undefined) {
+      const icon = createEntryIcon(scopeIconAt(row.scope));
+      icon.classList.add("threads-row-context");
+      icon.dataset.tooltip = context;
+      button.append(icon);
     }
     button.append(el("span", "threads-row-title", row.title));
     if (row.summary?.formerScope !== undefined) {
       button.append(el("span", "threads-row-from", cameFrom(row.summary.formerScope)));
     }
     if (state.unread.has(row.id)) {
-      button.classList.add("is-unread");
+      element.classList.add("is-unread");
       const dot = el("span", "threads-row-unread");
       dot.setAttribute("role", "img");
       dot.setAttribute("aria-label", "Unread reply");
@@ -236,12 +296,22 @@ export function createThreadsView(deps: ThreadsViewDeps): SidebarView {
       spinner.setAttribute("aria-label", "Working");
       button.append(spinner);
     } else {
-      button.append(el("span", "threads-row-time", shortWhen(row.updated)));
+      button.append(el("span", "threads-row-time", shortWhen(row.at)));
     }
+    element.append(button);
     button.addEventListener("click", () => void deps.chat().open({ id: row.id, scope: row.scope }));
     const { summary } = row;
     if (summary) {
-      button.addEventListener("contextmenu", (event) => {
+      const closing = summary.closed === undefined;
+      const action = createSectionAction(
+        closing ? "Close thread" : "Reopen thread",
+        closing ? "archive" : "archive-restore",
+        () => void deps.chat().close(summary, closing),
+      );
+      action.classList.add("threads-row-action");
+      action.dataset.focusKey = `action:${row.id}`;
+      element.append(action);
+      element.addEventListener("contextmenu", (event) => {
         event.preventDefault();
         deps.contextMenu.open({
           menu: CHAT_ROW_MENU,
@@ -250,9 +320,44 @@ export function createThreadsView(deps: ThreadsViewDeps): SidebarView {
           ariaLabel: summary.title,
         });
       });
+      button.draggable = true;
+      button.addEventListener("dragstart", (event) => {
+        carried = summary;
+        event.dataTransfer?.setData(THREAD_DRAG_TYPE, summary.id);
+        if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
+      });
+      button.addEventListener("dragend", () => {
+        carried = undefined;
+        for (const target of [list, closedSection.element]) target.classList.remove("drag-over");
+      });
     }
-    return button;
+    return element;
   }
+
+  // An open thread carried onto the Closed section closes; a closed one
+  // carried onto the list above reopens. Neither takes the other's.
+  let carried: ChatSummary | undefined;
+  function takeDrops(target: HTMLElement, closing: boolean): void {
+    const takes = () => carried !== undefined && (carried.closed === undefined) === closing;
+    target.addEventListener("dragover", (event) => {
+      if (!takes()) return;
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+      target.classList.add("drag-over");
+    });
+    target.addEventListener("dragleave", (event) => {
+      if (!target.contains(event.relatedTarget as Node | null)) target.classList.remove("drag-over");
+    });
+    target.addEventListener("drop", (event) => {
+      target.classList.remove("drag-over");
+      const thread = carried;
+      if (!thread || !takes()) return;
+      event.preventDefault();
+      void deps.chat().close(thread, closing);
+    });
+  }
+  takeDrops(closedSection.element, true);
+  takeDrops(list, false);
 
   newThread.addEventListener("click", () => deps.chat().start());
   collapse.addEventListener("click", () => {
@@ -321,8 +426,10 @@ export function createThreadsView(deps: ThreadsViewDeps): SidebarView {
   };
 }
 
-// What a redraw puts the keys back on: the row, context or Show more button
-// that had them, by what it stands for.
+// What a redraw puts the keys back on: the row, its button, the context or
+// Show more button that had them, by what it stands for.
 function keyOf(element: Element | null): string | undefined {
-  return element instanceof HTMLElement && element.closest(".threads-list") ? element.dataset.focusKey : undefined;
+  return element instanceof HTMLElement && element.closest(".threads-list, .threads-closed")
+    ? element.dataset.focusKey
+    : undefined;
 }

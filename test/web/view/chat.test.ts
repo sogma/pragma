@@ -15,6 +15,7 @@ import {
   postChatFile,
   postChatImage,
   postChatRecord,
+  postCloseChat,
   postCreateEntry,
   postDeleteChat,
   postRenameChat,
@@ -57,6 +58,7 @@ vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
   postChatAllow: vi.fn(async () => []),
   postRenameChat: vi.fn(async () => {}),
   postDeleteChat: vi.fn(async () => {}),
+  postCloseChat: vi.fn(async () => {}),
   postChatImage: vi.fn(),
   postChatFile: vi.fn(),
   postSaveChatImage: vi.fn(),
@@ -188,6 +190,7 @@ beforeEach(() => {
   vi.mocked(postChatAllow).mockReset().mockResolvedValue([]);
   vi.mocked(postRenameChat).mockClear();
   vi.mocked(postDeleteChat).mockClear();
+  vi.mocked(postCloseChat).mockClear();
   vi.mocked(waitChatNamed).mockReset().mockResolvedValue(false);
   vi.mocked(postChatImage).mockReset();
   vi.mocked(postChatFile).mockReset();
@@ -1538,6 +1541,47 @@ describe("a kept chat", () => {
     expect(transcript()).toEqual([]);
     await say("fresh");
     expect(chatSent(0)).not.toBe(today.id);
+  });
+
+  it("closes the thread showing, a new one in its place, and lists no closed one but in the Threads view", async () => {
+    const today = kept("a", "Act two");
+    const earlier = { ...kept("b", "Act one", "", 1), closed: Date.now() };
+    vi.mocked(fetchChats).mockResolvedValue([today, earlier]);
+    vi.mocked(fetchChat).mockResolvedValue({ chat: today, entries: [{ kind: "asked", text: "hi" }] });
+    const deps = setup("suggesting");
+    await vi.waitFor(() => expect(transcript()).toEqual(["hi"]));
+    const row = (label: string) => (menus.get(CHAT_ROW_MENU) as MenuItem[]).find((item) => item.label === label);
+    expect([row("Close")?.when?.({} as never, today), row("Reopen")?.when?.({} as never, today)]).toEqual([
+      true,
+      false,
+    ]);
+    expect([row("Close")?.when?.({} as never, earlier), row("Reopen")?.when?.({} as never, earlier)]).toEqual([
+      false,
+      true,
+    ]);
+
+    vi.mocked(fetchChats).mockResolvedValue([{ ...today, closed: Date.now() }, earlier]);
+    await row("Close")?.run?.({} as never, today);
+    expect(postCloseChat).toHaveBeenCalledWith(today.id, true);
+    expect(transcript()).toEqual([]);
+    expect(recentRows()).toEqual([]);
+    document.querySelector<HTMLButtonElement>(".chat-list")?.click();
+    await vi.waitFor(() => expect(deps.contextMenu.open).toHaveBeenCalled());
+    const items = (vi.mocked(deps.contextMenu.open).mock.lastCall?.[0]?.items ?? []) as MenuItem[];
+    expect(items.map((item) => item.label)).not.toContain("Act two");
+    expect(items.map((item) => item.label)).not.toContain("Act one");
+
+    await row("Reopen")?.run?.({} as never, earlier);
+    expect(postCloseChat).toHaveBeenLastCalledWith(earlier.id, false);
+  });
+
+  it("never reopens a closed thread as its scope's latest", async () => {
+    vi.mocked(fetchChats).mockResolvedValue([{ ...kept("a", "Act two"), closed: Date.now() }]);
+    setup("suggesting");
+    await vi.waitFor(() => expect(fetchChats).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(fetchChat).not.toHaveBeenCalled();
+    expect(transcript()).toEqual([]);
   });
 });
 

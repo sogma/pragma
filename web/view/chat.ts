@@ -34,6 +34,7 @@ import {
   postChat,
   postChatAllow,
   postChatRecord,
+  postCloseChat,
   postDeleteChat,
   postRenameChat,
   waitChatNamed,
@@ -162,6 +163,8 @@ export interface Chat {
   /** Reads the space's chats again, for one kept by another window or the
    * phone. Settles once the list has them, or the read failed. */
   refresh(): Promise<void>;
+  /** Closes a kept chat, or reopens it with `closed` false. */
+  close(chat: Pick<ChatSummary, "id" | "scope">, closed: boolean): Promise<void>;
 }
 
 // One chat of a scope. A turn keeps the chat it was sent from: its reply,
@@ -407,7 +410,9 @@ export function wireChat(deps: ChatDeps): Chat {
     return listing;
   }
 
-  const scopeChats = (scope: string) => (chats ?? []).filter((chat) => chat.scope === scope);
+  // A closed chat is listed only in the Threads view's Closed section.
+  const scopeChats = (scope: string) =>
+    (chats ?? []).filter((chat) => chat.scope === scope && chat.closed === undefined);
 
   // The scope's latest kept chat takes the place of its first one, once read,
   // unless the user has started that one or moved on by then. A chat placed
@@ -415,7 +420,7 @@ export function wireChat(deps: ChatDeps): Chat {
   async function reopenLatest(thread: Thread): Promise<void> {
     thread.reopens = false;
     const latest = (chats ?? (await (listing ?? readChats()))).find(
-      (chat) => chat.scope === thread.scope && chat.formerScope === undefined,
+      (chat) => chat.scope === thread.scope && chat.formerScope === undefined && chat.closed === undefined,
     );
     const log = latest && (await fetchChat(latest.id).catch(() => undefined));
     if (!log || thread.transcript.childElementCount > 0 || threads.get(thread.scope) !== thread) return;
@@ -636,9 +641,41 @@ export function wireChat(deps: ChatDeps): Chat {
     await readChats();
   }
 
+  // A chat closed while it is its scope's gives way to a new one there, as a
+  // deleted one does, so the tabs never bring it back.
+  async function closeKept(chat: Pick<ChatSummary, "id" | "scope">, closed: boolean): Promise<void> {
+    try {
+      await postCloseChat(chat.id, closed);
+    } catch (error) {
+      const fallback = closed ? "Couldn't close the thread." : "Couldn't reopen the thread.";
+      window.alert(error instanceof Error ? error.message : fallback);
+      return;
+    }
+    if (closed && threads.get(chat.scope)?.chat === chat.id) {
+      const fresh = newThread(chat.scope);
+      if (showing.chat === chat.id) show(fresh);
+      else threads.set(chat.scope, fresh);
+    }
+    await readChats();
+  }
+
   const chatOf = (arg: unknown) => arg as ChatSummary;
   deps.menus.register(CHAT_ROW_MENU, [
     { label: "Rename…", group: "edit", glyph: "var(--icon-text-cursor)", run: (_, arg) => renameKept(chatOf(arg)) },
+    {
+      label: "Close",
+      group: "close",
+      glyph: "var(--icon-archive)",
+      when: (_, arg) => chatOf(arg).closed === undefined,
+      run: (_, arg) => closeKept(chatOf(arg), true),
+    },
+    {
+      label: "Reopen",
+      group: "close",
+      glyph: "var(--icon-archive-restore)",
+      when: (_, arg) => chatOf(arg).closed !== undefined,
+      run: (_, arg) => closeKept(chatOf(arg), false),
+    },
     {
       label: "Delete…",
       group: "remove",
@@ -1143,5 +1180,6 @@ export function wireChat(deps: ChatDeps): Chat {
     refresh: async () => {
       await readChats();
     },
+    close: closeKept,
   };
 }

@@ -29,6 +29,7 @@ import {
   type ChatEvent,
   chatAddedPictures,
   chatAllowances,
+  chatClosedAt,
   chatEntries,
   chatImageNames,
   chatScope,
@@ -213,6 +214,8 @@ export async function runChatTurn(
     const kept = chatScope(events);
     const home = events.length === 0 ? kept : homeOf(kept, scopesNow(spaceRoot));
     if (home !== kept) started.push({ type: "moved", at: Date.now(), scope: home });
+    // Whoever sends in a closed chat, the page or the phone, wants it back.
+    if (chatClosedAt(events) !== undefined) started.push({ type: "reopened", at: Date.now() });
     const asked: ChatEvent = { type: "asked", at: Date.now(), text: message, ...(attached?.length && { attached }) };
     await store.append(spaceId, chat, [...started, asked]);
     const images: ChatImages = {
@@ -430,6 +433,19 @@ export async function renameChat(spaceRoot: string, chat: string, title: string)
   const store = chatStore();
   if ((await store.read(spaceId, chat)) === undefined) return false;
   await store.append(spaceId, chat, [{ type: "titled", at: Date.now(), title }]);
+  return true;
+}
+
+/** Closes the chat or reopens it, writing only a change. False when there is
+ * no such chat. */
+export async function closeChat(spaceRoot: string, chat: string, closed: boolean): Promise<boolean> {
+  const spaceId = registeredSpaceId(spaceRoot);
+  const store = chatStore();
+  const events = await store.read(spaceId, chat);
+  if (events === undefined) return false;
+  if ((chatClosedAt(events) !== undefined) !== closed) {
+    await store.append(spaceId, chat, [{ type: closed ? "closed" : "reopened", at: Date.now() }]);
+  }
   return true;
 }
 

@@ -7,6 +7,7 @@ import {
   type ChatAllowRequestBody,
   type ChatAllowResponse,
   type ChatAttachment,
+  type ChatCloseRequestBody,
   type ChatDeleteRequestBody,
   type ChatFileResponse,
   type ChatImageRequestBody,
@@ -64,6 +65,7 @@ import {
   ChatBusyError,
   ChatImageSaveError,
   chatNamed,
+  closeChat,
   deleteChat,
   keepChatFile,
   listChats,
@@ -522,6 +524,14 @@ export function mountAssistantRoutes(
       if (error instanceof PathAccessError) return c.text(error.message, error.status);
       throw error;
     }
+  });
+
+  app.post("/api/chats/close", async (c) => {
+    const body = (await c.req.json()) as Incoming<ChatCloseRequestBody>;
+    if (!isChatId(body.id) || typeof body.closed !== "boolean") {
+      return c.text("A chat is closed or reopened by id.", 400);
+    }
+    return (await closeChat(spaceRoot, body.id, body.closed)) ? c.body(null, 204) : c.text("No such chat", 404);
   });
 
   app.post("/api/chats/delete", async (c) => {

@@ -37,6 +37,7 @@ export type ChatEvent =
   | { type: "moved"; at: number; scope: string }
   | { type: "allowed" | "disallowed"; at: number; folder: string }
   | { type: "titled"; at: number; title: string; by?: "model" }
+  | { type: "closed" | "reopened"; at: number }
   | { type: "asked"; at: number; text: string; attached?: ChatAttachment[] }
   | ({ type: "answered"; at: number } & Pick<
       ChatResponse,
@@ -182,6 +183,9 @@ export function parseChatEvent(line: string): ChatEvent | undefined {
     case "allowed":
     case "disallowed":
       return typeof value.folder === "string" ? { type: value.type, at, folder: value.folder } : undefined;
+    case "closed":
+    case "reopened":
+      return { type: value.type, at };
     case "titled":
       if (typeof value.title !== "string") return undefined;
       return value.by === "model"
@@ -286,6 +290,16 @@ function firstLine(text: string): string {
 
 /** The folder whose chat it is, where it began or was last moved to: "" for
  * the space's own. */
+/** When the user last closed the chat, undefined while it's open. */
+export function chatClosedAt(events: readonly ChatEvent[]): number | undefined {
+  let closed: number | undefined;
+  for (const event of events) {
+    if (event.type === "closed") closed = event.at;
+    else if (event.type === "reopened") closed = undefined;
+  }
+  return closed;
+}
+
 export function chatScope(events: readonly ChatEvent[]): string {
   let scope = "";
   for (const event of events) if (event.type === "created" || event.type === "moved") scope = event.scope;
@@ -316,10 +330,13 @@ export function summarizeChat(id: string, events: readonly ChatEvent[]): ChatSum
   for (const event of events) {
     created ??= event.at;
     switch (event.type) {
+      // Closing is no activity: a reopened chat goes back where it was.
       case "created":
       case "moved":
       case "allowed":
       case "disallowed":
+      case "closed":
+      case "reopened":
         break;
       case "titled":
         if (event.by === "model") modelTitle = event.title;
@@ -335,6 +352,7 @@ export function summarizeChat(id: string, events: readonly ChatEvent[]): ChatSum
   }
   if (asked === undefined || created === undefined) return undefined;
   const allowed = chatAllowances(events).map((folder) => ({ folder }));
+  const closed = chatClosedAt(events);
   return {
     id,
     scope: chatScope(events),
@@ -342,6 +360,7 @@ export function summarizeChat(id: string, events: readonly ChatEvent[]): ChatSum
     created,
     updated,
     ...(allowed.length > 0 && { allowed }),
+    ...(closed !== undefined && { closed }),
   };
 }
 

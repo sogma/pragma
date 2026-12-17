@@ -20,6 +20,7 @@ import {
   chatImageStem,
   chatNamed,
   cleanTitle,
+  closeChat,
   deleteChat,
   keepChatFile,
   keepChatImage,
@@ -287,6 +288,34 @@ describe("a chat's title", () => {
     expect(cleanTitle("**Act two notes**")).toBe("Act two notes");
     expect(cleanTitle("  \n")).toBeUndefined();
     expect(cleanTitle("x".repeat(100))).toHaveLength(80);
+  });
+});
+
+describe("a closed chat", () => {
+  it("keeps when it was closed, writes only a change, and keeps its place in the list", async () => {
+    const root = space();
+    await runChatTurn(root, { chat: A, scope: "", message: "first" }, answering("A."), { title: untitled });
+    const updated = (await listChats(root))[0]?.updated;
+    expect(await closeChat(root, A, true)).toBe(true);
+    const [closed] = await listChats(root);
+    expect(closed?.closed).toBeGreaterThan(0);
+    // Closing is no activity, so a reopened chat goes back where it was.
+    expect(closed?.updated).toBe(updated);
+
+    expect(await closeChat(root, A, true)).toBe(true);
+    const events = (await chatStore().read(idOf(root), A)) ?? [];
+    expect(events.filter((event) => event.type === "closed")).toHaveLength(1);
+    expect(await closeChat(root, A, false)).toBe(true);
+    expect((await listChats(root))[0]?.closed).toBeUndefined();
+    expect(await closeChat(root, B, true)).toBe(false);
+  });
+
+  it("reopens once a turn is sent in it", async () => {
+    const root = space();
+    await runChatTurn(root, { chat: A, scope: "", message: "first" }, answering("A."), { title: untitled });
+    await closeChat(root, A, true);
+    await runChatTurn(root, { chat: A, scope: "", message: "again" }, answering("B."), { title: untitled });
+    expect((await listChats(root))[0]?.closed).toBeUndefined();
   });
 });
 

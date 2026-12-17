@@ -2004,6 +2004,8 @@ export interface ChatSummary {
   updated: number;
   formerScope?: string;
   allowed?: ChatAllowance[];
+  /** When the user closed it, absent while it's open. */
+  closed?: number;
 }
 
 /** A folder a chat may change besides its scope's, the folders in it
@@ -2150,6 +2152,12 @@ export interface ChatNamedResponse {
 export interface ChatRenameRequestBody {
   id: string;
   title: string;
+}
+
+/** Closes a chat, or reopens it with `closed: false`. */
+export interface ChatCloseRequestBody {
+  id: string;
+  closed: boolean;
 }
 
 export interface ChatDeleteRequestBody {

@@ -18,7 +18,12 @@ function summary(id: string, title: string, scope: string, hoursAgo = 0): ChatSu
 function shown(chats: ChatSummary[]) {
   const list = createChatList();
   list.setChats(chats);
-  const chat = { open: vi.fn(async () => {}), start: vi.fn(), refresh: vi.fn(async () => {}) };
+  const chat = {
+    open: vi.fn(async () => {}),
+    start: vi.fn(),
+    refresh: vi.fn(async () => {}),
+    close: vi.fn(async () => {}),
+  };
   const contextMenu = { open: vi.fn() };
   const commands = createCommands();
   // As the sidebar does: showing the view runs its onShow.
@@ -46,6 +51,11 @@ const row = (title: string) =>
   [...document.querySelectorAll<HTMLElement>(".threads-row")].find(
     (each) => each.querySelector(".threads-row-title")?.textContent === title,
   ) as HTMLElement;
+const opener = (title: string) => row(title).querySelector(".threads-row-open") as HTMLButtonElement;
+const action = (title: string) => row(title).querySelector(".threads-row-action") as HTMLButtonElement;
+const closedTitles = () =>
+  [...document.querySelectorAll(".threads-closed .threads-row-title")].map((title) => title.textContent);
+const closedSection = () => document.querySelector(".stack-section") as HTMLElement;
 const button = (label: string) => document.querySelector(`[aria-label="${label}"]`) as HTMLButtonElement;
 const search = () => document.querySelector(".threads-search") as HTMLInputElement;
 
@@ -116,7 +126,7 @@ describe("the Threads view", () => {
     list.markUnread("a2");
 
     expect(row("Cold open").classList.contains("is-showing")).toBe(true);
-    expect(row("Cold open").getAttribute("aria-current")).toBe("true");
+    expect(opener("Cold open").getAttribute("aria-current")).toBe("true");
     expect(row("Loglines").querySelector(".threads-row-unread")?.getAttribute("aria-label")).toBe("Unread reply");
     expect(statuses.at(-1)).toEqual({ badge: { text: "1", tone: "count" }, detail: "1 unread thread" });
 
@@ -141,7 +151,7 @@ describe("the Threads view", () => {
   it("shows a row's thread in the assistant, and opens the Threads list's row menu on a right-click", () => {
     const kept = summary("a1", "Cold open", "projects/a");
     const { chat, contextMenu } = shown([kept]);
-    row("Cold open").click();
+    opener("Cold open").click();
     expect(chat.open).toHaveBeenCalledWith({ id: "a1", scope: "projects/a" });
 
     row("Cold open").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 5 }));
@@ -194,15 +204,93 @@ describe("the Threads view", () => {
 
   it("says so while the space keeps no threads", () => {
     shown([]);
-    expect(document.querySelector(".threads-list")?.hasAttribute("hidden")).toBe(true);
-    expect(document.querySelector(".sidebar-panel-empty")?.textContent).toBe("No threads yet");
+    expect(document.querySelector(".threads-list .sidebar-panel-empty")?.textContent).toBe("No threads yet");
+    expect(document.querySelector(".threads-closed-empty")?.textContent).toBe("No closed threads");
   });
 
   it("keeps the keys on a row as the list redraws", () => {
     const { list } = shown([summary("a1", "Cold open", "projects/a", 1), summary("a2", "Loglines", "projects/a", 2)]);
-    row("Loglines").focus();
+    opener("Loglines").focus();
     list.markUnread("a1");
-    expect(document.activeElement).toBe(row("Loglines"));
+    expect(document.activeElement).toBe(opener("Loglines"));
+  });
+
+  it("lists a closed thread under Closed, out of its context, the most recently closed first", () => {
+    shown([
+      summary("a1", "Cold open", "projects/a", 1),
+      { ...summary("a2", "Loglines", "projects/a", 2), closed: Date.now() - 3 * HOUR },
+      { ...summary("b1", "Post", "projects/b", 5), closed: Date.now() - HOUR },
+    ]);
+    expect(groups()).toEqual([["a", ["Cold open"]]]);
+    expect(closedTitles()).toEqual(["Post", "Loglines"]);
+    expect(closedSection().querySelector(".stack-section-count")?.textContent).toBe("2");
+    // Out of its context, a closed row leads with that context's icon.
+    const context = row("Post").querySelector<HTMLElement>(".threads-row-context");
+    expect([context?.dataset.entryIcon, context?.dataset.tooltip]).toEqual(["folder", "b"]);
+    expect(row("Cold open").querySelector(".threads-row-context")).toBeNull();
+  });
+
+  it("closes a thread from its row's button, and reopens a closed one from its own", () => {
+    const open = summary("a1", "Cold open", "projects/a", 1);
+    const closed = { ...summary("a2", "Loglines", "projects/a", 2), closed: Date.now() };
+    const { chat } = shown([open, closed]);
+    expect(action("Cold open").getAttribute("aria-label")).toBe("Close thread");
+    action("Cold open").click();
+    expect(chat.close).toHaveBeenCalledWith(open, true);
+    // Its own button, beside the row's, never a click on the row.
+    expect(chat.open).not.toHaveBeenCalled();
+
+    expect(action("Loglines").getAttribute("aria-label")).toBe("Reopen thread");
+    action("Loglines").click();
+    expect(chat.close).toHaveBeenLastCalledWith(closed, false);
+  });
+
+  it("closes a thread carried onto Closed, and reopens one carried back onto the list", () => {
+    const open = summary("a1", "Cold open", "projects/a", 1);
+    const closed = { ...summary("a2", "Loglines", "projects/a", 2), closed: Date.now() };
+    const { chat } = shown([open, closed]);
+    const list = document.querySelector(".threads-list") as HTMLElement;
+    const over = (target: HTMLElement) => {
+      const event = new Event("dragover", { bubbles: true, cancelable: true });
+      target.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+
+    opener("Cold open").dispatchEvent(new Event("dragstart", { bubbles: true }));
+    // An open thread goes nowhere on the list it is already in.
+    expect(over(list)).toBe(false);
+    expect(over(closedSection())).toBe(true);
+    expect(closedSection().classList.contains("drag-over")).toBe(true);
+    closedSection().dispatchEvent(new Event("drop", { bubbles: true, cancelable: true }));
+    expect(chat.close).toHaveBeenCalledWith(open, true);
+    expect(closedSection().classList.contains("drag-over")).toBe(false);
+    opener("Cold open").dispatchEvent(new Event("dragend", { bubbles: true }));
+
+    opener("Loglines").dispatchEvent(new Event("dragstart", { bubbles: true }));
+    expect(over(closedSection())).toBe(false);
+    expect(over(list)).toBe(true);
+    list.dispatchEvent(new Event("drop", { bubbles: true, cancelable: true }));
+    expect(chat.close).toHaveBeenLastCalledWith(closed, false);
+  });
+
+  it("searches closed threads too, and says when only they match", () => {
+    shown([
+      summary("a1", "Cold open", "projects/a", 1),
+      { ...summary("a2", "Storm prompts", "projects/a", 2), closed: Date.now() },
+    ]);
+    type("storm");
+    expect(groups()).toEqual([]);
+    expect(document.querySelector(".threads-list .sidebar-panel-empty")?.textContent).toBe("No open threads match");
+    expect(closedTitles()).toEqual(["Storm prompts"]);
+
+    type("cold");
+    expect(groups()).toEqual([["a", ["Cold open"]]]);
+    expect(document.querySelector(".threads-closed-empty")?.textContent).toBe("No closed threads match");
+  });
+
+  it("says when every thread is closed", () => {
+    shown([{ ...summary("a1", "Cold open", "projects/a", 1), closed: Date.now() }]);
+    expect(document.querySelector(".threads-list .sidebar-panel-empty")?.textContent).toBe("No open threads");
   });
 
   it("reads the threads again each time it shows", () => {
