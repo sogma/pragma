@@ -5405,6 +5405,7 @@ describe("API contract — toolkits", () => {
       path.join(root, "songs", "_properties.json"),
       JSON.stringify({ types: { status: { type: "select", options: ["final"] } } }),
     );
+    await writeFile(path.join(root, "songs", "cover.canvas.html"), "");
     await writeFile(
       path.join(root, "songs", "tools", "lyrics.class.html"),
       serializeClassFile({
@@ -5647,6 +5648,21 @@ describe("API contract — toolkits", () => {
     });
     expect(await read("songs/chico/lyrics/sun.md")).toMatchObject({
       fields: [
+        { id: "rating", type: "score", label: "rating" },
+        { id: "status", type: "select", label: "status", options: ["final"] },
+      ],
+      context: "songs",
+      typedIn: { rating: "", status: "songs" },
+    });
+  });
+
+  it("types a Canvas's metadata keys by its contexts' types", async () => {
+    const read = await (
+      await fetch(`${testServer.baseUrl}/api/file?path=${encodeURIComponent("songs/cover.canvas.html")}`)
+    ).json();
+    expect(read).toMatchObject({
+      kind: "canvas",
+      propertyTypes: [
         { id: "rating", type: "score", label: "rating" },
         { id: "status", type: "select", label: "status", options: ["final"] },
       ],

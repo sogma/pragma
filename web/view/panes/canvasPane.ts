@@ -1,6 +1,7 @@
 // A canvas's tab (docs/protocol.md's "Canvases"): the canvas on a plain
 // stage, panned and zoomed as a Flow's graph is, its layers and its size
-// settings in the inspector's Layers tab and its facts in Info.
+// settings in the inspector's Layers tab, its metadata in Properties and its
+// facts in Info.
 //
 // The stage draws the parsed canvas with the file's own stylesheet and each
 // layer's derived style, built here, never by mounting the file's bytes, so a
@@ -42,7 +43,12 @@ import { isDefaultLevels } from "../../../src/protocol/levels.ts";
 import { type LutRead, readLutFile } from "../../../src/protocol/lutFile.ts";
 import { basenameOf, dirnameOf, formatRootedPath, parseRootedPath } from "../../../src/protocol/rootedPath.ts";
 import type { SizePreset } from "../../../src/protocol/sizePresets.ts";
-import { fontMediaTypeForPath, imageMediaTypeForPath, isLutFile } from "../../../src/protocol/types.ts";
+import {
+  fontMediaTypeForPath,
+  imageMediaTypeForPath,
+  isLutFile,
+  type MetadataEntry,
+} from "../../../src/protocol/types.ts";
 import {
   type CanvasFontsResponse,
   type CanvasImagesResponse,
@@ -142,6 +148,7 @@ import type { SaveQueue } from "../../services/saveQueue.ts";
 import { lastCanvasSize } from "../../services/settings.ts";
 import type { Tabs } from "../../services/tabs.ts";
 import { openTreePicker } from "../../services/treePicker.ts";
+import type { MetadataProperties, MetadataTypes } from "../metadataProperties.ts";
 
 type CanvasFormat = typeof import("../../../src/protocol/canvasFile.ts");
 let formatModule: Promise<CanvasFormat> | undefined;
@@ -432,6 +439,8 @@ export interface CanvasPaneDeps {
   canvasMode(context: string): ContextCanvasMode;
   /** Manage Presets: the Presets section, opened at Sizes. */
   managePresets(): void;
+  /** The Properties tab's section, a new one for each pane. */
+  metadataProperties(): MetadataProperties;
 }
 
 export interface CanvasPane extends EditorPane {
@@ -470,12 +479,13 @@ export interface CanvasPaneWiring {
   contextMenu: PickerMenus;
   tabs(): Pick<Tabs, "openSpacePath">;
   commandContext(): CommandContext;
+  metadataProperties(): MetadataProperties;
 }
 
 export function canvasPane(
   commands: Pick<CommandRegistry, "register" | "run">,
   menus: Pick<MenuRegistry, "register">,
-  { keybindings, saveQueue, dialog, contextMenu, tabs, commandContext }: CanvasPaneWiring,
+  { keybindings, saveQueue, dialog, contextMenu, tabs, commandContext, metadataProperties }: CanvasPaneWiring,
 ): EditorPaneDescriptor {
   const canvasOf = (pane: EditorPane | undefined) => (isCanvasPane(pane) ? pane : undefined);
   const keyEdits: { id: string; label: string; edit: CanvasKeyEdit; keys: string[] }[] = [
@@ -581,6 +591,7 @@ export function canvasPane(
         lastSize: lastCanvasSize,
         canvasMode: contextCanvasMode,
         managePresets: () => void commands.run(MANAGE_PRESETS, commandContext(), { kind: "sizes" }),
+        metadataProperties,
       }),
   };
 }
@@ -668,6 +679,9 @@ export function createCanvasPane(
   let origin = { x: 0, y: 0 };
   const history = createEditHistory<ShownEdit>();
   const shownNow = (): ShownEdit => ({ selected, showingCanvas, origin });
+  const properties = deps.metadataProperties();
+  // The types the open canvas's context gives its metadata's keys.
+  let types: MetadataTypes | undefined;
 
   // ---- The stage ----
 
@@ -1698,7 +1712,9 @@ export function createCanvasPane(
   }
   let drawnEditable = false;
   const offLibraries = onLibraryRows(() => {
-    if (parsed && canEdit() !== drawnEditable) draw();
+    if (!parsed || canEdit() === drawnEditable) return;
+    draw();
+    showProperties();
   });
 
   // A blank file is a canvas whose size isn't written yet: it shows the last
@@ -1757,6 +1773,40 @@ export function createCanvasPane(
       group.announce(`A canvas stops at ${MAX_CANVAS_SIDE} pixels a side, so its picture leaves out the rest.`);
   }
 
+  // A property edit saves at once and takes no Undo step, so Undo and Redo
+  // change only the picture. It leaves the layers and the stage alone, as
+  // the description field saves on every key.
+  function setMetadata(metadata: MetadataEntry[]): void {
+    stopTyping();
+    if (!format || !parsed || !path || !canEdit()) return;
+    const blank = isBlank();
+    const content = format.writeCanvasMetadata(parsed, metadata, path);
+    const read = format.parseCanvasFile(content);
+    if (!read || read.readOnly !== undefined) return;
+    parsed = read;
+    save(path, content);
+    history.replaced(content);
+    if (blank) draw();
+  }
+
+  function showProperties(): void {
+    if (!parsed || !path) {
+      properties.clear();
+      return;
+    }
+    properties.show(path, parsed.metadata, { onChange: canEdit() ? setMetadata : undefined, types });
+  }
+
+  // A step's text holds the properties it was recorded with, which a
+  // property edit since then must outlast.
+  function withMetadataNow(text: string): string {
+    if (!format || !path || !parsed) return text;
+    const read = shownCanvas(format.parseCanvasFile(text));
+    if (!read || read.readOnly !== undefined) return text;
+    if (JSON.stringify(read.metadata) === JSON.stringify(parsed.metadata)) return text;
+    return format.writeCanvasMetadata(read, parsed.metadata, path);
+  }
+
   // Keeps the layers where they are on screen as every one moves by `shift`.
   function panBy(shift: { x: number; y: number }): void {
     origin = { x: origin.x + shift.x, y: origin.y + shift.y };
@@ -1770,14 +1820,16 @@ export function createCanvasPane(
   // the canvas showed then: the selection, or Canvas settings.
   function restore(step: EditStep<ShownEdit>): void {
     if (!format || !path) return;
-    const read = format.parseCanvasFile(step.text);
+    const text = withMetadataNow(step.text);
+    const read = format.parseCanvasFile(text);
     if (!read) return;
     const was = layers;
     adopt(read);
     layers = [...read.layers];
     carryFolds(was, layers);
     renaming = undefined;
-    save(path, step.text);
+    save(path, text);
+    if (text !== step.text) history.replaced(text);
     const shown = step.view;
     if (shown.origin.x !== origin.x || shown.origin.y !== origin.y) {
       panBy({ x: shown.origin.x - origin.x, y: shown.origin.y - origin.y });
@@ -4182,11 +4234,14 @@ export function createCanvasPane(
 
   // A blank file shows the last size made, in the mode its context's
   // canvases were last switched to.
-  function adopt(read: ParsedCanvas | undefined): void {
-    parsed = read;
-    if (!isBlank()) return;
+  function shownCanvas(read: ParsedCanvas | undefined): ParsedCanvas | undefined {
+    if (!read || read.source !== undefined || read.readOnly !== undefined) return read;
     const infinite = deps.canvasMode(context).mode.get() === "infinite";
-    parsed = { ...(read as ParsedCanvas), ...deps.lastSize.get(), ...(infinite ? { infinite: true } : {}) };
+    return { ...read, ...deps.lastSize.get(), ...(infinite ? { infinite: true } : {}) };
+  }
+
+  function adopt(read: ParsedCanvas | undefined): void {
+    parsed = shownCanvas(read);
   }
 
   function show(file: CanvasFileResponse, loaded: CanvasFormat): void {
@@ -4198,6 +4253,7 @@ export function createCanvasPane(
     images = file.images;
     fonts = file.fonts;
     luts = file.luts;
+    types = { fields: file.propertyTypes, context: file.context, typedIn: file.typedIn };
     // An edit still queued, or held by a failed save or a conflict, is newer
     // than the fetch: drawing the fetch would build the next change on a copy
     // the queue is about to overwrite. Only the fetch's own text takes its
@@ -4222,6 +4278,7 @@ export function createCanvasPane(
       fitted = true;
     }
     draw();
+    showProperties();
     if (fitted) fitCanvas();
     if (opened && isBlank()) showCanvasSettings(false);
     if (layerNodes(layers).some(({ layer }) => layer.kind === "text" && layer.fontFamily)) void listFamilies();
@@ -4233,6 +4290,7 @@ export function createCanvasPane(
     element,
     inspector: info.section,
     layers: layersPart,
+    properties: properties.section,
     async setInput(tab: Tab, ctx: OpenContext, prefetched?: FileResponse) {
       if (tab.kind !== "canvas") return;
       const load = ++loads;
@@ -4269,6 +4327,8 @@ export function createCanvasPane(
       lutStage.draw([]);
       notice.hidden = true;
       hint.hidden = true;
+      types = undefined;
+      properties.clear();
       draw();
     },
     title: () => parsed?.name || undefined,

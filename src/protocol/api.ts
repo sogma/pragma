@@ -1090,6 +1090,11 @@ export interface CanvasFileResponse {
   // Its `<title>`, its display title.
   name?: string;
   content: string;
+  // The types its context gives its metadata's keys, and the contexts, as
+  // a Flow read's are.
+  propertyTypes?: TableColumn[];
+  context?: string;
+  typedIn?: Record<string, string>;
   images: Record<string, CanvasLayerImage>;
   fonts: Record<string, CanvasLayerFont>;
   luts: Record<string, CanvasLayerLut>;

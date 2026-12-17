@@ -25,6 +25,7 @@ import { FILE_CHIP_MENU } from "../../../../web/lib/fileChip.ts";
 import { createDialogService, type DialogService } from "../../../../web/services/dialog.ts";
 import { type CanvasPane, type CanvasPaneDeps, createCanvasPane } from "../../../../web/view/panes/canvasPane.ts";
 import { flatTags, withoutIds } from "../../../support/canvasLayout.ts";
+import { testMetadataProperties } from "../../support/metadataProperties.ts";
 
 // A canvas from before ids, so a check compares what a save wrote: the
 // tests of ids read them from the file saved.
@@ -162,6 +163,7 @@ function setup(
     },
     canvasMode: vi.fn(() => canvasMode),
     managePresets: vi.fn(),
+    metadataProperties: testMetadataProperties(),
   } satisfies CanvasPaneDeps;
   const group = {
     element: document.createElement("div"),
@@ -3825,5 +3827,102 @@ describe("layer thumbnails", () => {
       [true, "25%", "25%", "50%", "50%"],
       [false, "", "", "", ""],
     ]);
+  });
+});
+
+describe("a canvas's properties", () => {
+  const DESCRIPTION = { key: "description", values: ["Summer poster"] };
+  const withProperties = newCanvasHtml(
+    { width: 4, height: 4, layers: [TOP, UNDER], metadata: [DESCRIPTION, { key: "tags", values: ["studio"] }] },
+    PATH,
+  );
+  const lastWrite = (deps: { scheduleSave: Mock }) => deps.scheduleSave.mock.calls.at(-1)?.[1] as string;
+  const describeAs = (pane: CanvasPane, text: string) => {
+    const field = pane.properties?.querySelector<HTMLTextAreaElement>('[data-key="description"] textarea');
+    if (!field) throw new Error("no description field");
+    field.value = text;
+    field.dispatchEvent(new Event("input"));
+  };
+
+  it("shows its metadata in the Properties tab, and an edit there rewrites that block alone, as no step", async () => {
+    const { open, pane, deps } = setup(withProperties, BOTH);
+    await open();
+    const keys = [...(pane.properties?.querySelectorAll<HTMLElement>(".property-editor-row") ?? [])].map(
+      (row) => row.dataset.key,
+    );
+    expect(keys).toEqual(["description", "tags"]);
+
+    describeAs(pane, "Winter poster");
+    expect(lastWrite(deps)).toBe(withProperties.replace("<dd>Summer poster</dd>", "<dd>Winter poster</dd>"));
+    pressRow(pane, 0);
+    expect(pane.canKeyEdit("undo")).toBe(false);
+  });
+
+  it("keeps a property edit through Undo and Redo of the layer edits around it", async () => {
+    const { open, pane, deps } = setup(withProperties, BOTH);
+    await open();
+    const read = () => parseCanvasFile(lastWrite(deps));
+    const names = () => read()?.layers.map((each) => each.name);
+    const description = () => read()?.metadata.find((entry) => entry.key === "description")?.values;
+
+    pressRow(pane, 0);
+    pane.keyEdit("delete");
+    describeAs(pane, "Winter poster");
+    pressRow(pane, 0);
+    pane.keyEdit("delete");
+    expect(names()).toEqual([]);
+
+    pane.keyEdit("undo");
+    pane.keyEdit("undo");
+    expect(names()).toEqual(["Top", "Under"]);
+    expect(description()).toEqual(["Winter poster"]);
+    pane.keyEdit("redo");
+    expect(names()).toEqual(["Under"]);
+    expect(description()).toEqual(["Winter poster"]);
+  });
+
+  it("draws each key as its context types it", async () => {
+    const rated = newCanvasHtml(
+      { width: 4, height: 4, layers: [], metadata: [{ key: "rating", values: ["4"] }] },
+      PATH,
+    );
+    const { pane, deps } = setup(rated);
+    deps.loadFile.mockResolvedValue({
+      ...canvasFile(rated, {}),
+      propertyTypes: [{ id: "rating", type: "score", label: "rating" }],
+      context: "",
+      typedIn: { rating: "" },
+    });
+    await pane.setInput({ kind: "canvas", path: PATH }, { isCurrent: () => true });
+    const row = pane.properties?.querySelector('[data-key="rating"]');
+    await vi.waitFor(() => expect(row?.querySelectorAll(".score-mark[data-lit]")).toHaveLength(4));
+  });
+
+  it("writes a blank canvas whole, at the size it shows, on its first property", async () => {
+    const { open, pane, deps } = setup("", {}, { width: 300, height: 200 });
+    await open();
+    expect(pane.properties?.hasAttribute("data-empty")).toBe(true);
+    pane.properties?.querySelector<HTMLButtonElement>(".data-table-add-row")?.click();
+    const written = parseCanvasFile(lastWrite(deps));
+    expect(written?.source).toBeDefined();
+    expect([written?.width, written?.height]).toEqual([300, 200]);
+    expect(written?.metadata.map((entry) => entry.key)).toEqual(["property"]);
+  });
+
+  it("shows a read-only canvas's properties with nothing to edit", async () => {
+    const newer = withProperties.replace('data-format-version="1.0"', 'data-format-version="9.0"');
+    const { open, pane } = setup(newer, BOTH);
+    await open();
+    expect(pane.canEdit()).toBe(false);
+    expect(pane.properties?.querySelector("input, textarea")).toBeNull();
+    expect(pane.properties?.textContent).toContain("Summer poster");
+  });
+
+  it("hides the properties once the pane is cleared", async () => {
+    const { open, pane } = setup(withProperties, BOTH);
+    await open();
+    expect(pane.properties?.hidden).toBe(false);
+    pane.clearInput();
+    expect(pane.properties?.hidden).toBe(true);
   });
 });

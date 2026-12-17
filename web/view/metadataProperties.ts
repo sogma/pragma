@@ -1,4 +1,4 @@
-// The Properties tab of a Table, Flow or Class: its whole metadata
+// The Properties tab of a Table, Flow, Class or Canvas: its whole metadata
 // block, description included, edited as a note's frontmatter is
 // (docs/protocol.md's Metadata section). Its keys take their context's
 // types, set from a key's menu.

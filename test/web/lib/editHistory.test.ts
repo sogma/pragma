@@ -72,6 +72,18 @@ describe("an edit history", () => {
     expect(edits.canUndo()).toBe(false);
   });
 
+  it("carries on from a text replaced outside its steps", () => {
+    const edits = opened("a");
+    press();
+    edits.changed(step("a"), step("b"));
+    edits.replaced("b, retitled");
+    press();
+    edits.changed(step("b, retitled"), step("c"));
+    expect(edits.undo("")?.text).toBe("b, retitled");
+    expect(edits.undo("")?.text).toBe("a");
+    expect(edits.redo("")?.text).toBe("b, retitled");
+  });
+
   it("starts over at a change from a text it never recorded", () => {
     const edits = opened("a");
     press();

@@ -33,6 +33,9 @@ export interface EditHistory<T> {
   closed(): void;
   /** After every change the user made: the file and view before it, and after. */
   changed(before: EditStep<T>, after: EditStep<T>): void;
+  /** The file was changed by an edit that takes no step: the text it holds
+   * now, which the next change starts from without starting over. */
+  replaced(text: string): void;
   canUndo(): boolean;
   canRedo(): boolean;
   /** The step to restore, or undefined when there is none. `now` is what
@@ -97,6 +100,9 @@ export function createEditHistory<T>(): EditHistory<T> {
         track.open = false;
       }
       track.current = after;
+    },
+    replaced(text) {
+      if (track) track.current = { ...track.current, text };
     },
     canUndo: () => (track?.undo.length ?? 0) > 0,
     canRedo: () => (track?.redo.length ?? 0) > 0,

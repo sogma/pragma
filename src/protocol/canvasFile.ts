@@ -411,6 +411,8 @@ export interface ParsedCanvas extends CanvasFile {
     fonts?: { start: number; end: number };
     /** The adjustments' `<svg data-role="filters">`. */
     filters?: { start: number; end: number };
+    /** The `<dl data-role="metadata">`. */
+    metadata?: { start: number; end: number };
     /** Where the layer list's element ends. */
     listEnd: number;
     headEnd?: number;
@@ -469,6 +471,8 @@ export function parseCanvasFile(html: string): ParsedCanvas | undefined {
   const read = readList(html, list, { problems, undrawn, sources });
   const svg = root.querySelector('svg[data-role="filters"]');
   const filters = written(html, svg) ? svg : undefined;
+  const dl = root.querySelector("dl[data-role=metadata]");
+  const metadataList = written(html, dl) ? dl : undefined;
 
   return {
     version,
@@ -488,6 +492,7 @@ export function parseCanvasFile(html: string): ParsedCanvas | undefined {
       style: style && { start: style.range[0], end: style.range[1] },
       fonts: fonts && { start: fonts.range[0], end: fonts.range[1] },
       filters: filters && { start: filters.range[0], end: filters.range[1] },
+      metadata: metadataList && { start: metadataList.range[0], end: metadataList.range[1] },
       listEnd: list.range[1],
       headEnd:
         head && (closingTagStart(html, readStartTag(html, head.range[0]).end, head.range[1], "head") ?? head.range[1]),
@@ -1673,6 +1678,29 @@ export function writeCanvas(parsed: ParsedCanvas, edit: CanvasEdit, canvasPath: 
   edits.push(...facesEdits(html, source, fontFaces(edit.layers, canvasPath)));
   edits.push(...filtersEdits(html, source, canvasFilters(edit.layers)));
   return applyEdits(html, edits);
+}
+
+/** The file with `metadata` in its metadata block, every other byte as
+ * written: in place of the block it has, else just before the layer list. A
+ * blank file is written whole. Throws for a canvas read read-only. */
+export function writeCanvasMetadata(
+  parsed: ParsedCanvas,
+  metadata: readonly MetadataEntry[],
+  canvasPath: string,
+): string {
+  if (parsed.readOnly) throw new Error(`This canvas is read-only: ${parsed.readOnly}`);
+  const { source, html } = parsed;
+  if (!source) {
+    const { name, width, height, ppi, layers } = parsed;
+    return newCanvasHtml(
+      { name, metadata, width, height, ppi, infinite: parsed.infinite === true, layers },
+      canvasPath,
+    );
+  }
+  const block = metadataBlock(metadata).trimStart();
+  if (source.metadata) return applyEdits(html, [{ ...source.metadata, text: block }]);
+  const at = source.list.tag.start;
+  return applyEdits(html, [{ start: at, end: at, text: `${block}\n\n${lineIndent(html, at)}` }]);
 }
 
 // What puts `filters` after the layer list in place of the filters the file

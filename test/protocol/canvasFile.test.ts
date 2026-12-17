@@ -25,6 +25,7 @@ import {
   textName,
   textStyle,
   withInlinedFiles,
+  writeCanvasMetadata,
   newCanvasHtml as writeNewCanvas,
 } from "../../src/protocol/canvasFile.ts";
 import { flatTags, withoutIds } from "../support/canvasLayout.ts";
@@ -1792,3 +1793,67 @@ function lineDiff(before: string, after: string): [string, string][] {
   expect(a.length).toBe(b.length);
   return a.flatMap((line, i) => (line === b[i] ? [] : [[line, b[i]] as [string, string]]));
 }
+
+describe("a canvas's metadata", () => {
+  const DESCRIPTION = { key: "description", values: ["Summer poster"] };
+
+  it("puts new metadata in place of the block, every other byte as written", () => {
+    const written = flatTags(newCanvasHtml({ width: 4, height: 4, layers: [BEACH], metadata: [DESCRIPTION] }, PATH));
+    const parsed = parseCanvasFile(written);
+    if (!parsed) throw new Error("not a canvas");
+    const tags = { key: "tags", values: ["studio", "summer"] };
+    const changed = writeCanvasMetadata(parsed, [DESCRIPTION, tags], PATH);
+    expect(changed).toBe(
+      written.replace(
+        "<dd>Summer poster</dd>\n",
+        "<dd>Summer poster</dd>\n    <dt>tags</dt><dd>studio</dd><dd>summer</dd>\n",
+      ),
+    );
+    expect(parseCanvasFile(changed)?.metadata).toEqual([DESCRIPTION, tags]);
+    expect(writeCanvasMetadata(parsed, [], PATH)).toBe(
+      written.replace("    <dt>description</dt><dd>Summer poster</dd>\n", ""),
+    );
+  });
+
+  it("adds the block just before the layer list of a canvas with none", () => {
+    const bare = [
+      "<!DOCTYPE html>",
+      '<html data-format="canvas" data-format-version="1.0">',
+      "<body>",
+      '  <ol data-role="layers" data-width="4" data-height="4">',
+      '    <li data-name="Background" data-src="generated/beach-04.png"></li>',
+      "  </ol>",
+      "</body>",
+      "</html>",
+      "",
+    ].join("\n");
+    const parsed = parseCanvasFile(bare);
+    if (!parsed) throw new Error("not a canvas");
+    expect(writeCanvasMetadata(parsed, [DESCRIPTION], PATH)).toBe(
+      bare.replace(
+        "<body>\n",
+        '<body>\n  <dl data-role="metadata">\n    <dt>description</dt><dd>Summer poster</dd>\n  </dl>\n\n',
+      ),
+    );
+  });
+
+  it("writes a blank canvas whole, at the size and extent it was read with", () => {
+    const blank = parseCanvasFile("");
+    if (!blank) throw new Error("not a canvas");
+    const written = parseCanvasFile(
+      writeCanvasMetadata({ ...blank, width: 300, height: 200, infinite: true }, [DESCRIPTION], PATH),
+    );
+    expect(written).toMatchObject({ width: 300, height: 200, infinite: true, metadata: [DESCRIPTION], layers: [] });
+  });
+
+  it("refuses a canvas read read-only", () => {
+    const parsed = parseCanvasFile(
+      newCanvasHtml({ width: 4, height: 4, layers: [] }, PATH).replace(
+        'data-format-version="1.0"',
+        'data-format-version="9.0"',
+      ),
+    );
+    if (!parsed) throw new Error("not a canvas");
+    expect(() => writeCanvasMetadata(parsed, [DESCRIPTION], PATH)).toThrow(/read-only/);
+  });
+});
