@@ -192,6 +192,11 @@
   mask: var(--icon-adjustment) center / contain no-repeat;
 }
 
+/* A LUT wears the cube, as a .cube file does in the tree and the Looks menus. */
+.canvas-layer-adjustment-glyph.lut {
+  mask-image: var(--icon-cube);
+}
+
 .canvas-layer-thumb.text {
   font-size: var(--ui-font-size);
   line-height: 1;

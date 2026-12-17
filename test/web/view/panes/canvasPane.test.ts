@@ -1907,6 +1907,14 @@ describe("LUT layers", () => {
     }
   }
 
+  it("marks a LUT layer's row with the cube, and a filter layer's with the adjustment glyph", async () => {
+    const saturation: CanvasAdjustmentLayer = { ...FILM, name: "Saturation", filter: "saturate", amount: 150 };
+    const { open, pane } = setup(newCanvasHtml({ width: 4, height: 4, layers: [FILM, saturation, TOP] }, PATH), BOTH);
+    await open();
+    const glyphs = [...(pane.layers?.querySelectorAll(".canvas-layer-adjustment-glyph") ?? [])];
+    expect(glyphs.map((glyph) => glyph.classList.contains("lut"))).toEqual([true, false]);
+  });
+
   it("adds one from + › Adjustment › LUT naming no look, which changes nothing", async () => {
     const { open, pane, deps, rows, saved, stage } = setup(
       newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH),

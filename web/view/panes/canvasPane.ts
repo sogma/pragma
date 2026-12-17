@@ -2062,7 +2062,7 @@ export function createCanvasPane(
     if (layer.kind === "adjustment") {
       const thumb = el("span", "canvas-layer-thumb adjustment");
       const canvas = miniature();
-      canvas.append(el("span", "canvas-layer-adjustment-glyph"));
+      canvas.append(el("span", `canvas-layer-adjustment-glyph${layer.filter === "lut" ? " lut" : ""}`));
       thumb.append(canvas);
       return thumb;
     }
