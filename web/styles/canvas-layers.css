@@ -204,6 +204,12 @@
   mask-image: var(--icon-curves);
 }
 
+.canvas-layer-part-glyph.solid-color {
+  mask: none;
+  border-radius: var(--control-radius);
+  box-shadow: inset 0 0 0 1px var(--swatch-ring);
+}
+
 .canvas-layer-thumb.text {
   font-size: var(--ui-font-size);
   line-height: 1;

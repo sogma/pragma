@@ -77,6 +77,11 @@
   cursor: pointer;
 }
 
+.canvas-field > .canvas-text-swatch {
+  justify-self: start;
+  width: 28px;
+}
+
 .canvas-text-swatch-fill {
   width: 16px;
   height: 16px;

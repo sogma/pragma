@@ -925,7 +925,7 @@ describe("an adjustment layer", () => {
       );
     }
     expect(refused('<li data-kind="adjustment" data-name="A"></li>')).toBe(
-      'Layer "A" sets no filter, LUT, curves or levels.',
+      'Layer "A" sets no filter, LUT, curves, levels or solid color.',
     );
     expect(refused('<li data-kind="adjustment" data-name="A" data-filter="invert(1)" data-x="4"></li>')).toBe(
       'Layer "A" uses data-x, which this version of Pragma can\'t draw.',
@@ -1028,7 +1028,7 @@ describe("an adjustment layer", () => {
     }
     expect(
       read('<li data-kind="adjustment" data-name="A" data-filter="invert(1)" data-lut="panchromatic"></li>')?.readOnly,
-    ).toBe('Layer "A" sets more than one of data-filter, data-lut, data-curves and data-levels.');
+    ).toBe('Layer "A" sets more than one of data-filter, data-lut, data-curves, data-levels and data-solid-color.');
   });
 
   it("swaps data-filter for data-lut when a filter becomes a LUT, the look's filter written beside", () => {
@@ -1158,6 +1158,35 @@ describe("an adjustment layer", () => {
     for (const other of ['data-filter="invert(1)"', 'data-lut=""']) {
       expect(read(`data-curves="${POINTS}" ${other}`)?.readOnly).toContain('Layer "A" sets more than one');
     }
+  });
+
+  it("keeps solid colors separate by blend mode and from a layer's own color when edited", () => {
+    const look = { filter: "solid-color", color: "#3366cc" } as const;
+    const solid: CanvasAdjustmentLayer = { kind: "adjustment", name: "Blue", opacity: 1, ...look };
+    const image = { ...BEACH, adjustments: [look, { ...look, color: "#ffffff", hidden: true }] };
+    const canvas = made([solid, { ...solid, blend: "screen" }, image]);
+    expect(canvas.layers[0]).toEqual({ ...solid, key: 0 });
+    expect(canvas.layers[2]).toEqual({ ...image, key: 2 });
+    expect(canvas.html).toContain('data-solid-color="#3366cc"');
+    expect(canvas.html).toContain('data-adjust="solid-color(#3366cc); solid-color(#ffffff) hidden"');
+    expect(canvas.html).toContain("backdrop-filter: url('#adjustment-solid-color-3366cc-normal')");
+    expect(canvas.html).toContain("backdrop-filter: url('#adjustment-solid-color-3366cc-screen')");
+    expect(canvas.html).toContain("filter: url('#solid-color-3366cc')");
+    expect(canvas.html.match(/<filter id=/g)).toHaveLength(3);
+    const changed = { ...solid, key: 0, color: "#ff9900" };
+    const html = writeCanvas(canvas, { ...canvas, layers: [changed, ...canvas.layers.slice(1)] }, PATH);
+    expect(html).toContain('<filter id="adjustment-solid-color-ff9900-normal"');
+    expect(html).not.toContain("adjustment-solid-color-3366cc-normal");
+    expect(parseCanvasFile(html)?.layers[0]).toEqual(changed);
+  });
+
+  it("takes only a six-digit hex color as a solid color and refuses a second adjustment", () => {
+    const read = (attrs: string) => parseCanvasFile(page(`<li data-kind="adjustment" data-name="A" ${attrs}></li>`));
+    expect(read('data-solid-color=" #AABBCC "')?.layers[0]).toMatchObject({ filter: "solid-color", color: "#aabbcc" });
+    for (const value of ["", "blue", "#abc", "#11223344", "#xy1234"]) {
+      expect(read(`data-solid-color="${value}"`)?.readOnly).toContain('Layer "A" sets data-solid-color');
+    }
+    expect(read('data-solid-color="#ffffff" data-lut=""')?.readOnly).toContain('Layer "A" sets more than one');
   });
 
   const LEVELS: CanvasAdjustmentLayer = {
@@ -1547,6 +1576,7 @@ describe("a layer's own adjustments", () => {
       "blur(2px)",
       "curves(x(0 0, 255 255))",
       "levels(rgb(0 0 255 0 255))",
+      "solid-color(#abc)",
       "lut(teal.png)",
       "invert(1) off",
       "invert(1);",

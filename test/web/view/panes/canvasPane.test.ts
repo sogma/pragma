@@ -2050,6 +2050,7 @@ describe("adjustment layers", () => {
       "Levels",
       "Curves",
       "LUT",
+      "Solid color",
     ]);
     saturation.run();
     addAdjustment(pane, deps, "Saturation").run();
@@ -2074,6 +2075,34 @@ describe("adjustment layers", () => {
     expect(pane.element.querySelector<HTMLElement>(".canvas-box")?.style.filter).toBe("opacity(1)");
     expect(info()).toContainEqual(["Layers", "2 images, 3 adjustments"]);
     expect(pane.layers?.querySelector(".canvas-layer-row .canvas-layer-thumb.adjustment")).not.toBeNull();
+  });
+
+  it("previews Solid color over the layers below, saving the picked color and restoring a cancelled preview", async () => {
+    const { open, pane, deps, rows, saved, stage } = setup(
+      newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH),
+      BOTH,
+    );
+    await open();
+    pick(pane, 1);
+    addAdjustment(pane, deps, "Solid color").run();
+    expect(rows()[1]).toEqual(["Solid color", "#000000"]);
+    expect(caption(pane)).toBe("Changes Under, the layer below it.");
+    const before = saved();
+    control<HTMLButtonElement>(pane, "Solid color: #000000").click();
+    typeHex("#336699");
+    expect(stage()[1].getAttribute("style")).toContain("backdrop-filter: url('#adjustment-solid-color-336699-normal')");
+    expect(saved()).toBe(before);
+    escapePicker();
+    expect(stage()[1].getAttribute("style")).toContain("adjustment-solid-color-000000-normal");
+    control<HTMLButtonElement>(pane, "Solid color: #000000").click();
+    typeHex("#336699", true);
+    expect(saved()).toContain('data-solid-color="#336699"');
+    expect(rows()[1]).toEqual(["Solid color", "#336699"]);
+    const thumb = pane.layers?.querySelector<HTMLElement>(".canvas-layer-thumb.adjustment .canvas-layer-thumb-canvas");
+    expect(thumb?.style.backgroundColor).toBe("rgb(51, 102, 153)");
+    expect(thumb?.childElementCount).toBe(0);
+    escapePicker();
+    expect(saved()).toBe(before);
   });
 
   it("opens neutral Levels, previews without saving and resets all edited channels in one step", async () => {
@@ -3595,6 +3624,7 @@ describe("a layer's own adjustments", () => {
       ["Levels", "looks", false],
       ["Curves", "looks", false],
       ["LUT", "looks", false],
+      ["Solid color", "fill", false],
     ]);
     expect(items[0].glyph).toBe("var(--icon-brightness)");
     add(pane, deps, "Sepia");
@@ -3679,6 +3709,30 @@ describe("a layer's own adjustments", () => {
     expect(saved()).not.toContain("data-adjust");
     expect(saved()).toContain("Top");
     expect(listed(pane)).toEqual([]);
+  });
+
+  it("changes and hides a layer's own Solid color without changing its other adjustments", async () => {
+    const { open, pane, deps, saved, stage } = setup(
+      newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH),
+      BOTH,
+    );
+    await open();
+    pressRow(pane, 0);
+    add(pane, deps, "Invert");
+    add(pane, deps, "Solid color");
+    expect(captions(pane)).toEqual(["Changes Top alone."]);
+    expect(
+      adjustMenu(pane, deps)
+        .find((item) => item.label === "Solid color")
+        ?.disabled?.(),
+    ).toBe(true);
+    control<HTMLButtonElement>(pane, "Solid color: #000000").click();
+    document.querySelector<HTMLButtonElement>('.color-picker-swatch[aria-label="Purple"]')?.click();
+    expect(listed(pane)).toEqual(["[Adjustments]", "Invert 100%", "Solid color #9751d7"]);
+    expect(stage()[0].getAttribute("style")).toContain("filter: invert(100%) url('#solid-color-9751d7')");
+    control<HTMLButtonElement>(pane, "Hide the solid color").click();
+    expect(saved()).toContain('data-adjust="invert(100%); solid-color(#9751d7) hidden"');
+    expect(stage()[0].getAttribute("style")).toContain("filter: invert(100%);");
   });
 
   it("edits Levels on one layer in place among its adjustments", async () => {

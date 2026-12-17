@@ -435,19 +435,20 @@ test("renames, duplicates and deletes a layer from its row's menu", async ({ pag
   const text = fileText(root, canvasPath);
   const menu = (label: string) => page.locator(".context-menu button", { hasText: label });
 
-  // The image the layer links brings the file chips' rows, Delete still last.
-  const layerMenu = page.getByRole("menu", { name: "Layer" });
-  await rows.first().click({ button: "right" });
-  await expect(layerMenu.getByRole("menuitem")).toHaveText([
-    "Rename…",
-    "Duplicate",
+  const fileMenu = page.getByRole("menu", { name: "File" });
+  await rows.first().locator(".canvas-layer-thumb").click({ button: "right" });
+  await expect(fileMenu.getByRole("menuitem")).toHaveText([
     "Open",
     "Open in new tab",
     "Open to the side",
     "Reveal in space",
-    "Delete",
   ]);
-  await expect(layerMenu.getByText("Copy path")).toBeVisible();
+  await expect(fileMenu.getByText("Copy path")).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  const layerMenu = page.getByRole("menu", { name: "Layer" });
+  await rows.first().click({ button: "right" });
+  await expect(layerMenu.getByRole("menuitem")).toHaveText(["Rename…", "Duplicate", "Delete"]);
   await menu("Rename…").click();
   const field = page.locator("#inspector-layers .canvas-layer-rename");
   await expect(field).toBeFocused();
@@ -731,6 +732,7 @@ test("draws a layer's own adjustments alike in the editor, from disk and as its 
       { filter: "grayscale", amount: 100 },
       { filter: "brightness", amount: 150 },
     ]),
+    square("warm.png", 55, [{ filter: "solid-color", color: "#3366cc" }]),
     square("warm.png", 70, [{ filter: "curves", curves: { r: flipRed } }]),
     square("warm.png", 100, [
       { filter: "lut", lut: "panchromatic" },
@@ -750,12 +752,13 @@ test("draws a layer's own adjustments alike in the editor, from disk and as its 
   // The inverted square leaves its stroke blue. Reversed output levels
   // map the warm square's brightest and darkest channels to 15 and 225.
   const at = (x: number, y: number) => [(x + 0.5) / 160, (y + 0.5) / 40] as const;
-  const points = [at(8, 20), at(16, 20), at(32, 20), at(46, 20), at(76, 20), at(106, 20), at(136, 20), at(150, 20)];
+  const points = [8, 16, 32, 46, 61, 76, 106, 136, 150].map((x) => at(x, 20));
   const wanted: Rgb[] = [
     BLUE,
     [0, 255, 255],
     [15, 155, 225],
     [180, 180, 180],
+    [51, 102, 204],
     [51, 102, 51],
     [120, 120, 120],
     [0, 255, 255],
@@ -814,6 +817,13 @@ test("draws every adjustment alike in the editor, from disk and as its PNG, as f
       ],
     },
   };
+  const color: CanvasAdjustmentLayer = {
+    kind: "adjustment",
+    name: "Solid color",
+    filter: "solid-color",
+    color: "#55aaff",
+    opacity: 1,
+  };
   const cells = [
     adjust("brightness", 150),
     adjust("contrast", 160),
@@ -841,6 +851,8 @@ test("draws every adjustment alike in the editor, from disk and as its PNG, as f
         b: { black: 0, gamma: 1, white: 255, outBlack: 255, outWhite: 0 },
       },
     } satisfies CanvasAdjustmentLayer,
+    color,
+    { ...color, blend: "multiply" as const, opacity: 0.5 },
   ];
   const names = [
     ...cells.slice(0, 7).map((layer) => layer.name),
@@ -854,6 +866,8 @@ test("draws every adjustment alike in the editor, from disk and as its PNG, as f
     "red and RGB curves",
     "curves in screen at half opacity",
     "blue and RGB levels",
+    "solid color",
+    "solid color in multiply at half opacity",
   ];
   const layers = cells.map((above, index) => cell(index, above));
   const width = CELL * cells.length;
@@ -870,6 +884,8 @@ test("draws every adjustment alike in the editor, from disk and as its PNG, as f
   expect(png[12]).toEqual([120, 120, 120]);
   expect(png[14]).toEqual([37, 92, 37]);
   expect(png[16]).toEqual([190, 130, 190]);
+  expect(png[17]).toEqual([85, 170, 255]);
+  expect(png[18]).toEqual([136, 85, 51]);
   await page.goto("/");
   await noteTabs(page);
   const agree = (seen: readonly Rgb[], where: string) => {

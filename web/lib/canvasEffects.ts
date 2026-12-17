@@ -8,7 +8,7 @@ import type {
   LayerStroke,
   StrokePosition,
 } from "../../src/protocol/canvasFile.ts";
-import { openColorPicker } from "./colorPicker.ts";
+import { createCanvasSwatch } from "./canvasSwatch.ts";
 import { el } from "./dom.ts";
 import { createSegmented, type SegmentedOption } from "./segmented.ts";
 import { createSliderField, type SliderField, type SliderFieldOptions } from "./sliderField.ts";
@@ -87,7 +87,13 @@ export function createEffectFields(options: EffectFieldsOptions): EffectFields {
   let effects: LayerEffects = {};
   const preview = (next: LayerEffects) => options.preview({ ...effects, ...next });
   const change = (next: LayerEffects) => options.change({ ...effects, ...next });
-  const keep = { preview, change, cancel: () => options.cancel() };
+  const swatch = (label: string, set: (color: string) => LayerEffects) =>
+    createCanvasSwatch({
+      label,
+      preview: (color) => preview(set(color)),
+      change: (color) => change(set(color)),
+      cancel: () => options.cancel(),
+    });
   const stroked = (next: Partial<LayerStroke>): LayerEffects =>
     effects.stroke ? { stroke: { ...effects.stroke, ...next } } : {};
   const shadowed = (next: Partial<LayerShadow>): LayerEffects =>
@@ -107,12 +113,7 @@ export function createEffectFields(options: EffectFieldsOptions): EffectFields {
 
   // The stroke: its color, width and where it lies against the edge.
   const stroke = grid("stroke");
-  const strokeColor = swatch(
-    "Stroke color",
-    () => effects.stroke?.color,
-    (color) => stroked({ color }),
-    keep,
-  );
+  const strokeColor = swatch("Stroke color", (color) => stroked({ color }));
   const strokeWidth = slider(
     {
       label: "Stroke width",
@@ -139,12 +140,7 @@ export function createEffectFields(options: EffectFieldsOptions): EffectFields {
       return was ? { [key]: { ...was, ...next } } : {};
     };
     const fields = grid("glow");
-    const color = swatch(
-      `${name} color`,
-      () => effects[key]?.color,
-      (value) => glowed({ color: value }),
-      keep,
-    );
+    const color = swatch(`${name} color`, (color) => glowed({ color }));
     const glowOpacity = slider(
       {
         label: `${name} opacity`,
@@ -195,12 +191,7 @@ export function createEffectFields(options: EffectFieldsOptions): EffectFields {
 
   // The shadow: its color, opacity and blur, then where it falls.
   const shadow = grid("shadow");
-  const shadowColor = swatch(
-    "Shadow color",
-    () => effects.shadow?.color,
-    (color) => shadowed({ color }),
-    keep,
-  );
+  const shadowColor = swatch("Shadow color", (color) => shadowed({ color }));
   const opacity = slider(
     {
       label: "Shadow opacity",
@@ -294,47 +285,6 @@ export function createEffectFields(options: EffectFieldsOptions): EffectFields {
       for (const field of [strokeWidth, opacity, blur, angle, distance, ...innerGlow.sliders, ...outerGlow.sliders]) {
         field.dispose();
       }
-    },
-  };
-}
-
-// A round swatch of an effect's color, which opens the color picker. A
-// color dragged in the picker draws as it moves; only its release keeps it.
-function swatch(
-  label: string,
-  current: () => string | undefined,
-  set: (color: string) => LayerEffects,
-  keep: Pick<EffectFieldsOptions, "preview" | "change" | "cancel">,
-) {
-  const element = el("button", "form-input canvas-text-swatch");
-  element.type = "button";
-  element.dataset.tooltip = "Color";
-  const fill = el("span", "canvas-text-swatch-fill");
-  element.append(fill);
-  element.addEventListener("click", () => {
-    const value = current();
-    if (value === undefined) return;
-    openColorPicker({
-      anchor: element,
-      value,
-      fallback: value,
-      onPick: (hex) => keep.change(set(hex || value)),
-      onPreview: (hex) => {
-        fill.style.background = hex;
-        keep.preview(set(hex));
-      },
-      onPreviewEnd: () => {
-        fill.style.background = current() ?? value;
-        keep.cancel();
-      },
-    });
-  });
-  return {
-    element,
-    show(color: string, editable: boolean) {
-      element.setAttribute("aria-label", `${label}: ${color}`);
-      fill.style.background = color;
-      element.disabled = !editable;
     },
   };
 }

@@ -221,13 +221,26 @@ export interface CanvasLevelsLayer extends LayerFields {
   levels: Levels;
 }
 
-export type CanvasAdjustmentLayer = CanvasFilterLayer | CanvasLutLayer | CanvasCurvesLayer | CanvasLevelsLayer;
+export interface CanvasSolidColorLayer extends LayerFields {
+  kind: "adjustment";
+  filter: "solid-color";
+  /** `#rrggbb`. */
+  color: string;
+}
+
+export type CanvasAdjustmentLayer =
+  | CanvasFilterLayer
+  | CanvasLutLayer
+  | CanvasCurvesLayer
+  | CanvasLevelsLayer
+  | CanvasSolidColorLayer;
 
 type TableLook = Pick<CanvasCurvesLayer, "filter" | "curves"> | Pick<CanvasLevelsLayer, "filter" | "levels">;
 
 export type AdjustmentLook =
   | Pick<CanvasFilterLayer, "filter" | "amount">
   | Pick<CanvasLutLayer, "filter" | "lut">
+  | Pick<CanvasSolidColorLayer, "filter" | "color">
   | TableLook;
 
 /** One of a layer's own adjustments: a look its pixels go through, as an
@@ -341,6 +354,7 @@ const ADJUSTMENT_ATTRIBUTES = new Set([
   "data-lut",
   "data-curves",
   "data-levels",
+  "data-solid-color",
 ]);
 const GROUP_ATTRIBUTES = new Set([
   "data-id",
@@ -886,6 +900,7 @@ function readLook(entry: string): LayerAdjustment | undefined {
   let look: AdjustmentLook | undefined;
   const points = inside("curves");
   const settings = inside("levels");
+  const color = inside("solid-color");
   const lut = inside("lut")
     ?.trim()
     .replace(/%(25|28|29|3B)/gi, (_, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)));
@@ -895,6 +910,8 @@ function readLook(entry: string): LayerAdjustment | undefined {
   } else if (settings !== undefined) {
     const levels = parseLevels(settings);
     look = levels && { filter: "levels", levels };
+  } else if (color !== undefined) {
+    look = readSolidColor(color);
   } else if (lut !== undefined) {
     look = lut === "" || isBuiltInLook(lut) || isLutFile(lut) ? { filter: "lut", lut } : undefined;
   } else {
@@ -914,6 +931,7 @@ export function adjustValue(adjustments: readonly LayerAdjustment[]): string {
 function lookValue(look: AdjustmentLook): string {
   if (look.filter === "curves") return `curves(${formatCurves(look.curves)})`;
   if (look.filter === "levels") return `levels(${formatLevels(look.levels)})`;
+  if (look.filter === "solid-color") return `solid-color(${look.color})`;
   if (look.filter !== "lut") return filterCss(look);
   const path = look.lut.replace(/[%();]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
   return `lut(${path})`;
@@ -951,8 +969,11 @@ function readAdjustment(
   const lut = value(tag, "data-lut");
   const points = value(tag, "data-curves");
   const settings = value(tag, "data-levels");
-  if ([written, lut, points, settings].filter((each) => each !== undefined).length > 1) {
-    return refuse(`${label} sets more than one of data-filter, data-lut, data-curves and data-levels.`);
+  const color = value(tag, "data-solid-color");
+  if ([written, lut, points, settings, color].filter((each) => each !== undefined).length > 1) {
+    return refuse(
+      `${label} sets more than one of data-filter, data-lut, data-curves, data-levels and data-solid-color.`,
+    );
   }
   const fields = {
     kind: "adjustment" as const,
@@ -977,10 +998,20 @@ function readAdjustment(
     if (!levels) return cant("data-levels");
     return { ...fields, filter: "levels", levels };
   }
-  if (written === undefined) return refuse(`${label} sets no filter, LUT, curves or levels.`);
+  if (color !== undefined) {
+    const look = readSolidColor(color);
+    if (!look) return cant("data-solid-color");
+    return { ...fields, ...look };
+  }
+  if (written === undefined) return refuse(`${label} sets no filter, LUT, curves, levels or solid color.`);
   const filter = readFilter(written.trim());
   if (!filter) return cant("data-filter");
   return { ...fields, ...filter };
+}
+
+function readSolidColor(text: string): Pick<CanvasSolidColorLayer, "filter" | "color"> | undefined {
+  const color = text.trim();
+  return COLOR.test(color) ? { filter: "solid-color", color: color.toLowerCase() } : undefined;
 }
 
 /** Whether a LUT layer's `lut` names a LUT file, not one of Pragma's looks
@@ -1426,6 +1457,7 @@ function svgAdjustment(
   if (layer.filter === "lut") {
     return isBuiltInLook(layer.lut) ? { id: `adjustment-lut-${layer.lut}-${blend}` } : undefined;
   }
+  if (layer.filter === "solid-color") return { id: `adjustment-solid-color-${layer.color.slice(1)}-${blend}` };
   if (layer.filter === "curves" || layer.filter === "levels") return svgTables(layer, blend);
   if (blend === "normal") return undefined;
   const amount = formatNumber(layer.amount).replace("-", "m").replace(".", "_");
@@ -1455,6 +1487,7 @@ function svgTables(look: TableLook, blend?: BlendMode): { id: string; tables: Cu
 // and a browser draws no LUT file.
 function svgLook(look: AdjustmentLook): { id: string; tables?: CurveTables } | undefined {
   if (look.filter === "lut") return isBuiltInLook(look.lut) ? { id: `look-${look.lut}` } : undefined;
+  if (look.filter === "solid-color") return { id: `solid-color-${look.color.slice(1)}` };
   return "amount" in look ? undefined : svgTables(look);
 }
 
@@ -1468,9 +1501,9 @@ export function ownFilters(layer: LayerAdjustments): string[] {
   });
 }
 
-/** Only CSS functions and the built-in gray mixes are color matrices. */
 export function adjustmentMatrix(layer: AdjustmentLook): number[][] | undefined {
   if ("amount" in layer) return filterMatrix(layer.filter, layer.amount);
+  if (layer.filter === "solid-color") return rgbOf(layer.color).map((byte) => [0, 0, 0, byte / 255]);
   return layer.filter === "lut" && isBuiltInLook(layer.lut) ? lookMatrix(layer.lut) : undefined;
 }
 
@@ -1808,6 +1841,7 @@ function adjustmentAttribute(layer: AdjustmentLook): [string, string] {
   if (layer.filter === "lut") return ["data-lut", layer.lut];
   if (layer.filter === "curves") return ["data-curves", formatCurves(layer.curves)];
   if (layer.filter === "levels") return ["data-levels", formatLevels(layer.levels)];
+  if (layer.filter === "solid-color") return ["data-solid-color", layer.color];
   return ["data-filter", filterCss(layer)];
 }
 

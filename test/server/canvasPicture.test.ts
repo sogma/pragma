@@ -341,14 +341,31 @@ describe("a canvas's levels", () => {
     const dark = await pixel("poster.canvas.html", [{ ...adjustment, blend: "multiply" }, layer("art.png")]);
     expect(dark.data).toEqual([41, 41, 41, 255]);
   });
+});
 
-  it("keeps both kinds of levels separate from pictures cached by a reader that omits them", async () => {
+describe("a canvas's solid colors", () => {
+  const look = { filter: "solid-color", color: "#3366cc" } as const;
+
+  it("keeps the alpha of a layer's pixels and leaves a clear backdrop clear", async () => {
+    await put("art.png", await solid("#ff000080", 1, 1));
+    const own = await pixel("poster.canvas.html", [layer("art.png", { adjustments: [look] })]);
+    expect(own.data).toEqual([51, 102, 204, 128]);
+    const clear = await pixel("poster.canvas.html", [{ kind: "adjustment", name: "Blue", opacity: 1, ...look }]);
+    expect(clear.data).toEqual([0, 0, 0, 0]);
+  });
+});
+
+describe("cached pictures of adjustments", () => {
+  it.each([
+    { filter: "levels", levels: {} },
+    { filter: "solid-color", color: "#3366cc" },
+  ] as const)("keeps both kinds of $filter separate from pictures cached by a reader that omits them", async (look) => {
     const name = "poster.canvas.html";
     const group = { kind: "group", name: "Color", isolation: "isolate", opacity: 1 } as const;
     const other: CanvasLayer = { ...group, layers: [], adjustments: [{ filter: "invert", amount: 100 }] };
     for (const graded of [
-      { ...group, layers: [adjustment] },
-      { ...group, layers: [], adjustments: [{ filter: "levels" as const, levels: {} }] },
+      { ...group, layers: [{ kind: "adjustment" as const, name: "Look", opacity: 1, ...look }] },
+      { ...group, layers: [], adjustments: [look] },
     ]) {
       const file = await canvasAt(name, [graded, other]);
       const found = await findCanvas(root, name, file);

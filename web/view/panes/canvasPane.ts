@@ -29,6 +29,7 @@ import type {
   CanvasLayer,
   CanvasLevelsLayer,
   CanvasLutLayer,
+  CanvasSolidColorLayer,
   CanvasTextLayer,
   LayerAdjustment,
   LayerAdjustments,
@@ -99,8 +100,8 @@ import {
 import { createLevelsEditor } from "../../lib/canvasLevels.ts";
 import { createCanvasProof } from "../../lib/canvasProof.ts";
 import { clampCanvasSide, MAX_CANVAS_SIDE } from "../../lib/canvasSides.ts";
+import { createCanvasSwatch } from "../../lib/canvasSwatch.ts";
 import { createCanvasTextInk } from "../../lib/canvasTextInk.ts";
-import { openColorPicker } from "../../lib/colorPicker.ts";
 import { appendMetaRow, createInspectorSection, el, formatDimensions, iconButton, takesTyping } from "../../lib/dom.ts";
 import { moveDotGrid } from "../../lib/dotGrid.ts";
 import { createEditHistory, type EditStep } from "../../lib/editHistory.ts";
@@ -275,15 +276,18 @@ const ADJUSTMENTS: readonly {
 const adjustmentOf = (filter: AdjustmentFilter) => ADJUSTMENTS.find((each) => each.filter === filter) ?? ADJUSTMENTS[0];
 
 type LookKind = AdjustmentLook["filter"];
+const SOLID_COLOR = "#000000";
 const LOOKS = [
   ...ADJUSTMENTS.map(({ filter, label, glyph }) => ({ filter, label, glyph, group: "filters" })),
   { filter: "levels", label: "Levels", glyph: "var(--icon-levels)", group: "looks" },
   { filter: "curves", label: "Curves", glyph: "var(--icon-curves)", group: "looks" },
   { filter: "lut", label: "LUT", glyph: "var(--icon-cube)", group: "looks" },
+  { filter: "solid-color", label: "Solid color", glyph: "var(--icon-droplet)", group: "fill" },
 ] as const;
 const lookItem = (kind: LookKind) => LOOKS.find((each) => each.filter === kind) ?? LOOKS[0];
 
 function newLook(kind: LookKind): AdjustmentLook {
+  if (kind === "solid-color") return { filter: kind, color: SOLID_COLOR };
   if (kind === "levels") return { filter: "levels", levels: {} };
   if (kind === "curves") return { filter: "curves", curves: {} };
   if (kind === "lut") return { filter: "lut", lut: "" };
@@ -294,6 +298,7 @@ function newLook(kind: LookKind): AdjustmentLook {
 // the one at `index` in a layer's list.
 type LookChange =
   | Pick<CanvasFilterLayer, "amount">
+  | Pick<CanvasSolidColorLayer, "color">
   | Pick<CanvasLevelsLayer, "levels">
   | Pick<CanvasCurvesLayer, "curves">
   | Pick<CanvasLutLayer, "lut">;
@@ -2129,7 +2134,7 @@ export function createCanvasPane(
     const at = selected && selectedLayer() ? selected : [0];
     commit(insertAt(layers, at, { kind: "adjustment", name: freeName(label), opacity: 1, ...look }));
     select(at);
-    if (look.filter === "levels" || look.filter === "curves") revealAdjustment();
+    if (look.filter === "levels" || look.filter === "curves" || look.filter === "solid-color") revealAdjustment();
   }
 
   function revealAdjustment(): void {
@@ -2269,7 +2274,7 @@ export function createCanvasPane(
         selectedPart = { at: target.at, part };
         changeLayer(target.at, { adjustments });
         select(target.at, part);
-        if (kind === "levels") revealAdjustment();
+        if (kind === "levels" || kind === "solid-color") revealAdjustment();
       }, has),
     });
   });
@@ -2326,6 +2331,7 @@ export function createCanvasPane(
 
   function lookDetail(look: AdjustmentLook): string {
     if (look.filter === "lut") return isLutMissing(look) ? "Missing" : lutName(look);
+    if (look.filter === "solid-color") return look.color;
     if (look.filter === "levels") return channelDetail(look.levels, isDefaultLevels);
     if (look.filter === "curves") return channelDetail(look.curves, isDefaultCurve);
     return amountText(look);
@@ -2432,7 +2438,10 @@ export function createCanvasPane(
       name = look ? lookItem(look.filter).label : "";
       hidden = look?.hidden === true;
       detail = look ? lookDetail(look) : "";
-      if (look) glyph.style.setProperty("--glyph", lookItem(look.filter).glyph);
+      if (look?.filter === "solid-color") {
+        glyph.classList.add(look.filter);
+        glyph.style.backgroundColor = look.color;
+      } else if (look) glyph.style.setProperty("--glyph", lookItem(look.filter).glyph);
       toggle = () => {
         const adjustments = layer.adjustments?.map((each, index) => {
           if (index !== part.adjust) return each;
@@ -2525,9 +2534,12 @@ export function createCanvasPane(
     if (layer.kind === "adjustment") {
       const thumb = el("span", "canvas-layer-thumb adjustment");
       const canvas = miniature();
-      const glyph = el("span", "canvas-layer-adjustment-glyph");
-      if (!("amount" in layer)) glyph.classList.add(layer.filter);
-      canvas.append(glyph);
+      if (layer.filter === "solid-color") canvas.style.backgroundColor = layer.color;
+      else {
+        const glyph = el("span", "canvas-layer-adjustment-glyph");
+        if (!("amount" in layer)) glyph.classList.add(layer.filter);
+        canvas.append(glyph);
+      }
       thumb.append(canvas);
       return thumb;
     }
@@ -3216,6 +3228,18 @@ export function createCanvasPane(
         dispose,
       };
     }
+    if (filter === "solid-color") {
+      const swatch = createCanvasSwatch({
+        label: "Solid color",
+        fallback: SOLID_COLOR,
+        preview: (color) => edits.preview({ color }),
+        change: (color) => edits.change({ color }),
+        cancel: () => drawStage(),
+      });
+      return panel(field("Solid color", swatch.element), (look) => {
+        if (look.filter === "solid-color") swatch.show(look.color, canEdit());
+      });
+    }
     if (filter === "levels") {
       const editor = createLevelsEditor({
         preview: (levels) => edits.preview({ levels }),
@@ -3657,33 +3681,17 @@ export function createCanvasPane(
     });
 
     const fontButton = fontPicker(at, current);
-    const color = el("button", "form-input canvas-text-swatch");
-    color.type = "button";
-    color.dataset.tooltip = "Color";
-    const fill = el("span", "canvas-text-swatch-fill");
-    color.append(fill);
-    color.addEventListener("click", () => {
-      const layer = current();
-      if (!layer) return;
-      openColorPicker({
-        anchor: color,
-        value: layer.color,
-        fallback: defaults.color,
-        onPick: (hex) => changeLayer(at, { color: hex || defaults.color }),
-        onPreview: (hex) => {
-          fill.style.background = hex;
-          preview({ color: hex });
-        },
-        onPreviewEnd: () => {
-          fill.style.background = current()?.color ?? layer.color;
-          drawStage();
-        },
-      });
+    const color = createCanvasSwatch({
+      label: "Text color",
+      fallback: defaults.color,
+      preview: (color) => preview({ color }),
+      change: (color) => changeLayer(at, { color }),
+      cancel: () => drawStage(),
     });
     const align = createSegmented("Align", ALIGN_CHOICES, (value) => changeLayer(at, { align: value }));
     align.setCompact(true);
     const font = el("div", "canvas-text-row canvas-text-font");
-    font.append(fontButton, align.element, color);
+    font.append(fontButton, align.element, color.element);
     const warning = el("div", "canvas-text-warning");
 
     const number = (
@@ -3754,9 +3762,7 @@ export function createCanvasPane(
         setPickerName(fontButton, name);
         fontButton.setAttribute("aria-label", `Font: ${name}`);
         fontButton.disabled = disabled;
-        color.setAttribute("aria-label", `Text color: ${layer.color}`);
-        fill.style.background = layer.color;
-        color.disabled = disabled;
+        color.show(layer.color, !disabled);
         rotation.show(layer);
         warning.replaceChildren(...fontWarning(at, layer));
         for (const [box, value] of [

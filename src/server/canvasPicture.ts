@@ -194,11 +194,13 @@ export async function findCanvas(
     digest.update("\0curves:1");
   }
   if (all.some((layer) => layer.kind !== "adjustment" && layer.adjustments)) digest.update("\0adjust:1");
-  const hasLevels = all.some((layer) => {
-    if (layer.kind === "adjustment") return layer.filter === "levels";
-    return layer.adjustments?.some((look) => look.filter === "levels");
-  });
-  if (hasLevels) digest.update("\0levels:1");
+  for (const filter of ["levels", "solid-color"]) {
+    const used = all.some((layer) => {
+      if (layer.kind === "adjustment") return layer.filter === filter;
+      return layer.adjustments?.some((look) => look.filter === filter);
+    });
+    if (used) digest.update(`\0${filter}:1`);
+  }
   for (const { image } of layers) digest.update(image ? `\0${image.filePath}\0${image.version}` : "\0-");
   for (const { font, installed } of texts) {
     const file = font ?? installed;
