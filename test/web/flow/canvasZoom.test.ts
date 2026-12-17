@@ -114,3 +114,18 @@ describe("double-clicking the canvas", () => {
     expect(panZoom.scaleTo).not.toHaveBeenCalled();
   });
 });
+
+describe("Fit view", () => {
+  it("fits the graph, then goes to 100% around the view's center once fitted", () => {
+    const transform: Transform = [0, 0, 1];
+    const { elements, panZoom } = mountZoom(transform, new Map([["a", card("a", 100, 200)]]));
+    const fit = elements.zoom.element.querySelector<HTMLButtonElement>(".zoom-controls-fit");
+    fit?.click();
+    const [viewport] = panZoom.setViewport.mock.calls[0];
+    expect(viewport.zoom).toBeGreaterThan(1);
+    transform.splice(0, 3, viewport.x, viewport.y, viewport.zoom);
+    fit?.click();
+    expect(panZoom.scaleTo).toHaveBeenCalledWith(1, { duration: 200 });
+    expect(panZoom.setViewport).toHaveBeenCalledTimes(1);
+  });
+});

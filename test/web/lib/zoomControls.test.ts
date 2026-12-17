@@ -8,7 +8,7 @@ function controls(range: Parameters<typeof createZoomControls>[0]) {
   const zoom = createZoomControls(range);
   made.push(zoom);
   document.body.append(zoom.element);
-  const actions = { zoom: vi.fn(), reset: vi.fn(), fit: vi.fn() };
+  const actions = { zoom: vi.fn(), reset: vi.fn(), fit: vi.fn(), fitted: vi.fn(() => false) };
   zoom.connect(actions);
   const part = <T extends HTMLElement>(selector: string) => zoom.element.querySelector(selector) as T;
   return {
@@ -72,6 +72,22 @@ describe("createZoomControls", () => {
     chevron.click();
     zoom.dismiss();
     expect([zoom.isOpen(), document.activeElement]).toEqual([false, input]);
+  });
+
+  it("goes to 100% from a fitted view, named for what a click would do", () => {
+    const { actions, fit } = controls({ min: 0.25, max: 2 });
+    actions.fitted.mockReturnValue(true);
+    fit.dispatchEvent(new PointerEvent("pointerenter"));
+    expect(fit.getAttribute("aria-label")).toBe("Zoom to 100%");
+    fit.click();
+    expect([actions.reset.mock.calls.length, actions.fit.mock.calls.length]).toEqual([1, 0]);
+    expect(fit.getAttribute("aria-label")).toBe("Fit view");
+    actions.fitted.mockReturnValue(false);
+    fit.click();
+    expect([actions.reset.mock.calls.length, actions.fit.mock.calls.length]).toEqual([1, 1]);
+    expect(fit.getAttribute("aria-label")).toBe("Zoom to 100%");
+    fit.dispatchEvent(new FocusEvent("focus"));
+    expect(fit.getAttribute("aria-label")).toBe("Fit view");
   });
 
   // 10% to 800% is eightyfold: linear, all of 10% to 100% would sit in the

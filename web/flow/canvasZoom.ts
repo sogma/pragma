@@ -65,6 +65,7 @@ export function createCanvasZoom({ elements, panZoom, nodeLookup, transform }: C
     // graph's origin.
     reset: () => void panZoom.scaleTo(1, { duration: 200 }),
     fit: fitView,
+    fitted: () => isFitted(fitViewport()),
   });
 
   function fitViewport(): Viewport | undefined {
@@ -76,6 +77,12 @@ export function createCanvasZoom({ elements, panZoom, nodeLookup, transform }: C
   function fitView(): void {
     const viewport = fitViewport();
     if (viewport) void panZoom.setViewport(viewport, { duration: 200 });
+  }
+  function isFitted(fit: Viewport | undefined): boolean {
+    const [x, y, zoom] = transform();
+    return (
+      fit !== undefined && Math.abs(fit.zoom - zoom) < 0.001 && Math.abs(fit.x - x) < 0.5 && Math.abs(fit.y - y) < 0.5
+    );
   }
   // A spot whose 100% view already shows a node whole, or is filled by one,
   // stays put. Out in empty canvas the spot holds nothing to keep, so the
@@ -115,11 +122,8 @@ export function createCanvasZoom({ elements, panZoom, nodeLookup, transform }: C
   // (its context menu, the node selection).
   elements.pane.addEventListener("dblclick", (event) => {
     if ((event.target as HTMLElement).closest(".flow-node")) return;
-    const [x, y, zoom] = transform();
     const fit = fitViewport();
-    const fitted =
-      fit !== undefined && Math.abs(fit.zoom - zoom) < 0.001 && Math.abs(fit.x - x) < 0.5 && Math.abs(fit.y - y) < 0.5;
-    if (fit && zoom > 1 - 0.001 && !fitted) {
+    if (fit && transform()[2] > 1 - 0.001 && !isFitted(fit)) {
       void panZoom.setViewport(fit, { duration: 200 });
       return;
     }

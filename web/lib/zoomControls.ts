@@ -1,7 +1,7 @@
 // A pane's zoom controls, floating in its bottom-right corner: the zoom as a
 // number field with a slider and Reset to 100% (sliderField.ts), and Fit
-// view. Every pane that pans and zooms draws them from here, so no two drift
-// apart in look or wording.
+// view, which from a fitted view goes to 100%. Every pane that pans and
+// zooms draws them from here, so no two drift apart in look or wording.
 import { el, iconButton } from "./dom.ts";
 import { createSliderField } from "./sliderField.ts";
 
@@ -11,6 +11,8 @@ export interface ZoomActions {
   zoom(scale: number): void;
   reset(): void;
   fit(): void;
+  /** Whether the view is the one `fit` frames. */
+  fitted(): boolean;
 }
 
 /** The slider's ends, as scales. A logarithmic slider multiplies the zoom
@@ -38,6 +40,9 @@ export interface ZoomControls {
   dispose(): void;
 }
 
+const FIT = "Fit view";
+const HUNDRED = "Zoom to 100%";
+
 export function createZoomControls(range: ZoomRange): ZoomControls {
   let actions: ZoomActions | undefined;
   const element = el("div", "zoom-controls floating-toolbar");
@@ -54,9 +59,21 @@ export function createZoomControls(range: ZoomRange): ZoomControls {
     change: (percent) => actions?.zoom(percent / 100),
     reset: () => actions?.reset(),
   });
-  const fit = iconButton("zoom-controls-fit", "Fit view");
+  const fit = iconButton("zoom-controls-fit", FIT);
   fit.append(el("span", "zoom-controls-fit-icon"));
-  fit.addEventListener("click", () => actions?.fit());
+  // The button is named for what a click would do, asked of the pane as it
+  // is pointed at or focused: a view stops being fitted with nothing here
+  // told (a node moved, the pane resized).
+  const name = (fitted: boolean) => fit.setAttribute("aria-label", fitted ? HUNDRED : FIT);
+  fit.addEventListener("pointerenter", () => name(actions?.fitted() ?? false));
+  fit.addEventListener("focus", () => name(actions?.fitted() ?? false));
+  fit.addEventListener("click", () => {
+    if (!actions) return;
+    const fitted = actions.fitted();
+    if (fitted) actions.reset();
+    else actions.fit();
+    name(!fitted);
+  });
   element.append(field.element, fit);
   field.show(100);
 

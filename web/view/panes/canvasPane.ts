@@ -710,6 +710,7 @@ export function createCanvasPane(
     zoom: (scale) => void panZoom.scaleTo(scale),
     reset: () => void panZoom.scaleTo(1, { duration: 200 }),
     fit: fitCanvas,
+    fitted: () => fitted,
   });
   // A double click on text types in it; anywhere else it fits the canvas,
   // or shows it at 100% when fitted.
