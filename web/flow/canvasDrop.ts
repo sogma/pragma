@@ -24,12 +24,12 @@ import { flowStoredPath } from "./flowPaths.ts";
 // so this module doesn't depend on the canvas library for three numbers.
 type PaneTransform = readonly [number, number, number];
 
-/** Where a pointer event over the pane lands in flow coordinates — the
+/** Where a point on screen over the pane lands in flow coordinates — the
  * inverse of the viewport transform the nodes' own translate uses. */
 export function paneFlowPosition(
   pane: HTMLElement,
   transform: PaneTransform,
-  event: MouseEvent,
+  event: Pick<MouseEvent, "clientX" | "clientY">,
 ): { x: number; y: number } {
   const rect = pane.getBoundingClientRect();
   return {

@@ -48,11 +48,12 @@ import { createFlowSaves, type FlowSaves, type FlowSavesDeps } from "./flowSaves
 import { createModelFields } from "./modelOptions.ts";
 import { canvasNode, freshNode, placeInputCard } from "./newNodes.ts";
 import { createNodeCards, markLeftOut, type NodeCardDeps } from "./nodeCard.ts";
+import { wireNodeClipboard } from "./nodeClipboard.ts";
 import { createNodeSelection } from "./nodeSelection.ts";
 import { createWires } from "./wires.ts";
-import { clonedPair, createZones, pairOf, withEnd } from "./zones.ts";
+import { createZones, pairOf, withEnd } from "./zones.ts";
 
-export type CanvasEdit = "undo" | "redo" | "remove" | "disable" | "unusedPins";
+export type CanvasEdit = "undo" | "redo" | "remove" | "disable" | "unusedPins" | "clone";
 
 export interface FlowViewDeps {
   dialog: DialogService;
@@ -102,11 +103,9 @@ export interface FlowView {
   clear(): void;
   isActive(): boolean;
   getFileName(): string | undefined;
-  // Renames the flow itself — its `<title>`, the name read back above (tab,
-  // title bar, heading atop the canvas) — not the space file path, which is
-  // the tree's own Rename. An immediate, awaited save, not the debounced
-  // autosave, so the caller can show success/failure inline; resolves false
-  // on failure (network error, or no flow rendered).
+  // Renames the Flow's `<title>`, the name its tab, title bar and heading
+  // show, never its file (the tree's Rename). An awaited save, so the caller
+  // shows the outcome inline: false on a failure or with no Flow open.
   setDisplayName(name: string): Promise<boolean>;
   // Replaces the metadata block, description included, through the autosave.
   setMetadata: FlowSaves["setMetadata"];
@@ -145,13 +144,9 @@ export interface FlowView {
   reveal(nodeId: string): void;
 }
 
-// Owns the open `.flow.html` file's live graph, the interactive xyflow
-// canvas rendering it, and the capability-grant/prompt cycle Run depends
-// on — the flow pane's counterpart to web/view/panes/tablePane.ts.
-//
-// Every graph mutation (add node, connect edge, edit config, drag a node)
-// re-serializes and schedules the same debounced PUT a table edit uses —
-// there is no explicit Save.
+// Owns the open Flow's live graph, the canvas drawing it and the grant
+// prompts Run depends on, as tablePane.ts does for a Table. Every change
+// schedules the debounced save a Table edit uses: there is no Save.
 export function createFlowView(elements: FlowElements, deps: FlowViewDeps & CanvasRunHost): FlowView {
   let graph: FlowGraph = { nodes: [], edges: [] };
   let activeFlow: { file: FlowFileResponse; grantedCapabilities: Set<string> } | undefined;
@@ -178,13 +173,9 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
   let connectionState: ConnectionState = initialConnection;
   let fromHandle: HandleBounds | null = null;
   let nextNodeSuffix = 1;
-  // The flow's consent prompt, permissions panel, and dialog chain
-  // (services/capabilityBroker.ts), scoped to the canvas host while a flow
-  // is mounted.
-  //
-  // Overlapping first-use prompts serialize, as in the applet pane: a second
-  // capability request queues behind the one showing instead of stacking
-  // dialogs. Whichever dialog is open closes with the flow it belongs to.
+  // The Flow's consent prompt, permissions panel and dialogs
+  // (capabilityBroker.ts), on the canvas host. A second first-use prompt
+  // queues behind the one showing, and an open dialog closes with its Flow.
   const broker = createCapabilityBroker({ ...deps, grant: sandboxGrant, revoke: sandboxRevoke });
   const asks = flowCapabilityAsks(broker, () => activeFlow?.file.path);
 
@@ -273,9 +264,6 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
     collapsed: (id) => !!flowNodeById.get(id)?.collapsed,
   });
 
-  // `from` needs manual conversion into screen space here: XYHandle's
-  // ConnectionState mixes coordinate spaces (`from` flow-space, `to` already
-  // screen-space), and this path's layer sits outside the pan/zoom transform.
   // The drawn wires (wires.ts): a loose end for each naming a missing node,
   // and the line a connection drag draws.
   const wires = createWires({
@@ -306,13 +294,9 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
     const ends = { source, sourcePort, target, targetPort };
     const edge: FlowEdgeInstance = { id: wireId(ends), ...ends };
     if (graph.edges.some((e) => e.id === edge.id)) return;
-    // An input port takes at most one edge — connecting a new one replaces
-    // whatever was already wired into this exact (target, targetPort),
-    // the way dragging onto an already-filled config field overwrites.
-    //
-    // The replaced edge's source may have just lost its last connection, so
-    // it needs the visibility correction a manual disconnect gets —
-    // collected before the filter drops it.
+    // An input takes one wire: a new one replaces the wire there, as a drop
+    // on a filled field overwrites it. The replaced wire's source may have
+    // lost its last wire, so it is kept for the fix a Disconnect makes.
     const replaced = graph.edges.filter(
       (e) => e.target === connection.target && e.targetPort === connection.targetHandle,
     );
@@ -385,6 +369,25 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
   }
 
   const reads = editorReads(() => activeFlow?.file.path);
+  // Copy, Cut, Paste and Clone (nodeClipboard.ts).
+  const clipboard = wireNodeClipboard({
+    pane: elements.pane,
+    transform: canvasView.transform,
+    graph: () => graph,
+    flowPath,
+    selection,
+    focused: canvasFocused,
+    locked,
+    newId: (type) => newNodeId(type, nextNodeSuffix++),
+    add(nodes, edges) {
+      graph.nodes.push(...nodes);
+      graph.edges.push(...edges);
+      for (const node of nodes) flowNodeById.set(node.id, node);
+      remountNodes(nodes.map((node) => node.id));
+      persistGraph();
+    },
+    remove: removeNode,
+  });
   // The canvas's right-click menus (flowMenus.ts), over this view's graph,
   // node map and persistence. `cards` is a getter because the node cards,
   // created below, take these menus as their own deps.
@@ -400,7 +403,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
     persistGraph,
     createNode,
     createTextInput,
-    cloneNode,
+    cloneNode: clipboard.clone,
     removeNode,
     select: selection.select,
     showNodeInfo: deps.showNodeInfo,
@@ -545,14 +548,6 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
     zoom.reveal(node.id);
   }
 
-  function cloneNode(nodeId: string): void {
-    if (!flowNodeById.has(nodeId)) return;
-    const copies = clonedPair(graph, nodeId, (type) => newNodeId(type, nextNodeSuffix++));
-    graph.nodes.push(...copies);
-    for (const copy of copies) mountNode(copy);
-    persistGraph();
-  }
-
   function clearGraph(): void {
     held = undefined;
     elements.lockNotice.hidden = true;
@@ -589,10 +584,9 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
     saves.removed(nodeId);
   }
 
-  // Tears a node out of the graph, a For Each's End or an End's For Each
-  // with it, and every edge touching them in either direction. A surviving
-  // node whose widget input just lost its only edge gets its fallback control
-  // back, as flowMenus.ts's Disconnect does for a single edge.
+  // Takes a node out with its For Each or End and every wire touching them.
+  // A surviving node whose input lost its only wire gets its field back, as
+  // a Disconnect gives it (flowMenus.ts).
   function removeNode(nodeId: string): void {
     const ids = pairOf(graph, nodeId);
     for (const id of ids) unmountNode(id);
@@ -642,11 +636,12 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
   }
 
   // Keys are the canvas's while focus is on it or on a card's control that
-  // takes no typing: a text field keeps its own Undo and Delete.
-  function canvasHasKeys(): boolean {
+  // takes no typing: a text field keeps its own Undo, Delete and Copy.
+  function canvasFocused(): boolean {
     const focused = document.activeElement;
-    return !locked() && !appMode.isActive() && !!focused && elements.pane.contains(focused) && !takesTyping(focused);
+    return !appMode.isActive() && !!focused && elements.pane.contains(focused) && !takesTyping(focused);
   }
+  const canvasHasKeys = (): boolean => !locked() && canvasFocused();
 
   // ---- Capabilities ----
   const subjectFor = (flow: NonNullable<typeof activeFlow>) => flowBrokerSubject(flow, () => graph);
@@ -724,7 +719,12 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
     edit(edit) {
       if (edit === "undo" || edit === "redo") restore(edit === "undo" ? history.undo() : history.redo());
       else if (selection.id)
-        ({ remove: removeNode, disable: menus.toggleDisabled, unusedPins: menus.toggleUnusedPins })[edit](selection.id);
+        ({
+          remove: removeNode,
+          disable: menus.toggleDisabled,
+          unusedPins: menus.toggleUnusedPins,
+          clone: clipboard.clone,
+        })[edit](selection.id);
     },
     toggleAppMode(): void {
       if (!activeFlow) return;

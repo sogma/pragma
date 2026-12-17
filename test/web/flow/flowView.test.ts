@@ -1083,3 +1083,94 @@ describe("flowView wiring", () => {
     expect(accepts("getField-6", "field_1", "joinText-7", "text_1")).toBe(false);
   });
 });
+
+describe("flowView Copy, Cut, Paste and Clone", () => {
+  // The page's clipboard event, as a key or the Edit menu fires it, with the
+  // clipboard holding `text`.
+  function clipboard(type: "copy" | "cut" | "paste", text = "") {
+    const data = new Map([["text/plain", text]]);
+    const clipboardData = {
+      getData: (format: string) => data.get(format) ?? "",
+      setData: (format: string, value: string) => void data.set(format, value),
+    };
+    const event = Object.assign(new Event(type, { bubbles: true, cancelable: true }), { clipboardData });
+    (document.activeElement ?? document.body).dispatchEvent(event);
+    return { taken: event.defaultPrevented, text: data.get("text/plain") ?? "" };
+  }
+  const cards = (elements: { pane: HTMLElement }) => elements.pane.querySelectorAll(".flow-node").length;
+
+  it("copies the selected node and pastes a new one, selected, which one Undo takes back", () => {
+    const { card, click, elements, press, savedIds, view } = keyedView([joinNode("joinText-1")]);
+    click(card("joinText-1") as HTMLElement);
+    const copied = clipboard("copy");
+    expect(copied.taken).toBe(true);
+    expect(JSON.parse(copied.text).nodes.map((node: FlowNodeInstance) => node.id)).toEqual(["joinText-1"]);
+    expect(clipboard("paste", copied.text).taken).toBe(true);
+    expect(savedIds()).toEqual(["joinText-1", "joinText-2"]);
+    expect(view.selectedNode()?.id).toBe("joinText-2");
+    elements.pane.focus();
+    press("z", { ctrlKey: true });
+    expect(savedIds()).toEqual(["joinText-1"]);
+  });
+
+  it("takes the node out on Cut, and Paste puts a copy back", () => {
+    const { card, click, savedIds } = keyedView([joinNode("joinText-1")]);
+    click(card("joinText-1") as HTMLElement);
+    const cut = clipboard("cut");
+    expect(savedIds()).toEqual([]);
+    clipboard("paste", cut.text);
+    expect(savedIds()).toEqual(["joinText-2"]);
+  });
+
+  // Both Flows hold the read already, so the card reads the note asking nothing.
+  it("writes a pasted node's path from the Flow it joins", () => {
+    const note = { id: "loadNote-1", type: "loadNote", position: { x: 0, y: 0 }, config: { notePath: "a.md" } };
+    const read = { grantedCapabilities: ["readFile:space:flows/a.md"] };
+    const { card, click, elements, saved, view } = keyedView([]);
+    view.render({ ...flowFile("flows/keys.flow.html", [note]), ...read });
+    click(card("loadNote-1") as HTMLElement);
+    const copied = clipboard("copy");
+    view.render({ ...flowFile("other/pasted.flow.html", []), ...read });
+    elements.pane.focus();
+    clipboard("paste", copied.text);
+    expect(saved()?.nodes.map((node) => node.config)).toEqual([{ notePath: "../flows/a.md" }]);
+  });
+
+  it("copies out of a locked Flow, but neither cuts nor pastes in one", () => {
+    const { card, click, elements, view } = keyedView([]);
+    view.render({ ...flowFile("flows/keys.flow.html", [joinNode("joinText-1")]), locked: "newer-format" });
+    click(card("joinText-1") as HTMLElement);
+    const copied = clipboard("copy");
+    expect(copied.taken).toBe(true);
+    expect(clipboard("cut").taken).toBe(false);
+    expect(clipboard("paste", copied.text).taken).toBe(false);
+    expect(cards(elements)).toBe(1);
+  });
+
+  it("leaves the clipboard to a field taking typing, and text that isn't a copy alone", () => {
+    const { card, click, elements } = keyedView([joinNode("joinText-1")]);
+    click(card("joinText-1") as HTMLElement);
+    const copied = clipboard("copy").text;
+    const field = document.createElement("textarea");
+    card("joinText-1")?.append(field);
+    field.focus();
+    expect(clipboard("copy").taken).toBe(false);
+    expect(clipboard("paste", copied).taken).toBe(false);
+    elements.pane.focus();
+    expect(clipboard("paste", "joinText-1").taken).toBe(false);
+    expect(cards(elements)).toBe(1);
+  });
+
+  it("clones the selected node beside it on Mod+D, and selects the clone", () => {
+    const { card, click, press, saved, view } = keyedView([joinNode("joinText-1")]);
+    click(card("joinText-1") as HTMLElement);
+    press("d", { ctrlKey: true });
+    press("d", { ctrlKey: true });
+    expect(saved()?.nodes.map((node) => [node.id, node.position])).toEqual([
+      ["joinText-1", { x: 0, y: 0 }],
+      ["joinText-2", { x: 30, y: 30 }],
+      ["joinText-3", { x: 60, y: 60 }],
+    ]);
+    expect(view.selectedNode()?.id).toBe("joinText-3");
+  });
+});

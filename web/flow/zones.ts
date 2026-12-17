@@ -17,7 +17,6 @@ import {
   zonePartners,
 } from "../../src/protocol/flowZones.ts";
 import type { FlowGraph, FlowNodeInstance } from "../../src/protocol/types.ts";
-import { copyNode } from "./newNodes.ts";
 
 /** What a run shows on a zone's label: its items, the one the zone's cards
  * show and how many have settled, the failed ones, and, while it waits, the
@@ -70,28 +69,6 @@ export function withEnd(node: FlowNodeInstance, endId: () => string): FlowNodeIn
  * node alone. */
 export function pairOf(graph: FlowGraph, nodeId: string): Set<string> {
   return new Set([nodeId, ...zonePartners(graph, nodeId)]);
-}
-
-/** What Clone adds for a node: a For Each and its End as a pair of their
- * own, the new End naming the new For Each, any other node alone. An End
- * copied alone would name the original, and removing it would take the
- * original For Each along. */
-export function clonedPair(graph: FlowGraph, nodeId: string, newId: (type: string) => string): FlowNodeInstance[] {
-  const ids = pairOf(graph, nodeId);
-  const renamed = new Map<string, string>();
-  const copies: FlowNodeInstance[] = [];
-  for (const source of graph.nodes) {
-    if (!ids.has(source.id)) continue;
-    const id = newId(source.type);
-    renamed.set(source.id, id);
-    copies.push(copyNode(source, id));
-  }
-  for (const copy of copies) {
-    const pair = copy.config[FOR_EACH_PAIR_KEY];
-    const partner = typeof pair === "string" ? renamed.get(pair) : undefined;
-    if (copy.type === FOR_EACH_END_TYPE && partner !== undefined) copy.config[FOR_EACH_PAIR_KEY] = partner;
-  }
-  return copies;
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string): HTMLElementTagNameMap[K] {

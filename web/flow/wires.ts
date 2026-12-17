@@ -196,6 +196,9 @@ export function createWires(deps: WiresDeps): Wires {
       path.setAttribute("class", "flow-connection-path");
       return;
     }
+    // XYHandle's state mixes coordinate spaces, `from` in flow space and `to`
+    // on screen already, and this line's layer sits outside the pan and zoom
+    // transform, so `from` is converted here.
     const from = {
       x: transform[0] + state.from.x * transform[2],
       y: transform[1] + state.from.y * transform[2],

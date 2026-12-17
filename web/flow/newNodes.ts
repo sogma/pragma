@@ -20,15 +20,6 @@ export function freshNode(
   return { id, type: definition.type, typeVersion: definition.version, position, config };
 }
 
-// A copy keeps the source's type version even if the registry has moved on.
-export function copyNode(source: FlowNodeInstance, id: string): FlowNodeInstance {
-  return {
-    ...structuredClone(source),
-    id,
-    position: { x: source.position.x + 30, y: source.position.y + 30 },
-  };
-}
-
 export function canvasNode({ id, position }: FlowNodeInstance): InternalNodeBase {
   const userNode = { id, position, data: {} };
   return {
