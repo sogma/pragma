@@ -253,7 +253,7 @@ export function createSearchView(deps: SearchViewDeps): SidebarView {
   deps.commands.register({ id: "search.focus", label: "Search This Space", run: focus });
   deps.commands.register({
     id: "search.inFolder",
-    label: "Search in Folder…",
+    label: "Search in folder…",
     when: (_, arg) => (arg as { node?: SpaceTreeNode | null } | undefined)?.node?.type === "directory",
     run: (_, arg) => {
       setScope((arg as { node: SpaceTreeNode }).node.path);

@@ -116,7 +116,7 @@
   user-select: none;
 }
 
-/* Show Threads flashes the context's whole header, as a reveal does a tree
+/* Show threads flashes the context's whole header, as a reveal does a tree
    row. The toggle, its name and the open chevron set their own colors, so
    they take the flash's while it lasts: left alone they stay light on its
    yellow in the dark themes. */

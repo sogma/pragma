@@ -300,7 +300,7 @@ describe("the Threads view", () => {
   });
 });
 
-describe("Show Threads, on a tree row", () => {
+describe("Show threads, on a tree row", () => {
   const context = { tab: { kind: "empty" }, pane: undefined } as unknown as CommandContext;
   const target = (path: string, type: SpaceTreeNode["type"] = "directory") => ({
     node: { name: basenameOf(path), path, type },

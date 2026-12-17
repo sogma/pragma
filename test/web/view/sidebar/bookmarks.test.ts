@@ -209,7 +209,7 @@ describe("the Bookmarks view", () => {
     const zoomIn = vi.fn();
     commands.register({
       id: "tree.zoomIn",
-      label: "Zoom In",
+      label: "Zoom in",
       when: (_, arg) => !String((arg as { folder: string }).folder).startsWith("lib:"),
       run: zoomIn,
     });
@@ -275,18 +275,18 @@ describe("the Bookmarks view", () => {
     expect(labels({ bookmark: "a.md" })).toEqual(["Rename bookmark…", "Remove bookmark"]);
   });
 
-  it("offers Zoom In for a folder, naming its Alt+click", async () => {
+  it("offers Zoom in for a folder, naming its Alt+click", async () => {
     const { settle, commands, menus } = await setup({ bookmarks: [folder("projects")] });
     settle();
     commands.register({
       id: "tree.zoomIn",
-      label: "Zoom In",
+      label: "Zoom in",
       when: (_, arg) => typeof arg === "object" && arg !== null && "folder" in arg,
       run: vi.fn(),
     });
     const items = menus.resolve("bookmark", none, { bookmark: "projects", folder: "projects" });
-    expect(items.map((item) => item.label)).toEqual(["Rename bookmark…", "Zoom In", "Remove bookmark"]);
-    expect(items.find((item) => item.label === "Zoom In")?.clicks).toEqual(["Alt+Click"]);
+    expect(items.map((item) => item.label)).toEqual(["Rename bookmark…", "Zoom in", "Remove bookmark"]);
+    expect(items.find((item) => item.label === "Zoom in")?.clicks).toEqual(["Alt+Click"]);
     expect(items.filter((item) => !item.icon)).toEqual([]);
   });
 });

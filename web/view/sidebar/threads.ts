@@ -128,7 +128,7 @@ export function createThreadsView(deps: ThreadsViewDeps): SidebarView {
   const showingAll = new Set<string>();
   const status = new Emitter<RailStatus>({});
   let scopes: string[] = [];
-  // Each drawn context, by scope: Collapse All folds them, Show Threads
+  // Each drawn context, by scope: Collapse All folds them, Show threads
   // brings one into view.
   const drawn = new Map<string, { group: HTMLElement; header: HTMLElement; fold: (open: boolean) => void }>();
 
@@ -406,7 +406,7 @@ export function createThreadsView(deps: ThreadsViewDeps): SidebarView {
   };
   deps.commands.register({
     id: "threads.showContext",
-    label: "Show Threads",
+    label: "Show threads",
     when: (_, arg) => contextOf(arg) !== undefined,
     run: async (_, arg) => {
       const scope = contextOf(arg);

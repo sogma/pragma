@@ -1,7 +1,7 @@
 import { expect, test } from "./fixtures.ts";
 import { treeRow } from "./tree.ts";
 
-// The Space tree zoomed into a folder, end to end: the folder menu's Zoom In,
+// The Space tree zoomed into a folder, end to end: the folder menu's Zoom in,
 // the line of folders over the tree, and the ways back out. The zoom is
 // saved with the layout the suite shares, so every test ends on the whole
 // space, whatever happened in it.
@@ -13,7 +13,7 @@ test("zooms the tree into a folder from its menu, keeps it on reload, and zooms 
   await page.goto("/");
   const line = page.locator(".tree-zoom");
   const shown = line.locator(".folder-crumb-current");
-  const zoomIn = page.locator(".context-menu button", { hasText: "Zoom In" });
+  const zoomIn = page.locator(".context-menu button", { hasText: "Zoom in" });
   const translation = await treeRow(page, "projects/translation");
   // A menu opened while the app is still starting up can lose its focus to
   // the restored document and close, so it is opened until it stays.
@@ -88,7 +88,7 @@ test("zooms into a bookmarked folder from the Bookmarks view's menu and on Alt+c
     const tree = page.locator("#tree-nodes");
     await rail.click();
     await row.click({ button: "right" });
-    await page.locator(".context-menu button", { hasText: "Zoom In" }).click();
+    await page.locator(".context-menu button", { hasText: "Zoom in" }).click();
     await expect(shown).toHaveText("translation");
     await expect(tree).toBeVisible();
 
@@ -96,7 +96,7 @@ test("zooms into a bookmarked folder from the Bookmarks view's menu and on Alt+c
     await rail.click();
     await expect(tree).toBeHidden();
     await row.click({ button: "right" });
-    await page.locator(".context-menu button", { hasText: "Zoom In" }).click();
+    await page.locator(".context-menu button", { hasText: "Zoom in" }).click();
     await expect(tree).toBeVisible();
     await expect(shown).toHaveText("translation");
 

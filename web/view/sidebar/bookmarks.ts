@@ -77,7 +77,7 @@ export interface BookmarksViewDeps {
   revealFolder(path: string): void;
   // Brings this view up in the sidebar.
   show(): void;
-  // What an Alt+click's Zoom In runs against, as a menu's commands do.
+  // What an Alt+click's Zoom in runs against, as a menu's commands do.
   context(): CommandContext;
   // The entries a drop on the rail button carries.
   draggedEntries(event: DragEvent): readonly Pick<SpaceTreeNode, "path">[] | undefined;

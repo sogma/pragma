@@ -1348,7 +1348,7 @@ describe("the clicks and keys a row's menu names", () => {
       "editor.openInNewTab": ["Mod+Enter"],
       "editor.openToSide": ["Mod+Alt+Enter"],
     });
-    // Zoom In's key is the one set now, on a tree row only.
+    // Zoom in's key is the one set now, on a tree row only.
     expect(keys({ node: folder("notes") })["tree.zoomIn"]).toEqual([]);
     expect(keys({ node: folder("notes"), naming })["tree.zoomIn"]).toBeUndefined();
   });

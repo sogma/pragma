@@ -266,7 +266,7 @@ describe("search view", () => {
     expect(q(".search-summary")[0].textContent).toBe("No results.");
   });
 
-  it("Search in Folder scopes to a folder until cleared", async () => {
+  it("Search in folder scopes to a folder until cleared", async () => {
     const { commands, search, show, type } = setup();
     expect(commands.isEnabled("search.inFolder", context, { node: { type: "file", path: "a.md", name: "a.md" } })).toBe(
       false,

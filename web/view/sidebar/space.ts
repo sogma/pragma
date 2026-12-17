@@ -1214,7 +1214,7 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
   };
   commands.register({
     id: "tree.zoomIn",
-    label: "Zoom In",
+    label: "Zoom in",
     when: (context, arg?: ZoomTarget) => zoomedFolder(context, arg) !== undefined,
     run: (context, arg?: ZoomTarget) => {
       const folder = zoomedFolder(context, arg);
@@ -1237,7 +1237,7 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
   const inTree = () => tree.element.contains(document.activeElement);
   deps.keybindings.register({ key: "Alt+ArrowDown", command: "tree.zoomIn", when: inTree });
   deps.keybindings.register({ key: "Alt+ArrowUp", command: "tree.zoomOut", when: inTree });
-  // In the tree, Zoom In's chords take the cursor's row, whichever chords
+  // In the tree, Zoom in's chords take the cursor's row, whichever chords
   // they are now. The palette hands focus back to the tree before its
   // command runs, so the command can't tell the two apart by focus.
   tree.element.addEventListener("keydown", (event) => {
