@@ -711,7 +711,7 @@ export function createCanvasPane(
     group.announce("Pixel view couldn't be loaded. Showing Vector view.");
   });
   let pixelView = false;
-  const viewToggle = iconButton("canvas-view-toggle", "Switch to Pixel view");
+  const viewToggle = iconButton("canvas-view-toggle", "Pixel view");
   viewToggle.setAttribute("aria-pressed", "false");
   viewToggle.addEventListener("click", () => setPixelView(!pixelView));
   const zoom = createZoomControls({ min: 0.05, max: MAX_ZOOM, logarithmic: true });
@@ -921,7 +921,6 @@ export function createCanvasPane(
   function setPixelView(on: boolean): void {
     pixelView = on;
     viewToggle.setAttribute("aria-pressed", String(on));
-    viewToggle.setAttribute("aria-label", on ? "Switch to Vector view" : "Switch to Pixel view");
     updateProof();
   }
 

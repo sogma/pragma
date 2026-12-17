@@ -455,7 +455,7 @@ describe("an open canvas", () => {
 describe("Pixel view", () => {
   const content = newCanvasHtml({ width: 100, height: 80, layers: [TOP] }, PATH);
   const toggle = (pane: CanvasPane) =>
-    pane.element.querySelector(".zoom-controls .canvas-view-toggle") as HTMLButtonElement;
+    pane.element.querySelector('.zoom-controls button[aria-label="Pixel view"]') as HTMLButtonElement;
 
   beforeEach(() => {
     vi.useFakeTimers();
@@ -490,16 +490,14 @@ describe("Pixel view", () => {
     const { open, pane, deps } = setup(content, BOTH);
     await open();
     const button = toggle(pane);
-    expect(button.getAttribute("aria-label")).toBe("Switch to Pixel view");
     button.click();
     expect(button.getAttribute("aria-pressed")).toBe("true");
-    expect(button.getAttribute("aria-label")).toBe("Switch to Vector view");
+    expect(button.getAttribute("aria-label")).toBe("Pixel view");
     await vi.runAllTimersAsync();
     expect(deps.fetchPicture).toHaveBeenCalledWith(PATH, "r1");
     expect(pane.element.querySelector(".canvas-proof")).not.toBeNull();
     button.click();
     expect(button.getAttribute("aria-pressed")).toBe("false");
-    expect(button.getAttribute("aria-label")).toBe("Switch to Pixel view");
     expect(pane.element.querySelector(".canvas-proof")).toBeNull();
     expect(deps.scheduleSave).not.toHaveBeenCalled();
     pane.dispose();
