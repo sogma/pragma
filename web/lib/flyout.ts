@@ -100,7 +100,14 @@ export interface FlyoutOptions {
   /** The anchor only takes focus back, as for a popover opened in a menu's
    * place: a click on it closes the popover as any outside click does. */
   returnOnly?: boolean;
+  /** It takes files dragged in from the sidebar, so presses and focus there
+   * leave it open while a folder is opened to find one. It closes once its
+   * anchor stops showing, as when a file opened from the tree takes the
+   * anchor's pane. */
+  takesSidebarDrops?: boolean;
 }
+
+const inSidebar = (target: Node): boolean => document.getElementById("sidebar")?.contains(target) === true;
 
 /** Opens `element` as a popover under `anchor`, or above it where it won't
  * fit, closed by an outside click, a resize, Escape, or focus moving away.
@@ -121,7 +128,15 @@ export function openFlyout(
   const holds = (target: Node): boolean =>
     element.contains(target) ||
     (!options.returnOnly && anchor.contains(target)) ||
+    (options.takesSidebarDrops === true && inSidebar(target)) ||
     stack.slice(stack.indexOf(self) + 1).some((open) => open.element.contains(target));
+  const shown =
+    options.takesSidebarDrops && typeof ResizeObserver !== "undefined"
+      ? new ResizeObserver(() => {
+          if (anchor.getClientRects().length === 0) close();
+        })
+      : undefined;
+  shown?.observe(anchor);
 
   // Focus leaving closes it as an outside click does, so a keyboard move
   // into another editor group can't leave it open behind. A menu it opened,
@@ -141,6 +156,7 @@ export function openFlyout(
     // What it opened closes first, while it still holds focus to hand back.
     while (stack.includes(self) && stack.at(-1) !== self) stack.at(-1)?.close();
     if (stack.includes(self)) stack.splice(stack.indexOf(self), 1);
+    shown?.disconnect();
     document.removeEventListener("focusin", onFocusIn);
     unwire();
     onClose?.();

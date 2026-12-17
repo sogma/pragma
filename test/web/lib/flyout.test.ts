@@ -91,6 +91,58 @@ describe("a flyout", () => {
 
 // Every anchored popover sits here: the color, date and timestamp pickers,
 // the Add column form and the flyouts.
+describe("a flyout taking sidebar drops", () => {
+  async function sidebarSetup() {
+    const anchor = document.createElement("button");
+    const outside = document.createElement("div");
+    const sidebar = document.createElement("div");
+    sidebar.id = "sidebar";
+    const row = document.createElement("button");
+    sidebar.append(row);
+    document.body.append(anchor, outside, sidebar);
+    const panel = document.createElement("div");
+    openFlyout(anchor, panel, undefined, { takesSidebarDrops: true });
+    await tick();
+    return { anchor, outside, row, panel };
+  }
+
+  it("stays open through clicks and focus in the sidebar, and closes for a click elsewhere", async () => {
+    const { outside, row, panel } = await sidebarSetup();
+    press(row);
+    click(row);
+    row.focus();
+    expect(panel.isConnected).toBe(true);
+    press(outside);
+    click(outside);
+    expect(panel.isConnected).toBe(false);
+  });
+
+  it("closes once its anchor stops showing", async () => {
+    let seen: (() => void) | undefined;
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(callback: () => void) {
+          seen = callback;
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    try {
+      const { anchor, panel } = await sidebarSetup();
+      const rects = vi.spyOn(anchor, "getClientRects").mockReturnValue([{}] as unknown as DOMRectList);
+      seen?.();
+      expect(panel.isConnected).toBe(true);
+      rects.mockReturnValue([] as unknown as DOMRectList);
+      seen?.();
+      expect(panel.isConnected).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
 describe("a popover's place", () => {
   // Where a popover `width` by `height` lands against an anchor's box, in
   // jsdom's 1024 by 768 window.

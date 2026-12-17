@@ -1,7 +1,14 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
 import type { ClassLinkUse } from "../../../src/protocol/class.ts";
-import { createLinksPopover, LINKS_POPOVER_MENU, type LinksOwner } from "../../../web/lib/linksPopover.ts";
+import { DRAGGED_ENTRY_TYPE } from "../../../web/core/paths.ts";
+import {
+  createLinksPopover,
+  LINKS_POPOVER_MENU,
+  type LinksOwner,
+  type LinksPopover,
+  takeLinkDrops,
+} from "../../../web/lib/linksPopover.ts";
 import type { OpenPlace } from "../../../web/lib/openPlace.ts";
 import type { MenuOpenOptions } from "../../../web/services/menus.ts";
 
@@ -19,7 +26,7 @@ function setup(owner: LinksOwner, initial: string[] = [], gone: string[] = []) {
   const open = vi.fn<(path: string, place?: OpenPlace) => void>();
   const menuOpen = vi.fn<(options: MenuOpenOptions) => void>();
   const close = vi.fn();
-  const panel = createLinksPopover({
+  const popover = createLinksPopover({
     owner,
     links: () => links,
     change,
@@ -39,6 +46,7 @@ function setup(owner: LinksOwner, initial: string[] = [], gone: string[] = []) {
     }),
     resized: vi.fn(),
   });
+  const panel = popover.element;
   document.body.replaceChildren(panel);
   const pick = (link: string) => {
     panel.querySelector<HTMLButtonElement>(".class-popover-add")?.click();
@@ -47,7 +55,7 @@ function setup(owner: LinksOwner, initial: string[] = [], gone: string[] = []) {
   const headings = () => [...panel.querySelectorAll(".class-popover-heading")].map((each) => each.textContent);
   const names = () => [...panel.querySelectorAll(".class-link-name")].map((each) => each.textContent);
   const rows = () => [...panel.querySelectorAll<HTMLButtonElement>(".class-link-open")];
-  return { panel, links, change, pick, droppedFile, headings, names, open, menuOpen, close, rows };
+  return { popover, panel, links, change, pick, droppedFile, headings, names, open, menuOpen, close, rows };
 }
 
 describe("createLinksPopover", () => {
@@ -139,5 +147,38 @@ describe("createLinksPopover", () => {
     drop();
     const refusal = panel.querySelector<HTMLElement>(".class-popover-error");
     expect([refusal?.hidden, refusal?.textContent]).toEqual([false, "A Table links Flows."]);
+  });
+});
+
+// A drag event carrying `types`, as jsdom has no DataTransfer.
+function dragEvent(type: string, types: string[]): Event {
+  const event = new Event(type, { bubbles: true, cancelable: true });
+  Object.defineProperty(event, "dataTransfer", { value: { types, getData: () => "" } });
+  return event;
+}
+
+describe("takeLinkDrops", () => {
+  it("opens the popover for a tree file dragged over its Links button, and takes one dropped there", () => {
+    const { popover, links, droppedFile } = setup("class");
+    const button = document.createElement("button");
+    const show = vi.fn<() => LinksPopover | undefined>(() => popover);
+    takeLinkDrops(button, show);
+    const over = dragEvent("dragover", [DRAGGED_ENTRY_TYPE]);
+    button.dispatchEvent(over);
+    expect([show.mock.calls.length, over.defaultPrevented]).toEqual([1, true]);
+    droppedFile.mockReturnValueOnce({ link: "make.flow" });
+    const drop = dragEvent("drop", [DRAGGED_ENTRY_TYPE]);
+    button.dispatchEvent(drop);
+    expect([links, drop.defaultPrevented]).toEqual([["make.flow"], true]);
+  });
+
+  it("leaves a drag from outside the tree alone", () => {
+    const button = document.createElement("button");
+    const show = vi.fn<() => LinksPopover | undefined>();
+    takeLinkDrops(button, show);
+    const over = dragEvent("dragover", ["Files"]);
+    button.dispatchEvent(over);
+    button.dispatchEvent(dragEvent("drop", ["Files"]));
+    expect([show.mock.calls.length, over.defaultPrevented]).toEqual([0, false]);
   });
 });

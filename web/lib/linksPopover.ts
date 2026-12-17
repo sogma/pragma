@@ -1,6 +1,6 @@
 // The popover a Links button opens, on a Class's toolbar or a Table's: the
-// files the file links, each under a heading saying what it gives, with a
-// remove button, then a file picked or dragged in from the tree to add one.
+// files the file links under what each gives, each with a remove button,
+// then one picked, or dragged from the tree onto the popover or its button.
 // The owner keeps the file and saves each change; what the links give is
 // worded here, by owner, so the two popovers say it the same way.
 //
@@ -10,7 +10,7 @@
 // A link whose file is gone stays, marked missing, until it is removed: the
 // file may come back from the Trash, and the link works again.
 import type { ClassLinkUse } from "../../src/protocol/class.ts";
-import type { EntryIcon } from "../core/paths.ts";
+import { DRAGGED_ENTRY_TYPE, type EntryIcon } from "../core/paths.ts";
 import type { ContextMenuService } from "../services/menus.ts";
 import { el, setEntryIcon } from "./dom.ts";
 import { listenForOpens, type OpenPlace } from "./openPlace.ts";
@@ -72,7 +72,30 @@ const WORDING: Record<LinksOwner, Wording> = {
   },
 };
 
-export function createLinksPopover(deps: LinksPopoverDeps): HTMLElement {
+export interface LinksPopover {
+  readonly element: HTMLElement;
+  // A drop made on its Links button, taken as one made on the popover.
+  drop(event: DragEvent): void;
+}
+
+/** A tree file dragged over `button` opens its popover, and one dropped on it
+ * goes in as if dropped on the popover. `show` opens the popover unless it is
+ * open, and returns it. */
+export function takeLinkDrops(button: HTMLElement, show: () => LinksPopover | undefined): void {
+  const fromTree = (event: DragEvent): boolean => event.dataTransfer?.types.includes(DRAGGED_ENTRY_TYPE) === true;
+  button.addEventListener("dragover", (event) => {
+    if (!fromTree(event)) return;
+    event.preventDefault();
+    show();
+  });
+  button.addEventListener("drop", (event) => {
+    if (!fromTree(event)) return;
+    event.preventDefault();
+    show()?.drop(event);
+  });
+}
+
+export function createLinksPopover(deps: LinksPopoverDeps): LinksPopover {
   const wording = WORDING[deps.owner];
   const panel = el("div", "popover class-popover");
   panel.setAttribute("role", "dialog");
@@ -157,7 +180,7 @@ export function createLinksPopover(deps: LinksPopoverDeps): HTMLElement {
   panel.addEventListener("dragleave", (event) => {
     if (!panel.contains(event.relatedTarget as Node | null)) panel.classList.remove("drag-over");
   });
-  panel.addEventListener("drop", (event) => {
+  function drop(event: DragEvent): void {
     panel.classList.remove("drag-over");
     const dropped = deps.droppedFile(event);
     if (!dropped) return;
@@ -168,8 +191,9 @@ export function createLinksPopover(deps: LinksPopoverDeps): HTMLElement {
     }
     refusal.textContent = dropped.refused;
     refusal.hidden = false;
-  });
+  }
+  panel.addEventListener("drop", drop);
 
   draw();
-  return panel;
+  return { element: panel, drop };
 }

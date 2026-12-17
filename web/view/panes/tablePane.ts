@@ -57,7 +57,7 @@ import { createFieldPopover } from "../../lib/fieldPopover.ts";
 import { type CellOptions, createCell } from "../../lib/fieldValue.ts";
 import { flash } from "../../lib/flash.ts";
 import { type Flyout, openFlyout } from "../../lib/flyout.ts";
-import { createLinksPopover } from "../../lib/linksPopover.ts";
+import { createLinksPopover, type LinksPopover, takeLinkDrops } from "../../lib/linksPopover.ts";
 import type { OpenPlace } from "../../lib/openPlace.ts";
 import { createPathLabel } from "../../lib/pathLabel.ts";
 import { createRowSelection } from "../../lib/rowSelection.ts";
@@ -623,12 +623,14 @@ export function createTableView(deps: TableViewDeps): TableView {
   linksCount.append(linksDigits);
   linksButton.append("Links", linksCount);
   linksButton.addEventListener("click", openLinks);
+  takeLinkDrops(linksButton, () => (linksFlyout ? linksPopover : showLinks()));
   const toolbar = el("div", "table-toolbar");
   toolbar.hidden = true;
   // Links first, so neither Delete nor Layout moves it as they come and go.
   toolbar.append(linksButton, deleteButton, layoutButton);
   let layoutFlyout: Flyout | undefined;
   let linksFlyout: Flyout | undefined;
+  let linksPopover: LinksPopover | undefined;
 
   // Delete for the ticked rows is offered where rows can change: Edit mode,
   // on the list. Its label, which its tooltip shows, counts them. Layout is
@@ -672,15 +674,16 @@ export function createTableView(deps: TableViewDeps): TableView {
     return link ? { link } : { refused: "This Table can't name that file." };
   }
 
-  // Built fresh from the Table each time it opens, so a second press closes
-  // it before a new one is made.
+  // A second press closes it.
   function openLinks(): void {
-    if (linksFlyout) {
-      linksFlyout.close();
-      return;
-    }
+    if (linksFlyout) linksFlyout.close();
+    else showLinks();
+  }
+
+  // Built fresh from the Table each time it opens.
+  function showLinks(): LinksPopover {
     const written = (path: string) => writePathFrom(tableDir(), parseRootedPath(path)) ?? path;
-    const panel = createLinksPopover({
+    const popover = createLinksPopover({
       owner: "table",
       links: () => activeTable?.links ?? [],
       change(edit) {
@@ -718,10 +721,18 @@ export function createTableView(deps: TableViewDeps): TableView {
       resized: () => linksFlyout?.reposition(),
     });
     linksButton.setAttribute("aria-expanded", "true");
-    linksFlyout = openFlyout(linksButton, panel, () => {
-      linksButton.setAttribute("aria-expanded", "false");
-      linksFlyout = undefined;
-    });
+    linksFlyout = openFlyout(
+      linksButton,
+      popover.element,
+      () => {
+        linksButton.setAttribute("aria-expanded", "false");
+        linksFlyout = undefined;
+        linksPopover = undefined;
+      },
+      { takesSidebarDrops: true },
+    );
+    linksPopover = popover;
+    return popover;
   }
 
   // A row's name: its title column's value, else its place.

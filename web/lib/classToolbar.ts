@@ -29,8 +29,8 @@ import {
   textButton,
 } from "./classFilterLines.ts";
 import { el } from "./dom.ts";
-import { type Flyout, openFlyout } from "./flyout.ts";
-import { createLinksPopover, type LinksPopoverDeps } from "./linksPopover.ts";
+import { type Flyout, type FlyoutOptions, openFlyout } from "./flyout.ts";
+import { createLinksPopover, type LinksPopover, type LinksPopoverDeps, takeLinkDrops } from "./linksPopover.ts";
 import type { OpenPlace } from "./openPlace.ts";
 
 // "rows" marks a change to which rows the Class holds, its own filter,
@@ -156,7 +156,12 @@ export function createClassToolbar(deps: ClassToolbarDeps): ClassToolbar {
 
   // A second press on the button showing its panel closes it. A folded
   // button's panel hangs under the toolbar, where ⋮ is, as does one ⋮ opens.
-  function open(button: HTMLButtonElement | undefined, panel: HTMLElement, closed?: () => void): void {
+  function open(
+    button: HTMLButtonElement | undefined,
+    panel: HTMLElement,
+    closed?: () => void,
+    options?: FlyoutOptions,
+  ): void {
     if (button && openedFrom === button && flyout) {
       close();
       return;
@@ -165,12 +170,17 @@ export function createClassToolbar(deps: ClassToolbarDeps): ClassToolbar {
     openedFrom = button;
     const anchor = folded || !button ? (element.closest<HTMLElement>(".editor-toolbar-box") ?? element) : button;
     button?.setAttribute("aria-expanded", "true");
-    flyout = openFlyout(anchor, panel, () => {
-      button?.setAttribute("aria-expanded", "false");
-      flyout = undefined;
-      openedFrom = undefined;
-      closed?.();
-    });
+    flyout = openFlyout(
+      anchor,
+      panel,
+      () => {
+        button?.setAttribute("aria-expanded", "false");
+        flyout = undefined;
+        openedFrom = undefined;
+        closed?.();
+      },
+      options,
+    );
   }
 
   // Built fresh each time it opens, from the pane's rows, so a second press
@@ -471,8 +481,10 @@ export function createClassToolbar(deps: ClassToolbarDeps): ClassToolbar {
 
   // ---- Links ----
 
+  let linksPopover: LinksPopover | undefined;
+
   function linksPanel(): HTMLElement {
-    return createLinksPopover({
+    linksPopover = createLinksPopover({
       owner: "class",
       links: () => deps.current()?.file.links ?? [],
       change: (edit) => deps.change((file) => edit(file.links), "view"),
@@ -484,6 +496,7 @@ export function createClassToolbar(deps: ClassToolbarDeps): ClassToolbar {
       describeLink: deps.describeLink,
       resized: () => flyout?.reposition(),
     });
+    return linksPopover.element;
   }
 
   // The keys the rows use that are no field yet, each with the type the
@@ -575,7 +588,7 @@ export function createClassToolbar(deps: ClassToolbarDeps): ClassToolbar {
     sort: () => open(sortButton, sortPanel()),
     group: () => open(groupButton, groupPanel()),
     fields: () => open(fieldsButton, fieldsPanel()),
-    links: () => open(linksButton, linksPanel()),
+    links: () => open(linksButton, linksPanel(), undefined, { takesSidebarDrops: true }),
     layout: openLayout,
   };
   filterButton.addEventListener("click", tools.filter);
@@ -583,6 +596,10 @@ export function createClassToolbar(deps: ClassToolbarDeps): ClassToolbar {
   groupButton.addEventListener("click", tools.group);
   fieldsButton.addEventListener("click", tools.fields);
   linksButton.addEventListener("click", tools.links);
+  takeLinkDrops(linksButton, () => {
+    if (openedFrom !== linksButton || !flyout) tools.links();
+    return linksPopover;
+  });
   layoutButton.addEventListener("click", tools.layout);
 
   return {
