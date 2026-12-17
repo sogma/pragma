@@ -918,7 +918,7 @@ test("keeps a LUT file's look on the layers beneath it as one is dragged", async
     .toEqual(INVERTED);
 });
 
-test("adds an adjustment from the Layers tab, its amount set by its slider, the canvas's clear parts left clear", async ({
+test("adds an adjustment from the Layers tab, its amount picked from its list, the canvas's clear parts left clear", async ({
   page,
   request,
 }) => {
@@ -948,7 +948,8 @@ test("adds an adjustment from the Layers tab, its amount set by its slider, the 
   expectNear(await asPng(request, canvasPath), inverted, "the PNG");
 
   // Half inverted is a middle gray, whatever lay beneath.
-  await page.locator('#inspector-layers input[type="range"][aria-label="Invert"]').fill("50");
+  await page.getByRole("button", { name: "Show invert presets" }).click();
+  await page.getByRole("menuitemradio", { name: "50%", exact: true }).click();
   await expect.poll(text, { timeout: 10_000 }).toContain('data-filter="invert(50%)"');
   const gray: Rgb[] = [
     [128, 128, 128],

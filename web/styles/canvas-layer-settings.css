@@ -1,6 +1,6 @@
 /* The selected layer's settings in a canvas's Layers tab
-   (web/view/panes/canvasPane.ts), and the labeled fields, captions and
-   sliders the canvas's own settings share. */
+   (web/view/panes/canvasPane.ts), and the labeled fields and captions the
+   canvas's own settings share. */
 .canvas-layer-settings {
   display: flex;
   flex-direction: column;
@@ -142,11 +142,6 @@
   gap: 8px;
 }
 
-.canvas-slider input {
-  flex: 1;
-  min-width: 0;
-}
-
 .canvas-rotation .number-box {
   flex: 1;
 }
@@ -154,13 +149,6 @@
 .canvas-rotation .number-box::after {
   content: "°";
   color: var(--text-muted);
-}
-
-.canvas-slider output {
-  width: 3.2em;
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-  color: var(--text-secondary);
 }
 
 .canvas-slider-reset {

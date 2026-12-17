@@ -225,28 +225,35 @@ function resizeFrom({ layer, from }: HandleTarget<PlacedLayer>, corner: { x: num
   };
 }
 
-// Each filter an adjustment applies, as + › Adjustment lists it: its slider's
-// range, the amount that changes nothing, and the one a new layer starts at.
+// The range an adjustment's field takes and the amounts its chevron lists.
+// Each list holds the amount that changes nothing, since the field has no Reset.
+const SCALE = { min: 0, max: 200, presets: [0, 25, 50, 75, 90, 100, 110, 125, 150, 175, 200] };
+const TURN = { min: -180, max: 180, presets: [-180, -135, -90, -60, -45, -30, -15, 0, 15, 30, 45, 60, 90, 135, 180] };
+const MIX = { min: 0, max: 100, presets: [0, 10, 25, 50, 75, 90, 100] };
+
+// Each filter an adjustment applies, as + › Adjustment lists it, with the
+// amount a new layer starts at.
 const ADJUSTMENTS: readonly {
   filter: AdjustmentFilter;
   label: string;
+  glyph: string;
   min: number;
   max: number;
-  neutral: number;
+  presets: readonly number[];
   start: number;
 }[] = [
-  { filter: "brightness", label: "Brightness", min: 0, max: 200, neutral: 100, start: 100 },
-  { filter: "contrast", label: "Contrast", min: 0, max: 200, neutral: 100, start: 100 },
-  { filter: "saturate", label: "Saturation", min: 0, max: 200, neutral: 100, start: 100 },
-  { filter: "hue-rotate", label: "Hue", min: -180, max: 180, neutral: 0, start: 0 },
-  { filter: "grayscale", label: "Grayscale", min: 0, max: 100, neutral: 0, start: 100 },
-  { filter: "sepia", label: "Sepia", min: 0, max: 100, neutral: 0, start: 100 },
-  { filter: "invert", label: "Invert", min: 0, max: 100, neutral: 0, start: 100 },
+  { filter: "brightness", label: "Brightness", glyph: "var(--icon-brightness)", ...SCALE, start: 100 },
+  { filter: "contrast", label: "Contrast", glyph: "var(--icon-contrast)", ...SCALE, start: 100 },
+  { filter: "saturate", label: "Saturation", glyph: "var(--icon-saturation)", ...SCALE, start: 100 },
+  { filter: "hue-rotate", label: "Hue", glyph: "var(--icon-hue)", ...TURN, start: 0 },
+  { filter: "grayscale", label: "Grayscale", glyph: "var(--icon-grayscale)", ...MIX, start: 100 },
+  { filter: "sepia", label: "Sepia", glyph: "var(--icon-sepia)", ...MIX, start: 100 },
+  { filter: "invert", label: "Invert", glyph: "var(--icon-invert)", ...MIX, start: 100 },
 ];
 
 const adjustmentOf = (filter: AdjustmentFilter) => ADJUSTMENTS.find((each) => each.filter === filter) ?? ADJUSTMENTS[0];
 
-// An amount as a row and a slider show it: a percent, or degrees for a hue.
+// An amount as its layer's row shows it: a percent, or degrees for a hue.
 function amountText(layer: Pick<CanvasFilterLayer, "filter" | "amount">): string {
   const amount = Math.round(layer.amount * 10) / 10;
   if (layer.filter !== "hue-rotate") return `${amount}%`;
@@ -2887,32 +2894,48 @@ export function createCanvasPane(
     return names;
   }
 
-  // Drawn as it moves, saved where it stops; Reset goes back to the amount
-  // that changes nothing.
-  function adjustmentSettings(at: LayerPath, layer: CanvasFilterLayer): HTMLElement[] {
-    const kind = adjustmentOf(layer.filter);
-    const slider = el("div", "canvas-slider");
-    const input = el("input", "settings-slider");
-    input.type = "range";
-    input.min = String(kind.min);
-    input.max = String(kind.max);
-    input.step = "1";
-    input.value = String(layer.amount);
-    input.setAttribute("aria-label", kind.label);
-    input.disabled = !canEdit();
-    const output = el("output", "", amountText(layer));
-    input.addEventListener("input", () => {
-      const amount = Number(input.value);
-      output.textContent = amountText({ filter: layer.filter, amount });
-      drawStage(replaceAt(layers, at, { ...layer, amount }));
+  interface AdjustmentPanel {
+    at: LayerPath;
+    filter: AdjustmentFilter;
+    nodes: HTMLElement[];
+    show(layer: CanvasFilterLayer): void;
+  }
+  // A filter adjustment's settings, built once while it stays selected, so
+  // its field keeps its focus and typing as an edit redraws.
+  let adjustmentPanel: AdjustmentPanel | undefined;
+
+  function adjustmentSettings(at: LayerPath, filter: AdjustmentFilter): AdjustmentPanel {
+    const kind = adjustmentOf(filter);
+    const amount = createNumberBox({
+      label: kind.label,
+      mark: { glyph: kind.glyph },
+      min: kind.min,
+      max: kind.max,
+      step: 1,
+      unit: filter === "hue-rotate" ? "°" : "%",
+      presets: { values: kind.presets, menus: deps.contextMenu },
+      preview(value) {
+        const layer = layerAtPath(layers, at);
+        if (layer?.kind === "adjustment" && layer.filter !== "lut") {
+          drawStage(replaceAt(layers, at, { ...layer, amount: value }));
+        }
+      },
+      change(value) {
+        if (value !== undefined) changeLayer(at, { amount: value });
+      },
+      cancel: () => drawStage(),
     });
-    input.addEventListener("change", () => changeLayer(at, { amount: Number(input.value) }));
-    const reset = iconButton("canvas-slider-reset", `Reset ${kind.label}`);
-    reset.append(el("span", "canvas-slider-reset-glyph"));
-    reset.disabled = !canEdit() || layer.amount === kind.neutral;
-    reset.addEventListener("click", () => changeLayer(at, { amount: kind.neutral }));
-    slider.append(input, output, reset);
-    return [field(kind.label, slider), el("p", "canvas-caption", changesCaption(at))];
+    const caption = el("p", "canvas-caption");
+    return {
+      at,
+      filter,
+      nodes: [field(kind.label, amount.element), caption],
+      show(layer) {
+        amount.show(layer.amount);
+        amount.setDisabled(!canEdit());
+        caption.textContent = changesCaption(at);
+      },
+    };
   }
 
   function changesCaption(at: LayerPath): string {
@@ -3387,6 +3410,16 @@ export function createCanvasPane(
     if (textPanel && (showingCanvas || effect || layer?.kind !== "text" || !samePath(textPanel.at, selected))) {
       textPanel = undefined;
     }
+    if (
+      adjustmentPanel &&
+      (showingCanvas ||
+        effect ||
+        layer?.kind !== "adjustment" ||
+        layer.filter !== adjustmentPanel.filter ||
+        !samePath(adjustmentPanel.at, selected))
+    ) {
+      adjustmentPanel = undefined;
+    }
     if (effectPanel && (!effect || !samePath(effectPanel.at, selected))) {
       effectPanel.fields.dispose();
       effectPanel = undefined;
@@ -3437,10 +3470,16 @@ export function createCanvasPane(
       textPanel.show(layer);
       return;
     }
+    if (layer.kind === "adjustment" && layer.filter === "lut") {
+      settingsBody.replaceChildren(...lutSettings(at, layer));
+      return;
+    }
     if (layer.kind === "adjustment") {
-      settingsBody.replaceChildren(
-        ...(layer.filter === "lut" ? lutSettings(at, layer) : adjustmentSettings(at, layer)),
-      );
+      if (settingsBody.firstChild !== adjustmentPanel?.nodes[0]) {
+        adjustmentPanel = adjustmentSettings(at, layer.filter);
+        settingsBody.replaceChildren(...adjustmentPanel.nodes);
+      }
+      adjustmentPanel.show(layer);
       return;
     }
     const image = imageOf(layer);

@@ -1967,6 +1967,7 @@ describe("adjustment layers", () => {
   interface Row {
     label: string;
     run?(): void;
+    checked?(): boolean;
     submenu?: Row[];
   }
   const control = <T extends HTMLElement>(pane: Pane, label: string) => {
@@ -1974,6 +1975,12 @@ describe("adjustment layers", () => {
     if (!found) throw new Error(`no ${label}`);
     return found;
   };
+  const enter = (input: HTMLInputElement, value: string) => {
+    input.value = value;
+    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  };
+  const lastMenu = (deps: { contextMenu: { open: Mock } }): Row[] => deps.contextMenu.open.mock.calls.at(-1)?.[0].items;
   const pick = (pane: Pane, index: number) => {
     pane.layers
       ?.querySelectorAll<HTMLElement>(".canvas-layer-row")
@@ -2035,32 +2042,56 @@ describe("adjustment layers", () => {
     expect(pane.layers?.querySelector(".canvas-layer-row .canvas-layer-thumb.adjustment")).not.toBeNull();
   });
 
-  it("draws its amount as its slider moves, saves where it stops, and Reset changes nothing", async () => {
+  it("draws its amount as its label is dragged and saves it once, on release", async () => {
     const content = newCanvasHtml({ width: 4, height: 4, layers: [WARM, TOP, UNDER] }, PATH);
     const { open, pane, rows, saved, stage } = setup(content, BOTH);
     await open();
     pick(pane, 0);
-    const slider = control<HTMLInputElement>(pane, "Saturation");
-    expect([slider.min, slider.max, slider.value]).toEqual(["0", "200", "150"]);
-
-    slider.value = "40";
-    slider.dispatchEvent(new Event("input"));
-    expect(stage()[0].getAttribute("style")).toContain("backdrop-filter: saturate(40%)");
-    expect(pane.layers?.querySelector(".canvas-slider output")?.textContent).toBe("40%");
+    const amount = control<HTMLInputElement>(pane, "Saturation");
+    expect(amount.value).toBe("150%");
+    const mark = amount.parentElement?.querySelector<HTMLElement>(".field-mark");
+    if (!mark) throw new Error("no Saturation label");
+    const pointer = (type: string, clientX: number) =>
+      mark.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, button: 0, clientX }));
+    pointer("pointerdown", 100);
+    pointer("pointermove", 80);
+    expect(stage()[0].getAttribute("style")).toContain("backdrop-filter: saturate(140%)");
+    expect(amount.value).toBe("140%");
     expect(saved()).toBeUndefined();
-    slider.dispatchEvent(new Event("change"));
+    pointer("pointerup", 80);
     expect(changedLines(flatTags(content), saved() ?? "")).toEqual([
-      '    <li data-kind="adjustment" data-name="Warm" data-filter="saturate(40%)" style="width: 4px; height: 4px; backdrop-filter: saturate(40%); z-index: 3"></li>',
+      '    <li data-kind="adjustment" data-name="Warm" data-filter="saturate(140%)" style="width: 4px; height: 4px; backdrop-filter: saturate(140%); z-index: 3"></li>',
     ]);
-    expect(rows()[0]).toEqual(["Warm", "40%"]);
-
-    const reset = control<HTMLButtonElement>(pane, "Reset Saturation");
-    reset.click();
-    expect(saved()).toContain('data-filter="saturate(100%)"');
-    expect(control<HTMLButtonElement>(pane, "Reset Saturation").disabled).toBe(true);
+    expect(rows()[0]).toEqual(["Warm", "140%"]);
+    expect(control(pane, "Saturation")).toBe(amount);
   });
 
-  it("shows a hue in degrees, below zero with a minus sign", async () => {
+  it("saves an amount typed or picked from its list, which holds the one that changes nothing", async () => {
+    const { open, pane, deps, saved } = setup(newCanvasHtml({ width: 4, height: 4, layers: [WARM, TOP] }, PATH), BOTH);
+    await open();
+    pick(pane, 0);
+    const amount = control<HTMLInputElement>(pane, "Saturation");
+    amount.focus();
+    enter(amount, "40");
+    expect(saved()).toContain('data-filter="saturate(40%)"');
+    expect([control(pane, "Saturation"), document.activeElement]).toEqual([amount, amount]);
+    expect(amount.value).toBe("40%");
+    enter(amount, "500%");
+    expect(saved()).toContain('data-filter="saturate(200%)"');
+    expect(pane.layers?.querySelector(".canvas-slider-reset")).toBeNull();
+
+    control<HTMLButtonElement>(pane, "Show saturation presets").click();
+    const items = lastMenu(deps);
+    expect(items.map((item) => item.label)).toEqual(
+      [0, 25, 50, 75, 90, 100, 110, 125, 150, 175, 200].map((n) => `${n}%`),
+    );
+    expect(items.filter((item) => item.checked?.()).map((item) => item.label)).toEqual(["200%"]);
+    items.find((item) => item.label === "100%")?.run?.();
+    expect(saved()).toContain('data-filter="saturate(100%)"');
+    expect(amount.value).toBe("100%");
+  });
+
+  it("shows a hue in degrees, its row's below zero with a minus sign, and lists turns both ways", async () => {
     const hue: CanvasAdjustmentLayer = {
       kind: "adjustment",
       name: "Hue",
@@ -2068,11 +2099,34 @@ describe("adjustment layers", () => {
       amount: -16,
       opacity: 1,
     };
-    const { open, pane, rows } = setup(newCanvasHtml({ width: 4, height: 4, layers: [hue, TOP] }, PATH), BOTH);
+    const { open, pane, deps, rows, saved } = setup(
+      newCanvasHtml({ width: 4, height: 4, layers: [hue, TOP] }, PATH),
+      BOTH,
+    );
     await open();
     pick(pane, 0);
     expect(rows()[0]).toEqual(["Hue", "−16°"]);
-    expect(control<HTMLInputElement>(pane, "Hue").min).toBe("-180");
+    const amount = control<HTMLInputElement>(pane, "Hue");
+    expect(amount.value).toBe("-16°");
+    control<HTMLButtonElement>(pane, "Show hue presets").click();
+    expect(lastMenu(deps).map((item) => item.label)).toEqual(
+      [-180, -135, -90, -60, -45, -30, -15, 0, 15, 30, 45, 60, 90, 135, 180].map((n) => `${n}°`),
+    );
+    enter(amount, "-400");
+    expect(saved()).toContain('data-filter="hue-rotate(-180deg)"');
+    enter(amount, "90°");
+    expect(saved()).toContain('data-filter="hue-rotate(90deg)"');
+  });
+
+  it("lists its own amounts for a filter that runs to 100%", async () => {
+    const gray: CanvasAdjustmentLayer = { ...WARM, name: "Gray", filter: "grayscale", amount: 100 };
+    const { open, pane, deps } = setup(newCanvasHtml({ width: 4, height: 4, layers: [gray, TOP] }, PATH), BOTH);
+    await open();
+    pick(pane, 0);
+    control<HTMLButtonElement>(pane, "Show grayscale presets").click();
+    const items = lastMenu(deps);
+    expect(items.map((item) => item.label)).toEqual(["0%", "10%", "25%", "50%", "75%", "90%", "100%"]);
+    expect(items.filter((item) => item.checked?.()).map((item) => item.label)).toEqual(["100%"]);
   });
 
   it("names the layers it changes, as far as the nearest isolated group", async () => {
