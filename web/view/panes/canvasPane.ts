@@ -26,6 +26,7 @@ import type {
   CanvasGroup,
   CanvasImageLayer,
   CanvasLayer,
+  CanvasLevelsLayer,
   CanvasLutLayer,
   CanvasTextLayer,
   LayerAdjustment,
@@ -35,8 +36,9 @@ import type {
   TextAlign,
 } from "../../../src/protocol/canvasFile.ts";
 import { normalizeRotation, rotatedBox, rotatePoint, rotationOffset } from "../../../src/protocol/canvasTransform.ts";
-import { CURVE_CHANNELS, isDefaultCurve } from "../../../src/protocol/curves.ts";
+import { CURVE_CHANNELS, type CurveChannel, isDefaultCurve } from "../../../src/protocol/curves.ts";
 import { copyName, entryNameKey } from "../../../src/protocol/entryName.ts";
+import { isDefaultLevels } from "../../../src/protocol/levels.ts";
 import { type LutRead, readLutFile } from "../../../src/protocol/lutFile.ts";
 import { basenameOf, dirnameOf, formatRootedPath, parseRootedPath } from "../../../src/protocol/rootedPath.ts";
 import type { SizePreset } from "../../../src/protocol/sizePresets.ts";
@@ -88,6 +90,7 @@ import {
   effectList,
   joinNames,
 } from "../../lib/canvasEffects.ts";
+import { createLevelsEditor } from "../../lib/canvasLevels.ts";
 import { createCanvasProof } from "../../lib/canvasProof.ts";
 import { clampCanvasSide, MAX_CANVAS_SIDE } from "../../lib/canvasSides.ts";
 import { createCanvasTextInk } from "../../lib/canvasTextInk.ts";
@@ -178,6 +181,7 @@ type LayerChange = Partial<
     Pick<CanvasTextLayer, "text" | "font" | "fontFamily" | "size" | "lineHeight" | "tracking" | "color" | "align">
   > &
   Partial<Pick<CanvasFilterLayer, "amount">> &
+  Partial<Pick<CanvasLevelsLayer, "levels">> &
   Partial<Pick<CanvasCurvesLayer, "curves">> &
   Partial<Pick<CanvasLutLayer, "lut">> &
   LayerAdjustments &
@@ -263,22 +267,17 @@ const ADJUSTMENTS: readonly {
 
 const adjustmentOf = (filter: AdjustmentFilter) => ADJUSTMENTS.find((each) => each.filter === filter) ?? ADJUSTMENTS[0];
 
-// Each look an adjustment applies, in the order its menus list them: the
-// filters, then Curves and a LUT.
 type LookKind = AdjustmentLook["filter"];
-const LOOK_KINDS: readonly LookKind[] = [...ADJUSTMENTS.map(({ filter }) => filter), "curves", "lut"];
+const LOOKS = [
+  ...ADJUSTMENTS.map(({ filter, label, glyph }) => ({ filter, label, glyph, group: "filters" })),
+  { filter: "levels", label: "Levels", glyph: "var(--icon-levels)", group: "looks" },
+  { filter: "curves", label: "Curves", glyph: "var(--icon-curves)", group: "looks" },
+  { filter: "lut", label: "LUT", glyph: "var(--icon-cube)", group: "looks" },
+] as const;
+const lookItem = (kind: LookKind) => LOOKS.find((each) => each.filter === kind) ?? LOOKS[0];
 
-function lookName(kind: LookKind): string {
-  return kind === "curves" ? "Curves" : kind === "lut" ? "LUT" : adjustmentOf(kind).label;
-}
-
-function lookGlyph(kind: LookKind): string {
-  return kind === "curves" ? "var(--icon-curves)" : kind === "lut" ? "var(--icon-cube)" : adjustmentOf(kind).glyph;
-}
-
-// What a look added from a menu starts as: changing something, but for a
-// LUT, which waits for one to be picked.
 function newLook(kind: LookKind): AdjustmentLook {
+  if (kind === "levels") return { filter: "levels", levels: {} };
   if (kind === "curves") return { filter: "curves", curves: {} };
   if (kind === "lut") return { filter: "lut", lut: "" };
   return { filter: kind, amount: adjustmentOf(kind).start };
@@ -286,7 +285,11 @@ function newLook(kind: LookKind): AdjustmentLook {
 
 // What a look's settings change, and where: an adjustment layer's own, or
 // the one at `index` in a layer's list.
-type LookChange = Pick<CanvasFilterLayer, "amount"> | Pick<CanvasCurvesLayer, "curves"> | Pick<CanvasLutLayer, "lut">;
+type LookChange =
+  | Pick<CanvasFilterLayer, "amount">
+  | Pick<CanvasLevelsLayer, "levels">
+  | Pick<CanvasCurvesLayer, "curves">
+  | Pick<CanvasLutLayer, "lut">;
 interface LookTarget {
   at: LayerPath;
   index?: number;
@@ -1633,6 +1636,7 @@ export function createCanvasPane(
   function textMeasured(): void {
     if (editing) return;
     drawStage(staged);
+    if (adjustmentPanel?.filter === "levels") drawSettings();
     const edit = measuring;
     measuring = undefined;
     if (dragging || edit?.tree !== layers || staged !== layers || !canEdit()) return;
@@ -2073,11 +2077,13 @@ export function createCanvasPane(
     const at = selected && selectedLayer() ? selected : [0];
     commit(insertAt(layers, at, { kind: "adjustment", name: freeName(label), opacity: 1, ...look }));
     select(at);
-    if (look.filter === "curves") {
-      sections.settings = true;
-      applySections();
-      settings.scrollIntoView?.({ block: "nearest" });
-    }
+    if (look.filter === "levels" || look.filter === "curves") revealAdjustment();
+  }
+
+  function revealAdjustment(): void {
+    sections.settings = true;
+    applySections();
+    settings.scrollIntoView?.({ block: "nearest" });
   }
 
   function addImage(anchor: HTMLElement = addButton): void {
@@ -2166,7 +2172,7 @@ export function createCanvasPane(
           label: "Adjustment layer",
           glyph: "var(--icon-adjustment)",
           group: "layer",
-          submenu: lookItems((kind) => addAdjustment(lookName(kind), newLook(kind))),
+          submenu: lookItems((kind) => addAdjustment(lookItem(kind).label, newLook(kind))),
         },
         { label: "Group", glyph: "var(--icon-folder)", run: newGroup, group: "group" },
       ],
@@ -2182,10 +2188,10 @@ export function createCanvasPane(
   // The looks an adjustment applies, as + › Adjustment layer and the Adjust
   // button list them; `taken` dims one the layer already has.
   function lookItems(run: (kind: LookKind) => void, taken?: (kind: LookKind) => boolean): MenuItem[] {
-    return LOOK_KINDS.map((kind) => ({
-      label: lookName(kind),
-      glyph: lookGlyph(kind),
-      group: kind === "curves" || kind === "lut" ? "looks" : "filters",
+    return LOOKS.map(({ filter: kind, label, glyph, group }) => ({
+      label,
+      glyph,
+      group,
       run: () => run(kind),
       ...(taken && { disabled: () => taken(kind) }),
     }));
@@ -2211,6 +2217,7 @@ export function createCanvasPane(
         selectedPart = { at: target.at, part };
         changeLayer(target.at, { adjustments });
         select(target.at, part);
+        if (kind === "levels") revealAdjustment();
       }, has),
     });
   });
@@ -2257,16 +2264,18 @@ export function createCanvasPane(
     return layer.kind === "adjustment" ? lookDetail(layer) : "";
   }
 
-  // What a look is set to, as its row says it.
+  function channelDetail<T>(channels: Partial<Record<CurveChannel, T>>, isDefault: (value: T) => boolean): string {
+    const changed = CURVE_CHANNELS.flatMap((key) => {
+      const value = channels[key];
+      return value !== undefined && !isDefault(value) ? [key.toUpperCase()] : [];
+    });
+    return changed.join(" · ") || "Default";
+  }
+
   function lookDetail(look: AdjustmentLook): string {
     if (look.filter === "lut") return isLutMissing(look) ? "Missing" : lutName(look);
-    if (look.filter === "curves") {
-      const channels = CURVE_CHANNELS.flatMap((key) => {
-        const points = look.curves[key];
-        return points && !isDefaultCurve(points) ? [key.toUpperCase()] : [];
-      });
-      return channels.join(" · ") || "Default";
-    }
+    if (look.filter === "levels") return channelDetail(look.levels, isDefaultLevels);
+    if (look.filter === "curves") return channelDetail(look.curves, isDefaultCurve);
     return amountText(look);
   }
 
@@ -2299,7 +2308,7 @@ export function createCanvasPane(
     const open = !isFxFolded(layer);
     const what = [looks.length ? "adjustments" : "", keys.length ? "effects" : ""].filter(Boolean).join(" and ");
     const button = iconButton("canvas-layer-fx", `${open ? "Hide" : "Show"} the ${what} of ${layer.name}`);
-    const names = joinNames(looks.map((look) => lookName(look.filter)));
+    const names = joinNames(looks.map((look) => lookItem(look.filter).label));
     button.dataset.tooltip = [names, effectList(keys)].filter(Boolean).join("\n");
     button.setAttribute("aria-expanded", String(open));
     button.classList.toggle("off", !format.shownEffects(layer) && !format.drawsAdjustments(layer));
@@ -2368,10 +2377,10 @@ export function createCanvasPane(
       };
     } else {
       const look = layer.adjustments?.[part.adjust];
-      name = look ? lookName(look.filter) : "";
+      name = look ? lookItem(look.filter).label : "";
       hidden = look?.hidden === true;
       detail = look ? lookDetail(look) : "";
-      if (look) glyph.style.setProperty("--glyph", lookGlyph(look.filter));
+      if (look) glyph.style.setProperty("--glyph", lookItem(look.filter).glyph);
       toggle = () => {
         const adjustments = layer.adjustments?.map((each, index) => {
           if (index !== part.adjust) return each;
@@ -2465,7 +2474,7 @@ export function createCanvasPane(
       const thumb = el("span", "canvas-layer-thumb adjustment");
       const canvas = miniature();
       const glyph = el("span", "canvas-layer-adjustment-glyph");
-      if (layer.filter === "lut" || layer.filter === "curves") glyph.classList.add(layer.filter);
+      if (!("amount" in layer)) glyph.classList.add(layer.filter);
       canvas.append(glyph);
       thumb.append(canvas);
       return thumb;
@@ -3108,13 +3117,12 @@ export function createCanvasPane(
   }
 
   interface AdjustmentPanel extends LookTarget {
-    filter: AdjustmentFilter | "curves";
+    filter: Exclude<LookKind, "lut">;
     nodes: HTMLElement[];
     show(look: AdjustmentLook): void;
     dispose?(): void;
   }
-  // A filter's or Curves' settings, built once while it stays selected, so
-  // its field keeps its focus and typing as an edit redraws.
+  // Keep the selected panel mounted so a redraw preserves focus and typing.
   let adjustmentPanel: AdjustmentPanel | undefined;
 
   // The look at `target` drawn changed, kept, or found again: each lands
@@ -3141,25 +3149,57 @@ export function createCanvasPane(
     };
   }
 
-  function adjustmentSettings(target: LookTarget, filter: AdjustmentFilter | "curves"): AdjustmentPanel {
+  function adjustmentSettings(target: LookTarget, filter: AdjustmentPanel["filter"]): AdjustmentPanel {
     const caption = el("p", "canvas-caption");
     const edits = lookEdits(target, filter);
+    function panel(control: HTMLElement, show: AdjustmentPanel["show"], dispose?: () => void): AdjustmentPanel {
+      return {
+        ...target,
+        filter,
+        nodes: [control, caption],
+        show(look) {
+          show(look);
+          caption.textContent = changesCaption(target);
+        },
+        dispose,
+      };
+    }
+    if (filter === "levels") {
+      const editor = createLevelsEditor({
+        preview: (levels) => edits.preview({ levels }),
+        change: (levels) => edits.change({ levels }),
+        cancel: () => drawStage(),
+      });
+      const sampler = lutStage.sampler(editor.sample);
+      if (sampler) {
+        sampler.element.className = "canvas-levels-sample";
+        editor.element.append(sampler.element);
+      }
+      return panel(
+        editor.element,
+        (look) => {
+          if (look.filter === "levels") editor.show(look.levels, canEdit());
+          if (!sampler) return;
+          const { width, height } = canvasSize();
+          const input = levelsInput(target, width, height);
+          if (input) sampler.draw(input, width, height);
+        },
+        editor.dispose,
+      );
+    }
     if (filter === "curves") {
       const editor = createCurvesEditor({
         preview: (curves) => edits.preview({ curves }),
         change: (curves) => edits.change({ curves }),
         cancel: () => drawStage(),
       });
-      return {
-        ...target,
-        filter,
-        nodes: [editor.element, caption],
-        show(look) {
+      return panel(
+        editor.element,
+        (look) => {
           if (look.filter === "curves") editor.show(look.curves, canEdit());
-          caption.textContent = changesCaption(target);
         },
-        dispose: editor.dispose,
-      };
+        editor.dispose,
+      );
     }
     const kind = adjustmentOf(filter);
     const amount = createNumberBox({
@@ -3176,17 +3216,11 @@ export function createCanvasPane(
       },
       cancel: () => drawStage(),
     });
-    return {
-      ...target,
-      filter,
-      nodes: [field(kind.label, amount.element), caption],
-      show(look) {
-        if (look.filter === "curves" || look.filter === "lut") return;
-        amount.show(look.amount);
-        amount.setDisabled(!canEdit());
-        caption.textContent = changesCaption(target);
-      },
-    };
+    return panel(field(kind.label, amount.element), (look) => {
+      if (!("amount" in look)) return;
+      amount.show(look.amount);
+      amount.setDisabled(!canEdit());
+    });
   }
 
   // An adjustment layer changes the layers below it; a layer's own
@@ -3208,6 +3242,31 @@ export function createCanvasPane(
   interface Scope {
     layers: readonly CanvasLayer[];
     path: LayerPath;
+  }
+
+  // The histogram samples the input, excluding Levels itself. A layer's
+  // own input includes earlier looks but precedes its effects and blend.
+  function levelsInput({ at, index }: LookTarget, width: number, height: number): HTMLElement | undefined {
+    const layer = layerAtPath(layers, at);
+    if (!format || !layer) return;
+    if (layer.kind === "adjustment") {
+      const stacks = format.stackPositions(layers);
+      let scope: Scope = { layers, path: [] };
+      for (let depth = at.length - 1; depth > 0; depth--) {
+        const path = at.slice(0, depth);
+        const group = layerAtPath(layers, path);
+        if (group?.kind !== "group" || !format.isIsolated(group)) continue;
+        scope = { layers: group.layers, path };
+        break;
+      }
+      return copyBeneath(scope, stacks, stacks.get(layer) ?? 1, width, height);
+    }
+    const item = stageItems.get(pathKey(at));
+    if (!item) return;
+    const copy = item.cloneNode(true) as HTMLElement;
+    copy.style.filter = format.ownFilters({ adjustments: layer.adjustments?.slice(0, index) }).join(" ");
+    copy.style.opacity = copy.style.mixBlendMode = copy.style.visibility = "";
+    return stageCopy([copy], width, height);
   }
 
   // Where a LUT's file lands now; none for one of Pragma's looks, or none.
@@ -3317,10 +3376,14 @@ export function createCanvasPane(
         copy.classList.remove("editing");
         return [copy];
       });
+    return stageCopy(copies(scope.layers, scope.path), width, height);
+  }
+
+  function stageCopy(items: HTMLElement[], width: number, height: number): HTMLElement {
     const root = el("ol");
     root.dataset.role = "layers";
     root.setAttribute("style", `width: ${width}px; height: ${height}px; filter: opacity(1)`);
-    root.append(...copies(scope.layers, scope.path));
+    root.append(...items);
     const svg = filters.firstElementChild;
     if (svg) root.append(svg.cloneNode(true));
     if (!reach) return root;
@@ -3705,7 +3768,7 @@ export function createCanvasPane(
     }
     settingsBody.classList.toggle("adjustment", !!look);
     if (look && selected && adjust !== undefined) {
-      const name = lookName(look.filter);
+      const name = lookItem(look.filter).label;
       settingsHeading.textContent = name;
       removeEffectButton.setAttribute("aria-label", `Remove the ${name === "LUT" ? name : name.toLowerCase()}`);
       drawLook({ at: selected, index: adjust }, look);

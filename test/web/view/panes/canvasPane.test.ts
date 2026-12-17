@@ -2045,6 +2045,7 @@ describe("adjustment layers", () => {
       "Grayscale",
       "Sepia",
       "Invert",
+      "Levels",
       "Curves",
       "LUT",
     ]);
@@ -2071,6 +2072,51 @@ describe("adjustment layers", () => {
     expect(pane.element.querySelector<HTMLElement>(".canvas-box")?.style.filter).toBe("opacity(1)");
     expect(info()).toContainEqual(["Layers", "2 images, 3 adjustments"]);
     expect(pane.layers?.querySelector(".canvas-layer-row .canvas-layer-thumb.adjustment")).not.toBeNull();
+  });
+
+  it("opens neutral Levels, previews without saving and resets all edited channels in one step", async () => {
+    const { open, pane, deps, rows, saved, stage } = setup(
+      newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH),
+      BOTH,
+    );
+    await open();
+    pick(pane, 1);
+    pane.layers?.querySelector<HTMLButtonElement>(".canvas-layer-settings .canvas-section-toggle")?.click();
+    addAdjustment(pane, deps, "Levels").run();
+    expect(pane.layers?.querySelector<HTMLElement>(".canvas-layer-settings-body")?.hidden).toBe(false);
+    expect(pane.layers?.querySelector(".canvas-layer-adjustment-glyph.levels")).not.toBeNull();
+    expect(rows()[1]).toEqual(["Levels", "Default"]);
+    expect(caption(pane)).toBe("Changes Under, the layer below it.");
+    const neutral = saved();
+    expect(neutral).toContain('data-levels="rgb(0 1 255 0 255)"');
+    expect(stage()[1].getAttribute("style")).not.toContain("backdrop-filter");
+
+    const editor = pane.layers?.querySelector(".canvas-levels");
+    if (!editor) throw new Error("no Levels editor");
+    const gamma = () => {
+      const field = editor.querySelector<HTMLInputElement>('input[aria-label="Gamma"]');
+      if (!field) throw new Error("no gamma field");
+      return field;
+    };
+    const key = (key: string) => gamma().dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+    key("ArrowUp");
+    expect(stage()[1].getAttribute("style")).toContain("backdrop-filter: url(");
+    expect(saved()).toBe(neutral);
+    key("Escape");
+    expect(stage()[1].getAttribute("style")).not.toContain("backdrop-filter");
+    enter(gamma(), "1.25");
+    [...editor.querySelectorAll("button")].find((button) => button.textContent === "G")?.click();
+    enter(gamma(), "0.75");
+    const changed = saved();
+    expect(changed).toContain('data-levels="rgb(0 1.25 255 0 255) g(0 0.75 255 0 255)"');
+    expect(rows()[1]).toEqual(["Levels", "RGB · G"]);
+    const reset = control<HTMLButtonElement>(pane, "Reset all channels");
+    reset.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    reset.click();
+    expect(saved()).toBe(neutral);
+    pane.keyEdit("undo");
+    expect(saved()).toBe(changed);
+    expect(pane.layers?.querySelector(".canvas-levels")).toBe(editor);
   });
 
   it("adds neutral Curves, previews one channel and undoes the whole drag in one step", async () => {
@@ -3544,6 +3590,7 @@ describe("a layer's own adjustments", () => {
       ["Grayscale", "filters", false],
       ["Sepia", "filters", false],
       ["Invert", "filters", false],
+      ["Levels", "looks", false],
       ["Curves", "looks", false],
       ["LUT", "looks", false],
     ]);
@@ -3630,6 +3677,31 @@ describe("a layer's own adjustments", () => {
     expect(saved()).not.toContain("data-adjust");
     expect(saved()).toContain("Top");
     expect(listed(pane)).toEqual([]);
+  });
+
+  it("edits Levels on one layer in place among its adjustments", async () => {
+    const { open, pane, deps, saved, stage } = setup(
+      newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH),
+      BOTH,
+    );
+    await open();
+    pressRow(pane, 0);
+    add(pane, deps, "Invert");
+    add(pane, deps, "Levels");
+    expect(saved()).toContain('data-adjust="invert(100%); levels(rgb(0 1 255 0 255))"');
+    expect(heading(pane)).toBe("Levels");
+    expect(captions(pane)).toEqual(["Changes Top alone."]);
+    const levels = adjustMenu(pane, deps).find((item) => item.label === "Levels");
+    expect(levels?.disabled?.()).toBe(true);
+    const black = pane.layers?.querySelector<HTMLInputElement>('input[aria-label="Input black"]');
+    if (!black) throw new Error("no input black field");
+    enter(black, "27");
+    expect(listed(pane)).toEqual(["[Adjustments]", "Invert 100%", "Levels RGB"]);
+    expect(saved()).toContain('data-adjust="invert(100%); levels(rgb(27 1 255 0 255))"');
+    expect(stage()[0].getAttribute("style")).toContain("filter: invert(100%) url(");
+    control<HTMLButtonElement>(pane, "Hide the levels").click();
+    expect(stage()[0].getAttribute("style")).toContain("filter: invert(100%);");
+    expect(saved()).toContain('data-adjust="invert(100%); levels(rgb(27 1 255 0 255)) hidden"');
   });
 
   it("edits Curves and a LUT on a layer with the adjustment layer's panels, saying where a LUT file draws", async () => {

@@ -1,4 +1,4 @@
-#inspector-layers:has(.canvas-curves) {
+#inspector-layers:has(.canvas-curves, .canvas-levels) {
   container-type: size;
 }
 
@@ -43,16 +43,19 @@
 }
 
 .canvas-curves-r,
+.canvas-levels-group > svg[data-channel="r"],
 .canvas-curves-graph[data-channel="r"] {
   --curve-color: var(--pragma-red);
 }
 
 .canvas-curves-g,
+.canvas-levels-group > svg[data-channel="g"],
 .canvas-curves-graph[data-channel="g"] {
   --curve-color: var(--pragma-green);
 }
 
 .canvas-curves-b,
+.canvas-levels-group > svg[data-channel="b"],
 .canvas-curves-graph[data-channel="b"] {
   --curve-color: var(--pragma-blue);
 }

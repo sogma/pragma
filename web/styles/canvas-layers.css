@@ -192,6 +192,10 @@
   mask-image: var(--icon-cube);
 }
 
+.canvas-layer-adjustment-glyph.levels {
+  mask-image: var(--icon-levels);
+}
+
 .canvas-layer-adjustment-glyph.curves {
   mask-image: var(--icon-curves);
 }

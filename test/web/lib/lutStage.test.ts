@@ -45,3 +45,43 @@ describe("whether the stage draws a LUT file's look", () => {
     expect((await import("../../../web/lib/lutStage.ts")).drawsLutFiles()).toBe(false);
   });
 });
+
+describe("sampling the input to an adjustment", () => {
+  it("offers no sampler where a canvas cannot draw HTML", async () => {
+    const { createLutStage } = await import("../../../web/lib/lutStage.ts");
+    const stage = createLutStage(document.createElement("ol"), () => 1);
+    expect(stage.sampler(vi.fn())).toBeUndefined();
+    stage.dispose();
+  });
+
+  it("reads a bounded copy without WebGL, and clears the sample on a refused read", async () => {
+    undo = drawingBrowser(false);
+    const { createLutStage } = await import("../../../web/lib/lutStage.ts");
+    const stage = createLutStage(document.createElement("ol"), () => 4);
+    const sample = vi.fn();
+    const sampler = stage.sampler(sample);
+    if (!sampler) throw new Error("No sampler");
+    const { element } = sampler;
+    const pixels = new Uint8ClampedArray([12, 34, 56, 255]);
+    const context = { reset: vi.fn(), drawElementImage: vi.fn(), getImageData: vi.fn(() => ({ data: pixels })) };
+    Object.defineProperty(element, "getContext", { value: () => context });
+    const root = document.createElement("ol");
+    root.innerHTML = `<li style="filter: url('#ink')"></li><svg><filter id="ink"></filter></svg>`;
+    sampler.draw(root, 1200, 2400);
+    expect([element.width, element.height]).toEqual([256, 512]);
+    const id = root.querySelector("filter")?.id;
+    expect(id).not.toBe("ink");
+    expect(root.querySelector("li")?.getAttribute("style")).toBe(`filter: url('#${id}')`);
+    element.dispatchEvent(new Event("paint"));
+    expect(context.drawElementImage).toHaveBeenCalledWith(root, 0, 0, 256, 512);
+    expect(sample).toHaveBeenCalledExactlyOnceWith(pixels);
+    sampler.draw(document.createElement("ol"), 4, 1);
+    expect([element.width, element.height]).toEqual([4, 1]);
+    context.getImageData.mockImplementationOnce(() => {
+      throw new DOMException("Tainted canvas", "SecurityError");
+    });
+    element.dispatchEvent(new Event("paint"));
+    expect(sample).toHaveBeenLastCalledWith(new Uint8ClampedArray());
+    stage.dispose();
+  });
+});

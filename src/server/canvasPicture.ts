@@ -185,8 +185,8 @@ export async function findCanvas(
   const luts = sources.luts.map((each) => ({ ...each, file: findLut(spaceRoot, each.lut, canvasPath) }));
   const all = everyLayer(canvas.layers);
   const digest = createHash("sha256").update(text);
-  // Readers that omit rotated layers or Curves must never share a cached
-  // picture with a reader that draws them.
+  // Readers that omit a layer must never share a cached picture with a
+  // reader that draws it, even when the layer needs no extra files.
   if (layers.some(({ layer }) => layer.rotation) || texts.some(({ layer }) => layer.rotation)) {
     digest.update("\0rotation:1");
   }
@@ -194,6 +194,11 @@ export async function findCanvas(
     digest.update("\0curves:1");
   }
   if (all.some((layer) => layer.kind !== "adjustment" && layer.adjustments)) digest.update("\0adjust:1");
+  const hasLevels = all.some((layer) => {
+    if (layer.kind === "adjustment") return layer.filter === "levels";
+    return layer.adjustments?.some((look) => look.filter === "levels");
+  });
+  if (hasLevels) digest.update("\0levels:1");
   for (const { image } of layers) digest.update(image ? `\0${image.filePath}\0${image.version}` : "\0-");
   for (const { font, installed } of texts) {
     const file = font ?? installed;

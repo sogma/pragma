@@ -1,0 +1,144 @@
+.canvas-levels {
+  position: relative;
+  display: grid;
+  gap: 8px;
+  container-type: inline-size;
+}
+
+.canvas-levels-toolbar {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.canvas-levels-toolbar .segmented {
+  flex: 1;
+}
+
+/* A canvas out of layout or offscreen can lose the paint it samples. */
+.canvas-levels-sample {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+  color-scheme: only light;
+}
+
+.canvas-levels-group {
+  display: grid;
+  gap: 5px;
+}
+
+.canvas-levels-group > svg {
+  margin: 0 7px -5px;
+  width: calc(100% - 14px);
+  height: clamp(40px, 100cqh - 295px, min(31cqw, 90px));
+  background:
+    linear-gradient(90deg, var(--border-muted) 1px, transparent 1px) 0 0 / 25% 100%,
+    var(--bg-primary);
+  box-shadow: 0 0 0 1px var(--border-input);
+  fill: var(--curve-color, var(--text-secondary));
+}
+
+.canvas-levels:not(:has(.canvas-levels-sample)) .canvas-levels-group > svg,
+.canvas-levels-group > svg:has(path[d=""]) {
+  display: none;
+}
+
+.canvas-levels-track {
+  position: relative;
+  margin: 0 7px;
+  height: 25px;
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+.canvas-levels-track::before {
+  content: "";
+  display: block;
+  height: 9px;
+  background: linear-gradient(to right, black, white);
+  box-shadow: 0 0 0 1px var(--border-input);
+}
+
+.canvas-levels-handle {
+  display: grid;
+  place-items: center;
+  position: absolute;
+  top: 8px;
+  translate: -50% 0;
+  width: 16px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  background: none;
+  cursor: ew-resize;
+}
+
+.canvas-levels-handle:disabled,
+.canvas-levels-track:has(:disabled) {
+  cursor: default;
+}
+
+.canvas-levels-handle::before,
+.canvas-levels-handle::after {
+  content: "";
+  position: absolute;
+  width: 12px;
+  height: 13px;
+  background: var(--text-muted);
+  clip-path: polygon(0 45%, 50% 0, 100% 45%, 100% 100%, 0 100%);
+}
+
+.canvas-levels-handle::after {
+  width: 10px;
+  height: 11px;
+  background: var(--tone);
+}
+
+.canvas-levels-handle:is(:focus-visible, :hover):enabled {
+  z-index: 1;
+}
+
+.canvas-levels-handle:is(:focus, :hover):enabled::before {
+  background: var(--color-accent);
+  scale: 1.15;
+}
+
+.canvas-levels [data-level="gamma"] {
+  --tone: gray;
+}
+
+.canvas-levels :is([data-level="black"], [data-level="outBlack"]) {
+  --tone: black;
+}
+
+.canvas-levels :is([data-level="white"], [data-level="outWhite"]) {
+  --tone: white;
+}
+
+.canvas-levels-fields {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+
+.canvas-levels-fields .field-mark:empty::before {
+  content: "";
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--tone);
+  box-shadow: 0 0 0 1px var(--border-input);
+}
+
+@container (width < 218px) {
+  .canvas-levels-fields .number-box {
+    gap: 3px;
+    padding-right: 3px;
+  }
+}

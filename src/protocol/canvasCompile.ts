@@ -5,6 +5,8 @@ import type { CanvasReplacement, CanvasTextSetting } from "./api.ts";
 import {
   type AdjustmentLook,
   adjustmentMatrix,
+  adjustmentTables,
+  type BlendMode,
   type CanvasFile,
   type CanvasImageLayer,
   type CanvasLayer,
@@ -19,7 +21,6 @@ import {
   shadowOffset,
   shownEffects,
 } from "./canvasFile.ts";
-import { curveTables, isIdentityTables } from "./curves.ts";
 import type { Lut } from "./lutFile.ts";
 import type {
   CanvasRenderer,
@@ -186,17 +187,14 @@ export async function renderCanvas(
   }
 }
 
-// A neutral curve still matters in another blend mode. In normal mode
-// an unchanged copy would increase the coverage of translucent pixels.
 async function changeOf(
   look: AdjustmentLook,
   assets: CanvasAssets,
-  keepNeutral = false,
+  blend?: BlendMode,
 ): Promise<ColorChange | undefined> {
-  if (look.filter === "curves") {
-    const curves = curveTables(look.curves);
-    if (!keepNeutral && isIdentityTables(curves)) return undefined;
-    return { curves };
+  if (look.filter === "curves" || look.filter === "levels") {
+    const curves = adjustmentTables(look, blend);
+    return curves && { curves };
   }
   const matrix = adjustmentMatrix(look);
   if (matrix) return { matrix };
@@ -231,7 +229,7 @@ async function stackOf(
       continue;
     }
     if (layer.kind === "adjustment") {
-      const change = await changeOf(layer, assets, (blend ?? "normal") !== "normal");
+      const change = await changeOf(layer, assets, blend);
       if (change) stack.push({ kind: "adjustment", change, opacity, blend });
       continue;
     }

@@ -34,6 +34,25 @@ function newPoint(points: readonly CurvePoint[]): CurvePoint {
   return [x, sampleCurve(points)[x]];
 }
 
+export function createCurveChannels(label: string, pick: (value: CurveChannel) => void) {
+  const channels = createSegmented<CurveChannel>(
+    label,
+    CURVE_CHANNELS.map((value) => ({ value, label: value.toUpperCase(), className: `canvas-curves-${value}` })),
+    pick,
+  );
+  channels.element.classList.add("canvas-curves-toolbar");
+  const buttons = channels.element.querySelectorAll("button");
+  return {
+    element: channels.element,
+    show(channel: CurveChannel, edited: (key: CurveChannel) => boolean) {
+      channels.select(channel);
+      CURVE_CHANNELS.forEach((key, i) => {
+        buttons[i].classList.toggle("edited", edited(key));
+      });
+    },
+  };
+}
+
 export function createCurvesEditor(options: {
   preview(curves: Curves): void;
   change(curves: Curves): void;
@@ -55,19 +74,13 @@ export function createCurvesEditor(options: {
   const plotted = () => (drag?.removing ? withoutPoint() : points());
 
   const element = el("div", "canvas-curves");
-  const channels = createSegmented<CurveChannel>(
-    "Curve channel",
-    CURVE_CHANNELS.map((value) => ({ value, label: value.toUpperCase(), className: `canvas-curves-${value}` })),
-    (value) => {
-      if (channel === value) return;
-      if (drag || draft) cancel();
-      channel = value;
-      selected = -1;
-      draw();
-    },
-  );
-  channels.element.classList.add("canvas-curves-toolbar");
-  const buttons = channels.element.querySelectorAll("button");
+  const channels = createCurveChannels("Curve channel", (value) => {
+    if (channel === value) return;
+    if (drag || draft) cancel();
+    channel = value;
+    selected = -1;
+    draw();
+  });
 
   const graph = el("div", "canvas-curves-graph");
   graph.tabIndex = -1;
@@ -189,7 +202,6 @@ export function createCurvesEditor(options: {
   function draw() {
     const list = points();
     const point = list[selected];
-    channels.select(channel);
     graph.dataset.channel = channel;
     graph.setAttribute("aria-label", `${channel.toUpperCase()} curve`);
     graph.setAttribute("aria-disabled", String(!editable));
@@ -213,9 +225,7 @@ export function createCurvesEditor(options: {
     input.setDisabled(!editable || !point);
     output.setDisabled(!editable || !point);
     const changed = (key: CurveChannel) => !isDefaultCurve(curves[key] ?? IDENTITY_CURVE);
-    CURVE_CHANNELS.forEach((key, i) => {
-      buttons[i].classList.toggle("edited", changed(key));
-    });
+    channels.show(channel, changed);
     const level = resetLevel();
     const deleting = deletesPoint();
     glyph.classList.toggle("delete-point", deleting);

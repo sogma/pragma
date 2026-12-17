@@ -11,6 +11,7 @@ import { decodeHTML } from "entities/decode";
 import { type HTMLElement, parse } from "node-html-parser";
 import { rotationOffset } from "./canvasTransform.ts";
 import { type Curves, type CurveTables, curveTables, formatCurves, isIdentityTables, parseCurves } from "./curves.ts";
+import { formatLevels, type Levels, levelTables, parseLevels } from "./levels.ts";
 import { isBuiltInLook, lookMatrix } from "./looks.ts";
 import { readWrittenPath } from "./relativeReference.ts";
 import { dirnameOf, isLibraryRoot, parseRootedPath, sameRoot } from "./rootedPath.ts";
@@ -214,12 +215,20 @@ export interface CanvasCurvesLayer extends LayerFields {
   curves: Curves;
 }
 
-export type CanvasAdjustmentLayer = CanvasFilterLayer | CanvasLutLayer | CanvasCurvesLayer;
+export interface CanvasLevelsLayer extends LayerFields {
+  kind: "adjustment";
+  filter: "levels";
+  levels: Levels;
+}
+
+export type CanvasAdjustmentLayer = CanvasFilterLayer | CanvasLutLayer | CanvasCurvesLayer | CanvasLevelsLayer;
+
+type TableLook = Pick<CanvasCurvesLayer, "filter" | "curves"> | Pick<CanvasLevelsLayer, "filter" | "levels">;
 
 export type AdjustmentLook =
   | Pick<CanvasFilterLayer, "filter" | "amount">
   | Pick<CanvasLutLayer, "filter" | "lut">
-  | Pick<CanvasCurvesLayer, "filter" | "curves">;
+  | TableLook;
 
 /** One of a layer's own adjustments: a look its pixels go through, as an
  * adjustment layer's goes through what lies beneath it. Switched off, it
@@ -331,6 +340,7 @@ const ADJUSTMENT_ATTRIBUTES = new Set([
   "data-filter",
   "data-lut",
   "data-curves",
+  "data-levels",
 ]);
 const GROUP_ATTRIBUTES = new Set([
   "data-id",
@@ -870,12 +880,16 @@ function readLook(entry: string): LayerAdjustment | undefined {
     written.startsWith(`${name}(`) && written.endsWith(")") ? written.slice(name.length + 1, -1) : undefined;
   let look: AdjustmentLook | undefined;
   const points = inside("curves");
+  const settings = inside("levels");
   const lut = inside("lut")
     ?.trim()
     .replace(/%(25|28|29|3B)/gi, (_, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)));
   if (points !== undefined) {
     const curves = parseCurves(points);
     look = curves && { filter: "curves", curves };
+  } else if (settings !== undefined) {
+    const levels = parseLevels(settings);
+    look = levels && { filter: "levels", levels };
   } else if (lut !== undefined) {
     look = lut === "" || isBuiltInLook(lut) || isLutFile(lut) ? { filter: "lut", lut } : undefined;
   } else {
@@ -884,8 +898,7 @@ function readLook(entry: string): LayerAdjustment | undefined {
   return look && (off ? { ...look, hidden: true } : look);
 }
 
-/** A layer's `data-adjust`: each look as its adjustment layer's attribute
- * gives it, curves and a LUT named inside `curves()` and `lut()`. */
+/** A layer's `data-adjust` keeps hidden looks in their original order. */
 export function adjustValue(adjustments: readonly LayerAdjustment[]): string {
   return adjustments.map((each) => `${lookValue(each)}${each.hidden ? " hidden" : ""}`).join("; ");
 }
@@ -895,6 +908,7 @@ export function adjustValue(adjustments: readonly LayerAdjustment[]): string {
 // so is `%`, so a path naming `%28` reads back as written.
 function lookValue(look: AdjustmentLook): string {
   if (look.filter === "curves") return `curves(${formatCurves(look.curves)})`;
+  if (look.filter === "levels") return `levels(${formatLevels(look.levels)})`;
   if (look.filter !== "lut") return filterCss(look);
   const path = look.lut.replace(/[%();]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
   return `lut(${path})`;
@@ -931,8 +945,9 @@ function readAdjustment(
   const written = value(tag, "data-filter");
   const lut = value(tag, "data-lut");
   const points = value(tag, "data-curves");
-  if ([written, lut, points].filter((each) => each !== undefined).length > 1) {
-    return refuse(`${label} sets more than one of data-filter, data-lut and data-curves.`);
+  const settings = value(tag, "data-levels");
+  if ([written, lut, points, settings].filter((each) => each !== undefined).length > 1) {
+    return refuse(`${label} sets more than one of data-filter, data-lut, data-curves and data-levels.`);
   }
   const fields = {
     kind: "adjustment" as const,
@@ -952,7 +967,12 @@ function readAdjustment(
     if (!curves) return cant("data-curves");
     return { ...fields, filter: "curves", curves };
   }
-  if (written === undefined) return refuse(`${label} sets no filter, LUT or curves.`);
+  if (settings !== undefined) {
+    const levels = parseLevels(settings);
+    if (!levels) return cant("data-levels");
+    return { ...fields, filter: "levels", levels };
+  }
+  if (written === undefined) return refuse(`${label} sets no filter, LUT, curves or levels.`);
   const filter = readFilter(written.trim());
   if (!filter) return cant("data-filter");
   return { ...fields, ...filter };
@@ -1389,8 +1409,7 @@ export function adjustmentStyle(
 function backdropFilter(layer: AdjustmentLook & Pick<LayerFields, "blend">): string | undefined {
   const filter = svgAdjustment(layer);
   if (filter) return `url('#${filter.id}')`;
-  if (layer.filter === "lut" || layer.filter === "curves") return undefined;
-  return filterCss(layer);
+  return "amount" in layer ? filterCss(layer) : undefined;
 }
 
 // Named by what it draws, so two canvases on one page that hold the same
@@ -1402,47 +1421,52 @@ function svgAdjustment(
   if (layer.filter === "lut") {
     return isBuiltInLook(layer.lut) ? { id: `adjustment-lut-${layer.lut}-${blend}` } : undefined;
   }
-  if (layer.filter === "curves") {
-    // Even an identity backdrop filter paints over translucent pixels.
-    const tables = curveTables(layer.curves);
-    if (blend === "normal" && isIdentityTables(tables)) return undefined;
-    return { id: `adjustment-curves-${curvesKey(layer.curves)}-${blend}`, tables };
-  }
+  if (layer.filter === "curves" || layer.filter === "levels") return svgTables(layer, blend);
   if (blend === "normal") return undefined;
   const amount = formatNumber(layer.amount).replace("-", "m").replace(".", "_");
   return { id: `adjustment-${layer.filter}-${amount}-${blend}` };
 }
 
-const curvesKey = (curves: Curves) =>
-  formatCurves(curves)
-    .replace(/\)/g, "")
-    .replace(/[(, ]+/g, "-");
+// Repainting an unchanged backdrop increases translucent pixels' coverage.
+// A non-normal blend can still change their color.
+export function adjustmentTables(look: TableLook, blend: BlendMode = "normal"): CurveTables | undefined {
+  const tables = look.filter === "curves" ? curveTables(look.curves) : levelTables(look.levels);
+  return blend === "normal" && isIdentityTables(tables) ? undefined : tables;
+}
 
-// The SVG filter a layer's own look draws its pixels through, unblended:
-// a built-in look's matrix, or curves' tables unless they change nothing.
-// A function needs none, and a browser draws no LUT file.
+function svgTables(look: TableLook, blend?: BlendMode): { id: string; tables: CurveTables } | undefined {
+  const tables = adjustmentTables(look, blend);
+  if (!tables) return undefined;
+  const settings = look.filter === "curves" ? formatCurves(look.curves) : formatLevels(look.levels);
+  const key = settings
+    .replace(/\)/g, "")
+    .replace(/\./g, "_")
+    .replace(/[(, ]+/g, "-");
+  const id = `${look.filter}-${key}`;
+  return { id: blend ? `adjustment-${id}-${blend}` : id, tables };
+}
+
+// A layer's own look doesn't blend. A CSS function needs no SVG filter,
+// and a browser draws no LUT file.
 function svgLook(look: AdjustmentLook): { id: string; tables?: CurveTables } | undefined {
   if (look.filter === "lut") return isBuiltInLook(look.lut) ? { id: `look-${look.lut}` } : undefined;
-  if (look.filter !== "curves") return undefined;
-  const tables = curveTables(look.curves);
-  return isIdentityTables(tables) ? undefined : { id: `curves-${curvesKey(look.curves)}`, tables };
+  return "amount" in look ? undefined : svgTables(look);
 }
 
 // A layer's shown adjustments as its `filter` lists them, in order.
-function ownFilters(layer: LayerAdjustments): string[] {
+export function ownFilters(layer: LayerAdjustments): string[] {
   return (layer.adjustments ?? []).flatMap((look) => {
     if (look.hidden) return [];
     const svg = svgLook(look);
     if (svg) return [`url('#${svg.id}')`];
-    return look.filter === "lut" || look.filter === "curves" ? [] : [filterCss(look)];
+    return "amount" in look ? [filterCss(look)] : [];
   });
 }
 
 /** Only CSS functions and the built-in gray mixes are color matrices. */
 export function adjustmentMatrix(layer: AdjustmentLook): number[][] | undefined {
-  if (layer.filter === "curves") return undefined;
-  if (layer.filter !== "lut") return filterMatrix(layer.filter, layer.amount);
-  return isBuiltInLook(layer.lut) ? lookMatrix(layer.lut) : undefined;
+  if ("amount" in layer) return filterMatrix(layer.filter, layer.amount);
+  return layer.filter === "lut" && isBuiltInLook(layer.lut) ? lookMatrix(layer.lut) : undefined;
 }
 
 // The filter's color matrix, as Filter Effects Level 1 defines each function,
@@ -1492,17 +1516,17 @@ export function filterMatrix(filter: AdjustmentFilter, amount: number): number[]
 // 0.001 also gives the same byte in a renderer that rounds to nearest.
 const TRANSFER_VALUES = Array.from({ length: 256 }, (_, byte) => Math.ceil((byte * 1000) / 255) / 1000);
 
-// An adjustment layer's copy turns opaque before it blends, then takes back
-// the backdrop's coverage. A layer's own look has no such step and spans the
-// page, so it keeps each pixel's alpha: made opaque, the clear around the
-// layer would draw black over everything beneath it.
+// Levels and matrices blend an opaque copy before restoring the backdrop's
+// coverage. A layer's own filter spans the page, so forcing its alpha to
+// one would paint over everything around the layer.
 function adjustmentTransfer(layer: AdjustmentLook, tables?: CurveTables, own = false): string {
   if (tables) {
     const channels = tables.map((table, i) => {
       const values = Array.from(table, (byte) => TRANSFER_VALUES[byte]).join(" ");
       return `<feFunc${"RGB"[i]} type="table" tableValues="${values}"/>`;
     });
-    return `<feComponentTransfer in="SourceGraphic">${channels.join("")}</feComponentTransfer>`;
+    const alpha = !own && layer.filter === "levels" ? '<feFuncA type="linear" slope="0" intercept="1"/>' : "";
+    return `<feComponentTransfer in="SourceGraphic">${channels.join("")}${alpha}</feComponentTransfer>`;
   }
   const values = (adjustmentMatrix(layer) ?? [])
     .flatMap((row) => [...row.slice(0, 3), 0, row[3]])
@@ -1755,6 +1779,7 @@ function writeLayer(writing: Writing, layer: CanvasLayer, indent: string): strin
 function adjustmentAttribute(layer: AdjustmentLook): [string, string] {
   if (layer.filter === "lut") return ["data-lut", layer.lut];
   if (layer.filter === "curves") return ["data-curves", formatCurves(layer.curves)];
+  if (layer.filter === "levels") return ["data-levels", formatLevels(layer.levels)];
   return ["data-filter", filterCss(layer)];
 }
 

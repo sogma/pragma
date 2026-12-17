@@ -8,6 +8,7 @@ import {
   type CanvasCurvesLayer,
   type CanvasImageLayer,
   type CanvasLayer,
+  type CanvasLevelsLayer,
   type CanvasLutLayer,
   type CanvasTextLayer,
   newCanvasHtml,
@@ -297,6 +298,64 @@ describe("a canvas's Curves layers", () => {
     if (!found) throw new Error("no canvas");
     const omitted = createHash("sha256").update(readFileSync(file)).digest("hex").slice(0, 32);
     expect(found.version).not.toBe(omitted);
+  });
+});
+
+describe("a canvas's levels", () => {
+  const adjustment: CanvasLevelsLayer = {
+    kind: "adjustment",
+    name: "Levels",
+    filter: "levels",
+    levels: {},
+    opacity: 1,
+  };
+
+  it("applies each channel before RGB on an adjustment layer or on the image itself", async () => {
+    await put("art.png", await solid("#c84600", 1, 1));
+    const levels = {
+      rgb: { black: 20, gamma: 2, white: 220, outBlack: 10, outWhite: 210 },
+      r: { black: 0, gamma: 1, white: 200, outBlack: 255, outWhite: 20 },
+    };
+    const over = await pixel("poster.canvas.html", [{ ...adjustment, levels }, layer("art.png")]);
+    expect(over.data).toEqual([10, 110, 10, 255]);
+    const own = await pixel("poster.canvas.html", [
+      layer("art.png", {
+        opacity: 0.5,
+        adjustments: [
+          { filter: "levels", levels },
+          { filter: "invert", amount: 100 },
+        ],
+      }),
+    ]);
+    expect(own.data).toEqual([245, 145, 245, 128]);
+  });
+
+  it("skips neutral levels over transparency unless the blend mode still changes the result", async () => {
+    await put("art.png", await solid("#666666", 1, 1));
+    const normal = await pixel("poster.canvas.html", [adjustment, layer("art.png", { opacity: 0.5 })]);
+    expect(normal.found.canvas.undrawn).toEqual([]);
+    expect(normal.data).toEqual([102, 102, 102, 128]);
+    const levels = { rgb: { black: 0, gamma: 1, white: 255, outBlack: 255, outWhite: 0 } };
+    const inverted = await pixel("poster.canvas.html", [{ ...adjustment, levels }, layer("art.png", { opacity: 0.5 })]);
+    expect(inverted.data).toEqual([136, 136, 136, 192]);
+    const dark = await pixel("poster.canvas.html", [{ ...adjustment, blend: "multiply" }, layer("art.png")]);
+    expect(dark.data).toEqual([41, 41, 41, 255]);
+  });
+
+  it("keeps both kinds of levels separate from pictures cached by a reader that omits them", async () => {
+    const name = "poster.canvas.html";
+    const group = { kind: "group", name: "Color", isolation: "isolate", opacity: 1 } as const;
+    const other: CanvasLayer = { ...group, layers: [], adjustments: [{ filter: "invert", amount: 100 }] };
+    for (const graded of [
+      { ...group, layers: [adjustment] },
+      { ...group, layers: [], adjustments: [{ filter: "levels" as const, levels: {} }] },
+    ]) {
+      const file = await canvasAt(name, [graded, other]);
+      const found = await findCanvas(root, name, file);
+      if (!found) throw new Error("no canvas");
+      const omitted = createHash("sha256").update(readFileSync(file)).update("\0adjust:1").digest("hex").slice(0, 32);
+      expect(found.version).not.toBe(omitted);
+    }
   });
 });
 

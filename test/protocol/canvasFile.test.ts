@@ -923,7 +923,9 @@ describe("an adjustment layer", () => {
         `Layer "A" sets data-filter to "${filter}", which this version of Pragma can't draw.`,
       );
     }
-    expect(refused('<li data-kind="adjustment" data-name="A"></li>')).toBe('Layer "A" sets no filter, LUT or curves.');
+    expect(refused('<li data-kind="adjustment" data-name="A"></li>')).toBe(
+      'Layer "A" sets no filter, LUT, curves or levels.',
+    );
     expect(refused('<li data-kind="adjustment" data-name="A" data-filter="invert(1)" data-x="4"></li>')).toBe(
       'Layer "A" uses data-x, which this version of Pragma can\'t draw.',
     );
@@ -1025,7 +1027,7 @@ describe("an adjustment layer", () => {
     }
     expect(
       read('<li data-kind="adjustment" data-name="A" data-filter="invert(1)" data-lut="panchromatic"></li>')?.readOnly,
-    ).toBe('Layer "A" sets more than one of data-filter, data-lut and data-curves.');
+    ).toBe('Layer "A" sets more than one of data-filter, data-lut, data-curves and data-levels.');
   });
 
   it("swaps data-filter for data-lut when a filter becomes a LUT, the look's filter written beside", () => {
@@ -1154,6 +1156,58 @@ describe("an adjustment layer", () => {
     }
     for (const other of ['data-filter="invert(1)"', 'data-lut=""']) {
       expect(read(`data-curves="${POINTS}" ${other}`)?.readOnly).toContain('Layer "A" sets more than one');
+    }
+  });
+
+  const LEVELS: CanvasAdjustmentLayer = {
+    kind: "adjustment",
+    name: "Levels",
+    filter: "levels",
+    opacity: 1,
+    levels: {
+      rgb: { black: 20, gamma: 2, white: 220, outBlack: 10, outWhite: 210 },
+      r: { black: 0, gamma: 0.5, white: 140, outBlack: 0, outWhite: 70 },
+    },
+  };
+
+  it("saves levels and their sRGB tables together and preserves untouched settings as written", () => {
+    const canvas = made([LEVELS, BEACH]);
+    expect(canvas.layers[0]).toEqual({ ...LEVELS, key: 0 });
+    const written = "rgb(20 2 220 10 210) r(0 0.5 140 0 70)";
+    expect(canvas.html).toContain(`data-levels="${written}"`);
+    expect(canvas.html).toContain('<feFuncA type="linear" slope="0" intercept="1"/></feComponentTransfer><feBlend');
+    expect(canvas.html).toContain(
+      "backdrop-filter: url('#adjustment-levels-rgb-20-2-220-10-210-r-0-0_5-140-0-70-normal')",
+    );
+    const tables = [...canvas.html.matchAll(/<feFunc[RGB] type="table" tableValues="([^"]+)"/g)].map((match) =>
+      match[1].split(" ").map((n) => Math.floor(Number(n) * 255)),
+    );
+    expect(tables.map((table) => [table[70], table[255]])).toEqual([
+      [10, 110],
+      [110, 210],
+      [110, 210],
+    ]);
+    const padded = parseCanvasFile(canvas.html.replace(written, ` ${written} `)) as ParsedCanvas;
+    expect(writeCanvas(padded, { ...padded, width: 500 }, PATH)).toContain(`data-levels=" ${written} "`);
+    const neutral = { ...LEVELS, key: 0, levels: {} };
+    const reset = writeCanvas(padded, { ...padded, layers: [neutral, padded.layers[1]] }, PATH);
+    expect(reset).toContain('data-levels="rgb(0 1 255 0 255)"');
+    expect(reset).not.toContain("backdrop-filter");
+    expect(reset).not.toContain("<svg");
+    expect(made([{ ...neutral, blend: "multiply" }, BEACH]).html).toContain(
+      '<feBlend in2="SourceGraphic" mode="multiply"/>',
+    );
+  });
+
+  it("opens read-only for malformed levels or levels alongside another adjustment", () => {
+    const read = (attrs: string) => parseCanvasFile(page(`<li data-kind="adjustment" data-name="A" ${attrs}></li>`));
+    for (const value of ["", "rgb(0 1 0 0 255)", "r(0 -1 255 0 255)"]) {
+      const canvas = read(`data-levels="${value}"`);
+      expect(canvas?.readOnly).toContain('Layer "A" sets data-levels');
+      expect(canvas?.undrawn).toEqual(["A"]);
+    }
+    for (const other of ['data-filter="invert(1)"', 'data-lut=""', `data-curves="${POINTS}"`]) {
+      expect(read(`data-levels="rgb(0 1 255 0 255)" ${other}`)?.readOnly).toContain('Layer "A" sets more than one');
     }
   });
 
@@ -1471,8 +1525,31 @@ describe("a layer's own adjustments", () => {
     expect(read("")).not.toHaveProperty("adjustments");
   });
 
+  it("keeps a layer's own levels in order and shares only identical unblended filters", () => {
+    const levels = { b: { black: 10, gamma: 1.25, white: 245, outBlack: 10, outWhite: 240 } };
+    const look = { filter: "levels" as const, levels };
+    const adjustments = [look, { ...look, hidden: true }, look];
+    const { html, layers } = made([{ ...BEACH, adjustments }]);
+    expect(layers[0]).toEqual({ ...BEACH, key: 0, adjustments });
+    const written = "levels(b(10 1.25 245 10 240))";
+    expect(html).toContain(`data-adjust="${written}; ${written} hidden; ${written}"`);
+    const id = "levels-b-10-1_25-245-10-240";
+    expect(html).toContain(`filter: url('#${id}') url('#${id}')`);
+    expect(html.match(/<filter id=/g)).toHaveLength(1);
+    expect(html).not.toContain("<feFuncA");
+    expect(html).not.toContain("<feBlend");
+  });
+
   it("opens read-only for a look it can't draw, an empty one, or any on an adjustment layer", () => {
-    for (const value of ["", "blur(2px)", "curves(x(0 0, 255 255))", "lut(teal.png)", "invert(1) off", "invert(1);"]) {
+    for (const value of [
+      "",
+      "blur(2px)",
+      "curves(x(0 0, 255 255))",
+      "levels(rgb(0 0 255 0 255))",
+      "lut(teal.png)",
+      "invert(1) off",
+      "invert(1);",
+    ]) {
       expect(parseCanvasFile(page(`<li data-name="L" data-src="a.png" data-adjust="${value}"></li>`))?.readOnly).toBe(
         `Layer "L" sets data-adjust to "${value}", which this version of Pragma can't draw.`,
       );
@@ -1484,12 +1561,13 @@ describe("a layer's own adjustments", () => {
     ).toBe('Layer "A" uses data-adjust, which this version of Pragma can\'t draw.');
   });
 
-  it("draws nothing in the page for a LUT file, a LUT naming none, neutral curves or one switched off", () => {
+  it("draws nothing in the page for a LUT file, an empty LUT, neutral curves or levels, or one switched off", () => {
     const drawn = (look: LayerAdjustment) => made([{ ...BEACH, adjustments: [look] }]).html;
     for (const look of [
       { filter: "lut", lut: "looks/teal.cube" },
       { filter: "lut", lut: "" },
       { filter: "curves", curves: {} },
+      { filter: "levels", levels: {} },
       { filter: "sepia", amount: 50, hidden: true },
     ] as LayerAdjustment[]) {
       expect(drawn(look)).toContain('style="left: 0px; top: 0px; z-index: 1"');

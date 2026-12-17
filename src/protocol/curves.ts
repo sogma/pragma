@@ -14,16 +14,29 @@ export function isDefaultCurve(points: readonly CurvePoint[]): boolean {
   return points.length === 2 && points.every(([x, y], i) => x === i * 255 && x === y);
 }
 
-export function parseCurves(value: string): Curves | undefined {
-  const curves: Curves = {};
+export function parseChannels<T>(
+  value: string,
+  read: (settings: string) => T | undefined,
+): Partial<Record<CurveChannel, T>> | undefined {
+  const channels: Partial<Record<CurveChannel, T>> = {};
   let rest = value.trim();
   if (!rest) return undefined;
   while (rest) {
     const found = /^(rgb|r|g|b)\(([^)]*)\)(?:\s+|$)/.exec(rest);
     if (!found) return undefined;
     const channel = found[1] as CurveChannel;
-    if (curves[channel]) return undefined;
-    const pairs = found[2].split(",", MAX_CURVE_POINTS + 1);
+    if (channels[channel] !== undefined) return undefined;
+    const settings = read(found[2].trim());
+    if (settings === undefined) return undefined;
+    channels[channel] = settings;
+    rest = rest.slice(found[0].length);
+  }
+  return channels;
+}
+
+export function parseCurves(value: string): Curves | undefined {
+  return parseChannels(value, (settings) => {
+    const pairs = settings.split(",", MAX_CURVE_POINTS + 1);
     if (pairs.length < 2 || pairs.length > MAX_CURVE_POINTS) return undefined;
     const points: CurvePoint[] = [];
     for (const pair of pairs) {
@@ -34,10 +47,8 @@ export function parseCurves(value: string): Curves | undefined {
       if (x > 255 || y > 255 || x <= (points.at(-1)?.[0] ?? -1)) return undefined;
       points.push([x, y]);
     }
-    curves[channel] = points;
-    rest = rest.slice(found[0].length);
-  }
-  return curves;
+    return points;
+  });
 }
 
 // A point on the diagonal still anchors its neighbors when they move.
@@ -108,12 +119,19 @@ export function sampleCurve(points: readonly CurvePoint[]): Uint8Array {
   return Uint8Array.from(curveSamples(points), (value) => Math.round(value + 1e-12));
 }
 
-/** Each channel feeds the shared RGB curve, with both steps in 8-bit sRGB. */
+/** Each channel feeds the shared RGB mapping, with both steps in 8-bit sRGB. */
+export function channelTables<T>(
+  channels: Partial<Record<CurveChannel, T>>,
+  identity: T,
+  sample: (settings: T) => Uint8Array,
+): CurveTables {
+  const master = sample(channels.rgb ?? identity);
+  const through = (settings?: T) => (settings === undefined ? master : sample(settings).map((value) => master[value]));
+  return [through(channels.r), through(channels.g), through(channels.b)];
+}
+
 export function curveTables(curves: Curves): CurveTables {
-  const master = sampleCurve(curves.rgb ?? IDENTITY_CURVE);
-  const through = (points?: readonly CurvePoint[]) =>
-    points ? sampleCurve(points).map((value) => master[value]) : master;
-  return [through(curves.r), through(curves.g), through(curves.b)];
+  return channelTables(curves, IDENTITY_CURVE, sampleCurve);
 }
 
 export function isIdentityTables(tables: CurveTables): boolean {

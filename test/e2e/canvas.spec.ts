@@ -724,6 +724,9 @@ test("draws a layer's own adjustments alike in the editor, from disk and as its 
     square("red.png", 10, [{ filter: "invert", amount: 100 }], {
       stroke: { width: 4, color: "#0000ff", position: "outside" },
     }),
+    square("warm.png", 26, [
+      { filter: "levels", levels: { rgb: { black: 51, gamma: 1, white: 204, outBlack: 225, outWhite: 15 } } },
+    ]),
     square("warm.png", 40, [
       { filter: "grayscale", amount: 100 },
       { filter: "brightness", amount: 150 },
@@ -744,13 +747,14 @@ test("draws a layer's own adjustments alike in the editor, from disk and as its 
     { name: "Paper", src: "paper.png", x: 0, y: 0, opacity: 1 },
   ];
   await put(root, canvasPath, newCanvasHtml({ width: 160, height: 40, layers }, canvasPath));
-  // The inverted square and its stroke, left blue; a gray brightened, red
-  // flipped by its curve, Pragma's panchromatic gray, and a group inverted.
+  // The inverted square leaves its stroke blue. Reversed output levels
+  // map the warm square's brightest and darkest channels to 15 and 225.
   const at = (x: number, y: number) => [(x + 0.5) / 160, (y + 0.5) / 40] as const;
-  const points = [at(8, 20), at(16, 20), at(46, 20), at(76, 20), at(106, 20), at(136, 20), at(150, 20)];
+  const points = [at(8, 20), at(16, 20), at(32, 20), at(46, 20), at(76, 20), at(106, 20), at(136, 20), at(150, 20)];
   const wanted: Rgb[] = [
     BLUE,
     [0, 255, 255],
+    [15, 155, 225],
     [180, 180, 180],
     [51, 102, 51],
     [120, 120, 120],
@@ -827,6 +831,16 @@ test("draws every adjustment alike in the editor, from disk and as its PNG, as f
     look("orthochromatic", { blend: "multiply" }),
     curves,
     { ...curves, blend: "screen" as const, opacity: 0.5 },
+    {
+      kind: "adjustment",
+      name: "Levels",
+      filter: "levels",
+      opacity: 1,
+      levels: {
+        rgb: { black: 38, gamma: 2, white: 182, outBlack: 10, outWhite: 190 },
+        b: { black: 0, gamma: 1, white: 255, outBlack: 255, outWhite: 0 },
+      },
+    } satisfies CanvasAdjustmentLayer,
   ];
   const names = [
     ...cells.slice(0, 7).map((layer) => layer.name),
@@ -839,6 +853,7 @@ test("draws every adjustment alike in the editor, from disk and as its PNG, as f
     "orthochromatic in multiply",
     "red and RGB curves",
     "curves in screen at half opacity",
+    "blue and RGB levels",
   ];
   const layers = cells.map((above, index) => cell(index, above));
   const width = CELL * cells.length;
@@ -854,6 +869,7 @@ test("draws every adjustment alike in the editor, from disk and as its PNG, as f
   expect(png[11]).toEqual(WARM);
   expect(png[12]).toEqual([120, 120, 120]);
   expect(png[14]).toEqual([37, 92, 37]);
+  expect(png[16]).toEqual([190, 130, 190]);
   await page.goto("/");
   await noteTabs(page);
   const agree = (seen: readonly Rgb[], where: string) => {
@@ -1001,6 +1017,86 @@ test("keeps a LUT file's look on the layers beneath it as one is dragged", async
   await expect
     .poll(async () => (await sample(await box.screenshot(), points))[1], { timeout: 5_000 })
     .toEqual(INVERTED);
+});
+
+test("previews Levels while preserving the input histogram and undoes the drag in one step", async ({
+  page,
+  request,
+}) => {
+  const { root, canvasPath } = await made(request);
+  await page.goto("/");
+  await noteTabs(page);
+  await inEditor(page, canvasPath);
+  const rows = await layersTab(page);
+  const text = fileText(root, canvasPath);
+  const box = page.locator(".editor-canvas .canvas-box");
+  await page.locator("#inspector-layers .canvas-layers-add").click();
+  await page.locator(".context-menu .has-submenu", { hasText: "Adjustment" }).hover();
+  await page.getByRole("menuitem", { name: "Levels", exact: true }).click();
+  await expect(rows.locator(".canvas-layer-name")).toHaveText(["Levels", "Dot", "Side"]);
+  const neutral = 'data-levels="rgb(0 1 255 0 255)"';
+  await expect.poll(text).toContain(neutral);
+  const editor = page.locator("#inspector-layers .canvas-levels");
+  await editor.getByRole("button", { name: "R", exact: true }).click();
+  const histogram = editor.locator(".canvas-levels-group > svg path");
+  await expect(histogram).toHaveAttribute("d", /^M/);
+  const before = await histogram.getAttribute("d");
+  const handle = editor.getByRole("slider", { name: "Gamma" });
+  await handle.hover();
+  const track = await editor.locator(".canvas-levels-track").first().boundingBox();
+  if (!track) throw new Error("no input levels");
+  await page.mouse.down();
+  await page.mouse.move(track.x + track.width * 0.75, track.y + 16, { steps: 5 });
+  expect((await sample(await box.screenshot()))[1][0]).toBeLessThan(64);
+  expect(await text()).toContain(neutral);
+  await page.mouse.up();
+  await expect.poll(text).toContain('data-levels="r(');
+  await expect(histogram).toHaveAttribute("d", before ?? "");
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(text).toContain(neutral);
+  await expect(handle).toHaveAttribute("aria-valuenow", "1");
+  const gamma = editor.getByRole("textbox", { name: "Gamma" });
+  await gamma.fill("2");
+  await gamma.press("Enter");
+  await expect.poll(text).toContain('data-levels="r(0 2 255 0 255)"');
+  const adjusted = [RED, [181, 128, 0] as const, RED, BLUE];
+  expectNear(await sample(await box.screenshot()), adjusted, "the editor");
+  expectNear(await fromDisk(page, path.join(root, canvasPath)), adjusted, "the file from disk");
+  expectNear(await asPng(request, canvasPath), adjusted, "the PNG");
+  await editor.getByRole("button", { name: "Reset all channels" }).click();
+  await expect.poll(text).toContain(neutral);
+});
+
+test("samples a layer's own Levels after earlier adjustments, without the background", async ({ page, request }) => {
+  const { root, canvasPath } = await made(request);
+  await page.goto("/");
+  await noteTabs(page);
+  await inEditor(page, canvasPath);
+  const rows = await layersTab(page);
+  await rows.locator(".canvas-layer-name", { hasText: "Dot" }).click();
+  for (const name of ["Invert", "Levels"]) {
+    await page.locator("#inspector-layers .canvas-layers-adjust").click();
+    await page.getByRole("menuitem", { name, exact: true }).click();
+  }
+  const editor = page.locator("#inspector-layers .canvas-levels");
+  await editor.getByRole("button", { name: "R", exact: true }).click();
+  // The green dot becomes magenta. Only red 255 reaches this input.
+  const bars = editor.locator(".canvas-levels-group > svg path");
+  await expect
+    .poll(() =>
+      bars.evaluate((path: SVGPathElement) => [
+        path.isPointInFill(new DOMPoint(0.5, 90)),
+        path.isPointInFill(new DOMPoint(255.5, 90)),
+      ]),
+    )
+    .toEqual([false, true]);
+  const white = editor.getByRole("textbox", { name: "Output white" });
+  await white.fill("0");
+  await white.press("Enter");
+  await expect.poll(fileText(root, canvasPath)).toContain('data-adjust="invert(100%); levels(r(0 1 255 0 0))"');
+  const adjusted = [RED, [128, 0, 128] as const, RED, BLUE];
+  expectNear(await sample(await page.locator(".editor-canvas .canvas-box").screenshot()), adjusted, "the editor");
+  expectNear(await asPng(request, canvasPath), adjusted, "the PNG");
 });
 
 test("edits a Curves point live, drags it off the grid, undoes and resets a point or all channels", async ({
