@@ -1,6 +1,7 @@
 import { statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import type { Context, Hono } from "hono";
+import { loadGlobalConfig, saveGlobalConfig, suggestsNextPrompt } from "../../config/loadConfig.ts";
 import {
   besideParam,
   CHAT_MODES,
@@ -21,6 +22,9 @@ import {
   type ChatRenameRequestBody,
   type ChatRequestBody,
   type ChatResponse,
+  type ChatSettings,
+  type ChatSuggestionRequestBody,
+  type ChatSuggestionResponse,
   type EffortLevel,
   type ErrorBody,
   isChatCardRows,
@@ -64,7 +68,9 @@ import {
   allowInChat,
   ChatBusyError,
   ChatImageSaveError,
+  cancelChatSuggestions,
   chatNamed,
+  chatSuggestion,
   closeChat,
   deleteChat,
   keepChatFile,
@@ -365,7 +371,7 @@ export function mountAssistantRoutes(
             ? turn
             : loggedTurn(spaceRoot, turn, () => counts, { chat: body.chat, scope, model, effort });
         },
-        { title: titleWith(model), linkTo },
+        { title: titleWith(model), linkTo, suggestionModel: model },
       );
       return c.json<ChatResponse>(result);
     } catch (error) {
@@ -488,6 +494,16 @@ export function mountAssistantRoutes(
     return c.json<ChatNamedResponse>({ waited: await chatNamed(spaceRoot, id) });
   });
 
+  app.post("/api/chats/suggest", async (c) => {
+    const body = await c.req.json<Incoming<ChatSuggestionRequestBody>>().catch(() => null);
+    if (!isChatId(body?.id) || typeof body.suggestionId !== "string" || !body.suggestionId) {
+      return c.text("A suggestion needs its chat and reply.", 400);
+    }
+    const { id, suggestionId } = body;
+    const suggestion = await chatSuggestion(spaceRoot, { id, suggestionId }, c.req.raw.signal);
+    return c.json<ChatSuggestionResponse>({ suggestion });
+  });
+
   app.post("/api/chats/record", async (c) => {
     const body = (await c.req.json()) as ChatRecordRequestBody;
     const { card, note } = body;
@@ -508,6 +524,18 @@ export function mountAssistantRoutes(
     const title = typeof body.title === "string" ? body.title.trim() : "";
     if (!isChatId(body.id) || !title) return c.text("A chat is renamed by id, to a title with words in it.", 400);
     return (await renameChat(spaceRoot, body.id, title)) ? c.body(null, 204) : c.text("No such chat", 404);
+  });
+
+  app.all("/api/chats/settings", async (c) => {
+    if (c.req.method === "GET") {
+      return c.json<ChatSettings>({ promptSuggestions: suggestsNextPrompt(loadGlobalConfig()) });
+    }
+    if (c.req.method !== "POST") return c.body(null, 405);
+    const body = await c.req.json<Incoming<ChatSettings>>().catch(() => null);
+    if (typeof body?.promptSuggestions !== "boolean") return c.text("promptSuggestions must be true or false", 400);
+    saveGlobalConfig({ ...loadGlobalConfig(), promptSuggestions: body.promptSuggestions ? undefined : false });
+    if (!body.promptSuggestions) cancelChatSuggestions();
+    return c.body(null, 204);
   });
 
   // Only the page reaches this, never the copilot's tools nor an agent's

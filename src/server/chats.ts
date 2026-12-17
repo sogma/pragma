@@ -2,10 +2,11 @@
 // installed chat store (chatStore.ts) by the space's id. The host keeps each
 // conversation, so a turn hands the model what the log says was said, never
 // what a client claims was.
+import { randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
 import { rename, rm, stat } from "node:fs/promises";
 import path from "node:path";
-import { findSpaceId, loadGlobalConfig } from "../config/loadConfig.ts";
+import { findSpaceId, loadGlobalConfig, suggestsNextPrompt } from "../config/loadConfig.ts";
 import type {
   ChatAllowance,
   ChatAllowRequestBody,
@@ -16,6 +17,7 @@ import type {
   ChatRecordRequestBody,
   ChatRequestBody,
   ChatResponse,
+  ChatSuggestionRequestBody,
   ChatSummary,
 } from "../protocol/api.ts";
 import { fileStemFor } from "../protocol/entryName.ts";
@@ -37,9 +39,11 @@ import {
   clipTitle,
   hasAnswer,
   modelHistory,
+  recentChatMessages,
   summarizeChat,
 } from "./chatLog.ts";
 import { type ChatImageData, chatStore, isChatImageName } from "./chatStore.ts";
+import { type SuggestionInput, suggestNextPrompt } from "./chatSuggestion.ts";
 import { followMove, isAtOrUnder } from "./contextMemory.ts";
 import { type InlinePicture, inlinePicture } from "./imageProcessor.ts";
 import { readLibraries } from "./libraries.ts";
@@ -72,6 +76,62 @@ export class ChatBusyError extends Error {
 const answering = new Set<string>();
 // The chats the model is naming, so the page can wait for a title.
 const naming = new Map<string, Promise<void>>();
+
+// A live reply offers one prediction. Only a composer still showing the reply
+// asks for it, so switching away costs no call. Never trust the browser to
+// choose a provider or supply the history for a background request.
+const predictions = new Map<
+  string,
+  {
+    id: string;
+    controller: AbortController;
+    turn: SuggestionInput;
+  }
+>();
+
+function offerPrediction(key: string, turn: SuggestionInput): string {
+  const id = randomUUID();
+  const controller = new AbortController();
+  predictions.set(key, { id, controller, turn });
+  const expiry = setTimeout(() => controller.abort(), 30_000).unref();
+  controller.signal.addEventListener(
+    "abort",
+    () => {
+      clearTimeout(expiry);
+      predictions.delete(key);
+    },
+    { once: true },
+  );
+  return id;
+}
+
+export function cancelChatSuggestions(): void {
+  for (const prediction of predictions.values()) prediction.controller.abort();
+}
+
+export async function chatSuggestion(
+  spaceRoot: string,
+  { id, suggestionId }: ChatSuggestionRequestBody,
+  signal: AbortSignal,
+): Promise<string | undefined> {
+  const pending = predictions.get(`${registeredSpaceId(spaceRoot)}/${id}`);
+  if (!pending || pending.id !== suggestionId) return undefined;
+  pending.id = "";
+  const { turn, controller } = pending;
+  try {
+    if (!suggestsNextPrompt(loadGlobalConfig())) return undefined;
+    const { root } = parseRootedPath(turn.scope);
+    if (isLibraryRoot(root)) {
+      const library = readLibraries(spaceRoot).find((each) => each.id === root.library);
+      if (!library || library.copilot === "none") return undefined;
+    }
+    const active = AbortSignal.any([signal, controller.signal]);
+    const text = await suggestNextPrompt(turn, active);
+    return active.aborted ? undefined : text;
+  } finally {
+    controller.abort();
+  }
+}
 
 export async function listChats(spaceRoot: string): Promise<ChatSummary[]> {
   const id = spaceIdOf(spaceRoot);
@@ -198,11 +258,20 @@ export async function runChatTurn(
   spaceRoot: string,
   { chat, scope, message, attached }: Pick<ChatRequestBody, "chat" | "scope" | "message" | "attached">,
   run: (log: ChatTurnLog) => Promise<ChatResponse>,
-  { title, linkTo }: { title: ChatTitler; linkTo?: (rootedPath: string) => string | undefined },
+  {
+    title,
+    linkTo,
+    suggestionModel,
+  }: {
+    title: ChatTitler;
+    linkTo?: (rootedPath: string) => string | undefined;
+    suggestionModel?: string;
+  },
 ): Promise<ChatResponse> {
   const spaceId = registeredSpaceId(spaceRoot);
   const key = `${spaceId}/${chat}`;
   if (answering.has(key)) throw new ChatBusyError();
+  predictions.get(key)?.controller.abort();
   answering.add(key);
   try {
     const store = chatStore();
@@ -237,6 +306,7 @@ export async function runChatTurn(
       },
       keepFile: (name, text) => store.addFile(spaceId, chat, name, new TextEncoder().encode(text)),
     };
+    const currentScope = chatScope([...events, ...started]);
     let response: ChatResponse;
     try {
       response = await run({
@@ -245,7 +315,7 @@ export async function runChatTurn(
         addedPictures: chatAddedPictures([...events, asked]),
         fileText,
         pages,
-        scope: chatScope([...events, ...started]),
+        scope: currentScope,
         allowed: chatAllowances(events).filter(folderThere(spaceRoot)),
       });
     } catch (error) {
@@ -269,11 +339,22 @@ export async function runChatTurn(
       ...(askedToRead && { askedToRead }),
     };
     await store.append(spaceId, chat, [answered]);
-    if (!hasAnswer(events) && hasAnswer([answered])) {
+    if (!hasAnswer([answered])) return response;
+    if (!hasAnswer(events)) {
       naming.set(
         key,
         nameChat(spaceId, chat, title(message, reply)).finally(() => naming.delete(key)),
       );
+    }
+    if (suggestionModel && suggestsNextPrompt(loadGlobalConfig())) {
+      const suggestionId = offerPrediction(key, {
+        spaceId,
+        chat,
+        scope: currentScope,
+        model: suggestionModel,
+        messages: recentChatMessages([...events, asked, answered]),
+      });
+      return { ...response, suggestionId };
     }
     return response;
   } finally {
@@ -440,6 +521,7 @@ export async function renameChat(spaceRoot: string, chat: string, title: string)
  * no such chat. */
 export async function closeChat(spaceRoot: string, chat: string, closed: boolean): Promise<boolean> {
   const spaceId = registeredSpaceId(spaceRoot);
+  if (closed) predictions.get(`${spaceId}/${chat}`)?.controller.abort();
   const store = chatStore();
   const events = await store.read(spaceId, chat);
   if (events === undefined) return false;
@@ -451,7 +533,9 @@ export async function closeChat(spaceRoot: string, chat: string, closed: boolean
 
 export async function deleteChat(spaceRoot: string, chat: string): Promise<void> {
   const spaceId = spaceIdOf(spaceRoot);
-  if (spaceId !== undefined) await chatStore().remove(spaceId, chat);
+  if (spaceId === undefined) return;
+  predictions.get(`${spaceId}/${chat}`)?.controller.abort();
+  await chatStore().remove(spaceId, chat);
 }
 
 /** Lets a chat change a folder besides its own, in the space or a library

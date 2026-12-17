@@ -131,17 +131,42 @@
   cursor: default;
 }
 
+.chat-prompt {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+#chat-input,
+.chat-suggestion {
+  grid-area: 1 / 1;
+  padding: 0;
+  border: none;
+  background: transparent;
+  font: inherit;
+  line-height: 1.45;
+}
+
+/* Only the words accept a suggestion. Clicking the empty area beside a
+   wrapped line still focuses the textarea for a fresh draft. */
+.chat-suggestion {
+  pointer-events: none;
+  text-align: start;
+  overflow-wrap: anywhere;
+  color: light-dark(var(--text-secondary), var(--text-faint));
+}
+
+.chat-suggestion span {
+  pointer-events: auto;
+  cursor: pointer;
+}
+
 #chat-input {
   display: block;
   width: 100%;
+  min-width: 0;
   max-height: 200px;
-  padding: 0;
-  border: none;
   outline: none;
-  background: transparent;
   color: inherit;
-  font: inherit;
-  line-height: 1.45;
   resize: none;
 }
 

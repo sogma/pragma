@@ -286,7 +286,7 @@
             <div id="chat-typing" class="typing-juggle" hidden><span></span><span></span><span></span></div>
           </div>
           <form id="chat-form" class="form-input">
-            <textarea id="chat-input" rows="1" placeholder="Ask anything" autocomplete="off"></textarea>
+            <textarea id="chat-input" rows="1" aria-label="Message the copilot" placeholder="Ask anything" autocomplete="off"></textarea>
             <div class="chat-composer-toolbar">
               <div class="chat-composer-chips">
                 <button id="chat-model-button" type="button" class="flat-button chat-model-chip picker model-picker" aria-haspopup="true" aria-expanded="false">
@@ -745,6 +745,28 @@
                     </button>
                   </div>
                   <p id="providers-storage-note" class="settings-group-note" hidden></p>
+                </div>
+                <div class="settings-group">
+                  <h3 class="section-label settings-group-title">Chat</h3>
+                  <div class="settings-card">
+                    <div class="field-row">
+                      <div class="field-row-text">
+                        <div class="field-row-title">Suggest next prompt</div>
+                        <div id="prompt-suggestions-description" class="field-row-description">After a reply, the copilot can make one extra model request, which may cost money.</div>
+                      </div>
+                      <button
+                        id="setting-prompt-suggestions"
+                        type="button"
+                        class="toggle-switch"
+                        role="switch"
+                        aria-checked="true"
+                        aria-label="Suggest next prompt"
+                        aria-describedby="prompt-suggestions-description"
+                      >
+                        <span class="toggle-knob"></span>
+                      </button>
+                    </div>
+                  </div>
                 </div>
                 <div class="settings-group">
                   <h3 class="section-label settings-group-title">Skills</h3>

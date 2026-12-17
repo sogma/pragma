@@ -48,6 +48,7 @@ export interface PragmaGlobalConfig {
   // Whether model calls are kept in each space's generation log (Settings →
   // AI Models). Absent is on: only an explicit false stops it.
   keepGenerationLog?: boolean;
+  promptSuggestions?: boolean;
   // Model providers — hosted APIs and local LLMs (LM Studio, Ollama). None is
   // built in. Hand-edited on the CLI targets, or through Settings →
   // Models. See README.md's Configuration section.
@@ -946,6 +947,10 @@ export function keepsHistory(config: PragmaGlobalConfig): boolean {
 
 export function keepsGenerationLog(config: PragmaGlobalConfig): boolean {
   return config.keepGenerationLog !== false;
+}
+
+export function suggestsNextPrompt(config: PragmaGlobalConfig): boolean {
+  return config.promptSuggestions !== false;
 }
 
 export function updatesAutomatically(config: PragmaGlobalConfig): boolean {

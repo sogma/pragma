@@ -34,6 +34,30 @@ describe("server setting", () => {
     expect(save).toHaveBeenCalledWith(true);
   });
 
+  it("ignores a late read after the user has turned the setting off", async () => {
+    const { setting, fetch } = setup(true, true);
+    const pending = Promise.withResolvers<boolean>();
+    fetch.mockReturnValueOnce(pending.promise);
+    const reading = setting.refresh();
+    setting.set(false);
+    pending.resolve(true);
+    await reading;
+    expect(setting.get()).toBe(false);
+  });
+
+  it("serializes rapid changes and restores the last saved choice on refusal", async () => {
+    const { setting, save, onSaveFailed } = setup(true, true);
+    const first = Promise.withResolvers<undefined>();
+    save.mockReturnValueOnce(first.promise).mockRejectedValueOnce(new Error("Refused"));
+    setting.set(false);
+    setting.set(true);
+    expect(save.mock.calls).toEqual([[false]]);
+    first.resolve(undefined);
+    await vi.waitFor(() => expect(onSaveFailed).toHaveBeenCalledOnce());
+    expect(save.mock.calls).toEqual([[false], [true]]);
+    expect(setting.get()).toBe(false);
+  });
+
   it("flips back and reports when the server refuses the save", async () => {
     const { setting, save, onSaveFailed } = setup(true, true);
     const refused = new Error("Couldn't save the trash setting");

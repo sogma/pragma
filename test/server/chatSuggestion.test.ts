@@ -1,0 +1,103 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { type ModelProvider, resolveModel } from "../../src/protocol/modelProvider.ts";
+import { suggestNextPrompt } from "../../src/server/chatSuggestion.ts";
+import { recordCall } from "../../src/server/generationLog.ts";
+
+const complete = vi.hoisted(() => vi.fn<ModelProvider["complete"]>());
+vi.mock("../../src/protocol/modelProvider.ts", () => ({
+  resolveModel: vi.fn(),
+  openModel: async () => ({ wireModel: "writer", effortLevels: ["low", "high"], provider: { complete } }),
+}));
+vi.mock("../../src/server/generationLog.ts", () => ({ recordCall: vi.fn() }));
+
+const turn = {
+  spaceId: "space",
+  scope: "drafts",
+  chat: "chat",
+  model: "local/writer",
+  messages: [
+    { role: "user", content: "¿Qué le falta a esta escena?" },
+    { role: "assistant", content: "El final no explica por qué se va." },
+  ],
+} as const;
+const predict = () => suggestNextPrompt(turn, new AbortController().signal);
+
+beforeEach(() => {
+  vi.clearAllMocks();
+});
+
+describe("next prompt suggestions", () => {
+  it("asks the turn's model at its lowest effort without tools and records only call metadata", async () => {
+    complete.mockResolvedValueOnce({ text: "  ¿Cómo lo insinuarías?\n" });
+    expect(await predict()).toBe("¿Cómo lo insinuarías?");
+    expect(resolveModel).toHaveBeenCalledWith(turn.model);
+    expect(complete).toHaveBeenCalledOnce();
+    const [request] = complete.mock.calls[0];
+    expect(request).toMatchObject({ model: "writer", effort: "low", signal: expect.any(AbortSignal) });
+    expect(request.tools).toBeUndefined();
+    expect(request.content).toBe(JSON.stringify(turn.messages));
+    expect(recordCall).toHaveBeenCalledExactlyOnceWith(turn.spaceId, {
+      media: "text",
+      chat: turn.chat,
+      scope: turn.scope,
+      model: turn.model,
+      effort: "low",
+      notes: ["Next prompt suggestion"],
+      outcome: "answered",
+      ms: expect.any(Number),
+    });
+  });
+
+  it("bounds each excerpt and keeps the closing question, excluding any extra fields", async () => {
+    const messages = turn.messages.map(({ role }) => ({
+      role,
+      content: `Start ${"x".repeat(5000)} End?`,
+      attached: ["hidden"],
+    }));
+    complete.mockResolvedValueOnce({ text: "" });
+    await suggestNextPrompt({ ...turn, messages }, new AbortController().signal);
+    const sent = JSON.parse(String(complete.mock.calls[0][0].content));
+    expect(sent).toEqual(messages.map(({ role }) => ({ role, content: expect.stringMatching(/^Start x+…x+ End\?$/) })));
+    for (const message of sent) expect(message.content.length).toBeLessThanOrEqual(2000);
+  });
+
+  it.each([
+    "",
+    "-",
+    "…",
+    "one\ntwo",
+    "one\u2028two",
+    "hidden\u202edirection",
+    "one ".repeat(20),
+    "x".repeat(101),
+    "Read HTTPS://example.org",
+    "Open [[Some file]]",
+    "Open [this](file)",
+    "/review-draft",
+    "Try (/résumé)",
+    "Use @image_1",
+    "Focus on @left_eye",
+  ])("drops empty, malformed or actionable predictions (%s)", async (text) => {
+    complete.mockResolvedValueOnce({ text });
+    expect(await predict()).toBeUndefined();
+  });
+
+  it("silently drops provider failures without keeping errors that could quote the chat", async () => {
+    complete.mockRejectedValueOnce(new Error(turn.messages[0].content));
+    expect(await predict()).toBeUndefined();
+    expect(recordCall).toHaveBeenCalledWith(turn.spaceId, expect.objectContaining({ outcome: "failed" }));
+    expect(JSON.stringify(vi.mocked(recordCall).mock.calls)).not.toContain(turn.messages[0].content);
+  });
+
+  it("skips cancelled calls and discards late replies even when the provider ignores cancellation", async () => {
+    expect(await suggestNextPrompt(turn, AbortSignal.abort())).toBeUndefined();
+    expect(resolveModel).not.toHaveBeenCalled();
+    const controller = new AbortController();
+    complete.mockImplementationOnce(async () => {
+      controller.abort();
+      return { text: "Try another ending" };
+    });
+    expect(await suggestNextPrompt(turn, controller.signal)).toBeUndefined();
+    expect(complete.mock.calls[0][0].signal?.aborted).toBe(true);
+  });
+});

@@ -3,8 +3,9 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { convertArrayToReadableStream, MockLanguageModelV4 } from "ai/test";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { ChatLogResponse } from "../../../src/protocol/api.ts";
+import type { ChatLogResponse, ChatResponse } from "../../../src/protocol/api.ts";
 import { serializeFlowFile } from "../../../src/protocol/flowHtml.ts";
+import { suggestNextPrompt } from "../../../src/server/chatSuggestion.ts";
 import { type ImageProcessor, installImageProcessor } from "../../../src/server/imageProcessor.ts";
 import { createSpaceApiRoutes } from "../../../src/server/routes.ts";
 import { createSharpImageProcessor } from "../../../src/server/sharpImageProcessor.ts";
@@ -29,6 +30,7 @@ vi.mock("../../../src/protocol/modelProvider.ts", async (importOriginal) => ({
   // Opening reads a key; the stand-in model needs none.
   openModel: async (model: unknown) => model,
 }));
+vi.mock("../../../src/server/chatSuggestion.ts", () => ({ suggestNextPrompt: vi.fn() }));
 
 let spaceRoot: string;
 let configDir: string;
@@ -63,6 +65,92 @@ function answering(text: string): MockLanguageModelV4 {
     }),
   });
 }
+
+describe("next prompt suggestions", () => {
+  function conversation() {
+    const app = createSpaceApiRoutes(spaceRoot, undefined, { ownMachine: true });
+    const chat = newChat();
+    vi.mocked(suggestNextPrompt).mockClear().mockResolvedValue("Which claims need sources?");
+    const post = async (url: string, body: unknown, status = 200) => {
+      const response = await app.request(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      expect(response.status, url).toBe(status);
+      return response;
+    };
+    const send = async (message: string, reply: string, model = "mock/model") => {
+      resolvedTo.model = answering(reply);
+      const response = await post("/api/chat", { chat, scope: "", message, model });
+      return (await response.json()) as ChatResponse;
+    };
+    const suggest = async (suggestionId: string | undefined) =>
+      (await post("/api/chats/suggest", { id: chat, suggestionId })).json();
+    return { app, chat, post, send, suggest };
+  }
+
+  it("predicts once for the latest turn, from its model and the last two exchanges alone", async () => {
+    const { app, chat, post, send, suggest } = conversation();
+    await send("Start a draft", "Draft started.");
+    const previous = await send("Review it", "Two claims need evidence.");
+    await post("/api/chats/record", { id: chat, note: "The user accepted the change to draft.md." }, 204);
+    const latest = await send("What else?", "The ending is unclear.", "mock/reviewer");
+    expect(latest).toMatchObject({ reply: "The ending is unclear.", suggestionId: expect.any(String) });
+    expect(await suggest(previous.suggestionId)).toEqual({});
+    expect(suggestNextPrompt).not.toHaveBeenCalled();
+
+    expect(await suggest(latest.suggestionId)).toEqual({ suggestion: "Which claims need sources?" });
+    expect(await suggest(latest.suggestionId)).toEqual({});
+    const log = (await (await app.request(`/api/chats/open?id=${chat}`)).json()) as ChatLogResponse;
+    expect(log.entries.at(-1)).toEqual({ kind: "answered", reply: latest.reply });
+    expect(suggestNextPrompt).toHaveBeenCalledOnce();
+    expect(vi.mocked(suggestNextPrompt).mock.calls[0][0]).toEqual({
+      spaceId: expect.any(String),
+      chat,
+      scope: "",
+      model: "mock/reviewer",
+      messages: [
+        { role: "user", content: "Review it" },
+        { role: "assistant", content: previous.reply },
+        { role: "user", content: "What else?" },
+        { role: "assistant", content: latest.reply },
+      ],
+    });
+  });
+
+  it("honors an opt-out even for a reply already shown", async () => {
+    const { send, post, suggest } = conversation();
+    const first = await send("Review this", "Check the sources.");
+    await post("/api/chats/settings", { promptSuggestions: false }, 204);
+    expect(await suggest(first.suggestionId)).toEqual({});
+    expect(await send("What else?", "Nothing else.")).not.toHaveProperty("suggestionId");
+    expect(suggestNextPrompt).not.toHaveBeenCalled();
+  });
+
+  it("refuses a duplicate while predicting and drops the result if another turn starts", async () => {
+    const { send, suggest } = conversation();
+    const { suggestionId } = await send("Review this", "Check the sources.");
+    const prediction = Promise.withResolvers<string>();
+    vi.mocked(suggestNextPrompt).mockReturnValueOnce(prediction.promise);
+    const pending = suggest(suggestionId);
+    await vi.waitFor(() => expect(suggestNextPrompt).toHaveBeenCalledOnce());
+    expect(await suggest(suggestionId)).toEqual({});
+    await send("Summarize it", "Here is the summary.");
+    expect(vi.mocked(suggestNextPrompt).mock.calls[0][1].aborted).toBe(true);
+    prediction.resolve("Which claims need sources?");
+    expect(await pending).toEqual({});
+    expect(suggestNextPrompt).toHaveBeenCalledOnce();
+  });
+
+  it("requires both a valid chat id and a suggestion id", async () => {
+    const { chat, post, send } = conversation();
+    const { suggestionId } = await send("Review this", "Check the sources.");
+    await post("/api/chats/suggest", { id: "invalid", suggestionId }, 400);
+    await post("/api/chats/suggest", { id: chat }, 400);
+    expect(suggestNextPrompt).not.toHaveBeenCalled();
+  });
+});
 
 describe("the chat route", () => {
   it("gives a model that takes an effort level room to think, and any other the smaller cap", async () => {

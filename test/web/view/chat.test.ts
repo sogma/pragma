@@ -15,6 +15,7 @@ import {
   postChatFile,
   postChatImage,
   postChatRecord,
+  postChatSuggestion,
   postCloseChat,
   postCreateEntry,
   postDeleteChat,
@@ -29,6 +30,7 @@ import { CHAT_IMAGE_DRAG_TYPE, DRAGGED_ENTRY_TYPE, noteDragInFlight } from "../.
 import { refresh as refreshSpaceTree } from "../../../web/core/spaceTree.ts";
 import type { ProposalOutcome } from "../../../web/editProposal.ts";
 import { EMBEDDED_IMAGE_MENU } from "../../../web/lib/embeddedImageMenu.ts";
+import { Emitter } from "../../../web/lib/emitter.ts";
 import { chipRemoveOf, FILE_CHIP_MENU } from "../../../web/lib/fileChip.ts";
 import { installTextMenu } from "../../../web/lib/textMenu.ts";
 import type { ImageModelPick } from "../../../web/services/chatImageCards.ts";
@@ -48,6 +50,7 @@ Element.prototype.scrollIntoView ??= () => {};
 vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   postChat: vi.fn(async () => ({ reply: "Noted." })),
+  postChatSuggestion: vi.fn(),
   postCreateEntry: vi.fn(),
   putFile: vi.fn(),
   fetchChats: vi.fn(async () => []),
@@ -110,7 +113,7 @@ function setup(mode: ChatMode = "suggesting", overrides: Partial<ChatDeps> = {})
       <div id="chat-messages"></div>
       <div id="chat-typing" hidden></div>
       <form id="chat-form">
-        <textarea id="chat-input"></textarea>
+        <textarea id="chat-input" placeholder="Ask anything"></textarea>
         <div class="chat-composer-toolbar">
           <button id="chat-model-button" type="button"></button>
           <button id="chat-send" type="submit" disabled></button>
@@ -120,6 +123,7 @@ function setup(mode: ChatMode = "suggesting", overrides: Partial<ChatDeps> = {})
     <div id="pane-host"></div>`;
   screen = { focused: { view: "none" }, scopes: { focused: undefined, shown: [] } };
   const deps: ChatDeps = {
+    promptSuggestions: new Emitter(true),
     chatPick: {
       request: () => ({ model: "", effort: "high", mode }),
       follow: () => {},
@@ -182,6 +186,7 @@ function setup(mode: ChatMode = "suggesting", overrides: Partial<ChatDeps> = {})
 beforeEach(() => {
   menus = new Map();
   vi.mocked(postChat).mockClear();
+  vi.mocked(postChatSuggestion).mockReset().mockResolvedValue(undefined);
   vi.mocked(postCreateEntry).mockReset();
   vi.mocked(putFile).mockReset();
   vi.mocked(fetchChats).mockReset().mockResolvedValue([]);
@@ -267,6 +272,90 @@ describe("the chat composer", () => {
   });
 });
 
+describe("next prompt suggestions", () => {
+  const response = { reply: "The ending feels rushed.", suggestionId: "this-reply" };
+  const suggestion = "Which lines would you change?";
+  const hint = () => document.querySelector(".chat-suggestion") as HTMLButtonElement;
+  const predict = async () => {
+    vi.mocked(postChat).mockResolvedValueOnce(response);
+    await say("Review the scene");
+  };
+
+  it.each(["Tab", "ArrowRight", "click"])("inserts an editable draft with %s and waits for Send", async (key) => {
+    vi.mocked(postChatSuggestion).mockResolvedValueOnce(suggestion);
+    await predict();
+    expect(postChatSuggestion).toHaveBeenCalledExactlyOnceWith(chatSent(0), response.suggestionId, expect.anything());
+    expect(transcript()).toEqual(["Review the scene", response.reply]);
+    expect(input().placeholder).toBe("");
+    expect(hint().textContent).toBe(suggestion);
+    expect(hint().hidden).toBe(false);
+    expect(input().value).toBe("");
+    expect(sendButton().disabled).toBe(true);
+    expect(press({ key: "Tab", shiftKey: true }).defaultPrevented).toBe(false);
+    expect(press({ key: "ArrowRight", isComposing: true }).defaultPrevented).toBe(false);
+    if (key === "click") hint().click();
+    else expect(press({ key }).defaultPrevented).toBe(true);
+    expect(postChat).toHaveBeenCalledOnce();
+    expect(input().value).toBe(suggestion);
+    expect(input().selectionStart).toBe(suggestion.length);
+    expect(document.activeElement).toBe(input());
+    expect(sendButton().disabled).toBe(false);
+    expect(hint().hidden).toBe(true);
+    expect(input().placeholder).toBe("Ask anything");
+
+    await say(`${suggestion} Show me.`);
+    expect(vi.mocked(postChat).mock.calls[1][1].message).toBe(`${suggestion} Show me.`);
+  });
+
+  it("dismisses on Escape or typing and leaves Tab alone after dismissal", async () => {
+    vi.mocked(postChatSuggestion).mockResolvedValue(suggestion);
+    await predict();
+    expect(press({ key: "Escape" }).defaultPrevented).toBe(true);
+    expect(input().placeholder).toBe("Ask anything");
+    expect(press({ key: "Tab" }).defaultPrevented).toBe(false);
+    await predict();
+    type("try");
+    type("");
+    expect(input().placeholder).toBe("Ask anything");
+    expect(hint().hidden).toBe(true);
+  });
+
+  it.each(["typing", "a new thread", "switching off"])("cancels a late prediction on %s", async (reason) => {
+    const { promptSuggestions } = setup();
+    const pending = Promise.withResolvers<string>();
+    vi.mocked(postChatSuggestion).mockReturnValueOnce(pending.promise);
+    await predict();
+    expect(input().disabled).toBe(false);
+    expect(transcript()).toEqual(["Review the scene", response.reply]);
+    if (reason === "typing") {
+      type("x");
+      type("");
+    } else if (reason === "a new thread") chat.start();
+    else promptSuggestions.set(false);
+    expect(vi.mocked(postChatSuggestion).mock.calls[0][2].aborted).toBe(true);
+    pending.resolve(suggestion);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(input().placeholder).toBe("Ask anything");
+    expect(hint().hidden).toBe(true);
+  });
+
+  it("withdraws a visible suggestion when disabled and skips further requests", async () => {
+    const { promptSuggestions } = setup();
+    vi.mocked(postChatSuggestion).mockResolvedValueOnce(suggestion);
+    await predict();
+    promptSuggestions.set(false);
+    expect(hint().hidden).toBe(true);
+    await predict();
+    expect(postChatSuggestion).toHaveBeenCalledOnce();
+    promptSuggestions.set(true);
+    vi.mocked(postChatSuggestion).mockRejectedValueOnce(new Error("offline"));
+    await predict();
+    expect(postChatSuggestion).toHaveBeenCalledTimes(2);
+    expect(input().placeholder).toBe("Ask anything");
+    expect(document.querySelector("#chat-messages .inline-error")).toBeNull();
+  });
+});
+
 describe("what a turn carries", () => {
   const form = () => document.querySelector("#chat-form") as HTMLElement;
   const chips = () =>
@@ -286,6 +375,17 @@ describe("what a turn carries", () => {
     form().dispatchEvent(fakeDrag("drop", { data, files }).event);
     return over.defaultPrevented;
   }
+
+  it("withdraws a prompt suggestion when a file is attached", async () => {
+    vi.mocked(postChat).mockResolvedValueOnce({ reply: "Done.", suggestionId: "reply" });
+    vi.mocked(postChatSuggestion).mockResolvedValueOnce("What about the second scene?");
+    await sendTurn();
+    expect(document.querySelector(".chat-suggestion")?.textContent).toBe("What about the second scene?");
+    dropOnComposer({ path: "cast/ada.md" });
+    expect(input().placeholder).toBe("Ask anything");
+    expect(press({ key: "Tab" }).defaultPrevented).toBe(false);
+    expect(chips()).toEqual(["cast/ada.md"]);
+  });
 
   it("sends a dropped entry with the turn and shows it under the message", async () => {
     expect(dropOnComposer({ path: "cast/ada.md" })).toBe(true);
@@ -1126,7 +1226,7 @@ describe("a chat per scope", () => {
     await chatsList(deps, "About b");
     await vi.waitFor(() => expect(list.get().showing).toBe(other.id));
     await vi.waitFor(() => expect(postChat).toHaveBeenCalledTimes(1));
-    reply({ reply: "Noted." });
+    reply({ reply: "Noted.", suggestionId: "unseen-reply" });
     await vi.waitFor(() => expect(input().disabled).toBe(false));
     expect(list.get().working).toBeUndefined();
     expect([...list.get().unread]).toEqual([sentFrom]);
@@ -1136,6 +1236,7 @@ describe("a chat per scope", () => {
     document.querySelector(".chat-header")?.classList.remove("flash");
     await chat.open({ id: sentFrom, scope: "projects/a" });
     expect(transcript()).toEqual(["about a", "Noted."]);
+    expect(postChatSuggestion).not.toHaveBeenCalled();
     expect(list.get().unread.size).toBe(0);
     // Shown from outside the assistant, so its header flashes.
     expect(document.querySelector(".chat-header")?.classList.contains("flash")).toBe(true);

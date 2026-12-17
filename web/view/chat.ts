@@ -71,12 +71,13 @@ import {
 } from "../services/chatAttachments.ts";
 import { chatImageName, createChatImageCards } from "../services/chatImageCards.ts";
 import { CHAT_ROW_MENU, type ChatList, cameFrom, chatList, contextNames, scopeIconAt } from "../services/chatList.ts";
+import { wireChatSuggestion } from "../services/chatSuggestion.ts";
 import { askedToReadRows, readPagesRow } from "../services/chatWebPages.ts";
 import type { CommandContext, CommandRegistry } from "../services/commands.ts";
 import type { DialogService } from "../services/dialog.ts";
 import type { FormatRegistry } from "../services/formats.ts";
 import type { ContextMenuService, MenuItem, MenuRegistry } from "../services/menus.ts";
-import { assistantHidden } from "../services/settings.ts";
+import { assistantHidden, type Setting } from "../services/settings.ts";
 import type { StagePreview } from "../services/stagePreview.ts";
 import type { Tabs } from "../services/tabs.ts";
 import type { ChatPick } from "./modelSelect.ts";
@@ -110,6 +111,7 @@ export interface ChatDeps {
   /** The model, effort and mode the composer's chips name for the next turn,
    * the scope whose model they name, and the picker of an image card's model. */
   chatPick: Pick<ChatPick, "request" | "follow" | "imageModel" | "nameImageModel">;
+  promptSuggestions: Setting<boolean>;
   /** What the user sees: what the next turn is about, and which scope's
    * chat shows. */
   screen(): ChatScreen;
@@ -264,6 +266,14 @@ export function wireChat(deps: ChatDeps): Chat {
     openAttached,
     () => form.getBoundingClientRect(),
   );
+  const suggestion = wireChatSuggestion(form, input, deps.promptSuggestions, attachments.empty, (showHint) => {
+    // A wrapping hint shrinks the transcript. Keep the latest reply in view
+    // unless the user has scrolled back to an earlier one.
+    const atEnd = messages.scrollHeight - messages.clientHeight - messages.scrollTop <= 1;
+    showHint();
+    if (glide) glide.to = messages.scrollHeight - messages.clientHeight;
+    else if (atEnd) messages.scrollTop = messages.scrollHeight;
+  });
 
   // A library's chat whose copilot may not see that library: the composer
   // gives way to a line saying so, beside the way to change it. The server
@@ -289,6 +299,7 @@ export function wireChat(deps: ChatDeps): Chat {
     const row = unseenLibrary();
     unseen.hidden = row === undefined;
     form.hidden = row !== undefined;
+    if (form.hidden) suggestion.dismiss();
   }
   function openLibraryProperties(row: LibraryRow): void {
     void deps.commands.run("library.copilot", deps.commandContext(), { kind: "library", ...row });
@@ -376,6 +387,7 @@ export function wireChat(deps: ChatDeps): Chat {
   }
 
   function show(thread: Thread): void {
+    if (thread !== showing) suggestion.dismiss();
     // A glide cut short by the switch leaves its chat where it was going.
     if (glide) messages.scrollTop = glide.to;
     stopGlide();
@@ -831,7 +843,7 @@ export function wireChat(deps: ChatDeps): Chat {
     const run = { clock: messages.animate([], GLIDE), to, frame: 0 };
     const step = (): void => {
       const progress = run.clock.effect?.getComputedTiming().progress ?? 1;
-      messages.scrollTop = from + (to - from) * progress;
+      messages.scrollTop = from + (run.to - from) * progress;
       if (run.clock.playState === "running") run.frame = requestAnimationFrame(step);
       else if (glide === run) glide = undefined;
     };
@@ -970,6 +982,7 @@ export function wireChat(deps: ChatDeps): Chat {
   // An asked-for link goes into the message as text, so once sent it is the
   // user's own words, which is what lets the copilot read it.
   function attachLink(link: string): void {
+    suggestion.dismiss();
     const gap = input.value === "" || /\s$/.test(input.value) ? "" : " ";
     input.value += `${gap}${link}`;
     syncSendButton();
@@ -1068,6 +1081,7 @@ export function wireChat(deps: ChatDeps): Chat {
     const text = input.value.trim();
     if (!text) return;
 
+    suggestion.dismiss();
     const thread = showing;
     input.disabled = true;
     syncSendButton();
@@ -1096,6 +1110,7 @@ export function wireChat(deps: ChatDeps): Chat {
     // in their place, rather than in `finally`, which would leave them
     // juggling beside the real reply until the whole turn had settled.
     startWaiting(thread);
+    let suggestionId: string | undefined;
 
     try {
       await deps.flushPendingSave();
@@ -1115,6 +1130,7 @@ export function wireChat(deps: ChatDeps): Chat {
       if (changes.length > 0)
         await appendChangeSet(thread, changes, pick.mode === "editing" ? "editing" : "suggesting");
       if (proposedImage) appendImageCard(thread, proposedImage);
+      suggestionId = response.suggestionId;
     } catch (error) {
       stopWaiting();
       const message = error instanceof Error ? error.message : "Chat request failed.";
@@ -1125,6 +1141,7 @@ export function wireChat(deps: ChatDeps): Chat {
       syncSendButton();
       syncNewChat();
       input.focus();
+      if (thread === showing && suggestionId) void suggestion.request(thread.chat, suggestionId);
       void readChats();
       // The model names a chat after its first reply, out of the turn's way.
       void waitChatNamed(thread.chat).then(

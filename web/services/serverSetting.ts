@@ -20,21 +20,44 @@ export interface ServerSetting extends Setting<boolean> {
 
 export function createServerSetting(deps: ServerSettingDeps): ServerSetting {
   const value = new Emitter<boolean>(deps.initial);
+  let saved = deps.initial;
+  let saving: Promise<void> | undefined;
+  let revision = 0;
+
+  // Writes must land in order. A refresh that began before the user flipped
+  // the switch must never undo that choice, even if it arrives last.
+  async function save(): Promise<void> {
+    do {
+      const next = value.get();
+      try {
+        await deps.save(next);
+        saved = next;
+      } catch (error) {
+        if (value.get() === next) {
+          value.set(saved);
+          deps.onSaveFailed(error);
+        }
+      }
+    } while (value.get() !== saved);
+    saving = undefined;
+  }
 
   return {
     get: () => value.get(),
     subscribe: (listener) => value.subscribe(listener),
     set(next) {
-      const previous = value.get();
+      revision++;
       value.set(next);
-      deps.save(next).catch((error: unknown) => {
-        value.set(previous);
-        deps.onSaveFailed(error);
-      });
+      saving ??= save();
     },
     async refresh() {
+      const reading = ++revision;
+      if (saving) await saving;
       try {
-        value.set(await deps.fetch());
+        const stored = await deps.fetch();
+        if (reading !== revision) return;
+        saved = stored;
+        value.set(stored);
       } catch {
         // The last value stands until the server can be reached.
       }

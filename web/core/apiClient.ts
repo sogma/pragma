@@ -43,6 +43,9 @@ import type {
   ChatRenameRequestBody,
   ChatRequestBody,
   ChatResponse,
+  ChatSettings,
+  ChatSuggestionRequestBody,
+  ChatSuggestionResponse,
   ChatSummary,
   ClassRowsResponse,
   ClipFactsResponse,
@@ -1190,6 +1193,18 @@ export async function postClearGenerationLog(): Promise<void> {
   await requestVoid("/api/generations/clear", { method: "POST", fallback: "Couldn't clear the generation log" });
 }
 
+export async function fetchChatSettings(): Promise<ChatSettings> {
+  return request<ChatSettings>("/api/chats/settings", { fallback: "Couldn't read the prompt suggestions setting" });
+}
+
+export async function postChatSettings(promptSuggestions: boolean): Promise<void> {
+  await requestVoid("/api/chats/settings", {
+    method: "POST",
+    body: { promptSuggestions } satisfies ChatSettings,
+    fallback: "Couldn't save the prompt suggestions setting",
+  });
+}
+
 export async function fetchFileTypeSettings(): Promise<FileTypeSettings> {
   return request<FileTypeSettings>("/api/file-type-settings", { fallback: "Failed to load the file types setting" });
 }
@@ -2018,6 +2033,20 @@ export async function waitChatNamed(id: string): Promise<boolean> {
     fallback: "Failed to wait for the thread's title",
   });
   return waited;
+}
+
+export async function postChatSuggestion(
+  id: string,
+  suggestionId: string,
+  signal: AbortSignal,
+): Promise<string | undefined> {
+  const { suggestion } = await request<ChatSuggestionResponse>("/api/chats/suggest", {
+    method: "POST",
+    body: { id, suggestionId } satisfies ChatSuggestionRequestBody,
+    signal,
+    fallback: "Couldn't suggest the next prompt",
+  });
+  return suggestion;
 }
 
 export async function postChatRecord(record: ChatRecordRequestBody): Promise<void> {

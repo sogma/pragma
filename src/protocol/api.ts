@@ -1918,6 +1918,9 @@ export type TurnChange = ProposedChange & { needs?: number[]; outside?: string }
 
 export interface ChatResponse {
   reply: string;
+  // Only the live reply can request a prediction. A restored transcript
+  // never triggers a model call.
+  suggestionId?: string;
   // The files and folders the copilot proposes to create or change, one
   // entry each, in the order they are written: a folder before what goes in
   // it. Nothing is written until the user accepts, or in Editing as the
@@ -2149,6 +2152,15 @@ export interface ChatRecordRequestBody {
 // may have changed.
 export interface ChatNamedResponse {
   waited: boolean;
+}
+
+export interface ChatSuggestionRequestBody {
+  id: string;
+  suggestionId: string;
+}
+
+export interface ChatSuggestionResponse {
+  suggestion?: string;
 }
 
 export interface ChatRenameRequestBody {
@@ -2503,6 +2515,10 @@ export interface HistorySettings {
 
 export interface GenerationLogSettings {
   keepGenerationLog: boolean;
+}
+
+export interface ChatSettings {
+  promptSuggestions: boolean;
 }
 
 // POST /api/space/trash/delete — one entry of the trash by its bare name.

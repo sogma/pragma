@@ -581,3 +581,19 @@ export function modelHistory(
 export function hasAnswer(events: readonly ChatEvent[]): boolean {
   return events.some((event) => event.type === "answered" && !event.unanswered && event.reply.trim() !== "");
 }
+
+// Predictions need conversational text alone. The full history also includes
+// attached documents, tool results and notes about the user's decisions.
+export function recentChatMessages(events: readonly ChatEvent[]): ChatMessage[] {
+  const messages: ChatMessage[] = [];
+  let reply: string | undefined;
+  for (let i = events.length - 1; i >= 0 && messages.length < 4; i--) {
+    const event = events[i];
+    if (event.type === "answered" && !event.unanswered) reply = event.reply;
+    if (event.type === "asked" && reply) {
+      messages.unshift({ role: "user", content: event.text }, { role: "assistant", content: reply });
+      reply = undefined;
+    }
+  }
+  return messages;
+}
