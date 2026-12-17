@@ -24,7 +24,6 @@ import {
   holdsTags,
   isFileField,
   keepsNotes,
-  matchesRules,
   newNoteProperties,
   noteFolderOf,
   type RowGroup,
@@ -32,8 +31,8 @@ import {
   rowKeys,
   rowValue,
   viewFields,
-  viewRows,
 } from "../../../src/protocol/class.ts";
+import { prepareClass, selectClassView } from "../../../src/protocol/classCompile.ts";
 import { serializeClassFile } from "../../../src/protocol/classHtml.ts";
 import { entryNameForTitle } from "../../../src/protocol/entryName.ts";
 import { editFrontmatter } from "../../../src/protocol/frontmatter.ts";
@@ -1544,13 +1543,10 @@ export function createClassPane(deps: ClassPaneDeps): ClassPane {
       // The host already kept the rows the Class's filter does, as the
       // file on disk said; it applies here too, so a filter just tightened
       // shows before the rows are read again.
-      const at = place();
-      const rows = open.rows.filter((row) => matchesRules(row, file.filter, at));
-      const views = classViews(file);
-      const view = views[open.view] ?? views[0];
-      const shown = viewRows(rows, view, at);
+      const plan = prepareClass(file, place());
+      const { view, rows: shown, fields, total } = selectClassView(plan, open.rows, open.view);
       displayed = shown;
-      form.appendChild(buildViewBar(views, open.view, shown.length));
+      form.appendChild(buildViewBar(plan.views, open.view, shown.length));
       const chips = buildChips(file, view);
       if (chips) form.appendChild(chips);
       if (open.notice) {
@@ -1562,15 +1558,15 @@ export function createClassPane(deps: ClassPaneDeps): ClassPane {
       if (shown.length === 0) {
         const empty = document.createElement("div");
         empty.className = "data-table-empty";
-        empty.textContent = rows.length === 0 ? "This Class is empty." : "Nothing in this view.";
+        empty.textContent = total === 0 ? "This Class is empty." : "Nothing in this view.";
         form.appendChild(empty);
       } else if (view.groupBy) {
         const field = findField(file, view.groupBy);
         const groups = groupRows(shown, view.groupBy, field);
         displayed = groups.flatMap((group) => group.rows);
-        form.append(...buildGroups(view, viewFields(file.fields, view), field, groups));
+        form.append(...buildGroups(view, fields, field, groups));
       } else {
-        form.appendChild(buildRows(view, viewFields(file.fields, view), shown));
+        form.appendChild(buildRows(view, fields, shown));
       }
       // A grouped view has a New note under each group, save groups of a
       // file's own facts. A draft begun under no group, before the view was

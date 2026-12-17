@@ -38,6 +38,7 @@ import {
   type VideoReferencePayload,
   type WriteTableResponse,
 } from "../protocol/api.ts";
+import { parseClassFile } from "../protocol/classFile.ts";
 import { generationEffort, substituteVariables } from "../protocol/dispatchAction.ts";
 import { columnAddresses } from "../protocol/flowExecutors.ts";
 import { capabilityDigest } from "../protocol/flowFile.ts";
@@ -63,6 +64,7 @@ import { isImageResolution } from "../protocol/imageResolution.ts";
 import type { ClassQuery, ClassQueryResult } from "../protocol/loadClassNode.ts";
 import { addTextToNote } from "../protocol/markdownTitle.ts";
 import { documentsNamedIn, type NamedDocument } from "../protocol/matchDocumentsNode.ts";
+import { isPrivateMetadata } from "../protocol/metadata.ts";
 import { textCallOf } from "../protocol/modelProvider.ts";
 import type { MentionKind } from "../protocol/referenceMentions.ts";
 import { formatRootPath, isDeclaredAddress, isHiddenPath, resolveDeclaredPath } from "../protocol/relativeReference.ts";
@@ -126,7 +128,7 @@ import { resolutionName, resolutionShortSide, resolutionSize } from "../protocol
 import { runGenerate, runGenerateObjects, runGenerateOptions } from "./actionHandler.ts";
 import { canvasLayerReads, drawCanvasFor, findCanvas, RefusedReplacement, UndrawableCanvas } from "./canvasPicture.ts";
 import { type CanvasPictureStore, createDiskCanvasPictureStore } from "./canvasPictureStore.ts";
-import { classRows, queryClassRows } from "./classRows.ts";
+import { type GrantedClass, queryClassRows, readClassRows } from "./classRows.ts";
 import { type ContextLook, lookFurther, refusesTools } from "./contextLook.ts";
 import { findResult, highestTake, pickTake, resultStart, saveResult } from "./generatedResults.ts";
 import { type CallFacts, recordCall, recordRead, spaceIdOf, traceOf } from "./generationLog.ts";
@@ -502,9 +504,11 @@ async function classGrantCovers(spaceRoot: string, doc: SandboxDocument, target:
   for (const address of doc.classNotes) {
     if (!(await isCapabilityGranted(spaceRoot, doc.subject, `readClass:${address}`))) continue;
     const held = parseRootedPath(address);
-    if (held.root !== "space") continue;
-    const rows = await classRows(spaceRoot, held.path).catch(() => []);
-    if (rows.some((row) => row.path === wanted)) return true;
+    if (held.root !== "space" || !isClassFile(held.path)) continue;
+    const granted = await readGrantedClass(spaceRoot, held.path).catch(() => undefined);
+    if (!granted) continue;
+    const read = await readClassRows(spaceRoot, { kind: "flow", ...granted }).catch(() => undefined);
+    if (read?.rows.some((row) => row.path === wanted)) return true;
   }
   return false;
 }
@@ -670,6 +674,20 @@ export async function declaresCanvasLayer(spaceRoot: string, doc: SandboxDocumen
   return false;
 }
 
+async function readGrantedClass(spaceRoot: string, classPath: string): Promise<GrantedClass> {
+  const { rooted } = resolveHeldPath(spaceRoot, classPath, "read");
+  let text: string;
+  try {
+    text = await readSpaceFile(spaceRoot, rooted.path);
+  } catch {
+    throw new SandboxRequestError(404, noFileAt(classPath));
+  }
+  const file = parseClassFile(text);
+  // Character references can spell the visibility key without its literal text.
+  if (isPrivateMetadata(file?.metadata)) throw new SandboxRequestError(404, noFileAt(classPath));
+  return { path: rooted.path, file };
+}
+
 /** The rows of a Class the document declares a read of, or one a wire
  * chose, and has been granted, as `query` keeps them. Only the Class itself
  * is matched, never its folder: a grant reads one Class's notes. Each note
@@ -691,9 +709,10 @@ export async function performSandboxClassRows(
   if (target.root !== "space" || !isClassFile(target.path)) {
     throw new SandboxRequestError(400, `"${targetPath}" isn't a Class of the space`);
   }
-  const { paths, ...result } = await queryClassRows(spaceRoot, formatRootedPath(target), query);
+  const granted = await readGrantedClass(spaceRoot, target.path);
+  const { paths, ...result } = await queryClassRows(spaceRoot, granted, query);
   if (run !== undefined) {
-    for (const path of [formatRootedPath(target), ...paths]) {
+    for (const path of [granted.path, ...paths]) {
       await recordRead(spaceIdOf(spaceRoot), { flow: doc.path, run, path });
     }
   }
@@ -759,14 +778,15 @@ export async function performSandboxReferenceNotes(
   }
   const { filePath } = resolveHeldPath(spaceRoot, target.path, "read");
   const found = await stat(filePath).catch(() => undefined);
-  if (!found || (byClass && (await isPrivateFile(filePath)))) throw new SandboxRequestError(404, noFileAt(source.path));
+  if (!found) throw new SandboxRequestError(404, noFileAt(source.path));
   if (byClass ? !found.isFile() : !found.isDirectory()) {
     throw new SandboxRequestError(400, `Expected a ${byClass ? "Class" : "folder"} at "${source.path}"`);
   }
-  const result = await readReferenceNotes(spaceRoot, target.path, byClass, query);
+  const collection = byClass ? await readGrantedClass(spaceRoot, target.path) : target.path;
+  const result = await readReferenceNotes(spaceRoot, collection, query);
   if (run !== undefined) {
     const spaceId = spaceIdOf(spaceRoot);
-    if (byClass) await recordRead(spaceId, { flow: doc.path, run, path: target.path });
+    if (typeof collection !== "string") await recordRead(spaceId, { flow: doc.path, run, path: collection.path });
     for (const note of result.notes) {
       for (const { path } of [note, ...note.children]) {
         await recordRead(spaceId, { flow: doc.path, run, path: path.slice(1) });

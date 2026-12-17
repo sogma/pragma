@@ -18,6 +18,7 @@ import {
   FIELD_TYPES,
   type FieldValueType,
   fileKindForPath,
+  isComparisonTest,
   isFlowFile,
   isMarkdownFile,
   type MetadataEntry,
@@ -367,7 +368,8 @@ export function rowValue(row: ClassRow, key: string): unknown {
       return formatRootPath(parseRootedPath(row.path));
   }
   if (isFileField(key)) return undefined;
-  return row.properties[row.kind === "screenplay" ? key.toLowerCase() : key];
+  const property = row.kind === "screenplay" ? key.toLowerCase() : key;
+  return Object.hasOwn(row.properties, property) ? row.properties[property] : undefined;
 }
 
 function isScalar(value: unknown): value is string | number | boolean {
@@ -446,14 +448,19 @@ function folderMatches(pattern: string, folder: string, below: boolean): boolean
 // `music`, and an ancestor of the scope holds the scope's rows. A pattern,
 // or a value tested with no place, compares as written, and then
 // `this.file.folder` and `world` name no folder at all.
-function folderHolds(value: string, row: ClassRow, below: boolean, place: ClassPlace | undefined): boolean {
-  if (place === undefined) return !isPlaceValue(value) && folderMatches(value, row.folder, below);
-  if (value.includes("*")) return folderMatches(value, row.folder, below);
-  const held = parseRootedPath(folderNamed(place.scope, row.folder).folder);
-  return valueFolders(place, value).some(({ folder }) => {
-    const wanted = parseRootedPath(folder);
-    return sameRoot(wanted.root, held.root) && folderMatches(`/${wanted.path}`, `/${held.path}`, below);
-  });
+function folderTest(values: readonly string[], below: boolean, place?: ClassPlace): RowTest {
+  if (!place) {
+    const patterns = values.filter((value) => !isPlaceValue(value));
+    return (row) => patterns.some((pattern) => folderMatches(pattern, row.folder, below));
+  }
+  const patterns = values.filter((value) => value.includes("*"));
+  const folders = values.filter((value) => !value.includes("*")).flatMap((value) => valueFolders(place, value));
+  return (row) => {
+    if (patterns.some((pattern) => folderMatches(pattern, row.folder, below))) return true;
+    if (!folders.length) return false;
+    const held = folderNamed(place.scope, row.folder).folder;
+    return folders.some(({ folder }) => readsFolder({ folder, subfolders: below }, held));
+  };
 }
 
 // What a comparison reads: a number, or text written as one; else an
@@ -499,9 +506,7 @@ const HOLDS: Readonly<Record<string, (order: number) => boolean>> = {
 // A comparison holds when the value, or one of a list's items, orders as the
 // test asks against one of the rule's values, numbers with numbers and
 // instants with instants.
-function compares(value: unknown, rule: ClassRule): boolean {
-  const holds = HOLDS[rule.test];
-  const wanted = rule.values.map(measureOf).filter((each) => each !== undefined);
+function compares(value: unknown, wanted: readonly Measure[], holds: (order: number) => boolean): boolean {
   return (Array.isArray(value) ? value : [value]).some((item) => {
     const measure = measureOf(item);
     return (
@@ -514,51 +519,53 @@ function compares(value: unknown, rule: ClassRule): boolean {
   });
 }
 
-/** Whether a row passes every rule. `has` finds one of the values in a
- * list, or as a lone value; `is` takes a lone value only, and on Folder a
- * pattern; `within`, on Folder alone, takes a folder or any below it;
- * `contains` finds one inside the text or a list's item, in any case. A test
- * this build doesn't know passes, so a later format's rule hides nothing.
- *
- * On `tags` and `file.tags`, a test reads the tags the value names, and a
- * tag matches in any case, as does one nested under it. A `has` on `tags`
- * counts the tags a note writes in its text, which `file.tags` holds already.
- *
- * On `file.kind`, a kind matches in any case, and on `file.ext` an
- * extension, its dot written or not. `place`, where the Class sits, is what
- * Folder values are read from. */
-export function matchesRules(row: ClassRow, rules: readonly ClassRule[], place?: ClassPlace): boolean {
-  return rules.every((rule) => {
-    const value = rowValue(row, rule.property);
-    const items = holdsTags(rule.property) ? tagsOf(value) : texts(value);
-    const listed = (text: string) => rule.values.some((each) => sameValue(rule.property, each, text));
-    switch (rule.test) {
-      case "has":
-        return [...items, ...(rule.property === "tags" ? (row.inlineTags ?? []) : [])].some(listed);
-      case "is":
-        if (rule.property === "file.folder") {
-          return rule.values.some((each) => folderHolds(each, row, false, place));
-        }
-        return !Array.isArray(value) && items.some(listed);
-      case "within":
-        return rule.property !== "file.folder" || rule.values.some((each) => folderHolds(each, row, true, place));
-      case "contains": {
-        const wanted = rule.values.map((each) => each.toLowerCase());
-        return items.some((text) => wanted.some((each) => text.toLowerCase().includes(each)));
-      }
-      case "empty":
-        return isEmpty(holdsTags(rule.property) ? items : value);
-      case "not-empty":
-        return !isEmpty(holdsTags(rule.property) ? items : value);
-      case "at-least":
-      case "at-most":
-      case "above":
-      case "below":
-        return compares(value, rule);
-      default:
-        return true;
+type RowTest = (row: ClassRow) => boolean;
+
+function ruleTest({ property, test, values }: ClassRule, place?: ClassPlace): RowTest {
+  if (property === "file.folder" && (test === "is" || test === "within")) {
+    return folderTest(values, test === "within", place);
+  }
+  if (isComparisonTest(test)) {
+    const wanted = values.map(measureOf).filter((each) => each !== undefined);
+    return (row) => compares(rowValue(row, property), wanted, HOLDS[test]);
+  }
+  const tags = holdsTags(property);
+  const items = tags ? tagsOf : texts;
+  const listed = (text: string) => values.some((each) => sameValue(property, each, text));
+  switch (test) {
+    case "has":
+      return (row) =>
+        items(rowValue(row, property)).some(listed) || (property === "tags" && !!row.inlineTags?.some(listed));
+    case "is":
+      return (row) => {
+        const value = rowValue(row, property);
+        return !Array.isArray(value) && items(value).some(listed);
+      };
+    case "contains": {
+      const wanted = values.map((each) => each.toLowerCase());
+      return (row) =>
+        items(rowValue(row, property)).some((text) => wanted.some((each) => text.toLowerCase().includes(each)));
     }
-  });
+    case "empty":
+    case "not-empty":
+      return (row) => {
+        const value = rowValue(row, property);
+        return isEmpty(tags ? tagsOf(value) : value) === (test === "empty");
+      };
+    default:
+      // Unknown tests pass so a later format's rule hides nothing.
+      return () => true;
+  }
+}
+
+/** Resolve rule operands once. Only the row's own values vary during a scan. */
+export function prepareRules(rules: readonly ClassRule[], place?: ClassPlace): RowTest {
+  const tests = rules.map((rule) => ruleTest(rule, place));
+  return (row) => tests.every((test) => test(row));
+}
+
+export function matchesRules(row: ClassRow, rules: readonly ClassRule[], place?: ClassPlace): boolean {
+  return prepareRules(rules, place)(row);
 }
 
 /** Name order across rows: natural, ignoring case, as folder order's is. */
@@ -574,7 +581,7 @@ export function viewRows(
   place?: ClassPlace,
   sortValue = toSortValue,
 ): ClassRow[] {
-  const kept = rows.filter((row) => matchesRules(row, view.filter, place));
+  const kept = rows.filter(prepareRules(view.filter, place));
   const sort = view.sort;
   if (!sort) return kept;
   return orderByProperty([...kept].sort(compareRowNames), sort, (row) => sortValue(rowValue(row, sort.property)));

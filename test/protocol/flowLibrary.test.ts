@@ -25,6 +25,7 @@ const libraries = [
   { name: "Flow", entry: path.join(protocol, "flowLibrary.ts"), required: ["flowRuntime.ts", "flowExecutors.ts"] },
   { name: "Canvas", entry: path.join(protocol, "canvasLibrary.ts"), required: ["canvasFile.ts", "canvasCompile.ts"] },
   { name: "Table", entry: path.join(protocol, "tableLibrary.ts"), required: ["tableFile.ts", "tableCompile.ts"] },
+  { name: "Class", entry: path.join(protocol, "classLibrary.ts"), required: ["classFile.ts", "classCompile.ts"] },
 ];
 
 // Each allowed package runs in a browser and in Node alike. Every host

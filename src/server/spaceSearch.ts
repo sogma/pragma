@@ -17,7 +17,6 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { SpaceSearchFile, SpaceSearchHit, SpaceSearchResponse, SpaceTreeNode } from "../protocol/api.ts";
 import { everyLayer, parseCanvasFile } from "../protocol/canvasFile.ts";
-import { readClassFile } from "../protocol/classFile.ts";
 import { FLOW_NODE_REGISTRY } from "../protocol/flowNodes.ts";
 import { readSearchQuery } from "../protocol/searchQuery.ts";
 import { isTagOrNested } from "../protocol/tags.ts";
@@ -35,6 +34,7 @@ import { documentIndex, type IndexedTag, type IndexRoot } from "./documentIndex.
 import { hiddenBelow, pathOnDisk } from "./entryOnDisk.ts";
 import { PDF_READS_AT_ONCE, pdfPages } from "./pdfSearchText.ts";
 import { presetPaths } from "./presets.ts";
+import { readClassFile } from "./readClassFile.ts";
 import { readFlowFile } from "./readFlowFile.ts";
 import { readTableFile } from "./readTableFile.ts";
 import { resolveWithinSpace } from "./spaceFiles.ts";

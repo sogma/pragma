@@ -1,5 +1,5 @@
-// A Class's rows, each read from its own file: the host's half of the rules
-// src/protocol/class.ts states.
+// The host walks visible entries and reads each file in its own scope.
+// Class membership and ordering are shared with hosts without a filesystem.
 import { lstatSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
@@ -7,23 +7,21 @@ import type { SpaceTreeNode } from "../protocol/api.ts";
 import {
   type ClassPlace,
   type ClassRow,
-  classFolders,
   classWorlds,
-  compareRowNames,
   folderInScope,
   isRowEntry,
-  matchesRules,
   namesWorldFolders,
   type ReadFolder,
   readsFolder,
-  rowKeys,
   rowKindOf,
   tableRowValues,
 } from "../protocol/class.ts";
+import { classMembers, prepareClass, queryClass } from "../protocol/classCompile.ts";
 import { parseClassFile } from "../protocol/classFile.ts";
 import { isNamed } from "../protocol/entryName.ts";
 import { fountainTitlePage } from "../protocol/fountainLines.ts";
-import { type ClassQuery, type ClassQueryResult, classRowRecord, queryRows } from "../protocol/loadClassNode.ts";
+import { isPrivate } from "../protocol/frontmatter.ts";
+import type { ClassQuery, ClassQueryResult } from "../protocol/loadClassNode.ts";
 import { type PropertyTypes, propertyFields } from "../protocol/propertyTypes.ts";
 import { isHiddenPath } from "../protocol/relativeReference.ts";
 import { basenameOf, dirnameOf, formatRootedPath } from "../protocol/rootedPath.ts";
@@ -53,55 +51,63 @@ function classPlaceOf(spaceRoot: string, classPath: string): ClassPlace {
  * names, else of its whole root, kept by its filter. A Class file that
  * can't be read gives none at all. */
 export async function classRows(spaceRoot: string, classPath: string): Promise<ClassRow[]> {
-  return (await readClassRows(spaceRoot, classPath)).rows;
+  return (await readClassRows(spaceRoot, { kind: "owner", path: classPath })).rows;
 }
 
-/** The rows a Load Class query keeps of `classPath`'s, each as a Flow takes
- * it, how many matched before its limit, and the files they were read from. */
+/** Keep the definition that passed the privacy check with its resolved
+ * path. An unreadable definition must never be replaced by a blank one. */
+export interface GrantedClass {
+  path: string;
+  file: ClassFile | undefined;
+}
+
+// References need private names for disambiguation, never their contents.
+type ClassRead = { kind: "owner"; path: string } | ({ kind: "references" | "flow" } & GrantedClass);
+
+async function classSource(spaceRoot: string, read: ClassRead, query?: ClassQuery) {
+  const resolved = resolveRootedPath(spaceRoot, read.path, "read");
+  const file = read.kind === "owner" ? parseClassFile(await readFile(resolved.filePath, "utf8")) : read.file;
+  if (!file) return undefined;
+  const rooted = formatRootedPath(resolved.rooted);
+  const place = classPlaceOf(spaceRoot, rooted);
+  if (namesWorldFolders(file.filter) || (query && namesWorldFolders(query.filters))) {
+    Object.assign(place, classWorlds(place.folder, (await listRootPaths(resolved.rootDir)).settings ?? {}));
+  }
+  const types = propertyTypesReader(spaceRoot);
+  const { context, types: local } = types.placeAt(rooted);
+  const plan = prepareClass(file, place, propertyFields(local));
+  const records = await folderRows(spaceRoot, plan.folders, place.scope, types, read.kind);
+  const typesFor = (row: ClassRow) => {
+    const own = types.placeAt(row.path);
+    return own.context === context ? undefined : propertyFields(own.types);
+  };
+  return { plan, records, typesFor };
+}
+
 export async function queryClassRows(
   spaceRoot: string,
-  classPath: string,
+  granted: GrantedClass,
   query: ClassQuery,
 ): Promise<ClassQueryResult & { paths: string[] }> {
-  const read = await readClassRows(spaceRoot, classPath);
-  const kept = queryRows(read.rows, query, read.place);
-  return {
-    rows: kept.rows.map((row) => classRowRecord(row, row.types ?? read.types)),
-    matched: kept.matched,
-    fields: read.fields,
-    types: read.types,
-    keys: rowKeys(read.rows),
-    paths: kept.rows.map((row) => row.path),
-  };
+  const source = await classSource(spaceRoot, { kind: "flow", ...granted }, query);
+  if (!source) return { rows: [], matched: 0, fields: [], types: [], keys: [], paths: [] };
+  return queryClass(source.plan, source.records, query, source.typesFor);
 }
 
 // The Class's rows, its place, and the types its context gives: a row whose
 // own context gives others carries them.
 export async function readClassRows(
   spaceRoot: string,
-  classPath: string,
+  read: ClassRead,
 ): Promise<{ rows: ClassRow[]; place?: ClassPlace; fields: TableColumn[]; types: TableColumn[] }> {
-  const resolved = resolveRootedPath(spaceRoot, classPath, "read");
-  const file = parseClassFile(await readFile(resolved.filePath, "utf8"));
-  if (!file) return { rows: [], fields: [], types: [] };
-  const rooted = formatRootedPath(resolved.rooted);
-  const place = classPlaceOf(spaceRoot, rooted);
-  if (namesWorldFolders(file.filter)) {
-    Object.assign(place, classWorlds(place.folder, (await listRootPaths(resolved.rootDir)).settings ?? {}));
-  }
-  const types = propertyTypesReader(spaceRoot);
-  const rows = await folderRows(spaceRoot, classFolders(place, file.filter), place.scope, types);
-  const context = types.contextOf(rooted);
-  return {
-    rows: rows
-      .filter((row) => matchesRules(row, file.filter, place))
-      .map((row) =>
-        types.contextOf(row.path) === context ? row : { ...row, types: propertyFields(types.typesAt(row.path)) },
-      ),
-    place,
-    fields: file.fields,
-    types: propertyFields(types.typesAt(rooted)),
-  };
+  const source = await classSource(spaceRoot, read);
+  if (!source) return { rows: [], fields: [], types: [] };
+  const { plan, records, typesFor } = source;
+  const rows = classMembers(plan, records).map((row) => {
+    const types = typesFor(row);
+    return types ? { ...row, types } : row;
+  });
+  return { rows, place: plan.place, fields: plan.fields, types: plan.types };
 }
 
 /** The rows `folders` hold: each one's, by the tree's visibility and in the
@@ -110,14 +116,14 @@ export async function readClassRows(
  * depth-first, as the tree lists them. Each row's folder is written from
  * `scope`, the Class's scope's folder.
  *
- * Rows from several folders are in name order instead, since no one folder's
- * order covers them, and a file reached twice is one row. A folder this host
+ * Overlapping folders need only one disk read per row. A folder this host
  * can't read gives none. */
 export async function folderRows(
   spaceRoot: string,
   folders: readonly ReadFolder[],
   scope: string,
   types = propertyTypesReader(spaceRoot),
+  audience: ClassRead["kind"] = "owner",
 ): Promise<ClassRow[]> {
   const rows = new Map<string, ClassRow>();
   const isPreset = presetPaths(spaceRoot);
@@ -138,10 +144,10 @@ export async function folderRows(
       skipsPresets: isPreset(folder) ? undefined : isPreset,
       scope,
       typesAt: types.typesAt,
+      audience,
     });
   }
-  const listed = [...rows.values()];
-  return folders.length > 1 ? listed.sort(compareRowNames) : listed;
+  return [...rows.values()];
 }
 
 /** The row `doc`, a document in the space, makes in the Class `file` at
@@ -167,14 +173,13 @@ export function classRowOf(
     Object.assign(place, classWorlds(place.folder, blocks));
   }
   const isPreset = presetPaths(spaceRoot);
-  const reached = classFolders(place, file.filter).some(
-    (read) => readsFolder(read, folder) && (isPreset(read.folder) || !isPreset(entry)),
-  );
+  const plan = prepareClass(file, place);
+  const reached = plan.folders.some((read) => readsFolder(read, folder) && (isPreset(read.folder) || !isPreset(entry)));
   if (!reached) return undefined;
   const row = readRow(doc.filePath, doc.path, node, folderInScope(place.scope, folder), (rooted) =>
     propertyTypesAt(spaceRoot, rooted),
   );
-  return matchesRules(row, file.filter, place) ? row : undefined;
+  return row && plan.matches(row) ? row : undefined;
 }
 
 // Each scope's `pragma` value at or above the space folder `folder`, by its
@@ -196,7 +201,12 @@ function collect(
   dir: string,
   nodes: readonly SpaceTreeNode[],
   rows: Map<string, ClassRow>,
-  walk: { skipsPresets?: (path: string) => boolean; scope: string; typesAt: (rooted: string) => PropertyTypes },
+  walk: {
+    skipsPresets?: (path: string) => boolean;
+    scope: string;
+    typesAt: (rooted: string) => PropertyTypes;
+    audience: ClassRead["kind"];
+  },
 ): void {
   const folder = folderInScope(walk.scope, formatWithinRoot(target, dir));
   for (const node of nodes) {
@@ -205,7 +215,8 @@ function collect(
     const file = node.type === "directory" ? namedEntryPath(absolute, "index.md") : absolute;
     const rowPath = formatWithinRoot(target, file);
     if (!rows.has(rowPath) && isRowEntry(node.name, node.type, node.type === "directory" && isFile(file))) {
-      rows.set(rowPath, readRow(file, rowPath, node, folder, walk.typesAt));
+      const row = readRow(file, rowPath, node, folder, walk.typesAt, walk.audience);
+      if (row) rows.set(rowPath, row);
     }
     if (node.children) collect(target, absolute, node.children, rows, walk);
   }
@@ -221,7 +232,8 @@ function readRow(
   node: Pick<SpaceTreeNode, "name" | "type">,
   folder: string,
   typesAt: (rooted: string) => PropertyTypes,
-): ClassRow {
+  audience: ClassRead["kind"] = "owner",
+): ClassRow | undefined {
   const kind = node.type === "directory" ? "note" : (rowKindOf(node.name) ?? "note");
   const stem = node.type === "directory" ? node.name : splitDocumentName(node.name).stem;
   const stats = lstatSync(file);
@@ -235,6 +247,7 @@ function readRow(
   };
   if (kind === "note") {
     const { data, title, error } = documentIndex().noteHead(file);
+    if (audience === "flow" && (error !== undefined || isPrivate(data))) return undefined;
     const inlineTags = documentIndex().inlineTags(file);
     return {
       ...facts,
@@ -255,7 +268,8 @@ function readRow(
     return { ...facts, title, properties };
   }
   if (kind === "table") {
-    const { title, metadata } = documentIndex().tableHead(file);
+    const { title, metadata, private: hidden } = documentIndex().tableHead(file);
+    if (audience === "flow" && hidden) return undefined;
     return { ...facts, title: title ?? stem, properties: tableRowValues(metadata, typesAt(rowPath)) };
   }
   return { ...facts, title: stem, properties: {} };

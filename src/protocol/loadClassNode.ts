@@ -158,13 +158,15 @@ function textOf(value: unknown): string {
 export function classRowRecord(row: ClassRow, types: readonly TableColumn[]): Record<string, string> {
   const docDir = dirnameOf(row.path);
   const typeOf = (key: string) => types.find((field) => field.id === key)?.type;
-  const record: Record<string, string> = {};
-  for (const [key, value] of Object.entries(row.properties)) {
-    const text = textOf(value);
-    const type = typeOf(key);
-    const read = type && holdsPath(type) && text.trim() ? readWrittenPath(docDir, text.trim(), "markdown") : undefined;
-    record[key] = read ? formatRootPath(read.target, read.folder) : text;
-  }
+  const record = Object.fromEntries(
+    Object.entries(row.properties).map(([key, value]) => {
+      const text = textOf(value);
+      const type = typeOf(key);
+      const read =
+        type && holdsPath(type) && text.trim() ? readWrittenPath(docDir, text.trim(), "markdown") : undefined;
+      return [key, read ? formatRootPath(read.target, read.folder) : text];
+    }),
+  );
   for (const fact of FILE_FIELDS) record[fact.id] = textOf(rowValue(row, fact.id));
   return record;
 }

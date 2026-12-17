@@ -1278,7 +1278,7 @@ The source map below is the only part of this document that names implementation
 | Model resolution, provider seam | `src/protocol/modelProvider.ts`, `src/config/loadConfig.ts` |
 | Generation chokepoint, prompt assembly, options parsing | `src/protocol/dispatchAction.ts` |
 | Table read, preparation and writes | `src/protocol/tableLibrary.ts`, `src/protocol/tableFile.ts`, `src/protocol/tableCompile.ts`, `src/protocol/tableMutations.ts`, `src/protocol/tableHtml.ts` |
-| Class read / write, membership, values, fields, views, new notes, links | `src/protocol/classFile.ts`, `src/protocol/classHtml.ts`, `src/protocol/class.ts`, `src/server/classRows.ts`, `src/server/spaceClasses.ts` |
+| Class queries, membership, views, new notes and links | `src/protocol/classLibrary.ts`, `src/protocol/classCompile.ts`, `src/protocol/class.ts`, `src/server/classRows.ts`, `src/server/spaceClasses.ts` |
 | Metadata, and the privacy it and frontmatter mark | `src/protocol/metadata.ts`, `src/protocol/privacy.ts` |
 | Applet manifest read, content hash | `src/protocol/appletFile.ts` |
 | Applet imports | `src/server/appletImports.ts` |

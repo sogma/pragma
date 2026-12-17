@@ -100,6 +100,8 @@ The Canvas library (`src/protocol/canvasLibrary.ts`) prepares render plans witho
 
 The Table library (`src/protocol/tableLibrary.ts`) prepares row and column indexes and applies changes without server or UI dependencies, while the host checks grants, locks files and saves changes.
 
+The Class library (`src/protocol/classLibrary.ts`) prepares queries without server or UI dependencies, and the host supplies authorized, up-to-date records for each evaluation.
+
 Shipped content stays outside `src/`; packages include templates and both specs. Files shipped beside code resolve from the package root, never module-relative paths.
 
 Ratchets enforce view-import, store-path and protocol-rule boundaries, icon rules, and ceilings on module size, bootstrap mutable state, literal styling and ID prefixes. Ceilings only decrease.

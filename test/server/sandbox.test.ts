@@ -10,6 +10,7 @@ import { parseRootedPath } from "../../src/protocol/rootedPath.ts";
 import { parseTableFile } from "../../src/protocol/tableFile.ts";
 import { serializeTableFile } from "../../src/protocol/tableHtml.ts";
 import { formatDateTimeWithOffset } from "../../src/protocol/types.ts";
+import { classRows } from "../../src/server/classRows.ts";
 import { grantCapability } from "../../src/server/grants.ts";
 import { installImageProcessor } from "../../src/server/imageProcessor.ts";
 import { readFlowFile } from "../../src/server/readFlowFile.ts";
@@ -1367,6 +1368,12 @@ describe("a column a toolkit's Table hands a zone", () => {
   });
 });
 
+function makeClassPrivate(classPath: string): void {
+  const file = path.join(space, classPath);
+  const html = readFileSync(file, "utf8");
+  writeFileSync(file, html.replace("</dl>", "<dt>visibility</dt><dd>private</dd></dl>"));
+}
+
 describe("reading a Class", () => {
   const FLOW_PATH = "tools/lookup.flow.html";
   const lookupFlow = (pathWired = false) =>
@@ -1437,6 +1444,85 @@ describe("reading a Class", () => {
     );
     // Every spelling of the one Class.
     expect((await performSandboxClassRows(space, flow, "/tools/world.class.html", query)).matched).toBe(2);
+  });
+
+  it("excludes private notes, malformed frontmatter and private Tables before collecting keys, counting and limiting", async () => {
+    const folder = path.join(space, "characters", "Lina");
+    writeFileSync(path.join(folder, "a-hidden.md"), "---\nvisibility: private\nsecret: hidden\n---\n");
+    writeFileSync(path.join(folder, "a-invalid.md"), "---\nbroken: [\n---\n");
+    writeFileSync(
+      path.join(folder, "a-damaged.table.html"),
+      '<html><body><dl data-role="metadata"><dt>visibility</dt><dd>private</dd></dl></body></html>',
+    );
+    writeFileSync(
+      path.join(folder, "a-private.table.html"),
+      serializeTableFile({
+        version: "1.0",
+        columns: [],
+        rows: [],
+        metadata: [
+          { key: "visibility", values: ["unlisted", "private"] },
+          { key: "budget", values: ["hidden"] },
+        ],
+      }),
+    );
+    writeFileSync(path.join(folder, "act.table.html"), serializeTableFile({ version: "1.0", columns: [], rows: [] }));
+    writeFileSync(path.join(space, FLOW_PATH), lookupFlow());
+    const flow = await doc();
+    await grantCapability(space, flow.subject, "readClass:space:tools/world.class.html");
+
+    const found = await performSandboxClassRows(space, flow, "world.class.html", {
+      filters: [],
+      sort: { property: "file.name", order: "asc" },
+      limit: 2,
+    });
+    expect(found.matched).toBe(5);
+    expect(found.keys.map(({ key }) => key).sort()).toEqual(["scene", "tags"]);
+    expect(found.rows.map((row) => row["file.name"])).toEqual(["act", "arrival"]);
+    const owner = await classRows(space, "tools/world.class.html");
+    expect(owner.map((row) => row.name)).toEqual(
+      expect.arrayContaining(["a-hidden.md", "a-invalid.md", "a-private.table.html"]),
+    );
+  });
+
+  it("never expands an unreadable definition into a Class that holds the whole space", async () => {
+    writeFileSync(path.join(space, FLOW_PATH), lookupFlow());
+    const flow = await doc();
+    await grantCapability(space, flow.subject, "readClass:space:tools/world.class.html");
+    writeFileSync(path.join(space, "tools", "world.class.html"), "<html></html>");
+    const found = await performSandboxClassRows(space, flow, "world.class.html", { filters: [] });
+    expect(found).toEqual({ rows: [], matched: 0, fields: [], types: [], keys: [] });
+  });
+
+  it("treats a private Class as missing even with a grant", async () => {
+    writeFileSync(path.join(space, FLOW_PATH), lookupFlow());
+    const flow = await doc();
+    await grantCapability(space, flow.subject, "readClass:space:tools/world.class.html");
+    makeClassPrivate("tools/world.class.html");
+    expect(await statusOf(performSandboxClassRows(space, flow, "world.class.html", query))).toBe(404);
+    const file = path.join(space, "tools", "world.class.html");
+    writeFileSync(file, readFileSync(file, "utf8").replace("visibility", "vis&#105;bility"));
+    expect(await statusOf(performSandboxClassRows(space, flow, "world.class.html", query))).toBe(404);
+  });
+
+  it("resolves the Class using the spelling on disk", async () => {
+    writeFileSync(path.join(space, FLOW_PATH), lookupFlow());
+    const flow = await doc();
+    await grantCapability(space, flow.subject, "readClass:space:tools/world.class.html");
+    renameSync(path.join(space, "tools", "world.class.html"), path.join(space, "tools", "World.class.html"));
+    expect((await performSandboxClassRows(space, flow, "world.class.html", query)).matched).toBe(2);
+  });
+
+  it("resolves world when only the Load Class query names it", async () => {
+    writeFileSync(path.join(space, "characters", "AGENTS.md"), "---\npragma:\n  screenplay:\n    world: Lina/\n---\n");
+    writeFileSync(path.join(space, "characters", "other.md"), "# Outside Lina\n");
+    writeFileSync(path.join(space, FLOW_PATH), lookupFlow());
+    const flow = await doc();
+    await grantCapability(space, flow.subject, "readClass:space:tools/world.class.html");
+    const found = await performSandboxClassRows(space, flow, "world.class.html", {
+      filters: [{ property: "file.folder", test: "within", values: ["world"] }],
+    });
+    expect(found.rows.map((row) => row["file.name"]).sort()).toEqual(["arrival", "brainstorm", "frostbite", "thaw"]);
   });
 
   it("reads only the Class it declares, never its folder or another file", async () => {
@@ -1611,6 +1697,24 @@ describe("the notes a Load Class hands a node", () => {
       expect(await statusOf(performSandboxRead(space, flow, "/notes/frostbite.md"))).toBe(403);
     });
   }
+
+  it("stops granting access to a member note when its Class becomes private", async () => {
+    writeFileSync(path.join(space, FLOW_PATH), handingFlow());
+    const flow = await doc();
+    await grantCapability(space, flow.subject, "readClass:space:tools/lina.class.html");
+    const read = () => performSandboxRead(space, flow, "/lina/frostbite.md");
+    expect(await read()).toEqual({ kind: "text", content: "# Frostbite\n" });
+    makeClassPrivate("tools/lina.class.html");
+    expect(await statusOf(read())).toBe(403);
+  });
+
+  it("never takes a blank non-Class file as a grant over every note", async () => {
+    writeFileSync(path.join(space, FLOW_PATH), handingFlow().replace("lina.class.html", "blank.md"));
+    writeFileSync(path.join(space, "tools", "blank.md"), "");
+    const flow = await doc();
+    await grantCapability(space, flow.subject, "readClass:space:tools/blank.md");
+    expect(await statusOf(performSandboxRead(space, flow, "/lina/frostbite.md"))).toBe(403);
+  });
 
   it("hands nothing on from a Class a wire replaces", async () => {
     const wired = serializeFlowFile({

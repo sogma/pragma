@@ -22,8 +22,9 @@ import { opensFrontmatter, readFrontmatterYaml, splitFrontmatter } from "../prot
 import { leadingCommentsEnd } from "../protocol/markdownComments.ts";
 import { noteLinksAndTags } from "../protocol/markdownLinks.ts";
 import { splitNoteTitle } from "../protocol/markdownTitle.ts";
-import { hasMetadataBlock } from "../protocol/metadata.ts";
+import { hasMetadataBlock, isPrivateMetadata } from "../protocol/metadata.ts";
 import { createPathIndex, findEntry, type PathIndex, resolveWrittenPath } from "../protocol/pathIndex.ts";
+import { isPrivateContent } from "../protocol/privacy.ts";
 import { type PathForm, readWrittenPath } from "../protocol/relativeReference.ts";
 import {
   dirnameOf,
@@ -54,6 +55,7 @@ export interface NoteHead {
 export interface TableHead {
   title: string | undefined;
   metadata: MetadataEntry[];
+  private?: true;
 }
 
 /** A root a question reads: its folder, absolute, and how a path names it. */
@@ -287,9 +289,12 @@ function metadataTagsIn(text: string): string[] {
   return tagsOf(readMetadataBlock(parse(text)).find((entry) => entry.key === "tags")?.values);
 }
 
-function tableHeadIn(text: string): TableHead | undefined {
+function tableHeadIn(file: string, text: string): TableHead {
   const table = parseTableFile(text);
-  return table && { title: table.name, metadata: table.metadata ?? [] };
+  // A damaged format marker can hide the Table's fields while its privacy
+  // block still protects the file.
+  const hidden = table ? isPrivateMetadata(table.metadata) : isPrivateContent(file, text);
+  return { title: table?.name, metadata: table?.metadata ?? [], ...(hidden ? { private: true } : {}) };
 }
 
 // The path a link names, folded as entry names compare, so a link files
@@ -480,8 +485,8 @@ export function createDocumentIndex(): MemoryDocumentIndex {
     tableHead(file) {
       const entry = entryFor(file);
       if (!entry) return { title: undefined, metadata: [] };
-      entry.tableHead ??= attempt(() => tableHeadIn(readFileSync(file, "utf8")));
-      return entry.tableHead.value ?? { title: undefined, metadata: [] };
+      entry.tableHead ??= attempt(() => tableHeadIn(file, readFileSync(file, "utf8")));
+      return entry.tableHead.value ?? { title: undefined, metadata: [], private: true };
     },
     excerpt(file, read) {
       const entry = entryFor(file);

@@ -13,7 +13,7 @@ import { splitNoteTitle } from "../protocol/markdownTitle.ts";
 import { propertyFields } from "../protocol/propertyTypes.ts";
 import { type ReferenceQuery, type ReferenceSelection, referenceMatches } from "../protocol/resolveReferencesNode.ts";
 import type { TableColumn } from "../protocol/types.ts";
-import { folderRows, readClassRows } from "./classRows.ts";
+import { folderRows, type GrantedClass, readClassRows } from "./classRows.ts";
 import { propertyTypesReader } from "./propertyTypes.ts";
 import { readSpaceFile } from "./spaceFiles.ts";
 import { listRootPaths } from "./tree.ts";
@@ -37,21 +37,23 @@ function filterTypes(rows: ClassRow[], declared: TableColumn[]): TableColumn[] {
 
 export async function readReferenceNotes(
   spaceRoot: string,
-  source: string,
-  byClass: boolean,
+  source: string | GrantedClass,
   query: ReferenceQuery,
 ): Promise<ReferenceSelection> {
   const reader = propertyTypesReader(spaceRoot);
-  async function readFolder() {
-    const { context: scope, types } = reader.placeAt(source);
+  async function readFolder(folder: string) {
+    const { context: scope, types } = reader.placeAt(folder);
     return {
-      rows: await folderRows(spaceRoot, [{ folder: source, subfolders: true }], scope, reader),
+      rows: await folderRows(spaceRoot, [{ folder, subfolders: true }], scope, reader, "references"),
       fields: [],
       types: propertyFields(types),
-      place: { folder: source, scope },
+      place: { folder, scope },
     };
   }
-  const collection = byClass ? await readClassRows(spaceRoot, source) : await readFolder();
+  const byClass = typeof source !== "string";
+  const collection = byClass
+    ? await readClassRows(spaceRoot, { kind: "references", ...source })
+    : await readFolder(source);
   const rows = collection.rows.filter((row) => row.kind === "note");
   const shown = rows.filter(visible);
   const result: ReferenceSelection = {
