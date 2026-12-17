@@ -166,7 +166,9 @@ const SIDES = [
 type LayerChange = Partial<
   Pick<CanvasImageLayer, "name" | "src" | "x" | "y" | "width" | "height" | "rotation" | "opacity" | "blend" | "hidden">
 > &
-  Partial<Pick<CanvasTextLayer, "text" | "font" | "fontFamily" | "size" | "lineHeight" | "color" | "align">> &
+  Partial<
+    Pick<CanvasTextLayer, "text" | "font" | "fontFamily" | "size" | "lineHeight" | "tracking" | "color" | "align">
+  > &
   Partial<Pick<CanvasFilterLayer, "amount">> &
   Partial<Pick<CanvasLutLayer, "lut">> &
   LayerEffects & {
@@ -264,6 +266,7 @@ const ALIGN_CHOICES: SegmentedOption<TextAlign>[] = [
 ];
 const MAX_TEXT_SIZE = 4000;
 const MAX_LINE_HEIGHT = 10;
+const TRACKING_PRESETS = [-100, -75, -50, -25, -10, -5, 0, 5, 10, 25, 50, 75, 100, 200];
 
 const pathKey = (at: LayerPath) => at.join(".");
 // A layer's row and its effects' rows in the list, told apart by their
@@ -3218,7 +3221,11 @@ export function createCanvasPane(
   // slider as an edit redraws.
   let textPanel: TextPanel | undefined;
 
-  function textSettings(at: LayerPath, defaults: CanvasFormat["TEXT_DEFAULTS"]): TextPanel {
+  function textSettings(
+    at: LayerPath,
+    defaults: CanvasFormat["TEXT_DEFAULTS"],
+    limits: CanvasFormat["TEXT_LIMITS"],
+  ): TextPanel {
     const current = (): CanvasTextLayer | undefined => {
       const layer = layerAtPath(layers, at);
       return layer?.kind === "text" ? layer : undefined;
@@ -3265,8 +3272,10 @@ export function createCanvasPane(
         },
       });
     });
+    const align = createSegmented("Align", ALIGN_CHOICES, (value) => changeLayer(at, { align: value }));
+    align.setCompact(true);
     const font = el("div", "canvas-text-row canvas-text-font");
-    font.append(fontButton, color);
+    font.append(fontButton, align.element, color);
     const warning = el("div", "canvas-text-warning");
 
     // A slider's sizes run on a log scale; a layer keeps whole pixels.
@@ -3288,7 +3297,7 @@ export function createCanvasPane(
     const number = (
       label: string,
       mark: NumberBoxOptions["mark"],
-      range: Pick<NumberBoxOptions, "min" | "max" | "step" | "empty" | "emptyStart">,
+      range: Pick<NumberBoxOptions, "min" | "max" | "step" | "empty" | "emptyStart" | "presets">,
       set: (value: number | undefined) => LayerChange,
     ) =>
       createNumberBox({
@@ -3305,6 +3314,13 @@ export function createCanvasPane(
       { glyph: "var(--icon-line-height)" },
       { min: 0.5, max: MAX_LINE_HEIGHT, step: 0.05 },
       (next) => (next === undefined ? {} : { lineHeight: next }),
+    );
+    // In thousandths of an em, 0 left out of the file.
+    const tracking = number(
+      "Tracking",
+      { glyph: "var(--icon-tracking)" },
+      { ...limits.tracking, step: 1, presets: { values: TRACKING_PRESETS, menus: deps.contextMenu } },
+      (next) => ({ tracking: next || undefined }),
     );
     const x = number("X", { letter: "X" }, whole, (next) => (next === undefined ? {} : { x: next }));
     const y = number("Y", { letter: "Y" }, whole, (next) => (next === undefined ? {} : { y: next }));
@@ -3324,12 +3340,10 @@ export function createCanvasPane(
       },
       (next) => ({ width: next }),
     );
-    const align = createSegmented("Align", ALIGN_CHOICES, (value) => changeLayer(at, { align: value }));
-    align.setCompact(true);
-    // Size, line height and align, then X, Y and the box's width, in one
+    // Size, line height and tracking, then X, Y and the box's width, in one
     // grid so the two rows' columns line up.
     const fields = el("div", "canvas-text-row canvas-text-fields");
-    fields.append(size.element, lineHeight.element, align.element, x.element, y.element, width.element);
+    fields.append(size.element, lineHeight.element, tracking.element, x.element, y.element, width.element);
     const rotation = rotationSetting(at);
 
     return {
@@ -3350,6 +3364,7 @@ export function createCanvasPane(
         size.setDisabled(disabled);
         for (const [box, value] of [
           [lineHeight, layer.lineHeight],
+          [tracking, layer.tracking ?? 0],
           [x, layer.x],
           [y, layer.y],
           [width, layer.width],
@@ -3426,7 +3441,7 @@ export function createCanvasPane(
     if (layer.kind === "text") {
       if (!format) return;
       if (settingsBody.firstChild !== textPanel?.nodes[0]) {
-        textPanel = textSettings(at, format.TEXT_DEFAULTS);
+        textPanel = textSettings(at, format.TEXT_DEFAULTS, format.TEXT_LIMITS);
         settingsBody.replaceChildren(...textPanel.nodes);
       }
       textPanel.show(layer);

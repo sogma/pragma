@@ -99,6 +99,37 @@ describe("a text layer's outlines", () => {
     expect(outside.width).toBeGreaterThanOrEqual(plain.width + 12);
   });
 
+  // Measured in Chromium at 100px in DINish: "AV" kerned spans 106 pixels,
+  // and 126 with 10px letter-spacing; "fi" spans 56 as a ligature, 53 as two
+  // letters, and 73 spaced.
+  it("tracks as letter-spacing does: after each character, the line's last included, kerned but no ligatures", async () => {
+    const box = async (fields: Partial<TextSetting>) => (await textOutlines(setting(fields)))?.boxWidth ?? Number.NaN;
+    expect(await box({ text: "AV" })).toBeCloseTo(106, 0);
+    expect(await box({ text: "AV", tracking: 100 })).toBeCloseTo(126, 0);
+    expect(await box({ text: "AV", tracking: -100 })).toBeCloseTo(86, 0);
+    expect(await box({ text: "fi" })).toBeCloseTo(56, 0);
+    expect(await box({ text: "fi", tracking: 100 })).toBeCloseTo(73, 0);
+    expect(await box({ text: "A B", tracking: 100 })).toBeCloseTo((await box({ text: "A B" })) + 30, 3);
+    // An accent is no character of its own, but part of the one before it,
+    // composed with it (é) or drawn as a glyph of its own (x́).
+    for (const text of ["e\u0301", "x\u0301"])
+      expect(await box({ text, tracking: 100 })).toBeCloseTo((await box({ text })) + 10, 3);
+  });
+
+  it("counts a line's last tracking where it breaks and lines it up", async () => {
+    const full = (await textOutlines(setting({ text: "AA AA", tracking: 100 })))?.boxWidth ?? 0;
+    expect((await textOutlines(setting({ text: "AA AA", tracking: 100, width: Math.ceil(full) })))?.boxHeight).toBe(
+      120,
+    );
+    expect(
+      (await textOutlines(setting({ text: "AA AA", tracking: 100, width: Math.floor(full) - 3 })))?.boxHeight,
+    ).toBe(240);
+    const left = await textOutlines(setting({ text: "AV", tracking: 200, width: 400 }));
+    const right = await textOutlines(setting({ text: "AV", tracking: 200, width: 400, align: "right" }));
+    if (!left || !right) throw new Error("no ink");
+    expect(right.left - left.left).toBeCloseTo(400 - 146, 0);
+  });
+
   it("draws nothing for text with no ink", async () => {
     expect(await textOutlines(setting({ text: "  \n " }))).toBeUndefined();
     expect(await textOutlines(setting({ text: "" }))).toBeUndefined();

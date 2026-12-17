@@ -166,6 +166,34 @@ describe("createNumberBox", () => {
     expect(actions.cancel).toHaveBeenCalledTimes(1);
   });
 
+  it("lists its presets under a chevron, the number shown checked, and keeps a pick at once", () => {
+    const menus = { open: vi.fn(), close: vi.fn(), isOpen: vi.fn(() => false) };
+    const { field, actions } = box({ min: -1000, max: 1000, value: 0, presets: { values: [-50, 0, 50], menus } });
+    const chevron = field.element.querySelector<HTMLButtonElement>(".number-box-chevron");
+    if (!chevron) throw new Error("no chevron");
+    expect(chevron.getAttribute("aria-label")).toBe("Show size presets");
+    chevron.click();
+    const [opened] = menus.open.mock.calls[0];
+    expect(opened.anchor).toBe(chevron);
+    expect(opened.picker).toBe(true);
+    const items = opened.items as { label: string; checked(): boolean; run(): void }[];
+    expect(items.map((item) => item.label)).toEqual(["-50", "0", "50"]);
+    expect(items.map((item) => item.checked())).toEqual([false, true, false]);
+    items[2].run();
+    expect(actions.change).toHaveBeenCalledWith(50);
+    items[1].run();
+    expect(actions.change).toHaveBeenCalledTimes(1);
+    menus.isOpen.mockReturnValue(true);
+    chevron.click();
+    expect(menus.close).toHaveBeenCalled();
+    field.setDisabled(true);
+    expect(chevron.disabled).toBe(true);
+  });
+
+  it("has no chevron without presets", () => {
+    expect(box().field.element.querySelector(".number-box-chevron")).toBeNull();
+  });
+
   it("takes no drag while disabled", () => {
     const { mark, input, actions } = box({ disabled: true });
     expect(input.disabled).toBe(true);

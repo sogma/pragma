@@ -1136,7 +1136,7 @@ export interface CanvasFontsResponse {
 
 export type CanvasTextSetting = Pick<
   CanvasTextLayer,
-  "text" | "size" | "lineHeight" | "width" | "align" | "color" | "font" | "fontFamily" | "stroke"
+  "text" | "size" | "lineHeight" | "tracking" | "width" | "align" | "color" | "font" | "fontFamily" | "stroke"
 >;
 
 export interface CanvasTextOutlinesRequestBody {

@@ -347,8 +347,8 @@ async function textSetting(
       ? [{ data: await bytes(face.installed.path), postscriptName: face.installed.postscriptName }]
       : [];
   const fonts = [...own, { data: await bytes(defaultFontFile()) }];
-  const { text, size, lineHeight, color, align, width } = layer;
-  return { text, fonts, size, lineHeight, color, align, width, effects: drawnEffects(layer) };
+  const { text, size, lineHeight, tracking, color, align, width } = layer;
+  return { text, fonts, size, lineHeight, tracking, color, align, width, effects: drawnEffects(layer) };
 }
 
 /** A layer being edited may already name a different font from the saved file.

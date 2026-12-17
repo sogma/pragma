@@ -35,7 +35,10 @@ export interface TextOutlines {
 }
 
 /** What a text layer's outlines are laid out from. */
-export type TextSetting = Pick<StackText, "text" | "fonts" | "size" | "lineHeight" | "color" | "align" | "width">;
+export type TextSetting = Pick<
+  StackText,
+  "text" | "fonts" | "size" | "lineHeight" | "tracking" | "color" | "align" | "width"
+>;
 
 /** A stroke along the glyphs' outlines: twice its width centered on them
  * and drawn beneath them for one outside, or its width over them. */
@@ -112,6 +115,7 @@ function outlines(
   limits?: OutlineLimits,
 ): TextOutlines | undefined {
   const { size } = setting;
+  const spacing = (size * (setting.tracking ?? 0)) / 1000;
   // Wrapping may shape many growing prefixes of a single line. Limit
   // the total work of a preview as well as the length of the input.
   let shaping = 0;
@@ -119,7 +123,7 @@ function outlines(
   const shape = (line: string) => {
     shaping += line.length;
     if (limits && shaping > limits.shaping) throw new Error("Text layout too complex");
-    return shapeLine(line, fonts, size);
+    return shapeLine(line, fonts, size, spacing);
   };
   const lines = layLines(setting.text, (line) => shape(line).width, setting.width);
   const primary = fonts[0];
@@ -138,7 +142,7 @@ function outlines(
         const position = run.positions[n];
         const gx = x + position.xOffset * scale;
         const gy = baseline - position.yOffset * scale;
-        x += position.xAdvance * scale;
+        x += position.xAdvance * scale + run.after[n];
         const path = glyph.path.toSVG();
         pathLength += path.length;
         if (limits && pathLength > limits.paths) throw new Error("Text outlines too large");
@@ -214,12 +218,20 @@ interface ShapedLine {
     font: Font;
     glyphs: ReturnType<Font["layout"]>["glyphs"];
     positions: ReturnType<Font["layout"]>["positions"];
+    /** The tracking's pixels after each glyph. */
+    after: number[];
   }[];
 }
 
+// Tracking is CSS letter-spacing: `spacing` pixels after each grapheme
+// cluster, the last on a line included, so it counts toward the line's width
+// and where it breaks. With any set, a browser drops optional ligatures.
+const NO_LIGATURES = { liga: false, clig: false };
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
 // A line set in the first font that has each character, a space or a mark
 // staying in the font before it, as a browser falls back font by font.
-function shapeLine(line: string, fonts: Font[], size: number): ShapedLine {
+function shapeLine(line: string, fonts: Font[], size: number, spacing: number): ShapedLine {
   const runs: { font: Font; text: string }[] = [];
   for (const char of line) {
     const last = runs.at(-1);
@@ -232,11 +244,33 @@ function shapeLine(line: string, fonts: Font[], size: number): ShapedLine {
   }
   let width = 0;
   const shaped = runs.map(({ font, text }) => {
-    const run = font.layout(text);
+    const run = font.layout(text, spacing ? NO_LIGATURES : undefined);
+    const after = spacing ? clusterEnds(run.glyphs).map((end) => (end ? spacing : 0)) : run.glyphs.map(() => 0);
     width += run.positions.reduce((sum, position) => sum + position.xAdvance, 0) * (size / font.unitsPerEm);
-    return { font, glyphs: run.glyphs, positions: run.positions };
+    width += after.reduce((sum, each) => sum + each, 0);
+    return { font, glyphs: run.glyphs, positions: run.positions, after };
   });
   return { width, runs: shaped };
+}
+
+// Whether each glyph ends a grapheme cluster of the code points the glyphs
+// were shaped from, not of the text: a font may compose a letter and its
+// accent into one character. A glyph shaped from none, as a part of a
+// character drawn in two, belongs to the one before it.
+function clusterEnds(glyphs: ReturnType<Font["layout"]>["glyphs"]): boolean[] {
+  const shaped = glyphs.map((glyph) => String.fromCodePoint(...glyph.codePoints)).join("");
+  const ends = new Set<number>();
+  let count = 0;
+  for (const { segment } of graphemes.segment(shaped)) {
+    count += [...segment].length;
+    ends.add(count);
+  }
+  let at = 0;
+  return glyphs.map((glyph, n) => {
+    at += glyph.codePoints.length;
+    const next = glyphs[n + 1];
+    return ends.has(at) && !(next && next.codePoints.length === 0);
+  });
 }
 
 const JOINS = /[\s\p{M}\u200c\u200d]/u;

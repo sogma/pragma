@@ -37,3 +37,21 @@
 .number-box:has(.number-box-input:disabled) {
   color: var(--text-muted);
 }
+
+/* Opens the presets. It reaches over the box's padding to its border, so
+   the menu, hung from its end, lines up with the box. */
+.number-box-chevron {
+  display: grid;
+  place-items: center;
+  align-self: stretch;
+  margin: -4px -8px -4px 0;
+  padding: 0 8px 0 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+
+.number-box-chevron:disabled {
+  cursor: default;
+}

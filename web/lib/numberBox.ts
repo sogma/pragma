@@ -1,10 +1,12 @@
 // A number in a box that carries its own label (fieldMark.ts): a canvas text
-// layer's line height, X and box width.
+// layer's line height, tracking, X and box width.
 //
 // Typing, the arrow keys and a drag of the label all draw as they go and keep
 // nothing until the number is applied, so each is one edit.
+import type { MenuItem } from "../services/menus.ts";
 import { el } from "./dom.ts";
 import { createFieldMark, type FieldMarkShape } from "./fieldMark.ts";
+import { type PickerMenus, togglePickerMenu } from "./picker.ts";
 
 export interface NumberBoxOptions {
   /** What the number sets, as its name reads: "Line height". Its tooltip,
@@ -22,6 +24,8 @@ export interface NumberBoxOptions {
   empty?: string;
   /** The number a drag or an arrow starts from while the field is empty. */
   emptyStart?(): number | undefined;
+  /** Numbers listed under a chevron at the box's end, a pick kept at once. */
+  presets?: { values: readonly number[]; menus: PickerMenus };
   /** Draw this number, keep nothing. */
   preview(value: number): void;
   /** Keep this number. */
@@ -108,6 +112,31 @@ export function createNumberBox(options: NumberBoxOptions): NumberBox {
   });
   const element = el("div", "number-box form-input");
   element.append(mark, input);
+  const chevron = options.presets && presetChevron(options.presets);
+  if (chevron) element.append(chevron);
+
+  function presetChevron({ values, menus }: NonNullable<NumberBoxOptions["presets"]>): HTMLButtonElement {
+    const button = el("button", "number-box-chevron");
+    button.type = "button";
+    button.setAttribute("aria-label", `Show ${label.toLowerCase()} presets`);
+    button.setAttribute("aria-haspopup", "true");
+    button.setAttribute("aria-expanded", "false");
+    button.append(el("span", "picker-chevron"));
+    const items = () =>
+      values.map(
+        (n): MenuItem => ({
+          label: text(n),
+          checked: () => n === value,
+          run: () => {
+            pending = false;
+            input.value = text(n);
+            if (n !== value) options.change(n);
+          },
+        }),
+      );
+    button.addEventListener("click", () => togglePickerMenu(menus, button, { items, ariaLabel: label, align: "end" }));
+    return button;
+  }
 
   input.addEventListener("input", () => {
     pending = true;
@@ -137,6 +166,7 @@ export function createNumberBox(options: NumberBoxOptions): NumberBox {
     },
     setDisabled(disabled) {
       input.disabled = disabled;
+      if (chevron) chevron.disabled = disabled;
     },
   };
 }

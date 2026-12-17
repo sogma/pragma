@@ -1760,6 +1760,41 @@ describe("text layers", () => {
     expect(deps.contextMenu.open).not.toHaveBeenCalled();
   });
 
+  it("draws and saves tracking typed or picked from its presets, leaving 0 out of the file", async () => {
+    const { open, pane, deps, saved, stage } = setup(withSale(), BOTH);
+    await open();
+    const tracking = control<HTMLInputElement>(pane, "Tracking");
+    expect(tracking.value).toBe("0");
+    enter(tracking, "80");
+    expect(saved()).toContain('data-tracking="80"');
+    expect(stage()[0].style.letterSpacing).toBe("0.08em");
+    control<HTMLButtonElement>(pane, "Show tracking presets").click();
+    const items = deps.contextMenu.open.mock.calls.at(-1)?.[0].items as { label: string; run(): void }[];
+    expect(items.map((item) => item.label)).toEqual([
+      "-100",
+      "-75",
+      "-50",
+      "-25",
+      "-10",
+      "-5",
+      "0",
+      "5",
+      "10",
+      "25",
+      "50",
+      "75",
+      "100",
+      "200",
+    ]);
+    items.find((item) => item.label === "-25")?.run();
+    expect(saved()).toContain('data-tracking="-25"');
+    expect(control<HTMLInputElement>(pane, "Tracking").value).toBe("-25");
+    enter(control<HTMLInputElement>(pane, "Tracking"), "-5000");
+    expect(saved()).toContain('data-tracking="-1000"');
+    enter(control<HTMLInputElement>(pane, "Tracking"), "0");
+    expect(saved()).toBe(flatTags(withSale()));
+  });
+
   it("applies fractional and negative angles to text and resets without changing its layout", async () => {
     const { open, pane, stage, saved } = setup(withSale(), BOTH);
     await open();
@@ -1781,17 +1816,15 @@ describe("text layers", () => {
     const named = (row: HTMLElement) =>
       [...row.querySelectorAll("[aria-label]")].map((part) => part.getAttribute("aria-label"));
     expect(rows.map(named)).toEqual([
-      ["Font: DINish", "Text color: #112233"],
+      ["Font: DINish", "Align", "Left", "Center", "Right", "Text color: #112233"],
       [
         "Size",
         "Show the size slider",
         "Size",
         "Reset size to 48 px",
         "Line height",
-        "Align",
-        "Left",
-        "Center",
-        "Right",
+        "Tracking",
+        "Show tracking presets",
         "X",
         "Y",
         "Box width",
@@ -1801,6 +1834,7 @@ describe("text layers", () => {
     expect(swatch.textContent).toBe("");
     expect(swatch.querySelector<HTMLElement>(".canvas-text-swatch-fill")?.style.background).toBe("rgb(17, 34, 51)");
     expect([...rows[1].querySelectorAll(".field-mark")].map((mark) => mark.textContent)).toEqual([
+      "",
       "",
       "",
       "X",

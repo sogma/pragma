@@ -819,6 +819,44 @@ describe("a text layer", () => {
     expect(fileFontFamily({})).toBe("sans-serif");
   });
 
+  it("writes its tracking as data-tracking and letter-spacing in ems, leaving out 0", () => {
+    const canvas = made([{ ...TITLE, tracking: -25 }]);
+    expect(canvas.html).toContain('data-size="64" data-tracking="-25" data-color="#c0392b"');
+    expect(canvas.html).toContain("line-height: 1.2; letter-spacing: -0.025em; color: #c0392b");
+    expect(canvas.layers[0]).toEqual({ ...TITLE, tracking: -25, key: 0 });
+    const widened = writeCanvas(
+      canvas,
+      { width: 900, height: 1200, layers: [{ ...canvas.layers[0], tracking: 200 } as CanvasLayer] },
+      PATH,
+    );
+    expect(lineDiff(canvas.html, widened)).toEqual([
+      [expect.stringContaining('data-tracking="-25"'), expect.stringContaining('data-tracking="200"')],
+    ]);
+    expect(widened).toContain("letter-spacing: 0.2em");
+    const reset = writeCanvas(
+      canvas,
+      { width: 900, height: 1200, layers: [{ ...canvas.layers[0], tracking: undefined } as CanvasLayer] },
+      PATH,
+    );
+    expect(reset).not.toMatch(/data-tracking|letter-spacing: -/);
+    expect(parseCanvasFile(page('<li data-kind="text" data-tracking="0">a</li>'))?.layers[0]).not.toHaveProperty(
+      "tracking",
+    );
+  });
+
+  it("opens read-only for tracking that isn't a whole number from -1000 to 10000", () => {
+    for (const value of ["10.5", "-1001", "10001", "0.1em", ""]) {
+      expect(
+        parseCanvasFile(page(`<li data-kind="text" data-name="T" data-tracking="${value}">a</li>`))?.readOnly,
+      ).toBe(`Layer "T" sets data-tracking to "${value}", which this version of Pragma can't draw.`);
+    }
+    for (const value of ["-1000", "10000"]) {
+      const read = parseCanvasFile(page(`<li data-kind="text" data-tracking="${value}">a</li>`));
+      expect(read?.readOnly).toBeUndefined();
+      expect(read?.layers[0]).toMatchObject({ tracking: Number(value) });
+    }
+  });
+
   it("styles its box as wide as its longest line without a width", () => {
     expect(textStyle({ ...TITLE, width: undefined, opacity: 0.5, blend: "screen" }, 2, "x")).toBe(
       "left: 40px; top: 60px; width: max-content; font-family: x; font-size: 64px; line-height: 1.2; color: #c0392b; text-align: center; opacity: 0.5; mix-blend-mode: screen; z-index: 2",

@@ -9,6 +9,7 @@ declare module "fontkit" {
 
   export interface Glyph {
     id: number;
+    codePoints: number[];
     path: { toSVG(): string };
     bbox: BBox;
   }
@@ -42,7 +43,7 @@ declare module "fontkit" {
     "OS/2"?: { typoAscender: number; typoDescender: number; fsSelection?: { useTypoMetrics?: boolean } };
     variationAxes: Record<string, VariationAxis>;
     hasGlyphForCodePoint(codePoint: number): boolean;
-    layout(text: string): GlyphRun;
+    layout(text: string, features?: Record<string, boolean>): GlyphRun;
     getVariation(settings: Record<string, number>): Font;
   }
 

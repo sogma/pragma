@@ -12,7 +12,7 @@ import type {
   CanvasTextOutlinesRequestBody,
   CanvasTextOutlinesResponse,
 } from "../../protocol/api.ts";
-import { EFFECT_LIMITS, STROKE_POSITIONS, TEXT_ALIGNS } from "../../protocol/canvasFile.ts";
+import { EFFECT_LIMITS, STROKE_POSITIONS, TEXT_ALIGNS, TEXT_LIMITS } from "../../protocol/canvasFile.ts";
 import { isCanvasFile } from "../../protocol/types.ts";
 import {
   canvasLayerReads,
@@ -40,6 +40,7 @@ const outlinesRequest: z.ZodType<CanvasTextOutlinesRequestBody> = z.object({
     text: z.string().max(4096),
     size: z.number().min(0.01).max(4000),
     lineHeight: z.number().positive().max(10),
+    tracking: z.number().int().min(TEXT_LIMITS.tracking.min).max(TEXT_LIMITS.tracking.max).optional(),
     width: z.number().int().positive().max(16000).optional(),
     align: z.enum(TEXT_ALIGNS),
     color,

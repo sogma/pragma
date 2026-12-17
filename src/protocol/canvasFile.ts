@@ -160,6 +160,8 @@ export interface CanvasTextLayer extends LayerFields, LayerEffects {
   size: number;
   /** A multiple of the size. */
   lineHeight: number;
+  /** Space after each character, in thousandths of an em; absent is 0. */
+  tracking?: number;
   /** `#rrggbb`. */
   color: string;
   align: TextAlign;
@@ -167,6 +169,9 @@ export interface CanvasTextLayer extends LayerFields, LayerEffects {
 
 /** What a text layer's file leaves out takes. */
 export const TEXT_DEFAULTS = { size: 48, lineHeight: 1.2, color: "#000000", align: "left" } as const;
+
+/** The tracking a text layer may set, in thousandths of an em. */
+export const TEXT_LIMITS = { tracking: { min: -1000, max: 10000 } } as const;
 
 /** The filter functions an adjustment applies, by their CSS names. */
 export const ADJUSTMENT_FILTERS = [
@@ -280,6 +285,7 @@ const TEXT_ATTRIBUTES = new Set([
   "data-font-family",
   "data-size",
   "data-line-height",
+  "data-tracking",
   "data-color",
   "data-align",
   "data-stroke",
@@ -617,6 +623,7 @@ function readText(
     "data-blend": written("data-blend", "normal"),
     "data-size": written("data-size", String(TEXT_DEFAULTS.size)),
     "data-line-height": written("data-line-height", String(TEXT_DEFAULTS.lineHeight)),
+    "data-tracking": written("data-tracking", "0"),
     "data-color": written("data-color", TEXT_DEFAULTS.color),
     "data-align": written("data-align", TEXT_DEFAULTS.align),
   };
@@ -629,11 +636,18 @@ function readText(
     ["data-blend", BLEND],
     ["data-size", DECIMAL],
     ["data-line-height", DECIMAL],
+    ["data-tracking", INTEGER],
     ["data-color", COLOR],
     ["data-align", ALIGN],
   ] as const) {
     const text = fields[attribute];
-    const out = attribute === "data-opacity" ? Number(text) > 1 : DECIMAL === valid && !(Number(text) > 0);
+    const n = Number(text);
+    const out =
+      attribute === "data-opacity"
+        ? n > 1
+        : attribute === "data-tracking"
+          ? n < TEXT_LIMITS.tracking.min || n > TEXT_LIMITS.tracking.max
+          : DECIMAL === valid && !(n > 0);
     if (!valid.test(text) || out) {
       return refuse(
         `${label} sets ${attribute} to "${value(tag, attribute)}", which this version of Pragma can't draw.`,
@@ -645,6 +659,7 @@ function readText(
   const font = value(tag, "data-font")?.trim();
   const fontFamily = value(tag, "data-font-family")?.trim();
   const blend = fields["data-blend"];
+  const tracking = Number(fields["data-tracking"]);
   return {
     kind: "text",
     name: read.name,
@@ -661,6 +676,7 @@ function readText(
     ...(fontFamily ? { fontFamily } : {}),
     size: Number(fields["data-size"]),
     lineHeight: Number(fields["data-line-height"]),
+    ...(tracking ? { tracking } : {}),
     color: fields["data-color"].toLowerCase(),
     align: fields["data-align"] as TextAlign,
     ...effects,
@@ -1038,6 +1054,7 @@ export function textStyle(
     `font-family: ${family}`,
     `font-size: ${formatNumber(layer.size)}px`,
     `line-height: ${formatNumber(layer.lineHeight)}`,
+    ...(layer.tracking ? [`letter-spacing: ${formatNumber(layer.tracking / 1000)}em`] : []),
     `color: ${layer.color}`,
     `text-align: ${layer.align}`,
     ...(layer.rotation ? [`transform: rotate(${layer.rotation}deg)`] : []),
@@ -1671,6 +1688,7 @@ function typeAttributes(layer: CanvasTextLayer, was?: CanvasTextLayer): [string,
       unless(layer.lineHeight, TEXT_DEFAULTS.lineHeight, formatNumber(layer.lineHeight)),
       layer.lineHeight !== was?.lineHeight,
     ],
+    ["data-tracking", layer.tracking ? String(layer.tracking) : undefined, layer.tracking !== was?.tracking],
     ["data-color", layer.color, layer.color !== was?.color],
     ["data-align", unless<string>(layer.align, TEXT_DEFAULTS.align, layer.align), layer.align !== was?.align],
   ];

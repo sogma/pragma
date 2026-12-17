@@ -188,6 +188,22 @@ const CASES: Record<string, CanvasTextLayer> = {
   // Cyrillic, which Courier Prime lacks, set in Pragma's default font.
   fallback: text({ text: "Courier and Привет", font: "fonts/CourierPrime-Regular.woff2", size: 40 }),
   plain: text({ text: "Pragma's default font", size: 40 }),
+  // Tracking is spaced after the last letter of each line too, and drops
+  // DINish's fi and ff ligatures.
+  tracked: text({
+    text: "Fifty office waffles, all week long",
+    font: "fonts/DINish-Regular.woff2",
+    width: 560,
+    align: "center",
+    tracking: 150,
+  }),
+  squeezed: text({
+    text: "Tight point text\nright aligned",
+    font: "fonts/DINish-Regular.woff2",
+    size: 64,
+    align: "right",
+    tracking: -60,
+  }),
 };
 
 // A browser opening the file has no default font of Pragma's to set text in.

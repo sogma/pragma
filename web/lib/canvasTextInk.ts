@@ -89,13 +89,14 @@ export function createCanvasTextInk(fetchOutlines: FetchOutlines, settled: () =>
     file: CanvasLayerFont | undefined,
     preview: boolean,
   ): void {
-    const { text, font, fontFamily, size, width, align, lineHeight, color, stroke } = layer;
+    const { text, font, fontFamily, size, width, align, lineHeight, tracking, color, stroke } = layer;
     const style = {
       text,
       font,
       fontFamily,
       align,
       lineHeight,
+      tracking,
       color,
       stroke: stroke?.hidden || stroke?.position === "inside" ? undefined : stroke,
     };

@@ -68,6 +68,8 @@ export interface StackText {
   size: number;
   /** A multiple of the size. */
   lineHeight: number;
+  /** Space after each character, in thousandths of an em. */
+  tracking?: number;
   /** `#rrggbb`. */
   color: string;
   align: TextAlign;
@@ -85,7 +87,7 @@ export interface StackText {
 
 export type StackTextSetting = Pick<
   StackText,
-  "text" | "fonts" | "size" | "lineHeight" | "color" | "align" | "width" | "effects"
+  "text" | "fonts" | "size" | "lineHeight" | "tracking" | "color" | "align" | "width" | "effects"
 >;
 
 /** Layers drawn as one picture first when `isolated`, then blended at its

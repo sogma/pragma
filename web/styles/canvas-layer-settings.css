@@ -49,23 +49,22 @@
   user-select: text;
 }
 
-/* A text layer's fields share rows, each labeled inside its box: the font
-   and its color, then size, line height and align over X, Y and width, the
-   last column as wide as the align track. Every field stands as tall as a
-   picker. */
+/* A text layer's fields share rows, each labeled inside its box: the font,
+   align and color, then size, line height and tracking over X, Y and width.
+   Every field stands as tall as a picker. */
 .canvas-text-row {
   display: grid;
   gap: 8px 6px;
 }
 
 .canvas-text-font {
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto auto;
 }
 
-/* The first column is the wider, for Size's "4000 px" between its label
-   and chevron; line height and Y run short. */
+/* Size and tracking hold a chevron beside their numbers, Size's "4000 px"
+   the longest; line height and Y run short. */
 .canvas-text-fields {
-  grid-template-columns: minmax(0, 4fr) minmax(0, 3fr) auto;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 3fr) minmax(0, 4fr);
 }
 
 .canvas-text-swatch {
@@ -85,7 +84,7 @@
 }
 
 /* The track takes the row's height, not its own 28px. */
-.canvas-text-fields .segmented-option {
+.canvas-text-font .segmented-option {
   height: auto;
 }
 
