@@ -19,6 +19,8 @@ import type {
   SandboxCanvasPictureRequestBody,
   SandboxClassRowsRequestBody,
   SandboxClassRowsResponse,
+  SandboxDependenciesRequestBody,
+  SandboxDependenciesResponse,
   SandboxGenerateImageRequestBody,
   SandboxGenerateObjectsRequestBody,
   SandboxGenerateOptionsRequestBody,
@@ -43,6 +45,7 @@ import { localDay, parseLocalDay } from "../../protocol/localDay.ts";
 import { REFERENCE_LIMITS } from "../../protocol/referenceMentions.ts";
 import type { TableShape } from "../../protocol/types.ts";
 import { readTableShape } from "../../protocol/writeTableNode.ts";
+import { checkSavedDependencies } from "../flowDependencies.ts";
 import { traceOf } from "../generationLog.ts";
 import { grantCapability, isCapabilityGranted, revokeCapability, setUnattended } from "../grants.ts";
 import { jobRunner } from "../jobRunner.ts";
@@ -81,6 +84,7 @@ type IncomingSandboxBody = Incoming<
     SandboxWriteTableRequestBody &
     SandboxAddToNoteRequestBody &
     SandboxClassRowsRequestBody &
+    SandboxDependenciesRequestBody &
     SandboxCanvasPictureRequestBody &
     SandboxReferenceNotesRequestBody &
     SandboxGrantRequestBody &
@@ -208,6 +212,21 @@ export function mountSandboxRoutes(app: Hono, { spaceRoot, canvasPictures }: Rou
     if (value < localDay(new Date())) throw new SandboxRequestError(400, `${value} has already passed`);
     return value;
   }
+
+  sandboxRoute("dependencies", async (c, body, doc) => {
+    if (!Array.isArray(body.nodeIds) || !body.nodeIds.every((id) => typeof id === "string")) {
+      throw new SandboxRequestError(400, "Expected a list of node ids");
+    }
+    if (
+      body.picked !== undefined &&
+      (!Array.isArray(body.picked) || !body.picked.every((id) => typeof id === "string"))
+    ) {
+      throw new SandboxRequestError(400, "Expected a list of picked image node ids");
+    }
+    return c.json<SandboxDependenciesResponse>(
+      await checkSavedDependencies(spaceRoot, doc, body.nodeIds, c.req.raw.signal, body.picked),
+    );
+  });
 
   sandboxRoute("read", async (c, body, doc) => {
     const targetPath = requireString(body.targetPath, "targetPath");

@@ -2,7 +2,7 @@
 // Permissions panel lists, and what a run asks for. Shared by the canvas and
 // the toolkit runner, so a key is spelled one way wherever it is asked.
 import { flowPermissionRows, resolveFlowCapability } from "../../src/protocol/flowNodes.ts";
-import { canvasReadsForRun, LOAD_CANVAS_NODE_TYPE, wiredImageLayers } from "../../src/protocol/loadCanvasNode.ts";
+import { canvasReadsForRun, LOAD_CANVAS_NODE_TYPE, replacedImageLayers } from "../../src/protocol/loadCanvasNode.ts";
 import { basenameOf, formatRootedPath, parseRootedPath } from "../../src/protocol/rootedPath.ts";
 import {
   type FlowCapabilityDeclaration,
@@ -80,6 +80,7 @@ export async function withCanvasLayers(
   needs: readonly CapabilityNeed[],
   flowPath: string,
   graph?: Pick<FlowGraph, "nodes" | "edges">,
+  picked?: { has(id: string): boolean },
 ): Promise<CapabilityNeed[]> {
   const asked = new Set<string>();
   const result: CapabilityNeed[] = [];
@@ -87,7 +88,7 @@ export async function withCanvasLayers(
     result.push(need);
     if (need.capability.type !== "readFile" || need.capability.wired) continue;
     const canvasNode = graph?.nodes.some((node) => node.id === need.nodeId && node.type === LOAD_CANVAS_NODE_TYPE);
-    const replaced = canvasNode && graph ? wiredImageLayers(graph.edges, need.nodeId) : undefined;
+    const replaced = canvasNode && graph ? replacedImageLayers(graph, need.nodeId, picked) : undefined;
     for (const capability of await canvasLayerCapabilities(need.capability, flowPath, replaced)) {
       const key = flowCapabilityKey(capability);
       if (asked.has(key)) continue;

@@ -30,6 +30,7 @@ import {
   sandboxCanvasPicture,
   sandboxClassRows,
   sandboxContextScopes,
+  sandboxDependencies,
   sandboxGenerate,
   sandboxGenerateImage,
   sandboxGenerateObjects,
@@ -240,6 +241,16 @@ export function createFlowContext(
   return {
     ...context,
     ensureCapabilities,
+    checkDependencies: async (checks) => {
+      // A column supplied by a toolkit's open Table has no saved target.
+      // Its grant stays with the broker and the runtime wire.
+      const ids = new Set(
+        checks.filter(({ file, capability }) => file || !("path" in capability)).map(({ node }) => node.id),
+      );
+      return ids.size
+        ? sandboxDependencies(context.flowPath, [...ids], [...context.pickedImages.keys()], context.signal)
+        : [];
+    },
     ensureContext: async (address) => {
       const { scopes } = await sandboxContextScopes("flow", context.flowPath, address, context.signal);
       return ensureCapabilities(scopes.map((path) => ({ type: "sendContext", path })));

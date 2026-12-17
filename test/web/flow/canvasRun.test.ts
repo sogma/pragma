@@ -5,6 +5,7 @@ import {
   cancelJob,
   type FlowFileResponse,
   logRun,
+  sandboxDependencies,
   sandboxGenerate,
   sandboxGenerateVideo,
   sandboxRead,
@@ -34,6 +35,7 @@ vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
   sandboxGenerate: vi.fn(),
   sandboxGenerateVideo: vi.fn(),
   sandboxRead: vi.fn(),
+  sandboxDependencies: vi.fn(async () => []),
   cancelJob: vi.fn(async () => undefined),
   logRun: vi.fn(async () => undefined),
   fetchJobs: vi.fn(async () => ({ jobs: [] })),
@@ -770,6 +772,31 @@ describe("canvasRun Cancel", () => {
 });
 
 describe("canvasRun permissions", () => {
+  it("checks the saved dependencies together after consent and stops every branch on a failure", async () => {
+    const graph = promptToText("a kite");
+    graph.nodes.push(node("shots", "loadTableRows", { tablePath: "shots.table.html" }));
+    const { canvasRun, deps } = setUp(graph);
+    const check = vi.mocked(sandboxDependencies).mockClear();
+    check.mockResolvedValueOnce([{ nodeId: "shots", message: "No table at shots.table.html" }]);
+    vi.mocked(sandboxGenerate).mockClear();
+    vi.mocked(sandboxRead).mockClear();
+    await canvasRun.run();
+    expect(check).toHaveBeenCalledExactlyOnceWith(
+      "flows/a.flow.html",
+      ["generate-2", "shots"],
+      [],
+      expect.any(AbortSignal),
+    );
+    expect(deps.ensureCapabilities.mock.invocationCallOrder[0]).toBeLessThan(check.mock.invocationCallOrder[0]);
+    expect(sandboxGenerate).not.toHaveBeenCalled();
+    expect(sandboxRead).not.toHaveBeenCalled();
+    expect(deps.cards.showRunResult).toHaveBeenCalledWith(
+      expect.objectContaining({ errors: new Map([["shots", "No table at shots.table.html"]]) }),
+      ["shots"],
+    );
+    expect(deps.appMode.showResults).toHaveBeenCalledWith(expect.objectContaining({ refused: true }), ["shots"]);
+  });
+
   it("asks for every grant the run will use together, before any node starts", async () => {
     const { replies, instructions } = heldReplies();
     const { canvasRun, deps } = setUp(promptToText("a kite"));

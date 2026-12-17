@@ -1,0 +1,180 @@
+import { stat } from "node:fs/promises";
+import path from "node:path";
+import type { CanvasLayerRead } from "../protocol/api.ts";
+import { analyzeFlow, prepareRun } from "../protocol/flowCompile.ts";
+import {
+  type FlowDependency,
+  type FlowDependencyProblem,
+  type FlowDependencySnapshot,
+  flowDependencyProblem,
+} from "../protocol/flowDependencies.ts";
+import { canvasReadsForRun, replacedImageLayers } from "../protocol/loadCanvasNode.ts";
+import { isPrivateMetadata } from "../protocol/metadata.ts";
+import { formatRootedPath } from "../protocol/rootedPath.ts";
+import { parseTableFile } from "../protocol/tableLibrary.ts";
+import { flowCapabilityKey, noFileAt } from "../protocol/types.ts";
+import { canvasLayerReads, findCanvas } from "./canvasPicture.ts";
+import { grantedCapabilities } from "./grants.ts";
+import { inspectHeldWrite, PathAccessError, resolveHeldPath } from "./rootedFiles.ts";
+import {
+  declaresCapability,
+  readGrantedClass,
+  requireLayer,
+  type SandboxDocument,
+  SandboxRequestError,
+} from "./sandbox.ts";
+import { readSpaceFile } from "./spaceFiles.ts";
+
+function denied({ capability, declared }: FlowDependency): string {
+  switch (capability.type) {
+    case "generateText":
+      return "Permission denied to run an AI generation";
+    case "generateImage":
+      return `Permission denied to generate images into "${declared}"`;
+    case "generateVideo":
+      return `Permission denied to generate videos into "${declared}"`;
+    case "readCurrentDocument":
+      return "Permission denied to read the open document";
+    case "writeDocument":
+    case "writeColumn":
+      return `Permission denied to write "${declared}"`;
+    default:
+      return `Permission denied to read "${declared}"`;
+  }
+}
+
+type Snapshot = FlowDependencySnapshot & { layers?: CanvasLayerRead[] };
+
+async function inspect(
+  spaceRoot: string,
+  file: NonNullable<FlowDependency["file"]>,
+  write: boolean,
+): Promise<Snapshot | undefined> {
+  const shown = formatRootedPath(file.target);
+  if (file.kind === "class") {
+    const granted = await readGrantedClass(spaceRoot, shown);
+    if (!granted.file) throw new SandboxRequestError(400, `"${shown}" isn't a readable Class`);
+    return { kind: "class", file: granted.file };
+  }
+  const { filePath, rooted, rootDir } = write
+    ? inspectHeldWrite(spaceRoot, shown)
+    : resolveHeldPath(spaceRoot, shown, "read");
+  switch (file.kind) {
+    case "folder":
+    case "newNote": {
+      const folder = file.kind === "newNote" ? path.dirname(filePath) : filePath;
+      if (!(await stat(folder).catch(() => undefined))?.isDirectory()) {
+        throw new SandboxRequestError(
+          400,
+          file.kind === "newNote" ? `No folder for "${shown}"` : `"${shown}" isn't a folder`,
+        );
+      }
+      if (file.kind === "newNote" && (await stat(filePath).catch(() => undefined))?.isDirectory()) {
+        throw new SandboxRequestError(400, `"${shown}" is a folder`);
+      }
+      break;
+    }
+    case "image":
+    case "video":
+      if (!(await stat(filePath)).isFile()) throw new SandboxRequestError(404, noFileAt(shown));
+      break;
+    case "note":
+      if (write) {
+        if (!(await stat(filePath)).isFile()) throw new SandboxRequestError(404, noFileAt(shown));
+      } else await readSpaceFile(spaceRoot, rooted.path);
+      break;
+    case "table": {
+      const table = parseTableFile(await readSpaceFile(rootDir, rooted.path));
+      if (isPrivateMetadata(table?.metadata)) throw new SandboxRequestError(404, noFileAt(shown));
+      if (!table) throw new SandboxRequestError(400, `"${shown}" isn't a readable Table`);
+      return { kind: "table", table };
+    }
+    case "canvas": {
+      await readSpaceFile(spaceRoot, rooted.path);
+      const canvas = await findCanvas(spaceRoot, shown, filePath);
+      if (isPrivateMetadata(canvas?.canvas.metadata)) throw new SandboxRequestError(404, noFileAt(shown));
+      if (!canvas) throw new SandboxRequestError(400, `"${shown}" isn't a readable canvas`);
+      return { kind: "canvas", canvas: canvas.canvas, layers: canvasLayerReads(spaceRoot, canvas) };
+    }
+  }
+}
+
+/** Each grant is checked before opening its file. Snapshots live for one
+ * check only. Executors still authorize and reopen files at the point of use. */
+export async function checkFlowDependencies(
+  spaceRoot: string,
+  doc: SandboxDocument,
+  checks: readonly FlowDependency[],
+  signal?: AbortSignal,
+  graph = doc.graph,
+  picked?: ReadonlySet<string>,
+): Promise<FlowDependencyProblem[]> {
+  const granted = new Set(await grantedCapabilities(spaceRoot, doc.subject));
+  const problems: FlowDependencyProblem[] = [];
+  const snapshots = new Map<string, Promise<Snapshot | undefined>>();
+  for (const check of checks) {
+    signal?.throwIfAborted();
+    const {
+      node: { id: nodeId },
+      capability,
+      file,
+    } = check;
+    const key = flowCapabilityKey(capability);
+    if (!declaresCapability(doc, key) || !granted.has(key)) {
+      problems.push({ nodeId, message: denied(check) });
+      continue;
+    }
+    if (!file) continue;
+    const shown = formatRootedPath(file.target);
+    try {
+      const write =
+        capability.type === "writeDocument" ||
+        capability.type === "generateImage" ||
+        capability.type === "generateVideo";
+      const id = `${write}:${file.kind}:${shown}`;
+      const pending = snapshots.get(id) ?? inspect(spaceRoot, file, write);
+      snapshots.set(id, pending);
+      const snapshot = await pending;
+      if (!snapshot) continue;
+      const message = flowDependencyProblem(check, snapshot);
+      if (message) {
+        problems.push({ nodeId, message });
+        continue;
+      }
+      if (snapshot.layers) {
+        const replaced = replacedImageLayers(graph, nodeId, picked);
+        for (const layer of canvasReadsForRun(snapshot.layers, replaced)) {
+          await requireLayer(spaceRoot, doc, layer, shown);
+        }
+      }
+    } catch (error) {
+      const message =
+        error instanceof SandboxRequestError || error instanceof PathAccessError ? error.message : noFileAt(shown);
+      problems.push({ nodeId, message });
+    }
+  }
+  return problems;
+}
+
+/** A browser names nodes only. The saved graph determines every file,
+ * grant, column and layer the broker can inspect for them. */
+export async function checkSavedDependencies(
+  spaceRoot: string,
+  doc: SandboxDocument,
+  nodeIds: string[],
+  signal: AbortSignal,
+  picked?: string[],
+) {
+  const selected = new Set(nodeIds);
+  const run = prepareRun(analyzeFlow(doc.graph), { flowPath: doc.path, target: { kind: "all" } });
+  const { checks, problems } = run.dependencies;
+  const wanted = checks.filter(({ node }) => selected.has(node.id));
+  const errors = problems.filter(({ nodeId }) => selected.has(nodeId));
+  const known = new Set([...wanted.map(({ node }) => node.id), ...errors.map(({ nodeId }) => nodeId)]);
+  for (const nodeId of selected) {
+    if (!known.has(nodeId))
+      errors.push({ nodeId, message: "The Flow's dependencies changed. Reopen it and run again." });
+  }
+  if (errors.length) return errors;
+  return checkFlowDependencies(spaceRoot, doc, wanted, signal, doc.graph, new Set(picked));
+}

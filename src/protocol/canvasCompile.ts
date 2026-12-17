@@ -167,10 +167,16 @@ export interface CanvasAssets {
   lut(path: string): Promise<Lut | undefined>;
 }
 
+export function canvasSizeProblem({ width, height, readOnly }: CanvasFile): string | undefined {
+  if (width <= 0 || height <= 0) return readOnly ?? "It has no size.";
+  if (width * height > MAX_CANVAS_PIXELS) return `At ${width} × ${height} pixels it is too large.`;
+  return undefined;
+}
+
 export async function compileCanvas({ canvas, replaced }: PreparedCanvas, assets: CanvasAssets): Promise<PictureStack> {
-  const { width, height, readOnly } = canvas;
-  if (width <= 0 || height <= 0) throw new UndrawableCanvas(readOnly ?? "It has no size.");
-  if (width * height > MAX_CANVAS_PIXELS) throw new UndrawableCanvas(`At ${width} × ${height} pixels it is too large.`);
+  const problem = canvasSizeProblem(canvas);
+  if (problem) throw new UndrawableCanvas(problem);
+  const { width, height } = canvas;
   return { width, height, layers: await stackOf(canvas.layers, replaced, assets) };
 }
 

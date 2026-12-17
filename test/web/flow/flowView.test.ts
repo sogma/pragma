@@ -24,6 +24,7 @@ vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
   fetchModelOptions: vi.fn(async () => []),
   fetchImageModelOptions: vi.fn(async () => []),
   sandboxGrant: vi.fn(async () => {}),
+  sandboxDependencies: vi.fn(async () => []),
   sandboxGenerate: vi.fn(async () => ({ reply: "a reply", model: "test/text" })),
   sandboxGenerateImage: vi.fn(async (_kind: string, _path: string, body: { take: string }) => ({
     image: { mediaType: "image/png", data: "" },

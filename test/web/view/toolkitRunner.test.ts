@@ -10,6 +10,11 @@ import type { DocumentAccess } from "../../../web/services/documentAccess.ts";
 import { createToolkitRunner } from "../../../web/view/toolkitRunner.ts";
 import { polyfillRangeRects } from "../support/codemirrorJsdom.ts";
 
+vi.mock("../../../web/core/apiClient.ts", async (original) => ({
+  ...(await original<object>()),
+  sandboxDependencies: vi.fn(async () => []),
+}));
+
 polyfillRangeRects();
 
 beforeEach(() => {

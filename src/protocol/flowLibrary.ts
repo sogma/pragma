@@ -13,6 +13,13 @@ export {
   type RunTarget,
 } from "./flowCompile.ts";
 export {
+  type FlowDependencies,
+  type FlowDependency,
+  type FlowDependencyProblem,
+  type FlowDependencySnapshot,
+  flowDependencyProblem,
+} from "./flowDependencies.ts";
+export {
   type DocumentPort,
   NeedsUserError,
   type NodeExecutionContext,

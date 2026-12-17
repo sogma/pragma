@@ -11,6 +11,7 @@ import type { BookmarkChange } from "./bookmarks.ts";
 import type { CanvasTextLayer } from "./canvasFile.ts";
 import type { ClassRow } from "./class.ts";
 import type { FlowAction } from "./flowActions.ts";
+import type { FlowDependencyProblem } from "./flowDependencies.ts";
 import type { AffixMode, FrameKind } from "./flowNodes.ts";
 import type { SortChoice, SortValue } from "./folderSort.ts";
 import type { ClassQuery, ClassQueryResult } from "./loadClassNode.ts";
@@ -2708,6 +2709,13 @@ export interface GenerationTrace {
   run?: string;
   node?: string;
 }
+
+export interface SandboxDependenciesRequestBody extends SandboxRequestBody {
+  nodeIds: string[];
+  // Session picks name their source nodes only. No image bytes are sent.
+  picked?: string[];
+}
+export type SandboxDependenciesResponse = FlowDependencyProblem[];
 
 export interface SandboxReadRequestBody extends SandboxRequestBody {
   targetPath: string;

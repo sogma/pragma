@@ -214,7 +214,13 @@ function spelledEntry(rootDir: string, relativePath: string, resolved: string, a
   return found.length === 1 ? path.join(rootDir, ...found[0].path.split("/")) : resolved;
 }
 
-function resolveIn(spaceRoot: string, input: string, access: Access, spelling: Spelling): ResolvedRootedPath {
+function resolveIn(
+  spaceRoot: string,
+  input: string,
+  access: Access,
+  spelling: Spelling,
+  record = true,
+): ResolvedRootedPath {
   let rooted: RootedPath;
   try {
     rooted = parseRootedPath(input);
@@ -241,7 +247,7 @@ function resolveIn(spaceRoot: string, input: string, access: Access, spelling: S
       filePath === resolved
         ? rooted
         : { root: rooted.root, path: path.relative(rootDir, filePath).split(path.sep).join("/") };
-    if (access === "write") recordWrite(formatRootedPath(found), filePath);
+    if (record && access === "write") recordWrite(formatRootedPath(found), filePath);
     return { filePath, rooted: found, rootDir };
   };
 
@@ -275,4 +281,10 @@ export function resolveRootedPath(spaceRoot: string, input: string, access: Acce
  * Class's sources and a published document's files resolve here. */
 export function resolveHeldPath(spaceRoot: string, input: string, access: Access): ResolvedRootedPath {
   return resolveIn(spaceRoot, input, access, "held");
+}
+
+/** Check the same destination as a write, without recording a change
+ * when the run may still be refused. */
+export function inspectHeldWrite(spaceRoot: string, input: string): ResolvedRootedPath {
+  return resolveIn(spaceRoot, input, "write", "held", false);
 }

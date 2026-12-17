@@ -22,6 +22,7 @@ import { resolveFlowCapability } from "../protocol/flowNodes.ts";
 import { type RunResult, runFailures, runFlow } from "../protocol/flowRuntime.ts";
 import { type FlowGraph, flowCapabilityKey } from "../protocol/types.ts";
 import { recordActivity } from "./activityLog.ts";
+import { checkFlowDependencies } from "./flowDependencies.ts";
 import { recordRun, spaceIdOf } from "./generationLog.ts";
 import { isCapabilityGranted, unattendedStanding } from "./grants.ts";
 import { bytesReader } from "./headerReader.ts";
@@ -164,6 +165,7 @@ export async function runFlowHeadless(
   const spaceId = spaceIdOf(spaceRoot);
   const context: NodeExecutionContext = {
     flowPath: relativePath,
+    checkDependencies: (checks) => checkFlowDependencies(spaceRoot, doc, checks, stop.signal, graph),
     sandbox: {
       read: (_kind, _path, targetPath) => performSandboxRead(spaceRoot, doc, targetPath, run),
       canvasPicture: (_kind, _path, targetPath, replacements) =>

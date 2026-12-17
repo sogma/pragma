@@ -199,6 +199,21 @@ export interface FlowNodeTypeDefinition {
     config: Record<string, unknown>,
     wired?: ReadonlySet<string>,
   ) => FlowCapabilityDeclaration | FlowCapabilityDeclaration[] | undefined;
+  // What the declared path must supply before the run can start. A folder
+  // picker reads its chosen child under the folder's grant.
+  dependency?:
+    | "table"
+    | "class"
+    | "folder"
+    | "references"
+    | "note"
+    | "newNote"
+    | "folderNote"
+    | "picture"
+    | "canvas"
+    | "folderImage"
+    | "video"
+    | "prompt";
   // The node's path may also arrive on a wire: `inputs` holds the pin, and
   // a wired value wins over `config[configKey]`. The capability it asks for
   // is not derived from config but asked at run time, per resolved path.
@@ -432,6 +447,7 @@ const loadRow: FlowNodeTypeDefinition = {
   outputs: ROW_OUTPUTS,
   configFields: [],
   configKeys: ["tablePath", "selectedValue"],
+  dependency: "table",
   capabilityFor: (config) => {
     const path = configString(config, "tablePath");
     return path ? { type: "readFile", path } : undefined;
@@ -457,6 +473,7 @@ const loadRandomRow = withPathInput(
     outputs: ROW_OUTPUTS,
     configFields: [],
     configKeys: ["tablePath", "weightColumn"],
+    dependency: "table",
     capabilityFor: (config) => {
       const path = configString(config, "tablePath");
       return path ? { type: "readFile", path } : undefined;
@@ -480,6 +497,7 @@ const loadTableRows = withPathInput(
     outputs: [objectPort("rows", "Every row, each keyed by column id."), textPort("path")],
     configFields: [],
     configKeys: ["tablePath"],
+    dependency: "table",
     capabilityFor: (config) => {
       const path = configString(config, "tablePath");
       return path ? { type: "readFile", path } : undefined;
@@ -510,6 +528,7 @@ const loadClassBase = withPathInput(
     ],
     configFields: [],
     configKeys: ["classPath", "filters", "sortBy", "sortOrder", "limit"],
+    dependency: "class",
     capabilityFor: (config) => {
       const path = configString(config, "classPath");
       return path ? { type: "readClass", path } : undefined;
@@ -547,6 +566,7 @@ const matchDocuments = withPathInput(
     configFields: [],
     configKeys: ["folderPath"],
     inputWidgets: [{ portId: "text", type: "text", placeholder: "A text that names them" }],
+    dependency: "folder",
     capabilityFor: (config) => {
       const path = configString(config, "folderPath");
       return path ? { type: "readDocuments", path } : undefined;
@@ -609,6 +629,7 @@ const resolveReferences: FlowNodeTypeDefinition = {
     const filters = config.includeChildren === true ? classQueryPins(config) : [];
     return { inputs: [text, ...filters, ...templates], outputs: resolveReferences.outputs };
   },
+  dependency: "references",
   capabilityFor: referenceSource,
 };
 
@@ -682,6 +703,7 @@ const addRow: FlowNodeTypeDefinition = {
   pathInput: { portId: ADD_ROW_PATH_INPUT, configKey: "tablePath", access: "write" },
   configFields: [],
   configKeys: ["tablePath", "columns", "values"],
+  dependency: "table",
   capabilityFor: (config) => {
     const path = configString(config, "tablePath");
     return path ? { type: "writeDocument", path } : undefined;
@@ -712,6 +734,7 @@ const updateRow: FlowNodeTypeDefinition = {
     },
   ],
   configKeys: ["tablePath", "columns", "values", "onlyUnchanged"],
+  dependency: "table",
   capabilityFor: (config) => {
     const path = configString(config, "tablePath");
     return path ? { type: "writeDocument", path } : undefined;
@@ -739,6 +762,7 @@ const writeTable = withPathInput(
     configFields: [],
     configKeys: ["folderPath", "tablePath", ...TABLE_SHAPE_KEYS],
     inputWidgets: [{ portId: "name", type: "text" }],
+    dependency: "folder",
     capabilityFor: (config) => {
       const path = configString(config, "folderPath");
       return path ? { type: "writeDocument", path } : undefined;
@@ -771,6 +795,7 @@ const writeNote = withPathInput(
     outputs: [textPort("path", "A node wired from it runs after the write.")],
     configFields: [],
     configKeys: ["notePath"],
+    dependency: "newNote",
     capabilityFor: noteWriteCapability,
   },
   "notePath",
@@ -793,6 +818,7 @@ const addToNote = withPathInput(
     configFields: [],
     configKeys: ["notePath", "affixMode"],
     affix: { portId: "text", fallback: "append" },
+    dependency: "note",
     capabilityFor: noteWriteCapability,
   },
   "notePath",
@@ -819,6 +845,7 @@ const writeFolderNote = withPathInput(
     configFields: [],
     configKeys: ["folderPath"],
     inputWidgets: [{ portId: "name", type: "text" }],
+    dependency: "folder",
     capabilityFor: (config) => {
       const path = configString(config, "folderPath");
       return path ? { type: "writeDocument", path } : undefined;
@@ -853,6 +880,7 @@ const loadNote = withPathInput(
     outputs: [...NOTE_OUTPUTS, textPort("path")],
     configFields: [],
     configKeys: ["notePath"],
+    dependency: "note",
     capabilityFor: (config) => {
       const path = configString(config, "notePath");
       return path ? { type: "readFile", path } : undefined;
@@ -881,6 +909,7 @@ const loadFolderNote: FlowNodeTypeDefinition = {
   outputs: [...NOTE_OUTPUTS, textPort("path", "The picked note, not its folder.")],
   configFields: [],
   configKeys: ["folderPath", "notePath"],
+  dependency: "folderNote",
   capabilityFor: (config) => {
     const path = configString(config, "folderPath");
     return path ? { type: "readFile", path } : undefined;
@@ -928,6 +957,7 @@ const loadImage = withPathInput(
       },
     ],
     configKeys: ["imagePath", "optional"],
+    dependency: "picture",
     capabilityFor: (config) => {
       const path = configString(config, "imagePath");
       return path ? { type: "readFile", path } : undefined;
@@ -965,6 +995,7 @@ const loadCanvas: FlowNodeTypeDefinition = {
   missingPinLabel: goneCanvasPinName,
   configFields: [],
   configKeys: ["canvasPath", "layers"],
+  dependency: "canvas",
   capabilityFor: (config) => {
     const path = configString(config, "canvasPath");
     return path ? { type: "readFile", path } : undefined;
@@ -987,6 +1018,7 @@ const loadFolderImage: FlowNodeTypeDefinition = {
   outputs: [...IMAGE_OUTPUTS, textPort("path", "The picked image, not its folder.")],
   configFields: [],
   configKeys: ["folderPath", "imagePath"],
+  dependency: "folderImage",
   capabilityFor: (config) => {
     const path = configString(config, "folderPath");
     return path ? { type: "readFile", path } : undefined;
@@ -1026,6 +1058,7 @@ const loadVideo = withPathInput(
       },
     ],
     configKeys: ["videoPath", "optional"],
+    dependency: "video",
     capabilityFor: (config) => {
       const path = configString(config, "videoPath");
       return path ? { type: "readFile", path } : undefined;
@@ -1153,6 +1186,7 @@ const generateImage = withPathInput(
       { portId: "resolution", type: "select", options: [""], defaultValue: "" },
       { portId: "prefix", type: "text", defaultValue: "{{$date:%y%m%d}}" },
     ],
+    dependency: "folder",
     capabilityFor: (config) => {
       const path = configString(config, "outputFolderPath");
       return path ? { type: "generateImage", path } : undefined;
@@ -1225,6 +1259,7 @@ const generateVideo = withPathInput(
       { portId: "duration", type: "select", options: VIDEO_DURATIONS, defaultValue: "3" },
       { portId: "prefix", type: "text", defaultValue: "{{$date:%y%m%d}}" },
     ],
+    dependency: "folder",
     capabilityFor: (config) => {
       const path = configString(config, "outputFolderPath");
       return path ? { type: "generateVideo", path } : undefined;
@@ -1269,6 +1304,7 @@ const prompt: FlowNodeTypeDefinition = {
   configFields: [],
   configKeys: ["text", PROMPT_IMAGES_KEY],
   fieldOutput: "text",
+  dependency: "prompt",
   capabilityFor: (config) =>
     promptImagePaths(config).map((path): FlowReadFileCapability => ({ type: "readFile", path })),
 };
@@ -2175,14 +2211,30 @@ export function runCapabilities(
   rowsTable?: string,
   definitions: FlowNodeDefinitions = FLOW_NODE_REGISTRY,
 ): { nodeId: string; capability: FlowCapabilityDeclaration }[] {
+  return runRequirements(graph, flowPath, skip, rowsTable, definitions).needs;
+}
+
+/** Keep each request's spelling for diagnostics. A grant passed along a
+ * wire covers a future value, never a second read of its source. */
+export function runRequirements(
+  graph: FlowGraph,
+  flowPath: string,
+  skip: { has(nodeId: string): boolean } | undefined,
+  rowsTable: string | undefined,
+  definitions: FlowNodeDefinitions,
+) {
   const needs: { nodeId: string; capability: FlowCapabilityDeclaration }[] = [];
+  const requests: { nodeId: string; declared: string; indirect: boolean; capability: FlowCapabilityDeclaration }[] = [];
+  const problems: { nodeId: string; message: string }[] = [];
   const leftOut = nodesLeftOut(graph);
   const wired = wiredOutputs(graph);
-  const declared = (nodeId: string, capability: FlowCapabilityDeclaration) => {
+  const add = (nodeId: string, ask: FlowCapabilityDeclaration, indirect: boolean) => {
     try {
-      needs.push({ nodeId, capability: resolveFlowCapability(capability, flowPath) });
-    } catch {
-      // A path that names nothing asks for nothing; its node says why when it runs.
+      const capability = resolveFlowCapability(ask, flowPath);
+      needs.push({ nodeId, capability });
+      requests.push({ nodeId, declared: "path" in ask ? ask.path : "", indirect, capability });
+    } catch (error) {
+      problems.push({ nodeId, message: error instanceof Error ? error.message : String(error) });
     }
   };
   for (const node of graph.nodes) {
@@ -2192,15 +2244,15 @@ export function runCapabilities(
       wired.get(node.id) ?? new Set(),
       definitions,
     );
-    for (const capability of asks) declared(node.id, capability);
+    for (const capability of asks) add(node.id, capability, false);
   }
   for (const [nodeId, capability] of [
     ...pathColumns(graph, rowsTable, definitions),
     ...pathClasses(graph, definitions),
   ]) {
-    if (!leftOut.has(nodeId) && !skip?.has(nodeId)) declared(nodeId, capability);
+    if (!leftOut.has(nodeId) && !skip?.has(nodeId)) add(nodeId, capability, true);
   }
-  return needs;
+  return { needs, requests, problems, leftOut, wired };
 }
 
 /** Each node a run of `graph` will start that needs what only a user gives.

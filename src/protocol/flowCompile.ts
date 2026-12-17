@@ -2,18 +2,9 @@
 // is prepared from that analysis, so the editor, a toolkit button and the
 // headless runner pick their nodes and derive their grants by one set of
 // rules. Neither step reads a file, asks for a grant or starts a node.
+import { compileFlowDependencies, type FlowDependencies } from "./flowDependencies.ts";
 import type { PortValue } from "./flowExecutors.ts";
-import {
-  definitionOf,
-  nodesLeftOut,
-  pathClasses,
-  pathColumns,
-  resolveFlowCapability,
-  runCapabilities,
-  runUserNeeds,
-  type UserNeed,
-  wiredOutputs,
-} from "./flowNodes.ts";
+import { definitionOf, nodesLeftOut, runRequirements, runUserNeeds, type UserNeed } from "./flowNodes.ts";
 import { type FlowProblem, flowAuthoringProblems } from "./flowProblems.ts";
 import { BUILT_IN_NODES, type FlowNodeRegistry } from "./flowRegistry.ts";
 import { type FlowZone, flowZones, zoneProblems } from "./flowZones.ts";
@@ -94,6 +85,7 @@ export interface PreparedRun {
   pathGrants: ReadonlyMap<string, FlowCapabilityDeclaration>;
   // What the run asks for, all at once, before any node starts.
   needs: readonly { nodeId: string; capability: FlowCapabilityDeclaration }[];
+  dependencies: FlowDependencies;
   // What only a user gives it: a run with no one present fails these nodes.
   userNeeds: readonly { nodeId: string; need: UserNeed }[];
 }
@@ -216,16 +208,10 @@ export function prepareRun(analysis: FlowAnalysis, invocation: RunInvocation): P
     waitsOn.set(zone.forEach, outside);
   }
 
+  const requirements = runRequirements(part, invocation.flowPath, given, invocation.rowsTable, registry);
   const pathGrants = new Map<string, FlowCapabilityDeclaration>();
-  for (const [id, capability] of [
-    ...pathColumns(part, invocation.rowsTable, registry),
-    ...pathClasses(part, registry),
-  ]) {
-    try {
-      pathGrants.set(id, resolveFlowCapability(capability, invocation.flowPath));
-    } catch {
-      // A path that names nothing grants nothing; the node reading it fails.
-    }
+  for (const { nodeId, capability, indirect } of requirements.requests) {
+    if (indirect) pathGrants.set(nodeId, capability);
   }
 
   return {
@@ -234,8 +220,8 @@ export function prepareRun(analysis: FlowAnalysis, invocation: RunInvocation): P
     nodesById,
     incoming,
     upstreamOf,
-    wired: wiredOutputs(part),
-    leftOut: whole ? analysis.leftOut : nodesLeftOut(part),
+    wired: requirements.wired,
+    leftOut: whole ? analysis.leftOut : requirements.leftOut,
     given,
     ...(lead !== undefined ? { lead } : {}),
     feedsLead,
@@ -246,7 +232,8 @@ export function prepareRun(analysis: FlowAnalysis, invocation: RunInvocation): P
     ownedBy,
     waitsOn,
     pathGrants,
-    needs: runCapabilities(part, invocation.flowPath, given, invocation.rowsTable, registry),
+    needs: requirements.needs,
+    dependencies: compileFlowDependencies({ registry, nodesById, incoming, given }, invocation.flowPath, requirements),
     userNeeds: runUserNeeds(part, given, registry),
   };
 }

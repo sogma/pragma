@@ -4,7 +4,7 @@
 // adds pins beside the ones a saved wire names.
 import type { CanvasLayerRead } from "./api.ts";
 import type { CanvasLayer } from "./canvasFile.ts";
-import { type FlowPort, imageMediaTypeForPath } from "./types.ts";
+import { type FlowGraph, type FlowPort, imageMediaTypeForPath } from "./types.ts";
 
 export const LOAD_CANVAS_NODE_TYPE = "loadCanvas";
 
@@ -172,6 +172,25 @@ export function wiredImageLayers(
     if (pin?.setting === "image") ids.add(pin.id);
   }
   return ids;
+}
+
+/** An empty optional picker supplies no image. Its wire still has a pin,
+ * but the canvas will draw the layer's own file under its usual grant. */
+export function replacedImageLayers(
+  graph: Pick<FlowGraph, "nodes" | "edges">,
+  nodeId: string,
+  picked?: { has(id: string): boolean },
+): Set<string> {
+  const empty = new Set<string>();
+  for (const node of graph.nodes) {
+    if (node.type !== "loadImage" || node.config.optional !== "true" || node.config.imagePath || picked?.has(node.id))
+      continue;
+    if (!graph.edges.some((edge) => edge.target === node.id && edge.targetPort === "path")) empty.add(node.id);
+  }
+  return wiredImageLayers(
+    graph.edges.filter((edge) => !empty.has(edge.source)),
+    nodeId,
+  );
 }
 
 /** A wired image replaces only the image file. The layer's own LUTs

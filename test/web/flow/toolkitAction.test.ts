@@ -5,12 +5,18 @@ import { describe, expect, it, vi } from "vitest";
 import type { FlowFileResponse } from "../../../src/protocol/api.ts";
 import { setupNeedOf } from "../../../src/protocol/setupNeed.ts";
 import type { FlowGraph, FlowNodeInstance } from "../../../src/protocol/types.ts";
+import { sandboxDependencies } from "../../../web/core/apiClient.ts";
 import { acceptAll, editProposal, pendingChanges } from "../../../web/editProposal.ts";
 import { runToolkitAction, type ToolkitAsk } from "../../../web/flow/toolkitAction.ts";
 import type { BrokerCapability, CapabilityBroker } from "../../../web/services/capabilityBroker.ts";
 import { createDocumentAccess } from "../../../web/services/documentAccess.ts";
 import type { TableAtClick } from "../../../web/services/documentBinding.ts";
 import { polyfillRangeRects } from "../support/codemirrorJsdom.ts";
+
+vi.mock("../../../web/core/apiClient.ts", async (original) => ({
+  ...(await original<object>()),
+  sandboxDependencies: vi.fn(async () => []),
+}));
 
 polyfillRangeRects();
 
@@ -131,6 +137,15 @@ const asking: FlowGraph = {
 };
 
 describe("runToolkitAction", () => {
+  it("checks only the clicked branch and refuses it before proposing a change", async () => {
+    const { view, run } = setup();
+    const check = vi.mocked(sandboxDependencies).mockClear();
+    check.mockResolvedValueOnce([{ nodeId: "btn-a", message: "Grant revoked" }]);
+    await expect(run("btn-a")).rejects.toThrow("Grant revoked");
+    expect(check.mock.calls[0]?.[1]).toEqual(["btn-a"]);
+    expect(pendingChanges(view.state)).toHaveLength(0);
+  });
+
   it("runs only the clicked button's part and proposes its result over the selection", async () => {
     const { view, run } = setup();
 

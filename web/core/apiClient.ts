@@ -164,6 +164,8 @@ import type {
   SandboxClassRowsRequestBody,
   SandboxClassRowsResponse,
   SandboxContextScopesRequestBody,
+  SandboxDependenciesRequestBody,
+  SandboxDependenciesResponse,
   SandboxGenerateImageRequestBody,
   SandboxGenerateObjectsRequestBody,
   SandboxGenerateOptionsRequestBody,
@@ -1695,6 +1697,20 @@ export async function sandboxCanvasPicture(
       ...(run !== undefined ? { run } : {}),
     } satisfies SandboxCanvasPictureRequestBody,
     fallback: "Couldn't draw the canvas",
+  });
+}
+
+export async function sandboxDependencies(
+  path: string,
+  nodeIds: string[],
+  picked: string[],
+  signal?: AbortSignal,
+): Promise<SandboxDependenciesResponse> {
+  return request<SandboxDependenciesResponse>("/api/sandbox/dependencies", {
+    method: "POST",
+    body: { kind: "flow", path, nodeIds, picked } satisfies SandboxDependenciesRequestBody,
+    signal,
+    fallback: "Couldn't check the Flow's dependencies",
   });
 }
 

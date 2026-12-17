@@ -110,6 +110,8 @@ export interface ZoneRun {
 }
 
 export interface RunResult {
+  // No node started. A host keeps the last run's remembered outputs.
+  refused?: true;
   outputs: Map<string, Record<string, PortValue>>;
   errors: Map<string, string>;
   // Each failed node's reason, beside its message in `errors`.
@@ -337,6 +339,40 @@ export async function runPrepared(
     if (!given) continue;
     outputs.set(node.id, given);
     done.add(node.id);
+  }
+
+  if (context.checkDependencies && !context.signal?.aborted) {
+    const { checks, problems } = prepared.dependencies;
+    for (const { nodeId, need } of prepared.userNeeds) {
+      if (need === "pickedImage" && !context.pickedImages.has(nodeId)) {
+        fail(nodeId, { reason: "needsUser", message: `No image picked for node "${nodeId}"` });
+      }
+    }
+    for (const { nodeId, message } of problems) fail(nodeId, { reason: "node", message });
+    for (const { node, file } of checks) {
+      if (!file || errors.has(node.id)) continue;
+      const missing = missingPort(node, incoming.get(node.id) ?? [], nodesById, registry);
+      if (missing) fail(node.id, missing);
+    }
+    if (checks.length && !errors.size) {
+      try {
+        for (const { nodeId, message } of await context.checkDependencies(checks)) {
+          if (!errors.has(nodeId)) fail(nodeId, { reason: "node", message });
+        }
+      } catch (error) {
+        fail(checks[0].node.id, context.signal?.aborted ? stopped(context.signal) : thrown(error));
+      }
+    }
+    if (errors.size) {
+      // Keep the upstream explanation on the cards a failure reaches.
+      // Independent nodes didn't start, so none of them has a result.
+      for (const id of errors.keys()) {
+        for (const edge of graph.edges) {
+          if (edge.source === id && !done.has(edge.target) && !errors.has(edge.target)) fail(edge.target, upstream(id));
+        }
+      }
+      return { ...progress(), refused: true };
+    }
   }
 
   const contextFor = (id: string): NodeExecutionContext => {

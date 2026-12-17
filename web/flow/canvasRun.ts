@@ -507,7 +507,7 @@ export function createCanvasRun(deps: CanvasRunDeps): CanvasRun {
         });
       // Asked for together, before any node starts: a refusal leaves nothing
       // spent or written, where a prompt partway through leaves half a run.
-      const needs = await withCanvasLayers(prepared.needs, flow.file.path, prepared.graph);
+      const needs = await withCanvasLayers(prepared.needs, flow.file.path, prepared.graph, context.pickedImages);
       if (state.cancelled || deps.flow() !== flow) return;
       const described = await withColumnsShown(
         needs.map((need) => need.capability),
@@ -602,11 +602,13 @@ export function createCanvasRun(deps: CanvasRunDeps): CanvasRun {
       zonesRunning = false;
       showZones(ran);
       if (state.cancelled) return;
-      if (state.id > (newestRecorded.get(state.flowPath) ?? 0)) {
+      if (!ran.refused && state.id > (newestRecorded.get(state.flowPath) ?? 0)) {
         newestRecorded.set(state.flowPath, state.id);
         memory.record(ran, known);
       }
-      const rest = target.nodes.map((node) => node.id).filter((id) => !shown.has(id) && newest(id));
+      const rest = target.nodes
+        .map((node) => node.id)
+        .filter((id) => !shown.has(id) && newest(id) && (!ran.refused || ran.errors.has(id)));
       deps.cards.showRunResult({ ...ran, reports }, rest);
       deps.appMode.showResults(ran, rest);
       release(state, (id) => id >= state.id);

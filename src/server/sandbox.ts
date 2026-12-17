@@ -170,6 +170,7 @@ export interface SandboxCapability {
 }
 
 export interface SandboxDocument {
+  graph: FlowGraph;
   kind: SandboxKind;
   // The grant key (grants.ts) of the file the request named.
   path: string;
@@ -285,10 +286,11 @@ export async function readSandboxDocument(
   if (!row.isFile(relativePath)) throw new SandboxRequestError(400, `Not a ${kind} document: ${relativePath}`);
   const filePath = resolveWithinSpace(spaceRoot, relativePath);
   const docPath = grantPath(spaceRoot, filePath);
-  const described = row.describe(graph ?? (await row.read(filePath)), docPath);
+  const saved = graph ?? (await row.read(filePath));
+  const described = row.describe(saved, docPath);
   const { contentHash, ...access } = described;
   const subject = { path: docPath, contentHash };
-  return { kind, path: docPath, subject, label: `This ${kind}`, ...access };
+  return { kind, graph: saved, path: docPath, subject, label: `This ${kind}`, ...access };
 }
 
 /** The declaration of `type` a request for `target` falls under, if any:
@@ -633,7 +635,7 @@ async function readCanvasPicture(
 /** Refuses a layer's image the document may not draw: allowed by a granted
  * key of the scope it sits in, which covers every image there, or by a
  * granted read that covers the image itself. */
-async function requireLayer(
+export async function requireLayer(
   spaceRoot: string,
   doc: SandboxDocument,
   layer: CanvasLayerRead,
@@ -674,7 +676,7 @@ export async function declaresCanvasLayer(spaceRoot: string, doc: SandboxDocumen
   return false;
 }
 
-async function readGrantedClass(spaceRoot: string, classPath: string): Promise<GrantedClass> {
+export async function readGrantedClass(spaceRoot: string, classPath: string): Promise<GrantedClass> {
   const { rooted } = resolveHeldPath(spaceRoot, classPath, "read");
   let text: string;
   try {

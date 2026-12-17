@@ -39,6 +39,7 @@ import { formatAspectRatio, isAspectRatio } from "./aspectRatio.ts";
 import { columnPinsConfig, typedFieldValue, wiredFieldValue } from "./columnPins.ts";
 import { type ClockReading, dateFill, fillDates, fillPlaceholders } from "./datePlaceholders.ts";
 import { fileStemFor } from "./entryName.ts";
+import type { FlowDependency, FlowDependencyProblem } from "./flowDependencies.ts";
 import {
   type AffixMode,
   affixModeOf,
@@ -295,6 +296,9 @@ export interface NodeExecutionContext {
    * carries. */
   flowPath: string;
   sandbox: SandboxPort;
+  /** Inspects granted dependencies without executing nodes. The broker
+   * still checks every request at the time of use. */
+  checkDependencies?: (checks: readonly FlowDependency[]) => Promise<readonly FlowDependencyProblem[]>;
   /** Pixel dimensions read from the image bytes themselves, never from OS or
    * space file metadata, which could lack or lie about them. An environment
    * that can't decode an image refuses rather than guessing: a made-up size

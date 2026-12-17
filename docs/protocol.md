@@ -1184,13 +1184,15 @@ A run follows [order and failure rules](#run-order-and-failure), [disabled-node 
 
 #### Run order and failure
 
-Order is topological: a node runs once every upstream node has finished. These rules apply to the nodes included in a run (see [Execution](#execution) and [Disabled-node propagation](#disabled-node-propagation)):
+Before starting any node, a host checks the selected run's fixed dependencies under their grants. A missing or unreadable document, wrong file kind, stale wired Canvas layer, incompatible Table pin or invalid Class comparison stops the whole run. Skip dependencies of nodes whose results are supplied. Check paths from wires at use and recheck grants on every access.
 
-- A node whose upstream node failed is marked failed with that reason and does not run.
-- A node of an unknown type fails.
-- A node a value of another type arrives at fails, naming the wire, and every node downstream fails through the failed-upstream rule above; a For Each given something other than a list fails naming its list. A wire that brings no value fails nothing: the node applies its own rule for a missing input. A value is never coerced.
-- A node still unrunnable when no progress can be made is part of a cycle and fails with that reason.
-- A node that needs a user fails when none is present, naming itself. It is never skipped: a skipped node's outputs would read as unsupplied, and the run would compute something other than what the graph computes for it. A node whose config already holds what the user would supply needs no one — `loadImage` with a stored `imagePath` runs unattended, as does an `optional` one with nothing picked.
+Nodes run once their upstream nodes finish. For nodes included by [Execution](#execution) and [Disabled-node propagation](#disabled-node-propagation):
+
+- A failed upstream node fails its dependents without running them.
+- An unknown node type fails.
+- A value of the wrong type fails its recipient and names the wire. A For Each given anything but a list names its list. Values are never coerced. A wire bringing no value leaves the node to handle a missing input.
+- Nodes left unrunnable when progress stops fail for a cycle.
+- A node that needs an absent user fails by name. Skipping it would leave its outputs unsupplied and change the computation. A `loadImage` with a stored `imagePath` or an `optional` one with nothing picked runs unattended.
 
 #### Disabled-node propagation
 
