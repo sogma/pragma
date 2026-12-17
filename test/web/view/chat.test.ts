@@ -810,8 +810,8 @@ describe("a turn that ends without a reply", () => {
       ],
       [
         { reason: "contextLimit" },
-        "The chat filled the model's context window before it answered. " +
-          "Start a new chat, or give a model you run yourself a longer context length.",
+        "The thread filled the model's context window before it answered. " +
+          "Start a new thread, or give a model you run yourself a longer context length.",
       ],
       [{ reason: "stepLimit", steps: 20 }, "The copilot stopped after 20 steps without answering."],
       [{ reason: "empty" }, "The model ended its turn without a reply."],
@@ -922,7 +922,7 @@ const chatSent = (call: number) => vi.mocked(postChat).mock.calls[call]?.[1].cha
 const sentChats = (): ChatSummary[] =>
   vi.mocked(postChat).mock.calls.map(([, turn]) => ({ ...kept("x", turn.message, turn.scope), id: turn.chat }));
 
-// Opens the Chats list and picks the chat titled `title`, or reads the list
+// Opens the Threads list and picks the chat titled `title`, or reads the list
 // without picking.
 async function chatsList(deps: ChatDeps, title?: string): Promise<MenuItem[]> {
   vi.mocked(deps.contextMenu.open).mockClear();
@@ -946,19 +946,19 @@ describe("a chat per scope", () => {
     expect(scopeName()).toBe("b");
   });
 
-  it("keeps a chat the user sent from wherever the tabs go, New chat starting one in the focused tab's scope", async () => {
+  it("keeps a chat the user sent from wherever the tabs go, New thread starting one in the focused tab's scope", async () => {
     look("projects/a", "projects/a");
     await say("about a");
 
     look("projects/b", "projects/b");
     expect(scopeName()).toBe("a");
     expect(transcript()).toEqual(["about a", "Noted."]);
-    expect(newChatButton().getAttribute("aria-label")).toBe("New chat in b");
+    expect(newChatButton().getAttribute("aria-label")).toBe("New thread in b");
 
     newChatButton().click();
     expect(scopeName()).toBe("b");
     expect(transcript()).toEqual([]);
-    expect(newChatButton().getAttribute("aria-label")).toBe("New chat");
+    expect(newChatButton().getAttribute("aria-label")).toBe("New thread");
     expect(newChatButton().disabled).toBe(true);
 
     // The empty chat follows the tabs back to the one held.
@@ -967,7 +967,7 @@ describe("a chat per scope", () => {
     expect(transcript()).toEqual(["about a", "Noted."]);
   });
 
-  it("keeps a chat picked from the Chats list wherever the tabs go, and lets one reopened on its own follow", async () => {
+  it("keeps a chat picked from the Threads list wherever the tabs go, and lets one reopened on its own follow", async () => {
     const latest = kept("a", "Act two", "projects/a");
     vi.mocked(fetchChats).mockResolvedValue([latest]);
     vi.mocked(fetchChat).mockResolvedValue({ chat: latest, entries: [{ kind: "asked", text: "hi" }] });
@@ -1003,12 +1003,12 @@ describe("a chat per scope", () => {
     expect(follow.mock.calls).toEqual([["projects/a"], ["projects/b"]]);
   });
 
-  it("keeps the chat showing while the focused tab is in no scope, New chat starting in the chat's own", async () => {
+  it("keeps the chat showing while the focused tab is in no scope, New thread starting in the chat's own", async () => {
     look("projects/a", "projects/a");
     await say("about a");
     look(undefined);
     expect(scopeName()).toBe("a");
-    expect(newChatButton().getAttribute("aria-label")).toBe("New chat");
+    expect(newChatButton().getAttribute("aria-label")).toBe("New thread");
 
     newChatButton().click();
     expect(scopeName()).toBe("a");
@@ -1043,7 +1043,7 @@ describe("a chat per scope", () => {
     expect(sent[1].chat).not.toBe(sent[0].chat);
   });
 
-  it("starts New chat in the focused group's scope beside the chat's own, and keeps it while its scope is on screen", () => {
+  it("starts New thread in the focused group's scope beside the chat's own, and keeps it while its scope is on screen", () => {
     look("projects/a", "projects/a", "projects/b");
     expect(scopeName()).toBe("a");
     expect(newChatButton().disabled).toBe(true);
@@ -1051,16 +1051,16 @@ describe("a chat per scope", () => {
     look("projects/b", "projects/a", "projects/b");
     expect(scopeName()).toBe("a");
     expect(newChatButton().disabled).toBe(false);
-    expect(newChatButton().getAttribute("aria-label")).toBe("New chat in b");
+    expect(newChatButton().getAttribute("aria-label")).toBe("New thread in b");
     newChatButton().click();
     expect(scopeName()).toBe("b");
 
     look("projects/a", "projects/a", "projects/b");
     expect(scopeName()).toBe("b");
-    expect(newChatButton().getAttribute("aria-label")).toBe("New chat in a");
+    expect(newChatButton().getAttribute("aria-label")).toBe("New thread in a");
   });
 
-  it("starts the scope's chat over with New chat, offered once there is something to clear", async () => {
+  it("starts the scope's chat over with New thread, offered once there is something to clear", async () => {
     look("projects/a", "projects/a");
     expect(newChatButton().disabled).toBe(true);
     await say("about a");
@@ -1102,7 +1102,7 @@ describe("a chat per scope", () => {
     expect(transcript()).toEqual(["about a", "Noted."]);
   });
 
-  it("tells the Chats view which chat shows, which works, and which a reply reached out of sight", async () => {
+  it("tells the Threads view which chat shows, which works, and which a reply reached out of sight", async () => {
     const other = kept("b", "About b", "projects/b");
     vi.mocked(fetchChats).mockImplementation(async () => [other, ...sentChats()]);
     vi.mocked(fetchChat).mockResolvedValue({ chat: other, entries: [{ kind: "asked", text: "b?" }] });
@@ -1135,7 +1135,7 @@ describe("a chat per scope", () => {
     expect(list.get().unread.size).toBe(0);
   });
 
-  it("starts a chat in the context the Chats view names, held there as the tabs move", async () => {
+  it("starts a chat in the context the Threads view names, held there as the tabs move", async () => {
     const list = createChatList();
     setup("suggesting", { list });
     look("projects/a", "projects/a");
@@ -1152,12 +1152,12 @@ describe("a chat per scope", () => {
     // An empty chat already showing there is the new one.
     chat.start("projects/b");
     expect(list.get().showing).toBe(started);
-    // With no scope, where New chat starts one.
+    // With no scope, where New thread starts one.
     chat.start();
     expect(scopeName()).toBe("a");
   });
 
-  it("brings the assistant up for a chat the Chats view shows", async () => {
+  it("brings the assistant up for a chat the Threads view shows", async () => {
     const list = createChatList();
     const deps = setup("suggesting", { list });
     const toggles = () => vi.mocked(deps.commands.run).mock.calls.filter(([id]) => id === "assistant.toggle");
@@ -1390,7 +1390,7 @@ describe("a kept chat", () => {
     expect(search.filter("mara")[0]?.run).toBeUndefined();
   });
 
-  it("gives the space's root and a library's top their own icons, in the header and the Chats list", async () => {
+  it("gives the space's root and a library's top their own icons, in the header and the Threads list", async () => {
     const today = kept("a", "Act two");
     vi.mocked(fetchChats).mockResolvedValue([
       today,
@@ -1401,13 +1401,13 @@ describe("a kept chat", () => {
     vi.mocked(fetchChat).mockResolvedValue({ chat: today, entries: [{ kind: "asked", text: "hi" }] });
     const deps = setup("suggesting");
     await vi.waitFor(() => expect(transcript()).toEqual(["hi"]));
-    expect(document.querySelector<HTMLElement>(".chat-scope > span")?.dataset.entryIcon).toBe("space");
+    expect(document.querySelector<HTMLElement>(".chat-scope > span")?.dataset.entryIcon).toBe("space-color");
 
     document.querySelector<HTMLButtonElement>(".chat-list")?.click();
     await vi.waitFor(() => expect(deps.contextMenu.open).toHaveBeenCalled());
     const items = (vi.mocked(deps.contextMenu.open).mock.lastCall?.[0]?.items ?? []) as MenuItem[];
     const headings = items.filter((item) => item.className === "chat-list-context");
-    expect(headings.map((item) => item.entryIcon?.glyph)).toEqual(["space", "library", "folder", "folder"]);
+    expect(headings.map((item) => item.entryIcon?.glyph)).toEqual(["space-color", "library", "folder", "folder"]);
   });
 
   it("shows the chat's title after its scope's name once it has one, and the model's once it names the chat", async () => {
@@ -1449,7 +1449,7 @@ describe("a kept chat", () => {
     expect(chatTitle()?.hidden).toBe(true);
   });
 
-  it("opens another context's chat there, New chat offering the focused tab's scope", async () => {
+  it("opens another context's chat there, New thread offering the focused tab's scope", async () => {
     const other = kept("n", "Notes", "notes");
     vi.mocked(fetchChats).mockResolvedValue([other]);
     vi.mocked(fetchChat).mockResolvedValue({ chat: other, entries: [{ kind: "asked", text: "about notes" }] });
@@ -1462,7 +1462,7 @@ describe("a kept chat", () => {
     await items.find((item) => item.label === "Notes")?.run?.({} as never, undefined);
     await vi.waitFor(() => expect(transcript()).toEqual(["about notes"]));
     expect(scopeName()).toBe("notes");
-    expect(newChatButton().getAttribute("aria-label")).toBe("New chat in a");
+    expect(newChatButton().getAttribute("aria-label")).toBe("New thread in a");
 
     look("projects/b", "projects/b");
     expect(scopeName()).toBe("notes");
@@ -1905,7 +1905,7 @@ describe("an image card", () => {
     dropOnCard({ chat: "e".repeat(32), name: "elsewhere 1.png" });
     expect(pins()).toHaveLength(3);
     expect(lastCard()?.querySelector(".inline-error")?.textContent).toBe(
-      "An image from another chat goes in once it's saved to a folder.",
+      "An image from another thread goes in once it's saved to a folder.",
     );
   });
 

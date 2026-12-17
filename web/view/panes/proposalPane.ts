@@ -57,7 +57,7 @@ export function createProposalPane(): EditorPane {
     toolbar.hidden = look.gone === true;
     if (look.gone) {
       element.replaceChildren(
-        el("p", "caption version-note version-missing", "This change is no longer open: its chat was deleted."),
+        el("p", "caption version-note version-missing", "This change is no longer open: its thread was deleted."),
       );
       return;
     }

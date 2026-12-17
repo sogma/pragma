@@ -369,7 +369,7 @@ describe("createJobRunner for a chat's image", () => {
     keepInChat = async () => undefined;
     add(chatJob("orphan"));
     expect(await runner.collect(chatJob("orphan"))).toEqual({
-      error: "Its chat was deleted, so the image isn't kept.",
+      error: "Its thread was deleted, so the image isn't kept.",
     });
     expect(records.get("orphan")?.stage).toBe("failed");
   });

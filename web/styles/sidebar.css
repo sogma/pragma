@@ -116,8 +116,8 @@
   background: var(--view-search);
 }
 
-.rail-indicator[data-view="chats"]::before {
-  background: var(--view-chats);
+.rail-indicator[data-view="threads"]::before {
+  background: var(--view-threads);
 }
 
 .rail-indicator[data-view="source-control"]::before {

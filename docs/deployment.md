@@ -174,7 +174,7 @@ Run the install under the node `ExecStart` names: a Node.js version manager keep
 ## Known gaps
 
 - One shared git identity for all edits — no per-user attribution.
-- Chats are kept with the space, not per user: every signed-in device can open every chat.
+- Copilot threads are kept with the space, not per user: every signed-in device can open every thread.
 - One passphrase for the whole household, not per-user accounts.
 - Anyone with the passphrase can make the host contact any address on its network, entered as a model provider, MCP server or publisher, so share it only with people you'd let onto that network.
 - Agents can't reach the MCP endpoint through the proxy: it listens on loopback only (`agent-api.md`).

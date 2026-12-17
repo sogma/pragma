@@ -496,7 +496,7 @@ export function createChatImageCards(deps: ChatImageCardsDeps): ChatImageCards {
       const dragged = ours ? undefined : readDraggedPath(event);
       const path = dragged && formatRootedPath(dragged);
       if (ours && ours.chat !== place.chat)
-        return fail("An image from another chat goes in once it's saved to a folder.");
+        return fail("An image from another thread goes in once it's saved to a folder.");
       const reference = ours ? { image: ours.name } : path && rasterImageMediaTypeForPath(path) ? { path } : undefined;
       const slot = slotUnder(event);
       if (reference && !references.add(reference, slot ? Number(slot.dataset.pin) : undefined)) {

@@ -980,9 +980,9 @@ describe("a change outside the chat's context", () => {
     expect(postCreateEntry).not.toHaveBeenCalled();
     expect(head(set)).toBe("Made 1 of 4 changes. 3 wait for you.");
     expect(outsideLine(set, "projects/kai/a.md")?.textContent).toBe(
-      "Outside this chat's context.Let this chat change kai",
+      "Outside this thread's context.Let this thread change kai",
     );
-    expect(allowButton(set, "notes.md")?.textContent).toBe("Let this chat change the whole space");
+    expect(allowButton(set, "notes.md")?.textContent).toBe("Let this thread change the whole space");
     expect(outsideLine(set, "projects/mara/c.md")).toBeNull();
     expect(button(set, "projects/kai/a.md", "apply")).not.toBeNull();
   });
@@ -992,7 +992,7 @@ describe("a change outside the chat's context", () => {
     await set.start();
     const allow = allowButton(set, "projects/kai/a.md");
     expect(allow?.dataset.tooltip).toBe(
-      "Accept, with projects/kai/drafts/b.md, and let this chat change kai from now on",
+      "Accept, with projects/kai/drafts/b.md, and let this thread change kai from now on",
     );
     allow?.dispatchEvent(new Event("pointerenter"));
     expect(reached(set)).toEqual(["projects/kai/a.md:apply", "projects/kai/drafts/b.md:apply"]);
@@ -1034,7 +1034,7 @@ describe("a change outside the chat's context", () => {
     };
     const { set, deps } = setup([OUTSIDE[3], LIBRARY], "editing");
     await set.start();
-    expect(allowButton(set, LIBRARY.path)?.textContent).toBe("Let this chat change footage");
+    expect(allowButton(set, LIBRARY.path)?.textContent).toBe("Let this thread change footage");
     allowButton(set, "notes.md")?.click();
     await vi.waitFor(() => expect(head(set)).toBe("1 of 2 changes decided."));
     expect(deps.allow).toHaveBeenCalledWith("");

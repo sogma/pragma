@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChatSummary } from "../../../../src/protocol/api.ts";
 import { CHAT_ROW_MENU, createChatList } from "../../../../web/services/chatList.ts";
 import type { RailStatus } from "../../../../web/services/sidebarViews.ts";
-import { createChatsView } from "../../../../web/view/sidebar/chats.ts";
+import { createThreadsView } from "../../../../web/view/sidebar/threads.ts";
 
 const HOUR = 60 * 60 * 1000;
 
@@ -17,7 +17,7 @@ function shown(chats: ChatSummary[]) {
   list.setChats(chats);
   const chat = { open: vi.fn(async () => {}), start: vi.fn(), refresh: vi.fn() };
   const contextMenu = { open: vi.fn() };
-  const view = createChatsView({ list, chat: () => chat, contextMenu });
+  const view = createThreadsView({ list, chat: () => chat, contextMenu });
   view.panel.hidden = false;
   document.body.replaceChildren(view.panel);
   return { list, chat, contextMenu, view };
@@ -26,30 +26,30 @@ function shown(chats: ChatSummary[]) {
 afterEach(() => document.body.replaceChildren());
 
 const groups = () =>
-  [...document.querySelectorAll(".chats-group")].map((group) => [
-    group.querySelector(".chats-group-name")?.textContent,
-    [...group.querySelectorAll(".chats-row-title")].map((title) => title.textContent),
+  [...document.querySelectorAll(".threads-group")].map((group) => [
+    group.querySelector(".threads-group-name")?.textContent,
+    [...group.querySelectorAll(".threads-row-title")].map((title) => title.textContent),
   ]);
 const group = (name: string) =>
-  [...document.querySelectorAll<HTMLElement>(".chats-group")].find(
-    (each) => each.querySelector(".chats-group-name")?.textContent === name,
+  [...document.querySelectorAll<HTMLElement>(".threads-group")].find(
+    (each) => each.querySelector(".threads-group-name")?.textContent === name,
   ) as HTMLElement;
-const toggle = (name: string) => group(name).querySelector(".chats-group-toggle") as HTMLButtonElement;
-const body = (name: string) => group(name).querySelector(".chats-group-body") as HTMLElement;
+const toggle = (name: string) => group(name).querySelector(".threads-group-toggle") as HTMLButtonElement;
+const body = (name: string) => group(name).querySelector(".threads-group-body") as HTMLElement;
 const row = (title: string) =>
-  [...document.querySelectorAll<HTMLElement>(".chats-row")].find(
-    (each) => each.querySelector(".chats-row-title")?.textContent === title,
+  [...document.querySelectorAll<HTMLElement>(".threads-row")].find(
+    (each) => each.querySelector(".threads-row-title")?.textContent === title,
   ) as HTMLElement;
 const button = (label: string) => document.querySelector(`[aria-label="${label}"]`) as HTMLButtonElement;
-const search = () => document.querySelector(".chats-search") as HTMLInputElement;
+const search = () => document.querySelector(".threads-search") as HTMLInputElement;
 
 function type(text: string): void {
   search().value = text;
   search().dispatchEvent(new Event("input"));
 }
 
-describe("the Chats view", () => {
-  it("lists each context's chats newest first under its name, the context with the latest chat first", () => {
+describe("the Threads view", () => {
+  it("lists each context's threads newest first under its name, the context with the latest thread first", () => {
     shown([
       summary("a1", "Tighten the cold open", "projects/a", 1),
       summary("b1", "Draft the post", "projects/b", 2),
@@ -61,23 +61,23 @@ describe("the Chats view", () => {
       ["b", ["Draft the post"]],
       ["Space", ["Tag cleanup"]],
     ]);
-    expect(toggle("a").getAttribute("aria-label")).toBe("a, 2 chats");
+    expect(toggle("a").getAttribute("aria-label")).toBe("a, 2 threads");
     expect(toggle("a").dataset.tooltip).toBe("projects/a");
-    expect(group("a").querySelector(".chats-group-count")?.textContent).toBe("2");
+    expect(group("a").querySelector(".threads-group-count")?.textContent).toBe("2");
   });
 
-  it("shows five chats of a context, the rest a click away", () => {
+  it("shows five threads of a context, the rest a click away", () => {
     shown(Array.from({ length: 7 }, (_, at) => summary(`c${at}`, `Chat ${at}`, "projects/a", at)));
-    expect(group("a").querySelectorAll(".chats-row")).toHaveLength(5);
-    const more = group("a").querySelector(".chats-more") as HTMLButtonElement;
+    expect(group("a").querySelectorAll(".threads-row")).toHaveLength(5);
+    const more = group("a").querySelector(".threads-more") as HTMLButtonElement;
     expect(more.textContent).toBe("Show 2 more");
 
     more.click();
-    expect(group("a").querySelectorAll(".chats-row")).toHaveLength(7);
-    expect(group("a").querySelector(".chats-more")?.textContent).toBe("Show less");
+    expect(group("a").querySelectorAll(".threads-row")).toHaveLength(7);
+    expect(group("a").querySelector(".threads-more")?.textContent).toBe("Show less");
   });
 
-  it("folds a context from anywhere on its header but its New chat, which starts a chat there", () => {
+  it("folds a context from anywhere on its header but its New thread, which starts a thread there", () => {
     const { chat } = shown([summary("a1", "Cold open", "projects/a")]);
     const drawn = group("a");
     expect(body("a").inert).toBe(false);
@@ -89,17 +89,17 @@ describe("the Chats view", () => {
     // In place, or there would be nothing to slide.
     expect(group("a")).toBe(drawn);
 
-    (group("a").querySelector(".chats-group-count") as HTMLElement).click();
+    (group("a").querySelector(".threads-group-count") as HTMLElement).click();
     expect(toggle("a").getAttribute("aria-expanded")).toBe("true");
     expect(body("a").inert).toBe(false);
     expect(group("a")).toBe(drawn);
 
-    button("New chat in a").click();
+    button("New thread in a").click();
     expect(chat.start).toHaveBeenCalledWith("projects/a");
     expect(toggle("a").getAttribute("aria-expanded")).toBe("true");
   });
 
-  it("marks the chat showing and an unread reply, and counts the unread on the rail", () => {
+  it("marks the thread showing and an unread reply, and counts the unread on the rail", () => {
     const { list, view } = shown([
       summary("a1", "Cold open", "projects/a", 1),
       summary("a2", "Loglines", "projects/a", 2),
@@ -111,28 +111,28 @@ describe("the Chats view", () => {
 
     expect(row("Cold open").classList.contains("is-showing")).toBe(true);
     expect(row("Cold open").getAttribute("aria-current")).toBe("true");
-    expect(row("Loglines").querySelector(".chats-row-unread")?.getAttribute("aria-label")).toBe("Unread reply");
-    expect(statuses.at(-1)).toEqual({ badge: { text: "1", tone: "count" }, detail: "1 unread chat" });
+    expect(row("Loglines").querySelector(".threads-row-unread")?.getAttribute("aria-label")).toBe("Unread reply");
+    expect(statuses.at(-1)).toEqual({ badge: { text: "1", tone: "count" }, detail: "1 unread thread" });
 
     list.setShowing("a2");
-    expect(row("Loglines").querySelector(".chats-row-unread")).toBeNull();
+    expect(row("Loglines").querySelector(".threads-row-unread")).toBeNull();
     expect(statuses.at(-1)).toEqual({});
   });
 
-  it("lists a chat a turn was just sent from, a spinner where its time would be", () => {
+  it("lists a thread a turn was just sent from, a spinner where its time would be", () => {
     const { list } = shown([summary("a1", "Cold open", "projects/a", 1)]);
-    expect(row("Cold open").querySelector(".chats-row-time")).not.toBeNull();
+    expect(row("Cold open").querySelector(".threads-row-time")).not.toBeNull();
 
     list.setWorking({ chat: "fresh", scope: "projects/b" });
     expect(groups()).toEqual([
-      ["b", ["New chat"]],
+      ["b", ["New thread"]],
       ["a", ["Cold open"]],
     ]);
-    expect(row("New chat").querySelector(".chats-row-working")?.getAttribute("aria-label")).toBe("Working");
-    expect(row("New chat").querySelector(".chats-row-time")).toBeNull();
+    expect(row("New thread").querySelector(".threads-row-working")?.getAttribute("aria-label")).toBe("Working");
+    expect(row("New thread").querySelector(".threads-row-time")).toBeNull();
   });
 
-  it("shows a row's chat in the assistant, and opens the Chats list's row menu on a right-click", () => {
+  it("shows a row's thread in the assistant, and opens the Threads list's row menu on a right-click", () => {
     const kept = summary("a1", "Cold open", "projects/a");
     const { chat, contextMenu } = shown([kept]);
     row("Cold open").click();
@@ -157,20 +157,20 @@ describe("the Chats view", () => {
 
     type("B");
     expect(groups()).toEqual([["b", ["Post 0", "Post 1", "Post 2", "Post 3", "Post 4", "Post 5"]]]);
-    expect(document.querySelector(".chats-more")).toBeNull();
+    expect(document.querySelector(".threads-more")).toBeNull();
     // A search's contexts stay open.
     toggle("b").click();
     expect(toggle("b").getAttribute("aria-expanded")).toBe("true");
 
     type("nothing like it");
-    expect(document.querySelector(".sidebar-panel-empty")?.textContent).toBe("No chats match");
+    expect(document.querySelector(".sidebar-panel-empty")?.textContent).toBe("No threads match");
 
     search().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     expect(search().value).toBe("");
     expect(toggle("b").getAttribute("aria-expanded")).toBe("false");
   });
 
-  it("collapses every context, and starts a chat where the assistant's New chat would", () => {
+  it("collapses every context, and starts a thread where the assistant's New thread would", () => {
     const { chat } = shown([summary("a1", "Cold open", "projects/a", 1), summary("b1", "Post", "projects/b", 2)]);
     const drawn = group("a");
     button("Collapse All").click();
@@ -182,14 +182,14 @@ describe("the Chats view", () => {
     toggle("a").click();
     expect(button("Collapse All").disabled).toBe(false);
 
-    button("New chat").click();
+    button("New thread").click();
     expect(chat.start).toHaveBeenCalledWith();
   });
 
-  it("says so while the space keeps no chats", () => {
+  it("says so while the space keeps no threads", () => {
     shown([]);
-    expect(document.querySelector(".chats-list")?.hasAttribute("hidden")).toBe(true);
-    expect(document.querySelector(".sidebar-panel-empty")?.textContent).toBe("No chats yet");
+    expect(document.querySelector(".threads-list")?.hasAttribute("hidden")).toBe(true);
+    expect(document.querySelector(".sidebar-panel-empty")?.textContent).toBe("No threads yet");
   });
 
   it("keeps the keys on a row as the list redraws", () => {
@@ -199,7 +199,7 @@ describe("the Chats view", () => {
     expect(document.activeElement).toBe(row("Loglines"));
   });
 
-  it("reads the chats again each time it shows", () => {
+  it("reads the threads again each time it shows", () => {
     const { chat, view } = shown([]);
     view.onShow?.();
     expect(chat.refresh).toHaveBeenCalledTimes(1);

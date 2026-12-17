@@ -165,6 +165,13 @@
   background-color: var(--row-ink, var(--view-space));
 }
 
+/* The space as a Copilot thread's context: its artwork in its own colors,
+   as the rail draws it, never one ink. */
+[data-entry-icon="space-color"] {
+  background: var(--icon-space) center / contain no-repeat;
+  mask: none;
+}
+
 /* The Bookmarks list as one row over its groups, in its view's colour. */
 [data-entry-icon="bookmarks"] {
   --entry-glyph: var(--icon-bookmark);

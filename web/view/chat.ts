@@ -140,11 +140,11 @@ export interface ChatDeps {
    * row. */
   spaceTrust: { askForOpenSpace(): Promise<void> };
   /** Runs a library's Properties, from a chat its copilot may not see,
-   * reveals a context's folder from the Chats list, and brings the assistant
+   * reveals a context's folder from the Threads list, and brings the assistant
    * up for a chat shown from outside it. */
   commands: Pick<CommandRegistry, "run" | "isEnabled">;
   commandContext(): CommandContext;
-  /** Kept current with the chats this panel knows of, for the Chats view:
+  /** Kept current with the chats this panel knows of, for the Threads view:
    * the app's own, unless a test hands in another. */
   list?: ChatList;
 }
@@ -157,7 +157,7 @@ export interface Chat {
    * bringing the assistant up. */
   open(chat: Pick<ChatSummary, "id" | "scope">): Promise<void>;
   /** Shows a new chat ready to type in, in `scope`, held as an opened one is;
-   * with none, where New chat starts one. Brings the assistant up. */
+   * with none, where New thread starts one. Brings the assistant up. */
   start(scope?: string): void;
   /** Reads the space's chats again, for one kept by another window or the
    * phone. */
@@ -308,7 +308,7 @@ export function wireChat(deps: ChatDeps): Chat {
   const chatsButton = document.createElement("button");
   chatsButton.type = "button";
   chatsButton.className = "icon-button chat-list";
-  chatsButton.setAttribute("aria-label", "Chats");
+  chatsButton.setAttribute("aria-label", "Threads");
   const chatsIcon = document.createElement("span");
   chatsIcon.className = "chat-list-icon";
   chatsIcon.setAttribute("aria-hidden", "true");
@@ -316,7 +316,7 @@ export function wireChat(deps: ChatDeps): Chat {
   const newChatButton = document.createElement("button");
   newChatButton.type = "button";
   newChatButton.className = "icon-button chat-new";
-  newChatButton.setAttribute("aria-label", "New chat");
+  newChatButton.setAttribute("aria-label", "New thread");
   const newChatIcon = document.createElement("span");
   newChatIcon.className = "chat-new-icon";
   newChatIcon.setAttribute("aria-hidden", "true");
@@ -473,7 +473,7 @@ export function wireChat(deps: ChatDeps): Chat {
       show(picked);
       follow();
     } catch (error) {
-      window.alert(error instanceof Error ? error.message : "Couldn't open the chat.");
+      window.alert(error instanceof Error ? error.message : "Couldn't open the thread.");
     }
   }
 
@@ -487,7 +487,7 @@ export function wireChat(deps: ChatDeps): Chat {
     }
     const heading = document.createElement("div");
     heading.className = "section-label chat-recent-heading";
-    heading.textContent = "Recent chats";
+    heading.textContent = "Recent threads";
     const rows = list.slice(0, RECENT_CHATS).map((chat) => {
       const row = document.createElement("button");
       row.type = "button";
@@ -585,11 +585,11 @@ export function wireChat(deps: ChatDeps): Chat {
 
   const chatsMenu: PickerMenu = {
     items: chatRows,
-    search: "Search chats",
-    ariaLabel: "Chats",
+    search: "Search threads",
+    ariaLabel: "Threads",
     align: "end",
     className: "chat-list-menu",
-    empty: "No chats yet",
+    empty: "No threads yet",
   };
 
   async function toggleChats(): Promise<void> {
@@ -601,12 +601,12 @@ export function wireChat(deps: ChatDeps): Chat {
   chatsButton.addEventListener("click", () => void toggleChats());
 
   async function renameKept(chat: ChatSummary): Promise<void> {
-    const title = await deps.dialog.prompt({ title: "Rename chat", value: chat.title, submitLabel: "Rename" });
+    const title = await deps.dialog.prompt({ title: "Rename thread", value: chat.title, submitLabel: "Rename" });
     if (title === null || !title.trim()) return;
     try {
       await postRenameChat(chat.id, title.trim());
     } catch (error) {
-      window.alert(error instanceof Error ? error.message : "Couldn't rename the chat.");
+      window.alert(error instanceof Error ? error.message : "Couldn't rename the thread.");
     }
     await readChats();
   }
@@ -614,7 +614,7 @@ export function wireChat(deps: ChatDeps): Chat {
   // A chat showing when deleted gives way to a new one in its scope.
   async function deleteKept(chat: ChatSummary): Promise<void> {
     const confirmed = await deps.dialog.confirm({
-      title: "Delete chat",
+      title: "Delete thread",
       message: `“${chat.title}” is deleted from this computer, with everything said in it and the images made in it.`,
       confirmLabel: "Delete",
       danger: true,
@@ -623,7 +623,7 @@ export function wireChat(deps: ChatDeps): Chat {
     try {
       await postDeleteChat(chat.id);
     } catch (error) {
-      window.alert(error instanceof Error ? error.message : "Couldn't delete the chat.");
+      window.alert(error instanceof Error ? error.message : "Couldn't delete the thread.");
       return;
     }
     for (const set of opened.get(chat.id)?.changeSets ?? []) set.close();
@@ -721,7 +721,7 @@ export function wireChat(deps: ChatDeps): Chat {
     if (thread === showing) renderHeader();
   }
 
-  // Where New chat starts one: the focused tab's scope, else the chat's own.
+  // Where New thread starts one: the focused tab's scope, else the chat's own.
   function newChatScope(): string {
     return deps.screen().scopes.focused ?? showing.scope;
   }
@@ -734,7 +734,7 @@ export function wireChat(deps: ChatDeps): Chat {
     newChatButton.disabled = input.disabled || (showing.transcript.childElementCount === 0 && scope === showing.scope);
     newChatButton.setAttribute(
       "aria-label",
-      scope === showing.scope ? "New chat" : `New chat in ${folderTitle(scope)}`,
+      scope === showing.scope ? "New thread" : `New thread in ${folderTitle(scope)}`,
     );
   }
 
@@ -1124,7 +1124,7 @@ export function wireChat(deps: ChatDeps): Chat {
     if (!(event.target instanceof Element) || !event.target.closest('button, [role="button"]')) input.focus();
   });
 
-  // A chat shown from outside the assistant, as the Chats view shows one,
+  // A chat shown from outside the assistant, as the Threads view shows one,
   // must be seen.
   function bringUp(): void {
     if (assistantHidden.get()) void deps.commands.run("assistant.toggle", deps.commandContext());

@@ -1,15 +1,15 @@
-/* The Chats view (web/view/sidebar/chats.ts). */
+/* The Threads view (web/view/sidebar/threads.ts). */
 
-.chats-title-actions {
+.threads-title-actions {
   display: flex;
   gap: 2px;
 }
 
-.chats-title-actions .chats-collapse-icon {
+.threads-title-actions .threads-collapse-icon {
   mask-image: var(--icon-chevrons-down-up);
 }
 
-.chats-search {
+.threads-search {
   flex-shrink: 0;
   margin: 0 8px 8px 0;
 }
@@ -18,7 +18,7 @@
    inset plus half the chevron, which disclosure.css sizes at 1em of the
    list's font. Registered so it resolves on the list, and Show more's
    smaller font doesn't shrink it. */
-@property --chats-text-inset {
+@property --threads-text-inset {
   syntax: "<length>";
   inherits: true;
   initial-value: 0px;
@@ -27,8 +27,8 @@
 /* Full bleed, as the section stack is: the negative margins give back the
    sidebar's left and bottom padding, so each context's line runs edge to
    edge. */
-.chats-list {
-  --chats-text-inset: calc(8px + 0.5em);
+.threads-list {
+  --threads-text-inset: calc(8px + 0.5em);
   flex: 1;
   min-height: 0;
   overflow-y: auto;
@@ -39,8 +39,8 @@
 /* A context's header is drawn as a section stack header is (section-stack.css),
    so the two read as one kind of section: the line above, chevron then icon,
    the name as a section label, the count at the end. It stays at the top
-   while its chats scroll under it. */
-.chats-group-header {
+   while its threads scroll under it. */
+.threads-group-header {
   position: sticky;
   top: 0;
   z-index: 1;
@@ -53,7 +53,7 @@
   cursor: pointer;
 }
 
-.chats-group-toggle {
+.threads-group-toggle {
   flex: 1;
   min-width: 0;
   align-self: stretch;
@@ -69,31 +69,31 @@
 }
 
 /* Turns as long as the context slides. */
-.chats-group-chevron {
+.threads-group-chevron {
   margin-inline-end: 2px;
   transition-duration: var(--panel-slide-duration);
 }
 
-.chats-group-icon {
+.threads-group-icon {
   margin-inline-end: 4px;
 }
 
-.chats-group-name {
+.threads-group-name {
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
-.chats-group.open .chats-group-chevron {
+.threads-group.open .threads-group-chevron {
   background-color: var(--text-primary);
 }
 
-.chats-group.open :is(.chats-group-name, .chats-group-count) {
+.threads-group.open :is(.threads-group-name, .threads-group-count) {
   color: var(--text-primary);
 }
 
-.chats-group-count {
+.threads-group-count {
   flex: none;
   padding-inline-start: 4px;
   font-size: 0.85em;
@@ -101,36 +101,36 @@
   user-select: none;
 }
 
-/* An open context keeps its New chat's room, so nothing shifts when it
+/* An open context keeps its New thread's room, so nothing shifts when it
    shows on hover or focus. */
-.chats-group-actions {
+.threads-group-actions {
   display: none;
   align-items: center;
   margin-inline-start: 4px;
   visibility: hidden;
 }
 
-.chats-group.open .chats-group-actions {
+.threads-group.open .threads-group-actions {
   display: flex;
 }
 
-.chats-group.open:is(:hover, :focus-within) .chats-group-actions {
+.threads-group.open:is(:hover, :focus-within) .threads-group-actions {
   visibility: visible;
 }
 
 /* A context slides open and shut on the section stack's timing. A height
    can't ease to auto, so a grid row eases between 0fr and 1fr. */
-.chats-group-body {
+.threads-group-body {
   display: grid;
   grid-template-rows: 0fr;
   transition: grid-template-rows var(--panel-slide-duration) var(--panel-slide-easing);
 }
 
-.chats-group.open > .chats-group-body {
+.threads-group.open > .threads-group-body {
   grid-template-rows: 1fr;
 }
 
-.chats-group-rows {
+.threads-group-rows {
   min-height: 0;
   overflow: hidden;
 }
@@ -138,7 +138,7 @@
 /* Room under an open context's last row. A spacer inside the clip, not
    padding: the box shrinks no smaller than its padding, so a folded
    context would keep a gap. */
-.chats-group-rows::after {
+.threads-group-rows::after {
   content: "";
   display: block;
   height: 6px;
@@ -146,13 +146,13 @@
 
 /* Full width, at the tree's row height (a set 20px line, as file-tree.css
    explains). */
-.chats-row,
-.chats-more {
+.threads-row,
+.threads-more {
   display: flex;
   align-items: center;
   gap: 6px;
   width: 100%;
-  padding: 2px 8px 2px var(--chats-text-inset);
+  padding: 2px 8px 2px var(--threads-text-inset);
   border: none;
   background: none;
   color: var(--text-primary);
@@ -162,21 +162,21 @@
   cursor: pointer;
 }
 
-.chats-row:hover {
+.threads-row:hover {
   background: var(--bg-hover);
 }
 
-/* The chat the assistant shows wears the grey of the tree's open file
+/* The thread the assistant shows wears the grey of the tree's open file
    (architecture.md, Visual system), never the accent. */
-.chats-row.is-showing {
+.threads-row.is-showing {
   background: var(--bg-selected);
 }
 
-.chats-row:is(.is-showing, .is-unread) .chats-row-title {
+.threads-row:is(.is-showing, .is-unread) .threads-row-title {
   color: var(--text-highlight);
 }
 
-.chats-row-title {
+.threads-row-title {
   flex: 1;
   min-width: 0;
   color: var(--text-secondary);
@@ -185,15 +185,15 @@
   text-overflow: ellipsis;
 }
 
-.chats-row-from,
-.chats-row-time {
+.threads-row-from,
+.threads-row-time {
   flex: none;
   font-size: var(--small-font-size);
   color: var(--text-muted);
 }
 
 /* A reply waiting to be read is a notice, so the accent. */
-.chats-row-unread {
+.threads-row-unread {
   flex: none;
   width: 7px;
   height: 7px;
@@ -201,15 +201,15 @@
   background: var(--color-accent);
 }
 
-.chats-row-working {
+.threads-row-working {
   color: var(--color-accent);
 }
 
-.chats-more {
+.threads-more {
   font-size: var(--small-font-size);
   color: var(--text-muted);
 }
 
-.chats-more:hover {
+.threads-more:hover {
   color: var(--text-primary);
 }

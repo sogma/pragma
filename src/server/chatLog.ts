@@ -1,5 +1,5 @@
 // A chat as kept: one event a line, appended and never rewritten, so a write
-// cut short loses at most its own line. What the Chats list, a reopened chat
+// cut short loses at most its own line. What the Threads list, a reopened chat
 // and the model's next turn each see is folded from these events here, and
 // nowhere else, so a store keeps events alone.
 import type {

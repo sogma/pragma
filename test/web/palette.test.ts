@@ -88,11 +88,11 @@ describe("the pragma palette", () => {
 
     expect(views.map(([, view]) => view).sort()).toEqual([
       "bookmarks",
-      "chats",
       "library",
       "search",
       "source-control",
       "space",
+      "threads",
       "websites",
     ]);
     expect(views.filter(([, , hue]) => !PALETTE.includes(hue)).map(([line]) => line.trim())).toEqual([]);

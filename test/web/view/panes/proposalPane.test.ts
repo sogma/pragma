@@ -108,7 +108,7 @@ describe("a change's tab", () => {
     const { view, set } = fakeChange(LOOK);
     const { pane } = await show(view);
     set({ ...LOOK, gone: true });
-    expect(pane.element.textContent).toBe("This change is no longer open: its chat was deleted.");
+    expect(pane.element.textContent).toBe("This change is no longer open: its thread was deleted.");
     expect(pane.toolbar?.hidden).toBe(true);
   });
 

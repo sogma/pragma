@@ -1,9 +1,10 @@
-// The Chats view: every chat the space keeps, under its context, newest
-// first, as the assistant's Chats list has them but open to scroll. What it
-// draws is the chat panel's (services/chatList.ts); a row shows its chat in
-// the assistant, and its right-click opens the Chats list's row menu.
+// The Threads view: every Copilot thread the space keeps, under its context,
+// newest first, as the assistant's Threads list has them but open to scroll.
+// What it draws is the chat panel's (services/chatList.ts); a row shows its
+// thread in the assistant, and its right-click opens the Threads list's row
+// menu. The interface says thread; the code and the host keep "chat".
 //
-// Which contexts are folded and which show all their chats is this
+// Which contexts are folded and which show all their threads is this
 // session's alone.
 import type { ChatSummary } from "../../../src/protocol/api.ts";
 import { pathTitle } from "../../core/paths.ts";
@@ -24,17 +25,17 @@ import type { ContextMenuService } from "../../services/menus.ts";
 import type { RailStatus, SidebarView } from "../../services/sidebarViews.ts";
 import type { Chat } from "../chat.ts";
 
-export const CHATS_VIEW_ID = "chats";
+export const THREADS_VIEW_ID = "threads";
 
 const ICON = `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
   <path d="M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2z" />
   <path d="M18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1" />
 </svg>`;
 
-// How many of a context's chats show before Show more.
+// How many of a context's threads show before Show more.
 const SHOWN = 5;
 
-export interface ChatsViewDeps {
+export interface ThreadsViewDeps {
   // A getter: the chat panel is wired after the sidebar's views register.
   chat(): Pick<Chat, "open" | "start" | "refresh">;
   contextMenu: Pick<ContextMenuService, "open">;
@@ -42,7 +43,7 @@ export interface ChatsViewDeps {
   list?: Pick<ChatList, "get" | "subscribe">;
 }
 
-// A chat as a row lists it: a kept one with its summary, or one a turn was
+// A thread as a row lists it: a kept one with its summary, or one a turn was
 // just sent from, which the host hasn't listed yet.
 interface Row {
   id: string;
@@ -54,27 +55,27 @@ interface Row {
 
 function rowsOf({ started, chats }: ChatListState): Row[] {
   return [
-    ...started.map(({ chat, scope, at }) => ({ id: chat, scope, title: "New chat", updated: at })),
+    ...started.map(({ chat, scope, at }) => ({ id: chat, scope, title: "New thread", updated: at })),
     ...chats.map((summary) => ({ ...summary, summary })),
   ];
 }
 
-export function createChatsView(deps: ChatsViewDeps): SidebarView {
-  const panel = el("section", "sidebar-panel chats-view");
+export function createThreadsView(deps: ThreadsViewDeps): SidebarView {
+  const panel = el("section", "sidebar-panel threads-view");
   panel.hidden = true;
-  const newChat = iconButton("sidebar-title-action", "New chat");
-  newChat.append(el("span", "sidebar-title-action-icon"));
+  const newThread = iconButton("sidebar-title-action", "New thread");
+  newThread.append(el("span", "sidebar-title-action-icon"));
   const collapse = iconButton("sidebar-title-action", "Collapse All");
-  collapse.append(el("span", "sidebar-title-action-icon chats-collapse-icon"));
-  const actions = el("div", "chats-title-actions");
-  actions.append(newChat, collapse);
+  collapse.append(el("span", "sidebar-title-action-icon threads-collapse-icon"));
+  const actions = el("div", "threads-title-actions");
+  actions.append(newThread, collapse);
   const titleRow = el("div", "sidebar-title-row");
-  titleRow.append(el("h2", "sidebar-title", "Chats"), actions);
-  const search = el("input", "form-input chats-search");
+  titleRow.append(el("h2", "sidebar-title", "Threads"), actions);
+  const search = el("input", "form-input threads-search");
   search.type = "search";
-  search.placeholder = "Search chats";
-  search.setAttribute("aria-label", "Search chats");
-  const list = el("div", "chats-list");
+  search.placeholder = "Search threads";
+  search.setAttribute("aria-label", "Search threads");
+  const list = el("div", "threads-list");
   // Its rows' hints wait their delay, as the tree's do.
   list.dataset.tooltipWait = "";
   const empty = el("p", "sidebar-panel-empty");
@@ -105,7 +106,7 @@ export function createChatsView(deps: ChatsViewDeps): SidebarView {
     list.replaceChildren(...groups);
     list.hidden = groups.length === 0;
     empty.hidden = groups.length > 0;
-    empty.textContent = rows.length === 0 ? "No chats yet" : "No chats match";
+    empty.textContent = rows.length === 0 ? "No threads yet" : "No threads match";
     collapse.disabled = typed !== "" || allFolded();
     if (focusKey) {
       [...list.querySelectorAll<HTMLElement>("[data-focus-key]")]
@@ -115,7 +116,7 @@ export function createChatsView(deps: ChatsViewDeps): SidebarView {
 
     const unread = rows.filter((row) => state.unread.has(row.id)).length;
     status.set(
-      unread > 0 ? { badge: { text: String(unread), tone: "count" }, detail: countText(unread, "unread chat") } : {},
+      unread > 0 ? { badge: { text: String(unread), tone: "count" }, detail: countText(unread, "unread thread") } : {},
     );
   }
 
@@ -130,36 +131,36 @@ export function createChatsView(deps: ChatsViewDeps): SidebarView {
     searching: boolean,
   ): HTMLElement {
     const open = searching || !folded.has(scope);
-    const group = el("div", open ? "chats-group open" : "chats-group");
+    const group = el("div", open ? "threads-group open" : "threads-group");
     group.setAttribute("role", "group");
     group.setAttribute("aria-label", name);
-    const header = el("div", "chats-group-header");
-    const toggle = el("button", "chats-group-toggle");
+    const header = el("div", "threads-group-header");
+    const toggle = el("button", "threads-group-toggle");
     toggle.type = "button";
     toggle.dataset.focusKey = `context:${scope}`;
     toggle.setAttribute("aria-expanded", String(open));
-    toggle.setAttribute("aria-label", `${name}, ${countText(rows.length, "chat")}`);
+    toggle.setAttribute("aria-label", `${name}, ${countText(rows.length, "thread")}`);
     const path = pathTitle(scope);
     if (path !== name) toggle.dataset.tooltip = path;
     const icon = createEntryIcon(scopeIconAt(scope));
-    icon.classList.add("chats-group-icon");
+    icon.classList.add("threads-group-icon");
     toggle.append(
-      el("span", "disclosure chats-group-chevron"),
+      el("span", "disclosure threads-group-chevron"),
       icon,
-      el("span", "section-label chats-group-name", name),
+      el("span", "section-label threads-group-name", name),
     );
-    const groupActions = el("span", "chats-group-actions");
-    groupActions.append(createSectionAction(`New chat in ${name}`, "plus", () => deps.chat().start(scope)));
+    const groupActions = el("span", "threads-group-actions");
+    groupActions.append(createSectionAction(`New thread in ${name}`, "plus", () => deps.chat().start(scope)));
     // Past the actions, so outside the toggle, which can't hold buttons; the
     // toggle's name carries the count instead, so it is read out once.
-    const count = el("span", "chats-group-count", String(rows.length));
+    const count = el("span", "threads-group-count", String(rows.length));
     count.setAttribute("aria-hidden", "true");
     header.append(toggle, groupActions, count);
     // A folded context keeps its rows, inert, for its body to slide shut over.
     // A fold changes this element in place: a redraw would build the group
     // already open or shut, with nothing left to slide.
-    const body = el("div", "chats-group-body");
-    const bodyRows = el("div", "chats-group-rows");
+    const body = el("div", "threads-group-body");
+    const bodyRows = el("div", "threads-group-rows");
     body.append(bodyRows);
     body.inert = !open;
     const fold = (opening: boolean) => {
@@ -182,7 +183,7 @@ export function createChatsView(deps: ChatsViewDeps): SidebarView {
     bodyRows.append(...shown.map((row) => rowElement(row, state)));
     if (!searching && rows.length > SHOWN) {
       const all = showingAll.has(scope);
-      const more = el("button", "chats-more", all ? "Show less" : `Show ${rows.length - SHOWN} more`);
+      const more = el("button", "threads-more", all ? "Show less" : `Show ${rows.length - SHOWN} more`);
       more.type = "button";
       more.dataset.focusKey = `more:${scope}`;
       more.addEventListener("click", () => {
@@ -195,37 +196,37 @@ export function createChatsView(deps: ChatsViewDeps): SidebarView {
     return group;
   }
 
-  // The chat the assistant shows wears the tree's open-file grey. Working, a
+  // The thread the assistant shows wears the tree's open-file grey. Working, a
   // spinner stands where its time would.
   function rowElement(row: Row, state: ChatListState): HTMLElement {
-    const button = el("button", "chats-row");
+    const button = el("button", "threads-row");
     button.type = "button";
-    button.dataset.focusKey = `chat:${row.id}`;
+    button.dataset.focusKey = `thread:${row.id}`;
     button.dataset.tooltip = row.title;
     if (row.id === state.showing) {
       button.classList.add("is-showing");
       button.setAttribute("aria-current", "true");
     }
-    button.append(el("span", "chats-row-title", row.title));
+    button.append(el("span", "threads-row-title", row.title));
     if (row.summary?.formerScope !== undefined) {
-      button.append(el("span", "chats-row-from", cameFrom(row.summary.formerScope)));
+      button.append(el("span", "threads-row-from", cameFrom(row.summary.formerScope)));
     }
     if (state.unread.has(row.id)) {
       button.classList.add("is-unread");
-      const dot = el("span", "chats-row-unread");
+      const dot = el("span", "threads-row-unread");
       dot.setAttribute("role", "img");
       dot.setAttribute("aria-label", "Unread reply");
       button.append(dot);
     }
     if (state.working?.chat === row.id) {
       const spinner = buildSpinner();
-      spinner.classList.add("chats-row-working");
+      spinner.classList.add("threads-row-working");
       spinner.removeAttribute("aria-hidden");
       spinner.setAttribute("role", "img");
       spinner.setAttribute("aria-label", "Working");
       button.append(spinner);
     } else {
-      button.append(el("span", "chats-row-time", shortWhen(row.updated)));
+      button.append(el("span", "threads-row-time", shortWhen(row.updated)));
     }
     button.addEventListener("click", () => void deps.chat().open({ id: row.id, scope: row.scope }));
     const { summary } = row;
@@ -243,7 +244,7 @@ export function createChatsView(deps: ChatsViewDeps): SidebarView {
     return button;
   }
 
-  newChat.addEventListener("click", () => deps.chat().start());
+  newThread.addEventListener("click", () => deps.chat().start());
   collapse.addEventListener("click", () => {
     for (const scope of scopes) folded.add(scope);
     for (const fold of folds.values()) fold(false);
@@ -258,8 +259,8 @@ export function createChatsView(deps: ChatsViewDeps): SidebarView {
   known.subscribe(render);
 
   return {
-    id: CHATS_VIEW_ID,
-    label: "Chats",
+    id: THREADS_VIEW_ID,
+    label: "Threads",
     icon: ICON,
     panel,
     status,
@@ -270,5 +271,5 @@ export function createChatsView(deps: ChatsViewDeps): SidebarView {
 // What a redraw puts the keys back on: the row, context or Show more button
 // that had them, by what it stands for.
 function keyOf(element: Element | null): string | undefined {
-  return element instanceof HTMLElement && element.closest(".chats-list") ? element.dataset.focusKey : undefined;
+  return element instanceof HTMLElement && element.closest(".threads-list") ? element.dataset.focusKey : undefined;
 }

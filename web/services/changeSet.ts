@@ -287,17 +287,17 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
     if (folder === undefined) return undefined;
     const others = allowTakes(row).filter((each) => each !== row);
     const words = scopeWords(folder);
-    const button = el("button", "flat-button chat-change-allow", `Let this chat change ${words}`);
+    const button = el("button", "flat-button chat-change-allow", `Let this thread change ${words}`);
     button.type = "button";
     button.disabled = busy;
     button.dataset.tooltip =
       `Accept${others.length > 0 ? `, with ${names(others.map((each) => each.path))}` : ""}, ` +
-      `and let this chat change ${words} from now on`;
+      `and let this thread change ${words} from now on`;
     button.addEventListener("click", () => void act(() => allowFrom(row)));
     button.addEventListener("pointerenter", () => setReach({ action: "allow", row: row.index }));
     button.addEventListener("pointerleave", () => setReach(undefined));
     const line = el("div", "chat-change-note chat-change-outside");
-    line.append(el("span", "", "Outside this chat's context."), button);
+    line.append(el("span", "", "Outside this thread's context."), button);
     return line;
   }
 
@@ -449,7 +449,7 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
           : "Edited by the copilot";
     return {
       who,
-      when: deps.chatTitle() ?? "This chat",
+      when: deps.chatTitle() ?? "This thread",
       outcome,
       related,
       actions,

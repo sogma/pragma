@@ -16,8 +16,8 @@ export function unansweredReason(unanswered: ChatUnanswered): { why: string; adv
     }
     case "contextLimit":
       return {
-        why: "The chat filled the model's context window before it answered.",
-        advice: " Start a new chat, or give a model you run yourself a longer context length.",
+        why: "The thread filled the model's context window before it answered.",
+        advice: " Start a new thread, or give a model you run yourself a longer context length.",
       };
     case "stepLimit":
       return { why: `The copilot stopped after ${unanswered.steps} steps without answering.`, advice: "" };

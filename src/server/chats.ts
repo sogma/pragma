@@ -54,14 +54,14 @@ const spaceIdOf = (spaceRoot: string) => findSpaceId(loadGlobalConfig(), spaceRo
  * where no one would find it. */
 export function registeredSpaceId(spaceRoot: string): string {
   const id = spaceIdOf(spaceRoot);
-  if (id === undefined) throw new Error(`Cannot keep the chat: ${spaceRoot} is not a registered space.`);
+  if (id === undefined) throw new Error(`Cannot keep the thread: ${spaceRoot} is not a registered space.`);
   return id;
 }
 
 /** Thrown for a turn sent while the same chat is still answering one. */
 export class ChatBusyError extends Error {
   constructor() {
-    super("This chat is still answering.");
+    super("This thread is still answering.");
     this.name = "ChatBusyError";
   }
 }

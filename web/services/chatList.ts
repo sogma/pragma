@@ -1,10 +1,10 @@
 // The chats the assistant's chat panel knows of: the space's kept chats as it
 // last read them, the one it shows, the one a reply is on its way to, and
-// those a reply reached out of sight. The panel keeps it; the Chats view
+// those a reply reached out of sight. The panel keeps it; the Threads view
 // draws from it and never fetches, so the two never disagree. Both name and
 // draw a chat's context, and open its menu, by what this module exports.
 import type { ChatSummary } from "../../src/protocol/api.ts";
-import { folderTitle, pathTitle } from "../core/paths.ts";
+import { type EntryIcon, folderTitle, pathTitle } from "../core/paths.ts";
 import { entryIconAt, rootIconAt } from "../core/spaceTree.ts";
 import { Emitter } from "../lib/emitter.ts";
 
@@ -22,9 +22,10 @@ export function contextNames(scopes: readonly string[]): Map<string, string> {
   );
 }
 
-/** A context's icon: the space's or a library's at a root, else its folder's
- * as the tree draws it. */
-export const scopeIconAt = (scope: string) => rootIconAt(scope) ?? entryIconAt(scope, "directory");
+/** A context's icon: the space's in its own colors, a library's at its root,
+ * else its folder's as the tree draws it. */
+export const scopeIconAt = (scope: string): EntryIcon =>
+  scope === "" ? { glyph: "space-color" } : (rootIconAt(scope) ?? entryIconAt(scope, "directory"));
 
 /** What a chat placed here from a folder gone since says of where it began. */
 export const cameFrom = (folder: string) => `from ${folderTitle(folder)}`;

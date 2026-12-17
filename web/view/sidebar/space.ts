@@ -232,7 +232,7 @@ const CONTEXT_EFFECTS = [
   {
     glyph: "copilot",
     title: "Copilot",
-    text: "The copilot keeps separate chats for each context. It can read the whole space but only write inside its folder.",
+    text: "The copilot keeps separate threads for each context. It can read the whole space but only write inside its folder.",
   },
   {
     glyph: "preferences",

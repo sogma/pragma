@@ -290,7 +290,7 @@ describe("a chat's title", () => {
   });
 });
 
-describe("the Chats list", () => {
+describe("the Threads list", () => {
   it("lists the chats asked anything, newest first, and reads only those that changed", async () => {
     const root = space();
     await runChatTurn(root, { chat: A, scope: "", message: "older" }, answering("A."), { title: untitled });

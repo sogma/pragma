@@ -1984,7 +1984,7 @@ export async function fetchChats(): Promise<ChatSummary[]> {
 
 export async function fetchChat(id: string): Promise<ChatLogResponse> {
   return request<ChatLogResponse>(`/api/chats/open?id=${encodeURIComponent(id)}`, {
-    fallback: "Failed to open the chat",
+    fallback: "Failed to open the thread",
   });
 }
 
@@ -1992,7 +1992,7 @@ export async function fetchChat(id: string): Promise<ChatLogResponse> {
  * having waited; at once, false, when it isn't naming it. */
 export async function waitChatNamed(id: string): Promise<boolean> {
   const { waited } = await request<ChatNamedResponse>(`/api/chats/named?id=${encodeURIComponent(id)}`, {
-    fallback: "Failed to wait for the chat's title",
+    fallback: "Failed to wait for the thread's title",
   });
   return waited;
 }
@@ -2005,7 +2005,7 @@ export async function postRenameChat(id: string, title: string): Promise<void> {
   await requestVoid("/api/chats/rename", {
     method: "POST",
     body: { id, title } satisfies ChatRenameRequestBody,
-    fallback: "Failed to rename the chat",
+    fallback: "Failed to rename the thread",
   });
 }
 
@@ -2015,7 +2015,7 @@ export async function postChatAllow(id: string, folder: string, allow: boolean):
   const { allowed } = await request<ChatAllowResponse>("/api/chats/allow", {
     method: "POST",
     body: { id, folder, allow } satisfies ChatAllowRequestBody,
-    fallback: allow ? "Failed to let the chat change the folder" : "Failed to take the folder back",
+    fallback: allow ? "Failed to let the thread change the folder" : "Failed to take the folder back",
   });
   return allowed;
 }
@@ -2024,7 +2024,7 @@ export async function postDeleteChat(id: string): Promise<void> {
   await requestVoid("/api/chats/delete", {
     method: "POST",
     body: { id } satisfies ChatDeleteRequestBody,
-    fallback: "Failed to delete the chat",
+    fallback: "Failed to delete the thread",
   });
 }
 

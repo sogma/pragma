@@ -1989,7 +1989,7 @@ export function isChatId(value: unknown): value is string {
   return typeof value === "string" && /^[0-9a-f]{32}$/.test(value);
 }
 
-/** A chat as the Chats list shows it. `scope` is the folder whose chat it is,
+/** A chat as the Threads list shows it. `scope` is the folder whose chat it is,
  * "" for the space's own; `title` is the one given, else the first message's
  * first line. Times are milliseconds since the epoch. `formerScope` is set
  * for a chat whose folder no longer opens a scope: that folder, `scope` then

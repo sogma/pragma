@@ -218,7 +218,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
       image = { mediaType: result.mediaType, data };
     }
     const file = await deps.keepChatImage(job, image);
-    if (file === undefined) throw new Unkept(`Its chat was deleted, so the ${noun} isn't kept.`);
+    if (file === undefined) throw new Unkept(`Its thread was deleted, so the ${noun} isn't kept.`);
     return { file };
   }
 

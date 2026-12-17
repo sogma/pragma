@@ -167,7 +167,7 @@ describe("makeChatImage", () => {
     stop.abort();
     expect(await refusal(waiting)).toEqual([
       502,
-      "Stopped waiting for the image. It is still being made, and Pragma keeps it with this chat when it's done.",
+      "Stopped waiting for the image. It is still being made, and Pragma keeps it with this thread when it's done.",
     ]);
     ready = true;
     await expect.poll(cardImages).toEqual([{ name: "a red fox 1.png", model: "test/m", prompt: request.prompt }]);
@@ -260,7 +260,7 @@ describe("makeChatImage", () => {
     const other = { ...request, references: [{ pin: 2, image: "not made here 1.png" }] };
     expect(await refusal(makeChatImage(space, other, undefined, { resolve: () => direct() }))).toEqual([
       400,
-      '@image_2: this chat keeps no image named "not made here 1.png".',
+      '@image_2: this thread keeps no image named "not made here 1.png".',
     ]);
     expect(calls).toEqual([]);
   });

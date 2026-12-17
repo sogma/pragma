@@ -443,7 +443,7 @@ export function wireComposerAttachments(
     if (files.length > 0) return addFiles(files);
     const ours = droppedChatImage(event);
     if (ours) {
-      if (ours.chat !== showing()) return say("An image from another chat goes in once it's saved to a folder.");
+      if (ours.chat !== showing()) return say("An image from another thread goes in once it's saved to a folder.");
       add({ kind: "kept", id: nextId++, name: ours.name, regions: [] });
       return draw();
     }

@@ -24,8 +24,8 @@ export function askedToReadRows(links: readonly string[], attach: (link: string)
   const block = el("div", "chat-asked-links");
   const words =
     links.length === 1
-      ? "The copilot asked to read a link you haven't written in this chat:"
-      : "The copilot asked to read links you haven't written in this chat:";
+      ? "The copilot asked to read a link you haven't written in this thread:"
+      : "The copilot asked to read links you haven't written in this thread:";
   block.append(el("div", "", words));
   for (const link of links) {
     const button = el("button", "flat-button chat-asked-link-attach", "Attach");

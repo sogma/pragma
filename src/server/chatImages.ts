@@ -65,7 +65,7 @@ async function readReferences(
         const image = await readChatPicture(spaceId, chat, reference.image).catch((error: Error) => {
           throw new ChatImageError(`${named}: ${error.message}.`, 400);
         });
-        if (!image) throw new ChatImageError(`${named}: this chat keeps no image named "${reference.image}".`, 400);
+        if (!image) throw new ChatImageError(`${named}: this thread keeps no image named "${reference.image}".`, 400);
         return { ...reference, ...image };
       }
       try {
@@ -173,7 +173,7 @@ export async function makeChatImage(
     } catch (error) {
       if (!signal?.aborted) failed(error, 502);
       throw new ChatImageError(
-        "Stopped waiting for the image. It is still being made, and Pragma keeps it with this chat when it's done.",
+        "Stopped waiting for the image. It is still being made, and Pragma keeps it with this thread when it's done.",
         502,
       );
     }
