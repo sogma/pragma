@@ -271,6 +271,17 @@ function changedLines(before: string, after: string): string[] {
 }
 
 describe("an open canvas", () => {
+  it("lays the Layers heading over the tab's own scroller, which holds the rows and the settings", async () => {
+    const { open, pane } = setup(newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH), BOTH);
+    await open();
+    const [head, body] = [...(pane.layers?.children ?? [])];
+    expect(head.classList.contains("frost-header")).toBe(true);
+    expect(head.querySelector(".canvas-layers-add")).not.toBeNull();
+    expect(body.classList.contains("frost-header-scroller")).toBe(true);
+    expect(body.querySelector(".canvas-layer-list")).not.toBeNull();
+    expect(body.querySelector(".canvas-layer-settings")).not.toBeNull();
+  });
+
   it("draws each layer with its own style, top first, its image as a still under its version", async () => {
     const { open, pane, stage, rows, marks, info, group, deps } = setup(
       newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH),
@@ -862,15 +873,18 @@ describe("groups and blend modes", () => {
   it("selects a layer from its blend and opacity icon, flashing the strip that sets them", async () => {
     const { open, pane, rows } = setup(newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH), BOTH);
     await open();
-    const strip = pane.layers?.querySelector(".canvas-layer-strip");
+    const strip = pane.layers?.querySelector<HTMLElement>(".canvas-layer-strip");
     const rowEls = () => [...(pane.layers?.querySelectorAll<HTMLElement>(".canvas-layer-row") ?? [])];
     rowEls()[1].dispatchEvent(new PointerEvent("pointerdown", { button: 0, bubbles: true }));
     window.dispatchEvent(new PointerEvent("pointerup"));
     expect(strip?.classList.contains("flash")).toBe(false);
+    pane.layers?.querySelector<HTMLButtonElement>(".canvas-layer-settings-head .canvas-section-toggle")?.click();
+    expect(strip?.hidden).toBe(true);
 
     rowEls()[0].querySelector<HTMLButtonElement>(".canvas-layer-opacity")?.click();
     expect(rows()[0][0]).toBe("Top");
     expect(rowEls().map((row) => row.getAttribute("aria-selected"))).toEqual(["true", "false"]);
+    expect(strip?.hidden).toBe(false);
     expect(strip?.querySelector<HTMLInputElement>('input[type="text"][aria-label="Opacity"]')?.value).toBe("80%");
     expect(strip?.classList.contains("flash")).toBe(true);
   });
@@ -948,11 +962,14 @@ describe("groups and blend modes", () => {
     );
   });
 
-  it("keeps Blend and Opacity out of a layer's settings, in the strip above the rows", async () => {
+  it("opens a layer's settings with its Blend and Opacity, before its kind's own fields", async () => {
     const { open, pane, rows } = setup(newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH), BOTH);
     await open();
-    const strip = pane.layers?.querySelector(".canvas-layer-strip");
+    const strip = pane.layers?.querySelector<HTMLElement>(".canvas-layer-strip");
     const settingsBody = pane.layers?.querySelector(".canvas-layer-settings-body");
+    expect(strip?.previousElementSibling?.classList.contains("canvas-layer-settings-head")).toBe(true);
+    expect(strip?.nextElementSibling).toBe(settingsBody);
+    expect(strip?.hidden).toBe(false);
     expect(strip?.querySelector('button.picker[aria-label="Blend mode: Normal"]')).not.toBeNull();
     expect(strip?.querySelector<HTMLInputElement>('input[type="text"][aria-label="Opacity"]')?.value).toBe("80%");
     expect(settingsBody?.querySelector('[aria-label^="Blend mode"], [aria-label="Opacity"]')).toBeNull();
@@ -965,6 +982,17 @@ describe("groups and blend modes", () => {
     window.dispatchEvent(new PointerEvent("pointerup"));
     expect(rows()[1][0]).toBe("Under");
     expect(strip?.querySelector<HTMLInputElement>('input[type="text"][aria-label="Opacity"]')?.value).toBe("100%");
+
+    // It folds with the Layer section, not with the list.
+    const toggle = (part: string) =>
+      pane.layers?.querySelector<HTMLButtonElement>(`${part} .canvas-section-toggle`)?.click();
+    toggle(".canvas-layers-head");
+    expect(strip?.hidden).toBe(false);
+    toggle(".canvas-layers-head");
+    toggle(".canvas-layer-settings-head");
+    expect(strip?.hidden).toBe(true);
+    toggle(".canvas-layer-settings-head");
+    expect(strip?.hidden).toBe(false);
   });
 
   it("folds a group, its layers out of the list through an edit, selecting it if they held the selection", async () => {
@@ -1566,6 +1594,7 @@ describe("canvas settings", () => {
     await open();
     expect(group.showLayers).toHaveBeenCalled();
     expect(heading(pane)).toBe("Canvas");
+    expect(pane.layers?.querySelector<HTMLElement>(".canvas-layer-strip")?.hidden).toBe(true);
     expect(summary(pane)[0]).toEqual(["Size", "1080 × 1350 px · 4:5"]);
     expect(group.reportReadout).toHaveBeenLastCalledWith("0 layers · 1080 × 1350", expect.anything());
     expect(saved()).toBeUndefined();
@@ -3431,6 +3460,20 @@ describe("layer effects", () => {
     expect(saved()).not.toContain("data-stroke");
     expect(saved()).toContain("Top");
     expect(listed(pane)).toEqual([]);
+  });
+
+  it("keeps the layer's Blend and Opacity out of view while one of its effects is selected", async () => {
+    const stroked = { ...TOP, stroke: STROKE };
+    const { open, pane } = setup(newCanvasHtml({ width: 4, height: 4, layers: [stroked, UNDER] }, PATH), BOTH);
+    await open();
+    const strip = pane.layers?.querySelector<HTMLElement>(".canvas-layer-strip");
+    pressRow(pane, 0);
+    expect(strip?.hidden).toBe(false);
+    pressEffect(pane, "Stroke");
+    expect(heading(pane)).toBe("Stroke");
+    expect(strip?.hidden).toBe(true);
+    pressRow(pane, 0);
+    expect(strip?.hidden).toBe(false);
   });
 
   it("folds a layer's effects from its fx, and steps through them with the arrow keys", async () => {

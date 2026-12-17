@@ -53,6 +53,25 @@
   padding: 8px;
 }
 
+/* The Layers tab gives its whole box to the pane's layers, which scroll
+   under their own heading (canvas-layers.css). */
+#inspector-layers {
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+}
+
+#inspector-layers > .inspector-empty {
+  padding: 10px;
+}
+
+#inspector-layers-slot {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
 /* The Info tab's text sits a step below the interface's base size; the
    Properties tab's rows are set to match it (properties.css). */
 #inspector-info {

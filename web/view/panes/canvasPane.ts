@@ -108,6 +108,7 @@ import { createEditHistory, type EditStep } from "../../lib/editHistory.ts";
 import { FILE_CHIP_MENU, openChipMenu } from "../../lib/fileChip.ts";
 import { flash } from "../../lib/flash.ts";
 import { type FontMenu, fontMenuItems, type InstalledFonts } from "../../lib/fontPicker.ts";
+import { createFrostHeader } from "../../lib/frostHeader.ts";
 import { attachEditInputHandlers } from "../../lib/inlineEdit.ts";
 import { createLutStage, drawsLutFiles, type LutDraw } from "../../lib/lutStage.ts";
 import { createNumberBox, type NumberBoxOptions } from "../../lib/numberBox.ts";
@@ -2134,13 +2135,14 @@ export function createCanvasPane(
     const at = selected && selectedLayer() ? selected : [0];
     commit(insertAt(layers, at, { kind: "adjustment", name: freeName(label), opacity: 1, ...look }));
     select(at);
-    if (look.filter === "levels" || look.filter === "curves" || look.filter === "solid-color") revealAdjustment();
+    if (look.filter === "levels" || look.filter === "curves" || look.filter === "solid-color") revealSettings();
   }
 
-  function revealAdjustment(): void {
+  // Opens the settings and brings `part` of them into view.
+  function revealSettings(part: HTMLElement = settings): void {
     sections.settings = true;
     applySections();
-    settings.scrollIntoView?.({ block: "nearest" });
+    part.scrollIntoView?.({ block: "nearest" });
   }
 
   function addImage(anchor: HTMLElement = addButton): void {
@@ -2151,7 +2153,9 @@ export function createCanvasPane(
   // ---- The Layers tab ----
 
   const layersPart = el("div", "canvas-layers");
-  const head = el("div", "canvas-layers-head");
+  const layersBody = el("div", "canvas-layers-body");
+  layersPart.append(layersBody);
+  const head = createFrostHeader(layersBody, "canvas-layers-head");
   const listToggle = sectionToggle("Layers", "list");
   const addButton = iconButton("canvas-layers-add", "Add a layer", "Add a layer");
   addButton.setAttribute("aria-haspopup", "menu");
@@ -2163,8 +2167,8 @@ export function createCanvasPane(
   fxAddButton.setAttribute("aria-haspopup", "menu");
   fxAddButton.textContent = "fx";
   head.append(listToggle, adjustAddButton, fxAddButton, addButton);
-  // The selected layer's Blend and Opacity, above the rows, whatever its
-  // kind; the settings below hold only what its kind has.
+  // The selected layer's Blend and Opacity, whatever its kind, open its
+  // settings; the fields after them are what its kind has.
   const strip = el("div", "canvas-layer-strip");
   const blendSlot = el("div", "canvas-strip-blend");
   const opacityField = createSliderField({
@@ -2195,8 +2199,8 @@ export function createCanvasPane(
   removeEffectButton.addEventListener("click", removePart);
   settingsHead.append(settingsToggle, removeEffectButton);
   const settingsBody = el("div", "canvas-layer-settings-body");
-  settings.append(settingsHead, settingsBody);
-  layersPart.append(head, strip, listWrap, settings);
+  settings.append(settingsHead, strip, settingsBody);
+  layersBody.append(listWrap, settings);
 
   function sectionToggle(label: string, which: keyof typeof sections): HTMLButtonElement {
     const toggle = el("button", "canvas-section-toggle");
@@ -2209,11 +2213,14 @@ export function createCanvasPane(
     return toggle;
   }
 
+  // Whether the selection is a layer itself (drawStrip).
+  let stripShown = false;
+
   function applySections(): void {
     listToggle.setAttribute("aria-expanded", String(sections.list));
     settingsToggle.setAttribute("aria-expanded", String(sections.settings));
     listWrap.hidden = !sections.list;
-    strip.hidden = !sections.list;
+    strip.hidden = !(stripShown && sections.settings);
     settingsBody.hidden = !sections.settings;
   }
   applySections();
@@ -2274,7 +2281,7 @@ export function createCanvasPane(
         selectedPart = { at: target.at, part };
         changeLayer(target.at, { adjustments });
         select(target.at, part);
-        if (kind === "levels" || kind === "solid-color") revealAdjustment();
+        if (kind === "levels" || kind === "solid-color") revealSettings();
       }, has),
     });
   });
@@ -2339,7 +2346,7 @@ export function createCanvasPane(
 
   // A row's blend mode and opacity show as one icon, only while either is
   // off its default; its tooltip names which. A click selects the layer and
-  // flashes the strip that sets both.
+  // brings in the strip that sets both, flashing it.
   function opacityMark(at: LayerPath, layer: CanvasLayer): HTMLElement[] {
     const text = [
       layer.blend && layer.blend !== "normal" ? `Blend mode: ${blendName(layer.blend)}` : "",
@@ -2352,6 +2359,7 @@ export function createCanvasPane(
     mark.append(el("span", "canvas-layer-opacity-glyph"));
     mark.addEventListener("click", () => {
       select(at);
+      revealSettings(strip);
       flash(strip);
     });
     return [mark];
@@ -3014,8 +3022,12 @@ export function createCanvasPane(
     cancel: () => drawStage(),
   });
 
+  // Blend and Opacity are the layer's own: not the canvas's, nor shown while
+  // one of its effects or adjustments is selected.
   function drawStrip(): void {
     const layer = selectedLayer();
+    stripShown = !!layer && !showingCanvas && !currentEffect() && currentAdjust() === undefined;
+    applySections();
     blendSlot.replaceChildren(blendPicker(layer && selected, layer));
     opacityField.setDisabled(!layer || !canEdit());
     opacityField.show(layer ? layer.opacity * 100 : undefined);

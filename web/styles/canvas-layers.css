@@ -1,9 +1,29 @@
 /* A canvas's Layers tab (web/view/panes/canvasPane.ts): the headings that
-   fold what they head, the strip of Blend and Opacity, and the list of
-   layers. */
+   fold what they head, the list of layers, and the strip of Blend and
+   Opacity that opens the selected layer's settings. */
+
+/* The tab scrolls under its heading, which lies over it as the chat's does
+   (frost-header.css). A stacking context of its own, as the chat is, so
+   the heading stays under the resize strip at the column's edge
+   (assistant.css). */
 .canvas-layers {
+  --frost-header-height: 38px;
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
+  isolation: isolate;
+}
+
+/* The gutter stays while the list is short, and the heading's end padding
+   is the panel's plus the bar's 8px (scrollbars.css), so + sits over the
+   rows' eyes whether or not the bar shows. */
+.canvas-layers-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  padding: var(--frost-header-height) 10px 10px;
 }
 
 .canvas-layers-head,
@@ -12,6 +32,11 @@
   align-items: center;
   gap: 2px;
   padding: 0 0 4px;
+}
+
+.canvas-layers-head {
+  height: var(--frost-header-height);
+  padding: 10px 18px 4px 10px;
 }
 
 .canvas-section-toggle {
@@ -64,7 +89,6 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 2px 0 8px;
 }
 
 .canvas-strip-blend {
