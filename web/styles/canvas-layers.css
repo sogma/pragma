@@ -176,6 +176,10 @@
   mask: var(--icon-folder) center / contain no-repeat;
 }
 
+.canvas-layer-row[aria-expanded="true"] .canvas-layer-group-glyph {
+  mask-image: var(--icon-folder-open);
+}
+
 .canvas-layer-thumb:is(.adjustment, .text) .canvas-layer-thumb-canvas {
   background: var(--bg-primary);
 }
