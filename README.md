@@ -40,7 +40,7 @@ Pragma lets a team standardize how its work gets done. Flows, Classes, and Table
 
 Download the Mac disk image, Windows installer, or Linux AppImage from the [latest release](https://github.com/sogma/pragma/releases/latest).
 
-On Windows, right-click the installer and open **Properties → Digital Signatures** to check the publisher before installing.
+On Windows, right-click the installer and open **Properties → Digital Signatures** to check that the signer is SGM DevNet LLC before installing.
 
 ### From npm
 
