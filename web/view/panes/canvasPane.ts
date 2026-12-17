@@ -105,6 +105,7 @@ import {
 } from "../../lib/picker.ts";
 import { createSegmented, type SegmentedOption } from "../../lib/segmented.ts";
 import { createSliderField } from "../../lib/sliderField.ts";
+import { type ContentBox, createStageScrollbars } from "../../lib/stageScrollbars.ts";
 import { lookLabel } from "../../lib/videoLut.ts";
 import { createZoomControls } from "../../lib/zoomControls.ts";
 import { exportCanvasPng, type LeftOutLayer } from "../../services/canvasExport.ts";
@@ -643,7 +644,12 @@ export function createCanvasPane(
   previewButton.addEventListener("click", () => setPixelPreview(!pixelPreview));
   const zoom = createZoomControls({ min: 0.05, max: MAX_ZOOM, logarithmic: true });
   zoom.element.prepend(previewButton, el("span", "floating-toolbar-line"));
-  element.append(sheet, filters, stage, hint, notice, zoom.element);
+  const scrollbars = createStageScrollbars({
+    stage,
+    corner: zoom.element,
+    panTo: (next, duration) => void panZoom.setViewport(next, duration ? { duration } : undefined),
+  });
+  element.append(sheet, filters, stage, hint, notice, ...scrollbars.elements, zoom.element);
 
   let view = { x: 0, y: 0, zoom: 1 };
   // A LUT file's look is drawn again at a new zoom once it settles, not at
@@ -665,6 +671,7 @@ export function createCanvasPane(
     moveDotGrid(element, next);
     box.classList.toggle("canvas-box-pixels", next.zoom >= 2);
     zoom.show(next.zoom);
+    scrollbars.show(next);
   }
   const panZoom = createPanZoom({
     domNode: stage,
@@ -1115,20 +1122,42 @@ export function createCanvasPane(
     return new DOMRect(left, top, right - left, bottom - top);
   }
 
+  // What the scrollbars scroll over: what the stage draws. A fixed canvas
+  // crops its layers at its edge, so a layer past it counts only by the
+  // selection's outline, which shows there; an infinite canvas already
+  // spans its layers, and a dragged one is the selection.
+  function contentBox(selection: DOMRect | undefined): ContentBox | undefined {
+    if (!parsed) return undefined;
+    const { width, height } = canvasSize();
+    const rects = [...(width && height ? [new DOMRect(0, 0, width, height)] : []), ...(selection ? [selection] : [])];
+    if (!rects.length) return undefined;
+    return {
+      left: Math.min(...rects.map((rect) => rect.left)),
+      top: Math.min(...rects.map((rect) => rect.top)),
+      right: Math.max(...rects.map((rect) => rect.right)),
+      bottom: Math.max(...rects.map((rect) => rect.bottom)),
+    };
+  }
+
   // A single layer's outline turns with it so each handle stays at its
   // own corner, even as the corner moves to the other side of the box.
+  // The scrollbars are measured at each of its draws: a restage, an
+  // image's size arriving, a step of a drag.
   function drawSelection(preview?: PlacedLayer): void {
     const layer = preview ?? (selected && layerAtPath(staged, selected));
     const shown = selected && layer && drawnSelection(layer);
     let rect: DOMRect | undefined;
+    let reach: DOMRect | undefined;
     if (shown && selected && isPlaced(layer)) {
       const size = sizeOf(layer, selected);
       if (size) {
         const offset = offsetOf(layer, size);
         rect = new DOMRect(layer.x + offset.x, layer.y + offset.y, size.width, size.height);
-        if (dragging && preview) reachOver(extent(layer, size));
+        reach = DOMRect.fromRect(extent(layer, size));
+        if (dragging && preview) reachOver(reach);
       }
-    } else if (shown && selected && layer?.kind === "group") rect = boundsOf(layer, selected);
+    } else if (shown && selected && layer?.kind === "group") reach = rect = boundsOf(layer, selected);
+    scrollbars.setContent(contentBox(reach));
     outline.hidden = !rect;
     if (!rect) return;
     const scalable = isPlaced(layer) && canEdit();
@@ -3872,6 +3901,7 @@ export function createCanvasPane(
       resizes.disconnect();
       panZoom.destroy();
       zoom.dispose();
+      scrollbars.dispose();
       opacityField.dispose();
       textPanel?.dispose();
       effectPanel?.fields.dispose();

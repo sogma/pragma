@@ -526,6 +526,54 @@ test("selects no layer from empty stage, deletes the one clicked with Delete, an
   await expect.poll(text, { timeout: 10_000 }).not.toContain('data-name="Dot"');
 });
 
+test("shows scrollbars while what the stage draws reaches past the view, and pans by their thumbs", async ({
+  page,
+  request,
+}) => {
+  const root = await spaceRoot(request);
+  const folder = `canvas-${Date.now()}`;
+  left = { folder };
+  const canvasPath = `${folder}/scrolled.canvas.html`;
+  await put(root, `${folder}/warm.png`, await solid("#cc6633", 40, 30));
+  await put(root, `${folder}/cool.png`, await solid("#3366cc", 20, 20));
+  const layers: CanvasLayer[] = [
+    { name: "Far", src: "cool.png", x: 200, y: 150, opacity: 1 },
+    { name: "Warm", src: "warm.png", x: 0, y: 0, opacity: 1 },
+  ];
+  await put(root, canvasPath, newCanvasHtml({ width: 40, height: 30, layers }, canvasPath));
+  await page.goto("/");
+  await noteTabs(page);
+  await inEditor(page, canvasPath, [[0.5, 0.5]]);
+  const overflowing = page.locator(".editor-canvas .stage-scrollbar.is-overflowing");
+  const stage = await page.locator(".editor-canvas .canvas-stage").boundingBox();
+  if (!stage) throw new Error("no stage");
+
+  // The canvas crops Far, but its outline shows past the edge while selected.
+  await expect(overflowing).toHaveCount(2);
+  await page.mouse.click(stage.x + 8, stage.y + 8);
+  await expect(page.locator(".editor-canvas .canvas-selection")).toBeHidden();
+  await expect(overflowing).toHaveCount(0);
+
+  await page.mouse.move(stage.x + stage.width / 2, stage.y + stage.height / 2);
+  for (let step = 0; step < 6; step++) await page.mouse.wheel(0, -400);
+  await expect(overflowing).toHaveCount(2);
+  const panned = () =>
+    page
+      .locator(".editor-canvas .canvas-viewport")
+      .evaluate((node) => new DOMMatrix(getComputedStyle(node).transform).e);
+  const before = await panned();
+  const thumb = page.locator(".editor-canvas .stage-scrollbar-x .stage-scrollbar-thumb");
+  const from = await thumb.boundingBox();
+  if (!from) throw new Error("no thumb");
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(from.x + from.width / 2 + 40, from.y + from.height / 2, { steps: 4 });
+  await page.mouse.up();
+  await expect.poll(panned).toBeLessThan(before);
+  expect((await thumb.boundingBox())?.x).toBeCloseTo(from.x + 40, 0);
+  await expect(page.locator(".editor-canvas .canvas-selection")).toBeHidden();
+});
+
 // Every blend mode, a cell each, over one warm backdrop, then Multiply at
 // half opacity, then the nested fixture: a Multiply layer in a group that
 // passes through, is isolated, and is isolated at half opacity.

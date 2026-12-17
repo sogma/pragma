@@ -1,0 +1,56 @@
+/* A panned and zoomed view's scrollbars (stageScrollbars.ts), drawn to match
+   every other scrollbar (scrollbars.css): 8px, faint at rest, full while the
+   pointer is over the view. The fade comes from the view's own hover, so
+   both the bar and the thumb inherit it rather than taking their own; a
+   transition of their own would lag behind the view's at every frame. */
+.stage-scrollbar,
+.stage-scrollbar-thumb {
+  --scrollbar-thumb-mix: inherit;
+  transition: none;
+}
+
+.stage-scrollbar {
+  position: absolute;
+  z-index: var(--z-pane-toolbar);
+}
+
+/* Hidden by visibility, not `hidden`: a bar keeps its size while out of
+   view, and that size decides when it shows. */
+.stage-scrollbar:not(.is-overflowing) {
+  visibility: hidden;
+}
+
+.stage-scrollbar-x {
+  left: 2px;
+  right: 2px;
+  bottom: 2px;
+  height: 8px;
+}
+
+.stage-scrollbar-y {
+  top: 2px;
+  right: 2px;
+  bottom: 2px;
+  width: 8px;
+}
+
+.stage-scrollbar-thumb {
+  position: absolute;
+  left: 0;
+  top: 0;
+  border-radius: var(--pill-radius);
+  background: color-mix(in srgb, var(--border-input) var(--scrollbar-thumb-mix), transparent);
+}
+
+.stage-scrollbar-x .stage-scrollbar-thumb {
+  height: 100%;
+}
+
+.stage-scrollbar-y .stage-scrollbar-thumb {
+  width: 100%;
+}
+
+/* A dragged thumb stays full though the pointer leaves the view. */
+.stage-scrollbar-thumb.is-dragging {
+  --scrollbar-thumb-mix: 100%;
+}

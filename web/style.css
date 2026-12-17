@@ -50,6 +50,7 @@
 @import "./styles/slider-field.css" layer(components);
 @import "./styles/number-box.css" layer(components);
 @import "./styles/zoom-controls.css" layer(components);
+@import "./styles/stage-scrollbars.css" layer(components);
 @import "./styles/edit-proposal.css" layer(components);
 @import "./styles/find-card.css" layer(components);
 @import "./styles/page-card.css" layer(components);
