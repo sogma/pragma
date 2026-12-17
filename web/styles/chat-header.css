@@ -13,6 +13,19 @@
   padding: 0 6px 0 8px;
 }
 
+/* A thread shown from the Threads view flashes the header. The frost lies
+   over the header's own background, so it takes the flash too, held solid
+   while it lasts. The buttons and the separator set their own colors, so
+   they take the flash's, or stay light on its yellow in the dark themes. */
+.chat-header.flash::before {
+  opacity: 1;
+  animation: inherit;
+}
+
+.chat-header.flash :is(.chat-title-separator, .chat-list, .chat-new) {
+  color: inherit;
+}
+
 /* The scope's own margin, not the buttons', takes the free space while the
    chat has no title, so the buttons sit at the right. */
 .chat-scope {

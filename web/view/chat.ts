@@ -47,6 +47,7 @@ import { timeSince } from "../lib/dateText.ts";
 import { addCodeBlockCopyButtons, buildCopyButton, el, iconButton, must, setEntryIcon } from "../lib/dom.ts";
 import { embeddedImageLead } from "../lib/embeddedImageMenu.ts";
 import { openChipMenu } from "../lib/fileChip.ts";
+import { flash } from "../lib/flash.ts";
 import { createFrostHeader } from "../lib/frostHeader.ts";
 import { createInlineError } from "../lib/inlineError.ts";
 import { labeledPaths } from "../lib/labeledPaths.ts";
@@ -1168,16 +1169,17 @@ export function wireChat(deps: ChatDeps): Chat {
   });
 
   // A chat shown from outside the assistant, as the Threads view shows one,
-  // must be seen.
+  // must be seen: brought up, and its header flashed once it shows there.
   function bringUp(): void {
     if (assistantHidden.get()) void deps.commands.run("assistant.toggle", deps.commandContext());
   }
 
   return {
     follow,
-    open: (chat) => {
+    open: async (chat) => {
       bringUp();
-      return openKept(chat);
+      await openKept(chat);
+      if (showing.chat === chat.id) flash(header);
     },
     start: (scope) => {
       bringUp();

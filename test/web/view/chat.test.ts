@@ -1133,9 +1133,12 @@ describe("a chat per scope", () => {
     await vi.waitFor(() => expect(list.get().started).toEqual([]));
     expect(list.get().chats.map(({ id }) => id)).toEqual([other.id, sentFrom]);
 
+    document.querySelector(".chat-header")?.classList.remove("flash");
     await chat.open({ id: sentFrom, scope: "projects/a" });
     expect(transcript()).toEqual(["about a", "Noted."]);
     expect(list.get().unread.size).toBe(0);
+    // Shown from outside the assistant, so its header flashes.
+    expect(document.querySelector(".chat-header")?.classList.contains("flash")).toBe(true);
   });
 
   it("starts a chat in the context the Threads view names, held there as the tabs move", async () => {
