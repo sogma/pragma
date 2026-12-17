@@ -57,9 +57,9 @@ function buildToolbar() {
   flowRun.hidden = true;
   flowRun.innerHTML = `${PLAY_ICON}<span>Run</span>`;
 
-  // A Flow's main view switch, where a note's reading toggle sits, and like
-  // it: the icon names where a click goes, the tiles from the graph and the
-  // graph's glyph from App mode, and aria-pressed marks App mode.
+  // A Flow's main view switch, where a note's reading toggle sits. The icon
+  // names where a click goes, the tiles from the graph and the graph's glyph
+  // from App mode, and aria-pressed marks App mode.
   const appModeToggle = iconButton("editor-toolbar-app-toggle", "Switch to App mode");
   appModeToggle.setAttribute("aria-pressed", "false");
   appModeToggle.hidden = true;
@@ -210,7 +210,7 @@ export function createEditorChrome(deps: EditorChromeDeps): EditorChrome {
   // Also drawn on activation: a group restored in reading view never ran
   // setMode, and its toggle would show editing.
   function drawReadingToggle(): void {
-    elements.readingToggle.draw(deps.readingView());
+    elements.readingToggle.draw(isReadingView());
   }
 
   function currentMode(): EditorMode {
@@ -259,7 +259,8 @@ export function createEditorChrome(deps: EditorChromeDeps): EditorChrome {
       deps.titleBar.hide();
       const chrome = panes.get(tab.kind)?.chrome ?? NO_CHROME;
       elements.box.hidden = !chrome.toolbar;
-      elements.readingToggle.element.hidden = !chrome.readingView || isReadOnlyTab(tab);
+      elements.readingToggle.element.hidden = !chrome.readingView;
+      elements.readingToggle.element.disabled = isReadOnlyTab(tab);
       drawReadingToggle();
       // Run alone is live state, not static per kind (App mode hides it), so
       // the pane that declares it shows it on render; the chrome only ever
@@ -373,7 +374,7 @@ export function registerEditorChromeCommands(deps: EditorChromeCommandDeps): voi
     panes.get(context.tab.kind)?.chrome.actions.includes(action) ?? false;
   commands.register({
     id: "editor.toggleReadingView",
-    label: "Reading view",
+    label: "Editing",
     when: (context) => (panes.get(context.tab.kind)?.chrome.readingView ?? false) && !isReadOnlyTab(context.tab),
     run: (context) => {
       if (!context.pane?.toggleOwnReading?.()) deps.focused().toggleReadingView();
@@ -569,7 +570,7 @@ export function registerEditorChromeCommands(deps: EditorChromeCommandDeps): voi
   // The toolbar menu's commands, named for a list that has no toolbar
   // beside it to say which document they act on.
   menus.register(COMMAND_PALETTE, [
-    { command: "editor.toggleReadingView", label: "Toggle reading view" },
+    { command: "editor.toggleReadingView", label: "Toggle editing" },
     { command: "editor.toggleSourceMode", label: "Toggle Source mode" },
     { command: "editor.toggleFormat", label: "Toggle Format" },
     ...[...formatActions.values()].map((action) => ({

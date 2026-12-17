@@ -205,6 +205,14 @@
   color: var(--media-hud-fg);
 }
 
+/* Pressed while editing, the switch keeps controls.css's accent over the
+   bar's colours and their hover: a bar-coloured pencil on the pale fill
+   all but vanishes. */
+.row-card-facts > .reading-toggle[aria-pressed="true"] {
+  background: var(--color-accent-bg);
+  color: var(--color-accent);
+}
+
 /* Arranging on the shared grid (tile-grid.css): the copy following the
    pointer is a small card of its own, since a tile has no fill. A tile's
    edge, grip and drop bar are both card designers' (card-design.css). */

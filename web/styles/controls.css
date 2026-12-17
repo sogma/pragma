@@ -142,19 +142,21 @@
   cursor: default;
 }
 
-/* The switch between reading view and editing (lib/readingToggle.ts). Its
-   icon names where a click goes, not the mode you are in: a book while
-   editing, a pencil in reading view. No fill marks reading view: beside an
-   icon naming the other mode, it reads as a hover that never cleared. */
+/* The switch between reading view and editing (lib/readingToggle.ts): one
+   pencil in both modes, filled while editing. */
 .reading-toggle-icon {
   width: 16px;
   height: 16px;
   background-color: currentColor;
-  mask: var(--icon-book-open) center / contain no-repeat;
+  mask: var(--icon-pencil) center / contain no-repeat;
 }
 
-.reading-toggle[aria-pressed="true"] > .reading-toggle-icon {
-  mask-image: var(--icon-pencil);
+/* Named with :hover too, so the fill shows under the pointer right after a
+   click: .icon-button's hover rule above outweighs the bare selector. */
+.reading-toggle[aria-pressed="true"],
+.reading-toggle[aria-pressed="true"]:hover {
+  background: var(--color-accent-bg);
+  color: var(--color-accent);
 }
 
 /* A labelled button with no box until pointed at: a Class's Filter, the

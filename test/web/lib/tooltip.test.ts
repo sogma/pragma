@@ -260,15 +260,15 @@ describe("installTooltips", () => {
   it("follows a change to an icon button's name, and doesn't describe it with its own name", async () => {
     const button = document.createElement("button");
     button.className = "icon-button";
-    button.setAttribute("aria-label", "Switch to reading view");
+    button.setAttribute("aria-label", "Switch to App mode");
     document.body.append(button);
 
     over(button);
     vi.advanceTimersByTime(TOOLTIP_DELAY_MS);
     expect(button.hasAttribute("aria-describedby")).toBe(false);
-    button.setAttribute("aria-label", "Switch to editing");
+    button.setAttribute("aria-label", "Switch to Graph mode");
     await Promise.resolve();
-    expect(shown()).toBe("Switch to editing");
+    expect(shown()).toBe("Switch to Graph mode");
   });
 
   it("shows at once on keyboard focus, and not for a click's focus", () => {

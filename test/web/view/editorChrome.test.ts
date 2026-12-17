@@ -186,7 +186,7 @@ describe("editorChrome modes", () => {
     pick("Design mode");
     expect(pane.designing).toBe(true);
     expect(chrome.isReadingView()).toBe(false);
-    expect(readingToggle.getAttribute("aria-pressed")).toBe("false");
+    expect(readingToggle.getAttribute("aria-pressed")).toBe("true");
     expect(toolbar().map((entry) => [entry.label, entry.checked])).toEqual([["Design mode", true]]);
     expect(pane.refresh).toHaveBeenCalled();
 
@@ -238,11 +238,14 @@ describe("editorChrome modes", () => {
     expect(chrome.isReadingView()).toBe(true);
   });
 
-  it("draws the toggle pressed for a group already in reading view", () => {
+  it("names the toggle Editing and draws it unpressed for a group already in reading view", () => {
     const { chrome, readingToggle } = setup(note, true);
     expect(chrome.isReadingView()).toBe(true);
+    expect(readingToggle.getAttribute("aria-pressed")).toBe("false");
+    expect(readingToggle.getAttribute("aria-label")).toBe("Editing");
+    readingToggle.click();
     expect(readingToggle.getAttribute("aria-pressed")).toBe("true");
-    expect(readingToggle.getAttribute("aria-label")).toBe("Switch to editing");
+    expect(readingToggle.getAttribute("aria-label")).toBe("Editing");
   });
 
   // The menu never repeats a toolbar control, and Read and Edit are the
@@ -313,12 +316,14 @@ describe("editorChrome modes", () => {
 
   // Shown disabled rather than hidden, so the menu says why the shape is
   // fixed; the palette lists only commands that run, so it drops Design.
-  it("a read-only library tab is pinned to reading view, with Design shown disabled", () => {
+  it("a read-only library tab is pinned to reading view, with Editing and Design shown disabled", () => {
     const tab: Tab = { kind: "table", path: "lib:pool/pool.table.html" };
     setLibraryPermissions([library("pool", "read-only")]);
     const readOnly = setup(tab);
     expect(readOnly.chrome.isReadingView()).toBe(true);
-    expect(readOnly.readingToggle.hidden).toBe(true);
+    expect(readOnly.readingToggle.hidden).toBe(false);
+    expect(readOnly.readingToggle.disabled).toBe(true);
+    expect(readOnly.readingToggle.getAttribute("aria-pressed")).toBe("false");
     expect(readOnly.item("Design mode")).toMatchObject({ checked: false, disabled: true });
     expect(readOnly.palette()).not.toContain("Toggle Design mode");
 

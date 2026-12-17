@@ -619,9 +619,10 @@ describe("a row's card", () => {
     open(pane, 1);
     const toggle = () => pane.element.querySelector(".row-card-reading") as HTMLButtonElement;
     expect(field(pane, "Take")).toBeNull();
-    expect(toggle().getAttribute("aria-pressed")).toBe("true");
+    expect(toggle().getAttribute("aria-pressed")).toBe("false");
 
     toggle().click();
+    expect(toggle().getAttribute("aria-pressed")).toBe("true");
     expect(field(pane, "Take").value).toBe("close");
     expect(pane.element.querySelector(".editor-table tbody .is-settable")).toBeNull();
     expect(pane.toggleOwnReading?.()).toBe(true);

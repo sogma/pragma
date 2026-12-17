@@ -357,14 +357,14 @@ describe("editor area", () => {
     }
     const pressed = () =>
       columns().map((column) => column.querySelector(".editor-toolbar-reading-toggle")?.getAttribute("aria-pressed"));
-    expect(pressed()).toEqual(["true", "true"]);
+    expect(pressed()).toEqual(["false", "false"]);
 
     area.propose(
       { path: "a.md", before: files["a.md"].content, newContent: "# Title\n\nalpha two\n", revision: "r" },
       vi.fn(),
     );
 
-    expect(pressed()).toEqual(["false", "true"]);
+    expect(pressed()).toEqual(["true", "false"]);
     expect(columns()[0].querySelector(".edit-proposal-controls:not([hidden])")).not.toBeNull();
   });
 
@@ -387,7 +387,7 @@ describe("editor area", () => {
     );
     await tabs.openEntry("b.md");
 
-    expect(document.querySelector(".editor-toolbar-reading-toggle")?.getAttribute("aria-pressed")).toBe("true");
+    expect(document.querySelector(".editor-toolbar-reading-toggle")?.getAttribute("aria-pressed")).toBe("false");
     expect(area.focusedDocumentPane()?.view.state.readOnly).toBe(true);
   });
 
@@ -1321,11 +1321,11 @@ describe("editor area", () => {
     const context = { tab: workspace.activeTab(), pane: area.focusedPane() };
     const toggle = document.querySelector(".editor-toolbar-reading-toggle");
     await commands.run("editor.toggleReadingView", context);
-    expect(toggle?.getAttribute("aria-pressed")).toBe("true");
+    expect(toggle?.getAttribute("aria-pressed")).toBe("false");
 
     const reveal = vi.spyOn(area.focusedDocumentPane() as DocumentPane, "revealMention");
     await commands.run("editor.showInEditor", context, { file: "b.md" });
-    expect(toggle?.getAttribute("aria-pressed")).toBe("false");
+    expect(toggle?.getAttribute("aria-pressed")).toBe("true");
     expect(reveal).toHaveBeenCalledWith("b.md");
   });
 
@@ -1342,12 +1342,12 @@ describe("editor area", () => {
     ]);
     const toggle = document.querySelector(".editor-toolbar-reading-toggle");
     await commands.run("editor.toggleReadingView", context);
-    expect(toggle?.getAttribute("aria-pressed")).toBe("true");
+    expect(toggle?.getAttribute("aria-pressed")).toBe("false");
 
     const reveal = vi.spyOn(area.focusedDocumentPane() as DocumentPane, "revealMention");
     await commands.run("editor.showLinkingMention", context, linking);
     expect(workspace.activeTab()).toMatchObject({ path: "b.md" });
-    expect(toggle?.getAttribute("aria-pressed")).toBe("false");
+    expect(toggle?.getAttribute("aria-pressed")).toBe("true");
     expect(reveal).toHaveBeenCalledWith("a.md");
   });
 

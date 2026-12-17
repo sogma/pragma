@@ -142,8 +142,8 @@ function barMenus(deps: MenuBarDeps, spaces: () => RecentSpaces): BarMenu[] {
       rows: [
         {
           command: "editor.toggleReadingView",
-          label: "Reading View",
-          checked: () => workspace.focusedGroup().readingView,
+          label: "Editing",
+          checked: () => !workspace.focusedGroup().readingView,
           group: "mode",
         },
         {

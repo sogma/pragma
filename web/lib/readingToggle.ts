@@ -1,6 +1,8 @@
 // The switch between reading view and editing: the editor toolbar's, and
-// the one a row's card shows for itself alone. Its looks are controls.css's;
-// a caller adds its own class for where it sits.
+// the one a row's card shows for itself alone. It is named for editing and
+// pressed while editing, as reading is always there and editing only where
+// the file can change. Its looks are controls.css's; a caller adds its own
+// class for where it sits.
 import { iconButton } from "./dom.ts";
 
 export interface ReadingToggle {
@@ -10,13 +12,12 @@ export interface ReadingToggle {
 }
 
 export function createReadingToggle(className: string): ReadingToggle {
-  const element = iconButton(`reading-toggle ${className}`, "");
+  const element = iconButton(`reading-toggle ${className}`, "Editing");
   const icon = document.createElement("span");
   icon.className = "reading-toggle-icon";
   element.append(icon);
   function draw(reading: boolean): void {
-    element.setAttribute("aria-pressed", String(reading));
-    element.setAttribute("aria-label", reading ? "Switch to editing" : "Switch to reading view");
+    element.setAttribute("aria-pressed", String(!reading));
   }
   draw(false);
   return { element, draw };

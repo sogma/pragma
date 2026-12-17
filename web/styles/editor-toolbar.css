@@ -90,9 +90,9 @@
   display: contents;
 }
 
-/* As the reading view switch (controls.css), a Flow's icon names where a
-   click goes, the tiles on the graph and the graph's glyph in App mode, and
-   no fill marks App mode. */
+/* A Flow's icon names where a click goes, the tiles on the graph and the
+   graph's glyph in App mode, so no fill marks App mode: beside an icon
+   naming the other mode, it reads as a hover that never cleared. */
 .editor-toolbar-toggle-icon {
   width: 16px;
   height: 16px;

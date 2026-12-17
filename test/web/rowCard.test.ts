@@ -341,12 +341,12 @@ describe("createRowCard", () => {
       "row-card-more",
     ]);
     const toggle = () => document.querySelector(".row-card-reading") as HTMLButtonElement;
-    expect(toggle().getAttribute("aria-label")).toBe("Switch to editing");
-    expect(toggle().getAttribute("aria-pressed")).toBe("true");
+    expect(toggle().getAttribute("aria-label")).toBe("Editing");
+    expect(toggle().getAttribute("aria-pressed")).toBe("false");
     expect(deps.cell).toHaveBeenLastCalledWith(FIELDS[3], 0, { multiline: false, reading: true });
 
     toggle().click();
-    expect(toggle().getAttribute("aria-label")).toBe("Switch to reading view");
+    expect(toggle().getAttribute("aria-pressed")).toBe("true");
     expect(deps.cell).toHaveBeenLastCalledWith(FIELDS[3], 0, { multiline: false, reading: false });
     expect(deps.switched).toHaveBeenLastCalledWith(false);
     key(host, "ArrowRight");
