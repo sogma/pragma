@@ -85,7 +85,7 @@
 .canvas-selection {
   position: absolute;
   pointer-events: none;
-  outline: calc(1px / var(--canvas-zoom, 1)) solid var(--color-accent);
+  outline: calc(1px / var(--canvas-zoom, 1)) solid var(--canvas-handle-line);
 }
 
 /* The same size on screen at any zoom, so a handle stays easy to catch. */
@@ -94,8 +94,8 @@
   box-sizing: border-box;
   width: calc(8px / var(--canvas-zoom, 1));
   height: calc(8px / var(--canvas-zoom, 1));
-  border: calc(1px / var(--canvas-zoom, 1)) solid var(--color-accent);
-  background: var(--bg-primary);
+  border: calc(1px / var(--canvas-zoom, 1)) solid var(--canvas-handle-line);
+  background: var(--canvas-handle-bg);
   transform: translate(-50%, -50%);
   pointer-events: auto;
 }
