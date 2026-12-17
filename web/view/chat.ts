@@ -41,14 +41,7 @@ import {
 import { type ChatScreen, chatScopeFor } from "../core/chatContext.ts";
 import { ensureLibraryPermissions, libraryRowOf, onLibraryRows } from "../core/libraries.ts";
 import { type ChatImageRef, folderTitle, linkedEntry, pathTitle } from "../core/paths.ts";
-import {
-  entryIconAt,
-  listedAsNoScope,
-  pathNames,
-  readingResolvers,
-  readingResolversIn,
-  rootIconAt,
-} from "../core/spaceTree.ts";
+import { listedAsNoScope, pathNames, readingResolvers, readingResolversIn } from "../core/spaceTree.ts";
 import { shortWhen } from "../lib/dateText.ts";
 import { addCodeBlockCopyButtons, buildCopyButton, el, iconButton, must, setEntryIcon } from "../lib/dom.ts";
 import { embeddedImageLead } from "../lib/embeddedImageMenu.ts";
@@ -74,11 +67,13 @@ import {
   wireComposerAttachments,
 } from "../services/chatAttachments.ts";
 import { chatImageName, createChatImageCards } from "../services/chatImageCards.ts";
+import { CHAT_ROW_MENU, type ChatList, cameFrom, chatList, contextNames, scopeIconAt } from "../services/chatList.ts";
 import { askedToReadRows, readPagesRow } from "../services/chatWebPages.ts";
 import type { CommandContext, CommandRegistry } from "../services/commands.ts";
 import type { DialogService } from "../services/dialog.ts";
 import type { FormatRegistry } from "../services/formats.ts";
 import type { ContextMenuService, MenuItem, MenuRegistry } from "../services/menus.ts";
+import { assistantHidden } from "../services/settings.ts";
 import type { StagePreview } from "../services/stagePreview.ts";
 import type { Tabs } from "../services/tabs.ts";
 import type { ChatPick } from "./modelSelect.ts";
@@ -86,9 +81,6 @@ import type { ChatPick } from "./modelSelect.ts";
 /** The menu above the text menu's items on a link in a reply: its ways to
  * open the file, or with `{ folder }`, the folder. */
 export const CHAT_LINK_MENU = "chat.link";
-
-/** The menu a right-click on a row of the Chats list opens. */
-export const CHAT_ROW_MENU = "chat.row";
 
 // A card's words as they show, each path drawn as a path label.
 const drawn = (sentence: ChatSentence): (string | Node)[] =>
@@ -147,16 +139,29 @@ export interface ChatDeps {
   /** Asks whether to trust the open space, from the `/` list's Trust space
    * row. */
   spaceTrust: { askForOpenSpace(): Promise<void> };
-  /** Runs a library's Properties, from a chat its copilot may not see, and
-   * reveals a context's folder from the Chats list. */
+  /** Runs a library's Properties, from a chat its copilot may not see,
+   * reveals a context's folder from the Chats list, and brings the assistant
+   * up for a chat shown from outside it. */
   commands: Pick<CommandRegistry, "run" | "isEnabled">;
   commandContext(): CommandContext;
+  /** Kept current with the chats this panel knows of, for the Chats view:
+   * the app's own, unless a test hands in another. */
+  list?: ChatList;
 }
 
 /** The chat, kept on the scope the screen calls for. */
 export interface Chat {
   /** Shows the chat of the scope the screen now calls for. */
   follow(): void;
+  /** Shows a chat of the space's, which stays whatever the tabs show,
+   * bringing the assistant up. */
+  open(chat: Pick<ChatSummary, "id" | "scope">): Promise<void>;
+  /** Shows a new chat ready to type in, in `scope`, held as an opened one is;
+   * with none, where New chat starts one. Brings the assistant up. */
+  start(scope?: string): void;
+  /** Reads the space's chats again, for one kept by another window or the
+   * phone. */
+  refresh(): void;
 }
 
 // One chat of a scope. A turn keeps the chat it was sent from: its reply,
@@ -184,24 +189,6 @@ interface Thread {
   // said.
   allowed: ChatAllowance[];
 }
-
-// Each context by its folder's name, or by its path where two share one.
-function contextNames(scopes: readonly string[]): Map<string, string> {
-  const titles = scopes.map((scope) => folderTitle(scope));
-  return new Map(
-    scopes.map((scope, at) => [
-      scope,
-      titles.filter((title) => title === titles[at]).length > 1 ? pathTitle(scope) : titles[at],
-    ]),
-  );
-}
-
-// A context's icon, the header's and the Chats list's alike: the space's or
-// a library's at a root, else its folder's as the tree draws it.
-const scopeIconAt = (scope: string) => rootIconAt(scope) ?? entryIconAt(scope, "directory");
-
-// What a chat placed here from a folder gone since says of where it began.
-const cameFrom = (folder: string) => `from ${folderTitle(folder)}`;
 
 function newThread(scope: string, reopens = false): Thread {
   const transcript = document.createElement("div");
@@ -360,6 +347,7 @@ export function wireChat(deps: ChatDeps): Chat {
   // The space's kept chats, newest first, as last read.
   let chats: ChatSummary[] | undefined;
   let listing: Promise<ChatSummary[]> | undefined;
+  const knownChats = deps.list ?? chatList;
   // Until the screen is first read, the space's own chat.
   let showing = threadOf("");
   // The transcript's glide to its end while one runs.
@@ -368,6 +356,7 @@ export function wireChat(deps: ChatDeps): Chat {
   // outside every transcript, so they show only while that chat does.
   let waiting: { thread: Thread; stop: () => void } | undefined;
   messages.replaceChildren(showing.transcript, recent);
+  knownChats.setShowing(showing.chat);
   renderHeader();
   void readChats();
   void reopenLatest(showing);
@@ -390,6 +379,7 @@ export function wireChat(deps: ChatDeps): Chat {
     showing = thread;
     threads.set(thread.scope, thread);
     opened.set(thread.chat, thread);
+    knownChats.setShowing(thread.chat);
     messages.replaceChildren(thread.transcript, recent);
     messages.scrollTop = thread.scrollTop;
     deps.chatPick.follow(thread.scope);
@@ -403,6 +393,7 @@ export function wireChat(deps: ChatDeps): Chat {
     listing = fetchChats()
       .then((list) => {
         chats = list;
+        knownChats.setChats(list);
         // A move or a deleted folder changes what an allowance covers.
         for (const chat of list) {
           const thread = opened.get(chat.id);
@@ -467,7 +458,7 @@ export function wireChat(deps: ChatDeps): Chat {
     }
   }
 
-  async function openKept(chat: ChatSummary): Promise<void> {
+  async function openKept(chat: Pick<ChatSummary, "id" | "scope">): Promise<void> {
     const open = opened.get(chat.id);
     if (open) {
       if (threads.get(open.scope) === open) threads.delete(open.scope);
@@ -747,11 +738,16 @@ export function wireChat(deps: ChatDeps): Chat {
     );
   }
 
-  // A turn still bound to the old chat lands there, out of sight.
-  newChatButton.addEventListener("click", () => {
-    show(newThread(newChatScope()));
+  // A turn still bound to the old chat lands there, out of sight. An empty
+  // chat already showing in the scope is the new one. A scope named is the
+  // user's pick, so its chat stays as the tabs change.
+  function start(scope?: string): void {
+    const where = scope ?? newChatScope();
+    if (where !== showing.scope || showing.transcript.childElementCount > 0) show(newThread(where));
+    if (scope !== undefined) showing.held = true;
     input.focus();
-  });
+  }
+  newChatButton.addEventListener("click", () => start());
 
   function append(thread: Thread, el: HTMLElement): void {
     thread.transcript.appendChild(el);
@@ -1012,12 +1008,14 @@ export function wireChat(deps: ChatDeps): Chat {
   // to answer" rather than a stalled UI.
   function startWaiting(thread: Thread): void {
     waiting = { thread, stop: startJuggle(typing) };
+    knownChats.setWorking({ chat: thread.chat, scope: thread.scope });
     syncTyping();
   }
 
   function stopWaiting(): void {
     waiting?.stop();
     waiting = undefined;
+    knownChats.setWorking(undefined);
     syncTyping();
   }
 
@@ -1078,6 +1076,7 @@ export function wireChat(deps: ChatDeps): Chat {
       const message = error instanceof Error ? error.message : "Chat request failed.";
       append(thread, createInlineError({ message, need: setupNeedOf(error) }));
     } finally {
+      if (thread !== showing) knownChats.markUnread(thread.chat);
       input.disabled = false;
       syncSendButton();
       syncNewChat();
@@ -1125,5 +1124,22 @@ export function wireChat(deps: ChatDeps): Chat {
     if (!(event.target instanceof Element) || !event.target.closest('button, [role="button"]')) input.focus();
   });
 
-  return { follow };
+  // A chat shown from outside the assistant, as the Chats view shows one,
+  // must be seen.
+  function bringUp(): void {
+    if (assistantHidden.get()) void deps.commands.run("assistant.toggle", deps.commandContext());
+  }
+
+  return {
+    follow,
+    open: (chat) => {
+      bringUp();
+      return openKept(chat);
+    },
+    start: (scope) => {
+      bringUp();
+      start(scope);
+    },
+    refresh: () => void readChats(),
+  };
 }

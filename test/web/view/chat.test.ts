@@ -32,11 +32,13 @@ import { chipRemoveOf, FILE_CHIP_MENU } from "../../../web/lib/fileChip.ts";
 import { installTextMenu } from "../../../web/lib/textMenu.ts";
 import type { ImageModelPick } from "../../../web/services/chatImageCards.ts";
 import { saveChatImageCopy } from "../../../web/services/chatImageCopies.ts";
+import { CHAT_ROW_MENU, createChatList } from "../../../web/services/chatList.ts";
 import { type ConfirmOptions, createDialogService } from "../../../web/services/dialog.ts";
 import { createFormats } from "../../../web/services/formats.ts";
 import type { MenuContribution, MenuItem } from "../../../web/services/menus.ts";
+import { assistantHidden } from "../../../web/services/settings.ts";
 import { createStagePreview } from "../../../web/services/stagePreview.ts";
-import { CHAT_LINK_MENU, CHAT_ROW_MENU, type Chat, type ChatDeps, wireChat } from "../../../web/view/chat.ts";
+import { CHAT_LINK_MENU, type Chat, type ChatDeps, wireChat } from "../../../web/view/chat.ts";
 import { fakeDrag } from "../support/drag.ts";
 
 // jsdom has no scrollIntoView, which an image card's new tile calls.
@@ -168,6 +170,7 @@ function setup(mode: ChatMode = "suggesting", overrides: Partial<ChatDeps> = {})
     spaceTrust: { askForOpenSpace: vi.fn(async () => {}) },
     commands: { run: vi.fn(async () => true), isEnabled: () => true },
     commandContext: () => ({ tab: { kind: "empty" }, pane: undefined }),
+    list: createChatList(),
     ...overrides,
   };
   chat = wireChat(deps);
@@ -1097,6 +1100,78 @@ describe("a chat per scope", () => {
     await vi.waitFor(() => expect(input().disabled).toBe(false));
     expect(dots().hidden).toBe(true);
     expect(transcript()).toEqual(["about a", "Noted."]);
+  });
+
+  it("tells the Chats view which chat shows, which works, and which a reply reached out of sight", async () => {
+    const other = kept("b", "About b", "projects/b");
+    vi.mocked(fetchChats).mockImplementation(async () => [other, ...sentChats()]);
+    vi.mocked(fetchChat).mockResolvedValue({ chat: other, entries: [{ kind: "asked", text: "b?" }] });
+    const list = createChatList();
+    const deps = setup("suggesting", { list });
+    let reply: (response: ChatResponse) => void = () => {};
+    vi.mocked(postChat).mockImplementationOnce(() => new Promise((resolve) => (reply = resolve)));
+    await vi.waitFor(() => expect(list.get().chats).toEqual([other]));
+
+    look("projects/a", "projects/a");
+    const sentFrom = list.get().showing;
+    type("about a");
+    press({});
+    expect(list.get().working).toEqual({ chat: sentFrom, scope: "projects/a" });
+    // Not kept yet, so listed as started until a read lists it.
+    expect(list.get().started.map(({ chat }) => chat)).toEqual([sentFrom]);
+
+    await chatsList(deps, "About b");
+    await vi.waitFor(() => expect(list.get().showing).toBe(other.id));
+    await vi.waitFor(() => expect(postChat).toHaveBeenCalledTimes(1));
+    reply({ reply: "Noted." });
+    await vi.waitFor(() => expect(input().disabled).toBe(false));
+    expect(list.get().working).toBeUndefined();
+    expect([...list.get().unread]).toEqual([sentFrom]);
+    await vi.waitFor(() => expect(list.get().started).toEqual([]));
+    expect(list.get().chats.map(({ id }) => id)).toEqual([other.id, sentFrom]);
+
+    await chat.open({ id: sentFrom, scope: "projects/a" });
+    expect(transcript()).toEqual(["about a", "Noted."]);
+    expect(list.get().unread.size).toBe(0);
+  });
+
+  it("starts a chat in the context the Chats view names, held there as the tabs move", async () => {
+    const list = createChatList();
+    setup("suggesting", { list });
+    look("projects/a", "projects/a");
+    await say("about a");
+
+    chat.start("projects/b");
+    expect(scopeName()).toBe("b");
+    expect(transcript()).toEqual([]);
+    expect(document.activeElement).toBe(input());
+    const started = list.get().showing;
+    look("projects/a", "projects/a");
+    expect(scopeName()).toBe("b");
+
+    // An empty chat already showing there is the new one.
+    chat.start("projects/b");
+    expect(list.get().showing).toBe(started);
+    // With no scope, where New chat starts one.
+    chat.start();
+    expect(scopeName()).toBe("a");
+  });
+
+  it("brings the assistant up for a chat the Chats view shows", async () => {
+    const list = createChatList();
+    const deps = setup("suggesting", { list });
+    const toggles = () => vi.mocked(deps.commands.run).mock.calls.filter(([id]) => id === "assistant.toggle");
+    chat.start("projects/b");
+    expect(toggles()).toHaveLength(0);
+
+    assistantHidden.set(true);
+    try {
+      chat.start("projects/c");
+      await chat.open({ id: list.get().showing, scope: "projects/c" });
+      expect(toggles()).toHaveLength(2);
+    } finally {
+      assistantHidden.set(false);
+    }
   });
 
   it("lands a reply, and what the user decides in the editor, in the chat the turn was sent from", async () => {

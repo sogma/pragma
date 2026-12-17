@@ -88,6 +88,7 @@ describe("the pragma palette", () => {
 
     expect(views.map(([, view]) => view).sort()).toEqual([
       "bookmarks",
+      "chats",
       "library",
       "search",
       "source-control",

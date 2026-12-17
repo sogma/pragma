@@ -102,6 +102,7 @@ import { createSettingsPanel } from "./view/settingsPanel.ts";
 import { wireSharingPanel } from "./view/sharingPanel.ts";
 import { wireShortcutsPanel } from "./view/shortcutsPanel.ts";
 import { createBookmarksView } from "./view/sidebar/bookmarks.ts";
+import { createChatsView } from "./view/sidebar/chats.ts";
 import { createHistorySection } from "./view/sidebar/history.ts";
 import { createLibrariesPanel } from "./view/sidebar/libraries.ts";
 import { createSearchView, SEARCH_VIEW_ID } from "./view/sidebar/search.ts";
@@ -374,6 +375,8 @@ async function main(): Promise<void> {
       activePane: () => editorArea.focusedPane(),
     }),
   );
+  // A getter: the chat panel is wired further down.
+  sidebarViews.register(createChatsView({ chat: () => chat, contextMenu }));
   sidebarViews.register(createSourceControlView(sourceControlContainer, () => void gitStatusStore.refresh()));
   sidebarViews.register(websitesView.view);
   sidebarViews.register(

@@ -43,6 +43,7 @@
 @import "./styles/tags-section.css" layer(components);
 @import "./styles/presets-section.css" layer(components);
 @import "./styles/bookmarks.css" layer(components);
+@import "./styles/chats.css" layer(components);
 @import "./styles/editor-tabs.css" layer(components);
 @import "./styles/editor.css" layer(components);
 @import "./styles/editor-toolbar.css" layer(components);

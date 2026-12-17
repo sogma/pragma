@@ -1,0 +1,207 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ChatSummary } from "../../../../src/protocol/api.ts";
+import { CHAT_ROW_MENU, createChatList } from "../../../../web/services/chatList.ts";
+import type { RailStatus } from "../../../../web/services/sidebarViews.ts";
+import { createChatsView } from "../../../../web/view/sidebar/chats.ts";
+
+const HOUR = 60 * 60 * 1000;
+
+function summary(id: string, title: string, scope: string, hoursAgo = 0): ChatSummary {
+  const updated = Date.now() - hoursAgo * HOUR;
+  return { id, scope, title, created: updated, updated };
+}
+
+function shown(chats: ChatSummary[]) {
+  const list = createChatList();
+  list.setChats(chats);
+  const chat = { open: vi.fn(async () => {}), start: vi.fn(), refresh: vi.fn() };
+  const contextMenu = { open: vi.fn() };
+  const view = createChatsView({ list, chat: () => chat, contextMenu });
+  view.panel.hidden = false;
+  document.body.replaceChildren(view.panel);
+  return { list, chat, contextMenu, view };
+}
+
+afterEach(() => document.body.replaceChildren());
+
+const groups = () =>
+  [...document.querySelectorAll(".chats-group")].map((group) => [
+    group.querySelector(".chats-group-name")?.textContent,
+    [...group.querySelectorAll(".chats-row-title")].map((title) => title.textContent),
+  ]);
+const group = (name: string) =>
+  [...document.querySelectorAll<HTMLElement>(".chats-group")].find(
+    (each) => each.querySelector(".chats-group-name")?.textContent === name,
+  ) as HTMLElement;
+const toggle = (name: string) => group(name).querySelector(".chats-group-toggle") as HTMLButtonElement;
+const body = (name: string) => group(name).querySelector(".chats-group-body") as HTMLElement;
+const row = (title: string) =>
+  [...document.querySelectorAll<HTMLElement>(".chats-row")].find(
+    (each) => each.querySelector(".chats-row-title")?.textContent === title,
+  ) as HTMLElement;
+const button = (label: string) => document.querySelector(`[aria-label="${label}"]`) as HTMLButtonElement;
+const search = () => document.querySelector(".chats-search") as HTMLInputElement;
+
+function type(text: string): void {
+  search().value = text;
+  search().dispatchEvent(new Event("input"));
+}
+
+describe("the Chats view", () => {
+  it("lists each context's chats newest first under its name, the context with the latest chat first", () => {
+    shown([
+      summary("a1", "Tighten the cold open", "projects/a", 1),
+      summary("b1", "Draft the post", "projects/b", 2),
+      summary("a2", "Logline options", "projects/a", 3),
+      summary("r1", "Tag cleanup", "", 4),
+    ]);
+    expect(groups()).toEqual([
+      ["a", ["Tighten the cold open", "Logline options"]],
+      ["b", ["Draft the post"]],
+      ["Space", ["Tag cleanup"]],
+    ]);
+    expect(toggle("a").getAttribute("aria-label")).toBe("a, 2 chats");
+    expect(toggle("a").dataset.tooltip).toBe("projects/a");
+    expect(group("a").querySelector(".chats-group-count")?.textContent).toBe("2");
+  });
+
+  it("shows five chats of a context, the rest a click away", () => {
+    shown(Array.from({ length: 7 }, (_, at) => summary(`c${at}`, `Chat ${at}`, "projects/a", at)));
+    expect(group("a").querySelectorAll(".chats-row")).toHaveLength(5);
+    const more = group("a").querySelector(".chats-more") as HTMLButtonElement;
+    expect(more.textContent).toBe("Show 2 more");
+
+    more.click();
+    expect(group("a").querySelectorAll(".chats-row")).toHaveLength(7);
+    expect(group("a").querySelector(".chats-more")?.textContent).toBe("Show less");
+  });
+
+  it("folds a context from anywhere on its header but its New chat, which starts a chat there", () => {
+    const { chat } = shown([summary("a1", "Cold open", "projects/a")]);
+    const drawn = group("a");
+    expect(body("a").inert).toBe(false);
+    toggle("a").click();
+    expect(toggle("a").getAttribute("aria-expanded")).toBe("false");
+    expect(group("a").classList.contains("open")).toBe(false);
+    // Folded, its rows stay for the body to slide shut over, out of reach.
+    expect(body("a").inert).toBe(true);
+    // In place, or there would be nothing to slide.
+    expect(group("a")).toBe(drawn);
+
+    (group("a").querySelector(".chats-group-count") as HTMLElement).click();
+    expect(toggle("a").getAttribute("aria-expanded")).toBe("true");
+    expect(body("a").inert).toBe(false);
+    expect(group("a")).toBe(drawn);
+
+    button("New chat in a").click();
+    expect(chat.start).toHaveBeenCalledWith("projects/a");
+    expect(toggle("a").getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("marks the chat showing and an unread reply, and counts the unread on the rail", () => {
+    const { list, view } = shown([
+      summary("a1", "Cold open", "projects/a", 1),
+      summary("a2", "Loglines", "projects/a", 2),
+    ]);
+    const statuses: RailStatus[] = [];
+    view.status?.subscribe((status) => statuses.push(status));
+    list.setShowing("a1");
+    list.markUnread("a2");
+
+    expect(row("Cold open").classList.contains("is-showing")).toBe(true);
+    expect(row("Cold open").getAttribute("aria-current")).toBe("true");
+    expect(row("Loglines").querySelector(".chats-row-unread")?.getAttribute("aria-label")).toBe("Unread reply");
+    expect(statuses.at(-1)).toEqual({ badge: { text: "1", tone: "count" }, detail: "1 unread chat" });
+
+    list.setShowing("a2");
+    expect(row("Loglines").querySelector(".chats-row-unread")).toBeNull();
+    expect(statuses.at(-1)).toEqual({});
+  });
+
+  it("lists a chat a turn was just sent from, a spinner where its time would be", () => {
+    const { list } = shown([summary("a1", "Cold open", "projects/a", 1)]);
+    expect(row("Cold open").querySelector(".chats-row-time")).not.toBeNull();
+
+    list.setWorking({ chat: "fresh", scope: "projects/b" });
+    expect(groups()).toEqual([
+      ["b", ["New chat"]],
+      ["a", ["Cold open"]],
+    ]);
+    expect(row("New chat").querySelector(".chats-row-working")?.getAttribute("aria-label")).toBe("Working");
+    expect(row("New chat").querySelector(".chats-row-time")).toBeNull();
+  });
+
+  it("shows a row's chat in the assistant, and opens the Chats list's row menu on a right-click", () => {
+    const kept = summary("a1", "Cold open", "projects/a");
+    const { chat, contextMenu } = shown([kept]);
+    row("Cold open").click();
+    expect(chat.open).toHaveBeenCalledWith({ id: "a1", scope: "projects/a" });
+
+    row("Cold open").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 5 }));
+    expect(contextMenu.open).toHaveBeenCalledWith(
+      expect.objectContaining({ menu: CHAT_ROW_MENU, arg: kept, ariaLabel: "Cold open" }),
+    );
+  });
+
+  it("searches titles and context names, opening every context it lists in full", () => {
+    shown([
+      summary("a1", "Storm prompts", "projects/a", 1),
+      summary("a2", "Loglines", "projects/a", 2),
+      ...Array.from({ length: 6 }, (_, at) => summary(`b${at}`, `Post ${at}`, "projects/b", 3 + at)),
+    ]);
+    toggle("b").click();
+
+    type("storm");
+    expect(groups()).toEqual([["a", ["Storm prompts"]]]);
+
+    type("B");
+    expect(groups()).toEqual([["b", ["Post 0", "Post 1", "Post 2", "Post 3", "Post 4", "Post 5"]]]);
+    expect(document.querySelector(".chats-more")).toBeNull();
+    // A search's contexts stay open.
+    toggle("b").click();
+    expect(toggle("b").getAttribute("aria-expanded")).toBe("true");
+
+    type("nothing like it");
+    expect(document.querySelector(".sidebar-panel-empty")?.textContent).toBe("No chats match");
+
+    search().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    expect(search().value).toBe("");
+    expect(toggle("b").getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("collapses every context, and starts a chat where the assistant's New chat would", () => {
+    const { chat } = shown([summary("a1", "Cold open", "projects/a", 1), summary("b1", "Post", "projects/b", 2)]);
+    const drawn = group("a");
+    button("Collapse All").click();
+    expect([body("a").inert, body("b").inert]).toEqual([true, true]);
+    expect(toggle("b").getAttribute("aria-expanded")).toBe("false");
+    expect(group("a")).toBe(drawn);
+    expect(button("Collapse All").disabled).toBe(true);
+
+    toggle("a").click();
+    expect(button("Collapse All").disabled).toBe(false);
+
+    button("New chat").click();
+    expect(chat.start).toHaveBeenCalledWith();
+  });
+
+  it("says so while the space keeps no chats", () => {
+    shown([]);
+    expect(document.querySelector(".chats-list")?.hasAttribute("hidden")).toBe(true);
+    expect(document.querySelector(".sidebar-panel-empty")?.textContent).toBe("No chats yet");
+  });
+
+  it("keeps the keys on a row as the list redraws", () => {
+    const { list } = shown([summary("a1", "Cold open", "projects/a", 1), summary("a2", "Loglines", "projects/a", 2)]);
+    row("Loglines").focus();
+    list.markUnread("a1");
+    expect(document.activeElement).toBe(row("Loglines"));
+  });
+
+  it("reads the chats again each time it shows", () => {
+    const { chat, view } = shown([]);
+    view.onShow?.();
+    expect(chat.refresh).toHaveBeenCalledTimes(1);
+  });
+});

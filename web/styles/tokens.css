@@ -87,6 +87,7 @@
      permission can flip, a root can't. */
   --view-space: var(--pragma-blue);
   --view-search: var(--pragma-yellow);
+  --view-chats: var(--pragma-cyan);
   --view-source-control: var(--pragma-red);
   --view-websites: var(--pragma-green);
   --view-bookmarks: var(--pragma-orange);
