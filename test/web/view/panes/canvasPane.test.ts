@@ -3019,14 +3019,17 @@ describe("a layer's menu", () => {
     run(): void;
   }
 
-  // What a right-click on the row named `name` opened, if anything.
-  const menuAt = ({ pane, deps }: SetUp, name: string) => {
+  // What a right-click on the row named `name`, or on its thumbnail, opened,
+  // if anything.
+  const menuAt = ({ pane, deps }: SetUp, name: string, on: "row" | "thumb" = "row") => {
     const row = [...(pane.layers?.querySelectorAll<HTMLElement>(".canvas-layer-row") ?? [])].find(
       (each) => each.querySelector(".canvas-layer-name")?.textContent === name,
     );
     if (!row) throw new Error(`no row ${name}`);
+    const target = on === "thumb" ? row.querySelector(".canvas-layer-thumb") : row;
+    if (!target) throw new Error(`no thumbnail on ${name}`);
     deps.contextMenu.open.mockClear();
-    row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    target.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
     const options = deps.contextMenu.open.mock.calls.at(-1)?.[0];
     const labels = (items?: Row[]) => items?.map((item) => item.label);
     return (
@@ -3065,7 +3068,7 @@ describe("a layer's menu", () => {
     expect(ids()[0]).toEqual(["Top 2", copy]);
   });
 
-  it("adds the file chips' rows for the image, font file or LUT file a layer links, and none where it links none", async () => {
+  it("gives an image's thumbnail the file chips' rows alone, and adds them for the font file or LUT file a layer links, and none where it links none", async () => {
     const setUp = setup(
       newCanvasHtml({ width: 100, height: 80, layers: [TOP, SALE, PLAIN, LOOK, FILM, WARM, GONE, THINGS] }, PATH),
       BOTH,
@@ -3077,15 +3080,22 @@ describe("a layer's menu", () => {
     );
     await setUp.open();
     const chip = (file: string) => ({ ...OWN, menu: FILE_CHIP_MENU, arg: { file } });
-    expect(menuAt(setUp, "Top")).toEqual(chip("art/top.png"));
-    expect(menuAt(setUp, "Sale")).toEqual(chip("fonts/Display.woff2"));
-    expect(menuAt(setUp, "Look")).toEqual(chip("looks/warm.cube"));
-    for (const name of ["Plain", "Film", "Warm", "Gone", "Things"]) {
-      expect(menuAt(setUp, name)).toEqual({ ...OWN, menu: undefined, arg: undefined });
+    const bare = { ...OWN, menu: undefined, arg: undefined };
+    expect(menuAt(setUp, "Top", "thumb")).toEqual({
+      own: undefined,
+      after: undefined,
+      menu: FILE_CHIP_MENU,
+      arg: { file: "art/top.png" },
+    });
+    expect(menuAt(setUp, "Top")).toEqual(bare);
+    for (const on of ["row", "thumb"] as const) {
+      expect(menuAt(setUp, "Sale", on)).toEqual(chip("fonts/Display.woff2"));
+      expect(menuAt(setUp, "Look", on)).toEqual(chip("looks/warm.cube"));
+      for (const name of ["Plain", "Film", "Warm", "Gone", "Things"]) expect(menuAt(setUp, name, on)).toEqual(bare);
     }
   });
 
-  it("offers only the linked file's rows on a read-only canvas, and no menu for a layer linking none", async () => {
+  it("offers only the linked file's rows on a read-only canvas, from an image's thumbnail, and no menu elsewhere on its row or for a layer linking none", async () => {
     const readOnly = `<!DOCTYPE html>
 <html data-format="canvas" data-format-version="1.0">
 <body>
@@ -3100,13 +3110,14 @@ describe("a layer's menu", () => {
     const setUp = setup(readOnly, { "art/under.png": BOTH["art/under.png"] });
     await setUp.open();
     expect(setUp.pane.canEdit()).toBe(false);
-    expect(menuAt(setUp, "Under")).toEqual({
-      own: [],
+    expect(menuAt(setUp, "Under", "thumb")).toEqual({
+      own: undefined,
       after: undefined,
       menu: FILE_CHIP_MENU,
       arg: { file: "art/under.png" },
     });
-    expect(menuAt(setUp, "Gone")).toBeUndefined();
+    expect(menuAt(setUp, "Under")).toBeUndefined();
+    expect(menuAt(setUp, "Gone", "thumb")).toBeUndefined();
   });
 
   it("opens from the stage on the selected layer under the pointer, else the top one there, and Rename… types in the Layers tab", async () => {

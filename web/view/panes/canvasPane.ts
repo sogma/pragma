@@ -95,7 +95,7 @@ import { openColorPicker } from "../../lib/colorPicker.ts";
 import { appendMetaRow, createInspectorSection, el, formatDimensions, iconButton, takesTyping } from "../../lib/dom.ts";
 import { moveDotGrid } from "../../lib/dotGrid.ts";
 import { createEditHistory, type EditStep } from "../../lib/editHistory.ts";
-import { FILE_CHIP_MENU } from "../../lib/fileChip.ts";
+import { FILE_CHIP_MENU, openChipMenu } from "../../lib/fileChip.ts";
 import { flash } from "../../lib/flash.ts";
 import { type FontMenu, fontMenuItems, type InstalledFonts } from "../../lib/fontPicker.ts";
 import { attachEditInputHandlers } from "../../lib/inlineEdit.ts";
@@ -2673,22 +2673,32 @@ export function createCanvasPane(
     return target;
   }
 
+  // An image layer's thumbnail offers its picture's file rows alone, and the
+  // rest of its row the layer's: a Delete beside the file's rows would read
+  // as deleting the file. A missing picture's thumbnail has no file, so it
+  // offers the row's.
   list.addEventListener("contextmenu", (event) => {
-    const row = (event.target as Element).closest<HTMLElement>(".canvas-layer-row");
-    if (!row || (event.target as Element).closest("input")) return;
+    const target = event.target as Element;
+    const row = target.closest<HTMLElement>(".canvas-layer-row");
+    if (!row || target.closest("input")) return;
     event.preventDefault();
     const at = rowPath(row);
     if (!samePath(at, selected)) select(at);
-    openLayerMenu(at, { x: event.clientX, y: event.clientY });
+    const point = { x: event.clientX, y: event.clientY };
+    const layer = layerAtPath(layers, at);
+    if (!isImage(layer)) return openLayerMenu(at, point);
+    const file = target.closest(".canvas-layer-thumb") ? linkedFile(layer) : undefined;
+    if (file === undefined) openLayerMenu(at, point, false);
+    else openChipMenu(deps.contextMenu, point, { file });
   });
 
   // The layer's own rows where the canvas can change, and the file chips'
   // rows for the file it links where the space holds it, read-only or not.
   // Delete rides in `itemsAfter`: only there does a destructive row move
   // below a registered menu's rows.
-  function openLayerMenu(at: LayerPath, point: { x: number; y: number }): void {
+  function openLayerMenu(at: LayerPath, point: { x: number; y: number }, fileRows = true): void {
     const layer = layerAtPath(layers, at);
-    const file = layer && linkedFile(layer);
+    const file = layer && fileRows ? linkedFile(layer) : undefined;
     const editable = canEdit();
     if (!layer || (!editable && file === undefined)) return;
     deps.contextMenu.open({
