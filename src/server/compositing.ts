@@ -7,6 +7,7 @@
 // Each step is rounded back to 8 bits, as a browser's compositor stores what
 // it has drawn so far, so the two agree to a step or two of a channel.
 import { type BlendMode, glowParts, rgbOf, type StrokePosition } from "../protocol/canvasFile.ts";
+import type { CurveTables } from "../protocol/curves.ts";
 import type { Lut } from "../protocol/lutFile.ts";
 
 /** Pixels as RGBA, 8 bits a channel, not premultiplied, row by row. */
@@ -56,10 +57,9 @@ export interface PixelGroup {
   layers: readonly PixelNode[];
 }
 
-/** What an adjustment does to each color: a color matrix, one row a
- * channel with its last column added, or a LUT, looked up between its
- * points as a GPU's linear filtering reads a 3D texture. */
-export type ColorChange = { matrix: readonly (readonly number[])[] } | { lut: Lut };
+/** A matrix with its last column added, a 3D LUT sampled between its
+ * points, or three curves indexed directly by the red, green and blue bytes. */
+export type ColorChange = { matrix: readonly (readonly number[])[] } | { lut: Lut } | { curves: CurveTables };
 
 /** What lies beneath it, up to its nearest isolated group, changed, then
  * drawn over it as a layer of those pixels would be. */
@@ -400,7 +400,7 @@ async function blendOnto(
 // adjustment's mode at its opacity: what lies beneath a part the surface
 // leaves clear stays clear.
 async function adjust(surface: Surface, node: PixelAdjustment): Promise<void> {
-  const recolor = "lut" in node.change ? lookUp(node.change.lut) : multiply(node.change.matrix);
+  const recolor = recolorFor(node.change);
   const from = surface.data;
   const data = new Uint8Array(from.length);
   for (let at = 0; at < from.length; at += 4) {
@@ -416,6 +416,17 @@ async function adjust(surface: Surface, node: PixelAdjustment): Promise<void> {
 
 // Each writes the color at `at` in `from`, changed, into `to`.
 type Recolor = (from: Uint8Array, to: Uint8Array, at: number) => void;
+
+function recolorFor(change: ColorChange): Recolor {
+  if ("lut" in change) return lookUp(change.lut);
+  if ("matrix" in change) return multiply(change.matrix);
+  const [red, green, blue] = change.curves;
+  return (from, to, at) => {
+    to[at] = red[from[at]];
+    to[at + 1] = green[from[at + 1]];
+    to[at + 2] = blue[from[at + 2]];
+  };
+}
 
 const byte = (value: number) => Math.round(Math.min(1, Math.max(0, value)) * 255);
 

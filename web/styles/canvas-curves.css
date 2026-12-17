@@ -1,0 +1,177 @@
+#inspector-layers:has(.canvas-curves) {
+  container-type: size;
+}
+
+.canvas-curves {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.canvas-curves-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.canvas-curves-toolbar .segmented {
+  flex: 1;
+  margin-right: 4px;
+}
+
+.canvas-curves-toolbar .segmented-option {
+  position: relative;
+  flex: 1;
+  padding: 0 4px;
+}
+
+.canvas-curves-toolbar .edited::after {
+  content: "";
+  position: absolute;
+  bottom: 1px;
+  width: 10px;
+  height: 2px;
+  border-radius: var(--pill-radius);
+  background: var(--curve-color, currentColor);
+}
+
+.canvas-curves-add::before,
+.canvas-curves-remove::before {
+  content: "";
+  width: 16px;
+  height: 16px;
+  background: currentColor;
+  mask: var(--icon-plus) center / contain no-repeat;
+}
+
+.canvas-curves-remove::before {
+  mask-image: var(--icon-trash);
+}
+
+.canvas-curves-graph {
+  --curve-color: var(--text-primary);
+  position: relative;
+  /* Leave the channel selector and coordinates in view as the inspector
+     shrinks. Below a usable point spacing, let the panel scroll. */
+  align-self: center;
+  width: min(100% - 28px, max(156px, 100cqh - 132px));
+  aspect-ratio: 1;
+  margin: 8px 8px 20px 20px;
+  box-shadow: 0 0 0 1px var(--border-input);
+  background:
+    linear-gradient(var(--border-muted) 1px, transparent 1px) 0 0 / 25% 25%,
+    linear-gradient(90deg, var(--border-muted) 1px, transparent 1px) 0 0 / 25% 25%,
+    var(--bg-primary);
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.canvas-curves-r,
+.canvas-curves-graph[data-channel="r"] {
+  --curve-color: var(--pragma-red);
+}
+
+.canvas-curves-g,
+.canvas-curves-graph[data-channel="g"] {
+  --curve-color: var(--pragma-green);
+}
+
+.canvas-curves-b,
+.canvas-curves-graph[data-channel="b"] {
+  --curve-color: var(--pragma-blue);
+}
+
+.canvas-curves-graph::before,
+.canvas-curves-graph::after {
+  content: "";
+  position: absolute;
+  border-radius: calc(var(--control-radius) / 2);
+  box-shadow: 0 0 0 1px var(--border-input);
+  pointer-events: none;
+}
+
+.canvas-curves-graph::before {
+  inset: 0 auto 0 -18px;
+  width: 7px;
+  background: linear-gradient(to top, black, white);
+}
+
+.canvas-curves-graph::after {
+  inset: auto 0 -18px;
+  height: 7px;
+  background: linear-gradient(to right, black, white);
+}
+
+.canvas-curves-graph svg {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.canvas-curves-graph path {
+  fill: none;
+  stroke: var(--curve-color);
+  stroke-linejoin: round;
+  stroke-width: 1.8;
+  vector-effect: non-scaling-stroke;
+}
+
+.canvas-curves-graph path:first-child {
+  stroke: var(--text-faint);
+  stroke-width: 1;
+  stroke-dasharray: 4 3;
+}
+
+.canvas-curves-point {
+  display: grid;
+  place-items: center;
+  position: absolute;
+  translate: -50% 50%;
+  width: 18px;
+  height: 18px;
+  border: none;
+  border-radius: 50%;
+  background: none;
+  padding: 0;
+  cursor: move;
+}
+
+.canvas-curves-point::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border: 1.5px solid var(--curve-color);
+  border-radius: 50%;
+  background: var(--bg-primary);
+}
+
+.canvas-curves-point:hover::before,
+.canvas-curves-point[aria-pressed="true"]::before {
+  background: var(--curve-color);
+  box-shadow:
+    0 0 0 1px var(--bg-primary),
+    0 0 0 2px var(--curve-color);
+}
+
+.canvas-curves-graph[aria-disabled="true"],
+.canvas-curves-graph[aria-disabled="true"] .canvas-curves-point {
+  cursor: default;
+}
+
+.canvas-curves-fields,
+.canvas-curves-resets {
+  display: flex;
+  gap: 6px;
+}
+
+.canvas-curves-fields .number-box,
+.canvas-curves-resets .btn {
+  flex: 1;
+}
+
+.canvas-curves-resets .btn {
+  padding-inline: 4px;
+  white-space: nowrap;
+}

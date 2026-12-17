@@ -912,7 +912,7 @@ describe("an adjustment layer", () => {
         `Layer "A" sets data-filter to "${filter}", which this version of Pragma can't draw.`,
       );
     }
-    expect(refused('<li data-kind="adjustment" data-name="A"></li>')).toBe('Layer "A" names no filter or LUT.');
+    expect(refused('<li data-kind="adjustment" data-name="A"></li>')).toBe('Layer "A" sets no filter, LUT or curves.');
     expect(refused('<li data-kind="adjustment" data-name="A" data-filter="invert(1)" data-x="4"></li>')).toBe(
       'Layer "A" uses data-x, which this version of Pragma can\'t draw.',
     );
@@ -1014,7 +1014,7 @@ describe("an adjustment layer", () => {
     }
     expect(
       read('<li data-kind="adjustment" data-name="A" data-filter="invert(1)" data-lut="panchromatic"></li>')?.readOnly,
-    ).toBe('Layer "A" names both a filter and a LUT.');
+    ).toBe('Layer "A" sets more than one of data-filter, data-lut and data-curves.');
   });
 
   it("swaps data-filter for data-lut when a filter becomes a LUT, the look's filter written beside", () => {
@@ -1042,6 +1042,108 @@ describe("an adjustment layer", () => {
       "moved/../looks/film.cube",
       "",
     ]);
+  });
+
+  const CURVES: CanvasAdjustmentLayer = {
+    kind: "adjustment",
+    name: "Curves",
+    filter: "curves",
+    opacity: 1,
+    curves: {
+      rgb: [
+        [0, 0],
+        [64, 48],
+        [255, 255],
+      ],
+      r: [
+        [0, 255],
+        [255, 0],
+      ],
+      b: [
+        [0, 0],
+        [255, 64],
+      ],
+    },
+  };
+  const POINTS = "rgb(0 0, 64 48, 255 255) r(0 255, 255 0) b(0 0, 255 64)";
+
+  it("keeps the control points and draws the resulting three sRGB tables in the file", () => {
+    const canvas = made([CURVES, BEACH]);
+    expect(canvas.layers[0]).toEqual({ ...CURVES, key: 0 });
+    expect(canvas.html).toContain(`data-curves="${POINTS}"`);
+    expect(canvas.html).toContain('color-interpolation-filters="sRGB"><feComponentTransfer in="SourceGraphic">');
+    const tables = [...canvas.html.matchAll(/<feFunc([RGB]) type="table" tableValues="([^"]+)"/g)];
+    expect(tables.map((match) => match[1])).toEqual(["R", "G", "B"]);
+    const [red, green, blue] = tables.map((match) => match[2].split(" ").map((n) => Math.floor(Number(n) * 255)));
+    for (const table of [red, green, blue]) expect(table).toHaveLength(256);
+    expect([red[0], red[191], red[255]]).toEqual([255, 48, 0]);
+    expect([green[0], green[64], green[255]]).toEqual([0, 48, 255]);
+    expect([blue[0], blue[255]]).toEqual([0, 48]);
+    expect(writeCanvas(canvas, canvas, PATH)).toBe(canvas.html);
+  });
+
+  it("draws no backdrop for neutral curves in Normal mode, including a point on the diagonal", () => {
+    const neutral = made([{ ...CURVES, curves: {} }, BEACH]);
+    expect(neutral.html).toContain('data-curves="rgb(0 0, 255 255)"');
+    expect(neutral.html).not.toContain("backdrop-filter");
+    expect(neutral.html).not.toContain("<svg");
+    const anchored: CanvasAdjustmentLayer = {
+      ...CURVES,
+      curves: {
+        r: [
+          [0, 0],
+          [16, 16],
+          [255, 255],
+        ],
+      },
+    };
+    const anchoredHtml = made([anchored, BEACH]).html;
+    expect(anchoredHtml).toContain('data-curves="r(0 0, 16 16, 255 255)"');
+    expect(anchoredHtml).not.toContain("backdrop-filter");
+    expect(made([{ ...anchored, blend: "multiply" }, BEACH]).html).toContain(
+      '<feBlend in2="SourceGraphic" mode="multiply"/>',
+    );
+  });
+
+  it("shares a filter only when the curves and blend mode agree", () => {
+    const { html } = made([
+      CURVES,
+      { ...CURVES, opacity: 0.4 },
+      { ...CURVES, blend: "screen" },
+      { ...CURVES, curves: { r: CURVES.curves.r } },
+    ]);
+    const ids = [...html.matchAll(/backdrop-filter: url\('#([^']+)'\)/g)].map((match) => match[1]);
+    expect(ids).toHaveLength(4);
+    expect(ids[0]).toBe(ids[1]);
+    expect(new Set(ids).size).toBe(3);
+    expect([...html.matchAll(/<filter id="([^"]+)"/g)].map((match) => match[1])).toEqual([...new Set(ids)]);
+  });
+
+  it("leaves an unchanged curve as written and patches the points and derived filter together", () => {
+    const original = made([CURVES, BEACH]).html.replace(POINTS, ` ${POINTS} `);
+    const canvas = parseCanvasFile(original) as ParsedCanvas;
+    expect(writeCanvas(canvas, { ...canvas, width: 500 }, PATH)).toContain(`data-curves=" ${POINTS} "`);
+    const edited = { ...CURVES, key: 0, curves: { r: CURVES.curves.r } };
+    const html = writeCanvas(canvas, { ...canvas, layers: [edited, canvas.layers[1]] }, PATH);
+    expect(html).toContain('data-curves="r(0 255, 255 0)"');
+    expect(html).toBe(made([edited, BEACH]).html);
+    expect(parseCanvasFile(html)?.layers[0]).toEqual(edited);
+    const lut = writeCanvas(canvas, { ...canvas, layers: [{ ...FILM, key: 0 }, canvas.layers[1]] }, PATH);
+    expect(lut).not.toContain("data-curves");
+    expect(lut).not.toContain("<svg");
+    expect(parseCanvasFile(lut)?.layers[0]).toEqual({ ...FILM, key: 0 });
+  });
+
+  it("opens read-only for malformed curves or curves alongside another adjustment", () => {
+    const read = (attrs: string) => parseCanvasFile(page(`<li data-kind="adjustment" data-name="A" ${attrs}></li>`));
+    for (const value of ["", "rgb(0 0, 0 100)", "r(0 0, 255 256)", "x(0 0, 255 255)"]) {
+      const canvas = read(`data-curves="${value}"`);
+      expect(canvas?.readOnly).toContain('Layer "A" sets data-curves');
+      expect(canvas?.undrawn).toEqual(["A"]);
+    }
+    for (const other of ['data-filter="invert(1)"', 'data-lut=""']) {
+      expect(read(`data-curves="${POINTS}" ${other}`)?.readOnly).toContain('Layer "A" sets more than one');
+    }
   });
 
   it("patches only data-filter and style for a new amount, and its style alone for a new size", () => {

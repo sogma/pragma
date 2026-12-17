@@ -730,6 +730,24 @@ test("draws every adjustment alike in the editor, from disk and as its PNG, as f
     isolation,
     layers: [adjust("invert", 100)],
   });
+  const curves: CanvasAdjustmentLayer = {
+    kind: "adjustment",
+    name: "Curves",
+    filter: "curves",
+    opacity: 1,
+    curves: {
+      rgb: [
+        [0, 0],
+        [64, 48],
+        [192, 208],
+        [255, 255],
+      ],
+      r: [
+        [0, 255],
+        [255, 0],
+      ],
+    },
+  };
   const cells = [
     adjust("brightness", 150),
     adjust("contrast", 160),
@@ -745,6 +763,8 @@ test("draws every adjustment alike in the editor, from disk and as its PNG, as f
     inner("isolate"),
     look("panchromatic"),
     look("orthochromatic", { blend: "multiply" }),
+    curves,
+    { ...curves, blend: "screen" as const, opacity: 0.5 },
   ];
   const names = [
     ...cells.slice(0, 7).map((layer) => layer.name),
@@ -755,6 +775,8 @@ test("draws every adjustment alike in the editor, from disk and as its PNG, as f
     "isolated",
     "panchromatic",
     "orthochromatic in multiply",
+    "red and RGB curves",
+    "curves in screen at half opacity",
   ];
   const layers = cells.map((above, index) => cell(index, above));
   const width = CELL * cells.length;
@@ -769,6 +791,7 @@ test("draws every adjustment alike in the editor, from disk and as its PNG, as f
   expect(png[10]).toEqual(INVERTED);
   expect(png[11]).toEqual(WARM);
   expect(png[12]).toEqual([120, 120, 120]);
+  expect(png[14]).toEqual([37, 92, 37]);
   await page.goto("/");
   await noteTabs(page);
   const agree = (seen: readonly Rgb[], where: string) => {
@@ -916,6 +939,45 @@ test("keeps a LUT file's look on the layers beneath it as one is dragged", async
   await expect
     .poll(async () => (await sample(await box.screenshot(), points))[1], { timeout: 5_000 })
     .toEqual(INVERTED);
+});
+
+test("edits a Curves point live, saves it on release and resets the channel", async ({ page, request }) => {
+  const { root, canvasPath } = await made(request);
+  await page.goto("/");
+  await noteTabs(page);
+  await inEditor(page, canvasPath);
+  const rows = await layersTab(page);
+  const text = fileText(root, canvasPath);
+  const box = page.locator(".editor-canvas .canvas-box");
+  await page.locator("#inspector-layers .canvas-layers-add").click();
+  await page.locator(".context-menu .has-submenu", { hasText: "Adjustment" }).hover();
+  await page.getByRole("menuitem", { name: "Curves", exact: true }).click();
+  await expect(rows.locator(".canvas-layer-name")).toHaveText(["Curves", "Dot", "Side"]);
+  await expect.poll(text).toContain('data-curves="rgb(0 0, 255 255)"');
+  const editor = page.locator("#inspector-layers .canvas-curves");
+  await editor.getByRole("button", { name: "R", exact: true }).click();
+  const graph = editor.locator(".canvas-curves-graph");
+  await graph.scrollIntoViewIfNeeded();
+  const area = await graph.boundingBox();
+  if (!area) throw new Error("the curve isn't laid out");
+  await page.mouse.move(area.x + area.width / 2, area.y + area.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(area.x + area.width / 2, area.y + area.height * 0.85, { steps: 4 });
+  const red = async () => (await sample(await box.screenshot()))[1][0];
+  expect(await red()).toBeLessThan(50);
+  expect(await text()).toContain('data-curves="rgb(0 0, 255 255)"');
+  await page.mouse.up();
+  const output = editor.getByRole("textbox", { name: "Output" });
+  await output.fill("64");
+  await output.press("Enter");
+  await expect.poll(text).toMatch(/data-curves="r\(0 0, \d+ 64, 255 255\)"/);
+  const adjusted = [RED, [64, 128, 0] as const, RED, BLUE];
+  expectNear(await sample(await box.screenshot()), adjusted, "the editor");
+  expectNear(await fromDisk(page, path.join(root, canvasPath)), adjusted, "the file from disk");
+  expectNear(await asPng(request, canvasPath), adjusted, "the PNG");
+  await editor.getByRole("button", { name: "Reset channel" }).click();
+  await expect.poll(text).toContain('data-curves="rgb(0 0, 255 255)"');
+  expectNear(await sample(await box.screenshot()), DRAWN, "the reset curve");
 });
 
 test("adds an adjustment from the Layers tab, its amount picked from its list, the canvas's clear parts left clear", async ({

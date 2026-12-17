@@ -192,6 +192,10 @@
   mask-image: var(--icon-cube);
 }
 
+.canvas-layer-adjustment-glyph.curves {
+  mask-image: var(--icon-curves);
+}
+
 .canvas-layer-thumb.text {
   font-size: var(--ui-font-size);
   line-height: 1;

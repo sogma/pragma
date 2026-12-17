@@ -161,6 +161,17 @@ describe("an adjustment", () => {
     ]);
   });
 
+  it("looks up each sRGB byte in its own curve before applying opacity and coverage", async () => {
+    const red = Uint8Array.from({ length: 256 }, (_, i) => 255 - i);
+    const green = Uint8Array.from({ length: 256 }, (_, i) => i);
+    const blue = new Uint8Array(256).fill(102);
+    const curves: PixelAdjustment = { kind: "adjustment", change: { curves: [red, green, blue] }, opacity: 1 };
+    expect(await pixel([curves, image(BASE)])).toEqual([95, 80, 102, 255]);
+    expect(await pixel([{ ...curves, opacity: 0.25 }, image(BASE)])).toEqual([144, 80, 62, 255]);
+    expect(await pixel([curves, image([255, 80, 0, 128])])).toEqual([85, 80, 68, 192]);
+    expect(await pixel([curves])).toEqual([0, 0, 0, 0]);
+  });
+
   it("reaches beneath a group that passes through, and stops at one that is isolated", async () => {
     const drawn = (isolated: boolean) =>
       composite(2, 1, [

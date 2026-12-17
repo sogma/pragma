@@ -36,6 +36,7 @@ import {
   shadowOffset,
   shownEffects,
 } from "../protocol/canvasFile.ts";
+import { curveTables, isIdentityTables } from "../protocol/curves.ts";
 import { type Lut, readLutFile } from "../protocol/lutFile.ts";
 import { formatDeclaredPath, formatRootedPath, parseRootedPath } from "../protocol/rootedPath.ts";
 import { scopeOf } from "../protocol/scopes.ts";
@@ -180,11 +181,12 @@ export async function findCanvas(
   const canvas = parseCanvasFile(text);
   if (!canvas) return undefined;
   const drawn = new Set<CanvasLayer>(drawnLeaves(canvas.layers));
-  const layers = everyLayer(canvas.layers).flatMap((layer) =>
+  const all = everyLayer(canvas.layers);
+  const layers = all.flatMap((layer) =>
     isImageLayer(layer) ? [{ layer, image: findImage(spaceRoot, layer.src, canvasPath), drawn: drawn.has(layer) }] : [],
   );
   const texts: FoundText[] = [];
-  for (const layer of everyLayer(canvas.layers)) {
+  for (const layer of all) {
     if (layer.kind !== "text") continue;
     texts.push({ layer, ...(await textFace(spaceRoot, canvasPath, layer)), drawn: drawn.has(layer) });
   }
@@ -194,10 +196,13 @@ export async function findCanvas(
     drawn: shown,
   }));
   const digest = createHash("sha256").update(text);
-  // Readers that omit rotated layers must never share a cached picture
-  // with a reader that draws them.
+  // Readers that omit rotated layers or Curves must never share a cached
+  // picture with a reader that draws them.
   if (layers.some(({ layer }) => layer.rotation) || texts.some(({ layer }) => layer.rotation)) {
     digest.update("\0rotation:1");
+  }
+  if (all.some((layer) => layer.kind === "adjustment" && layer.filter === "curves")) {
+    digest.update("\0curves:1");
   }
   for (const { image } of layers) digest.update(image ? `\0${image.filePath}\0${image.version}` : "\0-");
   for (const { font, installed } of texts) {
@@ -479,10 +484,14 @@ interface Found {
   cubes: Map<string, Promise<Lut | undefined>>;
 }
 
-// What the adjustment does to each color: its filter's or look's matrix, or
-// its LUT file's table; none for no look, or a file that isn't there or
-// can't be read, which changes nothing.
 async function changeOf(layer: CanvasAdjustmentLayer, found: Found): Promise<ColorChange | undefined> {
+  if (layer.filter === "curves") {
+    const curves = curveTables(layer.curves);
+    // Even an unchanged copy laid over a translucent pixel increases its
+    // coverage. A neutral curve still matters in other blend modes.
+    if ((layer.blend ?? "normal") === "normal" && isIdentityTables(curves)) return undefined;
+    return { curves };
+  }
   const matrix = adjustmentMatrix(layer);
   if (matrix) return { matrix };
   const file = found.luts.get(layer);

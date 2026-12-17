@@ -5,6 +5,7 @@ import path from "node:path";
 import sharp from "sharp";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  type CanvasCurvesLayer,
   type CanvasImageLayer,
   type CanvasLayer,
   type CanvasLutLayer,
@@ -41,6 +42,17 @@ async function put(relative: string, content: string | Buffer): Promise<string> 
 
 const canvasAt = (canvasPath: string, layers: CanvasLayer[], size = { width: 4, height: 4 }) =>
   put(canvasPath, newCanvasHtml({ ...size, layers }, canvasPath));
+
+async function pixel(canvasPath: string, layers: CanvasLayer[]) {
+  const file = await canvasAt(canvasPath, layers, { width: 1, height: 1 });
+  const found = await findCanvas(root, canvasPath, file);
+  if (!found) throw new Error("no canvas");
+  const store = createDiskCanvasPictureStore(tempDir("pragma-canvas-store-"));
+  const { data } = await sharp(await canvasPicture(found, root, file, store))
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  return { found, data: [...data] };
+}
 
 beforeEach(() => {
   isolateConfig();
@@ -239,6 +251,55 @@ describe("a canvas's picture", () => {
   });
 });
 
+describe("a canvas's Curves layers", () => {
+  const adjustment: CanvasCurvesLayer = {
+    kind: "adjustment",
+    name: "Curves",
+    filter: "curves",
+    curves: {},
+    opacity: 1,
+  };
+
+  it("draws the red curve followed by the master curve without a LUT file", async () => {
+    await put("art.png", await solid("#c84020", 1, 1));
+    const invert = [
+      [0, 255],
+      [255, 0],
+    ] as const;
+    const red = [
+      [0, 0],
+      [200, 127],
+      [255, 255],
+    ] as const;
+    const { found, data } = await pixel("poster.canvas.html", [
+      { ...adjustment, curves: { rgb: invert, r: red } },
+      layer("art.png"),
+    ]);
+    expect(found.luts).toEqual([]);
+    expect(data).toEqual([128, 191, 223, 255]);
+  });
+
+  it("leaves translucent pixels alone for neutral curves in Normal mode, but still blends in other modes", async () => {
+    await put("art.png", await solid("#666666", 1, 1));
+    const normal = await pixel("poster.canvas.html", [adjustment, layer("art.png", { opacity: 0.5 })]);
+    expect(normal.found.canvas.undrawn).toEqual([]);
+    expect(normal.data).toEqual([102, 102, 102, 128]);
+    const dark = await pixel("poster.canvas.html", [{ ...adjustment, blend: "multiply" }, layer("art.png")]);
+    expect(dark.data).toEqual([41, 41, 41, 255]);
+  });
+
+  it("keeps curves in a group separate from a picture cached by a reader that omits them", async () => {
+    const name = "poster.canvas.html";
+    const file = await canvasAt(name, [
+      { kind: "group", name: "Color", isolation: "isolate", opacity: 1, layers: [adjustment] },
+    ]);
+    const found = await findCanvas(root, name, file);
+    if (!found) throw new Error("no canvas");
+    const omitted = createHash("sha256").update(readFileSync(file)).digest("hex").slice(0, 32);
+    expect(found.version).not.toBe(omitted);
+  });
+});
+
 describe("a canvas's LUT layers", () => {
   // A 2-point cube, red running fastest, then green, then blue.
   const cube = (rows: string[], title = "") => [title, "LUT_3D_SIZE 2", ...rows].join("\n");
@@ -252,17 +313,6 @@ describe("a canvas's LUT layers", () => {
     opacity: 1,
     ...fields,
   });
-
-  async function pixel(canvasPath: string, layers: CanvasLayer[]) {
-    const file = await canvasAt(canvasPath, layers, { width: 1, height: 1 });
-    const found = await findCanvas(root, canvasPath, file);
-    if (!found) throw new Error("no canvas");
-    const store = createDiskCanvasPictureStore(tempDir("pragma-canvas-store-"));
-    const { data } = await sharp(await canvasPicture(found, root, file, store))
-      .raw()
-      .toBuffer({ resolveWithObject: true });
-    return { found, data: [...data] };
-  }
 
   it("looks each color up in its LUT file, in another folder, the picture's version following the file", async () => {
     await put("art/red.png", await solid("#ff0000", 1, 1));

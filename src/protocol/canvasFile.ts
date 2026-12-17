@@ -10,6 +10,7 @@
 import { decodeHTML } from "entities/decode";
 import { type HTMLElement, parse } from "node-html-parser";
 import { rotationOffset } from "./canvasTransform.ts";
+import { type Curves, type CurveTables, curveTables, formatCurves, isIdentityTables, parseCurves } from "./curves.ts";
 import { isBuiltInLook, lookMatrix } from "./looks.ts";
 import { readWrittenPath } from "./relativeReference.ts";
 import { dirnameOf, isLibraryRoot, parseRootedPath, sameRoot } from "./rootedPath.ts";
@@ -203,10 +204,18 @@ export interface CanvasLutLayer extends LayerFields {
   lut: string;
 }
 
-export type CanvasAdjustmentLayer = CanvasFilterLayer | CanvasLutLayer;
+export interface CanvasCurvesLayer extends LayerFields {
+  kind: "adjustment";
+  filter: "curves";
+  curves: Curves;
+}
 
-/** What an adjustment changes: its filter function, or its LUT. */
-export type AdjustmentLook = Pick<CanvasFilterLayer, "filter" | "amount"> | Pick<CanvasLutLayer, "filter" | "lut">;
+export type CanvasAdjustmentLayer = CanvasFilterLayer | CanvasLutLayer | CanvasCurvesLayer;
+
+export type AdjustmentLook =
+  | Pick<CanvasFilterLayer, "filter" | "amount">
+  | Pick<CanvasLutLayer, "filter" | "lut">
+  | Pick<CanvasCurvesLayer, "filter" | "curves">;
 
 export type CanvasLayer = CanvasImageLayer | CanvasTextLayer | CanvasGroup | CanvasAdjustmentLayer;
 
@@ -301,6 +310,7 @@ const ADJUSTMENT_ATTRIBUTES = new Set([
   "data-blend",
   "data-filter",
   "data-lut",
+  "data-curves",
 ]);
 const GROUP_ATTRIBUTES = new Set([
   "data-kind",
@@ -825,7 +835,10 @@ function readAdjustment(
   if (!BLEND.test(blend) || blend === "plus-lighter") return cant("data-blend");
   const written = value(tag, "data-filter");
   const lut = value(tag, "data-lut");
-  if (written !== undefined && lut !== undefined) return refuse(`${label} names both a filter and a LUT.`);
+  const points = value(tag, "data-curves");
+  if ([written, lut, points].filter((each) => each !== undefined).length > 1) {
+    return refuse(`${label} sets more than one of data-filter, data-lut and data-curves.`);
+  }
   const fields = {
     kind: "adjustment" as const,
     name: read.name,
@@ -839,7 +852,12 @@ function readAdjustment(
     if (named !== "" && !isBuiltInLook(named) && !isLutFile(named)) return cant("data-lut");
     return { ...fields, filter: "lut", lut: named };
   }
-  if (written === undefined) return refuse(`${label} names no filter or LUT.`);
+  if (points !== undefined) {
+    const curves = parseCurves(points);
+    if (!curves) return cant("data-curves");
+    return { ...fields, filter: "curves", curves };
+  }
+  if (written === undefined) return refuse(`${label} sets no filter, LUT or curves.`);
   const filter = readFilter(written.trim());
   if (!filter) return cant("data-filter");
   return { ...fields, ...filter };
@@ -1253,32 +1271,39 @@ export function adjustmentStyle(
   ].join("; ");
 }
 
-// Its function, or the SVG filter its id names, for a blend mode other than
-// normal and for one of Pragma's looks, which no CSS function draws. A LUT
-// file's look has none: a browser can't look a color up.
 function backdropFilter(layer: AdjustmentLook & Pick<LayerFields, "blend">): string | undefined {
-  if (!drawsFilter(layer)) return layer.filter === "lut" ? undefined : filterCss(layer);
-  return `url('#${filterId(layer)}')`;
-}
-
-// Whether the adjustment draws through an SVG filter in the filters block.
-function drawsFilter(layer: AdjustmentLook & Pick<LayerFields, "blend">): boolean {
-  if (layer.filter === "lut") return isBuiltInLook(layer.lut);
-  return layer.blend !== undefined && layer.blend !== "normal";
+  const filter = svgAdjustment(layer);
+  if (filter) return `url('#${filter.id}')`;
+  if (layer.filter === "lut" || layer.filter === "curves") return undefined;
+  return filterCss(layer);
 }
 
 // Named by what it draws, so two canvases on one page that hold the same
 // filter share an id without either drawing the other's.
-function filterId(layer: AdjustmentLook & Pick<LayerFields, "blend">): string {
+function svgAdjustment(
+  layer: AdjustmentLook & Pick<LayerFields, "blend">,
+): { id: string; tables?: CurveTables } | undefined {
   const blend = layer.blend ?? "normal";
-  if (layer.filter === "lut") return `adjustment-lut-${layer.lut}-${blend}`;
+  if (layer.filter === "lut") {
+    return isBuiltInLook(layer.lut) ? { id: `adjustment-lut-${layer.lut}-${blend}` } : undefined;
+  }
+  if (layer.filter === "curves") {
+    // Even an identity backdrop filter paints over translucent pixels.
+    const tables = curveTables(layer.curves);
+    if (blend === "normal" && isIdentityTables(tables)) return undefined;
+    const points = formatCurves(layer.curves)
+      .replace(/\)/g, "")
+      .replace(/[(, ]+/g, "-");
+    return { id: `adjustment-curves-${points}-${blend}`, tables };
+  }
+  if (blend === "normal") return undefined;
   const amount = formatNumber(layer.amount).replace("-", "m").replace(".", "_");
-  return `adjustment-${layer.filter}-${amount}-${blend}`;
+  return { id: `adjustment-${layer.filter}-${amount}-${blend}` };
 }
 
-/** An adjustment's color matrix: its filter function's, or the mix one of
- * Pragma's looks makes its gray of; none for a LUT file's look, or none. */
+/** Only CSS functions and the built-in gray mixes are color matrices. */
 export function adjustmentMatrix(layer: AdjustmentLook): number[][] | undefined {
+  if (layer.filter === "curves") return undefined;
   if (layer.filter !== "lut") return filterMatrix(layer.filter, layer.amount);
   return isBuiltInLook(layer.lut) ? lookMatrix(layer.lut) : undefined;
 }
@@ -1326,11 +1351,28 @@ export function filterMatrix(filter: AdjustmentFilter, amount: number): number[]
   ];
 }
 
-/** The `<svg data-role="filters">` the layers derive, none when none does:
- * a filter for each glow, each stroke but a text layer's outside or centered
- * one, and each adjustment in a blend mode or naming one of Pragma's looks.
- * An adjustment's filters what lies beneath, blends that over it in its mode
- * and keeps the backdrop's coverage, so its drawing composites as a layer's. */
+// Chromium truncates SVG table values to bytes. Rounding up by less than
+// 0.001 also gives the same byte in a renderer that rounds to nearest.
+const TRANSFER_VALUES = Array.from({ length: 256 }, (_, byte) => Math.ceil((byte * 1000) / 255) / 1000);
+
+function adjustmentTransfer(layer: CanvasAdjustmentLayer, tables?: CurveTables): string {
+  if (tables) {
+    const channels = tables.map((table, i) => {
+      const values = Array.from(table, (byte) => TRANSFER_VALUES[byte]).join(" ");
+      return `<feFunc${"RGB"[i]} type="table" tableValues="${values}"/>`;
+    });
+    return `<feComponentTransfer in="SourceGraphic">${channels.join("")}</feComponentTransfer>`;
+  }
+  const values = (adjustmentMatrix(layer) ?? [])
+    .flatMap((row) => [...row.slice(0, 3), 0, row[3]])
+    .map(formatNumber)
+    .join(" ");
+  return `<feColorMatrix in="SourceGraphic" type="matrix" values="${values} 0 0 0 0 1"/>`;
+}
+
+/** The SVG filters derived from adjustments and effects. An adjustment
+ * blends its result over what lies beneath and keeps the backdrop's
+ * coverage, so its drawing composites as a layer's. */
 export function canvasFilters(layers: readonly CanvasLayer[]): string | undefined {
   const filters = new Map<string, string>();
   for (const layer of everyLayer(layers)) {
@@ -1339,15 +1381,13 @@ export function canvasFilters(layers: readonly CanvasLayer[]): string | undefine
     const shown = layer.kind === "adjustment" ? undefined : shownEffects(layer);
     if (shown?.innerGlow) filters.set(glowId("inner", shown.innerGlow), glowFilter("inner", shown.innerGlow));
     if (shown?.outerGlow) filters.set(glowId("outer", shown.outerGlow), glowFilter("outer", shown.outerGlow));
-    if (layer.kind !== "adjustment" || !drawsFilter(layer)) continue;
-    const values = (adjustmentMatrix(layer) ?? [])
-      .flatMap((row) => [...row.slice(0, 3), 0, row[3]])
-      .map(formatNumber)
-      .join(" ");
-    const id = filterId(layer);
+    if (layer.kind !== "adjustment") continue;
+    const filter = svgAdjustment(layer);
+    if (!filter || filters.has(filter.id)) continue;
+    const { id, tables } = filter;
     filters.set(
       id,
-      `<filter id="${id}" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB"><feColorMatrix in="SourceGraphic" type="matrix" values="${values} 0 0 0 0 1"/><feBlend in2="SourceGraphic" mode="${layer.blend ?? "normal"}"/><feComposite in2="SourceGraphic" operator="in"/></filter>`,
+      `<filter id="${id}" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB">${adjustmentTransfer(layer, tables)}<feBlend in2="SourceGraphic" mode="${layer.blend ?? "normal"}"/><feComposite in2="SourceGraphic" operator="in"/></filter>`,
     );
   }
   if (!filters.size) return undefined;
@@ -1558,8 +1598,11 @@ function writeLayer(writing: Writing, layer: CanvasLayer, indent: string): strin
   return patchLayer(writing, from, was as CanvasImageLayer, layer);
 }
 
-// What an adjustment changes, as one string to compare.
-const lookOf = (layer: AdjustmentLook) => (layer.filter === "lut" ? `lut ${layer.lut}` : filterCss(layer));
+function adjustmentAttribute(layer: AdjustmentLook): [string, string] {
+  if (layer.filter === "lut") return ["data-lut", layer.lut];
+  if (layer.filter === "curves") return ["data-curves", formatCurves(layer.curves)];
+  return ["data-filter", filterCss(layer)];
+}
 
 function patchAdjustment(
   writing: Writing,
@@ -1569,10 +1612,12 @@ function patchAdjustment(
 ): string {
   const { html, size } = writing;
   const element = html.slice(from.start, from.end);
+  const [oldName, oldValue] = adjustmentAttribute(was);
+  const [name, next] = adjustmentAttribute(layer);
   const tag = patchTag(html, from.tag, [
     ...drawingAttributes(layer, was),
-    ["data-filter", layer.filter === "lut" ? undefined : filterCss(layer), lookOf(layer) !== lookOf(was)],
-    ["data-lut", layer.filter === "lut" ? layer.lut : undefined, lookOf(layer) !== lookOf(was)],
+    [oldName, undefined, oldName !== name],
+    [name, next, oldName !== name || oldValue !== next],
     ["style", adjustmentStyle(layer, writing.stacks.get(layer) ?? 1, size.width, size.height), true],
   ]);
   return applyEdits(element, [{ start: 0, end: from.tag.end - from.start, text: tag }]);
@@ -1921,7 +1966,7 @@ function newAdjustmentHtml(layer: CanvasAdjustmentLayer, { stacks, size }: NewLa
   const attributes: [string, string][] = [
     ["data-kind", "adjustment"],
     ["data-name", layer.name],
-    layer.filter === "lut" ? ["data-lut", layer.lut] : ["data-filter", filterCss(layer)],
+    adjustmentAttribute(layer),
     ...drawingPairs(layer),
   ];
   if (layer.hidden) attributes.push(["data-visibility", "hidden"]);

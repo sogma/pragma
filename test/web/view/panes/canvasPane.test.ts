@@ -2038,6 +2038,7 @@ describe("adjustment layers", () => {
       "Grayscale",
       "Sepia",
       "Invert",
+      "Curves",
       "LUT",
     ]);
     saturation.run();
@@ -2063,6 +2064,51 @@ describe("adjustment layers", () => {
     expect(pane.element.querySelector<HTMLElement>(".canvas-box")?.style.filter).toBe("opacity(1)");
     expect(info()).toContainEqual(["Layers", "2 images, 3 adjustments"]);
     expect(pane.layers?.querySelector(".canvas-layer-row .canvas-layer-thumb.adjustment")).not.toBeNull();
+  });
+
+  it("adds neutral Curves, previews one channel and undoes the whole drag in one step", async () => {
+    const { open, pane, deps, rows, saved, stage } = setup(
+      newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH),
+      BOTH,
+    );
+    await open();
+    pick(pane, 1);
+    pane.layers?.querySelector<HTMLButtonElement>(".canvas-layer-settings .canvas-section-toggle")?.click();
+    addAdjustment(pane, deps, "Curves").run();
+    expect(pane.layers?.querySelector<HTMLElement>(".canvas-layer-settings-body")?.hidden).toBe(false);
+    const neutral = saved();
+    expect(neutral).toContain('data-curves="rgb(0 0, 255 255)"');
+    expect(rows()[1]).toEqual(["Curves", "Default"]);
+    expect(caption(pane)).toBe("Changes Under, the layer below it.");
+    expect(stage()[1].getAttribute("style")).not.toContain("backdrop-filter");
+
+    const editor = pane.layers?.querySelector(".canvas-curves");
+    const graph = editor?.querySelector<HTMLElement>(".canvas-curves-graph");
+    if (!graph) throw new Error("no curves editor");
+    editor?.querySelector<HTMLButtonElement>(".canvas-curves-r")?.click();
+    vi.spyOn(graph, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 255, 255));
+    const point = (type: string, y: number) =>
+      graph.dispatchEvent(new PointerEvent(type, { clientX: 128, clientY: 255 - y, button: 0, bubbles: true }));
+    point("pointerdown", 128);
+    point("pointermove", 160);
+    point("pointermove", 200);
+    expect(saved()).toBe(neutral);
+    expect(stage()[1].getAttribute("style")).toContain("backdrop-filter: url(");
+    point("pointerup", 200);
+    const changed = saved();
+    expect(changed).toContain('data-curves="r(0 0, 128 200, 255 255)"');
+    expect(rows()[1]).toEqual(["Curves", "R"]);
+    expect(deps.scheduleSave).toHaveBeenCalledTimes(2);
+    expect(pane.canKeyEdit("delete")).toBe(false);
+    pane.keyEdit("undo");
+    expect(saved()).toBe(neutral);
+    pane.keyEdit("redo");
+    expect(saved()).toBe(changed);
+    expect(pane.layers?.querySelector(".canvas-curves")).toBe(editor);
+    pick(pane, 0);
+    expect(pane.layers?.querySelector(".canvas-curves")).toBeNull();
+    pick(pane, 1);
+    expect(pane.layers?.querySelector(".canvas-curves-graph")?.getAttribute("data-channel")).toBe("rgb");
   });
 
   it("draws its amount as its label is dragged and saves it once, on release", async () => {

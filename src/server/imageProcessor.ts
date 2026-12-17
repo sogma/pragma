@@ -102,8 +102,7 @@ export interface StackGroup {
   layers: readonly StackLayer[];
 }
 
-/** What lies beneath it, up to its nearest isolated group, changed by a
- * color matrix or a LUT, as compositing.ts draws it. */
+/** Applies to the composite beneath it up to the nearest isolated group. */
 export interface StackAdjustment {
   kind: "adjustment";
   change: ColorChange;
