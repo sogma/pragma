@@ -1029,6 +1029,127 @@ test("scales a layer from a corner handle and its Size fields, and the editor, t
   expectNear(await sample(await box.screenshot()), DRAWN, "the editor at its own size");
 });
 
+test("keeps each pixel of a 3 × 2 linked image exact at both quarter turns on disk and in the PNG", async ({
+  page,
+  request,
+}) => {
+  const root = await spaceRoot(request);
+  const folder = `canvas-${Date.now()}`;
+  left = { folder };
+  const canvasPath = `${folder}/turn.canvas.html`;
+  const stripe = await sharp(await solid("#0000ff", 3, 2))
+    .composite([{ input: await solid("#ff0000", 3, 1), top: 0, left: 0 }])
+    .png()
+    .toBuffer();
+  await put(root, `${folder}/stripe.png`, stripe);
+  await put(root, `${folder}/paper.png`, await solid("#00ff00", 10, 5));
+  const layers: CanvasLayer[] = [
+    { name: "Right", src: "stripe.png", x: 1, y: 1, rotation: 90, opacity: 1 },
+    { name: "Left", src: "stripe.png", x: 6, y: 1, rotation: 270, opacity: 1 },
+    { name: "Paper", src: "paper.png", x: 0, y: 0, opacity: 1 },
+  ];
+  await put(root, canvasPath, newCanvasHtml({ width: 10, height: 5, layers }, canvasPath));
+  const points = Array.from({ length: 50 }, (_, i) => [((i % 10) + 0.5) / 10, (Math.floor(i / 10) + 0.5) / 5] as const);
+  const green: Rgb = [0, 255, 0];
+  const blank = Array<Rgb>(10).fill(green);
+  const row = [green, green, BLUE, RED, green, green, green, RED, BLUE, green];
+  const expected = [...blank, ...row, ...row, ...row, ...blank];
+  expect(await fromDisk(page, path.join(root, canvasPath), points)).toEqual(expected);
+  expect(await asPng(request, canvasPath, points)).toEqual(expected);
+});
+
+test("rotates an oriented image from its handle, then resizes and picks it on its rotated axes", async ({
+  page,
+  request,
+}) => {
+  const root = await spaceRoot(request);
+  const folder = `canvas-${Date.now()}`;
+  left = { folder };
+  const canvasPath = `${folder}/turn.canvas.html`;
+  await put(root, `${folder}/side.jpg`, await sideways());
+  await put(root, `${folder}/paper.png`, await solid("#00ff00", 100, 100));
+  const layers: CanvasLayer[] = [
+    { name: "Side", src: "side.jpg", x: 40, y: 30, opacity: 1 },
+    { name: "Paper", src: "paper.png", x: 0, y: 0, opacity: 1 },
+  ];
+  await put(root, canvasPath, newCanvasHtml({ width: 100, height: 100, layers }, canvasPath));
+  const text = fileText(root, canvasPath);
+  await page.goto("/");
+  await noteTabs(page);
+  await inEditor(page, canvasPath);
+  const rows = await layersTab(page);
+  const angle = page.getByRole("textbox", { name: "Rotation", exact: true });
+  const box = page.locator(".editor-canvas .canvas-box");
+  const at = await box.boundingBox();
+  const handle = await page.locator(".editor-canvas .canvas-handle-rotate").boundingBox();
+  if (!at || !handle) throw new Error("no rotation handle");
+  const zoom = at.width / 100;
+
+  // Shift snaps a little past the horizontal to exactly 90°. The upright
+  // red top and blue bottom become a red right half and a blue left half.
+  const points = [
+    [0.35, 0.5],
+    [0.65, 0.5],
+    [0.5, 0.35],
+  ] as const;
+  const wanted: Rgb[] = [BLUE, RED, [0, 255, 0]];
+  await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
+  await page.keyboard.down("Shift");
+  await page.mouse.down();
+  await page.mouse.move(at.x + 80 * zoom, at.y + 52 * zoom, { steps: 8 });
+  expectNear(await sample(await box.screenshot(), points), wanted, "the drag");
+  await page.mouse.up();
+  await page.keyboard.up("Shift");
+  await expect(angle).toHaveValue("90");
+  await expect.poll(text).toContain('data-rotation="90"');
+  const proof = page.locator(".editor-canvas .canvas-proof");
+  await page.getByRole("button", { name: "Pixel Preview" }).click();
+  await expect(proof).toBeVisible();
+  expectNear(await sample(await proof.screenshot(), points), wanted, "the editor");
+  expectNear(await fromDisk(page, path.join(root, canvasPath), points), wanted, "the file from disk");
+  expectNear(await asPng(request, canvasPath, points), wanted, "the PNG");
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(angle).toHaveValue("0");
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await expect(angle).toHaveValue("90");
+  await expect(proof).toBeVisible();
+
+  // The bottom right handle is on the left. Grow 20 × 40 to 24 × 48 while
+  // the opposite corner remains at canvas coordinates (70, 40).
+  const corner = await page.locator(".editor-canvas .canvas-handle-bottom-right").boundingBox();
+  if (!corner) throw new Error("no corner handle");
+  const x = corner.x + corner.width / 2;
+  const y = corner.y + corner.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x - 8 * zoom, y + 4 * zoom, { steps: 8 });
+  await expect(proof).toBeHidden();
+  await page.mouse.up();
+  await expect.poll(text).toMatch(/data-x="34" data-y="28"[^>]*data-width="24" data-height="48"/);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(page.getByLabel("Layer width", { exact: true })).toHaveValue("20");
+  await angle.fill("45.25");
+  await angle.press("Enter");
+  await expect.poll(text).toContain('data-rotation="45.25"');
+  const diagonal = [
+    [0.4, 0.6],
+    [0.6, 0.4],
+    [0.5, 0.31],
+  ] as const;
+  expectNear(await sample(await proof.screenshot(), diagonal), wanted, "the turned preview");
+  expectNear(await fromDisk(page, path.join(root, canvasPath), diagonal), wanted, "the turned file from disk");
+  expectNear(await asPng(request, canvasPath, diagonal), wanted, "the turned PNG");
+
+  // One point in the original box but outside the rotated layer, one
+  // inside the layer beyond the original right edge.
+  await page.mouse.click(at.x + 42 * zoom, at.y + 34 * zoom);
+  await expect(rows.last()).toHaveAttribute("aria-selected", "true");
+  await page.mouse.click(at.x + 62 * zoom, at.y + 38 * zoom);
+  await expect(rows.first()).toHaveAttribute("aria-selected", "true");
+  await page.getByRole("button", { name: "Reset rotation" }).click();
+  await expect.poll(text).not.toContain("data-rotation");
+});
+
 test("adds an SVG from Add image… at its own size, and the editor, the file from disk and the PNG agree", async ({
   page,
   request,

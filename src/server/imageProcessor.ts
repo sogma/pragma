@@ -2,6 +2,7 @@
 // library through this interface and never the library itself
 // (docs/architecture.md); only the default implementation imports one. A
 // host with other image work installs its own before any is done.
+import type { CanvasTextOutlinesResponse } from "../protocol/api.ts";
 import type { BlendMode, TextAlign } from "../protocol/canvasFile.ts";
 import type { RegionBox } from "../protocol/pictureRegions.ts";
 import {
@@ -46,6 +47,8 @@ export interface StackImage {
   y: number;
   width?: number;
   height?: number;
+  /** Clockwise degrees around the center of the sized image. */
+  rotation?: number;
   opacity: number;
   /** Absent is normal. */
   blend?: BlendMode;
@@ -69,6 +72,8 @@ export interface StackText {
   color: string;
   align: TextAlign;
   width?: number;
+  /** Clockwise degrees around the center of the layout box, including blank space. */
+  rotation?: number;
   x: number;
   y: number;
   opacity: number;
@@ -77,6 +82,11 @@ export interface StackText {
   /** A stroke outside or centered follows the glyphs' outlines. */
   effects?: Effects;
 }
+
+export type StackTextSetting = Pick<
+  StackText,
+  "text" | "fonts" | "size" | "lineHeight" | "color" | "align" | "width" | "effects"
+>;
 
 /** Layers drawn as one picture first when `isolated`, then blended at its
  * opacity; otherwise each over what lies beneath the group. */
@@ -126,6 +136,8 @@ export interface ImageProcessor {
   /** The picture encoded as `mediaType`, its orientation applied, the first
    * frame of one that moves. */
   convert(picture: Picture, mediaType: InlineImageMediaType): Promise<InlinePicture>;
+  /** A preview of a single text layer, when the host can supply its glyph paths. */
+  outlineText?(layer: StackTextSetting): Promise<CanvasTextOutlinesResponse>;
   /** The stack as one PNG over transparency in 8-bit sRGB, as compositing.ts
    * draws it, cropped to its size: each layer, its orientation applied, the
    * first frame of one that moves and resampled to its size, an SVG drawn at

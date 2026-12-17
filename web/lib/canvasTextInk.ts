@@ -1,0 +1,133 @@
+// A browser may lack a family installed on the host. Keep the host's
+// positioned glyphs intact through a drag, including the blank space
+// around them that sets the pivot.
+import type {
+  CanvasLayerFont,
+  CanvasTextOutlinesRequestBody,
+  CanvasTextOutlinesResponse,
+  CanvasTextSetting,
+} from "../../src/protocol/api.ts";
+
+type FetchOutlines = (body: CanvasTextOutlinesRequestBody, signal: AbortSignal) => Promise<CanvasTextOutlinesResponse>;
+
+interface Ink {
+  image: HTMLImageElement;
+  layout: Omit<NonNullable<CanvasTextOutlinesResponse>, "svg">;
+  size: number;
+}
+
+interface Drawing {
+  item: HTMLElement;
+  key: string;
+  style: string;
+  abort: AbortController;
+  pending: boolean;
+  timer?: number;
+  ink?: Ink;
+}
+
+// A corner drag scales the existing paths immediately. The final size
+// gets fresh outlines since variable fonts can change with optical size.
+function place(item: HTMLElement, { image, layout, size }: Ink, layer: CanvasTextSetting): void {
+  const scale = layer.size / size;
+  item.style.width = `${layer.width ?? layout.boxWidth * scale}px`;
+  item.style.height = `${layout.boxHeight * scale}px`;
+  image.style.left = `${layout.left * scale}px`;
+  image.style.top = `${layout.top * scale}px`;
+  image.style.width = `${layout.width * scale}px`;
+  image.style.height = `${layout.height * scale}px`;
+  if (image.parentElement !== item) item.replaceChildren(image);
+}
+
+function release(drawing: Drawing, keep?: Ink): void {
+  window.clearTimeout(drawing.timer);
+  drawing.abort.abort();
+  if (drawing.ink && drawing.ink !== keep) URL.revokeObjectURL(drawing.ink.image.src);
+}
+
+export function createCanvasTextInk(fetchOutlines: FetchOutlines, settled: () => void) {
+  const drawings = new Map<string, Drawing>();
+  const pending = () => [...drawings.values()].some((each) => each.pending);
+
+  async function load(drawing: Drawing, body: CanvasTextOutlinesRequestBody): Promise<void> {
+    const { signal } = drawing.abort;
+    let url: string | undefined;
+    let ink: Ink | undefined;
+    try {
+      const result = await fetchOutlines(body, signal);
+      if (result && !signal.aborted) {
+        const { svg, ...layout } = result;
+        const image = document.createElement("img");
+        image.className = "canvas-text-ink";
+        image.alt = body.layer.text;
+        image.draggable = false;
+        url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
+        image.src = url;
+        await image.decode();
+        if (!signal.aborted) {
+          ink = { image, layout, size: body.layer.size };
+          url = undefined;
+        }
+      }
+    } catch {
+      // A failed preview leaves the editable browser text in place.
+    } finally {
+      if (url) URL.revokeObjectURL(url);
+    }
+    if (signal.aborted) return;
+    if (drawing.ink) URL.revokeObjectURL(drawing.ink.image.src);
+    drawing.ink = ink;
+    drawing.pending = false;
+    if (!pending()) settled();
+  }
+
+  function draw(
+    id: string,
+    item: HTMLElement,
+    path: string,
+    layer: CanvasTextSetting,
+    file: CanvasLayerFont | undefined,
+    preview: boolean,
+  ): void {
+    const { text, font, fontFamily, size, width, align, lineHeight, color, stroke } = layer;
+    const style = {
+      text,
+      font,
+      fontFamily,
+      align,
+      lineHeight,
+      color,
+      stroke: stroke?.hidden || stroke?.position === "inside" ? undefined : stroke,
+    };
+    const signature = JSON.stringify([path, file?.path, file?.version, style, width === undefined]);
+    const key = `${size}/${width}/${signature}`;
+    let drawing = drawings.get(id);
+    if (drawing?.key !== key) {
+      const old = drawing?.style === signature ? drawing.ink : undefined;
+      const ink =
+        old && (width === undefined || Math.ceil((old.layout.boxWidth * size) / old.size) === width) ? old : undefined;
+      if (drawing) release(drawing, ink);
+      const next: Drawing = { item, key, style: signature, ink, pending: !!text.trim(), abort: new AbortController() };
+      drawings.set(id, next);
+      drawing = next;
+      if (next.pending) {
+        const render = () => void load(next, { path, layer: { ...style, size, width } });
+        if (preview) next.timer = window.setTimeout(render, 50);
+        else render();
+      }
+    }
+    drawing.item = item;
+    if (drawing.ink) place(item, drawing.ink, layer);
+    else item.textContent = text;
+  }
+
+  function prune(items?: ReadonlyMap<string, HTMLElement>): void {
+    for (const [id, drawing] of drawings) {
+      if (items?.get(id) === drawing.item) continue;
+      release(drawing);
+      drawings.delete(id);
+    }
+  }
+
+  return { draw, prune, pending };
+}

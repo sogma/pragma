@@ -634,6 +634,55 @@ const TITLE_HTML =
 const FACES =
   "  <style data-role=\"fonts\">\n@font-face { font-family: '../fonts/Display%20Bold.woff2'; src: url('../fonts/Display%20Bold.woff2'); }\n</style>\n";
 
+describe("layer rotation", () => {
+  it("keeps the unturned boxes and sources through a new file, a patch and a reset", () => {
+    const image = { ...BOTTLE, width: 31, height: 20, rotation: 90 };
+    const text = { ...TITLE, rotation: 352.75 };
+    const html = newCanvasHtml({ width: 900, height: 1200, layers: [image, text] }, PATH);
+    expect(html).toContain("transform: translate(0.5px, 0.5px) rotate(90deg)");
+    expect(html).toContain("transform: rotate(352.75deg)");
+    const canvas = parseCanvasFile(
+      html.replace('data-name="Bottle"', 'title="keep" data-name="Bottle"'),
+    ) as ParsedCanvas;
+    expect(canvas.layers).toEqual([
+      { ...image, key: 0 },
+      { ...text, key: 1 },
+    ]);
+    const layers = canvas.layers.map((layer) => ({ ...layer, rotation: 32.5 }));
+    const edited = writeCanvas(canvas, { ...canvas, layers }, PATH);
+    expect(edited.match(/data-rotation="32.5"/g)).toHaveLength(2);
+    expect(edited.match(/transform: rotate\(32.5deg\)/g)).toHaveLength(2);
+    const turned = parseCanvasFile(edited) as ParsedCanvas;
+    const reset = writeCanvas(
+      turned,
+      { ...turned, layers: turned.layers.map((layer) => ({ ...layer, rotation: undefined })) },
+      PATH,
+    );
+    expect(reset).toContain('title="keep"');
+    expect(reset).not.toMatch(/data-rotation|transform: rotate/);
+    expect(parseCanvasFile(reset)?.layers).toEqual([
+      { ...BOTTLE, key: 0, width: 31, height: 20 },
+      { ...TITLE, key: 1 },
+    ]);
+  });
+
+  it("opens read-only for invalid angles or a turn on another kind", () => {
+    for (const fields of [
+      'data-src="pic.png" data-rotation="-10"',
+      'data-src="pic.png" data-rotation="90deg"',
+      'data-kind="text" data-rotation="360"',
+      'data-kind="text" data-rotation="NaN"',
+      'data-kind="group" data-rotation="1"',
+      'data-kind="adjustment" data-filter="invert(1)" data-rotation="15"',
+    ]) {
+      const html = `<html data-format="canvas"><body><ol data-role="layers" data-width="10" data-height="10"><li ${fields}></li></ol></body></html>`;
+      const read = parseCanvasFile(html);
+      expect(read?.readOnly).toContain("data-rotation");
+      expect(read?.undrawn).toHaveLength(1);
+    }
+  });
+});
+
 describe("a text layer", () => {
   const page = (li: string) =>
     `<html data-format="canvas"><body><ol data-role="layers" data-width="10" data-height="10">${li}</ol></body></html>`;

@@ -144,6 +144,7 @@ function setup(
     pickImage: vi.fn(),
     pickFont: vi.fn(),
     fetchFonts: vi.fn(async () => ({ families })),
+    fetchTextOutlines: vi.fn<CanvasPaneDeps["fetchTextOutlines"]>(async () => null),
     fetchPicture: vi.fn(async () => new Blob()),
     readLut: vi.fn(async (): Promise<LutRead> => readLutFile(IDENTITY_CUBE)),
     upload: vi.fn(async () => undefined),
@@ -456,9 +457,9 @@ describe("Pixel Preview", () => {
     vi.useRealTimers();
   });
 
-  it("keeps an SVG and a bitmap live even when fitting the canvas zooms past 200%", async () => {
+  it("keeps a rotated SVG and a bitmap live even when fitting the canvas zooms past 200%", async () => {
     const size = { width: 48, height: 32 };
-    const logo = layer({ name: "Logo", src: "art/mark.svg", ...size });
+    const logo = layer({ name: "Logo", src: "art/mark.svg", ...size, rotation: 45 });
     const { open, pane, deps } = setup(newCanvasHtml({ width: 100, height: 80, layers: [logo, UNDER] }, PATH), {
       ...BOTH,
       [logo.src]: { path: logo.src, version: "1", size },
@@ -925,7 +926,7 @@ describe("groups and blend modes", () => {
     expect(settingsBody?.querySelector('[aria-label^="Blend mode"], [aria-label="Opacity"]')).toBeNull();
     expect(
       [...(settingsBody?.querySelectorAll(".canvas-field-label") ?? [])].map((label) => label.textContent),
-    ).toEqual(["Position", "Size", "Linked"]);
+    ).toEqual(["Position", "Size", "Rotation", "Linked"]);
     pane.layers
       ?.querySelectorAll<HTMLElement>(".canvas-layer-row")[1]
       ?.dispatchEvent(new PointerEvent("pointerdown", { button: 0, bubbles: true }));
@@ -1034,6 +1035,63 @@ describe("scaling a layer", () => {
     expect(saved()).toContain('data-x="10" data-y="15" data-width="100" data-height="55"');
   });
 
+  it("turns around the center, snaps with Shift, saves once and undoes the whole drag", async () => {
+    const { pane, deps, saved, stage } = await opened();
+    const turn = handle(pane, "rotate");
+    const selection = pane.element.querySelector(".canvas-selection") as HTMLElement;
+    const start = () =>
+      turn.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: 50, clientY: -14 }));
+    const move = (shiftKey: boolean) =>
+      window.dispatchEvent(new PointerEvent("pointermove", { clientX: 94, clientY: 33, shiftKey }));
+    start();
+    move(false);
+    expect(selection.style.transform).toBe("rotate(93.9deg)");
+    window.dispatchEvent(new PointerEvent("pointercancel"));
+    expect(selection.style.transform).toBe("");
+    start();
+    move(false);
+    move(true);
+    expect(selection.style.transform).toBe("rotate(90deg)");
+    expect(stage()[0].style.transform).toContain("rotate(90deg)");
+    expect(deps.scheduleSave).not.toHaveBeenCalled();
+    window.dispatchEvent(new PointerEvent("pointerup"));
+    expect(deps.scheduleSave).toHaveBeenCalledTimes(1);
+    expect(saved()).toContain('data-x="20" data-y="10" data-rotation="90"');
+    expect(pane.layers?.querySelector<HTMLImageElement>(".canvas-layer-thumb img")?.style.transform).toBe(
+      "rotate(90deg)",
+    );
+    pane.keyEdit("undo");
+    expect(saved()).toBe(flatTags(content));
+  });
+
+  it("grows along turned axes, holding the opposite corner through a change in pixel alignment", async () => {
+    const turned = { ...PLACED, width: 61, height: 40, rotation: 90 };
+    const { open, pane, saved } = setup(newCanvasHtml({ width: 100, height: 80, layers: [turned] }, PATH), BOTH);
+    await open();
+    const selection = pane.element.querySelector(".canvas-selection") as HTMLElement;
+    expect([selection.style.left, selection.style.top]).toEqual(["20.5px", "10.5px"]);
+    drag(handle(pane, "bottom-right"), { x: 0, y: 3 }, true);
+    expect(saved()).toContain('data-x="19" data-y="12" data-width="64" data-height="40" data-rotation="90"');
+    expect([selection.style.left, selection.style.top]).toEqual(["19px", "12px"]);
+  });
+
+  it("keeps focus on Enter to let the arrow keys refine a typed angle", async () => {
+    const { pane, stage, saved } = await opened();
+    const angle = () =>
+      pane.layers?.querySelector<HTMLInputElement>('input[aria-label="Rotation"]') as HTMLInputElement;
+    const key = (key: string) => angle().dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+    angle().focus();
+    angle().value = "32.25";
+    angle().dispatchEvent(new Event("input"));
+    key("Enter");
+    expect(document.activeElement).toBe(angle());
+    key("ArrowDown");
+    expect(stage()[0].style.transform).toBe("rotate(31.25deg)");
+    expect(saved()).toContain('data-rotation="32.25"');
+    key("Escape");
+    expect(stage()[0].style.transform).toBe("rotate(32.25deg)");
+  });
+
   it("sets the size in the layer's settings, kept in proportion while locked, and Reset takes it away", async () => {
     const { pane, saved } = await opened();
     const root = pane.layers as HTMLElement;
@@ -1119,6 +1177,7 @@ describe("scaling a text box", () => {
   });
   afterEach(() => {
     for (const spy of laidOut) spy.mockRestore();
+    Reflect.deleteProperty(HTMLImageElement.prototype, "decode");
   });
 
   function drag(handle: Element, by: { x: number; y: number }) {
@@ -1129,6 +1188,99 @@ describe("scaling a text box", () => {
 
   const handle = (pane: ReturnType<typeof setup>["pane"], name: string) =>
     pane.element.querySelector(`.canvas-handle-${name}`) as HTMLElement;
+
+  function mockOutlines() {
+    const revoke = vi.fn();
+    vi.stubGlobal("URL", { createObjectURL: () => "blob:ink", revokeObjectURL: revoke });
+    Object.defineProperty(HTMLImageElement.prototype, "decode", { configurable: true, value: async () => {} });
+    return revoke;
+  }
+
+  const ink = (boxWidth: number, boxHeight: number) => ({
+    boxWidth,
+    boxHeight,
+    width: boxWidth - 8,
+    height: boxHeight - 4,
+    top: 2,
+    left: 4,
+    svg: "<svg/>",
+  });
+
+  it("ignores a late layout from a replaced font and keeps text editable", async () => {
+    const font = "sale.woff2";
+    const { open, pane, deps, stage, replaceFonts, saved } = setup(withSale({ font }), BOTH, undefined, {
+      fonts: { [font]: { path: font, version: "1" } },
+    });
+    const revoke = mockOutlines();
+    const first = Promise.withResolvers<ReturnType<typeof ink>>();
+    deps.fetchTextOutlines.mockReturnValueOnce(first.promise).mockResolvedValueOnce(ink(200, 48));
+    await open();
+    replaceFonts({ [font]: { path: font, version: "2" } });
+    pane.spaceChanged?.();
+    await vi.waitFor(() => expect(stage()[0].style.height).toBe("48px"));
+    expect(deps.fetchTextOutlines.mock.calls[0][1].aborted).toBe(true);
+    first.resolve(ink(200, 96));
+    await first.promise;
+    expect(stage()[0].style.height).toBe("48px");
+    expect(stage()[0].querySelector("img")?.alt).toBe("Big sale");
+    stage()[0].dispatchEvent(new MouseEvent("dblclick", { bubbles: true, clientX: 15, clientY: 25 }));
+    expect(stage()[0].textContent).toBe("Big sale");
+    expect(stage()[0].style.height).toBe("");
+    stage()[0].textContent = "Small sale";
+    stage()[0].dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(saved()).toContain(">Small sale</li>");
+    expect(revoke).toHaveBeenCalledWith("blob:ink");
+    pane.dispose();
+  });
+
+  it("scales the same glyphs during a drag and drops them if the fresh layout fails", async () => {
+    const { open, pane, deps, stage } = setup(withSale(), BOTH);
+    const revoke = mockOutlines();
+    deps.fetchTextOutlines.mockResolvedValueOnce(ink(200, 48)).mockRejectedValueOnce(new Error("unavailable"));
+    await open();
+    await vi.waitFor(() => expect(stage()[0].style.height).toBe("48px"));
+    const image = stage()[0].querySelector("img");
+    drag(handle(pane, "bottom-right"), { x: 100, y: 0 });
+    expect(stage()[0].querySelector("img")).toBe(image);
+    expect(image?.style.width).toBe("288px");
+    await vi.waitFor(() => expect(stage()[0].textContent).toBe("Big sale"));
+    expect(stage()[0].style.height).toBe("");
+    expect(revoke).toHaveBeenCalledWith("blob:ink");
+    pane.dispose();
+  });
+
+  it("refits only the edited infinite canvas when the host wraps text onto more lines", async () => {
+    const note = { ...SALE, x: 0, y: 0 };
+    const { open, pane, deps, saved, stage } = setup(
+      newCanvasHtml({ width: 200, height: 48, infinite: true, layers: [note] }, PATH),
+    );
+    const revoke = mockOutlines();
+    deps.fetchTextOutlines.mockResolvedValueOnce(ink(200, 48)).mockResolvedValueOnce(ink(90, 144));
+    await open();
+    await vi.waitFor(() => expect(stage()[0].style.height).toBe("48px"));
+    expect(deps.scheduleSave).not.toHaveBeenCalled();
+    drag(handle(pane, "right"), { x: -110, y: 0 });
+    await vi.waitFor(() => expect(saved()).toContain('data-width="90" data-height="144"'));
+    expect(stage()[0].style.height).toBe("144px");
+    expect(deps.fetchTextOutlines).toHaveBeenCalledTimes(2);
+    pane.keyEdit("undo");
+    expect(saved()).toContain('data-width="200" data-height="48"');
+    expect(revoke).toHaveBeenCalled();
+    pane.dispose();
+  });
+
+  it("keeps the opposite corner in place when a rotated layer wraps after release", async () => {
+    const { open, pane, deps, stage } = setup(withSale({ rotation: 90 }), BOTH);
+    mockOutlines();
+    deps.fetchTextOutlines.mockResolvedValueOnce(ink(200, 48)).mockResolvedValueOnce(ink(100, 96));
+    await open();
+    await vi.waitFor(() => expect(stage()[0].style.height).toBe("48px"));
+    drag(handle(pane, "right"), { x: 0, y: -100 });
+    await vi.waitFor(() => expect(stage()[0].style.height).toBe("96px"));
+    const { left, top, width } = stage()[0].style;
+    expect([left, top, width]).toEqual(["36px", "-54px", "100px"]);
+    pane.dispose();
+  });
 
   it("shows a text box's corners and sides, and an image's corners alone", async () => {
     const sized = layer({ name: "Top", src: "art/top.png", width: 50, height: 40 });
@@ -1182,6 +1334,14 @@ describe("scaling a text box", () => {
 
     drag(handle(pane, "left"), { x: 30, y: 0 });
     expect(saved()).toContain('data-x="40" data-y="20" data-width="220" data-size="40"');
+  });
+
+  it("widens turned text along its baseline while holding the opposite top corner", async () => {
+    const { open, pane, stage } = setup(withSale({ rotation: 90 }), BOTH);
+    await open();
+    drag(handle(pane, "right"), { x: 30, y: 50 });
+    const { left, top, width, transform } = stage()[0].style;
+    expect([left, top, width, transform]).toEqual(["-15px", "45px", "250px", "rotate(90deg)"]);
   });
 
   it("gives a box as wide as its longest line a width from there", async () => {
@@ -1600,7 +1760,19 @@ describe("text layers", () => {
     expect(deps.contextMenu.open).not.toHaveBeenCalled();
   });
 
-  it("lays its settings out in four rows, each field labeled inside its box, its color a swatch alone", async () => {
+  it("applies fractional and negative angles to text and resets without changing its layout", async () => {
+    const { open, pane, stage, saved } = setup(withSale(), BOTH);
+    await open();
+    const angle = control<HTMLInputElement>(pane, "Rotation");
+    enter(angle, "-12.34");
+    expect(angle.value).toBe("347.66");
+    expect(stage()[0].style.transform).toBe("rotate(347.66deg)");
+    expect(saved()).toContain('data-rotation="347.66"');
+    control<HTMLButtonElement>(pane, "Reset rotation").click();
+    expect(saved()).toBe(flatTags(withSale()));
+  });
+
+  it("labels each text field inside its box and shows its color as a swatch alone", async () => {
     const { open, pane } = setup(withSale(), BOTH);
     await open();
     const body = pane.layers?.querySelector(".canvas-layer-settings-body");
@@ -1636,6 +1808,7 @@ describe("text layers", () => {
       "W",
     ]);
     expect(control<HTMLInputElement>(pane, "Box width").placeholder).toBe("Auto");
+    expect(control<HTMLInputElement>(pane, "Rotation").value).toBe("0");
     expect(control<HTMLButtonElement>(pane, "Center").getAttribute("aria-pressed")).toBe("true");
     expect(body?.querySelector(".canvas-field")).toBeNull();
   });
@@ -2332,6 +2505,24 @@ describe("an infinite canvas", () => {
     expect(pane.element.classList.contains("dot-grid")).toBe(false);
   });
 
+  it("encloses a turned child in the group selection and the infinite canvas", async () => {
+    const folder: CanvasGroup = {
+      kind: "group",
+      name: "Shapes",
+      opacity: 1,
+      isolation: "isolate",
+      layers: [{ ...LEFT, rotation: 45 }, HIDDEN],
+    };
+    const { open, pane, group, saved } = setup(newCanvasHtml({ width: 100, height: 80, layers: [folder] }, PATH), BOTH);
+    await open();
+    const { style } = pane.element.querySelector(".canvas-selection") as HTMLElement;
+    expect([style.left, style.top, style.width, style.height]).toEqual(["-13px", "12px", "36px", "36px"]);
+    expect(pane.element.querySelector<HTMLElement>(".canvas-handle-rotate")?.hidden).toBe(true);
+    await switchTo(pane, group, "Infinite");
+    expect(saved()).toContain('data-width="36" data-height="36" data-extent="infinite"');
+    expect(saved()).toContain('data-x="3" data-y="8" data-width="30" data-height="20" data-rotation="45"');
+  });
+
   it("keeps its size and places while a drawn image's size isn't known yet", async () => {
     const unsized = layer({ name: "Unsized", src: "art/top.png", x: -10, y: -10 });
     const { open, pane, saved, group } = setup(
@@ -2416,6 +2607,15 @@ describe("selecting, deleting and taking edits back", () => {
     expect(selectedRow(setUp)).toBe("Small");
     click(checker, 90, 70);
     expect(selectedRow(setUp)).toBeUndefined();
+  });
+
+  it("selects a turned layer inside its own box and lets clicks through the empty corners", async () => {
+    const turned = { ...BIG, rotation: 45 };
+    const setUp = await opened(newCanvasHtml({ width: 100, height: 80, layers: [turned] }, PATH));
+    click(stageAt(setUp), 21, 45);
+    expect(selectedRow(setUp)).toBeUndefined();
+    click(stageAt(setUp), 53, 58);
+    expect(selectedRow(setUp)).toBe("Big");
   });
 
   it("keeps the keyboard in the list after a row's eye hides its layer, so Undo shows it again", async () => {
@@ -3050,6 +3250,18 @@ describe("layer effects", () => {
 });
 
 describe("layer thumbnails", () => {
+  it("places a quarter-turned layer once its image's own size is known", async () => {
+    const logo = { ...TOP, rotation: 270 };
+    const { open, pane } = setup(newCanvasHtml({ width: 100, height: 100, layers: [logo] }, PATH), BOTH);
+    await open();
+    const picture = pane.layers?.querySelector(".canvas-layer-thumb img") as HTMLImageElement;
+    Object.defineProperty(picture, "naturalWidth", { value: 61 });
+    Object.defineProperty(picture, "naturalHeight", { value: 40 });
+    picture.dispatchEvent(new Event("load"));
+    const { left, top, width, height, transform } = picture.style;
+    expect([left, top, width, height, transform]).toEqual(["1.5%", "1.5%", "61%", "40%", "rotate(270deg)"]);
+  });
+
   it("draws an image at its place and size on the canvas in miniature, which takes the canvas's shape", async () => {
     const logo = layer({ name: "Logo", src: "art/top.png", x: 50, y: 25, width: 100, height: 50 });
     const { open, pane } = setup(newCanvasHtml({ width: 200, height: 100, layers: [logo, UNDER] }, PATH), BOTH);

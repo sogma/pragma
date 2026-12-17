@@ -5,7 +5,7 @@
 // regenerates makes it stale though the canvas file never changed.
 import { createHash } from "node:crypto";
 import { closeSync, existsSync, lstatSync, openSync, readSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { open, readFile } from "node:fs/promises";
 import path from "node:path";
 import { PACKAGE_ROOT } from "../config/packageRoot.ts";
 import type {
@@ -14,6 +14,8 @@ import type {
   CanvasLayerImage,
   CanvasLayerLut,
   CanvasLayerRead,
+  CanvasTextOutlinesResponse,
+  CanvasTextSetting,
 } from "../protocol/api.ts";
 import {
   adjustmentMatrix,
@@ -47,7 +49,7 @@ import {
 } from "../protocol/types.ts";
 import type { CanvasPictureStore } from "./canvasPictureStore.ts";
 import type { ColorChange, Effects } from "./compositing.ts";
-import { imageProcessor, type StackLayer } from "./imageProcessor.ts";
+import { imageProcessor, type StackLayer, type StackTextSetting } from "./imageProcessor.ts";
 import { resolveHeldPath } from "./rootedFiles.ts";
 import { readSpaceFile } from "./spaceFiles.ts";
 import { type InstalledFont, systemFonts } from "./systemFonts.ts";
@@ -184,9 +186,7 @@ export async function findCanvas(
   const texts: FoundText[] = [];
   for (const layer of everyLayer(canvas.layers)) {
     if (layer.kind !== "text") continue;
-    const font = layer.font === undefined ? undefined : findFont(spaceRoot, layer.font, canvasPath);
-    const installed = !font && layer.fontFamily ? await systemFonts().find(layer.fontFamily) : undefined;
-    texts.push({ layer, font, installed, drawn: drawn.has(layer) });
+    texts.push({ layer, ...(await textFace(spaceRoot, canvasPath, layer)), drawn: drawn.has(layer) });
   }
   const luts = lutLayers(canvas.layers).map(({ layer, drawn: shown }) => ({
     layer,
@@ -194,6 +194,11 @@ export async function findCanvas(
     drawn: shown,
   }));
   const digest = createHash("sha256").update(text);
+  // Readers that omit rotated layers must never share a cached picture
+  // with a reader that draws them.
+  if (layers.some(({ layer }) => layer.rotation) || texts.some(({ layer }) => layer.rotation)) {
+    digest.update("\0rotation:1");
+  }
   for (const { image } of layers) digest.update(image ? `\0${image.filePath}\0${image.version}` : "\0-");
   for (const { font, installed } of texts) {
     const file = font ?? installed;
@@ -321,6 +326,54 @@ function findFont(spaceRoot: string, font: string, canvasPath: string): FoundFon
   } catch {
     return undefined;
   }
+}
+
+type TextFace = Pick<FoundText, "font" | "installed">;
+
+async function textFace(spaceRoot: string, canvasPath: string, layer: CanvasTextSetting): Promise<TextFace> {
+  const font = layer.font === undefined ? undefined : findFont(spaceRoot, layer.font, canvasPath);
+  const installed = !font && layer.fontFamily ? await systemFonts().find(layer.fontFamily) : undefined;
+  return { font, installed };
+}
+
+async function textSetting(
+  layer: CanvasTextSetting,
+  face: TextFace | undefined,
+  bytes: (file: string) => Promise<Uint8Array>,
+): Promise<StackTextSetting> {
+  const own = face?.font
+    ? [{ data: await bytes(face.font.filePath) }]
+    : face?.installed
+      ? [{ data: await bytes(face.installed.path), postscriptName: face.installed.postscriptName }]
+      : [];
+  const fonts = [...own, { data: await bytes(defaultFontFile()) }];
+  const { text, size, lineHeight, color, align, width } = layer;
+  return { text, fonts, size, lineHeight, color, align, width, effects: drawnEffects(layer) };
+}
+
+/** A layer being edited may already name a different font from the saved file.
+ * Resolve its link in the canvas's root, just as for the flattened picture. */
+export async function canvasTextOutlines(
+  spaceRoot: string,
+  canvasPath: string,
+  layer: CanvasTextSetting,
+): Promise<CanvasTextOutlinesResponse> {
+  const processor = imageProcessor();
+  if (!processor.outlineText) throw new UndrawableCanvas("This host can't preview text outlines.");
+  const face = await textFace(spaceRoot, canvasPath, layer);
+  const setting = await textSetting(layer, face, async (file) => {
+    const handle = await open(file, "r");
+    try {
+      const stats = await handle.stat();
+      if (!stats.isFile() || stats.size > 64 * 1024 * 1024) throw new Error("Font too large for a preview");
+      return await handle.readFile();
+    } finally {
+      await handle.close();
+    }
+  });
+  const result = await processor.outlineText(setting);
+  if (result && result.width * result.height > MAX_PIXELS) throw new UndrawableCanvas("Text preview too large.");
+  return result;
 }
 
 function findLut(spaceRoot: string, lut: string, canvasPath: string): FoundLut | undefined {
@@ -467,30 +520,9 @@ async function stackOf(layers: readonly CanvasLayer[], found: Found): Promise<St
       continue;
     }
     if (layer.kind === "text") {
-      const text = found.texts.get(layer);
-      const own = text?.font
-        ? [{ data: await bytes(text.font.filePath) }]
-        : text?.installed
-          ? [{ data: await bytes(text.installed.path), postscriptName: text.installed.postscriptName }]
-          : [];
-      const fonts = [...own, { data: await bytes(defaultFontFile()) }];
-      const { text: words, size, lineHeight, color, align, width, x, y, opacity } = layer;
-      const effects = drawnEffects(layer);
-      stack.push({
-        kind: "text",
-        text: words,
-        fonts,
-        size,
-        lineHeight,
-        color,
-        align,
-        width,
-        x,
-        y,
-        opacity,
-        blend,
-        effects,
-      });
+      const setting = await textSetting(layer, found.texts.get(layer), bytes);
+      const { x, y, rotation, opacity } = layer;
+      stack.push({ kind: "text", ...setting, x, y, rotation, opacity, blend });
       continue;
     }
     if (layer.kind === "adjustment") {
@@ -506,7 +538,8 @@ async function stackOf(layers: readonly CanvasLayer[], found: Found): Promise<St
     }
     const picture = { mediaType: image.mediaType, data: await readFile(image.filePath) };
     const effects = drawnEffects(layer);
-    stack.push({ picture, x: layer.x, y: layer.y, width, height, opacity: layer.opacity, blend, effects });
+    const { x, y, rotation, opacity } = layer;
+    stack.push({ picture, x, y, width, height, rotation, opacity, blend, effects });
   }
   return stack;
 }

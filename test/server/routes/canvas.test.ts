@@ -2,7 +2,13 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import sharp from "sharp";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { CanvasFileResponse, FolderListingResponse, ThumbnailUsageResponse } from "../../../src/protocol/api.ts";
+import type {
+  CanvasFileResponse,
+  CanvasTextOutlinesResponse,
+  CanvasTextSetting,
+  FolderListingResponse,
+  ThumbnailUsageResponse,
+} from "../../../src/protocol/api.ts";
 import { type CanvasLayer, newCanvasHtml } from "../../../src/protocol/canvasFile.ts";
 import { createDiskCanvasPictureStore } from "../../../src/server/canvasPictureStore.ts";
 import { createSpaceApiRoutes, type SpaceApp } from "../../../src/server/routes.ts";
@@ -53,6 +59,118 @@ beforeEach(() => {
     thumbnails: createDiskThumbnailStore(tempDir("pragma-thumbnails-")),
     waveforms: createDiskWaveformStore(tempDir("pragma-waveforms-")),
     canvasPictures: createDiskCanvasPictureStore(tempDir("pragma-canvas-pictures-")),
+  });
+});
+
+describe("a live text layer's outlines", () => {
+  afterEach(() => installSystemFonts(createFolderFonts([])));
+
+  const route = "/api/canvas/text-outlines";
+  const file = "projects/poster.canvas.html";
+  const setting: CanvasTextSetting = {
+    text: "Just do it!",
+    size: 40,
+    lineHeight: 1.2,
+    color: "#123456",
+    align: "center",
+  };
+  const request = (layer: unknown, path = file) =>
+    app.request(route, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ path, layer }),
+    });
+  const ink = async (layer: CanvasTextSetting) => {
+    const response = await request(layer);
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as CanvasTextOutlinesResponse;
+    if (!body) throw new Error("no ink");
+    return body;
+  };
+
+  it("draws an unsaved relative font link and outside stroke exactly as the saved PNG", async () => {
+    const layer: CanvasTextSetting = {
+      ...setting,
+      width: 320,
+      font: "../fonts/Face.woff2",
+      stroke: { width: 2, color: "#990000", position: "outside" },
+    };
+    await put("fonts/Face.woff2", await readFile("web/public/fonts/courier-prime/CourierPrime-Regular.woff2"));
+    await put(file, "");
+    const result = await ink(layer);
+    expect(result).toMatchObject({ boxWidth: 320, boxHeight: 48 });
+    expect(result.svg).toContain('<g fill="none" stroke="#990000">');
+    expect(result.svg).toContain('<g fill="#123456">');
+    expect(result.svg).not.toMatch(/Just do it|Face.woff2|base64|<text|href=/);
+    expect(await readFile(path.join(space, file), "utf8")).toBe("");
+    const title = { ...layer, kind: "text" as const, name: "Title", x: 30, y: 30, opacity: 1 };
+    await put(file, newCanvasHtml({ width: 380, height: 130, layers: [title] }, file));
+    const png = await pictureOf(file);
+    const { left, top, width, height } = result;
+    const drawn = await sharp(Buffer.from(await png.arrayBuffer()))
+      .extract({ left: left + title.x, top: top + title.y, width, height })
+      .raw()
+      .toBuffer();
+    const preview = await sharp(Buffer.from(result.svg)).raw().toBuffer();
+    expect(preview.equals(drawn)).toBe(true);
+  });
+
+  it("uses the same installed family and fallback, without publishing the font or its path", async () => {
+    const courier = path.resolve("web/public/fonts/courier-prime/CourierPrime-Regular.woff2");
+    installSystemFonts({
+      families: async () => ["Courier"],
+      find: async (family) =>
+        family === "Courier" ? { path: courier, version: "1", postscriptName: "CourierPrime-Regular" } : undefined,
+    });
+    await put(file, "");
+    await put("fonts/Face.woff2", await readFile(courier));
+    const linked = await ink({ ...setting, font: "../fonts/Face.woff2" });
+    const installed = await ink({ ...setting, fontFamily: "Courier", font: "gone.ttf" });
+    expect(installed).toEqual(linked);
+    expect(installed.svg).not.toMatch(/Courier|\.woff2|base64/);
+    const fallback = await ink(setting);
+    expect(fallback.boxWidth).toBeLessThan(installed.boxWidth);
+    expect(await ink({ ...setting, font: "../../outside.woff2", fontFamily: "Missing" })).toEqual(fallback);
+    expect(await ink({ ...setting, font: "../fonts/Face.woff2", fontFamily: "Missing" })).toEqual(linked);
+  });
+
+  it("delivers a center stroke, leaves out hidden and inside strokes, and answers null for blank lines", async () => {
+    await put(file, "");
+    const stroke = { position: "center" as const, width: 1, color: "#990000" };
+    const center = await ink({ ...setting, stroke });
+    expect(center.svg.indexOf('<g fill="none" stroke="#990000">')).toBeGreaterThan(
+      center.svg.indexOf('<g fill="#123456">'),
+    );
+    const plain = await ink(setting);
+    expect(await ink({ ...setting, stroke: { ...stroke, hidden: true } })).toEqual(plain);
+    expect(await ink({ ...setting, stroke: { ...stroke, position: "inside" } })).toEqual(plain);
+    const blank = await request({ ...setting, text: " \n " });
+    expect(await blank.json()).toBeNull();
+  });
+
+  it("refuses malformed, excessive and unsafe preview requests", async () => {
+    expect((await app.request(route)).status).toBe(405);
+    expect((await app.request(route, { method: "POST", body: "{" })).status).toBe(400);
+    expect((await request(setting, "note.md")).status).toBe(400);
+    expect((await request(setting, "bad\0name.canvas.html")).status).toBe(400);
+    expect((await request(setting, "../out.canvas.html")).status).toBe(400);
+    expect((await request(setting, ".hidden/poster.canvas.html")).status).toBe(404);
+    const bad = '#ffffff"><image href="file:///other';
+    for (const change of [
+      { text: 1 },
+      { width: 10.5 },
+      { lineHeight: -1 },
+      { size: 90000 },
+      { align: "top" },
+      { text: "a".repeat(4097) },
+      { color: bad },
+      { font: { path: "other" } },
+      { stroke: { width: 1, position: "outside", color: bad } },
+      { stroke: { width: 251, position: "center", color: "#000000" } },
+    ])
+      expect((await request({ ...setting, ...change })).status).toBe(400);
+    expect((await request({ ...setting, text: "a".repeat(65536) })).status).toBe(413);
+    expect((await request({ ...setting, size: 4000, text: "W".repeat(64) })).status).toBe(422);
   });
 });
 

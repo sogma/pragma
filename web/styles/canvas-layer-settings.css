@@ -159,6 +159,15 @@
   min-width: 0;
 }
 
+.canvas-rotation .number-box {
+  flex: 1;
+}
+
+.canvas-rotation .number-box::after {
+  content: "°";
+  color: var(--text-muted);
+}
+
 .canvas-slider output {
   width: 3.2em;
   text-align: right;

@@ -24,6 +24,9 @@ const load = () => {
  * at `left`, `top` from the layer's box's, and an SVG of the part in
  * `window`, a box in the same pixels: all of it without one. */
 export interface TextOutlines {
+  /** Empty space in the layout box counts toward the rotation center. */
+  boxWidth: number;
+  boxHeight: number;
   left: number;
   top: number;
   width: number;
@@ -42,16 +45,25 @@ export interface OutlineStroke {
   position: "outside" | "center";
 }
 
+interface OutlineLimits {
+  shaping: number;
+  paths: number;
+}
+
 /** The text's outlines, or undefined when it draws no ink. Rejects when no
  * font it names can be read. */
-export async function textOutlines(setting: TextSetting, stroke?: OutlineStroke): Promise<TextOutlines | undefined> {
+export async function textOutlines(
+  setting: TextSetting,
+  stroke?: OutlineStroke,
+  limits?: OutlineLimits,
+): Promise<TextOutlines | undefined> {
   const fontkit = await load();
   const fonts = setting.fonts.flatMap((entry) => {
     const font = readFont(fontkit, entry.data, entry.postscriptName, setting.size);
     return font ? [font] : [];
   });
   if (!fonts.length) throw new Error("None of its fonts could be read.");
-  return outlines(setting, fonts, stroke);
+  return outlines(setting, fonts, stroke, limits);
 }
 
 // The name picks a face from a collection only: given with a single font,
@@ -93,9 +105,22 @@ interface Placed {
 // in sixty-fourths of a pixel.
 const FIT = 1 / 64;
 
-function outlines(setting: TextSetting, fonts: Font[], stroke?: OutlineStroke): TextOutlines | undefined {
+function outlines(
+  setting: TextSetting,
+  fonts: Font[],
+  stroke?: OutlineStroke,
+  limits?: OutlineLimits,
+): TextOutlines | undefined {
   const { size } = setting;
-  const shape = (line: string) => shapeLine(line, fonts, size);
+  // Wrapping may shape many growing prefixes of a single line. Limit
+  // the total work of a preview as well as the length of the input.
+  let shaping = 0;
+  let pathLength = 0;
+  const shape = (line: string) => {
+    shaping += line.length;
+    if (limits && shaping > limits.shaping) throw new Error("Text layout too complex");
+    return shapeLine(line, fonts, size);
+  };
   const lines = layLines(setting.text, (line) => shape(line).width, setting.width);
   const primary = fonts[0];
   const { ascent, descent } = metrics(primary, size);
@@ -115,6 +140,8 @@ function outlines(setting: TextSetting, fonts: Font[], stroke?: OutlineStroke): 
         const gy = baseline - position.yOffset * scale;
         x += position.xAdvance * scale;
         const path = glyph.path.toSVG();
+        pathLength += path.length;
+        if (limits && pathLength > limits.paths) throw new Error("Text outlines too large");
         const { bbox } = glyph;
         if (!path || !Number.isFinite(bbox.minX) || bbox.maxX <= bbox.minX) return;
         placed.push({
@@ -154,6 +181,8 @@ function outlines(setting: TextSetting, fonts: Font[], stroke?: OutlineStroke): 
   const outline = stroke && `<g fill="none" stroke="${stroke.color}">${paths(true).join("")}</g>`;
   const ink = !outline ? fill : stroke?.position === "outside" ? outline + fill : fill + outline;
   return {
+    boxWidth,
+    boxHeight: lines.length * lineHeight,
     left,
     top,
     width,

@@ -9,6 +9,7 @@
 // font faces and the adjustments' filters) are ever rewritten.
 import { decodeHTML } from "entities/decode";
 import { type HTMLElement, parse } from "node-html-parser";
+import { rotationOffset } from "./canvasTransform.ts";
 import { isBuiltInLook, lookMatrix } from "./looks.ts";
 import { readWrittenPath } from "./relativeReference.ts";
 import { dirnameOf, isLibraryRoot, parseRootedPath, sameRoot } from "./rootedPath.ts";
@@ -121,6 +122,7 @@ export interface CanvasImageLayer extends LayerFields, LayerEffects {
   src: string;
   x: number;
   y: number;
+  rotation?: number;
   /** Set together, or neither. */
   width?: number;
   height?: number;
@@ -147,6 +149,7 @@ export interface CanvasTextLayer extends LayerFields, LayerEffects {
   text: string;
   x: number;
   y: number;
+  rotation?: number;
   width?: number;
   /** A font file's path as the file writes it, read from the canvas's
    * folder as an image's is. */
@@ -254,6 +257,7 @@ const LAYER_ATTRIBUTES = new Set([
   "data-y",
   "data-width",
   "data-height",
+  "data-rotation",
   "data-opacity",
   "data-visibility",
   "data-blend",
@@ -268,6 +272,7 @@ const TEXT_ATTRIBUTES = new Set([
   "data-x",
   "data-y",
   "data-width",
+  "data-rotation",
   "data-opacity",
   "data-visibility",
   "data-blend",
@@ -521,8 +526,13 @@ function readLayer(
   if (kind !== undefined && kind !== "image" && kind !== "group" && kind !== "text" && kind !== "adjustment") {
     return refuse(`${label} is a ${kind} layer, which this version of Pragma can't draw.`);
   }
-  if (kind === "text") return readText(tag, key, { name, label, refuse, content, marked });
   if (kind === "adjustment") return readAdjustment(tag, key, { name, label, refuse, marked });
+  const angle = value(tag, "data-rotation") ?? "0";
+  const rotation = Number(angle);
+  if (!DECIMAL.test(angle.trim()) || rotation >= 360) {
+    return refuse(`${label} sets data-rotation to "${angle}", which this version of Pragma can't draw.`);
+  }
+  if (kind === "text") return readText(tag, key, { name, label, refuse, content, marked, rotation });
   const group = kind === "group";
   const known = group ? GROUP_ATTRIBUTES : LAYER_ATTRIBUTES;
   const unknown = tag.attributes.find((a) => a.name.startsWith("data-") && !known.has(a.name));
@@ -575,6 +585,7 @@ function readLayer(
     src: src as string,
     x: Number(x),
     y: Number(y),
+    ...(rotation ? { rotation } : {}),
     ...size,
   };
 }
@@ -589,6 +600,7 @@ function readText(
     refuse: (problem: string) => { problem: string; name: string };
     content: string;
     marked: boolean;
+    rotation: number;
   },
 ): CanvasTextLayer | { problem: string; name: string } {
   const { label, refuse } = read;
@@ -643,6 +655,7 @@ function readText(
     text: read.content,
     x: Number(fields["data-x"]),
     y: Number(fields["data-y"]),
+    ...(read.rotation ? { rotation: read.rotation } : {}),
     ...(value(tag, "data-width") === undefined ? {} : { width: Number(fields["data-width"]) }),
     ...(font ? { font } : {}),
     ...(fontFamily ? { fontFamily } : {}),
@@ -971,13 +984,43 @@ function encodeSegment(segment: string): string {
   return encodeURIComponent(segment).replace(/\(/g, "%28").replace(/\)/g, "%29");
 }
 
-/** An image layer's inline `style`: its offset, effects, opacity,
- * blending, visibility and stacking position. */
+function imageTransform({
+  rotation,
+  width,
+  height,
+}: Pick<CanvasImageLayer, "rotation" | "width" | "height">): string[] {
+  if (!rotation) return [];
+  const turn = `rotate(${rotation}deg)`;
+  if (rotation !== 90 && rotation !== 270) return [`transform: ${turn}`];
+  if (width !== undefined && height !== undefined) {
+    const shift = rotationOffset(width, height, rotation);
+    const by = shift.x ? `translate(${shift.x}px, ${shift.y}px) ` : "";
+    return [`transform: ${by}${turn}`];
+  }
+  // For a linked image at its intrinsic size only the browser knows
+  // which sides are odd. Round the half-sizes before and after the
+  // turn so the result starts on a whole pixel.
+  const back = `round(${rotation === 90 ? "up" : "down"}, -50%, 1px)`;
+  return [
+    "transform-origin: 0 0",
+    `transform: translate(round(up, 50%, 1px), round(down, 50%, 1px)) ${turn} translate(${back}, ${back})`,
+  ];
+}
+
 export function layerStyle(
-  layer: Pick<CanvasImageLayer, "x" | "y" | "opacity" | "blend" | "hidden" | "stroke" | "shadow">,
+  layer: Pick<
+    CanvasImageLayer,
+    "x" | "y" | "width" | "height" | "rotation" | "opacity" | "blend" | "hidden" | "stroke" | "shadow"
+  >,
   stack: number,
 ): string {
-  return [`left: ${layer.x}px`, `top: ${layer.y}px`, ...effectStyle(layer, false), ...drawing(layer, stack)].join("; ");
+  return [
+    `left: ${layer.x}px`,
+    `top: ${layer.y}px`,
+    ...imageTransform(layer),
+    ...effectStyle(layer, false),
+    ...drawing(layer, stack),
+  ].join("; ");
 }
 
 /** A text layer's inline `style`: its box, its type set in `family`, a CSS
@@ -997,6 +1040,7 @@ export function textStyle(
     `line-height: ${formatNumber(layer.lineHeight)}`,
     `color: ${layer.color}`,
     `text-align: ${layer.align}`,
+    ...(layer.rotation ? [`transform: rotate(${layer.rotation}deg)`] : []),
     ...effectStyle(layer, true),
     ...drawing(layer, stack),
   ].join("; ");
@@ -1589,6 +1633,7 @@ function patchLayer(writing: Writing, from: LayerSource, was: CanvasImageLayer, 
     ["data-y", String(layer.y), layer.y !== was.y],
     ["data-width", layer.width === undefined ? undefined : String(layer.width), layer.width !== was.width],
     ["data-height", layer.height === undefined ? undefined : String(layer.height), layer.height !== was.height],
+    ["data-rotation", layer.rotation ? String(layer.rotation) : undefined, layer.rotation !== was.rotation],
     ...effectAttributes(layer, was),
     ["style", layerStyle(layer, writing.stacks.get(layer) ?? 1), true],
   ]);
@@ -1617,6 +1662,7 @@ function typeAttributes(layer: CanvasTextLayer, was?: CanvasTextLayer): [string,
     ["data-x", String(layer.x), layer.x !== was?.x],
     ["data-y", String(layer.y), layer.y !== was?.y],
     ["data-width", layer.width === undefined ? undefined : String(layer.width), layer.width !== was?.width],
+    ["data-rotation", layer.rotation ? String(layer.rotation) : undefined, layer.rotation !== was?.rotation],
     ["data-font", layer.font, layer.font !== was?.font],
     ["data-font-family", layer.fontFamily, layer.fontFamily !== was?.fontFamily],
     ["data-size", formatNumber(layer.size), layer.size !== was?.size],
@@ -1830,6 +1876,7 @@ function newLayerHtml(
     if (layer.width !== undefined && layer.height !== undefined) {
       attributes.push(["data-width", String(layer.width)], ["data-height", String(layer.height)]);
     }
+    if (layer.rotation) attributes.push(["data-rotation", String(layer.rotation)]);
   }
   attributes.push(...drawingPairs(layer));
   if (layer.kind === "group" && layer.isolation !== "isolate") attributes.push(["data-isolation", layer.isolation]);

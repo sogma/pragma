@@ -13,9 +13,10 @@ export interface NumberBoxOptions {
   mark: FieldMarkShape;
   min: number;
   max: number;
-  /** One arrow press or drag step: 1 for whole pixels, 0.05 for a line
-   * height. A typed number keeps as many decimals as the step has. */
+  /** One arrow press or drag step, e.g. 1 for whole pixels. */
   step: number;
+  /** A typed angle may be finer than its step. Defaults to the step's precision. */
+  decimals?: number;
   /** Shown while the field is empty. With it, an empty field applies as
    * undefined; without it, an empty field puts the number back. */
   empty?: string;
@@ -39,7 +40,7 @@ export interface NumberBox {
 
 export function createNumberBox(options: NumberBoxOptions): NumberBox {
   const { label, min, max, step, empty } = options;
-  const decimals = (String(step).split(".")[1] ?? "").length;
+  const decimals = options.decimals ?? (String(step).split(".")[1] ?? "").length;
   const round = (n: number) => Number(Math.min(max, Math.max(min, n)).toFixed(decimals));
   const text = (n: number | undefined) => (n === undefined ? "" : String(n));
   let value: number | undefined;

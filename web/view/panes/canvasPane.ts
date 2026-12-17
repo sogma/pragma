@@ -5,8 +5,8 @@
 // The stage draws the parsed canvas with the file's own stylesheet and each
 // layer's derived style, built here, never by mounting the file's bytes, so a
 // hostile file runs nothing. Each image comes through the still route, under
-// its version, so a replaced image draws anew and the edits stay. Text is set
-// in the faces its picture is drawn with (canvasFonts.ts), not the file's.
+// its version, so a replaced image draws anew and the edits stay. Text uses
+// the picture's glyphs, with browser text for the caret while typing.
 //
 // A save patches the file's text, as the format's writer does everywhere. The
 // writer reads with an HTML parser, loaded with the first canvas opened.
@@ -30,6 +30,7 @@ import type {
   ParsedCanvas,
   TextAlign,
 } from "../../../src/protocol/canvasFile.ts";
+import { normalizeRotation, rotatedBox, rotatePoint, rotationOffset } from "../../../src/protocol/canvasTransform.ts";
 import { copyName, entryNameKey } from "../../../src/protocol/entryName.ts";
 import { type LutRead, readLutFile } from "../../../src/protocol/lutFile.ts";
 import { basenameOf, dirnameOf, formatRootedPath, parseRootedPath } from "../../../src/protocol/rootedPath.ts";
@@ -42,6 +43,7 @@ import {
   type FileResponse,
   fetchCanvasFonts,
   fetchCanvasImages,
+  fetchCanvasTextOutlines,
   fetchFile,
   fetchFileRaw,
   postUploadFile,
@@ -81,6 +83,7 @@ import {
 } from "../../lib/canvasEffects.ts";
 import { createCanvasProof } from "../../lib/canvasProof.ts";
 import { clampCanvasSide, MAX_CANVAS_SIDE } from "../../lib/canvasSides.ts";
+import { createCanvasTextInk } from "../../lib/canvasTextInk.ts";
 import { openColorPicker } from "../../lib/colorPicker.ts";
 import { appendMetaRow, createInspectorSection, el, formatDimensions, iconButton, takesTyping } from "../../lib/dom.ts";
 import { moveDotGrid } from "../../lib/dotGrid.ts";
@@ -160,7 +163,7 @@ const SIDES = [
 ] as const;
 
 type LayerChange = Partial<
-  Pick<CanvasImageLayer, "name" | "src" | "x" | "y" | "width" | "height" | "opacity" | "blend" | "hidden">
+  Pick<CanvasImageLayer, "name" | "src" | "x" | "y" | "width" | "height" | "rotation" | "opacity" | "blend" | "hidden">
 > &
   Partial<Pick<CanvasTextLayer, "text" | "font" | "fontFamily" | "size" | "lineHeight" | "color" | "align">> &
   Partial<Pick<CanvasFilterLayer, "amount">> &
@@ -183,8 +186,41 @@ const isImage = (layer: CanvasLayer | undefined): layer is CanvasImageLayer =>
   layer !== undefined && (layer.kind === undefined || layer.kind === "image");
 
 // A layer drawn by its own pixels, placed by its offset.
-const isPlaced = (layer: CanvasLayer | undefined): layer is CanvasImageLayer | CanvasTextLayer =>
-  isImage(layer) || layer?.kind === "text";
+type PlacedLayer = CanvasImageLayer | CanvasTextLayer;
+const isPlaced = (layer: CanvasLayer | undefined): layer is PlacedLayer => isImage(layer) || layer?.kind === "text";
+
+function extent(layer: PlacedLayer, { width, height }: Size) {
+  return rotatedBox({ x: layer.x, y: layer.y, width, height }, layer.rotation, isImage(layer));
+}
+
+function offsetOf(layer: PlacedLayer, size: Size) {
+  return isImage(layer) ? rotationOffset(size.width, size.height, layer.rotation) : { x: 0, y: 0 };
+}
+
+// The opposite corner stays fixed in canvas pixels while the pointer moves
+// in the layer's axes. The pixel alignment of a quarter turn can change
+// when either side grows by an odd number.
+function resizeFrom({ layer, from }: HandleTarget<PlacedLayer>, corner: { x: number; y: number }) {
+  const anchor = (size: Size) => {
+    const center = { x: size.width / 2, y: size.height / 2 };
+    const held = rotatePoint({ x: corner.x ? 0 : size.width, y: corner.y ? 0 : size.height }, center, layer.rotation);
+    const offset = offsetOf(layer, size);
+    return { x: held.x + offset.x, y: held.y + offset.y };
+  };
+  const start = anchor(from);
+  return {
+    grow(by: { x: number; y: number }) {
+      const local = rotatePoint(by, { x: 0, y: 0 }, -(layer.rotation ?? 0));
+      const width = from.width + (corner.x ? local.x : -local.x);
+      const height = from.height + (corner.y ? local.y : -local.y);
+      return { width, height, scale: Math.max(width / from.width, height / from.height) };
+    },
+    position(size: Size) {
+      const end = anchor(size);
+      return { x: layer.x + Math.round(start.x - end.x), y: layer.y + Math.round(start.y - end.y) };
+    },
+  };
+}
 
 // Each filter an adjustment applies, as + › Adjustment lists it: its slider's
 // range, the amount that changes nothing, and the one a new layer starts at.
@@ -309,6 +345,7 @@ export interface CanvasPaneDeps {
   pickFont(anchor: HTMLElement, label: string, reveal: string, onPick: (path: string) => void): void;
   /** The installed font families a picture can be drawn in. */
   fetchFonts(): Promise<CanvasFontsResponse>;
+  fetchTextOutlines: typeof fetchCanvasTextOutlines;
   /** A preview names the revision it must match. */
   fetchPicture(path: string, revision?: string): Promise<Blob>;
   /** A LUT file's table, which the stage draws a LUT layer's look by. */
@@ -462,6 +499,7 @@ export function canvasPane(
             onPick,
           }),
         fetchFonts: fetchCanvasFonts,
+        fetchTextOutlines: fetchCanvasTextOutlines,
         fetchPicture,
         readLut,
         upload: postUploadFile,
@@ -567,6 +605,7 @@ export function createCanvasPane(
   const checker = el("div", "canvas-checker");
   const box = el("ol", "canvas-box");
   box.dataset.role = "layers";
+  const textInk = createCanvasTextInk(deps.fetchTextOutlines, textMeasured);
   // The SVG filters that strokes and adjustments name.
   const filters = el("div", "canvas-filters");
   const lutStage = createLutStage(box, () => (window.devicePixelRatio || 1) * view.zoom);
@@ -584,6 +623,10 @@ export function createCanvasPane(
     outline.append(handle);
     return handle;
   });
+  const rotateHandle = el("div", "canvas-handle canvas-handle-rotate nopan");
+  rotateHandle.dataset.tooltip = "Rotate · Hold Shift for 15° steps";
+  rotateHandle.addEventListener("pointerdown", rotateFrom);
+  outline.append(rotateHandle);
   viewport.append(checker, box, outline);
   stage.append(viewport);
   stage.tabIndex = -1;
@@ -712,8 +755,7 @@ export function createCanvasPane(
     return installed?.has(family.toLowerCase()) ?? true;
   }
 
-  // The font-family list the stage sets a text layer in: the face its
-  // picture is drawn with.
+  // Browser text takes the caret and fills in while the outlines load.
   function stageFamily(layer: CanvasTextLayer): string {
     const font = fontOf(layer);
     const family = !font && layer.fontFamily && isInstalled(layer.fontFamily) ? layer.fontFamily : undefined;
@@ -722,9 +764,16 @@ export function createCanvasPane(
 
   // A layer's derived style, as the file writes it but for a text layer's
   // faces.
-  function styleOf(layer: CanvasImageLayer | CanvasTextLayer, stack: number): string {
-    if (!format) return "";
-    return layer.kind === "text" ? format.textStyle(layer, stack, stageFamily(layer)) : format.layerStyle(layer, stack);
+  function placeLayer(item: HTMLElement, layer: PlacedLayer, at: LayerPath, stack: number): void {
+    if (!format) return;
+    if (layer.kind !== "text") {
+      item.setAttribute("style", format.layerStyle(layer, stack));
+      return;
+    }
+    item.setAttribute("style", format.textStyle(layer, stack, stageFamily(layer)));
+    if (path && item !== editing?.item) {
+      textInk.draw(pathKey(at), item, path, layer, fontOf(layer), dragging || staged !== layers);
+    }
   }
 
   function stillOf(image: CanvasLayerImage): string {
@@ -765,12 +814,23 @@ export function createCanvasPane(
     return { width: image.size?.width, height: image.size?.height };
   }
 
-  // The size it is drawn at: a text layer's as the stage sets it, found by
-  // its place.
+  // The pivot of a turned line follows its fractional layout height. The
+  // screen rectangle would also include the rotation and viewport zoom.
+  function textBox(item: HTMLElement, rotation?: number): Size {
+    if (item.style.height) {
+      return { width: Number.parseFloat(item.style.width), height: Number.parseFloat(item.style.height) };
+    }
+    const style = rotation && getComputedStyle(item);
+    return {
+      width: (style && Number.parseFloat(style.width)) || item.offsetWidth,
+      height: (style && Number.parseFloat(style.height)) || item.offsetHeight,
+    };
+  }
+
   function sizeOf(layer: CanvasLayer, at?: LayerPath): Size | undefined {
     if (layer.kind === "text") {
       const item = at && stageItems.get(pathKey(at));
-      return item && { width: item.offsetWidth, height: item.offsetHeight };
+      return item && textBox(item, layer.rotation);
     }
     if (isImage(layer) && layer.width !== undefined && layer.height !== undefined) {
       return { width: layer.width, height: layer.height };
@@ -785,7 +845,7 @@ export function createCanvasPane(
   }
 
   function updateProof(): void {
-    if (!pixelPreview || !path || dragging || editing || staged !== layers) {
+    if (!pixelPreview || !path || dragging || editing || staged !== layers || textInk.pending()) {
       proof.clear();
       return;
     }
@@ -848,8 +908,7 @@ export function createCanvasPane(
           const text = typed ?? el("li", canEdit() ? "nopan" : undefined);
           text.dataset.name = layer.name;
           text.dataset.kind = "text";
-          text.setAttribute("style", styleOf(layer, stacks.get(layer) ?? 1));
-          if (!typed) text.textContent = layer.text;
+          placeLayer(text, layer, at, stacks.get(layer) ?? 1);
           stageItems.set(pathKey(at), text);
           return text;
         }
@@ -866,6 +925,7 @@ export function createCanvasPane(
     const typed = editing && document.activeElement === editing.item ? caretIn(editing.item) : undefined;
     restaging = true;
     box.replaceChildren(...items(tree, []));
+    textInk.prune(stageItems);
     updateProof();
     restaging = false;
     lutStage.draw(showsLutFiles() ? lutDraws(tree, stacks, width, height) : []);
@@ -937,6 +997,9 @@ export function createCanvasPane(
     if (layer?.kind !== "text" || !item || !canEdit()) return;
     editing = { at, item };
     proof.clear();
+    item.textContent = layer.text;
+    item.style.width = layer.width === undefined ? "max-content" : `${layer.width}px`;
+    item.style.removeProperty("height");
     item.classList.add("editing");
     item.setAttribute("contenteditable", "plaintext-only");
     item.spellcheck = false;
@@ -1026,11 +1089,9 @@ export function createCanvasPane(
 
   // The image and text layers drawn, in groups that are shown too, top
   // first.
-  function drawnNodes(): (LayerNode & { layer: CanvasImageLayer | CanvasTextLayer })[] {
+  function drawnNodes(): (LayerNode & { layer: PlacedLayer })[] {
     const drawn = new Set<CanvasLayer>(format?.drawnLeaves(layers) ?? []);
-    return layerNodes(layers).filter((node): node is LayerNode & { layer: CanvasImageLayer | CanvasTextLayer } =>
-      drawn.has(node.layer),
-    );
+    return layerNodes(layers).filter((node): node is LayerNode & { layer: PlacedLayer } => drawn.has(node.layer));
   }
 
   // Every image layer, in groups too, top first.
@@ -1038,14 +1099,12 @@ export function createCanvasPane(
     return layerNodes(layers).filter((node): node is LayerNode & { layer: CanvasImageLayer } => isImage(node.layer));
   }
 
-  // Where `layer`, at `where` in the tree, is drawn, in canvas pixels: a
-  // group's, around every layer it draws. `at` stands in for a layer's
-  // offset while it is dragged.
-  function boundsOf(layer: CanvasLayer, where: LayerPath, at?: { x: number; y: number }): DOMRect | undefined {
+  // A group surrounds the rotated bounds of everything it draws.
+  function boundsOf(layer: CanvasLayer, where: LayerPath): DOMRect | undefined {
     if (layer.hidden || layer.kind === "adjustment") return undefined;
     if (layer.kind !== "group") {
       const size = sizeOf(layer, where);
-      return size && new DOMRect(at?.x ?? layer.x, at?.y ?? layer.y, size.width, size.height);
+      return size && DOMRect.fromRect(extent(layer, size));
     }
     const inner = layer.layers.flatMap((each, index) => boundsOf(each, [...where, index]) ?? []);
     if (!inner.length) return undefined;
@@ -1056,22 +1115,41 @@ export function createCanvasPane(
     return new DOMRect(left, top, right - left, bottom - top);
   }
 
-  // `at` stands in for where the selected layer is, and `scaled` for where
-  // and how large, while a drag changes them.
-  function drawSelection(at?: { x: number; y: number }, scaled?: DOMRect): void {
-    const layer = selectedLayer();
-    const shown = layer !== undefined && selected !== undefined && drawnSelection(layer);
-    const rect = shown && selected ? (scaled ?? boundsOf(layer, selected, at)) : undefined;
+  // A single layer's outline turns with it so each handle stays at its
+  // own corner, even as the corner moves to the other side of the box.
+  function drawSelection(preview?: PlacedLayer): void {
+    const layer = preview ?? (selected && layerAtPath(staged, selected));
+    const shown = selected && layer && drawnSelection(layer);
+    let rect: DOMRect | undefined;
+    if (shown && selected && isPlaced(layer)) {
+      const size = sizeOf(layer, selected);
+      if (size) {
+        const offset = offsetOf(layer, size);
+        rect = new DOMRect(layer.x + offset.x, layer.y + offset.y, size.width, size.height);
+        if (dragging && preview) reachOver(extent(layer, size));
+      }
+    } else if (shown && selected && layer?.kind === "group") rect = boundsOf(layer, selected);
     outline.hidden = !rect;
     if (!rect) return;
     const scalable = isPlaced(layer) && canEdit();
-    for (const handle of handles) handle.hidden = !scalable;
-    for (const handle of sideHandles) handle.hidden = !scalable || layer.kind !== "text";
+    const rotation = isPlaced(layer) ? (layer.rotation ?? 0) : 0;
+    const cursor = (direction: number) =>
+      ["ew-resize", "nwse-resize", "ns-resize", "nesw-resize"][(Math.round(rotation / 45) + direction) % 4];
+    for (const [index, handle] of handles.entries()) {
+      handle.hidden = !scalable;
+      handle.style.cursor = cursor(CORNERS[index].x === CORNERS[index].y ? 1 : 3);
+    }
+    for (const handle of sideHandles) {
+      handle.hidden = !scalable || layer.kind !== "text";
+      handle.style.cursor = cursor(0);
+    }
+    rotateHandle.hidden = !scalable;
     Object.assign(outline.style, {
       left: `${rect.left}px`,
       top: `${rect.top}px`,
       width: `${rect.width}px`,
       height: `${rect.height}px`,
+      transform: rotation ? `rotate(${rotation}deg)` : "",
     });
   }
 
@@ -1086,12 +1164,17 @@ export function createCanvasPane(
 
   // Whether `layer`, at `at` in the tree, is drawn at the pointer, in canvas
   // pixels.
-  function covers(layer: CanvasImageLayer | CanvasTextLayer, at: LayerPath, event: MouseEvent): boolean {
+  function covers(layer: PlacedLayer, at: LayerPath, event: MouseEvent): boolean {
     const size = sizeOf(layer, at);
+    if (!size) return false;
     const rect = box.getBoundingClientRect();
-    const x = (event.clientX - rect.left) / view.zoom;
-    const y = (event.clientY - rect.top) / view.zoom;
-    return size !== undefined && x >= layer.x && y >= layer.y && x < layer.x + size.width && y < layer.y + size.height;
+    const offset = offsetOf(layer, size);
+    const point = {
+      x: (event.clientX - rect.left) / view.zoom - layer.x - offset.x,
+      y: (event.clientY - rect.top) / view.zoom - layer.y - offset.y,
+    };
+    const { x, y } = rotatePoint(point, { x: size.width / 2, y: size.height / 2 }, -(layer.rotation ?? 0));
+    return x >= 0 && y >= 0 && x < size.width && y < size.height;
   }
 
   // The top image or text layer drawn under the pointer. An image that isn't
@@ -1144,16 +1227,14 @@ export function createCanvasPane(
     if (!at || !isPlaced(layer) || !item) return;
     dragging = true;
     const opened = path;
-    const drawn = format;
-    const stack = drawn.stackPositions(layers).get(layer) ?? 1;
-    const size = sizeOf(layer, at);
     const start = { x: event.clientX, y: event.clientY };
     let offset = { x: layer.x, y: layer.y };
     let moving = false;
     const place = (next: typeof offset) => {
-      item.setAttribute("style", styleOf({ ...layer, ...next }, stack));
-      drawSelection(next);
-      if (dragging && size) reachOver({ ...next, ...size });
+      const preview = { ...layer, ...next };
+      item.style.left = `${preview.x}px`;
+      item.style.top = `${preview.y}px`;
+      drawSelection(preview);
     };
     const move = (moveEvent: PointerEvent) => {
       const dx = moveEvent.clientX - start.x;
@@ -1292,7 +1373,7 @@ export function createCanvasPane(
 
   // The selected layer, its element and drawn size, for a handle's drag to
   // start from; text being typed in is saved first.
-  function handleTarget(): HandleTarget<CanvasImageLayer | CanvasTextLayer> | undefined {
+  function handleTarget(): HandleTarget<PlacedLayer> | undefined {
     if (!canEdit() || !format || !selected) return undefined;
     stopTyping();
     const at = selected;
@@ -1301,6 +1382,39 @@ export function createCanvasPane(
     const from = layer && sizeOf(layer, at);
     if (!isPlaced(layer) || !item || !from?.width || !from.height) return undefined;
     return { at, layer, item, from, stack: format.stackPositions(layers).get(layer) ?? 1 };
+  }
+
+  function rotateFrom(event: PointerEvent): void {
+    if (event.button !== 0) return;
+    const target = handleTarget();
+    if (!target) return;
+    const { layer, item, from, stack, at } = target;
+    const rect = box.getBoundingClientRect();
+    const offset = offsetOf(layer, from);
+    const x = rect.left + (layer.x + from.width / 2 + offset.x) * view.zoom;
+    const y = rect.top + (layer.y + from.height / 2 + offset.y) * view.zoom;
+    const angle = (e: PointerEvent) => Math.atan2(e.clientY - y, e.clientX - x);
+    const start = angle(event);
+    let rotation = layer.rotation ?? 0;
+    followHandle(
+      event,
+      (_, move) => {
+        const raw = (layer.rotation ?? 0) + ((angle(move) - start) * 180) / Math.PI;
+        rotation = normalizeRotation(move.shiftKey ? Math.round(raw / 15) * 15 : raw);
+        const preview = { ...layer, rotation };
+        if (layer.kind === "text") item.style.transform = rotation ? `rotate(${rotation}deg)` : "";
+        else placeLayer(item, preview, at, stack);
+        drawSelection(preview);
+        rotationField?.show(rotation);
+      },
+      (keep) => {
+        if (keep && rotation !== (layer.rotation ?? 0)) changeLater(at, layer, { rotation: rotation || undefined });
+        else {
+          drawStage();
+          drawSettings();
+        }
+      },
+    );
   }
 
   // A drag on a corner scales the selected layer from the corner across from
@@ -1316,34 +1430,20 @@ export function createCanvasPane(
       return;
     }
     const { at, item, from, stack } = target;
-    const drawn = format;
     const img = item.querySelector("img");
-    // Which way each side grows as the corner moves out, and the corner held.
-    const out = { x: corner.x ? 1 : -1, y: corner.y ? 1 : -1 };
-    const held = { x: layer.x + (corner.x ? 0 : from.width), y: layer.y + (corner.y ? 0 : from.height) };
+    const resize = resizeFrom(target, corner);
     let next = { x: layer.x, y: layer.y, width: from.width, height: from.height };
     followHandle(
       event,
       (by, moveEvent) => {
-        const dx = by.x * out.x;
-        const dy = by.y * out.y;
-        let width = layerSide(from.width + dx);
-        let height = layerSide(from.height + dy);
-        if (!moveEvent.shiftKey) {
-          const scale = Math.max((from.width + dx) / from.width, (from.height + dy) / from.height);
-          width = layerSide(from.width * scale);
-          height = layerSide(from.height * scale);
-        }
-        next = {
-          x: corner.x ? held.x : held.x - width,
-          y: corner.y ? held.y : held.y - height,
-          width,
-          height,
-        };
-        item.setAttribute("style", drawn.layerStyle({ ...layer, ...next }, stack));
-        if (img) sized(img, { ...layer, ...next });
-        drawSelection(undefined, new DOMRect(next.x, next.y, width, height));
-        if (dragging) reachOver(next);
+        const grow = resize.grow(by);
+        const width = layerSide(moveEvent.shiftKey ? grow.width : from.width * grow.scale);
+        const height = layerSide(moveEvent.shiftKey ? grow.height : from.height * grow.scale);
+        next = { ...resize.position({ width, height }), width, height };
+        const preview = { ...layer, ...next };
+        placeLayer(item, preview, at, stack);
+        if (img) sized(img, preview);
+        drawSelection(preview);
       },
       (keep) => {
         if (keep && (next.width !== from.width || next.height !== from.height)) changeLater(at, layer, next);
@@ -1359,32 +1459,26 @@ export function createCanvasPane(
   function scaleText(
     corner: (typeof CORNERS)[number],
     event: PointerEvent,
-    { at, layer, item, from, stack }: HandleTarget<CanvasTextLayer>,
+    target: HandleTarget<CanvasTextLayer>,
   ): void {
-    const out = { x: corner.x ? 1 : -1, y: corner.y ? 1 : -1 };
-    const held = { x: layer.x + (corner.x ? 0 : from.width), y: layer.y + (corner.y ? 0 : from.height) };
+    const { at, layer, item, stack } = target;
+    const resize = resizeFrom(target, corner);
     let next: Pick<CanvasTextLayer, "x" | "y" | "size" | "width"> = layer;
     followHandle(
       event,
       (by) => {
-        const scale = Math.max((from.width + by.x * out.x) / from.width, (from.height + by.y * out.y) / from.height);
+        const { scale } = resize.grow(by);
         const size = Math.max(1, Math.min(MAX_TEXT_SIZE, Math.round(layer.size * scale)));
         const width = layer.width === undefined ? undefined : layerSide(Math.ceil((layer.width * size) / layer.size));
         // Its height is what its lines take, known once they are set.
-        item.setAttribute("style", styleOf({ ...layer, size, width }, stack));
-        const drawn = { width: item.offsetWidth, height: item.offsetHeight };
-        next = {
-          x: corner.x ? held.x : held.x - drawn.width,
-          y: corner.y ? held.y : held.y - drawn.height,
-          size,
-          width,
-        };
-        item.setAttribute("style", styleOf({ ...layer, ...next }, stack));
-        drawSelection(undefined, new DOMRect(next.x, next.y, drawn.width, drawn.height));
-        if (dragging) reachOver({ ...next, ...drawn });
+        placeLayer(item, { ...layer, size, width }, at, stack);
+        next = { ...resize.position(textBox(item, layer.rotation)), size, width };
+        const preview = { ...layer, ...next };
+        placeLayer(item, preview, at, stack);
+        drawSelection(preview);
       },
       (keep) => {
-        if (keep && next.size !== layer.size) changeLater(at, layer, next);
+        if (keep && next.size !== layer.size) resizeText(at, layer, next, resize);
         else drawStage();
       },
     );
@@ -1398,24 +1492,61 @@ export function createCanvasPane(
     const target = handleTarget();
     const layer = target?.layer;
     if (!target || layer?.kind !== "text") return;
-    const { at, item, from, stack } = target;
-    const start = layer.width ?? from.width;
-    let next: Pick<CanvasTextLayer, "x" | "width"> = layer;
+    const { at, item, stack } = target;
+    // The opposite top corner stays put as wrapping grows the box down.
+    const resize = resizeFrom(target, { ...edge, y: 1 });
+    let next: Pick<CanvasTextLayer, "x" | "y" | "width"> = layer;
     followHandle(
       event,
       (by) => {
-        const width = layerSide(start + (edge.x ? by.x : -by.x));
-        next = { x: edge.x ? layer.x : layer.x + start - width, width };
-        item.setAttribute("style", styleOf({ ...layer, ...next }, stack));
-        const drawn = { width: item.offsetWidth, height: item.offsetHeight };
-        drawSelection(undefined, new DOMRect(next.x, layer.y, drawn.width, drawn.height));
-        if (dragging) reachOver({ x: next.x, y: layer.y, ...drawn });
+        const width = layerSide(resize.grow(by).width);
+        placeLayer(item, { ...layer, width }, at, stack);
+        next = { ...resize.position(textBox(item, layer.rotation)), width };
+        const preview = { ...layer, ...next };
+        placeLayer(item, preview, at, stack);
+        drawSelection(preview);
       },
       (keep) => {
-        if (keep && next.width !== layer.width) changeLater(at, layer, next);
+        if (keep && next.width !== layer.width) resizeText(at, layer, next, resize);
         else drawStage();
       },
     );
+  }
+
+  // A newly wrapped line can change both the fixed corner of a rotated
+  // box and the edges of an infinite canvas. Only finish that same edit,
+  // never refit a canvas merely because it was opened or restored.
+  let measuring: { tree: readonly CanvasLayer[]; anchor?: () => void } | undefined;
+  function textMeasured(): void {
+    if (editing) return;
+    drawStage(staged);
+    const edit = measuring;
+    measuring = undefined;
+    if (dragging || edit?.tree !== layers || staged !== layers || !canEdit()) return;
+    edit.anchor?.();
+    if (edit.tree === layers && isInfinite()) commit(layers);
+  }
+
+  function resizeText(
+    at: LayerPath,
+    layer: CanvasTextLayer,
+    next: Pick<CanvasTextLayer, "x" | "y" | "width"> & { size?: number },
+    resize: ReturnType<typeof resizeFrom>,
+  ): void {
+    const before = layers;
+    changeLater(at, layer, next);
+    if (before === layers || !textInk.pending()) return;
+    measuring = {
+      tree: layers,
+      anchor() {
+        const now = layerAtPath(layers, at);
+        if (now?.kind !== "text") return;
+        const size = sizeOf(now, at);
+        if (!size) return;
+        const { x, y } = resize.position(size);
+        if (x !== next.x || y !== next.y) changeLayer(at, { x: now.x + x - next.x, y: now.y + y - next.y });
+      },
+    };
   }
 
   // ---- Drops from the tree ----
@@ -1502,6 +1633,7 @@ export function createCanvasPane(
     carryFolds(next, layers);
     if (changed) save(path, content);
     draw();
+    measuring = changed && isInfinite() && textInk.pending() ? { tree: layers } : undefined;
     if (fit && (fit.shift.x || fit.shift.y)) panBy(fit.shift);
     if (changed) history.changed(before, { text: content, view: shownNow() });
     if (fit?.capped)
@@ -1603,7 +1735,7 @@ export function createCanvasPane(
         }
         const size = sizeOf(layer, at);
         if (!size) unknown = true;
-        else if (size.width > 0 && size.height > 0) rects.push(new DOMRect(layer.x, layer.y, size.width, size.height));
+        else if (size.width > 0 && size.height > 0) rects.push(DOMRect.fromRect(extent(layer, size)));
       });
     };
     walk(next, []);
@@ -2113,7 +2245,9 @@ export function createCanvasPane(
     if (layer.kind === "text") {
       const thumb = el("span", "canvas-layer-thumb text");
       const canvas = miniature();
-      canvas.textContent = "Aa";
+      const letters = el("span", "", "Aa");
+      if (layer.rotation) letters.style.transform = `rotate(${layer.rotation}deg)`;
+      canvas.append(letters);
       canvas.style.fontFamily = stageFamily(layer);
       thumb.append(canvas);
       return thumb;
@@ -2129,15 +2263,20 @@ export function createCanvasPane(
     picture.draggable = false;
     picture.src = stillOf(image);
     const { width, height } = canvasSize();
-    const drawn = sizeOf(layer);
-    if (width && height && drawn) {
+    const place = (drawn: Size) => {
+      if (!width || !height) return;
       const percent = (part: number, whole: number) => `${(part / whole) * 100}%`;
       picture.classList.add("placed");
-      picture.style.left = percent(layer.x, width);
-      picture.style.top = percent(layer.y, height);
+      const offset = offsetOf(layer, drawn);
+      picture.style.left = percent(layer.x + offset.x, width);
+      picture.style.top = percent(layer.y + offset.y, height);
       picture.style.width = percent(drawn.width, width);
       picture.style.height = percent(drawn.height, height);
-    }
+    };
+    const drawn = sizeOf(layer);
+    if (drawn) place(drawn);
+    else picture.addEventListener("load", () => place({ width: picture.naturalWidth, height: picture.naturalHeight }));
+    if (layer.rotation) picture.style.transform = `rotate(${layer.rotation}deg)`;
     const canvas = miniature();
     canvas.append(picture);
     thumb.append(canvas);
@@ -2442,6 +2581,45 @@ export function createCanvasPane(
     const control = el("div", "canvas-layer-size");
     control.append(pair, reset);
     return field("Size", control, "top");
+  }
+
+  let rotationField: ReturnType<typeof createNumberBox> | undefined;
+
+  function rotationSetting(at: LayerPath) {
+    const element = el("div", "canvas-slider canvas-rotation");
+    const angle = createNumberBox({
+      label: "Rotation",
+      mark: { glyph: "var(--icon-angle)" },
+      min: -Number.MAX_SAFE_INTEGER,
+      max: Number.MAX_SAFE_INTEGER,
+      step: 1,
+      decimals: 2,
+      preview(value) {
+        const current = layerAtPath(layers, at);
+        if (isPlaced(current)) drawStage(replaceAt(layers, at, { ...current, rotation: normalizeRotation(value) }));
+      },
+      change(value) {
+        // Enter keeps focus for another adjustment. An image's inspector
+        // replaces its fields on each edit.
+        const focused = element.contains(document.activeElement);
+        changeLayer(at, { rotation: normalizeRotation(value ?? 0) || undefined });
+        if (focused) rotationField?.element.querySelector("input")?.focus({ preventScroll: true });
+      },
+      cancel: () => drawStage(),
+    });
+    const reset = iconButton("canvas-slider-reset", "Reset rotation");
+    reset.append(el("span", "canvas-slider-reset-glyph"));
+    reset.addEventListener("click", () => changeLayer(at, { rotation: undefined }));
+    element.append(angle.element, reset);
+    return {
+      element,
+      show(layer: PlacedLayer) {
+        angle.show(layer.rotation ?? 0);
+        angle.setDisabled(!canEdit());
+        reset.disabled = !canEdit() || !layer.rotation;
+        rotationField = angle;
+      },
+    };
   }
 
   function pickerButton(): HTMLButtonElement {
@@ -3011,8 +3189,6 @@ export function createCanvasPane(
   // slider as an edit redraws.
   let textPanel: TextPanel | undefined;
 
-  // Four rows, each field's label inside its box: the font and its color,
-  // the type, the place and box, then the text.
   function textSettings(at: LayerPath, defaults: CanvasFormat["TEXT_DEFAULTS"]): TextPanel {
     const current = (): CanvasTextLayer | undefined => {
       const layer = layerAtPath(layers, at);
@@ -3125,10 +3301,11 @@ export function createCanvasPane(
     // grid so the two rows' columns line up.
     const fields = el("div", "canvas-text-row canvas-text-fields");
     fields.append(size.element, lineHeight.element, align.element, x.element, y.element, width.element);
+    const rotation = rotationSetting(at);
 
     return {
       at,
-      nodes: [font, warning, fields, text],
+      nodes: [font, warning, fields, rotation.element, text],
       show(layer) {
         const disabled = !canEdit();
         const name = fontName(layer);
@@ -3138,6 +3315,7 @@ export function createCanvasPane(
         color.setAttribute("aria-label", `Text color: ${layer.color}`);
         fill.style.background = layer.color;
         color.disabled = disabled;
+        rotation.show(layer);
         warning.replaceChildren(...fontWarning(at, layer));
         size.show(layer.size);
         size.setDisabled(disabled);
@@ -3160,6 +3338,7 @@ export function createCanvasPane(
   }
 
   function drawSettings(): void {
+    rotationField = undefined;
     drawStrip();
     const layer = selectedLayer();
     if (!parsed) {
@@ -3253,7 +3432,14 @@ export function createCanvasPane(
     linked.type = "button";
     linked.append(createPathLabel(image.path, pathNames, { type: "file" }));
     linked.addEventListener("click", () => deps.openPath(image.path));
-    settingsBody.replaceChildren(field("Position", position), sizeField(at, layer), field("Linked", linked));
+    const rotation = rotationSetting(at);
+    rotation.show(layer);
+    settingsBody.replaceChildren(
+      field("Position", position),
+      sizeField(at, layer),
+      field("Rotation", rotation.element),
+      field("Linked", linked),
+    );
   }
 
   // ---- Canvas settings ----
@@ -3333,9 +3519,7 @@ export function createCanvasPane(
     const sized = isPlaced(layer) && size && size.width > 0 && size.height > 0;
     const selection = layer && {
       name: layer.name,
-      ...(sized
-        ? { box: { x: layer.x, y: layer.y, width: Math.round(size.width), height: Math.round(size.height) } }
-        : {}),
+      ...(sized ? { box: extent(layer, size) } : {}),
     };
     void openCanvasSizeDialog(dialogsOver(deps.dialog(), group.element), {
       sources: sizeSources,
@@ -3641,6 +3825,7 @@ export function createCanvasPane(
     clearInput() {
       loads++;
       stopTyping();
+      measuring = undefined;
       history.closed();
       path = undefined;
       parsed = undefined;
@@ -3692,6 +3877,7 @@ export function createCanvasPane(
       effectPanel?.fields.dispose();
       window.clearTimeout(rescaling);
       lutStage.dispose();
+      textInk.prune();
       proof.clear();
       history.dispose();
     },

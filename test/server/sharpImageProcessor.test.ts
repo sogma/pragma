@@ -236,6 +236,170 @@ describe("ratchet: image library", () => {
     expect(at(4, 0)).toEqual([0, 0, 0, 0]);
   });
 
+  it("copies pixels exactly on quarter turns, snapping an intrinsic odd by even image to the grid", async () => {
+    const values = [17, 50, 90, 123, 188, 241];
+    const colors = values.flatMap((v) => [v, 0, 255 - v, v]);
+    const data = await sharp(Buffer.from(colors), { raw: { width: 3, height: 2, channels: 4 } })
+      .png()
+      .toBuffer();
+    const picture = { mediaType: "image/png" as const, data };
+    const turns = [
+      {
+        rotation: 90,
+        left: 2,
+        rows: [
+          [3, 0],
+          [4, 1],
+          [5, 2],
+        ],
+      },
+      {
+        rotation: 180,
+        left: 1,
+        rows: [
+          [5, 4, 3],
+          [2, 1, 0],
+        ],
+      },
+      {
+        rotation: 270,
+        left: 2,
+        rows: [
+          [2, 5],
+          [1, 4],
+          [0, 3],
+        ],
+      },
+    ];
+    for (const { rotation, left, rows } of turns) {
+      const flat = await processor.flatten({
+        width: 5,
+        height: 5,
+        layers: [{ picture, x: 1, y: 1, opacity: 1, rotation }],
+      });
+      const at = await pixelsOf(flat.data);
+      for (let y = 0; y < 5; y++) {
+        for (let x = 0; x < 5; x++) {
+          const i = rows[y - 1]?.[x - left];
+          expect(at(x, y)).toEqual(i === undefined ? [0, 0, 0, 0] : colors.slice(i * 4, i * 4 + 4));
+        }
+      }
+    }
+  });
+
+  it("averages single-pixel stripes when shrinking and turning, ignoring RGB in transparent pixels", async () => {
+    const raw = Buffer.alloc(128 * 128 * 4);
+    for (let i = 0; i < raw.length; i += 8) raw.set([255, 0, 0, 255, 0, 255, 0, 0], i);
+    const data = await sharp(raw, { raw: { width: 128, height: 128, channels: 4 } })
+      .png()
+      .toBuffer();
+    const picture = { mediaType: "image/png" as const, data };
+    const flat = await processor.flatten({
+      width: 32,
+      height: 32,
+      layers: [{ picture, x: 0, y: 0, width: 32, height: 32, rotation: 28.25, opacity: 1 }],
+    });
+    const at = await pixelsOf(flat.data);
+    for (let y = 9; y < 23; y++) {
+      for (let x = 9; x < 23; x++) near(at(x, y), [255, 0, 0, 128]);
+    }
+  });
+
+  it("reduces a one-pixel checkerboard to gray at an oblique angle", async () => {
+    const raw = Buffer.alloc(128 * 128);
+    for (let i = 0; i < raw.length; i++) raw[i] = (i + Math.floor(i / 128)) % 2 ? 255 : 0;
+    const data = await sharp(raw, { raw: { width: 128, height: 128, channels: 1 } })
+      .png()
+      .toBuffer();
+    const picture = { mediaType: "image/png" as const, data };
+    const flat = await processor.flatten({
+      width: 64,
+      height: 64,
+      layers: [{ picture, x: 0, y: 0, width: 64, height: 64, rotation: 32.5, opacity: 1 }],
+    });
+    const at = await pixelsOf(flat.data);
+    for (let y = 18; y < 46; y += 2) {
+      for (let x = 18; x < 46; x += 2) near(at(x, y), [128, 128, 128, 255]);
+    }
+  });
+
+  it("samples the same photograph pixels when clipped during a turn at half and double size", async () => {
+    const data = readFileSync("templates/space/projects/getting-started/images/sky.jpg");
+    const picture = { mediaType: "image/jpeg" as const, data };
+    const viewport = { width: 86, height: 68 };
+    for (const scale of [0.5, 2]) {
+      const width = 480 * scale;
+      const height = 320 * scale;
+      const layer = { picture, width, height, rotation: 23.75, opacity: 1 };
+      const whole = await processor.flatten({
+        width: width * 2,
+        height: height * 2,
+        layers: [{ ...layer, x: width / 2, y: height / 2 }],
+      });
+      const cropped = await processor.flatten({
+        ...viewport,
+        layers: [{ ...layer, x: 17 - width / 2, y: 9 - height / 2 }],
+      });
+      const expected = await sharp(whole.data)
+        .extract({ left: width - 17, top: height - 9, ...viewport })
+        .raw()
+        .toBuffer();
+      const actual = await sharp(cropped.data).raw().toBuffer();
+      expect(actual[3]).toBe(255);
+      expect(actual.every((v, i) => Math.abs(v - expected[i]) <= 1)).toBe(true);
+    }
+  });
+
+  it("keeps clear oblique edges free of fringes and clips after transforming, including an extreme enlargement", async () => {
+    const picture = { mediaType: "image/png" as const, data: await solid("#fe2703", 4, 4) };
+    const turned = { picture, x: 2, y: 2, width: 12, height: 12, rotation: 45, opacity: 1 };
+    const flat = await processor.flatten({ width: 16, height: 16, layers: [turned] });
+    const at = await pixelsOf(flat.data);
+    expect(at(0, 0)).toEqual([0, 0, 0, 0]);
+    expect(at(7, 1)).toEqual([254, 39, 3, 255]);
+    near(at(7, 0), [254, 39, 3, 221]);
+    near(at(6, 0), [254, 39, 3, 30]);
+    const enlarged = { ...turned, x: -6000, y: -4800, width: 12000, height: 9600 };
+    const crop = await processor.flatten({ width: 2, height: 2, layers: [enlarged] });
+    expect((await pixelsOf(crop.data))(1, 1)).toEqual([254, 39, 3, 255]);
+  });
+
+  it("turns the sized SVG with its own viewBox before clipping to the output", async () => {
+    const svg =
+      '<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" style="width:5px; height:10px" viewBox="10 5 4 2"><rect x="10" y="5" width="2" height="2" fill="#00f"/></svg>';
+    const picture = { mediaType: "image/svg+xml" as const, data: Buffer.from(svg) };
+    const flat = await processor.flatten({
+      width: 4,
+      height: 4,
+      layers: [{ picture, x: -2, y: 2, width: 8, height: 4, rotation: 90, opacity: 1 }],
+    });
+    const at = await pixelsOf(flat.data);
+    expect(at(0, 0)).toEqual([0, 0, 255, 255]);
+    expect(at(3, 3)).toEqual([0, 0, 255, 255]);
+  });
+
+  it("turns the stroke and shadow with the layer, including effects cast from outside the output", async () => {
+    const picture = { mediaType: "image/png" as const, data: await solid("#ff0000", 2, 2) };
+    const shadow = { x: 5, y: 0, blur: 0, opacity: 1, color: "#0000ff" };
+    const stroke = { width: 1, color: "#00ff00", position: "outside" as const };
+    const turned = { picture, x: 1, y: -4, rotation: 90, opacity: 1 };
+    const flat = await processor.flatten({
+      width: 10,
+      height: 4,
+      layers: [
+        { ...turned, effects: { shadow } },
+        { ...turned, x: 7, effects: { stroke, shadow } },
+      ],
+    });
+    const at = await pixelsOf(flat.data);
+    expect(at(0, 1)).toEqual([0, 0, 0, 0]);
+    expect(at(1, 1)).toEqual([0, 0, 255, 255]);
+    expect(at(2, 2)).toEqual([0, 0, 255, 255]);
+    expect(at(5, 1)).toEqual([0, 0, 0, 0]);
+    expect(at(6, 0)).toEqual([0, 0, 255, 255]);
+    expect(at(9, 3)).toEqual([0, 0, 255, 255]);
+  });
+
   it("reads a layer past the stack as far as its effects and its group's reach into it", async () => {
     const shadow = { x: 6, y: 0, blur: 0, color: "#000000", opacity: 1 };
     const red = { mediaType: "image/png" as const, data: await solid("#ff0000", 4, 2) };

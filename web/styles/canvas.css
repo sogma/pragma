@@ -61,6 +61,12 @@
   pointer-events: none;
 }
 
+/* The glyphs may overhang the text box. The box takes the pointer. */
+.canvas-text-ink {
+  position: absolute;
+  pointer-events: none;
+}
+
 /* A LUT file's look, drawn over the canvas as its layer's box. */
 .canvas-lut {
   display: block;
@@ -130,55 +136,92 @@
 .canvas-selection {
   position: absolute;
   pointer-events: none;
-  outline: calc(1px / var(--canvas-zoom, 1)) solid var(--canvas-handle-line);
 }
 
-/* The same size on screen at any zoom, so a handle stays easy to catch. */
+/* A fractional border rounds to a whole pixel before zoom. Cancel the
+   viewport scale so the outline and handles stay thin at high zoom. */
+.canvas-selection::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: calc(100% * var(--canvas-zoom, 1));
+  height: calc(100% * var(--canvas-zoom, 1));
+  transform-origin: 0 0;
+  transform: scale(calc(1 / var(--canvas-zoom, 1)));
+  outline: 1px solid var(--canvas-handle-line);
+}
+
 .canvas-handle {
   position: absolute;
   box-sizing: border-box;
-  width: calc(8px / var(--canvas-zoom, 1));
-  height: calc(8px / var(--canvas-zoom, 1));
-  border: calc(1px / var(--canvas-zoom, 1)) solid var(--canvas-handle-line);
+  width: 8px;
+  height: 8px;
+  border: 1px solid var(--canvas-handle-line);
   background: var(--canvas-handle-bg);
-  transform: translate(-50%, -50%);
+  transform: translate(-50%, -50%) scale(calc(1 / var(--canvas-zoom, 1)));
   pointer-events: auto;
 }
 
 .canvas-handle-top-left {
   left: 0;
   top: 0;
-  cursor: nwse-resize;
 }
 
 .canvas-handle-top-right {
   left: 100%;
   top: 0;
-  cursor: nesw-resize;
 }
 
 .canvas-handle-bottom-left {
   left: 0;
   top: 100%;
-  cursor: nesw-resize;
 }
 
 .canvas-handle-bottom-right {
   left: 100%;
   top: 100%;
-  cursor: nwse-resize;
 }
 
 .canvas-handle-left {
   left: 0;
   top: 50%;
-  cursor: ew-resize;
 }
 
 .canvas-handle-right {
   left: 100%;
   top: 50%;
-  cursor: ew-resize;
+}
+
+.canvas-handle-rotate {
+  left: 50%;
+  top: calc(-24px / var(--canvas-zoom, 1));
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  cursor: grab;
+}
+
+.canvas-handle-rotate:active {
+  cursor: grabbing;
+}
+
+.canvas-handle-rotate::before {
+  content: "";
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 1px;
+  height: 19px;
+  background: var(--canvas-handle-line);
+  pointer-events: none;
+}
+
+.canvas-handle-rotate::after {
+  content: "";
+  position: absolute;
+  inset: -6px;
 }
 
 .canvas-hint {

@@ -23,6 +23,8 @@ import type {
   CanvasImagesResponse,
   CanvasLayerRead,
   CanvasLayersResponse,
+  CanvasTextOutlinesRequestBody,
+  CanvasTextOutlinesResponse,
   ChatAllowance,
   ChatAllowRequestBody,
   ChatAllowResponse,
@@ -1485,6 +1487,18 @@ export async function fetchCanvasImages(path: string, srcs: readonly string[]): 
 // The installed font families a canvas's text can be set in.
 export async function fetchCanvasFonts(): Promise<CanvasFontsResponse> {
   return request<CanvasFontsResponse>("/api/canvas/fonts", { fallback: "Failed to list the installed fonts" });
+}
+
+export async function fetchCanvasTextOutlines(
+  body: CanvasTextOutlinesRequestBody,
+  signal: AbortSignal,
+): Promise<CanvasTextOutlinesResponse> {
+  return request<CanvasTextOutlinesResponse>("/api/canvas/text-outlines", {
+    method: "POST",
+    body,
+    signal,
+    fallback: "Failed to draw the canvas text",
+  });
 }
 
 // The images the canvas at the rooted path `path` draws now, by the address

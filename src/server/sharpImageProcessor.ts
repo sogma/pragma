@@ -2,14 +2,52 @@
 // (imageProcessor.ts). sharp loads on first use, not at start, so a platform
 // it has no build for still starts: each call rejects, and its caller sends
 // the picture as it is.
+import { rotatePoint } from "../protocol/canvasTransform.ts";
 import type { RegionBox } from "../protocol/pictureRegions.ts";
-import { svgAtSize } from "../protocol/svgSize.ts";
+import { readSvgRoot, svgAtSize } from "../protocol/svgSize.ts";
 import type { InlineImageMediaType, RasterImageMediaType } from "../protocol/types.ts";
-import { composite, type Effects, effectNeeds, grow, type PixelNode, type Rect } from "./compositing.ts";
-import type { ImageProcessor, InlinePicture, NamedBox, Picture, StackLayer, VectorPicture } from "./imageProcessor.ts";
-import { textOutlines } from "./textOutlines.ts";
+import {
+  clip,
+  composite,
+  type Effects,
+  effectNeeds,
+  grow,
+  type PixelNode,
+  type Placed,
+  type Rect,
+  withEffects,
+} from "./compositing.ts";
+import type {
+  ImageProcessor,
+  InlinePicture,
+  NamedBox,
+  Picture,
+  StackLayer,
+  StackTextSetting,
+  VectorPicture,
+} from "./imageProcessor.ts";
+import { layerTurn, rotatePixels, sourceBounds, type Turn, turnedBounds } from "./rotateLayer.ts";
+import { type TextOutlines, textOutlines } from "./textOutlines.ts";
 
 type Sharp = typeof import("sharp").default;
+
+interface Raster {
+  image: import("sharp").Sharp;
+  width: number;
+  height: number;
+}
+
+interface Source {
+  box: Rect;
+  content: Raster | VectorPicture | TextOutlines;
+  turn?: Turn;
+}
+
+function outline(layer: StackTextSetting, preview = false) {
+  const stroke = layer.effects?.stroke;
+  const outlined = stroke && stroke.position !== "inside" ? { ...stroke, position: stroke.position } : undefined;
+  return textOutlines(layer, outlined, preview ? { shaping: 100_000, paths: 4 * 1024 * 1024 } : undefined);
+}
 
 // The boxes take the lime the app draws them in (--highlight-bg), with
 // near-black text on their labels and a dark edge that holds on a light
@@ -49,6 +87,72 @@ export function createSharpImageProcessor(): ImageProcessor {
     return { image, ...size };
   }
 
+  // Text's ink can reach outside its layout box. Only the latter determines
+  // the pivot, including lines that draw no ink.
+  const sourceOf = async (
+    layer: Exclude<StackLayer, { kind: "group" } | { kind: "adjustment" }>,
+  ): Promise<Source | undefined> => {
+    const { rotation, x, y } = layer;
+    if (layer.kind === "text") {
+      const content = await outline(layer);
+      if (!content) return undefined;
+      const left = x + content.left;
+      const top = y + content.top;
+      const box = { left, top, right: left + content.width, bottom: top + content.height };
+      const turn = rotation ? layerTurn(layer, content.boxWidth, content.boxHeight, rotation, false) : undefined;
+      return { box, content, turn };
+    }
+    const content = layer.picture.mediaType === "image/svg+xml" ? layer.picture : await open(layer.picture);
+    const width = layer.width ?? ("width" in content ? content.width : 0);
+    const height = layer.height ?? ("height" in content ? content.height : 0);
+    const turn = rotation ? layerTurn(layer, width, height, rotation, true) : undefined;
+    return { box: { left: x, top: y, right: x + width, bottom: y + height }, content, turn };
+  };
+
+  const draw = async ({ box, content, turn }: Source, within: Rect): Promise<Placed | undefined> => {
+    const area = clip(turn ? turnedBounds(box, turn) : box, within);
+    if (!area) return undefined;
+    const width = box.right - box.left;
+    const height = box.bottom - box.top;
+    if ("image" in content) {
+      // Bound the sampling footprint for large reductions, leaving up
+      // to two source samples per axis for the combined scale and turn.
+      const arbitrary = turn && turn.angle % 90 !== 0;
+      const w = arbitrary ? Math.min(content.width, 2 * width) : width;
+      const h = arbitrary ? Math.min(content.height, 2 * height) : height;
+      const image =
+        w === content.width && h === content.height
+          ? content.image
+          : content.image.resize({ width: w, height: h, fit: "fill", fastShrinkOnLoad: !arbitrary });
+      const read = turn ? sourceBounds(area, turn) : area;
+      const sx = w / width;
+      const sy = h / height;
+      const extra = arbitrary ? 3 : 0;
+      const left = Math.max(0, Math.floor((read.left - box.left) * sx) - extra);
+      const top = Math.max(0, Math.floor((read.top - box.top) * sy) - extra);
+      const right = Math.min(w, Math.ceil((read.right - box.left) * sx) + extra);
+      const bottom = Math.min(h, Math.ceil((read.bottom - box.top) * sy) + extra);
+      if (right <= left || bottom <= top) return undefined;
+      const pixels = await extract(image, { left, top, width: right - left, height: bottom - top });
+      const source = { pixels, x: box.left + left / sx, y: box.top + top / sy };
+      return turn ? rotatePixels(source, turn, area, sx, sy) : source;
+    }
+    const window = { width: area.right - area.left, height: area.bottom - area.top };
+    const left = area.left - box.left;
+    const top = area.top - box.top;
+    let svg: string;
+    if (turn) {
+      svg = turnedVector(content, box, turn, area);
+    } else if ("mediaType" in content) {
+      const { image } = await openVector(content, { width, height });
+      return { x: area.left, y: area.top, pixels: await extract(image, { left, top, ...window }) };
+    } else {
+      svg = content.svg({ left: content.left + left, top: content.top + top, ...window });
+    }
+    const { image } = await openVector({ mediaType: "image/svg+xml", data: Buffer.from(svg) }, window);
+    return { x: area.left, y: area.top, pixels: await extract(image, { left: 0, top: 0, ...window }) };
+  };
+
   return {
     async crop(picture, box) {
       const { image, width, height } = await open(picture);
@@ -82,45 +186,17 @@ export function createSharpImageProcessor(): ImageProcessor {
       return encode(image, mediaType);
     },
 
+    async outlineText(layer) {
+      const drawn = await outline(layer, true);
+      return drawn ? { ...drawn, svg: drawn.svg() } : null;
+    },
+
     // The math is compositing.ts's, so sharp only decodes each layer, sized
     // and then cut to the part inside the stack, or as far past it as the
     // effects on it and its groups read, and encodes the result. An extract
     // after a resize cuts the resized picture.
     async flatten(stack) {
       const sharp = await load();
-      // A layer's picture at the size and place it is drawn at; text as the
-      // part of its ink in `within`, which may reach past its box, its stroke
-      // along its outlines drawn with it.
-      const place = async (layer: Exclude<StackLayer, { kind: "group" } | { kind: "adjustment" }>, within: Rect) => {
-        if (layer.kind === "text") {
-          const stroke = layer.effects?.stroke;
-          const outlined =
-            stroke && stroke.position !== "inside" ? { ...stroke, position: stroke.position } : undefined;
-          const drawn = await textOutlines(layer, outlined);
-          if (!drawn) return undefined;
-          const left = Math.max(drawn.left, within.left - layer.x);
-          const top = Math.max(drawn.top, within.top - layer.y);
-          const width = Math.min(drawn.left + drawn.width, within.right - layer.x) - left;
-          const height = Math.min(drawn.top + drawn.height, within.bottom - layer.y) - top;
-          if (width <= 0 || height <= 0) return undefined;
-          const window = { left, top, width, height };
-          const svg = { mediaType: "image/svg+xml" as const, data: new TextEncoder().encode(drawn.svg(window)) };
-          const opened = await openVector(svg, window);
-          return { image: opened.image, x: layer.x + left, y: layer.y + top, width, height };
-        }
-        const { picture } = layer;
-        const opened =
-          picture.mediaType === "image/svg+xml"
-            ? await openVector(picture, { width: layer.width ?? 0, height: layer.height ?? 0 })
-            : await open(picture);
-        const width = layer.width ?? opened.width;
-        const height = layer.height ?? opened.height;
-        const image =
-          width === opened.width && height === opened.height
-            ? opened.image
-            : opened.image.resize({ width, height, fit: "fill" });
-        return { image, x: layer.x, y: layer.y, width, height };
-      };
       const decode = async (layer: StackLayer, within: Rect): Promise<PixelNode | undefined> => {
         if (layer.opacity <= 0) return undefined;
         if (layer.kind === "group") {
@@ -134,24 +210,26 @@ export function createSharpImageProcessor(): ImageProcessor {
           return { kind: "group", isolated, opacity, blend, effects, layers };
         }
         if (layer.kind === "adjustment") return layer;
-        const effects = layer.kind === "text" ? outlinedApart(layer.effects) : layer.effects;
-        const reads = effects ? grow(within, effectNeeds(effects)) : within;
-        const placed = await place(layer, reads);
-        if (!placed) return undefined;
-        const { image, x, y, width, height } = placed;
-        const left = Math.max(reads.left, x);
-        const top = Math.max(reads.top, y);
-        const right = Math.min(reads.right, x + width);
-        const bottom = Math.min(reads.bottom, y + height);
-        if (right <= left || bottom <= top) return undefined;
-        const { data, info } = await image
-          .extract({ left: left - x, top: top - y, width: right - left, height: bottom - top })
-          .toColourspace("srgb")
-          .ensureAlpha()
-          .raw({ depth: "uchar" })
-          .toBuffer({ resolveWithObject: true });
-        const pixels = { width: info.width, height: info.height, data };
-        return { pixels, x: left, y: top, opacity: layer.opacity, blend: layer.blend, effects };
+        const source = await sourceOf(layer);
+        if (!source) return undefined;
+        const { turn } = source;
+        const { opacity, blend } = layer;
+        let effects = layer.kind === "text" ? outlinedApart(layer.effects) : layer.effects;
+        // Stroke and spread use a square aligned with the layer. Apply
+        // these in its own coordinates so the square turns with it.
+        if (turn && effects && (effects.stroke || effects.innerGlow || effects.outerGlow)) {
+          const local = sourceBounds(within, turn);
+          const base = await draw({ ...source, turn: undefined }, grow(local, effectNeeds(effects)));
+          const drawn = base && (await withEffects(base, effects, local));
+          const placed = drawn && (await rotatePixels(drawn, turn, within));
+          return placed && { ...placed, opacity, blend };
+        }
+        if (turn && effects?.shadow) {
+          const { x, y } = rotatePoint(effects.shadow, { x: 0, y: 0 }, turn.angle);
+          effects = { ...effects, shadow: { ...effects.shadow, x: Math.round(x), y: Math.round(y) } };
+        }
+        const placed = await draw(source, effects ? grow(within, effectNeeds(effects)) : within);
+        return placed && { ...placed, opacity, blend, effects };
       };
       const canvas = { left: 0, top: 0, right: stack.width, bottom: stack.height };
       const layers: PixelNode[] = [];
@@ -164,6 +242,30 @@ export function createSharpImageProcessor(): ImageProcessor {
       return { mediaType: "image/png", data: await sharp(data, { raw }).png().toBuffer() };
     },
   };
+}
+
+async function extract(image: Raster["image"], window: { left: number; top: number; width: number; height: number }) {
+  const { data, info } = await image
+    .extract(window)
+    .toColourspace("srgb")
+    .ensureAlpha()
+    .raw({ depth: "uchar" })
+    .toBuffer({ resolveWithObject: true });
+  return { width: info.width, height: info.height, data };
+}
+
+// The outer viewport clips the rotated drawing. Nest the sized SVG so
+// its own aspect ratio and viewBox are resolved before the turn.
+function turnedVector(content: VectorPicture | TextOutlines, box: Rect, turn: Turn, area: Rect): string {
+  const size = { width: box.right - box.left, height: box.bottom - box.top };
+  const svg = "mediaType" in content ? svgAtSize(Buffer.from(content.data).toString("utf8"), size) : content.svg();
+  const root = svg && readSvgRoot(svg);
+  if (!root || !svg) throw new Error("Invalid SVG");
+  const width = area.right - area.left;
+  const height = area.bottom - area.top;
+  const { angle, center, offset } = turn;
+  const transform = `translate(${offset.x} ${offset.y}) rotate(${angle} ${center.x} ${center.y}) translate(${box.left} ${box.top})`;
+  return `${svg.slice(0, root.tag.start)}<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${area.left} ${area.top} ${width} ${height}"><g transform="${transform}">${svg.slice(root.tag.start)}</g></svg>`;
 }
 
 // A text layer's effects but a stroke drawn along its outlines.

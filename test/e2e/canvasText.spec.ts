@@ -102,6 +102,9 @@ async function inEditor(page: Page, canvasPath: string, layers: number): Promise
 // The selected layer's outline is no ink of the canvas's.
 async function stageInk(page: Page): Promise<Ink> {
   const box = page.locator(".editor-canvas .canvas-box");
+  await expect
+    .poll(() => box.locator("img.canvas-text-ink").evaluateAll(([ink]) => (ink as HTMLImageElement)?.naturalWidth ?? 0))
+    .toBeGreaterThan(0);
   return inkOf(await box.screenshot({ style: ".canvas-selection { display: none; }" }));
 }
 
@@ -173,6 +176,15 @@ const CASES: Record<string, CanvasTextLayer> = {
     lineHeight: 1.5,
   }),
   point: text({ text: "Point text\nright aligned", font: "fonts/DINish-Regular.woff2", size: 64, align: "right" }),
+  // The unfilled end of the box still counts toward the rotation center.
+  turned: text({
+    text: "Turn",
+    font: "fonts/DINish-Regular.woff2",
+    x: 160,
+    y: 160,
+    width: 320,
+    rotation: 27.5,
+  }),
   // Cyrillic, which Courier Prime lacks, set in Pragma's default font.
   fallback: text({ text: "Courier and Привет", font: "fonts/CourierPrime-Regular.woff2", size: 40 }),
   plain: text({ text: "Pragma's default font", size: 40 }),
@@ -215,6 +227,90 @@ test("sets a text layer's lines alike in the editor, from disk and as its PNG", 
     expectAlike(await inEditor(page, canvasPath, layers.length), png, `${name} in the editor`);
     await page.locator(".editor-tab.active .editor-tab-close").click();
   }
+});
+
+test("keeps a linked font throughout rotation when only the server can load it", async ({ page, request }) => {
+  const root = await spaceRoot(request);
+  const folder = `canvas-text-${Date.now()}`;
+  left = folder;
+  const canvasPath = `${folder}/type.canvas.html`;
+  const font = "linked-mono.woff2";
+  await put(root, `${folder}/${font}`, await readFile("web/public/fonts/courier-prime/CourierPrime-Regular.woff2"));
+  await put(
+    root,
+    `${folder}/paper.png`,
+    await sharp({ create: { ...SIZE, channels: 3, background: "#ffffff" } })
+      .png()
+      .toBuffer(),
+  );
+  // Eight capital I's span 276 pixels in Courier Prime and only 109 in
+  // the fallback face. The rotation center depends on that width.
+  const layers: CanvasLayer[] = [
+    text({ text: "IIIIIIII", x: 176, y: 164, size: 60, font }),
+    { name: "Paper", src: "paper.png", x: 0, y: 0, opacity: 1 },
+  ];
+  await put(root, canvasPath, newCanvasHtml({ ...SIZE, layers }, canvasPath));
+  await page.route(
+    (url) => url.pathname === "/api/file/raw" && url.searchParams.get("path") === `${folder}/${font}`,
+    (route) => route.abort(),
+  );
+  let shapes = 0;
+  page.on("request", (sent) => {
+    if (new URL(sent.url()).pathname === "/api/canvas/text-outlines") shapes++;
+  });
+  await page.goto("/");
+  const upright = await inEditor(page, canvasPath, layers.length);
+  expect(upright.right - upright.left).toBeGreaterThan(260);
+  expectAlike(upright, await asPng(request, canvasPath), "before dragging");
+  const box = await page.locator(".editor-canvas .canvas-box").boundingBox();
+  const handle = await page.locator(".editor-canvas .canvas-handle-rotate").boundingBox();
+  if (!box || !handle) throw new Error("no rotation handle");
+  const proof = page.locator(".editor-canvas .canvas-proof");
+  const preview = page.locator(".editor-canvas .zoom-controls").getByRole("button", { name: "Pixel Preview" });
+  await expect(preview).toHaveAttribute("aria-pressed", "false");
+  await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
+  await page.keyboard.down("Shift");
+  await page.mouse.down();
+  await page.mouse.move(box.x + 380, box.y + 200, { steps: 8 });
+  await expect(proof).toBeHidden();
+  const held = await stageInk(page);
+
+  await page.mouse.up();
+  await page.keyboard.up("Shift");
+  const onDisk = () => readFile(path.join(root, canvasPath), "utf8");
+  await expect.poll(onDisk).toContain('data-rotation="90"');
+  const turned = await asPng(request, canvasPath);
+  expect(turned.lines).toHaveLength(8);
+  expectAlike(held, turned, "while dragging");
+  expectAlike(await stageInk(page), turned, "after release");
+  await expect(proof).toBeHidden();
+
+  // The live drawing must stay visible while Pixel Preview loads.
+  const release = Promise.withResolvers<void>();
+  await page.route(
+    (url) => url.pathname === "/api/canvas/picture",
+    async (route) => {
+      await release.promise;
+      await route.continue();
+    },
+  );
+  try {
+    const requested = page.waitForRequest((sent) => new URL(sent.url()).pathname === "/api/canvas/picture");
+    await preview.click();
+    await requested;
+    await expect(preview).toHaveAttribute("aria-pressed", "true");
+    await expect(proof).toBeHidden();
+    expectAlike(await stageInk(page), turned, "while the PNG is loading");
+  } finally {
+    release.resolve();
+  }
+  await expect(proof).toBeVisible();
+  expectAlike(await stageInk(page), turned, "after the preview settles");
+  await preview.click();
+  await expect(preview).toHaveAttribute("aria-pressed", "false");
+  await expect(proof).toBeHidden();
+  expectAlike(await stageInk(page), turned, "back in the editor");
+  expect(shapes).toBe(1);
 });
 
 test("adds text from the Layers tab, typed on the canvas, which the PNG sets as the editor does", async ({
@@ -301,6 +397,22 @@ test("saves text typed on an infinite canvas as it goes, the canvas growing with
   await page.keyboard.press("Escape");
   await expect(typed).toHaveCount(0);
   await expect(page.locator(".canvas-layer-row").first().locator(".canvas-layer-name")).toHaveText("One");
+
+  // A quarter turn exchanges the infinite canvas's sides, leaving the
+  // text's own wrapping width and line count intact.
+  await page.locator(".inspector-tab[aria-label='Layers']").click();
+  const angle = page.getByRole("textbox", { name: "Rotation", exact: true });
+  await angle.fill("90");
+  await angle.press("Enter");
+  await expect.poll(onDisk).toContain('data-width="150" data-height="300" data-extent="infinite"');
+  expect(await onDisk()).toMatch(/data-kind="text"[^>]*data-width="300"[^>]*>One\nTwo\nThree<\/li>/);
+  await page.locator(".canvas-box li[data-kind='text']").dblclick();
+  await expect(typed).toBeFocused();
+  await page.keyboard.press("ControlOrMeta+End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Four");
+  await expect.poll(onDisk).toContain('data-width="200" data-height="300" data-extent="infinite"');
+  await expect(typed).toHaveText("One\nTwo\nThree\nFour");
 });
 
 test("scales a text box from its corner, its lines breaking where they did, and rewraps it from its side", async ({

@@ -104,6 +104,17 @@ describe("a text layer's outlines", () => {
     expect(await textOutlines(setting({ text: "" }))).toBeUndefined();
   });
 
+  it("counts repeated shaping for wrapping and bounds path data in a preview", async () => {
+    const layer = setting({ text: "a b c d", width: 1000 });
+    await expect(textOutlines(layer, undefined, { shaping: 10, paths: 10000 })).rejects.toThrow(
+      "Text layout too complex",
+    );
+    await expect(textOutlines(layer, undefined, { shaping: 1000, paths: 10 })).rejects.toThrow(
+      "Text outlines too large",
+    );
+    expect((await textOutlines(layer))?.svg()).toContain("<path");
+  });
+
   it("reads a single font named as an installed family's face names it", async () => {
     const named = await textOutlines(setting({ fonts: [{ data: COURIER, postscriptName: "CourierPrime-Regular" }] }));
     expect(named?.svg()).toBe((await textOutlines(setting({ fonts: [{ data: COURIER }] })))?.svg());

@@ -8,6 +8,7 @@
 // or client-only shape stays with its owner.
 
 import type { BookmarkChange } from "./bookmarks.ts";
+import type { CanvasTextLayer } from "./canvasFile.ts";
 import type { ClassRow } from "./class.ts";
 import type { FlowAction } from "./flowActions.ts";
 import type { AffixMode, FrameKind } from "./flowNodes.ts";
@@ -1132,6 +1133,28 @@ export interface CanvasImagesResponse {
 export interface CanvasFontsResponse {
   families: string[];
 }
+
+export type CanvasTextSetting = Pick<
+  CanvasTextLayer,
+  "text" | "size" | "lineHeight" | "width" | "align" | "color" | "font" | "fontFamily" | "stroke"
+>;
+
+export interface CanvasTextOutlinesRequestBody {
+  path: string;
+  layer: CanvasTextSetting;
+}
+
+/** The unrotated layout box and its ink, offset from the box's top left.
+ * The SVG contains glyph paths and any outline stroke. Blank text has no ink. */
+export type CanvasTextOutlinesResponse = {
+  boxWidth: number;
+  boxHeight: number;
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  svg: string;
+} | null;
 
 /** A layer whose image is there: its image's address, and the address of
  * the folder of the scope it sits in, which a grant to draw it names. */

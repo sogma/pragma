@@ -186,7 +186,7 @@ export function grow(rect: Rect, by: Margins): Rect {
   };
 }
 
-function clip(rect: Rect | undefined, within: Rect): Rect | undefined {
+export function clip(rect: Rect | undefined, within: Rect): Rect | undefined {
   if (!rect) return undefined;
   const left = Math.max(rect.left, within.left);
   const top = Math.max(rect.top, within.top);
@@ -483,7 +483,7 @@ const lerp = (from: number, to: number, share: number) => from + (to - from) * s
 // ---- Effects, as a browser draws the filters the file derives ----
 
 /** Pixels with their top left corner at `x`, `y`. */
-interface Placed {
+export interface Placed {
   pixels: Pixels;
   x: number;
   y: number;
@@ -574,7 +574,7 @@ export function effectNeeds(effects: Effects): Margins {
 // The layer with each effect in turn: the part in `within`. Each step is
 // drawn over what the steps after it read, worked back from the shadow,
 // which reads under its moved area.
-async function withEffects(layer: Placed, effects: Effects, within: Rect): Promise<Placed | undefined> {
+export async function withEffects(layer: Placed, effects: Effects, within: Rect): Promise<Placed | undefined> {
   const own = rectOf(layer);
   const area = clip(grow(own, effectReach(effects)), within);
   if (!area) return undefined;

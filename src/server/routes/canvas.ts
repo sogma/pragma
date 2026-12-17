@@ -3,13 +3,58 @@
 // the canvas the user asked for, so a layer in a library located for reading
 // is drawn too.
 import type { Hono } from "hono";
-import type { CanvasFontsResponse, CanvasImagesResponse, CanvasLayersResponse } from "../../protocol/api.ts";
+import { bodyLimit } from "hono/body-limit";
+import { z } from "zod";
+import type {
+  CanvasFontsResponse,
+  CanvasImagesResponse,
+  CanvasLayersResponse,
+  CanvasTextOutlinesRequestBody,
+  CanvasTextOutlinesResponse,
+} from "../../protocol/api.ts";
+import { EFFECT_LIMITS, STROKE_POSITIONS, TEXT_ALIGNS } from "../../protocol/canvasFile.ts";
 import { isCanvasFile } from "../../protocol/types.ts";
-import { canvasLayerReads, canvasPicture, findCanvas, layerFiles, UndrawableCanvas } from "../canvasPicture.ts";
+import {
+  canvasLayerReads,
+  canvasPicture,
+  canvasTextOutlines,
+  findCanvas,
+  layerFiles,
+  UndrawableCanvas,
+} from "../canvasPicture.ts";
 import { formatWithinRoot, resolveRootedPath } from "../rootedFiles.ts";
 import { revisionOf } from "../spaceFiles.ts";
 import { systemFonts } from "../systemFonts.ts";
 import type { RouteContext } from "./shared.ts";
+
+// A live layer bypasses the saved canvas parser. Its colors go directly
+// into SVG attributes, and a preview must bound the work per request.
+const color = z.string().regex(/^#[\da-f]{6}$/i);
+const outlinesRequest: z.ZodType<CanvasTextOutlinesRequestBody> = z.object({
+  path: z
+    .string()
+    .min(1)
+    .max(4096)
+    .refine((path) => !path.includes("\0")),
+  layer: z.object({
+    text: z.string().max(4096),
+    size: z.number().min(0.01).max(4000),
+    lineHeight: z.number().positive().max(10),
+    width: z.number().int().positive().max(16000).optional(),
+    align: z.enum(TEXT_ALIGNS),
+    color,
+    font: z.string().trim().min(1).max(4096).optional(),
+    fontFamily: z.string().trim().min(1).max(512).optional(),
+    stroke: z
+      .object({
+        width: z.number().int().positive().max(EFFECT_LIMITS.strokeWidth),
+        position: z.enum(STROKE_POSITIONS),
+        color,
+        hidden: z.boolean().optional(),
+      })
+      .optional(),
+  }),
+});
 
 export function mountCanvasRoutes(app: Hono, { spaceRoot, canvasPictures }: RouteContext): void {
   // Where each layer path `src` lands, read from the canvas at `path`, the
@@ -27,6 +72,26 @@ export function mountCanvasRoutes(app: Hono, { spaceRoot, canvasPictures }: Rout
   // The installed font families a text layer can be set in: those the
   // picture is drawn with, not the browser's, which may list others.
   app.get("/api/canvas/fonts", async (c) => c.json<CanvasFontsResponse>({ families: await systemFonts().families() }));
+
+  app.all(
+    "/api/canvas/text-outlines",
+    bodyLimit({ maxSize: 64 * 1024, onError: (c) => c.text("Text preview too large", 413) }),
+    async (c) => {
+      if (c.req.method !== "POST") return c.body(null, 405);
+      const request = outlinesRequest.safeParse(await c.req.json().catch(() => undefined));
+      if (!request.success) return c.text("Invalid canvas text setting", 400);
+      const { path, layer } = request.data;
+      const resolved = resolveRootedPath(spaceRoot, path, "read");
+      if (!isCanvasFile(resolved.filePath)) return c.text("Not a canvas", 400);
+      const canvasPath = formatWithinRoot(resolved, resolved.filePath);
+      try {
+        const outlines = await canvasTextOutlines(spaceRoot, canvasPath, layer);
+        return c.json<CanvasTextOutlinesResponse>(outlines);
+      } catch {
+        return c.text("Unable to preview text outlines", 422);
+      }
+    },
+  );
 
   // The images the canvas at `path` draws now, each with its scope, which a
   // grant names: what a run asks for before it reads the canvas's picture.
