@@ -227,6 +227,25 @@ function pressRow(pane: { layers?: HTMLElement }, index: number): void {
   window.dispatchEvent(new PointerEvent("pointerup"));
 }
 
+// The open color picker's hex field: typed into, it previews a color; left,
+// it picks it.
+function pickerHex(): HTMLInputElement {
+  const hex = [...document.querySelectorAll<HTMLInputElement>(".color-picker-hex")].at(-1);
+  if (!hex) throw new Error("no color picker");
+  return hex;
+}
+
+function typeHex(value: string, settle = false): void {
+  const hex = pickerHex();
+  hex.value = value;
+  hex.dispatchEvent(new Event("input", { bubbles: true }));
+  if (settle) hex.dispatchEvent(new Event("change", { bubbles: true }));
+}
+
+function escapePicker(): void {
+  pickerHex().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+}
+
 // The lines of `after` that differ from `before`'s, which keep their count.
 function changedLines(before: string, after: string): string[] {
   const old = before.split("\n");
@@ -1433,6 +1452,30 @@ describe("text layers", () => {
     pointer("pointerup", 120);
     expect(saved()).toContain('data-size="50"');
     expect(control<HTMLInputElement>(pane, "Size").value).toBe("50 px");
+  });
+
+  it("draws a color as it is dragged in the picker, saving it once it settles, and drops one left unpicked", async () => {
+    const { open, pane, saved, stage } = setup(withSale(), BOTH);
+    await open();
+    const before = saved();
+    const fill = () =>
+      pane.layers?.querySelector<HTMLElement>(".canvas-text-font .canvas-text-swatch-fill")?.style.background;
+    control<HTMLButtonElement>(pane, "Text color: #112233").click();
+    typeHex("#ff0000");
+    expect(stage()[0].getAttribute("style")).toContain("color: #ff0000");
+    expect(fill()).toBe("rgb(255, 0, 0)");
+    expect(saved()).toBe(before);
+    typeHex("#ff0000", true);
+    expect(saved()).toContain('data-color="#ff0000"');
+    escapePicker();
+    expect(saved()).toContain('data-color="#112233"');
+    control<HTMLButtonElement>(pane, "Text color: #112233").click();
+    typeHex("#0000ff");
+    expect(stage()[0].getAttribute("style")).toContain("color: #0000ff");
+    escapePicker();
+    expect(stage()[0].getAttribute("style")).toContain("color: #112233");
+    expect(fill()).toBe("rgb(17, 34, 51)");
+    expect(saved()).toContain('data-color="#112233"');
   });
 
   it("keeps its fields, their focus and the open size slider as a change redraws them", async () => {
@@ -2701,6 +2744,27 @@ describe("layer effects", () => {
     expect(pane.layers?.querySelectorAll(".canvas-layer-row")[1]?.getAttribute("aria-selected")).toBe("true");
     fx(pane)?.click();
     expect(listed(pane)).toEqual(["Stroke", "Shadow"]);
+  });
+
+  it("draws an effect's color as it is dragged in the picker, keeping it only once it settles", async () => {
+    const stroked = { ...TOP, stroke: STROKE };
+    const { open, pane, saved, stage } = setup(
+      newCanvasHtml({ width: 4, height: 4, layers: [stroked, UNDER] }, PATH),
+      BOTH,
+    );
+    await open();
+    const before = saved();
+    pressEffect(pane, "Stroke");
+    control<HTMLButtonElement>(pane, "Stroke color: #000000").click();
+    typeHex("#ff0000");
+    expect(stage()[0].getAttribute("style")).toContain("url('#stroke-outside-3-ff0000')");
+    expect(saved()).toBe(before);
+    escapePicker();
+    expect(stage()[0].getAttribute("style")).toContain("url('#stroke-outside-3-000000')");
+    expect(saved()).toBe(before);
+    control<HTMLButtonElement>(pane, "Stroke color: #000000").click();
+    typeHex("#00ff00", true);
+    expect(saved()).toContain('data-stroke="3 #00ff00 outside"');
   });
 
   it("saves a stroke's width and position, and a shadow's opacity, blur, angle and distance", async () => {

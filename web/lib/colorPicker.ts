@@ -28,6 +28,12 @@ export interface ColorPickerOptions {
    * as each change settles (a drag let go, a field left) and stays open;
    * Escape fires once more with the value it opened with. */
   onPick: (value: string) => void;
+  /** Fired with each change the custom section makes before it settles: a
+   * drag's every move, each keystroke that reads as a color. The target may
+   * show it, keeping only what `onPick` hears; `onPreviewEnd` hears a preview
+   * no pick replaced, as the popover closes. */
+  onPreview?: (value: string) => void;
+  onPreviewEnd?: () => void;
 }
 
 interface Preset {
@@ -66,7 +72,14 @@ function isPreset(hex: string): boolean {
 }
 
 /** Opens the popover anchored to `anchor`, closing any other popover. */
-export function openColorPicker({ anchor, value, fallback, onPick }: ColorPickerOptions): void {
+export function openColorPicker({
+  anchor,
+  value,
+  fallback,
+  onPick,
+  onPreview,
+  onPreviewEnd,
+}: ColorPickerOptions): void {
   const current = normalizeHexColor(value);
 
   const popover = document.createElement("div");
@@ -76,9 +89,23 @@ export function openColorPicker({ anchor, value, fallback, onPick }: ColorPicker
 
   // The value the target holds now: every settled custom change reaches it.
   let committed = current;
+  // Whether the target shows a preview that no pick has replaced.
+  let previewing = false;
+  // Set by Escape: the field it leaves settles as the popover closes, a
+  // change that must not reach the target.
+  let escaping = false;
+  const pick = (next: string): void => {
+    previewing = false;
+    onPick(next);
+  };
+  const endPreview = (): void => {
+    if (!previewing) return;
+    previewing = false;
+    onPreviewEnd?.();
+  };
 
   const commit = (next: string): void => {
-    onPick(normalizeHexColor(next));
+    pick(normalizeHexColor(next));
     flyout.close();
   };
 
@@ -139,11 +166,20 @@ export function openColorPicker({ anchor, value, fallback, onPick }: ColorPicker
   toggle.type = "button";
   const custom = createCustom({
     original: current,
+    onInput: (next) => {
+      if (!onPreview) return;
+      previewing = true;
+      onPreview(next);
+    },
     onSettle: (next) => {
-      if (next === committed) return;
+      if (escaping) return;
+      if (next === committed) {
+        endPreview();
+        return;
+      }
       committed = next;
       markPressed(next);
-      onPick(next);
+      pick(next);
     },
     onDone: () => flyout.close(),
   });
@@ -172,12 +208,13 @@ export function openColorPicker({ anchor, value, fallback, onPick }: ColorPicker
   popover.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return;
     event.preventDefault();
-    if (committed !== current) onPick(current);
+    escaping = true;
+    if (committed !== current) pick(current);
     flyout.close();
   });
 
   // --- Mount, focus --------------------------------------------------------
-  const flyout = openFlyout(anchor, popover);
+  const flyout = openFlyout(anchor, popover, endPreview);
   custom.redraw();
   const selected = swatches.find((swatch) => swatch.getAttribute("aria-pressed") === "true");
   (selected ?? swatches[0]).focus();
@@ -242,10 +279,16 @@ interface EyeDropperApi {
   open(): Promise<{ sRGBHex: string }>;
 }
 
-// The wheel, a Before and New swatch, three fields and the hex. `onSettle`
-// hears each settled change, `onDone` an Enter that keeps it and closes.
-function createCustom(opts: { original: string; onSettle: (value: string) => void; onDone: () => void }) {
-  const { original, onSettle, onDone } = opts;
+// The wheel, a Before and New swatch, three fields and the hex. `onInput`
+// hears each change as it is made, `onSettle` each settled one, `onDone` an
+// Enter that keeps it and closes.
+function createCustom(opts: {
+  original: string;
+  onInput: (value: string) => void;
+  onSettle: (value: string) => void;
+  onDone: () => void;
+}) {
+  const { original, onInput, onSettle, onDone } = opts;
   const element = el("div", "color-picker-custom");
   let hsb: Hsb = original ? hexToHsb(original) : { h: 0, s: 0, b: 1 };
 
@@ -383,6 +426,11 @@ function createCustom(opts: { original: string; onSettle: (value: string) => voi
 
   // `source` is what the change came from, left as the user has it.
   function show(next: Hsb, source?: "wheel" | HTMLInputElement): void {
+    draw(next, source);
+    onInput(hsbToHex(hsb));
+  }
+
+  function draw(next: Hsb, source?: "wheel" | HTMLInputElement): void {
     hsb = next;
     const hex = hsbToHex(hsb);
     if (source !== "wheel") wheel.set(hsb);
@@ -397,7 +445,7 @@ function createCustom(opts: { original: string; onSettle: (value: string) => voi
     onSettle(hsbToHex(hsb));
   }
 
-  show(hsb);
+  draw(hsb);
   return {
     element,
     redraw: () => wheel.redraw(),

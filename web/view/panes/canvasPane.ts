@@ -2891,6 +2891,14 @@ export function createCanvasPane(
         value: layer.color,
         fallback: defaults.color,
         onPick: (hex) => changeLayer(at, { color: hex || defaults.color }),
+        onPreview: (hex) => {
+          fill.style.background = hex;
+          preview({ color: hex });
+        },
+        onPreviewEnd: () => {
+          fill.style.background = current()?.color ?? layer.color;
+          drawStage();
+        },
       });
     });
     const font = el("div", "canvas-text-row canvas-text-font");

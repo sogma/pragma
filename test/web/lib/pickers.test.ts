@@ -156,6 +156,66 @@ describe("the color picker's custom section", () => {
     expect(onPick).toHaveBeenLastCalledWith("#00ffff");
   });
 
+  it("previews each change as it is made, picks it once settled, and ends a preview no pick replaced", () => {
+    const onPick = vi.fn();
+    const onPreview = vi.fn();
+    const onPreviewEnd = vi.fn();
+    openColorPicker({ anchor: opener(), value: "#2f8f83", onPick, onPreview, onPreviewEnd });
+    expect(onPreview).not.toHaveBeenCalled();
+    type(hex(), "#12");
+    type(hex(), "#123456");
+    expect(onPreview.mock.calls).toEqual([["#123456"]]);
+    expect(onPick).not.toHaveBeenCalled();
+    leave(hex());
+    expect(onPick.mock.calls).toEqual([["#123456"]]);
+    type(hex(), "#abcdef");
+    press(hex(), "Escape");
+    expect(onPick).toHaveBeenLastCalledWith("#2f8f83");
+    expect(onPreviewEnd).not.toHaveBeenCalled();
+  });
+
+  it("previews a field label's drag at each move and picks it on release", () => {
+    const onPick = vi.fn();
+    const onPreview = vi.fn();
+    openColorPicker({ anchor: opener(), value: "#ff0000", onPick, onPreview });
+    [...document.querySelectorAll<HTMLButtonElement>(".segmented-option")]
+      .find((b) => b.textContent === "HSB")
+      ?.click();
+    const hue = document.querySelector<HTMLElement>(".color-picker-scrub") as HTMLElement;
+    const pointer = (type: string, clientX: number) =>
+      hue.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, button: 0, clientX }));
+    pointer("pointerdown", 100);
+    pointer("pointermove", 220);
+    pointer("pointermove", 340);
+    expect(onPreview.mock.calls).toEqual([["#00ff00"], ["#0000ff"]]);
+    expect(onPick).not.toHaveBeenCalled();
+    pointer("pointerup", 340);
+    expect(onPick.mock.calls).toEqual([["#0000ff"]]);
+  });
+
+  it("ends a preview left unpicked as it closes, or settled back on the color the target holds", () => {
+    const onPick = vi.fn();
+    const onPreviewEnd = vi.fn();
+    openColorPicker({ anchor: opener(), value: "#2f8f83", onPick, onPreview: () => {}, onPreviewEnd });
+    type(hex(), "#123456");
+    leave(hex());
+    type(hex(), "#2f8f83");
+    type(hex(), "#123456");
+    leave(hex());
+    expect(onPreviewEnd).toHaveBeenCalledTimes(1);
+    type(hex(), "#654321");
+    press(hex(), "Escape");
+    expect(onPick).toHaveBeenLastCalledWith("#2f8f83");
+    openColorPicker({ anchor: opener(), value: "#2f8f83", onPick, onPreview: () => {}, onPreviewEnd });
+    const field = hex();
+    type(field, "#123456");
+    press(field, "Escape");
+    leave(field);
+    expect(onPick).toHaveBeenCalledTimes(2);
+    expect(onPreviewEnd).toHaveBeenCalledTimes(2);
+    expect(popover()).toBeNull();
+  });
+
   it("goes back to the color it opened with from Before, none included", () => {
     const onPick = vi.fn();
     openColorPicker({ anchor: opener(), value: "", onPick });

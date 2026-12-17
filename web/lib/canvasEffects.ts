@@ -83,6 +83,7 @@ export function createEffectFields(options: EffectFieldsOptions): EffectFields {
   let effects: LayerEffects = {};
   const preview = (next: LayerEffects) => options.preview({ ...effects, ...next });
   const change = (next: LayerEffects) => options.change({ ...effects, ...next });
+  const keep = { preview, change, cancel: () => options.cancel() };
   const stroked = (next: Partial<LayerStroke>): LayerEffects =>
     effects.stroke ? { stroke: { ...effects.stroke, ...next } } : {};
   const shadowed = (next: Partial<LayerShadow>): LayerEffects =>
@@ -105,7 +106,8 @@ export function createEffectFields(options: EffectFieldsOptions): EffectFields {
   const strokeColor = swatch(
     "Stroke color",
     () => effects.stroke?.color,
-    (color) => change(stroked({ color })),
+    (color) => stroked({ color }),
+    keep,
   );
   const strokeWidth = slider(
     {
@@ -136,7 +138,8 @@ export function createEffectFields(options: EffectFieldsOptions): EffectFields {
     const color = swatch(
       `${name} color`,
       () => effects[key]?.color,
-      (value) => change(glowed({ color: value })),
+      (value) => glowed({ color: value }),
+      keep,
     );
     const glowOpacity = slider(
       {
@@ -191,7 +194,8 @@ export function createEffectFields(options: EffectFieldsOptions): EffectFields {
   const shadowColor = swatch(
     "Shadow color",
     () => effects.shadow?.color,
-    (color) => change(shadowed({ color })),
+    (color) => shadowed({ color }),
+    keep,
   );
   const opacity = slider(
     {
@@ -290,8 +294,14 @@ export function createEffectFields(options: EffectFieldsOptions): EffectFields {
   };
 }
 
-// A round swatch of an effect's color, which opens the color picker.
-function swatch(label: string, current: () => string | undefined, pick: (color: string) => void) {
+// A round swatch of an effect's color, which opens the color picker. A
+// color dragged in the picker draws as it moves; only its release keeps it.
+function swatch(
+  label: string,
+  current: () => string | undefined,
+  set: (color: string) => LayerEffects,
+  keep: Pick<EffectFieldsOptions, "preview" | "change" | "cancel">,
+) {
   const element = el("button", "form-input canvas-text-swatch");
   element.type = "button";
   element.dataset.tooltip = "Color";
@@ -300,7 +310,20 @@ function swatch(label: string, current: () => string | undefined, pick: (color: 
   element.addEventListener("click", () => {
     const value = current();
     if (value === undefined) return;
-    openColorPicker({ anchor: element, value, fallback: value, onPick: (hex) => pick(hex || value) });
+    openColorPicker({
+      anchor: element,
+      value,
+      fallback: value,
+      onPick: (hex) => keep.change(set(hex || value)),
+      onPreview: (hex) => {
+        fill.style.background = hex;
+        keep.preview(set(hex));
+      },
+      onPreviewEnd: () => {
+        fill.style.background = current() ?? value;
+        keep.cancel();
+      },
+    });
   });
   return {
     element,
