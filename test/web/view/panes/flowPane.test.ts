@@ -32,6 +32,7 @@ const canvas = vi.hoisted(() => ({
   differs: false,
   setDefaultView: undefined as undefined | (() => Promise<boolean>),
   selected: undefined as undefined | FlowNodeInstance,
+  appMode: false,
 }));
 vi.mock("../../../../web/flow/xyflowAdapter.ts", () => ({
   createFlowView: (_elements: unknown, deps: PaneHooks) => {
@@ -45,7 +46,7 @@ vi.mock("../../../../web/flow/xyflowAdapter.ts", () => ({
       setDefaultView: canvas.setDefaultView,
       clear: vi.fn(),
       getFileName: () => undefined,
-      isAppModeActive: () => false,
+      isAppModeActive: () => canvas.appMode,
       selectedNode: () => canvas.selected,
       hasTransient: () => false,
       dismissTransient: vi.fn(),
@@ -371,27 +372,38 @@ describe("flowPane", () => {
     expect(reportProblems).toHaveBeenLastCalledWith("flows/update.flow.html", []);
   });
 
-  it("offers Try on before zoom only while the Flow has a Button, naming the document beside", async () => {
+  it("offers Try on in the toolbar only while the canvas shows a Button, naming the document beside", async () => {
     let beside: { path: string } | undefined;
     const listeners = new Set<() => void>();
     const pane = setup(vi.fn(), {
+      saveAppMode: vi.fn(async () => undefined),
       besideDocument: () => beside,
       onBesideChange: (listener: () => void) => {
         listeners.add(listener);
         return () => listeners.delete(listener);
       },
     });
-    const tryOn = pane.element.querySelector<HTMLElement>(".flow-try-on");
+    const tryOn = pane.toolbar?.querySelector<HTMLElement>(".flow-try-on");
     const button = { id: "btn", type: "button", position: { x: 0, y: 0 }, config: {} };
     await pane.setInput(tab, current, file());
     expect(tryOn?.hidden).toBe(true);
 
     canvas.deps?.problems.onGraphChange("flows/update.flow.html", { nodes: [button], edges: [] });
     expect([tryOn?.hidden, tryOn?.textContent]).toEqual([false, "Try on…"]);
-    expect(tryOn?.nextElementSibling?.classList.contains("slider-field")).toBe(true);
+    expect(pane.element.querySelector(".flow-try-on")).toBeNull();
     beside = { path: "notes/sample-scene.md" };
     for (const listener of listeners) listener();
     expect(tryOn?.textContent).toBe("Try on sample-scene");
+
+    // App mode's form has no cards to run.
+    canvas.appMode = true;
+    canvas.deps?.onAppModeChange(true);
+    expect(tryOn?.hidden).toBe(true);
+    canvas.deps?.problems.onGraphChange("flows/update.flow.html", { nodes: [button], edges: [] });
+    expect(tryOn?.hidden).toBe(true);
+    canvas.appMode = false;
+    canvas.deps?.onAppModeChange(false);
+    expect(tryOn?.hidden).toBe(false);
 
     pane.clearInput();
     expect(tryOn?.hidden).toBe(true);

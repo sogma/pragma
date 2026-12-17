@@ -1,8 +1,8 @@
-// The canvas foot's Try on chip: the document a Button card's Run tries its
-// branch on, which is whatever text document or Table the other group shows.
-// A pick from the tree opens one there, so the one rule stays the document
-// beside. Shown only on a Flow with a Button: it is a check for the person
-// writing a toolkit, not a way to use one.
+// The Try on chip, before Run in the group's toolbar: the document a Button
+// card's Run tries its branch on, which is whatever text document or Table
+// the other group shows. A pick from the tree opens one there, so the one
+// rule stays the document beside. Shown only on a Flow with a Button: it is
+// a check for the person writing a toolkit, not a way to use one.
 import { FLOW_NODE_REGISTRY } from "../../src/protocol/flowNodes.ts";
 import { basenameOf, dirnameOf } from "../../src/protocol/rootedPath.ts";
 import { type FlowGraph, fileKindForPath } from "../../src/protocol/types.ts";
@@ -21,7 +21,8 @@ export interface TryOnDeps extends Pick<CanvasRunHost, "besideDocument" | "onBes
 }
 
 export interface TryOn {
-  // The chip and the line after it, first in the canvas's viewport controls.
+  // The chip and the line between it and Run. The toolbar's Run binds
+  // nothing: only a card's Run reads the chip.
   readonly element: HTMLElement;
   // The Flow shown, as its graph is now, or none.
   show(flow: { path: string; graph: FlowGraph } | undefined): void;

@@ -5,6 +5,7 @@
 
 import { spendEntry } from "../../../src/protocol/flowExecutors.ts";
 import { basenameOf } from "../../../src/protocol/rootedPath.ts";
+import type { FlowGraph } from "../../../src/protocol/types.ts";
 import { type FileResponse, type FlowFileResponse, postFlowAppMode, type Tab } from "../../core/apiClient.ts";
 import { readFlowHtml } from "../../core/htmlFiles.ts";
 import { scopeOfTab } from "../../core/tabContext.ts";
@@ -250,9 +251,14 @@ export function createFlowPane(deps: FlowPaneDeps): FlowPane {
     openPath,
   });
   const problems = createFlowProblemReport(reportProblems);
-  // Before zoom, while the Flow has a Button to try.
   const tryOn = createTryOn({ ...viewDeps, announce });
-  elements.canvasToolbar.prepend(tryOn.element);
+  // The Flow shown, kept while App mode holds the chip back: its form has
+  // no cards whose Run would try a Button.
+  let tried: { path: string; graph: FlowGraph } | undefined;
+  function showTryOn(flow: typeof tried): void {
+    tried = flow;
+    tryOn.show(flow && !flowView.isAppModeActive() ? flow : undefined);
+  }
   const jobs = createFlowJobs({
     notices,
     openPath,
@@ -286,7 +292,7 @@ export function createFlowPane(deps: FlowPaneDeps): FlowPane {
       ...problems,
       onGraphChange: (path, graph) => {
         problems.onGraphChange(path, graph);
-        tryOn.show({ path, graph });
+        showTryOn({ path, graph });
       },
     },
     onRunsChange: (runs) => {
@@ -311,6 +317,7 @@ export function createFlowPane(deps: FlowPaneDeps): FlowPane {
     // Best-effort: a failed save costs only the switch, the next time the
     // Flow opens after a restart.
     onAppModeChange: (appMode) => {
+      showTryOn(tried);
       if (shown === undefined) return;
       appModes.set(shown, appMode);
       void saveAppMode(shown, appMode).catch(() => undefined);
@@ -325,6 +332,11 @@ export function createFlowPane(deps: FlowPaneDeps): FlowPane {
   });
   const stats = bindFrameStats(elements.hudStats, showStats);
   const proposals = createFlowProposals({ view: flowView, shown: () => shown, elements, announce });
+  // Both before Run in the group's toolbar. Run hides while a change waits,
+  // and the chip with it (flow/review.css).
+  const toolbar = document.createElement("div");
+  toolbar.className = "editor-flow-toolbar";
+  toolbar.append(proposals.controls, tryOn.element);
   const properties = metadataProperties();
 
   // An edit still queued, or held by a failed save or a conflict, is newer
@@ -351,7 +363,7 @@ export function createFlowPane(deps: FlowPaneDeps): FlowPane {
       available: () => flowView.isAppModeActive(),
     },
     inspector,
-    toolbar: proposals.controls,
+    toolbar,
     properties: properties.section,
     tools: jobs.element,
     flowView,
@@ -373,7 +385,7 @@ export function createFlowPane(deps: FlowPaneDeps): FlowPane {
       shownTab = tab;
       jobs.show(file.path);
       flowView.render(file, { viewport: tab.viewport, appMode: appModes.get(file.path) ?? file.localAppMode });
-      tryOn.show({ path: file.path, graph: file.graph });
+      showTryOn({ path: file.path, graph: file.graph });
       proposals.shownChanged();
       // Once per open: the view keeps this file, and each edit saves through it.
       properties.show(file.path, file.metadata, {
@@ -385,7 +397,7 @@ export function createFlowPane(deps: FlowPaneDeps): FlowPane {
       shownTab = undefined;
       results.close(false);
       flowView.clear();
-      tryOn.show(undefined);
+      showTryOn(undefined);
       proposals.shownChanged();
       properties.clear();
       jobs.clear();

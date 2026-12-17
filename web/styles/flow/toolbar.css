@@ -8,8 +8,13 @@
   flex-direction: column;
 }
 
-/* The Try on chip and the line after it, before zoom while the Flow has a
-   Button to try. */
+/* The pane's controls in the group's toolbar, as if they were its own. */
+.editor-flow-toolbar {
+  display: contents;
+}
+
+/* The Try on chip and the line between it and Run, while the canvas shows
+   a Button to try. */
 .flow-try-on {
   display: flex;
   align-items: center;
@@ -17,13 +22,16 @@
 }
 
 /* Names the document beside, cut short with an ellipsis rather than
-   pushing zoom out of a narrow group. Muted while nothing is beside. */
+   crowding the title out of a narrow group. Muted while nothing is
+   beside. */
 .flow-try-on-chip {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  max-width: 220px;
-  padding: 4px 8px;
+  max-width: 160px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: var(--box-radius);
   font-size: var(--small-font-size);
   color: var(--text-primary);
 }
