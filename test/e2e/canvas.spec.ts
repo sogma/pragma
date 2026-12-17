@@ -941,7 +941,7 @@ test("keeps a LUT file's look on the layers beneath it as one is dragged", async
     .toEqual(INVERTED);
 });
 
-test("edits a Curves point live, saves it on release and resets the channel", async ({ page, request }) => {
+test("edits a Curves point live, drags it off the grid, undoes and resets the channel", async ({ page, request }) => {
   const { root, canvasPath } = await made(request);
   await page.goto("/");
   await noteTabs(page);
@@ -955,6 +955,7 @@ test("edits a Curves point live, saves it on release and resets the channel", as
   await expect(rows.locator(".canvas-layer-name")).toHaveText(["Curves", "Dot", "Side"]);
   await expect.poll(text).toContain('data-curves="rgb(0 0, 255 255)"');
   const editor = page.locator("#inspector-layers .canvas-curves");
+  await expect(editor.getByRole("button", { name: /^(Add|Delete) point$/ })).toHaveCount(0);
   await editor.getByRole("button", { name: "R", exact: true }).click();
   const graph = editor.locator(".canvas-curves-graph");
   await graph.scrollIntoViewIfNeeded();
@@ -975,6 +976,21 @@ test("edits a Curves point live, saves it on release and resets the channel", as
   expectNear(await sample(await box.screenshot()), adjusted, "the editor");
   expectNear(await fromDisk(page, path.join(root, canvasPath)), adjusted, "the file from disk");
   expectNear(await asPng(request, canvasPath), adjusted, "the PNG");
+
+  const points = graph.locator(".canvas-curves-point");
+  await points.nth(1).hover();
+  await page.mouse.down();
+  await page.mouse.move(area.x - 40, area.y + area.height / 2, { steps: 4 });
+  await expect(points.nth(1)).toHaveCSS("opacity", "0");
+  expectNear(await sample(await box.screenshot()), DRAWN, "the deletion preview");
+  expect(await text()).toContain('data-curves="r(');
+  await page.mouse.up();
+  await expect(points).toHaveCount(2);
+  await expect.poll(text).toContain('data-curves="rgb(0 0, 255 255)"');
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(points).toHaveCount(3);
+  expectNear(await sample(await box.screenshot()), adjusted, "the restored point");
+
   await editor.getByRole("button", { name: "Reset channel" }).click();
   await expect.poll(text).toContain('data-curves="rgb(0 0, 255 255)"');
   expectNear(await sample(await box.screenshot()), DRAWN, "the reset curve");

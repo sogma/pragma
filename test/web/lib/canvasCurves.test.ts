@@ -86,13 +86,122 @@ describe("Curves editor", () => {
         [175, 230],
       ],
     });
-    pointer("pointermove", 300, -10);
-    pointer("pointerup", 300, -10);
+    pointer("pointermove", 265, -10);
+    pointer("pointerup", 265, -10);
     expect(actions.change).toHaveBeenCalledExactlyOnceWith({
       rgb: [
         [0, 0],
         [174, 0],
         [175, 230],
+      ],
+    });
+  });
+
+  it("previews deletion past each edge and restores the same point on return", () => {
+    const { actions, point, pointer, graph } = setup({
+      rgb: [
+        [0, 0],
+        [100, 140],
+        [200, 210],
+        [255, 255],
+      ],
+    });
+    const remaining = {
+      rgb: [
+        [0, 0],
+        [200, 210],
+        [255, 255],
+      ],
+    };
+    pointer("pointerdown", 100, 140, point(1));
+    for (const [x, y] of [
+      [-32, 100],
+      [100, -32],
+      [287, 100],
+      [100, 287],
+    ]) {
+      pointer("pointermove", x, y);
+      expect(graph.classList.contains("removing")).toBe(true);
+      expect(actions.preview).toHaveBeenLastCalledWith(remaining);
+      expect(document.activeElement).toBe(point(1));
+      pointer("pointermove", 120, 160);
+      expect(graph.classList.contains("removing")).toBe(false);
+      expect(actions.preview).toHaveBeenLastCalledWith({
+        rgb: [
+          [0, 0],
+          [120, 160],
+          [200, 210],
+          [255, 255],
+        ],
+      });
+    }
+    pointer("pointermove", -40, 140);
+    pointer("pointermove", -60, 140);
+    expect(actions.change).not.toHaveBeenCalled();
+    pointer("pointerup", -60, 140);
+    expect(actions.change).toHaveBeenCalledExactlyOnceWith(remaining);
+    expect(graph.querySelectorAll(".canvas-curves-point")).toHaveLength(3);
+    expect(graph.classList.contains("removing")).toBe(false);
+  });
+
+  it("cancels a pending deletion on Escape or lost capture and drops a new point dragged away", () => {
+    const { actions, point, pointer, graph } = setup({
+      rgb: [
+        [0, 0],
+        [128, 190],
+        [255, 255],
+      ],
+    });
+    pointer("pointerdown", 128, 190, point(1));
+    pointer("pointermove", 128, 300);
+    key(point(1), "Escape");
+    pointer("pointerup", 128, 300);
+    pointer("pointerdown", 128, 190, point(1));
+    pointer("pointermove", 128, -40);
+    pointer("lostpointercapture", 128, -40);
+    pointer("pointerdown", 70, 60);
+    pointer("pointermove", -50, 60);
+    pointer("pointerup", -50, 60);
+    expect(actions.change).not.toHaveBeenCalled();
+    expect(actions.cancel).toHaveBeenCalledTimes(3);
+    expect(graph.querySelectorAll(".canvas-curves-point")).toHaveLength(3);
+    expect(point(1).getAttribute("aria-label")).toContain("Input 128, Output 190");
+  });
+
+  it("keeps the endpoints and uses the release position to decide whether to remove a point", () => {
+    const { actions, point, pointer } = setup({
+      rgb: [
+        [0, 0],
+        [128, 160],
+        [255, 255],
+      ],
+    });
+    pointer("pointerdown", 0, 0, point(0));
+    pointer("pointermove", -50, 10);
+    pointer("pointerup", -50, 10);
+    expect(actions.change).toHaveBeenLastCalledWith({
+      rgb: [
+        [0, 10],
+        [128, 160],
+        [255, 255],
+      ],
+    });
+    pointer("pointerdown", 128, 160, point(1));
+    pointer("pointermove", 128, 320);
+    pointer("pointerup", 125, 180);
+    expect(actions.change).toHaveBeenLastCalledWith({
+      rgb: [
+        [0, 10],
+        [125, 180],
+        [255, 255],
+      ],
+    });
+    pointer("pointerdown", 125, 180, point(1));
+    pointer("pointerup", 125, 320);
+    expect(actions.change).toHaveBeenLastCalledWith({
+      rgb: [
+        [0, 10],
+        [255, 255],
       ],
     });
   });
@@ -155,7 +264,8 @@ describe("Curves editor", () => {
   it("adds and nudges by keyboard, keeping Delete on points and protecting the two ends", () => {
     const { actions, button, point, input, output } = setup({ rgb: IDENTITY_CURVE });
     expect(button("Reset channel").disabled).toBe(true);
-    button("Add point").click();
+    point(0).focus();
+    key(point(0), "Enter");
     expect([input.value, output.value]).toEqual(["128", "128"]);
     expect(document.activeElement).toBe(point(1));
     key(point(1), "ArrowUp", true);
@@ -178,7 +288,7 @@ describe("Curves editor", () => {
   it("stops adding at the point limit and keeps all edits disabled on a read-only canvas", () => {
     const rgb = Array.from({ length: MAX_CURVE_POINTS }, (_, i) => [i, i] as const);
     const { actions, editor, button, input, pointer, point } = setup({ rgb });
-    expect(button("Add point").disabled).toBe(true);
+    key(point(0), "Enter");
     pointer("pointerdown", 128, 128);
     pointer("pointerup", 128, 128);
     editor.show({ rgb }, false);

@@ -8,17 +8,6 @@
   gap: 8px;
 }
 
-.canvas-curves-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-}
-
-.canvas-curves-toolbar .segmented {
-  flex: 1;
-  margin-right: 4px;
-}
-
 .canvas-curves-toolbar .segmented-option {
   position: relative;
   flex: 1;
@@ -33,19 +22,6 @@
   height: 2px;
   border-radius: var(--pill-radius);
   background: var(--curve-color, currentColor);
-}
-
-.canvas-curves-add::before,
-.canvas-curves-remove::before {
-  content: "";
-  width: 16px;
-  height: 16px;
-  background: currentColor;
-  mask: var(--icon-plus) center / contain no-repeat;
-}
-
-.canvas-curves-remove::before {
-  mask-image: var(--icon-trash);
 }
 
 .canvas-curves-graph {
@@ -153,6 +129,25 @@
   box-shadow:
     0 0 0 1px var(--bg-primary),
     0 0 0 2px var(--curve-color);
+}
+
+/* The handle keeps keyboard focus so Escape can restore the drag. */
+.canvas-curves-graph.removing .canvas-curves-point[aria-pressed="true"] {
+  opacity: 0;
+}
+
+.canvas-curves-graph.removing + .canvas-curves-fields {
+  position: relative;
+}
+
+.canvas-curves-graph.removing + .canvas-curves-fields::after {
+  content: "Release to delete point";
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--text-secondary);
+  background: var(--bg-panel);
 }
 
 .canvas-curves-graph[aria-disabled="true"],
