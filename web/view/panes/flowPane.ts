@@ -36,6 +36,7 @@ import type { FileNotices } from "../../services/fileNotices.ts";
 import type { FormatRegistry } from "../../services/formats.ts";
 import type { ConsoleEntry, ConsoleEntryLevel } from "../../services/modelConsole.ts";
 import { showStats } from "../../services/settings.ts";
+import type { LocalPicture } from "../../services/stagePreview.ts";
 import type { Tabs } from "../../services/tabs.ts";
 import type { MetadataProperties } from "../metadataProperties.ts";
 
@@ -167,6 +168,7 @@ function createResultPreview(host: HTMLElement, deps: ResultPreviewDeps) {
     count: () => files.length,
     fileAt: (index) => files[index],
     refocus: () => {
+      files = [];
       if (opener?.isConnected) opener.focus({ preventScroll: true });
     },
   });
@@ -178,19 +180,27 @@ function createResultPreview(host: HTMLElement, deps: ResultPreviewDeps) {
   const resize = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(() => preview.fit());
   resize?.observe(host);
   return {
-    show(paths: readonly string[], index: number) {
+    show(results: readonly (string | LocalPicture)[], index: number) {
       const focused = document.activeElement;
       opener = focused instanceof HTMLElement && focused !== host ? focused : undefined;
-      files = paths.map((path) => ({ path, name: basenameOf(path) }));
+      files = results.map((result) =>
+        typeof result === "string"
+          ? { path: result, name: basenameOf(result) }
+          : { path: result.name, name: result.name, pictureUrl: result.url },
+      );
       preview.show(index);
       host.focus({ preventScroll: true });
     },
     isOpen: () => preview.shownIndex() !== undefined,
     shownPath: () => {
       const index = preview.shownIndex();
-      return index === undefined ? undefined : files[index]?.path;
+      const file = index === undefined ? undefined : files[index];
+      return file?.pictureUrl ? undefined : file?.path;
     },
-    close: (refocus?: boolean) => preview.close(refocus),
+    close(refocus?: boolean) {
+      preview.close(refocus);
+      files = [];
+    },
     dispose() {
       resize?.disconnect();
       preview.dispose();
@@ -286,7 +296,7 @@ export function createFlowPane(deps: FlowPaneDeps): FlowPane {
   let going = new Set<string>();
   const flowView = createFlowView(elements, {
     ...viewDeps,
-    previewResult: (path) => results.show([path], 0),
+    previewResult: (result) => results.show([result], 0),
     viewContext: () => context,
     problems: {
       ...problems,

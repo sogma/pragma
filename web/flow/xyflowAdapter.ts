@@ -89,8 +89,7 @@ export interface FlowViewDeps {
   // Every Flow's runs going, as each changes, and App mode's count showing them.
   onRunsChange: (runs: readonly CanvasRunInfo[]) => void;
   showRuns: () => void;
-  // A Generate node's result file, by tree path, previewed over the pane.
-  previewResult: (path: string) => void;
+  previewResult: NodeCardDeps["previewResult"];
   // The context the Flow's tab is seen in, whose folder a result clip's
   // Save frame offers.
   viewContext: () => string;

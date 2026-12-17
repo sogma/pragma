@@ -272,6 +272,44 @@ describe("appMode", () => {
     for (const spy of media) spy.mockRestore();
   });
 
+  it("keeps the last rendered Canvas clickable until its replacement decodes", async ({ onTestFinished }) => {
+    const decode = vi.fn(async () => {});
+    HTMLImageElement.prototype.decode = decode;
+    onTestFinished(() => {
+      Reflect.deleteProperty(HTMLImageElement.prototype, "decode");
+    });
+    const { appMode, deps, elements } = setup([
+      node("loadCanvas", { canvasPath: "art/poster%201.canvas.html" }, ["image"]),
+    ]);
+    appMode.setActive(true);
+    const picture = () => elements.appModePane.querySelector<HTMLImageElement>(".flow-app-output-value img");
+    const show = (data: string) => {
+      const image = { type: "image", mediaType: "image/png", data } as const;
+      const path = { type: "text", value: "/art/poster 1.canvas.html" } as const;
+      appMode.showResults({ outputs: new Map([["loadCanvas-1", { image, path }]]), errors: new Map() });
+    };
+    show("AAAA");
+    await Promise.resolve();
+    const first = picture();
+    expect(first?.src).toBe("data:image/png;base64,AAAA");
+    appMode.clearResults();
+    expect(picture()).toBe(first);
+    appMode.showResults({ outputs: new Map(), errors: new Map([["loadCanvas-1", "Render failed"]]) });
+    expect(elements.appModePane.textContent).toContain("Render failed");
+    expect(picture()).toBe(first);
+
+    appMode.clearResults(["loadCanvas-1"]);
+    expect(elements.appModePane.textContent).not.toContain("Render failed");
+    const pending = Promise.withResolvers<void>();
+    decode.mockReturnValueOnce(pending.promise);
+    show("BBBB");
+    picture()?.click();
+    expect(deps.previewResult).toHaveBeenCalledExactlyOnceWith({ name: "poster 1.png", url: first?.src });
+    pending.resolve();
+    await pending.promise;
+    expect(picture()?.src).toBe("data:image/png;base64,BBBB");
+  });
+
   it("names each switch for its field, a widget's and a config field's alike", () => {
     const { appMode, elements } = setup([
       node("toggleText", { true: "true" }, ["true", "on_true"]),

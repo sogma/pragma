@@ -23,6 +23,7 @@ import {
   resultPort,
 } from "../../src/protocol/flowNodes.ts";
 import { perItemNodes } from "../../src/protocol/flowZones.ts";
+import { LOAD_CANVAS_NODE_TYPE } from "../../src/protocol/loadCanvasNode.ts";
 import { basenameOf } from "../../src/protocol/rootedPath.ts";
 import type { SetupNeed } from "../../src/protocol/setupNeed.ts";
 import type {
@@ -53,7 +54,16 @@ import {
 import type { FlowElements } from "./flowElements.ts";
 import { flowTreePath } from "./flowPaths.ts";
 import { effortFieldOf, type ModelFields, modelKindOf } from "./modelOptions.ts";
-import { createPickers, folderPickKey, type PathPicker, type PickerDeps, type Pickers, sourceIn } from "./pickers.ts";
+import {
+  canvasResult,
+  createCanvasPreview,
+  createPickers,
+  folderPickKey,
+  type PathPicker,
+  type PickerDeps,
+  type Pickers,
+  sourceIn,
+} from "./pickers.ts";
 import { createPromptImages, renderPromptText } from "./promptImages.ts";
 import { createResultClip, type ResultClip } from "./resultClip.ts";
 
@@ -160,8 +170,7 @@ export interface AppModeDeps {
   // Rebuilds the graph cards of nodes an App mode control edited, so they
   // show the current config instead of what they mounted with.
   remountNodes(nodeIds: string[]): void;
-  // A Generate node's result file, by tree path, previewed over the pane.
-  previewResult(path: string): void;
+  previewResult: PickerDeps["previewResult"];
   // The context the Flow's tab is seen in.
   viewContext(): string;
 }
@@ -195,8 +204,8 @@ export interface AppMode {
   rebuild(): void;
   // How many runs the count beside Run says are going.
   setRunCount(count: number): void;
-  // Before a run: output fields back to their placeholder, so the form never
-  // shows one run's values beside another's. Every node's, or only these.
+  // Keep a Canvas picture visible while its replacement renders. Reset the
+  // other fields to their placeholders for the nodes in this run.
   clearResults(only?: readonly string[]): void;
   // Populates output fields from a run's results, or its errors — whether or
   // not the form is currently showing. Every node's, or only these nodes'.
@@ -222,10 +231,14 @@ export function createAppMode(deps: AppModeDeps): AppMode {
   let runCount = 0;
   // Output fields awaiting a run's results, keyed `${nodeId}:${portId}` —
   // populated fresh every time the mode is entered.
-  const appModeOutputEls = new Map<
-    string,
-    { el: HTMLElement; nodeId: string; portId: string; portType: FlowPortType }
-  >();
+  type OutputField = {
+    el: HTMLElement;
+    nodeId: string;
+    port: FlowPort;
+    canvas?: ReturnType<typeof createCanvasPreview>;
+    error?: HTMLElement;
+  };
+  const appModeOutputEls = new Map<string, OutputField>();
   // A Chart's exposed rows, drawn, keyed by node id — rebuilt with the form
   // like appModeOutputEls.
   const appModeChartViews = new Map<string, ChartView>();
@@ -327,7 +340,8 @@ export function createAppMode(deps: AppModeDeps): AppMode {
     }
     const generate = buildAppModeGenerate(node, port);
     if (generate) wrap.append(generate);
-    appModeOutputEls.set(`${node.id}:${port.id}`, { el: value, nodeId: node.id, portId: port.id, portType: port.type });
+    const canvas = node.type === LOAD_CANVAS_NODE_TYPE && port.type === "image" ? createCanvasPreview() : undefined;
+    appModeOutputEls.set(`${node.id}:${port.id}`, { el: value, nodeId: node.id, port, canvas });
     return wrap;
   }
 
@@ -1033,16 +1047,32 @@ export function createAppMode(deps: AppModeDeps): AppMode {
   // Formats one PortValue into an output field's display, or restores its
   // "hasn't run yet" placeholder for `undefined` (a node that failed
   // upstream, or was never reached at all, e.g. an unconnected branch).
-  // A picture saved as `file` previews that file on a click.
-  function renderAppModeOutputValue(
-    entry: { el: HTMLElement; portType: FlowPortType },
-    value: PortValue | undefined,
-    file?: string,
-  ): void {
-    const { el, portType } = entry;
+  function renderAppModeOutputValue(entry: OutputField, value: PortValue | undefined, file?: string): void {
+    const { el, canvas, port } = entry;
+    if (entry.error) {
+      entry.error.remove();
+      entry.error = undefined;
+    }
     if (!value) {
+      if (canvas?.shown) return;
       el.className = "flow-app-output-value empty";
       el.textContent = "Not run yet";
+      return;
+    }
+    if (value.type === "image") {
+      const img = document.createElement("img");
+      img.src = `data:${value.mediaType};base64,${value.data}`;
+      if (file) {
+        const preview = canvas ? canvasResult(file, img.src) : flowTreePath(deps.flowPath(), file);
+        img.classList.add("is-previewable");
+        img.addEventListener("click", () => deps.previewResult(preview));
+      }
+      const replace = () => {
+        el.className = "flow-app-output-value";
+        el.replaceChildren(img);
+      };
+      if (canvas) canvas.show(img, replace);
+      else replace();
       return;
     }
     el.className = "flow-app-output-value";
@@ -1050,22 +1080,11 @@ export function createAppMode(deps: AppModeDeps): AppMode {
       el.textContent = value.path;
       return;
     }
-    if (value.type === "image") {
-      el.replaceChildren();
-      const img = document.createElement("img");
-      img.src = `data:${value.mediaType};base64,${value.data}`;
-      if (file) {
-        img.classList.add("is-previewable");
-        img.addEventListener("click", () => deps.previewResult(file));
-      }
-      el.appendChild(img);
-      return;
-    }
     if (value.type === "prompt") {
       el.replaceChildren(...renderPromptText(value, (path) => deps.previewResult(path.replace(/^\//, ""))));
       return;
     }
-    if (portType === "object") {
+    if (port.type === "object") {
       el.textContent = JSON.stringify(value.value, null, 2);
       return;
     }
@@ -1098,18 +1117,25 @@ export function createAppMode(deps: AppModeDeps): AppMode {
     showResults(outcome, only) {
       const included = (id: string) => !only || only.includes(id);
       for (const entry of appModeOutputEls.values()) {
-        if (!included(entry.nodeId)) continue;
-        const error = outcome.errors.get(entry.nodeId);
+        const id = entry.nodeId;
+        if (!included(id)) continue;
+        const error = outcome.errors.get(id);
         if (error) {
-          entry.el.className = "flow-app-output-value error";
-          entry.el.replaceChildren(createInlineError({ message: error, need: outcome.needs?.get(entry.nodeId) }));
+          const alert = createInlineError({ message: error, need: outcome.needs?.get(id) });
+          if (entry.canvas?.shown) {
+            entry.error?.remove();
+            entry.error = alert;
+            entry.el.after(alert);
+          } else {
+            entry.canvas?.reset();
+            entry.el.className = "flow-app-output-value error";
+            entry.el.replaceChildren(alert);
+          }
           continue;
         }
-        // A node's `path` names the file its image is: a Generate node's
-        // result, or the file a Load node read.
-        const outputs = outcome.outputs.get(entry.nodeId);
-        const saved = outputs?.path?.type === "text" && outputs.path.value ? outputs.path.value : undefined;
-        renderAppModeOutputValue(entry, outputs?.[entry.portId], saved && flowTreePath(deps.flowPath(), saved));
+        const outputs = outcome.outputs.get(id);
+        const file = outputs?.path?.type === "text" ? outputs.path.value : undefined;
+        renderAppModeOutputValue(entry, outputs?.[entry.port.id], file);
       }
       for (const [nodeId, { button, node }] of appModeGenerates) {
         if (!included(nodeId)) continue;

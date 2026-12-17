@@ -391,8 +391,7 @@ export interface NodeCardDeps {
   // A file the node names that its card found gone, in the run's words, or
   // found again: counted with the Flow's problems.
   fileMissing(nodeId: string, message: string | undefined): void;
-  // A Generate node's result file, by tree path, previewed over the pane.
-  previewResult(path: string): void;
+  previewResult: PickerDeps["previewResult"];
   // The context the Flow's tab is seen in.
   viewContext(): string;
 }
@@ -494,7 +493,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
   // Per node, what sets its title's tooltip to its Applet's description.
   const titleDescribers = new Map<string, (appletDescription: string | undefined) => void>();
   const chartViews = new Map<string, ChartView>();
-  const referenceCards = new Map<string, ReturnType<typeof createReferenceCard>>();
+  const outputPreviews = new Map<string, (outputs: Record<string, PortValue | undefined> | undefined) => void>();
   const appletFrames = new Map<string, AppletFrame>();
   // Prompt's and Note's editors, each ended with its card, which also ends
   // its hold on the Spellcheck setting.
@@ -2863,6 +2862,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       contentEl.appendChild(pathPicker.el);
     } else if (flowNode.type === LOAD_CANVAS_NODE_TYPE) {
       const picker = pickers.createLoadCanvasPicker(flowNode, () => void syncCanvasLayers(flowNode, picker));
+      outputPreviews.set(flowNode.id, picker.show);
       void syncCanvasLayers(flowNode, picker);
       pathPicker = picker;
       contentEl.appendChild(picker.el);
@@ -2905,7 +2905,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
         ensureCapability: deps.ensureCapability,
         fields: deps.referenceFields,
       });
-      referenceCards.set(flowNode.id, card);
+      outputPreviews.set(flowNode.id, card.show);
       contentEl.appendChild(card.el);
     } else if (flowNode.type === WRITE_TABLE_NODE_TYPE) {
       pathPicker = pickers.createFolderDropPicker(flowNode, WRITE_FOLDER_HINT);
@@ -3076,7 +3076,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       for (const id of resultEls.keys()) if (included(id)) showError(id, undefined);
       for (const [id, textbox] of textboxEls) if (included(id)) textbox.value = "";
       for (const [id, view] of chartViews) if (included(id)) view.show(undefined);
-      for (const [id, card] of referenceCards) if (included(id)) card.show();
+      for (const [id, show] of outputPreviews) if (included(id)) show(undefined);
       for (const [id, view] of generationViews) if (included(id)) view.show(undefined, []);
     },
     showRunResult(outcome, only) {
@@ -3100,8 +3100,8 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
         const rows = outcome.outputs.get(id)?.rows;
         if (rows?.type === "object" && Array.isArray(rows.value)) view.show(rows.value);
       }
-      for (const [id, card] of referenceCards) {
-        if (included(id) && (outcome.outputs.has(id) || outcome.errors.has(id))) card.show(outcome.outputs.get(id));
+      for (const [id, show] of outputPreviews) {
+        if (included(id) && (outcome.outputs.has(id) || outcome.errors.has(id))) show(outcome.outputs.get(id));
       }
       for (const [id, view] of generationViews) {
         if (!included(id) || (!outcome.outputs.has(id) && !outcome.errors.has(id))) continue;
@@ -3135,7 +3135,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     forget(nodeId) {
       chartViews.get(nodeId)?.dispose();
       chartViews.delete(nodeId);
-      referenceCards.delete(nodeId);
+      outputPreviews.delete(nodeId);
       appletFrames.get(nodeId)?.dispose();
       appletFrames.delete(nodeId);
       textEditors.get(nodeId)?.dispose();
@@ -3172,7 +3172,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     clear() {
       for (const view of chartViews.values()) view.dispose();
       chartViews.clear();
-      referenceCards.clear();
+      outputPreviews.clear();
       for (const frame of appletFrames.values()) frame.dispose();
       appletFrames.clear();
       for (const editor of textEditors.values()) editor.dispose();

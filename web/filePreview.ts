@@ -104,6 +104,9 @@ const isPageKind = (kind: PreviewKind): kind is PageKind => kind === "note" || k
 export interface PreviewFile {
   path: string;
   name: string;
+  /** A picture held in memory. Its path supplies a file type only, never
+   * an entry to read, select, drag or act on. */
+  pictureUrl?: string;
   /** Bytes. */
   size?: number;
   width?: number;
@@ -449,6 +452,11 @@ export function createFilePreview(deps: FilePreviewDeps): FilePreview {
   function describe(file: PreviewFile): Learn {
     const details = deps.details;
     if (!details) return () => undefined;
+    if (file.pictureUrl) {
+      described = undefined;
+      details.show(undefined);
+      return () => undefined;
+    }
     const entry: SelectedEntry = {
       path: file.path,
       name: file.name,
@@ -481,7 +489,10 @@ export function createFilePreview(deps: FilePreviewDeps): FilePreview {
     const [name] = hudCells(1);
     name.className = "media-hud-name";
     name.textContent = file.name;
-    const controls = [select, deps.outsideRoots ? undefined : fileMoreOptions(file.path, MEDIA_MENU)];
+    const controls = [
+      select,
+      deps.outsideRoots || file.pictureUrl ? undefined : fileMoreOptions(file.path, MEDIA_MENU),
+    ];
     return [name, ...controls.filter((control) => control !== undefined)];
   }
 
@@ -619,7 +630,8 @@ export function createFilePreview(deps: FilePreviewDeps): FilePreview {
           )
         : undefined;
     const outside = deps.outsideRoots;
-    if (media instanceof HTMLImageElement && outside) {
+    if (file.pictureUrl) media.draggable = false;
+    else if (media instanceof HTMLImageElement && outside) {
       media.addEventListener("dragstart", (event) => {
         if (!event.defaultPrevented && event.dataTransfer) outside.drag(file, event.dataTransfer);
       });
@@ -636,7 +648,7 @@ export function createFilePreview(deps: FilePreviewDeps): FilePreview {
     // Measured again as the overlay is about to show, so a layout change no
     // observer saw can't leave it on a picture too small for it.
     media.addEventListener("pointerenter", () => fitPreview());
-    media.src = canvas ? deps.canvasPictureUrl(file.path) : deps.rawFileUrl(file.path);
+    media.src = file.pictureUrl ?? (canvas ? deps.canvasPictureUrl(file.path) : deps.rawFileUrl(file.path));
     return frame;
   }
 

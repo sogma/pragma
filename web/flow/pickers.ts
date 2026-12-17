@@ -57,6 +57,7 @@ import type { ChipTarget } from "../lib/fileChip.ts";
 import { createPathLabel } from "../lib/pathLabel.ts";
 import type { RunAsk } from "../services/capabilityBroker.ts";
 import type { ContextMenuService, MenuItem } from "../services/menus.ts";
+import type { LocalPicture } from "../services/stagePreview.ts";
 import { appendSelectOptions, createSelectControl, fillPickSelect } from "./controls.ts";
 import { flowPickPath, flowStoredPath, flowTreePath } from "./flowPaths.ts";
 import { canvasLayerCapabilities } from "./flowPermissions.ts";
@@ -110,8 +111,8 @@ export interface PickerDeps {
   // A loader's chip or stat line changed height, moving the pins beside and
   // below it: the card is measured again, or a wire ends where its pin was.
   layoutChanged(nodeId: string): void;
-  // A Generate node's result file, by tree path, previewed over the pane.
-  previewResult(path: string): void;
+  // A file by tree path, or the exact picture a run made without saving.
+  previewResult(result: string | LocalPicture): void;
   // Where a result clip's More options menu opens, and the context the
   // Flow's tab is seen in, which Save frame there offers its folder for.
   contextMenu: ContextMenuService;
@@ -220,6 +221,7 @@ export interface PathPicker {
  * that give no pin, which the card fills once it has read the canvas. */
 export interface LoadCanvasPicker extends PathPicker {
   setDetail(text: string): void;
+  show(outputs: Record<string, PortValue | undefined> | undefined): void;
 }
 
 /** A Load Class's Class, and the line under the card saying what its query
@@ -581,6 +583,39 @@ function describeNoteContent(content: string): string {
   return `${countText(words, "word")} · ${content.length.toLocaleString()} chars`;
 }
 
+// A Load Canvas's path names the source. Its output can have different
+// pixels, so a click must open the picture the run returned.
+export function canvasResult(file: string, url: string): LocalPicture {
+  return { name: `${stripExtension(basenameOf(file))}.png`, url };
+}
+
+// A rerun leaves the last picture in place, including its click target.
+// Decodes can finish out of order or after a different canvas was picked.
+export function createCanvasPreview() {
+  let generation = 0;
+  let shown = false;
+  return {
+    get shown() {
+      return shown;
+    },
+    reset() {
+      ++generation;
+      shown = false;
+    },
+    show(img: HTMLImageElement, replace: () => void) {
+      const request = ++generation;
+      img.decode().then(
+        () => {
+          if (request !== generation) return;
+          shown = true;
+          replace();
+        },
+        () => {},
+      );
+    },
+  };
+}
+
 export function createPickers(deps: PickerDeps): Pickers {
   // While a wire brings the node's path, the dragged one goes unused, so a
   // picker doesn't read it to describe it: that read would ask for a file
@@ -871,10 +906,6 @@ export function createPickers(deps: PickerDeps): Pickers {
     return { el: wrap, target: chip };
   }
 
-  // loadCanvas's card: a canvas dragged from the space's tree, stored as
-  // `config.canvasPath`, and its picture as the file draws it: a run's
-  // replacements are the run's alone. Nothing from the computer, since the
-  // pins come from the file's layers.
   function createLoadCanvasPicker(node: FlowNodeInstance, chosen: () => void): LoadCanvasPicker {
     const wrap = document.createElement("div");
     wrap.className = "flow-node-image-picker";
@@ -897,6 +928,37 @@ export function createPickers(deps: PickerDeps): Pickers {
       else location.showMessage(message);
     }
 
+    const result = createCanvasPreview();
+    function paint(path: string, picture: { mediaType: string; data: string }, rendered: boolean): void {
+      const file = shown(path);
+      const url = `data:${picture.mediaType};base64,${picture.data}`;
+      const preview = rendered ? canvasResult(file, url) : undefined;
+      const { el, img } = createPickedPicture(url, storedFile(preview?.name ?? file, picture.data));
+      el.addEventListener("click", () => deps.previewResult(preview ?? file));
+      const pins = () => {
+        const { naturalWidth: width, naturalHeight: height } = img;
+        if (!width || !height || !zone.contains(img)) return;
+        const name = stripExtension(basenameOf(path));
+        deps.showPinValues(node, picturePinValues({ width, height }, name, rootPathOf(deps.flowPath(), path)));
+      };
+      if (rendered) {
+        result.show(img, () => {
+          zone.replaceChildren(el);
+          pins();
+        });
+      } else {
+        zone.replaceChildren(el);
+        img.addEventListener("load", pins);
+      }
+    }
+
+    function show(outputs: Record<string, PortValue | undefined> | undefined): void {
+      const path = storedPath();
+      if (!path || outputs?.image?.type !== "image") return;
+      if (outputs.path?.type === "text" && rootPathOf(deps.flowPath(), path) !== outputs.path.value) return;
+      paint(path, outputs.image, true);
+    }
+
     // The picture as Load Image reads a canvas, behind the same grants: the
     // canvas's read, and the scopes its layers' images sit in.
     async function loadPicture(path: string, consented = false): Promise<void> {
@@ -907,27 +969,11 @@ export function createPickers(deps: PickerDeps): Pickers {
         if (scopes.length > 0 && !(await deps.ensureCapabilities(scopes)).allowed) return;
       } else if (!(await deps.ensureCapabilities([read, ...scopes])).allowed) return;
       try {
-        const result = await deps.read(path);
-        if (result?.kind !== "image" || storedPath() !== path) return;
-        const { el, img } = createPickedPicture(
-          `data:${result.mediaType};base64,${result.data}`,
-          storedFile(shown(path), result.data),
-        );
-        zone.replaceChildren(el);
-        deps.showPinValues(node, {});
-        img.addEventListener("load", () => {
-          const { naturalWidth: width, naturalHeight: height } = img;
-          if (!width || !height) return;
-          const pins = picturePinValues(
-            { width, height },
-            stripExtension(basenameOf(path)),
-            rootPathOf(deps.flowPath(), path),
-          );
-          deps.showPinValues(node, pins);
-        });
+        const saved = await deps.read(path);
+        if (saved?.kind !== "image" || storedPath() !== path || result.shown) return;
+        paint(path, saved, false);
       } catch (error) {
-        zone.replaceChildren(EMPTY);
-        deps.showPinValues(node, {});
+        if (storedPath() !== path || result.shown) return;
         if (isMissingFile(error)) location.setMissing(error.message);
         else zone.textContent = error instanceof Error ? error.message : "Couldn't draw that canvas.";
       }
@@ -945,6 +991,9 @@ export function createPickers(deps: PickerDeps): Pickers {
         return;
       }
       node.config.canvasPath = path;
+      result.reset();
+      zone.textContent = EMPTY;
+      deps.showPinValues(node, {});
       showLocation(path);
       deps.persistGraph();
       const consented = isEntryDrop(event);
@@ -961,21 +1010,16 @@ export function createPickers(deps: PickerDeps): Pickers {
     });
     location.addDropArea(zone);
     clearsTo(node, location, () => {
+      result.reset();
       node.config.canvasPath = undefined;
       node.config.layers = undefined;
-    });
-
-    // A click on the picture previews the canvas the chip names.
-    zone.addEventListener("click", () => {
-      const path = storedPath();
-      if (path && zone.querySelector(".flow-picture")) deps.previewResult(shown(path));
     });
 
     const path = storedPath();
     showLocation(path);
     if (path) void loadPicture(path);
     wrap.append(chip, detail, zone);
-    return { el: wrap, target: chip, setDetail: location.setDetail };
+    return { el: wrap, target: chip, setDetail: location.setDetail, show };
   }
 
   // loadVideo's card: a drag from the tree, the space's or a library's,

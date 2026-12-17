@@ -13,6 +13,7 @@ import type { MenuOpenOptions } from "../../../web/services/menus.ts";
 import { spellcheck } from "../../../web/services/settings.ts";
 import { MEDIA_MENU } from "../../../web/services/videoMenu.ts";
 import { polyfillRangeRects } from "../support/codemirrorJsdom.ts";
+import { drop } from "../support/drag.ts";
 import { fakeModelFields } from "../support/fakeModelFields.ts";
 
 polyfillRangeRects();
@@ -1521,10 +1522,10 @@ describe("a Load Canvas node's card", () => {
     `<li data-id="${id}" data-kind="text" data-name="${name}" data-size="20">Hello</li>`;
   const canvas = (items: string[]) =>
     `<html data-format="canvas"><body><ol data-role="layers" data-width="4" data-height="4">${items.join("")}</ol></body></html>`;
-  const reading = (deps: NodeCardDeps, content: string) => {
+  const reading = (deps: NodeCardDeps, content: string, path = POSTER) => {
     deps.loadFile = vi.fn(async () => ({
       kind: "canvas",
-      path: POSTER,
+      path,
       revision: "r1",
       content,
       images: {},
@@ -1541,6 +1542,119 @@ describe("a Load Canvas node's card", () => {
       label.textContent,
       label.dataset.tooltip,
     ]);
+
+  const saved = { kind: "image", mediaType: "image/png", data: "AAAA" } as const;
+  const stored = "art/poster%201.canvas.html";
+  const file = "art/poster 1.canvas.html";
+  beforeEach(() => {
+    HTMLImageElement.prototype.decode = vi.fn(async () => {});
+  });
+  afterEach(() => {
+    Reflect.deleteProperty(HTMLImageElement.prototype, "decode");
+  });
+
+  function wiredTitle(read = Promise.resolve(saved)) {
+    const { cards, deps, graph } = setup([
+      { id: "wire", source: "text-1", sourcePort: "text", target: "loadCanvas-1", targetPort: "l_00000001.text" },
+    ]);
+    const poster = node("loadCanvas", { canvasPath: stored, layers: [recorded[0]] });
+    graph.nodes.push(node("text", { text: "Yes!" }), poster);
+    reading(deps, canvas([text("l_00000001", "Title")]), file);
+    vi.mocked(deps.read).mockReturnValue(read);
+    const el = cards.build(poster);
+    const picture = () => el.querySelector<HTMLImageElement>(".flow-picture img");
+    async function show(data: string, only = [poster.id]) {
+      const image = { type: "image", mediaType: "image/png", data } as const;
+      const path = { type: "text", value: `/${file}` } as const;
+      cards.showRunResult({ outputs: new Map([[poster.id, { image, path }]]), errors: new Map() }, only);
+    }
+    return { cards, deps, el, picture, show };
+  }
+
+  it("previews the saved canvas, then keeps the last rendered PNG through a failed rerun", async () => {
+    const { cards, deps, picture, show } = wiredTitle();
+    await vi.waitFor(() => expect(picture()?.src).toBe("data:image/png;base64,AAAA"));
+    picture()?.click();
+    expect(deps.previewResult).toHaveBeenCalledExactlyOnceWith(file);
+
+    await show("BBBB");
+    const rendered = picture();
+    expect(rendered?.src).toBe("data:image/png;base64,BBBB");
+    cards.clearRunState();
+    expect(picture()).toBe(rendered);
+    cards.showRunResult({ outputs: new Map(), errors: new Map([["loadCanvas-1", "Permission denied"]]) });
+    expect(picture()).toBe(rendered);
+    picture()?.click();
+    expect(deps.previewResult).toHaveBeenLastCalledWith({ name: "poster 1.png", url: "data:image/png;base64,BBBB" });
+
+    cards.clearRunState(["loadCanvas-1"]);
+    expect(picture()).toBe(rendered);
+    await show("CCCC");
+    cards.clearRunState(["text-1"]);
+    await show("DDDD", ["text-1"]);
+    expect(picture()?.src).toBe("data:image/png;base64,CCCC");
+    picture()?.click();
+    expect(deps.previewResult).toHaveBeenLastCalledWith({ name: "poster 1.png", url: "data:image/png;base64,CCCC" });
+
+    expect(deps.previewResult).toHaveBeenCalledTimes(3);
+    expect(deps.persistGraph).not.toHaveBeenCalled();
+  });
+
+  it("keeps the visible picture clickable during decode and ignores a late decode from an older run", async () => {
+    const { deps, picture, show } = wiredTitle();
+    await vi.waitFor(() => expect(picture()?.src).toBe("data:image/png;base64,AAAA"));
+    await show("BBBB");
+    const pending = Promise.withResolvers<void>();
+    vi.mocked(HTMLImageElement.prototype.decode).mockReturnValueOnce(pending.promise);
+    await show("CCCC");
+    expect(picture()?.src).toBe("data:image/png;base64,BBBB");
+    picture()?.click();
+    expect(deps.previewResult).toHaveBeenLastCalledWith({ name: "poster 1.png", url: "data:image/png;base64,BBBB" });
+
+    await show("DDDD");
+    expect(picture()?.src).toBe("data:image/png;base64,DDDD");
+    pending.resolve();
+    await pending.promise;
+    expect(picture()?.src).toBe("data:image/png;base64,DDDD");
+    vi.mocked(HTMLImageElement.prototype.decode).mockRejectedValueOnce(new Error("Invalid PNG"));
+    await show("EEEE");
+    expect(picture()?.src).toBe("data:image/png;base64,DDDD");
+  });
+
+  it("keeps the run's picture when the original canvas finishes loading late", async () => {
+    const read = Promise.withResolvers<typeof saved>();
+    const { cards, deps, picture, show } = wiredTitle(read.promise);
+    await vi.waitFor(() => expect(deps.read).toHaveBeenCalledWith(stored));
+    await show("BBBB");
+    cards.clearRunState(["loadCanvas-1"]);
+    read.resolve(saved);
+    await read.promise;
+    expect(picture()?.src).toBe("data:image/png;base64,BBBB");
+    picture()?.click();
+    expect(deps.previewResult).toHaveBeenCalledExactlyOnceWith({
+      name: "poster 1.png",
+      url: "data:image/png;base64,BBBB",
+    });
+  });
+
+  it("ignores a run of the previous canvas after another canvas is dropped", async () => {
+    const { deps, el, picture, show } = wiredTitle();
+    await vi.waitFor(() => expect(picture()?.src).toBe("data:image/png;base64,AAAA"));
+    await show("BBBB");
+    expect(picture()?.src).toBe("data:image/png;base64,BBBB");
+    const pending = Promise.withResolvers<void>();
+    vi.mocked(HTMLImageElement.prototype.decode).mockReturnValueOnce(pending.promise);
+    await show("EEEE");
+    vi.mocked(deps.read).mockResolvedValue({ ...saved, data: "CCCC" });
+    drop(el.querySelector(".flow-space-drop") as HTMLElement, "art/cover.canvas.html");
+    await vi.waitFor(() => expect(picture()?.src).toBe("data:image/png;base64,CCCC"));
+    pending.resolve();
+    await pending.promise;
+    await show("DDDD");
+    expect(picture()?.src).toBe("data:image/png;base64,CCCC");
+    picture()?.click();
+    expect(deps.previewResult).toHaveBeenCalledExactlyOnceWith("art/cover.canvas.html");
+  });
 
   it("gives a pin per recorded layer, by its name, the name and its id over it", () => {
     const { cards } = setup();

@@ -200,6 +200,29 @@ describe("flowPane", () => {
     pane.element.remove();
   });
 
+  it("previews the rendered canvas result without selecting a file or offering its menu", async () => {
+    const contextMenu = { open: vi.fn(), close: vi.fn(), isOpen: () => false };
+    const pane = setup(vi.fn(), { contextMenu });
+    document.body.append(pane.element);
+    await pane.setInput(tab, current, file());
+
+    const result = { name: "poster.png", url: "data:image/png;base64,AAAA" };
+    canvas.deps?.previewResult(result);
+    const preview = pane.element.querySelector(".file-preview") as HTMLElement;
+    const image = preview.querySelector("img") as HTMLImageElement;
+    expect(preview.hidden).toBe(false);
+    expect(image.getAttribute("src")).toBe(result.url);
+    expect(pane.selectedFile?.()).toBeUndefined();
+    expect(preview.querySelector(".media-hud-more")).toBeNull();
+    image.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true }));
+    expect(contextMenu.open).not.toHaveBeenCalled();
+
+    pane.dismissTransient?.();
+    expect(preview.hidden).toBe(true);
+    expect(pane.hasTransient?.()).toBe(false);
+    pane.element.remove();
+  });
+
   it("shows the selected node's facts in Info, gives way to a result's preview, and comes back as it closes", async () => {
     const pane = setup();
     document.body.append(pane.element);
