@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dateLabel, dateTimeLabel, shortWhen, versionWhen } from "../../../web/lib/dateText.ts";
+import { dateLabel, dateTimeLabel, shortWhen, timeSince, versionWhen } from "../../../web/lib/dateText.ts";
 
 const NOW = new Date(2026, 10, 1, 15, 30).getTime();
 const HOUR = 60 * 60 * 1000;
@@ -28,5 +28,22 @@ describe("dateText", () => {
     expect(versionWhen(NOW - 24 * HOUR, NOW)).toBe(`Yesterday ${time(NOW - 24 * HOUR)}`);
     expect(shortWhen(NOW - HOUR, NOW)).toBe(time(NOW - HOUR));
     expect(shortWhen(NOW - 3 * 24 * HOUR, NOW)).toBe(as({ month: "short", day: "numeric" }, NOW - 3 * 24 * HOUR));
+  });
+
+  it("writes how long ago in its largest whole unit alone, and when that reading next changes", () => {
+    const SECOND = 1000;
+    const DAY = 24 * HOUR;
+    const ago = (ms: number) => timeSince(NOW - ms, NOW);
+    expect(ago(0)).toEqual({ text: "0s", next: SECOND });
+    expect(ago(59.5 * SECOND)).toEqual({ text: "59s", next: 500 });
+    expect(ago(60 * SECOND)).toEqual({ text: "1m", next: 60 * SECOND });
+    expect(ago(HOUR - SECOND)).toEqual({ text: "59m", next: SECOND });
+    expect(ago(90 * 60 * SECOND)).toEqual({ text: "1h", next: 30 * 60 * SECOND });
+    expect(ago(DAY + HOUR).text).toBe("1d");
+    expect(ago(13 * DAY).text).toBe("1w");
+    expect(ago(400 * DAY).text).toBe("1y");
+    // A moment ahead of the clock reads as just now.
+    expect(timeSince(NOW + HOUR, NOW).text).toBe("0s");
+    expect(timeSince(Number.NaN, NOW)).toEqual({ text: "Unknown", next: Number.POSITIVE_INFINITY });
   });
 });

@@ -43,7 +43,7 @@ import { type ChatScreen, chatScopeFor } from "../core/chatContext.ts";
 import { ensureLibraryPermissions, libraryRowOf, onLibraryRows } from "../core/libraries.ts";
 import { type ChatImageRef, folderTitle, linkedEntry, pathTitle } from "../core/paths.ts";
 import { listedAsNoScope, pathNames, readingResolvers, readingResolversIn } from "../core/spaceTree.ts";
-import { shortWhen } from "../lib/dateText.ts";
+import { timeSince } from "../lib/dateText.ts";
 import { addCodeBlockCopyButtons, buildCopyButton, el, iconButton, must, setEntryIcon } from "../lib/dom.ts";
 import { embeddedImageLead } from "../lib/embeddedImageMenu.ts";
 import { openChipMenu } from "../lib/fileChip.ts";
@@ -55,6 +55,7 @@ import { createPathLabel } from "../lib/pathLabel.ts";
 import { type PickerMenu, togglePickerMenu } from "../lib/picker.ts";
 import { randomId } from "../lib/randomId.ts";
 import type { RegionEditing } from "../lib/regionLayer.ts";
+import { createSinceClock, type SinceTime } from "../lib/sinceClock.ts";
 import { attachSkillSuggestions } from "../lib/skillSuggestions.ts";
 import { leadTextMenu } from "../lib/textMenu.ts";
 import { startJuggle } from "../lib/typingJuggle.ts";
@@ -331,6 +332,8 @@ export function wireChat(deps: ChatDeps): Chat {
   // An empty chat's list of the scope's latest chats, under the transcript.
   const recent = document.createElement("div");
   recent.className = "chat-recent";
+  // Each recent thread by how long ago it last moved, counting up while shown.
+  const recentClock = createSinceClock(() => recent.isConnected && !recent.hidden);
 
   const imageCards = createChatImageCards({
     imageModel: deps.chatPick.imageModel,
@@ -488,8 +491,10 @@ export function wireChat(deps: ChatDeps): Chat {
     recent.hidden = showing.transcript.childElementCount > 0 || list.length === 0;
     if (recent.hidden) {
       recent.replaceChildren();
+      recentClock.show([]);
       return;
     }
+    const times: SinceTime[] = [];
     const heading = document.createElement("div");
     heading.className = "section-label chat-recent-heading";
     heading.textContent = "Recent threads";
@@ -502,7 +507,7 @@ export function wireChat(deps: ChatDeps): Chat {
       title.textContent = chat.title;
       const when = document.createElement("span");
       when.className = "caption chat-recent-when";
-      when.textContent = shortWhen(chat.updated);
+      times.push({ span: when, at: chat.updated });
       row.append(title);
       if (chat.formerScope !== undefined)
         row.append(el("span", "caption chat-recent-from", cameFrom(chat.formerScope)));
@@ -520,6 +525,7 @@ export function wireChat(deps: ChatDeps): Chat {
       return row;
     });
     recent.replaceChildren(heading, ...rows);
+    recentClock.show(times);
     if (list.length > RECENT_CHATS) {
       const all = document.createElement("button");
       all.type = "button";
@@ -576,7 +582,7 @@ export function wireChat(deps: ChatDeps): Chat {
         rows.push({
           label: chat.title,
           group: scope,
-          detail: [chat.formerScope === undefined ? "" : cameFrom(chat.formerScope), shortWhen(chat.updated)]
+          detail: [chat.formerScope === undefined ? "" : cameFrom(chat.formerScope), timeSince(chat.updated).text]
             .filter(Boolean)
             .join(" · "),
           checked: () => showing.chat === chat.id,

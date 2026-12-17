@@ -227,6 +227,11 @@
   color: var(--text-muted);
 }
 
+/* It counts up, a second at a time at first, so its digits keep one width. */
+.threads-row-time {
+  font-variant-numeric: tabular-nums;
+}
+
 /* A reply waiting to be read is a notice, so the accent. */
 .threads-row-unread {
   flex: none;

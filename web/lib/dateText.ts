@@ -33,6 +33,27 @@ export function shortWhen(time: number, now = Date.now()): string {
   return sameDay(date, new Date(now)) ? TIME.format(date) : DAY.format(date);
 }
 
+const SECOND = 1000;
+const DAY_MS = 24 * 60 * 60 * SECOND;
+const SINCE_UNITS: readonly (readonly [string, number])[] = [
+  ["y", 365 * DAY_MS],
+  ["w", 7 * DAY_MS],
+  ["d", DAY_MS],
+  ["h", 60 * 60 * SECOND],
+  ["m", 60 * SECOND],
+  ["s", SECOND],
+];
+
+/** How long ago a moment was, in its largest whole unit alone: 45s, 12m, 1h,
+ * 3d, 2w, 1y. `next` is how long until that reading changes, so a surface
+ * showing it knows when to write it again. */
+export function timeSince(time: number, now = Date.now()): { text: string; next: number } {
+  if (!Number.isFinite(time)) return { text: "Unknown", next: Number.POSITIVE_INFINITY };
+  const past = Math.max(0, now - time);
+  const [unit, size] = SINCE_UNITS.find(([, size]) => past >= size) ?? ["s", SECOND];
+  return { text: `${Math.floor(past / size)}${unit}`, next: size - (past % size) };
+}
+
 /** A version's moment: by the clock on its own day, named Yesterday the day
  * after, and by its date from then on. */
 export function versionWhen(time: number, now = Date.now()): string {

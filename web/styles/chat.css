@@ -314,8 +314,10 @@
   font-weight: normal;
 }
 
+/* It counts up, a second at a time at first, so its digits keep one width. */
 .chat-recent-when {
   flex: none;
+  font-variant-numeric: tabular-nums;
 }
 
 /* A long folder name gives way before the title does. */

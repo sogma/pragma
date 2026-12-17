@@ -1318,8 +1318,8 @@ describe("a kept chat", () => {
     expect(transcript()).toEqual(["first", "Noted."]);
   });
 
-  it("lists the scope's latest chats in an empty chat, the rest behind Show all", async () => {
-    const chats = ["1", "2", "3", "4", "5", "6"].map((id) => kept(id, `Chat ${id}`));
+  it("lists the scope's latest chats in an empty chat by how long ago, the rest behind Show all", async () => {
+    const chats = ["1", "2", "3", "4", "5", "6"].map((id) => kept(id, `Chat ${id}`, "", Number(id)));
     vi.mocked(fetchChats).mockResolvedValue([...chats, kept("7", "Elsewhere", "notes")]);
     vi.mocked(fetchChat).mockImplementation(async (id) => ({
       chat: chats.find((chat) => chat.id === id) ?? chats[0],
@@ -1331,6 +1331,8 @@ describe("a kept chat", () => {
 
     newChatButton().click();
     expect(recentRows()).toEqual(["Chat 1", "Chat 2", "Chat 3", "Chat 4", "Chat 5"]);
+    const times = [...document.querySelectorAll(".chat-recent-when")].map((when) => when.textContent);
+    expect(times).toEqual(["1d", "2d", "3d", "4d", "5d"]);
     expect(document.querySelector(".chat-recent-all")?.textContent).toBe("Show all");
 
     document.querySelectorAll<HTMLElement>(".chat-recent-row")[2]?.click();
@@ -1492,7 +1494,7 @@ describe("a kept chat", () => {
     await vi.waitFor(() => expect(deps.contextMenu.open).toHaveBeenCalled());
     const items = (vi.mocked(deps.contextMenu.open).mock.lastCall?.[0].items ?? []) as MenuItem[];
     expect(items.find((item) => item.label === "Old a")?.detail).toMatch(/^from a · /);
-    expect(items.find((item) => item.label === "Root chat")?.detail).not.toContain("from");
+    expect(items.find((item) => item.label === "Root chat")?.detail).toBe("1d");
   });
 
   it("shows a chat opened before its folder went in the scope it is listed in now", async () => {

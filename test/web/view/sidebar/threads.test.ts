@@ -148,6 +148,33 @@ describe("the Threads view", () => {
     expect(row("New thread").querySelector(".threads-row-time")).toBeNull();
   });
 
+  it("shows how long ago each thread's latest turn was in one unit, counting up while the view shows", () => {
+    vi.useFakeTimers({ now: new Date(2026, 11, 17, 12, 0, 0) });
+    try {
+      const { view } = shown([
+        { ...summary("a1", "Cold open", "projects/a"), updated: Date.now() - 50 * 1000 },
+        summary("a2", "Loglines", "projects/a", 2),
+        summary("a3", "Treatment", "projects/a", 24 * 9),
+      ]);
+      view.onShow?.();
+      const time = (title: string) => row(title).querySelector(".threads-row-time")?.textContent;
+      expect([time("Cold open"), time("Loglines"), time("Treatment")]).toEqual(["50s", "2h", "1w"]);
+      vi.advanceTimersByTime(9 * 1000);
+      expect(time("Cold open")).toBe("59s");
+      vi.advanceTimersByTime(1000);
+      expect(time("Cold open")).toBe("1m");
+
+      view.panel.hidden = true;
+      vi.advanceTimersByTime(2 * 60 * 1000);
+      expect(time("Cold open")).toBe("1m");
+      view.panel.hidden = false;
+      view.onShow?.();
+      expect(time("Cold open")).toBe("3m");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("shows a row's thread in the assistant, and opens the Threads list's row menu on a right-click", () => {
     const kept = summary("a1", "Cold open", "projects/a");
     const { chat, contextMenu } = shown([kept]);
