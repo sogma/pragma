@@ -1,4 +1,4 @@
-import { CURVE_CHANNELS, type CurveChannel } from "../../src/protocol/curves.ts";
+import type { CurveChannel } from "../../src/protocol/curves.ts";
 import {
   DEFAULT_LEVELS,
   isDefaultLevels,
@@ -9,7 +9,7 @@ import {
   MIN_GAMMA,
 } from "../../src/protocol/levels.ts";
 import { createCurveChannels } from "./canvasCurves.ts";
-import { el, iconButton } from "./dom.ts";
+import { el } from "./dom.ts";
 import { createNumberBox, type NumberBox } from "./numberBox.ts";
 
 type Setting = keyof LevelSettings;
@@ -65,19 +65,15 @@ export function createLevelsEditor(options: {
     },
     true,
   );
-  const toolbar = el("div", "canvas-levels-toolbar");
   const channels = createCurveChannels("Levels channel", (value) => {
     if (channel === value) return;
     discard();
     channel = value;
     draw();
   });
-  const reset = iconButton("canvas-slider-reset", "Reset all channels");
-  reset.append(el("span", "canvas-slider-reset-glyph"));
-  reset.addEventListener("click", () => {
+  channels.resetAll.addEventListener("click", () => {
     if (!drag && editable) commit({});
   });
-  toolbar.append(channels.element, reset);
   const graph = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   graph.setAttribute("viewBox", "0 0 256 100");
   graph.setAttribute("preserveAspectRatio", "none");
@@ -86,7 +82,7 @@ export function createLevelsEditor(options: {
   graph.append(bars);
   const controls = new Map<Setting, { handle: HTMLButtonElement; box: NumberBox }>();
   element.append(
-    toolbar,
+    channels.element,
     range("Input levels", ["black", "gamma", "white"], graph),
     range("Output levels", ["outBlack", "outWhite"]),
   );
@@ -113,9 +109,8 @@ export function createLevelsEditor(options: {
   function draw() {
     const settings = draft ?? saved();
     if (!draft) {
-      channels.show(channel, edited);
+      channels.show(channel, edited, editable);
       graph.dataset.channel = channel;
-      reset.disabled = !editable || !CURVE_CHANNELS.some(edited);
       drawHistogram();
     }
     for (const [key, { handle, box }] of controls) {

@@ -245,6 +245,7 @@ describe("Curves editor", () => {
     expect([input.value, output.value]).toEqual(["", ""]);
     expect(input.disabled && output.disabled).toBe(true);
     expect(button("Reset all channels").disabled).toBe(false);
+    expect(button("Reset point").disabled).toBe(true);
     point(1).focus();
     const reset = button("Reset point");
     reset.click();
@@ -263,6 +264,33 @@ describe("Curves editor", () => {
     button("G").click();
     expect(graph.querySelector('[aria-pressed="true"]')).toBeNull();
     expect(button("Reset all channels").disabled).toBe(false);
+    expect(button("Reset point").disabled).toBe(true);
+  });
+
+  it("resets every channel with a point selected and clears the selection", () => {
+    const { actions, button, graph, point, input, output } = setup({
+      rgb: [
+        [0, 12],
+        [255, 255],
+      ],
+      r: [
+        [0, 0],
+        [96, 144],
+        [255, 255],
+      ],
+    });
+    button("R").click();
+    point(1).focus();
+    const all = button("Reset all channels");
+    expect(button("Reset point").disabled).toBe(false);
+    all.click();
+    expect(actions.change).toHaveBeenCalledExactlyOnceWith({});
+    expect(document.activeElement).toBe(graph);
+    expect(button("R").getAttribute("aria-pressed")).toBe("true");
+    expect(graph.querySelector('[aria-pressed="true"]')).toBeNull();
+    expect([input.value, output.value]).toEqual(["", ""]);
+    expect(button("Reset point").disabled).toBe(true);
+    expect(all.disabled).toBe(true);
   });
 
   it("deletes only the selected diagonal point even when the trash button is double-clicked", () => {
@@ -287,7 +315,9 @@ describe("Curves editor", () => {
       reset.dispatchEvent(new MouseEvent("click", { detail }));
     }
     expect(actions.change).toHaveBeenCalledExactlyOnceWith({ g });
-    expect(button("Reset all channels")).toBe(reset);
+    expect(button("Reset point")).toBe(reset);
+    expect(reset.disabled).toBe(true);
+    expect(button("Reset all channels").disabled).toBe(false);
     expect(document.activeElement).toBe(graph);
     expect(graph.querySelector('[aria-pressed="true"]')).toBeNull();
   });
@@ -336,8 +366,8 @@ describe("Curves editor", () => {
     expect(actions.change).not.toHaveBeenCalled();
     const reset = button("Reset all channels");
     expect(reset.disabled).toBe(false);
-    expect(reset.parentElement).toBe(input.closest(".canvas-curves-fields"));
-    expect(reset.parentElement?.querySelectorAll("button")).toHaveLength(1);
+    expect(reset.previousElementSibling).toBe(button("B").parentElement);
+    expect(button("Reset point").parentElement).toBe(input.closest(".canvas-curves-fields"));
     point(0).focus();
     expect(button("Reset point").disabled).toBe(true);
     enter(input, "25");
@@ -412,6 +442,7 @@ describe("Curves editor", () => {
     key(point(1), "Delete");
     key(point(1), "ArrowUp");
     expect(button("Delete point").disabled).toBe(true);
+    expect(button("Reset all channels").disabled).toBe(true);
     button("Delete point").click();
     key(point(1), "Escape");
     button("Reset all channels").click();

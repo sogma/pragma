@@ -5,16 +5,6 @@
   container-type: inline-size;
 }
 
-.canvas-levels-toolbar {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-}
-
-.canvas-levels-toolbar .segmented {
-  flex: 1;
-}
-
 /* A canvas out of layout or offscreen can lose the paint it samples. */
 .canvas-levels-sample {
   position: absolute;

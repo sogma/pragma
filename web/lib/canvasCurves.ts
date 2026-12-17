@@ -40,12 +40,17 @@ export function createCurveChannels(label: string, pick: (value: CurveChannel) =
     CURVE_CHANNELS.map((value) => ({ value, label: value.toUpperCase(), className: `canvas-curves-${value}` })),
     pick,
   );
-  channels.element.classList.add("canvas-curves-toolbar");
   const buttons = channels.element.querySelectorAll("button");
+  const element = el("div", "canvas-curves-toolbar");
+  const resetAll = iconButton("canvas-slider-reset", "Reset all channels");
+  resetAll.append(el("span", "canvas-slider-reset-glyph"));
+  element.append(channels.element, resetAll);
   return {
-    element: channels.element,
-    show(channel: CurveChannel, edited: (key: CurveChannel) => boolean) {
+    element,
+    resetAll,
+    show(channel: CurveChannel, edited: (key: CurveChannel) => boolean, editable: boolean) {
       channels.select(channel);
+      resetAll.disabled = !editable || !CURVE_CHANNELS.some(edited);
       CURVE_CHANNELS.forEach((key, i) => {
         buttons[i].classList.toggle("edited", edited(key));
       });
@@ -81,6 +86,12 @@ export function createCurvesEditor(options: {
     selected = -1;
     draw();
   });
+  channels.resetAll.addEventListener("click", () => {
+    if (!editable || drag) return;
+    selected = -1;
+    commit({});
+    focusPoint();
+  });
 
   const graph = el("div", "canvas-curves-graph");
   graph.tabIndex = -1;
@@ -97,7 +108,7 @@ export function createCurvesEditor(options: {
   const fields = el("div", "canvas-curves-fields");
   let input = coordinate("Input", 0);
   let output = coordinate("Output", 1);
-  const reset = iconButton("canvas-slider-reset", "Reset all channels");
+  const reset = iconButton("canvas-slider-reset", "Reset point");
   const glyph = el("span", "canvas-slider-reset-glyph");
   reset.append(glyph);
   fields.append(input.element, output.element, reset);
@@ -225,13 +236,12 @@ export function createCurvesEditor(options: {
     input.setDisabled(!editable || !point);
     output.setDisabled(!editable || !point);
     const changed = (key: CurveChannel) => !isDefaultCurve(curves[key] ?? IDENTITY_CURVE);
-    channels.show(channel, changed);
+    channels.show(channel, changed, editable);
     const level = resetLevel();
     const deleting = deletesPoint();
     glyph.classList.toggle("delete-point", deleting);
-    reset.setAttribute("aria-label", deleting ? "Delete point" : point ? "Reset point" : "Reset all channels");
-    reset.disabled =
-      !editable || (point ? !deleting && point[0] === level && point[1] === level : !CURVE_CHANNELS.some(changed));
+    reset.setAttribute("aria-label", deleting ? "Delete point" : "Reset point");
+    reset.disabled = !editable || !point || (!deleting && point[0] === level && point[1] === level);
   }
 
   function inserted(point: CurvePoint) {
@@ -252,18 +262,18 @@ export function createCurvesEditor(options: {
   }
 
   // Blurring a coordinate can switch Reset to Delete during the press.
-  // A double-click on Delete must also leave the other channels alone.
   let pressedDelete = false;
   reset.addEventListener("pointerdown", () => {
     pressedDelete = deletesPoint();
   });
   reset.addEventListener("click", (event) => {
-    if (drag || (event.detail > 1 && selected < 0)) return;
+    if (drag || reset.disabled) return;
     const deleting = deletesPoint();
     if (event.detail && deleting !== pressedDelete) return;
     if (deleting) return removePoint();
     const level = resetLevel();
-    commit(level === undefined ? {} : withPoints(points().with(selected, [level, level])));
+    if (level === undefined) return;
+    commit(withPoints(points().with(selected, [level, level])));
     focusPoint();
   });
 
@@ -277,7 +287,7 @@ export function createCurvesEditor(options: {
     if (drag) return cancel();
     selected = -1;
     draw();
-    (reset.disabled ? graph : reset).focus({ preventScroll: true });
+    (channels.resetAll.disabled ? graph : channels.resetAll).focus({ preventScroll: true });
   });
 
   graph.addEventListener("keydown", (event) => {

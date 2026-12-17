@@ -1117,6 +1117,10 @@ test("edits a Curves point live, drags it off the grid, undoes and resets a poin
   await expect.poll(text).toContain('data-curves="rgb(0 0, 255 255)"');
   const editor = page.locator("#inspector-layers .canvas-curves");
   await expect(editor.getByRole("button", { name: /^(Add|Delete) point$/ })).toHaveCount(0);
+  const resetAll = editor.getByRole("button", { name: "Reset all channels" });
+  const reset = editor.getByRole("button", { name: "Reset point" });
+  await expect(resetAll).toBeDisabled();
+  await expect(reset).toBeDisabled();
   await editor.getByRole("button", { name: "R", exact: true }).click();
   const graph = editor.locator(".canvas-curves-graph");
   await graph.scrollIntoViewIfNeeded();
@@ -1154,7 +1158,6 @@ test("edits a Curves point live, drags it off the grid, undoes and resets a poin
 
   await points.nth(1).click();
   const input = await editor.getByRole("textbox", { name: "Input" }).inputValue();
-  const reset = editor.getByRole("button", { name: "Reset point" });
   const remove = editor.getByRole("button", { name: "Delete point" });
   await output.fill(input);
   await reset.click();
@@ -1176,9 +1179,11 @@ test("edits a Curves point live, drags it off the grid, undoes and resets a poin
   await expect(output).toHaveValue(input);
   await page.keyboard.press("ControlOrMeta+z");
   await expect(output).toHaveValue("64");
-  await page.keyboard.press("Escape");
+  await expect(reset).toBeEnabled();
+  await resetAll.click();
   await expect(output).toBeDisabled();
-  await editor.getByRole("button", { name: "Reset all channels" }).click();
+  await expect(reset).toBeDisabled();
+  await expect(resetAll).toBeDisabled();
   await expect(points).toHaveCount(2);
   await expect.poll(text).toContain('data-curves="rgb(0 0, 255 255)"');
   expectNear(await sample(await box.screenshot()), DRAWN, "the reset curve");

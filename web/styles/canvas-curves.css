@@ -8,6 +8,17 @@
   gap: 8px;
 }
 
+.canvas-curves-toolbar,
+.canvas-curves-fields {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.canvas-curves-toolbar .segmented {
+  flex: 1;
+}
+
 .canvas-curves-toolbar .segmented-option {
   position: relative;
   flex: 1;
@@ -159,12 +170,6 @@
 .canvas-curves-graph[aria-disabled="true"],
 .canvas-curves-graph[aria-disabled="true"] .canvas-curves-point {
   cursor: default;
-}
-
-.canvas-curves-fields {
-  display: flex;
-  align-items: center;
-  gap: 6px;
 }
 
 .canvas-curves-fields .number-box {
