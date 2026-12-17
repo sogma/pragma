@@ -2,8 +2,9 @@
 // wire replaces for the run, never in the file. A pin's id is the layer's id,
 // a dot and what the pin sets, so a rename keeps its wire and a later setting
 // adds pins beside the ones a saved wire names.
+import type { CanvasLayerRead } from "./api.ts";
 import type { CanvasLayer } from "./canvasFile.ts";
-import type { FlowPort } from "./types.ts";
+import { type FlowPort, imageMediaTypeForPath } from "./types.ts";
 
 export const LOAD_CANVAS_NODE_TYPE = "loadCanvas";
 
@@ -171,6 +172,16 @@ export function wiredImageLayers(
     if (pin?.setting === "image") ids.add(pin.id);
   }
   return ids;
+}
+
+/** A wired image replaces only the image file. The layer's own LUTs
+ * share its id and still apply to the replacement. */
+export function canvasReadsForRun(
+  reads: readonly CanvasLayerRead[],
+  replaced?: ReadonlySet<string>,
+): readonly CanvasLayerRead[] {
+  if (!replaced?.size) return reads;
+  return reads.filter(({ id, path }) => id === undefined || !replaced.has(id) || !imageMediaTypeForPath(path));
 }
 
 /** What the card says of the layers that give no pin, or nothing. */

@@ -1,0 +1,65 @@
+import { assert, expect, it, vi } from "vitest";
+import {
+  type CanvasAssets,
+  type CanvasRenderer,
+  parseCanvasFile,
+  prepareCanvas,
+  renderCanvas,
+} from "../../src/protocol/canvasLibrary.ts";
+import {
+  analyzeFlow,
+  type FlowGraph,
+  prepareRun,
+  runPrepared,
+  type SandboxPort,
+} from "../../src/protocol/flowLibrary.ts";
+
+it("renders a Flow's wired text in the canvas layer's font without changing the saved title", async () => {
+  const canvas = parseCanvasFile(`<html data-format="canvas"><body>
+    <ol data-role="layers" data-width="320" data-height="180">
+      <li data-id="title" data-kind="text" data-name="Title" data-font="display.woff2">Draft</li>
+    </ol></body></html>`);
+  assert.isDefined(canvas);
+  const config = { canvasPath: "card.canvas.html", layers: [{ id: "title", name: "Title", kind: "text" }] };
+  const graph: FlowGraph = {
+    nodes: [
+      { id: "words", type: "text", position: { x: 0, y: 0 }, config: { text: "Yes!" } },
+      { id: "card", type: "loadCanvas", position: { x: 300, y: 0 }, config },
+    ],
+    edges: [{ id: "wire", source: "words", sourcePort: "text", target: "card", targetPort: "title.text" }],
+  };
+
+  const fonts = [{ data: new Uint8Array([1, 2, 3]) }];
+  const assets: CanvasAssets = {
+    fonts: async (layer) => (layer.font === "display.woff2" ? fonts : []),
+    image: vi.fn(),
+    lut: vi.fn(),
+  };
+  const flatten = vi.fn<CanvasRenderer["flatten"]>().mockResolvedValue({
+    mediaType: "image/png",
+    data: new Uint8Array([137, 80, 78, 71]),
+  });
+  const canvasPicture: SandboxPort["canvasPicture"] = async (_kind, _flow, path, replacements) => {
+    const prepared = prepareCanvas(canvas, path, replacements);
+    const { mediaType, data } = await renderCanvas(prepared, assets, { flatten });
+    return { kind: "image", mediaType, data: btoa(String.fromCharCode(...data)) };
+  };
+
+  const flowPath = "studio.flow.html";
+  const run = prepareRun(analyzeFlow(graph), { flowPath, target: { kind: "all" } });
+  const result = await runPrepared(run, {
+    flowPath,
+    sandbox: { canvasPicture } as SandboxPort,
+    ensureCapability: async () => true,
+    decodeImageDimensions: async () => ({ width: canvas.width, height: canvas.height }),
+    pickedImages: new Map(),
+    beginLlmActivity: vi.fn(),
+    endLlmActivity: vi.fn(),
+    scopes: async () => new Set<string>(),
+    clock: { year: 2026, month: 1, day: 1, hour: 0, minute: 0, second: 0, offset: 0 },
+  });
+  expect(result.errors).toEqual(new Map());
+  expect(flatten.mock.calls[0][0].layers).toMatchObject([{ kind: "text", text: "Yes!", fonts }]);
+  expect(result.outputs.get("card")?.image).toEqual({ type: "image", mediaType: "image/png", data: "iVBORw==" });
+  expect(canvas.layers).toMatchObject([{ text: "Draft" }]);
+});

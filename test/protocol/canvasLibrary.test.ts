@@ -1,0 +1,175 @@
+import { describe, expect, it, vi } from "vitest";
+import {
+  type CanvasAssets,
+  type CanvasFile,
+  type CanvasImageLayer,
+  type CanvasLayer,
+  canvasSources,
+  compileCanvas,
+  type Lut,
+  prepareCanvas,
+  RefusedReplacement,
+  renderCanvas,
+  UndrawableCanvas,
+} from "../../src/protocol/canvasLibrary.ts";
+
+const path = "cards/poster.canvas.html";
+const image: CanvasImageLayer = {
+  id: "photo",
+  name: "Photo",
+  src: "old.png",
+  x: 10,
+  y: 20,
+  width: 80,
+  height: 75,
+  opacity: 0.8,
+  rotation: 30,
+};
+const canvas = (...layers: CanvasLayer[]): CanvasFile => ({
+  version: "1.0",
+  metadata: [],
+  width: 320,
+  height: 180,
+  layers,
+});
+const assets = () => ({
+  image: vi.fn<CanvasAssets["image"]>(),
+  fonts: vi.fn<CanvasAssets["fonts"]>(),
+  lut: vi.fn<CanvasAssets["lut"]>(),
+});
+const photo = { id: "photo", name: "Photo" };
+
+describe("a host preparing a canvas", () => {
+  it("keeps a wired image's adjustments, effects and placement but leaves its original file out of the reads", async () => {
+    const source = canvas({
+      kind: "group",
+      name: "Front",
+      isolation: "pass-through",
+      opacity: 1,
+      adjustments: [{ filter: "invert", amount: 100 }],
+      layers: [
+        {
+          ...image,
+          adjustments: [
+            { filter: "lut", lut: "unused.cube", hidden: true },
+            { filter: "lut", lut: "looks/warm.cube" },
+            { filter: "brightness", amount: 120 },
+          ],
+          shadow: { angle: 90, distance: 4, blur: 1, color: "#000000", opacity: 1 },
+        },
+        { ...image, id: "back", src: "back.png" },
+      ],
+    });
+    const run = prepareCanvas(source, path, [{ ...photo, image: { mediaType: "image/png", data: "AP+A" } }]);
+    const reads = canvasSources(run);
+    expect(reads.images.map(({ layer }) => layer.src)).toEqual(["back.png"]);
+    expect(reads.luts.map(({ lut, drawn }) => [lut, drawn])).toEqual([
+      ["unused.cube", false],
+      ["looks/warm.cube", true],
+    ]);
+    const host = assets();
+    const lut: Lut = { size: 2, table: new Float32Array(24), domainMin: [0, 0, 0], domainMax: [1, 1, 1] };
+    host.lut.mockResolvedValue(lut);
+    host.image.mockResolvedValue(undefined);
+    const stack = await compileCanvas(run, host);
+    expect(host.image).toHaveBeenCalledExactlyOnceWith(reads.images[0].layer);
+    expect(host.lut).toHaveBeenCalledExactlyOnceWith("looks/warm.cube");
+    expect(stack.layers).toMatchObject([
+      {
+        kind: "group",
+        isolated: true,
+        changes: [{ matrix: expect.any(Array) }],
+        layers: [
+          {
+            picture: { mediaType: "image/png", data: new Uint8Array([0, 255, 128]) },
+            x: 10,
+            y: 20,
+            rotation: 30,
+            opacity: 0.8,
+            width: undefined,
+            height: undefined,
+            changes: [{ lut }, { matrix: expect.any(Array) }],
+            effects: { shadow: { x: 0, y: 4, blur: 1 } },
+          },
+        ],
+      },
+    ]);
+    expect(canvasSources(prepareCanvas(source, path)).images.map(({ layer }) => layer.src)).toEqual([
+      "old.png",
+      "back.png",
+    ]);
+  });
+
+  it("lists hidden sources for versioning without asking a host for their bytes", async () => {
+    const run = prepareCanvas(
+      canvas({
+        kind: "group",
+        name: "Hidden",
+        opacity: 1,
+        isolation: "isolate",
+        hidden: true,
+        layers: [image, { name: "Look", opacity: 1, kind: "adjustment", filter: "lut", lut: "look.cube" }],
+      }),
+      path,
+    );
+    expect(canvasSources(run)).toMatchObject({ images: [{ drawn: false }], luts: [{ drawn: false }] });
+    const host = assets();
+    expect((await compileCanvas(run, host)).layers).toEqual([]);
+    expect(host.image).not.toHaveBeenCalled();
+    expect(host.lut).not.toHaveBeenCalled();
+  });
+
+  it("sizes wired and linked vectors from the same SVG root", async () => {
+    const svg = '<svg viewBox="0 0 33 18"/>';
+    const mediaType = "image/svg+xml";
+    const host = assets();
+    host.image.mockResolvedValue({ mediaType, data: new TextEncoder().encode(svg) });
+    const source = canvas(image, { ...image, id: "logo", src: "logo.svg", width: undefined, height: undefined });
+    const run = prepareCanvas(source, path, [{ ...photo, image: { mediaType, data: btoa(svg) } }]);
+    const { layers } = await compileCanvas(run, host);
+    expect(layers).toMatchObject([
+      { width: 33, height: 18 },
+      { width: 33, height: 18 },
+    ]);
+    expect(host.image).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects oversized layers before requesting the full image", async () => {
+    const host = assets();
+    const size = { width: 20_000, height: 20_000 };
+    const data = vi.fn<() => Promise<Uint8Array>>();
+    host.image.mockResolvedValueOnce({ mediaType: "image/png", data });
+    host.image.mockResolvedValueOnce({ mediaType: "image/svg+xml", size, data });
+    for (const layer of [
+      { ...image, ...size },
+      { ...image, width: undefined, height: undefined },
+    ]) {
+      await expect(compileCanvas(prepareCanvas(canvas(layer), path), host)).rejects.toThrow(/too large/);
+    }
+    expect(data).not.toHaveBeenCalled();
+  });
+
+  it("refuses an ambiguous pin, the wrong kind or an invalid image before the host reads a file", () => {
+    const png = { mediaType: "image/png", data: "AAAA" };
+    expect(() => prepareCanvas(canvas(image, image), path, [{ ...photo, image: png }])).toThrow(/share the id/);
+    expect(() => prepareCanvas(canvas(image), path, [{ ...photo, text: "" }])).toThrow(RefusedReplacement);
+    expect(() => prepareCanvas(canvas(image), path, [{ ...photo, image: { ...png, data: "!" } }])).toThrow(
+      RefusedReplacement,
+    );
+    expect(() => prepareCanvas(canvas(image), path, [{ ...photo, image: { ...png, mediaType: "text/html" } }])).toThrow(
+      RefusedReplacement,
+    );
+  });
+
+  it("keeps a host's asset refusal distinct from a failed renderer", async () => {
+    const run = prepareCanvas(canvas(image), path);
+    const host = assets();
+    const denied = new Error("Image denied");
+    host.image.mockRejectedValueOnce(denied);
+    const renderer = { flatten: vi.fn().mockRejectedValue(new Error("Image broken")) };
+    await expect(renderCanvas(run, host, renderer)).rejects.toBe(denied);
+    expect(renderer.flatten).not.toHaveBeenCalled();
+    host.image.mockResolvedValue({ mediaType: "image/png", data: new Uint8Array() });
+    await expect(renderCanvas(run, host, renderer)).rejects.toThrow(UndrawableCanvas);
+  });
+});

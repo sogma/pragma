@@ -222,6 +222,24 @@ describe("Load Canvas", () => {
     ]);
   });
 
+  it("still asks for a replaced image's LUT and stops if its scope is denied", async () => {
+    const ensureCapability = vi.fn(async (capability: FlowCapabilityDeclaration) => capability.type !== "readLayers");
+    const host = withHost({ ensureCapability });
+    host.sandbox.canvasLayers.mockResolvedValue([
+      layers[0],
+      { name: "Sun", path: "space:looks/warm.cube", scope: "space:looks", id: SUN },
+    ]);
+    await expect(NODE_EXECUTORS.loadCanvas(loadCanvasNode(), { [`${SUN}.image`]: image }, host)).rejects.toThrow(
+      'Permission denied to draw the layers "Sun" of "art/poster.canvas.html" from "space:looks"',
+    );
+    expect(ensureCapability).toHaveBeenCalledWith({
+      type: "readLayers",
+      path: "space:looks",
+      layerOf: "space:art/poster.canvas.html",
+    });
+    expect(picture).not.toHaveBeenCalled();
+  });
+
   it("reads the canvas as Load Image does with no pin given a value", async () => {
     await NODE_EXECUTORS.loadCanvas(loadCanvasNode(), {}, withHost());
     expect(sandboxRead).toHaveBeenCalledWith("flow", "picture.flow.html", "art/poster.canvas.html");

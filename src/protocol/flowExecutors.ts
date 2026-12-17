@@ -64,7 +64,7 @@ import {
 } from "./flowNodes.ts";
 import { parseFrontmatter } from "./frontmatter.ts";
 import { isImageResolution } from "./imageResolution.ts";
-import { loadCanvasConfig, readCanvasPinId } from "./loadCanvasNode.ts";
+import { canvasReadsForRun, loadCanvasConfig, readCanvasPinId } from "./loadCanvasNode.ts";
 import { type ClassQuery, type ClassQueryResult, classQueryOf } from "./loadClassNode.ts";
 import { splitNoteTitle } from "./markdownTitle.ts";
 import { matchedDocument } from "./matchDocumentsNode.ts";
@@ -130,9 +130,8 @@ import { recordedShape } from "./writeTableNode.ts";
  * backs them with a direct in-process call to the same handlers. */
 export interface SandboxPort {
   read(kind: SandboxKind, path: string, targetPath: string): Promise<SandboxReadResult>;
-  // The images a canvas's layers draw, which a read of its picture reads: a
-  // host that asks the user asks for each scope they sit in first. One
-  // without it asks nothing, and the read refuses a layer not granted.
+  // An interactive host lists images, fonts and LUTs to ask for each scope
+  // before drawing. Without a prompt the read still enforces every grant.
   canvasLayers?(kind: SandboxKind, path: string, targetPath: string): Promise<readonly CanvasLayerRead[]>;
   // A canvas's picture with layers drawn in place of its own, for the run
   // alone: never kept, the file unchanged.
@@ -1364,17 +1363,15 @@ function articled(type: string): string {
   return /^[aeiou]/.test(type) ? `an ${type}` : `a ${type}`;
 }
 
-/** Asks for each scope the images the canvas at `canvasPath` draws sit in,
- * since a read of the canvas's picture reads them all: all but those of the
- * layers whose ids `replaced` holds, drawn with another picture in their
- * place. Throws, naming the scope's layers, at the first refused. */
+/** Ask once per scope the picture reads from. Stop at the first refusal
+ * and name the layers that need it. */
 async function ensureCanvasLayers(
   context: Pick<NodeExecutionContext, "sandbox" | "ensureCapability" | "flowPath">,
   canvasPath: string,
-  replaced: ReadonlySet<string> = new Set(),
+  replaced?: ReadonlySet<string>,
 ): Promise<void> {
   const read = (await context.sandbox.canvasLayers?.("flow", context.flowPath, canvasPath)) ?? [];
-  const layers = read.filter((layer) => layer.id === undefined || !replaced.has(layer.id));
+  const layers = canvasReadsForRun(read, replaced);
   const layerOf = formatDeclaredPath(resolveDeclaredPath(dirnameOf(context.flowPath), canvasPath));
   for (const scope of new Set(layers.map((layer) => layer.scope))) {
     if (!(await context.ensureCapability({ type: "readLayers", path: scope, layerOf }))) {

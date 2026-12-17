@@ -6,33 +6,17 @@
 //
 // Each step is rounded back to 8 bits, as a browser's compositor stores what
 // it has drawn so far, so the two agree to a step or two of a channel.
-import { type BlendMode, glowParts, rgbOf, type StrokePosition } from "../protocol/canvasFile.ts";
-import type { CurveTables } from "../protocol/curves.ts";
+import { type BlendMode, glowParts, rgbOf } from "../protocol/canvasFile.ts";
 import type { Lut } from "../protocol/lutFile.ts";
+import type { ColorChange, Effects, Glow } from "../protocol/pictureStack.ts";
+
+export type { ColorChange, Effects, Glow } from "../protocol/pictureStack.ts";
 
 /** Pixels as RGBA, 8 bits a channel, not premultiplied, row by row. */
 export interface Pixels {
   width: number;
   height: number;
   data: Uint8Array;
-}
-
-/** A glow's size, spread in percent, `#rrggbb` color and opacity. */
-export interface Glow {
-  size: number;
-  spread: number;
-  color: string;
-  opacity: number;
-}
-
-/** What a layer draws with its pixels, before it blends: an inner glow, a
- * stroke along their edge, an outer glow around both, then a shadow of all
- * of it beneath, each `#rrggbb`. A blur is a Gaussian's standard deviation. */
-export interface Effects {
-  innerGlow?: Glow;
-  stroke?: { width: number; color: string; position: StrokePosition };
-  outerGlow?: Glow;
-  shadow?: { x: number; y: number; blur: number; color: string; opacity: number };
 }
 
 /** Pixels drawn with their top left corner at `x`, `y`, changed by each of
@@ -60,10 +44,6 @@ export interface PixelGroup {
   effects?: Effects;
   layers: readonly PixelNode[];
 }
-
-/** A matrix with its last column added, a 3D LUT sampled between its
- * points, or three curves indexed directly by the red, green and blue bytes. */
-export type ColorChange = { matrix: readonly (readonly number[])[] } | { lut: Lut } | { curves: CurveTables };
 
 /** What lies beneath it, up to its nearest isolated group, changed, then
  * drawn over it as a layer of those pixels would be. */

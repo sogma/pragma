@@ -1,0 +1,134 @@
+import type { BlendMode, StrokePosition, TextAlign } from "./canvasFile.ts";
+import type { CurveTables } from "./curves.ts";
+import type { Lut } from "./lutFile.ts";
+import type { RasterImageMediaType, VectorImageMediaType } from "./types.ts";
+
+/** A picture's bytes and their media type. */
+export interface Picture<T extends RasterImageMediaType = RasterImageMediaType> {
+  mediaType: T;
+  data: Uint8Array;
+}
+
+/** A glow's size, spread in percent, `#rrggbb` color and opacity. */
+export interface Glow {
+  size: number;
+  spread: number;
+  color: string;
+  opacity: number;
+}
+
+/** Before blending, draw the inner glow, the stroke along the edge, the
+ * outer glow around both, then the shadow of the whole layer. Colors
+ * are `#rrggbb`. A blur is a Gaussian's standard deviation. */
+export interface Effects {
+  innerGlow?: Glow;
+  stroke?: { width: number; color: string; position: StrokePosition };
+  outerGlow?: Glow;
+  shadow?: { x: number; y: number; blur: number; color: string; opacity: number };
+}
+
+/** A matrix with its last column added, a 3D LUT sampled between its
+ * points, or three curves indexed directly by the red, green and blue bytes. */
+export type ColorChange = { matrix: readonly (readonly number[])[] } | { lut: Lut } | { curves: CurveTables };
+
+/** An SVG's text, which a stack draws at the size its layer gives. */
+export interface VectorPicture {
+  mediaType: VectorImageMediaType;
+  data: Uint8Array;
+}
+
+/** A picture in a stack, drawn at `width` × `height`, or its own size
+ * without them, with its top left corner at `x`, `y` in the stack's pixels,
+ * at `opacity` from 0 to 1. A vector picture always has a size. */
+export interface StackImage {
+  kind?: "image";
+  picture: Picture | VectorPicture;
+  x: number;
+  y: number;
+  width?: number;
+  height?: number;
+  /** Clockwise degrees around the center of the sized image. */
+  rotation?: number;
+  opacity: number;
+  /** Absent is normal. */
+  blend?: BlendMode;
+  /** The layer's own colors changed, each in turn, before its effects. */
+  changes?: readonly ColorChange[];
+  effects?: Effects;
+}
+
+/** Text laid out as a browser lays out a canvas's text layer (docs/protocol.md's
+ * "Canvas layers"), its box's top left corner at `x`, `y`, `width` wide or
+ * as wide as its longest line. Each character is set in the first of
+ * `fonts` that has it, the first giving the lines their height. A font
+ * file holding several takes the one `postscriptName` names. */
+export interface StackText {
+  kind: "text";
+  text: string;
+  fonts: readonly { data: Uint8Array; postscriptName?: string }[];
+  /** In pixels. */
+  size: number;
+  /** A multiple of the size. */
+  lineHeight: number;
+  /** Space after each character, in thousandths of an em. */
+  tracking?: number;
+  /** `#rrggbb`. */
+  color: string;
+  align: TextAlign;
+  width?: number;
+  /** Clockwise degrees around the center of the layout box, including blank space. */
+  rotation?: number;
+  x: number;
+  y: number;
+  opacity: number;
+  /** Absent is normal. */
+  blend?: BlendMode;
+  /** A stroke drawn along the outlines changes color with the text. */
+  changes?: readonly ColorChange[];
+  /** A stroke outside or centered follows the glyphs' outlines. */
+  effects?: Effects;
+}
+
+export type StackTextSetting = Pick<
+  StackText,
+  "text" | "fonts" | "size" | "lineHeight" | "tracking" | "color" | "align" | "width" | "effects"
+>;
+
+/** An isolated group blends as one picture at the group's opacity.
+ * Otherwise each layer blends over what lies beneath the group. */
+export interface StackGroup {
+  kind: "group";
+  isolated: boolean;
+  opacity: number;
+  blend?: BlendMode;
+  /** Changes apply to the group as a whole before its effects. */
+  changes?: readonly ColorChange[];
+  effects?: Effects;
+  /** Top first. */
+  layers: readonly StackLayer[];
+}
+
+/** Applies to the composite beneath it up to the nearest isolated group. */
+export interface StackAdjustment {
+  kind: "adjustment";
+  change: ColorChange;
+  opacity: number;
+  /** Absent is normal. */
+  blend?: BlendMode;
+}
+
+export type StackLayer = StackImage | StackText | StackGroup | StackAdjustment;
+
+/** Layers are listed top first in the canvas's pixel coordinates. */
+export interface PictureStack {
+  width: number;
+  height: number;
+  layers: readonly StackLayer[];
+}
+
+export interface CanvasRenderer {
+  /** Draw the stack over transparency in 8-bit sRGB, clipped to its size.
+   * Apply orientation and resample the first frame of each image. Draw
+   * SVGs without loading anything they name and text as glyph outlines. */
+  flatten(stack: PictureStack): Promise<Picture<"image/png">>;
+}

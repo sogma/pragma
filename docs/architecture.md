@@ -96,6 +96,8 @@ Trees own rooted paths for rows, collapse state, drags and opens; callers never 
 
 **Each protocol rule has one implementation.** Browser and server share path, scope, matching and resolution rules.
 
+The Canvas library (`src/protocol/canvasLibrary.ts`) prepares render plans without server or UI dependencies, and the host supplies authorized assets, fonts and a pixel renderer.
+
 Shipped content stays outside `src/`; packages include templates and both specs. Files shipped beside code resolve from the package root, never module-relative paths.
 
 Ratchets enforce view-import, store-path and protocol-rule boundaries, icon rules, and ceilings on module size, bootstrap mutable state, literal styling and ID prefixes. Ceilings only decrease.

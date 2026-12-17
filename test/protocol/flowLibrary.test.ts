@@ -21,10 +21,13 @@ import { tempDir } from "../support/isolation.ts";
 
 const root = path.resolve(import.meta.dirname, "../..");
 const protocol = path.join(root, "src", "protocol");
-const entry = path.join(protocol, "flowLibrary.ts");
+const libraries = [
+  { name: "Flow", entry: path.join(protocol, "flowLibrary.ts"), required: ["flowRuntime.ts", "flowExecutors.ts"] },
+  { name: "Canvas", entry: path.join(protocol, "canvasLibrary.ts"), required: ["canvasFile.ts", "canvasCompile.ts"] },
+];
 
-// The packages the library may load. Each runs in a browser and in Node
-// alike; one added here is a dependency every host embedding it takes on.
+// Each allowed package runs in a browser and in Node alike. Every host
+// embedding a library takes on its dependencies.
 const PACKAGES = new Set([
   "@lezer/common",
   "@lezer/highlight",
@@ -48,7 +51,7 @@ function specifiers(code: string): string[] {
   return patterns.flatMap((pattern) => [...code.matchAll(pattern)].map((match) => match[1]));
 }
 
-function closure(): { files: Set<string>; imports: { from: string; specifier: string }[] } {
+function closure(entry: string): { files: Set<string>; imports: { from: string; specifier: string }[] } {
   const files = new Set<string>();
   const imports: { from: string; specifier: string }[] = [];
   const pending = [entry];
@@ -69,12 +72,11 @@ const packageOf = (specifier: string) =>
     .slice(0, specifier.startsWith("@") ? 2 : 1)
     .join("/");
 
-describe("the Flow library's boundary", () => {
-  const { files, imports } = closure();
+describe.each(libraries)("the $name library's boundary", ({ entry, required }) => {
+  const { files, imports } = closure(entry);
 
-  it("reaches the runtime and the built-in nodes, and nothing outside src/protocol/", () => {
-    expect(files).toContain(path.join(protocol, "flowRuntime.ts"));
-    expect(files).toContain(path.join(protocol, "flowExecutors.ts"));
+  it("reaches its core modules and nothing outside src/protocol/", () => {
+    for (const file of required) expect(files).toContain(path.join(protocol, file));
     expect(
       [...files].filter((file) => !file.startsWith(protocol + path.sep)).map((file) => path.relative(root, file)),
     ).toEqual([]);
@@ -87,29 +89,30 @@ describe("the Flow library's boundary", () => {
     );
     expect(refused).toEqual([]);
   });
+});
 
-  // Without Node's types, a Node global or module anywhere the entry reaches
-  // fails to compile, in an executor's body or an exported type alike.
-  it("typechecks without Node's types", () => {
-    const dir = tempDir("pragma-flow-library-");
-    const config = path.join(dir, "tsconfig.json");
-    const compilerOptions = {
-      target: "ES2024",
-      lib: ["ES2024", "DOM"],
-      types: [],
-      module: "ESNext",
-      moduleResolution: "Bundler",
-      strict: true,
-      noEmit: true,
-      skipLibCheck: true,
-      allowImportingTsExtensions: true,
-    };
-    writeFileSync(config, JSON.stringify({ compilerOptions, files: [entry] }));
-    const tsc = path.join(root, "node_modules", "typescript", "bin", "tsc");
-    const { status, stdout, stderr } = spawnSync(process.execPath, [tsc, "-p", config], { encoding: "utf8" });
-    expect(stdout + stderr).toBe("");
-    expect(status).toBe(0);
-  });
+// A Node global in an exported type breaks a browser host just as one
+// in the runtime does.
+it("typechecks both libraries without Node's types", () => {
+  const dir = tempDir("pragma-libraries-");
+  const config = path.join(dir, "tsconfig.json");
+  const compilerOptions = {
+    target: "ES2024",
+    lib: ["ES2024", "DOM"],
+    types: [],
+    module: "ESNext",
+    moduleResolution: "Bundler",
+    strict: true,
+    noEmit: true,
+    skipLibCheck: true,
+    allowImportingTsExtensions: true,
+  };
+  const files = libraries.map(({ entry }) => entry);
+  writeFileSync(config, JSON.stringify({ compilerOptions, files }));
+  const tsc = path.join(root, "node_modules", "typescript", "bin", "tsc");
+  const { status, stdout, stderr } = spawnSync(process.execPath, [tsc, "-p", config], { encoding: "utf8" });
+  expect(stdout + stderr).toBe("");
+  expect(status).toBe(0);
 });
 
 describe("the built-in registry", () => {
