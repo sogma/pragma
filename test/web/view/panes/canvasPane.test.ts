@@ -452,10 +452,10 @@ describe("an open canvas", () => {
   });
 });
 
-describe("Pixel Preview", () => {
+describe("Pixel view", () => {
   const content = newCanvasHtml({ width: 100, height: 80, layers: [TOP] }, PATH);
   const toggle = (pane: CanvasPane) =>
-    pane.element.querySelector('.zoom-controls button[aria-label="Pixel Preview"]') as HTMLButtonElement;
+    pane.element.querySelector(".zoom-controls .canvas-view-toggle") as HTMLButtonElement;
 
   beforeEach(() => {
     vi.useFakeTimers();
@@ -490,13 +490,16 @@ describe("Pixel Preview", () => {
     const { open, pane, deps } = setup(content, BOTH);
     await open();
     const button = toggle(pane);
+    expect(button.getAttribute("aria-label")).toBe("Switch to Pixel view");
     button.click();
     expect(button.getAttribute("aria-pressed")).toBe("true");
+    expect(button.getAttribute("aria-label")).toBe("Switch to Vector view");
     await vi.runAllTimersAsync();
     expect(deps.fetchPicture).toHaveBeenCalledWith(PATH, "r1");
     expect(pane.element.querySelector(".canvas-proof")).not.toBeNull();
     button.click();
     expect(button.getAttribute("aria-pressed")).toBe("false");
+    expect(button.getAttribute("aria-label")).toBe("Switch to Pixel view");
     expect(pane.element.querySelector(".canvas-proof")).toBeNull();
     expect(deps.scheduleSave).not.toHaveBeenCalled();
     pane.dispose();
@@ -516,14 +519,14 @@ describe("Pixel Preview", () => {
     pane.dispose();
   });
 
-  it("turns off the toggle and announces a failed preview", async () => {
+  it("goes back to Vector view and announces a failed Pixel view", async () => {
     const { open, pane, deps, group } = setup(content, BOTH);
     deps.fetchPicture.mockRejectedValueOnce(new Error("Can't render"));
     await open();
     toggle(pane).click();
     await vi.runAllTimersAsync();
     expect(toggle(pane).getAttribute("aria-pressed")).toBe("false");
-    expect(group.announce).toHaveBeenCalledWith(expect.stringContaining("Pixel Preview"));
+    expect(group.announce).toHaveBeenCalledWith(expect.stringContaining("Pixel view"));
     pane.dispose();
   });
 });

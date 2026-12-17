@@ -285,7 +285,7 @@ test("opens a canvas with a layer it can't draw read-only, and its export names 
   await expect(page.locator(".editor-canvas .canvas-notice")).toHaveText(
     'This canvas is read-only. Layer "Dot" uses data-filter, which this version of Pragma can\'t draw.',
   );
-  await expect(page.getByRole("button", { name: "Pixel Preview" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Switch to Pixel view" })).toBeDisabled();
 
   await page.locator('.editor-toolbar-box button[aria-label="More options"]').click();
   await expect(page.locator(".context-menu button", { hasText: "Add image…" })).toHaveCount(0);
@@ -1263,7 +1263,7 @@ test("rotates an oriented image from its handle, then resizes and picks it on it
   await expect(angle).toHaveValue("90");
   await expect.poll(text).toContain('data-rotation="90"');
   const proof = page.locator(".editor-canvas .canvas-proof");
-  await page.getByRole("button", { name: "Pixel Preview" }).click();
+  await page.getByRole("button", { name: "Switch to Pixel view" }).click();
   await expect(proof).toBeVisible();
   expectNear(await sample(await proof.screenshot(), points), wanted, "the editor");
   expectNear(await fromDisk(page, path.join(root, canvasPath), points), wanted, "the file from disk");
@@ -1352,7 +1352,7 @@ test("adds an SVG from Add image… at its own size, and the editor, the file fr
   await expect(page.locator(".editor-canvas .canvas-proof")).toBeHidden();
 });
 
-test("keeps an SVG's colors in the canvas, Layers and Pixel Preview when the editor theme changes", async ({
+test("keeps an SVG's colors in the canvas, Layers and Pixel view when the editor theme changes", async ({
   page,
   request,
 }) => {
@@ -1380,10 +1380,9 @@ test("keeps an SVG's colors in the canvas, Layers and Pixel Preview when the edi
   expect(await inEditor(page, canvasPath, center, 1)).toEqual(png);
   const thumb = (await layersTab(page)).locator(".canvas-layer-thumb img");
   expect(await sample(await thumb.screenshot(), center)).toEqual(png);
-  const preview = page.getByRole("button", { name: "Pixel Preview" });
-  await preview.click();
+  await page.getByRole("button", { name: "Switch to Pixel view" }).click();
   expect(await sample(await page.locator(".editor-canvas .canvas-proof").screenshot(), center)).toEqual(png);
-  await preview.click();
+  await page.getByRole("button", { name: "Switch to Vector view" }).click();
   const box = page.locator(".editor-canvas .canvas-box");
   expect(await sample(await box.screenshot(), center)).toEqual(png);
   await page.emulateMedia({ colorScheme: "light" });

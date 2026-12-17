@@ -654,14 +654,15 @@ export function createCanvasPane(
   const notice = el("div", "canvas-notice inline-warning");
   notice.hidden = true;
   const proof = createCanvasProof(box, deps, () => {
-    setPixelPreview(false);
-    group.announce("Pixel Preview couldn't be loaded. Showing live layers.");
+    setPixelView(false);
+    group.announce("Pixel view couldn't be loaded. Showing Vector view.");
   });
-  let pixelPreview = false;
-  const previewButton = iconButton("canvas-pixel-preview", "Pixel Preview");
-  previewButton.addEventListener("click", () => setPixelPreview(!pixelPreview));
+  let pixelView = false;
+  const viewToggle = iconButton("canvas-view-toggle", "Switch to Pixel view");
+  viewToggle.setAttribute("aria-pressed", "false");
+  viewToggle.addEventListener("click", () => setPixelView(!pixelView));
   const zoom = createZoomControls({ min: 0.05, max: MAX_ZOOM, logarithmic: true });
-  zoom.element.prepend(previewButton, el("span", "floating-toolbar-line"));
+  zoom.element.prepend(viewToggle, el("span", "floating-toolbar-line"));
   const scrollbars = createStageScrollbars({
     stage,
     corner: zoom.element,
@@ -864,14 +865,15 @@ export function createCanvasPane(
     return ownSize(layer);
   }
 
-  function setPixelPreview(on: boolean): void {
-    pixelPreview = on;
-    previewButton.setAttribute("aria-pressed", String(on));
+  function setPixelView(on: boolean): void {
+    pixelView = on;
+    viewToggle.setAttribute("aria-pressed", String(on));
+    viewToggle.setAttribute("aria-label", on ? "Switch to Vector view" : "Switch to Pixel view");
     updateProof();
   }
 
   function updateProof(): void {
-    if (!pixelPreview || !path || dragging || editing || staged !== layers || textInk.pending()) {
+    if (!pixelView || !path || dragging || editing || staged !== layers || textInk.pending()) {
       proof.clear();
       return;
     }
@@ -3792,8 +3794,8 @@ export function createCanvasPane(
         : parsed?.readOnly && `This canvas is read-only. ${parsed.readOnly}`;
     notice.hidden = !problem;
     notice.textContent = problem || "";
-    previewButton.disabled = !parsed || !!parsed.readOnly;
-    if (previewButton.disabled) setPixelPreview(false);
+    viewToggle.disabled = !parsed || !!parsed.readOnly;
+    if (viewToggle.disabled) setPixelView(false);
     drawStage();
     drawList();
     drawSettings();
@@ -3929,7 +3931,7 @@ export function createCanvasPane(
     if (opened) {
       adjustmentPanel?.dispose?.();
       adjustmentPanel = undefined;
-      setPixelPreview(false);
+      setPixelView(false);
       selected = layers.length ? [0] : undefined;
       showingCanvas = isBlank();
       fitted = true;

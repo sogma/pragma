@@ -282,8 +282,9 @@ test("keeps a linked font throughout rotation when only the server can load it",
   const handle = await page.locator(".editor-canvas .canvas-handle-rotate").boundingBox();
   if (!box || !handle) throw new Error("no rotation handle");
   const proof = page.locator(".editor-canvas .canvas-proof");
-  const preview = page.locator(".editor-canvas .zoom-controls").getByRole("button", { name: "Pixel Preview" });
+  const preview = page.locator(".editor-canvas .zoom-controls .canvas-view-toggle");
   await expect(preview).toHaveAttribute("aria-pressed", "false");
+  await expect(preview).toHaveAccessibleName("Switch to Pixel view");
   await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
   await page.keyboard.down("Shift");
   await page.mouse.down();
@@ -301,7 +302,7 @@ test("keeps a linked font throughout rotation when only the server can load it",
   expectAlike(await stageInk(page), turned, "after release");
   await expect(proof).toBeHidden();
 
-  // The live drawing must stay visible while Pixel Preview loads.
+  // The live drawing must stay visible while Pixel view loads.
   const release = Promise.withResolvers<void>();
   await page.route(
     (url) => url.pathname === "/api/canvas/picture",
@@ -315,6 +316,7 @@ test("keeps a linked font throughout rotation when only the server can load it",
     await preview.click();
     await requested;
     await expect(preview).toHaveAttribute("aria-pressed", "true");
+    await expect(preview).toHaveAccessibleName("Switch to Vector view");
     await expect(proof).toBeHidden();
     expectAlike(await stageInk(page), turned, "while the PNG is loading");
   } finally {

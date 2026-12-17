@@ -90,15 +90,21 @@
   outline: none;
 }
 
-.canvas-pixel-preview::before {
+/* The icon names where a click goes, as the reading toggle's does: the
+   pixel circle in Vector view, the circle in Pixel view. */
+.canvas-view-toggle::before {
   content: "";
   width: 16px;
   height: 16px;
   background-color: currentColor;
-  mask: var(--icon-pixel-grid) center / contain no-repeat;
+  mask: var(--icon-pixel-circle) center / contain no-repeat;
 }
 
-.canvas-pixel-preview[aria-pressed="true"] {
+.canvas-view-toggle[aria-pressed="true"]::before {
+  mask-image: var(--icon-circle);
+}
+
+.canvas-view-toggle[aria-pressed="true"] {
   background: var(--color-accent-bg);
   color: var(--color-accent);
 }
