@@ -29,6 +29,7 @@ import { readImageDimensions } from "./imageHeader.ts";
 import {
   performSandboxAddRow,
   performSandboxAddToNote,
+  performSandboxCanvasPicture,
   performSandboxClassRows,
   performSandboxGenerate,
   performSandboxGenerateImage,
@@ -165,6 +166,8 @@ export async function runFlowHeadless(
     flowPath: relativePath,
     sandbox: {
       read: (_kind, _path, targetPath) => performSandboxRead(spaceRoot, doc, targetPath, run),
+      canvasPicture: (_kind, _path, targetPath, replacements) =>
+        performSandboxCanvasPicture(spaceRoot, doc, targetPath, replacements, run),
       classRows: (_kind, _path, targetPath, query) => performSandboxClassRows(spaceRoot, doc, targetPath, query, run),
       matchDocuments: (_kind, _path, targetPath, text) =>
         performSandboxMatchDocuments(spaceRoot, doc, targetPath, text),

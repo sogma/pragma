@@ -106,9 +106,10 @@ export function moveLayer(
   return { layers: insertAt(removeAt(layers, from), at, moved), at };
 }
 
-/** A copy of `layer`, its groups' layers too, written as new elements. */
+/** A copy of `layer`, its groups' layers too, written as new elements,
+ * each given a new id. */
 export function freshCopy(layer: CanvasLayer): CanvasLayer {
-  const { key: _key, ...rest } = layer;
+  const { key: _key, id: _id, ...rest } = layer;
   return rest.kind === "group" ? { ...rest, layers: rest.layers.map(freshCopy) } : rest;
 }
 

@@ -8,3 +8,9 @@ export function flatTags(html: string): string {
       .replace(/\n\s+/g, " "),
   );
 }
+
+// The canvas file without its layers' ids, drawn at random, so a check
+// compares what it wrote; tests of ids read them from the file itself.
+export function withoutIds(html: string): string {
+  return html.replace(/ data-id="l_[0-9a-f]{8}"/g, "");
+}

@@ -162,6 +162,87 @@ describe("Load Image on a canvas", () => {
   });
 });
 
+// A wired pin replaces its layer for the run: the picture with it drawn is
+// the host's to make, and a replaced image's scope is never asked.
+describe("Load Canvas", () => {
+  const SUN = "l_e284c7d9";
+  const TITLE = "l_5c0e8a13";
+  const config = {
+    canvasPath: "art/poster.canvas.html",
+    layers: [
+      { id: TITLE, name: "Title", kind: "text" },
+      { id: SUN, name: "Sun", kind: "image" },
+    ],
+  };
+  const loadCanvasNode = (overrides: Record<string, unknown> = {}): FlowNodeInstance => ({
+    id: "loadCanvas-1",
+    type: "loadCanvas",
+    position: { x: 0, y: 0 },
+    config: { ...config, ...overrides },
+  });
+  const layers = [
+    { name: "Sun", path: "space:art/sun.png", scope: "space:art", id: SUN },
+    { name: "Sky", path: "space:sky.png", scope: "space:", id: "l_0000000b" },
+  ];
+  const picture = vi.fn();
+  const withHost = (overrides: Partial<NodeExecutionContext> = {}) => {
+    const base = context(overrides);
+    return {
+      ...base,
+      sandbox: { ...base.sandbox, canvasLayers: vi.fn(async () => layers), canvasPicture: picture },
+    };
+  };
+  const image = { type: "image" as const, mediaType: "image/png", data: "R0lG" };
+
+  beforeEach(() => {
+    picture.mockReset();
+    picture.mockResolvedValue({ kind: "image", mediaType: "image/png", data: PNG_BASE64 });
+  });
+
+  it("hands the host each wired value by its layer's id, and asks for no replaced image's scope", async () => {
+    const ensureCapability = vi.fn(async (_capability: FlowCapabilityDeclaration) => true);
+    const outputs = await NODE_EXECUTORS.loadCanvas(
+      loadCanvasNode(),
+      { [`${SUN}.image`]: image, [`${TITLE}.text`]: { type: "number", value: 4 } },
+      withHost({ ensureCapability }),
+    );
+    expect(picture).toHaveBeenCalledWith("flow", "picture.flow.html", "art/poster.canvas.html", [
+      { id: SUN, name: "Sun", image: { mediaType: "image/png", data: "R0lG" } },
+      { id: TITLE, name: "Title", text: "4" },
+    ]);
+    expect(ensureCapability.mock.calls.map(([capability]) => capability)).toEqual([
+      { type: "readFile", path: "art/poster.canvas.html" },
+      { type: "readLayers", path: "space:", layerOf: "space:art/poster.canvas.html" },
+    ]);
+    expect(sandboxRead).not.toHaveBeenCalled();
+    expect([outputs.name, outputs.width, outputs.path]).toEqual([
+      { type: "text", value: "poster" },
+      { type: "number", value: 2 },
+      { type: "text", value: "/art/poster.canvas.html" },
+    ]);
+  });
+
+  it("reads the canvas as Load Image does with no pin given a value", async () => {
+    await NODE_EXECUTORS.loadCanvas(loadCanvasNode(), {}, withHost());
+    expect(sandboxRead).toHaveBeenCalledWith("flow", "picture.flow.html", "art/poster.canvas.html");
+    expect(picture).not.toHaveBeenCalled();
+  });
+
+  it("fails on a pin it has no setting for, a value of the wrong type, or no canvas, drawing nothing", async () => {
+    await expect(
+      NODE_EXECUTORS.loadCanvas(loadCanvasNode(), { [`${TITLE}.color`]: { type: "text", value: "#fff" } }, withHost()),
+    ).rejects.toThrow(`This version of Pragma has no "${TITLE}.color" pin on a Load Canvas`);
+    await expect(
+      NODE_EXECUTORS.loadCanvas(loadCanvasNode(), { [`${SUN}.image`]: { type: "text", value: "sun" } }, withHost()),
+    ).rejects.toThrow('"Sun" takes an image, not a text');
+    await expect(NODE_EXECUTORS.loadCanvas(loadCanvasNode({ canvasPath: "" }), {}, withHost())).rejects.toThrow(
+      "Drag a canvas from the tree onto this node",
+    );
+    expect(picture).not.toHaveBeenCalled();
+    expect(sandboxRead).not.toHaveBeenCalled();
+  });
+});
+
 // A clip goes on by reference (protocol.md's Ports and types): the run holds
 // its facts and digest, and the host reads the bytes only where they're sent.
 describe("the Load Video node", () => {

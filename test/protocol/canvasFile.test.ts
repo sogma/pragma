@@ -7,25 +7,32 @@ import {
   canvasPaths,
   cssString,
   derivedSrc,
+  everyLayer,
   fileFontFamily,
   glowParts,
   groupStyle,
   layerStyle,
+  layerWithId,
   mapLayerPaths,
-  newCanvasHtml,
   type ParsedCanvas,
   parseCanvasFile,
+  writeCanvas as patchCanvas,
   shadowOffset,
   stackPositions,
   TEXT_DEFAULTS,
   textName,
   textStyle,
   withInlinedFiles,
-  writeCanvas,
+  newCanvasHtml as writeNewCanvas,
 } from "../../src/protocol/canvasFile.ts";
-import { flatTags } from "../support/canvasLayout.ts";
+import { flatTags, withoutIds } from "../support/canvasLayout.ts";
 
 const PATH = "projects/poster.canvas.html";
+
+// Without the ids a write gives the layers it adds, drawn at random, as a
+// canvas from before ids: the tests of ids call the writers themselves.
+const newCanvasHtml = (...args: Parameters<typeof writeNewCanvas>) => withoutIds(writeNewCanvas(...args));
+const writeCanvas = (...args: Parameters<typeof patchCanvas>) => withoutIds(patchCanvas(...args));
 
 // Each tag on one line, a layout a canvas may have: a save patches
 // either layout as written.
@@ -175,8 +182,8 @@ describe("reading a canvas", () => {
 
 describe("writing a canvas", () => {
   it("writes a new canvas a line to an attribute and to a style's declaration, reading back as written", () => {
-    const html = newCanvasHtml({ name: "Poster", width: 900, height: 1200, layers: [BOTTLE, BEACH] }, PATH);
-    expect(html).toContain(
+    const written = writeNewCanvas({ name: "Poster", width: 900, height: 1200, layers: [BOTTLE, BEACH] }, PATH);
+    expect(written.replace(/"l_[0-9a-f]{8}"/g, '"l_?"')).toContain(
       [
         '  <ol data-role="layers"',
         '    data-width="900"',
@@ -184,7 +191,8 @@ describe("writing a canvas", () => {
         '    style="',
         "      width: 900px;",
         '      height: 1200px">',
-        '    <li data-name="Bottle"',
+        '    <li data-id="l_?"',
+        '      data-name="Bottle"',
         '      data-src="generated/bottle-02.png"',
         '      data-x="270"',
         '      data-y="300"',
@@ -194,10 +202,11 @@ describe("writing a canvas", () => {
         "        top: 300px;",
         "        opacity: 0.6;",
         '        z-index: 2"><img src="generated/bottle-02.png" alt=""></li>',
-        '    <li data-name="Background"',
+        '    <li data-id="l_?"',
+        '      data-name="Background"',
       ].join("\n"),
     );
-    expect(parseCanvasFile(html)?.layers).toEqual([
+    expect(parseCanvasFile(withoutIds(written))?.layers).toEqual([
       { ...BOTTLE, key: 0 },
       { ...BEACH, key: 1 },
     ]);
@@ -1482,6 +1491,75 @@ describe("a canvas laid out a line to an attribute", () => {
         '        z-index: 1">',
       ].join("\n"),
     );
+  });
+});
+
+describe("layer ids", () => {
+  const ID = /^l_[0-9a-f]{8}$/;
+  const ids = (html: string) => everyLayer((parseCanvasFile(html) as ParsedCanvas).layers).map((layer) => layer.id);
+  const LOOK: CanvasAdjustmentLayer = { kind: "adjustment", name: "Warm", filter: "sepia", amount: 0.2, opacity: 1 };
+
+  it("gives every layer of a new canvas its own, groups and adjustments too, which reads back", () => {
+    const html = writeNewCanvas({ width: 900, height: 1200, layers: [LOOK, TITLE, group([SHADE]), BEACH] }, PATH);
+    const read = ids(html);
+    expect(read).toHaveLength(5);
+    for (const id of read) expect(id).toMatch(ID);
+    expect(new Set(read).size).toBe(5);
+    expect(html).toContain(`<li data-id="${read[1]}"\n      data-kind="text"`);
+  });
+
+  it("keeps a layer's id through a rename, a move into a group and back, and never gives a layer already there one", () => {
+    const html = writeNewCanvas({ width: 900, height: 1200, layers: [BOTTLE, group([])] }, PATH).replace(
+      / data-id="l_[0-9a-f]{8}"(\s*data-kind="group")/,
+      "$1",
+    );
+    const canvas = parseCanvasFile(html) as ParsedCanvas;
+    const [bottle, things] = canvas.layers;
+    expect([bottle.id, things.id === undefined]).toEqual([expect.stringMatching(ID), true]);
+    const inside = patchCanvas(
+      canvas,
+      { ...canvas, layers: [{ ...(things as CanvasGroup), layers: [{ ...bottle, name: "Flask" }] }] },
+      PATH,
+    );
+    expect(ids(inside)).toEqual([undefined, bottle.id]);
+    const read = parseCanvasFile(inside) as ParsedCanvas;
+    const [group1] = read.layers as [CanvasGroup];
+    const out = patchCanvas(read, { ...read, layers: [group1.layers[0], { ...group1, layers: [] }] }, PATH);
+    expect(ids(out)).toEqual([bottle.id, undefined]);
+  });
+
+  it("gives each layer a save adds a new id, a copy of a layer included, and leaves one given to it unwritten", () => {
+    const canvas = parseCanvasFile(
+      writeNewCanvas({ width: 900, height: 1200, layers: [BOTTLE] }, PATH),
+    ) as ParsedCanvas;
+    const [bottle] = canvas.layers;
+    const { key: _key, ...copy } = bottle;
+    const out = patchCanvas(canvas, { ...canvas, layers: [copy, bottle, { ...BEACH, id: bottle.id }] }, PATH);
+    const read = ids(out);
+    expect(read[1]).toBe(bottle.id);
+    for (const id of read) expect(id).toMatch(ID);
+    expect(new Set(read).size).toBe(3);
+  });
+
+  it("opens a canvas read-only for an id of anything but letters, digits, _ and -, or past 64 characters", () => {
+    const html = (id: string) => made([BEACH]).html.replace("<li ", `<li data-id="${id}" `);
+    for (const id of ["Sky-1_b", "x".repeat(64)]) expect(parseCanvasFile(html(id))?.readOnly).toBeUndefined();
+    for (const id of ["l_1.image", "", "x".repeat(65), "sky 1", "ciel-é"]) {
+      expect(parseCanvasFile(html(id))?.readOnly).toBe(
+        `Layer "Background" sets data-id to "${id}", which this version of Pragma can't read.`,
+      );
+    }
+  });
+
+  it("names a layer by its id only when no other layer has it", () => {
+    const html = made([TITLE, group([SHADE]), BEACH])
+      .html.replace('<li data-kind="text"', '<li data-id="l_00000001" data-kind="text"')
+      .replace('<li data-name="Shade"', '<li data-id="l_00000002" data-name="Shade"')
+      .replace('<li data-name="Background"', '<li data-id="l_00000002" data-name="Background"');
+    const { layers } = parseCanvasFile(html) as ParsedCanvas;
+    expect(layerWithId(layers, "l_00000001")?.name).toBe("Title");
+    expect(layerWithId(layers, "l_00000002")).toBeUndefined();
+    expect(layerWithId(layers, "l_00000003")).toBeUndefined();
   });
 });
 

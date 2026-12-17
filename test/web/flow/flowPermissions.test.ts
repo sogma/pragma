@@ -146,6 +146,42 @@ describe("a canvas a run reads", () => {
     expect(layersOf).toHaveBeenCalledTimes(2);
   });
 
+  it("leaves out the scope of a layer only a Load Canvas's wired image pin replaces, whose image it never reads", async () => {
+    layersOf.mockResolvedValue([
+      { name: "Sun", path: "space:art/sun.png", scope: "space:art", id: "l_00000001" },
+      { name: "Title", path: "space:art/face.woff2", scope: "space:art", id: "l_00000002" },
+      { name: "Sky", path: "space:sky.png", scope: "space:", id: "l_00000003" },
+    ]);
+    const poster = "space:art/poster.canvas.html";
+    const read = { type: "readFile" as const, path: poster };
+    const at = { x: 0, y: 0 };
+    const graph = {
+      nodes: [
+        { id: "load", type: "loadCanvas", position: at, config: { canvasPath: poster } },
+        { id: "image", type: "loadImage", position: at, config: { imagePath: poster } },
+      ],
+      edges: [
+        { id: "e1", source: "gen", sourcePort: "image", target: "load", targetPort: "l_00000003.image" },
+        { id: "e2", source: "words", sourcePort: "text", target: "load", targetPort: "l_00000002.text" },
+        { id: "e3", source: "gen", sourcePort: "image", target: "image", targetPort: "l_00000001.image" },
+      ],
+    };
+    const needs = await withCanvasLayers(
+      [
+        { nodeId: "load", capability: read },
+        { nodeId: "image", capability: read },
+      ],
+      FLOW,
+      graph,
+    );
+    expect(needs).toEqual([
+      { nodeId: "load", capability: read },
+      { nodeId: "load", capability: { type: "readLayers", path: "space:art", layerOf: poster } },
+      { nodeId: "image", capability: read },
+      { nodeId: "image", capability: { type: "readLayers", path: "space:", layerOf: poster } },
+    ]);
+  });
+
   it("asks for nothing more for a canvas it can't read", async () => {
     layersOf.mockRejectedValue(new Error("gone"));
     const need = { nodeId: "load", capability: { type: "readFile" as const, path: "space:art/poster.canvas.html" } };

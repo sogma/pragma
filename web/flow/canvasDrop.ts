@@ -5,12 +5,14 @@
 
 import { APPLET_NODE_TYPE } from "../../src/protocol/appletNode.ts";
 import { nodeCapabilities } from "../../src/protocol/flowNodes.ts";
+import { LOAD_CANVAS_NODE_TYPE } from "../../src/protocol/loadCanvasNode.ts";
 import { LOAD_CLASS_NODE_TYPE } from "../../src/protocol/loadClassNode.ts";
 import { isLibraryRoot, type RootedPath } from "../../src/protocol/rootedPath.ts";
 import {
   type FlowCapabilityDeclaration,
   type FlowNodeInstance,
   isAppletFile,
+  isCanvasFile,
   isClassFile,
   isMarkdownFile,
   isPictureFile,
@@ -45,6 +47,7 @@ export function paneFlowPosition(
  * can name a library file. */
 function loadNodeForDroppedFile(dragged: RootedPath): { type: string; configKey: string } | undefined {
   const { path } = dragged;
+  if (dragged.root === "space" && isCanvasFile(path)) return { type: LOAD_CANVAS_NODE_TYPE, configKey: "canvasPath" };
   if (isPictureFile(dragged)) return { type: "loadImage", configKey: "imagePath" };
   if (videoMediaTypeForPath(path)) return { type: "loadVideo", configKey: "videoPath" };
   // Every node below resolves its path against the space and nothing else,

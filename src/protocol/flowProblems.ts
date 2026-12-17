@@ -116,14 +116,17 @@ export function flowProblems(graph: FlowGraph, definitions: FlowNodeDefinitions 
     // One per wire, not per pin: a proposal's new wire from a pin already
     // missing is a problem of its own, which a per-pin one would hide.
     const { inputs, outputs } = nodePorts(node, definitions);
+    const recorded = definitionOf(node.type, definitions)?.missingPinLabel;
     for (const edge of graph.edges) {
       if (edge.target === node.id && !inputs.some((port) => port.id === edge.targetPort)) {
+        const name = recorded?.(node.config, edge.targetPort);
+        const pin = name ? `"${name}" (${edge.targetPort})` : `"${edge.targetPort}"`;
         problems.push({
           code: "missingInput",
           node: node.id,
           wire: endsOf(edge),
           pin: edge.targetPort,
-          message: `a wire goes into "${edge.targetPort}", a pin it doesn't have.`,
+          message: `a wire goes into ${pin}, a pin it doesn't have.`,
         });
       }
     }

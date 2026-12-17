@@ -10,6 +10,7 @@ import { ADD_ROW_INPUT, addRowColumns, cellText, cellTexts } from "./addRowNode.
 import type {
   AddRowResponse,
   CanvasLayerRead,
+  CanvasReplacement,
   ClipFacts,
   EffortLevel,
   GenerateImageRequestBody,
@@ -63,6 +64,7 @@ import {
 } from "./flowNodes.ts";
 import { parseFrontmatter } from "./frontmatter.ts";
 import { isImageResolution } from "./imageResolution.ts";
+import { loadCanvasConfig, readCanvasPinId } from "./loadCanvasNode.ts";
 import { type ClassQuery, type ClassQueryResult, classQueryOf } from "./loadClassNode.ts";
 import { splitNoteTitle } from "./markdownTitle.ts";
 import { matchedDocument } from "./matchDocumentsNode.ts";
@@ -132,6 +134,14 @@ export interface SandboxPort {
   // host that asks the user asks for each scope they sit in first. One
   // without it asks nothing, and the read refuses a layer not granted.
   canvasLayers?(kind: SandboxKind, path: string, targetPath: string): Promise<readonly CanvasLayerRead[]>;
+  // A canvas's picture with layers drawn in place of its own, for the run
+  // alone: never kept, the file unchanged.
+  canvasPicture?(
+    kind: SandboxKind,
+    path: string,
+    targetPath: string,
+    replacements: readonly CanvasReplacement[],
+  ): Promise<SandboxReadResult>;
   // A Class's rows as `query` keeps them, each as text.
   classRows(kind: SandboxKind, path: string, targetPath: string, query: ClassQuery): Promise<ClassQueryResult>;
   // The documents under a folder, subfolders included, that `text` names.
@@ -1294,14 +1304,77 @@ const loadImage: NodeExecutor = async (node, inputs, context): Promise<Record<st
   };
 };
 
+// loadCanvas: the canvas's picture with each wired pin's value drawn in
+// place of its layer, for this run alone, the file never written. With no
+// pin given a value it reads the picture as loadImage does, from the cache.
+const loadCanvas: NodeExecutor = async (node, inputs, context): Promise<Record<string, PortValue>> => {
+  const { canvasPath, layers } = loadCanvasConfig(node.config);
+  if (!canvasPath) throw new Error("Drag a canvas from the tree onto this node");
+  const target = resolveDeclaredPath(dirnameOf(context.flowPath), canvasPath);
+  if (!isCanvasFile(target.path)) throw new Error(`"${canvasPath}" isn't a canvas`);
+  const replacements = canvasReplacements(inputs, layers);
+  if (!(await context.ensureCapability({ type: "readFile", path: canvasPath }))) {
+    throw new Error(`Permission denied to read "${canvasPath}"`);
+  }
+  const replaced = new Set(replacements.flatMap(({ id, image }) => (image ? [id] : [])));
+  await ensureCanvasLayers(context, canvasPath, replaced);
+  let result: SandboxReadResult;
+  if (replacements.length === 0) result = await context.sandbox.read("flow", context.flowPath, canvasPath);
+  else if (context.sandbox.canvasPicture) {
+    result = await context.sandbox.canvasPicture("flow", context.flowPath, canvasPath, replacements);
+  } else throw new Error("This host can't draw a canvas with its layers replaced");
+  if (result.kind !== "image") throw new Error(`"${canvasPath}" is no longer a canvas`);
+  const { mediaType, data } = result;
+  const { width, height } = await context.decodeImageDimensions(mediaType, data);
+  return {
+    image: { type: "image", mediaType, data },
+    name: { type: "text", value: stripExtension(fileNameOf(canvasPath)) },
+    width: { type: "number", value: width },
+    height: { type: "number", value: height },
+    aspect_ratio: { type: "text", value: formatAspectRatio(width, height) },
+    path: readPath(context, canvasPath),
+  };
+};
+
+// What the values on a Load Canvas's pins replace, by layer id. A pin whose
+// setting this version doesn't know fails the node rather than drawing the
+// layer as the file has it, which would pass for the replacement.
+function canvasReplacements(
+  inputs: Record<string, PortValue>,
+  layers: ReturnType<typeof loadCanvasConfig>["layers"],
+): CanvasReplacement[] {
+  return Object.entries(inputs).map(([portId, value]) => {
+    const pin = readCanvasPinId(portId);
+    const name = layers.find((layer) => pin && layer.id === pin.id)?.name ?? portId;
+    if (pin?.setting === "image") {
+      if (value.type !== "image") throw new Error(`"${name}" takes an image, not ${articled(value.type)}`);
+      return { id: pin.id, name, image: { mediaType: value.mediaType, data: value.data } };
+    }
+    if (pin?.setting === "text") {
+      if (value.type !== "text" && value.type !== "number" && value.type !== "boolean") {
+        throw new Error(`"${name}" takes text, not ${articled(value.type)}`);
+      }
+      return { id: pin.id, name, text: String(value.value) };
+    }
+    throw new Error(`This version of Pragma has no "${portId}" pin on a Load Canvas`);
+  });
+}
+
+function articled(type: string): string {
+  return /^[aeiou]/.test(type) ? `an ${type}` : `a ${type}`;
+}
+
 /** Asks for each scope the images the canvas at `canvasPath` draws sit in,
- * since a read of the canvas's picture reads them all. Throws, naming the
- * scope's layers, at the first refused. */
+ * since a read of the canvas's picture reads them all: all but those of the
+ * layers whose ids `replaced` holds, drawn with another picture in their
+ * place. Throws, naming the scope's layers, at the first refused. */
 async function ensureCanvasLayers(
   context: Pick<NodeExecutionContext, "sandbox" | "ensureCapability" | "flowPath">,
   canvasPath: string,
+  replaced: ReadonlySet<string> = new Set(),
 ): Promise<void> {
-  const layers = (await context.sandbox.canvasLayers?.("flow", context.flowPath, canvasPath)) ?? [];
+  const read = (await context.sandbox.canvasLayers?.("flow", context.flowPath, canvasPath)) ?? [];
+  const layers = read.filter((layer) => layer.id === undefined || !replaced.has(layer.id));
   const layerOf = formatDeclaredPath(resolveDeclaredPath(dirnameOf(context.flowPath), canvasPath));
   for (const scope of new Set(layers.map((layer) => layer.scope))) {
     if (!(await context.ensureCapability({ type: "readLayers", path: scope, layerOf }))) {
@@ -2140,6 +2213,7 @@ export const NODE_EXECUTORS: Record<string, NodeExecutor> = {
   loadNote,
   loadFolderNote,
   loadImage,
+  loadCanvas,
   loadFolderImage,
   loadVideo,
   generateText,

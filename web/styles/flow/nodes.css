@@ -344,6 +344,21 @@
   flex: 1 1 auto;
 }
 
+/* Load Canvas's pins are named by its layers, which can be long. Each name
+   stays on one line, cut with an ellipsis where its column ends: a wrapped
+   name would push the pins below off their wires' rows. The column takes
+   only the width the outputs leave, so a long name never squeezes them. */
+.flow-node[data-node-type="loadCanvas"] .flow-node-inputs {
+  flex: 1 1 0;
+}
+
+.flow-node[data-node-type="loadCanvas"] .flow-node-inputs .flow-port-label {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 /* A Prompt's mentions and {{name}} variables, chips that stay real,
    cursor-navigable text, each in the colour of the pin it names: @image_N
    amber as .handle.image's --color-warning, @video_N the video pins' pink,

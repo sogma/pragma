@@ -1,6 +1,7 @@
 import type { Context, Hono } from "hono";
 import type {
   AddRowResponse,
+  CanvasReplacement,
   ContextScopesResponse,
   GenerateImageRequestBody,
   GenerateImageRouteResponse,
@@ -15,6 +16,7 @@ import type {
   ReferenceImagePayload,
   SandboxAddRowRequestBody,
   SandboxAddToNoteRequestBody,
+  SandboxCanvasPictureRequestBody,
   SandboxClassRowsRequestBody,
   SandboxClassRowsResponse,
   SandboxGenerateImageRequestBody,
@@ -50,6 +52,7 @@ import {
   declaresCapability,
   performSandboxAddRow,
   performSandboxAddToNote,
+  performSandboxCanvasPicture,
   performSandboxClassRows,
   performSandboxContextScopes,
   performSandboxGenerate,
@@ -78,6 +81,7 @@ type IncomingSandboxBody = Incoming<
     SandboxWriteTableRequestBody &
     SandboxAddToNoteRequestBody &
     SandboxClassRowsRequestBody &
+    SandboxCanvasPictureRequestBody &
     SandboxReferenceNotesRequestBody &
     SandboxGrantRequestBody &
     SandboxGenerateOptionsRequestBody &
@@ -209,6 +213,34 @@ export function mountSandboxRoutes(app: Hono, { spaceRoot, canvasPictures }: Rou
     const targetPath = requireString(body.targetPath, "targetPath");
     return c.json<SandboxReadResult>(
       await performSandboxRead(spaceRoot, doc, targetPath, traceOf(body).run, canvasPictures),
+    );
+  });
+
+  // Each replacement whole, or the request refused: a layer half given would
+  // draw as the file has it while the run thinks it replaced it.
+  function requireReplacements(value: unknown): CanvasReplacement[] {
+    if (!Array.isArray(value)) throw new SandboxRequestError(400, "Missing replacements");
+    return value.map((raw: unknown) => {
+      const each = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
+      const id = requireString(each.id, "a replacement's id");
+      const name = typeof each.name === "string" ? each.name : id;
+      if (typeof each.text === "string") return { id, name, text: each.text };
+      const image = (typeof each.image === "object" && each.image !== null ? each.image : {}) as Record<
+        string,
+        unknown
+      >;
+      if (typeof image.mediaType !== "string" || typeof image.data !== "string") {
+        throw new SandboxRequestError(400, `The replacement of "${name}" holds no image or text`);
+      }
+      return { id, name, image: { mediaType: image.mediaType, data: image.data } };
+    });
+  }
+
+  sandboxRoute("canvas-picture", async (c, body, doc) => {
+    const targetPath = requireString(body.targetPath, "targetPath");
+    const replacements = requireReplacements(body.replacements);
+    return c.json<SandboxReadResult>(
+      await performSandboxCanvasPicture(spaceRoot, doc, targetPath, replacements, traceOf(body).run, canvasPictures),
     );
   });
 

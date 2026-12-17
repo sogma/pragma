@@ -507,7 +507,7 @@ export function createCanvasRun(deps: CanvasRunDeps): CanvasRun {
         });
       // Asked for together, before any node starts: a refusal leaves nothing
       // spent or written, where a prompt partway through leaves half a run.
-      const needs = await withCanvasLayers(prepared.needs, flow.file.path);
+      const needs = await withCanvasLayers(prepared.needs, flow.file.path, prepared.graph);
       if (state.cancelled || deps.flow() !== flow) return;
       const described = await withColumnsShown(
         needs.map((need) => need.capability),

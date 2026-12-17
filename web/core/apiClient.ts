@@ -23,6 +23,7 @@ import type {
   CanvasImagesResponse,
   CanvasLayerRead,
   CanvasLayersResponse,
+  CanvasReplacement,
   CanvasTextOutlinesRequestBody,
   CanvasTextOutlinesResponse,
   ChatAllowance,
@@ -156,6 +157,7 @@ import type {
   RunLogRequestBody,
   SandboxAddRowRequestBody,
   SandboxAddToNoteRequestBody,
+  SandboxCanvasPictureRequestBody,
   SandboxClassRowsRequestBody,
   SandboxClassRowsResponse,
   SandboxContextScopesRequestBody,
@@ -1658,6 +1660,26 @@ export async function sandboxRead(
     method: "POST",
     body: { kind, path, targetPath, ...(run !== undefined ? { run } : {}) } satisfies SandboxReadRequestBody,
     fallback: "Read failed",
+  });
+}
+
+export async function sandboxCanvasPicture(
+  kind: SandboxKind,
+  path: string,
+  targetPath: string,
+  replacements: readonly CanvasReplacement[],
+  run?: string,
+): Promise<SandboxReadResult> {
+  return request<SandboxReadResult>("/api/sandbox/canvas-picture", {
+    method: "POST",
+    body: {
+      kind,
+      path,
+      targetPath,
+      replacements: [...replacements],
+      ...(run !== undefined ? { run } : {}),
+    } satisfies SandboxCanvasPictureRequestBody,
+    fallback: "Couldn't draw the canvas",
   });
 }
 

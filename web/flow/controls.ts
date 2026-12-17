@@ -46,6 +46,7 @@ const CATEGORY_COLORS: Partial<Record<FlowNodeCategory, string>> = {
 export function defaultNodeColor(type: string): string | undefined {
   const definition = FLOW_NODE_REGISTRY[type];
   if (definition?.configKeys.includes("tablePath")) return "var(--kind-table)";
+  if (definition?.configKeys.includes("canvasPath")) return "var(--kind-canvas)";
   // A For Each and its End wear their zone's cyan, the Flow's own.
   if (type === "forEach" || type === "forEachEnd") return "var(--kind-flow)";
   // A node that hands on only numbers wears the number pin's color. The

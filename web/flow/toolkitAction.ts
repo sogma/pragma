@@ -313,7 +313,7 @@ export async function runToolkitAction(
   try {
     // Asked for together, before the Button runs: a refusal leaves nothing
     // spent or written.
-    const needs = await withCanvasLayers(prepared.needs, file.path);
+    const needs = await withCanvasLayers(prepared.needs, file.path, prepared.graph);
     signal.throwIfAborted();
     const described = await withColumnsShown(
       needs.map((need) => need.capability),

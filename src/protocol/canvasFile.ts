@@ -53,6 +53,10 @@ interface LayerFields {
   /** Which layer of the file as read this one is, so a save patches its
    * element. A new layer has none. */
   readonly key?: number;
+  /** Its `data-id`, as read: what a Flow names it by, so a rename keeps
+   * the Flow's wires. A save never adds, changes or drops one on a layer
+   * already there, and gives every layer it adds a new one. */
+  readonly id?: string;
 }
 
 /** Where a stroke lies against the edge of what its layer draws. */
@@ -264,6 +268,7 @@ export const CANVAS_STYLESHEET = [
 const LIST_ATTRIBUTES = new Set(["data-role", "data-width", "data-height", "data-ppi", "data-extent"]);
 const EXTENTS = new Set(["fixed", "infinite"]);
 const LAYER_ATTRIBUTES = new Set([
+  "data-id",
   "data-kind",
   "data-name",
   "data-src",
@@ -281,6 +286,7 @@ const LAYER_ATTRIBUTES = new Set([
   "data-shadow",
 ]);
 const TEXT_ATTRIBUTES = new Set([
+  "data-id",
   "data-kind",
   "data-name",
   "data-x",
@@ -303,6 +309,7 @@ const TEXT_ATTRIBUTES = new Set([
   "data-shadow",
 ]);
 const ADJUSTMENT_ATTRIBUTES = new Set([
+  "data-id",
   "data-kind",
   "data-name",
   "data-opacity",
@@ -313,6 +320,7 @@ const ADJUSTMENT_ATTRIBUTES = new Set([
   "data-curves",
 ]);
 const GROUP_ATTRIBUTES = new Set([
+  "data-id",
   "data-kind",
   "data-name",
   "data-opacity",
@@ -335,6 +343,9 @@ const COLOR = /^#[0-9a-fA-F]{6}$/;
 const ALIGN = new RegExp(`^(?:${TEXT_ALIGNS.join("|")})$`);
 const WHOLE = /^\d+$/;
 const POSITION = new RegExp(`^(?:${STROKE_POSITIONS.join("|")})$`);
+// No dot, so a Flow's pin id, the layer's id, a dot and what the pin sets,
+// splits one way only.
+const LAYER_ID = /^[A-Za-z0-9_-]{1,64}$/;
 // A filter function as CSS writes it: an amount as a number or a percentage,
 // hue-rotate's in degrees.
 const AMOUNT_FILTER = /^(brightness|contrast|saturate|grayscale|sepia|invert)\((\d+(?:\.\d*)?|\.\d+)(%?)\)$/;
@@ -514,7 +525,8 @@ function readList(
         read.layers = within.layers;
       }
     }
-    layers.push(read);
+    const id = value(itemTag, "data-id");
+    layers.push(id === undefined ? read : { ...read, id });
   }
   return { list: source, layers };
 }
@@ -541,6 +553,10 @@ function readLayer(
   if (content === undefined) return refuse(`${label} leaves out its </li> end tag.`);
   if (kind !== undefined && kind !== "image" && kind !== "group" && kind !== "text" && kind !== "adjustment") {
     return refuse(`${label} is a ${kind} layer, which this version of Pragma can't draw.`);
+  }
+  const id = value(tag, "data-id");
+  if (id !== undefined && !LAYER_ID.test(id)) {
+    return refuse(`${label} sets data-id to "${id}", which this version of Pragma can't read.`);
   }
   if (kind === "adjustment") return readAdjustment(tag, key, { name, label, refuse, marked });
   const angle = value(tag, "data-rotation") ?? "0";
@@ -1444,6 +1460,7 @@ interface Writing {
   stacks: Map<CanvasLayer, number>;
   canvasPath: string;
   size: Size;
+  newId: () => string;
 }
 
 interface Size {
@@ -1472,6 +1489,7 @@ export function writeCanvas(parsed: ParsedCanvas, edit: CanvasEdit, canvasPath: 
     stacks: stackPositions(edit.layers),
     canvasPath,
     size: { width: edit.width, height: edit.height },
+    newId: idsBesides(everyLayer(parsed.layers)),
   };
   const content = listContent(writing, list, edit.layers);
   const ppi = edit.ppi === undefined ? parsed.ppi : (edit.ppi ?? undefined);
@@ -1576,8 +1594,10 @@ function listContent(writing: Writing, list: ListSource, layers: readonly Canvas
 
 function writeLayer(writing: Writing, layer: CanvasLayer, indent: string): string {
   if (layer.key === undefined) {
-    const { stacks, canvasPath, size } = writing;
-    return newLayerHtml(layer, { stacks, canvasPath, size }, indent, (each, at) => writeLayer(writing, each, at));
+    const { stacks, canvasPath, size, newId } = writing;
+    return newLayerHtml(layer, { stacks, canvasPath, size, newId }, indent, (each, at) =>
+      writeLayer(writing, each, at),
+    );
   }
   const from = writing.sources[layer.key];
   const was = writing.read.get(layer.key);
@@ -1916,6 +1936,8 @@ interface NewLayers {
   stacks: Map<CanvasLayer, number>;
   canvasPath: string;
   size: Size;
+  /** A new id, one no layer of the file has had. */
+  newId: () => string;
 }
 
 // A new layer's element, its first line at `indent`: a group's own list
@@ -1928,9 +1950,10 @@ function newLayerHtml(
   child: (layer: CanvasLayer, indent: string) => string = (each, at) => newLayerHtml(each, context, at, child),
 ): string {
   const { stacks, canvasPath } = context;
-  if (layer.kind === "text") return newTextHtml(layer, stacks, indent);
+  if (layer.kind === "text") return newTextHtml(layer, context, indent);
   if (layer.kind === "adjustment") return newAdjustmentHtml(layer, context, indent);
-  const attributes: [string, string][] = layer.kind === "group" ? [["data-kind", "group"]] : [];
+  const attributes: [string, string][] = [["data-id", context.newId()]];
+  if (layer.kind === "group") attributes.push(["data-kind", "group"]);
   attributes.push(["data-name", layer.name]);
   if (layer.kind !== "group") {
     attributes.push(["data-src", layer.src]);
@@ -1962,8 +1985,9 @@ function drawingPairs(layer: Pick<CanvasLayer, "opacity" | "blend">): [string, s
   return pairs;
 }
 
-function newAdjustmentHtml(layer: CanvasAdjustmentLayer, { stacks, size }: NewLayers, indent: string): string {
+function newAdjustmentHtml(layer: CanvasAdjustmentLayer, { stacks, size, newId }: NewLayers, indent: string): string {
   const attributes: [string, string][] = [
+    ["data-id", newId()],
     ["data-kind", "adjustment"],
     ["data-name", layer.name],
     adjustmentAttribute(layer),
@@ -1974,8 +1998,9 @@ function newAdjustmentHtml(layer: CanvasAdjustmentLayer, { stacks, size }: NewLa
   return `${startTagHtml("li", attributes, indent)}</li>`;
 }
 
-function newTextHtml(layer: CanvasTextLayer, stacks: Map<CanvasLayer, number>, indent: string): string {
+function newTextHtml(layer: CanvasTextLayer, { stacks, newId }: NewLayers, indent: string): string {
   const attributes: [string, string][] = [
+    ["data-id", newId()],
     ["data-kind", "text"],
     ["data-name", layer.name],
   ];
@@ -2002,12 +2027,36 @@ function newListHtml(
   return `\n${indent}  <ol>${items}\n${indent}  </ol>`;
 }
 
+// Gives ids none of `layers` has, nor any it gave before: `l_` and eight hex
+// digits drawn at random, never from the name, which changes. From
+// getRandomValues, which a page served over plain http has, unlike
+// randomUUID.
+function idsBesides(layers: readonly CanvasLayer[]): () => string {
+  const taken = new Set(layers.flatMap((layer) => (layer.id === undefined ? [] : [layer.id])));
+  return () => {
+    for (;;) {
+      const bytes = globalThis.crypto.getRandomValues(new Uint8Array(4));
+      const id = `l_${Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
+      if (taken.has(id)) continue;
+      taken.add(id);
+      return id;
+    }
+  };
+}
+
+/** The layer `id` names, in groups too, when exactly one has it: an id two
+ * layers share names neither. */
+export function layerWithId(layers: readonly CanvasLayer[], id: string): CanvasLayer | undefined {
+  const found = everyLayer(layers).filter((layer) => layer.id === id);
+  return found.length === 1 ? found[0] : undefined;
+}
+
 /** A new canvas file, written whole. */
 export function newCanvasHtml(
   canvas: CanvasEdit & { name?: string; metadata?: readonly MetadataEntry[] },
   canvasPath: string,
 ): string {
-  const context = { stacks: stackPositions(canvas.layers), canvasPath, size: canvas };
+  const context = { stacks: stackPositions(canvas.layers), canvasPath, size: canvas, newId: idsBesides([]) };
   const layers = canvas.layers.map((layer) => `    ${newLayerHtml(layer, context, "    ")}\n`).join("");
   const list = startTagHtml(
     "ol",

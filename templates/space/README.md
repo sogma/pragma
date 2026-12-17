@@ -12,7 +12,7 @@ This is a Pragma space — a folder of plain files that Pragma edits and any oth
 
 ## Where to go from here
 
-- Open [Getting started](projects/getting-started/README.md) for a small worked example: a Table, an Applet and two Flows that work together, plus a Class that gives a tagged sample scene toolkit buttons, and a canvas of linked images.
+- Open [Getting started](projects/getting-started/README.md) for a small worked example: a Table, an Applet and two Flows that work together, plus a Class that gives a tagged sample scene toolkit buttons, and a canvas of linked images that a third Flow draws with a new title.
 - Open [Translation](projects/translation/README.md) to see the same kinds at work on one professional's job: a translator's brochure, with the client's style guide, glossary and translation memory, toolkits that translate and review, and a query sheet.
 - Edit or replace this file — it's just a starting point, not a required shape.
 - See `AGENTS.md` for the operating rules Pragma's copilot reads every session.

@@ -13,7 +13,9 @@ import {
   type CanvasImageLayer,
   type CanvasLayer,
   type CanvasTextLayer,
-  newCanvasHtml,
+  type ParsedCanvas,
+  parseCanvasFile,
+  newCanvasHtml as writeNewCanvas,
 } from "../../../../src/protocol/canvasFile.ts";
 import { type LutRead, readLutFile } from "../../../../src/protocol/lutFile.ts";
 import { stillFileUrl } from "../../../../web/core/apiClient.ts";
@@ -22,7 +24,11 @@ import { setPresets } from "../../../../web/core/presets.ts";
 import { FILE_CHIP_MENU } from "../../../../web/lib/fileChip.ts";
 import { createDialogService, type DialogService } from "../../../../web/services/dialog.ts";
 import { type CanvasPane, type CanvasPaneDeps, createCanvasPane } from "../../../../web/view/panes/canvasPane.ts";
-import { flatTags } from "../../../support/canvasLayout.ts";
+import { flatTags, withoutIds } from "../../../support/canvasLayout.ts";
+
+// A canvas from before ids, so a check compares what a save wrote: the
+// tests of ids read them from the file saved.
+const newCanvasHtml = (...args: Parameters<typeof writeNewCanvas>) => withoutIds(writeNewCanvas(...args));
 
 // The gestures need a page laid out, which a test has none of; the pane
 // only hands them a viewport.
@@ -184,7 +190,7 @@ function setup(
     ]);
   const saved = () => {
     const text = deps.scheduleSave.mock.calls.at(-1)?.[1] as string | undefined;
-    return text === undefined ? undefined : flatTags(text);
+    return text === undefined ? undefined : flatTags(withoutIds(text));
   };
   const replaceImages = (next: Record<string, CanvasLayerImage>) => {
     found = next;
@@ -3028,6 +3034,35 @@ describe("a layer's menu", () => {
   };
   const selectedRow = ({ pane }: SetUp) =>
     pane.layers?.querySelector('.canvas-layer-row[aria-selected="true"] .canvas-layer-name')?.textContent;
+
+  it("gives a Duplicate's copy a new id, keeping the layer's own, which Undo and Redo keep", async () => {
+    const content = writeNewCanvas({ width: 100, height: 80, layers: [TOP, UNDER] }, PATH);
+    const setUp = setup(content, BOTH);
+    await setUp.open();
+    const { pane, deps } = setUp;
+    const named = (text: string) =>
+      (parseCanvasFile(text) as ParsedCanvas).layers.map((each) => [each.name, each.id] as const);
+    const ids = () => named(deps.scheduleSave.mock.calls.at(-1)?.[1] as string);
+    const own = Object.fromEntries(named(content));
+    menuAt(setUp, "Top");
+    const items = deps.contextMenu.open.mock.calls.at(-1)?.[0].items as Row[];
+    items.find((item) => item.label === "Duplicate")?.run();
+    const [[copyName, copy], ...kept] = ids();
+    expect(kept).toEqual([
+      ["Top", own.Top],
+      ["Under", own.Under],
+    ]);
+    expect([copyName, copy]).toEqual(["Top 2", expect.stringMatching(/^l_[0-9a-f]{8}$/)]);
+    expect([own.Top, own.Under]).not.toContain(copy);
+    pressRow(pane, 0);
+    pane.keyEdit("undo");
+    expect(ids()).toEqual([
+      ["Top", own.Top],
+      ["Under", own.Under],
+    ]);
+    pane.keyEdit("redo");
+    expect(ids()[0]).toEqual(["Top 2", copy]);
+  });
 
   it("adds the file chips' rows for the image, font file or LUT file a layer links, and none where it links none", async () => {
     const setUp = setup(

@@ -38,6 +38,7 @@ describe("scaffoldSpace", () => {
       "README.md",
       "images",
       "poster.canvas.html",
+      "retitle-poster.flow.html",
       "rewrite-selection.flow.html",
       "rewrite.class.html",
       "sample-scene.md",

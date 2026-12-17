@@ -14,6 +14,7 @@ import type {
   CanvasLayerImage,
   CanvasLayerLut,
   CanvasLayerRead,
+  CanvasReplacement,
   CanvasTextOutlinesResponse,
   CanvasTextSetting,
 } from "../protocol/api.ts";
@@ -31,6 +32,7 @@ import {
   isLutPath,
   type LayerEffects,
   layerAddress,
+  layerWithId,
   type ParsedCanvas,
   parseCanvasFile,
   shadowOffset,
@@ -47,10 +49,18 @@ import {
   type ImageMediaType,
   imageMediaTypeForPath,
   isLutFile,
+  RASTER_IMAGE_MEDIA_TYPES,
+  type RasterImageMediaType,
 } from "../protocol/types.ts";
 import type { CanvasPictureStore } from "./canvasPictureStore.ts";
 import type { ColorChange, Effects } from "./compositing.ts";
-import { imageProcessor, type StackLayer, type StackTextSetting } from "./imageProcessor.ts";
+import {
+  imageProcessor,
+  type Picture,
+  type StackLayer,
+  type StackTextSetting,
+  type VectorPicture,
+} from "./imageProcessor.ts";
 import { resolveHeldPath } from "./rootedFiles.ts";
 import { readSpaceFile } from "./spaceFiles.ts";
 import { type InstalledFont, systemFonts } from "./systemFonts.ts";
@@ -223,18 +233,83 @@ function lutLayers(layers: readonly CanvasLayer[], shown = true): { layer: Canva
   });
 }
 
+/** A layer a run draws in place of the canvas's own: an image layer's
+ * picture, a vector one with its own size, or a text layer's text. */
+export type LayerReplacement = { picture: Picture | VectorPicture; size?: SvgSize } | { text: string };
+
+export type Replacements = ReadonlyMap<CanvasLayer, LayerReplacement>;
+
+const NO_REPLACEMENTS: Replacements = new Map();
+
+/** A replacement the canvas as it is now can't take, saying why. */
+export class RefusedReplacement extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "RefusedReplacement";
+  }
+}
+
+/** Each replacement by the layer it names: an id names exactly one layer,
+ * of the kind it replaces, or the whole draw is refused. */
+export function replacedLayers(
+  found: FoundCanvas,
+  canvasPath: string,
+  replacements: readonly CanvasReplacement[],
+): Replacements {
+  const replaced = new Map<CanvasLayer, LayerReplacement>();
+  for (const { id, name, image, text } of replacements) {
+    const named = `"${name}" (${id})`;
+    const layer = layerWithId(found.canvas.layers, id);
+    if (!layer) {
+      const shared = everyLayer(found.canvas.layers).some((each) => each.id === id);
+      throw new RefusedReplacement(
+        shared
+          ? `Two layers of "${canvasPath}" share the id of ${named}, so it names neither`
+          : `${named} isn't a layer of "${canvasPath}" now`,
+      );
+    }
+    if (image !== undefined) {
+      if (!isImageLayer(layer)) throw new RefusedReplacement(`${named} isn't an image layer of "${canvasPath}"`);
+      replaced.set(layer, replacementPicture(image, named));
+    } else if (text !== undefined) {
+      if (layer.kind !== "text") throw new RefusedReplacement(`${named} isn't a text layer of "${canvasPath}"`);
+      replaced.set(layer, { text });
+    }
+  }
+  return replaced;
+}
+
+function replacementPicture(image: { mediaType: string; data: string }, named: string): LayerReplacement {
+  const data = Buffer.from(image.data, "base64");
+  if (image.mediaType === "image/svg+xml") {
+    const size = svgOwnSize(readSvgRoot(data.subarray(0, SVG_HEAD).toString("utf8")) ?? {});
+    const whole = { width: Math.max(1, Math.round(size.width)), height: Math.max(1, Math.round(size.height)) };
+    return { picture: { mediaType: "image/svg+xml", data }, size: whole };
+  }
+  if (!(RASTER_IMAGE_MEDIA_TYPES as readonly string[]).includes(image.mediaType)) {
+    throw new RefusedReplacement(`${named} can't take an image of type ${image.mediaType || "unknown"}`);
+  }
+  return { picture: { mediaType: image.mediaType as RasterImageMediaType, data } };
+}
+
 /** Each layer the found canvas's picture draws a file for, top first: the
- * file's address, and that of the scope it sits in, which a grant names. */
-export function canvasLayerReads(spaceRoot: string, found: FoundCanvas): CanvasLayerRead[] {
+ * file's address, and that of the scope it sits in, which a grant names. An
+ * image layer `replaced` draws in place of its own reads no file. */
+export function canvasLayerReads(
+  spaceRoot: string,
+  found: FoundCanvas,
+  replaced: Replacements = NO_REPLACEMENTS,
+): CanvasLayerRead[] {
   const files = [
-    ...drawnLayers(found).map(({ layer, image }) => ({ name: layer.name, file: image.path })),
-    ...found.texts.flatMap(({ layer, font, drawn }) => (font && drawn ? [{ name: layer.name, file: font.path }] : [])),
-    ...found.luts.flatMap(({ layer, file, drawn }) => (file && drawn ? [{ name: layer.name, file: file.path }] : [])),
+    ...drawnLayers(found, replaced).map(({ layer, image }) => ({ layer, file: image.path })),
+    ...found.texts.flatMap(({ layer, font, drawn }) => (font && drawn ? [{ layer, file: font.path }] : [])),
+    ...found.luts.flatMap(({ layer, file, drawn }) => (file && drawn ? [{ layer, file: file.path }] : [])),
   ];
-  return files.map(({ name, file }) => {
+  return files.map(({ layer, file }) => {
     const rooted = parseRootedPath(file);
     const scope = { root: rooted.root, path: scopeOf(rootScopesOnDisk(spaceRoot, file), rooted.path) };
-    return { name, path: formatDeclaredPath(rooted), scope: formatDeclaredPath(scope) };
+    const read = { name: layer.name, path: formatDeclaredPath(rooted), scope: formatDeclaredPath(scope) };
+    return layer.id === undefined ? read : { ...read, id: layer.id };
   });
 }
 
@@ -242,32 +317,45 @@ export function canvasLayerReads(spaceRoot: string, found: FoundCanvas): CanvasL
  * picture, drawn once `allow` passes each layer that draws an image, which it
  * refuses by throwing, and the images drawn. The space read comes first, so a
  * private canvas is refused as a private note is. Undefined for a file this
- * version can't read as a canvas. */
+ * version can't read as a canvas.
+ *
+ * With `replacements`, those layers are drawn in their place, for this read
+ * alone: the picture is never kept, so a run drawing one per row doesn't
+ * fill the store. */
 export async function drawCanvasFor(
   spaceRoot: string,
   canvasPath: string,
   allow: (layer: CanvasLayerRead) => void | Promise<void>,
   store: CanvasPictureStore,
+  replacements: readonly CanvasReplacement[] = [],
 ): Promise<{ data: Uint8Array; images: string[] } | undefined> {
   const { filePath, rootDir } = resolveHeldPath(spaceRoot, canvasPath, "read");
   await readSpaceFile(spaceRoot, canvasPath);
   const found = await findCanvas(spaceRoot, canvasPath, filePath);
   if (!found) return undefined;
-  for (const layer of canvasLayerReads(spaceRoot, found)) await allow(layer);
-  const data = await canvasPicture(found, rootDir, filePath, store);
-  return { data, images: pictureImages(found) };
+  const replaced = replacedLayers(found, canvasPath, replacements);
+  for (const layer of canvasLayerReads(spaceRoot, found, replaced)) await allow(layer);
+  const data =
+    replaced.size > 0 ? await flattenFound(found, replaced) : await canvasPicture(found, rootDir, filePath, store);
+  return { data, images: pictureImages(found, replaced) };
 }
 
 /** The rooted paths of the images the found canvas's picture draws, top
  * first. */
-export function pictureImages(found: FoundCanvas): string[] {
-  return drawnLayers(found).map(({ image }) => image.path);
+export function pictureImages(found: FoundCanvas, replaced: Replacements = NO_REPLACEMENTS): string[] {
+  return drawnLayers(found, replaced).map(({ image }) => image.path);
 }
 
 // The layers the picture holds: each drawn one whose image is there. A hidden
-// layer's image never reaches it, so a read of the picture never needs it.
-function drawnLayers(found: FoundCanvas): (FoundLayer & { image: FoundImage })[] {
-  return found.layers.flatMap((each) => (each.image && each.drawn ? [{ ...each, image: each.image }] : []));
+// layer's image never reaches it, so a read of the picture never needs it,
+// nor does one drawn with another picture in its place.
+function drawnLayers(
+  found: FoundCanvas,
+  replaced: Replacements = NO_REPLACEMENTS,
+): (FoundLayer & { image: FoundImage })[] {
+  return found.layers.flatMap((each) =>
+    each.image && each.drawn && !replaced.has(each.layer) ? [{ ...each, image: each.image }] : [],
+  );
 }
 
 /** Where each layer path in `srcs` lands, read from the canvas at the
@@ -457,25 +545,32 @@ async function drawPicture(
   key: Parameters<CanvasPictureStore["write"]>[0],
   store: CanvasPictureStore,
 ): Promise<Uint8Array> {
+  const data = await flattenFound(found, NO_REPLACEMENTS);
+  await store.write(key, data, { width: found.canvas.width, height: found.canvas.height });
+  return data;
+}
+
+// The found canvas flattened as a PNG, `replaced` drawn in place of those
+// layers' own.
+async function flattenFound(found: FoundCanvas, replaced: Replacements): Promise<Uint8Array> {
   const { width, height, readOnly } = found.canvas;
   if (width <= 0 || height <= 0) throw new UndrawableCanvas(readOnly ?? "It has no size.");
   if (width * height > MAX_PIXELS) throw new UndrawableCanvas(`At ${width} × ${height} pixels it is too large.`);
-  const images = new Map(drawnLayers(found).map(({ layer, image }) => [layer, image]));
+  const images = new Map(drawnLayers(found, replaced).map(({ layer, image }) => [layer, image]));
   const texts = new Map(found.texts.map((text) => [text.layer, text]));
   const luts = new Map(found.luts.flatMap(({ layer, file }) => (file ? [[layer, file] as const] : [])));
-  const layers = await stackOf(found.canvas.layers, { images, texts, luts, fonts: new Map(), cubes: new Map() });
-  let data: Uint8Array;
+  const known = { images, texts, luts, replaced, fonts: new Map(), cubes: new Map() };
+  const layers = await stackOf(found.canvas.layers, known);
   try {
-    ({ data } = await imageProcessor().flatten({ width, height, layers }));
+    return (await imageProcessor().flatten({ width, height, layers })).data;
   } catch (error) {
     throw new UndrawableCanvas(error instanceof Error ? error.message : String(error));
   }
-  await store.write(key, data, { width, height });
-  return data;
 }
 
 interface Found {
   images: Map<CanvasLayer, FoundImage>;
+  replaced: Replacements;
   texts: Map<CanvasLayer, FoundText>;
   luts: Map<CanvasLayer, FoundLut>;
   /** Each font file's bytes, read once however many layers are set in it. */
@@ -528,8 +623,10 @@ async function stackOf(layers: readonly CanvasLayer[], found: Found): Promise<St
       stack.push({ kind: "group", isolated: isIsolated(layer), opacity: layer.opacity, blend, effects, layers: inner });
       continue;
     }
+    const swap = found.replaced.get(layer);
     if (layer.kind === "text") {
-      const setting = await textSetting(layer, found.texts.get(layer), bytes);
+      const text = swap && "text" in swap ? swap.text : layer.text;
+      const setting = await textSetting({ ...layer, text }, found.texts.get(layer), bytes);
       const { x, y, rotation, opacity } = layer;
       stack.push({ kind: "text", ...setting, x, y, rotation, opacity, blend });
       continue;
@@ -539,6 +636,13 @@ async function stackOf(layers: readonly CanvasLayer[], found: Found): Promise<St
       if (change) stack.push({ kind: "adjustment", change, opacity: layer.opacity, blend });
       continue;
     }
+    const effects = drawnEffects(layer);
+    const { x, y, rotation, opacity } = layer;
+    if (swap && "picture" in swap) {
+      const { picture, size } = swap;
+      stack.push({ picture, x, y, width: size?.width, height: size?.height, rotation, opacity, blend, effects });
+      continue;
+    }
     const image = found.images.get(layer);
     if (!image) continue;
     const { width, height } = layer.width !== undefined && layer.height !== undefined ? layer : (image.size ?? {});
@@ -546,8 +650,6 @@ async function stackOf(layers: readonly CanvasLayer[], found: Found): Promise<St
       throw new UndrawableCanvas(`Layer "${layer.name}" at ${width} × ${height} pixels is too large.`);
     }
     const picture = { mediaType: image.mediaType, data: await readFile(image.filePath) };
-    const effects = drawnEffects(layer);
-    const { x, y, rotation, opacity } = layer;
     stack.push({ picture, x, y, width, height, rotation, opacity, blend, effects });
   }
   return stack;

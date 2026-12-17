@@ -1,7 +1,7 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { type CanvasLayer, newCanvasHtml } from "../../src/protocol/canvasFile.ts";
+import { type CanvasLayer, newCanvasHtml as writeNewCanvas } from "../../src/protocol/canvasFile.ts";
 import { parseClassFile } from "../../src/protocol/classFile.ts";
 import { serializeClassFile } from "../../src/protocol/classHtml.ts";
 import { parseFrontmatter } from "../../src/protocol/frontmatter.ts";
@@ -579,6 +579,9 @@ describe("paths put back by a move back", () => {
 });
 
 describe("a Canvas's layers", () => {
+  // Each canvas here holds one layer, given one id, which a move keeps.
+  const newCanvasHtml = (...args: Parameters<typeof writeNewCanvas>) =>
+    writeNewCanvas(...args).replace(/ data-id="l_[0-9a-f]{8}"/, ' data-id="l_0000000a"');
   const layer = (src: string): CanvasLayer => ({ name: "Logo", src, x: 0, y: 0, opacity: 1 });
   const canvas = (canvasPath: string, src: string) =>
     newCanvasHtml({ width: 10, height: 10, layers: [layer(src)] }, canvasPath);

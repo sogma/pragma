@@ -162,6 +162,8 @@ export function sourceIn(
 
 export interface Pickers {
   createDropzone(node: FlowNodeInstance): PathPicker;
+  // A Load Canvas's canvas; `chosen` runs once a drag changed it.
+  createLoadCanvasPicker(node: FlowNodeInstance, chosen: () => void): LoadCanvasPicker;
   createVideoPicker(node: FlowNodeInstance): ClipPicker;
   createLoadTablePicker(node: FlowNodeInstance, selectedLabelEl: HTMLElement): LoadRowPicker;
   createLoadRandomRowPicker(node: FlowNodeInstance, selectedLabelEl: HTMLElement): PathPicker;
@@ -212,6 +214,12 @@ export interface ClipPicker extends PathPicker {
 export interface PathPicker {
   el: HTMLDivElement;
   target: HTMLElement;
+}
+
+/** A Load Canvas's canvas, and the line under its chip naming the layers
+ * that give no pin, which the card fills once it has read the canvas. */
+export interface LoadCanvasPicker extends PathPicker {
+  setDetail(text: string): void;
 }
 
 /** A Load Class's Class, and the line under the card saying what its query
@@ -861,6 +869,113 @@ export function createPickers(deps: PickerDeps): Pickers {
 
     wrap.append(chip, zone);
     return { el: wrap, target: chip };
+  }
+
+  // loadCanvas's card: a canvas dragged from the space's tree, stored as
+  // `config.canvasPath`, and its picture as the file draws it: a run's
+  // replacements are the run's alone. Nothing from the computer, since the
+  // pins come from the file's layers.
+  function createLoadCanvasPicker(node: FlowNodeInstance, chosen: () => void): LoadCanvasPicker {
+    const wrap = document.createElement("div");
+    wrap.className = "flow-node-image-picker";
+    const EMPTY = "Drag a canvas from the tree";
+    const zone = document.createElement("div");
+    zone.className = "flow-dropzone nodrag";
+    zone.textContent = EMPTY;
+
+    // Hidden while nothing is picked, as Load Image's chip is.
+    const location = loaderTarget(node, "file", "");
+    const [chip, detail] = location.elements;
+    const storedPath = () => (typeof node.config.canvasPath === "string" ? node.config.canvasPath : "");
+    function showLocation(path: string): void {
+      chip.hidden = !path;
+      location.setPath(path);
+    }
+
+    function refuse(message: string): void {
+      if (chip.hidden) zone.textContent = message;
+      else location.showMessage(message);
+    }
+
+    // The picture as Load Image reads a canvas, behind the same grants: the
+    // canvas's read, and the scopes its layers' images sit in.
+    async function loadPicture(path: string, consented = false): Promise<void> {
+      const read: FlowReadFileCapability = { type: "readFile", path };
+      const scopes = await canvasLayerCapabilities(read, deps.flowPath());
+      if (consented || scopes.length === 0) {
+        if (!(await deps.ensureCapability(read, consented))) return;
+        if (scopes.length > 0 && !(await deps.ensureCapabilities(scopes)).allowed) return;
+      } else if (!(await deps.ensureCapabilities([read, ...scopes])).allowed) return;
+      try {
+        const result = await deps.read(path);
+        if (result?.kind !== "image" || storedPath() !== path) return;
+        const { el, img } = createPickedPicture(
+          `data:${result.mediaType};base64,${result.data}`,
+          storedFile(shown(path), result.data),
+        );
+        zone.replaceChildren(el);
+        deps.showPinValues(node, {});
+        img.addEventListener("load", () => {
+          const { naturalWidth: width, naturalHeight: height } = img;
+          if (!width || !height) return;
+          const pins = picturePinValues(
+            { width, height },
+            stripExtension(basenameOf(path)),
+            rootPathOf(deps.flowPath(), path),
+          );
+          deps.showPinValues(node, pins);
+        });
+      } catch (error) {
+        zone.replaceChildren(EMPTY);
+        deps.showPinValues(node, {});
+        if (isMissingFile(error)) location.setMissing(error.message);
+        else zone.textContent = error instanceof Error ? error.message : "Couldn't draw that canvas.";
+      }
+    }
+
+    location.onDrop((event) => {
+      if (desktopFiles(event).length > 0) {
+        refuse(EMPTY);
+        return;
+      }
+      const path = readDrop(event, refuse);
+      if (path === undefined) return;
+      if (!isCanvasFile(path)) {
+        refuse(`Not a canvas: ${shown(path)}`);
+        return;
+      }
+      node.config.canvasPath = path;
+      showLocation(path);
+      deps.persistGraph();
+      const consented = isEntryDrop(event);
+      void (async () => {
+        // The grant is checked against the graph on disk, so the path has to
+        // land there first.
+        if (!(await deps.saveGraphNow())) {
+          zone.textContent = "Couldn't save before requesting permission.";
+          return;
+        }
+        chosen();
+        await loadPicture(path, consented);
+      })();
+    });
+    location.addDropArea(zone);
+    clearsTo(node, location, () => {
+      node.config.canvasPath = undefined;
+      node.config.layers = undefined;
+    });
+
+    // A click on the picture previews the canvas the chip names.
+    zone.addEventListener("click", () => {
+      const path = storedPath();
+      if (path && zone.querySelector(".flow-picture")) deps.previewResult(shown(path));
+    });
+
+    const path = storedPath();
+    showLocation(path);
+    if (path) void loadPicture(path);
+    wrap.append(chip, detail, zone);
+    return { el: wrap, target: chip, setDetail: location.setDetail };
   }
 
   // loadVideo's card: a drag from the tree, the space's or a library's,
@@ -1827,6 +1942,7 @@ export function createPickers(deps: PickerDeps): Pickers {
 
   return {
     createDropzone,
+    createLoadCanvasPicker,
     createVideoPicker,
     createLoadTablePicker,
     createLoadRandomRowPicker,

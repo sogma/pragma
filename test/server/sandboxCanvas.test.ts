@@ -1,8 +1,9 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import sharp from "sharp";
 import { beforeEach, describe, expect, it } from "vitest";
-import { newCanvasHtml } from "../../src/protocol/canvasFile.ts";
+import type { CanvasReplacement } from "../../src/protocol/api.ts";
+import { type CanvasLayer, newCanvasHtml, parseCanvasFile } from "../../src/protocol/canvasFile.ts";
 import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
 import type { FlowEdgeInstance, FlowNodeInstance } from "../../src/protocol/types.ts";
 import { createDiskCanvasPictureStore } from "../../src/server/canvasPictureStore.ts";
@@ -10,6 +11,7 @@ import { grantCapability, grantedCapabilities, revokeCapability } from "../../sr
 import { createSpaceApiRoutes } from "../../src/server/routes.ts";
 import {
   declaresCanvasLayer,
+  performSandboxCanvasPicture,
   performSandboxRead,
   readSandboxDocument,
   type SandboxDocument,
@@ -196,5 +198,132 @@ describe("a canvas layers grant", () => {
     expect((await consent("grant", "readLayers:space:")).status).toBe(400);
     expect((await consent("revoke", "readLayers:space:art")).status).toBe(204);
     expect(await grantedCapabilities(space, flow.subject)).toEqual([]);
+  });
+});
+
+describe("a Load Canvas's picture with layers replaced", () => {
+  const pictures = () => createDiskCanvasPictureStore(tempDir("pragma-canvas-pictures-"));
+  const POSTER = "space:art/poster.canvas.html";
+  const pixels = async (picture: Awaited<ReturnType<typeof performSandboxRead>>) => {
+    if (picture.kind !== "image") throw new Error(`read as ${picture.kind}`);
+    return sharp(Buffer.from(picture.data, "base64")).raw().toBuffer();
+  };
+  const idsOf = async (relative: string) => {
+    const read = parseCanvasFile(await readFile(path.join(space, ...relative.split("/")), "utf8"));
+    return Object.fromEntries((read?.layers ?? []).map((layer) => [layer.name, layer.id as string]));
+  };
+  const loadCanvas = (canvasPath = POSTER) => node("load", "loadCanvas", { canvasPath });
+  async function granted(keys: string[]) {
+    const flow = await flowReading([
+      loadCanvas(),
+      node("copy", "loadImage", { imagePath: "space:art/copy.canvas.html" }),
+    ]);
+    for (const key of keys) await grantCapability(space, flow.subject, key);
+    return flow;
+  }
+  const ALL = [CANVAS, "readFile:space:art/copy.canvas.html", "readLayers:space:art", "readLayers:space:"];
+  const green = () => solid("#00ff00", 2, 2);
+  // Sun scaled to 3 × 3 at 1, 1 over Sky: a replacement takes its place at
+  // its own size.
+  const scaled = (sun: string) =>
+    newCanvasHtml(
+      {
+        width: 4,
+        height: 4,
+        layers: [
+          { name: "Sun", src: sun, x: 1, y: 1, width: 3, height: 3, opacity: 1 },
+          { name: "Sky", src: "../sky.png", x: 0, y: 0, opacity: 1 },
+        ],
+      },
+      "art/poster.canvas.html",
+    );
+
+  it("draws a wired image in its layer's place at its own size, as a copy linking it draws, the file and cache untouched", async () => {
+    await put(space, "art/poster.canvas.html", scaled("sun.png"));
+    await put(space, "art/green.png", await green());
+    await put(space, "art/copy.canvas.html", scaled("green.png").replace(/ data-width="3"\s*data-height="3"/, ""));
+    const before = await readFile(path.join(space, "art/poster.canvas.html"), "utf8");
+    const flow = await granted([...ALL, "readFile:space:art/green.png"]);
+    const store = tempDir("pragma-canvas-pictures-");
+    const image = { mediaType: "image/png", data: (await green()).toString("base64") };
+    const { Sun } = await idsOf("art/poster.canvas.html");
+
+    const replaced = await performSandboxCanvasPicture(
+      space,
+      flow,
+      POSTER,
+      [{ id: Sun, name: "Sun", image }],
+      undefined,
+      createDiskCanvasPictureStore(store),
+    );
+    const copy = await performSandboxRead(space, flow, "space:art/copy.canvas.html", undefined, pictures());
+    expect(await pixels(replaced)).toEqual(await pixels(copy));
+    expect(await readFile(path.join(space, "art/poster.canvas.html"), "utf8")).toBe(before);
+    expect(await readdir(store)).toEqual([]);
+  });
+
+  it("draws a wired text with every other text setting the layer has", async () => {
+    const text = (said: string): CanvasLayer => ({
+      kind: "text",
+      name: "Title",
+      text: said,
+      x: 0,
+      y: 0,
+      size: 3,
+      lineHeight: 1,
+      color: "#ffffff",
+      align: "left",
+      opacity: 1,
+    });
+    const titled = (said: string) =>
+      newCanvasHtml(
+        { width: 8, height: 4, layers: [text(said), { ...SKY, x: 0, y: 0, opacity: 1 }] },
+        "art/x.canvas.html",
+      );
+    await put(space, "art/poster.canvas.html", titled("A"));
+    await put(space, "art/copy.canvas.html", titled("W"));
+    const flow = await granted(ALL);
+    const { Title } = await idsOf("art/poster.canvas.html");
+    const replaced = await performSandboxCanvasPicture(space, flow, POSTER, [{ id: Title, name: "Title", text: "W" }]);
+    const copy = await performSandboxRead(space, flow, "space:art/copy.canvas.html", undefined, pictures());
+    const original = await performSandboxRead(space, flow, POSTER, undefined, pictures());
+    expect(await pixels(replaced)).toEqual(await pixels(copy));
+    expect(await pixels(replaced)).not.toEqual(await pixels(original));
+  });
+
+  it("needs no grant of a replaced image layer's scope, whose image it never reads", async () => {
+    const flow = await granted([CANVAS, "readLayers:space:"]);
+    const { Sun } = await idsOf("art/poster.canvas.html");
+    const image = { mediaType: "image/png", data: (await green()).toString("base64") };
+    expect((await performSandboxCanvasPicture(space, flow, POSTER, [{ id: Sun, name: "Sun", image }])).kind).toBe(
+      "image",
+    );
+    expect((await refusal(performSandboxCanvasPicture(space, flow, POSTER, []))).message).toContain(
+      '"readLayers:space:art" for layer "Sun"',
+    );
+  });
+
+  it("refuses an id that names no layer, one two layers share, and a layer of the other kind, by the pin's name", async () => {
+    const flow = await granted(ALL);
+    const { Sun } = await idsOf("art/poster.canvas.html");
+    const image = { mediaType: "image/png", data: (await green()).toString("base64") };
+    const refused = async (replacement: CanvasReplacement) =>
+      refusal(performSandboxCanvasPicture(space, flow, POSTER, [replacement]));
+
+    expect(await refused({ id: "l_00000000", name: "Gone", image })).toEqual({
+      status: 400,
+      message: `"Gone" (l_00000000) isn't a layer of "art/poster.canvas.html" now`,
+    });
+    expect((await refused({ id: Sun, name: "Sun", text: "Hi" })).message).toBe(
+      `"Sun" (${Sun}) isn't a text layer of "art/poster.canvas.html"`,
+    );
+    const shared = (await readFile(path.join(space, "art/poster.canvas.html"), "utf8")).replace(
+      /data-id="l_[0-9a-f]{8}"(\s*data-name="Sky")/,
+      `data-id="${Sun}"$1`,
+    );
+    await put(space, "art/poster.canvas.html", shared);
+    expect((await refused({ id: Sun, name: "Sun", image })).message).toBe(
+      `Two layers of "art/poster.canvas.html" share the id of "Sun" (${Sun}), so it names neither`,
+    );
   });
 });

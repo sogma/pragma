@@ -2,6 +2,7 @@
 // Permissions panel lists, and what a run asks for. Shared by the canvas and
 // the toolkit runner, so a key is spelled one way wherever it is asked.
 import { flowPermissionRows, resolveFlowCapability } from "../../src/protocol/flowNodes.ts";
+import { LOAD_CANVAS_NODE_TYPE, wiredImageLayers } from "../../src/protocol/loadCanvasNode.ts";
 import { basenameOf, formatRootedPath, parseRootedPath } from "../../src/protocol/rootedPath.ts";
 import {
   type FlowCapabilityDeclaration,
@@ -76,15 +77,23 @@ export interface CapabilityNeed {
 /** Each canvas a run reads, followed by the scopes its layers' images sit
  * in, each asked for by the node that reads the canvas: its picture holds
  * their pixels, so the run's one prompt asks for them too. Read as the user
- * reads the space; a canvas that can't be read adds nothing, and its read
- * says why. */
-export async function withCanvasLayers(needs: readonly CapabilityNeed[], flowPath: string): Promise<CapabilityNeed[]> {
+ * reads the space; a canvas that can't be read adds nothing.
+ *
+ * A layer a wire replaces on a Load Canvas in `graph` draws no image of its
+ * own, so its scope isn't asked. */
+export async function withCanvasLayers(
+  needs: readonly CapabilityNeed[],
+  flowPath: string,
+  graph?: Pick<FlowGraph, "nodes" | "edges">,
+): Promise<CapabilityNeed[]> {
   const asked = new Set<string>();
   const result: CapabilityNeed[] = [];
   for (const need of needs) {
     result.push(need);
     if (need.capability.type !== "readFile" || need.capability.wired) continue;
-    for (const capability of await canvasLayerCapabilities(need.capability, flowPath)) {
+    const canvasNode = graph?.nodes.some((node) => node.id === need.nodeId && node.type === LOAD_CANVAS_NODE_TYPE);
+    const replaced = canvasNode && graph ? wiredImageLayers(graph.edges, need.nodeId) : undefined;
+    for (const capability of await canvasLayerCapabilities(need.capability, flowPath, replaced)) {
       const key = flowCapabilityKey(capability);
       if (asked.has(key)) continue;
       asked.add(key);
@@ -95,15 +104,17 @@ export async function withCanvasLayers(needs: readonly CapabilityNeed[], flowPat
 }
 
 /** A grant for each scope the images the canvas `capability` reads draws
- * sit in; none for a read of anything else, or of a canvas that can't be
- * read now. */
+ * sit in, but those of the layers whose ids `replaced` holds; none for a
+ * read of anything else, or of a canvas that can't be read now. */
 export async function canvasLayerCapabilities(
   capability: FlowReadFileCapability,
   flowPath: string,
+  replaced?: ReadonlySet<string>,
 ): Promise<FlowReadLayersCapability[]> {
   const canvas = addressOf(capability, flowPath);
   if (canvas === undefined || !isCanvasFile(canvas)) return [];
-  const layers = await fetchCanvasLayers(formatRootedPath(parseRootedPath(canvas))).catch(() => []);
+  const read = await fetchCanvasLayers(formatRootedPath(parseRootedPath(canvas))).catch(() => []);
+  const layers = read.filter((layer) => layer.id === undefined || !replaced?.has(layer.id));
   return [...new Set(layers.map((layer) => layer.scope))].map((scope) => ({
     type: "readLayers",
     path: scope,

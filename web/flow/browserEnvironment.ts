@@ -27,6 +27,7 @@ import {
   fetchFileRaw,
   sandboxAddRow,
   sandboxAddToNote,
+  sandboxCanvasPicture,
   sandboxClassRows,
   sandboxContextScopes,
   sandboxGenerate,
@@ -153,6 +154,7 @@ async function answered<T>(send: (startId?: string) => Promise<T>, jobStarting: 
 
 const browserSandbox: SandboxPort = {
   read: sandboxRead,
+  canvasPicture: sandboxCanvasPicture,
   classRows: sandboxClassRows,
   matchDocuments: sandboxMatchDocuments,
   referenceNotes: sandboxReferenceNotes,
@@ -246,6 +248,8 @@ export function createFlowContext(
     sandbox: {
       ...browserSandbox,
       read: (kind, path, targetPath) => sandboxRead(kind, path, targetPath, run),
+      canvasPicture: (kind, path, targetPath, replacements) =>
+        sandboxCanvasPicture(kind, path, targetPath, replacements, run),
       classRows: (kind, path, targetPath, query) => sandboxClassRows(kind, path, targetPath, query, run),
       referenceNotes: (kind, path, node, query) => sandboxReferenceNotes(kind, path, node, query, run),
       generate: (kind, path, body, signal) => browserSandbox.generate(kind, path, traced(body), signal),

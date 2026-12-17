@@ -334,6 +334,9 @@ describe("a canvas downloaded", () => {
   });
 });
 
+// The id a new layer is given, drawn at random.
+const LAYER_ID = expect.stringMatching(/^l_[0-9a-f]{8}$/);
+
 describe("an open canvas", () => {
   afterEach(() => installSystemFonts(createFolderFonts([])));
 
@@ -470,8 +473,8 @@ describe("an open canvas", () => {
 
     expect(await (await layersOf("projects/poster.canvas.html")).json()).toEqual({
       layers: [
-        { name: "Sun", path: "space:projects/sun.png", scope: "space:projects" },
-        { name: "Beach", path: "space:art/beach.png", scope: "space:" },
+        { name: "Sun", path: "space:projects/sun.png", scope: "space:projects", id: LAYER_ID },
+        { name: "Beach", path: "space:art/beach.png", scope: "space:", id: LAYER_ID },
       ],
     });
     expect((await layersOf("art/beach.png")).status).toBe(400);
@@ -505,9 +508,9 @@ describe("an open canvas", () => {
 
     expect(await response.json()).toEqual({
       layers: [
-        { name: "Beach", path: "space:Art/Beach.png", scope: "space:Art" },
-        { name: "Title", path: "space:Art/Face.woff2", scope: "space:Art" },
-        { name: "Look", path: "space:Art/Look.cube", scope: "space:Art" },
+        { name: "Beach", path: "space:Art/Beach.png", scope: "space:Art", id: LAYER_ID },
+        { name: "Title", path: "space:Art/Face.woff2", scope: "space:Art", id: LAYER_ID },
+        { name: "Look", path: "space:Art/Look.cube", scope: "space:Art", id: LAYER_ID },
       ],
     });
   });

@@ -88,6 +88,10 @@
   --node-glyph: var(--icon-image);
 }
 
+[data-node-type="loadCanvas"] {
+  --node-glyph: var(--icon-canvas);
+}
+
 [data-node-type="loadFolderImage"] {
   --node-glyph: var(--icon-folder);
 }

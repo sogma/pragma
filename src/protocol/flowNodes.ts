@@ -4,6 +4,7 @@ import { APPLET_NODE_TYPE, appletNodeConfig } from "./appletNode.ts";
 import { IMAGE_ASPECT_RATIOS } from "./aspectRatio.ts";
 import { columnIdOf } from "./columnId.ts";
 import { breaksZone, FOR_EACH_PAIR_KEY, flowZones } from "./flowZones.ts";
+import { canvasPinInputs, goneCanvasPinName, LOAD_CANVAS_NODE_TYPE } from "./loadCanvasNode.ts";
 import { classQueryPins, LOAD_CLASS_NODE_TYPE } from "./loadClassNode.ts";
 import { MAKE_OBJECT_NODE_TYPE, makeObjectPorts } from "./makeObjectNode.ts";
 import { MATCH_DOCUMENTS_NODE_TYPE } from "./matchDocumentsNode.ts";
@@ -171,6 +172,9 @@ export interface FlowNodeTypeDefinition {
   // `outputs` stay empty; or a type's own, retyped by a setting, where they
   // list the ports as a new node has them.
   portsFrom?: (config: Record<string, unknown>) => { inputs: FlowPort[]; outputs: FlowPort[] };
+  // The name a wire's missing pin goes by, where the config recorded one;
+  // undefined shows the pin's id.
+  missingPinLabel?: (config: Record<string, unknown>, portId: string) => string | undefined;
   // Reference image pins among `inputs`, which an editor shows one at a
   // time, as many as the picked model takes. A run reads every one wired.
   referenceSlots?: SlotSpec;
@@ -940,6 +944,32 @@ const loadImage = withPathInput(
   "The image's path in the space or library.",
   true,
 );
+
+/** A canvas's flattened picture with layers replaced for the run
+ * (loadCanvasNode.ts): a pin per image or text layer of the canvas dragged
+ * in, by the layer's id. The canvas comes from a drag only, since a wire
+ * can't give pins, and the file is never changed. */
+const loadCanvas: FlowNodeTypeDefinition = {
+  type: LOAD_CANVAS_NODE_TYPE,
+  label: "Load Canvas",
+  description: "A canvas's flattened picture, its layers replaced for the run.",
+  category: "Image",
+  keywords: ["poster", "layers", "template", "replace", "swap", "compose", "flatten", "picture"],
+  version: "1.0",
+  inputs: [],
+  outputs: [],
+  portsFrom: (config) => ({
+    inputs: canvasPinInputs(config),
+    outputs: [...IMAGE_OUTPUTS, textPort("path", "The canvas's path in the space.")],
+  }),
+  missingPinLabel: goneCanvasPinName,
+  configFields: [],
+  configKeys: ["canvasPath", "layers"],
+  capabilityFor: (config) => {
+    const path = configString(config, "canvasPath");
+    return path ? { type: "readFile", path } : undefined;
+  },
+};
 
 /** `loadImage` with the image picked from a dropped folder's dropdown —
  * space-only, no OS pick, since "pick from this folder" is the point. Like
@@ -1929,6 +1959,7 @@ const REGISTERED = {
   loadNote,
   loadFolderNote,
   loadImage,
+  loadCanvas,
   loadFolderImage,
   loadVideo,
   generateText,

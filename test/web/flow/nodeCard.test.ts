@@ -1513,6 +1513,106 @@ describe("a select widget on the card", () => {
   });
 });
 
+describe("a Load Canvas node's card", () => {
+  const POSTER = "art/poster.canvas.html";
+  const layer = (id: string, name: string): string =>
+    `<li data-id="${id}" data-name="${name}" data-src="${name}.png"><img src="${name}.png" alt=""></li>`;
+  const text = (id: string, name: string): string =>
+    `<li data-id="${id}" data-kind="text" data-name="${name}" data-size="20">Hello</li>`;
+  const canvas = (items: string[]) =>
+    `<html data-format="canvas"><body><ol data-role="layers" data-width="4" data-height="4">${items.join("")}</ol></body></html>`;
+  const reading = (deps: NodeCardDeps, content: string) => {
+    deps.loadFile = vi.fn(async () => ({
+      kind: "canvas",
+      path: POSTER,
+      revision: "r1",
+      content,
+      images: {},
+      fonts: {},
+      luts: {},
+    })) as unknown as NodeCardDeps["loadFile"];
+  };
+  const recorded = [
+    { id: "l_00000001", name: "Title", kind: "text" },
+    { id: "l_00000002", name: "Sky", kind: "image" },
+  ];
+  const labels = (el: HTMLElement) =>
+    [...el.querySelectorAll<HTMLElement>(".flow-node-inputs .flow-port-label")].map((label) => [
+      label.textContent,
+      label.dataset.tooltip,
+    ]);
+
+  it("gives a pin per recorded layer, by its name, the name and its id over it", () => {
+    const { cards } = setup();
+    const el = cards.build(node("loadCanvas", { canvasPath: POSTER, layers: recorded }));
+    expect(labels(el)).toEqual([
+      ["Title", '"Title" (l_00000001.text)'],
+      ["Sky", '"Sky" (l_00000002.image)'],
+    ]);
+    expect(el.querySelector(".flow-space-drop")?.textContent).toContain("poster");
+  });
+
+  it("cuts a long name to 20 characters on the pin and on a gone layer's missing pin", () => {
+    const long = "Lorem Ipsum is simply dummy text";
+    const { cards } = setup([
+      { id: "e1", source: "p", sourcePort: "text", target: "loadCanvas-1", targetPort: "l_00000009.text" },
+    ]);
+    const el = cards.build(
+      node("loadCanvas", {
+        canvasPath: POSTER,
+        layers: [
+          { id: "l_00000001", name: long, kind: "text" },
+          { id: "l_00000009", name: `${long} too`, kind: "text", gone: true },
+        ],
+      }),
+    );
+    expect(labels(el)[0]).toEqual(["Lorem Ipsum is simp…", `"${long}" (l_00000001.text)`]);
+    const missing = el.querySelector<HTMLElement>(".flow-node-inputs .flow-port-row.missing");
+    expect(missing?.textContent).toBe("Lorem Ipsum is simp… (missing)");
+    expect(missing?.dataset.tooltip).toContain(`"${long} too" (l_00000009.text)`);
+  });
+
+  it("follows a rename, and keeps a gone layer's wire on a missing pin named as it was recorded", async () => {
+    const { cards, deps, graph } = setup([
+      { id: "e1", source: "p", sourcePort: "text", target: "loadCanvas-1", targetPort: "l_00000001.text" },
+      { id: "e2", source: "g", sourcePort: "image", target: "loadCanvas-1", targetPort: "l_00000002.image" },
+    ]);
+    reading(
+      deps,
+      canvas([
+        text("l_00000001", "Headline"),
+        layer("l_00000003", "Sun"),
+        '<li data-name="Birds" data-src="b.svg"></li>',
+      ]),
+    );
+    const flowNode = node("loadCanvas", { canvasPath: POSTER, layers: recorded });
+    const el = cards.build(flowNode);
+    await vi.waitFor(() => expect(deps.remount).toHaveBeenCalledWith("loadCanvas-1"));
+    expect(flowNode.config.layers).toEqual([
+      { id: "l_00000001", name: "Headline", kind: "text" },
+      { id: "l_00000003", name: "Sun", kind: "image" },
+      { id: "l_00000002", name: "Sky", kind: "image", gone: true },
+    ]);
+    expect(graph.edges.map((edge) => edge.id)).toEqual(["e1", "e2"]);
+    expect(el.querySelector(".flow-node-detail")?.textContent).toBe("Birds has no id, so it has no pin.");
+
+    const rebuilt = cards.build(flowNode);
+    const missing = rebuilt.querySelector<HTMLElement>(".flow-node-inputs .flow-port-row.missing");
+    expect(missing?.textContent).toBe("Sky (missing)");
+    expect(missing?.dataset.tooltip).toContain('"Sky" (l_00000002.image)');
+  });
+
+  it("finds nothing to change in a canvas that is as recorded", async () => {
+    const { cards, deps } = setup();
+    reading(deps, canvas([layer("l_00000002", "Sky")]));
+    const el = cards.build(node("loadCanvas", { canvasPath: POSTER, layers: [recorded[1]] }));
+    await vi.waitFor(() => expect(deps.loadFile).toHaveBeenCalledWith(POSTER));
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(deps.remount).not.toHaveBeenCalled();
+    expect(el.querySelector<HTMLElement>(".flow-node-detail")?.hidden).toBe(true);
+  });
+});
+
 describe("a Make Object node's card", () => {
   const columns = [
     { id: "prompt", label: "Prompt", type: "text" },

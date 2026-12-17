@@ -44,6 +44,15 @@ import {
 } from "../../src/protocol/flowProblems.ts";
 import { perItemNodes } from "../../src/protocol/flowZones.ts";
 import {
+  canvasPinLabel,
+  canvasPinLayers,
+  describePinlessLayers,
+  LOAD_CANVAS_NODE_TYPE,
+  loadCanvasConfig,
+  pinlessLayers,
+  recordCanvasLayers,
+} from "../../src/protocol/loadCanvasNode.ts";
+import {
   type ClassQuery,
   type ClassQueryFields,
   type ClassQueryResult,
@@ -120,6 +129,7 @@ import {
   type FieldPicker,
   folderPickKey,
   type GenerationView,
+  type LoadCanvasPicker,
   type MakeObjectPicker,
   type PathPicker,
   type PickerDeps,
@@ -162,6 +172,7 @@ const BOX_OUTPUTS: Record<string, string> = {
   loadNote: "path",
   loadFolderNote: "path",
   loadImage: "path",
+  loadCanvas: "path",
   loadFolderImage: "path",
   loadVideo: "path",
   generateImage: "folder",
@@ -721,15 +732,20 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     for (const key of Array.from(missingPinEls.keys())) {
       if (key.startsWith(`${node.id}:${type}:`)) missingPinEls.delete(key);
     }
+    const recorded = FLOW_NODE_REGISTRY[node.type]?.missingPinLabel;
     return missingPortIds(node, deps.graph().edges, type).map((portId) => {
+      const name = (type === "target" && recorded?.(node.config, portId)) || portId;
+      const pin = name === portId ? `"${portId}"` : `"${name}" (${portId})`;
       const row = document.createElement("div");
       row.className = `flow-port-row ${type === "target" ? "input" : "output"} missing`;
       row.dataset.tooltip = deps.locked()
-        ? `This node has no "${portId}" pin.`
-        : `This node has no "${portId}" pin. Right-click the pin to disconnect its wire.`;
+        ? `This node has no ${pin} pin.`
+        : `This node has no ${pin} pin. Right-click the pin to disconnect its wire.`;
       const label = document.createElement("span");
       label.className = "flow-port-label";
-      label.textContent = named ? `${portId} (missing)` : portId;
+      // A recorded name is a layer's, cut as its pin's label was.
+      const shown = name === portId ? name : canvasPinLabel(name);
+      label.textContent = named ? `${shown} (missing)` : shown;
       const handle = document.createElement("div");
       handle.className = `handle nodrag missing ${type}`;
       handle.dataset.handleid = portId;
@@ -1419,6 +1435,39 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     if (JSON.stringify(columns) === JSON.stringify(saved)) return;
     node.config.columns = columns;
     redrawPins(node);
+  }
+
+  // Records the canvas's layers as pins, and rebuilds the card when they
+  // changed; the rebuild's own read then finds nothing to change. Unlike a
+  // Table's column, a gone layer keeps its wire, on a missing pin named as
+  // the node recorded it: a rename keeps a layer's id, so a pin goes only
+  // with its layer, and its wire fails the run rather than vanishing.
+  //
+  // Read as the user reads the space, as a Table's columns are: what the
+  // pins are isn't the Flow's to be granted.
+  async function syncCanvasLayers(node: FlowNodeInstance, picker: LoadCanvasPicker): Promise<void> {
+    const { canvasPath, layers: saved } = loadCanvasConfig(node.config);
+    if (!canvasPath) return;
+    let file: FileResponse;
+    try {
+      file = await deps.loadFile(canvasPath);
+    } catch {
+      // A gone canvas keeps its pins: its chip says it's gone.
+      return;
+    }
+    const format = await import("../../src/protocol/canvasFile.ts");
+    const canvas = file.kind === "canvas" ? format.parseCanvasFile(file.content) : undefined;
+    if (!canvas) {
+      picker.setDetail("Not a canvas Pragma can read");
+      return;
+    }
+    picker.setDetail(describePinlessLayers(pinlessLayers(canvas.layers)));
+    const wired = new Set(deps.graph().edges.flatMap((edge) => (edge.target === node.id ? [edge.targetPort] : [])));
+    const layers = recordCanvasLayers(canvasPinLayers(canvas.layers), saved, wired);
+    if (JSON.stringify(layers) === JSON.stringify(saved)) return;
+    node.config.layers = layers;
+    persistGraph();
+    deps.remount(node.id);
   }
 
   // The card drawn again for the pins its config gives now, with the wires
@@ -2734,6 +2783,14 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       if (flowNode.type === "forEachEnd") continue;
       const widget = definition.inputWidgets?.find((w) => w.portId === port.id);
       const row = widget ? createWidgetPortRow(flowNode, port, widget) : createPortRow(flowNode, port, "target");
+      // A layer's pin is labeled with its name, cut to fit; the whole name
+      // and its id, what a wire names, show over the label, since the
+      // column's width can cut a name the length limit kept.
+      const pinLabel = row.querySelector<HTMLElement>(".flow-port-label");
+      if (flowNode.type === LOAD_CANVAS_NODE_TYPE && pinLabel) {
+        pinLabel.textContent = canvasPinLabel(port.label);
+        pinLabel.dataset.tooltip = `"${port.label}" (${port.id})`;
+      }
       if (port.id === definition.pathInput?.portId) pathPin = { port, row };
       if (flowNode.type === LOAD_CLASS_NODE_TYPE || flowNode.type === RESOLVE_REFERENCES_NODE_TYPE) {
         queryPins.set(port.id, { port, row });
@@ -2804,6 +2861,11 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     if (flowNode.type === "loadImage") {
       pathPicker = pickers.createDropzone(flowNode);
       contentEl.appendChild(pathPicker.el);
+    } else if (flowNode.type === LOAD_CANVAS_NODE_TYPE) {
+      const picker = pickers.createLoadCanvasPicker(flowNode, () => void syncCanvasLayers(flowNode, picker));
+      void syncCanvasLayers(flowNode, picker);
+      pathPicker = picker;
+      contentEl.appendChild(picker.el);
     } else if (flowNode.type === "loadVideo") {
       // A remount builds the card again without forgetting the node first.
       clipPickers.get(flowNode.id)?.dispose();

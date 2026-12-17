@@ -1162,6 +1162,8 @@ export interface CanvasLayerRead {
   name: string;
   path: string;
   scope: string;
+  /** The layer's id, when it has one. */
+  id?: string;
 }
 
 // GET /api/canvas/layers — the images the canvas at `path` draws, each layer
@@ -2694,6 +2696,25 @@ export interface SandboxReadRequestBody extends SandboxRequestBody {
 export interface SandboxWriteRequestBody extends SandboxRequestBody {
   targetPath: string;
   content: string;
+}
+
+/** A layer a run draws in place of the canvas's own, by its id: an image
+ * layer's picture, at its own size, or a text layer's text. `name` is the
+ * pin's, for a refusal to say. */
+export interface CanvasReplacement {
+  id: string;
+  name: string;
+  image?: { mediaType: string; data: string };
+  text?: string;
+}
+
+// POST /api/sandbox/canvas-picture — the canvas's flattened picture with
+// `replacements` drawn, for the run alone: never kept, the file unchanged.
+// Answers a SandboxReadResult of kind "image".
+export interface SandboxCanvasPictureRequestBody extends SandboxRequestBody {
+  targetPath: string;
+  replacements: CanvasReplacement[];
+  run?: string;
 }
 
 // A Class's rows, kept, sorted and cut by a Load Class node's query.

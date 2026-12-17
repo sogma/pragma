@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html data-format="flow" data-format-version="1.0">
+<head>
+  <meta charset="utf-8">
+  <title>Retitle Poster</title>
+  <script type="application/json" data-role="graph">{
+"nodes": [
+  {
+    "id": "text-1",
+    "type": "text",
+    "typeVersion": "1.0",
+    "position": {"x":40,"y":160},
+    "config": {
+      "text": "Evening light"
+    },
+    "size": {"width":280,"height":120},
+    "label": "New title"
+  },
+  {
+    "id": "loadCanvas-1",
+    "type": "loadCanvas",
+    "typeVersion": "1.0",
+    "position": {"x":400,"y":80},
+    "config": {
+      "canvasPath": "poster.canvas.html",
+      "layers": [
+        {"id":"l_5c0e8a13","name":"Morning light","kind":"text"},
+        {"id":"l_f1af7a59","name":"Birds","kind":"image"},
+        {"id":"l_3b96e4f0","name":"Sun","kind":"image"},
+        {"id":"l_e284c7d9","name":"Sky","kind":"image"}
+      ]
+    }
+  },
+  {
+    "id": "prompt-1",
+    "type": "prompt",
+    "typeVersion": "1.0",
+    "position": {"x":800,"y":-80},
+    "config": {
+      "text": "Paint @image_1 again as a watercolor poster. Keep its layout, and its title word for word."
+    }
+  },
+  {
+    "id": "generateImage-1",
+    "type": "generateImage",
+    "typeVersion": "1.0",
+    "position": {"x":1180,"y":80},
+    "config": {
+      "aspect_ratio": "3:2",
+      "prefix": "{{$date:%y%m%d}}",
+      "imageSlots": [1],
+      "outputFolderPath": "images"
+    }
+  }
+],
+"edges": [
+  {"id":"e-text-1-text-loadCanvas-1-l_5c0e8a13.text","source":"text-1","sourcePort":"text","target":"loadCanvas-1","targetPort":"l_5c0e8a13.text"},
+  {"id":"e-loadCanvas-1-image-generateImage-1-image_1","source":"loadCanvas-1","sourcePort":"image","target":"generateImage-1","targetPort":"image_1"},
+  {"id":"e-prompt-1-prompt-generateImage-1-prompt","source":"prompt-1","sourcePort":"prompt","target":"generateImage-1","targetPort":"prompt"}
+],
+"viewport": {"x":40,"y":160,"zoom":0.6}
+}</script>
+</head>
+<body>
+
+  <dl data-role="metadata">
+    <dt>description</dt><dd>Draws the Poster canvas with a new title for one run, leaving the canvas file as it is, and has an image model paint the result again as a watercolor.</dd>
+  </dl>
+
+</body>
+</html>
