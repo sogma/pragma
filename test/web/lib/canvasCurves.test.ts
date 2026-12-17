@@ -142,6 +142,8 @@ describe("Curves editor", () => {
     expect(actions.change).toHaveBeenCalledExactlyOnceWith(remaining);
     expect(graph.querySelectorAll(".canvas-curves-point")).toHaveLength(3);
     expect(graph.classList.contains("removing")).toBe(false);
+    expect(graph.querySelector('[aria-pressed="true"]')).toBeNull();
+    expect(document.activeElement).toBe(graph);
   });
 
   it("cancels a pending deletion on Escape or lost capture and drops a new point dragged away", () => {
@@ -159,6 +161,7 @@ describe("Curves editor", () => {
     pointer("pointerdown", 128, 190, point(1));
     pointer("pointermove", 128, -40);
     pointer("lostpointercapture", 128, -40);
+    expect(document.activeElement).toBe(graph);
     pointer("pointerdown", 70, 60);
     pointer("pointermove", -50, 60);
     pointer("pointerup", -50, 60);
@@ -225,15 +228,118 @@ describe("Curves editor", () => {
     expect(input.value).toBe("255");
   });
 
-  it("edits independent channels with the number boxes and resets one or all", () => {
+  it("starts without a selection and resets only the selected point, keeping its input and neighbors", () => {
+    const g = [
+      [0, 25],
+      [255, 240],
+    ] as const;
+    const { actions, button, graph, point, input, output } = setup({
+      rgb: [
+        [10, 12],
+        [120, 170],
+        [230, 230],
+      ],
+      g,
+    });
+    expect(graph.querySelector('[aria-pressed="true"]')).toBeNull();
+    expect([input.value, output.value]).toEqual(["", ""]);
+    expect(input.disabled && output.disabled).toBe(true);
+    expect(button("Reset all channels").disabled).toBe(false);
+    point(1).focus();
+    const reset = button("Reset point");
+    reset.click();
+    expect(actions.change).toHaveBeenCalledExactlyOnceWith({
+      rgb: [
+        [10, 12],
+        [120, 120],
+        [230, 230],
+      ],
+      g,
+    });
+    expect(point(1).getAttribute("aria-pressed")).toBe("true");
+    expect([input.value, output.value]).toEqual(["120", "120"]);
+    expect(button("Delete point")).toBe(reset);
+    expect(reset.disabled).toBe(false);
+    button("G").click();
+    expect(graph.querySelector('[aria-pressed="true"]')).toBeNull();
+    expect(button("Reset all channels").disabled).toBe(false);
+  });
+
+  it("deletes only the selected diagonal point even when the trash button is double-clicked", () => {
+    const g = [
+      [0, 25],
+      [255, 240],
+    ] as const;
+    const { actions, button, graph, point, pointer } = setup({
+      rgb: [
+        [0, 0],
+        [90, 90],
+        [255, 255],
+      ],
+      g,
+    });
+    pointer("pointerdown", 90, 90, point(1));
+    pointer("pointerup", 90, 90);
+    expect(actions.change).not.toHaveBeenCalled();
+    const reset = button("Delete point");
+    for (const detail of [1, 2]) {
+      reset.dispatchEvent(new PointerEvent("pointerdown"));
+      reset.dispatchEvent(new MouseEvent("click", { detail }));
+    }
+    expect(actions.change).toHaveBeenCalledExactlyOnceWith({ g });
+    expect(button("Reset all channels")).toBe(reset);
+    expect(document.activeElement).toBe(graph);
+    expect(graph.querySelector('[aria-pressed="true"]')).toBeNull();
+  });
+
+  it("returns each endpoint to its own corner even when it lies on the diagonal", () => {
+    const { actions, button, point } = setup({
+      rgb: [
+        [30, 30],
+        [210, 240],
+      ],
+    });
+    point(0).focus();
+    button("Reset point").click();
+    expect(actions.change).toHaveBeenLastCalledWith({
+      rgb: [
+        [0, 0],
+        [210, 240],
+      ],
+    });
+    point(1).focus();
+    button("Reset point").click();
+    expect(actions.change).toHaveBeenLastCalledWith({});
+    expect(button("Reset point").disabled).toBe(true);
+  });
+
+  it("doesn't target a neighboring point when undo removes the selection", () => {
+    const { actions, editor, button, graph, point, input } = setup();
+    point(0).focus();
+    key(point(0), "Enter");
+    expect(input.value).toBe("128");
+    editor.show({}, true);
+    expect(document.activeElement).toBe(graph);
+    expect(input.value).toBe("");
+    expect(button("Reset all channels").disabled).toBe(true);
+    key(graph, "ArrowDown");
+    expect(actions.change).toHaveBeenCalledTimes(1);
+  });
+
+  it("edits independent channels and uses Escape to reach the shared reset from the coordinate row", () => {
     const rgb = [
       [0, 24],
       [255, 255],
     ] as const;
-    const { actions, button, input, output } = setup({ rgb });
+    const { actions, button, input, output, point } = setup({ rgb });
     button("B").click();
     expect(actions.change).not.toHaveBeenCalled();
-    expect(button("Reset channel").disabled).toBe(true);
+    const reset = button("Reset all channels");
+    expect(reset.disabled).toBe(false);
+    expect(reset.parentElement).toBe(input.closest(".canvas-curves-fields"));
+    expect(reset.parentElement?.querySelectorAll("button")).toHaveLength(1);
+    point(0).focus();
+    expect(button("Reset point").disabled).toBe(true);
     enter(input, "25");
     expect(document.activeElement).toBe(input);
     enter(output, "37");
@@ -254,21 +360,29 @@ describe("Curves editor", () => {
     });
     key(output, "Escape");
     expect(output.value).toBe("37");
-    button("Reset channel").click();
-    expect(actions.change).toHaveBeenLastCalledWith({ rgb });
-    button("Reset all").click();
-    expect(actions.change).toHaveBeenLastCalledWith({});
-    expect(button("Reset all").disabled).toBe(true);
+    expect(button("Reset point").disabled).toBe(false);
+    expect(key(output, "Escape")).toBe(false);
+    expect(button("Reset all channels")).toBe(reset);
+    expect(document.activeElement).toBe(reset);
+    expect([input.value, output.value]).toEqual(["", ""]);
+    expect(input.disabled && output.disabled).toBe(true);
+    actions.change.mockClear();
+    reset.click();
+    expect(actions.change).toHaveBeenCalledExactlyOnceWith({});
+    expect(reset.disabled).toBe(true);
+    expect([input.value, output.value]).toEqual(["", ""]);
   });
 
   it("adds and nudges by keyboard, keeping Delete on points and protecting the two ends", () => {
     const { actions, button, point, input, output } = setup({ rgb: IDENTITY_CURVE });
-    expect(button("Reset channel").disabled).toBe(true);
+    expect(button("Reset all channels").disabled).toBe(true);
     point(0).focus();
     key(point(0), "Enter");
     expect([input.value, output.value]).toEqual(["128", "128"]);
+    expect(button("Delete point").disabled).toBe(false);
     expect(document.activeElement).toBe(point(1));
     key(point(1), "ArrowUp", true);
+    expect(button("Reset point").disabled).toBe(false);
     key(point(1), "ArrowLeft");
     expect([input.value, output.value]).toEqual(["127", "138"]);
     enter(input, "255");
@@ -278,6 +392,7 @@ describe("Curves editor", () => {
     point(1).focus();
     expect(key(point(1), "Backspace")).toBe(false);
     expect(actions.change).toHaveBeenLastCalledWith({});
+    expect(button("Reset all channels").disabled).toBe(true);
     actions.change.mockClear();
     expect(key(point(1), "Delete")).toBe(false);
     expect(actions.change).not.toHaveBeenCalled();
@@ -296,7 +411,10 @@ describe("Curves editor", () => {
     point(1).focus();
     key(point(1), "Delete");
     key(point(1), "ArrowUp");
-    button("Reset all").click();
+    expect(button("Delete point").disabled).toBe(true);
+    button("Delete point").click();
+    key(point(1), "Escape");
+    button("Reset all channels").click();
     pointer("pointerdown", 2, 2, point(2));
     pointer("pointermove", 30, 30);
     pointer("pointerup", 30, 30);
@@ -315,7 +433,8 @@ describe("Curves editor", () => {
 
   it("keeps typing through a redraw, but discards it if another edit replaces the curve before blur", () => {
     const original = {};
-    const { editor, output, actions } = setup(original);
+    const { editor, output, actions, button, point } = setup(original);
+    point(0).focus();
     output.focus();
     output.value = "80";
     output.dispatchEvent(new Event("input", { bubbles: true }));
@@ -333,10 +452,11 @@ describe("Curves editor", () => {
     output.dispatchEvent(new Event("blur"));
     expect(actions.change).not.toHaveBeenCalled();
     expect(must<HTMLInputElement>('[aria-label="Output"]').value).toBe("12");
+    expect(button("Reset point").disabled).toBe(false);
   });
 
   it("drops a pending drag or number when Undo replaces the curve", () => {
-    const { actions, editor, pointer, output } = setup();
+    const { actions, editor, pointer, output, point } = setup();
     pointer("pointerdown", 70, 90);
     editor.show(
       {
@@ -349,6 +469,8 @@ describe("Curves editor", () => {
     );
     pointer("pointermove", 120, 164);
     pointer("pointerup", 120, 164);
+    expect(output.value).toBe("");
+    point(0).focus();
     expect(output.value).toBe("15");
     output.focus();
     key(output, "ArrowUp");

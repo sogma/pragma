@@ -9,7 +9,7 @@ import {
   MAX_CURVE_POINTS,
   sampleCurve,
 } from "../../src/protocol/curves.ts";
-import { el } from "./dom.ts";
+import { el, iconButton } from "./dom.ts";
 import { createNumberBox } from "./numberBox.ts";
 import { createSegmented } from "./segmented.ts";
 
@@ -42,7 +42,7 @@ export function createCurvesEditor(options: {
   let editable = false;
   let curves: Curves = {};
   let channel: CurveChannel = "rgb";
-  let selected = 0;
+  let selected = -1;
   let typing = false;
   let draft: readonly CurvePoint[] | undefined;
   let drag: { id: number; dx: number; dy: number; previous: number; added: boolean; removing: boolean } | undefined;
@@ -62,7 +62,7 @@ export function createCurvesEditor(options: {
       if (channel === value) return;
       if (drag || draft) cancel();
       channel = value;
-      selected = 0;
+      selected = -1;
       draw();
     },
   );
@@ -70,6 +70,7 @@ export function createCurvesEditor(options: {
   const buttons = channels.element.querySelectorAll("button");
 
   const graph = el("div", "canvas-curves-graph");
+  graph.tabIndex = -1;
   graph.setAttribute("role", "group");
   const svg = document.createElementNS(SVG, "svg");
   svg.setAttribute("viewBox", "0 0 255 255");
@@ -83,12 +84,10 @@ export function createCurvesEditor(options: {
   const fields = el("div", "canvas-curves-fields");
   let input = coordinate("Input", 0);
   let output = coordinate("Output", 1);
-  const resets = el("div", "canvas-curves-resets");
-  const reset = el("button", "btn", "Reset channel");
-  const resetAll = el("button", "btn", "Reset all");
-  reset.type = resetAll.type = "button";
-  resets.append(reset, resetAll);
-  fields.append(input.element, output.element);
+  const reset = iconButton("canvas-slider-reset", "Reset all channels");
+  const glyph = el("span", "canvas-slider-reset-glyph");
+  reset.append(glyph);
+  fields.append(input.element, output.element, reset);
   fields.addEventListener(
     "input",
     () => {
@@ -96,7 +95,7 @@ export function createCurvesEditor(options: {
     },
     true,
   );
-  element.append(channels.element, graph, fields, resets);
+  element.append(channels.element, graph, fields);
 
   function withPoints(next: readonly CurvePoint[]): Curves {
     const result = { ...curves };
@@ -110,6 +109,17 @@ export function createCurvesEditor(options: {
     const min = selected ? list[selected - 1][0] + 1 : 0;
     const max = selected + 1 < list.length ? list[selected + 1][0] - 1 : 255;
     return list.with(selected, [clamp(x, min, max), clamp(y)]);
+  }
+
+  function resetLevel() {
+    if (selected < 0) return;
+    if (selected === 0) return 0;
+    return interior() ? points()[selected][0] : 255;
+  }
+
+  function deletesPoint() {
+    const point = points()[selected];
+    return interior() && point[0] === point[1];
   }
 
   function preview(next: readonly CurvePoint[]) {
@@ -128,11 +138,13 @@ export function createCurvesEditor(options: {
 
   function cancel() {
     typing = false;
+    const restoreFocus = drag && graph.contains(document.activeElement);
     if (drag) selected = drag.previous;
     drag = undefined;
     const pending = draft;
     draft = undefined;
     draw();
+    if (restoreFocus) focusPoint();
     if (pending) options.cancel();
   }
 
@@ -141,7 +153,7 @@ export function createCurvesEditor(options: {
       const [x, y] = points()[selected];
       return axis === 0 ? move(value, y) : move(x, value);
     };
-    const active = () => editable && (box === input || box === output);
+    const active = () => editable && selected >= 0 && (box === input || box === output);
     const box = createNumberBox({
       label,
       mark: { letter: label },
@@ -164,7 +176,7 @@ export function createCurvesEditor(options: {
   function handle(index: number) {
     const button = el("button", "canvas-curves-point");
     button.type = "button";
-    button.setAttribute("aria-keyshortcuts", "Enter Delete Backspace");
+    button.setAttribute("aria-keyshortcuts", "Enter Delete Backspace Escape");
     button.addEventListener("focus", () => {
       if (drag || selected === index) return;
       selected = index;
@@ -176,7 +188,7 @@ export function createCurvesEditor(options: {
 
   function draw() {
     const list = points();
-    selected = Math.min(selected, list.length - 1);
+    const point = list[selected];
     channels.select(channel);
     graph.dataset.channel = channel;
     graph.setAttribute("aria-label", `${channel.toUpperCase()} curve`);
@@ -195,17 +207,21 @@ export function createCurvesEditor(options: {
     });
     // A number box keeps the value its drag or arrow steps started from.
     if (!draft || drag) {
-      input.show(list[selected][0]);
-      output.show(list[selected][1]);
+      input.show(point?.[0]);
+      output.show(point?.[1]);
     }
-    input.setDisabled(!editable);
-    output.setDisabled(!editable);
+    input.setDisabled(!editable || !point);
+    output.setDisabled(!editable || !point);
     const changed = (key: CurveChannel) => !isDefaultCurve(curves[key] ?? IDENTITY_CURVE);
     CURVE_CHANNELS.forEach((key, i) => {
       buttons[i].classList.toggle("edited", changed(key));
     });
-    reset.disabled = !editable || !changed(channel);
-    resetAll.disabled = !editable || !CURVE_CHANNELS.some(changed);
+    const level = resetLevel();
+    const deleting = deletesPoint();
+    glyph.classList.toggle("delete-point", deleting);
+    reset.setAttribute("aria-label", deleting ? "Delete point" : point ? "Reset point" : "Reset all channels");
+    reset.disabled =
+      !editable || (point ? !deleting && point[0] === level && point[1] === level : !CURVE_CHANNELS.some(changed));
   }
 
   function inserted(point: CurvePoint) {
@@ -215,24 +231,54 @@ export function createCurvesEditor(options: {
   }
 
   function focusPoint() {
-    handles[selected].focus({ preventScroll: true });
+    (handles[selected] ?? graph).focus({ preventScroll: true });
   }
 
-  reset.addEventListener("click", () => commit(withPoints(IDENTITY_CURVE)));
-  resetAll.addEventListener("click", () => commit({}));
+  function removePoint() {
+    const next = withoutPoint();
+    selected = -1;
+    commit(withPoints(next));
+    focusPoint();
+  }
+
+  // Blurring a coordinate can switch Reset to Delete during the press.
+  // A double-click on Delete must also leave the other channels alone.
+  let pressedDelete = false;
+  reset.addEventListener("pointerdown", () => {
+    pressedDelete = deletesPoint();
+  });
+  reset.addEventListener("click", (event) => {
+    if (drag || (event.detail > 1 && selected < 0)) return;
+    const deleting = deletesPoint();
+    if (event.detail && deleting !== pressedDelete) return;
+    if (deleting) return removePoint();
+    const level = resetLevel();
+    commit(level === undefined ? {} : withPoints(points().with(selected, [level, level])));
+    focusPoint();
+  });
+
+  element.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || selected < 0 || event.isComposing) return;
+    // A number label can be mid-drag while the point still has focus.
+    // Its pending value needs the same selection through release.
+    if (draft && !drag) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (drag) return cancel();
+    selected = -1;
+    draw();
+    (reset.disabled ? graph : reset).focus({ preventScroll: true });
+  });
 
   graph.addEventListener("keydown", (event) => {
-    const step = event.shiftKey ? 10 : 1;
-    const [x, y] = points()[selected];
-    if (event.key === "Escape" && drag) {
-      cancel();
-      focusPoint();
-    } else if (event.key === "Delete" || event.key === "Backspace") {
-      if (editable && !drag && interior()) commit(withPoints(withoutPoint()));
+    if (event.key === "Delete" || event.key === "Backspace") {
+      if (editable && !drag && interior()) removePoint();
     } else if (event.key === "Enter" && !drag && canAdd() && !event.repeat) {
       commit(withPoints(inserted(newPoint(points()))));
       focusPoint();
-    } else if (editable && !drag && !event.metaKey && !event.ctrlKey && !event.altKey) {
+    } else if (editable && !drag && selected >= 0 && !event.metaKey && !event.ctrlKey && !event.altKey) {
+      const [x, y] = points()[selected];
+      const step = event.shiftKey ? 10 : 1;
       const dx = event.key === "ArrowRight" ? step : event.key === "ArrowLeft" ? -step : 0;
       const dy = event.key === "ArrowUp" ? step : event.key === "ArrowDown" ? -step : 0;
       if (!dx && !dy) return;
@@ -291,14 +337,11 @@ export function createCurvesEditor(options: {
       preview(move(x + drag.dx, y + drag.dy));
       return;
     }
-    if (removing && drag.added) {
-      cancel();
-      focusPoint();
-      return;
-    }
-    const next = removing ? withoutPoint() : move(x + drag.dx, y + drag.dy);
+    if (removing && drag.added) return cancel();
+    const { dx, dy } = drag;
     drag = undefined;
-    if (draft || removing) commit(withPoints(next));
+    if (removing) removePoint();
+    else if (draft) commit(withPoints(move(x + dx, y + dy)));
   }
   graph.addEventListener("pointermove", (event) => dragPoint(event, false));
   graph.addEventListener("pointerup", (event) => dragPoint(event, true));
@@ -312,6 +355,12 @@ export function createCurvesEditor(options: {
     element,
     show(next: Curves, canEdit: boolean) {
       const stale = (!canEdit || next !== curves) && (drag || draft || typing);
+      // Undo can put a different point at the selected index.
+      if ((curves[channel] ?? IDENTITY_CURVE).length !== (next[channel] ?? IDENTITY_CURVE).length) {
+        selected = -1;
+        if (drag) drag.previous = -1;
+        if (graph.contains(document.activeElement)) focusPoint();
+      }
       curves = next;
       editable = canEdit;
       if (!stale) return draw();
@@ -320,7 +369,7 @@ export function createCurvesEditor(options: {
       if (!drag) {
         input = coordinate("Input", 0);
         output = coordinate("Output", 1);
-        fields.replaceChildren(input.element, output.element);
+        fields.replaceChildren(input.element, output.element, reset);
       }
       cancel();
     },

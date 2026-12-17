@@ -941,7 +941,10 @@ test("keeps a LUT file's look on the layers beneath it as one is dragged", async
     .toEqual(INVERTED);
 });
 
-test("edits a Curves point live, drags it off the grid, undoes and resets the channel", async ({ page, request }) => {
+test("edits a Curves point live, drags it off the grid, undoes and resets a point or all channels", async ({
+  page,
+  request,
+}) => {
   const { root, canvasPath } = await made(request);
   await page.goto("/");
   await noteTabs(page);
@@ -991,7 +994,34 @@ test("edits a Curves point live, drags it off the grid, undoes and resets the ch
   await expect(points).toHaveCount(3);
   expectNear(await sample(await box.screenshot()), adjusted, "the restored point");
 
-  await editor.getByRole("button", { name: "Reset channel" }).click();
+  await points.nth(1).click();
+  const input = await editor.getByRole("textbox", { name: "Input" }).inputValue();
+  const reset = editor.getByRole("button", { name: "Reset point" });
+  const remove = editor.getByRole("button", { name: "Delete point" });
+  await output.fill(input);
+  await reset.click();
+  await expect(remove).toBeEnabled();
+  await expect(points).toHaveCount(3);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(output).toHaveValue("64");
+
+  await reset.click();
+  await expect(output).toHaveValue(input);
+  await expect.poll(text).toContain(`data-curves="r(0 0, ${input} ${input}, 255 255)"`);
+  expectNear(await sample(await box.screenshot()), DRAWN, "the point on the diagonal");
+  await remove.click();
+  await expect(points).toHaveCount(2);
+  await expect.poll(text).toContain('data-curves="rgb(0 0, 255 255)"');
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(points).toHaveCount(3);
+  await points.nth(1).click();
+  await expect(output).toHaveValue(input);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(output).toHaveValue("64");
+  await page.keyboard.press("Escape");
+  await expect(output).toBeDisabled();
+  await editor.getByRole("button", { name: "Reset all channels" }).click();
+  await expect(points).toHaveCount(2);
   await expect.poll(text).toContain('data-curves="rgb(0 0, 255 255)"');
   expectNear(await sample(await box.screenshot()), DRAWN, "the reset curve");
 });

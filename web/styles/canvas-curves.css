@@ -125,10 +125,13 @@
 
 .canvas-curves-point:hover::before,
 .canvas-curves-point[aria-pressed="true"]::before {
-  background: var(--curve-color);
   box-shadow:
     0 0 0 1px var(--bg-primary),
     0 0 0 2px var(--curve-color);
+}
+
+.canvas-curves-point[aria-pressed="true"]::before {
+  background: var(--curve-color);
 }
 
 /* The handle keeps keyboard focus so Escape can restore the drag. */
@@ -155,18 +158,27 @@
   cursor: default;
 }
 
-.canvas-curves-fields,
-.canvas-curves-resets {
+.canvas-curves-fields {
   display: flex;
+  align-items: center;
   gap: 6px;
 }
 
-.canvas-curves-fields .number-box,
-.canvas-curves-resets .btn {
-  flex: 1;
+.canvas-curves-fields .number-box {
+  flex: auto;
 }
 
-.canvas-curves-resets .btn {
-  padding-inline: 4px;
-  white-space: nowrap;
+.canvas-slider-reset-glyph.delete-point {
+  mask-image: var(--icon-trash);
+}
+
+@container (width < 218px) {
+  .canvas-curves-fields {
+    gap: 4px;
+  }
+
+  .canvas-curves-fields .number-box {
+    gap: 3px;
+    padding-right: 4px;
+  }
 }
