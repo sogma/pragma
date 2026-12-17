@@ -110,7 +110,7 @@ import { createSkillsSection } from "./view/sidebar/skills.ts";
 import { createSourceControlView, wireSourceControlPanel } from "./view/sidebar/sourceControl.ts";
 import { createSpaceView } from "./view/sidebar/space.ts";
 import { createTagsSection } from "./view/sidebar/tags.ts";
-import { createThreadsView } from "./view/sidebar/threads.ts";
+import { createThreadsView, THREADS_VIEW_ID } from "./view/sidebar/threads.ts";
 import { createWebsitesView } from "./view/sidebar/websites.ts";
 import { createSiteDialogs, siteSettingsApi } from "./view/sites.ts";
 import { createSpaceSwitcher } from "./view/spaceSwitcher.ts";
@@ -375,8 +375,9 @@ async function main(): Promise<void> {
       activePane: () => editorArea.focusedPane(),
     }),
   );
+  const showThreads = () => sidebarViews.activate(THREADS_VIEW_ID);
   // A getter: the chat panel is wired further down.
-  sidebarViews.register(createThreadsView({ chat: () => chat, contextMenu }));
+  sidebarViews.register(createThreadsView({ chat: () => chat, contextMenu, commands, show: showThreads }));
   sidebarViews.register(createSourceControlView(sourceControlContainer, () => void gitStatusStore.refresh()));
   sidebarViews.register(websitesView.view);
   sidebarViews.register(

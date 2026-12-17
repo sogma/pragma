@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ChatSummary } from "../../../../src/protocol/api.ts";
+import type { ChatSummary, SpaceTreeNode } from "../../../../src/protocol/api.ts";
+import { basenameOf } from "../../../../src/protocol/rootedPath.ts";
 import { CHAT_ROW_MENU, createChatList } from "../../../../web/services/chatList.ts";
+import { type CommandContext, createCommands } from "../../../../web/services/commands.ts";
 import type { RailStatus } from "../../../../web/services/sidebarViews.ts";
 import { createThreadsView } from "../../../../web/view/sidebar/threads.ts";
+import { listSpace, unlistSpace } from "../../support/spaceListing.ts";
 
 const HOUR = 60 * 60 * 1000;
 
@@ -15,12 +18,15 @@ function summary(id: string, title: string, scope: string, hoursAgo = 0): ChatSu
 function shown(chats: ChatSummary[]) {
   const list = createChatList();
   list.setChats(chats);
-  const chat = { open: vi.fn(async () => {}), start: vi.fn(), refresh: vi.fn() };
+  const chat = { open: vi.fn(async () => {}), start: vi.fn(), refresh: vi.fn(async () => {}) };
   const contextMenu = { open: vi.fn() };
-  const view = createThreadsView({ list, chat: () => chat, contextMenu });
+  const commands = createCommands();
+  // As the sidebar does: showing the view runs its onShow.
+  const show = vi.fn(() => view.onShow?.());
+  const view = createThreadsView({ list, chat: () => chat, contextMenu, commands, show });
   view.panel.hidden = false;
   document.body.replaceChildren(view.panel);
-  return { list, chat, contextMenu, view };
+  return { list, chat, contextMenu, commands, show, view };
 }
 
 afterEach(() => document.body.replaceChildren());
@@ -203,5 +209,71 @@ describe("the Threads view", () => {
     const { chat, view } = shown([]);
     view.onShow?.();
     expect(chat.refresh).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Show Threads, on a tree row", () => {
+  const context = { tab: { kind: "empty" }, pane: undefined } as unknown as CommandContext;
+  const target = (path: string, type: SpaceTreeNode["type"] = "directory") => ({
+    node: { name: basenameOf(path), path, type },
+  });
+  const header = (name: string) => group(name).querySelector(".threads-group-header") as HTMLElement;
+
+  afterEach(() => unlistSpace());
+
+  it("stands for a folder that opens a context with threads, and for its AGENTS.md, the space's included", async () => {
+    await listSpace({
+      files: ["AGENTS.md", "projects/a/AGENTS.md", "projects/a/notes.md", "projects/b/AGENTS.md"],
+      folders: ["projects", "projects/a", "projects/b", "notes"],
+      scopes: ["projects/a", "projects/b"],
+    });
+    const { commands } = shown([summary("a1", "Cold open", "projects/a"), summary("r1", "Tags", "")]);
+    const offered = (path: string, type?: SpaceTreeNode["type"]) =>
+      commands.isEnabled("threads.showContext", context, target(path, type));
+
+    expect(offered("projects/a")).toBe(true);
+    expect(offered("projects/a/AGENTS.md", "file")).toBe(true);
+    expect(offered("AGENTS.md", "file")).toBe(true);
+    // A file in a context, a folder that opens none, and a context with no
+    // thread yet.
+    expect(offered("projects/a/notes.md", "file")).toBe(false);
+    expect(offered("notes")).toBe(false);
+    expect(offered("projects/b")).toBe(false);
+    expect(commands.isEnabled("threads.showContext", context, { node: null })).toBe(false);
+  });
+
+  it("brings the view up on the context, unfolded and its header flashed once the read is in", async () => {
+    await listSpace({ files: [], folders: ["projects", "projects/a", "projects/b"], scopes: ["projects/a"] });
+    const { list, chat, commands, show } = shown([
+      summary("a1", "Cold open", "projects/a", 1),
+      summary("b1", "Post", "projects/b", 2),
+    ]);
+    toggle("a").click();
+    type("post");
+    let read = () => {};
+    chat.refresh.mockImplementation(() => new Promise<void>((resolve) => (read = resolve)));
+
+    const ran = commands.run("threads.showContext", context, target("projects/a"));
+    await vi.waitFor(() => expect(chat.refresh).toHaveBeenCalled());
+    expect(show).toHaveBeenCalledTimes(1);
+    expect(document.querySelector(".flash")).toBeNull();
+
+    // The read redraws every group: the flash lands on the header drawn after.
+    list.setChats([summary("a1", "Cold open", "projects/a", 1), summary("b1", "Post", "projects/b", 2)]);
+    read();
+    await ran;
+    expect(search().value).toBe("");
+    expect(toggle("a").getAttribute("aria-expanded")).toBe("true");
+    expect(header("a").classList.contains("flash")).toBe(true);
+    expect(header("b").classList.contains("flash")).toBe(false);
+  });
+
+  it("keeps a search that lists the context", async () => {
+    await listSpace({ files: [], folders: ["projects", "projects/a"], scopes: ["projects/a"] });
+    const { commands } = shown([summary("a1", "Cold open", "projects/a")]);
+    type("cold");
+    await commands.run("threads.showContext", context, target("projects/a"));
+    expect(search().value).toBe("cold");
+    expect(header("a").classList.contains("flash")).toBe(true);
   });
 });

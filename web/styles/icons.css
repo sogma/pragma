@@ -58,6 +58,8 @@
   /* New group in the Bookmarks view: the bookmark with a plus inside. */
   --icon-bookmark-plus: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M19 21 12 17 5 21V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2Z'/%3E%3Cpath d='M12 7v6M9 10h6'/%3E%3C/svg%3E");
   --icon-bookmark-minus: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M19 21 12 17 5 21V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2Z'/%3E%3Cpath d='M9 10h6'/%3E%3C/svg%3E");
+  /* The Threads rail button draws this shape inline. */
+  --icon-threads: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2z'/%3E%3Cpath d='M18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1'/%3E%3C/svg%3E");
   /* The Space rail button draws this mark inline. */
   --icon-space: url("/styles/space-icon.svg");
   /* A PDF is drawn as a page of text, the same glyph a Flow's Note node uses. */

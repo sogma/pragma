@@ -160,8 +160,8 @@ export interface Chat {
    * with none, where New thread starts one. Brings the assistant up. */
   start(scope?: string): void;
   /** Reads the space's chats again, for one kept by another window or the
-   * phone. */
-  refresh(): void;
+   * phone. Settles once the list has them, or the read failed. */
+  refresh(): Promise<void>;
 }
 
 // One chat of a scope. A turn keeps the chat it was sent from: its reply,
@@ -1140,6 +1140,8 @@ export function wireChat(deps: ChatDeps): Chat {
       bringUp();
       start(scope);
     },
-    refresh: () => void readChats(),
+    refresh: async () => {
+      await readChats();
+    },
   };
 }

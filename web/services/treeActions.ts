@@ -968,6 +968,7 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
     ...revealItems("folder-bookmark", isFolderRow),
     // A context is set in its AGENTS.md, so the row wears that file's mark.
     { command: "tree.context", group: "folder", className: SLOT_SIZED, entryIcon: { glyph: "scope" } },
+    { command: "threads.showContext", group: "folder", glyph: "var(--icon-threads)" },
     {
       command: "search.inFolder",
       group: "folder",

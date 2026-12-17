@@ -7,10 +7,15 @@
 // Which contexts are folded and which show all their threads is this
 // session's alone.
 import type { ChatSummary } from "../../../src/protocol/api.ts";
+import { dirnameOf } from "../../../src/protocol/rootedPath.ts";
+import { isAgentsFile } from "../../../src/protocol/scopes.ts";
+import type { SpaceTreeNode } from "../../core/apiClient.ts";
 import { pathTitle } from "../../core/paths.ts";
+import { scopeOfEntry } from "../../core/spaceTree.ts";
 import { shortWhen } from "../../lib/dateText.ts";
 import { buildSpinner, countText, createEntryIcon, el, iconButton } from "../../lib/dom.ts";
 import { Emitter } from "../../lib/emitter.ts";
+import { flash } from "../../lib/flash.ts";
 import { createSectionAction } from "../../lib/sectionStack.ts";
 import {
   CHAT_ROW_MENU,
@@ -21,6 +26,7 @@ import {
   contextNames,
   scopeIconAt,
 } from "../../services/chatList.ts";
+import type { CommandRegistry } from "../../services/commands.ts";
 import type { ContextMenuService } from "../../services/menus.ts";
 import type { RailStatus, SidebarView } from "../../services/sidebarViews.ts";
 import type { Chat } from "../chat.ts";
@@ -39,6 +45,9 @@ export interface ThreadsViewDeps {
   // A getter: the chat panel is wired after the sidebar's views register.
   chat(): Pick<Chat, "open" | "start" | "refresh">;
   contextMenu: Pick<ContextMenuService, "open">;
+  commands: Pick<CommandRegistry, "register">;
+  // Brings the view up, the sidebar with it.
+  show(): void;
   // The app's own, unless a test hands in another.
   list?: Pick<ChatList, "get" | "subscribe">;
 }
@@ -86,8 +95,9 @@ export function createThreadsView(deps: ThreadsViewDeps): SidebarView {
   const showingAll = new Set<string>();
   const status = new Emitter<RailStatus>({});
   let scopes: string[] = [];
-  // Each drawn context's fold, by scope, for Collapse All.
-  const folds = new Map<string, (open: boolean) => void>();
+  // Each drawn context, by scope: Collapse All folds them, Show Threads
+  // brings one into view.
+  const drawn = new Map<string, { group: HTMLElement; header: HTMLElement; fold: (open: boolean) => void }>();
 
   function render(): void {
     const state = known.get();
@@ -96,7 +106,7 @@ export function createThreadsView(deps: ThreadsViewDeps): SidebarView {
     scopes = [...new Set(rows.map((row) => row.scope))];
     const names = contextNames(scopes);
     const typed = search.value.trim().toLowerCase();
-    folds.clear();
+    drawn.clear();
     const groups = scopes.flatMap((scope) => {
       const name = names.get(scope) ?? "";
       const named = name.toLowerCase().includes(typed);
@@ -171,7 +181,7 @@ export function createThreadsView(deps: ThreadsViewDeps): SidebarView {
       body.inert = !opening;
       collapse.disabled = allFolded();
     };
-    folds.set(scope, fold);
+    drawn.set(scope, { group, header, fold });
     // Anywhere on the header but its actions folds or unfolds the context.
     header.addEventListener("click", (event) => {
       if (searching || groupActions.contains(event.target as Node)) return;
@@ -247,7 +257,7 @@ export function createThreadsView(deps: ThreadsViewDeps): SidebarView {
   newThread.addEventListener("click", () => deps.chat().start());
   collapse.addEventListener("click", () => {
     for (const scope of scopes) folded.add(scope);
-    for (const fold of folds.values()) fold(false);
+    for (const { fold } of drawn.values()) fold(false);
   });
   search.addEventListener("input", render);
   search.addEventListener("keydown", (event) => {
@@ -258,13 +268,56 @@ export function createThreadsView(deps: ThreadsViewDeps): SidebarView {
   });
   known.subscribe(render);
 
+  // The view brought up on a context: its group unfolded, scrolled into view
+  // whole, since its header sticks, and the header flashed; the search is
+  // cleared if it hid the context. The read that showing the view starts
+  // redraws every group, so the flash waits for it, or would go with the
+  // header.
+  let shown: Promise<void> = Promise.resolve();
+  async function showContext(scope: string): Promise<void> {
+    deps.show();
+    await shown;
+    folded.delete(scope);
+    render();
+    if (!drawn.has(scope) && search.value !== "") {
+      search.value = "";
+      render();
+    }
+    const context = drawn.get(scope);
+    if (!context) return;
+    context.group.scrollIntoView?.({ block: "nearest" });
+    flash(context.header);
+  }
+
+  // A tree row stands for a context when it is a folder that opens one, or
+  // that folder's AGENTS.md: the space's own, at the top, stands for the
+  // space's. Only a context with threads offers them.
+  const contextOf = (arg: unknown): string | undefined => {
+    const node = (arg as { node?: SpaceTreeNode | null } | undefined)?.node;
+    if (!node) return undefined;
+    const folder = node.type === "directory" ? node.path : isAgentsFile(node.path) ? dirnameOf(node.path) : undefined;
+    if (folder === undefined || scopeOfEntry(folder) !== folder) return undefined;
+    return rowsOf(known.get()).some((row) => row.scope === folder) ? folder : undefined;
+  };
+  deps.commands.register({
+    id: "threads.showContext",
+    label: "Show Threads",
+    when: (_, arg) => contextOf(arg) !== undefined,
+    run: async (_, arg) => {
+      const scope = contextOf(arg);
+      if (scope !== undefined) await showContext(scope);
+    },
+  });
+
   return {
     id: THREADS_VIEW_ID,
     label: "Threads",
     icon: ICON,
     panel,
     status,
-    onShow: () => deps.chat().refresh(),
+    onShow: () => {
+      shown = deps.chat().refresh();
+    },
   };
 }
 
