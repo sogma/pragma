@@ -42,7 +42,7 @@ function buildToolbar() {
   const end = document.createElement("div");
   end.className = "editor-toolbar-end";
   const box = document.createElement("div");
-  box.className = "floating-toolbar editor-toolbar-box";
+  box.className = "floating-toolbar editor-toolbar-box fades-when-away";
   const below = document.createElement("div");
   below.className = "editor-toolbar-below";
 

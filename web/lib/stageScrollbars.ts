@@ -74,7 +74,7 @@ export function createStageScrollbars(setup: StageScrollbarsSetup): StageScrollb
 
   const bars = (["x", "y"] as const).map((axis) => {
     const horizontal = axis === "x";
-    const element = el("div", `stage-scrollbar stage-scrollbar-${axis}`);
+    const element = el("div", `stage-scrollbar stage-scrollbar-${axis} fades-when-away`);
     const thumb = el("div", "stage-scrollbar-thumb");
     element.append(thumb);
     // The range a thumb drag started on, in the view's own units: measured

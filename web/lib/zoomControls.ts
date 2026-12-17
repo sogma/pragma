@@ -45,7 +45,7 @@ const HUNDRED = "Zoom to 100%";
 
 export function createZoomControls(range: ZoomRange): ZoomControls {
   let actions: ZoomActions | undefined;
-  const element = el("div", "zoom-controls floating-toolbar");
+  const element = el("div", "zoom-controls floating-toolbar fades-when-away");
   const field = createSliderField({
     label: "Zoom",
     min: range.min * 100,

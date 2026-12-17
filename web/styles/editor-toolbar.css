@@ -25,6 +25,19 @@
   background: var(--border-color);
 }
 
+/* A group's floating controls while the pointer is away from it
+   (lib/awayFade.ts): faded, never hidden, so a screen reader still finds
+   them and a keyboard focus in one brings it back. They leave slowly and
+   return at once. */
+.fades-when-away {
+  transition: opacity 100ms ease-out;
+}
+
+.editor-group.pointer-away .fades-when-away:not(:has(:focus-visible)) {
+  opacity: 0;
+  transition-duration: 300ms;
+}
+
 /* The mounted pane's own controls sit in the toolbar's row as if they were
    its own items, and an empty slot takes no gap. */
 .editor-toolbar-pane {

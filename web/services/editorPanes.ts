@@ -165,6 +165,9 @@ export interface PaneChrome {
   readingView: boolean;
   statusbar: boolean;
   actions: readonly PaneAction[];
+  // The group's floating controls fade while the pointer is away from it
+  // (lib/awayFade.ts), for a pane whose content is seen whole.
+  fadeAway?: boolean;
 }
 
 export type PaneAction =

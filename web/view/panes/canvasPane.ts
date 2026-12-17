@@ -458,7 +458,7 @@ export function isCanvasPane(pane: EditorPane | undefined): pane is CanvasPane {
   return pane?.kind === "canvas";
 }
 
-const CHROME = { toolbar: true, readingView: false, statusbar: true, actions: [] } as const;
+const CHROME = { toolbar: true, readingView: false, statusbar: true, actions: [], fadeAway: true } as const;
 
 export interface CanvasPaneWiring {
   keybindings: Pick<KeybindingRegistry, "register">;

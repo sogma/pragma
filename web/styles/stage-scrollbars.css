@@ -2,16 +2,23 @@
    every other scrollbar (scrollbars.css): 8px, faint at rest, full while the
    pointer is over the view. The fade comes from the view's own hover, so
    both the bar and the thumb inherit it rather than taking their own; a
-   transition of their own would lag behind the view's at every frame. */
+   transition of it on their own would lag behind the view's at every frame. */
 .stage-scrollbar,
 .stage-scrollbar-thumb {
   --scrollbar-thumb-mix: inherit;
+}
+
+.stage-scrollbar-thumb {
   transition: none;
 }
 
+/* A bar transitions its opacity alone, for the fade it shares with the
+   pane's other controls (awayFade.ts). Not `transition: none`, which would
+   snap that fade. */
 .stage-scrollbar {
   position: absolute;
   z-index: var(--z-pane-toolbar);
+  transition-property: opacity;
 }
 
 /* Hidden by visibility, not `hidden`: a bar keeps its size while out of

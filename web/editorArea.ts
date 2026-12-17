@@ -36,6 +36,7 @@ import { PREVIEW_PAGE_MENU } from "./filePreview.ts";
 import { registerFlowKeys } from "./flow/flowKeys.ts";
 import type { FlowView } from "./flow/xyflowAdapter.ts";
 import { GRAPH_NODE_MENU } from "./graph/graphView.ts";
+import { type AwayFade, createAwayFade } from "./lib/awayFade.ts";
 import { copyPathItem } from "./lib/copyPath.ts";
 import { ROW_MENU } from "./lib/dataGrid.ts";
 import { DisposableStore, listen } from "./lib/disposable.ts";
@@ -212,6 +213,7 @@ interface GroupParts {
   readonly view: EditorGroupView;
   readonly chrome: EditorChrome;
   readonly statusbar: Statusbar;
+  readonly fade: AwayFade;
   readonly store: DisposableStore;
   // The strip as the tab drag sees it.
   readonly dragStrip: TabDragStrip;
@@ -522,6 +524,7 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
     const store = new DisposableStore();
     store.add(() => resizes.unobserve(element));
     store.add(statusbar);
+    const fade = store.add(createAwayFade(element));
     store.add(deps.notices.subscribe(statusbar.renderNotices));
     for (const target of [element, view.strip]) {
       store.add(listen(target, "pointerdown", () => tabs.focusGroup(group.id), { capture: true }));
@@ -533,7 +536,7 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
       indexOf: (pill) => view.indexOf(pill),
       settle: () => view.settle(),
     };
-    return { element, host, view, chrome, statusbar, store, dragStrip, stripShows: undefined };
+    return { element, host, view, chrome, statusbar, fade, store, dragStrip, stripShows: undefined };
   }
 
   function partsFor(group: EditorGroup): GroupParts {
@@ -1219,6 +1222,7 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
     record.chrome.activate(tab);
     record.statusbar.setDeclared(declaresStatusbar(tab));
     record.statusbar.clearWordCount();
+    record.fade.enable(panes.get(tab.kind)?.chrome.fadeAway ?? false);
     placeIndicators();
   });
   tabs.onGroupClosed(dropGroup);
