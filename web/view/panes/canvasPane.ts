@@ -266,6 +266,8 @@ const ALIGN_CHOICES: SegmentedOption<TextAlign>[] = [
 ];
 const MAX_TEXT_SIZE = 4000;
 const MAX_LINE_HEIGHT = 10;
+const SIZE_PRESETS = [8, 10, 12, 14, 18, 24, 30, 36, 48, 60, 72, 96, 120, 144, 200];
+const LINE_HEIGHT_PRESETS = [1, 1.1, 1.2, 1.25, 1.3, 1.4, 1.5, 1.75, 2];
 const TRACKING_PRESETS = [-100, -75, -50, -25, -10, -5, 0, 5, 10, 25, 50, 75, 100, 200];
 
 const pathKey = (at: LayerPath) => at.join(".");
@@ -3215,11 +3217,10 @@ export function createCanvasPane(
     at: LayerPath;
     nodes: HTMLElement[];
     show(layer: CanvasTextLayer): void;
-    dispose(): void;
   }
   // A text layer's settings, built once while it stays selected and set anew
-  // after each change, so a field keeps its focus, its typing and an open
-  // slider as an edit redraws.
+  // after each change, so a field keeps its focus and its typing as an edit
+  // redraws.
   let textPanel: TextPanel | undefined;
 
   function textSettings(
@@ -3279,26 +3280,10 @@ export function createCanvasPane(
     font.append(fontButton, align.element, color);
     const warning = el("div", "canvas-text-warning");
 
-    // A slider's sizes run on a log scale; a layer keeps whole pixels.
-    const size = createSliderField({
-      label: "Size",
-      min: 1,
-      max: MAX_TEXT_SIZE,
-      logarithmic: true,
-      reset: defaults.size,
-      unit: " px",
-      mark: { glyph: "var(--icon-text-size)" },
-      look: "boxed",
-    });
-    size.connect({
-      preview: (next) => preview({ size: Math.round(next) }),
-      change: (next) => changeLayer(at, { size: Math.round(next) }),
-      cancel: () => drawStage(),
-    });
     const number = (
       label: string,
       mark: NumberBoxOptions["mark"],
-      range: Pick<NumberBoxOptions, "min" | "max" | "step" | "empty" | "emptyStart" | "presets">,
+      range: Pick<NumberBoxOptions, "min" | "max" | "step" | "empty" | "emptyStart" | "unit" | "presets">,
       set: (value: number | undefined) => LayerChange,
     ) =>
       createNumberBox({
@@ -3310,17 +3295,24 @@ export function createCanvasPane(
         cancel: () => drawStage(),
       });
     const whole = { min: -Number.MAX_SAFE_INTEGER, max: Number.MAX_SAFE_INTEGER, step: 1 };
+    const presets = (values: readonly number[], align?: "end") => ({ values, menus: deps.contextMenu, align });
+    const size = number(
+      "Size",
+      { glyph: "var(--icon-text-size)" },
+      { min: 1, max: MAX_TEXT_SIZE, step: 1, unit: " px", presets: presets(SIZE_PRESETS) },
+      (next) => (next === undefined ? {} : { size: next }),
+    );
     const lineHeight = number(
       "Line height",
       { glyph: "var(--icon-line-height)" },
-      { min: 0.5, max: MAX_LINE_HEIGHT, step: 0.05 },
+      { min: 0.5, max: MAX_LINE_HEIGHT, step: 0.05, presets: presets(LINE_HEIGHT_PRESETS) },
       (next) => (next === undefined ? {} : { lineHeight: next }),
     );
     // In thousandths of an em, 0 left out of the file.
     const tracking = number(
       "Tracking",
       { glyph: "var(--icon-tracking)" },
-      { ...limits.tracking, step: 1, presets: { values: TRACKING_PRESETS, menus: deps.contextMenu } },
+      { ...limits.tracking, step: 1, presets: presets(TRACKING_PRESETS, "end") },
       (next) => ({ tracking: next || undefined }),
     );
     const x = number("X", { letter: "X" }, whole, (next) => (next === undefined ? {} : { x: next }));
@@ -3361,9 +3353,8 @@ export function createCanvasPane(
         color.disabled = disabled;
         rotation.show(layer);
         warning.replaceChildren(...fontWarning(at, layer));
-        size.show(layer.size);
-        size.setDisabled(disabled);
         for (const [box, value] of [
+          [size, layer.size],
           [lineHeight, layer.lineHeight],
           [tracking, layer.tracking ?? 0],
           [x, layer.x],
@@ -3378,7 +3369,6 @@ export function createCanvasPane(
         if (document.activeElement !== text) text.value = layer.text;
         text.disabled = disabled;
       },
-      dispose: () => size.dispose(),
     };
   }
 
@@ -3395,7 +3385,6 @@ export function createCanvasPane(
     removeEffectButton.hidden = !effect;
     removeEffectButton.disabled = !canEdit();
     if (textPanel && (showingCanvas || effect || layer?.kind !== "text" || !samePath(textPanel.at, selected))) {
-      textPanel.dispose();
       textPanel = undefined;
     }
     if (effectPanel && (!effect || !samePath(effectPanel.at, selected))) {
@@ -3919,7 +3908,6 @@ export function createCanvasPane(
       zoom.dispose();
       scrollbars.dispose();
       opacityField.dispose();
-      textPanel?.dispose();
       effectPanel?.fields.dispose();
       window.clearTimeout(rescaling);
       lutStage.dispose();

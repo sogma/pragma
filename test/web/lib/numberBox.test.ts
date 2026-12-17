@@ -174,7 +174,7 @@ describe("createNumberBox", () => {
     expect(chevron.getAttribute("aria-label")).toBe("Show size presets");
     chevron.click();
     const [opened] = menus.open.mock.calls[0];
-    expect(opened.anchor).toBe(chevron);
+    expect(opened.anchor).toBe(field.element);
     expect(opened.picker).toBe(true);
     const items = opened.items as { label: string; checked(): boolean; run(): void }[];
     expect(items.map((item) => item.label)).toEqual(["-50", "0", "50"]);
@@ -186,8 +186,26 @@ describe("createNumberBox", () => {
     menus.isOpen.mockReturnValue(true);
     chevron.click();
     expect(menus.close).toHaveBeenCalled();
+    field.element.focus();
+    expect(document.activeElement).toBe(field.element.querySelector("input"));
     field.setDisabled(true);
     expect(chevron.disabled).toBe(true);
+  });
+
+  it("shows its unit after the number and in its presets, and reads a number typed with it or without", () => {
+    const menus = { open: vi.fn(), close: vi.fn(), isOpen: vi.fn(() => false) };
+    const { field, input, actions } = box({ unit: " px", presets: { values: [12, 48], menus } });
+    expect(input.value).toBe("40 px");
+    type(input, "64 px");
+    key(input, "Enter");
+    expect(actions.change).toHaveBeenLastCalledWith(64);
+    type(input, " 72 ");
+    key(input, "Enter");
+    expect(actions.change).toHaveBeenLastCalledWith(72);
+    key(input, "ArrowUp");
+    expect(input.value).toBe("41 px");
+    field.element.querySelector<HTMLButtonElement>(".number-box-chevron")?.click();
+    expect(menus.open.mock.calls[0][0].items.map((item: { label: string }) => item.label)).toEqual(["12 px", "48 px"]);
   });
 
   it("has no chevron without presets", () => {

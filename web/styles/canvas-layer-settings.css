@@ -61,10 +61,11 @@
   grid-template-columns: minmax(0, 1fr) auto auto;
 }
 
-/* Size and tracking hold a chevron beside their numbers, Size's "4000 px"
-   the longest; line height and Y run short. */
+/* Each of the first row's boxes holds a chevron, so at the panel's default
+   width the columns fit Size's "999 px", line height's "1.75" and
+   tracking's "-100" between label and chevron. */
 .canvas-text-fields {
-  grid-template-columns: minmax(0, 5fr) minmax(0, 3fr) minmax(0, 4fr);
+  grid-template-columns: minmax(0, 14fr) minmax(0, 11fr) minmax(0, 11fr);
 }
 
 .canvas-text-swatch {
@@ -86,18 +87,6 @@
 /* The track takes the row's height, not its own 28px. */
 .canvas-text-font .segmented-option {
   height: auto;
-}
-
-/* Size fills its column, and its slider opens rightward: from the
-   column's end it would run out past the panel's left edge. */
-.canvas-text-fields .slider-field-input {
-  flex: 1;
-  width: 0;
-}
-
-.canvas-text-fields .slider-field-popover {
-  right: auto;
-  left: -1px;
 }
 
 /* A font's warning lies in the settings' column as if it had no box. */

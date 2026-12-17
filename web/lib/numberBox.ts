@@ -1,5 +1,5 @@
 // A number in a box that carries its own label (fieldMark.ts): a canvas text
-// layer's line height, tracking, X and box width.
+// layer's size, line height, tracking, X and box width.
 //
 // Typing, the arrow keys and a drag of the label all draw as they go and keep
 // nothing until the number is applied, so each is one edit.
@@ -24,8 +24,11 @@ export interface NumberBoxOptions {
   empty?: string;
   /** The number a drag or an arrow starts from while the field is empty. */
   emptyStart?(): number | undefined;
-  /** Numbers listed under a chevron at the box's end, a pick kept at once. */
-  presets?: { values: readonly number[]; menus: PickerMenus };
+  /** Shown after the number, as " px"; a number typed without it is read alike. */
+  unit?: string;
+  /** Numbers listed under a chevron at the box's end, a pick kept at once;
+   * "end" for a box at the end of its row, so the list's right edge meets it. */
+  presets?: { values: readonly number[]; menus: PickerMenus; align?: "start" | "end" };
   /** Draw this number, keep nothing. */
   preview(value: number): void;
   /** Keep this number. */
@@ -43,10 +46,11 @@ export interface NumberBox {
 }
 
 export function createNumberBox(options: NumberBoxOptions): NumberBox {
-  const { label, min, max, step, empty } = options;
+  const { label, min, max, step, empty, unit = "" } = options;
   const decimals = options.decimals ?? (String(step).split(".")[1] ?? "").length;
   const round = (n: number) => Number(Math.min(max, Math.max(min, n)).toFixed(decimals));
-  const text = (n: number | undefined) => (n === undefined ? "" : String(n));
+  const text = (n: number | undefined) => (n === undefined ? "" : `${n}${unit}`);
+  const suffix = unit.trim();
   let value: number | undefined;
   // Set while the field shows a number other than the value: typed, stepped
   // or dragged to, and not yet applied.
@@ -63,7 +67,8 @@ export function createNumberBox(options: NumberBoxOptions): NumberBox {
   // The number the field reads, held to the ends; null while empty and an
   // empty field is allowed; undefined while it isn't a number.
   function read(): number | null | undefined {
-    const typed = input.value.trim();
+    const written = input.value.trim();
+    const typed = suffix && written.endsWith(suffix) ? written.slice(0, -suffix.length).trim() : written;
     if (typed === "") return empty === undefined ? undefined : null;
     const n = Number(typed);
     return Number.isFinite(n) ? round(n) : undefined;
@@ -115,13 +120,16 @@ export function createNumberBox(options: NumberBoxOptions): NumberBox {
   const chevron = options.presets && presetChevron(options.presets);
   if (chevron) element.append(chevron);
 
-  function presetChevron({ values, menus }: NonNullable<NumberBoxOptions["presets"]>): HTMLButtonElement {
+  // The list hangs from the whole box, as a select's does, so the box takes
+  // the focus the menu hands back as it closes and gives it to the number.
+  function presetChevron({ values, menus, align }: NonNullable<NumberBoxOptions["presets"]>): HTMLButtonElement {
     const button = el("button", "number-box-chevron");
     button.type = "button";
     button.setAttribute("aria-label", `Show ${label.toLowerCase()} presets`);
     button.setAttribute("aria-haspopup", "true");
-    button.setAttribute("aria-expanded", "false");
     button.append(el("span", "picker-chevron"));
+    element.tabIndex = -1;
+    element.addEventListener("focus", () => input.focus());
     const items = () =>
       values.map(
         (n): MenuItem => ({
@@ -134,7 +142,7 @@ export function createNumberBox(options: NumberBoxOptions): NumberBox {
           },
         }),
       );
-    button.addEventListener("click", () => togglePickerMenu(menus, button, { items, ariaLabel: label, align: "end" }));
+    button.addEventListener("click", () => togglePickerMenu(menus, element, { items, ariaLabel: label, align }));
     return button;
   }
 

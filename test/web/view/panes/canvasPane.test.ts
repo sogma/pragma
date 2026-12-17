@@ -1650,6 +1650,7 @@ describe("text layers", () => {
   interface Row {
     label: string;
     run(): void;
+    checked?(): boolean;
   }
   const lastMenu = (deps: { contextMenu: { open: Mock } }): Row[] => deps.contextMenu.open.mock.calls.at(-1)?.[0].items;
 
@@ -1819,10 +1820,9 @@ describe("text layers", () => {
       ["Font: DINish", "Align", "Left", "Center", "Right", "Text color: #112233"],
       [
         "Size",
-        "Show the size slider",
-        "Size",
-        "Reset size to 48 px",
+        "Show size presets",
         "Line height",
+        "Show line height presets",
         "Tracking",
         "Show tracking presets",
         "X",
@@ -1888,8 +1888,8 @@ describe("text layers", () => {
     expect(saved()).toContain('data-color="#112233"');
   });
 
-  it("keeps its fields, their focus and the open size slider as a change redraws them", async () => {
-    const { open, pane, saved } = setup(withSale(), BOTH);
+  it("keeps its fields and their focus as a change redraws them", async () => {
+    const { open, pane, deps, saved } = setup(withSale(), BOTH);
     await open();
     const x = control<HTMLInputElement>(pane, "X");
     x.focus();
@@ -1897,16 +1897,32 @@ describe("text layers", () => {
     expect(saved()).toContain('data-x="30"');
     expect([control(pane, "X"), document.activeElement]).toEqual([x, x]);
 
-    const chevron = control<HTMLButtonElement>(pane, "Show the size slider");
+    const size = control<HTMLInputElement>(pane, "Size");
+    const chevron = control<HTMLButtonElement>(pane, "Show size presets");
     chevron.click();
-    const slider = chevron.parentElement?.querySelector<HTMLInputElement>(".slider-field-slider");
-    if (!slider) throw new Error("no Size slider");
-    slider.value = slider.max;
-    slider.dispatchEvent(new Event("input"));
-    slider.dispatchEvent(new Event("change"));
-    expect(saved()).toContain('data-size="4000"');
-    expect([control(pane, "Show the size slider"), chevron.getAttribute("aria-expanded")]).toEqual([chevron, "true"]);
-    expect(control<HTMLInputElement>(pane, "Size").value).toBe("4000 px");
+    lastMenu(deps)
+      .find((item) => item.label === "72 px")
+      ?.run();
+    expect(saved()).toContain('data-size="72"');
+    expect([control(pane, "Size"), control(pane, "Show size presets")]).toEqual([size, chevron]);
+    expect(size.value).toBe("72 px");
+  });
+
+  it("lists common sizes and line heights under their chevrons, the shown one checked", async () => {
+    const { open, pane, deps, saved } = setup(withSale(), BOTH);
+    await open();
+    control<HTMLButtonElement>(pane, "Show size presets").click();
+    expect(lastMenu(deps).map((item) => item.label)).toEqual(
+      [8, 10, 12, 14, 18, 24, 30, 36, 48, 60, 72, 96, 120, 144, 200].map((n) => `${n} px`),
+    );
+    control<HTMLButtonElement>(pane, "Show line height presets").click();
+    const heights = lastMenu(deps);
+    expect(heights.map((item) => item.label)).toEqual(["1", "1.1", "1.2", "1.25", "1.3", "1.4", "1.5", "1.75", "2"]);
+    expect(heights.filter((item) => item.checked?.()).map((item) => item.label)).toEqual(["1.2"]);
+    heights.find((item) => item.label === "1.5")?.run();
+    expect(saved()).toContain('data-line-height="1.5"');
+    enter(control<HTMLInputElement>(pane, "Size"), "64 px");
+    expect(saved()).toContain('data-size="64"');
   });
 
   it("offers a font file, the default font and the installed families, and saves the one picked", async () => {

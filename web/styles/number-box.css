@@ -13,6 +13,11 @@
   border-color: var(--border-focus);
 }
 
+/* Focus the box holds passes to its number at once; it draws no ring. */
+.number-box:focus {
+  outline: none;
+}
+
 /* No width of its own, so a box in an auto grid column or a row of boxes
    sizes by its label and the space it is given, never by the input's
    default 20 characters. */
@@ -38,8 +43,8 @@
   color: var(--text-muted);
 }
 
-/* Opens the presets. It reaches over the box's padding to its border, so
-   the menu, hung from its end, lines up with the box. */
+/* Opens the presets, its target reaching over the box's padding to its
+   border. */
 .number-box-chevron {
   display: grid;
   place-items: center;
