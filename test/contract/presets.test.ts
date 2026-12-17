@@ -123,7 +123,7 @@ describe("API contract — presets", () => {
     const { sizes } = (await res.json()) as PragmaSizesResponse;
     expect(sizes.map((entry) => entry.name)).toEqual(["Broadcast and film.table.html", "Social media.table.html"]);
     const groups = sizes.flatMap((entry) => (entry.kind === "table" ? entry.groups.map((group) => group.name) : []));
-    expect(groups).toEqual(["HD", "UHD", "DCI", "Vertical video", "Feed posts", "Video", "Banners"]);
+    expect(groups).toEqual(["HD", "UHD", "DCI", "Feed posts", "Video", "Banners"]);
     expect((await fetch(`${testServer.baseUrl}/api/sizes`, { method: "POST" })).status).toBe(405);
   });
 
