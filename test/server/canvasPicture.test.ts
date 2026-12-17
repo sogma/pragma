@@ -349,6 +349,66 @@ describe("a canvas's LUT layers", () => {
   });
 });
 
+describe("a layer's own adjustments", () => {
+  // A 2-point cube that inverts, red running fastest, then green, then blue.
+  const INVERT = ["LUT_3D_SIZE 2", "1 1 1", "0 1 1", "1 0 1", "0 0 1", "1 1 0", "0 1 0", "1 0 0", "0 0 0"].join("\n");
+
+  it("changes the layer alone, in order, a LUT file found from the canvas's folder and read as the layer's", async () => {
+    await put("art/red.png", await solid("#ff0000", 1, 1));
+    await put("looks/film.cube", INVERT);
+    const graded = layer("../art/red.png", {
+      name: "Red",
+      adjustments: [
+        { filter: "grayscale", amount: 100, hidden: true },
+        { filter: "lut", lut: "../looks/film.cube" },
+      ],
+    });
+    const { found, data } = await pixel("projects/poster.canvas.html", [graded]);
+    expect(found.luts.map(({ lut, file }) => [lut, file?.filePath])).toEqual([
+      ["../looks/film.cube", path.join(root, "looks", "film.cube")],
+    ]);
+    expect(canvasLayerReads(root, found).map((read) => [read.name, read.path])).toEqual([
+      ["Red", "space:art/red.png"],
+      ["Red", "space:looks/film.cube"],
+    ]);
+    expect(data).toEqual([0, 255, 255, 255]);
+    const ordered = await pixel("projects/poster.canvas.html", [
+      {
+        ...graded,
+        adjustments: [
+          { filter: "lut", lut: "../looks/film.cube" },
+          { filter: "lut", lut: "panchromatic" },
+        ],
+      },
+    ]);
+    expect(ordered.data).toEqual([201, 201, 201, 255]);
+  });
+
+  it("leaves what lies beneath alone, and changes nothing for a hidden one or a LUT file that isn't there", async () => {
+    await put("art/red.png", await solid("#ff0000", 1, 1));
+    await put("art/blue.png", await solid("#0000ff", 1, 1));
+    const over = layer("art/red.png", { opacity: 0.5, adjustments: [{ filter: "invert", amount: 100 }] });
+    expect((await pixel("poster.canvas.html", [over, layer("art/blue.png")])).data).toEqual([0, 128, 255, 255]);
+    for (const look of [
+      { filter: "invert", amount: 100, hidden: true },
+      { filter: "lut", lut: "gone.cube" },
+    ] as const) {
+      const { found, data } = await pixel("poster.canvas.html", [layer("art/red.png", { adjustments: [look] })]);
+      expect(data).toEqual([255, 0, 0, 255]);
+      expect(canvasLayerReads(root, found)).toHaveLength(1);
+    }
+  });
+
+  it("keeps a layer's adjustments separate from a picture cached by a reader that omits them", async () => {
+    const name = "poster.canvas.html";
+    const file = await canvasAt(name, [layer("art.png", { adjustments: [{ filter: "sepia", amount: 50 }] })]);
+    const found = await findCanvas(root, name, file);
+    if (!found) throw new Error("no canvas");
+    const omitted = createHash("sha256").update(readFileSync(file)).digest("hex").slice(0, 32);
+    expect(found.version).not.toBe(omitted);
+  });
+});
+
 describe("a canvas's text", () => {
   const COURIER = readFileSync("web/public/fonts/courier-prime/CourierPrime-Regular.woff2");
   const DINISH = readFileSync("web/public/fonts/dinish/DINish-Regular.woff2");

@@ -28,6 +28,8 @@ import type {
   CanvasLayer,
   CanvasLutLayer,
   CanvasTextLayer,
+  LayerAdjustment,
+  LayerAdjustments,
   LayerEffects,
   ParsedCanvas,
   TextAlign,
@@ -84,6 +86,7 @@ import {
   type EffectFields,
   type EffectKey,
   effectList,
+  joinNames,
 } from "../../lib/canvasEffects.ts";
 import { createCanvasProof } from "../../lib/canvasProof.ts";
 import { clampCanvasSide, MAX_CANVAS_SIDE } from "../../lib/canvasSides.ts";
@@ -177,6 +180,7 @@ type LayerChange = Partial<
   Partial<Pick<CanvasFilterLayer, "amount">> &
   Partial<Pick<CanvasCurvesLayer, "curves">> &
   Partial<Pick<CanvasLutLayer, "lut">> &
+  LayerAdjustments &
   LayerEffects & {
     isolation?: CanvasGroup["isolation"];
   };
@@ -259,6 +263,55 @@ const ADJUSTMENTS: readonly {
 
 const adjustmentOf = (filter: AdjustmentFilter) => ADJUSTMENTS.find((each) => each.filter === filter) ?? ADJUSTMENTS[0];
 
+// Each look an adjustment applies, in the order its menus list them: the
+// filters, then Curves and a LUT.
+type LookKind = AdjustmentLook["filter"];
+const LOOK_KINDS: readonly LookKind[] = [...ADJUSTMENTS.map(({ filter }) => filter), "curves", "lut"];
+
+function lookName(kind: LookKind): string {
+  return kind === "curves" ? "Curves" : kind === "lut" ? "LUT" : adjustmentOf(kind).label;
+}
+
+function lookGlyph(kind: LookKind): string {
+  return kind === "curves" ? "var(--icon-curves)" : kind === "lut" ? "var(--icon-cube)" : adjustmentOf(kind).glyph;
+}
+
+// What a look added from a menu starts as: changing something, but for a
+// LUT, which waits for one to be picked.
+function newLook(kind: LookKind): AdjustmentLook {
+  if (kind === "curves") return { filter: "curves", curves: {} };
+  if (kind === "lut") return { filter: "lut", lut: "" };
+  return { filter: kind, amount: adjustmentOf(kind).start };
+}
+
+// What a look's settings change, and where: an adjustment layer's own, or
+// the one at `index` in a layer's list.
+type LookChange = Pick<CanvasFilterLayer, "amount"> | Pick<CanvasCurvesLayer, "curves"> | Pick<CanvasLutLayer, "lut">;
+interface LookTarget {
+  at: LayerPath;
+  index?: number;
+}
+
+function lookOf(layer: CanvasLayer | undefined, index?: number): AdjustmentLook | undefined {
+  if (layer?.kind === "adjustment") return index === undefined ? layer : undefined;
+  return index === undefined ? undefined : layer?.adjustments?.[index];
+}
+
+function lookFields(layer: CanvasLayer, index: number | undefined, change: LookChange): LayerChange {
+  if (index === undefined || layer.kind === "adjustment") return change;
+  return {
+    adjustments: layer.adjustments?.map((look, at) =>
+      at === index ? ({ ...look, ...change } as LayerAdjustment) : look,
+    ),
+  };
+}
+
+// A row the list shows under its layer: one of its adjustments, by its
+// place in the layer's list, or one of its effects.
+type LayerPart = { adjust: number } | { effect: EffectKey };
+const partKey = (part: LayerPart | undefined) => (!part ? "" : "effect" in part ? part.effect : String(part.adjust));
+const listOf = (part: LayerPart) => ("effect" in part ? "effects" : "adjustments");
+
 // An amount as its layer's row shows it: a percent, or degrees for a hue.
 function amountText(layer: Pick<CanvasFilterLayer, "filter" | "amount">): string {
   const amount = Math.round(layer.amount * 10) / 10;
@@ -284,10 +337,10 @@ const LINE_HEIGHT_PRESETS = [1, 1.1, 1.2, 1.25, 1.3, 1.4, 1.5, 1.75, 2];
 const TRACKING_PRESETS = [-100, -75, -50, -25, -10, -5, 0, 5, 10, 25, 50, 75, 100, 200];
 
 const pathKey = (at: LayerPath) => at.join(".");
-// A layer's row and its effects' rows in the list, told apart by their
-// effect.
-const ROWS = ".canvas-layer-row, .canvas-layer-effect";
-const rowKey = (row: HTMLElement) => `${row.dataset.path ?? ""}/${row.dataset.effect ?? ""}`;
+// A layer's row and the rows of its adjustments and effects in the list,
+// told apart by their part.
+const ROWS = ".canvas-layer-row, .canvas-layer-part";
+const rowKey = (row: HTMLElement) => `${row.dataset.path ?? ""}/${row.dataset.part ?? ""}`;
 const parsePath = (key: string): LayerPath => key.split(".").map(Number);
 
 // A group folded in the list carries this mark. An edit's copies spread it
@@ -300,8 +353,8 @@ function setFolded(group: CanvasGroup, folded: boolean): void {
   else delete (group as Foldable)[FOLDED];
 }
 
-// A layer whose effects are folded away in the list carries this mark, as a
-// folded group carries its own.
+// A layer whose adjustments and effects are folded away in the list carries
+// this mark, as a folded group carries its own.
 const FX_FOLDED = Symbol("fx folded");
 type FxFoldable = CanvasLayer & { [FX_FOLDED]?: true };
 const isFxFolded = (layer: CanvasLayer) => (layer as FxFoldable)[FX_FOLDED] === true;
@@ -585,9 +638,9 @@ export function createCanvasPane(
   let families: Promise<string[]> | undefined;
   let installed: Set<string> | undefined;
   let selected: LayerPath | undefined;
-  // The effect selected in the list, which counts while its layer is the
-  // one selected and still has it.
-  let selectedEffect: { at: LayerPath; key: EffectKey } | undefined;
+  // The adjustment or effect selected in the list, which counts while its
+  // layer is the one selected and still has it.
+  let selectedPart: { at: LayerPath; part: LayerPart } | undefined;
   // The text layer being typed in on the stage, and its element.
   let editing: { at: LayerPath; item: HTMLElement } | undefined;
   // The settings section shows the canvas's own, not a layer's.
@@ -1107,12 +1160,23 @@ export function createCanvasPane(
     return selected && layerAtPath(layers, selected);
   }
 
-  function currentEffect(): EffectKey | undefined {
+  function currentPart(): LayerPart | undefined {
     const layer = selectedLayer();
-    if (!selectedEffect || !layer || layer.kind === "adjustment" || !samePath(selectedEffect.at, selected)) {
+    if (!selectedPart || !layer || layer.kind === "adjustment" || !samePath(selectedPart.at, selected)) {
       return undefined;
     }
-    return layer[selectedEffect.key] ? selectedEffect.key : undefined;
+    const { part } = selectedPart;
+    return ("effect" in part ? layer[part.effect] : layer.adjustments?.[part.adjust]) ? part : undefined;
+  }
+
+  function currentEffect(): EffectKey | undefined {
+    const part = currentPart();
+    return part && "effect" in part ? part.effect : undefined;
+  }
+
+  function currentAdjust(): number | undefined {
+    const part = currentPart();
+    return part && "adjust" in part ? part.adjust : undefined;
   }
 
   // The image and text layers drawn, in groups that are shown too, top
@@ -1752,8 +1816,7 @@ export function createCanvasPane(
   function keyEdit(edit: CanvasKeyEdit): void {
     if (!canKeyEdit(edit)) return;
     if (edit === "delete") {
-      const effect = currentEffect();
-      if (selected && effect) removeEffect(selected, effect);
+      if (currentPart()) removePart();
       else if (selected) deleteLayer(selected);
       return;
     }
@@ -1822,13 +1885,13 @@ export function createCanvasPane(
   }
 
   // Selecting a layer opens the groups it sits in; selecting one of its
-  // effects opens its effects too.
-  function select(at: LayerPath | undefined, effect?: EffectKey): void {
+  // adjustments or effects opens those too.
+  function select(at: LayerPath | undefined, part?: LayerPart): void {
     openGroupsTo(at);
     const layer = at && layerAtPath(layers, at);
-    if (layer && effect) setFxFolded(layer, false);
+    if (layer && part) setFxFolded(layer, false);
     selected = at;
-    selectedEffect = at && effect ? { at, key: effect } : undefined;
+    selectedPart = at && part ? { at, part } : undefined;
     showingCanvas = false;
     drawList();
     drawSettings();
@@ -2031,10 +2094,13 @@ export function createCanvasPane(
   const addButton = iconButton("canvas-layers-add", "Add a layer", "Add a layer");
   addButton.setAttribute("aria-haspopup", "menu");
   addButton.append(el("span", "canvas-layers-add-glyph"));
+  const adjustAddButton = iconButton("canvas-layers-adjust", "Add an adjustment", "Add an adjustment");
+  adjustAddButton.setAttribute("aria-haspopup", "menu");
+  adjustAddButton.append(el("span", "canvas-layers-adjust-glyph"));
   const fxAddButton = iconButton("canvas-layers-fx", "Add an effect", "Add an effect");
   fxAddButton.setAttribute("aria-haspopup", "menu");
   fxAddButton.textContent = "fx";
-  head.append(listToggle, fxAddButton, addButton);
+  head.append(listToggle, adjustAddButton, fxAddButton, addButton);
   // The selected layer's Blend and Opacity, above the rows, whatever its
   // kind; the settings below hold only what its kind has.
   const strip = el("div", "canvas-layer-strip");
@@ -2064,10 +2130,7 @@ export function createCanvasPane(
   const settingsHead = el("div", "canvas-layer-settings-head");
   const removeEffectButton = iconButton("canvas-effect-remove", "Remove the effect", "Remove");
   removeEffectButton.append(el("span", "canvas-effect-remove-glyph"));
-  removeEffectButton.addEventListener("click", () => {
-    const effect = currentEffect();
-    if (selected && effect) removeEffect(selected, effect);
-  });
+  removeEffectButton.addEventListener("click", removePart);
   settingsHead.append(settingsToggle, removeEffectButton);
   const settingsBody = el("div", "canvas-layer-settings-body");
   settings.append(settingsHead, settingsBody);
@@ -2101,18 +2164,10 @@ export function createCanvasPane(
         { label: "Image…", glyph: "var(--icon-image)", run: () => addImage(addButton), group: "layer" },
         { label: "Text", glyph: "var(--icon-text-layer)", run: addText, group: "layer" },
         {
-          label: "Adjustment",
+          label: "Adjustment layer",
           glyph: "var(--icon-adjustment)",
           group: "layer",
-          submenu: [
-            ...ADJUSTMENTS.map(({ filter, label, start }) => ({
-              label,
-              run: () => addAdjustment(label, { filter, amount: start }),
-              group: "filters",
-            })),
-            { label: "Curves", run: () => addAdjustment("Curves", { filter: "curves", curves: {} }), group: "looks" },
-            { label: "LUT", run: () => addAdjustment("LUT", { filter: "lut", lut: "" }), group: "looks" },
-          ],
+          submenu: lookItems((kind) => addAdjustment(lookName(kind), newLook(kind))),
         },
         { label: "Group", glyph: "var(--icon-folder)", run: newGroup, group: "group" },
       ],
@@ -2125,7 +2180,42 @@ export function createCanvasPane(
     return selected && layer && layer.kind !== "adjustment" ? { at: selected, layer } : undefined;
   }
 
-  // An effect added opens selected, its fields in place of the layer's.
+  // The looks an adjustment applies, as + › Adjustment layer and the Adjust
+  // button list them; `taken` dims one the layer already has.
+  function lookItems(run: (kind: LookKind) => void, taken?: (kind: LookKind) => boolean): MenuItem[] {
+    return LOOK_KINDS.map((kind) => ({
+      label: lookName(kind),
+      glyph: lookGlyph(kind),
+      group: kind === "curves" || kind === "lut" ? "looks" : "filters",
+      run: () => run(kind),
+      ...(taken && { disabled: () => taken(kind) }),
+    }));
+  }
+
+  // An adjustment or effect added opens selected, its settings in place of
+  // the layer's. A layer takes one of each, last in its list.
+  adjustAddButton.addEventListener("click", () => {
+    const target = effectsTarget();
+    if (!target) return;
+    if (deps.contextMenu.isOpen(adjustAddButton)) {
+      deps.contextMenu.close();
+      return;
+    }
+    const has = (kind: LookKind) => target.layer.adjustments?.some((look) => look.filter === kind) ?? false;
+    deps.contextMenu.open({
+      anchor: adjustAddButton,
+      ariaLabel: `Add an adjustment to ${target.layer.name}`,
+      items: lookItems((kind) => {
+        const adjustments = [...(target.layer.adjustments ?? []), newLook(kind)];
+        const part = { adjust: adjustments.length - 1 };
+        setFxFolded(target.layer, false);
+        selectedPart = { at: target.at, part };
+        changeLayer(target.at, { adjustments });
+        select(target.at, part);
+      }, has),
+    });
+  });
+
   fxAddButton.addEventListener("click", () => {
     const target = effectsTarget();
     if (!target) return;
@@ -2140,33 +2230,45 @@ export function createCanvasPane(
         () => target.layer,
         (key, effect) => {
           setFxFolded(target.layer, false);
-          selectedEffect = { at: target.at, key };
+          selectedPart = { at: target.at, part: { effect: key } };
           changeLayer(target.at, effect);
-          select(target.at, key);
+          select(target.at, { effect: key });
         },
       ),
     });
   });
 
-  function removeEffect(at: LayerPath, key: EffectKey): void {
-    changeLayer(at, { [key]: undefined });
-    select(at);
+  // Removing the selected adjustment or effect selects its layer.
+  function removePart(): void {
+    const layer = selectedLayer();
+    const part = currentPart();
+    if (!selected || !layer || layer.kind === "adjustment" || !part) return;
+    if ("effect" in part) changeLayer(selected, { [part.effect]: undefined });
+    else {
+      const adjustments = layer.adjustments?.filter((_, index) => index !== part.adjust);
+      changeLayer(selected, { adjustments: adjustments?.length ? adjustments : undefined });
+    }
+    select(selected);
   }
 
   function detailOf(layer: CanvasLayer): string {
     if (isImage(layer) && !imageOf(layer)) return "Missing";
     if (layer.kind === "text" && layer.font !== undefined && !fontOf(layer)) return "Missing font";
     if (layer.kind === "group" && format?.isIsolated(layer)) return "Isolated";
-    if (layer.kind !== "adjustment") return "";
-    if (layer.filter === "lut") return isLutMissing(layer) ? "Missing" : lutName(layer);
-    if (layer.filter === "curves") {
+    return layer.kind === "adjustment" ? lookDetail(layer) : "";
+  }
+
+  // What a look is set to, as its row says it.
+  function lookDetail(look: AdjustmentLook): string {
+    if (look.filter === "lut") return isLutMissing(look) ? "Missing" : lutName(look);
+    if (look.filter === "curves") {
       const channels = CURVE_CHANNELS.flatMap((key) => {
-        const points = layer.curves[key];
+        const points = look.curves[key];
         return points && !isDefaultCurve(points) ? [key.toUpperCase()] : [];
       });
       return channels.join(" · ") || "Default";
     }
-    return amountText(layer);
+    return amountText(look);
   }
 
   // A row's blend mode and opacity show as one icon, only while either is
@@ -2189,17 +2291,22 @@ export function createCanvasPane(
     return [mark];
   }
 
-  // A row's fx, which folds the effects listed under it and names them;
-  // faint while none of them draws.
+  // A row's mark, which folds the adjustments and effects listed under it
+  // and names them; faint while none of them draws.
   function fxButton(at: LayerPath, layer: CanvasLayer): HTMLElement[] {
+    const looks = layer.kind === "adjustment" ? [] : (layer.adjustments ?? []);
     const keys = effectsOf(layer);
-    if (!keys.length || !format) return [];
+    if ((!looks.length && !keys.length) || !format || layer.kind === "adjustment") return [];
     const open = !isFxFolded(layer);
-    const button = iconButton("canvas-layer-fx", `${open ? "Hide" : "Show"} the effects of ${layer.name}`);
-    button.dataset.tooltip = effectList(keys);
+    const what = [looks.length ? "adjustments" : "", keys.length ? "effects" : ""].filter(Boolean).join(" and ");
+    const button = iconButton("canvas-layer-fx", `${open ? "Hide" : "Show"} the ${what} of ${layer.name}`);
+    const names = joinNames(looks.map((look) => lookName(look.filter)));
+    button.dataset.tooltip = [names, effectList(keys)].filter(Boolean).join("\n");
     button.setAttribute("aria-expanded", String(open));
-    button.classList.toggle("off", layer.kind === "adjustment" || !format.shownEffects(layer));
-    button.append(el("span", "canvas-layer-fx-glyph"), "fx");
+    button.classList.toggle("off", !format.shownEffects(layer) && !format.drawsAdjustments(layer));
+    button.append(el("span", "canvas-layer-fx-glyph"));
+    if (looks.length) button.append(el("span", "canvas-layer-fx-adjust"));
+    if (keys.length) button.append("fx");
     button.addEventListener("click", () => foldFx(at, layer, open));
     return [button];
   }
@@ -2208,37 +2315,82 @@ export function createCanvasPane(
     return layer.kind === "adjustment" ? [] : EFFECT_ORDER.filter((key) => layer[key] !== undefined);
   }
 
-  // Folding a layer's effects with one of them selected selects the layer.
+  function partsOf(layer: CanvasLayer): LayerPart[] {
+    if (layer.kind === "adjustment") return [];
+    const looks = (layer.adjustments ?? []).map((_, adjust) => ({ adjust }));
+    return [...looks, ...effectsOf(layer).map((effect) => ({ effect }))];
+  }
+
+  // Folding a layer's list with one of its parts selected selects the
+  // layer.
   function foldFx(at: LayerPath, layer: CanvasLayer, folded: boolean): void {
     setFxFolded(layer, folded);
-    if (folded && currentEffect() && samePath(at, selected)) select(at);
+    if (folded && currentPart() && samePath(at, selected)) select(at);
     else drawList();
   }
 
-  // An effect's row under its layer's, its eye showing or hiding it alone.
-  function effectRow(at: LayerPath, depth: number, layer: CanvasLayer, key: EffectKey): HTMLElement {
-    const effect = layer.kind === "adjustment" ? undefined : layer[key];
-    const row = el("div", "canvas-layer-effect");
+  // The label over a layer's adjustments or its effects.
+  function partsLabel(depth: number, adjust: boolean): HTMLElement {
+    const label = el("div", "canvas-layer-parts-label");
+    label.setAttribute("aria-hidden", "true");
+    label.style.setProperty("--indent", `${depth * INDENT}px`);
+    const mark = el("span", `canvas-layer-parts-mark ${adjust ? "adjust" : "fx"}`, adjust ? "" : "fx");
+    label.append(mark, el("span", "", adjust ? "Adjustments" : "Effects"));
+    return label;
+  }
+
+  // An adjustment's or effect's row under its layer's, its eye showing or
+  // hiding it alone. A guide line runs down each of the two lists, darker
+  // down the one holding the selection.
+  function partRow(at: LayerPath, depth: number, layer: CanvasLayer, part: LayerPart): HTMLElement {
+    const row = el("div", "canvas-layer-part");
     row.setAttribute("role", "treeitem");
     row.setAttribute("aria-level", String(depth + 2));
-    row.setAttribute("aria-selected", String(samePath(at, selected) && currentEffect() === key));
+    const chosen = samePath(at, selected) ? currentPart() : undefined;
+    row.setAttribute("aria-selected", String(partKey(chosen) === partKey(part)));
+    row.classList.toggle("guide-active", !!chosen && listOf(chosen) === listOf(part));
     row.dataset.path = pathKey(at);
-    row.dataset.effect = key;
+    row.dataset.part = partKey(part);
     row.style.setProperty("--indent", `${depth * INDENT}px`);
-    row.classList.toggle("concealed", effect?.hidden === true);
     row.classList.toggle("muted", layer.hidden === true);
-    const name = EFFECT_NAMES[key];
-    const eye = iconButton(
-      "canvas-layer-eye",
-      `${effect?.hidden ? "Show" : "Hide"} the ${name.toLowerCase()}`,
-      "Toggle effect visibility",
-    );
+    if (layer.kind === "adjustment") return row;
+    const glyph = el("span", "canvas-layer-part-glyph");
+    let name: string;
+    let hidden: boolean;
+    let toggle: () => void;
+    let detail = "";
+    if ("effect" in part) {
+      const effect = layer[part.effect];
+      name = EFFECT_NAMES[part.effect];
+      hidden = effect?.hidden === true;
+      glyph.classList.add(part.effect);
+      toggle = () => {
+        if (effect) changeLayer(at, { [part.effect]: { ...effect, hidden: !effect.hidden } });
+      };
+    } else {
+      const look = layer.adjustments?.[part.adjust];
+      name = look ? lookName(look.filter) : "";
+      hidden = look?.hidden === true;
+      detail = look ? lookDetail(look) : "";
+      if (look) glyph.style.setProperty("--glyph", lookGlyph(look.filter));
+      toggle = () => {
+        const adjustments = layer.adjustments?.map((each, index) => {
+          if (index !== part.adjust) return each;
+          const { hidden: _, ...shown } = each;
+          return each.hidden ? shown : { ...each, hidden: true };
+        });
+        changeLayer(at, { adjustments });
+      };
+    }
+    row.classList.toggle("concealed", hidden);
+    const spoken = name === "LUT" ? name : name.toLowerCase();
+    const eye = iconButton("canvas-layer-eye", `${hidden ? "Show" : "Hide"} the ${spoken}`, "Toggle visibility");
     eye.append(el("span", "canvas-layer-eye-glyph"));
     eye.disabled = !canEdit();
-    eye.addEventListener("click", () => {
-      if (effect) changeLayer(at, { [key]: { ...effect, hidden: !effect.hidden } });
-    });
-    row.append(el("span", `canvas-layer-effect-glyph ${key}`), el("span", "canvas-layer-effect-name", name), eye);
+    eye.addEventListener("click", toggle);
+    row.append(glyph, el("span", "canvas-layer-part-name", name));
+    if (detail) row.append(el("span", "canvas-layer-detail", detail));
+    row.append(eye);
     return row;
   }
 
@@ -2365,12 +2517,12 @@ export function createCanvasPane(
     return thumb;
   }
 
-  // The rows the list shows, in order: each layer, then its effects while
-  // they are unfolded.
-  function shownRows(): { node: LayerNode; effect?: EffectKey }[] {
+  // The rows the list shows, in order: each layer, then its adjustments
+  // and its effects while they are unfolded.
+  function shownRows(): { node: LayerNode; part?: LayerPart }[] {
     return layerNodes(layers, isFolded).flatMap((node) => [
       { node },
-      ...(isFxFolded(node.layer) ? [] : effectsOf(node.layer).map((effect) => ({ node, effect }))),
+      ...(isFxFolded(node.layer) ? [] : partsOf(node.layer).map((part) => ({ node, part }))),
     ]);
   }
 
@@ -2386,12 +2538,16 @@ export function createCanvasPane(
     const { width, height } = canvasSize();
     list.style.setProperty("--canvas-ratio", width && height ? String(width / height) : "1");
     list.replaceChildren(
-      ...shownRows().map(({ node: { layer, path: at, depth }, effect }) => {
-        if (effect) return effectRow(at, depth, layer, effect);
+      ...shownRows().flatMap(({ node: { layer, path: at, depth }, part }) => {
+        if (part) {
+          const first = "effect" in part ? part.effect === effectsOf(layer)[0] : part.adjust === 0;
+          const row = partRow(at, depth, layer, part);
+          return first ? [partsLabel(depth, "adjust" in part), row] : [row];
+        }
         const row = el("div", "canvas-layer-row");
         row.setAttribute("role", "treeitem");
         row.setAttribute("aria-level", String(depth + 1));
-        row.setAttribute("aria-selected", String(samePath(at, selected) && !currentEffect()));
+        row.setAttribute("aria-selected", String(samePath(at, selected) && !currentPart()));
         row.dataset.path = pathKey(at);
         row.style.setProperty("--indent", `${depth * INDENT}px`);
         row.classList.toggle("concealed", layer.hidden === true);
@@ -2419,7 +2575,7 @@ export function createCanvasPane(
     );
     layersPart.toggleAttribute("data-empty", !parsed);
     addButton.disabled = !canEdit();
-    fxAddButton.disabled = !canEdit() || !effectsTarget();
+    fxAddButton.disabled = adjustAddButton.disabled = !canEdit() || !effectsTarget();
     if (!held) return;
     const row = [...list.querySelectorAll<HTMLElement>(ROWS)].find((each) => rowKey(each) === rowKey(held));
     (row?.querySelector<HTMLElement>(`.${button}`) ?? list).focus({ preventScroll: true });
@@ -2432,11 +2588,13 @@ export function createCanvasPane(
   // canvas opens or a change comes in, its paths name other layers.
   list.addEventListener("pointerdown", (event) => {
     const target = event.target as Element;
-    const effectRow = target.closest<HTMLElement>(".canvas-layer-effect");
-    if (effectRow && event.button === 0 && !target.closest("button")) {
+    const partRow = target.closest<HTMLElement>(".canvas-layer-part");
+    if (partRow && event.button === 0 && !target.closest("button")) {
       event.preventDefault();
       list.focus();
-      select(rowPath(effectRow), effectRow.dataset.effect as EffectKey);
+      const at = rowPath(partRow);
+      const layer = layerAtPath(layers, at);
+      select(at, layer && partsOf(layer).find((part) => partKey(part) === partRow.dataset.part));
       return;
     }
     const row = target.closest<HTMLElement>(".canvas-layer-row");
@@ -2564,12 +2722,12 @@ export function createCanvasPane(
     startRename(at);
   }
 
-  // Up and Down step through the rows shown, effects' too; Left folds a
-  // group or steps out to the one holding the layer, or from an effect to its
-  // layer, Right opens a group or steps into it.
+  // Up and Down step through the rows shown, adjustments' and effects' too;
+  // Left folds a group or steps out to the one holding the layer, or from an
+  // adjustment or effect to its layer, Right opens a group or steps into it.
   list.addEventListener("keydown", (event) => {
     const layer = selectedLayer();
-    if (event.key === "ArrowLeft" && selected && currentEffect()) {
+    if (event.key === "ArrowLeft" && selected && currentPart()) {
       event.preventDefault();
       select(selected);
       return;
@@ -2592,11 +2750,11 @@ export function createCanvasPane(
     if (rows.length === 0) return;
     event.preventDefault();
     const step = event.key === "ArrowDown" ? 1 : -1;
-    const effect = currentEffect();
-    const current = rows.findIndex((row) => samePath(row.node.path, selected) && row.effect === effect);
+    const part = partKey(currentPart());
+    const current = rows.findIndex((row) => samePath(row.node.path, selected) && partKey(row.part) === part);
     const next = current === -1 ? (step > 0 ? 0 : rows.length - 1) : current + step;
     const row = rows[Math.max(0, Math.min(rows.length - 1, next))];
-    select(row.node.path, row.effect);
+    select(row.node.path, row.part);
   });
 
   // ---- The selected layer's settings ----
@@ -2791,7 +2949,9 @@ export function createCanvasPane(
         "Its layers draw as one picture first, which then blends with what lies beneath the group.",
       ),
       ...(group.opacity < 1 ? [el("p", "canvas-caption", "Below 100% opacity a group is isolated.")] : []),
-      ...(format.drawsEffects(group) ? [el("p", "canvas-caption", "A group with effects is isolated.")] : []),
+      ...(format.drawsAdjustments(group) || format.drawsEffects(group)
+        ? [el("p", "canvas-caption", "A group with adjustments or effects is isolated.")]
+        : []),
     ];
   }
 
@@ -2938,37 +3098,56 @@ export function createCanvasPane(
     return names;
   }
 
-  interface AdjustmentPanel {
-    at: LayerPath;
+  interface AdjustmentPanel extends LookTarget {
     filter: AdjustmentFilter | "curves";
     nodes: HTMLElement[];
-    show(layer: CanvasFilterLayer | CanvasCurvesLayer): void;
+    show(look: AdjustmentLook): void;
     dispose?(): void;
   }
-  // A filter adjustment's settings, built once while it stays selected, so
+  // A filter's or Curves' settings, built once while it stays selected, so
   // its field keeps its focus and typing as an edit redraws.
   let adjustmentPanel: AdjustmentPanel | undefined;
 
-  function adjustmentSettings(at: LayerPath, filter: AdjustmentFilter | "curves"): AdjustmentPanel {
+  // The look at `target` drawn changed, kept, or found again: each lands
+  // only while the look there is still of `filter`.
+  function lookEdits(target: LookTarget, filter: LookKind) {
+    const { at, index } = target;
+    const found = () => {
+      const layer = layerAtPath(layers, at);
+      return layer && lookOf(layer, index)?.filter === filter ? layer : undefined;
+    };
+    return {
+      preview(change: LookChange) {
+        const layer = found();
+        if (layer) drawStage(replaceAt(layers, at, { ...layer, ...lookFields(layer, index, change) } as CanvasLayer));
+      },
+      change(change: LookChange) {
+        const layer = found();
+        if (layer) changeLayer(at, lookFields(layer, index, change));
+      },
+      // A change that waited lands only on the layer it was asked for.
+      later(asked: CanvasLayer, change: LookChange) {
+        changeLater(at, asked, lookFields(asked, index, change));
+      },
+    };
+  }
+
+  function adjustmentSettings(target: LookTarget, filter: AdjustmentFilter | "curves"): AdjustmentPanel {
     const caption = el("p", "canvas-caption");
+    const edits = lookEdits(target, filter);
     if (filter === "curves") {
       const editor = createCurvesEditor({
-        preview(curves) {
-          const layer = layerAtPath(layers, at);
-          if (layer?.kind === "adjustment" && layer.filter === "curves") {
-            drawStage(replaceAt(layers, at, { ...layer, curves }));
-          }
-        },
-        change: (curves) => changeLayer(at, { curves }),
+        preview: (curves) => edits.preview({ curves }),
+        change: (curves) => edits.change({ curves }),
         cancel: () => drawStage(),
       });
       return {
-        at,
+        ...target,
         filter,
         nodes: [editor.element, caption],
-        show(layer) {
-          if (layer.filter === "curves") editor.show(layer.curves, canEdit());
-          caption.textContent = changesCaption(at);
+        show(look) {
+          if (look.filter === "curves") editor.show(look.curves, canEdit());
+          caption.textContent = changesCaption(target);
         },
         dispose: editor.dispose,
       };
@@ -2982,31 +3161,32 @@ export function createCanvasPane(
       step: 1,
       unit: filter === "hue-rotate" ? "°" : "%",
       presets: { values: kind.presets, menus: deps.contextMenu },
-      preview(value) {
-        const layer = layerAtPath(layers, at);
-        if (layer?.kind === "adjustment" && layer.filter === filter) {
-          drawStage(replaceAt(layers, at, { ...layer, amount: value }));
-        }
-      },
+      preview: (value) => edits.preview({ amount: value }),
       change(value) {
-        if (value !== undefined) changeLayer(at, { amount: value });
+        if (value !== undefined) edits.change({ amount: value });
       },
       cancel: () => drawStage(),
     });
     return {
-      at,
+      ...target,
       filter,
       nodes: [field(kind.label, amount.element), caption],
-      show(layer) {
-        if (layer.filter === "curves") return;
-        amount.show(layer.amount);
+      show(look) {
+        if (look.filter === "curves" || look.filter === "lut") return;
+        amount.show(look.amount);
         amount.setDisabled(!canEdit());
-        caption.textContent = changesCaption(at);
+        caption.textContent = changesCaption(target);
       },
     };
   }
 
-  function changesCaption(at: LayerPath): string {
+  // An adjustment layer changes the layers below it; a layer's own
+  // adjustment, the layer alone.
+  function changesCaption({ at, index }: LookTarget): string {
+    const layer = layerAtPath(layers, at);
+    if (index !== undefined && layer) {
+      return `Changes ${layer.name} alone${effectsOf(layer).length ? ", before its effects" : ""}.`;
+    }
     const names = changedBy(at);
     const below = names.length === 1 ? "the layer below it" : "the layers below it";
     return names.length ? `Changes ${listNames(names)}, ${below}.` : "Nothing below it to change.";
@@ -3021,14 +3201,13 @@ export function createCanvasPane(
     path: LayerPath;
   }
 
-  // Where a LUT layer's file lands now; none for one of Pragma's looks, or
-  // none.
-  function lutFileOf(layer: CanvasLutLayer): CanvasLayerLut | undefined {
-    return luts[layer.lut];
+  // Where a LUT's file lands now; none for one of Pragma's looks, or none.
+  function lutFileOf(look: Pick<CanvasLutLayer, "lut">): CanvasLayerLut | undefined {
+    return luts[look.lut];
   }
 
-  function isLutMissing(layer: CanvasLutLayer): boolean {
-    return isLutFile(layer.lut) && !lutFileOf(layer);
+  function isLutMissing(look: Pick<CanvasLutLayer, "lut">): boolean {
+    return isLutFile(look.lut) && !lutFileOf(look);
   }
 
   // The look as the Looks list names it, or None.
@@ -3060,9 +3239,9 @@ export function createCanvasPane(
     return reading;
   }
 
-  // A LUT layer's file as read, or "loading".
-  function cubeOf(layer: CanvasLutLayer): LutRead | "loading" | undefined {
-    const file = lutFileOf(layer);
+  // A LUT's file as read, or "loading".
+  function cubeOf(look: Pick<CanvasLutLayer, "lut">): LutRead | "loading" | undefined {
+    const file = lutFileOf(look);
     if (!file) return undefined;
     const read = readCube(file);
     return read instanceof Promise ? "loading" : read;
@@ -3197,19 +3376,21 @@ export function createCanvasPane(
   }
 
   // Pointing at a row draws its look; a pick keeps it.
-  function lutItems(at: LayerPath, layer: CanvasLutLayer, query: string): MenuItem[] {
+  function lutItems(target: LookTarget, look: Pick<CanvasLutLayer, "lut">, query: string): MenuItem[] {
     const sources = presetSources("luts", [...PRAGMA_LOOK_ROWS]);
+    const edits = lookEdits(target, "lut");
+    const asked = layerAtPath(layers, target.at);
     const tryLook = (lut: string | undefined) => {
-      if (lut !== undefined) drawStage(replaceAt(layers, at, { ...layer, lut }));
+      if (lut !== undefined) edits.preview({ lut });
     };
     const leaf = (row: PresetRow): MenuItem => ({
       label: row.label,
-      checked: () => writtenLook(row) === layer.lut,
+      checked: () => writtenLook(row) === look.lut,
       run: () => {
-        if (row.pragma) changeLayer(at, { lut: row.path });
+        if (row.pragma) edits.change({ lut: row.path });
         else
           void linkLut(row.path).then((lut) => {
-            if (lut !== undefined) changeLater(at, layer, { lut });
+            if (lut !== undefined && asked) edits.later(asked, { lut });
           });
       },
       preview: { show: () => tryLook(writtenLook(row)), end: () => drawStage() },
@@ -3221,14 +3402,14 @@ export function createCanvasPane(
       icon: true,
       className: "preset-menu-none",
       group: "none",
-      checked: () => layer.lut === "",
-      run: () => changeLayer(at, { lut: "" }),
+      checked: () => look.lut === "",
+      run: () => edits.change({ lut: "" }),
       preview: { show: () => tryLook(""), end: () => drawStage() },
     };
-    const missing: MenuItem[] = isLutMissing(layer)
+    const missing: MenuItem[] = isLutMissing(look)
       ? [
           {
-            label: lutName(layer),
+            label: lutName(look),
             icon: true,
             entryIcon: { glyph: "lut" },
             detail: "Missing",
@@ -3240,9 +3421,9 @@ export function createCanvasPane(
     return [none, ...missing, ...presetMenuItems(sources, leaf), managePresetsItem("luts")];
   }
 
-  function lutField(at: LayerPath, layer: CanvasLutLayer): HTMLElement {
+  function lutField(target: LookTarget, look: Pick<CanvasLutLayer, "lut">): HTMLElement {
     const button = createPickerButton("form-input settings-select canvas-lut-picker");
-    setPickerName(button, lutName(layer));
+    setPickerName(button, lutName(look));
     button.disabled = !canEdit();
     button.addEventListener("click", () => {
       if (deps.contextMenu.isOpen(button)) {
@@ -3251,7 +3432,7 @@ export function createCanvasPane(
       }
       void findListedLuts();
       openPickerMenu(deps.contextMenu, button, {
-        items: (query) => lutItems(at, layer, query),
+        items: (query) => lutItems(target, look, query),
         search: "Search LUTs",
         ariaLabel: "LUT",
       });
@@ -3260,27 +3441,37 @@ export function createCanvasPane(
   }
 
   // The LUT field first, then what the look changes, and what draws
-  // without it.
-  function lutSettings(at: LayerPath, layer: CanvasLutLayer): HTMLElement[] {
-    const names = changedBy(at);
-    const parts: HTMLElement[] = [lutField(at, layer)];
-    if (isLutMissing(layer)) {
-      parts.push(el("div", "inline-warning", `${layer.lut} isn't in the space. The canvas draws without it.`));
+  // without it. The stage draws a LUT file only on a LUT layer, from what
+  // lies beneath it; on a layer's own list only the server does.
+  function lutSettings(target: LookTarget, look: Pick<CanvasLutLayer, "lut">): HTMLElement[] {
+    const parts: HTMLElement[] = [lutField(target, look)];
+    if (isLutMissing(look)) {
+      parts.push(el("div", "inline-warning", `${look.lut} isn't in the space. The canvas draws without it.`));
       return parts;
     }
-    const read = cubeOf(layer);
+    const read = cubeOf(look);
     if (typeof read === "object" && "problem" in read) {
-      parts.push(el("div", "inline-warning", `${basenameOf(layer.lut)} can't be drawn. ${read.problem}`));
+      parts.push(el("div", "inline-warning", `${basenameOf(look.lut)} can't be drawn. ${read.problem}`));
       return parts;
     }
-    if (layer.lut === "") {
+    const own = target.index !== undefined;
+    if (look.lut === "") {
+      const names = own ? [layerAtPath(layers, target.at)?.name ?? ""] : changedBy(target.at);
       const what = names.length ? listNames(names) : "the layers below it";
       parts.push(el("p", "canvas-caption", `Pick a LUT to change ${what}.`));
       return parts;
     }
-    const outside = isLutFile(layer.lut) ? " Opened outside Pragma, the file draws without it." : "";
-    parts.push(el("p", "canvas-caption", `${changesCaption(at)}${outside}`));
-    if (isLutFile(layer.lut) && !showsLutFiles()) {
+    const outside = isLutFile(look.lut) ? " Opened outside Pragma, the file draws without it." : "";
+    parts.push(el("p", "canvas-caption", `${changesCaption(target)}${outside}`));
+    if (isLutFile(look.lut) && own) {
+      parts.push(
+        el(
+          "p",
+          "canvas-caption",
+          "Vector view can't show a LUT file on a layer. Pixel view, export and the gallery do.",
+        ),
+      );
+    } else if (isLutFile(look.lut) && !showsLutFiles()) {
       parts.push(
         el("p", "canvas-caption", "This browser can't show a LUT file's look as you edit. Export and the gallery do."),
       );
@@ -3468,17 +3659,19 @@ export function createCanvasPane(
     drawStrip();
     const layer = selectedLayer();
     const effect = showingCanvas ? undefined : currentEffect();
-    removeEffectButton.hidden = !effect;
+    const adjust = showingCanvas ? undefined : currentAdjust();
+    // The look the settings edit: the selected adjustment layer's, or the
+    // layer's own selected in its list.
+    const look = showingCanvas || effect ? undefined : lookOf(layer, adjust);
+    removeEffectButton.hidden = !effect && adjust === undefined;
     removeEffectButton.disabled = !canEdit();
-    if (textPanel && (showingCanvas || effect || layer?.kind !== "text" || !samePath(textPanel.at, selected))) {
+    if (textPanel && (showingCanvas || effect || look || layer?.kind !== "text" || !samePath(textPanel.at, selected))) {
       textPanel = undefined;
     }
     if (
       adjustmentPanel &&
-      (showingCanvas ||
-        effect ||
-        layer?.kind !== "adjustment" ||
-        layer.filter !== adjustmentPanel.filter ||
+      (look?.filter !== adjustmentPanel.filter ||
+        adjustmentPanel.index !== adjust ||
         !samePath(adjustmentPanel.at, selected))
     ) {
       adjustmentPanel.dispose?.();
@@ -3501,7 +3694,14 @@ export function createCanvasPane(
       effectPanel.fields.show(effect, layer, canEdit());
       return;
     }
-    settingsBody.classList.toggle("adjustment", !showingCanvas && layer?.kind === "adjustment");
+    settingsBody.classList.toggle("adjustment", !!look);
+    if (look && selected && adjust !== undefined) {
+      const name = lookName(look.filter);
+      settingsHeading.textContent = name;
+      removeEffectButton.setAttribute("aria-label", `Remove the ${name === "LUT" ? name : name.toLowerCase()}`);
+      drawLook({ at: selected, index: adjust }, look);
+      return;
+    }
     settingsHeading.textContent = showingCanvas
       ? "Canvas"
       : layer?.kind === "group"
@@ -3536,16 +3736,8 @@ export function createCanvasPane(
       textPanel.show(layer);
       return;
     }
-    if (layer.kind === "adjustment" && layer.filter === "lut") {
-      settingsBody.replaceChildren(...lutSettings(at, layer));
-      return;
-    }
     if (layer.kind === "adjustment") {
-      if (settingsBody.firstChild !== adjustmentPanel?.nodes[0]) {
-        adjustmentPanel = adjustmentSettings(at, layer.filter);
-        settingsBody.replaceChildren(...adjustmentPanel.nodes);
-      }
-      adjustmentPanel.show(layer);
+      drawLook({ at }, layer);
       return;
     }
     const image = imageOf(layer);
@@ -3579,6 +3771,18 @@ export function createCanvasPane(
       field("Rotation", rotation.element),
       field("Linked", linked),
     );
+  }
+
+  function drawLook(target: LookTarget, look: AdjustmentLook): void {
+    if (look.filter === "lut") {
+      settingsBody.replaceChildren(...lutSettings(target, look));
+      return;
+    }
+    if (settingsBody.firstChild !== adjustmentPanel?.nodes[0]) {
+      adjustmentPanel = adjustmentSettings(target, look.filter);
+      settingsBody.replaceChildren(...adjustmentPanel.nodes);
+    }
+    adjustmentPanel.show(look);
   }
 
   // ---- Canvas settings ----
@@ -3811,18 +4015,27 @@ export function createCanvasPane(
   }
 
   // Each LUT layer's file path, in groups too.
-  function lutPaths(): string[] {
-    return layerNodes(layers).flatMap(({ layer }) =>
-      layer.kind === "adjustment" && layer.filter === "lut" && isLutFile(layer.lut) ? [layer.lut] : [],
-    );
+  // Each LUT a layer names, a LUT layer's or one in a layer's own list.
+  function looksOf(layer: CanvasLayer): AdjustmentLook[] {
+    return layer.kind === "adjustment" ? [layer] : (layer.adjustments ?? []).filter((look) => !look.hidden);
   }
 
-  // The LUT layers the picture draws, shown in shown groups.
-  function drawnLuts(list: readonly CanvasLayer[] = layers): CanvasLutLayer[] {
+  function lutPaths(): string[] {
+    return layerNodes(layers).flatMap(({ layer }) => {
+      const named = layer.kind === "adjustment" ? [layer] : (layer.adjustments ?? []);
+      return named.flatMap((look) => (look.filter === "lut" && isLutFile(look.lut) ? [look.lut] : []));
+    });
+  }
+
+  // The LUTs the picture draws, each with its layer's name: shown, on
+  // layers shown in shown groups.
+  function drawnLuts(list: readonly CanvasLayer[] = layers): { name: string; lut: string }[] {
     return list.flatMap((layer) => {
       if (layer.hidden) return [];
-      if (layer.kind === "group") return drawnLuts(layer.layers);
-      return layer.kind === "adjustment" && layer.filter === "lut" ? [layer] : [];
+      const own = looksOf(layer).flatMap((look) =>
+        look.filter === "lut" ? [{ name: layer.name, lut: look.lut }] : [],
+      );
+      return layer.kind === "group" ? [...own, ...drawnLuts(layer.layers)] : own;
     });
   }
 

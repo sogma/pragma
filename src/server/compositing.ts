@@ -35,7 +35,8 @@ export interface Effects {
   shadow?: { x: number; y: number; blur: number; color: string; opacity: number };
 }
 
-/** Pixels drawn with their top left corner at `x`, `y`. */
+/** Pixels drawn with their top left corner at `x`, `y`, changed by each of
+ * `changes` in turn before their effects. */
 export interface PixelLayer {
   kind?: "image";
   pixels: Pixels;
@@ -43,16 +44,19 @@ export interface PixelLayer {
   y: number;
   opacity: number;
   blend?: BlendMode;
+  changes?: readonly ColorChange[];
   effects?: Effects;
 }
 
 /** Layers drawn as one picture first when `isolated`, which a group with
- * effects always is; otherwise each over what lies beneath the group. */
+ * changes or effects always is; otherwise each over what lies beneath the
+ * group. */
 export interface PixelGroup {
   kind: "group";
   isolated: boolean;
   opacity: number;
   blend?: BlendMode;
+  changes?: readonly ColorChange[];
   effects?: Effects;
   layers: readonly PixelNode[];
 }
@@ -107,11 +111,12 @@ async function paint(surface: Surface, layers: readonly PixelNode[]): Promise<vo
       continue;
     }
     if (node.kind !== "group") {
-      const drawn = node.effects ? await withEffects(node, node.effects, surfaceRect(surface)) : node;
+      const changed = node.changes ? await withChanges(node, node.changes) : node;
+      const drawn = node.effects ? await withEffects(changed, node.effects, surfaceRect(surface)) : changed;
       if (drawn) await blendOnto(surface, drawn.pixels, drawn.x, drawn.y, node.opacity, node.blend ?? "normal");
       continue;
     }
-    if (!node.isolated && !node.effects) {
+    if (!node.isolated && !node.effects && !node.changes) {
       await paint(surface, node.layers);
       continue;
     }
@@ -124,7 +129,8 @@ async function paint(surface: Surface, layers: readonly PixelNode[]): Promise<vo
     const height = reach.bottom - reach.top;
     const own = { width, height, left: reach.left, top: reach.top, data: new Uint8Array(width * height * 4) };
     await paint(own, node.layers);
-    const placed = { pixels: own, x: own.left, y: own.top };
+    const painted = { pixels: own, x: own.left, y: own.top };
+    const placed = node.changes ? await withChanges(painted, node.changes) : painted;
     const drawn = node.effects ? await withEffects(placed, node.effects, surfaceRect(surface)) : placed;
     if (drawn) await blendOnto(surface, drawn.pixels, drawn.x, drawn.y, node.opacity, node.blend ?? "normal");
   }
@@ -414,7 +420,25 @@ async function adjust(surface: Surface, node: PixelAdjustment): Promise<void> {
   await blendOnto(surface, filtered, surface.left, surface.top, node.opacity, node.blend ?? "normal");
 }
 
-// Each writes the color at `at` in `from`, changed, into `to`.
+/** A layer's own pixels through each change in turn, each pixel's alpha
+ * kept and its color rounded to bytes after each. */
+export async function withChanges(layer: Placed, changes: readonly ColorChange[]): Promise<Placed> {
+  const recolors = changes.map(recolorFor);
+  const from = layer.pixels.data;
+  const data = new Uint8Array(from.length);
+  for (let at = 0; at < from.length; at += 4) {
+    if (at > 0 && at % (SLICE * 4) === 0) await handBack();
+    const alpha = from[at + 3];
+    if (alpha === 0) continue;
+    data.set(from.subarray(at, at + 3), at);
+    for (const recolor of recolors) recolor(data, data, at);
+    data[at + 3] = alpha;
+  }
+  return { ...layer, pixels: { ...layer.pixels, data } };
+}
+
+// Each writes the color at `at` in `from`, changed, into `to`. None writes a
+// channel before reading those it needs, so `from` may be `to`.
 type Recolor = (from: Uint8Array, to: Uint8Array, at: number) => void;
 
 function recolorFor(change: ColorChange): Recolor {

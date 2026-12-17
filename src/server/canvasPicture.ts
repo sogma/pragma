@@ -19,17 +19,17 @@ import type {
   CanvasTextSetting,
 } from "../protocol/api.ts";
 import {
+  type AdjustmentLook,
   adjustmentMatrix,
-  type CanvasAdjustmentLayer,
   type CanvasImageLayer,
   type CanvasLayer,
-  type CanvasLutLayer,
   type CanvasTextLayer,
   drawnLeaves,
   everyLayer,
   isImageLayer,
   isIsolated,
   isLutPath,
+  type LayerAdjustments,
   type LayerEffects,
   layerAddress,
   layerWithId,
@@ -118,10 +118,12 @@ export function layerLut(lut: FoundLut): CanvasLayerLut {
   return { path: lut.path, version: lut.version };
 }
 
-/** A LUT layer naming a file, with the file its path lands on now: none
- * where it names nothing that is there, which changes nothing. */
+/** A LUT layer naming a file, or a layer whose own adjustment does, with
+ * the path as written and the file it lands on now: none where it names
+ * nothing that is there, which changes nothing. */
 export interface FoundLutLayer {
-  layer: CanvasLutLayer;
+  layer: CanvasLayer;
+  lut: string;
   file?: FoundLut;
   drawn: boolean;
 }
@@ -142,7 +144,8 @@ export interface FoundCanvas {
   layers: FoundLayer[];
   /** Every text layer, in groups too, top first. */
   texts: FoundText[];
-  /** Every LUT layer naming a file, in groups too, top first. */
+  /** Every LUT naming a file, a layer's own included, in groups too, top
+   * first. */
   luts: FoundLutLayer[];
   /** The flattened picture's version. */
   version: string;
@@ -200,11 +203,7 @@ export async function findCanvas(
     if (layer.kind !== "text") continue;
     texts.push({ layer, ...(await textFace(spaceRoot, canvasPath, layer)), drawn: drawn.has(layer) });
   }
-  const luts = lutLayers(canvas.layers).map(({ layer, drawn: shown }) => ({
-    layer,
-    file: findLut(spaceRoot, layer.lut, canvasPath),
-    drawn: shown,
-  }));
+  const luts = lutLayers(canvas.layers).map((each) => ({ ...each, file: findLut(spaceRoot, each.lut, canvasPath) }));
   const digest = createHash("sha256").update(text);
   // Readers that omit rotated layers or Curves must never share a cached
   // picture with a reader that draws them.
@@ -214,6 +213,7 @@ export async function findCanvas(
   if (all.some((layer) => layer.kind === "adjustment" && layer.filter === "curves")) {
     digest.update("\0curves:1");
   }
+  if (all.some((layer) => layer.kind !== "adjustment" && layer.adjustments)) digest.update("\0adjust:1");
   for (const { image } of layers) digest.update(image ? `\0${image.filePath}\0${image.version}` : "\0-");
   for (const { font, installed } of texts) {
     const file = font ?? installed;
@@ -223,13 +223,16 @@ export async function findCanvas(
   return { canvas, layers, texts, luts, version: digest.digest("hex").slice(0, 32) };
 }
 
-// Each LUT layer naming a file, with whether the picture draws it: shown,
-// in groups that are shown.
-function lutLayers(layers: readonly CanvasLayer[], shown = true): { layer: CanvasLutLayer; drawn: boolean }[] {
+// Each LUT naming a file, a LUT layer's or a layer's own, with whether the
+// picture draws it: shown, in groups that are shown.
+function lutLayers(layers: readonly CanvasLayer[], shown = true): Omit<FoundLutLayer, "file">[] {
   return layers.flatMap((layer) => {
     const drawn = shown && !layer.hidden;
-    if (layer.kind === "group") return lutLayers(layer.layers, drawn);
-    return layer.kind === "adjustment" && layer.filter === "lut" && isLutPath(layer.lut) ? [{ layer, drawn }] : [];
+    const named = (look: AdjustmentLook & { hidden?: boolean }) =>
+      look.filter === "lut" && isLutPath(look.lut) ? [{ layer, lut: look.lut, drawn: drawn && !look.hidden }] : [];
+    if (layer.kind === "adjustment") return named(layer);
+    const own = (layer.adjustments ?? []).flatMap(named);
+    return layer.kind === "group" ? [...own, ...lutLayers(layer.layers, drawn)] : own;
   });
 }
 
@@ -558,7 +561,7 @@ async function flattenFound(found: FoundCanvas, replaced: Replacements): Promise
   if (width * height > MAX_PIXELS) throw new UndrawableCanvas(`At ${width} × ${height} pixels it is too large.`);
   const images = new Map(drawnLayers(found, replaced).map(({ layer, image }) => [layer, image]));
   const texts = new Map(found.texts.map((text) => [text.layer, text]));
-  const luts = new Map(found.luts.flatMap(({ layer, file }) => (file ? [[layer, file] as const] : [])));
+  const luts = new Map(found.luts.flatMap(({ lut, file }) => (file ? [[lut, file] as const] : [])));
   const known = { images, texts, luts, replaced, fonts: new Map(), cubes: new Map() };
   const layers = await stackOf(found.canvas.layers, known);
   try {
@@ -572,24 +575,28 @@ interface Found {
   images: Map<CanvasLayer, FoundImage>;
   replaced: Replacements;
   texts: Map<CanvasLayer, FoundText>;
-  luts: Map<CanvasLayer, FoundLut>;
+  /** Each LUT file by its path as written, which every layer reads from the
+   * same folder. */
+  luts: Map<string, FoundLut>;
   /** Each font file's bytes, read once however many layers are set in it. */
   fonts: Map<string, Promise<Uint8Array>>;
   /** Each LUT file's table, read once; undefined for one that can't be. */
   cubes: Map<string, Promise<Lut | undefined>>;
 }
 
-async function changeOf(layer: CanvasAdjustmentLayer, found: Found): Promise<ColorChange | undefined> {
-  if (layer.filter === "curves") {
-    const curves = curveTables(layer.curves);
-    // Even an unchanged copy laid over a translucent pixel increases its
-    // coverage. A neutral curve still matters in other blend modes.
-    if ((layer.blend ?? "normal") === "normal" && isIdentityTables(curves)) return undefined;
+// A look's change, none where it changes nothing. A neutral curve is kept
+// only on an adjustment layer in another blend mode, where it still
+// matters: in normal mode even an unchanged copy laid over a translucent
+// pixel would increase its coverage.
+async function changeOf(look: AdjustmentLook, found: Found, keepNeutral = false): Promise<ColorChange | undefined> {
+  if (look.filter === "curves") {
+    const curves = curveTables(look.curves);
+    if (!keepNeutral && isIdentityTables(curves)) return undefined;
     return { curves };
   }
-  const matrix = adjustmentMatrix(layer);
+  const matrix = adjustmentMatrix(look);
   if (matrix) return { matrix };
-  const file = found.luts.get(layer);
+  const file = look.filter === "lut" ? found.luts.get(look.lut) : undefined;
   if (!file) return undefined;
   const held =
     found.cubes.get(file.filePath) ??
@@ -603,6 +610,17 @@ async function changeOf(layer: CanvasAdjustmentLayer, found: Found): Promise<Col
   found.cubes.set(file.filePath, held);
   const lut = await held;
   return lut && { lut };
+}
+
+// A layer's shown adjustments as the changes made to its own pixels, in
+// order.
+async function changesOf(layer: LayerAdjustments, found: Found): Promise<ColorChange[] | undefined> {
+  const changes: ColorChange[] = [];
+  for (const look of layer.adjustments ?? []) {
+    const change = look.hidden ? undefined : await changeOf(look, found);
+    if (change) changes.push(change);
+  }
+  return changes.length ? changes : undefined;
 }
 
 // The layers as the image processor draws them, each file read: a hidden
@@ -619,8 +637,9 @@ async function stackOf(layers: readonly CanvasLayer[], found: Found): Promise<St
     const blend = layer.blend;
     if (layer.kind === "group") {
       const inner = await stackOf(layer.layers, found);
-      const effects = drawnEffects(layer);
-      stack.push({ kind: "group", isolated: isIsolated(layer), opacity: layer.opacity, blend, effects, layers: inner });
+      const { opacity } = layer;
+      const [changes, effects] = [await changesOf(layer, found), drawnEffects(layer)];
+      stack.push({ kind: "group", isolated: isIsolated(layer), opacity, blend, changes, effects, layers: inner });
       continue;
     }
     const swap = found.replaced.get(layer);
@@ -628,19 +647,20 @@ async function stackOf(layers: readonly CanvasLayer[], found: Found): Promise<St
       const text = swap && "text" in swap ? swap.text : layer.text;
       const setting = await textSetting({ ...layer, text }, found.texts.get(layer), bytes);
       const { x, y, rotation, opacity } = layer;
-      stack.push({ kind: "text", ...setting, x, y, rotation, opacity, blend });
+      stack.push({ kind: "text", ...setting, x, y, rotation, opacity, blend, changes: await changesOf(layer, found) });
       continue;
     }
     if (layer.kind === "adjustment") {
-      const change = await changeOf(layer, found);
+      const change = await changeOf(layer, found, (layer.blend ?? "normal") !== "normal");
       if (change) stack.push({ kind: "adjustment", change, opacity: layer.opacity, blend });
       continue;
     }
-    const effects = drawnEffects(layer);
+    const [changes, effects] = [await changesOf(layer, found), drawnEffects(layer)];
     const { x, y, rotation, opacity } = layer;
     if (swap && "picture" in swap) {
       const { picture, size } = swap;
-      stack.push({ picture, x, y, width: size?.width, height: size?.height, rotation, opacity, blend, effects });
+      const { width, height } = size ?? {};
+      stack.push({ picture, x, y, width, height, rotation, opacity, blend, changes, effects });
       continue;
     }
     const image = found.images.get(layer);
@@ -650,7 +670,7 @@ async function stackOf(layers: readonly CanvasLayer[], found: Found): Promise<St
       throw new UndrawableCanvas(`Layer "${layer.name}" at ${width} × ${height} pixels is too large.`);
     }
     const picture = { mediaType: image.mediaType, data: await readFile(image.filePath) };
-    stack.push({ picture, x, y, width, height, rotation, opacity, blend, effects });
+    stack.push({ picture, x, y, width, height, rotation, opacity, blend, changes, effects });
   }
   return stack;
 }

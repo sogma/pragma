@@ -15,6 +15,7 @@ import {
   type PixelNode,
   type Placed,
   type Rect,
+  withChanges,
   withEffects,
 } from "./compositing.ts";
 import type {
@@ -200,27 +201,29 @@ export function createSharpImageProcessor(): ImageProcessor {
       const decode = async (layer: StackLayer, within: Rect): Promise<PixelNode | undefined> => {
         if (layer.opacity <= 0) return undefined;
         if (layer.kind === "group") {
-          const { isolated, opacity, blend, effects } = layer;
+          const { isolated, opacity, blend, changes, effects } = layer;
           const reads = effects ? grow(within, effectNeeds(effects)) : within;
           const layers: PixelNode[] = [];
           for (const each of layer.layers) {
             const decoded = await decode(each, reads);
             if (decoded) layers.push(decoded);
           }
-          return { kind: "group", isolated, opacity, blend, effects, layers };
+          return { kind: "group", isolated, opacity, blend, changes, effects, layers };
         }
         if (layer.kind === "adjustment") return layer;
         const source = await sourceOf(layer);
         if (!source) return undefined;
         const { turn } = source;
-        const { opacity, blend } = layer;
+        const { opacity, blend, changes } = layer;
         let effects = layer.kind === "text" ? outlinedApart(layer.effects) : layer.effects;
-        // Stroke and spread use a square aligned with the layer. Apply
+        // Stroke and spread use a square aligned with the layer, and a
+        // browser changes a layer's colors before it turns them. Apply
         // these in its own coordinates so the square turns with it.
-        if (turn && effects && (effects.stroke || effects.innerGlow || effects.outerGlow)) {
+        if (turn && (changes || (effects && (effects.stroke || effects.innerGlow || effects.outerGlow)))) {
           const local = sourceBounds(within, turn);
-          const base = await draw({ ...source, turn: undefined }, grow(local, effectNeeds(effects)));
-          const drawn = base && (await withEffects(base, effects, local));
+          const base = await draw({ ...source, turn: undefined }, effects ? grow(local, effectNeeds(effects)) : local);
+          const changed = base && changes ? await withChanges(base, changes) : base;
+          const drawn = changed && (effects ? await withEffects(changed, effects, local) : changed);
           const placed = drawn && (await rotatePixels(drawn, turn, within));
           return placed && { ...placed, opacity, blend };
         }
@@ -229,7 +232,7 @@ export function createSharpImageProcessor(): ImageProcessor {
           effects = { ...effects, shadow: { ...effects.shadow, x: Math.round(x), y: Math.round(y) } };
         }
         const placed = await draw(source, effects ? grow(within, effectNeeds(effects)) : within);
-        return placed && { ...placed, opacity, blend, effects };
+        return placed && { ...placed, opacity, blend, changes, effects };
       };
       const canvas = { left: 0, top: 0, right: stack.width, bottom: stack.height };
       const layers: PixelNode[] = [];

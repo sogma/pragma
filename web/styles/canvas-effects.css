@@ -1,6 +1,7 @@
-/* A canvas layer's effects (web/lib/canvasEffects.ts): the fx that folds
-   them in its row, a row each under it, and the selected one's fields, each
-   labeled inside its box as a text layer's are. */
+/* A canvas layer's adjustments and effects (web/lib/canvasEffects.ts): the
+   mark that folds them in its row, a labeled list of each under it, and the
+   selected effect's fields, each labeled inside its box as a text layer's
+   are. */
 .canvas-effect-remove-glyph {
   width: 16px;
   height: 16px;
@@ -54,9 +55,26 @@
   --segmented-icon: var(--icon-stroke-inside);
 }
 
-/* The header's fx adds an effect to the selected layer; a row's folds its
-   layer's effects, before its details, which it pushes to the row's end in
-   their place. */
+/* The header's half circle and fx add an adjustment and an effect to the
+   selected layer. */
+.canvas-layers-adjust {
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  color: var(--text-secondary);
+}
+
+.canvas-layers-adjust-glyph {
+  width: 16px;
+  height: 16px;
+  background-color: currentColor;
+  mask: var(--icon-adjustment) center / contain no-repeat;
+}
+
+/* A row's mark folds its layer's lists, before its details, which it
+   pushes to the row's end in their place. */
 .canvas-layers-fx,
 .canvas-layer-fx {
   flex: none;
@@ -71,7 +89,7 @@
 }
 
 .canvas-layer-fx {
-  gap: 1px;
+  gap: 2px;
   height: 22px;
   padding: 0 5px 0 3px;
   font-size: var(--small-font-size);
@@ -93,27 +111,83 @@
   transform: rotate(90deg);
 }
 
-/* An effect's row starts partway across its layer's thumbnail, so it reads
-   as the layer's, not as a layer of its own. */
-.canvas-layer-effect {
+.canvas-layer-fx-adjust {
+  width: 13px;
+  height: 13px;
+  background-color: currentColor;
+  mask: var(--icon-adjustment) center / contain no-repeat;
+}
+
+/* Each list's label starts partway across its layer's thumbnail, so the
+   lists read as the layer's, not as layers of their own. */
+.canvas-layer-parts-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 2px 6px 0 calc(31px + var(--indent, 0px));
+  color: var(--text-muted);
+  font-size: var(--small-font-size);
+}
+
+.canvas-layer-parts-mark {
+  flex: none;
+  width: 12px;
+  height: 12px;
+}
+
+.canvas-layer-parts-mark.adjust {
+  background-color: currentColor;
+  mask: var(--icon-adjustment) center / contain no-repeat;
+}
+
+.canvas-layer-parts-mark.fx {
+  font:
+    italic 600 11px / 12px Arial,
+    sans-serif;
+  text-align: center;
+}
+
+.canvas-layer-part {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 8px;
   height: 28px;
-  padding: 0 6px 0 calc(31px + var(--indent, 0px));
+  padding: 0 6px 0 calc(41px + var(--indent, 0px));
   border-radius: var(--control-radius);
   color: var(--text-primary);
 }
 
-.canvas-layer-effect:hover {
+/* The guide runs under the label's mark, less half the line, as the file
+   tree's does. It bridges the list's 1px gap to the next row of the same
+   list, never past the last. */
+.canvas-layer-part::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: calc(36.5px + var(--indent, 0px));
+  border-inline-start: 1px solid var(--indent-guide);
+  pointer-events: none;
+}
+
+.canvas-layer-part:has(+ .canvas-layer-part)::before {
+  bottom: -1px;
+}
+
+.canvas-layer-part.guide-active::before {
+  border-color: var(--indent-guide-active);
+}
+
+.canvas-layer-part:hover {
   background: var(--bg-hover);
 }
 
-.canvas-layer-effect[aria-selected="true"] {
+.canvas-layer-part[aria-selected="true"] {
   background: var(--bg-selected);
 }
 
-.canvas-layer-effect-glyph {
+.canvas-layer-part-glyph {
   width: 14px;
   height: 14px;
   flex: none;
@@ -121,23 +195,23 @@
   mask: var(--glyph) center / contain no-repeat;
 }
 
-.canvas-layer-effect-glyph.stroke {
+.canvas-layer-part-glyph.stroke {
   --glyph: var(--icon-effect-stroke);
 }
 
-.canvas-layer-effect-glyph.innerGlow {
+.canvas-layer-part-glyph.innerGlow {
   --glyph: var(--icon-inner-glow);
 }
 
-.canvas-layer-effect-glyph.outerGlow {
+.canvas-layer-part-glyph.outerGlow {
   --glyph: var(--icon-outer-glow);
 }
 
-.canvas-layer-effect-glyph.shadow {
+.canvas-layer-part-glyph.shadow {
   --glyph: var(--icon-effect-shadow);
 }
 
-.canvas-layer-effect-name {
+.canvas-layer-part-name {
   flex: 1;
   min-width: 0;
   overflow: hidden;
@@ -145,18 +219,18 @@
   white-space: nowrap;
 }
 
-.canvas-layer-effect:hover .canvas-layer-eye {
+.canvas-layer-part:hover .canvas-layer-eye {
   color: var(--text-muted);
 }
 
-.canvas-layer-effect.concealed .canvas-layer-eye {
+.canvas-layer-part.concealed .canvas-layer-eye {
   color: var(--text-secondary);
 }
 
-.canvas-layer-effect.concealed .canvas-layer-eye-glyph {
+.canvas-layer-part.concealed .canvas-layer-eye-glyph {
   mask-image: var(--icon-eye-off);
 }
 
-.canvas-layer-effect:is(.concealed, .muted) :is(.canvas-layer-effect-name, .canvas-layer-effect-glyph) {
+.canvas-layer-part:is(.concealed, .muted) :is(.canvas-layer-part-name, .canvas-layer-part-glyph, .canvas-layer-detail) {
   opacity: 0.45;
 }

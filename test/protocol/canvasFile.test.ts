@@ -11,6 +11,8 @@ import {
   fileFontFamily,
   glowParts,
   groupStyle,
+  isIsolated,
+  type LayerAdjustment,
   layerStyle,
   layerWithId,
   mapLayerPaths,
@@ -1407,6 +1409,149 @@ describe("a layer's effects", () => {
     });
     expect(groupStyle(adjusted, 2)).toBe("filter: url('#stroke-outside-4-ffffff'); z-index: 2");
     expect(stackPositions([shaded, BEACH]).get(shaded)).toBe(2);
+  });
+});
+
+describe("a layer's own adjustments", () => {
+  const page = (li: string) =>
+    `<html data-format="canvas"><body><ol data-role="layers" data-width="10" data-height="10">${li}</ol></body></html>`;
+  const CURVE = {
+    rgb: [
+      [0, 0],
+      [64, 48],
+      [255, 255],
+    ] as [number, number][],
+  };
+  const LOOKS: LayerAdjustment[] = [
+    { filter: "brightness", amount: 120 },
+    { filter: "curves", curves: CURVE },
+    { filter: "lut", lut: "looks/teal (v2);b 100%28.cube", hidden: true },
+    { filter: "lut", lut: "panchromatic" },
+  ];
+  const SHADOW = { angle: 90, distance: 8, blur: 12, color: "#102030", opacity: 0.5 };
+
+  it("writes each look in order, a LUT path's %, (, ) and ; escaped, drawn before the effects and read back as written", () => {
+    const { html, layers } = made([{ ...BEACH, adjustments: LOOKS, shadow: SHADOW }]);
+    expect(html).toContain(
+      'data-adjust="brightness(120%); curves(rgb(0 0, 64 48, 255 255)); lut(looks/teal %28v2%29%3Bb 100%2528.cube) hidden; lut(panchromatic)" data-shadow="90 8 12 #102030 0.5"',
+    );
+    expect(html).toContain(
+      "filter: brightness(120%) url('#curves-rgb-0-0-64-48-255-255') url('#look-panchromatic') drop-shadow(0px 8px 12px rgb(16 32 48 / 0.5));",
+    );
+    expect(html).toContain(
+      '<filter id="look-panchromatic" filterUnits="userSpaceOnUse" x="-100000" y="-100000" width="200000" height="200000" color-interpolation-filters="sRGB"><feColorMatrix in="SourceGraphic" type="matrix" values="0.21 0.72 0.07 0 0 0.21 0.72 0.07 0 0 0.21 0.72 0.07 0 0 0 0 0 1 0"/></filter>',
+    );
+    expect(html).toContain('<filter id="curves-rgb-0-0-64-48-255-255" filterUnits="userSpaceOnUse"');
+    expect(html).not.toContain("<feBlend");
+    expect(layers[0]).toEqual({ ...BEACH, adjustments: LOOKS, shadow: SHADOW, key: 0 });
+    expect(canvasPaths(made([{ ...BEACH, adjustments: LOOKS }]))).toEqual([
+      "generated/beach-04.png",
+      "looks/teal (v2);b 100%28.cube",
+    ]);
+  });
+
+  it("reads one on an image, a text layer and a group, a LUT naming none, and spaces around each", () => {
+    const read = (attributes: string, kind = "") =>
+      parseCanvasFile(page(`<li${kind} data-name="L"${kind ? "" : ' data-src="a.png"'} ${attributes}>Sale</li>`))
+        ?.layers[0];
+    expect(read('data-adjust=" sepia(50%)  hidden ;lut( ) "')).toMatchObject({
+      adjustments: [
+        { filter: "sepia", amount: 50, hidden: true },
+        { filter: "lut", lut: "" },
+      ],
+    });
+    expect(read('data-adjust="invert(1)"', ' data-kind="text"')).toMatchObject({
+      kind: "text",
+      adjustments: [{ filter: "invert", amount: 100 }],
+    });
+    const grouped = parseCanvasFile(
+      page('<li data-kind="group" data-name="G" data-adjust="grayscale(1)"><ol></ol></li>'),
+    );
+    expect(grouped?.layers[0]).toMatchObject({ kind: "group", adjustments: [{ filter: "grayscale", amount: 100 }] });
+    expect(read("")).not.toHaveProperty("adjustments");
+  });
+
+  it("opens read-only for a look it can't draw, an empty one, or any on an adjustment layer", () => {
+    for (const value of ["", "blur(2px)", "curves(x(0 0, 255 255))", "lut(teal.png)", "invert(1) off", "invert(1);"]) {
+      expect(parseCanvasFile(page(`<li data-name="L" data-src="a.png" data-adjust="${value}"></li>`))?.readOnly).toBe(
+        `Layer "L" sets data-adjust to "${value}", which this version of Pragma can't draw.`,
+      );
+    }
+    expect(
+      parseCanvasFile(
+        page('<li data-kind="adjustment" data-name="A" data-filter="invert(1)" data-adjust="invert(1)"></li>'),
+      )?.readOnly,
+    ).toBe('Layer "A" uses data-adjust, which this version of Pragma can\'t draw.');
+  });
+
+  it("draws nothing in the page for a LUT file, a LUT naming none, neutral curves or one switched off", () => {
+    const drawn = (look: LayerAdjustment) => made([{ ...BEACH, adjustments: [look] }]).html;
+    for (const look of [
+      { filter: "lut", lut: "looks/teal.cube" },
+      { filter: "lut", lut: "" },
+      { filter: "curves", curves: {} },
+      { filter: "sepia", amount: 50, hidden: true },
+    ] as LayerAdjustment[]) {
+      expect(drawn(look)).toContain('style="left: 0px; top: 0px; z-index: 1"');
+      expect(drawn(look)).not.toContain("<svg");
+    }
+  });
+
+  it("changes text before its stroke, drawn with the glyphs or through a filter", () => {
+    const TEXT: CanvasTextLayer = {
+      kind: "text",
+      name: "Title",
+      text: "Sale",
+      x: 0,
+      y: 0,
+      size: 48,
+      lineHeight: 1.2,
+      color: "#000000",
+      align: "left",
+      opacity: 1,
+      adjustments: [{ filter: "sepia", amount: 50 }],
+    };
+    const style = (position: "outside" | "inside") =>
+      textStyle({ ...TEXT, stroke: { width: 3, color: "#ff0000", position } }, 1, "sans-serif");
+    expect(style("outside")).toContain(
+      "-webkit-text-stroke: 6px #ff0000; paint-order: stroke fill; filter: sepia(50%);",
+    );
+    expect(style("inside")).toContain("filter: sepia(50%) url('#stroke-inside-3-ff0000');");
+  });
+
+  it("isolates a group with one shown, even one the page can't draw", () => {
+    const tinted = group([SHADE], { isolation: "pass-through", adjustments: [{ filter: "grayscale", amount: 100 }] });
+    expect(groupStyle(tinted, 2)).toBe("filter: grayscale(100%); z-index: 2");
+    const graded = { ...tinted, adjustments: [{ filter: "lut", lut: "looks/teal.cube" }] as LayerAdjustment[] };
+    expect(isIsolated(graded)).toBe(true);
+    expect(isIsolated({ ...tinted, adjustments: [{ filter: "grayscale", amount: 100, hidden: true }] })).toBe(false);
+  });
+
+  it("patches data-adjust added, changed and removed, the rest of the element as written, and moves its LUT file", () => {
+    const canvas = made([BEACH]);
+    const size = { width: 900, height: 1200 };
+    const adjusted = writeCanvas(
+      canvas,
+      { ...size, layers: [{ ...canvas.layers[0], adjustments: [{ filter: "invert", amount: 100 }] } as CanvasLayer] },
+      PATH,
+    );
+    expect(lineDiff(canvas.html, adjusted)).toEqual([
+      [
+        expect.stringContaining('data-src="generated/beach-04.png" style'),
+        '    <li data-name="Background" data-src="generated/beach-04.png" data-adjust="invert(100%)" style="left: 0px; top: 0px; filter: invert(100%); z-index: 1"><img src="generated/beach-04.png" alt=""></li>',
+      ],
+    ]);
+    const read = parseCanvasFile(adjusted) as ParsedCanvas;
+    const graded = { ...read.layers[0], adjustments: [{ filter: "lut", lut: "looks/teal.cube" }] } as CanvasLayer;
+    const changed = writeCanvas(read, { ...size, layers: [graded] }, PATH);
+    expect(changed).toContain('data-adjust="lut(looks/teal.cube)" style="left: 0px; top: 0px; z-index: 1"');
+    const [moved] = mapLayerPaths([graded], (path) => `moved/${path}`);
+    expect(moved).toMatchObject({
+      src: "moved/generated/beach-04.png",
+      adjustments: [{ lut: "moved/looks/teal.cube" }],
+    });
+    const removed = { ...read.layers[0], adjustments: undefined } as CanvasLayer;
+    expect(writeCanvas(read, { ...size, layers: [removed] }, PATH)).toBe(canvas.html);
   });
 });
 

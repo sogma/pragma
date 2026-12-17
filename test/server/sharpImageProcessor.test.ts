@@ -472,4 +472,77 @@ describe("ratchet: image library", () => {
     expect(at(1, 1)).toEqual([0, 255, 255, 255]);
     expect(at(6, 1)).toEqual([0, 0, 0, 0]);
   });
+
+  it("changes a layer's own pixels before its effects, turned with it, and nothing beneath", async () => {
+    const red = { mediaType: "image/png" as const, data: await solid("#ff0000", 2, 2) };
+    const blue = { mediaType: "image/png" as const, data: await solid("#0000ff", 10, 4) };
+    const invert = [{ matrix: filterMatrix("invert", 100) }];
+    const stroke = { width: 1, color: "#00ff00", position: "outside" as const };
+    const flat = await processor.flatten({
+      width: 10,
+      height: 4,
+      layers: [
+        { picture: red, x: 1, y: 1, opacity: 1, changes: invert, effects: { stroke } },
+        { picture: red, x: 7, y: 1, rotation: 90, opacity: 1, changes: invert },
+        { picture: blue, x: 0, y: 0, opacity: 1 },
+      ],
+    });
+    const at = await pixelsOf(flat.data);
+    expect(at(1, 1)).toEqual([0, 255, 255, 255]);
+    expect(at(0, 1)).toEqual([0, 255, 0, 255]);
+    expect(at(7, 1)).toEqual([0, 255, 255, 255]);
+    expect(at(5, 1)).toEqual([0, 0, 255, 255]);
+  });
+
+  it("changes text with a stroke drawn along its outlines, but before one drawn inside it", async () => {
+    const font = { data: new Uint8Array(readFileSync("web/public/fonts/dinish/DINish-Regular.woff2")) };
+    const row = async (position: "outside" | "inside") => {
+      const text = {
+        kind: "text" as const,
+        text: "I",
+        fonts: [font],
+        size: 40,
+        lineHeight: 1,
+        color: "#ff0000",
+        align: "left" as const,
+        x: 10,
+        y: 0,
+        opacity: 1,
+        changes: [{ matrix: filterMatrix("invert", 100) }],
+        effects: { stroke: { width: 1, color: "#0000ff", position } },
+      };
+      const at = await pixelsOf((await processor.flatten({ width: 40, height: 40, layers: [text] })).data);
+      return Array.from({ length: 40 }, (_, x) => at(x, 20)).filter((pixel) => pixel[3] > 100);
+    };
+    // Red text turns cyan. An outside stroke turns from blue to yellow with
+    // it; an inside one, mixed into the narrow stem, stays blue.
+    const outside = await row("outside");
+    expect(outside.some(([r, g, b]) => r > 200 && g > 200 && b < 60)).toBe(true);
+    expect(outside.some(([r, g, b]) => r < 60 && g > 200 && b > 200)).toBe(true);
+    const inside = await row("inside");
+    expect(inside.length).toBeGreaterThan(1);
+    for (const [r, , b] of inside) expect([r < 60, b > 200]).toEqual([true, true]);
+  });
+
+  it("changes an isolated group's picture as one, before its effects", async () => {
+    const red = { mediaType: "image/png" as const, data: await solid("#ff0000", 2, 2) };
+    const flat = await processor.flatten({
+      width: 4,
+      height: 4,
+      layers: [
+        {
+          kind: "group",
+          isolated: true,
+          opacity: 1,
+          changes: [{ matrix: filterMatrix("invert", 100) }],
+          effects: { stroke: { width: 1, color: "#00ff00", position: "outside" } },
+          layers: [{ picture: red, x: 1, y: 1, opacity: 1 }],
+        },
+      ],
+    });
+    const at = await pixelsOf(flat.data);
+    expect(at(1, 1)).toEqual([0, 255, 255, 255]);
+    expect(at(0, 1)).toEqual([0, 255, 0, 255]);
+    expect(at(3, 3)).toEqual([0, 255, 0, 255]);
+  });
 });

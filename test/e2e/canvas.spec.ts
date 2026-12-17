@@ -9,6 +9,7 @@ import {
   type CanvasAdjustmentLayer,
   type CanvasImageLayer,
   type CanvasLayer,
+  type LayerAdjustment,
   newCanvasHtml,
 } from "../../src/protocol/canvasFile.ts";
 import { flatTags } from "../support/canvasLayout.ts";
@@ -695,6 +696,67 @@ test("draws glows alike in the editor, from disk and as its PNG", async ({ page,
   const at = (x: number, y: number) => [(x + 0.5) / 80, (y + 0.5) / 40] as const;
   const points = [at(8, 20), at(16, 20), at(41, 20), at(46, 20)];
   const wanted: Rgb[] = [BLUE, RED, GREEN, RED];
+  expectNear(await asPng(request, canvasPath, points), wanted, "the PNG");
+  await page.goto("/");
+  await noteTabs(page);
+  expectNear(await inEditor(page, canvasPath, points, layers.length), wanted, "the editor");
+  expectNear(await fromDisk(page, path.join(root, ...canvasPath.split("/")), points), wanted, "the file from disk");
+});
+
+test("draws a layer's own adjustments alike in the editor, from disk and as its PNG, before its effects", async ({
+  page,
+  request,
+}) => {
+  const root = await spaceRoot(request);
+  const folder = `canvas-${Date.now()}`;
+  left = { folder };
+  const canvasPath = `${folder}/own.canvas.html`;
+  await put(root, `${folder}/paper.png`, await solid("#ffffff", 160, 40));
+  await put(root, `${folder}/red.png`, await solid("#ff0000", 12, 12));
+  await put(root, `${folder}/warm.png`, await solid("#cc6633", 12, 12));
+  const square = (src: string, x: number, adjustments: LayerAdjustment[], fields: Partial<CanvasImageLayer> = {}) =>
+    ({ name: `${src} ${x}`, src, x, y: 14, opacity: 1, adjustments, ...fields }) as CanvasImageLayer;
+  const flipRed: [number, number][] = [
+    [0, 255],
+    [255, 0],
+  ];
+  const layers: CanvasLayer[] = [
+    square("red.png", 10, [{ filter: "invert", amount: 100 }], {
+      stroke: { width: 4, color: "#0000ff", position: "outside" },
+    }),
+    square("warm.png", 40, [
+      { filter: "grayscale", amount: 100 },
+      { filter: "brightness", amount: 150 },
+    ]),
+    square("warm.png", 70, [{ filter: "curves", curves: { r: flipRed } }]),
+    square("warm.png", 100, [
+      { filter: "lut", lut: "panchromatic" },
+      { filter: "invert", amount: 100, hidden: true },
+    ]),
+    {
+      kind: "group",
+      name: "Inverted",
+      opacity: 1,
+      isolation: "pass-through",
+      adjustments: [{ filter: "invert", amount: 100 }],
+      layers: [square("red.png", 130, [])],
+    },
+    { name: "Paper", src: "paper.png", x: 0, y: 0, opacity: 1 },
+  ];
+  await put(root, canvasPath, newCanvasHtml({ width: 160, height: 40, layers }, canvasPath));
+  // The inverted square and its stroke, left blue; a gray brightened, red
+  // flipped by its curve, Pragma's panchromatic gray, and a group inverted.
+  const at = (x: number, y: number) => [(x + 0.5) / 160, (y + 0.5) / 40] as const;
+  const points = [at(8, 20), at(16, 20), at(46, 20), at(76, 20), at(106, 20), at(136, 20), at(150, 20)];
+  const wanted: Rgb[] = [
+    BLUE,
+    [0, 255, 255],
+    [180, 180, 180],
+    [51, 102, 51],
+    [120, 120, 120],
+    [0, 255, 255],
+    [255, 255, 255],
+  ];
   expectNear(await asPng(request, canvasPath, points), wanted, "the PNG");
   await page.goto("/");
   await noteTabs(page);

@@ -48,7 +48,11 @@ export function addEffectItems(effects: () => LayerEffects, add: (key: EffectKey
 
 /** The names of `keys`, joined for a sentence: "Stroke and Shadow". */
 export function effectList(keys: readonly EffectKey[]): string {
-  const names = keys.map((key) => EFFECT_NAMES[key]);
+  return joinNames(keys.map((key) => EFFECT_NAMES[key]));
+}
+
+/** Names joined for a sentence, every one of them. */
+export function joinNames(names: readonly string[]): string {
   return names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : (names[0] ?? "");
 }
 

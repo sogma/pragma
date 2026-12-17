@@ -52,6 +52,8 @@ export interface StackImage {
   opacity: number;
   /** Absent is normal. */
   blend?: BlendMode;
+  /** The layer's own colors changed, each in turn, before its effects. */
+  changes?: readonly ColorChange[];
   effects?: Effects;
 }
 
@@ -81,6 +83,8 @@ export interface StackText {
   opacity: number;
   /** Absent is normal. */
   blend?: BlendMode;
+  /** As an image's, a stroke drawn along the outlines changed with the text. */
+  changes?: readonly ColorChange[];
   /** A stroke outside or centered follows the glyphs' outlines. */
   effects?: Effects;
 }
@@ -97,6 +101,8 @@ export interface StackGroup {
   isolated: boolean;
   opacity: number;
   blend?: BlendMode;
+  /** The group's picture changed, as an image's are. */
+  changes?: readonly ColorChange[];
   effects?: Effects;
   /** Top first. */
   layers: readonly StackLayer[];

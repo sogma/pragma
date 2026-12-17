@@ -121,7 +121,7 @@ export const EFFECT_LIMITS = { strokeWidth: 250, blur: 250, distance: 250, glow:
 
 /** An image drawn at `width` × `height`, or its own size without them, its
  * top left corner at `x`, `y` in canvas pixels. */
-export interface CanvasImageLayer extends LayerFields, LayerEffects {
+export interface CanvasImageLayer extends LayerFields, LayerEffects, LayerAdjustments {
   kind?: "image";
   /** The image's path as the file writes it, read from the canvas's folder. */
   src: string;
@@ -136,7 +136,7 @@ export interface CanvasImageLayer extends LayerFields, LayerEffects {
 /** Layers drawn as one. A pass-through group's layers blend with what lies
  * beneath the group, which holds only at full opacity and normal blending;
  * otherwise a group is isolated. */
-export interface CanvasGroup extends LayerFields, LayerEffects {
+export interface CanvasGroup extends LayerFields, LayerEffects, LayerAdjustments {
   kind: "group";
   isolation: "isolate" | "pass-through";
   /** Top first. */
@@ -149,7 +149,7 @@ export type TextAlign = (typeof TEXT_ALIGNS)[number];
 
 /** Text set in a font, its box's top left corner at `x`, `y`: `width` wide
  * with lines breaking to fit, or without one as wide as its longest line. */
-export interface CanvasTextLayer extends LayerFields, LayerEffects {
+export interface CanvasTextLayer extends LayerFields, LayerEffects, LayerAdjustments {
   kind: "text";
   text: string;
   x: number;
@@ -221,6 +221,17 @@ export type AdjustmentLook =
   | Pick<CanvasLutLayer, "filter" | "lut">
   | Pick<CanvasCurvesLayer, "filter" | "curves">;
 
+/** One of a layer's own adjustments: a look its pixels go through, as an
+ * adjustment layer's goes through what lies beneath it. Switched off, it
+ * draws as nothing and keeps its values. */
+export type LayerAdjustment = AdjustmentLook & { hidden?: boolean };
+
+/** The adjustments an image, a text layer or a group draws its own pixels
+ * through, in order, before its effects. */
+export interface LayerAdjustments {
+  adjustments?: LayerAdjustment[];
+}
+
 export type CanvasLayer = CanvasImageLayer | CanvasTextLayer | CanvasGroup | CanvasAdjustmentLayer;
 
 export interface CanvasFile {
@@ -284,6 +295,7 @@ const LAYER_ATTRIBUTES = new Set([
   "data-inner-glow",
   "data-outer-glow",
   "data-shadow",
+  "data-adjust",
 ]);
 const TEXT_ATTRIBUTES = new Set([
   "data-id",
@@ -307,6 +319,7 @@ const TEXT_ATTRIBUTES = new Set([
   "data-inner-glow",
   "data-outer-glow",
   "data-shadow",
+  "data-adjust",
 ]);
 const ADJUSTMENT_ATTRIBUTES = new Set([
   "data-id",
@@ -331,6 +344,7 @@ const GROUP_ATTRIBUTES = new Set([
   "data-inner-glow",
   "data-outer-glow",
   "data-shadow",
+  "data-adjust",
 ]);
 const INTEGER = /^-?\d+$/;
 const POSITIVE = /^[1-9]\d*$/;
@@ -598,12 +612,15 @@ function readLayer(
   }
   const effects = readEffects(tag, label);
   if ("problem" in effects) return refuse(effects.problem);
+  const adjustments = readAdjustments(tag, label);
+  if ("problem" in adjustments) return refuse(adjustments.problem);
   const fields = {
     name,
     opacity: Number(opacity),
     ...(blend.trim() === "normal" ? {} : { blend: blend.trim() as BlendMode }),
     ...(visibility.trim() === "hidden" ? { hidden: true } : {}),
     key,
+    ...adjustments,
     ...effects,
   };
   if (group) {
@@ -682,6 +699,8 @@ function readText(
   }
   const effects = readEffects(tag, label);
   if ("problem" in effects) return refuse(effects.problem);
+  const adjustments = readAdjustments(tag, label);
+  if ("problem" in adjustments) return refuse(adjustments.problem);
   const font = value(tag, "data-font")?.trim();
   const fontFamily = value(tag, "data-font-family")?.trim();
   const blend = fields["data-blend"];
@@ -705,6 +724,7 @@ function readText(
     ...(tracking ? { tracking } : {}),
     color: fields["data-color"].toLowerCase(),
     align: fields["data-align"] as TextAlign,
+    ...adjustments,
     ...effects,
   };
 }
@@ -824,6 +844,65 @@ export function shownEffects(layer: LayerEffects): LayerEffects | undefined {
 /** Whether the layer draws an effect. */
 export function drawsEffects(layer: LayerEffects): boolean {
   return shownEffects(layer) !== undefined;
+}
+
+// A layer's own adjustments as written, or why the host can't draw them:
+// looks apart by `;`, each as an adjustment layer's attribute gives it.
+function readAdjustments(tag: StartTag, label: string): LayerAdjustments | { problem: string } {
+  const written = value(tag, "data-adjust");
+  if (written === undefined) return {};
+  const adjustments = written.split(";").map(readLook);
+  if (adjustments.some((each) => each === undefined)) {
+    return { problem: `${label} sets data-adjust to "${written}", which this version of Pragma can't draw.` };
+  }
+  return { adjustments: adjustments as LayerAdjustment[] };
+}
+
+// A last word `hidden` switches one off. A look ends at its closing
+// parenthesis, so a LUT path holding spaces never reads as switched off.
+const SWITCHED_OFF = /^([\s\S]*\))\s+hidden$/;
+
+function readLook(entry: string): LayerAdjustment | undefined {
+  const text = entry.trim();
+  const off = SWITCHED_OFF.exec(text);
+  const written = off ? off[1] : text;
+  const inside = (name: string) =>
+    written.startsWith(`${name}(`) && written.endsWith(")") ? written.slice(name.length + 1, -1) : undefined;
+  let look: AdjustmentLook | undefined;
+  const points = inside("curves");
+  const lut = inside("lut")
+    ?.trim()
+    .replace(/%(25|28|29|3B)/gi, (_, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)));
+  if (points !== undefined) {
+    const curves = parseCurves(points);
+    look = curves && { filter: "curves", curves };
+  } else if (lut !== undefined) {
+    look = lut === "" || isBuiltInLook(lut) || isLutFile(lut) ? { filter: "lut", lut } : undefined;
+  } else {
+    look = readFilter(written);
+  }
+  return look && (off ? { ...look, hidden: true } : look);
+}
+
+/** A layer's `data-adjust`: each look as its adjustment layer's attribute
+ * gives it, curves and a LUT named inside `curves()` and `lut()`. */
+export function adjustValue(adjustments: readonly LayerAdjustment[]): string {
+  return adjustments.map((each) => `${lookValue(each)}${each.hidden ? " hidden" : ""}`).join("; ");
+}
+
+// A LUT's path keeps no `(`, `)` or `;` of its own, which would end its
+// look or the list early: each is percent-encoded, as a link's may be, and
+// so is `%`, so a path naming `%28` reads back as written.
+function lookValue(look: AdjustmentLook): string {
+  if (look.filter === "curves") return `curves(${formatCurves(look.curves)})`;
+  if (look.filter !== "lut") return filterCss(look);
+  const path = look.lut.replace(/[%();]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
+  return `lut(${path})`;
+}
+
+/** Whether the layer draws its pixels through an adjustment of its own. */
+export function drawsAdjustments(layer: LayerAdjustments): boolean {
+  return layer.adjustments?.some((each) => !each.hidden) ?? false;
 }
 
 // An adjustment layer's element as one, or why the host can't draw it.
@@ -955,22 +1034,32 @@ export function holdsAdjustment(layers: readonly CanvasLayer[]): boolean {
  * says when `next` names a file that isn't a LUT, which the layer couldn't
  * hold: the canvas would read as read-only. */
 export function mapLayerPaths(layers: readonly CanvasLayer[], next: (path: string) => string): CanvasLayer[] {
+  const nextLut = <Look extends AdjustmentLook>(look: Look): Look => {
+    const lut = look.filter === "lut" && isLutPath(look.lut) ? next(look.lut) : undefined;
+    return lut !== undefined && isLutPath(lut) ? { ...look, lut } : look;
+  };
+  const own = (layer: LayerAdjustments) => (layer.adjustments ? { adjustments: layer.adjustments.map(nextLut) } : {});
   return layers.map((layer) => {
-    if (layer.kind === "group") return { ...layer, layers: mapLayerPaths(layer.layers, next) };
-    if (layer.kind === "text") return layer.font === undefined ? layer : { ...layer, font: next(layer.font) };
-    if (layer.kind === "adjustment") {
-      const lut = layer.filter === "lut" && isLutPath(layer.lut) ? next(layer.lut) : undefined;
-      return lut !== undefined && isLutPath(lut) ? { ...layer, lut } : layer;
-    }
-    return { ...layer, src: next(layer.src) };
+    if (layer.kind === "adjustment") return nextLut(layer);
+    if (layer.kind === "group") return { ...layer, ...own(layer), layers: mapLayerPaths(layer.layers, next) };
+    if (layer.kind === "text")
+      return { ...layer, ...own(layer), ...(layer.font === undefined ? {} : { font: next(layer.font) }) };
+    return { ...layer, ...own(layer), src: next(layer.src) };
   });
 }
 
 /** Whether a group draws as one picture blended into what lies beneath it:
- * when marked so, and whenever its opacity, blending or effects need it to. */
-export function isIsolated(group: Pick<CanvasGroup, "isolation" | "opacity" | "blend" | "stroke" | "shadow">): boolean {
+ * when marked so, and whenever its opacity, blending, adjustments or effects
+ * need it to. */
+export function isIsolated(
+  group: Pick<CanvasGroup, "isolation" | "opacity" | "blend" | "stroke" | "shadow" | "adjustments">,
+): boolean {
   return (
-    group.isolation === "isolate" || group.opacity < 1 || (group.blend ?? "normal") !== "normal" || drawsEffects(group)
+    group.isolation === "isolate" ||
+    group.opacity < 1 ||
+    (group.blend ?? "normal") !== "normal" ||
+    drawsAdjustments(group) ||
+    drawsEffects(group)
   );
 }
 
@@ -989,16 +1078,20 @@ function decodeURIComponentSafe(text: string): string {
   }
 }
 
-/** Every layer's `data-src`, `data-font` and LUT file's `data-lut` as
- * written, one this host can't draw included: the paths the canvas holds, as
- * a delete's warning and a move read them. */
+/** Every layer's `data-src`, `data-font` and LUT file's `data-lut` or
+ * `lut()` in `data-adjust` as written, one this host can't draw included:
+ * the paths the canvas holds, as a delete's warning and a move read them. */
 export function canvasPaths(canvas: ParsedCanvas): string[] {
-  return (canvas.source?.layers ?? []).flatMap(({ tag }) =>
-    ["data-src", "data-font", "data-lut"].flatMap((name) => {
+  return (canvas.source?.layers ?? []).flatMap(({ tag }) => [
+    ...["data-src", "data-font", "data-lut"].flatMap((name) => {
       const path = value(tag, name)?.trim();
       return path && (name !== "data-lut" || isLutPath(path)) ? [path] : [];
     }),
-  );
+    ...(value(tag, "data-adjust")?.split(";") ?? []).flatMap((entry) => {
+      const look = readLook(entry);
+      return look?.filter === "lut" && isLutPath(look.lut) ? [look.lut] : [];
+    }),
+  ]);
 }
 
 /** Where a layer's image is, read from the canvas at `canvasPath`, or
@@ -1060,7 +1153,7 @@ function imageTransform({
 export function layerStyle(
   layer: Pick<
     CanvasImageLayer,
-    "x" | "y" | "width" | "height" | "rotation" | "opacity" | "blend" | "hidden" | "stroke" | "shadow"
+    "x" | "y" | "width" | "height" | "rotation" | "opacity" | "blend" | "hidden" | "stroke" | "shadow" | "adjustments"
   >,
   stack: number,
 ): string {
@@ -1097,15 +1190,18 @@ export function textStyle(
   ].join("; ");
 }
 
-// What draws a layer's shown effects: a text layer's stroke outside or
-// centered on its edge as the text's own stroke, which follows its glyphs'
-// outlines; any other stroke as the filter its id names in the filters
-// block; then its shadow. `backdrop` asks for the filter that bounds an
-// adjustment's backdrop, which any filter already does.
-function effectStyle(layer: LayerEffects, text: boolean, backdrop = false): string[] {
+// What draws a layer's shown adjustments and effects, in order: its
+// adjustments, then a text layer's stroke outside or centered on its edge
+// as the text's own stroke, which follows its glyphs' outlines and so takes
+// the adjustments too; any other stroke as the filter its id names in the
+// filters block; then its shadow.
+//
+// `backdrop` asks for the filter that bounds an adjustment's backdrop,
+// which any filter already does.
+function effectStyle(layer: LayerEffects & LayerAdjustments, text: boolean, backdrop = false): string[] {
   const { stroke, innerGlow, outerGlow, shadow } = shownEffects(layer) ?? {};
   const parts: string[] = [];
-  const filters: string[] = [];
+  const filters: string[] = ownFilters(layer);
   if (innerGlow) filters.push(`url('#${glowId("inner", innerGlow)}')`);
   if (stroke && text && stroke.position !== "inside") {
     const outside = stroke.position === "outside";
@@ -1254,7 +1350,10 @@ export function fontFaces(
  * pass-through group takes no stacking position, which would isolate it,
  * and draws no effects, which isolate a group. */
 export function groupStyle(
-  group: Pick<CanvasGroup, "isolation" | "opacity" | "blend" | "hidden" | "layers" | "stroke" | "shadow">,
+  group: Pick<
+    CanvasGroup,
+    "isolation" | "opacity" | "blend" | "hidden" | "layers" | "stroke" | "shadow" | "adjustments"
+  >,
   stack: number | undefined,
 ): string {
   if (!isIsolated(group)) return group.hidden ? "visibility: hidden" : "";
@@ -1307,14 +1406,36 @@ function svgAdjustment(
     // Even an identity backdrop filter paints over translucent pixels.
     const tables = curveTables(layer.curves);
     if (blend === "normal" && isIdentityTables(tables)) return undefined;
-    const points = formatCurves(layer.curves)
-      .replace(/\)/g, "")
-      .replace(/[(, ]+/g, "-");
-    return { id: `adjustment-curves-${points}-${blend}`, tables };
+    return { id: `adjustment-curves-${curvesKey(layer.curves)}-${blend}`, tables };
   }
   if (blend === "normal") return undefined;
   const amount = formatNumber(layer.amount).replace("-", "m").replace(".", "_");
   return { id: `adjustment-${layer.filter}-${amount}-${blend}` };
+}
+
+const curvesKey = (curves: Curves) =>
+  formatCurves(curves)
+    .replace(/\)/g, "")
+    .replace(/[(, ]+/g, "-");
+
+// The SVG filter a layer's own look draws its pixels through, unblended:
+// a built-in look's matrix, or curves' tables unless they change nothing.
+// A function needs none, and a browser draws no LUT file.
+function svgLook(look: AdjustmentLook): { id: string; tables?: CurveTables } | undefined {
+  if (look.filter === "lut") return isBuiltInLook(look.lut) ? { id: `look-${look.lut}` } : undefined;
+  if (look.filter !== "curves") return undefined;
+  const tables = curveTables(look.curves);
+  return isIdentityTables(tables) ? undefined : { id: `curves-${curvesKey(look.curves)}`, tables };
+}
+
+// A layer's shown adjustments as its `filter` lists them, in order.
+function ownFilters(layer: LayerAdjustments): string[] {
+  return (layer.adjustments ?? []).flatMap((look) => {
+    if (look.hidden) return [];
+    const svg = svgLook(look);
+    if (svg) return [`url('#${svg.id}')`];
+    return look.filter === "lut" || look.filter === "curves" ? [] : [filterCss(look)];
+  });
 }
 
 /** Only CSS functions and the built-in gray mixes are color matrices. */
@@ -1371,7 +1492,11 @@ export function filterMatrix(filter: AdjustmentFilter, amount: number): number[]
 // 0.001 also gives the same byte in a renderer that rounds to nearest.
 const TRANSFER_VALUES = Array.from({ length: 256 }, (_, byte) => Math.ceil((byte * 1000) / 255) / 1000);
 
-function adjustmentTransfer(layer: CanvasAdjustmentLayer, tables?: CurveTables): string {
+// An adjustment layer's copy turns opaque before it blends, then takes back
+// the backdrop's coverage. A layer's own look has no such step and spans the
+// page, so it keeps each pixel's alpha: made opaque, the clear around the
+// layer would draw black over everything beneath it.
+function adjustmentTransfer(layer: AdjustmentLook, tables?: CurveTables, own = false): string {
   if (tables) {
     const channels = tables.map((table, i) => {
       const values = Array.from(table, (byte) => TRANSFER_VALUES[byte]).join(" ");
@@ -1383,12 +1508,13 @@ function adjustmentTransfer(layer: CanvasAdjustmentLayer, tables?: CurveTables):
     .flatMap((row) => [...row.slice(0, 3), 0, row[3]])
     .map(formatNumber)
     .join(" ");
-  return `<feColorMatrix in="SourceGraphic" type="matrix" values="${values} 0 0 0 0 1"/>`;
+  return `<feColorMatrix in="SourceGraphic" type="matrix" values="${values} ${own ? "0 0 0 1 0" : "0 0 0 0 1"}"/>`;
 }
 
 /** The SVG filters derived from adjustments and effects. An adjustment
  * blends its result over what lies beneath and keeps the backdrop's
- * coverage, so its drawing composites as a layer's. */
+ * coverage, so its drawing composites as a layer's. A layer's own look
+ * changes its pixels alone, over a region spanning any layer. */
 export function canvasFilters(layers: readonly CanvasLayer[]): string | undefined {
   const filters = new Map<string, string>();
   for (const layer of everyLayer(layers)) {
@@ -1397,6 +1523,14 @@ export function canvasFilters(layers: readonly CanvasLayer[]): string | undefine
     const shown = layer.kind === "adjustment" ? undefined : shownEffects(layer);
     if (shown?.innerGlow) filters.set(glowId("inner", shown.innerGlow), glowFilter("inner", shown.innerGlow));
     if (shown?.outerGlow) filters.set(glowId("outer", shown.outerGlow), glowFilter("outer", shown.outerGlow));
+    for (const look of layer.kind === "adjustment" ? [] : (layer.adjustments ?? [])) {
+      const svg = !look.hidden && svgLook(look);
+      if (!svg || filters.has(svg.id)) continue;
+      filters.set(
+        svg.id,
+        `<filter id="${svg.id}" filterUnits="userSpaceOnUse" x="-100000" y="-100000" width="200000" height="200000" color-interpolation-filters="sRGB">${adjustmentTransfer(look, svg.tables, true)}</filter>`,
+      );
+    }
     if (layer.kind !== "adjustment") continue;
     const filter = svgAdjustment(layer);
     if (!filter || filters.has(filter.id)) continue;
@@ -1679,9 +1813,14 @@ function drawingAttributes(layer: CanvasLayer, was: CanvasLayer): [string, strin
   ];
 }
 
-// What a layer's element says about its effects, as drawingAttributes says
-// it; a new layer's are all wanted.
-function effectAttributes(layer: LayerEffects, was?: LayerEffects): [string, string | undefined, boolean][] {
+// What a layer's element says about its adjustments and effects, as
+// drawingAttributes says it; a new layer's are all wanted.
+function effectAttributes(
+  layer: LayerEffects & LayerAdjustments,
+  was?: LayerEffects & LayerAdjustments,
+): [string, string | undefined, boolean][] {
+  const adjust = (each: LayerAdjustments) => (each.adjustments?.length ? adjustValue(each.adjustments) : undefined);
+  const adjusted = adjust(layer);
   const stroke = layer.stroke && strokeValue(layer.stroke);
   const shadow = layer.shadow && shadowValue(layer.shadow);
   const glow = (key: "innerGlow" | "outerGlow", name: string): [string, string | undefined, boolean] => {
@@ -1690,6 +1829,7 @@ function effectAttributes(layer: LayerEffects, was?: LayerEffects): [string, str
     return [name, written, written !== (before && glowValue(before))];
   };
   return [
+    ["data-adjust", adjusted, adjusted !== (was && adjust(was))],
     ["data-stroke", stroke, stroke !== (was?.stroke && strokeValue(was.stroke))],
     glow("innerGlow", "data-inner-glow"),
     glow("outerGlow", "data-outer-glow"),
@@ -1698,7 +1838,7 @@ function effectAttributes(layer: LayerEffects, was?: LayerEffects): [string, str
 }
 
 // A new layer's attributes for its effects.
-function newEffectAttributes(layer: LayerEffects): [string, string][] {
+function newEffectAttributes(layer: LayerEffects & LayerAdjustments): [string, string][] {
   return effectAttributes(layer).flatMap(([name, written]): [string, string][] =>
     written === undefined ? [] : [[name, written]],
   );
