@@ -69,10 +69,12 @@ export function createReferenceCard(node: FlowNodeInstance, picker: ClassPicker,
     const pin = deps.rows.get(id);
     if (pin) inputs.append(pin);
   }
+  const body = el("div", "flow-node-body");
+  body.append(inputs);
 
   const preview = el("div", "flow-reference-preview nodrag");
   preview.hidden = true;
-  content.append(picker.el, inputs, preview);
+  content.append(picker.el, body, preview);
   void refresh();
 
   function show(outputs?: Record<string, PortValue | undefined>) {
