@@ -927,19 +927,41 @@ describe("nodeCard", () => {
     expect(deps.persistGraph).not.toHaveBeenCalled();
   });
 
-  it("a Button's editor follows its outputs and precedes Require a selection", () => {
-    const { cards } = setup();
-    const el = cards.build(
-      node("button", { requireSelection: "true" }, { label: "Edit selection", buttonLabel: "Tighten" }),
-    );
+  it("a Button's editor follows its outputs, with Required beside its selection pin", () => {
+    const { cards, deps } = setup();
+    const flowNode = node("button", { requireSelection: "true" }, { label: "Edit selection", buttonLabel: "Tighten" });
+    const el = cards.build(flowNode);
     const pins = [...el.querySelectorAll<HTMLElement>(".flow-node-outputs .handle.source")];
     expect(pins.map((pin) => pin.dataset.handleid)).toEqual(["selection", "raw", "selected_rows", "path"]);
     expect(el.querySelector(".flow-node-name")?.textContent).toBe("Edit selection");
     const editor = el.querySelector(".flow-node-body + .flow-node-content .flow-button-editor");
     expect(editor?.querySelector("input")?.value).toBe("Tighten");
-    expect(editor?.nextElementSibling?.getAttribute("data-config-key")).toBe("requireSelection");
+    expect(editor?.nextElementSibling).toBeNull();
     expect(el.querySelector("textarea")).toBeNull();
-    expect(cards.build(node("currentDocument")).querySelector(".flow-button-editor")).toBeNull();
+
+    const row = pins[0]?.closest(".flow-port-row") as HTMLElement;
+    const field = row.querySelector(':scope > [data-config-key="requireSelection"]') as HTMLElement;
+    expect([...row.children].map((child) => child.className.split(" ")[0])).toEqual([
+      "flow-config-field",
+      "flow-port-label",
+      "handle",
+    ]);
+    expect(field.textContent).toBe("Required");
+    const box = field.querySelector("input") as HTMLInputElement;
+    expect(box.checked).toBe(true);
+    box.checked = false;
+    box.dispatchEvent(new Event("change"));
+    expect(flowNode.config.requireSelection).toBe("false");
+    expect(deps.persistGraph).toHaveBeenCalled();
+  });
+
+  it("draws Current Document's Required beside its selection pin, leaving it no settings box", () => {
+    const { cards } = setup();
+    const el = cards.build(node("currentDocument"));
+    const row = el.querySelector('.handle.source[data-handleid="selection"]')?.closest(".flow-port-row");
+    expect(row?.querySelector('[data-config-key="requireSelection"]')?.textContent).toBe("Required");
+    expect(el.querySelector(".flow-node-config")).toBeNull();
+    expect(el.querySelector(".flow-button-editor")).toBeNull();
   });
 
   it("edits the toolkit label independently of Rename, keeping the title's own icon", () => {
@@ -3200,6 +3222,21 @@ describe("a card hiding its unused pins", () => {
     ]);
     const text = cards.build(node("generateText", { effort: "high" }));
     expect(unused(rowOf(text, "model"))).toBe(false);
+  });
+
+  it("keeps an unwired selection pin while Required beside it is on or exposed", () => {
+    const { cards } = setup();
+    const flowNode = node("button", { requireSelection: "true" }, { unusedPinsHidden: true });
+    const card = cards.build(flowNode);
+    const row = rowOf(card, "selection", "source");
+    expect(unused(row)).toBe(false);
+    expect(unused(rowOf(card, "raw", "source"))).toBe(true);
+    const box = row.querySelector('[data-config-key="requireSelection"] input') as HTMLInputElement;
+    box.checked = false;
+    box.dispatchEvent(new Event("change"));
+    expect(unused(row)).toBe(true);
+    const exposed = cards.build({ ...node("currentDocument", {}, { exposed: ["requireSelection"] }), id: "cd-2" });
+    expect(unused(rowOf(exposed, "selection", "source"))).toBe(false);
   });
 
   it("takes a group whose every row goes, and a + adding pins that would go", () => {

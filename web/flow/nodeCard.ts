@@ -572,7 +572,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       const unused =
         !wired &&
         !exposed.has(portId) &&
-        (output || (atDefault ? atDefault() : inputs.find((port) => port.id === portId)?.required === false));
+        (atDefault ? atDefault() : output || inputs.find((port) => port.id === portId)?.required === false);
       // A pin beside its file goes alone: the file is the node's own.
       const target = row.classList.contains("flow-path-row") ? handle : row;
       mark(target, unused);
@@ -908,7 +908,20 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     showConfigPinValues(node);
   }
 
-  function createConfigField(node: FlowNodeInstance, field: FlowNodeConfigField): HTMLDivElement {
+  // A checkbox drawn in its output's row, left of the pin's name. While it is
+  // on or exposed the row counts as used: a card hiding its unused pins would
+  // otherwise hide a field that still acts.
+  function placeFieldBeside(node: FlowNodeInstance, field: FlowNodeConfigField, row: HTMLDivElement): void {
+    const { label } = field.beside ?? field;
+    row.prepend(createConfigField(node, field, label));
+    fieldDefaults.set(row, () => node.config[field.key] !== "true" && !(node.exposed ?? []).includes(field.key));
+  }
+
+  function createConfigField(
+    node: FlowNodeInstance,
+    field: FlowNodeConfigField,
+    labelText = field.label,
+  ): HTMLDivElement {
     const currentValue = typeof node.config[field.key] === "string" ? (node.config[field.key] as string) : "";
 
     if (field.type === "checkbox") {
@@ -921,7 +934,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       input.checked = currentValue === "true";
       const label = document.createElement("label");
       label.className = "flow-config-label";
-      label.textContent = field.label;
+      label.textContent = labelText;
       input.addEventListener("change", () => {
         node.config[field.key] = input.checked ? "true" : "false";
         persistGraph();
@@ -2838,6 +2851,8 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
         pathOutput = { port, row };
       if (flowNode.type === "loadRow" && port.id === "row") pickOutput = { port, row };
       if ((flowNode.type === "prompt" || flowNode.type === "text") && port.id === "text") textOutput = { port, row };
+      const besideField = definition.configFields.find((field) => field.beside?.port === port.id);
+      if (besideField) placeFieldBeside(flowNode, besideField, row);
       outputsEl.appendChild(row);
     }
     if (flowNode.type === "getField") {
@@ -2858,6 +2873,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
 
     const contentEl = document.createElement("div");
     contentEl.className = "flow-node-content";
+    const boxFields = definition.configFields.filter((field) => !field.beside);
 
     // The file a node names, which its path pin moves beside, and a loader's
     // `path` output.
@@ -2973,10 +2989,10 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     } else if (writerColumns(flowNode) !== undefined) {
       pathPicker = createRowWriterContent(flowNode);
       contentEl.appendChild(pathPicker.el);
-      if (definition.configFields.length > 0) {
+      if (boxFields.length > 0) {
         const configEl = document.createElement("div");
         configEl.className = "flow-node-config";
-        for (const field of definition.configFields) configEl.appendChild(createConfigField(flowNode, field));
+        for (const field of boxFields) configEl.appendChild(createConfigField(flowNode, field));
         contentEl.appendChild(configEl);
       }
     } else if (flowNode.type === APPLET_NODE_TYPE) {
@@ -2991,7 +3007,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     } else if (flowNode.type === "text") {
       const field = contentEl.appendChild(createEditableTextbox(flowNode, textDrop()));
       if (textOutput) placeTextPins(flowNode, field, textOutput);
-    } else if (definition.action || definition.configFields.length > 0 || definition.contextPort) {
+    } else if (definition.action || boxFields.length > 0 || definition.contextPort) {
       const configEl = document.createElement("div");
       configEl.className = "flow-node-config";
       if (definition.action) {
@@ -3003,7 +3019,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
         buttonEditors.set(flowNode.id, editor.sync);
         configEl.append(editor.element);
       }
-      for (const field of definition.configFields) configEl.appendChild(createConfigField(flowNode, field));
+      for (const field of boxFields) configEl.appendChild(createConfigField(flowNode, field));
       if (definition.contextPort) configEl.appendChild(createContextReport(flowNode));
       contentEl.appendChild(configEl);
     }

@@ -78,6 +78,10 @@ export interface FlowNodeConfigField {
   description?: string;
   // A select field's values in menu order. A blank one shows the first.
   options?: readonly string[];
+  // A checkbox the card draws in an output's row, named `label` there. The
+  // short name reads only beside its pin, so App mode and the review keep
+  // the field's own label.
+  beside?: { port: string; label: string };
 }
 
 // An input port that's also editable inline when nothing's wired into it —
@@ -1815,6 +1819,7 @@ const currentDocument: FlowNodeTypeDefinition = {
       label: "Require a selection",
       type: "checkbox",
       description: "Fail the run when nothing is selected, before anything else runs.",
+      beside: { port: "selection", label: "Required" },
     },
   ],
   configKeys: ["requireSelection"],
@@ -1888,6 +1893,7 @@ const button: FlowNodeTypeDefinition = {
       label: "Require a selection",
       type: "checkbox",
       description: "Stop the click when nothing is selected, before anything else runs.",
+      beside: { port: "selection", label: "Required" },
     },
   ],
   configKeys: ["requireSelection"],

@@ -55,6 +55,11 @@
   gap: 6px;
 }
 
+/* A checkbox drawn in an output's row, left of the pin's name. */
+.flow-port-row.output > .flow-config-field {
+  margin-right: 10px;
+}
+
 /* A whole-number field's arrows sit inside its box. The box stays the field
    itself, so it keeps the primitive's focus border and recess; the arrows
    only lie over its ends. */
