@@ -317,7 +317,9 @@
 
 /* Icons side by side at a row's end sit closer than the row's gap; text
    before an icon keeps the whole gap. */
-.canvas-layer-row > :is(.canvas-layer-fx, .canvas-layer-opacity) + :is(.canvas-layer-opacity, .canvas-layer-eye) {
+.canvas-layer-row
+  > :is(.canvas-layer-fx, .canvas-layer-opacity, .canvas-layer-lock)
+  + :is(.canvas-layer-opacity, .canvas-layer-lock, .canvas-layer-eye) {
   margin-left: -4px;
 }
 
@@ -332,7 +334,8 @@
   display: none;
 }
 
-.canvas-layer-eye {
+.canvas-layer-eye,
+.canvas-layer-lock {
   width: 20px;
   height: 20px;
   flex: none;
@@ -353,6 +356,19 @@
   mask: var(--icon-eye) center / contain no-repeat;
 }
 
+/* A row shows its lock only while the layer is locked, drawn as strong as
+   a hidden layer's eye. */
+.canvas-layer-lock {
+  color: var(--text-secondary);
+}
+
+.canvas-layer-lock-glyph {
+  width: 15px;
+  height: 15px;
+  background-color: currentColor;
+  mask: var(--icon-lock) center / contain no-repeat;
+}
+
 /* A hidden layer's row stays readable, its eye shut and drawn stronger so
    the one hidden layer in a long list stands out. */
 .canvas-layer-row.concealed .canvas-layer-eye {
@@ -367,7 +383,7 @@
   opacity: 0.45;
 }
 
-.canvas-layer-eye:hover:not(:disabled) {
+:is(.canvas-layer-eye, .canvas-layer-lock):hover:not(:disabled) {
   color: var(--text-primary);
 }
 

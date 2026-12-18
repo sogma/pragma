@@ -51,6 +51,9 @@ interface LayerFields {
   blend?: BlendMode;
   /** Drawn as nothing, its other fields kept. */
   hidden?: boolean;
+  /** Held as it is: an editor changes only its name, visibility, lock and
+   * place among the layers. A locked group holds its layers too. */
+  locked?: boolean;
   /** Which layer of the file as read this one is, so a save patches its
    * element. A new layer has none. */
   readonly key?: number;
@@ -312,6 +315,7 @@ const LAYER_ATTRIBUTES = new Set([
   "data-rotation",
   "data-opacity",
   "data-visibility",
+  "data-lock",
   "data-blend",
   "data-stroke",
   "data-inner-glow",
@@ -329,6 +333,7 @@ const TEXT_ATTRIBUTES = new Set([
   "data-rotation",
   "data-opacity",
   "data-visibility",
+  "data-lock",
   "data-blend",
   "data-font",
   "data-font-family",
@@ -349,6 +354,7 @@ const ADJUSTMENT_ATTRIBUTES = new Set([
   "data-name",
   "data-opacity",
   "data-visibility",
+  "data-lock",
   "data-blend",
   "data-filter",
   "data-lut",
@@ -362,6 +368,7 @@ const GROUP_ATTRIBUTES = new Set([
   "data-name",
   "data-opacity",
   "data-visibility",
+  "data-lock",
   "data-blend",
   "data-isolation",
   "data-stroke",
@@ -374,6 +381,7 @@ const INTEGER = /^-?\d+$/;
 const POSITIVE = /^[1-9]\d*$/;
 const OPACITY = /^(?:0|1|0?\.\d+|[01]\.\d*)$/;
 const VISIBILITY = /^(?:visible|hidden)$/;
+const LOCK = /^(?:unlocked|locked)$/;
 const BLEND = new RegExp(`^(?:${BLEND_MODES.join("|")})$`);
 const ISOLATION = /^(?:isolate|pass-through)$/;
 const DECIMAL = /^(?:\d+(?:\.\d*)?|\.\d+)$/;
@@ -617,6 +625,7 @@ function readLayer(
   const y = value(tag, "data-y") ?? "0";
   const opacity = value(tag, "data-opacity") ?? "1";
   const visibility = value(tag, "data-visibility") ?? "visible";
+  const lock = value(tag, "data-lock") ?? "unlocked";
   const blend = value(tag, "data-blend") ?? "normal";
   const isolation = value(tag, "data-isolation") ?? "isolate";
   const width = value(tag, "data-width");
@@ -630,6 +639,7 @@ function readLayer(
     ["data-y", y, INTEGER],
     ["data-opacity", opacity, OPACITY],
     ["data-visibility", visibility, VISIBILITY],
+    ["data-lock", lock, LOCK],
     ["data-blend", blend, BLEND],
     ["data-isolation", isolation, ISOLATION],
     ["data-width", width ?? "1", POSITIVE],
@@ -648,6 +658,7 @@ function readLayer(
     opacity: Number(opacity),
     ...(blend.trim() === "normal" ? {} : { blend: blend.trim() as BlendMode }),
     ...(visibility.trim() === "hidden" ? { hidden: true } : {}),
+    ...(lock.trim() === "locked" ? { locked: true } : {}),
     key,
     ...adjustments,
     ...effects,
@@ -692,6 +703,7 @@ function readText(
     "data-width": written("data-width", "1"),
     "data-opacity": written("data-opacity", "1"),
     "data-visibility": written("data-visibility", "visible"),
+    "data-lock": written("data-lock", "unlocked"),
     "data-blend": written("data-blend", "normal"),
     "data-size": written("data-size", String(TEXT_DEFAULTS.size)),
     "data-line-height": written("data-line-height", String(TEXT_DEFAULTS.lineHeight)),
@@ -705,6 +717,7 @@ function readText(
     ["data-width", POSITIVE],
     ["data-opacity", OPACITY],
     ["data-visibility", VISIBILITY],
+    ["data-lock", LOCK],
     ["data-blend", BLEND],
     ["data-size", DECIMAL],
     ["data-line-height", DECIMAL],
@@ -740,6 +753,7 @@ function readText(
     opacity: Number(fields["data-opacity"]),
     ...(blend === "normal" ? {} : { blend: blend as BlendMode }),
     ...(fields["data-visibility"] === "hidden" ? { hidden: true } : {}),
+    ...(fields["data-lock"] === "locked" ? { locked: true } : {}),
     key,
     text: read.content,
     x: Number(fields["data-x"]),
@@ -959,11 +973,13 @@ function readAdjustment(
   if (read.marked) return refuse(`${label} holds markup, which this version of Pragma can't draw.`);
   const opacity = (value(tag, "data-opacity") ?? "1").trim();
   const visibility = (value(tag, "data-visibility") ?? "visible").trim();
+  const lock = (value(tag, "data-lock") ?? "unlocked").trim();
   const blend = (value(tag, "data-blend") ?? "normal").trim();
   const cant = (attribute: string) =>
     refuse(`${label} sets ${attribute} to "${value(tag, attribute)}", which this version of Pragma can't draw.`);
   if (!OPACITY.test(opacity) || Number(opacity) > 1) return cant("data-opacity");
   if (!VISIBILITY.test(visibility)) return cant("data-visibility");
+  if (!LOCK.test(lock)) return cant("data-lock");
   if (!BLEND.test(blend) || blend === "plus-lighter") return cant("data-blend");
   const written = value(tag, "data-filter");
   const lut = value(tag, "data-lut");
@@ -981,6 +997,7 @@ function readAdjustment(
     opacity: Number(opacity),
     ...(blend === "normal" ? {} : { blend: blend as BlendMode }),
     ...(visibility === "hidden" ? { hidden: true } : {}),
+    ...(lock === "locked" ? { locked: true } : {}),
     key,
   };
   if (lut !== undefined) {
@@ -1888,8 +1905,8 @@ function lineIndent(html: string, at: number): string {
   return /^[ \t]*/.exec(html.slice(lineStart, at))?.[0] ?? "";
 }
 
-// What a layer's element says about its drawing, as `[name, value, changed]`
-// for patchTag: a value at its default is left out.
+// What a layer's element says about its drawing and its lock, as `[name,
+// value, changed]` for patchTag: a value at its default is left out.
 function drawingAttributes(layer: CanvasLayer, was: CanvasLayer): [string, string | undefined, boolean][] {
   const blend = layer.blend ?? "normal";
   return [
@@ -1897,6 +1914,7 @@ function drawingAttributes(layer: CanvasLayer, was: CanvasLayer): [string, strin
     ["data-opacity", formatNumber(layer.opacity), layer.opacity !== was.opacity],
     ["data-blend", blend === "normal" ? undefined : blend, blend !== (was.blend ?? "normal")],
     ["data-visibility", layer.hidden ? "hidden" : undefined, Boolean(layer.hidden) !== Boolean(was.hidden)],
+    ["data-lock", layer.locked ? "locked" : undefined, Boolean(layer.locked) !== Boolean(was.locked)],
   ];
 }
 
@@ -2194,6 +2212,7 @@ function newLayerHtml(
   attributes.push(...drawingPairs(layer));
   if (layer.kind === "group" && layer.isolation !== "isolate") attributes.push(["data-isolation", layer.isolation]);
   if (layer.hidden) attributes.push(["data-visibility", "hidden"]);
+  if (layer.locked) attributes.push(["data-lock", "locked"]);
   attributes.push(...newEffectAttributes(layer));
   if (layer.kind !== "group") {
     attributes.push(["style", layerStyle(layer, stacks.get(layer) ?? 1)]);
@@ -2221,6 +2240,7 @@ function newAdjustmentHtml(layer: CanvasAdjustmentLayer, { stacks, size, newId }
     ...drawingPairs(layer),
   ];
   if (layer.hidden) attributes.push(["data-visibility", "hidden"]);
+  if (layer.locked) attributes.push(["data-lock", "locked"]);
   attributes.push(["style", adjustmentStyle(layer, stacks.get(layer) ?? 1, size.width, size.height)]);
   return `${startTagHtml("li", attributes, indent)}</li>`;
 }
@@ -2238,6 +2258,7 @@ function newTextHtml(layer: CanvasTextLayer, { stacks, newId }: NewLayers, inden
   }
   attributes.push(...drawingPairs(layer));
   if (layer.hidden) attributes.push(["data-visibility", "hidden"]);
+  if (layer.locked) attributes.push(["data-lock", "locked"]);
   attributes.push(...newEffectAttributes(layer));
   attributes.push(["style", textStyle(layer, stacks.get(layer) ?? 1, fileFontFamily(layer))]);
   return `${startTagHtml("li", attributes, indent)}${escapeText(layer.text)}</li>`;

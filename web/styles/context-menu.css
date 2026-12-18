@@ -66,14 +66,15 @@
   cursor: default;
 }
 
-.context-menu button.danger {
+/* A destructive row the context rules out reads as any disabled row. */
+.context-menu button.danger:not(:disabled) {
   background: var(--color-danger-bg);
   color: var(--color-danger);
 }
 
 /* Delete is the one destructive action on this menu, so it alone gets the
    solid-red hover. */
-.context-menu button.danger:hover {
+.context-menu button.danger:not(:disabled):hover {
   background: var(--color-danger-fill);
   color: var(--text-on-danger);
 }
@@ -294,7 +295,7 @@
   background-color: var(--text-faint);
 }
 
-.context-menu button.danger .context-menu-icon {
+.context-menu button.danger:not(:disabled) .context-menu-icon {
   background-color: currentColor;
 }
 

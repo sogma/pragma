@@ -1824,6 +1824,58 @@ function lineDiff(before: string, after: string): [string, string][] {
   return a.flatMap((line, i) => (line === b[i] ? [] : [[line, b[i]] as [string, string]]));
 }
 
+describe("a layer's lock", () => {
+  const WARM: CanvasAdjustmentLayer = { kind: "adjustment", name: "Warm", filter: "saturate", amount: 150, opacity: 1 };
+  const LIGHT: CanvasGroup = { kind: "group", name: "Light", opacity: 1, isolation: "isolate", layers: [BOTTLE] };
+
+  it("writes a new locked layer of each kind locked, which reads back as written", () => {
+    const canvas = made([
+      { ...TITLE, locked: true },
+      { ...WARM, locked: true },
+      { ...LIGHT, locked: true },
+      { ...BEACH, locked: true },
+    ]);
+    expect(canvas.readOnly).toBeUndefined();
+    expect(canvas.html.match(/data-lock="locked"/g)).toHaveLength(4);
+    const locked = everyLayer(canvas.layers).filter((layer) => layer.locked);
+    expect(locked.map((layer) => layer.name)).toEqual(["Title", "Warm", "Light", "Background"]);
+  });
+
+  it("reads unlocked as a layer written without it, and opens read-only for another value on any kind", () => {
+    const html = made([BOTTLE, BEACH]).html;
+    const unlocked = parseCanvasFile(html.replace('data-name="Bottle"', 'data-name="Bottle" data-lock="unlocked"'));
+    expect(unlocked?.readOnly).toBeUndefined();
+    expect(unlocked?.layers[0]).toEqual({ ...BOTTLE, key: 0 });
+    const page = (li: string) =>
+      `<html data-format="canvas"><body><ol data-role="layers" data-width="10" data-height="10">${li}</ol></body></html>`;
+    for (const li of [
+      '<li data-src="a.png" data-lock="yes"></li>',
+      '<li data-kind="text" data-size="12" data-lock="yes">Hi</li>',
+      '<li data-kind="adjustment" data-filter="invert(1)" data-lock="yes"></li>',
+      '<li data-kind="group" data-lock="yes"><ol></ol></li>',
+    ]) {
+      expect(parseCanvasFile(page(li))?.readOnly).toMatch(/sets data-lock to "yes", which this version/);
+    }
+  });
+
+  it("locks a layer with data-lock alone, its style untouched, and unlocks it by taking it away", () => {
+    const html = made([BOTTLE, BEACH]).html;
+    const canvas = parseCanvasFile(html) as ParsedCanvas;
+    const lock = (layer: CanvasLayer) => (layer.name === "Background" ? { ...layer, locked: true } : layer);
+    const locked = writeCanvas(canvas, { ...canvas, layers: canvas.layers.map(lock) }, PATH);
+    expect(lineDiff(html, locked)).toEqual([
+      [
+        `    <li data-name="Background" data-src="generated/beach-04.png" style="left: 0px; top: 0px; z-index: 1"><img src="generated/beach-04.png" alt=""></li>`,
+        `    <li data-name="Background" data-src="generated/beach-04.png" data-lock="locked" style="left: 0px; top: 0px; z-index: 1"><img src="generated/beach-04.png" alt=""></li>`,
+      ],
+    ]);
+    const read = parseCanvasFile(locked) as ParsedCanvas;
+    expect(read.layers[1].locked).toBe(true);
+    const unlock = (layer: CanvasLayer) => ({ ...layer, locked: false });
+    expect(writeCanvas(read, { ...read, layers: read.layers.map(unlock) }, PATH)).toBe(html);
+  });
+});
+
 describe("a canvas's metadata", () => {
   const DESCRIPTION = { key: "description", values: ["Summer poster"] };
 

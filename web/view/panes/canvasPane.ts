@@ -184,7 +184,10 @@ const SIDES = [
 ] as const;
 
 type LayerChange = Partial<
-  Pick<CanvasImageLayer, "name" | "src" | "x" | "y" | "width" | "height" | "rotation" | "opacity" | "blend" | "hidden">
+  Pick<
+    CanvasImageLayer,
+    "name" | "src" | "x" | "y" | "width" | "height" | "rotation" | "opacity" | "blend" | "hidden" | "locked"
+  >
 > &
   Partial<
     Pick<CanvasTextLayer, "text" | "font" | "fontFamily" | "size" | "lineHeight" | "tracking" | "color" | "align">
@@ -197,6 +200,9 @@ type LayerChange = Partial<
   LayerEffects & {
     isolation?: CanvasGroup["isolation"];
   };
+
+// What a locked layer still takes a change to.
+const LOCK_FREE = new Set<string>(["name", "hidden", "locked"]);
 
 // The selected layer a handle drags, its element on the stage, the size it
 // is drawn at, and its place in the stack.
@@ -1182,6 +1188,17 @@ export function createCanvasPane(
     return selected && layerAtPath(layers, selected);
   }
 
+  // A layer's own lock, or a group's around it, holds it as it is.
+  function lockedAt(at: LayerPath): boolean {
+    return at.some((_, depth) => layerAtPath(layers, at.slice(0, depth + 1))?.locked === true);
+  }
+
+  // Whether the layer at `at` takes changes besides its name, visibility,
+  // lock and place: the settings show a locked one read-only.
+  function canEditLayer(at: LayerPath | undefined): boolean {
+    return canEdit() && at !== undefined && !lockedAt(at);
+  }
+
   function currentPart(): LayerPart | undefined {
     const layer = selectedLayer();
     if (!selectedPart || !layer || layer.kind === "adjustment" || !samePath(selectedPart.at, selected)) {
@@ -1267,7 +1284,7 @@ export function createCanvasPane(
     scrollbars.setContent(contentBox(reach));
     outline.hidden = !rect;
     if (!rect) return;
-    const scalable = isPlaced(layer) && canEdit();
+    const scalable = isPlaced(layer) && canEditLayer(selected);
     const rotation = isPlaced(layer) ? (layer.rotation ?? 0) : 0;
     const cursor = (direction: number) =>
       ["ew-resize", "nwse-resize", "ns-resize", "nesw-resize"][(Math.round(rotation / 45) + direction) % 4];
@@ -1313,11 +1330,13 @@ export function createCanvasPane(
     return x >= 0 && y >= 0 && x < size.width && y < size.height;
   }
 
-  // The top image or text layer drawn under the pointer. An image that isn't
-  // there draws nothing, though its size is set, so a press goes through it.
+  // The top image or text layer drawn under the pointer. A press goes
+  // through a locked layer, and through an image that isn't there, which
+  // draws nothing though its size is set.
   function layerAt(event: MouseEvent): LayerPath | undefined {
     return drawnNodes().find(
-      (node) => !(isImage(node.layer) && !imageOf(node.layer)) && covers(node.layer, node.path, event),
+      (node) =>
+        !lockedAt(node.path) && !(isImage(node.layer) && !imageOf(node.layer)) && covers(node.layer, node.path, event),
     )?.path;
   }
 
@@ -1408,11 +1427,12 @@ export function createCanvasPane(
 
   // The selected layer where it's under the pointer, though another covers
   // it, so a press or a right-click on the selection keeps it; else the top
-  // layer there.
+  // layer there. A locked selection lets the press through.
   function pressedLayer(event: MouseEvent): LayerPath | undefined {
     const current = selectedLayer();
     const onSelected =
       selected &&
+      !lockedAt(selected) &&
       isPlaced(current) &&
       drawnNodes().some((node) => node.layer === current) &&
       covers(current, selected, event);
@@ -1869,7 +1889,9 @@ export function createCanvasPane(
   function canKeyEdit(edit: CanvasKeyEdit): boolean {
     const focused = document.activeElement;
     if (!canEdit() || !focused || takesTyping(focused)) return false;
-    if (edit === "delete") return (stage.contains(focused) || list.contains(focused)) && !!selectedLayer();
+    if (edit === "delete") {
+      return (stage.contains(focused) || list.contains(focused)) && !!selectedLayer() && canEditLayer(selected);
+    }
     if (!element.contains(focused) && !layersPart.contains(focused)) return false;
     return edit === "undo" ? history.canUndo() : history.canRedo();
   }
@@ -1973,9 +1995,12 @@ export function createCanvasPane(
     select(moved.at);
   }
 
+  // A locked layer takes a change to its name, visibility or lock alone,
+  // whichever control asks for more.
   function changeLayer(at: LayerPath, change: LayerChange): void {
     const layer = layerAtPath(layers, at);
-    if (layer) commit(replaceAt(layers, at, { ...layer, ...change } as CanvasLayer));
+    if (!layer || (lockedAt(at) && Object.keys(change).some((key) => !LOCK_FREE.has(key)))) return;
+    commit(replaceAt(layers, at, { ...layer, ...change } as CanvasLayer));
   }
 
   // A change that waited, on the server or a drag's end, lands only on the
@@ -1999,9 +2024,9 @@ export function createCanvasPane(
   }
 
   // The layer below takes the selection, or the one above when it was last,
-  // or the group it was in.
+  // or the group it was in. A locked layer stays.
   function deleteLayer(at: LayerPath): void {
-    if (!layerAtPath(layers, at)) return;
+    if (!layerAtPath(layers, at) || lockedAt(at)) return;
     commit(removeAt(layers, at));
     const parent = at.slice(0, -1);
     const index = at[at.length - 1];
@@ -2442,7 +2467,7 @@ export function createCanvasPane(
     const spoken = name === "LUT" ? name : name.toLowerCase();
     const eye = iconButton("canvas-layer-eye", `${hidden ? "Show" : "Hide"} the ${spoken}`, "Toggle visibility");
     eye.append(el("span", "canvas-layer-eye-glyph"));
-    eye.disabled = !canEdit();
+    eye.disabled = !canEditLayer(at);
     eye.addEventListener("click", toggle);
     row.append(glyph, el("span", "canvas-layer-part-name", name));
     if (detail) row.append(el("span", "canvas-layer-detail", detail));
@@ -2495,6 +2520,16 @@ export function createCanvasPane(
     eye.disabled = !canEdit();
     eye.addEventListener("click", () => changeLayer(at, { hidden: !layer.hidden }));
     return eye;
+  }
+
+  // A locked layer's row shows its lock, a click away from unlocked.
+  function unlockButton(at: LayerPath, layer: CanvasLayer): HTMLElement[] {
+    if (!layer.locked) return [];
+    const button = iconButton("canvas-layer-lock", `Unlock ${layer.name}`, "Unlock");
+    button.append(el("span", "canvas-layer-lock-glyph"));
+    button.disabled = !canEdit();
+    button.addEventListener("click", () => changeLayer(at, { locked: undefined }));
+    return [button];
   }
 
   // Folding a group with the selection inside selects the group.
@@ -2590,9 +2625,13 @@ export function createCanvasPane(
   // reach the canvas.
   function drawList(): void {
     const focused = document.activeElement;
-    const button = ["canvas-layer-eye", "canvas-layer-fold", "canvas-layer-fx", "canvas-layer-opacity"].find((name) =>
-      focused?.classList.contains(name),
-    );
+    const button = [
+      "canvas-layer-eye",
+      "canvas-layer-lock",
+      "canvas-layer-fold",
+      "canvas-layer-fx",
+      "canvas-layer-opacity",
+    ].find((name) => focused?.classList.contains(name));
     const held = button && list.contains(focused) ? focused?.closest<HTMLElement>(ROWS) : undefined;
     const { width, height } = canvasSize();
     list.style.setProperty("--canvas-ratio", width && height ? String(width / height) : "1");
@@ -2627,6 +2666,7 @@ export function createCanvasPane(
           ...fxButton(at, layer),
           ...(detail ? [el("span", "canvas-layer-detail", detail)] : []),
           ...opacityMark(at, layer),
+          ...unlockButton(at, layer),
           eyeButton(at, layer),
         );
         return row;
@@ -2760,7 +2800,7 @@ export function createCanvasPane(
     const file = layer && fileRows ? linkedFile(layer) : undefined;
     const editable = canEdit();
     if (!layer || (!editable && file === undefined)) return;
-    const target = editable ? effectsTarget(at) : undefined;
+    const target = editable && !lockedAt(at) ? effectsTarget(at) : undefined;
     deps.contextMenu.open({
       at: point,
       ariaLabel: "Layer",
@@ -2768,6 +2808,12 @@ export function createCanvasPane(
         ? [
             { label: "Rename…", glyph: "var(--icon-text-cursor)", group: "name", run: () => renameShown(at) },
             { label: "Duplicate", glyph: "var(--icon-copy-plus)", group: "layer", run: () => duplicateLayer(at) },
+            {
+              label: layer.locked ? "Unlock" : "Lock",
+              glyph: "var(--icon-lock)",
+              group: "layer",
+              run: () => changeLayer(at, { locked: layer.locked ? undefined : true }),
+            },
             ...(target
               ? [
                   {
@@ -2791,7 +2837,14 @@ export function createCanvasPane(
       ...(file !== undefined && { menu: FILE_CHIP_MENU, arg: { file } }),
       ...(editable && {
         itemsAfter: [
-          { label: "Delete", glyph: "var(--icon-trash)", group: "layer", danger: true, run: () => deleteLayer(at) },
+          {
+            label: "Delete",
+            glyph: "var(--icon-trash)",
+            group: "layer",
+            danger: true,
+            disabled: () => lockedAt(at),
+            run: () => deleteLayer(at),
+          },
         ],
       }),
     });
@@ -2859,7 +2912,7 @@ export function createCanvasPane(
     input.step = "1";
     input.value = String(value);
     input.setAttribute("aria-label", label);
-    input.disabled = !canEdit();
+    input.disabled = !canEditLayer(selected);
     // Past the safe integers a number prints in exponent form, which the
     // file's whole-pixel attributes refuse.
     input.addEventListener("change", () => {
@@ -2895,7 +2948,7 @@ export function createCanvasPane(
     glyph.style.setProperty("--glyph", layerLock ? "var(--icon-link)" : "var(--icon-unlink)");
     lockButton.append(glyph);
     lockButton.setAttribute("aria-pressed", String(layerLock));
-    lockButton.disabled = !canEdit();
+    lockButton.disabled = !canEditLayer(at);
     lockButton.addEventListener("click", () => {
       layerLock = !layerLock;
       drawSettings();
@@ -2907,7 +2960,7 @@ export function createCanvasPane(
     const reset = el("button", "btn canvas-size-reset", "Reset");
     reset.type = "button";
     reset.dataset.tooltip = "Draw it at its image's own size";
-    reset.disabled = !own || !canEdit() || (layer.width === own.width && layer.height === own.height);
+    reset.disabled = !own || !canEditLayer(at) || (layer.width === own.width && layer.height === own.height);
     reset.addEventListener("click", () => own && changeLayer(at, own));
     const control = el("div", "canvas-layer-size");
     control.append(pair, reset);
@@ -2946,8 +2999,8 @@ export function createCanvasPane(
       element,
       show(layer: PlacedLayer) {
         angle.show(layer.rotation ?? 0);
-        angle.setDisabled(!canEdit());
-        reset.disabled = !canEdit() || !layer.rotation;
+        angle.setDisabled(!canEditLayer(at));
+        reset.disabled = !canEditLayer(at) || !layer.rotation;
         rotationField = angle;
       },
     };
@@ -2987,7 +3040,7 @@ export function createCanvasPane(
   // Pointing at a mode draws the layer in it, and only a pick saves.
   function blendPicker(at: LayerPath | undefined, layer: CanvasLayer | undefined): HTMLButtonElement {
     const button = pickerButton();
-    button.disabled = !at || !layer || !canEdit();
+    button.disabled = !layer || !canEditLayer(at);
     const picker = wireChoicePicker(button, blendChoices(layer), {
       role: "Blend mode",
       contextMenu: deps.contextMenu,
@@ -3026,7 +3079,7 @@ export function createCanvasPane(
     stripShown = !!layer && !showingCanvas && !currentEffect() && currentAdjust() === undefined;
     applySections();
     blendSlot.replaceChildren(blendPicker(layer && selected, layer));
-    opacityField.setDisabled(!layer || !canEdit());
+    opacityField.setDisabled(!layer || !canEditLayer(selected));
     opacityField.show(layer ? layer.opacity * 100 : undefined);
   }
 
@@ -3157,7 +3210,7 @@ export function createCanvasPane(
       );
       const button = el("button", "btn", "Relink…");
       button.type = "button";
-      button.disabled = !canEdit();
+      button.disabled = !canEditLayer(at);
       button.addEventListener("click", () => pickFontFile(at, button));
       return [warning, button];
     }
@@ -3246,7 +3299,7 @@ export function createCanvasPane(
         cancel: () => drawStage(),
       });
       return panel(field("Solid color", swatch.element), (look) => {
-        if (look.filter === "solid-color") swatch.show(look.color, canEdit());
+        if (look.filter === "solid-color") swatch.show(look.color, canEditLayer(target.at));
       });
     }
     if (filter === "levels") {
@@ -3263,7 +3316,7 @@ export function createCanvasPane(
       return panel(
         editor.element,
         (look) => {
-          if (look.filter === "levels") editor.show(look.levels, canEdit());
+          if (look.filter === "levels") editor.show(look.levels, canEditLayer(target.at));
           if (!sampler) return;
           const { width, height } = canvasSize();
           const input = levelsInput(target, width, height);
@@ -3281,7 +3334,7 @@ export function createCanvasPane(
       return panel(
         editor.element,
         (look) => {
-          if (look.filter === "curves") editor.show(look.curves, canEdit());
+          if (look.filter === "curves") editor.show(look.curves, canEditLayer(target.at));
         },
         editor.dispose,
       );
@@ -3304,7 +3357,7 @@ export function createCanvasPane(
     return panel(field(kind.label, amount.element), (look) => {
       if (!("amount" in look)) return;
       amount.show(look.amount);
-      amount.setDisabled(!canEdit());
+      amount.setDisabled(!canEditLayer(target.at));
     });
   }
 
@@ -3581,7 +3634,7 @@ export function createCanvasPane(
   function lutField(target: LookTarget, look: Pick<CanvasLutLayer, "lut">): HTMLElement {
     const button = createPickerButton("form-input settings-select canvas-lut-picker");
     setPickerName(button, lutName(look));
-    button.disabled = !canEdit();
+    button.disabled = !canEditLayer(target.at);
     button.addEventListener("click", () => {
       if (deps.contextMenu.isOpen(button)) {
         deps.contextMenu.close();
@@ -3766,7 +3819,7 @@ export function createCanvasPane(
       at,
       nodes: [font, warning, fields, rotation.element, text],
       show(layer) {
-        const disabled = !canEdit();
+        const disabled = !canEditLayer(at);
         const name = fontName(layer);
         setPickerName(fontButton, name);
         fontButton.setAttribute("aria-label", `Font: ${name}`);
@@ -3803,7 +3856,7 @@ export function createCanvasPane(
     // layer's own selected in its list.
     const look = showingCanvas || effect ? undefined : lookOf(layer, adjust);
     removeEffectButton.hidden = !effect && adjust === undefined;
-    removeEffectButton.disabled = !canEdit();
+    removeEffectButton.disabled = !canEditLayer(selected);
     if (textPanel && (showingCanvas || effect || look || layer?.kind !== "text" || !samePath(textPanel.at, selected))) {
       textPanel = undefined;
     }
@@ -3830,7 +3883,7 @@ export function createCanvasPane(
         effectPanel = { at: selected, fields: effectFields(selected, format.EFFECT_LIMITS) };
         settingsBody.replaceChildren(effectPanel.fields.element);
       }
-      effectPanel.fields.show(effect, layer, canEdit());
+      effectPanel.fields.show(effect, layer, canEditLayer(selected));
       return;
     }
     settingsBody.classList.toggle("adjustment", !!look);
@@ -3884,7 +3937,7 @@ export function createCanvasPane(
       const warning = el("div", "inline-warning", `${layer.src} isn't in the space. The canvas draws without it.`);
       const button = el("button", "btn", "Relink…");
       button.type = "button";
-      button.disabled = !canEdit();
+      button.disabled = !canEditLayer(at);
       button.addEventListener("click", () => {
         if (!path) return;
         deps.pickImage(button, "Choose the image to link", dirnameOf(path), (target) => void relink(at, target));

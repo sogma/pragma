@@ -3118,9 +3118,9 @@ describe("a layer's menu", () => {
   const WARM: CanvasAdjustmentLayer = { kind: "adjustment", name: "Warm", filter: "saturate", amount: 150, opacity: 1 };
   const GONE = layer({ name: "Gone", src: "art/gone.png" });
   const THINGS: CanvasGroup = { kind: "group", name: "Things", opacity: 1, isolation: "pass-through", layers: [] };
-  const OWN = { own: ["Rename…", "Duplicate", "Add Adjustment", "Add Effect"], after: ["Delete"] };
+  const OWN = { own: ["Rename…", "Duplicate", "Lock", "Add Adjustment", "Add Effect"], after: ["Delete"] };
   // An adjustment layer takes no adjustments or effects of its own.
-  const ADJUSTMENT_OWN = { own: ["Rename…", "Duplicate"], after: ["Delete"] };
+  const ADJUSTMENT_OWN = { own: ["Rename…", "Duplicate", "Lock"], after: ["Delete"] };
   type SetUp = ReturnType<typeof setup>;
   interface Row {
     label: string;
@@ -3304,6 +3304,130 @@ describe("a layer's menu", () => {
     pane.addText();
     expect(rightClick(setUp.stage()[0], 1, 1)).toEqual({ taken: false, arg: undefined });
     expect(deps.contextMenu.open).not.toHaveBeenCalled();
+  });
+});
+
+describe("a locked layer", () => {
+  const OVER = layer({ name: "Over", src: "art/top.png", width: 40, height: 40 });
+  const BENEATH = layer({ name: "Beneath", src: "art/under.png", x: 20, y: 20, width: 40, height: 40 });
+  type SetUp = ReturnType<typeof setup>;
+  interface Row {
+    label: string;
+    run(): void;
+    disabled?(): boolean;
+  }
+
+  async function opened(layers: CanvasLayer[]): Promise<SetUp> {
+    const setUp = setup(newCanvasHtml({ width: 100, height: 80, layers }, PATH), BOTH);
+    await setUp.open();
+    return setUp;
+  }
+  const rowNamed = ({ pane }: SetUp, name: string) => {
+    const row = [...(pane.layers?.querySelectorAll<HTMLElement>(".canvas-layer-row") ?? [])].find(
+      (each) => each.querySelector(".canvas-layer-name")?.textContent === name,
+    );
+    if (!row) throw new Error(`no row ${name}`);
+    return row;
+  };
+  const menuOf = (setUp: SetUp, name: string): Row[] => {
+    setUp.deps.contextMenu.open.mockClear();
+    rowNamed(setUp, name).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    const options = setUp.deps.contextMenu.open.mock.calls.at(-1)?.[0];
+    return [...(options?.items ?? []), ...(options?.itemsAfter ?? [])];
+  };
+  const selectedRow = ({ pane }: SetUp) =>
+    pane.layers?.querySelector('.canvas-layer-row[aria-selected="true"] .canvas-layer-name')?.textContent;
+  const click = ({ pane }: SetUp, x: number, y: number) =>
+    pane.element
+      .querySelector(".canvas-checker")
+      ?.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: x, clientY: y }));
+
+  it("locks from its menu, its row showing a lock, which unlocks it", async () => {
+    const setUp = await opened([OVER, BENEATH]);
+    expect(rowNamed(setUp, "Over").querySelector(".canvas-layer-lock")).toBeNull();
+    menuOf(setUp, "Over")
+      .find((item) => item.label === "Lock")
+      ?.run();
+    expect(setUp.saved()).toMatch(/data-name="Over"[^>]*data-lock="locked"/);
+    const lock = rowNamed(setUp, "Over").querySelector<HTMLButtonElement>(".canvas-layer-lock");
+    expect(lock?.getAttribute("aria-label")).toBe("Unlock Over");
+    expect(menuOf(setUp, "Over").map((item) => item.label)).toContain("Unlock");
+
+    lock?.click();
+    expect(setUp.saved()).not.toContain("data-lock");
+    expect(rowNamed(setUp, "Over").querySelector(".canvas-layer-lock")).toBeNull();
+  });
+
+  it("lets a click or a drag on the stage through to the layer beneath, and shows no handles", async () => {
+    const setUp = await opened([{ ...OVER, locked: true }, BENEATH]);
+    click(setUp, 30, 30);
+    expect(selectedRow(setUp)).toBe("Beneath");
+    click(setUp, 10, 10);
+    expect(selectedRow(setUp)).toBeUndefined();
+
+    pressRow(setUp.pane, 0);
+    expect(selectedRow(setUp)).toBe("Over");
+    const handles = [...setUp.pane.element.querySelectorAll<HTMLElement>(".canvas-handle")];
+    expect(handles.length).toBeGreaterThan(0);
+    expect(handles.filter((handle) => !handle.hidden)).toEqual([]);
+
+    setUp
+      .stage()[0]
+      .dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: 10, clientY: 10 }));
+    window.dispatchEvent(new PointerEvent("pointermove", { clientX: 30, clientY: 30 }));
+    window.dispatchEvent(new PointerEvent("pointerup"));
+    expect(setUp.saved()).toBeUndefined();
+  });
+
+  it("keeps its settings read-only and takes no Delete, adjustment or effect, but hides and renames", async () => {
+    const setUp = await opened([{ ...OVER, locked: true }, BENEATH]);
+    const { pane, saved } = setUp;
+    pressRow(pane, 1);
+    expect(pane.layers?.querySelector<HTMLInputElement>('input[aria-label="X"]')?.disabled).toBe(false);
+    expect(pane.canKeyEdit("delete")).toBe(true);
+
+    pressRow(pane, 0);
+    expect(pane.layers?.querySelector<HTMLInputElement>('input[aria-label="X"]')?.disabled).toBe(true);
+    expect(pane.layers?.querySelector<HTMLInputElement>('input[type="text"][aria-label="Opacity"]')?.disabled).toBe(
+      true,
+    );
+    expect(pane.canKeyEdit("delete")).toBe(false);
+    pane.keyEdit("delete");
+    const menu = menuOf(setUp, "Over");
+    expect(menu.map((item) => item.label)).toEqual(["Rename…", "Duplicate", "Unlock", "Delete"]);
+    expect(menu.find((item) => item.label === "Delete")?.disabled?.()).toBe(true);
+    expect(saved()).toBeUndefined();
+
+    rowNamed(setUp, "Over").querySelector<HTMLButtonElement>(".canvas-layer-eye")?.click();
+    expect(saved()).toMatch(/data-name="Over"[^>]*data-visibility="hidden"/);
+    menuOf(setUp, "Over")
+      .find((item) => item.label === "Rename…")
+      ?.run();
+    const field = pane.layers?.querySelector<HTMLInputElement>(".canvas-layer-rename") as HTMLInputElement;
+    field.value = "Sky";
+    field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(saved()).toMatch(/data-name="Sky"[^>]*data-lock="locked"/);
+  });
+
+  it("locks a group's layers with it, which show no lock of their own", async () => {
+    const light: CanvasGroup = {
+      kind: "group",
+      name: "Light",
+      opacity: 1,
+      isolation: "pass-through",
+      layers: [OVER],
+      locked: true,
+    };
+    const setUp = await opened([light, BENEATH]);
+    expect(rowNamed(setUp, "Light").querySelector(".canvas-layer-lock")).not.toBeNull();
+    expect(rowNamed(setUp, "Over").querySelector(".canvas-layer-lock")).toBeNull();
+    click(setUp, 30, 30);
+    expect(selectedRow(setUp)).toBe("Beneath");
+
+    pressRow(setUp.pane, 1);
+    expect(selectedRow(setUp)).toBe("Over");
+    expect(setUp.pane.layers?.querySelector<HTMLInputElement>('input[aria-label="X"]')?.disabled).toBe(true);
+    expect(setUp.pane.canKeyEdit("delete")).toBe(false);
   });
 });
 

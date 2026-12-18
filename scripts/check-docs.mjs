@@ -30,7 +30,7 @@ const REFERENCE_SECTION = "Reference implementation";
 // Raise a limit deliberately, in the same change that needs it.
 const SIZE_LIMITS = {
   "architecture.md": 33_280,
-  "protocol.md": 144_716,
+  "protocol.md": 144_961,
   "flow-nodes.md": 51_756,
   "publishing.md": 18_050,
   "deployment.md": 10_980,
