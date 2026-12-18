@@ -88,50 +88,45 @@ export function createReferenceCard(node: FlowNodeInstance, picker: ClassPicker,
     if (prompt?.type === "prompt" && media?.type === "object" && notes?.type === "object") {
       const entities = notes.value as ReferenceNote[];
       const items = media.value as MediaReference[];
-      const byNote = Map.groupBy(items, (item) => item.note);
-      const count = entities.length === 1 ? "1 entity" : `${entities.length} entities`;
-      preview.append(el("div", "flow-config-label", `${count} · ${countText(items.length, "media file")}`));
-      const appendMedia = (container: HTMLElement, path: string) => {
-        for (const item of byNote.get(path) ?? []) {
-          const frame = el("button", "flow-reference-picture");
-          frame.type = "button";
-          frame.dataset.tooltip = `${item.label} · ${item.filename}\n${item.caption}`.trim();
-          frame.setAttribute("aria-label", `Preview ${item.label} · ${item.caption || item.filename}`);
-          frame.addEventListener("click", () => deps.previewResult(item.path.replace(/^\//, "")));
-          if (item.type === "image") {
-            const picture = prompt.images[item.index - 1];
-            const thumb = el("img");
-            thumb.alt = item.caption || item.filename;
-            thumb.src = `data:${picture.mediaType};base64,${picture.data}`;
-            thumb.draggable = false;
-            frame.append(thumb);
-          } else {
-            frame.append(el("span", `flow-reference-icon ${item.type}`));
-          }
-          frame.append(el("span", "flow-reference-index", String(item.index)));
-          container.append(frame);
-        }
-      };
       const { sort } = classQueryOf(node.config);
+      const places = new Map<string, string>();
       for (const entity of entities) {
-        const group = el("div", "flow-reference-entity");
-        const name = el("strong", undefined, entity.name);
-        name.dataset.tooltip = entity.path;
-        group.append(name);
-        appendMedia(group, entity.path);
-        if (includeChildren && !entity.children.length) {
-          group.append(el("div", "flow-reference-child flow-config-label", "No matching child notes"));
-        }
+        places.set(entity.path, entity.name);
         for (const child of entity.children) {
-          const row = el("div", "flow-reference-child");
-          const label = el("div", "flow-config-label", referenceChildLabel(child, sort));
-          label.dataset.tooltip = child.path;
-          row.append(label);
-          appendMedia(row, child.path);
-          group.append(row);
+          places.set(child.path, `${entity.name} › ${referenceChildLabel(child, sort)}`);
         }
-        preview.append(group);
       }
+      const counts = [entities.length === 1 ? "1 entity" : `${entities.length} entities`];
+      if (includeChildren) {
+        const children = entities.reduce((sum, entity) => sum + entity.children.length, 0);
+        counts.push(countText(children, "child note"));
+      }
+      counts.push(countText(items.length, "media file"));
+      preview.append(el("div", "flow-config-label", counts.join(" · ")));
+      // Prompt order, not grouped by note: each tooltip names the note.
+      const row = el("div", "flow-reference-media");
+      for (const item of items) {
+        const frame = el("button", "flow-reference-picture");
+        frame.type = "button";
+        frame.dataset.tooltip = [`${item.label} · ${item.filename}`, places.get(item.note), item.caption]
+          .filter(Boolean)
+          .join("\n");
+        frame.setAttribute("aria-label", `Preview ${item.label} · ${item.caption || item.filename}`);
+        frame.addEventListener("click", () => deps.previewResult(item.path.replace(/^\//, "")));
+        if (item.type === "image") {
+          const picture = prompt.images[item.index - 1];
+          const thumb = el("img");
+          thumb.alt = item.caption || item.filename;
+          thumb.src = `data:${picture.mediaType};base64,${picture.data}`;
+          thumb.draggable = false;
+          frame.append(thumb);
+        } else {
+          frame.append(el("span", `flow-reference-icon ${item.type}`));
+        }
+        frame.append(el("span", "flow-reference-index", String(item.index)));
+        row.append(frame);
+      }
+      if (items.length) preview.append(row);
       preview.hidden = false;
     }
     deps.layoutChanged();

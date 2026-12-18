@@ -32,19 +32,11 @@
   overflow: auto;
 }
 
-.flow-reference-entity {
-  overflow-wrap: anywhere;
+.flow-reference-media {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
   margin-top: 6px;
-}
-
-.flow-reference-entity > strong {
-  display: block;
-}
-
-.flow-reference-child {
-  margin-top: 4px;
-  padding-left: 8px;
-  border-left: 1px solid var(--border-muted);
 }
 
 .flow-reference-picture {
@@ -52,11 +44,9 @@
   cursor: pointer;
   color: var(--text-primary);
   position: relative;
-  display: inline-block;
   overflow: hidden;
   width: 48px;
   height: 48px;
-  margin: 4px 4px 0 0;
   background-color: var(--bg-primary);
   border: 1px solid var(--border-muted);
   border-radius: var(--box-radius);

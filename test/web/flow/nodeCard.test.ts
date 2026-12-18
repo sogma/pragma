@@ -3060,20 +3060,16 @@ describe("a Resolve References card", () => {
       ]),
     });
     expect(preview.hidden).toBe(false);
-    expect(preview.textContent).toContain("2 entities · 3 media files");
-    const [lina, kai] = preview.querySelectorAll(".flow-reference-entity");
-    expect(lina.querySelector("strong")?.textContent).toBe("Lina");
-    expect(lina.querySelector(":scope > .flow-reference-picture .audio")).not.toBeNull();
-    const [walk, coat] = lina.querySelectorAll(".flow-reference-child");
-    expect(walk.textContent).toContain("Walk (Scene 150)");
-    expect(walk.querySelector(".video")).not.toBeNull();
-    expect(coat.textContent).toContain("Costume (Scene 90)");
-    expect(coat.querySelector("img")?.alt).toBe("Coat");
-    expect(kai.textContent).toContain("No matching child notes");
-    expect(preview.querySelector("img")?.alt).toBe("Coat");
-    expect(preview.querySelector(".flow-reference-picture")?.textContent).toBe("1");
-    const buttons = [...preview.querySelectorAll<HTMLButtonElement>(".flow-reference-picture")];
-    expect(buttons[2].dataset.tooltip).toContain("coat.png");
+    expect(preview.querySelector(".flow-config-label")?.textContent).toBe("2 entities · 2 child notes · 3 media files");
+    const buttons = [...preview.querySelectorAll<HTMLButtonElement>(".flow-reference-media > .flow-reference-picture")];
+    expect(buttons.map((button) => button.dataset.tooltip)).toEqual([
+      "@audio_1 · voice.mp3\nLina\nSpeech",
+      "@video_1 · walk.mp4\nLina › Walk (Scene 150)\nWalk",
+      "@image_1 · coat.png\nLina › Costume (Scene 90)\nCoat",
+    ]);
+    expect(buttons[0].querySelector(".audio")).not.toBeNull();
+    expect(buttons[1].querySelector(".video")).not.toBeNull();
+    expect(buttons[2].querySelector("img")?.alt).toBe("Coat");
     for (const button of buttons) button.click();
     expect(vi.mocked(deps.previewResult).mock.calls).toEqual([
       ["lib:studio/voice.mp3"],
