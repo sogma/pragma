@@ -730,7 +730,7 @@ test("draws a layer's own adjustments alike in the editor, from disk and as its 
     ]),
     square("warm.png", 40, [
       { filter: "grayscale", amount: 100 },
-      { filter: "brightness", amount: 150 },
+      { filter: "brightness-contrast", brightness: 150, contrast: 100 },
     ]),
     square("warm.png", 55, [{ filter: "solid-color", color: "#3366cc" }]),
     square("warm.png", 70, [{ filter: "curves", curves: { r: flipRed } }]),
@@ -782,6 +782,16 @@ test("draws every adjustment alike in the editor, from disk and as its PNG, as f
   await put(root, `${folder}/warm.png`, await solid("#cc6633", CELL, CELL));
   const adjust = (filter: AdjustmentFilter, amount: number, fields: Partial<CanvasAdjustmentLayer> = {}) =>
     ({ kind: "adjustment", name: filter, filter, amount, opacity: 1, ...fields }) as CanvasLayer;
+  const pair = (brightness: number, contrast: number, fields: Partial<CanvasAdjustmentLayer> = {}) =>
+    ({
+      kind: "adjustment",
+      name: `brightness ${brightness}, contrast ${contrast}`,
+      filter: "brightness-contrast",
+      brightness,
+      contrast,
+      opacity: 1,
+      ...fields,
+    }) as CanvasLayer;
   const look = (lut: string, fields: Partial<CanvasAdjustmentLayer> = {}) =>
     ({ kind: "adjustment", name: lut, filter: "lut", lut, opacity: 1, ...fields }) as CanvasLayer;
   // Each cell an isolated group, so what it holds changes its warm square alone.
@@ -825,14 +835,14 @@ test("draws every adjustment alike in the editor, from disk and as its PNG, as f
     opacity: 1,
   };
   const cells = [
-    adjust("brightness", 150),
-    adjust("contrast", 160),
+    pair(150, 100),
+    pair(100, 160),
     adjust("saturate", 40),
     adjust("hue-rotate", 90),
     adjust("grayscale", 100),
     adjust("sepia", 60),
     adjust("invert", 100),
-    adjust("contrast", 200, { blend: "luminosity" }),
+    pair(100, 200, { blend: "luminosity" }),
     adjust("invert", 100, { opacity: 0.5 }),
     adjust("invert", 100, { hidden: true }),
     inner("pass-through"),
@@ -853,6 +863,7 @@ test("draws every adjustment alike in the editor, from disk and as its PNG, as f
     } satisfies CanvasAdjustmentLayer,
     color,
     { ...color, blend: "multiply" as const, opacity: 0.5 },
+    pair(150, 50),
   ];
   const names = [
     ...cells.slice(0, 7).map((layer) => layer.name),
@@ -868,6 +879,7 @@ test("draws every adjustment alike in the editor, from disk and as its PNG, as f
     "blue and RGB levels",
     "solid color",
     "solid color in multiply at half opacity",
+    "brightness past white, then contrast",
   ];
   const layers = cells.map((above, index) => cell(index, above));
   const width = CELL * cells.length;
@@ -886,6 +898,8 @@ test("draws every adjustment alike in the editor, from disk and as its PNG, as f
   expect(png[16]).toEqual([190, 130, 190]);
   expect(png[17]).toEqual([85, 170, 255]);
   expect(png[18]).toEqual([136, 85, 51]);
+  // Held at white before contrast reads it: 217 otherwise.
+  expect(png[19]).toEqual([191, 140, 102]);
   await page.goto("/");
   await noteTabs(page);
   const agree = (seen: readonly Rgb[], where: string) => {

@@ -42,6 +42,12 @@
   grid-template-columns: 88px minmax(0, 1fr);
 }
 
+.canvas-brightness-contrast {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 .canvas-text-input {
   min-width: 0;
   resize: vertical;

@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { type AdjustmentFilter, type BlendMode, filterMatrix } from "../../src/protocol/canvasFile.ts";
+import {
+  type AdjustmentFilter,
+  type BlendMode,
+  brightnessContrastTables,
+  filterMatrix,
+} from "../../src/protocol/canvasFile.ts";
 import { lookMatrix } from "../../src/protocol/looks.ts";
 import type { Lut } from "../../src/protocol/lutFile.ts";
 import {
@@ -130,10 +135,16 @@ describe("an adjustment", () => {
     ...fields,
   });
   const adjusted = (filter: AdjustmentFilter, amount: number) => pixel([adjustment(filter, amount), image(BASE)]);
+  const paired = (brightness: number, contrast: number, fields: Partial<PixelAdjustment> = {}): PixelAdjustment => ({
+    kind: "adjustment",
+    change: { curves: brightnessContrastTables({ brightness, contrast }) },
+    opacity: 1,
+    ...fields,
+  });
 
   it("changes what lies beneath it by each filter function's own formula, in sRGB", async () => {
-    expect(await adjusted("brightness", 140)).toEqual([224, 112, 67, 255]);
-    expect(await adjusted("contrast", 60)).toEqual([147, 99, 80, 255]);
+    expect(await pixel([paired(140, 100), image(BASE)])).toEqual([224, 112, 67, 255]);
+    expect(await pixel([paired(100, 60), image(BASE)])).toEqual([147, 99, 80, 255]);
     expect(await adjusted("saturate", 250)).toEqual([255, 58, 0, 255]);
     expect(await adjusted("hue-rotate", -40)).toEqual([175, 70, 101, 255]);
     expect(await adjusted("grayscale", 100)).toEqual([95, 95, 95, 255]);
@@ -142,12 +153,14 @@ describe("an adjustment", () => {
     expect(await adjusted("invert", 30)).toEqual([141, 109, 96, 255]);
   });
 
+  it("holds brightness at white before contrast reads it", async () => {
+    expect(await pixel([paired(150, 50), image([255, 200, 100, 255])])).toEqual([191, 191, 139, 255]);
+  });
+
   it("draws over what lies beneath it as a layer of those pixels would, in its mode at its opacity", async () => {
     const contrast = { blend: "luminosity" } as const;
-    expect(await pixel([adjustment("contrast", 200, contrast), image(BASE)])).toEqual([137, 57, 25, 255]);
-    expect(await pixel([adjustment("contrast", 200, { ...contrast, opacity: 0.5 }), image(BASE)])).toEqual([
-      148, 68, 36, 255,
-    ]);
+    expect(await pixel([paired(100, 200, contrast), image(BASE)])).toEqual([137, 57, 25, 255]);
+    expect(await pixel([paired(100, 200, { ...contrast, opacity: 0.5 }), image(BASE)])).toEqual([148, 68, 36, 255]);
     expect(await pixel([adjustment("invert", 100, { opacity: 0.5 }), image([255, 0, 0, 255])])).toEqual([
       128, 128, 128, 255,
     ]);

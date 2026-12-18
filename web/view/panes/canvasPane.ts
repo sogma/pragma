@@ -22,6 +22,7 @@ import type {
   AdjustmentFilter,
   AdjustmentLook,
   BlendMode,
+  CanvasBrightnessContrastLayer,
   CanvasCurvesLayer,
   CanvasFilterLayer,
   CanvasGroup,
@@ -31,6 +32,7 @@ import type {
   CanvasLutLayer,
   CanvasSolidColorLayer,
   CanvasTextLayer,
+  FunctionLook,
   LayerAdjustment,
   LayerAdjustments,
   LayerEffects,
@@ -124,6 +126,7 @@ import {
 } from "../../lib/picker.ts";
 import { createSegmented, type SegmentedOption } from "../../lib/segmented.ts";
 import { createSliderField } from "../../lib/sliderField.ts";
+import { createSliderRow } from "../../lib/sliderRow.ts";
 import { type ContentBox, createStageScrollbars } from "../../lib/stageScrollbars.ts";
 import { lookLabel } from "../../lib/videoLut.ts";
 import { createZoomControls } from "../../lib/zoomControls.ts";
@@ -193,6 +196,7 @@ type LayerChange = Partial<
     Pick<CanvasTextLayer, "text" | "font" | "fontFamily" | "size" | "lineHeight" | "tracking" | "color" | "align">
   > &
   Partial<Pick<CanvasFilterLayer, "amount">> &
+  Partial<Pick<CanvasBrightnessContrastLayer, "brightness" | "contrast">> &
   Partial<Pick<CanvasLevelsLayer, "levels">> &
   Partial<Pick<CanvasCurvesLayer, "curves">> &
   Partial<Pick<CanvasLutLayer, "lut">> &
@@ -260,8 +264,8 @@ const SCALE = { min: 0, max: 200, presets: [0, 25, 50, 75, 90, 100, 110, 125, 15
 const TURN = { min: -180, max: 180, presets: [-180, -135, -90, -60, -45, -30, -15, 0, 15, 30, 45, 60, 90, 135, 180] };
 const MIX = { min: 0, max: 100, presets: [0, 10, 25, 50, 75, 90, 100] };
 
-// Each filter an adjustment applies, as + › Adjustment lists it, with the
-// amount a new layer starts at.
+// Each filter an adjustment applies alone, as + › Adjustment lists it after
+// Brightness/Contrast, with the amount a new layer starts at.
 const ADJUSTMENTS: readonly {
   filter: AdjustmentFilter;
   label: string;
@@ -271,8 +275,6 @@ const ADJUSTMENTS: readonly {
   presets: readonly number[];
   start: number;
 }[] = [
-  { filter: "brightness", label: "Brightness", glyph: "var(--icon-brightness)", ...SCALE, start: 100 },
-  { filter: "contrast", label: "Contrast", glyph: "var(--icon-contrast)", ...SCALE, start: 100 },
   { filter: "saturate", label: "Saturation", glyph: "var(--icon-saturation)", ...SCALE, start: 100 },
   { filter: "hue-rotate", label: "Hue", glyph: "var(--icon-hue)", ...TURN, start: 0 },
   { filter: "grayscale", label: "Grayscale", glyph: "var(--icon-grayscale)", ...MIX, start: 100 },
@@ -285,6 +287,7 @@ const adjustmentOf = (filter: AdjustmentFilter) => ADJUSTMENTS.find((each) => ea
 type LookKind = AdjustmentLook["filter"];
 const SOLID_COLOR = "#000000";
 const LOOKS = [
+  { filter: "brightness-contrast", label: "Brightness/Contrast", glyph: "var(--icon-brightness)", group: "filters" },
   ...ADJUSTMENTS.map(({ filter, label, glyph }) => ({ filter, label, glyph, group: "filters" })),
   { filter: "levels", label: "Levels", glyph: "var(--icon-levels)", group: "looks" },
   { filter: "curves", label: "Curves", glyph: "var(--icon-curves)", group: "looks" },
@@ -298,6 +301,7 @@ function newLook(kind: LookKind): AdjustmentLook {
   if (kind === "levels") return { filter: "levels", levels: {} };
   if (kind === "curves") return { filter: "curves", curves: {} };
   if (kind === "lut") return { filter: "lut", lut: "" };
+  if (kind === "brightness-contrast") return { filter: kind, brightness: 100, contrast: 100 };
   return { filter: kind, amount: adjustmentOf(kind).start };
 }
 
@@ -305,6 +309,7 @@ function newLook(kind: LookKind): AdjustmentLook {
 // the one at `index` in a layer's list.
 type LookChange =
   | Pick<CanvasFilterLayer, "amount">
+  | Partial<Pick<CanvasBrightnessContrastLayer, "brightness" | "contrast">>
   | Pick<CanvasSolidColorLayer, "color">
   | Pick<CanvasLevelsLayer, "levels">
   | Pick<CanvasCurvesLayer, "curves">
@@ -335,9 +340,11 @@ const partKey = (part: LayerPart | undefined) => (!part ? "" : "effect" in part 
 const listOf = (part: LayerPart) => ("effect" in part ? "effects" : "adjustments");
 
 // An amount as its layer's row shows it: a percent, or degrees for a hue.
-function amountText(layer: Pick<CanvasFilterLayer, "filter" | "amount">): string {
-  const amount = Math.round(layer.amount * 10) / 10;
-  if (layer.filter !== "hue-rotate") return `${amount}%`;
+function amountText(look: FunctionLook): string {
+  const shown = (amount: number) => Math.round(amount * 10) / 10;
+  if (look.filter === "brightness-contrast") return `${shown(look.brightness)}% · ${shown(look.contrast)}%`;
+  const amount = shown(look.amount);
+  if (look.filter !== "hue-rotate") return `${amount}%`;
   return `${amount < 0 ? `\u2212${-amount}` : amount}°`;
 }
 
@@ -2558,7 +2565,7 @@ export function createCanvasPane(
       if (layer.filter === "solid-color") canvas.style.backgroundColor = layer.color;
       else {
         const glyph = el("span", "canvas-layer-adjustment-glyph");
-        if (!("amount" in layer)) glyph.classList.add(layer.filter);
+        if (!("amount" in layer) && layer.filter !== "brightness-contrast") glyph.classList.add(layer.filter);
         canvas.append(glyph);
       }
       thumb.append(canvas);
@@ -3371,6 +3378,30 @@ export function createCanvasPane(
         },
         editor.dispose,
       );
+    }
+    if (filter === "brightness-contrast") {
+      const element = el("div", "canvas-brightness-contrast");
+      const rows = (["brightness", "contrast"] as const).map((key) => {
+        const set = (value: number) => (key === "brightness" ? { brightness: value } : { contrast: value });
+        const row = createSliderRow({
+          label: key === "brightness" ? "Brightness" : "Contrast",
+          min: 0,
+          max: 200,
+          reset: 100,
+          preview: (value) => edits.preview(set(value)),
+          change: (value) => edits.change(set(value)),
+          cancel: () => drawStage(),
+        });
+        element.append(row.element);
+        return { key, row };
+      });
+      return panel(element, (look) => {
+        if (look.filter !== "brightness-contrast") return;
+        for (const { key, row } of rows) {
+          row.show(look[key]);
+          row.setDisabled(!canEditLayer(target.at));
+        }
+      });
     }
     const kind = adjustmentOf(filter);
     const amount = createNumberBox({

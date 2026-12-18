@@ -7,6 +7,7 @@ import {
   adjustmentMatrix,
   adjustmentTables,
   type BlendMode,
+  brightnessContrastTables,
   type CanvasFile,
   type CanvasImageLayer,
   type CanvasLayer,
@@ -202,6 +203,7 @@ async function changeOf(
     const curves = adjustmentTables(look, blend);
     return curves && { curves };
   }
+  if (look.filter === "brightness-contrast") return { curves: brightnessContrastTables(look) };
   const matrix = adjustmentMatrix(look);
   if (matrix) return { matrix };
   if (look.filter !== "lut" || !isLutPath(look.lut)) return undefined;

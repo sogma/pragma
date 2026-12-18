@@ -53,7 +53,7 @@ describe("a host preparing a canvas", () => {
           adjustments: [
             { filter: "lut", lut: "unused.cube", hidden: true },
             { filter: "lut", lut: "looks/warm.cube" },
-            { filter: "brightness", amount: 120 },
+            { filter: "brightness-contrast", brightness: 120, contrast: 100 },
           ],
           shadow: { angle: 90, distance: 4, blur: 1, color: "#000000", opacity: 1 },
         },
@@ -88,7 +88,7 @@ describe("a host preparing a canvas", () => {
             opacity: 0.8,
             width: undefined,
             height: undefined,
-            changes: [{ lut }, { matrix: expect.any(Array) }],
+            changes: [{ lut }, { curves: expect.any(Array) }],
             effects: { shadow: { x: 0, y: 4, blur: 1 } },
           },
         ],

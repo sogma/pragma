@@ -182,16 +182,8 @@ export const TEXT_DEFAULTS = { size: 48, lineHeight: 1.2, color: "#000000", alig
 /** The tracking a text layer may set, in thousandths of an em. */
 export const TEXT_LIMITS = { tracking: { min: -1000, max: 10000 } } as const;
 
-/** The filter functions an adjustment applies, by their CSS names. */
-export const ADJUSTMENT_FILTERS = [
-  "brightness",
-  "contrast",
-  "saturate",
-  "hue-rotate",
-  "grayscale",
-  "sepia",
-  "invert",
-] as const;
+/** The filter functions an adjustment applies alone, by their CSS names. */
+export const ADJUSTMENT_FILTERS = ["saturate", "hue-rotate", "grayscale", "sepia", "invert"] as const;
 export type AdjustmentFilter = (typeof ADJUSTMENT_FILTERS)[number];
 
 /** What lies beneath it, up to its nearest isolated group or the canvas,
@@ -201,6 +193,15 @@ export interface CanvasFilterLayer extends LayerFields {
   kind: "adjustment";
   filter: AdjustmentFilter;
   amount: number;
+}
+
+/** What lies beneath it, as a filter's, through `brightness()` then
+ * `contrast()`, each amount in percent. */
+export interface CanvasBrightnessContrastLayer extends LayerFields {
+  kind: "adjustment";
+  filter: "brightness-contrast";
+  brightness: number;
+  contrast: number;
 }
 
 /** What lies beneath it, as a filter's, looked up in a LUT: `lut` is a
@@ -233,6 +234,7 @@ export interface CanvasSolidColorLayer extends LayerFields {
 
 export type CanvasAdjustmentLayer =
   | CanvasFilterLayer
+  | CanvasBrightnessContrastLayer
   | CanvasLutLayer
   | CanvasCurvesLayer
   | CanvasLevelsLayer
@@ -240,8 +242,13 @@ export type CanvasAdjustmentLayer =
 
 type TableLook = Pick<CanvasCurvesLayer, "filter" | "curves"> | Pick<CanvasLevelsLayer, "filter" | "levels">;
 
-export type AdjustmentLook =
+/** A look CSS draws as written, with filter functions. */
+export type FunctionLook =
   | Pick<CanvasFilterLayer, "filter" | "amount">
+  | Pick<CanvasBrightnessContrastLayer, "filter" | "brightness" | "contrast">;
+
+export type AdjustmentLook =
+  | FunctionLook
   | Pick<CanvasLutLayer, "filter" | "lut">
   | Pick<CanvasSolidColorLayer, "filter" | "color">
   | TableLook;
@@ -393,8 +400,11 @@ const POSITION = new RegExp(`^(?:${STROKE_POSITIONS.join("|")})$`);
 // splits one way only.
 const LAYER_ID = /^[A-Za-z0-9_-]{1,64}$/;
 // A filter function as CSS writes it: an amount as a number or a percentage,
-// hue-rotate's in degrees.
-const AMOUNT_FILTER = /^(brightness|contrast|saturate|grayscale|sepia|invert)\((\d+(?:\.\d*)?|\.\d+)(%?)\)$/;
+// hue-rotate's in degrees. Brightness and contrast come only as a pair, in
+// that order: either alone is a value this host can't draw.
+const AMOUNT = String.raw`(\d+(?:\.\d*)?|\.\d+)(%?)`;
+const AMOUNT_FILTER = new RegExp(`^(saturate|grayscale|sepia|invert)\\(${AMOUNT}\\)$`);
+const BRIGHTNESS_CONTRAST = new RegExp(`^brightness\\(${AMOUNT}\\)\\s+contrast\\(${AMOUNT}\\)$`);
 const HUE_FILTER = /^hue-rotate\((-?(?:\d+(?:\.\d*)?|\.\d+))deg\)$/;
 
 interface LayerSource {
@@ -1037,24 +1047,41 @@ export function isLutPath(lut: string): boolean {
   return lut !== "" && isLutFile(lut);
 }
 
-// A filter function as written, or undefined for one this host can't draw:
+// Filter functions as written, or undefined for any this host can't draw:
 // grayscale, sepia and invert go no further than 100%.
-function readFilter(text: string): Pick<CanvasFilterLayer, "filter" | "amount"> | undefined {
+function readFilter(text: string): FunctionLook | undefined {
+  const percent = (number: string, sign: string) => (sign ? Number(number) : Number(number) * 100);
+  const pair = BRIGHTNESS_CONTRAST.exec(text);
+  if (pair) {
+    return {
+      filter: "brightness-contrast",
+      brightness: percent(pair[1], pair[2]),
+      contrast: percent(pair[3], pair[4]),
+    };
+  }
   const hue = HUE_FILTER.exec(text);
   if (hue) return { filter: "hue-rotate", amount: Number(hue[1]) };
   const found = AMOUNT_FILTER.exec(text);
   if (!found) return undefined;
   const filter = found[1] as AdjustmentFilter;
-  const amount = found[3] ? Number(found[2]) : Number(found[2]) * 100;
+  const amount = percent(found[2], found[3]);
   const capped = filter === "grayscale" || filter === "sepia" || filter === "invert";
   return capped && amount > 100 ? undefined : { filter, amount };
 }
 
-/** An adjustment's filter function as CSS writes it. */
-export function filterCss(layer: Pick<CanvasFilterLayer, "filter" | "amount">): string {
-  return layer.filter === "hue-rotate"
-    ? `hue-rotate(${formatNumber(layer.amount)}deg)`
-    : `${layer.filter}(${formatNumber(layer.amount)}%)`;
+/** Whether CSS draws the look as written, with filter functions. */
+export function isFunctionLook(look: AdjustmentLook): look is FunctionLook {
+  return "amount" in look || look.filter === "brightness-contrast";
+}
+
+/** An adjustment's filter functions as CSS writes them. */
+export function filterCss(look: FunctionLook): string {
+  if (look.filter === "brightness-contrast") {
+    return `brightness(${formatNumber(look.brightness)}%) contrast(${formatNumber(look.contrast)}%)`;
+  }
+  return look.filter === "hue-rotate"
+    ? `hue-rotate(${formatNumber(look.amount)}deg)`
+    : `${look.filter}(${formatNumber(look.amount)}%)`;
 }
 
 /** The name a text layer goes by without one of its own: its first line
@@ -1462,7 +1489,7 @@ export function adjustmentStyle(
 function backdropFilter(layer: AdjustmentLook & Pick<LayerFields, "blend">): string | undefined {
   const filter = svgAdjustment(layer);
   if (filter) return `url('#${filter.id}')`;
-  return "amount" in layer ? filterCss(layer) : undefined;
+  return isFunctionLook(layer) ? filterCss(layer) : undefined;
 }
 
 // Named by what it draws, so two canvases on one page that hold the same
@@ -1477,8 +1504,27 @@ function svgAdjustment(
   if (layer.filter === "solid-color") return { id: `adjustment-solid-color-${layer.color.slice(1)}-${blend}` };
   if (layer.filter === "curves" || layer.filter === "levels") return svgTables(layer, blend);
   if (blend === "normal") return undefined;
+  if (layer.filter === "brightness-contrast") {
+    const key = `${formatNumber(layer.brightness)}-${formatNumber(layer.contrast)}`.replace(/\./g, "_");
+    return { id: `adjustment-brightness-contrast-${key}-${blend}`, tables: brightnessContrastTables(layer) };
+  }
   const amount = formatNumber(layer.amount).replace("-", "m").replace(".", "_");
   return { id: `adjustment-${layer.filter}-${amount}-${blend}` };
+}
+
+// One table a channel. A browser holds brightness's result to [0, 1]
+// before contrast reads it, so one matrix for the pair would draw apart
+// wherever brightness passes white.
+export function brightnessContrastTables(
+  look: Pick<CanvasBrightnessContrastLayer, "brightness" | "contrast">,
+): CurveTables {
+  const brightness = look.brightness / 100;
+  const contrast = look.contrast / 100;
+  const table = Uint8Array.from({ length: 256 }, (_, byte) => {
+    const lit = Math.min(1, (byte / 255) * brightness);
+    return Math.round(Math.min(1, Math.max(0, (lit - 0.5) * contrast + 0.5)) * 255);
+  });
+  return [table, table, table];
 }
 
 // Repainting an unchanged backdrop increases translucent pixels' coverage.
@@ -1505,7 +1551,7 @@ function svgTables(look: TableLook, blend?: BlendMode): { id: string; tables: Cu
 function svgLook(look: AdjustmentLook): { id: string; tables?: CurveTables } | undefined {
   if (look.filter === "lut") return isBuiltInLook(look.lut) ? { id: `look-${look.lut}` } : undefined;
   if (look.filter === "solid-color") return { id: `solid-color-${look.color.slice(1)}` };
-  return "amount" in look ? undefined : svgTables(look);
+  return isFunctionLook(look) ? undefined : svgTables(look);
 }
 
 // A layer's shown adjustments as its `filter` lists them, in order.
@@ -1514,7 +1560,7 @@ export function ownFilters(layer: LayerAdjustments): string[] {
     if (look.hidden) return [];
     const svg = svgLook(look);
     if (svg) return [`url('#${svg.id}')`];
-    return "amount" in look ? [filterCss(look)] : [];
+    return isFunctionLook(look) ? [filterCss(look)] : [];
   });
 }
 
@@ -1533,8 +1579,6 @@ export function filterMatrix(filter: AdjustmentFilter, amount: number): number[]
     [0, slope, 0, intercept],
     [0, 0, slope, intercept],
   ];
-  if (filter === "brightness") return line(a, 0);
-  if (filter === "contrast") return line(a, 0.5 - 0.5 * a);
   if (filter === "invert") return line(1 - 2 * a, a);
   if (filter === "saturate") {
     return [
@@ -1571,16 +1615,17 @@ export function filterMatrix(filter: AdjustmentFilter, amount: number): number[]
 // 0.001 also gives the same byte in a renderer that rounds to nearest.
 const TRANSFER_VALUES = Array.from({ length: 256 }, (_, byte) => Math.ceil((byte * 1000) / 255) / 1000);
 
-// Levels and matrices blend an opaque copy before restoring the backdrop's
-// coverage. A layer's own filter spans the page, so forcing its alpha to
-// one would paint over everything around the layer.
+// Levels, brightness and contrast, and matrices blend an opaque copy before
+// restoring the backdrop's coverage. A layer's own filter spans the page, so
+// forcing its alpha to one would paint over everything around the layer.
 function adjustmentTransfer(layer: AdjustmentLook, tables?: CurveTables, own = false): string {
   if (tables) {
     const channels = tables.map((table, i) => {
       const values = Array.from(table, (byte) => TRANSFER_VALUES[byte]).join(" ");
       return `<feFunc${"RGB"[i]} type="table" tableValues="${values}"/>`;
     });
-    const alpha = !own && layer.filter === "levels" ? '<feFuncA type="linear" slope="0" intercept="1"/>' : "";
+    const opaque = !own && (layer.filter === "levels" || layer.filter === "brightness-contrast");
+    const alpha = opaque ? '<feFuncA type="linear" slope="0" intercept="1"/>' : "";
     return `<feComponentTransfer in="SourceGraphic">${channels.join("")}${alpha}</feComponentTransfer>`;
   }
   const values = (adjustmentMatrix(layer) ?? [])

@@ -1,0 +1,29 @@
+/* A label and its value over a slider the row's width (sliderRow.ts). The
+   value reads as text until pointed at or focused, as a quiet field does,
+   its digits in tabular figures so it holds still as the slider moves. */
+.slider-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 8px;
+}
+
+.slider-row-label {
+  color: var(--text-muted);
+}
+
+.slider-row-value {
+  box-sizing: content-box;
+  width: calc(var(--slider-row-chars) * 1ch + 0.6ch);
+  padding: 2px 6px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  user-select: text;
+}
+
+/* Two classes: settings.css comes later in the same layer, and its
+   .settings-slider width would win over one. */
+.slider-row > .slider-row-slider {
+  grid-column: 1 / -1;
+  width: 100%;
+}

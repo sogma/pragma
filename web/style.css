@@ -49,6 +49,7 @@
 @import "./styles/editor-toolbar.css" layer(components);
 @import "./styles/field-mark.css" layer(components);
 @import "./styles/slider-field.css" layer(components);
+@import "./styles/slider-row.css" layer(components);
 @import "./styles/number-box.css" layer(components);
 @import "./styles/zoom-controls.css" layer(components);
 @import "./styles/stage-scrollbars.css" layer(components);

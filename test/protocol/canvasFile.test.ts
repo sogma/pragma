@@ -913,13 +913,26 @@ describe("an adjustment layer", () => {
     const read = (filter: string) => parseCanvasFile(page(`<li data-kind="adjustment" data-filter="${filter}"></li>`));
     expect(read("saturate(1.5)")?.layers[0]).toMatchObject({ filter: "saturate", amount: 150, name: "Layer 1" });
     expect(read(" invert(.5) ")?.layers[0]).toMatchObject({ filter: "invert", amount: 50 });
-    expect(read("brightness(250%)")?.layers[0]).toMatchObject({ filter: "brightness", amount: 250 });
+    expect(read("brightness(250%) contrast(.5)")?.layers[0]).toMatchObject({
+      filter: "brightness-contrast",
+      brightness: 250,
+      contrast: 50,
+    });
     expect(read("hue-rotate(370deg)")?.layers[0]).toMatchObject({ filter: "hue-rotate", amount: 370 });
   });
 
   it("opens read-only for a filter it can't draw, markup inside it, or what its kind doesn't take", () => {
     const refused = (li: string) => parseCanvasFile(page(li))?.readOnly;
-    for (const filter of ["blur(2px)", "grayscale(150%)", "saturate(-1)", "hue-rotate(10)", "contrast(2) invert(1)"]) {
+    for (const filter of [
+      "blur(2px)",
+      "grayscale(150%)",
+      "saturate(-1)",
+      "hue-rotate(10)",
+      "contrast(2) invert(1)",
+      "brightness(120%)",
+      "contrast(80%)",
+      "contrast(80%) brightness(120%)",
+    ]) {
       expect(refused(`<li data-kind="adjustment" data-name="A" data-filter="${filter}"></li>`)).toBe(
         `Layer "A" sets data-filter to "${filter}", which this version of Pragma can't draw.`,
       );
@@ -954,6 +967,41 @@ describe("an adjustment layer", () => {
     const isolated = made([inside("isolate"), BEACH]).html;
     expect(isolated).toContain('style="width: 900px; height: 1200px">');
     expect(isolated).toContain('<li data-kind="group" data-name="Inside" style="filter: opacity(1); z-index: 2">');
+  });
+
+  it("writes brightness and contrast as one pair, drawn by its backdrop filter, or byte tables in a blend mode", () => {
+    const pair: CanvasAdjustmentLayer = {
+      kind: "adjustment",
+      name: "Lift",
+      filter: "brightness-contrast",
+      brightness: 110,
+      contrast: 80.5,
+      opacity: 1,
+    };
+    const canvas = made([pair, BEACH]);
+    expect(flatTags(canvas.html)).toContain(
+      'data-filter="brightness(110%) contrast(80.5%)" style="width: 900px; height: 1200px; backdrop-filter: brightness(110%) contrast(80.5%); z-index: 2"></li>',
+    );
+    expect(canvas.layers[0]).toEqual({ ...pair, key: 0 });
+    const blended = writeCanvas(
+      canvas,
+      { width: 900, height: 1200, layers: [{ ...canvas.layers[0], blend: "luminosity" } as CanvasLayer, BEACH] },
+      PATH,
+    );
+    expect(blended).toContain("backdrop-filter: url('#adjustment-brightness-contrast-110-80_5-luminosity')");
+    const tables =
+      /<feComponentTransfer in="SourceGraphic">(.*?)<\/feComponentTransfer><feBlend in2="SourceGraphic" mode="luminosity"\/>/.exec(
+        blended,
+      )?.[1];
+    // White lifted past white stays there for contrast to read.
+    expect(tables?.match(/tableValues="([^"]*)"/g)).toHaveLength(3);
+    expect(
+      tables
+        ?.match(/tableValues="([^"]*)"/)?.[1]
+        .split(" ")
+        .slice(-1),
+    ).toEqual(["0.902"]);
+    expect(tables).toContain('<feFuncA type="linear" slope="0" intercept="1"/>');
   });
 
   it("draws a blend mode through an SVG filter after the list, written and taken away as the modes change", () => {
@@ -1507,7 +1555,7 @@ describe("a layer's own adjustments", () => {
     ] as [number, number][],
   };
   const LOOKS: LayerAdjustment[] = [
-    { filter: "brightness", amount: 120 },
+    { filter: "brightness-contrast", brightness: 120, contrast: 90 },
     { filter: "curves", curves: CURVE },
     { filter: "lut", lut: "looks/teal (v2);b 100%28.cube", hidden: true },
     { filter: "lut", lut: "panchromatic" },
@@ -1517,10 +1565,10 @@ describe("a layer's own adjustments", () => {
   it("writes each look in order, a LUT path's %, (, ) and ; escaped, drawn before the effects and read back as written", () => {
     const { html, layers } = made([{ ...BEACH, adjustments: LOOKS, shadow: SHADOW }]);
     expect(html).toContain(
-      'data-adjust="brightness(120%); curves(rgb(0 0, 64 48, 255 255)); lut(looks/teal %28v2%29%3Bb 100%2528.cube) hidden; lut(panchromatic)" data-shadow="90 8 12 #102030 0.5"',
+      'data-adjust="brightness(120%) contrast(90%); curves(rgb(0 0, 64 48, 255 255)); lut(looks/teal %28v2%29%3Bb 100%2528.cube) hidden; lut(panchromatic)" data-shadow="90 8 12 #102030 0.5"',
     );
     expect(html).toContain(
-      "filter: brightness(120%) url('#curves-rgb-0-0-64-48-255-255') url('#look-panchromatic') drop-shadow(0px 8px 12px rgb(16 32 48 / 0.5));",
+      "filter: brightness(120%) contrast(90%) url('#curves-rgb-0-0-64-48-255-255') url('#look-panchromatic') drop-shadow(0px 8px 12px rgb(16 32 48 / 0.5));",
     );
     expect(html).toContain(
       '<filter id="look-panchromatic" filterUnits="userSpaceOnUse" x="-100000" y="-100000" width="200000" height="200000" color-interpolation-filters="sRGB"><feColorMatrix in="SourceGraphic" type="matrix" values="0.21 0.72 0.07 0 0 0.21 0.72 0.07 0 0 0.21 0.72 0.07 0 0 0 0 0 1 0"/></filter>',

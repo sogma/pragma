@@ -2093,8 +2093,7 @@ describe("adjustment layers", () => {
     pick(pane, 1);
     const saturation = addAdjustment(pane, deps, "Saturation");
     expect(saturation.labels).toEqual([
-      "Brightness",
-      "Contrast",
+      "Brightness/Contrast",
       "Saturation",
       "Hue",
       "Grayscale",
@@ -2295,6 +2294,43 @@ describe("adjustment layers", () => {
     items.find((item) => item.label === "100%")?.run?.();
     expect(saved()).toContain('data-filter="saturate(100%)"');
     expect(amount.value).toBe("100%");
+  });
+
+  it("sets Brightness and Contrast on sliders: a drag draws, its release, a typed value or a double click saves", async () => {
+    const { open, pane, deps, rows, saved, stage } = setup(
+      newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH),
+      BOTH,
+    );
+    await open();
+    pick(pane, 1);
+    addAdjustment(pane, deps, "Brightness/Contrast").run();
+    expect(saved()).toContain('data-name="Brightness/Contrast" data-filter="brightness(100%) contrast(100%)"');
+    expect(rows()[1]).toEqual(["Brightness/Contrast", "100% · 100%"]);
+    const slider = (label: string) =>
+      control<HTMLInputElement>(pane, label).parentElement?.querySelector<HTMLInputElement>("input[type=range]");
+    const brightness = slider("Brightness");
+    if (!brightness) throw new Error("no Brightness slider");
+    expect([brightness.min, brightness.max, brightness.value]).toEqual(["0", "200", "100"]);
+
+    const neutral = saved();
+    brightness.value = "130";
+    brightness.dispatchEvent(new Event("input"));
+    expect(stage()[1].getAttribute("style")).toContain("backdrop-filter: brightness(130%) contrast(100%)");
+    expect(control<HTMLInputElement>(pane, "Brightness").value).toBe("130%");
+    expect(saved()).toBe(neutral);
+    brightness.dispatchEvent(new Event("change"));
+    expect(saved()).toContain('data-filter="brightness(130%) contrast(100%)"');
+    expect(rows()[1]).toEqual(["Brightness/Contrast", "130% · 100%"]);
+
+    enter(control<HTMLInputElement>(pane, "Contrast"), "80");
+    expect(saved()).toContain('data-filter="brightness(130%) contrast(80%)"');
+    expect(slider("Contrast")?.value).toBe("80");
+    enter(control<HTMLInputElement>(pane, "Contrast"), "500%");
+    expect(saved()).toContain('data-filter="brightness(130%) contrast(200%)"');
+
+    brightness.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    expect(saved()).toContain('data-filter="brightness(100%) contrast(200%)"');
+    expect([slider("Brightness"), brightness.value]).toEqual([brightness, "100"]);
   });
 
   it("shows a hue in degrees, its row's below zero with a minus sign, and lists turns both ways", async () => {
@@ -3856,8 +3892,7 @@ describe("a layer's own adjustments", () => {
     pressRow(pane, 0);
     const items = adjustMenu(pane, deps);
     expect(items.map((item) => [item.label, item.group, item.disabled?.()])).toEqual([
-      ["Brightness", "filters", false],
-      ["Contrast", "filters", false],
+      ["Brightness/Contrast", "filters", false],
       ["Saturation", "filters", false],
       ["Hue", "filters", false],
       ["Grayscale", "filters", false],
@@ -3880,14 +3915,14 @@ describe("a layer's own adjustments", () => {
     expect(captions(pane)).toEqual(["Changes Top alone."]);
     enter(control<HTMLInputElement>(pane, "Sepia"), "40");
     expect(saved()).toContain('data-adjust="sepia(40%)"');
-    add(pane, deps, "Brightness");
-    expect(saved()).toContain('data-adjust="sepia(40%); brightness(100%)"');
-    expect(listed(pane)).toEqual(["[Adjustments]", "Sepia 40%", "Brightness 100%"]);
+    add(pane, deps, "Brightness/Contrast");
+    expect(saved()).toContain('data-adjust="sepia(40%); brightness(100%) contrast(100%)"');
+    expect(listed(pane)).toEqual(["[Adjustments]", "Sepia 40%", "Brightness/Contrast 100% · 100%"]);
     expect(
       adjustMenu(pane, deps)
         .filter((item) => item.disabled?.())
         .map((item) => item.label),
-    ).toEqual(["Brightness", "Sepia"]);
+    ).toEqual(["Brightness/Contrast", "Sepia"]);
     expect(rows()).toEqual([
       ["Top", ""],
       ["Under", ""],
