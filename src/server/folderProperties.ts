@@ -1,9 +1,10 @@
 // A directory's own `_properties.json` (docs/protocol.md, Folder order).
 
-import { unlinkSync, writeFileSync } from "node:fs";
+import { unlinkSync } from "node:fs";
 import { PROPERTIES_FILENAME } from "../protocol/pragmaFiles.ts";
 import { contentFiles } from "./contentFiles.ts";
 import { namedEntryPath, refuseLink } from "./rootedFiles.ts";
+import { writeFileAtomicSync } from "./spaceFiles.ts";
 
 /** Reads `<dir>/_properties.json` if present — a directory's counterpart to
  * a document's frontmatter; missing or malformed reads as "no properties".
@@ -37,5 +38,5 @@ export function writeFolderProperties(dir: string, data: Record<string, unknown>
     return;
   }
   refuseLink(dir, propertiesPath);
-  writeFileSync(propertiesPath, `${JSON.stringify(data, null, 2)}\n`);
+  writeFileAtomicSync(propertiesPath, `${JSON.stringify(data, null, 2)}\n`);
 }

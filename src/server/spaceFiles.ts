@@ -3,6 +3,7 @@
 // through, the trash, and the nearest project README.
 
 import { createHash } from "node:crypto";
+import { renameSync, rmSync, writeFileSync } from "node:fs";
 import { mkdir, rename, rm, rmdir, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { TrashEntry } from "../protocol/api.ts";
@@ -97,10 +98,7 @@ export async function writeFileAtomic(
   filePath: string,
   content: string | Uint8Array | AsyncIterable<Uint8Array>,
 ): Promise<void> {
-  const tempPath = path.join(
-    path.dirname(filePath),
-    `.${path.basename(filePath)}.${process.pid}.${Date.now().toString(36)}.tmp`,
-  );
+  const tempPath = atomicTempPath(filePath);
   try {
     await writeFile(tempPath, content, typeof content === "string" ? "utf8" : null);
     await rename(tempPath, filePath);
@@ -108,6 +106,23 @@ export async function writeFileAtomic(
     await rm(tempPath, { force: true }).catch(() => {});
     throw error;
   }
+}
+
+/** `writeFileAtomic` for a read-modify-write kept in one tick, so two
+ * requests can't both read the old file and drop one's change. */
+export function writeFileAtomicSync(filePath: string, content: string): void {
+  const tempPath = atomicTempPath(filePath);
+  try {
+    writeFileSync(tempPath, content, "utf8");
+    renameSync(tempPath, filePath);
+  } catch (error) {
+    rmSync(tempPath, { force: true });
+    throw error;
+  }
+}
+
+function atomicTempPath(filePath: string): string {
+  return path.join(path.dirname(filePath), `.${path.basename(filePath)}.${process.pid}.${Date.now().toString(36)}.tmp`);
 }
 
 /** Changes `kind`'s file in `spaceRoot` to what `change` makes of the file as
