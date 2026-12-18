@@ -1,12 +1,13 @@
 // The assistant column: its width drag, its header toggle, and the inspector
-// (Tools, Links, Properties, the tabs modules contribute, Controls and Info,
-// tabbed in the app header in the order the user gives them) over the copilot
-// chat. A plain visibility toggle, unlike the sidebar's: no rail views compete
-// for it.
+// (Controls pinned first, then Tools, Links, Properties, the tabs modules
+// contribute and Info in the order the user gives them, tabbed in the app
+// header) over the copilot chat. A plain visibility toggle, unlike the
+// sidebar's: no rail views compete for it.
 //
-// Following the active tab never changes the inspector's view — a switch the
-// user did not ask for moves the ground under them. Only an explicit reveal
-// does: Add property, or a toolkit run showing its result.
+// Following the active tab changes the inspector's view only to bring up
+// Controls for a document that has them, and to leave it after. Any other
+// switch the user did not ask for moves the ground under them: only an
+// explicit reveal makes one, such as Add property or a toolkit run's result.
 import {
   type FileInfoResponse,
   getFileInfo,
@@ -40,7 +41,11 @@ import type { Setting } from "../services/settings.ts";
 
 export type InspectorView = "controls" | "info" | "links" | "properties" | "tools";
 
-const VIEWS: readonly InspectorView[] = ["tools", "links", "properties", "controls", "info"];
+const VIEWS: readonly InspectorView[] = ["controls", "tools", "links", "properties", "info"];
+
+// First whatever order is saved, shown only while the focused document has
+// controls, and never remembered as the pick: following the focus selects it.
+const PINNED = "controls";
 
 export interface InspectorDeps {
   fileInfo(path: string): Promise<FileInfoResponse>;
@@ -49,6 +54,7 @@ export interface InspectorDeps {
   // What a folder holds, all the way down, in its tree row's words:
   // undefined where the tree counts nothing.
   folderTotals(path: string): string | undefined;
+  // The tab the user last picked, by id; never Controls.
   view: Setting<string>;
   collapsed: Setting<boolean>;
   // The tabs' order as the user left it, by id; empty for the default.
@@ -111,7 +117,9 @@ export function createInspector(deps: InspectorDeps): Inspector {
   const strip = must<HTMLElement>("#inspector-tabs");
   const contributed = new Map<string, InspectorTab>();
   const remembered = deps.view.get();
-  let view: string = VIEWS.find((each) => each === remembered) ?? "info";
+  // The user's pick, which the selection returns to as Controls goes.
+  let picked: string = VIEWS.find((each) => each === remembered && each !== PINNED) ?? "info";
+  let view = picked;
   let collapsed = deps.collapsed.get();
   // A contributed tab left selected last time can register after the
   // inspector is built; it takes the selection back when it arrives, unless
@@ -139,16 +147,26 @@ export function createInspector(deps: InspectorDeps): Inspector {
       if (tab && shown !== selected) (selected ? tab.onShow : tab.onHide)?.();
     }
     bar.hidden = collapsed;
-    bar.style.transform = `translateX(${order.indexOf(view) * 100}%)`;
+    const visible = order.filter((each) => !tabs[each].hidden);
+    bar.style.transform = `translateX(${visible.indexOf(view) * 100}%)`;
     container.classList.toggle("collapsed", collapsed);
     resizeHandle.hidden = collapsed;
   }
 
+  // For a change that moves the selected tab itself: sliding after it, the
+  // bar would read as a second move.
+  function jumpBar(): void {
+    for (const slide of bar.getAnimations?.() ?? []) slide.finish();
+  }
+
   function select(next: string, fold: boolean): void {
     view = next;
+    if (next !== PINNED) {
+      picked = next;
+      deps.view.set(next);
+    }
     collapsed = fold;
     awaited = undefined;
-    deps.view.set(view);
     deps.collapsed.set(collapsed);
     bar.classList.add("animated");
     apply();
@@ -161,39 +179,42 @@ export function createInspector(deps: InspectorDeps): Inspector {
   // ---- The tabs' order ----
 
   // Until the user moves a tab: the inspector's own, with the contributed
-  // ones before Controls and Info in registration order.
+  // ones before Info in registration order.
   function defaultOrder(): string[] {
-    return ["tools", "links", "properties", ...contributed.keys(), "controls", "info"];
+    return ["tools", "links", "properties", ...contributed.keys(), "info"];
   }
+
+  // The tabs the user can move, in the strip's order: all but the pinned one.
+  const movable = () => order.filter((each) => each !== PINNED);
 
   // A tab the saved order lacks goes after the tab it follows by default.
   function place(): void {
-    const saved = [...new Set(deps.order.get())].filter((id) => Object.hasOwn(tabs, id));
-    order = mergeOrder(saved, defaultOrder());
+    const saved = [...new Set(deps.order.get())].filter((id) => Object.hasOwn(tabs, id) && id !== PINNED);
+    order = [PINNED, ...mergeOrder(saved, defaultOrder())];
     strip.append(...order.map((id) => tabs[id]));
   }
 
-  // The saved order keeps the places of tabs not registered now. The bar
-  // jumps with the moved tab: sliding after it, it would read as a second
-  // move.
+  // The saved order keeps the places of tabs not registered now.
   function arrange(next: readonly string[]): void {
     deps.order.set(next.length ? mergeOrder(next, deps.order.get()) : []);
     place();
     apply();
-    for (const slide of bar.getAnimations?.() ?? []) slide.finish();
+    jumpBar();
   }
 
   function moveTab(id: string, at: number): void {
-    const next = order.filter((each) => each !== id);
+    const next = movable().filter((each) => each !== id);
     next.splice(at, 0, id);
     arrange(next);
   }
 
   // The tab stays in the strip however far the pointer strays: nothing else
-  // takes it. A press without a drag is still the click that selects.
+  // takes it. A press without a drag is still the click that selects. The
+  // pinned tab is no pill, so it never lifts and nothing lands before it.
   const dragStrip: TabDragStrip = {
     strip,
-    pills: () => [...strip.querySelectorAll<HTMLButtonElement>(":scope > .inspector-tab")],
+    pills: () =>
+      [...strip.querySelectorAll<HTMLButtonElement>(":scope > .inspector-tab")].filter((pill) => pill !== tabs[PINNED]),
     indexOf: (pill) => dragStrip.pills().indexOf(pill),
     settle: () => {},
   };
@@ -202,25 +223,27 @@ export function createInspector(deps: InspectorDeps): Inspector {
     parts: { pill: "inspector-tab", gap: "inspector-tab-gap", layer: "inspector-tab-drag-layer" },
     strips: () => [dragStrip],
     staysInRow: true,
-    onDrop: ({ index, at }) => moveTab(order[index], at),
+    onDrop: ({ index, at }) => moveTab(movable()[index], at),
   });
 
   // Mod+Alt+arrows are the app's Back and Forward, so they pass through.
-  // At either end the key is still taken, or the browser's Back would run.
+  // At either end, and on the pinned tab, the key is still taken, or the
+  // browser's Back would run.
   strip.addEventListener("keydown", (event) => {
     const step = event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
     if (!step || !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     const id = order.find((each) => tabs[each] === event.target);
     if (id === undefined) return;
     event.preventDefault();
-    const at = order.indexOf(id) + step;
-    if (at < 0 || at >= order.length) return;
+    const list = movable();
+    const at = list.indexOf(id) + step;
+    if (id === PINNED || at < 0 || at >= list.length) return;
     moveTab(id, at);
     tabs[id].focus();
   });
 
   strip.addEventListener("contextmenu", (event) => {
-    if (sameOrder(order, defaultOrder())) return;
+    if (sameOrder(movable(), defaultOrder())) return;
     event.preventDefault();
     deps.contextMenu.open({
       items: [{ label: "Reset Tab Order", run: () => arrange([]) }],
@@ -250,7 +273,8 @@ export function createInspector(deps: InspectorDeps): Inspector {
     panels[tab.id] = tab.panel;
     contributed.set(tab.id, tab);
     if (tab.id === awaited) {
-      view = tab.id;
+      picked = tab.id;
+      if (view !== PINNED) view = tab.id;
       awaited = undefined;
     }
   }
@@ -260,9 +284,10 @@ export function createInspector(deps: InspectorDeps): Inspector {
     panels[id].remove();
     delete tabs[id];
     delete panels[id];
+    if (picked === id) picked = "info";
     if (view === id) {
       contributed.get(id)?.onHide?.();
-      view = "info";
+      view = picked;
     }
     contributed.delete(id);
   }
@@ -369,16 +394,10 @@ export function createInspector(deps: InspectorDeps): Inspector {
 
   // ---- Controls ----
 
-  const controlsEmpty = document.createElement("p");
-  controlsEmpty.className = "inspector-empty";
-  panels.controls.prepend(controlsEmpty);
   let paneControls: HTMLElement | undefined;
-
-  function applyControlsEmpty(): void {
-    controlsEmpty.hidden = paneControls !== undefined;
-    controlsEmpty.textContent = factsPath === undefined ? "No file open." : "Controls are shown for canvases.";
-  }
-  applyControlsEmpty();
+  // The focused tab, and whether it changed since Controls last followed it.
+  let focusedTab: Tab | undefined;
+  let focusMoved = false;
 
   // ---- Empty tabs ----
 
@@ -393,14 +412,30 @@ export function createInspector(deps: InspectorDeps): Inspector {
 
   function applyEmptyTabs(): void {
     const open = factsPath !== undefined;
-    const shown: Record<InspectorView, boolean> = {
+    const shown: Record<Exclude<InspectorView, typeof PINNED>, boolean> = {
       tools: open && (toolsParts.some(shows) || shows(paneTools)),
       links: open && shows(paneLinks),
       properties: open && shows(paneProperties),
-      controls: open && shows(paneControls),
       info: open,
     };
-    for (const each of VIEWS) tabs[each].classList.toggle("empty", !shown[each]);
+    for (const [each, has] of Object.entries(shown)) tabs[each].classList.toggle("empty", !has);
+  }
+
+  // Controls hides instead of dimming. The open document's work is done in
+  // it, so it is selected whenever its controls appear or a document with
+  // controls takes the focus, and the user's pick comes back once they go.
+  function followControls(): void {
+    const has = factsPath !== undefined && shows(paneControls);
+    const toggled = tabs[PINNED].hidden === has;
+    const moved = focusMoved;
+    focusMoved = false;
+    const before = view;
+    tabs[PINNED].hidden = !has;
+    if (has && (toggled || moved)) view = PINNED;
+    else if (!has && view === PINNED) view = picked;
+    if (!toggled && view === before) return;
+    apply();
+    if (view === before) jumpBar();
   }
 
   // How many runs the Tools tab's parts say are going, a Flow's or a note's
@@ -434,6 +469,7 @@ export function createInspector(deps: InspectorDeps): Inspector {
   function applyParts(): void {
     applyEmptyTabs();
     applyToolsBadge();
+    followControls();
   }
 
   const partWatcher = new MutationObserver(applyParts);
@@ -461,8 +497,13 @@ export function createInspector(deps: InspectorDeps): Inspector {
     empty.hidden = factsPath !== undefined;
     applyLinksEmpty();
     applyPropertiesEmpty();
-    applyControlsEmpty();
     applyEmptyTabs();
+    // Followed after this task, by when the group has mounted the tab's pane.
+    // The pane mounted now may be the one being left, whose controls would
+    // flash Controls up on the way out of a canvas.
+    if (tab !== focusedTab) focusMoved = true;
+    focusedTab = tab;
+    queueMicrotask(followControls);
     if (factsPath === undefined) return;
 
     // Name is the whole name, extension included, which the tab and the tree
@@ -530,7 +571,6 @@ export function createInspector(deps: InspectorDeps): Inspector {
       paneTools = pane?.tools;
       paneControls = pane?.controls;
       applyLinksEmpty();
-      applyControlsEmpty();
       watchParts();
     },
     refreshFacts(path) {
@@ -592,10 +632,14 @@ export function wireAssistantPanel(
   // It rises to the width the header region needs, its min-width: a column
   // narrower than that leaves the header's line off the column's edge. Read
   // with the region at no width, so its min-width is what lays out, and before
-  // the saved state can fold it: folded, its tabs don't count.
+  // the saved state can fold it: folded, its tabs don't count. A hidden tab
+  // counts too, as it can show at any time.
+  const hiddenTabs = [...headerRegion.querySelectorAll<HTMLElement>(".inspector-tab[hidden]")];
+  for (const tab of hiddenTabs) tab.hidden = false;
   headerRegion.style.width = "0";
   const floor = Math.max(pixelToken("--assistant-min-width"), headerRegion.getBoundingClientRect().width);
   headerRegion.style.removeProperty("width");
+  for (const tab of hiddenTabs) tab.hidden = true;
   const setWidth = (px: number) => document.documentElement.style.setProperty("--assistant-width", `${px}px`);
   // Restored after the sidebar, so the editor's left edge already sits where
   // the sidebar's restored width put it. A width saved in a wider window gives
