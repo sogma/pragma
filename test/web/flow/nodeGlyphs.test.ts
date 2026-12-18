@@ -3,6 +3,7 @@ import path from "node:path";
 import { fileURLToPath, URL as NodeURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { BUILT_IN_NODES } from "../../../src/protocol/flowRegistry.ts";
+import { BUTTON_ICONS, ICON_KEYWORDS } from "../../../web/flow/buttonIcons.ts";
 
 // jsdom replaces the global URL, which takes no file: address.
 const root = fileURLToPath(new NodeURL("../../..", import.meta.url));
@@ -24,5 +25,15 @@ describe("a node's glyph", () => {
   it("names an icon the icon sheet defines", () => {
     const icons = css("icons.css");
     expect([...new Set(glyphs.values())].filter((token) => !icons.includes(`${token}:`))).toEqual([]);
+  });
+});
+
+describe("the toolkit button icon catalog", () => {
+  it("offers each icon once and names only masks in the icon sheet", () => {
+    const names = Object.values(BUTTON_ICONS).flat();
+    const icons = css("icons.css");
+    expect(new Set(names).size).toBe(names.length);
+    expect(names.filter((name) => !icons.includes(`--icon-${name}: url(`))).toEqual([]);
+    expect(Object.keys(ICON_KEYWORDS).filter((name) => !names.includes(name))).toEqual([]);
   });
 });

@@ -2,6 +2,7 @@ import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { newCanvasHtml } from "../../src/protocol/canvasFile.ts";
+import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
 import { PDF_READS_AT_ONCE } from "../../src/server/pdfSearchText.ts";
 import { installPdfTextReader, PdfPasswordError, type PdfTextReader, pdfTextReader } from "../../src/server/pdfText.ts";
 import { searchSpaceContent } from "../../src/server/spaceSearch.ts";
@@ -33,6 +34,29 @@ describe("searchSpaceContent's cap", () => {
     expect(await shown(5)).toEqual({ files: ["fox-1.md 0", "fox-2.md 0", "a.md 3"], truncated: true });
     expect(await shown(6)).toEqual({ files: ["fox-1.md 0", "fox-2.md 0", "a.md 3", "b.md 1"], truncated: false });
   });
+});
+
+it("finds a Flow by node name and button label, counting identical wording once", async () => {
+  const button = { type: "button", position: { x: 0, y: 0 }, config: {} };
+  writeFileSync(
+    path.join(space, "tools.flow.html"),
+    serializeFlowFile({
+      version: "1.0",
+      graph: {
+        nodes: [
+          { ...button, id: "a", label: "Edit selection", buttonLabel: "Edit passage" },
+          { ...button, id: "b", label: "Edit note", buttonLabel: "Edit note" },
+        ],
+        edges: [],
+      },
+    }),
+  );
+  const { files } = await searchSpaceContent(space, "edit", { maxMatches: 10 });
+  expect(files[0]?.matches).toEqual([
+    { label: "Node", text: "Edit selection" },
+    { label: "Button", text: "Edit passage" },
+    { label: "Node", text: "Edit note" },
+  ]);
 });
 
 describe("searchSpaceContent on a PDF", () => {

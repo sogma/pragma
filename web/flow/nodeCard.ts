@@ -101,6 +101,7 @@ import type { ContextMenuService, MenuItem } from "../services/menus.ts";
 import { spellcheck } from "../services/settings.ts";
 import { type AppletFrame, createAppletFrame, runInputs } from "./appletFrame.ts";
 import { placeExposedNode } from "./appMode.ts";
+import { createButtonEditor } from "./buttonEditor.ts";
 import {
   appendSelectOptions,
   applyNodeColor,
@@ -429,6 +430,7 @@ export interface NodeCards {
   // source-dependent field hidden — so a node with edges needs this once
   // mounted.
   syncWiring(flowNode: FlowNodeInstance): void;
+  syncButtonIcons(): void;
   updateInputWidgetVisibility(nodeId: string, portId: string): void;
   updateOutputHandleVisibility(nodeId: string, portId: string): void;
   updateSourceDependents(nodeId: string): void;
@@ -500,6 +502,8 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
   const textEditors = new Map<string, Disposable>();
   const generationViews = new Map<string, GenerationView>();
   const generateButtons = new Map<string, { button: HTMLButtonElement; type: string }>();
+  const buttonEditors = new Map<string, () => void>();
+  let buttonEdges: FlowEdgeInstance[] | undefined;
   const modelSettingsViews = new Map<string, ModelSettingsView>();
   const titleEls = new Map<string, { title: HTMLElement; node: FlowNodeInstance }>();
   const resolutionRefreshers = new Map<string, () => void>();
@@ -2676,6 +2680,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
         onPick: (hex) => {
           flowNode.color = hex || undefined;
           applyNodeColor(el, nodeColor(flowNode));
+          buttonEditors.get(flowNode.id)?.();
           persistGraph();
         },
       });
@@ -2986,9 +2991,18 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     } else if (flowNode.type === "text") {
       const field = contentEl.appendChild(createEditableTextbox(flowNode, textDrop()));
       if (textOutput) placeTextPins(flowNode, field, textOutput);
-    } else if (definition.configFields.length > 0 || definition.contextPort) {
+    } else if (definition.action || definition.configFields.length > 0 || definition.contextPort) {
       const configEl = document.createElement("div");
       configEl.className = "flow-node-config";
+      if (definition.action) {
+        const editor = createButtonEditor(flowNode, {
+          graph: deps.graph,
+          locked: deps.locked,
+          persistGraph,
+        });
+        buttonEditors.set(flowNode.id, editor.sync);
+        configEl.append(editor.element);
+      }
       for (const field of definition.configFields) configEl.appendChild(createConfigField(flowNode, field));
       if (definition.contextPort) configEl.appendChild(createContextReport(flowNode));
       contentEl.appendChild(configEl);
@@ -3064,6 +3078,14 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       for (const port of nodePorts(flowNode).inputs) updateInputWidgetVisibility(flowNode.id, port.id);
       for (const port of nodePorts(flowNode).outputs) updateOutputHandleVisibility(flowNode.id, port.id);
       updateSourceDependents(flowNode.id);
+    },
+    syncButtonIcons() {
+      // A wire anywhere downstream can change a Button's automatic icon.
+      // Moving a card also redraws the wires but leaves their list alone.
+      const { edges } = deps.graph();
+      if (buttonEdges === edges) return;
+      buttonEdges = edges;
+      for (const sync of buttonEditors.values()) sync();
     },
     updateInputWidgetVisibility,
     updateOutputHandleVisibility,
@@ -3143,6 +3165,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       generationViews.get(nodeId)?.dispose();
       generationViews.delete(nodeId);
       generateButtons.delete(nodeId);
+      buttonEditors.delete(nodeId);
       modelSettingsViews.delete(nodeId);
       resolutionRefreshers.delete(nodeId);
       titleEls.delete(nodeId);
@@ -3170,6 +3193,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       }
     },
     clear() {
+      buttonEdges = undefined;
       for (const view of chartViews.values()) view.dispose();
       chartViews.clear();
       outputPreviews.clear();
@@ -3196,6 +3220,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
         contextReports,
         unusedSyncers,
         generateButtons,
+        buttonEditors,
         footFailures,
         footProblems,
       ]) {

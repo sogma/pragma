@@ -1560,6 +1560,22 @@ describe("runChatOn", () => {
     expect(system).not.toContain("#123456");
   });
 
+  it("quotes a selected Button's node name and toolkit label without its icon", async () => {
+    const button = {
+      id: "button-1",
+      type: "button",
+      position: { x: 0, y: 0 },
+      config: {},
+      label: "Shorten the passage",
+      buttonLabel: "Tighten",
+      buttonIcon: "scissors",
+    };
+    const system = await promptWithNodeSelected({ nodes: [button], edges: [] }, button.id);
+    expect(system).toContain('"label":"Shorten the passage"');
+    expect(system).toContain('"buttonLabel":"Tighten"');
+    expect(system).not.toContain('"buttonIcon"');
+  });
+
   it("names a selected node too long to quote instead of quoting it", async () => {
     const at = { x: 0, y: 0 };
     const long = "a".repeat(3000);

@@ -73,7 +73,12 @@ const wireKey = (edge: FlowEdgeInstance): string =>
   JSON.stringify([edge.source, edge.sourcePort, edge.target, edge.targetPort]);
 
 function valueName(node: FlowNodeInstance, value: NodeValue): string {
-  if ("field" in value) return value.field === "label" ? "name" : value.field;
+  if ("field" in value) {
+    if (value.field === "label") return "name";
+    if (value.field === "buttonLabel") return "button label";
+    if (value.field === "buttonIcon") return "button icon";
+    return value.field;
+  }
   const definition = FLOW_NODE_REGISTRY[node.type];
   const key = value.config;
   const port = key === "affixMode" ? definition?.affix?.portId : key;

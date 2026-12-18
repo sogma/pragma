@@ -520,7 +520,7 @@ function describeWires(edges: readonly FlowEdgeInstance[], nodeId: string): stri
 
 /** The node the user has selected on a Flow's canvas, quoted from the
  * saved file with its wires and hedged as a text selection is. Its layout
- * (position, size, colour, collapsed, App mode's order and tile) is left out.
+ * and styling are left out.
  *
  * Undefined when the saved Flow has no such node: the save that added it
  * failed, or the file isn't a Flow that reads. */
@@ -538,7 +538,7 @@ async function describeSelectedNode(
   const node = graph?.nodes.find((each) => each.id === nodeId);
   if (!graph || !node) return undefined;
 
-  const { position, size, color, collapsed, appModeOrder, appModeSize, ...kept } = node;
+  const { position, size, color, buttonIcon, collapsed, appModeOrder, appModeSize, ...kept } = node;
   const definition = FLOW_NODE_REGISTRY[node.type];
   const named = definition
     ? `The user has selected the ${definition.label} node \`${node.id}\` in the graph` +

@@ -59,6 +59,12 @@ describe("a copy of Flow nodes", () => {
     expect(readCopy(text)).toEqual({ from: "projects/a/x.flow.html", nodes: [graph.nodes[2]], edges: [] });
   });
 
+  it("keeps a Button's node name and toolkit appearance separate on paste", () => {
+    const appearance = { label: "Shorten selection", buttonLabel: "Tighten", buttonIcon: "scissors" };
+    const copied = { ...node("button-1", "button"), ...appearance };
+    expect(pasted(copied, "a.flow.html", "b.flow.html")).toMatchObject(appearance);
+  });
+
   it("takes a For Each with its End, from either one, and the wires between them only", () => {
     for (const from of ["each-2", "end-4"]) {
       const copy = readCopy(copyText(zoneGraph(), from, "a.flow.html") ?? "");
@@ -99,6 +105,8 @@ function readShape(each: FlowNodeInstance): FlowNodeInstance {
     label: undefined,
     comment: undefined,
     color: undefined,
+    buttonLabel: undefined,
+    buttonIcon: undefined,
     collapsed: undefined,
     settingsFolded: undefined,
     unusedPinsHidden: undefined,

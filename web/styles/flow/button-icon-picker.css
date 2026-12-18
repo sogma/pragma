@@ -1,0 +1,69 @@
+.button-icon-picker {
+  width: min(296px, 100vw - 8px);
+  height: min(368px, 100vh - 8px);
+  padding: 8px;
+}
+
+.button-icon-list {
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  border-bottom: 1px solid var(--border-muted);
+}
+
+.button-icon-list .section-label {
+  padding: 4px 6px;
+}
+
+.button-icon-list .caption {
+  padding: 12px 0;
+  text-align: center;
+}
+
+.button-icon-grid {
+  display: grid;
+  grid-template-columns: repeat(var(--picker-columns), minmax(0, 1fr));
+  gap: 2px;
+  margin-bottom: 6px;
+}
+
+.button-icon-grid .icon-button {
+  width: 100%;
+  height: 32px;
+  color: var(--text-primary);
+}
+
+.button-icon-picker .flow-node-dot {
+  width: 18px;
+  height: 18px;
+}
+
+.button-icon-automatic {
+  flex: none;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: var(--control-radius);
+  color: var(--text-primary);
+  font-size: var(--control-font-size);
+}
+
+.button-icon-automatic[aria-pressed="true"]::after {
+  content: "";
+  margin-inline-start: auto;
+  width: 16px;
+  height: 16px;
+  background-color: currentColor;
+  mask: var(--icon-check) center / contain no-repeat;
+}
+
+.button-icon-picker [aria-pressed="true"] {
+  background: var(--color-accent-bg);
+  color: var(--color-accent);
+}
+
+.button-icon-picker button:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: -2px;
+}

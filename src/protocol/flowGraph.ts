@@ -30,6 +30,10 @@ function readColor(value: unknown): string | undefined {
   return normalized || undefined;
 }
 
+function readButtonIcon(value: unknown): string | undefined {
+  return typeof value === "string" && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value) ? value : undefined;
+}
+
 function readExposed(value: unknown): string[] | undefined {
   if (!Array.isArray(value)) return undefined;
   const ids = value.filter((entry): entry is string => typeof entry === "string" && entry.length > 0);
@@ -67,6 +71,8 @@ export const NODE_FIELDS: readonly (keyof FlowNodeInstance)[] = [
   "label",
   "comment",
   "color",
+  "buttonLabel",
+  "buttonIcon",
   "collapsed",
   "settingsFolded",
   "unusedPinsHidden",
@@ -84,6 +90,7 @@ function readNodes(value: unknown): FlowNodeInstance[] {
     const candidate = entry as Partial<FlowNodeInstance>;
     if (typeof candidate.id !== "string" || !candidate.id) continue;
     if (typeof candidate.type !== "string" || !candidate.type) continue;
+    const button = candidate.type === "button" ? candidate : undefined;
     nodes.push({
       id: candidate.id,
       type: candidate.type,
@@ -95,6 +102,8 @@ function readNodes(value: unknown): FlowNodeInstance[] {
       label: typeof candidate.label === "string" && candidate.label ? candidate.label : undefined,
       comment: typeof candidate.comment === "string" && candidate.comment.trim() ? candidate.comment : undefined,
       color: readColor(candidate.color),
+      buttonLabel: typeof button?.buttonLabel === "string" ? button.buttonLabel.trim() || undefined : undefined,
+      buttonIcon: readButtonIcon(button?.buttonIcon),
       collapsed: typeof candidate.collapsed === "boolean" ? candidate.collapsed : undefined,
       settingsFolded: candidate.settingsFolded === true ? true : undefined,
       unusedPinsHidden: candidate.unusedPinsHidden === true ? true : undefined,

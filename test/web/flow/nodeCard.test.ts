@@ -927,14 +927,92 @@ describe("nodeCard", () => {
     expect(deps.persistGraph).not.toHaveBeenCalled();
   });
 
-  // A Button has no output, so its box can only show what its wire brought.
-  it("a Button card hands on what a click is made in, and has no text box", () => {
+  it("a Button's editor follows its outputs and precedes Require a selection", () => {
     const { cards } = setup();
-    const el = cards.build(node("button", { requireSelection: "true" }, { label: "Tighten" }));
+    const el = cards.build(
+      node("button", { requireSelection: "true" }, { label: "Edit selection", buttonLabel: "Tighten" }),
+    );
     const pins = [...el.querySelectorAll<HTMLElement>(".flow-node-outputs .handle.source")];
     expect(pins.map((pin) => pin.dataset.handleid)).toEqual(["selection", "raw", "selected_rows", "path"]);
-    expect(el.querySelector(".flow-node-name")?.textContent).toBe("Tighten");
+    expect(el.querySelector(".flow-node-name")?.textContent).toBe("Edit selection");
+    const editor = el.querySelector(".flow-node-body + .flow-node-content .flow-button-editor");
+    expect(editor?.querySelector("input")?.value).toBe("Tighten");
+    expect(editor?.nextElementSibling?.getAttribute("data-config-key")).toBe("requireSelection");
     expect(el.querySelector("textarea")).toBeNull();
+    expect(cards.build(node("currentDocument")).querySelector(".flow-button-editor")).toBeNull();
+  });
+
+  it("edits the toolkit label independently of Rename, keeping the title's own icon", () => {
+    const { cards, deps } = setup();
+    const button = node("button", {}, { label: "Expand", buttonIcon: "languages" });
+    const card = document.body.appendChild(cards.build(button));
+    const label = card.querySelector(".flow-button-label") as HTMLInputElement;
+    const title = card.querySelector(".flow-node-title") as HTMLElement;
+    expect(title.querySelector(".flow-node-dot")?.closest("[data-node-type]")).toBe(card);
+    expect(card.style.getPropertyValue("--node-glyph")).toBe("");
+    const edit = (value: string, key: string) => {
+      label.focus();
+      label.value = value;
+      label.dispatchEvent(new KeyboardEvent("keydown", { key }));
+    };
+    expect(label.value).toBe("Button");
+    edit("Cancel", "Escape");
+    expect(label.value).toBe("Button");
+    edit("", "Enter");
+    expect(button.buttonLabel).toBeUndefined();
+    expect(deps.persistGraph).not.toHaveBeenCalled();
+    edit(" Translate ", "Enter");
+    expect(button.buttonLabel).toBe("Translate");
+    expect(button.label).toBe("Expand");
+    expect(title.querySelector(".flow-node-name")?.textContent).toBe("Expand");
+    expect(label.value).toBe("Translate");
+    expect(deps.persistGraph).toHaveBeenCalledTimes(1);
+    contextMenuOn(title);
+    vi.mocked(deps.menus.openNodeMenu).mock.calls[0][3]();
+    const rename = title.querySelector("input") as HTMLInputElement;
+    rename.value = "Translate all";
+    rename.blur();
+    expect(button.label).toBe("Translate all");
+    expect(title.querySelector(".flow-node-name")?.textContent).toBe("Translate all");
+    expect(button.buttonLabel).toBe("Translate");
+    expect(label.value).toBe("Translate");
+    edit("", "Enter");
+    expect(button.buttonLabel).toBeUndefined();
+    expect(button.label).toBe("Translate all");
+    expect(label.value).toBe("Button");
+    expect(deps.persistGraph).toHaveBeenCalledTimes(3);
+    expect(button.buttonIcon).toBe("languages");
+    expect(deps.generate).not.toHaveBeenCalled();
+    card.remove();
+  });
+
+  it("updates a Button's automatic icon when a downstream wire changes", () => {
+    const { cards, graph } = setup([
+      { id: "one", source: "button-1", sourcePort: "raw", target: "joinText-1", targetPort: "text_1" },
+    ]);
+    const button = node("button");
+    graph.nodes.push(button, node("joinText"), node("replaceSelection"));
+    const card = cards.build(button);
+    const preview = card.querySelector(".flow-button-editor") as HTMLElement;
+    cards.syncButtonIcons();
+    expect(preview.dataset.nodeType).toBe("button");
+    graph.edges = [
+      ...graph.edges,
+      { id: "two", source: "joinText-1", sourcePort: "text", target: "replaceSelection-1", targetPort: "text" },
+    ];
+    cards.syncButtonIcons();
+    expect(preview.dataset.nodeType).toBe("replaceSelection");
+    expect(card.dataset.nodeType).toBe("button");
+    expect(button.buttonIcon).toBeUndefined();
+  });
+
+  it("leaves the Button editor read-only in a locked Flow", () => {
+    const { cards, deps } = setup();
+    deps.locked = () => true;
+    const editor = cards.build(node("button")).querySelector(".flow-button-editor");
+    expect(editor?.querySelector("button")?.disabled).toBe(true);
+    expect(editor?.querySelector("input")?.readOnly).toBe(true);
+    expect(deps.persistGraph).not.toHaveBeenCalled();
   });
 
   // The card's read and a run's fail on a gone file with one message, so the
@@ -3032,6 +3110,19 @@ describe("a node's color", () => {
     const el = cards.build(node("loadVideo", {}, { color: "#0db14c" }));
     expect(color(el)).toBe("#0db14c");
     expect(el.classList.contains("tinted")).toBe(true);
+  });
+
+  it("clears the Button editor's fill and contrasting ink when its node color is reset", () => {
+    const { cards, deps } = setup();
+    const card = cards.build(node("button", {}, { color: "#0189d2" }));
+    const editor = card.querySelector(".flow-button-editor") as HTMLElement;
+    expect(color(editor)).toBe("#0189d2");
+    expect(editor.style.color).not.toBe("");
+    openColor(deps, card);
+    firstSwatch().click();
+    expect(color(editor)).toBe("");
+    expect(editor.style.color).toBe("");
+    expect(editor.classList.contains("colored")).toBe(false);
   });
 
   it("goes back to its category's from the picker's Default swatch, saving none of its own", () => {

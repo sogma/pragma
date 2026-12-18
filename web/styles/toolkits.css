@@ -4,22 +4,19 @@
   gap: 4px;
 }
 
+.run-button,
+.flow-button-editor {
+  display: flex;
+  align-items: center;
+}
+
 /* The glyph and label are one box, centred with 5px of room after it, so
    the label sits 7.5px right of centre: the glyph is thin and dim, and the
    eye centres on the label. */
 .run-button {
-  display: flex;
-  align-items: center;
   justify-content: center;
-  border: none;
   padding: 4px;
-  border-radius: var(--box-radius);
-  background: var(--run-button-bg);
-  color: var(--text-primary);
-  font-family: var(--font-default);
-  font-weight: 600;
   text-align: start;
-  cursor: pointer;
 }
 
 /* The room after the label gives way before the label is cut. A negative
@@ -40,10 +37,7 @@
   text-overflow: ellipsis;
 }
 
-/* The node card's own glyph, picked by the button's data-node-type
-   (flow/nodes.css).
-
-   Inline, not a flex item beside the label: the ellipsis only cuts text
+/* Inline, not a flex item beside the label: the ellipsis only cuts text
    that sits inline in its box, so a label in a flex row overflows uncut. */
 .run-button-content > .flow-node-dot {
   display: inline-block;
@@ -51,19 +45,59 @@
   margin-inline-end: 6px;
 }
 
-.run-button:hover {
-  background: var(--run-button-bg-hover);
-}
-
 /* Filled with its node's color, its label colored from script. Hover mixes
    in the text color, which darkens in the light theme and lightens in the
    dark one, as the plain button's hover does. */
-.run-button.colored {
+.run-button.colored,
+.flow-button-editor.colored {
   background: var(--node-color);
 }
 
 .run-button.colored:hover {
   background: color-mix(in srgb, var(--node-color) 88%, var(--text-primary));
+}
+
+.flow-button-editor {
+  margin-block: 4px 2px;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 12%, transparent);
+}
+
+.flow-button-icon {
+  flex: none;
+  width: 34px;
+  height: 30px;
+  color: inherit;
+  border-radius: var(--box-radius) 0 0 var(--box-radius);
+  border-inline-end: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+}
+
+.flow-button-icon:hover:not(:disabled),
+.flow-button-icon[aria-expanded="true"] {
+  color: inherit;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+
+.flow-button-icon .flow-node-dot {
+  width: 16px;
+  height: 16px;
+}
+
+.flow-button-label {
+  flex: 1;
+  min-width: 0;
+  align-self: stretch;
+  padding: 0 8px;
+  border: none;
+  border-radius: 0 var(--box-radius) var(--box-radius) 0;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  text-overflow: ellipsis;
+}
+
+.flow-button-editor :focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
 }
 
 /* A toolkit's buttons render inside one of these: a titled, collapsible group, so

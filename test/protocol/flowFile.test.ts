@@ -55,6 +55,15 @@ describe(".flow.html round-tripping", () => {
             position: { x: 400, y: 60 },
             config: {},
           },
+          {
+            id: "n3",
+            type: "button",
+            position: { x: 40, y: 300 },
+            config: {},
+            label: "Open style guide",
+            buttonLabel: "Guide",
+            buttonIcon: "book-open",
+          },
         ],
         edges: [{ id: "e1", source: "n1", sourcePort: "text", target: "n2", targetPort: "text" }],
         viewport: { x: 10, y: 20, zoom: 0.75 },
@@ -89,6 +98,8 @@ describe(".flow.html round-tripping", () => {
       expect(node?.size).toBeUndefined();
       expect(node?.label).toBeUndefined();
       expect(node?.color).toBeUndefined();
+      expect(node?.buttonLabel).toBeUndefined();
+      expect(node?.buttonIcon).toBeUndefined();
       expect(node?.collapsed).toBeUndefined();
       expect(node?.typeVersion).toBeUndefined();
     });
@@ -385,6 +396,40 @@ describe("readFlowFile per-field parse tolerance", () => {
     expect(graph.nodes[1]?.color).toBe("#aabbcc");
   });
 
+  it("trims a Button's toolkit label without borrowing the node's name", async () => {
+    const graph = await readGraph(
+      JSON.stringify({
+        nodes: [
+          { id: "n1", type: "button", label: "Shorten selection", buttonLabel: "  Tighten  " },
+          { id: "n2", type: "button", label: "Graph only" },
+          { id: "n3", type: "button", buttonLabel: "  " },
+          { id: "n4", type: "button", buttonLabel: 4 },
+          { id: "n5", type: "prompt", buttonLabel: "Ask" },
+        ],
+      }),
+    );
+    expect(graph.nodes).toHaveLength(5);
+    expect(graph.nodes[0]).toMatchObject({ label: "Shorten selection", buttonLabel: "Tighten" });
+    for (const node of graph.nodes.slice(1)) expect(node.buttonLabel).toBeUndefined();
+  });
+
+  it("keeps only toolkit icon names on Buttons", async () => {
+    const graph = await readGraph(
+      JSON.stringify({
+        nodes: [
+          { id: "n1", type: "button", buttonIcon: "heading-2" },
+          { id: "n2", type: "button", buttonIcon: "url(file.svg)" },
+          { id: "n3", type: "button", buttonIcon: ["scissors"] },
+          { id: "n4", type: "button", buttonIcon: "bad--name" },
+          { id: "n5", type: "prompt", buttonIcon: "scissors" },
+        ],
+      }),
+    );
+    expect(graph.nodes).toHaveLength(5);
+    expect(graph.nodes[0].buttonIcon).toBe("heading-2");
+    for (const node of graph.nodes.slice(1)) expect(node.buttonIcon).toBeUndefined();
+  });
+
   // Only "disabled" is a mode: any other value runs the node, as no mode does.
   it("keeps a disabled mode and drops any other", async () => {
     const graph = await readGraph(
@@ -502,6 +547,9 @@ describe("capabilityDigest", () => {
     expect(capabilityDigest(withNode({ label: "Renamed" }))).toBe(digest);
     expect(capabilityDigest(withNode({ comment: "Reads the journal." }))).toBe(digest);
     expect(capabilityDigest(withNode({ color: "#ff0000" }))).toBe(digest);
+    const button = { type: "button", config: {} };
+    expect(capabilityDigest(withNode({ ...button, buttonLabel: "Tighten" }))).toBe(capabilityDigest(withNode(button)));
+    expect(capabilityDigest(withNode({ ...button, buttonIcon: "scissors" }))).toBe(capabilityDigest(withNode(button)));
     expect(capabilityDigest(withNode({ collapsed: true }))).toBe(digest);
     expect(capabilityDigest(withNode({ settingsFolded: true }))).toBe(digest);
     expect(capabilityDigest(withNode({ unusedPinsHidden: true }))).toBe(digest);

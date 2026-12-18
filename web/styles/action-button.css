@@ -1,0 +1,25 @@
+/* A preview has editable parts, so only a runnable button gets a
+   pointer and hover fill across its whole face. */
+.action-button,
+.action-button-preview {
+  font-family: var(--font-default);
+  font-weight: 600;
+  border-radius: var(--box-radius);
+  background: var(--run-button-bg);
+  color: var(--text-primary);
+}
+
+.action-button {
+  padding: 6px 14px;
+  border: none;
+  cursor: pointer;
+}
+
+.action-button:hover:not(:disabled) {
+  background: var(--run-button-bg-hover);
+}
+
+.action-button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}

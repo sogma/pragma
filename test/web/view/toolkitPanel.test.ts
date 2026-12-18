@@ -212,6 +212,19 @@ describe("createToolkitPanel", () => {
     expect(runButtons.every((el) => el.querySelector(".flow-node-dot"))).toBe(true);
   });
 
+  it("overrides the inferred icon only with a choice from the picker", () => {
+    const { panel, buttons } = setup();
+    const actions = [
+      { ...rewrite.actions[0], buttonIcon: "scissors" },
+      { ...rewrite.actions[1], buttonIcon: "unknown-icon" },
+    ];
+    panel.setToolkits([{ ...rewrite, actions }], "draft.md");
+    const [chosen, automatic] = buttons.querySelectorAll<HTMLElement>(".run-button");
+    expect(chosen.style.getPropertyValue("--node-glyph")).toBe("var(--icon-scissors)");
+    expect(automatic.style.getPropertyValue("--node-glyph")).toBe("");
+    expect(automatic.dataset.nodeType).toBe("showResult");
+  });
+
   it("fills a button with its node's color, and leaves an uncolored one plain", () => {
     const { panel, buttons } = setup();
     panel.setToolkits(

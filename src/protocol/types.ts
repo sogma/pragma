@@ -1303,6 +1303,10 @@ export interface FlowNodeInstance {
   // Color), normalized "#rrggbb" — absent means the stylesheet's default
   // --bg-hover.
   color?: string;
+  // The toolkit's label and icon are independent of the node's name and
+  // type glyph, even when the author uses the same wording for both.
+  buttonLabel?: string;
+  buttonIcon?: string;
   // Toggled by the title bar's dot; collapsed shows only the title. Edges
   // touching a collapsed node still render, converging on one point per
   // side instead of each port's own position.

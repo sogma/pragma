@@ -442,7 +442,9 @@ A host's file read returns, for a text document:
 { "kind": "text", "path": "...", "content": "...", "documentType": "note", "toolkits": [ ... ], "classLinks": [ ... ], "fields": [ ... ], "context": "...", "typedIn": { ... } }
 ```
 
-Each entry in `toolkits` is a resolved toolkit: `{ classPath, path, name, actions }`, `classPath` being the Class that links it, or the Table itself for a Flow its own links name, and `actions` its buttons, each `{ nodeId, label, comment }`, with no `comment` for a node that has none. Each entry in `classLinks` is `{ classPath, name, paths }`: a Class holding the document, its display name, and the existing [other files](#what-a-class-links) it links, from the root. Each entry in `fields` is the [property type](#property-types) of one key, keyed and labeled by the key, so a host can draw that property as its type. `context` is the address of the document's closest scope's folder, and `typedIn` gives each typed key's.
+Each entry in `toolkits` is a resolved toolkit `{ classPath, path, name, actions }`. The `classPath` names the Class or Table linking the Flow. Each action carries the Button's `nodeId`, its resolved toolkit `label` (see [Actions](#actions)), and a `nodeType` for its automatic icon. It also carries the node's `comment`, `color` and `buttonIcon` when present.
+
+Each entry in `classLinks` is `{ classPath, name, paths }`: a Class holding the document, its display name, and the existing [other files](#what-a-class-links) it links, from the root. Each entry in `fields` is the [property type](#property-types) of one key, keyed and labeled by the key, so a host can draw that property as its type. `context` is the address of the document's closest scope's folder, and `typedIn` gives each typed key's.
 
 #### Text embeds
 
@@ -891,6 +893,8 @@ FlowNodeInstance {
   label?: string                // per-instance display name; absent = the type's label
   comment?: string              // one line of plain text for the node's users; absent = none
   color?: string                // "#rrggbb" node color; absent = default
+  buttonLabel?: string          // Button only, the toolkit label
+  buttonIcon?: string           // Button only, a toolkit icon name
   collapsed?: boolean
   settingsFolded?: boolean      // the card's set-once settings folded to a summary
   unusedPinsHidden?: boolean    // the card's unused pins hidden
@@ -906,6 +910,8 @@ FlowEdgeInstance { id, source, sourcePort, target, targetPort }
 **`viewport` and `appModeActive` are the Flow's default view**: where its graph opens, and whether in App mode. A host writes them only when asked to make its view the default, never with a pan, zoom, switch of view or other save.
 
 **`unusedPinsHidden`** hides each unwired output, optional input, and widget input at a new node's value, unless exposed.
+
+**`buttonIcon`** names an icon in the host's collection with `[a-z0-9]+(-[a-z0-9]+)*`. An absent or unknown name leaves the toolkit icon to the host.
 
 `config` is an unvalidated bag per node type. **Port ids and config keys are wire identifiers**: a saved edge references a port by id, so renaming a port id or config key orphans every saved graph that uses it. A built-in port's id is lowercase snake_case (`aspect_ratio`, `image_1`) and is also the name its pin shows; a form for a Flow's users may show it as words. Load Canvas's layer pins are the one exception: a layer's id, a dot and what the pin replaces (`l_e284c7d9.image`), shown by the layer's name. Node labels, categories, and keywords may change freely; ids may not. `typeVersion` and `data-format-version` do not trigger migrations. The file's `data-format-version` still governs the [safe-write guard](#format-versions-and-safe-writes).
 
@@ -1168,7 +1174,7 @@ A run asks for every grant it will use in one prompt before any node starts, and
 
 A grant's `contentHash` is its **capability digest** (see [Grant storage](#grant-storage)): a hash over only the part of the graph that decides what a run can do — which nodes exist, how they are wired, and every config value a node reads. A Flow cannot pin its raw file: dragging a node or resizing a card rewrites the file, and a grant has to survive that. Hashing behaviour instead of bytes means a match says the graph still does what a human approved, whoever wrote the file last.
 
-What the digest ignores is therefore contract, not an implementation detail: node position and size, per-instance label, comment, color, collapsed, folded and hidden-pin state, App mode ordering and sizes, and the viewport. A reader classifying a field it does not recognize includes it — over-prompting is a cost, and an unhashed capability-relevant field is a hole.
+The digest ignores node position and size, per-instance label, comment, color, `buttonLabel`, `buttonIcon`, collapsed, folded and hidden-pin state, App mode ordering and sizes, and the viewport. A reader classifying a field it does not recognize includes it — over-prompting is a cost, and an unhashed capability-relevant field is a hole.
 
 Which changes may carry an entry to a new digest is set in [Grant storage](#grant-storage) and [Applet nodes](#applet-nodes).
 
@@ -1246,7 +1252,7 @@ Toolkit resolution runs on every read of a text document or Table in the space; 
 
 Toolkit actions follow the [execution rules](#execution), with the branch and document binding defined here.
 
-A Flow a document's [toolkit resolution](#toolkit-resolution) reaches is a toolkit. Its buttons are its **Button nodes** — instances of [`button`](flow-nodes.md#button), the node type the registry marks as an action, that a run doesn't leave out — each labelled with the instance's `label`, or the type's label when it has none, and carrying the instance's `comment` when it has one. They are ordered top to bottom by position, then left to right; a repeated label takes ` (2)`, ` (3)` from its second use. A Flow with no Button contributes no buttons.
+A Flow a document's [toolkit resolution](#toolkit-resolution) reaches is a toolkit. Each [`button`](flow-nodes.md#button) node that a run includes contributes one button. Its toolkit label is the trimmed `buttonLabel`, or `Button` when absent or blank, independent of the node's name (`label`). Each button carries its node's `comment` when present. Buttons are ordered top to bottom by position, then left to right. A repeated label takes ` (2)`, ` (3)` from its second use.
 
 **A click starts at its Button**: the Button runs before any other node starts, then every node a wire reaches from it runs, with every node their inputs reach, each once. If the Button fails, as with nothing selected under its `requireSelection`, nothing else starts and nothing is asked. No other node starts, so a model call on another button's branch is never made. The graph is read fresh at the click and its grants are asked for as in the graph, after the Button's checks.
 

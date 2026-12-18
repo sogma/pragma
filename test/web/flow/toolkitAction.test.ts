@@ -33,7 +33,7 @@ function edge(source: string, sourcePort: string, target: string, targetPort: st
 // results.
 const graph: FlowGraph = {
   nodes: [
-    node("btn-a", "button", 0, { label: "Prefix A" }),
+    node("btn-a", "button", 0, { label: "Prefix A", buttonLabel: "Add prefix" }),
     node("btn-b", "button", 200, { label: "Prefix B" }),
     node("join-a", "joinText", 0, { config: { text_1: "A: ", separator: "" }, exposed: ["text"] }),
     node("join-b", "joinText", 200, { config: { text_1: "B: ", separator: "" }, exposed: ["text"] }),

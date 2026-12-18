@@ -151,6 +151,18 @@ describe("flowReview", () => {
     expect(spaces.hovers("joinText-1")).toEqual([["3 spaces", "removed-words", "start"]]);
   });
 
+  it("identifies a toolkit label change by the node's name", () => {
+    const button = { id: "a", type: "button", position: { x: 0, y: 0 }, config: {}, label: "Edit selection" };
+    const before = { nodes: [{ ...button, buttonLabel: "Shorten" }], edges: [] };
+    const after = { nodes: [{ ...button, buttonLabel: "Tighten" }], edges: [] };
+    const { review } = setup(before);
+    const drawn = review.draw(before, after);
+    expect(linesOf(drawn?.merge as FlowMerge, before)[0]).toMatchObject({
+      name: "Edit selection · button label",
+      said: "Shorten → Tighten",
+    });
+  });
+
   it("shows the graph Accept leaves under Result, unmarked", () => {
     const { button, cards, hovers, review, tags, wires } = setup();
     review.draw(base, theirs);

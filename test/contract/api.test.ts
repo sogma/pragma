@@ -5345,8 +5345,15 @@ describe("API contract — toolkits", () => {
         name: "Rewrite",
         graph: {
           nodes: [
-            { id: "expand", type: "button", position: { x: 0, y: 200 }, config: {}, label: "Expand" },
-            { id: "tighten", type: "button", position: { x: 0, y: 0 }, config: {}, label: "Tighten" },
+            { id: "expand", type: "button", position: { x: 0, y: 200 }, config: {}, buttonLabel: "Expand" },
+            {
+              id: "tighten",
+              type: "button",
+              position: { x: 0, y: 0 },
+              config: {},
+              label: "Shorten text",
+              buttonLabel: "Tighten",
+            },
             { id: "put-a", type: "replaceSelection", position: { x: 400, y: 0 }, config: {} },
             { id: "put-b", type: "replaceSelection", position: { x: 400, y: 200 }, config: {} },
           ],
@@ -5707,16 +5714,11 @@ describe("API contract — template space toolkits", () => {
     ).toEqual([
       ["projects/getting-started/rewrite.class.html", "projects/getting-started/rewrite-selection.flow.html"],
     ]);
-    expect(body.toolkits[0].actions.map((action: { label: string }) => action.label).sort()).toEqual([
-      "Expand",
-      "Save summary",
-      "Tighten",
+    expect(body.toolkits[0].actions).toMatchObject([
+      { label: "Tighten", color: "#0189d2", buttonIcon: "scissors" },
+      { label: "Expand", color: "#0db14c", buttonIcon: "expand-diagonal" },
+      { label: "Save summary", color: "#f3701f", buttonIcon: "file-check" },
     ]);
-    // Each button carries its node's color, so a host can fill it.
-    const colors = Object.fromEntries(
-      body.toolkits[0].actions.map((action: { label: string; color?: string }) => [action.label, action.color]),
-    );
-    expect(colors).toEqual({ Tighten: "#0189d2", Expand: "#0db14c", "Save summary": "#f3701f" });
   });
 
   it("gives the tagged brochure both translation toolkits' buttons, in the Class's link order", async () => {

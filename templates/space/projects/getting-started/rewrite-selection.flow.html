@@ -14,27 +14,33 @@
     },
     "label": "Tighten",
     "comment": "Cuts the words the selection doesn't need, keeping its meaning and voice.",
-    "color": "#0189d2"
+    "color": "#0189d2",
+    "buttonLabel": "Tighten",
+    "buttonIcon": "scissors"
   },
   {
     "id": "button-2",
     "type": "button",
-    "position": {"x":40,"y":300},
+    "position": {"x":40,"y":340},
     "config": {
       "requireSelection": "true"
     },
     "label": "Expand",
     "comment": "Adds one or two concrete, sensory details to the selection, in the same voice.",
-    "color": "#0db14c"
+    "color": "#0db14c",
+    "buttonLabel": "Expand",
+    "buttonIcon": "expand-diagonal"
   },
   {
     "id": "button-3",
     "type": "button",
-    "position": {"x":40,"y":600},
+    "position": {"x":40,"y":640},
     "config": {},
     "label": "Save summary",
     "comment": "Summarizes the document in two or three sentences, saved to summary.md.",
-    "color": "#f3701f"
+    "color": "#f3701f",
+    "buttonLabel": "Save summary",
+    "buttonIcon": "file-check"
   },
   {
     "id": "joinText-1",
@@ -69,7 +75,7 @@
   {
     "id": "joinText-2",
     "type": "joinText",
-    "position": {"x":380,"y":300},
+    "position": {"x":380,"y":340},
     "config": {
       "text_1": "Expand this passage with one or two concrete, sensory details, in the same voice and tense. Reply with only the expanded passage.\n\nPassage: ",
       "text_2": "",
@@ -81,25 +87,25 @@
     "id": "prompt-2",
     "type": "prompt",
     "typeVersion": "1.0",
-    "position": {"x":780,"y":300},
+    "position": {"x":780,"y":340},
     "config": {}
   },
   {
     "id": "generateText-2",
     "type": "generateText",
-    "position": {"x":1180,"y":300},
+    "position": {"x":1180,"y":340},
     "config": {}
   },
   {
     "id": "replaceSelection-2",
     "type": "replaceSelection",
-    "position": {"x":1520,"y":300},
+    "position": {"x":1520,"y":340},
     "config": {}
   },
   {
     "id": "joinText-3",
     "type": "joinText",
-    "position": {"x":380,"y":600},
+    "position": {"x":380,"y":640},
     "config": {
       "text_1": "Summarize this passage in two or three plain sentences. Reply with only the summary.\n\nPassage: ",
       "text_2": "",
@@ -111,19 +117,19 @@
     "id": "prompt-3",
     "type": "prompt",
     "typeVersion": "1.0",
-    "position": {"x":780,"y":600},
+    "position": {"x":780,"y":640},
     "config": {}
   },
   {
     "id": "generateText-3",
     "type": "generateText",
-    "position": {"x":1180,"y":600},
+    "position": {"x":1180,"y":640},
     "config": {}
   },
   {
     "id": "writeNote-1",
     "type": "writeNote",
-    "position": {"x":1520,"y":600},
+    "position": {"x":1520,"y":640},
     "config": {
       "notePath": "summary.md"
     }
@@ -131,7 +137,7 @@
   {
     "id": "joinText-4",
     "type": "joinText",
-    "position": {"x":1860,"y":600},
+    "position": {"x":1860,"y":640},
     "config": {
       "text_1": "Saved the summary to ",
       "text_2": "",
@@ -142,13 +148,13 @@
   {
     "id": "showResult-1",
     "type": "showResult",
-    "position": {"x":2200,"y":600},
+    "position": {"x":2200,"y":640},
     "config": {}
   },
   {
     "id": "openToSide-1",
     "type": "openToSide",
-    "position": {"x":1860,"y":800},
+    "position": {"x":1860,"y":840},
     "config": {}
   }
 ],

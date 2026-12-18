@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { assert, describe, expect, it, vi } from "vitest";
-import { flowActions } from "../../src/protocol/flowActions.ts";
+import { buttonGlyphType, flowActions } from "../../src/protocol/flowActions.ts";
 import { actionGraph, analyzeFlow, prepareRun, upstreamGraph } from "../../src/protocol/flowCompile.ts";
 import { type NodeExecutionContext, rootPathOf, rowsTableOf } from "../../src/protocol/flowExecutors.ts";
 import { parseFlowFile } from "../../src/protocol/flowFile.ts";
@@ -41,8 +41,8 @@ const GUEST_LINE = "guest | huésped | invitado | An invitado is someone invited
 const SLOGAN_ENTRY =
   "\nEnglish: Take your time. Winter does.\nTranslation: Tómese su tiempo. El invierno no tiene prisa.\n";
 
-function node(id: string, type: string, x: number, y: number, label?: string): FlowNodeInstance {
-  return { id, type, position: { x, y }, config: {}, ...(label ? { label } : {}) };
+function node(id: string, type: string, x: number, y: number, buttonLabel?: string): FlowNodeInstance {
+  return { id, type, position: { x, y }, config: {}, ...(buttonLabel ? { buttonLabel } : {}) };
 }
 
 function edge(source: string, target: string, sourcePort = "text", targetPort = "text") {
@@ -89,6 +89,18 @@ describe("flowActions", () => {
     ]);
   });
 
+  it("carries the chosen icon alongside the automatic glyph for that Button", () => {
+    const decorated = {
+      ...graph,
+      nodes: graph.nodes.map((each) => (each.id === "tighten" ? { ...each, buttonIcon: "scissors" } : each)),
+    };
+    expect(buttonGlyphType(decorated, "tighten")).toBe("replaceSelection");
+    expect(flowActions(decorated)).toStrictEqual([
+      { nodeId: "tighten", label: "Tighten", nodeType: "replaceSelection", buttonIcon: "scissors" },
+      { nodeId: "expand", label: "Expand", nodeType: "replaceSelection" },
+    ]);
+  });
+
   it("gives no button for a Button a run leaves out, and none for an ending", () => {
     const disabled: FlowGraph = {
       ...graph,
@@ -122,12 +134,24 @@ describe("flowActions", () => {
     ]);
   });
 
-  it("numbers a repeated label from its second use, and falls back to the type's label", () => {
-    const unnamed: FlowGraph = {
-      nodes: [node("a", "button", 0, 0), node("b", "button", 0, 50), node("c", "button", 0, 99)],
+  it("numbers repeated button labels independently of node names, including the default", () => {
+    const named: FlowGraph = {
+      nodes: [
+        { ...node("a", "button", 0, 0), label: "Read selection" },
+        { ...node("b", "button", 0, 50, "  "), label: "Read file" },
+        node("c", "button", 0, 99),
+        { ...node("d", "button", 0, 130, " Translate "), label: "French" },
+        { ...node("e", "button", 0, 160, "Translate"), label: "Spanish" },
+      ],
       edges: [],
     };
-    expect(flowActions(unnamed).map((action) => action.label)).toEqual(["Button", "Button (2)", "Button (3)"]);
+    expect(flowActions(named).map((action) => action.label)).toEqual([
+      "Button",
+      "Button (2)",
+      "Button (3)",
+      "Translate",
+      "Translate (2)",
+    ]);
   });
 
   // The glyph says what the click does: a proposal over the selection, work

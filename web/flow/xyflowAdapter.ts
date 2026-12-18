@@ -280,6 +280,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
   const zones = createZones({ viewport: elements.viewport, graph: () => graph, nodeLookup, flowPath });
   const renderEdges = (): void => {
     if (measures.placing()) return;
+    cards.syncButtonIcons();
     for (const id of cards.showProblems()) measures.measure(id);
     markLeftOut(nodeEls, wires.render());
     zones.render();

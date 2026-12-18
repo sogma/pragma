@@ -13,9 +13,9 @@ import { basenameOf } from "../../src/protocol/rootedPath.ts";
 import { isTableFile } from "../../src/protocol/types.ts";
 import { displayName } from "../core/paths.ts";
 import { entryIconAt } from "../core/spaceTree.ts";
+import { applyButtonAppearance } from "../flow/controls.ts";
 import type { ToolkitInvocation, ToolkitRow } from "../flow/toolkitAction.ts";
 import { createToolkitRuns } from "../flow/toolkitRuns.ts";
-import { readableTextColor } from "../lib/color.ts";
 import type { OpenPlace } from "../lib/openPlace.ts";
 import { createOutcomeLine } from "../lib/outcomeLine.ts";
 import type { DialogService } from "../services/dialog.ts";
@@ -133,14 +133,12 @@ export function createToolkitPanel(elements: ToolkitPanelElements, deps: Toolkit
       });
   }
 
-  // A button wears its node's glyph and, when it has one, is filled with its
-  // color, like the node's title bar on the canvas.
   function runButtonFor(action: FlowAction, run: () => void): HTMLButtonElement {
-    const { label, comment, nodeType, color } = action;
+    const { label, comment } = action;
     const runEl = document.createElement("button");
     runEl.type = "button";
-    runEl.className = "run-button";
-    runEl.dataset.nodeType = nodeType;
+    runEl.className = "action-button run-button";
+    applyButtonAppearance(runEl, action.nodeType, action);
     if (comment) runEl.dataset.tooltip = comment;
     const glyph = document.createElement("span");
     glyph.className = "flow-node-dot";
@@ -148,11 +146,6 @@ export function createToolkitPanel(elements: ToolkitPanelElements, deps: Toolkit
     content.className = "run-button-content";
     content.append(glyph, label);
     runEl.append(content);
-    if (color) {
-      runEl.classList.add("colored");
-      runEl.style.setProperty("--node-color", color);
-      runEl.style.color = readableTextColor(color);
-    }
     runEl.addEventListener("click", run);
     return runEl;
   }

@@ -6,7 +6,7 @@ import { treeRow } from "./tree.ts";
 // A toolkit button whose click ends in Open to the Side (docs/architecture.md's
 // Files and views section): the file opens in the other group, and focus stays in the
 // document the button was clicked in.
-test("opens a file to the side from a toolkit button, leaving focus in the document", async ({ page, request }) => {
+test("edits a toolkit button and uses it to open a file beside the focused document", async ({ page, request }) => {
   const stamp = Date.now();
   const tag = `opener${stamp}`;
   const create = async (name: string, content: string) => {
@@ -24,7 +24,7 @@ test("opens a file to the side from a toolkit button, leaving focus in the docum
       name: "Opener",
       graph: {
         nodes: [
-          { id: "button-1", type: "button", position: { x: 0, y: 0 }, config: {}, label: "Open guide" },
+          { id: "button-1", type: "button", position: { x: 0, y: 0 }, config: {}, label: "Open reference file" },
           {
             id: "resolvePath-1",
             type: "resolvePath",
@@ -54,10 +54,35 @@ test("opens a file to the side from a toolkit button, leaving focus in the docum
   await page.goto("/");
   const groups = page.locator("#editor-groups > .editor-group");
   const strips = page.locator("#header-tabs > .editor-group-tabs");
+  await (await treeRow(page, `opener-${stamp}.flow.html`)).click();
+  const card = page.locator('.flow-node[data-node-type="button"]:visible');
+  const label = card.getByRole("textbox", { name: "Button label" });
+  await expect(label).toHaveValue("Button");
+  await label.fill("Open guide");
+  await label.press("Enter");
+  await expect(card.locator(".flow-node-name")).toHaveText("Open reference file");
+  const choose = card.getByRole("button", { name: "Choose button icon" });
+  await choose.click();
+  const search = page.getByRole("searchbox", { name: "Search icons" });
+  await search.fill("book");
+  await page.getByRole("button", { name: "Book open", exact: true }).click();
+  const icon = card.locator(".flow-button-icon .flow-node-dot");
+  const mask = await icon.evaluate((el) => getComputedStyle(el).maskImage);
+  expect(mask).not.toBe("none");
+  await choose.click();
+  await page.getByRole("button", { name: "Automatic", exact: true }).click();
+  await expect(icon).not.toHaveCSS("mask-image", mask);
+  await choose.click();
+  await search.fill("book open");
+  await search.press("Enter");
+  await expect(icon).toHaveCSS("mask-image", mask);
+
   await (await treeRow(page, `draft-${stamp}.md`)).click();
   if (!(await page.locator("#assistant").isVisible())) await page.locator("#header-assistant-toggle").click();
   await page.locator("#inspector-tab-tools").click();
-  await page.locator("#button-list .run-button", { hasText: "Open guide" }).click();
+  const button = page.locator("#button-list .run-button", { hasText: "Open guide" });
+  await expect(button.locator(".flow-node-dot")).toHaveCSS("mask-image", mask);
+  await button.click();
 
   await expect(groups).toHaveCount(2);
   // Flashed for a moment, so the eye finds where it went.

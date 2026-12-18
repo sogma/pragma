@@ -346,29 +346,6 @@ input[type="checkbox"]:not(.toggle-switch):disabled {
   cursor: default;
 }
 
-/* The soft filled action button: Add (a row), Add column, Add field, Publish. A
-   component overrides by class (the components layer wins), so it states
-   only its own placement or density, never these declarations again. */
-.action-button {
-  font-family: var(--font-default);
-  font-weight: 600;
-  padding: 6px 14px;
-  border: none;
-  border-radius: var(--box-radius);
-  background: var(--run-button-bg);
-  color: var(--text-primary);
-  cursor: pointer;
-}
-
-.action-button:hover:not(:disabled) {
-  background: var(--run-button-bg-hover);
-}
-
-.action-button:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
 /* The bordered field, on <input>, <select>, <textarea> and a button that
    stands in for one, such as a table's date cell. Density is the adopter's:
    each sets its own padding, font-size and width on top of this.

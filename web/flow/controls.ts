@@ -9,8 +9,10 @@ import {
   stepInt,
 } from "../../src/protocol/flowNodes.ts";
 import type { FlowGraph, FlowNodeInstance } from "../../src/protocol/types.ts";
+import { readableTextColor } from "../lib/color.ts";
 import { wireChoicePicker } from "../lib/picker.ts";
 import type { ContextMenuService } from "../services/menus.ts";
+import { BUTTON_ICONS } from "./buttonIcons.ts";
 
 // Shared plumbing for the canvas and App mode: the select-bearing controls,
 // a select widget's picker, and the card's color. The plumbing behind every
@@ -23,6 +25,24 @@ export function applyNodeColor(cardEl: HTMLElement, color: string | undefined): 
   if (color) cardEl.style.setProperty("--node-color", color);
   else cardEl.style.removeProperty("--node-color");
   cardEl.classList.toggle("tinted", Boolean(color));
+}
+
+const buttonIcons = new Set(Object.values(BUTTON_ICONS).flat());
+
+// The editor and the Tools tab share the button's paint. Only a name in
+// the picker may override the inferred glyph, never CSS from a Flow file.
+export function applyButtonAppearance(
+  button: HTMLElement,
+  automaticType: string,
+  { buttonIcon, color }: Pick<FlowNodeInstance, "buttonIcon" | "color">,
+): string | undefined {
+  const choice = buttonIcon && buttonIcons.has(buttonIcon) ? buttonIcon : undefined;
+  button.dataset.nodeType = automaticType;
+  button.style.setProperty("--node-glyph", choice ? `var(--icon-${choice})` : "");
+  button.classList.toggle("colored", !!color);
+  button.style.setProperty("--node-color", color ?? "");
+  button.style.color = color ? readableTextColor(color) : "";
+  return choice;
 }
 
 // The color a node with none of its own draws in, never saved. The color

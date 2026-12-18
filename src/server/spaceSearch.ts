@@ -86,6 +86,7 @@ async function flowValues(filePath: string): Promise<Value[]> {
   for (const node of flow.graph.nodes) {
     const label = node.label || FLOW_NODE_REGISTRY[node.type]?.label || node.type;
     values.push({ label: "Node", text: label });
+    if (node.buttonLabel && node.buttonLabel !== label) values.push({ label: "Button", text: node.buttonLabel });
     for (const value of Object.values(node.config)) {
       if (typeof value === "string") values.push({ label, text: value });
     }
