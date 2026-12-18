@@ -172,7 +172,9 @@ function setup(kind: DocumentPaneKind = "document", onDisk: FileResponse = noteF
     reportProblems: vi.fn(),
     layout: sources.layout ?? testLayout(),
     formatColumn: sources.formatColumn ?? memorySetting(false),
+    documentTools: memorySetting(false),
     formatColumnExtra: memorySetting(0),
+    runToolkit: vi.fn(),
     spellcheck: sources.spellcheck ?? memorySetting(true),
     runCommand: sources.runCommand ?? vi.fn(),
     shortcutFor: (_id: string): string | undefined => undefined,
@@ -1718,6 +1720,43 @@ describe("documentPane find", () => {
 });
 
 describe("documentPane Format column", () => {
+  it("shows only the tools of the editable note and updates them on a reload", async () => {
+    const action = { nodeId: "a", label: "Tighten", nodeType: "replaceSelection" };
+    const toolkit = { path: "edit.flow.html", name: "Edit", classPath: "draft.class.html", actions: [action] };
+    const file = noteFile({ toolkits: [toolkit] });
+    const { pane, documents, deps, setReadingView } = setup("document", file);
+    const model = documents.adopt(file);
+    await pane.setInput(songTab(), current);
+    const column = pane.toolbarBelow;
+    if (!column) throw new Error("the document pane has no column");
+    expect(pane.hasTools()).toBe(true);
+    expect(column.hidden).toBe(true);
+    deps.documentTools.set(true);
+    expect(column.hidden).toBe(false);
+    q<HTMLButtonElement>(column, '[aria-label="Tighten"]').click();
+    expect(deps.runToolkit).toHaveBeenCalledWith(toolkit, action);
+    expect(column.querySelector('[aria-label="Bold"]')).toBeNull();
+    setReadingView(true);
+    pane.refresh();
+    expect(pane.hasTools()).toBe(false);
+    expect(column.hidden).toBe(true);
+    setReadingView(false);
+    pane.refresh();
+    expect(column.hidden).toBe(false);
+
+    deps.formatColumn.set(true);
+    q<HTMLButtonElement>(column, '[aria-label="Close"]').click();
+    expect(deps.formatColumn.get()).toBe(false);
+    expect(deps.documentTools.get()).toBe(false);
+    expect(column.hidden).toBe(true);
+    deps.documentTools.set(true);
+    deps.loadFile.mockResolvedValue(noteFile({ toolkits: [{ ...toolkit, actions: [] }] }));
+    await model.reload();
+    expect(pane.hasTools()).toBe(false);
+    expect(column.hidden).toBe(true);
+    expect(deps.documentTools.get()).toBe(true);
+  });
+
   it("shows the column for a note being edited while the setting is on, and slides it with the setting", async () => {
     const formatColumn = memorySetting(false);
     const { pane, documents, setReadingView } = setup("document", noteFile(), { formatColumn });

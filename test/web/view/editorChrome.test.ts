@@ -79,6 +79,7 @@ function setup(
   let sourceMode = false;
   const focusEditor = vi.fn();
   const formatColumn = memorySetting(false);
+  const documentTools = memorySetting(false);
   const takeBack = vi.fn();
   const announce = vi.fn(() => takeBack);
   const titleBar = { show: vi.fn(), hide: vi.fn() } satisfies EditorTitleBar;
@@ -135,6 +136,7 @@ function setup(
     runApplet: vi.fn(async () => undefined),
     formats: testFormats(),
     formatColumn,
+    documentTools,
   });
   chrome.activate(tab);
   const readingToggle = chrome.toolbar.querySelector<HTMLButtonElement>(".editor-toolbar-reading-toggle");
@@ -401,6 +403,7 @@ describe("editorChrome Source mode", () => {
       hasSourceMode: () => hasSourceMode,
       sourceGlyph: () => "markdown-source-mode",
       formatActions: () => undefined,
+      hasTools: () => false,
       formatApplies: () => false,
       formatMenu: () => [],
     } as unknown as DocumentPane;
@@ -474,6 +477,7 @@ describe("editorChrome find", () => {
       hasSourceMode: () => false,
       sourceGlyph: () => "source-mode",
       formatActions: () => undefined,
+      hasTools: () => false,
       formatApplies: () => false,
       formatMenu: () => [],
       openFind: vi.fn(),
@@ -542,6 +546,7 @@ describe("editorChrome Format", () => {
       hasSourceMode: () => true,
       sourceGlyph: () => "source-mode",
       formatActions: () => actions,
+      hasTools: () => false,
       formatApplies: (id: string) =>
         actions !== undefined && [...actions.lines, ...actions.marks].some((each) => each.id === id) && applies(id),
       formatMenu: () => menu,
@@ -572,6 +577,28 @@ describe("editorChrome Format", () => {
   it("offers it nowhere a note's editor can't change", () => {
     expect(setup(note, false, formatPane(undefined)).item("Format")).toBeUndefined();
     expect(setup(table).item("Format")).toBeUndefined();
+  });
+
+  it("lists Tools first where there are toolkit actions, checked independently of Format", () => {
+    const pane = formatPane(offered);
+    pane.hasTools = () => true;
+    const { toolbar, item, commands, context, palette } = setup(note, false, pane);
+    expect(
+      toolbar()
+        .slice(0, 2)
+        .map((row) => row.label),
+    ).toEqual(["Tools", "Format"]);
+    expect(item("Tools")).toMatchObject({ checked: false, glyph: "var(--icon-wrench)" });
+    expect(palette()).toContain("Toggle document tools");
+    void commands.run("editor.toggleTools", context());
+    expect(item("Tools")?.checked).toBe(true);
+    expect(item("Format")?.checked).toBe(false);
+    void commands.run("editor.toggleFormat", context());
+    expect(item("Tools")?.checked).toBe(true);
+    expect(item("Format")?.checked).toBe(true);
+    pane.hasTools = () => false;
+    expect(item("Tools")).toBeUndefined();
+    expect(palette()).not.toContain("Toggle document tools");
   });
 
   it("makes each format's actions commands, named for the palette, run on the focused note", () => {

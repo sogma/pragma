@@ -117,6 +117,22 @@ const rewrite: TextToolkitInfo = {
 };
 
 describe("createToolkitPanel", () => {
+  it("shows a column action's progress and result in the document's Tools tab", async () => {
+    const { panel, buttons, results, start, reveal, runs } = setup();
+    panel.setToolkits([rewrite], "draft.md");
+    panel.runFromColumn(rewrite, rewrite.actions[1]);
+    expect(start).toHaveBeenCalledWith(
+      expect.objectContaining({ path: "draft.md", flow: { path: rewrite.path, name: rewrite.name } }),
+      "expand",
+      expect.anything(),
+    );
+    expect(reveal).toHaveBeenCalledTimes(1);
+    expect(buttons.dataset.running).toBe("1");
+    runs[0].finish({ lines: ["Expanded."] });
+    await vi.waitFor(() => expect(results.textContent).toContain("Expanded."));
+    expect(buttons.dataset.running).toBeUndefined();
+  });
+
   it("says so when no toolkit applies, and marks the list empty until one does", () => {
     const { panel, buttons } = setup();
     panel.setToolkits([], "draft.md");

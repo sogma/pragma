@@ -16,6 +16,8 @@ Change a dial and run again to see its effect. To add your own starters, edit [[
 
 Open [[sample-scene]], select a sentence or two in the story, and click **Tighten** or **Expand** in the Tools tab. The proposed rewrite appears over your text for you to accept or reject.
 
+To keep the buttons beside your text, choose `⋮` › **Tools** while editing. Turn on **Format** in the same menu to add formatting buttons below them.
+
 **Save summary** summarizes the whole document, saves it to `summary.md` in this folder and opens it beside your document. Its first click asks before writing; later runs replace that summary.
 
 ## Try a canvas

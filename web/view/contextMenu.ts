@@ -515,7 +515,7 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
   function navigate(
     keys: HTMLElement,
     rows: () => HTMLElement[],
-    filtered: () => boolean,
+    highlightFirst: () => boolean,
     slider: RenderedSlider | undefined,
     onHighlight?: (row: HTMLElement | undefined) => void,
   ): () => void {
@@ -621,9 +621,7 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
           highlight();
         });
       });
-      // Unfiltered, the highlight starts on the checked row, so a long list
-      // opens on the current choice rather than its first row.
-      const checked = filtered() ? -1 : rows().findIndex((row) => row.getAttribute("aria-checked") === "true");
+      const checked = highlightFirst() ? -1 : rows().findIndex((row) => row.getAttribute("aria-checked") === "true");
       highlighted = checked >= 0 ? checked : rows().length > 0 ? 0 : -1;
       highlight();
     };
@@ -803,7 +801,7 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
       if (list) {
         list.tabIndex = -1;
         const rows = () => [...list.querySelectorAll<HTMLElement>(":scope > button:enabled")];
-        navigate(list, rows, () => false, slider)();
+        navigate(list, rows, () => options.highlightFirst ?? false, slider)();
       }
       if (slider) element.append(slider.footer);
       // Full screen shows the full-screen element alone, so a menu opened

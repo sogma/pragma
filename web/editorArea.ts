@@ -59,7 +59,7 @@ import type { FormatRegistry } from "./services/formats.ts";
 import type { KeybindingRegistry } from "./services/keybindings.ts";
 import { COMMAND_PALETTE, type MenuItem, type MenuRegistry } from "./services/menus.ts";
 import { saveFrameMenuItem } from "./services/saveFrame.ts";
-import { formatColumn, type Setting } from "./services/settings.ts";
+import { documentTools, formatColumn, type Setting } from "./services/settings.ts";
 import { createStagePreview, type StagePreview } from "./services/stagePreview.ts";
 import { inOneGroupOnly, type Tabs } from "./services/tabs.ts";
 import { channelsMenuItem, guidesMenuItem, lutsMenuItem, MEDIA_MENU, TRASH_MEDIA_MENU } from "./services/videoMenu.ts";
@@ -620,6 +620,7 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
     runApplet: (path) => tabs.runApplet(path),
     formats: deps.formats,
     formatColumn,
+    documentTools,
   });
   registerFlowKeys(deps.commands, deps.keybindings, () => flowViewOf(focusedPane()));
 

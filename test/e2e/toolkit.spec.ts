@@ -92,6 +92,40 @@ test("edits a toolkit button and uses it to open a file beside the focused docum
   await expect(strips.nth(0)).not.toHaveClass(/unfocused/);
   await expect(strips.nth(1)).toHaveClass(/unfocused/);
 
+  const draft = groups.first();
+  const column = draft.locator(".format-column");
+  const toggle = async (name: string) => {
+    await draft.locator('.editor-toolbar-box button[aria-label="More options"]').click();
+    await page.getByRole("menuitemcheckbox", { name, exact: true }).click();
+  };
+  await toggle("Tools");
+  const openGuide = column.getByRole("button", { name: "Open guide" });
+  await expect(openGuide.locator(".toolbar-column-glyph")).toHaveCSS("mask-image", mask);
+  await expect(groups.last().locator(".format-column")).toBeHidden();
+  await toggle("Format");
+  await expect(column.locator(".format-column-handle")).toHaveCount(1);
+  await expect(column.getByRole("button", { name: "Bold", exact: true })).toBeVisible();
+  // Pick a tool in the draft's column while the guide has focus.
+  await groups.last().locator(".cm-line", { hasText: "house style" }).click();
+  await column.getByRole("button", { name: "Tools and formatting" }).click();
+  const first = page.locator(".context-menu button").first();
+  await expect(first).toHaveText("Open guide");
+  await expect(first).toHaveClass(/highlighted/);
+  await expect(first.locator(".context-menu-icon")).toHaveCSS("mask-image", mask);
+  await page.keyboard.press("Enter");
+  await expect(strips.first()).not.toHaveClass(/unfocused/);
+  await expect(strips.last().locator(".editor-tab.active")).toHaveClass(/flash/);
+  await expect(strips.first().locator(".editor-tab.active")).toContainText(`draft-${stamp}`);
+
+  await strips.last().locator(".editor-tab-close").click();
+  await expect(groups).toHaveCount(1);
+  await toggle("Format");
+  await page.locator("#header-assistant-toggle").click();
+  await openGuide.click();
+  await expect(page.locator("#inspector-tools")).toBeVisible();
+  await expect(groups).toHaveCount(2);
+  await expect(strips.last().locator(".editor-tab.active")).toContainText(`guide-${stamp}`);
+
   // Back to one group, as the tests after expect.
   await strips.nth(1).locator(".editor-tab-close").click();
   await expect(groups).toHaveCount(1);

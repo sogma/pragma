@@ -12,7 +12,7 @@ export function createToolbarColumn(className: string, label: string): HTMLEleme
   return element;
 }
 
-export function columnButton(className: string, label: string, glyph: string): HTMLButtonElement {
+export function columnButton(className: string, label: string, glyph?: string): HTMLButtonElement {
   const button = document.createElement("button");
   button.type = "button";
   button.className = `icon-button ${className}`;
@@ -22,7 +22,7 @@ export function columnButton(className: string, label: string, glyph: string): H
   const icon = document.createElement("span");
   icon.className = "toolbar-column-glyph";
   button.append(icon);
-  setColumnGlyph(button, glyph);
+  if (glyph) setColumnGlyph(button, glyph);
   // A press leaves focus where it was, and with it the selection or the
   // keys the button acts on.
   button.addEventListener("mousedown", (event) => event.preventDefault());

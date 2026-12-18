@@ -53,9 +53,9 @@ export const menuHints = createBooleanSetting("pragma:menu-hints", (stored) => s
 
 export const sidebarHidden = createBooleanSetting("pragma:sidebar-hidden", (stored) => stored === "true");
 
-// The Format column beside a note being edited, in every group: a way of
-// writing rather than a view of one note. Off until turned on in ⋮.
+// Independent sections of the same column, shared across editor groups.
 export const formatColumn = createBooleanSetting("pragma:format-column", (stored) => stored === "true");
+export const documentTools = createBooleanSetting("pragma:document-tools", (stored) => stored === "true");
 
 // The Tools column beside a canvas, in every group, as the Format column is.
 // Off until turned on in ⋮.

@@ -660,6 +660,7 @@ async function main(): Promise<void> {
     createPropertyEditor,
     tags: tagVocabulary,
     createLinksList,
+    runToolkit: toolkitPanel.runFromColumn,
     revealProperties: () => inspector.show("properties"),
     onSpaceChanged: () => void space.refresh(),
     notify: (message: string) => window.alert(message),

@@ -3,6 +3,7 @@ import { ensureSyntaxTree } from "@codemirror/language";
 import { EditorSelection, EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { TextToolkitInfo } from "../../src/protocol/api.ts";
 import { createFormatColumn } from "../../web/formatColumn.ts";
 import { installTooltips } from "../../web/lib/tooltip.ts";
 import type { FormatActions, FormatContext } from "../../web/services/formats.ts";
@@ -41,6 +42,7 @@ function setup(marked: string, room = 1000, extra: Setting<number> = memorySetti
   const contextMenu = fakeContextMenu();
   let sourceMode = false;
   const close = vi.fn();
+  const runToolkit = vi.fn();
   // The pane shows the title in its bar outside Source mode.
   const toTitle = vi.fn(() => !sourceMode);
   const column = createFormatColumn({
@@ -55,6 +57,7 @@ function setup(marked: string, room = 1000, extra: Setting<number> = memorySetti
     bottom: () => room,
     extra,
     close,
+    runToolkit,
     toTitle,
   });
   document.body.append(column.element);
@@ -68,7 +71,19 @@ function setup(marked: string, room = 1000, extra: Setting<number> = memorySetti
     return found;
   };
   const show = (slide = false) => column.show({ view: editor, actions }, slide);
-  return { editor, column, contextMenu, shown, button, show, extra, close, toTitle, sourceMode: () => sourceMode };
+  return {
+    editor,
+    column,
+    contextMenu,
+    shown,
+    button,
+    show,
+    extra,
+    close,
+    runToolkit,
+    toTitle,
+    sourceMode: () => sourceMode,
+  };
 }
 
 // Each button showing in the column 30px tall, as jsdom lays out nothing.
@@ -126,6 +141,74 @@ const GROWN = [
 const SHORTENED = ["Formatting", "|", "Bold", "Italic", "|", "Clear formatting", "|", "Source mode", "|", "Close"];
 
 describe("formatColumn", () => {
+  const toolkit: TextToolkitInfo = {
+    name: "Edit",
+    path: "edit.flow.html",
+    classPath: "draft.class.html",
+    actions: [
+      { nodeId: "a", label: "Tighten", nodeType: "replaceSelection", buttonIcon: "scissors", color: "#ffcc00" },
+      { nodeId: "b", label: "Review", nodeType: "showResult", buttonIcon: "unknown" },
+    ],
+  };
+
+  it("puts toolkits first in the column and its one picker, including tools hidden by the shared handle", () => {
+    const { column, shown, button, editor, contextMenu, runToolkit } = setup("one tw|o");
+    buttonHeights(column.element);
+    column.show({ view: editor, actions, toolkits: [toolkit] }, false);
+    expect(shown()).toEqual(["Tools and formatting", "|", "Tighten", "Review", ...USUAL.slice(1)]);
+    const first = button("Tighten");
+    expect(first.style.getPropertyValue("--node-glyph")).toBe("var(--icon-scissors)");
+    expect(first.style.getPropertyValue("--node-color")).toBe("#ffcc00");
+    first.click();
+    expect(runToolkit).toHaveBeenCalledWith(toolkit, toolkit.actions[0]);
+    drag(column.element, [90]);
+    expect(shown()).toEqual(["Tools and formatting", "|", "Tighten", "|", "Close"]);
+    button("Tools and formatting").click();
+    expect(contextMenu.labels().slice(0, 3)).toEqual(["Tighten", "Review", actions.lines[0].label]);
+    expect(contextMenu.rows()[0].style?.["--node-glyph"]).toBe("var(--icon-scissors)");
+    expect(contextMenu.rows()[1].data?.nodeType).toBe("showResult");
+    expect(contextMenu.rows()[1].style?.["--node-glyph"]).toBeUndefined();
+    contextMenu.pick("Review");
+    expect(runToolkit).toHaveBeenLastCalledWith(toolkit, toolkit.actions[1]);
+    button("Tools and formatting").click();
+    contextMenu.pick("Bold");
+    expect(editor.state.doc.toString()).toBe("one **two**");
+  });
+
+  it("supports Tools alone, distinguishes Flows and drops old actions on a same-format tab switch", () => {
+    const { column, shown, button, editor, contextMenu, runToolkit } = setup("te|xt");
+    const other = { ...toolkit, name: "Copy", path: "copy.flow.html", actions: [toolkit.actions[1]] };
+    column.show({ view: editor, toolkits: [toolkit, other] }, false);
+    expect(shown()).toEqual(["Tools", "|", "Tighten (Edit)", "Review (Edit)", "Review (Copy)", "|", "Close"]);
+    const stale = button("Review (Edit)");
+    button("Tools").click();
+    expect(contextMenu.labels()).toEqual(["Tighten", "Review", "Review"]);
+    expect(contextMenu.rows().map((row) => row.detail)).toEqual(["Edit", "Edit", "Copy"]);
+    column.show({ view: editor, toolkits: [other] }, false);
+    expect(contextMenu.isOpen()).toBe(false);
+    expect(shown()).toEqual(["Tools", "|", "Review", "|", "Close"]);
+    stale.click();
+    expect(runToolkit).not.toHaveBeenCalled();
+    button("Review").click();
+    expect(runToolkit).toHaveBeenCalledWith(other, other.actions[0]);
+  });
+
+  it("keeps the first tools in a short pane and opens a long menu at the top", () => {
+    const { column, shown, button, editor, contextMenu, runToolkit } = setup("te|xt", 16 + 120);
+    buttonHeights(column.element);
+    const many = {
+      ...toolkit,
+      actions: Array.from({ length: 50 }, (_, i) => ({ nodeId: String(i), label: `Tool ${i}`, nodeType: "button" })),
+    };
+    column.show({ view: editor, toolkits: [many], actions }, false);
+    expect(shown()).toEqual(["Tools and formatting", "|", "Tool 0", "Tool 1", "|", "Close"]);
+    button("Tools and formatting").click();
+    expect(contextMenu.opened[0].highlightFirst).toBe(true);
+    expect(contextMenu.labels()[50]).toBe(actions.lines[0].label);
+    contextMenu.pick("Tool 49");
+    expect(runToolkit).toHaveBeenCalledWith(many, many.actions[49]);
+  });
+
   it("draws the format's usual tools in their groups, then Source mode and Close, hidden until shown", () => {
     const { column, shown, show, button } = setup("plain |text");
     expect(column.element.hidden).toBe(true);
@@ -408,6 +491,7 @@ describe("formatColumn on a screenplay", () => {
       bottom: () => 1000,
       extra,
       close: vi.fn(),
+      runToolkit: vi.fn(),
       toTitle: () => false,
     });
     document.body.append(column.element);

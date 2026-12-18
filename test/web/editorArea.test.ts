@@ -170,6 +170,7 @@ async function setup(split = splitSetting(), dialog = {} as DialogService) {
     createPropertyEditor,
     tags: { known: () => [], read: async () => [] },
     createLinksList,
+    runToolkit: vi.fn(),
     revealProperties: vi.fn(),
     onSpaceChanged: vi.fn(),
     notify: vi.fn(),

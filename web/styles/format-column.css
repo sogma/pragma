@@ -31,7 +31,22 @@
   background: var(--resize-handle-hover);
 }
 
-/* The picker's and More's rows draw their action's glyph. */
+.format-column-tool .toolbar-column-glyph {
+  --column-glyph: var(--node-glyph);
+}
+
+.format-column-tool.colored {
+  background: var(--node-color);
+}
+
+.format-column-tool.colored:hover:not(:disabled, [aria-disabled="true"]) {
+  background: color-mix(in srgb, var(--node-color) 88%, var(--text-primary));
+}
+
+.context-menu .format-tool-row .context-menu-icon {
+  background-color: var(--row-ink, var(--node-color, var(--text-muted)));
+}
+
 .context-menu .format-menu-row .context-menu-icon {
   mask-image: var(--format-glyph);
 }

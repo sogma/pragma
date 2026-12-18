@@ -4,9 +4,8 @@
 // under them, and the result area a run draws into. A section's header
 // names its Flow; its More options button and a right-click open one menu.
 //
-// A run's result has nowhere else to land, hence one component. Buttons stay
-// clickable while runs go, each click a run of its own, and a run's failure
-// and results draw below them only while its document is shown.
+// The document column shares these runs. Each click starts a run of its own,
+// and its failure and results draw only while its document is shown.
 import type { TextToolkitInfo } from "../../src/protocol/api.ts";
 import type { FlowAction } from "../../src/protocol/flowActions.ts";
 import { basenameOf } from "../../src/protocol/rootedPath.ts";
@@ -60,6 +59,7 @@ export interface ToolkitPanelDeps {
 }
 
 export interface ToolkitPanel {
+  runFromColumn(toolkit: TextToolkitInfo, action: FlowAction): void;
   /** The open document, by path, and its resolved toolkits, in their order,
    * every section expanded on every call: one collapsed by hand doesn't
    * survive a tab switch. */
@@ -259,6 +259,11 @@ export function createToolkitPanel(elements: ToolkitPanelElements, deps: Toolkit
   }
 
   return {
+    runFromColumn(toolkit, action) {
+      // Progress, cancellation and questions that pause a run live here.
+      deps.reveal();
+      runButton(toolkit, action);
+    },
     setToolkits(next, document) {
       shown = document;
       runs.show(shown);

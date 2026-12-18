@@ -1,12 +1,11 @@
-// The Format column: a document's formatting buttons in a column under the
-// editor toolbar's box, and a picker whose menu holds everything the format
-// offers, the kinds a line can be first. The format says what it offers; the
-// column draws that for one editor, each button pressed while the selection
-// is in what it applies, and greyed where it can't run.
-//
-// A drag on its foot brings the tools past the usual ones in below them, and
-// sends them back the same way.
+// The document's Tools and Format share one column. The picker keeps every
+// action in the enabled sections, including those a drag or a short pane
+// takes out of the column.
 import type { EditorView } from "@codemirror/view";
+import type { TextToolkitInfo } from "../src/protocol/api.ts";
+import type { FlowAction } from "../src/protocol/flowActions.ts";
+import { basenameOf } from "../src/protocol/rootedPath.ts";
+import { applyButtonAppearance } from "./flow/controls.ts";
 import { wirePanelResize } from "./lib/panelResize.ts";
 import {
   columnButton,
@@ -32,18 +31,23 @@ export interface FormatColumnDeps {
   // How many tools past the format's usual ones the column holds, fewer
   // below 0: where a drag on its foot left it, in every group.
   extra: Setting<number>;
-  // Turns the column off, as ⋮'s Format does.
+  runToolkit(toolkit: TextToolkitInfo, action: FlowAction): void;
   close(): void;
   // Moves the cursor into the title bar where the pane shows one, and says
   // whether it did: what the title's kind of line does there.
   toTitle(): boolean;
 }
 
+interface ColumnTarget {
+  view: EditorView;
+  actions?: FormatActions;
+  toolkits?: readonly TextToolkitInfo[];
+}
+
 export interface FormatColumn {
   readonly element: HTMLElement;
-  // Draws `actions` for `view`, or hides the column for none. `slide` moves
-  // it in or out, for a user's toggle rather than a tab switch.
-  show(target: { view: EditorView; actions: FormatActions } | undefined, slide: boolean): void;
+  // Slide only on a user's toggle, never on a tab switch.
+  show(target: ColumnTarget | undefined, slide: boolean): void;
   // Presses each button for what the selection is in now.
   update(): void;
   // The pane changed size: tools that no longer fit leave the column, the
@@ -56,8 +60,7 @@ export interface FormatColumn {
 interface Entry {
   button: HTMLButtonElement;
   group: string;
-  // One of the format's usual tools, which leave the column only after
-  // every other tool has; the rest start out of it.
+  // Visible by default, before a drag or the pane's height limits the list.
   usual: boolean;
   last: boolean;
   command?: string;
@@ -90,27 +93,19 @@ function menuRow(
 export function createFormatColumn(deps: FormatColumnDeps): FormatColumn {
   const element = createToolbarColumn("format-column", "Format");
 
-  let target: { view: EditorView; actions: FormatActions } | undefined;
-  let drawn: FormatActions | undefined;
-  // Every tool from top to bottom, the picker and Close aside: the usual
-  // ones, then those a drag brings in, so a drag up takes the lowest first,
-  // then a `last` one and Source mode.
-  //
-  // Then the same tools in the order they come into the column. A `last`
-  // tool and Source mode come first, so a shrinking column sends every other
-  // tool out before them; then the other usual tools, then the rest.
+  let target: ColumnTarget | undefined;
+  // Display order and the order buttons return as the column grows.
   let entries: Entry[] = [];
   let rank: Entry[] = [];
   let usual = 0;
   // How many of `rank` the column holds.
   let held = 0;
-  // The picker's menu: the kinds a line can be, then every other tool in the
-  // column's order, whether the column shows it or not.
+  let toolRows: MenuItem[] = [];
   let kinds: FormatAction[] = [];
   let others: FormatAction[] = [];
 
   function apply(action: FormatAction): void {
-    if (!target || (action.title && deps.toTitle())) return;
+    if (!target?.actions || (action.title && deps.toTitle())) return;
     applyFormat(target.actions, action.id, target.view);
     target.view.focus();
   }
@@ -149,9 +144,42 @@ export function createFormatColumn(deps: FormatColumnDeps): FormatColumn {
     };
   }
 
-  // Its glyph is the format's, set as each format's tools are drawn.
-  let sourceGlyph = "source-mode";
-  const sourceButton = columnButton("format-column-button icon-toggle", "Source mode", sourceGlyph);
+  function toolkitEntries(toolkits: readonly TextToolkitInfo[]): Entry[] {
+    toolRows = [];
+    return toolkits.flatMap((toolkit) =>
+      toolkit.actions.map((action) => {
+        const run = () => {
+          if (!target?.toolkits?.includes(toolkit)) return;
+          // A menu pick leaves focus on the picker. Give it back to the
+          // editor whose selection the run will use.
+          target.view.focus();
+          deps.runToolkit(toolkit, action);
+        };
+        const detail = toolkits.length > 1 ? toolkit.name || basenameOf(toolkit.path) : undefined;
+        const label = detail ? `${action.label} (${detail})` : action.label;
+        const button = columnButton("format-column-tool", label);
+        const choice = applyButtonAppearance(button, action.nodeType, action);
+        button.addEventListener("click", run);
+        toolRows.push({
+          label: action.label,
+          detail,
+          tooltip: action.comment,
+          group: "toolkits",
+          icon: true,
+          className: "format-tool-row",
+          data: { nodeType: action.nodeType },
+          style: {
+            ...(choice && { "--node-glyph": `var(--icon-${choice})` }),
+            ...(action.color && { "--node-color": action.color }),
+          },
+          run,
+        });
+        return { button, group: "toolkits", usual: true, last: false };
+      }),
+    );
+  }
+
+  const sourceButton = columnButton("format-column-button icon-toggle", "Source mode", "source-mode");
   sourceButton.setAttribute("aria-pressed", "false");
   sourceButton.addEventListener("click", () => deps.sourceMode.toggle());
   const source: Entry = {
@@ -163,7 +191,7 @@ export function createFormatColumn(deps: FormatColumnDeps): FormatColumn {
     isOn: () => deps.sourceMode.isOn(),
   };
 
-  // Its glyph is the caret's kind of line, the kind its menu checks.
+  // Where Format is on, its glyph is the caret's kind of line.
   const picker = columnButton("format-column-picker toolbar-column-menu", "Formatting", "pilcrow");
   picker.setAttribute("aria-haspopup", "menu");
   picker.setAttribute("aria-expanded", "false");
@@ -180,10 +208,19 @@ export function createFormatColumn(deps: FormatColumnDeps): FormatColumn {
       view.focus();
     };
     const items = [
+      ...toolRows,
       ...kinds.map((line) => menuRow(line.label, line.glyph, line.group, choose(line), isOn(line), greyed(line))),
       ...others.map(actionRow),
     ];
-    deps.contextMenu.open({ items, anchor: picker, beside: true, picker: true, ariaLabel: "Formatting" });
+    deps.contextMenu.open({
+      items,
+      anchor: picker,
+      beside: true,
+      picker: true,
+      // Scrolling to the checked line kind can hide a long list of tools.
+      highlightFirst: toolRows.length > 0,
+      ariaLabel: picker.ariaLabel ?? undefined,
+    });
   });
 
   // At the column's foot, as Find's card ends in its own close button.
@@ -193,23 +230,28 @@ export function createFormatColumn(deps: FormatColumnDeps): FormatColumn {
   const handle = document.createElement("div");
   handle.className = "format-column-handle";
 
-  function build(actions: FormatActions): void {
-    drawn = actions;
-    sourceGlyph = actions.sourceGlyph ?? "source-mode";
-    setColumnGlyph(sourceButton, sourceGlyph);
+  function build({ actions, toolkits }: ColumnTarget): void {
+    const tools = toolkitEntries(toolkits ?? []);
+    const label = tools.length ? (actions ? "Tools and formatting" : "Tools") : "Formatting";
+    element.setAttribute("aria-label", tools.length ? label : "Format");
+    picker.setAttribute("aria-label", label);
+    setColumnGlyph(sourceButton, actions?.sourceGlyph ?? "source-mode");
+    const formatting = actions?.tools ?? [];
     const ordered = [
-      ...actions.tools.filter((tool) => !tool.more && !tool.last),
-      ...actions.tools.filter((tool) => tool.more && !tool.last),
-      ...actions.tools.filter((tool) => tool.last),
+      ...formatting.filter((tool) => !tool.more && !tool.last),
+      ...formatting.filter((tool) => tool.more && !tool.last),
+      ...formatting.filter((tool) => tool.last),
     ];
-    kinds = actions.lines.filter((line) => !line.unlistedKind);
+    kinds = actions?.lines.filter((line) => !line.unlistedKind) ?? [];
     others = ordered.filter((tool) => !kinds.includes(tool));
-    entries = [...ordered.map(actionEntry), source];
+    const formatEntries = actions ? [...ordered.map(actionEntry), source] : [];
+    entries = [...tools, ...formatEntries];
     const kept = (entry: Entry) => entry.last || entry === source;
     rank = [
-      ...entries.filter((entry) => entry.usual && kept(entry)),
-      ...entries.filter((entry) => entry.usual && !kept(entry)),
-      ...entries.filter((entry) => !entry.usual),
+      ...tools,
+      ...formatEntries.filter((entry) => entry.usual && kept(entry)),
+      ...formatEntries.filter((entry) => entry.usual && !kept(entry)),
+      ...formatEntries.filter((entry) => !entry.usual),
     ];
     usual = rank.filter((entry) => entry.usual).length;
     const nodes: HTMLElement[] = [picker];
@@ -255,11 +297,9 @@ export function createFormatColumn(deps: FormatColumnDeps): FormatColumn {
       if (entry.applies) entry.button.disabled = !entry.applies();
     }
     const { view, actions } = target;
-    const line = actions.lines.find((each) => each.isOn?.(view.state)) ?? actions.plain;
-    setColumnGlyph(picker, line.glyph);
-    // Where nothing in its menu can run, such as in the boneyard, the picker
-    // is greyed.
-    picker.disabled = ![...kinds, ...others].some((each) => each.applies?.(view.state) !== false);
+    const line = actions?.lines.find((each) => each.isOn?.(view.state)) ?? actions?.plain;
+    setColumnGlyph(picker, line?.glyph ?? "wrench");
+    picker.disabled = !toolRows.length && ![...kinds, ...others].some((each) => each.applies?.(view.state) !== false);
   }
 
   function fitToRoom(): void {
@@ -267,7 +307,20 @@ export function createFormatColumn(deps: FormatColumnDeps): FormatColumn {
     draw(count);
     if (target && !element.hidden && element.isConnected) {
       const room = deps.bottom() - element.getBoundingClientRect().top - BOTTOM_MARGIN;
-      while (count > 0 && element.offsetHeight > room) draw(--count);
+      // A document can have many toolkits. Avoid measuring the column once
+      // for every button that won't fit.
+      if (count > 0 && element.offsetHeight > room) {
+        let low = 0;
+        let high = count;
+        while (low + 1 < high) {
+          const mid = Math.floor((low + high) / 2);
+          draw(mid);
+          if (element.offsetHeight <= room) low = mid;
+          else high = mid;
+        }
+        count = low;
+        draw(count);
+      }
     }
     held = count;
   }
@@ -289,7 +342,8 @@ export function createFormatColumn(deps: FormatColumnDeps): FormatColumn {
       for (let count = 0; count <= entries.length; count++) {
         draw(count);
         heights.push(element.offsetHeight);
-        if (count === fit + 1 && heights[count] <= room) fit = count;
+        if (heights[count] > room) break;
+        fit = count;
       }
       draw(held);
       return (event) => event.clientY - top;
@@ -314,18 +368,19 @@ export function createFormatColumn(deps: FormatColumnDeps): FormatColumn {
   });
   const unsubscribe = deps.extra.subscribe(() => fitToRoom());
 
-  function show(next: { view: EditorView; actions: FormatActions } | undefined, slide: boolean): void {
+  function show(next: ColumnTarget | undefined, slide: boolean): void {
+    const rebuild = next?.actions !== target?.actions || next?.toolkits !== target?.toolkits;
+    if (rebuild && deps.contextMenu.isOpen(picker)) deps.contextMenu.close();
     target = next;
     if (!next) {
-      if (deps.contextMenu.isOpen(picker)) deps.contextMenu.close();
       hideColumn(element, slide);
       return;
     }
-    if (next.actions !== drawn) build(next.actions);
+    if (rebuild) build(next);
     showColumn(element, slide);
     for (const [button, command] of [
       ...entries.map((entry) => [entry.button, entry.command] as const),
-      [close, "editor.toggleFormat"] as const,
+      [close, next.toolkits ? undefined : "editor.toggleFormat"] as const,
     ]) {
       const label = button.getAttribute("aria-label") ?? "";
       const chord = command ? deps.shortcutFor(command) : undefined;

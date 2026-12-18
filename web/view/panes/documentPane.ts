@@ -74,7 +74,8 @@ import {
   ViewPlugin,
 } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
-import type { ProposedFileEdit, SelectedRange } from "../../../src/protocol/api.ts";
+import type { ProposedFileEdit, SelectedRange, TextToolkitInfo } from "../../../src/protocol/api.ts";
+import type { FlowAction } from "../../../src/protocol/flowActions.ts";
 import { opensFrontmatter, splitFrontmatter } from "../../../src/protocol/frontmatter.ts";
 import { basenameOf, dirnameOf, formatRootedPath, parseRootedPath } from "../../../src/protocol/rootedPath.ts";
 import { isAgentsFile } from "../../../src/protocol/scopes.ts";
@@ -156,6 +157,7 @@ import {
 import type { ContextMenuService, MenuItem } from "../../services/menus.ts";
 import type { SaveQueue } from "../../services/saveQueue.ts";
 import {
+  documentTools,
   type EditorLayout,
   formatColumn,
   formatColumnExtra,
@@ -253,10 +255,11 @@ export interface DocumentPaneDeps {
   // Settings → Editor's layout for a note or screenplay, the Code page's for
   // an applet in Source mode.
   layout: EditorLayout;
-  // Whether a note being edited shows its Format column, and how many tools
-  // past its format's usual ones it holds.
+  // The column's two sections share one size across editor groups.
   formatColumn: Setting<boolean>;
+  documentTools: Setting<boolean>;
   formatColumnExtra: Setting<number>;
+  runToolkit(toolkit: TextToolkitInfo, action: FlowAction): void;
   // Whether a document's text is spellchecked; raw code never is.
   spellcheck: Setting<boolean>;
   // An app command run as a key would run it: the Format column's Source
@@ -292,6 +295,7 @@ export interface DocumentPane extends EditorPane {
   // Format column, the palette and their keys: undefined while its editor
   // isn't showing or can't change.
   formatActions(): FormatActions | undefined;
+  hasTools(): boolean;
   // Applies one of them by id, the editor keeping focus.
   applyFormat(id: string): void;
   // Whether the format offers the action `id` and it can run where the
@@ -360,6 +364,7 @@ export type DocumentPaneWiring = Omit<
   | "onPlaceChange"
   | "linksOneList"
   | "formatColumn"
+  | "documentTools"
   | "formatColumnExtra"
   | "spellcheck"
 >;
@@ -370,6 +375,7 @@ function inGroup(deps: DocumentPaneWiring, group: PaneGroup): DocumentPaneDeps {
     dialog: dialogsOver(deps.dialog, group.element),
     linksOneList,
     formatColumn,
+    documentTools,
     formatColumnExtra,
     spellcheck,
     isReadingView: () => group.isReadingView(),
@@ -668,24 +674,39 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
     sourceMode: { isOn: () => deps.isSourceMode(), toggle: () => deps.runCommand("editor.toggleSourceMode") },
     bottom: () => element.getBoundingClientRect().bottom,
     extra: deps.formatColumnExtra,
-    close: () => deps.formatColumn.set(false),
+    runToolkit: deps.runToolkit,
+    close: () => {
+      if (deps.documentTools.get() && availableToolkits()) deps.documentTools.set(false);
+      if (deps.formatColumn.get()) deps.formatColumn.set(false);
+    },
     toTitle,
   });
   store.add(column);
 
-  function formatActions(): FormatActions | undefined {
+  function editableModel(): DocumentModel | undefined {
     const model = current?.model;
-    if (!model || editSurface.hidden || view.state.readOnly) return undefined;
-    return formatOf(model).actions;
+    return model && !editSurface.hidden && !view.state.readOnly ? model : undefined;
+  }
+
+  function formatActions(): FormatActions | undefined {
+    const model = editableModel();
+    return model && formatOf(model).actions;
+  }
+
+  function availableToolkits(): readonly TextToolkitInfo[] | undefined {
+    const toolkits = editableModel()?.toolkits;
+    return toolkits?.some((toolkit) => toolkit.actions.length) ? toolkits : undefined;
   }
 
   // Redrawn whenever what shows changes. It slides only when the setting
   // itself flips, as Find's card slides only when opened or closed.
   function drawColumn(slide = false): void {
     const actions = deps.formatColumn.get() ? formatActions() : undefined;
-    column.show(actions && { view, actions }, slide);
+    const toolkits = deps.documentTools.get() ? availableToolkits() : undefined;
+    column.show(actions || toolkits ? { view, actions, toolkits } : undefined, slide);
   }
   store.add(deps.formatColumn.subscribe(() => drawColumn(true)));
+  store.add(deps.documentTools.subscribe(() => drawColumn(true)));
 
   // How the group shows a format's text: formatted by the format, or in
   // Source mode as the whole file. A format without formatting has one way.
@@ -1855,6 +1876,7 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
     hasTransient: () => !reading.hidden && searchPanelOpen(view.state),
     dismissTransient: () => void closeSearchPanel(view),
     formatActions,
+    hasTools: () => availableToolkits() !== undefined,
     applyFormat(id) {
       const actions = formatActions();
       if (!actions) return;

@@ -330,8 +330,8 @@ export interface EditorChromeCommandDeps {
   runApplet(path: string): Promise<void>;
   // Each format's actions, which become commands.
   formats: FormatRegistry;
-  // Whether a note being edited shows its Format column.
   formatColumn: Setting<boolean>;
+  documentTools: Setting<boolean>;
 }
 
 export function registerEditorChromeCommands(deps: EditorChromeCommandDeps): void {
@@ -395,6 +395,12 @@ export function registerEditorChromeCommands(deps: EditorChromeCommandDeps): voi
     label: "Format",
     when: () => deps.activeDocumentPane()?.formatActions() !== undefined,
     run: () => deps.formatColumn.set(!deps.formatColumn.get()),
+  });
+  commands.register({
+    id: "editor.toggleTools",
+    label: "Tools",
+    when: () => deps.activeDocumentPane()?.hasTools() ?? false,
+    run: () => deps.documentTools.set(!deps.documentTools.get()),
   });
   // Every format's actions as commands, for the palette and the keys, each
   // run on the focused document where it applies. A format sharing an id
@@ -547,6 +553,7 @@ export function registerEditorChromeCommands(deps: EditorChromeCommandDeps): voi
   // A file's main view switch is the toggle left of ⋮ instead: reading view,
   // or a Flow's App mode, never repeated here.
   menus.register("editor.toolbar", (context) => [
+    { command: "editor.toggleTools", checked: () => deps.documentTools.get(), glyph: glyph("wrench") },
     { command: "editor.toggleFormat", checked: () => deps.formatColumn.get(), glyph: glyph("pilcrow") },
     {
       command: "editor.toggleSourceMode",
@@ -572,6 +579,7 @@ export function registerEditorChromeCommands(deps: EditorChromeCommandDeps): voi
   menus.register(COMMAND_PALETTE, [
     { command: "editor.toggleReadingView", label: "Toggle editing" },
     { command: "editor.toggleSourceMode", label: "Toggle Source mode" },
+    { command: "editor.toggleTools", label: "Toggle document tools" },
     { command: "editor.toggleFormat", label: "Toggle Format" },
     ...[...formatActions.values()].map((action) => ({
       command: `format.${action.id}`,
