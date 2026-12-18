@@ -22,13 +22,13 @@
   mask: var(--icon-dice-d20) center / contain no-repeat;
 }
 
-/* A Button card's Run, in a Generate's place: a check the toolkit's author
-   runs on the document beside, so it hugs its word at the row's start, in
-   the quieter ink, with Run's play glyph before it. */
+/* A Button card's Run, in a Generate's place and as wide: a check the
+   toolkit's author runs on the document beside, so it keeps the quieter
+   ink, with Run's play glyph before its word. */
 .flow-node-generate > .btn.flow-node-run {
-  align-self: flex-start;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 5px;
   font-size: var(--small-font-size);
   color: var(--text-secondary);
