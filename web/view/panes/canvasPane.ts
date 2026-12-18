@@ -2243,10 +2243,15 @@ export function createCanvasPane(
     });
   });
 
-  // The selected layer, when it takes effects.
-  function effectsTarget(): { at: LayerPath; layer: CanvasImageLayer | CanvasTextLayer | CanvasGroup } | undefined {
-    const layer = showingCanvas ? undefined : selectedLayer();
-    return selected && layer && layer.kind !== "adjustment" ? { at: selected, layer } : undefined;
+  interface EffectsTarget {
+    at: LayerPath;
+    layer: CanvasImageLayer | CanvasTextLayer | CanvasGroup;
+  }
+
+  // The layer at `at`, the selected one by default, when it takes effects.
+  function effectsTarget(at: LayerPath | undefined = showingCanvas ? undefined : selected): EffectsTarget | undefined {
+    const layer = at && layerAtPath(layers, at);
+    return at && layer && layer.kind !== "adjustment" ? { at, layer } : undefined;
   }
 
   // The looks an adjustment applies, as + › Adjustment and the Adjust
@@ -2262,7 +2267,33 @@ export function createCanvasPane(
   }
 
   // An adjustment or effect added opens selected, its settings in place of
-  // the layer's. A layer takes one of each, last in its list.
+  // the layer's. A layer takes one of each, last in its list. The header's
+  // buttons and the layer's menu list the same rows.
+  function adjustmentRows(target: EffectsTarget): MenuItem[] {
+    const has = (kind: LookKind) => target.layer.adjustments?.some((look) => look.filter === kind) ?? false;
+    return lookItems((kind) => {
+      const adjustments = [...(target.layer.adjustments ?? []), newLook(kind)];
+      const part = { adjust: adjustments.length - 1 };
+      setFxFolded(target.layer, false);
+      selectedPart = { at: target.at, part };
+      changeLayer(target.at, { adjustments });
+      select(target.at, part);
+      if (kind === "levels" || kind === "solid-color") revealSettings();
+    }, has);
+  }
+
+  function effectRows(target: EffectsTarget): MenuItem[] {
+    return addEffectItems(
+      () => target.layer,
+      (key, effect) => {
+        setFxFolded(target.layer, false);
+        selectedPart = { at: target.at, part: { effect: key } };
+        changeLayer(target.at, effect);
+        select(target.at, { effect: key });
+      },
+    );
+  }
+
   adjustAddButton.addEventListener("click", () => {
     const target = effectsTarget();
     if (!target) return;
@@ -2270,19 +2301,10 @@ export function createCanvasPane(
       deps.contextMenu.close();
       return;
     }
-    const has = (kind: LookKind) => target.layer.adjustments?.some((look) => look.filter === kind) ?? false;
     deps.contextMenu.open({
       anchor: adjustAddButton,
       ariaLabel: `Add an adjustment to ${target.layer.name}`,
-      items: lookItems((kind) => {
-        const adjustments = [...(target.layer.adjustments ?? []), newLook(kind)];
-        const part = { adjust: adjustments.length - 1 };
-        setFxFolded(target.layer, false);
-        selectedPart = { at: target.at, part };
-        changeLayer(target.at, { adjustments });
-        select(target.at, part);
-        if (kind === "levels" || kind === "solid-color") revealSettings();
-      }, has),
+      items: adjustmentRows(target),
     });
   });
 
@@ -2296,15 +2318,7 @@ export function createCanvasPane(
     deps.contextMenu.open({
       anchor: fxAddButton,
       ariaLabel: `Add an effect to ${target.layer.name}`,
-      items: addEffectItems(
-        () => target.layer,
-        (key, effect) => {
-          setFxFolded(target.layer, false);
-          selectedPart = { at: target.at, part: { effect: key } };
-          changeLayer(target.at, effect);
-          select(target.at, { effect: key });
-        },
-      ),
+      items: effectRows(target),
     });
   });
 
@@ -2782,6 +2796,7 @@ export function createCanvasPane(
     const file = layer && fileRows ? linkedFile(layer) : undefined;
     const editable = canEdit();
     if (!layer || (!editable && file === undefined)) return;
+    const target = editable ? effectsTarget(at) : undefined;
     deps.contextMenu.open({
       at: point,
       ariaLabel: "Layer",
@@ -2789,6 +2804,24 @@ export function createCanvasPane(
         ? [
             { label: "Rename…", glyph: "var(--icon-text-cursor)", group: "name", run: () => renameShown(at) },
             { label: "Duplicate", glyph: "var(--icon-copy-plus)", group: "layer", run: () => duplicateLayer(at) },
+            ...(target
+              ? [
+                  {
+                    label: "Add Adjustment",
+                    glyph: "var(--icon-adjustment)",
+                    group: "parts",
+                    submenu: adjustmentRows(target),
+                  },
+                  // Its fx mark: web/styles/canvas-effects.css.
+                  {
+                    label: "Add Effect",
+                    icon: true,
+                    className: "canvas-menu-fx",
+                    group: "parts",
+                    submenu: effectRows(target),
+                  },
+                ]
+              : []),
           ]
         : [],
       ...(file !== undefined && { menu: FILE_CHIP_MENU, arg: { file } }),

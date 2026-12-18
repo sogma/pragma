@@ -148,6 +148,22 @@
   text-align: center;
 }
 
+/* A layer menu's Add Effect wears the fx mark in its icon slot, which masks
+   a glyph: with the mask left on, the text draws nothing. */
+.context-menu .canvas-menu-fx > .context-menu-icon {
+  background: none;
+  mask: none;
+  color: var(--row-ink, var(--text-muted));
+  font:
+    italic 600 13px / 16px Arial,
+    sans-serif;
+  text-align: center;
+}
+
+.context-menu .canvas-menu-fx > .context-menu-icon::before {
+  content: "fx";
+}
+
 .canvas-layer-part {
   position: relative;
   display: flex;

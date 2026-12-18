@@ -3118,11 +3118,15 @@ describe("a layer's menu", () => {
   const WARM: CanvasAdjustmentLayer = { kind: "adjustment", name: "Warm", filter: "saturate", amount: 150, opacity: 1 };
   const GONE = layer({ name: "Gone", src: "art/gone.png" });
   const THINGS: CanvasGroup = { kind: "group", name: "Things", opacity: 1, isolation: "pass-through", layers: [] };
-  const OWN = { own: ["Rename…", "Duplicate"], after: ["Delete"] };
+  const OWN = { own: ["Rename…", "Duplicate", "Add Adjustment", "Add Effect"], after: ["Delete"] };
+  // An adjustment layer takes no adjustments or effects of its own.
+  const ADJUSTMENT_OWN = { own: ["Rename…", "Duplicate"], after: ["Delete"] };
   type SetUp = ReturnType<typeof setup>;
   interface Row {
     label: string;
     run(): void;
+    disabled?(): boolean;
+    submenu?: Row[];
   }
 
   // What a right-click on the row named `name`, or on its thumbnail, opened,
@@ -3174,6 +3178,43 @@ describe("a layer's menu", () => {
     expect(ids()[0]).toEqual(["Top 2", copy]);
   });
 
+  it("adds an adjustment or an effect to the layer from Add Adjustment and Add Effect, opened selected, one of each", async () => {
+    const setUp = setup(newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH), BOTH);
+    await setUp.open();
+    const { pane, deps } = setUp;
+    const flyout = (label: string): Row[] => {
+      const items: Row[] = deps.contextMenu.open.mock.calls.at(-1)?.[0].items ?? [];
+      return items.find((item) => item.label === label)?.submenu ?? [];
+    };
+    const dimmed = (label: string) =>
+      flyout(label)
+        .filter((item) => item.disabled?.())
+        .map((item) => item.label);
+    const chosen = () =>
+      pane.layers?.querySelector('.canvas-layer-part[aria-selected="true"] .canvas-layer-part-name')?.textContent;
+    const under = () => (parseCanvasFile(deps.scheduleSave.mock.calls.at(-1)?.[1] as string) as ParsedCanvas).layers[1];
+
+    menuAt(setUp, "Under");
+    expect(dimmed("Add Effect")).toEqual([]);
+    flyout("Add Effect")
+      .find((item) => item.label === "Shadow")
+      ?.run();
+    expect(under()).toMatchObject({ name: "Under", shadow: { angle: 90, distance: 4, blur: 6 } });
+    expect(chosen()).toBe("Shadow");
+
+    menuAt(setUp, "Under");
+    expect(dimmed("Add Effect")).toEqual(["Shadow"]);
+    expect(dimmed("Add Adjustment")).toEqual([]);
+    flyout("Add Adjustment")
+      .find((item) => item.label === "Sepia")
+      ?.run();
+    expect(under()).toMatchObject({ name: "Under", adjustments: [{ filter: "sepia", amount: 100 }] });
+    expect(chosen()).toBe("Sepia");
+
+    menuAt(setUp, "Under");
+    expect(dimmed("Add Adjustment")).toEqual(["Sepia"]);
+  });
+
   it("gives an image's thumbnail the file chips' rows alone, and adds them for the font file or LUT file a layer links, and none where it links none", async () => {
     const setUp = setup(
       newCanvasHtml({ width: 100, height: 80, layers: [TOP, SALE, PLAIN, LOOK, FILM, WARM, GONE, THINGS] }, PATH),
@@ -3185,19 +3226,20 @@ describe("a layer's menu", () => {
       },
     );
     await setUp.open();
-    const chip = (file: string) => ({ ...OWN, menu: FILE_CHIP_MENU, arg: { file } });
-    const bare = { ...OWN, menu: undefined, arg: undefined };
+    const chip = (file: string, own = OWN) => ({ ...own, menu: FILE_CHIP_MENU, arg: { file } });
+    const bare = (own = OWN) => ({ ...own, menu: undefined, arg: undefined });
     expect(menuAt(setUp, "Top", "thumb")).toEqual({
       own: undefined,
       after: undefined,
       menu: FILE_CHIP_MENU,
       arg: { file: "art/top.png" },
     });
-    expect(menuAt(setUp, "Top")).toEqual(bare);
+    expect(menuAt(setUp, "Top")).toEqual(bare());
     for (const on of ["row", "thumb"] as const) {
       expect(menuAt(setUp, "Sale", on)).toEqual(chip("fonts/Display.woff2"));
-      expect(menuAt(setUp, "Look", on)).toEqual(chip("looks/warm.cube"));
-      for (const name of ["Plain", "Film", "Warm", "Gone", "Things"]) expect(menuAt(setUp, name, on)).toEqual(bare);
+      expect(menuAt(setUp, "Look", on)).toEqual(chip("looks/warm.cube", ADJUSTMENT_OWN));
+      for (const name of ["Plain", "Gone", "Things"]) expect(menuAt(setUp, name, on)).toEqual(bare());
+      for (const name of ["Film", "Warm"]) expect(menuAt(setUp, name, on)).toEqual(bare(ADJUSTMENT_OWN));
     }
   });
 
