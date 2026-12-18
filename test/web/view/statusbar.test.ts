@@ -150,15 +150,13 @@ describe("the status bar's path", () => {
     expect(path.textContent).toBe("todo.md");
   });
 
-  it("sets apart only what follows the name's last dot", () => {
+  it("names the file in one piece, its extension included", () => {
     const { statusbar, path } = setup();
-    const ext = () => path.querySelector(".editor-statusbar-path-ext")?.textContent;
     statusbar.setPath("flows/scene.flow.html");
-    expect(ext()).toBe(".html");
+    const name = must(".editor-statusbar-path-name", path);
+    expect(name.childNodes).toHaveLength(1);
+    expect(name.textContent).toBe("scene.flow.html");
     expect(path.textContent).toBe("flows/scene.flow.html");
-    expect(path.querySelectorAll(".editor-statusbar-path-dot")).toHaveLength(2);
-    statusbar.setPath(".gitignore");
-    expect(ext()).toBeUndefined();
   });
 
   it("shows a path it can't parse verbatim, with no folder to open", () => {

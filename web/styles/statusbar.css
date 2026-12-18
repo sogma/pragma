@@ -112,21 +112,6 @@
   text-overflow: ellipsis;
 }
 
-.editor-statusbar-path-name {
-  color: var(--text-primary);
-}
-
-/* The extension in the path's grey, so the name reads alone. */
-.editor-statusbar-path-ext {
-  color: var(--text-muted);
-}
-
-/* A hairline either side of each "." in the name, drawn as a margin for the
-   same reason as the separator's room below. */
-.editor-statusbar-path-dot {
-  margin-inline: 1px;
-}
-
 /* The path selects so it can be copied, and copies as a plain path,
    projects/notes/a.md: the room either side of each "/" is a margin, never
    a space written in the text. */

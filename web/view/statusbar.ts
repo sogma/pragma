@@ -394,19 +394,11 @@ export function createStatusbar(deps: StatusbarDeps, indicators: AppIndicators):
     });
     let named: Node | string | undefined;
     if (within) {
+      // An element, not a bare text node: the fit measures the path's last
+      // element to tell whether the name shows whole.
       const name = element("span", "editor-statusbar-path-name");
+      name.textContent = basenameOf(within);
       named = name;
-      // Only what follows the last "." goes grey, never a compound kind
-      // whole: `scene.flow.html` keeps `scene.flow` in the name's ink. A
-      // dotfile is all name.
-      const base = basenameOf(within);
-      const dot = base.lastIndexOf(".");
-      appendDotted(name, dot > 0 ? base.slice(0, dot) : base);
-      if (dot > 0) {
-        const ext = element("span", "editor-statusbar-path-ext");
-        appendDotted(ext, base.slice(dot));
-        name.append(ext);
-      }
     } else {
       // A library's top folder, shown as itself, ends at the library's name.
       named = folders.pop();
@@ -432,19 +424,6 @@ export function createStatusbar(deps: StatusbarDeps, indicators: AppIndicators):
     } catch {
       return undefined;
     }
-  }
-
-  // Each "." its own piece, so the stylesheet can space it without a space
-  // in the text a copy takes.
-  function appendDotted(parent: HTMLElement, text: string): void {
-    text.split(".").forEach((piece, index) => {
-      if (index > 0) {
-        const dot = element("span", "editor-statusbar-path-dot");
-        dot.textContent = ".";
-        parent.append(dot);
-      }
-      if (piece) parent.append(piece);
-    });
   }
 
   function drawNotices(): void {
