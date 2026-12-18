@@ -1902,7 +1902,7 @@ describe("text layers", () => {
     const named = (row: HTMLElement) =>
       [...row.querySelectorAll("[aria-label]")].map((part) => part.getAttribute("aria-label"));
     expect(rows.map(named)).toEqual([
-      ["Font: DINish", "Align", "Left", "Center", "Right", "Text color: #112233"],
+      ["Font: DINish", "Text color: #112233", "Align", "Left", "Center", "Right"],
       [
         "Size",
         "Show size presets",

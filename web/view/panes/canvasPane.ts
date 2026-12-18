@@ -3786,7 +3786,7 @@ export function createCanvasPane(
     const align = createSegmented("Align", ALIGN_CHOICES, (value) => changeLayer(at, { align: value }));
     align.setCompact(true);
     const font = el("div", "canvas-text-row canvas-text-font");
-    font.append(fontButton, align.element, color.element);
+    font.append(fontButton, color.element, align.element);
     const warning = el("div", "canvas-text-warning");
 
     const number = (
