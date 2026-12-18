@@ -104,6 +104,7 @@ import { createCanvasProof } from "../../lib/canvasProof.ts";
 import { clampCanvasSide, MAX_CANVAS_SIDE } from "../../lib/canvasSides.ts";
 import { createCanvasSwatch } from "../../lib/canvasSwatch.ts";
 import { createCanvasTextInk } from "../../lib/canvasTextInk.ts";
+import { type ContextView, createViewBinding } from "../../lib/contextView.ts";
 import { appendMetaRow, createInspectorSection, el, formatDimensions, iconButton, takesTyping } from "../../lib/dom.ts";
 import { moveDotGrid } from "../../lib/dotGrid.ts";
 import { createEditHistory, type EditStep } from "../../lib/editHistory.ts";
@@ -128,12 +129,13 @@ import { createSegmented, type SegmentedOption } from "../../lib/segmented.ts";
 import { createSliderField } from "../../lib/sliderField.ts";
 import { createSliderRow } from "../../lib/sliderRow.ts";
 import { type ContentBox, createStageScrollbars } from "../../lib/stageScrollbars.ts";
+import { createGuidesOverlay, toggleGuides } from "../../lib/videoGuides.ts";
 import { lookLabel } from "../../lib/videoLut.ts";
 import { createZoomControls } from "../../lib/zoomControls.ts";
 import { exportCanvasPng, type LeftOutLayer } from "../../services/canvasExport.ts";
 import { type CanvasSizeChoice, openCanvasSizeDialog } from "../../services/canvasSizeDialog.ts";
 import type { CommandContext, CommandRegistry } from "../../services/commands.ts";
-import { type ContextCanvasMode, contextCanvasMode } from "../../services/contextPicks.ts";
+import { type ContextCanvasMode, contextCanvasMode, contextView } from "../../services/contextPicks.ts";
 import { type DialogService, dialogsOver } from "../../services/dialog.ts";
 import type { EditorPane, EditorPaneDescriptor, OpenContext, PaneGroup } from "../../services/editorPanes.ts";
 import { currentPlatform, type KeybindingRegistry } from "../../services/keybindings.ts";
@@ -153,6 +155,7 @@ import type { SaveQueue } from "../../services/saveQueue.ts";
 import { lastCanvasSize } from "../../services/settings.ts";
 import type { Tabs } from "../../services/tabs.ts";
 import { openTreePicker } from "../../services/treePicker.ts";
+import { guidesMenuItem } from "../../services/videoMenu.ts";
 import type { MetadataProperties, MetadataTypes } from "../metadataProperties.ts";
 
 type CanvasFormat = typeof import("../../../src/protocol/canvasFile.ts");
@@ -462,6 +465,8 @@ export interface CanvasPaneDeps {
   lastSize: { get(): Size | undefined; set(size: Size): void };
   /** The mode a context's canvases were last switched to. */
   canvasMode(context: string): ContextCanvasMode;
+  /** Each context's guides and look; the stage shows its tab's guides. */
+  views(context: string): ContextView;
   /** Manage Presets: the Presets section, opened at Sizes. */
   managePresets(): void;
   /** The Properties tab's section, a new one for each pane. */
@@ -564,11 +569,15 @@ export function canvasPane(
     when: (context) => canvasOf(context.pane)?.canEdit() ?? false,
     run: (context) => canvasOf(context.pane)?.newGroup(),
   });
+  // A still's Guides flyout, for the canvas tab's context, whose players and
+  // stills show the same guides. The ⋮ opens with no argument to name it.
+  const guides = guidesMenuItem(contextView, (context) => scopeOfTab(context.tab) ?? "");
   menus.register("editor.toolbar", (context) =>
     context.tab.kind === "canvas"
       ? [
           { command: "canvas.exportPng", group: "canvas-export", glyph: "var(--icon-image)" },
           { command: "canvas.size", group: "canvas-size", glyph: "var(--icon-frame)" },
+          { ...guides, when: (context) => canvasOf(context.pane)?.isOpen() ?? false },
           { command: "canvas.addImage", group: "canvas-add", glyph: "var(--icon-plus)" },
           { command: "canvas.addText", group: "canvas-add", glyph: "var(--icon-text-layer)" },
           { command: "canvas.newGroup", group: "canvas-add", glyph: "var(--icon-folder)" },
@@ -615,6 +624,7 @@ export function canvasPane(
         upload: postUploadFile,
         lastSize: lastCanvasSize,
         canvasMode: contextCanvasMode,
+        views: contextView,
         managePresets: () => void commands.run(MANAGE_PRESETS, commandContext(), { kind: "sizes" }),
         metadataProperties,
       }),
@@ -652,8 +662,9 @@ export function createCanvasPane(
 ): CanvasPane {
   let format: CanvasFormat | undefined;
   let path: string | undefined;
-  // The open tab's context, whose last canvas mode a blank canvas starts in.
-  let context = "";
+  // The open tab's context, whose guides show over the canvas and whose last
+  // canvas mode a blank canvas starts in.
+  const picks = createViewBinding(deps.views);
   let parsed: ParsedCanvas | undefined;
   let layers: CanvasLayer[] = [];
   let images: Record<string, CanvasLayerImage> = {};
@@ -741,9 +752,22 @@ export function createCanvasPane(
   rotateHandle.dataset.tooltip = "Rotate · Hold Shift for 15° steps";
   rotateHandle.addEventListener("pointerdown", rotateFrom);
   outline.append(rotateHandle);
-  viewport.append(checker, box, outline);
+  // The tab's context's guides, over the layers and under the selection's
+  // handles (web/styles/canvas.css).
+  const guidesBox = el("div", "canvas-guides");
+  const guides = createGuidesOverlay(picks.guides);
+  guidesBox.append(guides.element);
+  viewport.append(checker, box, guidesBox, outline);
   stage.append(viewport);
   stage.tabIndex = -1;
+  // G hides the guides or shows them again while the stage holds the
+  // keyboard, as on a still. Text being typed in on the stage keeps it.
+  stage.addEventListener("keydown", (event) => {
+    if (event.target !== stage || event.metaKey || event.ctrlKey || event.altKey || !parsed) return;
+    if (event.key !== "g" && event.key !== "G") return;
+    event.preventDefault();
+    toggleGuides(picks.guides);
+  });
   const hint = el("p", "canvas-hint", "Drop an image here from the space, or add one in the Controls tab.");
   hint.hidden = true;
   const notice = el("div", "canvas-notice inline-warning");
@@ -974,6 +998,17 @@ export function createCanvasPane(
     proof.schedule(path);
   }
 
+  // The guides span the canvas's size. A preview restages at every step of
+  // a slider, so they are drawn again only as the size changes.
+  let guidesSize = { width: 0, height: 0 };
+  function placeGuides(width: number, height: number): void {
+    if (width === guidesSize.width && height === guidesSize.height) return;
+    guidesSize = { width, height };
+    guidesBox.style.setProperty("--canvas-guides-width", String(width));
+    guidesBox.style.setProperty("--canvas-guides-height", String(height));
+    guides.setSize(width, height);
+  }
+
   // `tree` stands in for the layers while an edit is previewed.
   function drawStage(tree: readonly CanvasLayer[] = layers): void {
     if (!format) return;
@@ -991,6 +1026,7 @@ export function createCanvasPane(
     box.setAttribute("style", `${drawn.listStyle(width, height, tree)}${infinite ? "; overflow: visible" : ""}`);
     box.classList.toggle("canvas-box-infinite", infinite);
     checker.hidden = infinite;
+    placeGuides(width, height);
     // Built from the parsed numbers and names, never from the file's text.
     filters.innerHTML = drawn.canvasFilters(tree) ?? "";
     element.classList.toggle("dot-grid", infinite);
@@ -1968,7 +2004,7 @@ export function createCanvasPane(
   function setInfinite(on: boolean, ppi?: number | null): void {
     if (!parsed || !canEdit() || isInfinite() === on) return;
     stopTyping();
-    deps.canvasMode(context).mode.set(on ? "infinite" : "fixed");
+    deps.canvasMode(picks.context()).mode.set(on ? "infinite" : "fixed");
     if (isBlank()) {
       const { infinite: _, ppi: was, ...rest } = parsed;
       const kept = ppi === undefined ? was : (ppi ?? undefined);
@@ -4204,7 +4240,7 @@ export function createCanvasPane(
     // writes nothing yet.
     if (isInfinite() && isBlank() && modeAlone) setInfinite(false);
     else {
-      if (isInfinite()) deps.canvasMode(context).mode.set("fixed");
+      if (isInfinite()) deps.canvasMode(picks.context()).mode.set("fixed");
       resize(choice.width, choice.height, choice.shift, ppi, false);
     }
   }
@@ -4421,7 +4457,7 @@ export function createCanvasPane(
   // canvases were last switched to.
   function shownCanvas(read: ParsedCanvas | undefined): ParsedCanvas | undefined {
     if (!read || read.source !== undefined || read.readOnly !== undefined) return read;
-    const infinite = deps.canvasMode(context).mode.get() === "infinite";
+    const infinite = deps.canvasMode(picks.context()).mode.get() === "infinite";
     return { ...read, ...deps.lastSize.get(), ...(infinite ? { infinite: true } : {}) };
   }
 
@@ -4487,7 +4523,7 @@ export function createCanvasPane(
       ]);
       if (!ctx.isCurrent() || load !== loads) return;
       if (file.kind !== "canvas") throw new Error(`${tab.path} isn't a canvas`);
-      context = at;
+      picks.bind(at);
       show(file, loaded);
       group.rendered();
     },
@@ -4549,6 +4585,7 @@ export function createCanvasPane(
       effectPanel?.fields.dispose();
       window.clearTimeout(rescaling);
       lutStage.dispose();
+      guides.dispose();
       textInk.prune();
       proof.clear();
       history.dispose();

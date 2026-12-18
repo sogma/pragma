@@ -22,9 +22,11 @@ import { stillFileUrl } from "../../../../web/core/apiClient.ts";
 import { setLibraryPermissions } from "../../../../web/core/libraries.ts";
 import { setPresets } from "../../../../web/core/presets.ts";
 import { FILE_CHIP_MENU } from "../../../../web/lib/fileChip.ts";
+import { NO_GUIDES } from "../../../../web/lib/videoGuides.ts";
 import { createDialogService, type DialogService } from "../../../../web/services/dialog.ts";
 import { type CanvasPane, type CanvasPaneDeps, createCanvasPane } from "../../../../web/view/panes/canvasPane.ts";
 import { flatTags, withoutIds } from "../../../support/canvasLayout.ts";
+import { memoryViews } from "../../support/editorLayout.ts";
 import { testMetadataProperties } from "../../support/metadataProperties.ts";
 
 // A canvas from before ids, so a check compares what a save wrote: the
@@ -125,6 +127,7 @@ function setup(
     },
     read: Promise.resolve(),
   };
+  const views = memoryViews();
   let foundFonts = fonts;
   let lastSize = last;
   const dialogs = createDialogService(document.body);
@@ -162,6 +165,7 @@ function setup(
       }),
     },
     canvasMode: vi.fn(() => canvasMode),
+    views: views.views,
     managePresets: vi.fn(),
     metadataProperties: testMetadataProperties(),
   } satisfies CanvasPaneDeps;
@@ -200,7 +204,22 @@ function setup(
   const replaceFonts = (next: Record<string, CanvasLayerFont>) => {
     foundFonts = next;
   };
-  return { pane, deps, group, dialog, open, stage, rows, marks, info, saved, replaceImages, replaceFonts, canvasMode };
+  return {
+    pane,
+    deps,
+    group,
+    dialog,
+    open,
+    stage,
+    rows,
+    marks,
+    info,
+    saved,
+    replaceImages,
+    replaceFonts,
+    canvasMode,
+    views,
+  };
 }
 
 // A 2-point cube that leaves each color as it is.
@@ -4350,5 +4369,51 @@ describe("a canvas's properties", () => {
     expect(pane.properties?.hidden).toBe(false);
     pane.clearInput();
     expect(pane.properties?.hidden).toBe(true);
+  });
+});
+
+describe("guides", () => {
+  type Pane = ReturnType<typeof setup>["pane"];
+  const overlay = (pane: Pane) => pane.element.querySelector<HTMLElement>(".canvas-guides > .video-guides");
+  const press = (target: Element | null | undefined, key: string, init: KeyboardEventInit = {}) =>
+    target?.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init }));
+
+  it("draws its tab's context's guides over the layers in canvas pixels, under the selection", async () => {
+    const { open, pane, views } = setup(newCanvasHtml({ width: 1080, height: 1350, layers: [TOP, UNDER] }, PATH), BOTH);
+    await open();
+    expect(overlay(pane)?.hidden).toBe(true);
+
+    views.of("").guides.set({ ...NO_GUIDES, frames: ["9:16"], thirds: true });
+    const guides = overlay(pane);
+    expect(guides?.hidden).toBe(false);
+    expect(guides?.querySelector(".video-guides-lines")?.getAttribute("viewBox")).toBe("0 0 1080 1350");
+    expect(guides?.querySelector(".video-guides-name")?.textContent).toBe("9:16");
+    const box = guides?.parentElement;
+    expect(box?.style.getPropertyValue("--canvas-guides-width")).toBe("1080");
+    expect(box?.style.getPropertyValue("--canvas-guides-height")).toBe("1350");
+    expect(box?.previousElementSibling?.classList.contains("canvas-box")).toBe(true);
+    expect(box?.nextElementSibling?.classList.contains("canvas-selection")).toBe(true);
+
+    pane.clearInput();
+    expect(overlay(pane)?.hidden).toBe(true);
+  });
+
+  it("hides and shows them at G on the stage, keeping the picks, but not from a layer on it", async () => {
+    const { open, pane, views } = setup(newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH), BOTH);
+    await open();
+    const guides = views.of("").guides;
+    guides.set({ ...NO_GUIDES, thirds: true });
+    const stage = pane.element.querySelector(".canvas-stage");
+
+    press(stage, "g");
+    expect(guides.get()).toEqual({ ...NO_GUIDES, thirds: true, shown: false });
+    expect(overlay(pane)?.hidden).toBe(true);
+    press(stage, "G");
+    expect(guides.get().shown).toBe(true);
+    expect(overlay(pane)?.hidden).toBe(false);
+
+    press(stage, "g", { ctrlKey: true });
+    press(pane.element.querySelector(".canvas-box > li"), "g");
+    expect(guides.get().shown).toBe(true);
   });
 });

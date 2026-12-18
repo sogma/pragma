@@ -28,6 +28,7 @@ import {
 } from "../lib/videoGuides.ts";
 import { lookLabel, NO_LOOK } from "../lib/videoLut.ts";
 import type { FrameGrab } from "../lib/videoPlayer.ts";
+import type { CommandContext } from "./commands.ts";
 import { contextView } from "./contextPicks.ts";
 import type { ContextMenuService, MenuItem, MenuRange, MenuTile, MenuTileSection } from "./menus.ts";
 import {
@@ -113,14 +114,20 @@ export function menuContext(arg: unknown): string {
  * guides: tiles setting the guides of the context it was opened in. A pick
  * shows the guides again if G hid them. Each frame turns on and off by
  * itself; None, lit while no frame is on, turns them all off. Protection,
- * under the frames, keeps a share of every frame around its framing. */
-export function guidesMenuItem(views: (context: string) => ContextView = contextView): MenuItem {
+ * under the frames, keeps a share of every frame around its framing.
+ *
+ * A menu whose argument names no context, as a canvas's ⋮ is opened with,
+ * reads it through `contextOf`. */
+export function guidesMenuItem(
+  views: (context: string) => ContextView = contextView,
+  contextOf: (context: CommandContext, arg: unknown) => string = (_, arg) => menuContext(arg),
+): MenuItem {
   return {
     label: "Guides",
     group: "guides",
     glyph: "var(--icon-safe-action)",
     when: (_, arg) => drawsGuides(arg),
-    tiles: (_, arg) => guideTiles(views(menuContext(arg)).guides),
+    tiles: (context, arg) => guideTiles(views(contextOf(context, arg)).guides),
   };
 }
 

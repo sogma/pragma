@@ -297,6 +297,16 @@ describe("guidesMenuItem", () => {
     expect(held.of("").guides.get().frames).toEqual([]);
   });
 
+  // A canvas's ⋮ opens with no argument, so its tab names the context.
+  it("sets the guides of the context its reader names, where the menu's argument names none", () => {
+    const held = memoryViews();
+    const { tiles } = guidesMenuItem(held.views, (opened) => (opened.tab.kind === "canvas" ? "projects/poster" : ""));
+    const canvas: CommandContext = { tab: { kind: "canvas", path: "projects/poster/a.canvas.html" }, pane: undefined };
+    (typeof tiles === "function" ? tiles(canvas, undefined) : (tiles ?? []))[0].tiles[2].pick();
+    expect(held.of("projects/poster").guides.get().frames).toEqual(["9:16"]);
+    expect(held.of("").guides.get().frames).toEqual([]);
+  });
+
   it("turns frames of either row on and off by themselves, and None turns them all off", () => {
     const guides = memorySetting({ ...NO_GUIDES, shown: false });
     const [social, film] = sections(guides);

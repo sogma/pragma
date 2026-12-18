@@ -133,6 +133,33 @@
   mask-composite: exclude;
 }
 
+/* The guides over the canvas (web/lib/videoGuides.ts), its size given in
+   canvas pixels. The box cancels the viewport's scale, as the selection's
+   outline does, so a line stays one pixel and a frame's name its size at
+   any zoom. Isolated, so the guides' z-index: -1 stays over the layers. */
+.canvas-guides {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: calc(var(--canvas-guides-width, 0) * var(--canvas-zoom, 1) * 1px);
+  height: calc(var(--canvas-guides-height, 0) * var(--canvas-zoom, 1) * 1px);
+  transform-origin: 0 0;
+  transform: scale(calc(1 / var(--canvas-zoom, 1)));
+  isolation: isolate;
+  pointer-events: none;
+}
+
+/* The frames' names show while the pane's floating controls do
+   (lib/awayFade.ts), as a still's show with its bars. */
+.canvas-guides .video-guides-names {
+  opacity: 1;
+}
+
+.editor-group.pointer-away .canvas-guides .video-guides-names {
+  opacity: 0;
+  transition-duration: 300ms;
+}
+
 .canvas-selection {
   position: absolute;
   pointer-events: none;
