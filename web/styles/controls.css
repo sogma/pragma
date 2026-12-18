@@ -142,6 +142,23 @@
   cursor: default;
 }
 
+/* An icon button that switches something on and off. Off, its glyph is a
+   step quieter than the plain buttons beside it, yet stays darker than a
+   disabled one (0.4 above). A hover brightens it as it does them: the fill,
+   not the ink, says it is on. Mixed from the muted grey, as --text-faint
+   is not a grey in every theme. */
+.icon-toggle[aria-pressed="false"] {
+  color: color-mix(in srgb, var(--text-muted) 50%, transparent);
+}
+
+/* Named with :hover too, so the fill shows under the pointer right after a
+   click: .icon-button's hover rule above outweighs the bare selector. */
+.icon-toggle[aria-pressed="true"],
+.icon-toggle[aria-pressed="true"]:hover {
+  background: var(--color-accent-bg);
+  color: var(--color-accent);
+}
+
 /* The switch between reading view and editing (lib/readingToggle.ts): one
    pencil in both modes, filled while editing. */
 .reading-toggle-icon {
@@ -149,14 +166,6 @@
   height: 16px;
   background-color: currentColor;
   mask: var(--icon-pencil) center / contain no-repeat;
-}
-
-/* Named with :hover too, so the fill shows under the pointer right after a
-   click: .icon-button's hover rule above outweighs the bare selector. */
-.reading-toggle[aria-pressed="true"],
-.reading-toggle[aria-pressed="true"]:hover {
-  background: var(--color-accent-bg);
-  color: var(--color-accent);
 }
 
 /* A labelled button with no box until pointed at: a Class's Filter, the

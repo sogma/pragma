@@ -243,9 +243,11 @@ describe("editorChrome modes", () => {
     expect(chrome.isReadingView()).toBe(true);
     expect(readingToggle.getAttribute("aria-pressed")).toBe("false");
     expect(readingToggle.getAttribute("aria-label")).toBe("Editing");
+    expect(readingToggle.dataset.tooltip).toBe("Turn on editing");
     readingToggle.click();
     expect(readingToggle.getAttribute("aria-pressed")).toBe("true");
     expect(readingToggle.getAttribute("aria-label")).toBe("Editing");
+    expect(readingToggle.dataset.tooltip).toBe("Turn off editing");
   });
 
   // The menu never repeats a toolbar control, and Read and Edit are the

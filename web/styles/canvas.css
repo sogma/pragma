@@ -98,11 +98,6 @@
   mask: var(--icon-pixel-circle) center / contain no-repeat;
 }
 
-.canvas-view-toggle[aria-pressed="true"] {
-  background: var(--color-accent-bg);
-  color: var(--color-accent);
-}
-
 /* Magnify the output pixels. Pixelating individual sources changes how
    a rotated or scaled image samples them. */
 .canvas-proof {

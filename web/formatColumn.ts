@@ -155,7 +155,10 @@ export function createFormatColumn(deps: FormatColumnDeps): FormatColumn {
 
   function actionEntry(action: FormatAction): Entry {
     const button = glyphButton("format-column-button", action.label, action.glyph);
-    if (action.isOn) button.setAttribute("aria-pressed", "false");
+    if (action.isOn) {
+      button.classList.add("icon-toggle");
+      button.setAttribute("aria-pressed", "false");
+    }
     button.addEventListener("click", () => apply(action));
     return {
       button,
@@ -170,7 +173,7 @@ export function createFormatColumn(deps: FormatColumnDeps): FormatColumn {
 
   // Its glyph is the format's, set as each format's tools are drawn.
   let sourceGlyph = "source-mode";
-  const sourceButton = glyphButton("format-column-button", "Source mode", sourceGlyph);
+  const sourceButton = glyphButton("format-column-button icon-toggle", "Source mode", sourceGlyph);
   sourceButton.setAttribute("aria-pressed", "false");
   sourceButton.addEventListener("click", () => deps.sourceMode.toggle());
   const source: Entry = {

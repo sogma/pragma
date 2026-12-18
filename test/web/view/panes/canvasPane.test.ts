@@ -526,14 +526,17 @@ describe("Pixel view", () => {
     const { open, pane, deps } = setup(content, BOTH);
     await open();
     const button = toggle(pane);
+    expect(button.dataset.tooltip).toBe("Turn on pixel view");
     button.click();
     expect(button.getAttribute("aria-pressed")).toBe("true");
     expect(button.getAttribute("aria-label")).toBe("Pixel view");
+    expect(button.dataset.tooltip).toBe("Turn off pixel view");
     await vi.runAllTimersAsync();
     expect(deps.fetchPicture).toHaveBeenCalledWith(PATH, "r1");
     expect(pane.element.querySelector(".canvas-proof")).not.toBeNull();
     button.click();
     expect(button.getAttribute("aria-pressed")).toBe("false");
+    expect(button.dataset.tooltip).toBe("Turn on pixel view");
     expect(pane.element.querySelector(".canvas-proof")).toBeNull();
     expect(deps.scheduleSave).not.toHaveBeenCalled();
     pane.dispose();
@@ -897,11 +900,14 @@ describe("groups and blend modes", () => {
       '    <li data-name="Top" data-src="art/top.png" data-x="1" data-y="1" data-opacity="0.8" data-blend="multiply" style="left: 1px; top: 1px; opacity: 0.8; mix-blend-mode: multiply; z-index: 2"><img src="art/top.png" alt=""></li>',
     ]);
     expect(rows()[0]).toEqual(["Top", ""]);
+    const glyph = () => pane.controls?.querySelector(".canvas-layer-opacity > span")?.className;
     expect(marks()[0]).toBe("Blend mode: Multiply\nOpacity: 80%");
+    expect(glyph()).toBe("canvas-layer-blend-glyph");
     expect(picker(pane, "Blend mode").getAttribute("aria-label")).toBe("Blend mode: Multiply");
     row(menu(deps, picker(pane, "Blend mode")), "Normal").run();
     expect(saved()).toBe(flatTags(content));
     expect(marks()[0]).toBe("Opacity: 80%");
+    expect(glyph()).toBe("canvas-layer-opacity-glyph");
   });
 
   it("selects a layer from its blend and opacity icon, flashing the strip that sets them", async () => {

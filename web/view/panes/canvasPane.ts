@@ -762,8 +762,11 @@ export function createCanvasPane(
     group.announce("Pixel view couldn't be loaded. Showing Vector view.");
   });
   let pixelView = false;
-  const viewToggle = iconButton("canvas-view-toggle", "Pixel view");
+  // Its hover text says what a click does, and its name stays "Pixel view":
+  // a screen reader reads the pressed state beside the name.
+  const viewToggle = iconButton("canvas-view-toggle icon-toggle", "Pixel view");
   viewToggle.setAttribute("aria-pressed", "false");
+  viewToggle.dataset.tooltip = "Turn on pixel view";
   viewToggle.addEventListener("click", () => setPixelView(!pixelView));
   const zoom = createZoomControls({ min: 0.05, max: MAX_ZOOM, logarithmic: true });
   zoom.element.prepend(viewToggle, el("span", "floating-toolbar-line"));
@@ -988,6 +991,7 @@ export function createCanvasPane(
   function setPixelView(on: boolean): void {
     pixelView = on;
     viewToggle.setAttribute("aria-pressed", String(on));
+    viewToggle.dataset.tooltip = on ? "Turn off pixel view" : "Turn on pixel view";
     updateProof();
   }
 

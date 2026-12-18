@@ -162,11 +162,6 @@
   height: 18px;
 }
 
-.find-card-option[aria-pressed="true"] {
-  background: var(--color-accent-bg);
-  color: var(--color-accent);
-}
-
 .find-card-case {
   --find-card-glyph: var(--icon-case-sensitive);
 }

@@ -132,9 +132,9 @@ export function createFindCard(actions: FindCardActions, offered: readonly FindO
   // How CodeMirror's open command finds the field to focus.
   find.input.setAttribute("main-field", "true");
   const all: Record<FindOption, HTMLButtonElement> = {
-    caseSensitive: button("icon-button find-card-option find-card-case", "Match case", "Alt+C"),
-    wholeWord: button("icon-button find-card-option find-card-word", "Match whole word", "Alt+W"),
-    regexp: button("icon-button find-card-option find-card-regex", "Use regular expression", "Alt+R"),
+    caseSensitive: button("icon-button icon-toggle find-card-option find-card-case", "Match case", "Alt+C"),
+    wholeWord: button("icon-button icon-toggle find-card-option find-card-word", "Match whole word", "Alt+W"),
+    regexp: button("icon-button icon-toggle find-card-option find-card-regex", "Use regular expression", "Alt+R"),
   };
   find.box.append(...offered.map((option) => all[option]));
 
