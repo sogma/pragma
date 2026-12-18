@@ -620,7 +620,7 @@ describe("a missing image", () => {
   );
   const UNDER_ONLY = { "art/under.png": BOTH["art/under.png"] };
 
-  it("leaves the canvas editable, its row Missing, and an export names it", async () => {
+  it("leaves the canvas editable, its row Missing on a canvas-shaped thumbnail, and an export names it", async () => {
     const { open, pane, rows, stage, dialog, info } = setup(content, UNDER_ONLY);
     await open();
     expect(pane.canEdit()).toBe(true);
@@ -628,6 +628,8 @@ describe("a missing image", () => {
       ["Logo", "Missing"],
       ["Under", ""],
     ]);
+    const thumb = pane.controls?.querySelector(".canvas-layer-thumb.missing");
+    expect(thumb?.querySelector(".canvas-layer-thumb-canvas > .canvas-layer-missing-glyph")).not.toBeNull();
     expect(stage()[0].querySelector("img")).toBeNull();
     expect(pane.controls?.querySelector(".canvas-layer-settings-body .inline-warning")?.textContent).toBe(
       "art/logo.png isn't in the space. The canvas draws without it.",
@@ -2109,9 +2111,9 @@ describe("adjustment layers", () => {
 
     expect(rows()).toEqual([
       ["Top", ""],
-      ["Invert", "100%"],
-      ["Sepia 2", "100%"],
-      ["Sepia", "100%"],
+      ["Invert", ""],
+      ["Sepia 2", ""],
+      ["Sepia", ""],
       ["Under", ""],
     ]);
     expect(pane.controls?.querySelector(".canvas-layer-settings .section-label")?.textContent).toBe("Adjustment");
@@ -2136,7 +2138,7 @@ describe("adjustment layers", () => {
     await open();
     pick(pane, 1);
     addAdjustment(pane, deps, "Solid color").run();
-    expect(rows()[1]).toEqual(["Solid color", "#000000"]);
+    expect(rows()[1]).toEqual(["Solid color", ""]);
     expect(caption(pane)).toBe("Changes Under, the layer below it.");
     const before = saved();
     control<HTMLButtonElement>(pane, "Solid color: #000000").click();
@@ -2148,7 +2150,7 @@ describe("adjustment layers", () => {
     control<HTMLButtonElement>(pane, "Solid color: #000000").click();
     typeHex("#336699", true);
     expect(saved()).toContain('data-solid-color="#336699"');
-    expect(rows()[1]).toEqual(["Solid color", "#336699"]);
+    expect(rows()[1]).toEqual(["Solid color", ""]);
     const thumb = pane.controls?.querySelector<HTMLElement>(
       ".canvas-layer-thumb.adjustment .canvas-layer-thumb-canvas",
     );
@@ -2169,7 +2171,7 @@ describe("adjustment layers", () => {
     addAdjustment(pane, deps, "Levels").run();
     expect(pane.controls?.querySelector<HTMLElement>(".canvas-layer-settings-body")?.hidden).toBe(false);
     expect(pane.controls?.querySelector(".canvas-layer-adjustment-glyph.levels")).not.toBeNull();
-    expect(rows()[1]).toEqual(["Levels", "Default"]);
+    expect(rows()[1]).toEqual(["Levels", ""]);
     expect(caption(pane)).toBe("Changes Under, the layer below it.");
     const neutral = saved();
     expect(neutral).toContain('data-levels="rgb(0 1 255 0 255)"');
@@ -2193,7 +2195,7 @@ describe("adjustment layers", () => {
     enter(gamma(), "0.75");
     const changed = saved();
     expect(changed).toContain('data-levels="rgb(0 1.25 255 0 255) g(0 0.75 255 0 255)"');
-    expect(rows()[1]).toEqual(["Levels", "RGB · G"]);
+    expect(rows()[1]).toEqual(["Levels", ""]);
     const reset = control<HTMLButtonElement>(pane, "Reset all channels");
     reset.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
     reset.click();
@@ -2215,7 +2217,7 @@ describe("adjustment layers", () => {
     expect(pane.controls?.querySelector<HTMLElement>(".canvas-layer-settings-body")?.hidden).toBe(false);
     const neutral = saved();
     expect(neutral).toContain('data-curves="rgb(0 0, 255 255)"');
-    expect(rows()[1]).toEqual(["Curves", "Default"]);
+    expect(rows()[1]).toEqual(["Curves", ""]);
     expect(caption(pane)).toBe("Changes Under, the layer below it.");
     expect(stage()[1].getAttribute("style")).not.toContain("backdrop-filter");
 
@@ -2234,7 +2236,7 @@ describe("adjustment layers", () => {
     point("pointerup", 200);
     const changed = saved();
     expect(changed).toContain('data-curves="r(0 0, 128 200, 255 255)"');
-    expect(rows()[1]).toEqual(["Curves", "R"]);
+    expect(rows()[1]).toEqual(["Curves", ""]);
     expect(deps.scheduleSave).toHaveBeenCalledTimes(2);
     expect(pane.canKeyEdit("delete")).toBe(false);
     pane.keyEdit("undo");
@@ -2268,7 +2270,7 @@ describe("adjustment layers", () => {
     expect(changedLines(flatTags(content), saved() ?? "")).toEqual([
       '    <li data-kind="adjustment" data-name="Warm" data-filter="sepia(40%)" style="width: 4px; height: 4px; backdrop-filter: sepia(40%); z-index: 3"></li>',
     ]);
-    expect(rows()[0]).toEqual(["Warm", "40%"]);
+    expect(rows()[0]).toEqual(["Warm", ""]);
     expect(control(pane, "Sepia")).toBe(amount);
   });
 
@@ -2304,7 +2306,7 @@ describe("adjustment layers", () => {
     pick(pane, 1);
     addAdjustment(pane, deps, "Brightness/Contrast").run();
     expect(saved()).toContain('data-name="Brightness/Contrast" data-filter="brightness(100%) contrast(100%)"');
-    expect(rows()[1]).toEqual(["Brightness/Contrast", "100% · 100%"]);
+    expect(rows()[1]).toEqual(["Brightness/Contrast", ""]);
     const slider = (label: string) =>
       control<HTMLInputElement>(pane, label).parentElement?.querySelector<HTMLInputElement>("input[type=range]");
     const brightness = slider("Brightness");
@@ -2319,7 +2321,7 @@ describe("adjustment layers", () => {
     expect(saved()).toBe(neutral);
     brightness.dispatchEvent(new Event("change"));
     expect(saved()).toContain('data-filter="brightness(130%) contrast(100%)"');
-    expect(rows()[1]).toEqual(["Brightness/Contrast", "130% · 100%"]);
+    expect(rows()[1]).toEqual(["Brightness/Contrast", ""]);
 
     enter(control<HTMLInputElement>(pane, "Contrast"), "80");
     expect(saved()).toContain('data-filter="brightness(130%) contrast(80%)"');
@@ -2341,7 +2343,7 @@ describe("adjustment layers", () => {
     pick(pane, 1);
     addAdjustment(pane, deps, "Hue/Saturation").run();
     expect(saved()).toContain('data-name="Hue/Saturation" data-hue-saturation="0 0 0"');
-    expect(rows()[1]).toEqual(["Hue/Saturation", "0° · 0 · 0"]);
+    expect(rows()[1]).toEqual(["Hue/Saturation", ""]);
     const slider = (label: string) =>
       control<HTMLInputElement>(pane, label).parentElement?.querySelector<HTMLInputElement>("input[type=range]");
     const hue = slider("Hue");
@@ -2359,7 +2361,7 @@ describe("adjustment layers", () => {
     expect(saved()).toBe(neutral);
     hue.dispatchEvent(new Event("change"));
     expect(saved()).toContain('data-hue-saturation="-16 0 0"');
-    expect(rows()[1]).toEqual(["Hue/Saturation", "\u221216° · 0 · 0"]);
+    expect(rows()[1]).toEqual(["Hue/Saturation", ""]);
 
     enter(control<HTMLInputElement>(pane, "Lightness"), "-10");
     expect(saved()).toContain('data-hue-saturation="-16 0 -10"');
@@ -2372,7 +2374,7 @@ describe("adjustment layers", () => {
 
     hue.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
     expect(saved()).toContain('data-hue-saturation="0 100 -10"');
-    expect(rows()[1]).toEqual(["Hue/Saturation", "0° · 100 · \u221210"]);
+    expect(rows()[1]).toEqual(["Hue/Saturation", ""]);
   });
 
   it("lists its own amounts for a filter that runs to 100%", async () => {
@@ -2429,7 +2431,7 @@ describe("adjustment layers", () => {
     expect(modes).toHaveLength(16);
     modes.find((mode) => mode.label === "Luminosity")?.run?.();
 
-    expect(rows()[0]).toEqual(["Warm", "50%"]);
+    expect(rows()[0]).toEqual(["Warm", ""]);
     expect(marks()[0]).toBe("Blend mode: Luminosity");
     expect(stage()[0].getAttribute("style")).toBe(
       "width: 4px; height: 4px; backdrop-filter: url('#adjustment-sepia-50-luminosity'); z-index: 2",
@@ -2542,7 +2544,7 @@ describe("LUT layers", () => {
     row(row(items, "Adjustment").submenu ?? [], "LUT").run?.();
 
     expect(rows()).toEqual([
-      ["LUT", "None"],
+      ["LUT", ""],
       ["Top", ""],
       ["Under", ""],
     ]);
@@ -2586,7 +2588,7 @@ describe("LUT layers", () => {
     expect(saved()).toContain(
       `<li data-kind="adjustment" data-name="Film" data-lut="panchromatic" style="width: 4px; height: 4px; backdrop-filter: url('#adjustment-lut-panchromatic-normal'); z-index: 2"></li>`,
     );
-    expect(rows()[0]).toEqual(["Film", "Panchromatic"]);
+    expect(rows()[0]).toEqual(["Film", ""]);
     expect(picker(pane)?.textContent).toBe("Panchromatic");
     expect(captions(pane)).toEqual(["Changes Top, the layer below it."]);
   });
@@ -2605,7 +2607,7 @@ describe("LUT layers", () => {
 
     expect(deps.fetchImages).toHaveBeenLastCalledWith(PATH, ["looks/warm.cube"]);
     expect(stage()[0].getAttribute("style")).toBe("width: 4px; height: 4px; z-index: 2");
-    expect(rows()[0]).toEqual(["Film", "warm"]);
+    expect(rows()[0]).toEqual(["Film", ""]);
     expect(row(lutMenu(pane, deps), "warm").checked?.()).toBe(true);
     expect(captions(pane)).toEqual([
       "Changes Top, the layer below it. Opened outside Pragma, the file draws without it.",
@@ -3923,7 +3925,7 @@ describe("a layer's own adjustments", () => {
       'data-adjust="sepia(100%)" style="left: 1px; top: 1px; filter: sepia(100%); opacity: 0.8;',
     );
     expect(stage()[0].getAttribute("style")).toContain("filter: sepia(100%)");
-    expect(listed(pane)).toEqual(["[Adjustments]", "Sepia 100%"]);
+    expect(listed(pane)).toEqual(["[Adjustments]", "Sepia"]);
     expect(chosen(pane)).toBe("Sepia");
     expect(heading(pane)).toBe("Sepia");
     expect(captions(pane)).toEqual(["Changes Top alone."]);
@@ -3931,7 +3933,7 @@ describe("a layer's own adjustments", () => {
     expect(saved()).toContain('data-adjust="sepia(40%)"');
     add(pane, deps, "Brightness/Contrast");
     expect(saved()).toContain('data-adjust="sepia(40%); brightness(100%) contrast(100%)"');
-    expect(listed(pane)).toEqual(["[Adjustments]", "Sepia 40%", "Brightness/Contrast 100% · 100%"]);
+    expect(listed(pane)).toEqual(["[Adjustments]", "Sepia", "Brightness/Contrast"]);
     expect(
       adjustMenu(pane, deps)
         .filter((item) => item.disabled?.())
@@ -3947,7 +3949,7 @@ describe("a layer's own adjustments", () => {
     const top = { ...TOP, adjustments: [{ filter: "invert" as const, amount: 100 }], shadow: SHADOW };
     const { open, pane } = setup(newCanvasHtml({ width: 4, height: 4, layers: [top, UNDER] }, PATH), BOTH);
     await open();
-    expect(listed(pane)).toEqual(["[Adjustments]", "Invert 100%", "[Effects]", "Shadow"]);
+    expect(listed(pane)).toEqual(["[Adjustments]", "Invert", "[Effects]", "Shadow"]);
     expect(pane.controls?.querySelector(".canvas-layer-parts-label")?.getAttribute("aria-hidden")).toBe("true");
     expect(mark(pane)?.getAttribute("aria-label")).toBe("Hide the adjustments and effects of Top");
     expect(mark(pane)?.dataset.tooltip).toBe("Invert\nShadow");
@@ -4052,7 +4054,7 @@ describe("a layer's own adjustments", () => {
     ).toBe(true);
     control<HTMLButtonElement>(pane, "Solid color: #000000").click();
     document.querySelector<HTMLButtonElement>('.color-picker-swatch[aria-label="Purple"]')?.click();
-    expect(listed(pane)).toEqual(["[Adjustments]", "Invert 100%", "Solid color #9751d7"]);
+    expect(listed(pane)).toEqual(["[Adjustments]", "Invert", "Solid color"]);
     expect(stage()[0].getAttribute("style")).toContain("filter: invert(100%) url('#solid-color-9751d7')");
     control<HTMLButtonElement>(pane, "Hide the solid color").click();
     expect(saved()).toContain('data-adjust="invert(100%); solid-color(#9751d7) hidden"');
@@ -4076,7 +4078,7 @@ describe("a layer's own adjustments", () => {
     const black = pane.controls?.querySelector<HTMLInputElement>('input[aria-label="Input black"]');
     if (!black) throw new Error("no input black field");
     enter(black, "27");
-    expect(listed(pane)).toEqual(["[Adjustments]", "Invert 100%", "Levels RGB"]);
+    expect(listed(pane)).toEqual(["[Adjustments]", "Invert", "Levels"]);
     expect(saved()).toContain('data-adjust="invert(100%); levels(rgb(27 1 255 0 255))"');
     expect(stage()[0].getAttribute("style")).toContain("filter: invert(100%) url(");
     control<HTMLButtonElement>(pane, "Hide the levels").click();
@@ -4108,7 +4110,7 @@ describe("a layer's own adjustments", () => {
       expect(heading(pane)).toBe("Curves");
       expect(pane.controls?.querySelector(".canvas-curves-graph")).not.toBeNull();
       expect(saved()).toContain('data-adjust="curves(rgb(0 0, 255 255))"');
-      expect(listed(pane)).toEqual(["[Adjustments]", "Curves Default"]);
+      expect(listed(pane)).toEqual(["[Adjustments]", "Curves"]);
       add(pane, deps, "LUT");
       expect(heading(pane)).toBe("LUT");
       expect(captions(pane)).toEqual(["Pick a LUT to change Top."]);
@@ -4120,7 +4122,7 @@ describe("a layer's own adjustments", () => {
       looks.find((item) => item.label === "warm")?.run?.();
       await vi.waitFor(() => expect(saved()).toContain("curves(rgb(0 0, 255 255)); lut(looks/warm.cube)"));
       expect(deps.fetchImages).toHaveBeenLastCalledWith(PATH, ["looks/warm.cube"]);
-      expect(listed(pane)).toEqual(["[Adjustments]", "Curves Default", "LUT warm"]);
+      expect(listed(pane)).toEqual(["[Adjustments]", "Curves", "LUT"]);
       expect(captions(pane)).toEqual([
         "Changes Top alone. Opened outside Pragma, the file draws without it.",
         "Vector view can't show a LUT file on a layer. Pixel view, export and the gallery do.",

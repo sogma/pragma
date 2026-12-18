@@ -33,7 +33,6 @@ import type {
   CanvasLutLayer,
   CanvasSolidColorLayer,
   CanvasTextLayer,
-  FunctionLook,
   LayerAdjustment,
   LayerAdjustments,
   LayerEffects,
@@ -41,9 +40,7 @@ import type {
   TextAlign,
 } from "../../../src/protocol/canvasFile.ts";
 import { normalizeRotation, rotatedBox, rotatePoint, rotationOffset } from "../../../src/protocol/canvasTransform.ts";
-import { CURVE_CHANNELS, type CurveChannel, isDefaultCurve } from "../../../src/protocol/curves.ts";
 import { copyName, entryNameKey } from "../../../src/protocol/entryName.ts";
-import { isDefaultLevels } from "../../../src/protocol/levels.ts";
 import { type LutRead, readLutFile } from "../../../src/protocol/lutFile.ts";
 import { basenameOf, dirnameOf, formatRootedPath, parseRootedPath } from "../../../src/protocol/rootedPath.ts";
 import type { SizePreset } from "../../../src/protocol/sizePresets.ts";
@@ -353,19 +350,6 @@ function lookFields(layer: CanvasLayer, index: number | undefined, change: LookC
 type LayerPart = { adjust: number } | { effect: EffectKey };
 const partKey = (part: LayerPart | undefined) => (!part ? "" : "effect" in part ? part.effect : String(part.adjust));
 const listOf = (part: LayerPart) => ("effect" in part ? "effects" : "adjustments");
-
-// An amount as its layer's row shows it, in percent.
-function amountText(look: FunctionLook): string {
-  const shown = (amount: number) => Math.round(amount * 10) / 10;
-  if (look.filter === "brightness-contrast") return `${shown(look.brightness)}% · ${shown(look.contrast)}%`;
-  return `${shown(look.amount)}%`;
-}
-
-// Hue/Saturation's values as its row shows them, below zero with a minus sign.
-function hueSaturationText(look: Pick<CanvasHueSaturationLayer, "hue" | "saturation" | "lightness">): string {
-  const signed = (value: number) => (value < 0 ? `\u2212${-value}` : String(value));
-  return `${signed(look.hue)}° · ${signed(look.saturation)} · ${signed(look.lightness)}`;
-}
 
 // Names joined as a sentence lists them, the rest counted past three.
 function listNames(names: readonly string[]): string {
@@ -2357,21 +2341,10 @@ export function createCanvasPane(
     return layer.kind === "adjustment" ? lookDetail(layer) : "";
   }
 
-  function channelDetail<T>(channels: Partial<Record<CurveChannel, T>>, isDefault: (value: T) => boolean): string {
-    const changed = CURVE_CHANNELS.flatMap((key) => {
-      const value = channels[key];
-      return value !== undefined && !isDefault(value) ? [key.toUpperCase()] : [];
-    });
-    return changed.join(" · ") || "Default";
-  }
-
+  // An adjustment's row names it and says only what is wrong: its values
+  // are the settings' to show.
   function lookDetail(look: AdjustmentLook): string {
-    if (look.filter === "lut") return isLutMissing(look) ? "Missing" : lutName(look);
-    if (look.filter === "solid-color") return look.color;
-    if (look.filter === "levels") return channelDetail(look.levels, isDefaultLevels);
-    if (look.filter === "curves") return channelDetail(look.curves, isDefaultCurve);
-    if (look.filter === "hue-saturation") return hueSaturationText(look);
-    return amountText(look);
+    return look.filter === "lut" && isLutMissing(look) ? "Missing" : "";
   }
 
   // A row's blend mode and opacity show as one icon, only while either is
@@ -2611,7 +2584,9 @@ export function createCanvasPane(
     const image = imageOf(layer);
     const thumb = el("span", image ? "canvas-layer-thumb" : "canvas-layer-thumb missing");
     if (!image) {
-      thumb.append(el("span", "canvas-layer-missing-glyph"));
+      const canvas = miniature();
+      canvas.append(el("span", "canvas-layer-missing-glyph"));
+      thumb.append(canvas);
       return thumb;
     }
     const picture = el("img");
