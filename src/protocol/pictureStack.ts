@@ -1,4 +1,4 @@
-import type { BlendMode, StrokePosition, TextAlign } from "./canvasFile.ts";
+import type { BlendMode, ReplacementFit, StrokePosition, TextAlign } from "./canvasFile.ts";
 import type { CurveTables } from "./curves.ts";
 import type { Lut } from "./lutFile.ts";
 import type { RasterImageMediaType, VectorImageMediaType } from "./types.ts";
@@ -51,7 +51,10 @@ export interface StackImage {
   y: number;
   width?: number;
   height?: number;
-  /** Clockwise degrees around the center of the sized image. */
+  /** Fit and clip the picture inside this frame at x, y before effects.
+   * The anchor gives each axis's share of the space left over or cropped. */
+  frame?: { width: number; height: number; fit: ReplacementFit; anchor: readonly [number, number] };
+  /** Clockwise degrees around the center of the frame or sized image. */
   rotation?: number;
   opacity: number;
   /** Absent is normal. */

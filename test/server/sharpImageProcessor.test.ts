@@ -3,6 +3,7 @@ import path from "node:path";
 import sharp from "sharp";
 import { describe, expect, it } from "vitest";
 import { filterMatrix } from "../../src/protocol/canvasFile.ts";
+import type { StackImage } from "../../src/protocol/pictureStack.ts";
 import { createSharpImageProcessor } from "../../src/server/sharpImageProcessor.ts";
 import { avif } from "../support/avif.ts";
 import { tempDir } from "../support/isolation.ts";
@@ -32,6 +33,69 @@ const pixelsOf = async (data: Uint8Array) => {
 const near = (got: number[], want: number[]) => {
   for (const [at, value] of got.entries()) expect(Math.abs(value - want[at])).toBeLessThanOrEqual(2);
 };
+
+describe("a replacement image's frame", () => {
+  const red = [255, 0, 0, 255];
+  const green = [0, 255, 0, 255];
+  const blue = [0, 0, 255, 255];
+  const clear = [0, 0, 0, 0];
+  const frame = { width: 6, height: 6, anchor: [0.5, 0.5] } as const;
+  const draw = async (
+    image: Pick<StackImage, "picture" | "width" | "height">,
+    fit: NonNullable<StackImage["frame"]>["fit"],
+    fields: Partial<StackImage> = {},
+  ) => {
+    const layer = { ...image, x: 1, y: 1, opacity: 1, frame: { ...frame, fit }, ...fields };
+    const flat = await processor.flatten({ width: 8, height: 8, layers: [layer] });
+    return pixelsOf(flat.data);
+  };
+
+  for (const kind of ["raster", "vector"]) {
+    it(`fills, fits and stretches a ${kind} image inside the frame`, async () => {
+      const svg =
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 6"><rect width="6" height="6" fill="red"/><rect x="6" width="6" height="6" fill="lime"/><rect x="12" width="6" height="6" fill="blue"/></svg>';
+      const image =
+        kind === "vector"
+          ? { width: 18, height: 6, picture: { mediaType: "image/svg+xml" as const, data: Buffer.from(svg) } }
+          : { picture: { mediaType: "image/png" as const, data: await sharp(Buffer.from(svg)).png().toBuffer() } };
+      const fill = await draw(image, "fill");
+      expect([fill(0, 3), fill(1, 3), fill(6, 3), fill(7, 3)]).toEqual([clear, green, green, clear]);
+      const right = await draw(image, "fill", { frame: { ...frame, fit: "fill", anchor: [1, 0] } });
+      expect([right(1, 3), right(6, 3)]).toEqual([blue, blue]);
+      const fitted = await draw(image, "fit");
+      expect([fitted(3, 2), fitted(3, 3)[3], fitted(3, 4)[3], fitted(3, 5)]).toEqual([clear, 255, 255, clear]);
+      const stretch = await draw(image, "stretch");
+      expect(stretch(1, 1)[0]).toBeGreaterThan(240);
+      expect(stretch(6, 6)[2]).toBeGreaterThan(240);
+      expect(stretch(0, 3)).toEqual(clear);
+    });
+  }
+
+  it("tiles at native size, preserving the pattern through a clipped edge and a partial final tile", async () => {
+    const data = await sharp(Buffer.from([...red, ...blue, ...green, ...clear]), {
+      raw: { width: 2, height: 2, channels: 4 },
+    })
+      .png()
+      .toBuffer();
+    const image = { picture: { mediaType: "image/png" as const, data } };
+    const at = await draw(image, "tile", { x: -1, frame: { width: 7, height: 5, fit: "tile", anchor: [1, 1] } });
+    expect([at(0, 1), at(0, 2), at(1, 2), at(4, 4), at(5, 4), at(6, 4)]).toEqual([green, red, blue, red, blue, clear]);
+    const crop = await draw(image, "tile", { frame: { width: 1, height: 1, fit: "tile", anchor: [1, 0] } });
+    expect([crop(1, 1), crop(2, 1)]).toEqual([blue, clear]);
+  });
+
+  it("fits after orientation and turns around the frame center including the transparent margin", async () => {
+    const data = await sharp(await solid("#ff0000", 6, 3))
+      .withMetadata({ orientation: 6 })
+      .png()
+      .toBuffer();
+    const at = await draw({ picture: { mediaType: "image/png", data } }, "fit", {
+      frame: { ...frame, fit: "fit", anchor: [0, 0] },
+      rotation: 90,
+    });
+    expect([at(1, 1), at(6, 3), at(6, 4), at(6, 6)]).toEqual([red, red, clear, clear]);
+  });
+});
 
 describe("the image processor on sharp", () => {
   it("cuts a region at full resolution, in the picture's own format", async () => {

@@ -123,6 +123,21 @@ export const EFFECT_KEYS = ["innerGlow", "stroke", "outerGlow", "shadow"] as con
  * draws no wider a dilation. A shadow's distance keeps to the same reach. */
 export const EFFECT_LIMITS = { strokeWidth: 250, blur: 250, distance: 250, glow: 250 } as const;
 
+export const REPLACEMENT_FITS = ["fill", "fit", "stretch", "tile"] as const;
+export type ReplacementFit = (typeof REPLACEMENT_FITS)[number];
+export const REPLACEMENT_ANCHORS = {
+  "top-left": [0, 0],
+  top: [0.5, 0],
+  "top-right": [1, 0],
+  left: [0, 0.5],
+  center: [0.5, 0.5],
+  right: [1, 0.5],
+  "bottom-left": [0, 1],
+  bottom: [0.5, 1],
+  "bottom-right": [1, 1],
+} as const;
+export type ReplacementAlign = keyof typeof REPLACEMENT_ANCHORS;
+
 /** An image drawn at `width` × `height`, or its own size without them, its
  * top left corner at `x`, `y` in canvas pixels. */
 export interface CanvasImageLayer extends LayerFields, LayerEffects, LayerAdjustments {
@@ -135,6 +150,9 @@ export interface CanvasImageLayer extends LayerFields, LayerEffects, LayerAdjust
   /** Set together, or neither. */
   width?: number;
   height?: number;
+  /** Only wired images use the frame. Without a fit they keep their own size. */
+  replacementFit?: ReplacementFit;
+  replacementAlign?: ReplacementAlign;
 }
 
 /** Layers drawn as one. A pass-through group's layers blend with what lies
@@ -340,6 +358,8 @@ const LAYER_ATTRIBUTES = new Set([
   "data-y",
   "data-width",
   "data-height",
+  "data-replacement-fit",
+  "data-replacement-align",
   "data-rotation",
   "data-opacity",
   "data-visibility",
@@ -416,6 +436,8 @@ const ISOLATION = /^(?:isolate|pass-through)$/;
 const DECIMAL = /^(?:\d+(?:\.\d*)?|\.\d+)$/;
 const COLOR = /^#[0-9a-fA-F]{6}$/;
 const ALIGN = new RegExp(`^(?:${TEXT_ALIGNS.join("|")})$`);
+const REPLACEMENT_FIT = new RegExp(`^(?:original|${REPLACEMENT_FITS.join("|")})$`);
+const REPLACEMENT_ALIGN = new RegExp(`^(?:${Object.keys(REPLACEMENT_ANCHORS).join("|")})$`);
 const WHOLE = /^\d+$/;
 const POSITION = new RegExp(`^(?:${STROKE_POSITIONS.join("|")})$`);
 // No dot, so a Flow's pin id, the layer's id, a dot and what the pin sets,
@@ -662,6 +684,8 @@ function readLayer(
   const isolation = value(tag, "data-isolation") ?? "isolate";
   const width = value(tag, "data-width");
   const height = value(tag, "data-height");
+  const fit = value(tag, "data-replacement-fit")?.trim() ?? "original";
+  const align = value(tag, "data-replacement-align")?.trim() ?? "center";
   if ((width === undefined) !== (height === undefined)) {
     const [set, unset] = width === undefined ? ["data-height", "data-width"] : ["data-width", "data-height"];
     return refuse(`${label} sets ${set} without ${unset}, which this version of Pragma can't draw.`);
@@ -676,6 +700,8 @@ function readLayer(
     ["data-isolation", isolation, ISOLATION],
     ["data-width", width ?? "1", POSITIVE],
     ["data-height", height ?? "1", POSITIVE],
+    ["data-replacement-fit", fit, REPLACEMENT_FIT],
+    ["data-replacement-align", align, REPLACEMENT_ALIGN],
   ] as const) {
     if (!valid.test(written.trim()) || (attribute === "data-opacity" && Number(written) > 1)) {
       return refuse(`${label} sets ${attribute} to "${written}", which this version of Pragma can't draw.`);
@@ -699,6 +725,9 @@ function readLayer(
     const mode = isolation.trim() === "pass-through" ? "pass-through" : "isolate";
     return { kind: "group", ...fields, isolation: mode, layers: [] };
   }
+  if (fit !== "original" && width === undefined) {
+    return refuse(`${label} needs data-width and data-height for data-replacement-fit="${fit}".`);
+  }
   const size = width === undefined ? {} : { width: Number(width), height: Number(height) };
   return {
     ...fields,
@@ -707,6 +736,8 @@ function readLayer(
     x: Number(x),
     y: Number(y),
     ...(rotation ? { rotation } : {}),
+    ...(fit === "original" ? {} : { replacementFit: fit as ReplacementFit }),
+    ...(align === "center" ? {} : { replacementAlign: align as ReplacementAlign }),
     ...size,
   };
 }
@@ -2071,6 +2102,8 @@ function patchLayer(writing: Writing, from: LayerSource, was: CanvasImageLayer, 
     ["data-y", String(layer.y), layer.y !== was.y],
     ["data-width", layer.width === undefined ? undefined : String(layer.width), layer.width !== was.width],
     ["data-height", layer.height === undefined ? undefined : String(layer.height), layer.height !== was.height],
+    ["data-replacement-fit", layer.replacementFit, layer.replacementFit !== was.replacementFit],
+    ["data-replacement-align", layer.replacementAlign, layer.replacementAlign !== was.replacementAlign],
     ["data-rotation", layer.rotation ? String(layer.rotation) : undefined, layer.rotation !== was.rotation],
     ...effectAttributes(layer, was),
     ["style", layerStyle(layer, writing.stacks.get(layer) ?? 1), true],
@@ -2318,6 +2351,8 @@ function newLayerHtml(
     if (layer.width !== undefined && layer.height !== undefined) {
       attributes.push(["data-width", String(layer.width)], ["data-height", String(layer.height)]);
     }
+    if (layer.replacementFit) attributes.push(["data-replacement-fit", layer.replacementFit]);
+    if (layer.replacementAlign) attributes.push(["data-replacement-align", layer.replacementAlign]);
     if (layer.rotation) attributes.push(["data-rotation", String(layer.rotation)]);
   }
   attributes.push(...drawingPairs(layer));

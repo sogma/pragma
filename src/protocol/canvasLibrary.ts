@@ -25,6 +25,8 @@ export {
   newCanvasHtml,
   type ParsedCanvas,
   parseCanvasFile,
+  type ReplacementAlign,
+  type ReplacementFit,
   writeCanvas,
 } from "./canvasFile.ts";
 export { type Lut, readLutFile } from "./lutFile.ts";

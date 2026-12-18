@@ -19,6 +19,7 @@ import {
   type LayerAdjustments,
   type LayerEffects,
   layerWithId,
+  REPLACEMENT_ANCHORS,
   shadowOffset,
   shownEffects,
 } from "./canvasFile.ts";
@@ -29,6 +30,7 @@ import type {
   Effects,
   Picture,
   PictureStack,
+  StackImage,
   StackLayer,
   StackText,
   StackTextSetting,
@@ -251,19 +253,25 @@ async function stackOf(
     }
     const source: CanvasImageSource | undefined = swap && "picture" in swap ? swap.picture : await assets.image(layer);
     if (!source) continue;
-    // Wired pictures keep their own size, even on a resized image layer.
     const { mediaType } = source;
-    const size =
-      !swap && layer.width !== undefined && layer.height !== undefined
+    const sized =
+      layer.width !== undefined && layer.height !== undefined
         ? { width: layer.width, height: layer.height }
-        : source.size;
+        : undefined;
+    const size = !swap && sized ? sized : source.size;
+    let frame: StackImage["frame"];
+    if (swap && layer.replacementFit) {
+      if (!sized) throw new UndrawableCanvas(`Layer "${layer.name}" has no replacement frame size.`);
+      const anchor = REPLACEMENT_ANCHORS[layer.replacementAlign ?? "center"];
+      frame = { ...checkLayerSize(layer, sized), fit: layer.replacementFit, anchor };
+    }
     if (size) checkLayerSize(layer, size);
     const data = typeof source.data === "function" ? await source.data() : source.data;
     const picture = { mediaType, data };
     const { width, height } = size ?? (mediaType === "image/svg+xml" ? checkLayerSize(layer, vectorSize(data)) : {});
     const changes = await changesOf(layer, assets);
     const effects = drawnEffects(layer);
-    stack.push({ picture, x, y, width, height, rotation, opacity, blend, changes, effects });
+    stack.push({ picture, x, y, width, height, frame, rotation, opacity, blend, changes, effects });
   }
   return stack;
 }

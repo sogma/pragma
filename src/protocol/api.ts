@@ -2728,9 +2728,8 @@ export interface SandboxWriteRequestBody extends SandboxRequestBody {
   content: string;
 }
 
-/** A layer a run draws in place of the canvas's own, by its id: an image
- * layer's picture, at its own size, or a text layer's text. `name` is the
- * pin's, for a refusal to say. */
+/** A run replaces an image or text by layer id. The canvas controls fitting.
+ * The pin name identifies the layer if the host refuses the replacement. */
 export interface CanvasReplacement {
   id: string;
   name: string;

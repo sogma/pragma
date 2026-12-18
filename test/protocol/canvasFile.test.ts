@@ -520,6 +520,34 @@ describe("groups and blend modes", () => {
 });
 
 describe("a layer's size", () => {
+  it("round trips replacement choices without changing the linked image's rendering", () => {
+    const sized = { ...BOTTLE, width: 120, height: 60 };
+    const original = made([sized]);
+    const layer = { ...sized, replacementFit: "fill", replacementAlign: "bottom-right" } as const;
+    const canvas = made([layer]);
+    expect(canvas.readOnly).toBeUndefined();
+    expect(canvas.layers[0]).toMatchObject(layer);
+    expect(canvas.html.replace(' data-replacement-fit="fill" data-replacement-align="bottom-right"', "")).toBe(
+      original.html,
+    );
+    const edit = { ...layer, key: 0, replacementFit: "fit", replacementAlign: "left" } as const;
+    const changed = parseCanvasFile(writeCanvas(canvas, { ...canvas, layers: [edit] }, PATH)) as ParsedCanvas;
+    expect(changed.layers).toEqual([edit]);
+    expect(writeCanvas(changed, { ...changed, layers: [{ ...sized, key: 0 }] }, PATH)).toBe(original.html);
+  });
+
+  it("requires a known replacement mode, alignment and a frame for fitted images", () => {
+    const html = made([BOTTLE]).html;
+    const read = (attributes: string) =>
+      parseCanvasFile(html.replace('data-name="Bottle"', `data-name="Bottle" ${attributes}`));
+    expect(read('data-replacement-fit="original" data-replacement-align="center"')?.layers).toEqual([
+      { ...BOTTLE, key: 0 },
+    ]);
+    expect(read('data-replacement-fit="cover"')?.readOnly).toContain("data-replacement-fit");
+    expect(read('data-replacement-align="middle"')?.readOnly).toContain("data-replacement-align");
+    expect(read('data-replacement-fit="fit"')?.readOnly).toContain("data-width and data-height");
+  });
+
   it("reads data-width and data-height, and opens read-only for one without the other or a size not above 0", () => {
     const html = made([BOTTLE, BEACH]).html;
     const sized = parseCanvasFile(

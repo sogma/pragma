@@ -754,6 +754,34 @@ describe("adding an image", () => {
   });
 });
 
+const control = <T extends HTMLElement>(pane: { controls?: HTMLElement }, label: string) => {
+  const found = pane.controls?.querySelector<T>(`[aria-label="${label}"]`);
+  if (!found) throw new Error(`no ${label}`);
+  return found;
+};
+interface Row {
+  label: string;
+  group?: string;
+  run(): void;
+  disabled?(): boolean;
+  preview?: { show(): void; end(): void };
+}
+const picker = (pane: { controls?: HTMLElement }, role: string) => {
+  const found = pane.controls?.querySelector<HTMLButtonElement>(`button.picker[aria-label^="${role}: "]`);
+  if (!found) throw new Error(`no ${role} picker`);
+  return found;
+};
+// The rows the picker's menu opens with.
+const menu = (deps: { contextMenu: { open: Mock } }, button: HTMLButtonElement): Row[] => {
+  button.click();
+  return deps.contextMenu.open.mock.calls.at(-1)?.[0].items ?? [];
+};
+const row = (rows: Row[], label: string) => {
+  const found = rows.find((each) => each.label === label);
+  if (!found) throw new Error(`no ${label} row`);
+  return found;
+};
+
 describe("groups and blend modes", () => {
   const things = (fields: Partial<CanvasGroup> = {}): CanvasGroup => ({
     kind: "group",
@@ -771,33 +799,6 @@ describe("groups and blend modes", () => {
     rowsAt(pane).map((row) => [row.querySelector(".canvas-layer-name")?.textContent, row.getAttribute("aria-level")]);
   const heading = (pane: { controls?: HTMLElement }) =>
     pane.controls?.querySelector(".canvas-layer-settings .section-label")?.textContent;
-  const control = <T extends HTMLElement>(pane: { controls?: HTMLElement }, label: string) => {
-    const found = pane.controls?.querySelector<T>(`[aria-label="${label}"]`);
-    if (!found) throw new Error(`no ${label}`);
-    return found;
-  };
-  interface Row {
-    label: string;
-    group?: string;
-    run(): void;
-    disabled?(): boolean;
-    preview?: { show(): void; end(): void };
-  }
-  const picker = (pane: { controls?: HTMLElement }, role: string) => {
-    const found = pane.controls?.querySelector<HTMLButtonElement>(`button.picker[aria-label^="${role}: "]`);
-    if (!found) throw new Error(`no ${role} picker`);
-    return found;
-  };
-  // The rows the picker's menu opens with.
-  const menu = (deps: { contextMenu: { open: Mock } }, button: HTMLButtonElement): Row[] => {
-    button.click();
-    return deps.contextMenu.open.mock.calls.at(-1)?.[0].items ?? [];
-  };
-  const row = (rows: Row[], label: string) => {
-    const found = rows.find((each) => each.label === label);
-    if (!found) throw new Error(`no ${label} row`);
-    return found;
-  };
 
   it("draws a pass-through group unstyled, its layers stacked with those around it", async () => {
     const { open, pane, stage, rows, info, group } = setup(nested(), BOTH);
@@ -983,7 +984,7 @@ describe("groups and blend modes", () => {
     ).toEqual(["X", "Y", "Layer width", "Layer height"]);
     expect(
       [...(settingsBody?.querySelectorAll(".canvas-field-label") ?? [])].map((label) => label.textContent),
-    ).toEqual(["Rotation", "Linked"]);
+    ).toEqual(["Rotation", "Linked", "Fitting"]);
     pane.controls
       ?.querySelectorAll<HTMLElement>(".canvas-layer-row")[1]
       ?.dispatchEvent(new PointerEvent("pointerdown", { button: 0, bubbles: true }));
@@ -1174,6 +1175,44 @@ describe("scaling a layer", () => {
 
     reset().click();
     expect(saved()).toBe(flatTags(content));
+  });
+
+  it("captures the native size for replacement fitting and keeps the linked picture in place", async () => {
+    const { pane, deps, saved, stage } = await opened();
+    const fitting = () => picker(pane, "Replacement fitting");
+    const pick = (name: string) => {
+      fitting().dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+      row(menu(deps, fitting()), name).run();
+    };
+    const grid = () => pane.controls?.querySelector('[aria-label="Replacement alignment"]');
+    const pic = () => stage()[0].querySelector("img") as HTMLImageElement;
+    const src = pic().src;
+    expect(fitting().getAttribute("aria-label")).toBe("Replacement fitting: Original");
+    expect(grid()).toBeNull();
+    pick("Fill");
+    expect(saved()).toContain('data-width="60" data-height="40" data-replacement-fit="fill"');
+    expect(grid()?.querySelectorAll("button")).toHaveLength(9);
+    expect(control(pane, "Align center").getAttribute("aria-pressed")).toBe("true");
+    control<HTMLButtonElement>(pane, "Align bottom right").click();
+    expect(saved()).toContain('data-replacement-align="bottom-right"');
+    expect([pic().src, pic().width, pic().height]).toEqual([src, 60, 40]);
+    enterNumber(pane, "Layer width", "120");
+    pick("Fit");
+    expect(saved()).toContain('data-width="120" data-height="80" data-replacement-fit="fit"');
+    expect(control(pane, "Align bottom right").getAttribute("aria-pressed")).toBe("true");
+    pane.controls?.querySelector<HTMLButtonElement>(".canvas-size-reset")?.click();
+    expect(saved()).toContain('data-width="60" data-height="40" data-replacement-fit="fit"');
+    pick("Tile");
+    expect(grid()).toBeTruthy();
+    pick("Stretch");
+    expect(grid()).toBeNull();
+    expect(saved()).not.toContain("data-replacement-align");
+    pane.keyEdit("undo");
+    expect(fitting().getAttribute("aria-label")).toBe("Replacement fitting: Tile");
+    expect(control(pane, "Align bottom right").getAttribute("aria-pressed")).toBe("true");
+    pick("Original");
+    expect(grid()).toBeNull();
+    expect(saved()).not.toContain("data-replacement-");
   });
 
   it("draws a width stepped with an arrow, the height kept in proportion, and keeps focus on Enter", async () => {
@@ -3434,6 +3473,13 @@ describe("a locked layer", () => {
     lock?.click();
     expect(setUp.saved()).not.toContain("data-lock");
     expect(rowNamed(setUp, "Over").querySelector(".canvas-layer-lock")).toBeNull();
+  });
+
+  it("disables the replacement picker and all nine anchors on a locked image", async () => {
+    const { pane } = await opened([{ ...OVER, locked: true, replacementFit: "fill" }]);
+    pressRow(pane, 0);
+    expect(picker(pane, "Replacement fitting").disabled).toBe(true);
+    expect(pane.controls?.querySelectorAll('[aria-label="Replacement alignment"] button:disabled')).toHaveLength(9);
   });
 
   it("lets a click or a drag on the stage through to the layer beneath, and shows no handles", async () => {

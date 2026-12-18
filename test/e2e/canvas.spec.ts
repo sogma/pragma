@@ -1351,6 +1351,26 @@ test("sets a blend mode and wraps a layer in a group from the Controls tab", asy
   expectNear(await asPng(request, canvasPath), DRAWN, "the PNG, isolated");
 });
 
+test("sets fitting for a Flow replacement without moving or cropping the linked image", async ({ page, request }) => {
+  const { root, canvasPath } = await made(request);
+  await page.goto("/");
+  await noteTabs(page);
+  await inEditor(page, canvasPath);
+  await controlsTab(page);
+  await page.getByRole("button", { name: "Replacement fitting: Original" }).click();
+  await page.getByRole("menuitemradio", { name: "Fill", exact: true }).click();
+  const grid = page.getByRole("group", { name: "Replacement alignment" });
+  await expect(grid).toBeInViewport({ ratio: 1 });
+  await expect(grid.getByRole("button", { name: "Align center" })).toHaveAttribute("aria-pressed", "true");
+  await grid.getByRole("button", { name: "Align top right" }).click();
+  await expect
+    .poll(fileText(root, canvasPath))
+    .toContain('data-width="10" data-height="10" data-replacement-fit="fill" data-replacement-align="top-right"');
+  expectNear(await sample(await page.locator(".editor-canvas .canvas-box").screenshot()), DRAWN, "the editor");
+  expectNear(await asPng(request, canvasPath), DRAWN, "the PNG");
+  expectNear(await fromDisk(page, path.join(root, ...canvasPath.split("/"))), DRAWN, "the file from disk");
+});
+
 test("scales a layer from a corner handle and its Size fields, and the editor, the file from disk and the PNG agree", async ({
   page,
   request,

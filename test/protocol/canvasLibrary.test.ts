@@ -40,6 +40,31 @@ const assets = () => ({
 const photo = { id: "photo", name: "Photo" };
 
 describe("a host preparing a canvas", () => {
+  it("uses the saved frame only for a wired image and never needs the original to fit it", async () => {
+    const source = canvas({ ...image, replacementFit: "fill", replacementAlign: "bottom" });
+    const host = assets();
+    const png = { mediaType: "image/png" as const, data: "AAAA" };
+    const run = prepareCanvas(source, path, [{ ...photo, image: png }]);
+    expect(canvasSources(run).images).toEqual([]);
+    const stack = await compileCanvas(run, host);
+    expect(stack.layers[0]).toMatchObject({
+      x: 10,
+      y: 20,
+      rotation: 30,
+      width: undefined,
+      height: undefined,
+      frame: { width: 80, height: 75, fit: "fill", anchor: [0.5, 1] },
+    });
+    expect(host.image).not.toHaveBeenCalled();
+    host.image.mockResolvedValue({ mediaType: png.mediaType, data: new Uint8Array() });
+    const original = await compileCanvas(prepareCanvas(source, path), host);
+    expect(original.layers[0]).toMatchObject({ width: 80, height: 75, frame: undefined });
+    const oversized = canvas({ ...image, width: 50000, height: 50000, replacementFit: "tile" });
+    await expect(compileCanvas(prepareCanvas(oversized, path, [{ ...photo, image: png }]), host)).rejects.toThrow(
+      /too large/,
+    );
+  });
+
   it("keeps a wired image's adjustments, effects and placement but leaves its original file out of the reads", async () => {
     const source = canvas({
       kind: "group",

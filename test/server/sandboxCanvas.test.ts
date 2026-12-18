@@ -270,6 +270,32 @@ describe("a Load Canvas's picture with layers replaced", () => {
       "art/poster.canvas.html",
     );
 
+  it("fits a wired picture to the bottom of the saved frame without a grant for the linked file", async () => {
+    const html = newCanvasHtml(
+      {
+        width: 6,
+        height: 6,
+        layers: [
+          { ...SUN, x: 1, y: 1, width: 4, height: 4, opacity: 1, replacementFit: "fit", replacementAlign: "bottom" },
+        ],
+      },
+      "art/poster.canvas.html",
+    );
+    await put(space, "art/poster.canvas.html", html);
+    const flow = await granted([CANVAS]);
+    const { Sun } = await idsOf("art/poster.canvas.html");
+    const image = { mediaType: "image/png", data: (await solid("#00ff00", 8, 4)).toString("base64") };
+    const result = await performSandboxCanvasPicture(space, flow, POSTER, [{ id: Sun, name: "Sun", image }]);
+    const raw = await pixels(result);
+    for (let y = 0; y < 6; y++) {
+      for (let x = 0; x < 6; x++) {
+        const inside = x >= 1 && x < 5 && y >= 3 && y < 5;
+        expect(raw[(y * 6 + x) * 4 + 3]).toBe(inside ? 255 : 0);
+      }
+    }
+    expect(await readFile(path.join(space, "art/poster.canvas.html"), "utf8")).toBe(html);
+  });
+
   it("draws a wired image in its layer's place at its own size, as a copy linking it draws, the file and cache untouched", async () => {
     await put(space, "art/poster.canvas.html", scaled("sun.png"));
     await put(space, "art/green.png", await green());

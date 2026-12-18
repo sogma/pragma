@@ -99,14 +99,16 @@
   padding-top: 2px;
 }
 
-.size-dialog-anchor {
+.size-dialog-anchor,
+.canvas-anchor {
   display: grid;
   flex: none;
   grid-template-columns: repeat(3, 18px);
   gap: 3px;
 }
 
-.size-dialog-anchor-cell {
+.size-dialog-anchor-cell,
+.canvas-anchor-cell {
   width: 18px;
   height: 18px;
   padding: 0;
@@ -116,11 +118,13 @@
   cursor: pointer;
 }
 
-.size-dialog-anchor-cell:hover {
+.size-dialog-anchor-cell:hover,
+.canvas-anchor-cell:hover:not(:disabled) {
   border-color: var(--text-secondary);
 }
 
-.size-dialog-anchor-cell[aria-pressed="true"] {
+.size-dialog-anchor-cell[aria-pressed="true"],
+.canvas-anchor-cell[aria-pressed="true"] {
   border-color: var(--color-accent);
   background: var(--color-accent);
 }

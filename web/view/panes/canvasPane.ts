@@ -37,6 +37,8 @@ import type {
   LayerAdjustments,
   LayerEffects,
   ParsedCanvas,
+  ReplacementAlign,
+  ReplacementFit,
   TextAlign,
 } from "../../../src/protocol/canvasFile.ts";
 import { normalizeRotation, rotatedBox, rotatePoint, rotationOffset } from "../../../src/protocol/canvasTransform.ts";
@@ -190,6 +192,7 @@ type LayerChange = Partial<
     "name" | "src" | "x" | "y" | "width" | "height" | "rotation" | "opacity" | "blend" | "hidden" | "locked"
   >
 > &
+  Partial<Pick<CanvasImageLayer, "replacementFit" | "replacementAlign">> &
   Partial<
     Pick<CanvasTextLayer, "text" | "font" | "fontFamily" | "size" | "lineHeight" | "tracking" | "color" | "align">
   > &
@@ -2127,7 +2130,9 @@ export function createCanvasPane(
   async function relink(at: LayerPath, target: string): Promise<void> {
     const asked = layerAtPath(layers, at);
     const linked = await linkTo(target);
-    if (linked && asked) changeLater(at, asked, { src: linked.src, ...startingSize(linked.image) });
+    if (!linked || !isImage(asked)) return;
+    const size = asked.replacementFit ? await measure(linked.image) : startingSize(linked.image);
+    if (size) changeLater(at, asked, { src: linked.src, ...size });
   }
 
   // A box across the middle of the canvas, its text selected to type over.
@@ -2995,13 +3000,67 @@ export function createCanvasPane(
     const row = el("div", "canvas-place-fields");
     row.append(x.element, y.element, width.element, lockButton, height.element);
     const image = imageOf(layer);
-    const own = image && startingSize(image);
+    const own = layer.replacementFit ? ownSize(layer) : image && startingSize(image);
     const reset = el("button", "btn canvas-size-reset", "Reset");
     reset.type = "button";
     reset.dataset.tooltip = "Draw it at its image's own size";
     reset.disabled = !own || disabled || (layer.width === own.width && layer.height === own.height);
     reset.addEventListener("click", () => own && changeLayer(at, own));
     return [row, reset];
+  }
+
+  function replacementFields(at: LayerPath, layer: CanvasImageLayer, format: CanvasFormat): HTMLElement {
+    const section = el("div", "canvas-replacement");
+    const size = sizeOf(layer);
+    const button = pickerButton();
+    button.disabled = !canEditLayer(at) || !size;
+    button.dataset.tooltip = "How Load Canvas draws a wired image in this layer";
+    const choices = ["original", ...format.REPLACEMENT_FITS].map((value) => ({
+      value,
+      label: value[0].toUpperCase() + value.slice(1),
+    }));
+    const picker = wireChoicePicker(button, choices, {
+      role: "Replacement fitting",
+      contextMenu: deps.contextMenu,
+      pick(value) {
+        if (!size) return;
+        // A Flow never opens the replaced file. Record the frame even if
+        // the editor learned its size from the linked image.
+        const fit = value === "original" ? undefined : (value as ReplacementFit);
+        changeLater(at, layer, {
+          ...(fit ? size : {}),
+          replacementFit: fit,
+          replacementAlign: fit && fit !== "stretch" ? layer.replacementAlign : undefined,
+        });
+        const current = settingsBody.querySelector<HTMLElement>(".canvas-replacement");
+        current?.querySelector<HTMLButtonElement>(".picker")?.focus({ preventScroll: true });
+        current?.scrollIntoView?.({ block: "nearest" });
+      },
+    });
+    picker.show(layer.replacementFit ?? "original");
+    section.append(el("span", "canvas-replacement-heading", "Flow replacement"), field("Fitting", button));
+    if (!layer.replacementFit || layer.replacementFit === "stretch") return section;
+    const grid = el("div", "canvas-anchor");
+    grid.setAttribute("role", "group");
+    grid.setAttribute("aria-label", "Replacement alignment");
+    for (const align of Object.keys(format.REPLACEMENT_ANCHORS) as ReplacementAlign[]) {
+      const cell = el("button", "canvas-anchor-cell");
+      cell.type = "button";
+      cell.disabled = button.disabled;
+      const label = `Align ${align.replace("-", " ")}`;
+      cell.setAttribute("aria-label", label);
+      cell.dataset.tooltip = label;
+      cell.setAttribute("aria-pressed", String(align === (layer.replacementAlign ?? "center")));
+      cell.addEventListener("click", () => {
+        changeLayer(at, { replacementAlign: align === "center" ? undefined : align });
+        settingsBody
+          .querySelector<HTMLButtonElement>('.canvas-anchor-cell[aria-pressed="true"]')
+          ?.focus({ preventScroll: true });
+      });
+      grid.append(cell);
+    }
+    section.append(grid);
+    return section;
   }
 
   let rotationField: ReturnType<typeof createNumberBox> | undefined;
@@ -3994,6 +4053,8 @@ export function createCanvasPane(
       drawLook({ at }, layer);
       return;
     }
+    if (!format) return;
+    const replacement = replacementFields(at, layer, format);
     const image = imageOf(layer);
     if (!image) {
       const warning = el("div", "inline-warning", `${layer.src} isn't in the space. The canvas draws without it.`);
@@ -4004,7 +4065,7 @@ export function createCanvasPane(
         if (!path) return;
         deps.pickImage(button, "Choose the image to link", dirnameOf(path), (target) => void relink(at, target));
       });
-      settingsBody.replaceChildren(warning, button);
+      settingsBody.replaceChildren(warning, button, replacement);
       return;
     }
     const linked = el("button", "canvas-linked");
@@ -4017,6 +4078,7 @@ export function createCanvasPane(
       ...placeFields(at, layer),
       field("Rotation", rotation.element),
       field("Linked", linked),
+      replacement,
     );
   }
 
