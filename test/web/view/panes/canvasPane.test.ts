@@ -3332,9 +3332,9 @@ describe("a layer's menu", () => {
   const WARM: CanvasAdjustmentLayer = { kind: "adjustment", name: "Warm", filter: "sepia", amount: 50, opacity: 1 };
   const GONE = layer({ name: "Gone", src: "art/gone.png" });
   const THINGS: CanvasGroup = { kind: "group", name: "Things", opacity: 1, isolation: "pass-through", layers: [] };
-  const OWN = { own: ["Rename…", "Duplicate", "Lock", "Add Adjustment", "Add Effect"], after: ["Delete"] };
+  const OWN = { own: ["Rename…", "Color…", "Duplicate", "Lock", "Add Adjustment", "Add Effect"], after: ["Delete"] };
   // An adjustment layer takes no adjustments or effects of its own.
-  const ADJUSTMENT_OWN = { own: ["Rename…", "Duplicate", "Lock"], after: ["Delete"] };
+  const ADJUSTMENT_OWN = { own: ["Rename…", "Color…", "Duplicate", "Lock"], after: ["Delete"] };
   type SetUp = ReturnType<typeof setup>;
   interface Row {
     label: string;
@@ -3615,7 +3615,7 @@ describe("a locked layer", () => {
     expect(pane.canKeyEdit("delete")).toBe(false);
     pane.keyEdit("delete");
     const menu = menuOf(setUp, "Over");
-    expect(menu.map((item) => item.label)).toEqual(["Rename…", "Duplicate", "Unlock", "Delete"]);
+    expect(menu.map((item) => item.label)).toEqual(["Rename…", "Color…", "Duplicate", "Unlock", "Delete"]);
     expect(menu.find((item) => item.label === "Delete")?.disabled?.()).toBe(true);
     expect(saved()).toBeUndefined();
 
@@ -3649,6 +3649,81 @@ describe("a locked layer", () => {
     expect(selectedRow(setUp)).toBe("Over");
     expect(setUp.pane.controls?.querySelector<HTMLInputElement>('input[aria-label="X"]')?.disabled).toBe(true);
     expect(setUp.pane.canKeyEdit("delete")).toBe(false);
+  });
+});
+
+describe("a layer's label color", () => {
+  const OVER = layer({ name: "Over", src: "art/top.png", width: 40, height: 40 });
+  const BENEATH = layer({ name: "Beneath", src: "art/under.png", x: 20, y: 20, width: 40, height: 40 });
+  type SetUp = ReturnType<typeof setup>;
+
+  async function opened(layers: CanvasLayer[]): Promise<SetUp> {
+    const setUp = setup(newCanvasHtml({ width: 100, height: 80, layers }, PATH), BOTH);
+    await setUp.open();
+    return setUp;
+  }
+  const eyeOf = ({ pane }: SetUp, name: string) => {
+    const row = [...(pane.controls?.querySelectorAll<HTMLElement>(".canvas-layer-row") ?? [])].find(
+      (each) => each.querySelector(".canvas-layer-name")?.textContent === name,
+    );
+    const eye = row?.querySelector<HTMLButtonElement>(".canvas-layer-eye");
+    if (!eye) throw new Error(`no row ${name}`);
+    return eye;
+  };
+  const pickColor = (setUp: SetUp, name: string) => {
+    setUp.deps.contextMenu.open.mockClear();
+    eyeOf(setUp, name)
+      .closest(".canvas-layer-row")
+      ?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    const options = setUp.deps.contextMenu.open.mock.calls.at(-1)?.[0];
+    const row = options?.items.find((item: { label: string }) => item.label === "Color…");
+    if (!row) throw new Error(`no Color… on ${name}`);
+    row.run();
+  };
+  const swatch = (label: string) =>
+    document.querySelector<HTMLButtonElement>(`.color-picker-swatch[aria-label="${label}"]`)?.click();
+
+  it("colors a layer from its menu, filling its eye alone, and takes it away with No color", async () => {
+    const setUp = await opened([OVER, BENEATH]);
+    pickColor(setUp, "Over");
+    swatch("Blue");
+    expect(setUp.saved()).toMatch(/data-name="Over"[^>]*data-label-color="#0189d2"/);
+    const eye = eyeOf(setUp, "Over");
+    expect(eye.classList.contains("labeled")).toBe(true);
+    expect(eye.style.getPropertyValue("--label-color")).toBe("#0189d2");
+    expect(eye.style.getPropertyValue("--label-ink")).not.toBe("");
+    expect(eyeOf(setUp, "Beneath").classList.contains("labeled")).toBe(false);
+    expect(document.activeElement).toBe(eye);
+
+    pickColor(setUp, "Over");
+    swatch("No color");
+    expect(setUp.saved()).not.toContain("data-label-color");
+    expect(eyeOf(setUp, "Over").classList.contains("labeled")).toBe(false);
+  });
+
+  it("fills the eye as a color is typed, saving it once it settles, and Escape puts back the first", async () => {
+    const setUp = await opened([{ ...OVER, labelColor: "#0db14c" }, BENEATH]);
+    const before = setUp.saved();
+    pickColor(setUp, "Over");
+    typeHex("#ff0000");
+    expect(eyeOf(setUp, "Over").style.getPropertyValue("--label-color")).toBe("#ff0000");
+    expect(setUp.saved()).toBe(before);
+    typeHex("#ff0000", true);
+    expect(setUp.saved()).toMatch(/data-label-color="#ff0000"/);
+    escapePicker();
+    expect(setUp.saved()).toMatch(/data-label-color="#0db14c"/);
+
+    pickColor(setUp, "Over");
+    typeHex("#0000ff");
+    escapePicker();
+    expect(eyeOf(setUp, "Over").style.getPropertyValue("--label-color")).toBe("#0db14c");
+  });
+
+  it("colors a locked layer, whose lock it keeps", async () => {
+    const setUp = await opened([{ ...OVER, locked: true }, BENEATH]);
+    pickColor(setUp, "Over");
+    swatch("Yellow");
+    expect(setUp.saved()).toMatch(/data-name="Over"[^>]*data-lock="locked" data-label-color="#ecb72b"/);
   });
 });
 

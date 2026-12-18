@@ -497,7 +497,7 @@ test("renames, duplicates and deletes a layer from its row's menu", async ({ pag
 
   const layerMenu = page.getByRole("menu", { name: "Layer" });
   await rows.first().click({ button: "right" });
-  await expect(layerMenu.getByRole("menuitem")).toHaveText(["Rename…", "Duplicate", "Lock", "Delete"]);
+  await expect(layerMenu.getByRole("menuitem")).toHaveText(["Rename…", "Color…", "Duplicate", "Lock", "Delete"]);
   await menu("Rename…").click();
   const field = page.locator("#inspector-controls .canvas-layer-rename");
   await expect(field).toBeFocused();

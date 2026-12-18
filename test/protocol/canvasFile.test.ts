@@ -2063,6 +2063,67 @@ describe("a layer's lock", () => {
   });
 });
 
+describe("a layer's label color", () => {
+  const WARM: CanvasAdjustmentLayer = { kind: "adjustment", name: "Warm", filter: "sepia", amount: 50, opacity: 1 };
+  const LIGHT: CanvasGroup = { kind: "group", name: "Light", opacity: 1, isolation: "isolate", layers: [BOTTLE] };
+
+  it("writes a new layer of each kind with its label color, which reads back as written", () => {
+    const canvas = made([
+      { ...TITLE, labelColor: "#ecb72b" },
+      { ...WARM, labelColor: "#0189d2" },
+      { ...LIGHT, labelColor: "#0db14c" },
+      { ...BEACH, labelColor: "#f0353b" },
+    ]);
+    expect(canvas.readOnly).toBeUndefined();
+    expect(canvas.html.match(/data-label-color="#[0-9a-f]{6}"/g)).toHaveLength(4);
+    const labeled = everyLayer(canvas.layers).flatMap((layer) =>
+      layer.labelColor ? [layer.name, layer.labelColor] : [],
+    );
+    expect(labeled).toEqual(["Title", "#ecb72b", "Warm", "#0189d2", "Light", "#0db14c", "Background", "#f0353b"]);
+  });
+
+  it("reads capitals as lowercase, keeps them on a save that leaves the color alone, and refuses a non-color", () => {
+    const html = made([BOTTLE, BEACH]).html.replace(
+      'data-name="Bottle"',
+      'data-name="Bottle" data-label-color="#ECB72B"',
+    );
+    const canvas = parseCanvasFile(html) as ParsedCanvas;
+    expect(canvas.readOnly).toBeUndefined();
+    expect(canvas.layers[0].labelColor).toBe("#ecb72b");
+    const rename = (layer: CanvasLayer) => (layer.name === "Bottle" ? { ...layer, name: "Flask" } : layer);
+    const renamed = writeCanvas(canvas, { ...canvas, layers: canvas.layers.map(rename) }, PATH);
+    expect(renamed).toContain('data-name="Flask" data-label-color="#ECB72B"');
+
+    const page = (li: string) =>
+      `<html data-format="canvas"><body><ol data-role="layers" data-width="10" data-height="10">${li}</ol></body></html>`;
+    for (const li of [
+      '<li data-src="a.png" data-label-color="red"></li>',
+      '<li data-kind="text" data-size="12" data-label-color="red">Hi</li>',
+      '<li data-kind="adjustment" data-filter="invert(1)" data-label-color="red"></li>',
+      '<li data-kind="group" data-label-color="red"><ol></ol></li>',
+    ]) {
+      expect(parseCanvasFile(page(li))?.readOnly).toMatch(/sets data-label-color to "red", which this version/);
+    }
+  });
+
+  it("marks a layer with data-label-color alone, its style untouched, and clears it by taking it away", () => {
+    const html = made([BOTTLE, BEACH]).html;
+    const canvas = parseCanvasFile(html) as ParsedCanvas;
+    const mark = (layer: CanvasLayer) => (layer.name === "Background" ? { ...layer, labelColor: "#0189d2" } : layer);
+    const marked = writeCanvas(canvas, { ...canvas, layers: canvas.layers.map(mark) }, PATH);
+    expect(lineDiff(html, marked)).toEqual([
+      [
+        `    <li data-name="Background" data-src="generated/beach-04.png" style="left: 0px; top: 0px; z-index: 1"><img src="generated/beach-04.png" alt=""></li>`,
+        `    <li data-name="Background" data-src="generated/beach-04.png" data-label-color="#0189d2" style="left: 0px; top: 0px; z-index: 1"><img src="generated/beach-04.png" alt=""></li>`,
+      ],
+    ]);
+    const read = parseCanvasFile(marked) as ParsedCanvas;
+    expect(read.layers[1].labelColor).toBe("#0189d2");
+    const clear = (layer: CanvasLayer) => ({ ...layer, labelColor: undefined });
+    expect(writeCanvas(read, { ...read, layers: read.layers.map(clear) }, PATH)).toBe(html);
+  });
+});
+
 describe("a canvas's metadata", () => {
   const DESCRIPTION = { key: "description", values: ["Summer poster"] };
 

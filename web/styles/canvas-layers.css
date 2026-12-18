@@ -315,6 +315,14 @@
   color: var(--text-primary);
 }
 
+/* A layer's label color fills its eye. The ink the pane picks for that
+   fill outranks every state's above, hover and hidden included: a muted
+   grey would vanish on a strong color. */
+.canvas-layer-row .canvas-layer-eye.labeled {
+  background: var(--label-color);
+  color: var(--label-ink);
+}
+
 .canvas-layer-drop {
   position: absolute;
   left: calc(12px + var(--indent, 0px));

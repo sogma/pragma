@@ -34,6 +34,8 @@ export interface ColorPickerOptions {
    * no pick replaced, as the popover closes. */
   onPreview?: (value: string) => void;
   onPreviewEnd?: () => void;
+  /** Hears every way the popover closes, after `onPreviewEnd`. */
+  onClose?: () => void;
 }
 
 interface Preset {
@@ -79,6 +81,7 @@ export function openColorPicker({
   onPick,
   onPreview,
   onPreviewEnd,
+  onClose,
 }: ColorPickerOptions): void {
   const current = normalizeHexColor(value);
 
@@ -214,7 +217,10 @@ export function openColorPicker({
   });
 
   // --- Mount, focus --------------------------------------------------------
-  const flyout = openFlyout(anchor, popover, endPreview);
+  const flyout = openFlyout(anchor, popover, () => {
+    endPreview();
+    onClose?.();
+  });
   custom.redraw();
   const selected = swatches.find((swatch) => swatch.getAttribute("aria-pressed") === "true");
   (selected ?? swatches[0]).focus();

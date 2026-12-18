@@ -112,6 +112,8 @@ import {
   createCanvasToolColumn,
   TOGGLE_TOOLS,
 } from "../../lib/canvasTools.ts";
+import { readableTextColor } from "../../lib/color.ts";
+import { openColorPicker } from "../../lib/colorPicker.ts";
 import { type ContextView, createViewBinding } from "../../lib/contextView.ts";
 import { appendMetaRow, createInspectorSection, el, formatDimensions, iconButton, takesTyping } from "../../lib/dom.ts";
 import { moveDotGrid } from "../../lib/dotGrid.ts";
@@ -199,7 +201,18 @@ const SIDES = [
 type LayerChange = Partial<
   Pick<
     CanvasImageLayer,
-    "name" | "src" | "x" | "y" | "width" | "height" | "rotation" | "opacity" | "blend" | "hidden" | "locked"
+    | "name"
+    | "src"
+    | "x"
+    | "y"
+    | "width"
+    | "height"
+    | "rotation"
+    | "opacity"
+    | "blend"
+    | "hidden"
+    | "locked"
+    | "labelColor"
   >
 > &
   Partial<Pick<CanvasImageLayer, "replacementFit" | "replacementAlign" | "scaleX" | "scaleY" | "scaleCanvas">> &
@@ -218,7 +231,7 @@ type LayerChange = Partial<
   };
 
 // What a locked layer still takes a change to.
-const LOCK_FREE = new Set<string>(["name", "hidden", "locked"]);
+const LOCK_FREE = new Set<string>(["name", "hidden", "locked", "labelColor"]);
 
 // The selected layer a handle drags, its element on the stage, the size it
 // is drawn at, and its place in the stack.
@@ -1352,7 +1365,7 @@ export function createCanvasPane(
   }
 
   // Whether the layer at `at` takes changes besides its name, visibility,
-  // lock and place: the settings show a locked one read-only.
+  // lock, label color and place: the settings show a locked one read-only.
   function canEditLayer(at: LayerPath | undefined): boolean {
     return canEdit() && at !== undefined && !lockedAt(at);
   }
@@ -2233,8 +2246,8 @@ export function createCanvasPane(
     select(moved.at);
   }
 
-  // A locked layer takes a change to its name, visibility or lock alone,
-  // whichever control asks for more.
+  // A locked layer takes a change to its name, visibility, lock or label
+  // color alone, whichever control asks for more.
   function changeLayer(at: LayerPath, change: LayerChange): void {
     const layer = layerAtPath(layers, at);
     if (!layer || (lockedAt(at) && Object.keys(change).some((key) => !LOCK_FREE.has(key)))) return;
@@ -2774,7 +2787,54 @@ export function createCanvasPane(
     eye.append(el("span", "canvas-layer-eye-glyph"));
     eye.disabled = !canEdit();
     eye.addEventListener("click", () => changeLayer(at, { hidden: !layer.hidden }));
+    paintLabel(eye, layer.labelColor);
     return eye;
+  }
+
+  // A layer's label color fills its eye, the eye drawn in the ink that
+  // reads on it.
+  function paintLabel(eye: HTMLElement | undefined, color: string | undefined): void {
+    if (!eye) return;
+    eye.classList.toggle("labeled", Boolean(color));
+    if (color) {
+      eye.style.setProperty("--label-color", color);
+      eye.style.setProperty("--label-ink", readableTextColor(color));
+    } else {
+      eye.style.removeProperty("--label-color");
+      eye.style.removeProperty("--label-ink");
+    }
+  }
+
+  const eyeAt = (at: LayerPath) =>
+    list.querySelector<HTMLElement>(`.canvas-layer-row[data-path="${pathKey(at)}"] .canvas-layer-eye`) ?? undefined;
+
+  // Asked from the stage, it shows the Controls tab first, as a rename does.
+  //
+  // Each pick redraws the list, leaving the picker on an eye no longer on
+  // the page: a preview finds the row's eye anew, and closing hands focus
+  // to it, since with focus on the page Undo wouldn't reach the canvas.
+  function pickLabelColor(at: LayerPath): void {
+    group.showControls();
+    let asked = layerAtPath(layers, at);
+    const eye = eyeAt(at);
+    if (!asked || !eye) return;
+    openColorPicker({
+      anchor: eye,
+      value: asked.labelColor ?? "",
+      onPick: (hex) => {
+        const now = layerAtPath(layers, at);
+        if (!asked || !now || !sameLayer(now, asked)) return;
+        changeLayer(at, { labelColor: hex || undefined });
+        asked = layerAtPath(layers, at);
+      },
+      onPreview: (hex) => paintLabel(eyeAt(at), hex),
+      onPreviewEnd: () => paintLabel(eyeAt(at), layerAtPath(layers, at)?.labelColor),
+      onClose: () => {
+        const focused = document.activeElement;
+        if (focused && focused !== document.body && focused.isConnected) return;
+        (eyeAt(at) ?? list).focus({ preventScroll: true });
+      },
+    });
   }
 
   // A locked layer's row shows its lock, a click away from unlocked.
@@ -3079,6 +3139,7 @@ export function createCanvasPane(
       items: editable
         ? [
             { label: "Rename…", glyph: "var(--icon-text-cursor)", group: "name", run: () => renameShown(at) },
+            { label: "Color…", glyph: "var(--icon-droplet)", group: "name", run: () => pickLabelColor(at) },
             { label: "Duplicate", glyph: "var(--icon-copy-plus)", group: "layer", run: () => duplicateLayer(at) },
             {
               label: layer.locked ? "Unlock" : "Lock",

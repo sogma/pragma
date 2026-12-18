@@ -216,6 +216,26 @@ describe("the color picker's custom section", () => {
     expect(popover()).toBeNull();
   });
 
+  it("tells its opener each way it closes, after the pick or the preview it ends", () => {
+    const heard: string[] = [];
+    const options = {
+      anchor: opener(),
+      value: "#2f8f83",
+      onPick: (value: string) => heard.push(`pick ${value}`),
+      onPreview: () => {},
+      onPreviewEnd: () => heard.push("preview end"),
+      onClose: () => heard.push("close"),
+    };
+    openColorPicker(options);
+    document.querySelector<HTMLButtonElement>('.color-picker-swatch[aria-label="Red"]')?.click();
+    expect(heard).toEqual([`pick ${LOGO_COLORS.red}`, "close"]);
+    heard.length = 0;
+    openColorPicker(options);
+    type(hex(), "#123456");
+    press(hex(), "Escape");
+    expect(heard).toEqual(["preview end", "close"]);
+  });
+
   it("goes back to the color it opened with from Before, none included", () => {
     const onPick = vi.fn();
     openColorPicker({ anchor: opener(), value: "", onPick });

@@ -51,9 +51,12 @@ interface LayerFields {
   blend?: BlendMode;
   /** Drawn as nothing, its other fields kept. */
   hidden?: boolean;
-  /** Held as it is: an editor changes only its name, visibility, lock and
-   * place among the layers. A locked group holds its layers too. */
+  /** Held as it is: an editor changes only its name, visibility, lock,
+   * label color and place among the layers. A locked group holds its layers
+   * too. */
   locked?: boolean;
+  /** A lowercase `#rrggbb` an editor marks the layer with. It draws nothing. */
+  labelColor?: string;
   /** Which layer of the file as read this one is, so a save patches its
    * element. A new layer has none. */
   readonly key?: number;
@@ -372,6 +375,7 @@ const LAYER_ATTRIBUTES = new Set([
   "data-opacity",
   "data-visibility",
   "data-lock",
+  "data-label-color",
   "data-blend",
   "data-stroke",
   "data-inner-glow",
@@ -390,6 +394,7 @@ const TEXT_ATTRIBUTES = new Set([
   "data-opacity",
   "data-visibility",
   "data-lock",
+  "data-label-color",
   "data-blend",
   "data-font",
   "data-font-family",
@@ -411,6 +416,7 @@ const ADJUSTMENT_ATTRIBUTES = new Set([
   "data-opacity",
   "data-visibility",
   "data-lock",
+  "data-label-color",
   "data-blend",
   "data-filter",
   "data-hue-saturation",
@@ -426,6 +432,7 @@ const GROUP_ATTRIBUTES = new Set([
   "data-opacity",
   "data-visibility",
   "data-lock",
+  "data-label-color",
   "data-blend",
   "data-isolation",
   "data-stroke",
@@ -688,6 +695,7 @@ function readLayer(
   const opacity = value(tag, "data-opacity") ?? "1";
   const visibility = value(tag, "data-visibility") ?? "visible";
   const lock = value(tag, "data-lock") ?? "unlocked";
+  const labelColor = value(tag, "data-label-color");
   const blend = value(tag, "data-blend") ?? "normal";
   const isolation = value(tag, "data-isolation") ?? "isolate";
   const width = value(tag, "data-width");
@@ -705,6 +713,7 @@ function readLayer(
     ["data-opacity", opacity, OPACITY],
     ["data-visibility", visibility, VISIBILITY],
     ["data-lock", lock, LOCK],
+    ["data-label-color", labelColor ?? "#000000", COLOR],
     ["data-blend", blend, BLEND],
     ["data-isolation", isolation, ISOLATION],
     ["data-width", width ?? "1", POSITIVE],
@@ -726,6 +735,7 @@ function readLayer(
     ...(blend.trim() === "normal" ? {} : { blend: blend.trim() as BlendMode }),
     ...(visibility.trim() === "hidden" ? { hidden: true } : {}),
     ...(lock.trim() === "locked" ? { locked: true } : {}),
+    ...labelColorField(tag),
     key,
     ...adjustments,
     ...effects,
@@ -795,6 +805,7 @@ function readText(
     "data-opacity": written("data-opacity", "1"),
     "data-visibility": written("data-visibility", "visible"),
     "data-lock": written("data-lock", "unlocked"),
+    "data-label-color": written("data-label-color", "#000000"),
     "data-blend": written("data-blend", "normal"),
     "data-size": written("data-size", String(TEXT_DEFAULTS.size)),
     "data-line-height": written("data-line-height", String(TEXT_DEFAULTS.lineHeight)),
@@ -809,6 +820,7 @@ function readText(
     ["data-opacity", OPACITY],
     ["data-visibility", VISIBILITY],
     ["data-lock", LOCK],
+    ["data-label-color", COLOR],
     ["data-blend", BLEND],
     ["data-size", DECIMAL],
     ["data-line-height", DECIMAL],
@@ -845,6 +857,7 @@ function readText(
     ...(blend === "normal" ? {} : { blend: blend as BlendMode }),
     ...(fields["data-visibility"] === "hidden" ? { hidden: true } : {}),
     ...(fields["data-lock"] === "locked" ? { locked: true } : {}),
+    ...labelColorField(tag),
     key,
     text: read.content,
     x: Number(fields["data-x"]),
@@ -861,6 +874,14 @@ function readText(
     ...adjustments,
     ...effects,
   };
+}
+
+// The model holds the lowercase form, as a text layer's color does, and a
+// save writes the attribute only when that changes: a file written in
+// capitals keeps its bytes. Each reader checks the value first.
+function labelColorField(tag: StartTag): { labelColor?: string } {
+  const written = value(tag, "data-label-color")?.trim();
+  return written ? { labelColor: written.toLowerCase() } : {};
 }
 
 // A layer's stroke and shadow as written, or why the host can't draw them:
@@ -1075,6 +1096,8 @@ function readAdjustment(
   if (!OPACITY.test(opacity) || Number(opacity) > 1) return cant("data-opacity");
   if (!VISIBILITY.test(visibility)) return cant("data-visibility");
   if (!LOCK.test(lock)) return cant("data-lock");
+  const labelColor = value(tag, "data-label-color");
+  if (labelColor !== undefined && !COLOR.test(labelColor.trim())) return cant("data-label-color");
   if (!BLEND.test(blend) || blend === "plus-lighter") return cant("data-blend");
   const written = value(tag, "data-filter");
   const lut = value(tag, "data-lut");
@@ -1094,6 +1117,7 @@ function readAdjustment(
     ...(blend === "normal" ? {} : { blend: blend as BlendMode }),
     ...(visibility === "hidden" ? { hidden: true } : {}),
     ...(lock === "locked" ? { locked: true } : {}),
+    ...labelColorField(tag),
     key,
   };
   if (lut !== undefined) {
@@ -2079,8 +2103,8 @@ function lineIndent(html: string, at: number): string {
   return /^[ \t]*/.exec(html.slice(lineStart, at))?.[0] ?? "";
 }
 
-// What a layer's element says about its drawing and its lock, as `[name,
-// value, changed]` for patchTag: a value at its default is left out.
+// What a layer's element says about its drawing, lock and label color, as
+// `[name, value, changed]` for patchTag: a value at its default is left out.
 function drawingAttributes(layer: CanvasLayer, was: CanvasLayer): [string, string | undefined, boolean][] {
   const blend = layer.blend ?? "normal";
   return [
@@ -2089,6 +2113,7 @@ function drawingAttributes(layer: CanvasLayer, was: CanvasLayer): [string, strin
     ["data-blend", blend === "normal" ? undefined : blend, blend !== (was.blend ?? "normal")],
     ["data-visibility", layer.hidden ? "hidden" : undefined, Boolean(layer.hidden) !== Boolean(was.hidden)],
     ["data-lock", layer.locked ? "locked" : undefined, Boolean(layer.locked) !== Boolean(was.locked)],
+    ["data-label-color", layer.labelColor, layer.labelColor !== was.labelColor],
   ];
 }
 
@@ -2440,6 +2465,7 @@ function newLayerHtml(
   if (layer.kind === "group" && layer.isolation !== "isolate") attributes.push(["data-isolation", layer.isolation]);
   if (layer.hidden) attributes.push(["data-visibility", "hidden"]);
   if (layer.locked) attributes.push(["data-lock", "locked"]);
+  if (layer.labelColor) attributes.push(["data-label-color", layer.labelColor]);
   attributes.push(...newEffectAttributes(layer));
   if (layer.kind !== "group") {
     const drawn = imageDrawing(layer, context.size);
@@ -2470,6 +2496,7 @@ function newAdjustmentHtml(layer: CanvasAdjustmentLayer, { stacks, size, newId }
   ];
   if (layer.hidden) attributes.push(["data-visibility", "hidden"]);
   if (layer.locked) attributes.push(["data-lock", "locked"]);
+  if (layer.labelColor) attributes.push(["data-label-color", layer.labelColor]);
   attributes.push(["style", adjustmentStyle(layer, stacks.get(layer) ?? 1, size.width, size.height)]);
   return `${startTagHtml("li", attributes, indent)}</li>`;
 }
@@ -2488,6 +2515,7 @@ function newTextHtml(layer: CanvasTextLayer, { stacks, newId }: NewLayers, inden
   attributes.push(...drawingPairs(layer));
   if (layer.hidden) attributes.push(["data-visibility", "hidden"]);
   if (layer.locked) attributes.push(["data-lock", "locked"]);
+  if (layer.labelColor) attributes.push(["data-label-color", layer.labelColor]);
   attributes.push(...newEffectAttributes(layer));
   attributes.push(["style", textStyle(layer, stacks.get(layer) ?? 1, fileFontFamily(layer))]);
   return `${startTagHtml("li", attributes, indent)}${escapeText(layer.text)}</li>`;
