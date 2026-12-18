@@ -1091,7 +1091,8 @@ test("samples a layer's own Levels after earlier adjustments, without the backgr
   const rows = await layersTab(page);
   await rows.locator(".canvas-layer-name", { hasText: "Dot" }).click();
   for (const name of ["Invert", "Levels"]) {
-    await page.locator("#inspector-layers .canvas-layers-adjust").click();
+    await rows.locator(".canvas-layer-name", { hasText: "Dot" }).click({ button: "right" });
+    await page.locator(".context-menu .has-submenu", { hasText: "Add Adjustment" }).hover();
     await page.getByRole("menuitem", { name, exact: true }).click();
   }
   const editor = page.locator("#inspector-layers .canvas-levels");

@@ -3390,17 +3390,22 @@ describe("layer effects", () => {
     label: string;
     run(): void;
     disabled?(): boolean;
+    submenu?: Row[];
   }
   const control = <T extends HTMLElement>(pane: Pane, label: string) => {
     const found = pane.layers?.querySelector<T>(`[aria-label="${label}"]`);
     if (!found) throw new Error(`no ${label}`);
     return found;
   };
-  const fxAdd = (pane: Pane) => control<HTMLButtonElement>(pane, "Add an effect");
-  const added = (pane: Pane, deps: { contextMenu: { open: Mock } }): Row[] => {
-    fxAdd(pane).click();
+  // What a right-click on the layer row at `index` offers.
+  const rowMenu = (pane: Pane, deps: { contextMenu: { open: Mock } }, index = 0): Row[] => {
+    pane.layers
+      ?.querySelectorAll(".canvas-layer-row")
+      [index]?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
     return deps.contextMenu.open.mock.calls.at(-1)?.[0].items ?? [];
   };
+  const added = (pane: Pane, deps: { contextMenu: { open: Mock } }): Row[] =>
+    rowMenu(pane, deps).find((item) => item.label === "Add Effect")?.submenu ?? [];
   const add = (pane: Pane, deps: { contextMenu: { open: Mock } }, label: string) =>
     added(pane, deps)
       .find((item) => item.label === label)
@@ -3424,14 +3429,13 @@ describe("layer effects", () => {
   const SHADOW = { angle: 90, distance: 4, blur: 6, color: "#000000", opacity: 0.5 };
   const STROKE = { width: 3, color: "#000000", position: "outside" as const };
 
-  it("adds an effect from the header's fx, one of each, listed under its layer and opened selected", async () => {
+  it("adds an effect from the layer's menu, one of each, listed under its layer and opened selected", async () => {
     const { open, pane, deps, saved, stage } = setup(
       newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH),
       BOTH,
     );
     await open();
     pressRow(pane, 0);
-    expect(fxAdd(pane).disabled).toBe(false);
     expect(listed(pane)).toEqual([]);
     expect(fx(pane)).toBeNull();
     add(pane, deps, "Stroke");
@@ -3614,16 +3618,15 @@ describe("layer effects", () => {
       shadow: SHADOW,
       layers: [TOP],
     };
-    const { open, pane, rows } = setup(
+    const { open, pane, deps, rows } = setup(
       newCanvasHtml({ width: 4, height: 4, layers: [warm, things, UNDER] }, PATH),
       BOTH,
     );
     await open();
-    pressRow(pane, 0);
-    expect(fxAdd(pane).disabled).toBe(true);
-    expect(control<HTMLButtonElement>(pane, "Add an adjustment").disabled).toBe(true);
-    pressRow(pane, 1);
-    expect(fxAdd(pane).disabled).toBe(false);
+    const offered = (index: number) => rowMenu(pane, deps, index).map((item) => item.label);
+    expect(offered(0)).not.toContain("Add Effect");
+    expect(offered(0)).not.toContain("Add Adjustment");
+    expect(offered(1)).toContain("Add Effect");
     expect(listed(pane)).toEqual(["Shadow"]);
     expect(effectRows(pane)[0].getAttribute("aria-level")).toBe("2");
     expect(rows()[1]).toEqual(["Things", "Isolated"]);
@@ -3641,15 +3644,20 @@ describe("a layer's own adjustments", () => {
     group?: string;
     run?(): void;
     disabled?(): boolean;
+    submenu?: Row[];
   }
   const control = <T extends HTMLElement>(pane: Pane, label: string) => {
     const found = pane.layers?.querySelector<T>(`[aria-label="${label}"]`);
     if (!found) throw new Error(`no ${label}`);
     return found;
   };
+  // The first layer's menu's Add Adjustment rows.
   const adjustMenu = (pane: Pane, deps: { contextMenu: { open: Mock } }): Row[] => {
-    control<HTMLButtonElement>(pane, "Add an adjustment").click();
-    return deps.contextMenu.open.mock.calls.at(-1)?.[0].items ?? [];
+    pane.layers
+      ?.querySelector(".canvas-layer-row")
+      ?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    const items: Row[] = deps.contextMenu.open.mock.calls.at(-1)?.[0].items ?? [];
+    return items.find((item) => item.label === "Add Adjustment")?.submenu ?? [];
   };
   const add = (pane: Pane, deps: { contextMenu: { open: Mock } }, label: string) =>
     adjustMenu(pane, deps)
@@ -3690,7 +3698,7 @@ describe("a layer's own adjustments", () => {
   const mark = (pane: Pane) => pane.layers?.querySelector<HTMLButtonElement>(".canvas-layer-row .canvas-layer-fx");
   const SHADOW = { angle: 90, distance: 4, blur: 6, color: "#000000", opacity: 0.5 };
 
-  it("adds one of each look from the header's half circle, last in the layer's list, opened selected", async () => {
+  it("adds one of each look from the layer's menu, last in the layer's list, opened selected", async () => {
     const { open, pane, deps, saved, stage, rows } = setup(
       newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH),
       BOTH,

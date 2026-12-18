@@ -55,44 +55,20 @@
   --segmented-icon: var(--icon-stroke-inside);
 }
 
-/* The header's half circle and fx add an adjustment and an effect to the
-   selected layer. */
-.canvas-layers-adjust {
-  width: 24px;
-  height: 24px;
-  display: grid;
-  place-items: center;
-  padding: 0;
-  color: var(--text-secondary);
-}
-
-.canvas-layers-adjust-glyph {
-  width: 16px;
-  height: 16px;
-  background-color: currentColor;
-  mask: var(--icon-adjustment) center / contain no-repeat;
-}
-
 /* A row's mark folds its layer's lists, before its details, which it
    pushes to the row's end in their place. */
-.canvas-layers-fx,
 .canvas-layer-fx {
   flex: none;
   display: flex;
   align-items: center;
-  width: auto;
-  height: 24px;
-  padding: 0 6px;
-  color: var(--text-secondary);
-  font-style: italic;
-  font-weight: 600;
-}
-
-.canvas-layer-fx {
   gap: 2px;
+  width: auto;
   height: 22px;
   padding: 0 5px 0 3px;
+  color: var(--text-secondary);
   font-size: var(--small-font-size);
+  font-style: italic;
+  font-weight: 600;
 }
 
 .canvas-layer-fx.off {

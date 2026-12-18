@@ -2160,13 +2160,7 @@ export function createCanvasPane(
   const addButton = iconButton("canvas-layers-add", "Add a layer", "Add a layer");
   addButton.setAttribute("aria-haspopup", "menu");
   addButton.append(el("span", "canvas-layers-add-glyph"));
-  const adjustAddButton = iconButton("canvas-layers-adjust", "Add an adjustment", "Add an adjustment");
-  adjustAddButton.setAttribute("aria-haspopup", "menu");
-  adjustAddButton.append(el("span", "canvas-layers-adjust-glyph"));
-  const fxAddButton = iconButton("canvas-layers-fx", "Add an effect", "Add an effect");
-  fxAddButton.setAttribute("aria-haspopup", "menu");
-  fxAddButton.textContent = "fx";
-  head.append(listToggle, adjustAddButton, fxAddButton, addButton);
+  head.append(listToggle, addButton);
   // The selected layer's Blend and Opacity, whatever its kind, open its
   // settings; the fields after them are what its kind has.
   const strip = el("div", "canvas-layer-strip");
@@ -2248,14 +2242,14 @@ export function createCanvasPane(
     layer: CanvasImageLayer | CanvasTextLayer | CanvasGroup;
   }
 
-  // The layer at `at`, the selected one by default, when it takes effects.
-  function effectsTarget(at: LayerPath | undefined = showingCanvas ? undefined : selected): EffectsTarget | undefined {
-    const layer = at && layerAtPath(layers, at);
-    return at && layer && layer.kind !== "adjustment" ? { at, layer } : undefined;
+  // The layer at `at`, when it takes adjustments and effects of its own.
+  function effectsTarget(at: LayerPath): EffectsTarget | undefined {
+    const layer = layerAtPath(layers, at);
+    return layer && layer.kind !== "adjustment" ? { at, layer } : undefined;
   }
 
-  // The looks an adjustment applies, as + › Adjustment and the Adjust
-  // button list them; `taken` dims one the layer already has.
+  // The looks an adjustment applies, as + › Adjustment and a layer's menu
+  // list them; `taken` dims one the layer already has.
   function lookItems(run: (kind: LookKind) => void, taken?: (kind: LookKind) => boolean): MenuItem[] {
     return LOOKS.map(({ filter: kind, label, glyph, group }) => ({
       label,
@@ -2267,8 +2261,7 @@ export function createCanvasPane(
   }
 
   // An adjustment or effect added opens selected, its settings in place of
-  // the layer's. A layer takes one of each, last in its list. The header's
-  // buttons and the layer's menu list the same rows.
+  // the layer's. A layer takes one of each, last in its list.
   function adjustmentRows(target: EffectsTarget): MenuItem[] {
     const has = (kind: LookKind) => target.layer.adjustments?.some((look) => look.filter === kind) ?? false;
     return lookItems((kind) => {
@@ -2293,34 +2286,6 @@ export function createCanvasPane(
       },
     );
   }
-
-  adjustAddButton.addEventListener("click", () => {
-    const target = effectsTarget();
-    if (!target) return;
-    if (deps.contextMenu.isOpen(adjustAddButton)) {
-      deps.contextMenu.close();
-      return;
-    }
-    deps.contextMenu.open({
-      anchor: adjustAddButton,
-      ariaLabel: `Add an adjustment to ${target.layer.name}`,
-      items: adjustmentRows(target),
-    });
-  });
-
-  fxAddButton.addEventListener("click", () => {
-    const target = effectsTarget();
-    if (!target) return;
-    if (deps.contextMenu.isOpen(fxAddButton)) {
-      deps.contextMenu.close();
-      return;
-    }
-    deps.contextMenu.open({
-      anchor: fxAddButton,
-      ariaLabel: `Add an effect to ${target.layer.name}`,
-      items: effectRows(target),
-    });
-  });
 
   // Removing the selected adjustment or effect selects its layer.
   function removePart(): void {
@@ -2669,7 +2634,6 @@ export function createCanvasPane(
     );
     layersPart.toggleAttribute("data-empty", !parsed);
     addButton.disabled = !canEdit();
-    fxAddButton.disabled = adjustAddButton.disabled = !canEdit() || !effectsTarget();
     if (!held) return;
     const row = [...list.querySelectorAll<HTMLElement>(ROWS)].find((each) => rowKey(each) === rowKey(held));
     (row?.querySelector<HTMLElement>(`.${button}`) ?? list).focus({ preventScroll: true });
