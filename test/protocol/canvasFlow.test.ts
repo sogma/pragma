@@ -14,8 +14,13 @@ import {
   type SandboxPort,
 } from "../../src/protocol/flowLibrary.ts";
 
-it("renders a Flow's wired text in the canvas layer's font without changing the saved title", async () => {
+it("renders wired text in the layer's font and passes the saved canvas properties to Get Field", async () => {
   const canvas = parseCanvasFile(`<html data-format="canvas"><body>
+    <dl data-role="metadata">
+      <dt>description</dt><dd>Morning light</dd>
+      <dt>tags</dt><dd>poster</dd>
+      <dt>colors</dt><dd>red</dd><dd>blue</dd>
+    </dl>
     <ol data-role="layers" data-width="320" data-height="180">
       <li data-id="title" data-kind="text" data-name="Title" data-font="display.woff2">Draft</li>
     </ol></body></html>`);
@@ -25,8 +30,12 @@ it("renders a Flow's wired text in the canvas layer's font without changing the 
     nodes: [
       { id: "words", type: "text", position: { x: 0, y: 0 }, config: { text: "Yes!" } },
       { id: "card", type: "loadCanvas", position: { x: 300, y: 0 }, config },
+      { id: "field", type: "getField", position: { x: 600, y: 0 }, config: { field1Key: "description" } },
     ],
-    edges: [{ id: "wire", source: "words", sourcePort: "text", target: "card", targetPort: "title.text" }],
+    edges: [
+      { id: "wire", source: "words", sourcePort: "text", target: "card", targetPort: "title.text" },
+      { id: "props", source: "card", sourcePort: "properties", target: "field", targetPort: "object" },
+    ],
   };
 
   const fonts = [{ data: new Uint8Array([1, 2, 3]) }];
@@ -42,7 +51,7 @@ it("renders a Flow's wired text in the canvas layer's font without changing the 
   const canvasPicture: SandboxPort["canvasPicture"] = async (_kind, _flow, path, replacements) => {
     const prepared = prepareCanvas(canvas, path, replacements);
     const { mediaType, data } = await renderCanvas(prepared, assets, { flatten });
-    return { kind: "image", mediaType, data: btoa(String.fromCharCode(...data)) };
+    return { kind: "image", mediaType, data: btoa(String.fromCharCode(...data)), metadata: canvas.metadata };
   };
 
   const flowPath = "studio.flow.html";
@@ -61,5 +70,10 @@ it("renders a Flow's wired text in the canvas layer's font without changing the 
   expect(result.errors).toEqual(new Map());
   expect(flatten.mock.calls[0][0].layers).toMatchObject([{ kind: "text", text: "Yes!", fonts }]);
   expect(result.outputs.get("card")?.image).toEqual({ type: "image", mediaType: "image/png", data: "iVBORw==" });
+  expect(result.outputs.get("card")?.properties).toEqual({
+    type: "object",
+    value: { description: "Morning light", tags: ["poster"], colors: ["red", "blue"] },
+  });
+  expect(result.outputs.get("field")?.field_1).toEqual({ type: "text", value: "Morning light" });
   expect(canvas.layers).toMatchObject([{ text: "Draft" }]);
 });

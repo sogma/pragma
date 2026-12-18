@@ -982,7 +982,7 @@ const loadImage = withPathInput(
 const loadCanvas: FlowNodeTypeDefinition = {
   type: LOAD_CANVAS_NODE_TYPE,
   label: "Load Canvas",
-  description: "A canvas's flattened picture, its layers replaced for the run.",
+  description: "A canvas's saved properties and flattened picture with layers replaced for the run.",
   category: "Image",
   keywords: ["poster", "layers", "template", "replace", "swap", "compose", "flatten", "picture"],
   version: "1.0",
@@ -990,7 +990,11 @@ const loadCanvas: FlowNodeTypeDefinition = {
   outputs: [],
   portsFrom: (config) => ({
     inputs: canvasPinInputs(config),
-    outputs: [...IMAGE_OUTPUTS, textPort("path", "The canvas's path in the space.")],
+    outputs: [
+      ...IMAGE_OUTPUTS,
+      textPort("path", "The canvas's path in the space."),
+      objectPort("properties", "The canvas's saved properties, or {} when empty."),
+    ],
   }),
   missingPinLabel: goneCanvasPinName,
   configFields: [],

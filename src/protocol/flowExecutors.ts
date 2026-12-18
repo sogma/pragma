@@ -70,6 +70,7 @@ import { type ClassQuery, type ClassQueryResult, classQueryOf } from "./loadClas
 import { splitNoteTitle } from "./markdownTitle.ts";
 import { matchedDocument } from "./matchDocumentsNode.ts";
 import { evaluateMathExpression } from "./mathExpression.ts";
+import { metadataProperties } from "./metadata.ts";
 import { linkPromptMedia } from "./promptImages.ts";
 import { type MentionKind, mentionedPins, REFERENCE_LIMITS, renumberMentions } from "./referenceMentions.ts";
 import { formatRootPath, formatWrittenPath, readWrittenPath, resolveDeclaredPath } from "./relativeReference.ts";
@@ -1335,6 +1336,7 @@ const loadCanvas: NodeExecutor = async (node, inputs, context): Promise<Record<s
     height: { type: "number", value: height },
     aspect_ratio: { type: "text", value: formatAspectRatio(width, height) },
     path: readPath(context, canvasPath),
+    properties: { type: "object", value: metadataProperties(result.metadata) },
   };
 };
 

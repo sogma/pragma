@@ -28,6 +28,8 @@ A note embeds a canvas the way it embeds an image, and shows it as one picture:
 
 A Flow can draw the poster with some of its layers replaced. Open [[retitle-poster.flow.html|Retitle Poster]]: its Load Canvas node has a pin for each image and text layer, named after it. A wire into a pin replaces that layer for the run and never changes the canvas file. Here the New title text takes the place of "Morning light", and Generate Image paints the result again as a watercolor, saving it in `images/`. Choose a **Default image model** in Settings → AI Models, click **Run**, and allow it to read the canvas and use AI when asked. Rename a layer on the canvas and its pin takes the new name, its wire still in place.
 
+To read the poster's saved description, wire Load Canvas's `properties` output to **Get Field** and enter `description` as the field name. Changing the title layer for a run leaves that description intact.
+
 ## Files in this example
 
 - [[writing-prompts.table.html]]: a Table of story starters you can edit.

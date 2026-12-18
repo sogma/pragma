@@ -630,7 +630,8 @@ async function readCanvasPicture(
     const allow = (layer: CanvasLayerRead) => requireLayer(doc, layer, shown, granted);
     const drawn = await drawCanvasFor(spaceRoot, shown, allow, pictures, replacements);
     if (!drawn) throw new SandboxRequestError(400, `"${shown}" isn't a canvas this version of Pragma can read`);
-    return { read: { kind: "image", ...(await imageValue("image/png", drawn.data, shown)) }, layers: drawn.images };
+    const image = await imageValue("image/png", drawn.data, shown);
+    return { read: { kind: "image", ...image, metadata: drawn.metadata }, layers: drawn.images };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new SandboxRequestError(404, noFileAt(shown));
     if (error instanceof UndrawableCanvas) throw new SandboxRequestError(400, `"${shown}": ${error.message}`);

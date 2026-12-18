@@ -428,14 +428,18 @@ It reads a raster image, a PNG, JPEG, GIF, WebP or AVIF, or a [canvas](protocol.
 
 ### `loadCanvas`
 
-**Load Canvas**: a canvas's flattened picture, its layers replaced for the run.
+**Load Canvas**: a canvas's saved properties and flattened picture with layers replaced for the run.
 
 - **Inputs:** one per image or text layer of its canvas, each optional
-- **Outputs:** `image: image`, `name: text`, `width: number`, `height: number`, `aspect_ratio: text`, `path: text`
+- **Outputs:** `image: image`, `name: text`, `width: number`, `height: number`, `aspect_ratio: text`, `path: text`, `properties: object`
 - **Config:** `canvasPath`, `layers`
 - **Capability:** readFile(`canvasPath`)
 
-Flattens the space [canvas](protocol.md#canvases) to a PNG with wired values replacing layer content for this run alone. The file never changes. Its inputs are the canvas's image and text layers with a `data-id`, in groups too, top first, each port's id the layer's id, a dot and what it replaces, `image` or `text` (`l_e284c7d9.image`), so renaming a layer keeps its wires; a layer without an id, or sharing one, has none. An image keeps its own size and the layer's position, rotation, opacity, blend mode, adjustments, effects and visibility. Text keeps every layer setting. The layers are kept in `layers`, each `{ id, name, kind }`, as a host last read the canvas, so a run and an editor type edges without reading it. A host that reads it again records its layers as they are, but keeps one gone from it while a wire names its pin, marked `gone: true`: that pin is missing, shown by its `name`, and fails the run until its wire is disconnected. A wired input whose id names no layer of the canvas, or two, fails the node. It asks for the scopes of all images, fonts and LUTs it uses, skipping only the original image of a wired layer. With no input given a value it reads the canvas as `loadImage` does, and gives `name`, `width`, `height` and `aspect_ratio` as it does.
+Flattens the space [canvas](protocol.md#canvases) to a PNG. Wired values replace layer content for this run alone. The file never changes. `properties` holds the saved [metadata](protocol.md#metadata) by key, or `{}` if empty. A key without a value gives `""`, except `tags`, always a list. With no replacements, the picture, `name`, `width`, `height` and `aspect_ratio` match [Load Image](#loadimage).
+
+Each image or text layer with a unique `data-id` gets a pin, top first, including layers in groups. Its id joins the layer id, a dot and `image` or `text` (`l_e284c7d9.image`), so renaming a layer keeps its wires. An image keeps its own size and the layer's position, rotation, opacity, blend mode, adjustments, effects and visibility. Text keeps every layer setting. The node asks for the scopes of all images, fonts and LUTs it uses, skipping only a replaced image.
+
+`layers` records each `{ id, name, kind }` at the last read so a run and an editor can type edges without reading the canvas. On refresh a missing layer stays while wired, marked `gone: true`. Its pin shows the missing layer's name and fails the run until disconnected. A wired id matching zero or multiple layers fails the node.
 
 ### `loadFolderImage`
 

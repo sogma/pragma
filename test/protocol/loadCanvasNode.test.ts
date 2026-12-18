@@ -82,6 +82,7 @@ describe("a Load Canvas's pins", () => {
       "height",
       "aspect_ratio",
       "path",
+      "properties",
     ]);
   });
 

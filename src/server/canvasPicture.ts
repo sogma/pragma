@@ -48,6 +48,7 @@ import {
   type ImageMediaType,
   imageMediaTypeForPath,
   isLutFile,
+  type MetadataEntry,
 } from "../protocol/types.ts";
 import type { CanvasPictureStore } from "./canvasPictureStore.ts";
 import { imageProcessor, type StackText } from "./imageProcessor.ts";
@@ -251,14 +252,14 @@ export async function drawCanvasFor(
   allow: (layer: CanvasLayerRead) => void | Promise<void>,
   store: CanvasPictureStore,
   replacements: readonly CanvasReplacement[] = [],
-): Promise<{ data: Uint8Array; images: string[] } | undefined> {
+): Promise<{ data: Uint8Array; images: string[]; metadata: MetadataEntry[] } | undefined> {
   const { filePath, rootDir } = resolveHeldPath(spaceRoot, canvasPath, "read");
   const text = await readSpaceFile(spaceRoot, canvasPath);
   const found = await findCanvasInText(spaceRoot, canvasPath, text, replacements);
   if (!found) return undefined;
   for (const layer of canvasLayerReads(spaceRoot, found)) await allow(layer);
   const data = await canvasPicture(found, rootDir, filePath, store);
-  return { data, images: pictureImages(found) };
+  return { data, images: pictureImages(found), metadata: found.canvas.metadata };
 }
 
 /** The rooted paths of the images the found canvas's picture draws, top

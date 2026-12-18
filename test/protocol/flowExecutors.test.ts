@@ -240,8 +240,9 @@ describe("Load Canvas", () => {
     expect(picture).not.toHaveBeenCalled();
   });
 
-  it("reads the canvas as Load Image does with no pin given a value", async () => {
-    await NODE_EXECUTORS.loadCanvas(loadCanvasNode(), {}, withHost());
+  it("reads the saved picture with no pin wired and gives an empty object for a canvas without properties", async () => {
+    const outputs = await NODE_EXECUTORS.loadCanvas(loadCanvasNode(), {}, withHost());
+    expect(outputs.properties).toEqual({ type: "object", value: {} });
     expect(sandboxRead).toHaveBeenCalledWith("flow", "picture.flow.html", "art/poster.canvas.html");
     expect(picture).not.toHaveBeenCalled();
   });

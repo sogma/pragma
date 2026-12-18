@@ -1387,7 +1387,8 @@ export interface ClipFacts {
 // as text — a clip's facts, or any other file's text.
 export type SandboxReadResult =
   | { kind: "table"; columns: TableColumn[]; rows: TableRow[] }
-  | { kind: "image"; mediaType: string; data: string }
+  // A canvas carries the metadata of the revision drawn, even with layer replacements.
+  | { kind: "image"; mediaType: string; data: string; metadata?: MetadataEntry[] }
   | ({ kind: "video" } & ClipFacts)
   | { kind: "audio"; mediaType: string; digest: string }
   | { kind: "text"; content: string };

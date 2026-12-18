@@ -110,11 +110,13 @@ describe("a Flow's read of a canvas", () => {
     expect(problems).toEqual([]);
     expect(reads()).toBe(1);
 
-    await put(space, canvasPath, poster([SKY]));
+    const metadata = [{ key: "description", values: ["Sky"] }];
+    await put(space, canvasPath, poster([SKY], metadata));
     const store = pictures();
     const picture = await read(flow, store);
     expect(reads()).toBe(2);
     if (picture.kind !== "image") throw new Error(`read as ${picture.kind}`);
+    expect(picture.metadata).toEqual(metadata);
     const pixels = await sharp(Buffer.from(picture.data, "base64")).raw().toBuffer();
     expect([...pixels.subarray(0, 3)]).toEqual([0, 0, 255]);
 
@@ -305,9 +307,10 @@ describe("a Load Canvas's picture with layers replaced", () => {
       align: "left",
       opacity: 1,
     });
+    const metadata = [{ key: "title", values: ["A"] }];
     const titled = (said: string) =>
       newCanvasHtml(
-        { width: 8, height: 4, layers: [text(said), { ...SKY, x: 0, y: 0, opacity: 1 }] },
+        { width: 8, height: 4, metadata, layers: [text(said), { ...SKY, x: 0, y: 0, opacity: 1 }] },
         "art/x.canvas.html",
       );
     await put(space, "art/poster.canvas.html", titled("A"));
@@ -317,6 +320,7 @@ describe("a Load Canvas's picture with layers replaced", () => {
     const replaced = await performSandboxCanvasPicture(space, flow, POSTER, [{ id: Title, name: "Title", text: "W" }]);
     const copy = await performSandboxRead(space, flow, "space:art/copy.canvas.html", undefined, pictures());
     const original = await performSandboxRead(space, flow, POSTER, undefined, pictures());
+    expect(replaced).toMatchObject({ metadata });
     expect(await pixels(replaced)).toEqual(await pixels(copy));
     expect(await pixels(replaced)).not.toEqual(await pixels(original));
   });
