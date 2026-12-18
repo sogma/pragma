@@ -1,0 +1,203 @@
+// A canvas's Tools column (web/lib/toolbarColumn.ts): what a press on the
+// stage does. Move picks and drags layers, Marquee and Lasso select an area,
+// Type places text. A tool with more than one shape holds them in a menu,
+// which a click on the tool in use opens, or a right-click on it any time.
+import type { MenuItem } from "../services/menus.ts";
+import type { PickerMenus } from "./picker.ts";
+import {
+  columnButton,
+  columnLine,
+  createToolbarColumn,
+  hideColumn,
+  setColumnGlyph,
+  showColumn,
+} from "./toolbarColumn.ts";
+
+export type CanvasTool = "move" | "marquee" | "lasso" | "type";
+export type MarqueeShape = "rectangle" | "ellipse";
+export type LassoShape = "freehand" | "polygon";
+
+export interface CanvasToolState {
+  tool: CanvasTool;
+  marquee: MarqueeShape;
+  lasso: LassoShape;
+}
+
+interface Shape {
+  id: string;
+  // The menu row's name, and the button's with " tool" after it.
+  name: string;
+  glyph: string;
+}
+
+interface ToolEntry {
+  tool: CanvasTool;
+  command: string;
+  // The command's name, and its key.
+  label: string;
+  key: string;
+  shapes: readonly Shape[];
+  // Where a tool with shapes keeps the one in use.
+  shapeOf?: "marquee" | "lasso";
+  menuLabel?: string;
+}
+
+export const CANVAS_TOOLS: readonly ToolEntry[] = [
+  {
+    tool: "move",
+    command: "canvas.moveTool",
+    label: "Move tool",
+    key: "V",
+    shapes: [{ id: "move", name: "Move", glyph: "move" }],
+  },
+  {
+    tool: "marquee",
+    command: "canvas.marqueeTool",
+    label: "Marquee tool",
+    key: "M",
+    shapeOf: "marquee",
+    menuLabel: "Marquee tools",
+    shapes: [
+      { id: "rectangle", name: "Rectangle marquee", glyph: "marquee" },
+      { id: "ellipse", name: "Ellipse marquee", glyph: "marquee-ellipse" },
+    ],
+  },
+  {
+    tool: "lasso",
+    command: "canvas.lassoTool",
+    label: "Lasso tool",
+    key: "L",
+    shapeOf: "lasso",
+    menuLabel: "Lasso tools",
+    shapes: [
+      { id: "freehand", name: "Lasso", glyph: "lasso" },
+      { id: "polygon", name: "Polygon lasso", glyph: "lasso-polygon" },
+    ],
+  },
+  {
+    tool: "type",
+    command: "canvas.typeTool",
+    label: "Type tool",
+    key: "T",
+    shapes: [{ id: "type", name: "Type", glyph: "type" }],
+  },
+];
+
+export const TOGGLE_TOOLS = "canvas.toggleTools";
+
+export interface CanvasToolColumnDeps {
+  contextMenu: PickerMenus;
+  // A command's chord as a user reads it, for a button's tooltip.
+  shortcutFor(command: string): string | undefined;
+  state(): CanvasToolState;
+  // Picks `tool`, in `shape` for one that has shapes.
+  pick(tool: CanvasTool, shape?: string): void;
+  // Whether the Type tool can place text: the canvas can change.
+  canType(): boolean;
+  // Turns the column off, as ⋮'s Tools does.
+  close(): void;
+}
+
+export interface CanvasToolColumn {
+  readonly element: HTMLElement;
+  show(on: boolean, slide: boolean): void;
+  // Presses the tool in use, in the shape in use.
+  update(): void;
+  dispose(): void;
+}
+
+export function createCanvasToolColumn(deps: CanvasToolColumnDeps): CanvasToolColumn {
+  const element = createToolbarColumn("canvas-tools", "Tools");
+
+  const shapeIn = (entry: ToolEntry): Shape => {
+    const held = entry.shapeOf && deps.state()[entry.shapeOf];
+    return entry.shapes.find((shape) => shape.id === held) ?? entry.shapes[0];
+  };
+
+  function openShapes(entry: ToolEntry, button: HTMLButtonElement): void {
+    if (deps.contextMenu.isOpen(button)) {
+      deps.contextMenu.close();
+      return;
+    }
+    const chord = deps.shortcutFor(entry.command);
+    const items: MenuItem[] = entry.shapes.map((shape) => ({
+      label: shape.name,
+      glyph: `var(--icon-${shape.glyph})`,
+      shortcut: chord,
+      checked: () => deps.state().tool === entry.tool && shapeIn(entry).id === shape.id,
+      run: () => deps.pick(entry.tool, shape.id),
+    }));
+    deps.contextMenu.open({
+      items,
+      anchor: button,
+      beside: true,
+      picker: true,
+      ariaLabel: entry.menuLabel ?? "",
+    });
+  }
+
+  const buttons = CANVAS_TOOLS.map((entry) => {
+    const grouped = entry.shapes.length > 1;
+    const button = columnButton(
+      `canvas-tools-button icon-toggle${grouped ? " toolbar-column-menu" : ""}`,
+      "",
+      entry.shapes[0].glyph,
+    );
+    button.dataset.tool = entry.tool;
+    button.setAttribute("aria-pressed", "false");
+    if (grouped) button.setAttribute("aria-haspopup", "menu");
+    button.addEventListener("click", () => {
+      if (grouped && deps.state().tool === entry.tool) openShapes(entry, button);
+      else deps.pick(entry.tool);
+    });
+    if (grouped) {
+      button.addEventListener("contextmenu", (event) => {
+        event.preventDefault();
+        openShapes(entry, button);
+      });
+    }
+    return { entry, button };
+  });
+
+  // At the column's foot, as the Format column ends.
+  const close = columnButton("canvas-tools-close", "Close", "x");
+  close.addEventListener("click", () => deps.close());
+  element.append(...buttons.map(({ button }) => button), columnLine(), close);
+
+  function update(): void {
+    const { tool } = deps.state();
+    for (const { entry, button } of buttons) {
+      const shape = shapeIn(entry);
+      const label = `${shape.name} tool`;
+      button.setAttribute("aria-label", label);
+      setColumnGlyph(button, shape.glyph);
+      button.setAttribute("aria-pressed", String(tool === entry.tool));
+      if (entry.tool === "type") button.disabled = !deps.canType();
+      const chord = deps.shortcutFor(entry.command);
+      if (chord) button.dataset.tooltip = `${label} (${chord})`;
+      else delete button.dataset.tooltip;
+    }
+    const chord = deps.shortcutFor(TOGGLE_TOOLS);
+    if (chord) close.dataset.tooltip = `Close (${chord})`;
+    else delete close.dataset.tooltip;
+  }
+
+  function show(on: boolean, slide: boolean): void {
+    if (!on) {
+      if (buttons.some(({ button }) => deps.contextMenu.isOpen(button))) deps.contextMenu.close();
+      hideColumn(element, slide);
+      return;
+    }
+    update();
+    showColumn(element, slide);
+  }
+
+  return {
+    element,
+    show,
+    update,
+    dispose() {
+      if (buttons.some(({ button }) => deps.contextMenu.isOpen(button))) deps.contextMenu.close();
+    },
+  };
+}

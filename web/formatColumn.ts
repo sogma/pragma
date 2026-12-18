@@ -7,8 +7,15 @@
 // A drag on its foot brings the tools past the usual ones in below them, and
 // sends them back the same way.
 import type { EditorView } from "@codemirror/view";
-import { must } from "./lib/dom.ts";
 import { wirePanelResize } from "./lib/panelResize.ts";
+import {
+  columnButton,
+  columnLine,
+  createToolbarColumn,
+  hideColumn,
+  setColumnGlyph,
+  showColumn,
+} from "./lib/toolbarColumn.ts";
 import { closeTooltip, showTooltipFor } from "./lib/tooltip.ts";
 import { applyFormat, type FormatAction, type FormatActions } from "./services/formats.ts";
 import type { ContextMenuService, MenuItem } from "./services/menus.ts";
@@ -60,30 +67,6 @@ interface Entry {
 
 const BOTTOM_MARGIN = 16;
 
-function glyphButton(className: string, label: string, glyph: string): HTMLButtonElement {
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = `icon-button ${className}`;
-  button.setAttribute("aria-label", label);
-  // Beside the button: below it, a tooltip would cover the next one.
-  button.dataset.tooltipSide = "left";
-  const icon = document.createElement("span");
-  icon.className = "format-column-glyph";
-  icon.style.setProperty("--format-glyph", `var(--icon-${glyph})`);
-  button.append(icon);
-  // A press leaves focus in the editor, and with it the selection the
-  // button acts on.
-  button.addEventListener("mousedown", (event) => event.preventDefault());
-  return button;
-}
-
-function separator(): HTMLElement {
-  const line = document.createElement("span");
-  line.className = "format-column-line";
-  line.setAttribute("aria-hidden", "true");
-  return line;
-}
-
 function menuRow(
   label: string,
   glyph: string,
@@ -105,12 +88,7 @@ function menuRow(
 }
 
 export function createFormatColumn(deps: FormatColumnDeps): FormatColumn {
-  const element = document.createElement("div");
-  element.className = "floating-toolbar format-column";
-  element.setAttribute("role", "toolbar");
-  element.setAttribute("aria-label", "Format");
-  element.setAttribute("aria-orientation", "vertical");
-  element.hidden = true;
+  const element = createToolbarColumn("format-column", "Format");
 
   let target: { view: EditorView; actions: FormatActions } | undefined;
   let drawn: FormatActions | undefined;
@@ -154,7 +132,7 @@ export function createFormatColumn(deps: FormatColumnDeps): FormatColumn {
   });
 
   function actionEntry(action: FormatAction): Entry {
-    const button = glyphButton("format-column-button", action.label, action.glyph);
+    const button = columnButton("format-column-button", action.label, action.glyph);
     if (action.isOn) {
       button.classList.add("icon-toggle");
       button.setAttribute("aria-pressed", "false");
@@ -173,7 +151,7 @@ export function createFormatColumn(deps: FormatColumnDeps): FormatColumn {
 
   // Its glyph is the format's, set as each format's tools are drawn.
   let sourceGlyph = "source-mode";
-  const sourceButton = glyphButton("format-column-button icon-toggle", "Source mode", sourceGlyph);
+  const sourceButton = columnButton("format-column-button icon-toggle", "Source mode", sourceGlyph);
   sourceButton.setAttribute("aria-pressed", "false");
   sourceButton.addEventListener("click", () => deps.sourceMode.toggle());
   const source: Entry = {
@@ -186,8 +164,7 @@ export function createFormatColumn(deps: FormatColumnDeps): FormatColumn {
   };
 
   // Its glyph is the caret's kind of line, the kind its menu checks.
-  const picker = glyphButton("format-column-picker", "Formatting", "pilcrow");
-  const pickerGlyph = must<HTMLElement>(".format-column-glyph", picker);
+  const picker = columnButton("format-column-picker toolbar-column-menu", "Formatting", "pilcrow");
   picker.setAttribute("aria-haspopup", "menu");
   picker.setAttribute("aria-expanded", "false");
   picker.addEventListener("click", () => {
@@ -210,7 +187,7 @@ export function createFormatColumn(deps: FormatColumnDeps): FormatColumn {
   });
 
   // At the column's foot, as Find's card ends in its own close button.
-  const close = glyphButton("format-column-close", "Close", "x");
+  const close = columnButton("format-column-close", "Close", "x");
   close.addEventListener("click", () => deps.close());
 
   const handle = document.createElement("div");
@@ -219,10 +196,7 @@ export function createFormatColumn(deps: FormatColumnDeps): FormatColumn {
   function build(actions: FormatActions): void {
     drawn = actions;
     sourceGlyph = actions.sourceGlyph ?? "source-mode";
-    must<HTMLElement>(".format-column-glyph", sourceButton).style.setProperty(
-      "--format-glyph",
-      `var(--icon-${sourceGlyph})`,
-    );
+    setColumnGlyph(sourceButton, sourceGlyph);
     const ordered = [
       ...actions.tools.filter((tool) => !tool.more && !tool.last),
       ...actions.tools.filter((tool) => tool.more && !tool.last),
@@ -241,11 +215,11 @@ export function createFormatColumn(deps: FormatColumnDeps): FormatColumn {
     const nodes: HTMLElement[] = [picker];
     let group = "picker";
     for (const entry of entries) {
-      if (entry.group !== group) nodes.push(separator());
+      if (entry.group !== group) nodes.push(columnLine());
       group = entry.group;
       nodes.push(entry.button);
     }
-    nodes.push(separator(), close, handle);
+    nodes.push(columnLine(), close, handle);
     element.replaceChildren(...nodes);
   }
 
@@ -255,7 +229,7 @@ export function createFormatColumn(deps: FormatColumnDeps): FormatColumn {
     let waiting: HTMLElement | undefined;
     for (const node of element.children) {
       if (!(node instanceof HTMLElement) || node === handle) continue;
-      if (node.classList.contains("format-column-line")) {
+      if (node.classList.contains("toolbar-column-line")) {
         node.hidden = true;
         if (seen && !waiting) waiting = node;
         continue;
@@ -282,7 +256,7 @@ export function createFormatColumn(deps: FormatColumnDeps): FormatColumn {
     }
     const { view, actions } = target;
     const line = actions.lines.find((each) => each.isOn?.(view.state)) ?? actions.plain;
-    pickerGlyph.style.setProperty("--format-glyph", `var(--icon-${line.glyph})`);
+    setColumnGlyph(picker, line.glyph);
     // Where nothing in its menu can run, such as in the boneyard, the picker
     // is greyed.
     picker.disabled = ![...kinds, ...others].some((each) => each.applies?.(view.state) !== false);
@@ -340,41 +314,15 @@ export function createFormatColumn(deps: FormatColumnDeps): FormatColumn {
   });
   const unsubscribe = deps.extra.subscribe(() => fitToRoom());
 
-  function slideIn(): void {
-    element.classList.add("is-opening");
-    element.addEventListener("animationend", () => element.classList.remove("is-opening"), { once: true });
-  }
-
-  // Inert while it slides out, so nothing reaches buttons on their way off.
-  function slideOut(): void {
-    element.classList.remove("is-opening");
-    element.classList.add("is-closing");
-    element.inert = true;
-    const done = () => {
-      if (!element.classList.contains("is-closing")) return;
-      element.classList.remove("is-closing");
-      element.inert = false;
-      element.hidden = true;
-    };
-    if (element.getAnimations?.().length) element.addEventListener("animationend", done, { once: true });
-    else done();
-  }
-
   function show(next: { view: EditorView; actions: FormatActions } | undefined, slide: boolean): void {
-    const showing = !element.hidden && !element.classList.contains("is-closing");
     target = next;
     if (!next) {
       if (deps.contextMenu.isOpen(picker)) deps.contextMenu.close();
-      if (!showing) return;
-      if (slide) slideOut();
-      else element.hidden = true;
+      hideColumn(element, slide);
       return;
     }
     if (next.actions !== drawn) build(next.actions);
-    element.classList.remove("is-closing");
-    element.inert = false;
-    element.hidden = false;
-    if (slide && !showing) slideIn();
+    showColumn(element, slide);
     for (const [button, command] of [
       ...entries.map((entry) => [entry.button, entry.command] as const),
       [close, "editor.toggleFormat"] as const,

@@ -1,0 +1,313 @@
+// The area a canvas's Marquee or Lasso tool selects, in canvas pixels, for a
+// tool to act inside later. Drawn over the stage at screen size, so its
+// dashes stay one pixel at any zoom: each pan or zoom draws it again.
+//
+// A fixed canvas holds the area inside its edges; an infinite one doesn't.
+
+export interface Point {
+  x: number;
+  y: number;
+}
+
+export type AreaShape =
+  | { kind: "rectangle" | "ellipse"; x: number; y: number; width: number; height: number }
+  | { kind: "polygon"; points: Point[] };
+
+export type AreaTool = "rectangle" | "ellipse" | "freehand" | "polygon";
+
+export interface CanvasAreaDeps {
+  // The pointer's place in canvas pixels, and a canvas point's on the stage.
+  toCanvas(clientX: number, clientY: number): Point;
+  toStage(point: Point): Point;
+  zoom(): number;
+  // The fixed canvas's size, or undefined for an infinite one.
+  bounds(): { width: number; height: number } | undefined;
+  // The area, or a polygon under way, changed.
+  changed(): void;
+}
+
+export interface CanvasArea {
+  readonly element: SVGSVGElement;
+  current(): AreaShape | undefined;
+  // The area's width and height, in whole canvas pixels.
+  size(): { width: number; height: number } | undefined;
+  // A polygon being clicked out, not yet closed.
+  drawing(): boolean;
+  // Starts the tool's gesture from a left press on the stage.
+  press(event: PointerEvent, tool: AreaTool): void;
+  // Closes a polygon under way, as a click on its first point does.
+  finish(): void;
+  // Drops a polygon under way, else the area; false when there was neither.
+  clear(): boolean;
+  redraw(): void;
+  dispose(): void;
+}
+
+const SVG = "http://www.w3.org/2000/svg";
+// Screen pixels a press moves before it counts as a drag, and the reach of a
+// polygon's first point.
+const CLICK = 4;
+const CLOSE = 8;
+// A freehand point lands once the pointer moves this far, in screen pixels.
+const STEP = 1.5;
+
+export function createCanvasArea(deps: CanvasAreaDeps): CanvasArea {
+  const element = document.createElementNS(SVG, "svg");
+  element.classList.add("canvas-area");
+  element.setAttribute("aria-hidden", "true");
+  const ground = document.createElementNS(SVG, "path");
+  ground.classList.add("canvas-area-ground");
+  const ants = document.createElementNS(SVG, "path");
+  ants.classList.add("canvas-area-ants");
+  const start = document.createElementNS(SVG, "circle");
+  start.classList.add("canvas-area-start");
+  start.setAttribute("r", "4.5");
+  element.append(ground, ants, start);
+
+  let area: AreaShape | undefined;
+  // A polygon's points so far, and the pointer's place for its next side.
+  let polygon: { points: Point[]; next: Point } | undefined;
+  // A drag's area as it grows, drawn open while freehand.
+  let growing: { points: Point[] } | undefined;
+  let stopDrag: (() => void) | undefined;
+
+  function clamp(point: Point): Point {
+    const bounds = deps.bounds();
+    if (!bounds) return point;
+    return {
+      x: Math.max(0, Math.min(bounds.width, point.x)),
+      y: Math.max(0, Math.min(bounds.height, point.y)),
+    };
+  }
+
+  const pointOf = (event: MouseEvent) => clamp(deps.toCanvas(event.clientX, event.clientY));
+
+  // Half a pixel off, so a one-pixel line falls on one row of the screen.
+  function screen(point: Point): string {
+    const { x, y } = deps.toStage(point);
+    return `${Math.round(x) + 0.5} ${Math.round(y) + 0.5}`;
+  }
+
+  function pathOf(shape: AreaShape): string {
+    if (shape.kind === "polygon") return `M${shape.points.map(screen).join(" L")} Z`;
+    const { x, y, width, height } = shape;
+    if (shape.kind === "rectangle") {
+      return `M${screen({ x, y })} L${screen({ x: x + width, y })} L${screen({ x: x + width, y: y + height })} L${screen({ x, y: y + height })} Z`;
+    }
+    const zoom = deps.zoom();
+    const rx = (width / 2) * zoom;
+    const ry = (height / 2) * zoom;
+    const center = deps.toStage({ x: x + width / 2, y: y + height / 2 });
+    const left = `${center.x - rx} ${center.y}`;
+    const right = `${center.x + rx} ${center.y}`;
+    return `M${left} A${rx} ${ry} 0 1 0 ${right} A${rx} ${ry} 0 1 0 ${left} Z`;
+  }
+
+  function redraw(): void {
+    let d = "";
+    if (polygon) d = `M${[...polygon.points, polygon.next].map(screen).join(" L")}`;
+    else if (growing) d = `M${growing.points.map(screen).join(" L")}`;
+    else if (area) d = pathOf(area);
+    element.style.display = d === "" ? "none" : "";
+    ground.setAttribute("d", d);
+    ants.setAttribute("d", d);
+    start.style.display = polygon ? "" : "none";
+    if (polygon) {
+      const first = deps.toStage(polygon.points[0]);
+      start.setAttribute("cx", String(first.x));
+      start.setAttribute("cy", String(first.y));
+    }
+  }
+
+  function set(next: AreaShape | undefined): void {
+    area = next;
+    redraw();
+    deps.changed();
+  }
+
+  function drag(
+    event: PointerEvent,
+    moved: (moveEvent: PointerEvent) => void,
+    ended: (dragged: boolean) => void,
+  ): void {
+    stopDrag?.();
+    const from = { x: event.clientX, y: event.clientY };
+    let dragged = false;
+    const move = (moveEvent: PointerEvent) => {
+      if (!dragged && Math.hypot(moveEvent.clientX - from.x, moveEvent.clientY - from.y) < CLICK) return;
+      dragged = true;
+      moved(moveEvent);
+    };
+    const stop = (finished: boolean) => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", cancel);
+      stopDrag = undefined;
+      if (finished) ended(dragged);
+    };
+    const up = () => stop(true);
+    const cancel = () => {
+      stop(false);
+      growing = undefined;
+      set(undefined);
+    };
+    stopDrag = () => stop(false);
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", cancel);
+  }
+
+  // Shift keeps it square, or round.
+  function marquee(event: PointerEvent, kind: "rectangle" | "ellipse"): void {
+    const anchor = pointOf(event);
+    let shape: Extract<AreaShape, { kind: "rectangle" | "ellipse" }> | undefined;
+    drag(
+      event,
+      (moveEvent) => {
+        const to = deps.toCanvas(moveEvent.clientX, moveEvent.clientY);
+        let width = to.x - anchor.x;
+        let height = to.y - anchor.y;
+        if (moveEvent.shiftKey) {
+          const side = Math.max(Math.abs(width), Math.abs(height));
+          width = Math.sign(width || 1) * side;
+          height = Math.sign(height || 1) * side;
+        }
+        const a = clamp(anchor);
+        const b = clamp({ x: anchor.x + width, y: anchor.y + height });
+        shape = {
+          kind,
+          x: Math.min(a.x, b.x),
+          y: Math.min(a.y, b.y),
+          width: Math.abs(b.x - a.x),
+          height: Math.abs(b.y - a.y),
+        };
+        set(shape);
+      },
+      (dragged) => set(dragged && shape && shape.width >= 1 && shape.height >= 1 ? shape : undefined),
+    );
+  }
+
+  function freehand(event: PointerEvent): void {
+    growing = { points: [pointOf(event)] };
+    let last = { x: event.clientX, y: event.clientY };
+    area = undefined;
+    drag(
+      event,
+      (moveEvent) => {
+        if (!growing || Math.hypot(moveEvent.clientX - last.x, moveEvent.clientY - last.y) < STEP) return;
+        last = { x: moveEvent.clientX, y: moveEvent.clientY };
+        growing.points.push(pointOf(moveEvent));
+        redraw();
+      },
+      (dragged) => {
+        const points = growing?.points ?? [];
+        growing = undefined;
+        set(dragged && points.length >= 3 ? { kind: "polygon", points } : undefined);
+      },
+    );
+    redraw();
+    deps.changed();
+  }
+
+  // Each click adds a corner; a click on the first one closes it.
+  function corner(event: PointerEvent): void {
+    const point = pointOf(event);
+    if (!polygon) {
+      area = undefined;
+      polygon = { points: [point], next: point };
+      watchPolygon();
+      redraw();
+      deps.changed();
+      return;
+    }
+    const first = deps.toStage(polygon.points[0]);
+    const last = deps.toStage(polygon.points[polygon.points.length - 1]);
+    const at = deps.toStage(point);
+    if (polygon.points.length >= 3 && Math.hypot(at.x - first.x, at.y - first.y) <= CLOSE) {
+      finish();
+      return;
+    }
+    // A double click's second press, which closes it, adds no corner.
+    if (Math.hypot(at.x - last.x, at.y - last.y) < CLICK) return;
+    polygon.points.push(point);
+    polygon.next = point;
+    redraw();
+  }
+
+  // The side under way follows the pointer, pressed or not.
+  let unwatch: (() => void) | undefined;
+  function watchPolygon(): void {
+    const move = (event: PointerEvent) => {
+      if (!polygon) return;
+      polygon.next = pointOf(event);
+      redraw();
+    };
+    window.addEventListener("pointermove", move);
+    unwatch = () => window.removeEventListener("pointermove", move);
+  }
+
+  function endPolygon(): Point[] | undefined {
+    const points = polygon?.points;
+    polygon = undefined;
+    unwatch?.();
+    unwatch = undefined;
+    return points;
+  }
+
+  function finish(): void {
+    if (!polygon) return;
+    const points = endPolygon() ?? [];
+    set(points.length >= 3 ? { kind: "polygon", points } : undefined);
+  }
+
+  function press(event: PointerEvent, tool: AreaTool): void {
+    if (tool === "polygon") corner(event);
+    else {
+      if (polygon) endPolygon();
+      if (tool === "freehand") freehand(event);
+      else marquee(event, tool);
+    }
+  }
+
+  function size(): { width: number; height: number } | undefined {
+    const shape = polygon ? { kind: "polygon" as const, points: polygon.points } : area;
+    if (!shape) return undefined;
+    if (shape.kind !== "polygon") return { width: Math.round(shape.width), height: Math.round(shape.height) };
+    const xs = shape.points.map((point) => point.x);
+    const ys = shape.points.map((point) => point.y);
+    return {
+      width: Math.round(Math.max(...xs) - Math.min(...xs)),
+      height: Math.round(Math.max(...ys) - Math.min(...ys)),
+    };
+  }
+
+  function clear(): boolean {
+    if (polygon) {
+      endPolygon();
+      redraw();
+      deps.changed();
+      return true;
+    }
+    if (!area && !growing) return false;
+    stopDrag?.();
+    growing = undefined;
+    set(undefined);
+    return true;
+  }
+
+  redraw();
+  return {
+    element,
+    current: () => area,
+    size,
+    drawing: () => polygon !== undefined,
+    press,
+    finish,
+    clear,
+    redraw,
+    dispose() {
+      stopDrag?.();
+      endPolygon();
+    },
+  };
+}

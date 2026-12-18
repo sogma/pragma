@@ -61,7 +61,7 @@ function setup(marked: string, room = 1000, extra: Setting<number> = memorySetti
   const shown = () =>
     [...column.element.children]
       .filter((node) => !(node as HTMLElement).hidden && !node.classList.contains("format-column-handle"))
-      .map((node) => (node.classList.contains("format-column-line") ? "|" : node.getAttribute("aria-label")));
+      .map((node) => (node.classList.contains("toolbar-column-line") ? "|" : node.getAttribute("aria-label")));
   const button = (label: string) => {
     const found = column.element.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`);
     if (!found) throw new Error(`no ${label} button`);
@@ -132,8 +132,8 @@ describe("formatColumn", () => {
     show();
     expect(shown()).toEqual(USUAL);
     // A note's Source mode is Markdown's mark, the glyph its format names.
-    const glyph = button("Source mode").querySelector<HTMLElement>(".format-column-glyph");
-    expect(glyph?.style.getPropertyValue("--format-glyph")).toBe("var(--icon-markdown-source-mode)");
+    const glyph = button("Source mode").querySelector<HTMLElement>(".toolbar-column-glyph");
+    expect(glyph?.style.getPropertyValue("--column-glyph")).toBe("var(--icon-markdown-source-mode)");
     column.show(undefined, false);
     expect(column.element.hidden).toBe(true);
   });
@@ -217,8 +217,8 @@ describe("formatColumn", () => {
     show();
     expect(button("Bold").getAttribute("aria-pressed")).toBe("true");
     expect(button("Italic").getAttribute("aria-pressed")).toBe("false");
-    const glyph = button("Formatting").querySelector<HTMLElement>(".format-column-glyph");
-    expect(glyph?.style.getPropertyValue("--format-glyph")).toBe("var(--icon-heading-2)");
+    const glyph = button("Formatting").querySelector<HTMLElement>(".toolbar-column-glyph");
+    expect(glyph?.style.getPropertyValue("--column-glyph")).toBe("var(--icon-heading-2)");
   });
 
   it("applies a button's action to the text and redraws on update", () => {
@@ -415,7 +415,7 @@ describe("formatColumn on a screenplay", () => {
     const shown = () =>
       [...column.element.children]
         .filter((node) => !(node as HTMLElement).hidden && !node.classList.contains("format-column-handle"))
-        .map((node) => (node.classList.contains("format-column-line") ? "|" : node.getAttribute("aria-label")));
+        .map((node) => (node.classList.contains("toolbar-column-line") ? "|" : node.getAttribute("aria-label")));
     const button = (label: string) => {
       const found = column.element.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`);
       if (!found) throw new Error(`no ${label} button`);
@@ -426,8 +426,8 @@ describe("formatColumn on a screenplay", () => {
 
   it("holds style, then what never prints, and ends in Clear formatting and Source mode above Close", () => {
     const { shown, button } = scriptColumn("Snow fa|lls.");
-    const glyph = button("Source mode").querySelector<HTMLElement>(".format-column-glyph");
-    expect(glyph?.style.getPropertyValue("--format-glyph")).toBe("var(--icon-source-mode)");
+    const glyph = button("Source mode").querySelector<HTMLElement>(".toolbar-column-glyph");
+    expect(glyph?.style.getPropertyValue("--column-glyph")).toBe("var(--icon-source-mode)");
     expect(shown()).toEqual([
       "Formatting",
       "|",
@@ -512,8 +512,8 @@ describe("formatColumn on a screenplay", () => {
   it("lists the kinds typing doesn't make, its glyph still showing a speech's", () => {
     const kinds = ["Scene heading", "Action", "Character", "Transition"];
     const inSpeech = scriptColumn("\nMARA\nHel|lo?");
-    const glyph = inSpeech.button("Formatting").querySelector<HTMLElement>(".format-column-glyph");
-    expect(glyph?.style.getPropertyValue("--format-glyph")).toBe("var(--icon-message-circle)");
+    const glyph = inSpeech.button("Formatting").querySelector<HTMLElement>(".toolbar-column-glyph");
+    expect(glyph?.style.getPropertyValue("--column-glyph")).toBe("var(--icon-message-circle)");
     inSpeech.button("Formatting").click();
     expect(inSpeech.contextMenu.labels().slice(0, 4)).toEqual(kinds);
     expect(inSpeech.contextMenu.labels()).not.toContain("Dialogue");

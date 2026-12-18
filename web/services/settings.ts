@@ -57,6 +57,10 @@ export const sidebarHidden = createBooleanSetting("pragma:sidebar-hidden", (stor
 // writing rather than a view of one note. Off until turned on in ⋮.
 export const formatColumn = createBooleanSetting("pragma:format-column", (stored) => stored === "true");
 
+// The Tools column beside a canvas, in every group, as the Format column is.
+// Off until turned on in ⋮.
+export const canvasToolsColumn = createBooleanSetting("pragma:canvas-tools", (stored) => stored === "true");
+
 // How many tools past a format's usual ones the Format column holds, fewer
 // below 0, as a drag on its foot left it: one count for every group, as the
 // column is. Counted from the usual tools, so a format that adds one still

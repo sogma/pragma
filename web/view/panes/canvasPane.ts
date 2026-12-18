@@ -88,6 +88,7 @@ import { draggedPathInFlight, isEntryDrop, isReadOnlyTab, readDraggedPath, strip
 import { onPresetsChanged, pragmaSizes } from "../../core/presets.ts";
 import { pathNames, writePathFrom } from "../../core/spaceTree.ts";
 import { scopeOfTab } from "../../core/tabContext.ts";
+import { createCanvasArea } from "../../lib/canvasArea.ts";
 import { createCurvesEditor } from "../../lib/canvasCurves.ts";
 import {
   addEffectItems,
@@ -104,6 +105,13 @@ import { createCanvasProof } from "../../lib/canvasProof.ts";
 import { clampCanvasSide, MAX_CANVAS_SIDE } from "../../lib/canvasSides.ts";
 import { createCanvasSwatch } from "../../lib/canvasSwatch.ts";
 import { createCanvasTextInk } from "../../lib/canvasTextInk.ts";
+import {
+  CANVAS_TOOLS,
+  type CanvasTool,
+  type CanvasToolState,
+  createCanvasToolColumn,
+  TOGGLE_TOOLS,
+} from "../../lib/canvasTools.ts";
 import { type ContextView, createViewBinding } from "../../lib/contextView.ts";
 import { appendMetaRow, createInspectorSection, el, formatDimensions, iconButton, takesTyping } from "../../lib/dom.ts";
 import { moveDotGrid } from "../../lib/dotGrid.ts";
@@ -152,7 +160,7 @@ import {
 } from "../../services/presetMenu.ts";
 import { namesIn, writableRoots } from "../../services/saveFrame.ts";
 import type { SaveQueue } from "../../services/saveQueue.ts";
-import { lastCanvasSize } from "../../services/settings.ts";
+import { canvasToolsColumn, lastCanvasSize, type Setting } from "../../services/settings.ts";
 import type { Tabs } from "../../services/tabs.ts";
 import { openTreePicker } from "../../services/treePicker.ts";
 import { guidesMenuItem } from "../../services/videoMenu.ts";
@@ -456,6 +464,10 @@ export interface CanvasPaneDeps {
   managePresets(): void;
   /** The Properties tab's section, a new one for each pane. */
   metadataProperties(): MetadataProperties;
+  /** Whether the Tools column shows, in every group. */
+  toolsColumn: Setting<boolean>;
+  /** A command's chord as a user reads it, for a tooltip. */
+  shortcutFor(command: string): string | undefined;
 }
 
 export interface CanvasPane extends EditorPane {
@@ -477,6 +489,15 @@ export interface CanvasPane extends EditorPane {
    * there is a step to take or a selected layer to delete. */
   canKeyEdit(edit: CanvasKeyEdit): boolean;
   keyEdit(edit: CanvasKeyEdit): void;
+  /** Whether a tool's key is the canvas's: the stage or its Tools column
+   * holds the keyboard. */
+  holdsToolKeys(): boolean;
+  /** Picks a tool, in `shape` for one with shapes, or its other shape for
+   * "other". */
+  pickTool(tool: CanvasTool, shape?: string): void;
+  /** Whether an area is selected. */
+  hasArea(): boolean;
+  clearArea(): void;
 }
 
 export type CanvasKeyEdit = "undo" | "redo" | "delete";
@@ -488,7 +509,7 @@ export function isCanvasPane(pane: EditorPane | undefined): pane is CanvasPane {
 const CHROME = { toolbar: true, readingView: false, statusbar: true, actions: [], fadeAway: true } as const;
 
 export interface CanvasPaneWiring {
-  keybindings: Pick<KeybindingRegistry, "register">;
+  keybindings: Pick<KeybindingRegistry, "register" | "labelFor">;
   saveQueue: Pick<SaveQueue, "noteRevision" | "schedule" | "flush" | "pendingContent" | "settledRevision">;
   dialog(): DialogService;
   contextMenu: PickerMenus;
@@ -554,12 +575,49 @@ export function canvasPane(
     when: (context) => canvasOf(context.pane)?.canEdit() ?? false,
     run: (context) => canvasOf(context.pane)?.newGroup(),
   });
+  // The Tools column, one setting for every group as the Format column is.
+  // A tool's key picks it only while the canvas holds the keyboard; the
+  // palette offers it wherever a canvas is open.
+  commands.register({
+    id: TOGGLE_TOOLS,
+    label: "Tools",
+    when: (context) => canvasOf(context.pane)?.isOpen() ?? false,
+    run: () => canvasToolsColumn.set(!canvasToolsColumn.get()),
+  });
+  const toolKeys = (context: CommandContext) => canvasOf(context.pane)?.holdsToolKeys() ?? false;
+  const toolCommands: { id: string; label: string; tool: CanvasTool; shape?: string; key: string }[] = [
+    ...CANVAS_TOOLS.map(({ command, label, tool, key }) => ({ id: command, label, tool, key })),
+    { id: "canvas.switchMarquee", label: "Switch marquee shape", tool: "marquee", shape: "other", key: "Shift+M" },
+    { id: "canvas.switchLasso", label: "Switch lasso shape", tool: "lasso", shape: "other", key: "Shift+L" },
+  ];
+  for (const { id, label, tool, shape, key } of toolCommands) {
+    commands.register({
+      id,
+      label,
+      when: (context) => canvasOf(context.pane)?.isOpen() ?? false,
+      run: (context) => canvasOf(context.pane)?.pickTool(tool, shape),
+    });
+    keybindings.register({ key, command: id, when: toolKeys });
+  }
+  commands.register({
+    id: "canvas.deselect",
+    label: "Deselect",
+    when: (context) => canvasOf(context.pane)?.hasArea() ?? false,
+    run: (context) => canvasOf(context.pane)?.clearArea(),
+  });
+  keybindings.register({ key: "Mod+D", command: "canvas.deselect", when: toolKeys });
   // A still's Guides flyout, for the canvas tab's context, whose players and
   // stills show the same guides. The ⋮ opens with no argument to name it.
   const guides = guidesMenuItem(contextView, (context) => scopeOfTab(context.tab) ?? "");
   menus.register("editor.toolbar", (context) =>
     context.tab.kind === "canvas"
       ? [
+          {
+            command: TOGGLE_TOOLS,
+            group: "canvas-tools",
+            glyph: "var(--icon-move)",
+            checked: () => canvasToolsColumn.get(),
+          },
           { command: "canvas.exportPng", group: "canvas-export", glyph: "var(--icon-image)" },
           { command: "canvas.size", group: "canvas-size", glyph: "var(--icon-frame)" },
           { ...guides, when: (context) => canvasOf(context.pane)?.isOpen() ?? false },
@@ -612,6 +670,8 @@ export function canvasPane(
         views: contextView,
         managePresets: () => void commands.run(MANAGE_PRESETS, commandContext(), { kind: "sizes" }),
         metadataProperties,
+        toolsColumn: canvasToolsColumn,
+        shortcutFor: (command) => keybindings.labelFor(command),
       }),
   };
 }
@@ -678,6 +738,9 @@ export function createCanvasPane(
   let selectedPart: { at: LayerPath; part: LayerPart } | undefined;
   // The text layer being typed in on the stage, and its element.
   let editing: { at: LayerPath; item: HTMLElement } | undefined;
+  // What a press on the stage does, and each tool's shape. Move while the
+  // Tools column is shut.
+  const tools: CanvasToolState = { tool: "move", marquee: "rectangle", lasso: "freehand" };
   // The settings section shows the canvas's own, not a layer's.
   let showingCanvas = false;
   // Canvas Size's anchor, kept as the pane shows another canvas: where the
@@ -743,7 +806,30 @@ export function createCanvasPane(
   const guides = createGuidesOverlay(picks.guides);
   guidesBox.append(guides.element);
   viewport.append(checker, box, guidesBox, outline);
-  stage.append(viewport);
+  const area = createCanvasArea({
+    toCanvas: (clientX, clientY) => {
+      const rect = box.getBoundingClientRect();
+      return { x: (clientX - rect.left) / view.zoom, y: (clientY - rect.top) / view.zoom };
+    },
+    toStage: (point) => {
+      const rect = box.getBoundingClientRect();
+      const frame = stage.getBoundingClientRect();
+      return { x: rect.left - frame.left + point.x * view.zoom, y: rect.top - frame.top + point.y * view.zoom };
+    },
+    zoom: () => view.zoom,
+    bounds: () => (isInfinite() ? undefined : canvasSize()),
+    changed: () => drawReadout(),
+  });
+  stage.append(viewport, area.element);
+  const toolColumn = createCanvasToolColumn({
+    contextMenu: deps.contextMenu,
+    shortcutFor: deps.shortcutFor,
+    state: () => tools,
+    pick: pickTool,
+    canType: () => canEdit(),
+    close: () => deps.toolsColumn.set(false),
+  });
+  stage.dataset.tool = tools.tool;
   stage.tabIndex = -1;
   // G hides the guides or shows them again while the stage holds the
   // keyboard, as on a still. Text being typed in on the stage keeps it.
@@ -798,6 +884,7 @@ export function createCanvasPane(
     box.classList.toggle("canvas-box-pixels", next.zoom >= 2);
     zoom.show(next.zoom);
     scrollbars.show(next);
+    area.redraw();
   }
   const panZoom = createPanZoom({
     domNode: stage,
@@ -836,9 +923,14 @@ export function createCanvasPane(
     fitted: () => fitted,
   });
   // A double click on text types in it; anywhere else it fits the canvas,
-  // or shows it at 100% when fitted.
+  // or shows it at 100% when fitted. With a polygon under way it closes the
+  // polygon, and with any other tool but Move it does nothing.
   stage.addEventListener("dblclick", (event) => {
-    if (editing?.item.contains(event.target as Node)) return;
+    if (area.drawing()) {
+      area.finish();
+      return;
+    }
+    if (tools.tool !== "move" || editing?.item.contains(event.target as Node)) return;
     const at = layerAt(event);
     if (at && layerAtPath(layers, at)?.kind === "text" && canEdit()) {
       select(at);
@@ -1180,6 +1272,7 @@ export function createCanvasPane(
     document.getSelection()?.removeAllRanges();
     document.getSelection()?.addRange(range);
     drawSelection();
+    drawReadout();
   }
 
   // A layer whose name follows its text keeps following it.
@@ -1197,6 +1290,7 @@ export function createCanvasPane(
     const text = typedText(typed.item);
     if (layer?.kind !== "text" || text === layer.text) {
       drawStage();
+      drawReadout();
       return;
     }
     changeLayer(typed.at, { text, ...renamedFor(layer, text) });
@@ -1348,6 +1442,9 @@ export function createCanvasPane(
     } else if (shown && selected && layer?.kind === "group") reach = rect = boundsOf(layer, selected);
     if (dragging && preview && reach) reachOver(reach);
     scrollbars.setContent(contentBox(reach));
+    // The outline and its handles are Move's, and typing's: another tool's
+    // press never reaches them.
+    if (tools.tool !== "move" && !editing) rect = undefined;
     outline.hidden = !rect;
     if (!rect) return;
     const scalable = isPlaced(layer) && canEditLayer(selected);
@@ -1405,6 +1502,24 @@ export function createCanvasPane(
     return drawnNodes().find((node) => !lockedAt(node.path) && covers(node.layer, node.path, event))?.path;
   }
 
+  // With any tool but Move, a left press is the tool's alone: no layer is
+  // picked or dragged, and the pan takes the middle button only. Ahead of
+  // the press that takes focus, which ends typing: a press that ends it
+  // places no new text.
+  let typingAtPress = false;
+  stage.addEventListener(
+    "pointerdown",
+    (event) => {
+      if (event.button !== 0 || tools.tool === "move" || !parsed) return;
+      if (editing?.item.contains(event.target as Node)) return;
+      event.stopPropagation();
+      typingAtPress = editing !== undefined;
+      if (tools.tool === "marquee") area.press(event, tools.marquee);
+      else if (tools.tool === "lasso") area.press(event, tools.lasso);
+    },
+    true,
+  );
+
   // A press gives the stage the keyboard, for Delete, Undo and Redo, unless
   // it lands in text being typed in.
   let pressedAt: { x: number; y: number } | undefined;
@@ -1426,6 +1541,8 @@ export function createCanvasPane(
     pressedAt = undefined;
     if (dragEnded || editing?.item.contains(event.target as Node)) return;
     if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) >= 4) return;
+    if (tools.tool === "type" && !typingAtPress) typeAt(event);
+    if (tools.tool !== "move") return;
     if ((event.target as Element).closest(".canvas-handle")) return;
     const at = layerAt(event);
     if (at) select(at);
@@ -2247,22 +2364,29 @@ export function createCanvasPane(
   }
 
   // A box across the middle of the canvas, its text selected to type over.
-  function addText(): void {
+  // Placed at a point, it is a line as wide as its text, the point on its
+  // first line's baseline.
+  function addText(point?: { x: number; y: number }): void {
     if (!format || !canEdit()) return;
     const { width, height } = canvasSize();
     const size = Math.max(8, Math.round(Math.min(width, height) / 12));
     const { lineHeight, color } = format.TEXT_DEFAULTS;
+    const place = point
+      ? { x: Math.round(point.x), y: Math.round(point.y - size * (lineHeight / 2 + 0.3)), align: "left" as const }
+      : {
+          x: Math.round(width * 0.1),
+          y: Math.round((height - size * lineHeight) / 2),
+          width: Math.max(1, Math.round(width * 0.8)),
+          align: "center" as const,
+        };
     const layer: CanvasTextLayer = {
       kind: "text",
       name: "Text",
       text: "Text",
-      x: Math.round(width * 0.1),
-      y: Math.round((height - size * lineHeight) / 2),
-      width: Math.max(1, Math.round(width * 0.8)),
+      ...place,
       size,
       lineHeight,
       color,
-      align: "center",
       opacity: 1,
     };
     const at = selected && selectedLayer() ? selected : [0];
@@ -2376,7 +2500,7 @@ export function createCanvasPane(
       ariaLabel: "Add a layer",
       items: [
         { label: "Image…", glyph: "var(--icon-image)", run: () => addImage(addButton), group: "layer" },
-        { label: "Text", glyph: "var(--icon-text-layer)", run: addText, group: "layer" },
+        { label: "Text", glyph: "var(--icon-text-layer)", run: () => addText(), group: "layer" },
         {
           label: "Adjustment",
           glyph: "var(--icon-adjustment)",
@@ -4361,6 +4485,97 @@ export function createCanvasPane(
     appendMetaRow(info.body, "Linked", linked);
   }
 
+  // ---- Tools ----
+
+  // A tool's key, or a button in the column, opens the column when shut.
+  // "other" switches a tool with shapes to the shape not in use.
+  function pickTool(tool: CanvasTool, shape?: string): void {
+    const entry = CANVAS_TOOLS.find((each) => each.tool === tool);
+    const held = entry?.shapeOf;
+    if (entry && held) {
+      const other = entry.shapes.find((each) => each.id !== tools[held])?.id;
+      const next = shape === "other" ? other : shape;
+      if (held === "marquee" && (next === "rectangle" || next === "ellipse")) tools.marquee = next;
+      if (held === "lasso" && (next === "freehand" || next === "polygon")) tools.lasso = next;
+    }
+    stopTyping();
+    if (area.drawing()) area.clear();
+    tools.tool = tool;
+    if (!deps.toolsColumn.get()) deps.toolsColumn.set(true);
+    drawTool();
+  }
+
+  function drawTool(): void {
+    stage.dataset.tool = tools.tool;
+    stage.classList.toggle("nopan", tools.tool !== "move");
+    toolColumn.update();
+    drawSelection();
+    drawReadout();
+  }
+
+  // Shut, the column leaves Move picked; the area stays till cleared.
+  function showTools(slide: boolean): void {
+    const on = deps.toolsColumn.get() && parsed !== undefined;
+    if (!deps.toolsColumn.get() && tools.tool !== "move") {
+      if (area.drawing()) area.clear();
+      tools.tool = "move";
+      drawTool();
+    }
+    toolColumn.show(on, slide);
+  }
+  const offToolsColumn = deps.toolsColumn.subscribe(() => showTools(true));
+
+  function holdsToolKeys(): boolean {
+    const focused = document.activeElement;
+    if (!parsed || !focused || takesTyping(focused)) return false;
+    return stage.contains(focused) || toolColumn.element.contains(focused);
+  }
+
+  // The Type tool's click: on a text layer it types there, elsewhere it
+  // places new text. A fixed canvas takes it only inside its edges.
+  function typeAt(event: MouseEvent): void {
+    if (!format || !canEdit()) return;
+    const text = drawnNodes().find(
+      (node) => node.layer.kind === "text" && !lockedAt(node.path) && covers(node.layer, node.path, event),
+    );
+    if (text) {
+      select(text.path);
+      startTyping(text.path);
+      return;
+    }
+    const rect = box.getBoundingClientRect();
+    const point = { x: (event.clientX - rect.left) / view.zoom, y: (event.clientY - rect.top) / view.zoom };
+    const { width, height } = canvasSize();
+    if (!isInfinite() && (point.x < 0 || point.y < 0 || point.x > width || point.y > height)) return;
+    addText(point);
+  }
+
+  // The canvas's size and how many layers it has; or the area selected; or
+  // what the next click does while one tool waits on it.
+  function drawReadout(): void {
+    if (!parsed) {
+      group.reportReadout("");
+      return;
+    }
+    const { width, height } = canvasSize();
+    const sizeAction = { label: "Canvas size", run: () => changeSize() };
+    if (area.drawing()) {
+      group.reportReadout("Click to add a point · click the first point or double-click to close");
+      return;
+    }
+    const picked = area.size();
+    if (picked) {
+      group.reportReadout(`Selection ${picked.width} × ${picked.height} · ${width} × ${height}`, sizeAction);
+      return;
+    }
+    if (tools.tool === "type" && canEdit() && !editing) {
+      group.reportReadout("Click to place text, or click a text layer to edit it");
+      return;
+    }
+    const count = layerNodes(layers).length;
+    group.reportReadout(`${count} ${count === 1 ? "layer" : "layers"} · ${width} × ${height}`, sizeAction);
+  }
+
   // ---- Drawing it all ----
 
   // A selection the layers no longer hold falls to the layer above it, or
@@ -4384,14 +4599,8 @@ export function createCanvasPane(
     drawList();
     drawSettings();
     drawInfo();
-    const { width, height } = canvasSize();
-    const count = layerNodes(layers).length;
-    if (!parsed) group.reportReadout("");
-    else
-      group.reportReadout(`${count} ${count === 1 ? "layer" : "layers"} · ${width} × ${height}`, {
-        label: "Canvas size",
-        run: () => changeSize(),
-      });
+    drawReadout();
+    showTools(false);
   }
 
   // Each LUT layer's file path, in groups too.
@@ -4529,6 +4738,7 @@ export function createCanvasPane(
       adjustmentPanel?.dispose?.();
       adjustmentPanel = undefined;
       setPixelView(false);
+      area.clear();
       selected = layers.length ? [0] : undefined;
       showingCanvas = isBlank();
       fitted = true;
@@ -4565,6 +4775,7 @@ export function createCanvasPane(
     clearInput() {
       loads++;
       stopTyping();
+      area.clear();
       measuring = undefined;
       history.closed();
       path = undefined;
@@ -4589,8 +4800,13 @@ export function createCanvasPane(
     },
     title: () => parsed?.name || undefined,
     spaceChanged: () => void refreshImages(),
-    hasTransient: () => zoom.isOpen() || opacityField.isOpen(),
-    dismissTransient: () => (opacityField.isOpen() ? opacityField.dismiss() : zoom.dismiss()),
+    toolbarBelow: toolColumn.element,
+    hasTransient: () => zoom.isOpen() || opacityField.isOpen() || area.drawing() || area.current() !== undefined,
+    dismissTransient: () => {
+      if (opacityField.isOpen()) opacityField.dismiss();
+      else if (zoom.isOpen()) zoom.dismiss();
+      else area.clear();
+    },
     selectedFile() {
       const layer = selectedLayer();
       const image = layer && imageOf(layer);
@@ -4606,8 +4822,15 @@ export function createCanvasPane(
     changeSize,
     canKeyEdit,
     keyEdit,
+    holdsToolKeys,
+    pickTool,
+    hasArea: () => area.current() !== undefined,
+    clearArea: () => void area.clear(),
     dispose() {
       path = undefined;
+      offToolsColumn();
+      toolColumn.dispose();
+      area.dispose();
       offLibraries();
       offPresets();
       faces?.removeEventListener("loadingdone", fontsLoaded);

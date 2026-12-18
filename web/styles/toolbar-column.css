@@ -1,0 +1,52 @@
+/* A pane's column under the editor toolbar's box (web/lib/toolbarColumn.ts):
+   glyph buttons in the box's look, one button wide, its right edge on the
+   box's. Positioned, as a column may hang a handle from its foot. */
+.toolbar-column {
+  position: relative;
+  flex-direction: column;
+}
+
+.toolbar-column-glyph {
+  width: 16px;
+  height: 16px;
+  background-color: currentColor;
+  mask: var(--column-glyph) center / contain no-repeat;
+}
+
+.toolbar-column-line {
+  width: 16px;
+  height: 1px;
+  margin: 3px 0;
+  background: var(--border-color);
+}
+
+/* The corner mark says a button opens a menu: a column has no room for a
+   chevron beside its glyph. Bottom left, the side its menu opens on. */
+.toolbar-column-menu {
+  position: relative;
+}
+
+.toolbar-column-menu::after {
+  content: "";
+  position: absolute;
+  left: 3px;
+  bottom: 3px;
+  border-right: 4px solid transparent;
+  border-bottom: 4px solid currentColor;
+}
+
+/* The slide starts past the group's right edge, the box's 20px inset
+   beyond the column's own width, and the group clips it (editor.css). */
+.toolbar-column.is-opening {
+  animation: toolbar-column-slide var(--card-slide);
+}
+
+.toolbar-column.is-closing {
+  animation: toolbar-column-slide var(--card-slide) reverse forwards;
+}
+
+@keyframes toolbar-column-slide {
+  from {
+    transform: translateX(calc(100% + 20px));
+  }
+}

@@ -25,9 +25,10 @@ import { setPresets } from "../../../../web/core/presets.ts";
 import { FILE_CHIP_MENU } from "../../../../web/lib/fileChip.ts";
 import { NO_GUIDES } from "../../../../web/lib/videoGuides.ts";
 import { createDialogService, type DialogService } from "../../../../web/services/dialog.ts";
+import type { MenuItem } from "../../../../web/services/menus.ts";
 import { type CanvasPane, type CanvasPaneDeps, createCanvasPane } from "../../../../web/view/panes/canvasPane.ts";
 import { flatTags, withoutIds } from "../../../support/canvasLayout.ts";
-import { memoryViews } from "../../support/editorLayout.ts";
+import { memorySetting, memoryViews } from "../../support/editorLayout.ts";
 import { testMetadataProperties } from "../../support/metadataProperties.ts";
 
 // A canvas from before ids, so a check compares what a save wrote: the
@@ -169,6 +170,9 @@ function setup(
     views: views.views,
     managePresets: vi.fn(),
     metadataProperties: testMetadataProperties(),
+    toolsColumn: memorySetting(false),
+    shortcutFor: (command: string) =>
+      ({ "canvas.moveTool": "V", "canvas.marqueeTool": "M", "canvas.lassoTool": "L", "canvas.typeTool": "T" })[command],
   } satisfies CanvasPaneDeps;
   const group = {
     element: document.createElement("div"),
@@ -4598,5 +4602,96 @@ describe("guides", () => {
     press(stage, "g", { ctrlKey: true });
     press(pane.element.querySelector(".canvas-box > li"), "g");
     expect(guides.get().shown).toBe(true);
+  });
+});
+
+describe("the Tools column", () => {
+  const column = (pane: CanvasPane) => pane.toolbarBelow as HTMLElement;
+  const button = (pane: CanvasPane, tool: string) =>
+    column(pane).querySelector<HTMLButtonElement>(`button[data-tool="${tool}"]`);
+  const stageOf = (pane: CanvasPane) => pane.element.querySelector<HTMLElement>(".canvas-stage");
+
+  it("shows under the toolbar while its setting is on, Move pressed, each tool named with its key", async () => {
+    const { open, pane, deps } = setup(newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH), BOTH);
+    await open();
+    expect(column(pane).hidden).toBe(true);
+
+    deps.toolsColumn.set(true);
+    expect(column(pane).hidden).toBe(false);
+    expect([...column(pane).querySelectorAll("button")].map((each) => each.getAttribute("aria-label"))).toEqual([
+      "Move tool",
+      "Rectangle marquee tool",
+      "Lasso tool",
+      "Type tool",
+      "Close",
+    ]);
+    expect(button(pane, "move")?.getAttribute("aria-pressed")).toBe("true");
+    expect(button(pane, "marquee")?.dataset.tooltip).toBe("Rectangle marquee tool (M)");
+
+    column(pane).querySelector<HTMLButtonElement>(".canvas-tools-close")?.click();
+    expect(deps.toolsColumn.get()).toBe(false);
+  });
+
+  it("gives a press to the tool picked: no pan and no layer outline but Move's", async () => {
+    const { open, pane, deps } = setup(newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH), BOTH);
+    await open();
+    deps.toolsColumn.set(true);
+    const outline = pane.element.querySelector<HTMLElement>(".canvas-selection");
+    expect(stageOf(pane)?.dataset.tool).toBe("move");
+
+    button(pane, "marquee")?.click();
+    expect(stageOf(pane)?.dataset.tool).toBe("marquee");
+    expect(stageOf(pane)?.classList.contains("nopan")).toBe(true);
+    expect(button(pane, "marquee")?.getAttribute("aria-pressed")).toBe("true");
+    expect(button(pane, "move")?.getAttribute("aria-pressed")).toBe("false");
+    expect(outline?.hidden).toBe(true);
+
+    button(pane, "move")?.click();
+    expect(stageOf(pane)?.classList.contains("nopan")).toBe(false);
+  });
+
+  it("lists a tool's shapes from a click on it in use or a right-click, and switches between them", async () => {
+    const { open, pane, deps } = setup(newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH), BOTH);
+    await open();
+    deps.toolsColumn.set(true);
+    const marquee = button(pane, "marquee");
+
+    marquee?.click();
+    expect(deps.contextMenu.open).not.toHaveBeenCalled();
+    marquee?.click();
+    const menu = deps.contextMenu.open.mock.calls.at(-1)?.[0] as {
+      items: MenuItem[];
+      ariaLabel: string;
+    };
+    expect(menu.ariaLabel).toBe("Marquee tools");
+    expect(menu.items.map((item) => [item.label, item.shortcut])).toEqual([
+      ["Rectangle marquee", "M"],
+      ["Ellipse marquee", "M"],
+    ]);
+    menu.items[1].run?.({} as never, undefined);
+    expect(marquee?.getAttribute("aria-label")).toBe("Ellipse marquee tool");
+
+    button(pane, "lasso")?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    expect(deps.contextMenu.open).toHaveBeenLastCalledWith(expect.objectContaining({ ariaLabel: "Lasso tools" }));
+
+    pane.pickTool("lasso", "other");
+    expect(button(pane, "lasso")?.getAttribute("aria-label")).toBe("Polygon lasso tool");
+    expect(button(pane, "lasso")?.getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("opens shut for a tool picked by its key, and shut again leaves Move", async () => {
+    const { open, pane, deps, group } = setup(newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH), BOTH);
+    await open();
+    stageOf(pane)?.focus();
+    expect(pane.holdsToolKeys()).toBe(true);
+
+    pane.pickTool("type");
+    expect(deps.toolsColumn.get()).toBe(true);
+    expect(column(pane).hidden).toBe(false);
+    expect(group.reportReadout).toHaveBeenLastCalledWith("Click to place text, or click a text layer to edit it");
+
+    deps.toolsColumn.set(false);
+    expect(stageOf(pane)?.dataset.tool).toBe("move");
+    expect(group.reportReadout.mock.calls.at(-1)?.[0]).toBe("2 layers · 4 × 4");
   });
 });

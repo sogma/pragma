@@ -577,6 +577,91 @@ test("selects no layer from empty stage, deletes the one clicked with Delete, an
   await expect.poll(text, { timeout: 10_000 }).not.toContain('data-name="Dot"');
 });
 
+test("selects an area with Marquee and Lasso from ⋮ › Tools, leaving the file alone, and places text with Type", async ({
+  page,
+  request,
+}) => {
+  const { root, canvasPath } = await made(request);
+  await page.goto("/");
+  await noteTabs(page);
+  await inEditor(page, canvasPath);
+  const rows = await controlsTab(page);
+  const names = rows.locator(".canvas-layer-name");
+  const chosen = page.locator('#inspector-controls .canvas-layer-row[aria-selected="true"] .canvas-layer-name');
+  const text = fileText(root, canvasPath);
+  const written = await text();
+  const readout = page.locator(".editor-statusbar-wordcount").first();
+  const tools = page.locator(".canvas-tools");
+  const tool = (name: string) => tools.locator(`button[data-tool="${name}"]`);
+  const stage = page.locator(".editor-canvas .canvas-stage");
+  const outline = page.locator(".editor-canvas .canvas-selection");
+  const box = page.locator(".editor-canvas .canvas-box");
+  const at = await box.boundingBox();
+  if (!at) throw new Error("no canvas box");
+  const zoom = at.width / SIZE.width;
+  const point = (x: number, y: number) => [at.x + x * zoom, at.y + y * zoom] as const;
+
+  await expect(tools).toBeHidden();
+  await page.locator('.editor-toolbar-box button[aria-label="More options"]').click();
+  await page.locator(".context-menu button", { hasText: "Tools" }).click();
+  await expect(tools).toBeVisible();
+  await expect(tool("move")).toHaveAttribute("aria-pressed", "true");
+  await expect(chosen).toHaveText("Dot");
+  await expect(outline).toBeVisible();
+
+  // From beside the canvas, held inside its edges, and no pan.
+  await tool("marquee").click();
+  await expect(stage).toHaveAttribute("data-tool", "marquee");
+  await expect(outline).toBeHidden();
+  await page.mouse.move(at.x - 20, at.y + 2 * zoom);
+  await page.mouse.down();
+  await page.mouse.move(...point(6, 10), { steps: 4 });
+  await page.mouse.move(...point(12, 20), { steps: 4 });
+  await page.mouse.up();
+  await expect(readout).toHaveText("Selection 12 × 18 · 20 × 40");
+  expect((await box.boundingBox())?.x).toBe(at.x);
+  await expect(chosen).toHaveText("Dot");
+  await page.keyboard.press("Escape");
+  await expect(readout).toHaveText("2 layers · 20 × 40");
+
+  // A second click on the tool in use, or a right-click, lists its shapes.
+  await tool("lasso").click();
+  await tool("lasso").click({ button: "right" });
+  await page.locator(".context-menu [role^=menuitem]", { hasText: "Polygon lasso" }).click();
+  await expect(tool("lasso")).toHaveAttribute("aria-label", "Polygon lasso tool");
+  for (const [x, y] of [
+    [2, 4],
+    [16, 4],
+    [16, 30],
+  ]) {
+    await page.mouse.click(...point(x, y));
+  }
+  await expect(readout).toHaveText("Click to add a point · click the first point or double-click to close");
+  await page.mouse.click(...point(2, 4));
+  await expect(readout).toHaveText("Selection 14 × 26 · 20 × 40");
+  await page.keyboard.press("ControlOrMeta+d");
+  await expect(readout).toHaveText("2 layers · 20 × 40");
+  expect(await text()).toBe(written);
+
+  // Type places a line at the click, above the selected layer, and types.
+  await page.keyboard.press("t");
+  await expect(tool("type")).toHaveAttribute("aria-pressed", "true");
+  await page.mouse.click(...point(4, 34));
+  await page.keyboard.type("Hi");
+  await page.keyboard.press("Escape");
+  await expect(names).toHaveText(["Hi", "Dot", "Side"]);
+  await expect.poll(text, { timeout: 10_000 }).toMatch(/data-name="Hi"[^>]*data-x="4"/);
+
+  // Close leaves Move picked; a tool's key opens the column again.
+  await tools.locator(".canvas-tools-close").click();
+  await expect(tools).toBeHidden();
+  await expect(stage).toHaveAttribute("data-tool", "move");
+  await page.keyboard.press("m");
+  await expect(tools).toBeVisible();
+  await expect(tool("marquee")).toHaveAttribute("aria-pressed", "true");
+  await tools.locator(".canvas-tools-close").click();
+});
+
 test("shows scrollbars while what the stage draws reaches past the view, and pans by their thumbs", async ({
   page,
   request,

@@ -56,6 +56,7 @@
 @import "./styles/edit-proposal.css" layer(components);
 @import "./styles/find-card.css" layer(components);
 @import "./styles/page-card.css" layer(components);
+@import "./styles/toolbar-column.css" layer(components);
 @import "./styles/format-column.css" layer(components);
 @import "./styles/properties.css" layer(components);
 @import "./styles/property-select.css" layer(components);

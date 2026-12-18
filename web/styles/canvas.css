@@ -264,3 +264,52 @@
   width: fit-content;
   max-width: calc(100% - 24px);
 }
+
+/* The Marquee and Lasso tools aim at a point; the Type tool places text. */
+.canvas-stage:is([data-tool="marquee"], [data-tool="lasso"]) {
+  cursor: crosshair;
+}
+
+.canvas-stage[data-tool="type"] {
+  cursor: text;
+}
+
+/* The selected area (web/lib/canvasArea.ts), over the canvas at screen
+   size. Black dashes march over a white line, in every theme: the pair
+   shows on any picture. */
+.canvas-area {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.canvas-area path {
+  fill: none;
+  stroke-width: 1;
+}
+
+.canvas-area-ground {
+  stroke: white;
+}
+
+.canvas-area-ants {
+  stroke: black;
+  stroke-dasharray: 4 4;
+  animation: canvas-area-march 600ms linear infinite;
+}
+
+/* A polygon's first point, which a click closes it on. */
+.canvas-area-start {
+  fill: white;
+  stroke: black;
+  stroke-width: 1;
+}
+
+@keyframes canvas-area-march {
+  to {
+    stroke-dashoffset: -8;
+  }
+}
