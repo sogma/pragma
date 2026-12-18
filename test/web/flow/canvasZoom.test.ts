@@ -103,13 +103,60 @@ describe("double-clicking the canvas", () => {
     doubleClick(elements.pane, 700, 250);
     expect(panZoom.setViewport).toHaveBeenCalledWith({ x: 400 - 1624, y: 300 - 150, zoom: 1 }, { duration: 200 });
   });
+});
 
-  it("leaves a double-click on a node to the node", () => {
-    const { elements, panZoom } = mountZoom([0, 0, 0.5]);
-    const card = document.createElement("div");
-    card.className = "flow-node";
-    elements.viewport.append(card);
-    doubleClick(card, 400, 300);
+describe("double-clicking a node", () => {
+  // The node's element, with a title to aim at.
+  function cardElement(elements: ReturnType<typeof createFlowElements>, id: string): HTMLElement {
+    const el = document.createElement("div");
+    el.className = "flow-node nopan";
+    el.dataset.nodeId = id;
+    const title = document.createElement("div");
+    title.className = "flow-node-title";
+    el.append(title);
+    elements.viewport.append(el);
+    return title;
+  }
+
+  it.each([0.5, 2])("centers the node, not the clicked spot, at 100% from zoom %s", (zoom) => {
+    // The card spans (100, 200)-(500, 500): its center (300, 350) goes to
+    // the pane's center.
+    const { elements, panZoom } = mountZoom([0, 0, zoom], new Map([["a", card("a", 100, 200)]]));
+    doubleClick(cardElement(elements, "a"), 160, 160);
+    expect(panZoom.setViewport).toHaveBeenCalledWith({ x: 400 - 300, y: 300 - 350, zoom: 1 }, { duration: 200 });
+  });
+
+  it("centers a node the 100% view shows only in part", () => {
+    // At 100% the pane shows (0, 0)-(800, 600); the card spans
+    // (600, 200)-(1000, 500), so its center (800, 350) comes to the middle.
+    const { elements, panZoom } = mountZoom([0, 0, 1], new Map([["a", card("a", 600, 200)]]));
+    doubleClick(cardElement(elements, "a"), 750, 300);
+    expect(panZoom.setViewport).toHaveBeenCalledWith({ x: 400 - 800, y: 300 - 350, zoom: 1 }, { duration: 200 });
+  });
+
+  it("does a Fit View when the 100% view already shows the node", () => {
+    // A lone 400x300 card fits at about 182%.
+    const { elements, panZoom } = mountZoom([0, 0, 1], new Map([["a", card("a", 100, 200)]]));
+    doubleClick(cardElement(elements, "a"), 400, 400);
+    const [viewport] = panZoom.setViewport.mock.calls[0];
+    expect(viewport.zoom).toBeGreaterThan(1);
+  });
+
+  it("fills the pane from the clicked part of a node too wide to center", () => {
+    // At 20%, page (110, 80) is pane (10, 30), flow (50, 150), near the left
+    // edge of a 2000x300 card at (0, 0). The pane fills from 24px left of
+    // that edge: center x -24 + 400 = 376. Its height fits: center y 150.
+    const { elements, panZoom } = mountZoom([0, 0, 0.2], new Map([["a", card("a", 0, 0, 2000, 300)]]));
+    doubleClick(cardElement(elements, "a"), 110, 80);
+    expect(panZoom.setViewport).toHaveBeenCalledWith({ x: 400 - 376, y: 300 - 150, zoom: 1 }, { duration: 200 });
+  });
+
+  it("leaves a double-click on a node's control to the control", () => {
+    const { elements, panZoom } = mountZoom([0, 0, 0.5], new Map([["a", card("a", 100, 200)]]));
+    const input = document.createElement("input");
+    input.className = "form-input nodrag";
+    cardElement(elements, "a").after(input);
+    doubleClick(input, 160, 160);
     expect(panZoom.setViewport).not.toHaveBeenCalled();
     expect(panZoom.scaleTo).not.toHaveBeenCalled();
   });

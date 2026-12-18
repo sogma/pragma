@@ -1,5 +1,5 @@
 // The canvas's zoom: the toolbar's controls (zoomControls.ts) acting on it,
-// Fit View, and double-clicking empty canvas.
+// Fit View, and double-clicking the canvas or a node.
 //
 // Programmatic zooms go through panZoom.setViewport/scaleTo, never a bare
 // CSS viewport write: d3-zoom keeps its own transform, and a write that
@@ -84,31 +84,52 @@ export function createCanvasZoom({ elements, panZoom, nodeLookup, transform }: C
       fit !== undefined && Math.abs(fit.zoom - zoom) < 0.001 && Math.abs(fit.x - x) < 0.5 && Math.abs(fit.y - y) < 0.5
     );
   }
+  // The center of a 100% view of a node: its middle along an axis where it
+  // fits the pane, else `spot` moved only as far as keeps the node filling
+  // the pane, rather than a middle that shows none of its edges. `travel`
+  // is how far `spot` is from a center whose view shows the node whole or
+  // is filled by it: 0 when it already does.
+  function nodeView(node: InternalNodeBase, spot: XYPosition, width: number, height: number) {
+    const rect = nodeToRect(node);
+    const x = clampToSpan(spot.x, rect.x - SPOT_MARGIN, rect.x + rect.width + SPOT_MARGIN, width);
+    const y = clampToSpan(spot.y, rect.y - SPOT_MARGIN, rect.y + rect.height + SPOT_MARGIN, height);
+    const center = {
+      x: rect.width + 2 * SPOT_MARGIN > width ? x : rect.x + rect.width / 2,
+      y: rect.height + 2 * SPOT_MARGIN > height ? y : rect.y + rect.height / 2,
+    };
+    return { center, travel: Math.hypot(x - spot.x, y - spot.y) };
+  }
   // A spot whose 100% view already shows a node whole, or is filled by one,
   // stays put. Out in empty canvas the spot holds nothing to keep, so the
   // view centers the node it would travel least to show: moving only that
   // far would leave the node at the pane's edge with blank canvas beyond.
-  //
-  // Along an axis where that node outsizes the pane, its part nearest the
-  // spot fills the pane, rather than a middle that shows none of its edges.
   function doubleClickCenter(spot: XYPosition, width: number, height: number): XYPosition {
     let best = spot;
-    let bestDistance = Infinity;
+    let bestTravel = Infinity;
     for (const node of nodeLookup.values()) {
-      const rect = nodeToRect(node);
-      const x = clampToSpan(spot.x, rect.x - SPOT_MARGIN, rect.x + rect.width + SPOT_MARGIN, width);
-      const y = clampToSpan(spot.y, rect.y - SPOT_MARGIN, rect.y + rect.height + SPOT_MARGIN, height);
-      const distance = Math.hypot(x - spot.x, y - spot.y);
-      if (distance === 0) return spot;
-      if (distance < bestDistance) {
-        best = {
-          x: rect.width + 2 * SPOT_MARGIN > width ? x : rect.x + rect.width / 2,
-          y: rect.height + 2 * SPOT_MARGIN > height ? y : rect.y + rect.height / 2,
-        };
-        bestDistance = distance;
+      const { center, travel } = nodeView(node, spot, width, height);
+      if (travel === 0) return spot;
+      if (travel < bestTravel) {
+        best = center;
+        bestTravel = travel;
       }
     }
     return best;
+  }
+  function centerAt100(center: XYPosition, width: number, height: number): void {
+    void panZoom.setViewport({ x: width / 2 - center.x, y: height / 2 - center.y, zoom: 1 }, { duration: 200 });
+  }
+  // Double-clicking a node centers it at 100%; when the view is at 100% and
+  // already shows it, the double-click goes back out to a Fit View.
+  function goToNode(node: InternalNodeBase, spot: XYPosition, width: number, height: number): void {
+    const [x, y, zoom] = transform();
+    const fit = fitViewport();
+    const viewCenter = { x: (width / 2 - x) / zoom, y: (height / 2 - y) / zoom };
+    if (fit && Math.abs(zoom - 1) < 0.001 && nodeView(node, viewCenter, width, height).travel < 0.5) {
+      void panZoom.setViewport(fit, { duration: 200 });
+      return;
+    }
+    centerAt100(nodeView(node, spot, width, height).center, width, height);
   }
   // Double-clicking empty canvas is a round trip: out to everything, in on a
   // spot. At or above 100% it does a Fit View; below 100%, or when the view
@@ -117,21 +138,25 @@ export function createCanvasZoom({ elements, panZoom, nodeLookup, transform }: C
   // The "already fitted" test is for a small graph, whose Fit View lands
   // above 100%: without it, every double-click there would refit in place.
   //
-  // Ignored on a node itself (.flow-node, "nopan") rather than the pane at
-  // large, matching every other pane-vs-node gesture split on the canvas
-  // (its context menu, the node selection).
+  // On a node, only where a press drags it counts: its controls (`nodrag`,
+  // the same line the node's drag draws) keep double-click for their own
+  // use, such as resetting a value or selecting a word.
   elements.pane.addEventListener("dblclick", (event) => {
-    if ((event.target as HTMLElement).closest(".flow-node")) return;
+    const target = event.target as HTMLElement;
+    const paneRect = elements.pane.getBoundingClientRect();
+    const spot = paneFlowPosition(elements.pane, transform(), event);
+    const card = target.closest<HTMLElement>(".flow-node");
+    if (card) {
+      const node = nodeLookup.get(card.dataset.nodeId ?? "");
+      if (node && !card.contains(target.closest(".nodrag"))) goToNode(node, spot, paneRect.width, paneRect.height);
+      return;
+    }
     const fit = fitViewport();
     if (fit && transform()[2] > 1 - 0.001 && !isFitted(fit)) {
       void panZoom.setViewport(fit, { duration: 200 });
       return;
     }
-    const paneRect = elements.pane.getBoundingClientRect();
-    const spot = paneFlowPosition(elements.pane, transform(), event);
-    const center = doubleClickCenter(spot, paneRect.width, paneRect.height);
-    const viewport = { x: paneRect.width / 2 - center.x, y: paneRect.height / 2 - center.y, zoom: 1 };
-    void panZoom.setViewport(viewport, { duration: 200 });
+    centerAt100(doubleClickCenter(spot, paneRect.width, paneRect.height), paneRect.width, paneRect.height);
   });
 
   return {
