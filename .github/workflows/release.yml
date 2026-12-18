@@ -4,7 +4,7 @@ name: Release desktop app
 # with their electron-updater metadata (latest-mac.yml, latest.yml,
 # latest-linux.yml), to a **draft** GitHub Release, then stops. The npm
 # package's tarball, tried out here first, goes on the draft too. The draft is
-# a staging area: download the installers from it, smoke-test them, edit the
+# a staging area: download the installers from it, smoke-test them, check the
 # notes, then run the "Publish release" workflow (publish.yml) from the tag.
 #
 # Rebuild from the release tag (Use workflow from -> Tags). The signing
@@ -46,6 +46,10 @@ jobs:
       # and upload into the same release, instead of racing to create it and
       # leaving duplicate drafts (electron-builder matches an existing draft by
       # tag_name; see electron-publish/out/gitHubPublisher.js getOrCreateRelease).
+      #
+      # The notes link the changelog entry, named for the day the tag is pushed
+      # in Pacific time: the runner's UTC date runs a day ahead on an evening
+      # tag. publish.yml stops if the link doesn't load.
       - name: Create the draft release if it does not exist yet
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -59,8 +63,11 @@ jobs:
             fi
             echo "Reusing draft $TAG."
           else
+            version=${TAG#v}
+            day=$(TZ=America/Los_Angeles date +%F)
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
-              --draft --verify-tag --title "$TAG" --generate-notes
+              --draft --verify-tag --title "$TAG" \
+              --notes "**Changelog**: https://pragma.sogma.com/changelog/${day}-desktop-v${version//./-}"
           fi
 
   build:
@@ -238,6 +245,6 @@ jobs:
             echo "### Draft release \`$TAG\` is built"
             echo ""
             echo "1. Download and smoke-test the installers: $URL"
-            echo "2. Edit the release notes on that page."
+            echo "2. Check that the changelog link in its notes names the entry's date."
             echo "3. Run the **Publish release** workflow from the \`$TAG\` tag (*Use workflow from* → *Tags*), or \`gh workflow run publish.yml --ref $TAG\`. It publishes the npm package, then makes the release live."
           } >> "$GITHUB_STEP_SUMMARY"

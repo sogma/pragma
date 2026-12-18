@@ -120,6 +120,23 @@ jobs:
             exit 1
           fi
 
+      # The app's Release notes and these notes both open the changelog entry,
+      # so it must be live before npm or the release is.
+      - name: Check the changelog link in the notes loads
+        run: |
+          set -euo pipefail
+          body=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body)
+          link=$(grep -oE 'https://pragma\.sogma\.com/changelog/[A-Za-z0-9._-]+' <<<"$body" | head -n 1 || true)
+          if [ -z "$link" ]; then
+            echo "::error::The notes on draft $TAG have no changelog link. Add one, then run this again."
+            exit 1
+          fi
+          if ! curl -fsSL --retry 3 --max-time 30 -o /dev/null "$link"; then
+            echo "::error::$link doesn't load. Publish the changelog entry, or fix the link in the draft's notes, then run this again."
+            exit 1
+          fi
+          echo "Changelog entry is live: $link"
+
       - name: Check the tarball is this version of the package
         run: |
           set -euo pipefail
