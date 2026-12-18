@@ -270,6 +270,15 @@ function changedLines(before: string, after: string): string[] {
   return after.split("\n").filter((line, index) => line !== old[index]);
 }
 
+// Types a number into the layer setting's box of that name and applies it.
+function enterNumber(pane: { layers?: HTMLElement }, label: string, value: string): void {
+  const input = pane.layers?.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
+  if (!input) throw new Error(`no ${label}`);
+  input.value = value;
+  input.dispatchEvent(new Event("input"));
+  input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+}
+
 describe("an open canvas", () => {
   it("lays the Layers heading over the tab's own scroller, which holds the rows and the settings", async () => {
     const { open, pane } = setup(newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH), BOTH);
@@ -333,26 +342,20 @@ describe("an open canvas", () => {
     expect(saved()).not.toContain('data-name="Top"');
   });
 
-  it("keeps a coordinate past the safe integers out of the file", async () => {
-    const { open, pane, deps, stage } = setup(newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH), BOTH);
+  it("holds a coordinate typed past the safe integers to the last of them", async () => {
+    const { open, pane, saved } = setup(newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH), BOTH);
     await open();
-    const x = pane.layers?.querySelector<HTMLInputElement>('input[aria-label="X"]') as HTMLInputElement;
-    x.value = "1e21";
-    x.dispatchEvent(new Event("change"));
+    enterNumber(pane, "X", "1e21");
 
-    expect(x.value).toBe("1");
-    expect(deps.scheduleSave).not.toHaveBeenCalled();
-    expect(stage().map((item) => item.dataset.name)).toEqual(["Top", "Under"]);
+    expect(saved()).toContain(`data-name="Top" data-src="art/top.png" data-x="${Number.MAX_SAFE_INTEGER}"`);
   });
 
   it("saves no change that would write the file unreadable", async () => {
     const { open, pane, deps, group } = setup(newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH), BOTH);
     await open();
-    // Past the field's own check, as a writer that let one through would be.
-    vi.spyOn(Number, "isSafeInteger").mockReturnValue(true);
-    const x = pane.layers?.querySelector<HTMLInputElement>('input[aria-label="X"]') as HTMLInputElement;
-    x.value = "1e21";
-    x.dispatchEvent(new Event("change"));
+    // Past the box's bound, as a field that let one through would be.
+    vi.spyOn(Math, "min").mockImplementationOnce((_bound, typed) => typed);
+    enterNumber(pane, "X", "1e21");
 
     expect(deps.scheduleSave).not.toHaveBeenCalled();
     expect(group.announce).toHaveBeenCalledWith(expect.stringMatching(/^That change can't be saved: .*data-x/));
@@ -742,9 +745,7 @@ describe("adding an image", () => {
     const root = pane.layers as HTMLElement;
     const reset = () => root.querySelector<HTMLButtonElement>(".canvas-size-reset") as HTMLButtonElement;
     expect(reset().disabled).toBe(true);
-    const width = root.querySelector<HTMLInputElement>('input[aria-label="Layer width"]') as HTMLInputElement;
-    width.value = "240";
-    width.dispatchEvent(new Event("change"));
+    enterNumber(pane, "Layer width", "240");
     expect(saved()).toContain('data-width="240" data-height="120"');
     reset().click();
     expect(saved()).toContain('data-width="120" data-height="60"');
@@ -974,8 +975,13 @@ describe("groups and blend modes", () => {
     expect(strip?.querySelector<HTMLInputElement>('input[type="text"][aria-label="Opacity"]')?.value).toBe("80%");
     expect(settingsBody?.querySelector('[aria-label^="Blend mode"], [aria-label="Opacity"]')).toBeNull();
     expect(
+      [...(settingsBody?.querySelectorAll(".canvas-place-fields .number-box input") ?? [])].map((input) =>
+        input.getAttribute("aria-label"),
+      ),
+    ).toEqual(["X", "Y", "Layer width", "Layer height"]);
+    expect(
       [...(settingsBody?.querySelectorAll(".canvas-field-label") ?? [])].map((label) => label.textContent),
-    ).toEqual(["Position", "Size", "Rotation", "Linked"]);
+    ).toEqual(["Rotation", "Linked"]);
     pane.layers
       ?.querySelectorAll<HTMLElement>(".canvas-layer-row")[1]
       ?.dispatchEvent(new PointerEvent("pointerdown", { button: 0, bubbles: true }));
@@ -1155,22 +1161,40 @@ describe("scaling a layer", () => {
   it("sets the size in the layer's settings, kept in proportion while locked, and Reset takes it away", async () => {
     const { pane, saved } = await opened();
     const root = pane.layers as HTMLElement;
-    const type = (label: string, value: string) => {
-      const input = root.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`) as HTMLInputElement;
-      input.value = value;
-      input.dispatchEvent(new Event("change"));
-    };
     const reset = () => root.querySelector<HTMLButtonElement>(".canvas-size-reset") as HTMLButtonElement;
     expect(reset().disabled).toBe(true);
 
-    type("Layer width", "120");
+    enterNumber(pane, "Layer width", "120");
     expect(saved()).toContain('data-width="120" data-height="80"');
-    root.querySelector<HTMLButtonElement>(".canvas-layer-size .canvas-lock")?.click();
-    type("Layer height", "50");
+    root.querySelector<HTMLButtonElement>(".canvas-place-fields .canvas-lock")?.click();
+    enterNumber(pane, "Layer height", "50");
     expect(saved()).toContain('data-width="120" data-height="50"');
 
     reset().click();
     expect(saved()).toBe(flatTags(content));
+  });
+
+  it("draws a width stepped with an arrow, the height kept in proportion, and keeps focus on Enter", async () => {
+    const { pane, saved, stage } = await opened();
+    const width = () =>
+      pane.layers?.querySelector<HTMLInputElement>('input[aria-label="Layer width"]') as HTMLInputElement;
+    const key = (key: string, shiftKey = false) =>
+      width().dispatchEvent(new KeyboardEvent("keydown", { key, shiftKey, bubbles: true }));
+    const drawn = () => ["width", "height"].map((side) => stage()[0].querySelector("img")?.getAttribute(side));
+    const stepUp = () => {
+      for (let i = 0; i < 3; i++) key("ArrowUp", true);
+    };
+    width().focus();
+    stepUp();
+    expect(drawn()).toEqual(["90", "60"]);
+    expect(saved()).toBeUndefined();
+    key("Escape");
+    expect(drawn()).toEqual([null, null]);
+
+    stepUp();
+    key("Enter");
+    expect(saved()).toContain('data-x="20" data-y="10" data-width="90" data-height="60"');
+    expect(document.activeElement).toBe(width());
   });
 
   it("starts a relinked layer at its new image's own size", async () => {
@@ -2777,9 +2801,7 @@ describe("an infinite canvas", () => {
       BOTH,
     );
     await open();
-    const x = pane.layers?.querySelector<HTMLInputElement>('input[aria-label="X"]') as HTMLInputElement;
-    x.value = "-25";
-    x.dispatchEvent(new Event("change"));
+    enterNumber(pane, "X", "-25");
     expect(saved()).toContain('data-width="115" data-height="70" data-extent="infinite"');
     expect(saved()).toContain('data-name="Left" data-src="art/top.png" data-y="0" data-width="30"');
     expect(saved()).toContain('data-name="Right" data-src="art/under.png" data-x="75" data-y="60"');
@@ -2853,10 +2875,13 @@ describe("selecting, deleting and taking edits back", () => {
     target.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: x, clientY: y }));
   const click = (target: Element, x: number, y: number) =>
     target.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: x, clientY: y }));
+  // Applied as the box loses focus, which begins no action, so changes
+  // typed after a press join its step.
   const typeX = ({ pane }: SetUp, value: string) => {
     const x = pane.layers?.querySelector<HTMLInputElement>('input[aria-label="X"]') as HTMLInputElement;
     x.value = value;
-    x.dispatchEvent(new Event("change"));
+    x.dispatchEvent(new Event("input"));
+    x.dispatchEvent(new Event("blur"));
   };
 
   async function opened(text = content): Promise<SetUp> {

@@ -1,7 +1,7 @@
 /* A canvas's own settings in the Layers tab (web/view/panes/canvasPane.ts):
    what its size, preset and resolution are, read-only, and Change Size…
-   under them; a layer's settings share the label column and the Size field
-   below. */
+   under them; a layer's settings share the label column and the ratio's
+   lock below. */
 .canvas-settings {
   display: flex;
   flex-direction: column;
@@ -17,14 +17,6 @@
 .canvas-settings .canvas-field {
   grid-template-columns: 84px minmax(0, 1fr);
   align-items: baseline;
-}
-
-.canvas-field-top {
-  align-items: start;
-}
-
-.canvas-field-top > .canvas-field-label {
-  padding-top: 6px;
 }
 
 .canvas-summary-value {
@@ -50,32 +42,6 @@
   height: 14px;
   background-color: currentColor;
   mask: var(--icon-frame) center / contain no-repeat;
-}
-
-.canvas-size {
-  align-items: center;
-}
-
-.canvas-size .form-input {
-  appearance: textfield;
-}
-
-.canvas-size .form-input::-webkit-inner-spin-button,
-.canvas-size .form-input::-webkit-outer-spin-button {
-  appearance: none;
-  margin: 0;
-}
-
-.canvas-layer-size {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
-  min-width: 0;
-}
-
-.canvas-layer-size .canvas-pair {
-  align-self: stretch;
 }
 
 .canvas-lock {

@@ -120,25 +120,19 @@
   margin: 0;
 }
 
-.canvas-pair {
-  display: flex;
+/* An image layer's X, Y, W and H share one row, the ratio's lock between
+   W and H. Their boxes give up some gap and right padding so a 4-digit
+   number fits at the panel's default width. */
+.canvas-place-fields {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) auto minmax(0, 1fr);
+  align-items: center;
   gap: 6px;
 }
 
-.canvas-pair label {
-  display: flex;
-  align-items: center;
+.canvas-place-fields .number-box {
   gap: 4px;
-  flex: 1;
-  min-width: 0;
-  color: var(--text-muted);
-}
-
-.canvas-pair .form-input {
-  min-width: 0;
-  width: 100%;
-  font-variant-numeric: tabular-nums;
-  user-select: text;
+  padding-right: 4px;
 }
 
 .canvas-slider {

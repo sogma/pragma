@@ -2928,72 +2928,76 @@ export function createCanvasPane(
 
   // ---- The selected layer's settings ----
 
-  // `place` sets the label at the top of a field taller than one control.
-  function field(label: string, control: HTMLElement, place?: "top"): HTMLElement {
-    const row = el("div", place ? `canvas-field canvas-field-${place}` : "canvas-field");
+  function field(label: string, control: HTMLElement): HTMLElement {
+    const row = el("div", "canvas-field");
     row.append(el("span", "canvas-field-label", label), control);
     return row;
   }
 
-  function numberInput(label: string, value: number, apply: (value: number) => void): HTMLInputElement {
-    const input = el("input", "form-input");
-    input.type = "number";
-    input.step = "1";
-    input.value = String(value);
-    input.setAttribute("aria-label", label);
-    input.disabled = !canEditLayer(selected);
-    // Past the safe integers a number prints in exponent form, which the
-    // file's whole-pixel attributes refuse.
-    input.addEventListener("change", () => {
-      const next = Math.round(Number(input.value));
-      if (Number.isSafeInteger(next)) apply(next);
-      else input.value = String(value);
-    });
-    return input;
-  }
-
-  // W and H, kept in proportion while the lock holds, and Reset, which draws
-  // the layer at its image's own size again.
-  function sizeField(at: LayerPath, layer: CanvasImageLayer): HTMLElement {
+  // X, Y, W and H in one row, labeled inside their boxes as a text layer's
+  // are; W and H keep their proportion while the lock holds. Then Reset,
+  // which draws the layer at its image's own size again. The settings are
+  // built anew on each edit, so Enter hands focus to the new box.
+  function placeFields(at: LayerPath, layer: CanvasImageLayer): HTMLElement[] {
     const size = sizeOf(layer, at);
-    if (!size) return field("Size", el("span", "", "…"));
-    const resize = (width: number, height: number) =>
-      changeLayer(at, { width: layerSide(width), height: layerSide(height) });
-    const pair = el("div", "canvas-pair canvas-size");
-    const widthLabel = el("label", "", "W ");
-    widthLabel.append(
-      numberInput("Layer width", size.width, (width) =>
-        resize(width, layerLock ? (width * size.height) / size.width : size.height),
-      ),
+    const disabled = !canEditLayer(at);
+    const number = (label: string, letter: string, min: number, max: number, set: (next: number) => LayerChange) => {
+      const box = createNumberBox({
+        label,
+        mark: { letter },
+        min,
+        max,
+        step: 1,
+        preview: (next) => drawStage(replaceAt(layers, at, { ...layer, ...set(next) })),
+        change(next) {
+          if (next === undefined) return;
+          const focused = box.element.contains(document.activeElement);
+          changeLayer(at, set(next));
+          if (focused) settingsBody.querySelector<HTMLElement>(`input[aria-label="${label}"]`)?.focus();
+        },
+        cancel: () => drawStage(),
+      });
+      return box;
+    };
+    const whole = [-Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER] as const;
+    const x = number("X", "X", ...whole, (next) => ({ x: next }));
+    const y = number("Y", "Y", ...whole, (next) => ({ y: next }));
+    const resize = (width: number, height: number) => ({ width: layerSide(width), height: layerSide(height) });
+    const width = number("Layer width", "W", 1, MAX_LAYER_SIDE, (next) =>
+      size ? resize(next, layerLock ? (next * size.height) / size.width : size.height) : {},
     );
-    const heightLabel = el("label", "", "H ");
-    heightLabel.append(
-      numberInput("Layer height", size.height, (height) =>
-        resize(layerLock ? (height * size.width) / size.height : size.width, height),
-      ),
+    const height = number("Layer height", "H", 1, MAX_LAYER_SIDE, (next) =>
+      size ? resize(layerLock ? (next * size.width) / size.height : size.width, next) : {},
     );
+    for (const [box, value, off] of [
+      [x, layer.x, disabled],
+      [y, layer.y, disabled],
+      [width, size?.width, disabled || !size],
+      [height, size?.height, disabled || !size],
+    ] as const) {
+      box.show(value);
+      box.setDisabled(off);
+    }
     const lockButton = iconButton("canvas-lock", "Lock the ratio");
     const glyph = el("span", "canvas-lock-glyph");
     glyph.style.setProperty("--glyph", layerLock ? "var(--icon-link)" : "var(--icon-unlink)");
     lockButton.append(glyph);
     lockButton.setAttribute("aria-pressed", String(layerLock));
-    lockButton.disabled = !canEditLayer(at);
+    lockButton.disabled = disabled;
     lockButton.addEventListener("click", () => {
       layerLock = !layerLock;
       drawSettings();
     });
-    pair.append(widthLabel, lockButton, heightLabel);
-    for (const input of pair.querySelectorAll("input")) input.min = "1";
+    const row = el("div", "canvas-place-fields");
+    row.append(x.element, y.element, width.element, lockButton, height.element);
     const image = imageOf(layer);
     const own = image && startingSize(image);
     const reset = el("button", "btn canvas-size-reset", "Reset");
     reset.type = "button";
     reset.dataset.tooltip = "Draw it at its image's own size";
-    reset.disabled = !own || !canEditLayer(at) || (layer.width === own.width && layer.height === own.height);
+    reset.disabled = !own || disabled || (layer.width === own.width && layer.height === own.height);
     reset.addEventListener("click", () => own && changeLayer(at, own));
-    const control = el("div", "canvas-layer-size");
-    control.append(pair, reset);
-    return field("Size", control, "top");
+    return [row, reset];
   }
 
   let rotationField: ReturnType<typeof createNumberBox> | undefined;
@@ -3974,12 +3978,6 @@ export function createCanvasPane(
       settingsBody.replaceChildren(warning, button);
       return;
     }
-    const position = el("div", "canvas-pair");
-    const xLabel = el("label", "", "X ");
-    xLabel.append(numberInput("X", layer.x, (x) => changeLayer(at, { x })));
-    const yLabel = el("label", "", "Y ");
-    yLabel.append(numberInput("Y", layer.y, (y) => changeLayer(at, { y })));
-    position.append(xLabel, yLabel);
     const linked = el("button", "canvas-linked");
     linked.type = "button";
     linked.append(createPathLabel(image.path, pathNames, { type: "file" }));
@@ -3987,8 +3985,7 @@ export function createCanvasPane(
     const rotation = rotationSetting(at);
     rotation.show(layer);
     settingsBody.replaceChildren(
-      field("Position", position),
-      sizeField(at, layer),
+      ...placeFields(at, layer),
       field("Rotation", rotation.element),
       field("Linked", linked),
     );
