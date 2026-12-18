@@ -2215,7 +2215,7 @@ export function createCanvasPane(
   const settingsHead = el("div", "canvas-layer-settings-head");
   const removeEffectButton = iconButton("canvas-effect-remove", "Remove the effect", "Remove");
   removeEffectButton.append(el("span", "canvas-effect-remove-glyph"));
-  removeEffectButton.addEventListener("click", removePart);
+  removeEffectButton.addEventListener("click", () => removePart());
   settingsHead.append(settingsToggle, removeEffectButton);
   const settingsBody = el("div", "canvas-layer-settings-body");
   settings.append(settingsHead, strip, settingsBody);
@@ -2312,17 +2312,16 @@ export function createCanvasPane(
     );
   }
 
-  // Removing the selected adjustment or effect selects its layer.
-  function removePart(): void {
-    const layer = selectedLayer();
-    const part = currentPart();
-    if (!selected || !layer || layer.kind === "adjustment" || !part) return;
-    if ("effect" in part) changeLayer(selected, { [part.effect]: undefined });
+  // Removing an adjustment or effect selects its layer.
+  function removePart(at = selected, part = currentPart()): void {
+    const layer = at && layerAtPath(layers, at);
+    if (!at || !layer || layer.kind === "adjustment" || !part) return;
+    if ("effect" in part) changeLayer(at, { [part.effect]: undefined });
     else {
       const adjustments = layer.adjustments?.filter((_, index) => index !== part.adjust);
-      changeLayer(selected, { adjustments: adjustments?.length ? adjustments : undefined });
+      changeLayer(at, { adjustments: adjustments?.length ? adjustments : undefined });
     }
-    select(selected);
+    select(at);
   }
 
   function detailOf(layer: CanvasLayer): string {
@@ -2681,6 +2680,11 @@ export function createCanvasPane(
 
   const rowPath = (row: HTMLElement): LayerPath => parsePath(row.dataset.path ?? "");
 
+  function rowPart(row: HTMLElement): LayerPart | undefined {
+    const layer = layerAtPath(layers, rowPath(row));
+    return layer && partsOf(layer).find((part) => partKey(part) === row.dataset.part);
+  }
+
   // A row pressed and dragged past a few pixels moves; pressed and let go, it
   // selects. Both land only on the layers the press began on: once another
   // canvas opens or a change comes in, its paths name other layers.
@@ -2690,9 +2694,7 @@ export function createCanvasPane(
     if (partRow && event.button === 0 && !target.closest("button")) {
       event.preventDefault();
       list.focus();
-      const at = rowPath(partRow);
-      const layer = layerAtPath(layers, at);
-      select(at, layer && partsOf(layer).find((part) => partKey(part) === partRow.dataset.part));
+      select(rowPath(partRow), rowPart(partRow));
       return;
     }
     const row = target.closest<HTMLElement>(".canvas-layer-row");
@@ -2778,6 +2780,11 @@ export function createCanvasPane(
   // offers the row's.
   list.addEventListener("contextmenu", (event) => {
     const target = event.target as Element;
+    const partRow = target.closest<HTMLElement>(".canvas-layer-part");
+    if (partRow) {
+      event.preventDefault();
+      return openPartMenu(partRow, { x: event.clientX, y: event.clientY });
+    }
     const row = target.closest<HTMLElement>(".canvas-layer-row");
     if (!row || target.closest("input")) return;
     event.preventDefault();
@@ -2847,6 +2854,28 @@ export function createCanvasPane(
           },
         ],
       }),
+    });
+  }
+
+  // An adjustment's or effect's row, selected first as a layer's row is.
+  function openPartMenu(row: HTMLElement, point: { x: number; y: number }): void {
+    const at = rowPath(row);
+    const part = rowPart(row);
+    if (!part) return;
+    if (!samePath(at, selected) || partKey(part) !== partKey(currentPart())) select(at, part);
+    if (!canEdit()) return;
+    deps.contextMenu.open({
+      at: point,
+      ariaLabel: "effect" in part ? "Effect" : "Adjustment",
+      items: [
+        {
+          label: "Delete",
+          glyph: "var(--icon-trash)",
+          danger: true,
+          disabled: () => lockedAt(at),
+          run: () => removePart(at, part),
+        },
+      ],
     });
   }
 

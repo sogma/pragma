@@ -3928,6 +3928,39 @@ describe("a layer's own adjustments", () => {
     expect(listed(pane)).toEqual([]);
   });
 
+  it("deletes an adjustment or an effect from its row's menu, selecting the row first, never a locked layer's", async () => {
+    const top = { ...TOP, adjustments: [{ filter: "invert" as const, amount: 100 }], shadow: SHADOW };
+    const menuOn = (pane: Pane, deps: { contextMenu: { open: Mock } }, name: string): Row[] => {
+      deps.contextMenu.open.mockClear();
+      parts(pane)
+        .find((row) => row.querySelector(".canvas-layer-part-name")?.textContent === name)
+        ?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+      return deps.contextMenu.open.mock.calls.at(-1)?.[0].items ?? [];
+    };
+    const { open, pane, deps, saved } = setup(newCanvasHtml({ width: 4, height: 4, layers: [top, UNDER] }, PATH), BOTH);
+    await open();
+    const items = menuOn(pane, deps, "Shadow");
+    expect(items.map((item) => [item.label, item.glyph, item.disabled?.()])).toEqual([
+      ["Delete", "var(--icon-trash)", false],
+    ]);
+    expect(chosen(pane)).toBe("Shadow");
+    expect(heading(pane)).toBe("Shadow");
+    items[0].run?.();
+    expect(saved()).not.toContain("data-shadow");
+    expect(saved()).toContain('data-adjust="invert(100%)"');
+    expect(heading(pane)).toBe("Layer");
+    menuOn(pane, deps, "Invert")[0].run?.();
+    expect(saved()).not.toContain("data-adjust");
+    expect(saved()).toContain("Top");
+    expect(listed(pane)).toEqual([]);
+
+    const locked = setup(newCanvasHtml({ width: 4, height: 4, layers: [{ ...top, locked: true }] }, PATH), BOTH);
+    await locked.open();
+    expect(menuOn(locked.pane, locked.deps, "Shadow").map((item) => [item.label, item.disabled?.()])).toEqual([
+      ["Delete", true],
+    ]);
+  });
+
   it("changes and hides a layer's own Solid color without changing its other adjustments", async () => {
     const { open, pane, deps, saved, stage } = setup(
       newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH),
