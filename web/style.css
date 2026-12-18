@@ -101,6 +101,7 @@
 @import "./styles/flow/class-query.css" layer(components);
 @import "./styles/flow/model-settings.css" layer(components);
 @import "./styles/flow/widgets.css" layer(components);
+@import "./styles/flow/card-foot.css" layer(components);
 @import "./styles/flow/toolbar.css" layer(components);
 @import "./styles/flow/app-mode.css" layer(components);
 @import "./styles/flow/app-mode-run.css" layer(components);

@@ -157,14 +157,6 @@
   margin: 0;
 }
 
-.flow-node-result {
-  margin: 4px 10px 8px;
-  font-size: 11px;
-  color: var(--diff-add-fg);
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-
 /* A Generate Image node's last result, and what its run reported. A click
    on the picture, or on a clip's, previews its file. */
 .flow-node-image-result {
@@ -345,20 +337,6 @@
    the four lines above, so the cards of a Flow already drawn keep their height. */
 .flow-node.is-sized:is([data-node-type="prompt"], [data-node-type="text"]) .flow-node-textbox-area {
   min-height: 48px;
-}
-
-/* Why a disabled node left this one out of the run: no failure, so muted. */
-.flow-node-skipped {
-  margin: 4px 10px 8px;
-  font-size: 11px;
-  color: var(--text-muted);
-  white-space: pre-wrap;
-  word-break: break-word;
-  user-select: text;
-}
-
-.flow-node :is(.flow-node-error, .flow-node-problem) {
-  margin: 4px 10px 8px;
 }
 
 /* An inline box at a node card's size: a run's failure, a chart that can't

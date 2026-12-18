@@ -376,13 +376,6 @@
   display: none;
 }
 
-/* A Generate node's last row, its button the card's width. */
-.flow-node-generate {
-  display: flex;
-  flex-direction: column;
-  padding: 4px 10px 10px;
-}
-
 /* A chip, the file or folder a node names, is a box of its own, so the area
    holding one draws no divider above it. A form's fields keep theirs. */
 .flow-node-config:has(> .flow-dropzone, > .flow-path-row > .flow-dropzone) {

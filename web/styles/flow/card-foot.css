@@ -1,0 +1,40 @@
+/* A Generate node's row, or a Button's Run, its button the card's width. */
+.flow-node-generate {
+  display: flex;
+  flex-direction: column;
+  padding: 4px 10px 10px;
+}
+
+/* The card's foot, under its button row where it has one, hidden until a
+   run reports. */
+.flow-node-result {
+  margin: 4px 10px 8px;
+  font-size: 11px;
+  color: var(--diff-add-fg);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* Why a disabled node left this one out of the run: no failure, so muted. */
+.flow-node-skipped {
+  margin: 4px 10px 8px;
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+}
+
+.flow-node :is(.flow-node-error, .flow-node-problem) {
+  margin: 4px 10px 8px;
+}
+
+/* Under a Generate or a Run, a failure sits close to the button, and the
+   card keeps the button row's 10px below it. */
+.flow-node-generate:has(+ :not([hidden])) {
+  padding-bottom: 0;
+}
+
+.flow-node .flow-node-generate + :is(.flow-node-error, .flow-node-problem, .flow-node-skipped) {
+  margin: 6px 10px 10px;
+}

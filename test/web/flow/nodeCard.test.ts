@@ -1336,9 +1336,9 @@ describe("an Applet node's card", () => {
     expect(deps.persistGraph).toHaveBeenCalledTimes(1);
 
     const preview = el.querySelector<HTMLImageElement>(".flow-node-image-result") as HTMLImageElement;
-    // Generate is the card's last row, there before any result.
+    // Generate is there before any result, over the card's foot.
     const generate = el.querySelector<HTMLButtonElement>(
-      ".flow-node-content > .flow-node-generate:last-child > button",
+      ".flow-node-content > .flow-node-generate:has(+ .flow-node-result:last-child) > button",
     );
     expect([preview.hidden, generate?.hidden, generate?.textContent]).toEqual([true, false, "Generate"]);
     expect(generate?.classList.contains("flow-generate")).toBe(true);
@@ -1370,11 +1370,11 @@ describe("an Applet node's card", () => {
     expect([generate?.textContent, generate?.classList.contains("going")]).toEqual(["Generate", false]);
   });
 
-  it("a Button card ends in a Run that tries its branch, and reads Stop while that run goes", () => {
+  it("a Button card's Run tries its branch, reads Stop while that run goes, and shows a failure under it", () => {
     const { cards, deps } = setup();
     const flowNode = node("button");
     const el = cards.build(flowNode);
-    const run = el.querySelector<HTMLButtonElement>(".flow-node-content > .flow-node-generate:last-child > button");
+    const run = el.querySelector<HTMLButtonElement>(".flow-node-content > .flow-node-generate > button");
     expect([run?.textContent, run?.classList.contains("flow-node-run")]).toEqual(["Run", true]);
     expect(run?.classList.contains("btn-generate")).toBe(false);
     expect(run?.dataset.tooltip).toBe(
@@ -1386,6 +1386,14 @@ describe("an Applet node's card", () => {
     expect([run?.textContent, run?.dataset.tooltip]).toEqual(["Stop", "Stop this run"]);
     cards.showGenerating(flowNode.id, false);
     expect(run?.textContent).toBe("Run");
+
+    cards.showRunResult({ outputs: new Map(), errors: new Map([["button-1", "No document beside this Flow."]]) });
+    const failure = run?.parentElement?.nextElementSibling;
+    expect([
+      failure?.className,
+      failure?.textContent,
+      failure === el.querySelector(".flow-node-content")?.lastElementChild,
+    ]).toEqual(["flow-node-error nodrag", expect.stringContaining("No document beside this Flow."), true]);
   });
 
   it("a Generate Video card takes a results folder, picks video models, and plays its last clip", () => {

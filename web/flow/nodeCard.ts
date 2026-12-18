@@ -3033,6 +3033,16 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     if (flowNode.type === "chart" && rowsPortLabelEl)
       contentEl.appendChild(createChartDrawing(flowNode, rowsPortLabelEl));
 
+    // A Generate, or a Button's Run, above any failure: an error appearing
+    // or clearing under it never moves the button from under the pointer.
+    if (definition.reuse || definition.action) {
+      const row = document.createElement("div");
+      row.className = "flow-node-generate";
+      const button = createGenerateButton(flowNode.type, () => deps.generate(flowNode.id));
+      generateButtons.set(flowNode.id, { button, type: flowNode.type });
+      row.appendChild(button);
+      contentEl.appendChild(row);
+    }
     // Error display only: the show nodes' results live in the
     // read-only textbox above. Text and Comment get no result box at all:
     // neither has inputs to inherit an upstream failure from, and neither
@@ -3044,15 +3054,6 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       contentEl.appendChild(resultEl);
       resultEls.set(flowNode.id, resultEl);
       paintFoot(flowNode.id);
-    }
-    // The card's last row, under any failure: a Generate, or a Button's Run.
-    if (definition.reuse || definition.action) {
-      const row = document.createElement("div");
-      row.className = "flow-node-generate";
-      const button = createGenerateButton(flowNode.type, () => deps.generate(flowNode.id));
-      generateButtons.set(flowNode.id, { button, type: flowNode.type });
-      row.appendChild(button);
-      contentEl.appendChild(row);
     }
 
     el.append(titleEl, bodyEl, contentEl, createResizeHandle(flowNode, el), commentEl);
