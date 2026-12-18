@@ -7,8 +7,8 @@
 // rewriting are space bookkeeping a library has none of: the per-folder
 // routes at the end refuse a library outright, and the rest skip that
 // bookkeeping for one.
-import { constants, createWriteStream, existsSync, lstatSync, readFileSync, statSync } from "node:fs";
-import { copyFile, mkdir, readdir, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
+import { createWriteStream } from "node:fs";
+import { mkdir, rename, rm, rmdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -44,6 +44,7 @@ import { deleteSogmaDocument } from "../../protocol/publisher.ts";
 import { isLibraryPath, sameRoot } from "../../protocol/rootedPath.ts";
 import { isMarkdownFile, rawFileTypeForPath } from "../../protocol/types.ts";
 import { moveChats } from "../chats.ts";
+import { contentFiles } from "../contentFiles.ts";
 import { followMove, isAtOrUnder, movedContexts } from "../contextMemory.ts";
 import { documentIndex } from "../documentIndex.ts";
 import { readFolderProperties, writeFolderProperties } from "../folderProperties.ts";
@@ -69,6 +70,7 @@ import {
   PathAccessError,
   refuseLink,
   resolveRootedPath,
+  resolveWithinSpace,
 } from "../rootedFiles.ts";
 import {
   addPendingEntry,
@@ -78,13 +80,7 @@ import {
   resolveSiteForPath,
 } from "../sites.ts";
 import { keepSpaceBookmarks } from "../spaceBookmarks.ts";
-import {
-  findNameCollision,
-  foldersToMake,
-  moveEntryToTrash,
-  resolveWithinSpace,
-  uniqueEntryName,
-} from "../spaceFiles.ts";
+import { findNameCollision, foldersToMake, moveEntryToTrash, uniqueEntryName } from "../spaceFiles.ts";
 import { type ReferenceRewriteResult, readRewriteRestore, rewriteMovedReferences } from "../spaceReferences.ts";
 import {
   duplicateStructureEntry,
@@ -110,7 +106,7 @@ export function mountEntryRoutes(app: Hono, { spaceRoot }: RouteContext): void {
   // could silently drop or invent an entry.
   const isCurrentOrder = async (dirPath: string, order: unknown): Promise<boolean> => {
     if (!Array.isArray(order)) return false;
-    const entries = await readdir(dirPath, { withFileTypes: true });
+    const entries = await contentFiles.list(dirPath);
     const listing = spaceListing();
     const currentNames = new Set(
       entries
@@ -215,7 +211,7 @@ export function mountEntryRoutes(app: Hono, { spaceRoot }: RouteContext): void {
 
     const parent = resolveRootedPath(spaceRoot, atRoot(body.parentPath), "write");
     const parentDir = parent.filePath;
-    const targetPath = path.join(parentDir, entryName);
+    const targetPath = contentFiles.path(parentDir, entryName);
 
     // The one route handed a parent that may not be there: a new entry's
     // folders are made with it, so `notes/2026/a.md` is one gesture. Only
@@ -224,7 +220,7 @@ export function mountEntryRoutes(app: Hono, { spaceRoot }: RouteContext): void {
     if ("blocked" in above) {
       const there = formatWithinRoot(parent, above.blocked);
       return c.text(
-        statSync(above.blocked).isDirectory() ? `"${there}" is already there` : `"${there}" is a file`,
+        contentFiles.statSync(above.blocked).isDirectory() ? `"${there}" is already there` : `"${there}" is a file`,
         409,
       );
     }
@@ -273,24 +269,26 @@ export function mountEntryRoutes(app: Hono, { spaceRoot }: RouteContext): void {
 
     const parent = resolveRootedPath(spaceRoot, atRoot(c.req.query("dir")), "write");
     const parentDir = parent.filePath;
-    if (!existsSync(parentDir) || !statSync(parentDir).isDirectory()) return c.text("No such folder", 404);
+    if (!contentFiles.exists(parentDir) || !contentFiles.statSync(parentDir).isDirectory())
+      return c.text("No such folder", 404);
 
     const body = c.req.raw.body;
     if (!body) return c.text("Empty file", 400);
 
-    const tempPath = path.join(parentDir, `.${name}.${process.pid}.${Date.now().toString(36)}.tmp`);
+    const tempPath = contentFiles.path(parentDir, `.${name}.${process.pid}.${Date.now().toString(36)}.tmp`);
     try {
       await pipeline(Readable.fromWeb(body as unknown as NodeReadableStream), createWriteStream(tempPath));
-      if ((await stat(tempPath)).size === 0) {
+      if ((await contentFiles.stat(tempPath)).size === 0) {
         await rm(tempPath, { force: true });
         return c.text("Empty file", 400);
       }
       // Named only now, after the last byte: two drops of the same name
       // racing each other would otherwise be handed one name twice.
       const finalName = uniqueEntryName(parentDir, name);
-      await rename(tempPath, path.join(parentDir, finalName));
+      const destination = contentFiles.path(parentDir, finalName);
+      await rename(tempPath, destination);
       return c.json<UploadEntryResponse>({
-        path: formatWithinRoot(parent, path.join(parentDir, finalName)),
+        path: formatWithinRoot(parent, destination),
         name: finalName,
       });
     } catch (error) {
@@ -309,8 +307,8 @@ export function mountEntryRoutes(app: Hono, { spaceRoot }: RouteContext): void {
     const body = (await c.req.json()) as DuplicateEntryRequestBody;
     const source = resolveRootedPath(spaceRoot, body.path, "write");
     const sourcePath = source.filePath;
-    if (!existsSync(sourcePath)) return c.text("Not found", 404);
-    if (!statSync(sourcePath).isFile()) return c.text("Only a file can be duplicated", 400);
+    if (!contentFiles.exists(sourcePath)) return c.text("Not found", 404);
+    if (!contentFiles.statSync(sourcePath).isFile()) return c.text("Only a file can be duplicated", 400);
 
     // Sanitized first: the original may carry a name written outside
     // pragma, and a name pragma writes has to be legal everywhere.
@@ -318,16 +316,16 @@ export function mountEntryRoutes(app: Hono, { spaceRoot }: RouteContext): void {
     const name = sanitizeEntryName(path.basename(sourcePath));
     if (!name) return c.text("Invalid name", 400);
     const copyName = uniqueEntryName(dir, name);
-    const copyPath = path.join(dir, copyName);
+    const copyPath = contentFiles.path(dir, copyName);
 
     const relative = path.relative(spaceRoot, sourcePath).split(path.sep).join("/");
     const inSite = isSpaceTarget(source) && resolveSiteForPath(spaceRoot, relative) !== undefined;
     const unpublished =
-      inSite && isMarkdownFile(sourcePath) ? withoutPublishState(readFileSync(sourcePath, "utf8")) : undefined;
+      inSite && isMarkdownFile(sourcePath) ? withoutPublishState(contentFiles.readTextSync(sourcePath)) : undefined;
     if (unpublished !== undefined) {
       await writeFile(copyPath, unpublished, { flag: "wx" });
     } else {
-      await copyFile(sourcePath, copyPath, constants.COPYFILE_EXCL);
+      await contentFiles.copyTo(sourcePath, copyPath);
     }
 
     if (isSpaceTarget(source)) duplicateStructureEntry(dir, path.basename(sourcePath), copyName);
@@ -354,7 +352,7 @@ export function mountEntryRoutes(app: Hono, { spaceRoot }: RouteContext): void {
     const toPath = to.filePath;
 
     if (fromPath === toPath) return c.json<MoveEntryResponse>({ path: body.to });
-    if (!existsSync(fromPath)) return c.text("Not found", 404);
+    if (!contentFiles.exists(fromPath)) return c.text("Not found", 404);
 
     // Only the last segment is new: a move's destination directories
     // already exist on disk, so they were named under whatever rule
@@ -373,12 +371,12 @@ export function mountEntryRoutes(app: Hono, { spaceRoot }: RouteContext): void {
     const toDir = path.dirname(toPath);
     const taken = findNameCollision(toDir, path.basename(toPath), fromPath);
     if (taken) {
-      const type = lstatSync(path.join(toDir, taken)).isDirectory() ? "directory" : "file";
+      const type = contentFiles.lstatSync(contentFiles.path(toDir, taken)).isDirectory() ? "directory" : "file";
       const free = uniqueEntryName(toDir, path.basename(toPath));
       return c.json<MoveNameTakenBody>({ message: "Already exists", taken: { name: taken, type }, free }, 409);
     }
 
-    const isDirectory = statSync(fromPath).isDirectory();
+    const isDirectory = contentFiles.statSync(fromPath).isDirectory();
 
     await rename(fromPath, toPath);
     await keepLocalSorts((sorts) =>
@@ -453,12 +451,12 @@ export function mountEntryRoutes(app: Hono, { spaceRoot }: RouteContext): void {
     if (movedPage) {
       try {
         refuseLink(toPath, movedPage);
-        if (existsSync(movedPage)) {
-          const { data } = parseFrontmatter(readFileSync(movedPage, "utf8"));
+        if (contentFiles.exists(movedPage)) {
+          const { data } = parseFrontmatter(contentFiles.readTextSync(movedPage));
           if (!isPrivate(data) && typeof data.id === "string") {
             const relativePagePath = path.relative(spaceRoot, movedPage).split(path.sep).join("/");
             const target = resolveSiteForPath(spaceRoot, relativePagePath);
-            if (target) addPendingEntry(path.join(spaceRoot, target.siteDir), { op: "publish", id: data.id });
+            if (target) addPendingEntry(contentFiles.path(spaceRoot, target.siteDir), { op: "publish", id: data.id });
           }
         }
       } catch {
@@ -495,12 +493,12 @@ export function mountEntryRoutes(app: Hono, { spaceRoot }: RouteContext): void {
     // twenty others as freshly updated.
     for (const rewrittenPath of references.rewritten) {
       try {
-        const { data } = parseFrontmatter(readFileSync(resolveWithinSpace(spaceRoot, rewrittenPath), "utf8"));
+        const { data } = parseFrontmatter(contentFiles.readTextSync(resolveWithinSpace(spaceRoot, rewrittenPath)));
         if (isPrivate(data)) continue;
         const target = resolveSiteForPath(spaceRoot, rewrittenPath);
         if (!target) continue;
         addPendingEntry(
-          path.join(spaceRoot, target.siteDir),
+          contentFiles.path(spaceRoot, target.siteDir),
           typeof data.id === "string" ? { op: "publish", id: data.id } : { op: "publish", path: rewrittenPath },
         );
       } catch {
@@ -525,7 +523,7 @@ export function mountEntryRoutes(app: Hono, { spaceRoot }: RouteContext): void {
     const inSpace = isSpaceTarget(target);
 
     if (targetPath === target.rootDir) return c.text("Cannot delete the root itself", 400);
-    if (!existsSync(targetPath)) return c.text("Not found", 404);
+    if (!contentFiles.exists(targetPath)) return c.text("Not found", 404);
     // An empty folder holds nothing to restore, so it skips the trash; the
     // removal itself refuses a folder that holds anything by then.
     if (body.ifEmpty === true) {
@@ -563,7 +561,7 @@ export function mountEntryRoutes(app: Hono, { spaceRoot }: RouteContext): void {
       // reaches both.
       const resolved = await requirePublisher(publisherId);
       const unpublished = resolved.ok ? (await deleteSogmaDocument(resolved.publisher, id)).ok : false;
-      if (unpublished) removePendingEntry(path.join(spaceRoot, siteDir), { id });
+      if (unpublished) removePendingEntry(contentFiles.path(spaceRoot, siteDir), { id });
       else pendingUnpublish++;
     }
 
@@ -622,10 +620,10 @@ export function mountEntryRoutes(app: Hono, { spaceRoot }: RouteContext): void {
 
     const dirPath = resolveRootedPath(spaceRoot, atRoot(c.req.query("dir")), "read").filePath;
     const sources: string[] = [];
-    for (const entry of await readdir(dirPath, { withFileTypes: true })) {
+    for (const entry of await contentFiles.list(dirPath)) {
       if (isHiddenName(entry.name) || entry.isSymbolicLink()) continue;
-      if (entry.isDirectory()) sources.push(namedEntryPath(path.join(dirPath, entry.name), "index.md"));
-      else if (isMarkdownFile(entry.name)) sources.push(path.join(dirPath, entry.name));
+      if (entry.isDirectory()) sources.push(namedEntryPath(contentFiles.path(dirPath, entry.name), "index.md"));
+      else if (isMarkdownFile(entry.name)) sources.push(contentFiles.path(dirPath, entry.name));
     }
     const counts = new Map<string, number>();
     for (const data of sources.map((source) => documentIndex().frontmatter(source))) {

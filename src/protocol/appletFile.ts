@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
 import { parse } from "node-html-parser";
 import type { AppletImport, AppletManifest, AppletPorts, FlowPort, FlowPortType, ManifestInfo } from "./types.ts";
 
@@ -72,25 +71,7 @@ function readPorts(value: unknown): AppletPorts | undefined {
   return ports.inputs.length + ports.outputs.length > 0 ? ports : undefined;
 }
 
-/** Graceful-fallback reader: a missing, empty, or malformed `.applet.html`
- * file — or one with no manifest block — reads as an Applet with an empty
- * manifest rather than throwing. */
-export async function readAppletFile(filePath: string): Promise<ParsedAppletFile> {
-  let html: string;
-  try {
-    html = await readFile(filePath, "utf8");
-  } catch (error) {
-    // Only a missing file is the graceful "new/empty applet" case; anything
-    // else (EBUSY, EACCES, a mid-write race) must propagate. Swallowing it
-    // would return empty html as a fake success, which the client renders as
-    // a silently blank applet pane with no error to explain why.
-    if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return { manifest: emptyManifest(), html: "" };
-    throw error;
-  }
-  return parseAppletFile(html);
-}
-
-/** The same graceful reading, of an Applet's text already in hand. */
+/** A missing or malformed manifest still leaves the Applet's HTML intact. */
 export function parseAppletFile(html: string): ParsedAppletFile {
   if (!html.trim()) return { manifest: emptyManifest(), html };
 

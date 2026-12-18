@@ -7,7 +7,7 @@
 // with no watcher to keep it true through a git pull or an outside edit.
 // Resolve, then compare — never a substring replace: `projects/a` must not
 // match inside `projects/ab`, and a reference in a code fence is not one.
-import { readFile } from "node:fs/promises";
+
 import type { RewrittenPath } from "../protocol/api.ts";
 import { folderNamed, folderValueOf, isPlaceValue } from "../protocol/class.ts";
 import { withoutBom } from "../protocol/frontmatter.ts";
@@ -23,9 +23,11 @@ import { formatWrittenPath, type PathForm, readWrittenPath } from "../protocol/r
 import { dirnameOf, formatRootedPath, isLibraryRoot, type PathRoot } from "../protocol/rootedPath.ts";
 import { scopeOf } from "../protocol/scopes.ts";
 import { isCanvasFile, isMarkdownFile } from "../protocol/types.ts";
+import { contentFiles } from "./contentFiles.ts";
 import { holdsPaths, rewriteDocumentPaths } from "./documentPaths.ts";
 import { writeDocument } from "./history.ts";
-import { readRevision, resolveWithinSpace, revisionOf, withFileLock } from "./spaceFiles.ts";
+import { resolveWithinSpace } from "./rootedFiles.ts";
+import { readRevision, revisionOf, withFileLock } from "./spaceFiles.ts";
 import { listRootPaths } from "./tree.ts";
 
 // A destination that isn't a path: a web link, `mailto:` and the like, or a
@@ -225,7 +227,7 @@ export async function rewriteMovedReferences(
   async function rewriteDocument(docPath: string): Promise<{ docPath: string; pairs: RewrittenPath[] } | undefined> {
     const absolute = resolveWithinSpace(spaceRoot, docPath);
     try {
-      const bytes = await readFile(absolute);
+      const bytes = await contentFiles.readBytes(absolute);
       const content = bytes.toString("utf8");
       const place = { fromDir: dirnameOf(back(docPath)), toDir: dirnameOf(docPath) };
       const scopes = {

@@ -1,8 +1,10 @@
 // The manual order: `_structure.json` beside a sortable directory's entries
 // (docs/protocol.md's Folder order) — read, applied to a listing, and
 // rewritten as entries are renamed, removed, duplicated, or reordered.
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+
+import { writeFileSync } from "node:fs";
 import { STRUCTURE_FILENAME } from "../protocol/pragmaFiles.ts";
+import { contentFiles } from "./contentFiles.ts";
 import { namedEntryPath, refuseLink } from "./rootedFiles.ts";
 
 // An entry is an object naming one child rather than the bare name, so a
@@ -22,11 +24,11 @@ interface OrderableNode {
 
 export function readStructure(dir: string): string[] | null {
   const structurePath = namedEntryPath(dir, STRUCTURE_FILENAME);
-  if (!existsSync(structurePath)) return null;
+  if (!contentFiles.exists(structurePath)) return null;
 
   try {
     refuseLink(dir, structurePath);
-    const parsed = JSON.parse(readFileSync(structurePath, "utf8")) as { order?: unknown };
+    const parsed = JSON.parse(contentFiles.readTextSync(structurePath)) as { order?: unknown };
     if (!Array.isArray(parsed.order)) return null;
     return parsed.order.flatMap((entry: unknown) => {
       const name = entry && typeof entry === "object" ? (entry as { name?: unknown }).name : undefined;

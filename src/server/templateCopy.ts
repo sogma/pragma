@@ -2,8 +2,7 @@
 // its `_presets.json` lists for them, or from one of Pragma's own: the host's
 // half of the rules src/protocol/templates.ts states.
 
-import { statSync } from "node:fs";
-import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { PACKAGE_ROOT } from "../config/packageRoot.ts";
 import type { CreateEntryResponse, CreateFromTemplateRequestBody } from "../protocol/api.ts";
@@ -25,6 +24,7 @@ import {
   writesTitle,
 } from "../protocol/templates.ts";
 import { isMarkdownFile } from "../protocol/types.ts";
+import { contentFiles } from "./contentFiles.ts";
 import { listedPresetFolders, presetFolderView, presetPaths } from "./presets.ts";
 import { formatWithinRoot, isSpaceTarget, resolveRootedPath } from "./rootedFiles.ts";
 import type { Incoming } from "./routes/shared.ts";
@@ -56,7 +56,7 @@ const PRAGMA_TEMPLATES = path.join(PACKAGE_ROOT, "templates/builtin");
 /** Pragma's own templates, read by the same rule, each path relative to
  * where Pragma keeps them. */
 export async function listPragmaTemplates(): Promise<TemplateEntry[]> {
-  if (!statSync(PRAGMA_TEMPLATES, { throwIfNoEntry: false })?.isDirectory()) return [];
+  if (!contentFiles.statSync(PRAGMA_TEMPLATES, { throwIfNoEntry: false })?.isDirectory()) return [];
   return readTemplates(await buildTree(PRAGMA_TEMPLATES, PRAGMA_TEMPLATES));
 }
 
@@ -104,7 +104,7 @@ async function openTemplate(
     : resolveRootedPath(spaceRoot, template.path, "read").filePath;
   const copied: CopiedTree =
     template.kind === "file"
-      ? { folders: [], files: [{ relative: "", bytes: await readFile(source) }] }
+      ? { folders: [], files: [{ relative: "", bytes: await contentFiles.readBytes(source) }] }
       : await readFolder(source);
   const texts = copied.files.flatMap((file) => {
     const name = nameIn(template, file);
@@ -149,7 +149,7 @@ export async function copyTemplate(
   if (presetPaths(spaceRoot)(parentPath)) {
     return { status: 400, message: "A template can't be used inside a preset folder" };
   }
-  if (!statSync(parent.filePath, { throwIfNoEntry: false })?.isDirectory()) {
+  if (!contentFiles.statSync(parent.filePath, { throwIfNoEntry: false })?.isDirectory()) {
     return { status: 404, message: `No folder at ${parentPath || "the space root"}` };
   }
 
@@ -161,7 +161,7 @@ export async function copyTemplate(
   if ("refused" in named) return { status: 400, message: named.refused };
   if (findNameCollision(parent.filePath, named.name)) return TAKEN;
 
-  const target = path.join(parent.filePath, named.name);
+  const target = contentFiles.path(parent.filePath, named.name);
   const targetPath = formatWithinRoot(parent, target);
   // Judged where the copy lands: a site there would publish a kept `id` as
   // an update to the page it came from.
@@ -200,16 +200,16 @@ function rootedPathOf(input: string): string | undefined {
 // a copy carrying `_site.json` would publish a second folder to one site.
 async function readFolder(dir: string, relative = ""): Promise<CopiedTree> {
   const tree: CopiedTree = { folders: [], files: [] };
-  for (const entry of await readdir(dir, { withFileTypes: true })) {
+  for (const entry of await contentFiles.list(dir)) {
     if (isHiddenName(entry.name) || entry.isSymbolicLink()) continue;
     if (isNamed(entry.name, SITE_FILENAME) || isNamed(entry.name, QUEUE_FILENAME)) continue;
     const inner = relative ? `${relative}/${entry.name}` : entry.name;
     if (entry.isDirectory()) {
-      const below = await readFolder(path.join(dir, entry.name), inner);
+      const below = await readFolder(contentFiles.path(dir, entry.name), inner);
       tree.folders.push(inner, ...below.folders);
       tree.files.push(...below.files);
     } else if (entry.isFile()) {
-      tree.files.push({ relative: inner, bytes: await readFile(path.join(dir, entry.name)) });
+      tree.files.push({ relative: inner, bytes: await contentFiles.readBytes(contentFiles.path(dir, entry.name)) });
     }
   }
   return tree;

@@ -6,14 +6,15 @@
 // filesystem allows**, and what it will not list it will not read. Two
 // implementations would drift apart, and the drift would be a disclosure.
 
-import { lstat } from "node:fs/promises";
 import path from "node:path";
 import { readPropertyTypes, writtenEntry } from "../protocol/propertyTypes.ts";
 import { isHiddenPath } from "../protocol/relativeReference.ts";
 import { scopeOf } from "../protocol/scopes.ts";
+import { contentFiles } from "./contentFiles.ts";
 import { aliasedOnWindows, hiddenBelow, pathOnDisk } from "./entryOnDisk.ts";
 import { readFolderProperties } from "./folderProperties.ts";
-import { readSpaceFile, resolveWithinSpace } from "./spaceFiles.ts";
+import { resolveWithinSpace } from "./rootedFiles.ts";
+import { readSpaceFile } from "./spaceFiles.ts";
 import { createSpaceReader, type SpaceReader } from "./spaceReader.ts";
 import {
   buildTree,
@@ -54,14 +55,16 @@ export async function isVisible(spaceRoot: string, relativePath: string): Promis
   if (filePath === undefined) return false;
   const onDisk = pathOnDisk(filePath);
   if (!isSpaceListedFile(path.basename(onDisk), spaceListing())) return false;
-  const entry = await lstat(filePath).catch(() => undefined);
-  return entry?.isFile() === true && !(await isPrivateFile(onDisk));
+  const entry = await contentFiles.lstat(filePath).catch(() => undefined);
+  return entry?.isFile() === true && !(await isPrivateFile(filePath, onDisk));
 }
 
 /** Whether `relativePath` is a folder this surface admits to having. */
 export async function isVisibleFolder(spaceRoot: string, relativePath: string): Promise<boolean> {
   const folderPath = inSpace(spaceRoot, relativePath);
-  return folderPath !== undefined && (await lstat(folderPath).catch(() => undefined))?.isDirectory() === true;
+  return (
+    folderPath !== undefined && (await contentFiles.lstat(folderPath).catch(() => undefined))?.isDirectory() === true
+  );
 }
 
 // The absolute path of a space path written as the listing writes it, under
@@ -113,7 +116,7 @@ export async function visiblePropertyTypes(spaceRoot: string): Promise<Record<st
   const scopes = rootScopesOnDisk(spaceRoot, "");
   const contexts: Record<string, Record<string, unknown>> = {};
   for (const folder of folders.sort()) {
-    const own = readPropertyTypes(readFolderProperties(path.join(spaceRoot, ...folder.split("/").filter(Boolean))));
+    const own = readPropertyTypes(readFolderProperties(contentFiles.path(spaceRoot, folder)));
     const keys = Object.keys(own).sort();
     // A `_properties.json` in a folder opening no scope types nothing.
     if (keys.length === 0 || scopeOf(scopes, folder) !== folder) continue;

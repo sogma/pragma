@@ -1,5 +1,3 @@
-import { existsSync } from "node:fs";
-import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import type { Context, Hono } from "hono";
 import {
@@ -79,6 +77,7 @@ import {
 import { findCanvas } from "../canvasPicture.ts";
 import { classRows, folderRows, scopeFolderOf } from "../classRows.ts";
 import { changeColumnIdInFlows } from "../columnIds.ts";
+import { contentFiles } from "../contentFiles.ts";
 import { contextPicksFor, readContext, rememberContextPicks } from "../contextMemory.ts";
 import { entryDescription, entryExcerpt } from "../descriptions.ts";
 import { EntryListFileError } from "../entryListFile.ts";
@@ -148,7 +147,7 @@ async function fileRevisions(spaceRoot: string, paths: readonly string[]): Promi
           : resolveRootedPath(spaceRoot, input, "read");
         const revision = await currentRevision(filePath);
         if (revision !== undefined) revisions[input] = revision;
-        else if (existsSync(rootDir)) revisions[input] = null;
+        else if (contentFiles.exists(rootDir)) revisions[input] = null;
         // A followed file past every text this server last knew of it was
         // changed outside Pragma, and the text it replaced is kept.
         if (input in revisions && !user) noticeRevision(spaceRoot, filePath, revisions[input]);
@@ -469,7 +468,7 @@ export function mountSpaceRoutes(
     const dir = c.req.query("dir");
     if (dir !== undefined) {
       const folder = resolveRootedPath(spaceRoot, dir, "read");
-      if (!(await stat(folder.filePath)).isDirectory()) return c.text("Not a folder", 400);
+      if (!(await contentFiles.stat(folder.filePath)).isDirectory()) return c.text("Not a folder", 400);
       const own = formatRootedPath(folder.rooted);
       const rows = await folderRows(spaceRoot, [{ folder: own, subfolders: false }], scopeFolderOf(spaceRoot, own));
       return c.json<ClassRowsResponse>({ rows });
@@ -495,7 +494,7 @@ export function mountSpaceRoutes(
       const state = await folderSortState(resolved.filePath, treeRoot, stored, listing);
       const entries = await Promise.all(
         state.shown.map(async ({ name, type, stats }): Promise<FolderEntry> => {
-          const file = path.join(resolved.filePath, name);
+          const file = contentFiles.path(resolved.filePath, name);
           const version = fileVersion(stats);
           const thumbnailed = type === "file" && thumbnailKindForPath(name) !== undefined;
           const facts = thumbnailed ? await thumbnails.facts({ root: resolved.rootDir, file, version }) : undefined;
@@ -692,7 +691,7 @@ export function mountSpaceRoutes(
   async function isSpaceFolder(folder: string): Promise<boolean> {
     try {
       const resolved = resolveRootedPath(spaceRoot, folder, "read");
-      return isSpaceTarget(resolved) && (await stat(resolved.filePath)).isDirectory();
+      return isSpaceTarget(resolved) && (await contentFiles.stat(resolved.filePath)).isDirectory();
     } catch {
       return false;
     }
@@ -778,7 +777,7 @@ export function mountSpaceRoutes(
     if (body.sort !== null && !sort) return c.text("sort must be null or a sort", 400);
     if (arrangement === false) return c.text("arrangement must be an array of names", 400);
     const resolved = resolveRootedPath(spaceRoot, body.dir, "read");
-    if (!(await stat(resolved.filePath)).isDirectory()) return c.text("Not a folder", 400);
+    if (!(await contentFiles.stat(resolved.filePath)).isDirectory()) return c.text("Not a folder", 400);
     const key = formatWithinRoot(resolved, resolved.filePath);
     const treeRoot = isSpaceTarget(resolved) ? "space" : "library";
     const listing = treeRoot === "space" ? spaceListing() : {};
@@ -796,8 +795,8 @@ export function mountSpaceRoutes(
     if (typeof body.path !== "string" || !isTableFile(body.path)) return c.text("path must be a Table", 400);
     if (!isTableLayout(body.layout)) return c.text('layout must be "list" or "cards"', 400);
     const resolved = resolveRootedPath(spaceRoot, body.path, "read");
-    if (!(await stat(resolved.filePath)).isFile()) return c.text("Not a Table", 400);
-    const own = parseTableFile(await readFile(resolved.filePath, "utf8"))?.layout ?? "list";
+    if (!(await contentFiles.stat(resolved.filePath)).isFile()) return c.text("Not a Table", 400);
+    const own = parseTableFile(await contentFiles.readText(resolved.filePath))?.layout ?? "list";
     await saveTableLayout(spaceRoot, formatWithinRoot(resolved, resolved.filePath), body.layout, own);
     return c.body(null, 204);
   });
@@ -831,8 +830,8 @@ export function mountSpaceRoutes(
     if (typeof body.path !== "string" || !isFlowFile(body.path)) return c.text("path must be a Flow", 400);
     if (typeof body.appMode !== "boolean") return c.text("appMode must be true or false", 400);
     const resolved = resolveRootedPath(spaceRoot, body.path, "read");
-    if (!(await stat(resolved.filePath)).isFile()) return c.text("Not a Flow", 400);
-    const own = parseFlowFile(await readFile(resolved.filePath, "utf8"))?.graph.appModeActive === true;
+    if (!(await contentFiles.stat(resolved.filePath)).isFile()) return c.text("Not a Flow", 400);
+    const own = parseFlowFile(await contentFiles.readText(resolved.filePath))?.graph.appModeActive === true;
     await saveFlowAppMode(spaceRoot, formatWithinRoot(resolved, resolved.filePath), body.appMode, own);
     return c.body(null, 204);
   });
@@ -858,7 +857,7 @@ export function mountSpaceRoutes(
     if (context === undefined) return c.text(CONTEXT_REFUSAL, 400);
     if (typeof body.folder !== "string") return c.text("folder must be a folder path", 400);
     const folder = resolveRootedPath(spaceRoot, body.folder, "write");
-    if (!(await stat(folder.filePath)).isDirectory()) return c.text("Not a folder", 400);
+    if (!(await contentFiles.stat(folder.filePath)).isDirectory()) return c.text("Not a folder", 400);
     await rememberFrameFolder(spaceRoot, context, formatWithinRoot(folder, folder.filePath));
     return c.body(null, 204);
   });

@@ -3,7 +3,6 @@
 // named bare, never as a rooted path — the rooted resolver refuses every
 // hidden segment for a write, and only the space's own trash is reachable
 // here, never a library's.
-import { lstat, readFile } from "node:fs/promises";
 import type { Hono } from "hono";
 import { loadGlobalConfig, saveGlobalConfig } from "../../config/loadConfig.ts";
 import type {
@@ -23,6 +22,7 @@ import {
   isTableFile,
   mediaTypeForPath,
 } from "../../protocol/types.ts";
+import { contentFiles } from "../contentFiles.ts";
 import { formatWithinRoot, isSpaceTarget, resolveRootedPath } from "../rootedFiles.ts";
 import { trashedSkill } from "../skills.ts";
 import { deleteFromTrash, emptyTrash, listTrash, moveFromTrash, revisionOf, trashEntryPath } from "../spaceFiles.ts";
@@ -60,7 +60,7 @@ export function mountTrashRoutes(app: Hono, { spaceRoot }: RouteContext): void {
   // version, since nothing ever saves it back.
   async function trashedFile(name: string): Promise<string | undefined> {
     const filePath = trashEntryPath(spaceRoot, name);
-    return (await lstat(filePath)).isFile() ? filePath : undefined;
+    return (await contentFiles.lstat(filePath)).isFile() ? filePath : undefined;
   }
   const notAFile = (name: string) => `"${name}" is not a file`;
 
@@ -73,7 +73,7 @@ export function mountTrashRoutes(app: Hono, { spaceRoot }: RouteContext): void {
     if (!isMarkdownFile(filePath) && !isFountainFile(filePath) && !isTableFile(filePath)) {
       return c.text("Only a note, a Table or a screenplay shows from the trash", 400);
     }
-    const bytes = await readFile(filePath);
+    const bytes = await contentFiles.readBytes(filePath);
     const text = bytes.toString("utf8");
     const base = { path: name, revision: revisionOf(bytes) };
     if (isTableFile(filePath)) {

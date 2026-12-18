@@ -6,7 +6,7 @@
 //
 // A scan, as a move's rewrite is, and a save as the user's own change, so
 // a Flow's grants carry over to a graph that only renamed a key.
-import { readFile } from "node:fs/promises";
+
 import { ADD_ROW_NODE_TYPE } from "../protocol/addRowNode.ts";
 import { columnPinsConfig } from "../protocol/columnPins.ts";
 import { parseFlowFile } from "../protocol/flowFile.ts";
@@ -17,8 +17,10 @@ import { dirnameOf } from "../protocol/rootedPath.ts";
 import { type FlowGraph, type FlowNodeInstance, isFlowFile } from "../protocol/types.ts";
 import { UPDATE_ROW_NODE_TYPE } from "../protocol/updateRowNode.ts";
 import { WRITE_TABLE_NODE_TYPE } from "../protocol/writeTableNode.ts";
+import { contentFiles } from "./contentFiles.ts";
+import { resolveWithinSpace } from "./rootedFiles.ts";
 import { saveDocument } from "./saveDocument.ts";
-import { readRevision, resolveWithinSpace, revisionOf, withFileLock } from "./spaceFiles.ts";
+import { readRevision, revisionOf, withFileLock } from "./spaceFiles.ts";
 import { listRootPaths } from "./tree.ts";
 
 /** How many Flows are read at once, as for a move's rewrite. */
@@ -146,7 +148,7 @@ export async function changeColumnIdInFlows(
   async function changeIn(flowPath: string): Promise<boolean> {
     const filePath = resolveWithinSpace(spaceRoot, flowPath);
     try {
-      const bytes = await readFile(filePath);
+      const bytes = await contentFiles.readBytes(filePath);
       const file = parseFlowFile(bytes.toString("utf8"));
       if (!file) return false;
       const graph = renamed(file.graph, flowPath, tablePath, from, to);

@@ -3,8 +3,11 @@
 // (docs/architecture.md's Document writes and reference integrity): a write refuses
 // here rather than at whichever surface asked, so a UI affordance that
 // forgets to hide an action still can't perform it.
-import { type Dirent, existsSync, lstatSync, readdirSync, statSync } from "node:fs";
+
+import type { Dirent } from "node:fs";
 import path from "node:path";
+import { AGENTS_FOLDER, SKILLS_FOLDER } from "../protocol/agentsAddress.ts";
+import { TRASH_FOLDER } from "../protocol/api.ts";
 import { entryNameKey, illegalEntryNameReason } from "../protocol/entryName.ts";
 import { type FolderNames, matchEntries, type PathIndex } from "../protocol/pathIndex.ts";
 import {
@@ -15,6 +18,7 @@ import {
   parseRootedPath,
   type RootedPath,
 } from "../protocol/rootedPath.ts";
+import { contentFiles } from "./contentFiles.ts";
 import { hiddenBelow, linkBelow, namedEntryPath } from "./entryOnDisk.ts";
 import { readLibraries } from "./libraries.ts";
 import { recordWrite } from "./writtenPaths.ts";
@@ -73,7 +77,7 @@ function namesOnDisk(rootDir: string): FolderNames {
   return (dir, key) => {
     let entries: Dirent[];
     try {
-      entries = readdirSync(path.join(rootDir, ...dir.split("/")), { withFileTypes: true });
+      entries = contentFiles.listSync(contentFiles.path(rootDir, dir));
     } catch {
       return [];
     }
@@ -127,22 +131,32 @@ export function newSpaceFolderIn(parentDir: string, name: string): { folder: str
   const placed = newFolderIn(parentDir, name);
   if ("refused" in placed) return placed;
   const existing = namedEntryPath(parentDir, path.basename(placed.folder));
-  if (!existsSync(existing)) return placed;
+  if (!contentFiles.exists(existing)) return placed;
 
   const taken = `“${path.basename(existing)}” in ${path.basename(parentDir) || parentDir}`;
-  return statSync(existing).isDirectory()
+  return contentFiles.statSync(existing).isDirectory()
     ? { refused: `There’s already a folder named ${taken}. Choose another name, or open it with Open folder as space.` }
     : { refused: `There’s already a file named ${taken}. Choose another name.` };
 }
 
-/** The containment check for a root that holds content, the space or a
- * library: it also refuses a path through a link. The static root resolves
- * without it — it is the app's own build output, not anything a space put
- * there. */
+/** Literal paths keep their spelling. A host-selected name can be hidden,
+ * so callers reading for a model must still apply their visibility rules. */
 export function resolveContentPath(rootDir: string, relativePath: string, escapeMessage: string): string {
-  const resolved = resolveWithinRoot(rootDir, relativePath, escapeMessage);
-  refuseLink(rootDir, resolved);
-  return resolved;
+  return locate(rootDir, relativePath, escapeMessage, "literal").filePath;
+}
+
+export function resolveWithinSpace(spaceRoot: string, relativePath: string): string {
+  return resolveContentPath(spaceRoot, relativePath, "Path escapes the space");
+}
+
+export function trashFolder(rootDir: string): string {
+  return resolveContentPath(rootDir, TRASH_FOLDER, "Path escapes the trash's root");
+}
+
+// Skill callers distinguish an unavailable folder from a refused operation
+// and check links on the whole path, including this hidden prefix.
+export function spaceSkillsFolder(spaceRoot: string): string {
+  return contentFiles.path(spaceRoot, AGENTS_FOLDER, SKILLS_FOLDER);
 }
 
 /** Read is every surface that displays a file; write is every surface that
@@ -150,7 +164,7 @@ export function resolveContentPath(rootDir: string, relativePath: string, escape
 export type Access = "read" | "write";
 
 export interface ResolvedRootedPath {
-  /** Absolute, guaranteed inside its root. */
+  /** Absolute path in the registered root, stable across backing files. */
   filePath: string;
   rooted: RootedPath;
   /** The root's own directory — the space, or the library's registered
@@ -198,20 +212,47 @@ function heldEntry(rootDir: string, input: string, relativePath: string, access:
     new PathAccessError(404, `"${input}" names two entries whose names differ only in case, so it names neither`);
   const found = matchEntries(relativePath, "any", names);
   if (found.length > 1) throw ambiguous();
-  if (found.length === 1) return path.join(rootDir, ...found[0].path.split("/"));
+  if (found.length === 1) return contentFiles.path(rootDir, found[0].path);
   if (access === "read") return undefined;
   const parent = matchEntries(dirnameOf(relativePath), "directory", names);
   if (parent.length > 1) throw ambiguous();
-  return parent.length === 1 ? path.join(rootDir, ...parent[0].path.split("/"), basenameOf(relativePath)) : undefined;
+  return parent.length === 1 ? contentFiles.path(rootDir, parent[0].path, basenameOf(relativePath)) : undefined;
 }
 
 // A host's own path is read as spelled. One that misses finds its entry as a
 // written path would, so a stale case still opens; a write never folds, or
 // renaming `a.md` to `A.md` would land on itself.
 function spelledEntry(rootDir: string, relativePath: string, resolved: string, access: Access): string {
-  if (access === "write" || lstatSync(resolved, { throwIfNoEntry: false })) return resolved;
+  if (access === "write" || contentFiles.lstatSync(resolved, { throwIfNoEntry: false })) return resolved;
   const found = matchEntries(relativePath, "any", namesOnDisk(rootDir));
-  return found.length === 1 ? path.join(rootDir, ...found[0].path.split("/")) : resolved;
+  return found.length === 1 ? contentFiles.path(rootDir, found[0].path) : resolved;
+}
+
+function locate(
+  rootDir: string,
+  relativePath: string,
+  escapeMessage: string,
+  lookup: "literal" | { spelling: Spelling; input: string; access: Access },
+): { filePath: string; spelling: string } {
+  const resolved = resolveWithinRoot(rootDir, relativePath, escapeMessage);
+  let filePath = resolved;
+  if (lookup !== "literal") {
+    filePath =
+      lookup.spelling === "held"
+        ? (heldEntry(rootDir, lookup.input, relativePath, lookup.access) ?? resolved)
+        : spelledEntry(rootDir, relativePath, resolved, lookup.access);
+  }
+  refuseLink(rootDir, filePath);
+  // A Windows short name can hide a dot entry such as .git. Refuse the
+  // disk's own spelling even when the supplied path looks visible.
+  if (lookup !== "literal" && hiddenBelow(rootDir, filePath)) {
+    if (lookup.access === "read") throw absent(filePath);
+    throw new PathAccessError(403, `Hidden entries can't be written to: "${lookup.input}"`);
+  }
+  return {
+    filePath,
+    spelling: filePath === resolved ? relativePath : path.relative(rootDir, filePath).split(path.sep).join("/"),
+  };
 }
 
 function resolveIn(
@@ -229,24 +270,8 @@ function resolveIn(
   }
 
   const resolve = (rootDir: string, escapeMessage: string): ResolvedRootedPath => {
-    const resolved = resolveWithinRoot(rootDir, rooted.path, escapeMessage);
-    const filePath =
-      spelling === "held"
-        ? (heldEntry(rootDir, input, rooted.path, access) ?? resolved)
-        : spelledEntry(rootDir, rooted.path, resolved, access);
-    refuseLink(rootDir, filePath);
-    // No path names a hidden entry (docs/protocol.md): a read finds nothing,
-    // as every surface shows it, and a write is refused. A dot is where either
-    // does the most harm: a root's `.git` with a remote's credentials, another
-    // app's settings, a `.trash` of the only copies. Judged on the disk's name.
-    if (hiddenBelow(rootDir, filePath)) {
-      if (access === "read") throw absent(filePath);
-      throw new PathAccessError(403, `Hidden entries can't be written to: "${input}"`);
-    }
-    const found: RootedPath =
-      filePath === resolved
-        ? rooted
-        : { root: rooted.root, path: path.relative(rootDir, filePath).split(path.sep).join("/") };
+    const { filePath, spelling: foundPath } = locate(rootDir, rooted.path, escapeMessage, { input, access, spelling });
+    const found: RootedPath = { root: rooted.root, path: foundPath };
     if (record && access === "write") recordWrite(formatRootedPath(found), filePath);
     return { filePath, rooted: found, rootDir };
   };

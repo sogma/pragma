@@ -2,9 +2,9 @@
 // "Writing a canvas"): its file with every image a layer links and every
 // font file its text is set in inlined, so it draws in any browser wherever
 // it is saved.
-import { readFile } from "node:fs/promises";
 import { everyLayer, isImageLayer, parseCanvasFile, withInlinedFiles } from "../protocol/canvasFile.ts";
 import { findLayerFonts, findLayerImages } from "./canvasPicture.ts";
+import { contentFiles } from "./contentFiles.ts";
 
 /** The canvas at the rooted path `canvasPath`, stored at `absolute`, with
  * each layer's image and font file as a `data:` URL, a library's too;
@@ -15,7 +15,7 @@ export async function selfContainedCanvas(
   canvasPath: string,
   absolute: string,
 ): Promise<string | undefined> {
-  const parsed = parseCanvasFile(await readFile(absolute, "utf8"));
+  const parsed = parseCanvasFile(await contentFiles.readText(absolute));
   if (!parsed) return undefined;
   const layers = everyLayer(parsed.layers);
   const srcs = layers.flatMap((layer) => (isImageLayer(layer) ? [layer.src] : []));
@@ -28,7 +28,7 @@ export async function selfContainedCanvas(
     ),
   ];
   for (const [key, file] of files) {
-    const bytes = await readFile(file.filePath).catch(() => undefined);
+    const bytes = await contentFiles.readBytes(file.filePath).catch(() => undefined);
     if (bytes) inlined.set(key, `data:${file.mediaType};base64,${bytes.toString("base64")}`);
   }
   return withInlinedFiles(

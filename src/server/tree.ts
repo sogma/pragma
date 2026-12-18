@@ -1,8 +1,7 @@
 // The space tree: which files show, the tree itself, the private-document
 // filter every model-facing caller applies, and search.
 
-import { type Dirent, readdirSync, type Stats } from "node:fs";
-import { open, readdir, readFile, stat } from "node:fs/promises";
+import type { Dirent, Stats } from "node:fs";
 import path from "node:path";
 import { loadGlobalConfig, showsAllFileTypes } from "../config/loadConfig.ts";
 import type { RootPathsResponse, SpaceTreeNode } from "../protocol/api.ts";
@@ -16,6 +15,7 @@ import { dirnameOf, isLibraryRoot, parseRootedPath } from "../protocol/rootedPat
 import { isSettingsBlock, settingFolder, settingValue, WORLD_SETTING } from "../protocol/scopeSettings.ts";
 import { isAgentsFile, isScopeAgentsFile, opensScope, type ScopeFolders } from "../protocol/scopes.ts";
 import { type FileKind, fileKindForPath, hasKnownKind, isFontFile, isMarkdownFile } from "../protocol/types.ts";
+import { contentFiles } from "./contentFiles.ts";
 import { entryDescription } from "./descriptions.ts";
 import { documentIndex } from "./documentIndex.ts";
 import { orderByFolder } from "./folderOrder.ts";
@@ -119,7 +119,7 @@ export async function buildTree(
   // WSL) every readdir is a round trip, and a serial walk pays them all in
   // a row. The sort below restores order, so the parallel map can't leak it.
   async function walk(dir: string, properties: Record<string, unknown>, level: number): Promise<SpaceTreeNode[]> {
-    const entries = await readdir(dir, { withFileTypes: true });
+    const entries = await contentFiles.list(dir);
     const place = {
       atRoot: path.relative(root, dir) === "",
       inSite: !namesOnly && entries.some((entry) => entry.isFile() && isNamed(entry.name, SITE_FILENAME)),
@@ -127,7 +127,10 @@ export async function buildTree(
     const agents = !namesOnly && entries.find((entry) => entry.isFile() && isAgentsFile(entry.name));
     if (agents) {
       const scope = path.relative(root, dir).split(path.sep).join("/");
-      const world = settingValue(documentIndex().frontmatter(path.join(dir, agents.name)).pragma, WORLD_SETTING);
+      const world = settingValue(
+        documentIndex().frontmatter(contentFiles.path(dir, agents.name)).pragma,
+        WORLD_SETTING,
+      );
       const folder = typeof world === "string" ? settingFolder(scope, world) : undefined;
       if (folder !== undefined) worlds.add(folder);
     }
@@ -140,7 +143,7 @@ export async function buildTree(
         // listed link would be a row that never opens.
         if (isHiddenName(entry.name) || entry.isSymbolicLink()) return undefined;
 
-        const absolute = path.join(dir, entry.name);
+        const absolute = contentFiles.path(dir, entry.name);
         const relative = path.relative(root, absolute).split(path.sep).join("/");
 
         if (entry.isDirectory()) {
@@ -198,7 +201,8 @@ export async function buildTree(
 
     if (treeRoot === "library") return nodes;
 
-    const statsOf = (node: SpaceTreeNode) => stat(path.join(dir, node.name)).catch(() => undefined);
+    const statsOf = (node: SpaceTreeNode) =>
+      contentFiles.stat(contentFiles.path(dir, node.name)).catch(() => undefined);
     const { ordered, manifest } = await orderByFolder(dir, nodes, properties, statsOf);
     if (namesOnly || !manifest) return ordered;
 
@@ -220,7 +224,7 @@ export async function listRootPaths(rootDir: string): Promise<RootPathsResponse>
   const settings: Record<string, Record<string, unknown>> = {};
   for (const file of files) {
     if (!isAgentsFile(file)) continue;
-    const frontmatter = documentIndex().frontmatter(path.join(rootDir, ...file.split("/")));
+    const frontmatter = documentIndex().frontmatter(contentFiles.path(rootDir, file));
     if (!Object.hasOwn(frontmatter, "pragma")) continue;
     // A root is a scope whatever its own AGENTS.md says, so only its
     // settings are listed, never its folder.
@@ -238,16 +242,17 @@ export async function listRootPaths(rootDir: string): Promise<RootPathsResponse>
 export function scopesOnDisk(spaceRoot: string): ScopeFolders {
   return {
     has(folder) {
-      const dir = path.join(spaceRoot, ...folder.split("/"));
+      const dir = contentFiles.path(spaceRoot, folder);
       let entries: Dirent[];
       try {
-        entries = readdirSync(dir, { withFileTypes: true });
+        entries = contentFiles.listSync(dir);
       } catch {
         return false;
       }
       return entries.some(
         (entry) =>
-          entry.isFile() && opensScope(entry.name, () => documentIndex().frontmatter(path.join(dir, entry.name))),
+          entry.isFile() &&
+          opensScope(entry.name, () => documentIndex().frontmatter(contentFiles.path(dir, entry.name))),
       );
     },
   };
@@ -257,16 +262,16 @@ export function scopesOnDisk(spaceRoot: string): ScopeFolders {
  * `rootDir`, its name in any case, or undefined for a folder that opens no
  * scope. */
 export function scopeBlockOnDisk(rootDir: string, folder: string): unknown {
-  const dir = path.join(rootDir, ...folder.split("/"));
+  const dir = contentFiles.path(rootDir, folder);
   let entries: Dirent[];
   try {
-    entries = readdirSync(dir, { withFileTypes: true });
+    entries = contentFiles.listSync(dir);
   } catch {
     return undefined;
   }
   const agents = entries.find((entry) => entry.isFile() && isAgentsFile(entry.name));
   if (!agents) return undefined;
-  const frontmatter = documentIndex().frontmatter(path.join(dir, agents.name));
+  const frontmatter = documentIndex().frontmatter(contentFiles.path(dir, agents.name));
   return Object.hasOwn(frontmatter, "pragma") ? frontmatter.pragma : undefined;
 }
 
@@ -299,14 +304,14 @@ export async function listFolder(
   listing: ListingOptions = {},
 ): Promise<FolderListingEntry[]> {
   const isVisible = fileTest(treeRoot, listing);
-  const dirents = await readdir(dir, { withFileTypes: true });
+  const dirents = await contentFiles.list(dir);
   const listed = await Promise.all(
     dirents
       .filter((entry) => !isHiddenName(entry.name) && !entry.isSymbolicLink())
       .filter((entry) => entry.isDirectory() || (entry.isFile() && isVisible(entry.name)))
       .map(async (entry): Promise<FolderListingEntry | undefined> => {
         try {
-          const stats = await stat(path.join(dir, entry.name));
+          const stats = await contentFiles.stat(contentFiles.path(dir, entry.name));
           return { name: entry.name, type: entry.isDirectory() ? "directory" : "file", stats };
         } catch {
           return undefined;
@@ -321,9 +326,9 @@ const LONGEST_OPENING = Buffer.byteLength("\uFEFF---\r\n");
 // A Markdown block ends on a line of its own. A prefix ending in "---"
 // may have cut a longer line, so only trust complete lines. A page's
 // metadata may appear anywhere, even after a long document.
-async function privacyText(file: string): Promise<string> {
-  if (!isMarkdownFile(file)) return readFile(file, "utf8");
-  const handle = await open(file, "r");
+async function privacyText(file: string, markdown: boolean): Promise<string> {
+  if (!markdown) return contentFiles.readText(file);
+  const handle = await contentFiles.open(file);
   try {
     const { buffer, bytesRead } = await handle.read(Buffer.alloc(4096));
     const head = buffer.subarray(0, bytesRead);
@@ -346,15 +351,18 @@ async function privacyText(file: string): Promise<string> {
  * security boundary a missing file should be able to break. A file it does
  * read whose block doesn't parse is private: nothing can show it isn't. */
 
-export async function isPrivateFile(absolutePath: string): Promise<boolean> {
-  if (!isMarkdownFile(absolutePath) && !hasMetadataBlock(absolutePath)) return false;
+export async function isPrivateFile(absolutePath: string, spelling = absolutePath): Promise<boolean> {
+  // An alias can hide a file's kind. Its full spelling determines how to
+  // parse privacy, while the registered path selects which copy to read.
+  const markdown = isMarkdownFile(spelling);
+  if (!markdown && !hasMetadataBlock(spelling)) return false;
   let content: string;
   try {
-    content = await privacyText(absolutePath);
+    content = await privacyText(absolutePath, markdown);
   } catch {
     return false;
   }
-  return isPrivateContent(absolutePath, content);
+  return isPrivateContent(spelling, content);
 }
 
 // Check siblings together, but descend one folder at a time so a large
@@ -369,7 +377,7 @@ export async function filterPrivateNodes(spaceRoot: string, nodes: SpaceTreeNode
     const batch = nodes.slice(start, start + PRIVACY_BATCH);
     const hidden = await Promise.all(
       batch.map((node) => {
-        const file = path.join(spaceRoot, node.path);
+        const file = contentFiles.path(spaceRoot, node.path);
         if (node.type === "file") return isPrivateFile(file);
         return node.description !== undefined && isPrivateFile(namedEntryPath(file, "README.md"));
       }),
@@ -408,5 +416,5 @@ function flattenEntries(nodes: readonly SpaceTreeNode[]): SpaceTreeNode[] {
  * before what it holds, in tree order, under the folder `dir` when given:
  * what the Search view walks. */
 export async function treeEntries(spaceRoot: string, dir = ""): Promise<SpaceTreeNode[]> {
-  return flattenEntries(await buildTree(path.join(spaceRoot, ...dir.split("/")), spaceRoot));
+  return flattenEntries(await buildTree(contentFiles.path(spaceRoot, dir), spaceRoot));
 }

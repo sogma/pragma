@@ -5,10 +5,11 @@
 // Pinned to a content hash, so edited logic re-prompts; a flow hashes its
 // capability digest (flowFile.ts) so dragging a node doesn't. Keyed by path,
 // never id — every copy keeps the id — so a copy or a move is prompted fresh.
-import { existsSync, statSync } from "node:fs";
+
 import path from "node:path";
 import { findSpaceId, loadGlobalConfig } from "../config/loadConfig.ts";
 import { localDay, parseLocalDay } from "../protocol/localDay.ts";
+import { contentFiles } from "./contentFiles.ts";
 import { type GrantRecord, grantStore } from "./grantStore.ts";
 
 // Who a grant belongs to. `path` is the grant key below; `contentHash` is
@@ -63,10 +64,10 @@ async function recordFor(spaceRoot: string, subject: GrantSubject): Promise<Gran
  * known to be gone. A missing space folder counts nothing, since the space
  * is then unreachable rather than emptied. */
 function goneFrom(spaceRoot: string): (documentPath: string) => boolean {
-  if (!existsSync(spaceRoot)) return () => false;
+  if (!contentFiles.exists(spaceRoot)) return () => false;
   return (documentPath) => {
     try {
-      statSync(path.join(spaceRoot, documentPath));
+      contentFiles.statSync(contentFiles.path(spaceRoot, documentPath));
       return false;
     } catch (error) {
       return (error as NodeJS.ErrnoException).code === "ENOENT";

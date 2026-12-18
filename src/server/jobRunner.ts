@@ -5,15 +5,16 @@
 //
 // A run asking for the same inputs joins a job's wait, and stopping ends only
 // that run's own. Nothing here starts or resubmits a job on its own.
+
 import { randomUUID } from "node:crypto";
-import { createReadStream } from "node:fs";
-import { rm, stat } from "node:fs/promises";
+import { rm } from "node:fs/promises";
 import path from "node:path";
 import { loadGlobalConfig } from "../config/loadConfig.ts";
 import { extensionForMediaType, RASTER_IMAGE_EXTENSIONS, VIDEO_EXTENSIONS } from "../protocol/types.ts";
 import { checkVideoJob, type VideoData, type VideoJob, type VideoOperation } from "../protocol/videoGeneration.ts";
 import type { ChatImageData } from "./chatStore.ts";
 import { keepChatImage } from "./chats.ts";
+import { contentFiles } from "./contentFiles.ts";
 import { fetchPublic, fetchPublicToFile } from "./fetchPublic.ts";
 import { findResult, saveResult } from "./generatedResults.ts";
 import { recordJobEnd } from "./generationLog.ts";
@@ -229,19 +230,19 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
     const spaceRoot = deps.spaceRoot(job.spaceId);
     if (spaceRoot === undefined) throw new Error("Its space is no longer registered here.");
     const { filePath: folderPath } = resolveHeldPath(spaceRoot, job.folder, "write");
-    if (!(await stat(folderPath).catch(() => undefined))?.isDirectory()) {
+    if (!(await contentFiles.stat(folderPath).catch(() => undefined))?.isDirectory()) {
       throw new Error(`${job.folderName}/ is gone. Put it back and the ${kind.noun} is saved at the next check.`);
     }
     const digest = job.digest.slice(0, 12);
     const start = { filled: job.stem, typed: job.prefix };
-    return withFileLock(path.join(folderPath, digest), async () => {
+    return withFileLock(contentFiles.path(folderPath, digest), async () => {
       // Another process, or a run with a new prefix, may have saved it.
       const existing = await findResult(folderPath, digest, job.take, start);
       if (existing?.carried) return { file: existing.found };
       const written = await saveResult(folderPath, start, digest, job.take, async (base) => {
         if (existing) {
           const copy = `${base}${path.extname(existing.found)}`;
-          await writeFileAtomic(copy, createReadStream(path.join(folderPath, existing.found)));
+          await writeFileAtomic(copy, contentFiles.stream(contentFiles.path(folderPath, existing.found)));
           return copy;
         }
         const extensionOf = (mediaType: string) => extensionForMediaType(mediaType, kind.extensions);

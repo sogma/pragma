@@ -1,4 +1,3 @@
-import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import type { PublishNote, PublishWriteBack } from "../protocol/api.ts";
 import { documentParamKeys, documentParams, paramKeyOf } from "../protocol/documentParams.ts";
@@ -22,12 +21,13 @@ import {
 } from "../protocol/publisher.ts";
 import { splitDocumentName } from "../protocol/types.ts";
 import type { CanvasPictureStore } from "./canvasPictureStore.ts";
+import { contentFiles } from "./contentFiles.ts";
 import { writeDocument } from "./history.ts";
 import { collectPublishImages, describeImageNotes, rewriteImageEmbeds, uploadPublishImages } from "./publishAssets.ts";
 import { resolvePublisherSchemas } from "./publisherSchemas.ts";
-import { namedEntryPath, PathAccessError, resolveRootedPath } from "./rootedFiles.ts";
+import { namedEntryPath, PathAccessError, resolveRootedPath, resolveWithinSpace } from "./rootedFiles.ts";
 import { addPendingEntry, parentIndexPath, removePendingEntry, resolveSiteForPath } from "./sites.ts";
-import { resolveWithinSpace, revisionOf, writeFileAtomic } from "./spaceFiles.ts";
+import { revisionOf, writeFileAtomic } from "./spaceFiles.ts";
 
 export type PublishResult =
   // `notes` reports what the publish did to the body that the file on disk
@@ -121,8 +121,8 @@ async function ensurePublishedParent(
   const sectionDir = resolveWithinSpace(spaceRoot, path.posix.dirname(parentPath));
   const sectionIndex = path.relative(spaceRoot, namedEntryPath(sectionDir, "index.md")).split(path.sep).join("/");
   const absolute = resolveRootedPath(spaceRoot, sectionIndex, "write").filePath;
-  if (existsSync(absolute)) {
-    const { data } = readFrontmatter(readFileSync(absolute, "utf8"));
+  if (contentFiles.exists(absolute)) {
+    const { data } = readFrontmatter(contentFiles.readTextSync(absolute));
     if (typeof data.id === "string") return { ok: true, id: data.id };
   } else {
     await writeFileAtomic(absolute, `# ${path.posix.basename(path.posix.dirname(parentPath))}\n`);
@@ -161,9 +161,9 @@ export async function runPublish(
     if (error instanceof PathAccessError) return { ok: false, message: error.message, status: error.status };
     throw error;
   }
-  if (!existsSync(filePath)) return { ok: false, message: "File not found.", status: 404 };
+  if (!contentFiles.exists(filePath)) return { ok: false, message: "File not found.", status: 404 };
 
-  const raw = readFileSync(filePath, "utf8");
+  const raw = contentFiles.readTextSync(filePath);
   const { data, body, error } = readFrontmatter(raw);
 
   // The client already hides the button for these cases — re-checked here
@@ -293,7 +293,7 @@ export async function runPublish(
   // (its first-ever publish, queued before it had an `id` to be keyed by).
   // A file that changed during the publish is already ahead of what the
   // service holds, so it stays pending, under the `id` it now has.
-  const siteRoot = path.join(spaceRoot, target.siteDir);
+  const siteRoot = contentFiles.path(spaceRoot, target.siteDir);
   removePendingEntry(siteRoot, { id: existingId, path: relativeFilePath });
   if (current.raw !== raw) addPendingEntry(siteRoot, { op: "publish", id: result.document.id });
 
@@ -312,7 +312,7 @@ export async function runPublish(
 // either, since nothing else links the file to its published page.
 function readCurrentDocument(filePath: string, published: string): ParsedFrontmatter & { raw: string } {
   try {
-    const raw = readFileSync(filePath, "utf8");
+    const raw = contentFiles.readTextSync(filePath);
     return { ...parseFrontmatter(raw), raw };
   } catch {
     return { ...parseFrontmatter(published), raw: published };

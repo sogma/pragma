@@ -3,11 +3,11 @@
 // the turn, so what reaches the user opens as it says. What the host
 // derives from the space, it fills in as a Flow's editor would on opening the
 // file. Anything else passes as written.
-import { readFile, stat } from "node:fs/promises";
+
 import path from "node:path";
 import { type HTMLElement, parse } from "node-html-parser";
 import { ADD_ROW_NODE_TYPE } from "../protocol/addRowNode.ts";
-import { contentHashFor, parseAppletFile, readAppletFile } from "../protocol/appletFile.ts";
+import { contentHashFor, parseAppletFile } from "../protocol/appletFile.ts";
 import { APPLET_NODE_TYPE, appletNodeConfig, appletNodeProblem } from "../protocol/appletNode.ts";
 import { parseClassFile } from "../protocol/classFile.ts";
 import { columnPinsConfig, recordColumns } from "../protocol/columnPins.ts";
@@ -43,6 +43,8 @@ import {
 } from "../protocol/types.ts";
 import { UPDATE_ROW_NODE_TYPE } from "../protocol/updateRowNode.ts";
 import { readAppletImports } from "./appletImports.ts";
+import { contentFiles } from "./contentFiles.ts";
+import { readAppletFile } from "./readAppletFile.ts";
 import { type Access, isSpaceTarget, type ResolvedRootedPath, resolveHeldPath } from "./rootedFiles.ts";
 import { isPrivateFile } from "./tree.ts";
 
@@ -193,7 +195,7 @@ async function findEntry(
   const target = folderOnly ? path.dirname(resolved.filePath) : resolved.filePath;
   if (!folderOnly && (await isPrivateFile(target))) return absent;
   try {
-    const entry = await stat(target);
+    const entry = await contentFiles.stat(target);
     if (folderOnly && !entry.isDirectory()) return absent;
     return { ...resolved, isDirectory: entry.isDirectory() };
   } catch {
@@ -297,7 +299,7 @@ async function readTable(lookup: Lookup, flowDir: string, tablePath: string, use
   if (typeof found === "string") return found;
   const table =
     !found.isDirectory && isTableFile(found.filePath)
-      ? parseTableFile(found.text ?? (await readFile(found.filePath, "utf8")))
+      ? parseTableFile(found.text ?? (await contentFiles.readText(found.filePath)))
       : undefined;
   return table ?? `"${tablePath}" isn't a Table Pragma can read.`;
 }

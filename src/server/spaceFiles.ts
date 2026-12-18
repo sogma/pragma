@@ -1,11 +1,11 @@
 // Reading and locating space files: path resolution that never escapes the
 // space, the private-document refusal every model-facing read goes
 // through, the trash, and the nearest project README.
+
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readdirSync, statSync } from "node:fs";
-import { lstat, mkdir, readdir, readFile, rename, rm, rmdir, stat, unlink, writeFile } from "node:fs/promises";
+import { mkdir, rename, rm, rmdir, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { TRASH_FOLDER, type TrashEntry } from "../protocol/api.ts";
+import type { TrashEntry } from "../protocol/api.ts";
 import { copyName, entryNameKey, isHiddenName, sanitizeEntryName } from "../protocol/entryName.ts";
 import { isPrivate, readFrontmatter, withoutPublishState } from "../protocol/frontmatter.ts";
 import { isPrivateContent } from "../protocol/privacy.ts";
@@ -21,6 +21,7 @@ import {
   splitDocumentName,
   videoMediaTypeForPath,
 } from "../protocol/types.ts";
+import { contentFiles } from "./contentFiles.ts";
 import { EntryListFileError, type EntryListFileKind, readEntryListFile } from "./entryListFile.ts";
 import { aliasedOnWindows, hiddenBelow, pathOnDisk } from "./entryOnDisk.ts";
 import { type InlinePicture, inlinePicture } from "./imageProcessor.ts";
@@ -33,12 +34,9 @@ import {
   refuseLink,
   resolveContentPath,
   resolveRootedPath,
+  trashFolder,
 } from "./rootedFiles.ts";
 import { walkSpace } from "./spaceWalk.ts";
-
-export function resolveWithinSpace(spaceRoot: string, relativePath: string): string {
-  return resolveContentPath(spaceRoot, relativePath, "Path escapes the space");
-}
 
 /** Whether two paths are the same file on disk rather than two files.
  * Identity is dev+ino, not a case-folded path comparison: on a
@@ -48,8 +46,8 @@ export function resolveWithinSpace(spaceRoot: string, relativePath: string): str
  * A filesystem reporting no inode number answers "different", so a caller
  * that can't tell refuses rather than overwrites. */
 function isSameEntry(a: string, b: string): boolean {
-  const left = statSync(a);
-  const right = statSync(b);
+  const left = contentFiles.statSync(a);
+  const right = contentFiles.statSync(b);
   return left.ino !== 0 && left.ino === right.ino && left.dev === right.dev;
 }
 
@@ -63,9 +61,9 @@ function isSameEntry(a: string, b: string): boolean {
  * identity, so the scan still catches a second spelling already present. */
 export function findNameCollision(dir: string, name: string, exempt?: string): string | undefined {
   const folded = entryNameKey(name);
-  for (const entry of readdirSync(dir)) {
+  for (const entry of contentFiles.namesSync(dir)) {
     if (entryNameKey(entry) !== folded) continue;
-    if (exempt !== undefined && isSameEntry(path.join(dir, entry), exempt)) continue;
+    if (exempt !== undefined && isSameEntry(contentFiles.path(dir, entry), exempt)) continue;
     return entry;
   }
   return undefined;
@@ -77,13 +75,13 @@ export function findNameCollision(dir: string, name: string, exempt?: string): s
 export function foldersToMake(dir: string): { make: string[] } | { blocked: string } {
   const make: string[] = [];
   let at = dir;
-  for (let up = path.dirname(at); !existsSync(at) && up !== at; up = path.dirname(at)) {
+  for (let up = path.dirname(at); !contentFiles.exists(at) && up !== at; up = path.dirname(at)) {
     make.unshift(at);
     at = up;
   }
-  if (!statSync(at).isDirectory()) return { blocked: at };
+  if (!contentFiles.statSync(at).isDirectory()) return { blocked: at };
   const clash = make.length > 0 ? findNameCollision(at, path.basename(make[0])) : undefined;
-  return clash === undefined ? { make } : { blocked: path.join(at, clash) };
+  return clash === undefined ? { make } : { blocked: contentFiles.path(at, clash) };
 }
 
 /** Writes a file without ever leaving a half-written one behind: a plain
@@ -134,7 +132,7 @@ export async function changeEntryListFile(
     ([key, value]) => kind.lists.includes(key) && Array.isArray(value) && value.length === 0,
   );
   if (empty) {
-    if (existsSync(filePath)) await unlink(filePath);
+    if (contentFiles.exists(filePath)) await unlink(filePath);
     if (folder !== undefined) await rmdir(folder).catch(() => undefined);
   } else {
     if (folder !== undefined) await mkdir(folder, { recursive: true });
@@ -157,7 +155,7 @@ export function revisionOf(content: string | Uint8Array): string {
  * since been deleted still conflicts. */
 export async function readRevision(filePath: string): Promise<string> {
   try {
-    return revisionOf(await readFile(filePath));
+    return revisionOf(await contentFiles.readBytes(filePath));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return revisionOf("");
     throw error;
@@ -179,13 +177,13 @@ function isMissing(error: unknown): boolean {
  * file a client asks about every few seconds is read once per change. */
 export async function currentRevision(filePath: string): Promise<string | undefined> {
   try {
-    const info = await stat(filePath);
+    const info = await contentFiles.stat(filePath);
     if (!info.isFile()) return undefined;
     const known = hashedRevisions.get(filePath);
     if (known && known.mtimeMs === info.mtimeMs && known.size === info.size && known.ino === info.ino) {
       return known.revision;
     }
-    const revision = revisionOf(await readFile(filePath));
+    const revision = revisionOf(await contentFiles.readBytes(filePath));
     hashedRevisions.delete(filePath);
     hashedRevisions.set(filePath, { mtimeMs: info.mtimeMs, size: info.size, ino: info.ino, revision });
     if (hashedRevisions.size > HASHED_REVISIONS_MAX) {
@@ -228,7 +226,7 @@ export async function withFileLock<T>(filePath: string, task: () => Promise<T>):
  * entry-name rule — a name that only folds onto a sibling is stepped around
  * too. `dir` must exist. */
 export function uniqueEntryName(dir: string, name: string): string {
-  const taken = new Set(readdirSync(dir).map(entryNameKey));
+  const taken = new Set(contentFiles.namesSync(dir).map(entryNameKey));
   if (!taken.has(entryNameKey(name))) return name;
   const { stem, extension } = splitDocumentName(name);
   return copyName(stem, extension, taken);
@@ -243,19 +241,17 @@ export function uniqueEntryName(dir: string, name: string): string {
  * library's deletions stay in that library — a rename across devices would
  * fail, and its own trash is where someone would look for a lost take. */
 export async function moveEntryToTrash(rootDir: string, targetPath: string): Promise<void> {
-  const trashDir = path.join(rootDir, TRASH_FOLDER);
-  refuseLink(rootDir, trashDir);
+  const trashDir = trashFolder(rootDir);
   await mkdir(trashDir, { recursive: true });
-  await rename(targetPath, path.join(trashDir, uniqueEntryName(trashDir, path.basename(targetPath))));
+  await rename(targetPath, contentFiles.path(trashDir, uniqueEntryName(trashDir, path.basename(targetPath))));
 }
 
 /** The top level of a root's `.trash/`, folders first then by name, as the
  * tree orders a folder. A dot-prefixed entry stays hidden, as everywhere. */
 export async function listTrash(rootDir: string): Promise<TrashEntry[]> {
-  const trashDir = path.join(rootDir, TRASH_FOLDER);
-  refuseLink(rootDir, trashDir);
-  if (!existsSync(trashDir)) return [];
-  const entries = await readdir(trashDir, { withFileTypes: true });
+  const trashDir = trashFolder(rootDir);
+  if (!contentFiles.exists(trashDir)) return [];
+  const entries = await contentFiles.list(trashDir);
   return entries
     .filter((entry) => !isHiddenName(entry.name))
     .map((entry): TrashEntry => ({ name: entry.name, type: entry.isDirectory() ? "directory" : "file" }))
@@ -268,11 +264,11 @@ export function trashEntryPath(rootDir: string, name: unknown): string {
   if (typeof name !== "string" || !name || isHiddenName(name) || name.includes("/") || name.includes("\\")) {
     throw new PathAccessError(400, "name must be one entry of the trash");
   }
-  const trashDir = path.join(rootDir, TRASH_FOLDER);
-  refuseLink(rootDir, trashDir);
-  const target = path.join(trashDir, name);
+  const trashDir = trashFolder(rootDir);
+  const target = contentFiles.path(trashDir, name);
   // lstat, not exists: a link in the trash is found as itself, never followed.
-  if (!lstatSync(target, { throwIfNoEntry: false })) throw new PathAccessError(404, `"${name}" is not in the trash`);
+  if (!contentFiles.lstatSync(target, { throwIfNoEntry: false }))
+    throw new PathAccessError(404, `"${name}" is not in the trash`);
   return target;
 }
 
@@ -290,8 +286,8 @@ export async function deleteFromTrash(rootDir: string, name: unknown): Promise<v
 export async function moveFromTrash(rootDir: string, name: unknown, destinationDir: string): Promise<string> {
   const source = trashEntryPath(rootDir, name);
   // A link would bring whatever it points at into the space.
-  refuseLink(path.join(rootDir, TRASH_FOLDER), source);
-  if (!statSync(destinationDir, { throwIfNoEntry: false })?.isDirectory()) {
+  refuseLink(path.dirname(source), source);
+  if (!contentFiles.statSync(destinationDir, { throwIfNoEntry: false })?.isDirectory()) {
     throw new PathAccessError(404, "No such folder");
   }
   // Sanitized, as a duplicate's name is: a name written outside Pragma may
@@ -299,7 +295,7 @@ export async function moveFromTrash(rootDir: string, name: unknown, destinationD
   const landingName = sanitizeEntryName(path.basename(source));
   if (!landingName) throw new PathAccessError(400, "Invalid name");
   await dropPublishState(source);
-  const target = path.join(destinationDir, uniqueEntryName(destinationDir, landingName));
+  const target = contentFiles.path(destinationDir, uniqueEntryName(destinationDir, landingName));
   await rename(source, target);
   return target;
 }
@@ -310,23 +306,22 @@ export async function moveFromTrash(rootDir: string, name: unknown, destinationD
  * aim the next publish at a page that is gone. Everything is listed first, so
  * a folder that can't be read stops the move before any note is edited. */
 async function dropPublishState(entryPath: string): Promise<void> {
-  const stats = await lstat(entryPath);
+  const stats = await contentFiles.lstat(entryPath);
   const files = stats.isDirectory()
-    ? (await walkSpace(entryPath, "fail")).files.map((file) => path.join(entryPath, ...file.split("/")))
+    ? (await walkSpace(entryPath, "fail")).files.map((file) => contentFiles.path(entryPath, file))
     : stats.isFile()
       ? [entryPath]
       : [];
   for (const file of files) {
     if (!isMarkdownFile(file)) continue;
-    const unpublished = withoutPublishState(await readFile(file, "utf8"));
+    const unpublished = withoutPublishState(await contentFiles.readText(file));
     if (unpublished !== undefined) await writeFileAtomic(file, unpublished);
   }
 }
 
 /** Removes everything in `.trash/`, the hidden entries included. */
 export async function emptyTrash(rootDir: string): Promise<void> {
-  const trashDir = path.join(rootDir, TRASH_FOLDER);
-  refuseLink(rootDir, trashDir);
+  const trashDir = trashFolder(rootDir);
   await rm(trashDir, { recursive: true, force: true });
 }
 
@@ -360,8 +355,10 @@ export async function readLibraryFile(libraryDir: string, relativePath: string):
 /** The doorway for a file named by its address, in the space or a library this
  * host has located. Whether a model may read that library is the caller's. */
 export async function readRootedFile(spaceRoot: string, address: string): Promise<string> {
-  const { rootDir, rooted } = resolveRootedPath(spaceRoot, address, "read");
-  return readContentFile(rootDir, rooted.path, "Path escapes its root");
+  const { filePath, rooted } = resolveRootedPath(spaceRoot, address, "read");
+  if (aliasedOnWindows(rooted.path)) throw absent(rooted.path);
+  if (isHiddenPath(rooted.path)) throw absent(filePath);
+  return readModelText(filePath);
 }
 
 async function readContentFile(rootDir: string, relativePath: string, escapeMessage: string): Promise<string> {
@@ -369,6 +366,10 @@ async function readContentFile(rootDir: string, relativePath: string, escapeMess
   const filePath = resolveContentPath(rootDir, relativePath, escapeMessage);
   const spelled = path.relative(rootDir, filePath).split(path.sep).join("/");
   if (isHiddenPath(spelled) || hiddenBelow(rootDir, filePath)) throw absent(filePath);
+  return readModelText(filePath);
+}
+
+async function readModelText(filePath: string): Promise<string> {
   // What the file is, and so whether it is private, by the disk's name for it.
   const onDisk = pathOnDisk(filePath);
   if (rasterImageMediaTypeForPath(onDisk) !== undefined) {
@@ -384,7 +385,7 @@ async function readContentFile(rootDir: string, relativePath: string, escapeMess
     throw new Error("This is a PDF file. Its text can't be read yet.");
   }
   if (isLutFile(onDisk)) throw new Error("This is a LUT file. Its contents can't be read as text.");
-  const bytes = await readFile(filePath);
+  const bytes = await contentFiles.readBytes(filePath);
   if (bytes.subarray(0, 8000).includes(0)) throw new Error("This file isn't text, so it can't be read.");
   const content = bytes.toString("utf8");
   if (isMarkdownFile(onDisk)) {
@@ -405,7 +406,11 @@ function rasterSource(spaceRoot: string, input: string) {
   const { filePath } = resolveRootedPath(spaceRoot, input, "read");
   const mediaType = rasterImageMediaTypeForPath(filePath);
   if (mediaType === undefined) throw new Error(notARasterImage(input));
-  return { filePath, mediaType, read: async () => inlinePicture({ mediaType, data: await readFile(filePath) }) };
+  return {
+    filePath,
+    mediaType,
+    read: async () => inlinePicture({ mediaType, data: await contentFiles.readBytes(filePath) }),
+  };
 }
 
 /** The doorway's read of a raster image's bytes, for a model to see, from the
@@ -428,7 +433,7 @@ export async function readRasterImageWithin(
   const source = rasterSource(spaceRoot, input);
   const excess = (size: number) => (size > maxBytes ? "oversized" : size > remainingBytes ? "full" : undefined);
   if (isInlineImageMediaType(source.mediaType)) {
-    const info = await stat(source.filePath);
+    const info = await contentFiles.stat(source.filePath);
     if (!info.isFile()) throw absent(source.filePath);
     const over = excess(info.size);
     if (over) return over;
@@ -450,7 +455,7 @@ async function readForPrompt(spaceRoot: string, relativePath: string): Promise<s
 
 // A link reads as absent, as wherever a host looks for a file it names itself.
 function isFileAt(absolutePath: string): boolean {
-  return lstatSync(absolutePath, { throwIfNoEntry: false })?.isFile() ?? false;
+  return contentFiles.lstatSync(absolutePath, { throwIfNoEntry: false })?.isFile() ?? false;
 }
 
 /** The entry `name` in the space folder `folder`, written with `/`, its name
@@ -461,7 +466,7 @@ export async function readNamedForPrompt(
   folder: string,
   name: string,
 ): Promise<{ path: string; content: string } | null> {
-  const dir = path.join(spaceRoot, folder);
+  const dir = contentFiles.path(spaceRoot, folder);
   if (escapesRoot(path.relative(spaceRoot, dir))) return null;
   const filePath = namedEntryPath(dir, name);
   if (!isFileAt(filePath)) return null;

@@ -5,7 +5,7 @@
 // Nothing here may reach rootedFiles.ts: libraries.ts reads through this
 // module, and rootedFiles.ts resolves library paths through libraries.ts. The
 // writer, which goes through the write doorway, is in spaceFiles.ts.
-import { existsSync, readFileSync } from "node:fs";
+import { contentFiles } from "./contentFiles.ts";
 import { linkBelow } from "./entryOnDisk.ts";
 
 /** A kind of list file, as a space keeps it. */
@@ -41,10 +41,10 @@ export function readEntryListFile(
   kind: EntryListFileKind,
 ): { file: Record<string, unknown> | undefined; problem?: string } {
   const filePath = kind.at(spaceRoot);
-  if (!existsSync(filePath) || linkBelow(spaceRoot, filePath) !== undefined) return { file: undefined };
+  if (!contentFiles.exists(filePath) || linkBelow(spaceRoot, filePath) !== undefined) return { file: undefined };
   let parsed: unknown;
   try {
-    parsed = JSON.parse(readFileSync(filePath, "utf8"));
+    parsed = JSON.parse(contentFiles.readTextSync(filePath));
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     return { file: undefined, problem: `${kind.name} doesn't parse: ${reason}` };

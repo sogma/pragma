@@ -1,12 +1,13 @@
 // Each space's remembered layout on this install, read and written through
 // the installed layout store (layoutStore.ts), by the space's id. What a
 // space shows before anything was saved is decided here.
-import { existsSync } from "node:fs";
+
 import path from "node:path";
 import { findSpaceId, loadGlobalConfig } from "../config/loadConfig.ts";
 import type { LayoutResponse } from "../protocol/api.ts";
 import type { LocalSort } from "../protocol/localSort.ts";
 import type { TableLayout } from "../protocol/types.ts";
+import { contentFiles } from "./contentFiles.ts";
 import { type ContextPicks, layoutStore } from "./layoutStore.ts";
 import { namedEntryPath } from "./rootedFiles.ts";
 import { listRootPaths } from "./tree.ts";
@@ -84,7 +85,7 @@ export async function readLayoutGroups(spaceRoot: string): Promise<GroupState> {
   if (!groups) {
     const readme = namedEntryPath(spaceRoot, "README.md");
     return {
-      groups: existsSync(readme)
+      groups: contentFiles.exists(readme)
         ? [{ tabs: [{ kind: "document", path: path.basename(readme) }], activeTabIndex: 0 }]
         : [],
       focusedGroup: 0,

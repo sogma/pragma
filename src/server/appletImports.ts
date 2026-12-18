@@ -1,8 +1,8 @@
-import { readFile } from "node:fs/promises";
 import type { AppletImportSource } from "../protocol/api.ts";
 import { resolveDeclaredPath } from "../protocol/relativeReference.ts";
 import { isLibraryRoot } from "../protocol/rootedPath.ts";
 import type { AppletManifest } from "../protocol/types.ts";
+import { contentFiles } from "./contentFiles.ts";
 import { resolveHeldPath } from "./rootedFiles.ts";
 
 const MODULE_FILE = /\.m?js$/i;
@@ -47,7 +47,9 @@ export async function readAppletImports(
     }
     try {
       const { filePath, rooted } = resolveHeldPath(spaceRoot, relativePath, "read");
-      const source = isModel ? bytesModule(await readFile(filePath)) : await readFile(filePath, "utf8");
+      const source = isModel
+        ? bytesModule(await contentFiles.readBytes(filePath))
+        : await contentFiles.readText(filePath);
       imports.push({ specifier, path: rooted.path, source });
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return refuse("isn't there");

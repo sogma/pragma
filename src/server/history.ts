@@ -2,8 +2,8 @@
 // host state beside config.json, never inside the space, so no copy or sync
 // of the space carries them. Every writer of an existing document goes
 // through the one write below, which keeps that text first.
+
 import { randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { findSpaceId, keepsHistory, loadGlobalConfig } from "../config/loadConfig.ts";
 import { AGENTS_FOLDER, SKILLS_FOLDER } from "../protocol/agentsAddress.ts";
@@ -18,6 +18,7 @@ import {
   isMarkdownFile,
   isTableFile,
 } from "../protocol/types.ts";
+import { contentFiles } from "./contentFiles.ts";
 import { historyStore } from "./historyStore.ts";
 import { revisionOf, withFileLock, writeFileAtomic } from "./spaceFiles.ts";
 
@@ -69,7 +70,7 @@ async function keepVersion(spaceRoot: string, filePath: string, next: string, ch
   try {
     const target = historyTarget(spaceRoot, filePath);
     if (!target) return;
-    const content = await readFile(filePath, "utf8").catch(() => undefined);
+    const content = await contentFiles.readText(filePath).catch(() => undefined);
     // A write that changes nothing keeps nothing: its version would stand
     // where the next writer's belongs, and hand that writer's change its label.
     if (content !== undefined && content !== next) await keepText(target, content, change);

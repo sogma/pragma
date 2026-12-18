@@ -3,8 +3,9 @@
 // folder where Pragma may write there, else the space's top folder. Kept
 // per context (contextMemory.ts) so a frame from another project's clip
 // never defaults into this one's folder; host state in the space's layout.
-import { statSync } from "node:fs";
+
 import { dirnameOf } from "../protocol/rootedPath.ts";
+import { contentFiles } from "./contentFiles.ts";
 import { followMove, forgottenContexts, isAtOrUnder, movedContexts } from "./contextMemory.ts";
 import { readFrameFolders, updateFrameFolders } from "./layout.ts";
 import { resolveRootedPath } from "./rootedFiles.ts";
@@ -31,7 +32,7 @@ export async function rememberFrameFolder(spaceRoot: string, context: string, fo
 function isWritableFolder(spaceRoot: string, folder: string): boolean {
   try {
     const { filePath } = resolveRootedPath(spaceRoot, folder, "write");
-    return statSync(filePath, { throwIfNoEntry: false })?.isDirectory() === true;
+    return contentFiles.statSync(filePath, { throwIfNoEntry: false })?.isDirectory() === true;
   } catch {
     return false;
   }

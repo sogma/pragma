@@ -2,7 +2,7 @@
 // them: every Class in the space but its templates, which are copies waiting
 // to be made. The document index finds and reads them, checking the space
 // first.
-import { lstatSync } from "node:fs";
+
 import type { ClassLinks } from "../protocol/api.ts";
 import { classLinkUse, isFileField } from "../protocol/class.ts";
 import { compareSortValues } from "../protocol/folderSort.ts";
@@ -10,6 +10,7 @@ import { resolveDeclaredPath } from "../protocol/relativeReference.ts";
 import { basenameOf, dirnameOf, formatRootedPath } from "../protocol/rootedPath.ts";
 import { splitDocumentName, type TableColumn } from "../protocol/types.ts";
 import { classRowOf } from "./classRows.ts";
+import { contentFiles } from "./contentFiles.ts";
 import { documentIndex } from "./documentIndex.ts";
 import { presetPaths, templatePaths } from "./presets.ts";
 import type { ClassLinking } from "./resolveToolkits.ts";
@@ -64,7 +65,7 @@ function linkedFile(spaceRoot: string, classDir: string, written: string): strin
     const rooted = formatRootedPath(resolveDeclaredPath(classDir, written));
     if (classLinkUse(rooted, templatePaths(spaceRoot)) !== "reference") return undefined;
     const resolved = resolveHeldPath(spaceRoot, rooted, "read");
-    return lstatSync(resolved.filePath, { throwIfNoEntry: false })?.isFile()
+    return contentFiles.lstatSync(resolved.filePath, { throwIfNoEntry: false })?.isFile()
       ? formatRootedPath(resolved.rooted)
       : undefined;
   } catch {

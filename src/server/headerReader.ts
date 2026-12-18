@@ -1,7 +1,7 @@
 // Positional reads for the header readers, of images and of clips: they jump
 // between a file's boxes and segments rather than reading it through, so a
 // header behind half a megabyte of metadata costs a few small reads.
-import { open } from "node:fs/promises";
+import { contentFiles } from "./contentFiles.ts";
 
 /** `length` bytes from `offset`, or fewer at the end of the file. */
 export type ByteReader = (offset: number, length: number) => Promise<Buffer>;
@@ -11,7 +11,7 @@ export async function withHeaderReader<T>(
   filePath: string,
   use: (read: ByteReader, size: number) => Promise<T>,
 ): Promise<T> {
-  const handle = await open(filePath, "r");
+  const handle = await contentFiles.open(filePath);
   try {
     const { size } = await handle.stat();
     return await use(async (offset, length) => {

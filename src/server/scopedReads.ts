@@ -5,22 +5,22 @@
 // Outside the folder reads as missing, as a hidden file does, and a private
 // file is never listed, found or read (docs/architecture.md, Privacy): a
 // model learns nothing of either, not even that it exists.
-import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { SpaceTreeNode } from "../protocol/api.ts";
 import { isPrivateContent } from "../protocol/privacy.ts";
 import { formatRootedPath, isLibraryRoot, isWithin } from "../protocol/rootedPath.ts";
 import { readSearchQuery } from "../protocol/searchQuery.ts";
+import { contentFiles } from "./contentFiles.ts";
 import type { IndexRoot } from "./documentIndex.ts";
 import { presetPaths } from "./presets.ts";
-import { absent } from "./rootedFiles.ts";
-import { readSpaceFile, resolveWithinSpace } from "./spaceFiles.ts";
+import { absent, resolveWithinSpace } from "./rootedFiles.ts";
+import { readSpaceFile } from "./spaceFiles.ts";
 import { carrying, matchingLines, writtenTags } from "./spaceSearch.ts";
 import { buildTree, filterPrivateNodes, isSearchableFile, spaceListing } from "./tree.ts";
 
 /** The scope's entries in tree order, checked again for privacy on every list. */
 export async function scopeTree(spaceRoot: string, scope: string): Promise<SpaceTreeNode[]> {
-  const dir = path.join(spaceRoot, ...scope.split("/"));
+  const dir = contentFiles.path(spaceRoot, scope);
   const nodes = await buildTree(dir, spaceRoot, "space", { ...spaceListing(), namesOnly: true });
   return filterPrivateNodes(spaceRoot, nodes);
 }
@@ -37,7 +37,7 @@ export async function readInScope(spaceRoot: string, scope: string, relativePath
 /** A library's folder as its tree lists it, private files left out; "" is
  * the library's top. */
 export async function libraryTree(libraryDir: string, folder: string): Promise<SpaceTreeNode[]> {
-  const dir = path.join(libraryDir, ...folder.split("/"));
+  const dir = contentFiles.path(libraryDir, folder);
   return filterPrivateNodes(libraryDir, await buildTree(dir, libraryDir, "library"));
 }
 
@@ -93,7 +93,8 @@ export async function searchFiles(spaceRoot: string, asked: SearchAsked): Promis
       // A file read as gone is left out whole: nothing says it isn't private.
       let content: string | undefined;
       if (isSearchableFile(node.path)) {
-        content = await readFile(path.join(at.dir, ...node.path.split("/")), "utf8").catch(() => undefined);
+        const file = contentFiles.path(at.dir, node.path);
+        content = await contentFiles.readText(file).catch(() => undefined);
         if (content === undefined || isPrivateContent(node.path, content)) continue;
       }
       if (named(node.name)) add({ path: node.path, type: "file" });
@@ -102,7 +103,7 @@ export async function searchFiles(spaceRoot: string, asked: SearchAsked): Promis
       for (const hit of hits) add({ path: node.path, ...hit });
     }
   };
-  const dir = path.join(at.dir, ...folder.split("/"));
+  const dir = contentFiles.path(at.dir, folder);
   await visit(await buildTree(dir, at.dir, inLibrary ? "library" : "space"));
   return matches;
 }

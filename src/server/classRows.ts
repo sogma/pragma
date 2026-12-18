@@ -1,8 +1,5 @@
 // The host walks visible entries and reads each file in its own scope.
 // Class membership and ordering are shared with hosts without a filesystem.
-import { lstatSync, readFileSync } from "node:fs";
-import { readFile } from "node:fs/promises";
-import path from "node:path";
 import type { SpaceTreeNode } from "../protocol/api.ts";
 import {
   type ClassPlace,
@@ -27,6 +24,7 @@ import { isHiddenPath } from "../protocol/relativeReference.ts";
 import { basenameOf, dirnameOf, formatRootedPath } from "../protocol/rootedPath.ts";
 import { rootedScopeOf } from "../protocol/scopes.ts";
 import { type ClassFile, formatUtcDateTime, splitDocumentName, type TableColumn } from "../protocol/types.ts";
+import { contentFiles } from "./contentFiles.ts";
 import { documentIndex } from "./documentIndex.ts";
 import { presetPaths } from "./presets.ts";
 import { propertyTypesAt, propertyTypesReader } from "./propertyTypes.ts";
@@ -34,7 +32,7 @@ import { formatWithinRoot, isSpaceTarget, namedEntryPath, resolveHeldPath, resol
 import { buildTree, listRootPaths, rootScopesOnDisk, scopeBlockOnDisk, spaceListing } from "./tree.ts";
 
 function isFile(absolutePath: string): boolean {
-  return lstatSync(absolutePath, { throwIfNoEntry: false })?.isFile() ?? false;
+  return contentFiles.lstatSync(absolutePath, { throwIfNoEntry: false })?.isFile() ?? false;
 }
 
 /** The scope `folder` sits in, as a rooted folder, by the scopes on disk. */
@@ -66,7 +64,7 @@ type ClassRead = { kind: "owner"; path: string } | ({ kind: "references" | "flow
 
 async function classSource(spaceRoot: string, read: ClassRead, query?: ClassQuery) {
   const resolved = resolveRootedPath(spaceRoot, read.path, "read");
-  const file = read.kind === "owner" ? parseClassFile(await readFile(resolved.filePath, "utf8")) : read.file;
+  const file = read.kind === "owner" ? parseClassFile(await contentFiles.readText(resolved.filePath)) : read.file;
   if (!file) return undefined;
   const rooted = formatRootedPath(resolved.rooted);
   const place = classPlaceOf(spaceRoot, rooted);
@@ -210,7 +208,7 @@ function collect(
 ): void {
   const folder = folderInScope(walk.scope, formatWithinRoot(target, dir));
   for (const node of nodes) {
-    const absolute = path.join(dir, node.name);
+    const absolute = contentFiles.path(dir, node.name);
     if (walk.skipsPresets?.(formatWithinRoot(target, absolute))) continue;
     const file = node.type === "directory" ? namedEntryPath(absolute, "index.md") : absolute;
     const rowPath = formatWithinRoot(target, file);
@@ -236,7 +234,7 @@ function readRow(
 ): ClassRow | undefined {
   const kind = node.type === "directory" ? "note" : (rowKindOf(node.name) ?? "note");
   const stem = node.type === "directory" ? node.name : splitDocumentName(node.name).stem;
-  const stats = lstatSync(file);
+  const stats = contentFiles.lstatSync(file);
   const facts = {
     path: rowPath,
     name: node.name,
@@ -261,7 +259,7 @@ function readRow(
     // Keys in lower case, as a field reads them in any case; the first of a
     // key named twice.
     const properties: Record<string, unknown> = {};
-    for (const { key, value } of fountainTitlePage(readFileSync(file, "utf8"))) {
+    for (const { key, value } of fountainTitlePage(contentFiles.readTextSync(file))) {
       properties[key.toLowerCase()] ??= value;
     }
     const title = typeof properties.title === "string" && properties.title ? properties.title : stem;

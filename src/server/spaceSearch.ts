@@ -13,7 +13,6 @@
 // private documents included; a model's search never shows one. Each search
 // holds its own rule rather than taking it as an option a caller could miss.
 
-import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { SpaceSearchFile, SpaceSearchHit, SpaceSearchResponse, SpaceTreeNode } from "../protocol/api.ts";
 import { everyLayer, parseCanvasFile } from "../protocol/canvasFile.ts";
@@ -30,6 +29,7 @@ import {
   type MetadataEntry,
   splitDocumentName,
 } from "../protocol/types.ts";
+import { contentFiles } from "./contentFiles.ts";
 import { documentIndex, type IndexedTag, type IndexRoot } from "./documentIndex.ts";
 import { hiddenBelow, pathOnDisk } from "./entryOnDisk.ts";
 import { PDF_READS_AT_ONCE, pdfPages } from "./pdfSearchText.ts";
@@ -37,7 +37,7 @@ import { presetPaths } from "./presets.ts";
 import { readClassFile } from "./readClassFile.ts";
 import { readFlowFile } from "./readFlowFile.ts";
 import { readTableFile } from "./readTableFile.ts";
-import { resolveWithinSpace } from "./spaceFiles.ts";
+import { resolveWithinSpace } from "./rootedFiles.ts";
 import { isSearchableFile, treeEntries } from "./tree.ts";
 
 // A value shown on one row: a multi-line prompt reads as one line.
@@ -95,7 +95,7 @@ async function flowValues(filePath: string): Promise<Value[]> {
 }
 
 async function canvasValues(filePath: string): Promise<Value[]> {
-  const canvas = parseCanvasFile(await readFile(filePath, "utf8"));
+  const canvas = parseCanvasFile(await contentFiles.readText(filePath));
   if (!canvas) return [];
   const values: Value[] = [];
   if (canvas.name) values.push({ label: "Title", text: canvas.name });
@@ -149,7 +149,7 @@ async function textHits(filePath: string, needle: string): Promise<SpaceSearchHi
       .filter(({ text }) => text.toLowerCase().includes(needle))
       .map(({ label, text }) => ({ label, text: oneLine(text) }));
   }
-  return matchingLines(await readFile(filePath, "utf8"), needle);
+  return matchingLines(await contentFiles.readText(filePath), needle);
 }
 
 /** Where a document writes the tags a query asks for: a line once for the
@@ -243,12 +243,12 @@ export async function searchSpaceContent(
 
   const isPdf = (entry: SpaceTreeNode) => entry.type === "file" && fileKindForPath(entry.path) === "pdf";
   const hitsOf = async (entry: SpaceTreeNode): Promise<SpaceSearchHit[]> => {
-    if (isPdf(entry)) return needle ? pdfHits(path.join(spaceRoot, entry.path), needle) : [];
+    if (isPdf(entry)) return needle ? pdfHits(contentFiles.path(spaceRoot, entry.path), needle) : [];
     if (entry.type === "directory" || !isSearchableFile(entry.path)) return [];
     const tags = tagged?.get(entry.path);
     return tags && !needle
       ? writtenTags(tags, wanted).map((hit) => ("tag" in hit ? { label: "tags", text: hit.tag } : hit))
-      : textHits(path.join(spaceRoot, entry.path), needle);
+      : textHits(contentFiles.path(spaceRoot, entry.path), needle);
   };
   const shownNamed = named.slice(0, options.maxMatches);
   let room = options.maxMatches - shownNamed.length;
@@ -262,7 +262,7 @@ export async function searchSpaceContent(
   const readAhead = (entry: SpaceTreeNode): void => {
     if (!truncated) {
       const end = pdfsPassed + PDF_READS_AT_ONCE;
-      for (const pdf of pdfs.slice(pdfsStarted, end)) void pdfPages(path.join(spaceRoot, pdf.path));
+      for (const pdf of pdfs.slice(pdfsStarted, end)) void pdfPages(contentFiles.path(spaceRoot, pdf.path));
       pdfsStarted = Math.max(pdfsStarted, end);
     }
     if (isPdf(entry)) pdfsPassed++;

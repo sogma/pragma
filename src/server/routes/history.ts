@@ -1,4 +1,3 @@
-import { readFile } from "node:fs/promises";
 import type { Hono } from "hono";
 import { keepsHistory, loadGlobalConfig, saveGlobalConfig } from "../../config/loadConfig.ts";
 import { isSpaceSkillAddress } from "../../protocol/agentsAddress.ts";
@@ -9,6 +8,7 @@ import type {
   HistoryVersionsResponse,
 } from "../../protocol/api.ts";
 import { isLibraryRoot } from "../../protocol/rootedPath.ts";
+import { contentFiles } from "../contentFiles.ts";
 import { clearHistory, historyFiles, historyVersion, historyVersions } from "../history.ts";
 import { resolveRootedPath } from "../rootedFiles.ts";
 import { skillFilePath } from "../skills.ts";
@@ -63,11 +63,11 @@ export function mountHistoryRoutes(app: Hono, { spaceRoot }: RouteContext): void
 async function currentText(spaceRoot: string, spacePath: string): Promise<string | undefined> {
   if (isSpaceSkillAddress(spacePath)) {
     try {
-      return await readFile(skillFilePath(spaceRoot, spacePath), "utf8");
+      return await contentFiles.readText(skillFilePath(spaceRoot, spacePath));
     } catch {
       return undefined;
     }
   }
   const { filePath, rooted } = resolveRootedPath(spaceRoot, spacePath, "read");
-  return isLibraryRoot(rooted.root) ? undefined : await readFile(filePath, "utf8").catch(() => undefined);
+  return isLibraryRoot(rooted.root) ? undefined : await contentFiles.readText(filePath).catch(() => undefined);
 }

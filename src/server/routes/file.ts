@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
-import { mkdir, readFile, stat } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -31,7 +30,7 @@ import type {
   ThumbnailUsageResponse,
 } from "../../protocol/api.ts";
 import { FILE_VERSION_HEADER } from "../../protocol/api.ts";
-import { contentHashFor, readAppletFile } from "../../protocol/appletFile.ts";
+import { contentHashFor, parseAppletFile } from "../../protocol/appletFile.ts";
 import { canvasPaths, parseCanvasFile } from "../../protocol/canvasFile.ts";
 import { parseClassFile } from "../../protocol/classFile.ts";
 import { flowActions } from "../../protocol/flowActions.ts";
@@ -63,6 +62,7 @@ import { decodeWaveform, MAX_WAVEFORM_BYTES } from "../../protocol/waveform.ts";
 import { readAppletImports } from "../appletImports.ts";
 import { readAudioHeader, UnreadableAudioFormat } from "../audioFormat.ts";
 import { layerFiles } from "../canvasPicture.ts";
+import { contentFiles } from "../contentFiles.ts";
 import { entryDescription } from "../descriptions.ts";
 import { readDigitalSourceType } from "../digitalSourceType.ts";
 import { documentIndex, type IndexRoot } from "../documentIndex.ts";
@@ -146,7 +146,7 @@ async function toolkitsOf(
 ): Promise<TextToolkitInfo[]> {
   return Promise.all(
     resolveToolkits(spaceRoot, linking).map(async ({ classPath, path: flowPath }): Promise<TextToolkitInfo> => {
-      const { name, graph } = await readFlowFile(path.join(spaceRoot, flowPath));
+      const { name, graph } = await readFlowFile(contentFiles.path(spaceRoot, flowPath));
       return { classPath, path: flowPath, name: name ?? "", actions: flowActions(graph) };
     }),
   );
@@ -170,7 +170,7 @@ export async function serveRawFile(c: Context, filePath: string): Promise<Respon
   const mediaType = rawFileTypeForPath(filePath);
   if (!mediaType) return c.text("Not a recognized image, video, PDF, LUT or font file", 404);
 
-  const { size } = await stat(filePath);
+  const { size } = await contentFiles.stat(filePath);
   const range = parseByteRange(c.req.header("range"), size);
   // Only a range that parsed and cannot be satisfied is refused; one
   // this server does not understand already came back as "send it all".
@@ -203,7 +203,7 @@ export async function serveRawFile(c: Context, filePath: string): Promise<Respon
   // Streamed, never read whole, images included: a library take runs to
   // gigabytes, and buffering one per request lets a handful of seeks
   // take the server down.
-  return c.body(Readable.toWeb(createReadStream(filePath, { start, end })) as ReadableStream, status, headers);
+  return c.body(Readable.toWeb(contentFiles.stream(filePath, { start, end })) as ReadableStream, status, headers);
 }
 
 /** A raster still's color mode, bit depth and source, read from its header:
@@ -286,11 +286,14 @@ export function mountFileRoutes(app: Hono, { spaceRoot, thumbnails, waveforms, c
     if (!mediaType) return c.text("Not an image", 400);
     const moves = await withHeaderReader(filePath, imageMoves).catch(() => false);
     if (!moves) return serveRawFile(c, filePath);
-    const etag = `"${fileVersion(await stat(filePath))}"`;
+    const etag = `"${fileVersion(await contentFiles.stat(filePath))}"`;
     const headers = { etag, "cache-control": "no-cache", "content-security-policy": "sandbox" };
     if (c.req.header("if-none-match") === etag) return c.body(null, 304, headers);
     try {
-      const still = await imageProcessor().convert({ mediaType, data: await readFile(filePath) }, "image/png");
+      const still = await imageProcessor().convert(
+        { mediaType, data: await contentFiles.readBytes(filePath) },
+        "image/png",
+      );
       return c.body(Buffer.from(still.data), 200, { ...headers, "content-type": still.mediaType });
     } catch {
       return serveRawFile(c, filePath);
@@ -307,7 +310,7 @@ export function mountFileRoutes(app: Hono, { spaceRoot, thumbnails, waveforms, c
 
     const resolved = resolveRootedPath(spaceRoot, relativePath, "read");
     const { filePath } = resolved;
-    const stats = await stat(filePath);
+    const stats = await contentFiles.stat(filePath);
     if (!stats.isFile()) return c.text("A folder has no bytes to download", 400);
     const headers = {
       "content-type": "application/octet-stream",
@@ -322,7 +325,7 @@ export function mountFileRoutes(app: Hono, { spaceRoot, thumbnails, waveforms, c
       const body = Buffer.from(whole, "utf8");
       return c.body(body, 200, { ...headers, "content-length": String(body.byteLength) });
     }
-    return c.body(Readable.toWeb(createReadStream(filePath)) as ReadableStream, 200, {
+    return c.body(Readable.toWeb(contentFiles.stream(filePath)) as ReadableStream, 200, {
       ...headers,
       "content-length": String(stats.size),
     });
@@ -346,7 +349,7 @@ export function mountFileRoutes(app: Hono, { spaceRoot, thumbnails, waveforms, c
       const resolved = resolveRootedPath(spaceRoot, target, "read");
       if (!thumbnailKindForPath(resolved.filePath))
         return c.text("Only a raster image or a video has a thumbnail", 400);
-      const stats = await stat(resolved.filePath);
+      const stats = await contentFiles.stat(resolved.filePath);
       if (!stats.isFile()) return c.text("Not a file", 400);
       const key = { root: resolved.rootDir, file: resolved.filePath, version: fileVersion(stats) };
 
@@ -395,7 +398,7 @@ export function mountFileRoutes(app: Hono, { spaceRoot, thumbnails, waveforms, c
 
       const { filePath } = resolveRootedPath(spaceRoot, relativePath, "read");
       const hash = createHash("sha256");
-      await pipeline(createReadStream(filePath), hash);
+      await pipeline(contentFiles.stream(filePath), hash);
       return c.json<FileSha256Response>({ sha256: hash.digest("hex") });
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "EISDIR") return c.text("A folder has no bytes to hash", 400);
@@ -425,7 +428,7 @@ export function mountFileRoutes(app: Hono, { spaceRoot, thumbnails, waveforms, c
       if (!mediaType) return c.text("Only a video has facts without a thumbnail", 400);
       const version = c.req.query("version");
       if (!version || !isFileVersion(version)) return c.text("Missing or malformed version query parameter", 400);
-      const stats = await stat(resolved.filePath);
+      const stats = await contentFiles.stat(resolved.filePath);
       if (!stats.isFile()) return c.text("Not a file", 400);
       const key = { root: resolved.rootDir, file: resolved.filePath, version: fileVersion(stats) };
       if (version !== key.version) return c.text("The file has changed since it was listed", 409);
@@ -464,7 +467,7 @@ export function mountFileRoutes(app: Hono, { spaceRoot, thumbnails, waveforms, c
     if (!target) return c.text("Missing path query parameter", 400);
     const resolved = resolveRootedPath(spaceRoot, target, "read");
     if (!audioMediaTypeForPath(resolved.filePath)) return c.text("Only an audio file has a waveform", 400);
-    const stats = await stat(resolved.filePath);
+    const stats = await contentFiles.stat(resolved.filePath);
     if (!stats.isFile()) return c.text("Not a file", 400);
     const key = { root: resolved.rootDir, file: resolved.filePath, version: fileVersion(stats) };
 
@@ -544,7 +547,7 @@ export function mountFileRoutes(app: Hono, { spaceRoot, thumbnails, waveforms, c
     if (!relativePath) return c.text("Missing path query parameter", 400);
 
     const { filePath } = resolveRootedPath(spaceRoot, relativePath, "read");
-    const type = (await stat(filePath)).isDirectory() ? "directory" : "file";
+    const type = (await contentFiles.stat(filePath)).isDirectory() ? "directory" : "file";
     const description = entryDescription(path.dirname(filePath), path.basename(filePath), type);
     return c.json<FileDescriptionResponse>(description ? { description } : {});
   });
@@ -570,7 +573,7 @@ export function mountFileRoutes(app: Hono, { spaceRoot, thumbnails, waveforms, c
     if (relativePath === undefined) return c.text("Missing path query parameter", 400);
 
     const { filePath } = resolveRootedPath(spaceRoot, relativePath, "read");
-    const info = await stat(filePath);
+    const info = await contentFiles.stat(filePath);
     return c.json<FileInfoResponse>({
       kind: info.isDirectory() ? "directory" : "file",
       name: path.basename(filePath),
@@ -613,21 +616,14 @@ export function mountFileRoutes(app: Hono, { spaceRoot, thumbnails, waveforms, c
         return c.text("This is an image, video or PDF file. Its contents can't be read as text.", 400);
       }
 
-      // Hashed before anything below reads the file again, never after: a
-      // write landing between the two then pairs newer content with an
-      // older revision, and costs one needless conflict. The other order
-      // would pair older content with the newer revision, and a save
-      // built from it would overwrite that write unrefused.
-      //
-      // A missing file hashes as empty, the way the parsers read one.
-      const bytes = await readFile(filePath).catch((error: NodeJS.ErrnoException) => {
+      // Derive the revision and the editor's text from the same bytes. A
+      // second read can pair stale text with a newer revision and let an
+      // editor overwrite the intervening change. Missing files hash as empty.
+      const bytes = await contentFiles.readBytes(filePath).catch((error: NodeJS.ErrnoException) => {
         if (error.code === "ENOENT") return undefined;
         throw error;
       });
       const revision = revisionOf(bytes ?? "");
-      // Decoded once for the branches below, so their content and the
-      // revision come from one read; the applet's reader opens the file
-      // itself, hence the order above.
       const text = bytes?.toString("utf8") ?? "";
       // The text this window now holds, kept if something outside Pragma
       // writes over it before the window next saves.
@@ -695,7 +691,7 @@ export function mountFileRoutes(app: Hono, { spaceRoot, thumbnails, waveforms, c
       // client-side (docs/protocol.md's Applets section). `html` is the full
       // raw file, script tags included, for a sandboxed iframe's srcdoc.
       if (isAppletFile(filePath)) {
-        const { manifest, html } = await readAppletFile(filePath);
+        const { manifest, html } = parseAppletFile(text);
         // From the resolved path, not the request's spelling: an Applet
         // opened as `space:a/x.applet.html` imports from `a`.
         const { imports, error: importError } = await readAppletImports(

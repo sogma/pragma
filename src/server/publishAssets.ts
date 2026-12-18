@@ -5,9 +5,8 @@
 // The swap happens on the string sent over the wire, never on the file on
 // disk: the space document keeps its relative embeds, so it still renders in
 // any Markdown tool and the move rewriter keeps maintaining them.
+
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { PublishNote } from "../protocol/api.ts";
 import { applyReferenceEdits, findMarkdownReferences, type MarkdownReference } from "../protocol/markdownLinks.ts";
@@ -24,6 +23,7 @@ import {
 } from "../protocol/types.ts";
 import { canvasPicture, findCanvas, pictureImages, UndrawableCanvas } from "./canvasPicture.ts";
 import type { CanvasPictureStore } from "./canvasPictureStore.ts";
+import { contentFiles } from "./contentFiles.ts";
 import { inlinePicture } from "./imageProcessor.ts";
 import { PathAccessError, type ResolvedRootedPath, resolveHeldPath } from "./rootedFiles.ts";
 
@@ -101,7 +101,10 @@ export async function readPublishableImage(spaceRoot: string, spacePath: string)
   const absolute = held.resolved.filePath;
 
   const raster = rasterImageMediaTypeForPath(spacePath);
-  let sent: { mediaType: string; data: Uint8Array } = { mediaType: mimeType, data: await readFile(absolute) };
+  let sent: { mediaType: string; data: Uint8Array } = {
+    mediaType: mimeType,
+    data: await contentFiles.readBytes(absolute),
+  };
   if (sent.data.byteLength === 0) return { ok: false, reason: "the file is empty" };
   if (raster) {
     try {
@@ -129,7 +132,7 @@ async function readPublishableCanvas(
   const held = heldFile(spaceRoot, spacePath);
   if (!held.ok) return held;
   const { filePath, rootDir } = held.resolved;
-  if (isPrivateContent(filePath, await readFile(filePath, "utf8")))
+  if (isPrivateContent(filePath, await contentFiles.readText(filePath)))
     return { ok: false, reason: "the canvas is private" };
   const found = await findCanvas(spaceRoot, spacePath, filePath);
   if (!found) return { ok: false, reason: "not a canvas Pragma can read" };
@@ -157,7 +160,7 @@ function heldFile(
     if (error instanceof PathAccessError) return { ok: false, reason: error.message };
     throw error;
   }
-  if (!existsSync(resolved.filePath)) return { ok: false, reason: "the file is missing" };
+  if (!contentFiles.exists(resolved.filePath)) return { ok: false, reason: "the file is missing" };
   return { ok: true, resolved };
 }
 

@@ -11,8 +11,7 @@
 // A note's links are kept as written and filed by the path each names. Only
 // an answer resolves them, against the listing its check just read, since
 // whether a link lands on a file depends on which files exist then.
-import { closeSync, lstatSync, openSync, readFileSync, readSync, type Stats } from "node:fs";
-import { lstat, readFile } from "node:fs/promises";
+import type { Stats } from "node:fs";
 import path from "node:path";
 import { parse } from "node-html-parser";
 import type { Backlink } from "../protocol/api.ts";
@@ -38,6 +37,7 @@ import { parseTableFile } from "../protocol/tableFile.ts";
 import { readMetadataBlock } from "../protocol/tableReader.ts";
 import { tagsOf } from "../protocol/tags.ts";
 import { type ClassFile, isClassFile, isMarkdownFile, type MetadataEntry } from "../protocol/types.ts";
+import { contentFiles } from "./contentFiles.ts";
 import { walkSpace } from "./spaceWalk.ts";
 
 /** A note's frontmatter and its display title, the plain text of a leading
@@ -198,12 +198,11 @@ const CHUNK_BYTES = 4096;
 // A chunk can end inside a longer line that starts `---`, so a closing line
 // counts only once its line break is in, or the file has ended.
 function readFrontmatterBlock(absolutePath: string): { data: Record<string, unknown>; error?: string } {
-  const fd = openSync(absolutePath, "r");
-  try {
+  return contentFiles.withReaderSync(absolutePath, (read) => {
     let buffer = Buffer.alloc(0);
     for (;;) {
       const chunk = Buffer.alloc(Math.max(CHUNK_BYTES, buffer.length));
-      const bytesRead = readSync(fd, chunk, 0, chunk.length, buffer.length);
+      const bytesRead = read(chunk, buffer.length);
       buffer = Buffer.concat([buffer, chunk.subarray(0, bytesRead)]);
       const text = buffer.toString("utf8");
       if (!opensFrontmatter(text)) return { data: {} };
@@ -211,9 +210,7 @@ function readFrontmatterBlock(absolutePath: string): { data: Record<string, unkn
       if (split) return readFrontmatterYaml(split.yaml);
       if (bytesRead === 0) return { data: {} };
     }
-  } finally {
-    closeSync(fd);
-  }
+  });
 }
 
 // The head of a note: its frontmatter block, the comments it opens with, and
@@ -223,12 +220,11 @@ function readFrontmatterBlock(absolutePath: string): { data: Record<string, unkn
 const HEAD_CHARS = 4096;
 
 function readHeadText(absolutePath: string): string {
-  const fd = openSync(absolutePath, "r");
-  try {
+  return contentFiles.withReaderSync(absolutePath, (read) => {
     let buffer = Buffer.alloc(0);
     for (;;) {
       const chunk = Buffer.alloc(Math.max(CHUNK_BYTES, buffer.length));
-      const bytesRead = readSync(fd, chunk, 0, chunk.length, buffer.length);
+      const bytesRead = read(chunk, buffer.length);
       buffer = Buffer.concat([buffer, chunk.subarray(0, bytesRead)]);
       const text = buffer.toString("utf8");
       const split = splitFrontmatter(text);
@@ -236,9 +232,7 @@ function readHeadText(absolutePath: string): string {
       const body = split?.body ?? text;
       if (bytesRead === 0 || (!blockOpen && body.length - leadingCommentsEnd(body) >= HEAD_CHARS)) return text;
     }
-  } finally {
-    closeSync(fd);
-  }
+  });
 }
 
 // A fact that can't be read is none, as for a file that has none.
@@ -340,7 +334,7 @@ export function createDocumentIndex(): MemoryDocumentIndex {
     try {
       // Not stat: a link is no file here, so its facts never reach the
       // tree. Pragma follows no link in a space.
-      stats = lstatSync(file, { throwIfNoEntry: false });
+      stats = contentFiles.lstatSync(file, { throwIfNoEntry: false });
     } catch {
       stats = undefined;
     }
@@ -390,8 +384,8 @@ export function createDocumentIndex(): MemoryDocumentIndex {
   // stats read here when the reads end, whatever a question did to it
   // meanwhile; one that changed after them is caught by the next check.
   async function refresh(state: RootState, relative: string): Promise<void> {
-    const file = path.join(state.dir, ...relative.split("/"));
-    const stats = await lstat(file).catch(() => undefined);
+    const file = contentFiles.path(state.dir, relative);
+    const stats = await contentFiles.lstat(file).catch(() => undefined);
     if (!stats?.isFile()) return drop(file);
     if (!isMarkdownFile(relative)) {
       const held = entries.get(file);
@@ -400,7 +394,7 @@ export function createDocumentIndex(): MemoryDocumentIndex {
     }
     const held = entries.get(file);
     const known = held && sameStats(held, stats) && held.links;
-    const text = known ? undefined : await readFile(file, "utf8").catch(() => undefined);
+    const text = known ? undefined : await contentFiles.readText(file).catch(() => undefined);
     let entry = entries.get(file);
     if (!entry || !sameStats(entry, stats)) {
       drop(file);
@@ -421,11 +415,11 @@ export function createDocumentIndex(): MemoryDocumentIndex {
     const listing = await walkSpace(state.dir, "skip");
     state.files = listing.files;
     state.paths = createPathIndex(listing);
-    const listed = new Set(listing.files.map((relative) => path.join(state.dir, ...relative.split("/"))));
+    const listed = new Set(listing.files.map((relative) => contentFiles.path(state.dir, relative)));
     const inside = state.dir.endsWith(path.sep) ? state.dir : state.dir + path.sep;
     for (const file of [...entries.keys()]) if (file.startsWith(inside) && !listed.has(file)) drop(file);
     const work = listing.files.filter(
-      (relative) => isMarkdownFile(relative) || entries.has(path.join(state.dir, ...relative.split("/"))),
+      (relative) => isMarkdownFile(relative) || entries.has(contentFiles.path(state.dir, relative)),
     );
     for (let i = 0; i < work.length; i += CHECK_BATCH) {
       await Promise.all(work.slice(i, i + CHECK_BATCH).map((relative) => refresh(state, relative)));
@@ -485,7 +479,7 @@ export function createDocumentIndex(): MemoryDocumentIndex {
     tableHead(file) {
       const entry = entryFor(file);
       if (!entry) return { title: undefined, metadata: [] };
-      entry.tableHead ??= attempt(() => tableHeadIn(file, readFileSync(file, "utf8")));
+      entry.tableHead ??= attempt(() => tableHeadIn(file, contentFiles.readTextSync(file)));
       return entry.tableHead.value ?? { title: undefined, metadata: [], private: true };
     },
     excerpt(file, read) {
@@ -497,7 +491,7 @@ export function createDocumentIndex(): MemoryDocumentIndex {
     description(file, describe) {
       const entry = entryFor(file);
       if (!entry) return undefined;
-      entry.description ??= attempt(() => describe(readFileSync(file, "utf8")));
+      entry.description ??= attempt(() => describe(contentFiles.readTextSync(file)));
       return entry.description.value;
     },
     // A wikilink may leave off `.md`, so a note's links file under its path
@@ -539,10 +533,10 @@ export function createDocumentIndex(): MemoryDocumentIndex {
       const found: IndexedClass[] = [];
       for (const relative of state.files) {
         if (!isClassFile(relative)) continue;
-        const file = path.join(state.dir, ...relative.split("/"));
+        const file = contentFiles.path(state.dir, relative);
         const entry = entryFor(file);
         if (!entry) continue;
-        entry.classFile ??= attempt(() => parseClassFile(readFileSync(file, "utf8")));
+        entry.classFile ??= attempt(() => parseClassFile(contentFiles.readTextSync(file)));
         if (entry.classFile.value) found.push({ path: relative, definition: entry.classFile.value });
       }
       return found;
@@ -551,7 +545,7 @@ export function createDocumentIndex(): MemoryDocumentIndex {
       const entry = entryFor(file);
       if (!entry) return [];
       if (!entry.inlineTags) {
-        const read = attempt(() => readNote(readFileSync(file, "utf8"))).value;
+        const read = attempt(() => readNote(contentFiles.readTextSync(file))).value;
         entry.links ??= read?.links ?? [];
         entry.embeds ??= read?.embeds ?? [];
         entry.inlineTags = read?.tags ?? [];
@@ -562,7 +556,7 @@ export function createDocumentIndex(): MemoryDocumentIndex {
       const entry = entryFor(file);
       if (!entry) return { links: [], embeds: [] };
       if (!entry.links || !entry.embeds) {
-        const read = attempt(() => readNote(readFileSync(file, "utf8"))).value;
+        const read = attempt(() => readNote(contentFiles.readTextSync(file))).value;
         entry.links ??= read?.links ?? [];
         entry.inlineTags ??= read?.tags ?? [];
         entry.embeds ??= read?.embeds ?? [];
@@ -575,7 +569,7 @@ export function createDocumentIndex(): MemoryDocumentIndex {
       const state = await checked(root).state;
       const found: TaggedDocument[] = [];
       for (const relative of state.files) {
-        const file = path.join(state.dir, ...relative.split("/"));
+        const file = contentFiles.path(state.dir, relative);
         const tags: IndexedTag[] = [];
         if (isMarkdownFile(relative)) {
           const entry = entries.get(file);
@@ -585,7 +579,7 @@ export function createDocumentIndex(): MemoryDocumentIndex {
         } else if (hasMetadataBlock(relative)) {
           const entry = entryFor(file);
           if (!entry) continue;
-          entry.metadataTags ??= attempt(() => metadataTagsIn(readFileSync(file, "utf8")));
+          entry.metadataTags ??= attempt(() => metadataTagsIn(contentFiles.readTextSync(file)));
           for (const name of entry.metadataTags.value ?? []) tags.push({ name });
         }
         if (tags.length > 0) found.push({ path: relative, tags });

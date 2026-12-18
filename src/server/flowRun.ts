@@ -6,9 +6,8 @@
 // Nothing here relaxes a permission. The capability calls go through the
 // same sandbox.ts checks the /api/sandbox/* routes use, so a headless run is
 // checked by the same code a canvas run is.
+
 import { randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
-import path from "node:path";
 import { readClock } from "../protocol/datePlaceholders.ts";
 import {
   describeCost,
@@ -22,11 +21,13 @@ import { resolveFlowCapability } from "../protocol/flowNodes.ts";
 import { type RunResult, runFailures, runFlow } from "../protocol/flowRuntime.ts";
 import { type FlowGraph, flowCapabilityKey } from "../protocol/types.ts";
 import { recordActivity } from "./activityLog.ts";
+import { contentFiles } from "./contentFiles.ts";
 import { checkFlowDependencies } from "./flowDependencies.ts";
 import { recordRun, spaceIdOf } from "./generationLog.ts";
 import { isCapabilityGranted, unattendedStanding } from "./grants.ts";
 import { bytesReader } from "./headerReader.ts";
 import { readImageDimensions } from "./imageHeader.ts";
+import { resolveWithinSpace } from "./rootedFiles.ts";
 import {
   performSandboxAddRow,
   performSandboxAddToNote,
@@ -45,7 +46,6 @@ import {
   performSandboxWriteTable,
   readSandboxDocument,
 } from "./sandbox.ts";
-import { resolveWithinSpace } from "./spaceFiles.ts";
 import { rootScopesOnDisk } from "./tree.ts";
 
 export interface FlowRunOutcome {
@@ -119,7 +119,7 @@ export async function runFlowHeadless(
   // Flow read as empty would run nothing and report it finished.
   let html: string;
   try {
-    html = await readFile(filePath, "utf8");
+    html = await contentFiles.readText(filePath);
   } catch (error) {
     if ((error as NodeJS.ErrnoException)?.code === "ENOENT")
       throw new FlowUnreadableError(`No such flow: ${relativePath}`);
@@ -142,7 +142,7 @@ export async function runFlowHeadless(
   // Before the clock starts, so a bad input is refused rather than run.
   const graph = applyRunInputs(flow.graph, options.inputs ?? {});
 
-  const runKey = path.resolve(spaceRoot, relativePath);
+  const runKey = filePath;
   if (options.unattended) {
     if (unattendedRuns.has(runKey)) {
       throw new FlowAlreadyRunningError(`${relativePath} is already running. Wait for that run to finish.`);

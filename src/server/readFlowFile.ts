@@ -1,6 +1,6 @@
-import { readFile } from "node:fs/promises";
 import { emptyFlowFile, parseFlowFile } from "../protocol/flowFile.ts";
 import type { FlowFile } from "../protocol/types.ts";
+import { contentFiles } from "./contentFiles.ts";
 
 /** Graceful-fallback reader: a missing, empty, or malformed `.flow.html` file
  * — or one missing its graph block — never throws, it just reads as an empty
@@ -11,7 +11,7 @@ import type { FlowFile } from "../protocol/types.ts";
 export async function readFlowFile(filePath: string): Promise<FlowFile> {
   let html: string;
   try {
-    html = await readFile(filePath, "utf8");
+    html = await contentFiles.readText(filePath);
   } catch (error) {
     if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return emptyFlowFile("");
     throw error;

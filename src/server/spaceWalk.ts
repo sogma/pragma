@@ -2,9 +2,8 @@
 // and nothing reached through a link, which the resolver refuses. Siblings
 // are listed in parallel, since on a slow mount every listing is a round trip.
 import type { Dirent } from "node:fs";
-import { readdir } from "node:fs/promises";
-import path from "node:path";
 import { isHiddenName } from "../protocol/entryName.ts";
+import { contentFiles } from "./contentFiles.ts";
 
 export interface SpaceWalk {
   files: string[];
@@ -24,7 +23,7 @@ export async function walkSpace(dir: string, unreadable: "skip" | "fail"): Promi
   const walk = async (absolute: string, relative: string): Promise<boolean> => {
     let listed: Dirent[];
     try {
-      listed = await readdir(absolute, { withFileTypes: true });
+      listed = await contentFiles.list(absolute);
     } catch (error) {
       if (relative !== "" && (error as NodeJS.ErrnoException).code === "ENOENT") return false;
       if (unreadable === "fail") throw error;
@@ -35,7 +34,7 @@ export async function walkSpace(dir: string, unreadable: "skip" | "fail"): Promi
         if (isHiddenName(entry.name) || entry.isSymbolicLink()) return;
         const child = relative === "" ? entry.name : `${relative}/${entry.name}`;
         if (entry.isDirectory()) {
-          if (await walk(path.join(absolute, entry.name), child)) folders.push(child);
+          if (await walk(contentFiles.path(absolute, entry.name), child)) folders.push(child);
         } else if (entry.isFile()) {
           files.push(child);
         }

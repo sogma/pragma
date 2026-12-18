@@ -2,7 +2,7 @@
 // a thread and a whole parse, far too slow to repeat on every search, so the
 // pages are kept while the file's stats still match. Kept in memory only:
 // the first search after a launch reads each PDF again.
-import { lstat, readFile } from "node:fs/promises";
+import { contentFiles } from "./contentFiles.ts";
 import { pdfTextReader } from "./pdfText.ts";
 
 // So one huge PDF can't hold a search up or fill the host's memory.
@@ -34,7 +34,7 @@ async function inTurn<T>(read: () => Promise<T>): Promise<T> {
 }
 
 async function readPages(filePath: string): Promise<string[]> {
-  const data = new Uint8Array(await readFile(filePath));
+  const data = new Uint8Array(await contentFiles.readBytes(filePath));
   const signal = AbortSignal.timeout(READ_TIMEOUT_MS);
   return (await pdfTextReader().read(data, { maxChars: MAX_CHARS, signal })).pages;
 }
@@ -44,7 +44,7 @@ async function readPages(filePath: string): Promise<string[]> {
  * password included: it waits for the file to change before it is read
  * again. A read that timed out is tried again by the next search. */
 export async function pdfPages(filePath: string): Promise<string[]> {
-  const stats = await lstat(filePath).catch(() => undefined);
+  const stats = await contentFiles.lstat(filePath).catch(() => undefined);
   if (!stats?.isFile()) {
     kept.delete(filePath);
     return [];

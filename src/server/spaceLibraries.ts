@@ -6,8 +6,8 @@
 // list of library folders, or another space this host located it for, never
 // from a request (docs/architecture.md's Document writes and reference
 // integrity).
+
 import { existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
 import path from "node:path";
 import {
   findSpaceId,
@@ -20,6 +20,7 @@ import type { Access, CopilotAccess, LibraryEntry, LibraryOffer, LibraryRow } fr
 import { BOOKMARKS_FILENAME, BOOKMARKS_FOLDER } from "../protocol/bookmarks.ts";
 import { type LibraryChange, libraryDeclarations, withLibraryChange } from "../protocol/libraries.ts";
 import { isLibraryId } from "../protocol/rootedPath.ts";
+import { contentFiles } from "./contentFiles.ts";
 import { EntryListFileError } from "./entryListFile.ts";
 import {
   copilotAccess,
@@ -247,13 +248,13 @@ const HOLDS_PATHS = /\.(md|markdown|txt|fountain|html)$/i;
 async function libraryIdsNamedIn(spaceRoot: string): Promise<Set<string>> {
   const named = new Set<string>();
   const readNames = async (file: string) => {
-    const text = await readFile(file, "utf8").catch(() => "");
+    const text = await contentFiles.readText(file).catch(() => "");
     for (const match of text.matchAll(NAMED_LIBRARY)) named.add(match[1]);
   };
   for (const file of (await walkSpace(spaceRoot, "skip")).files) {
-    if (HOLDS_PATHS.test(file)) await readNames(path.join(spaceRoot, ...file.split("/")));
+    if (HOLDS_PATHS.test(file)) await readNames(contentFiles.path(spaceRoot, file));
   }
-  await readNames(path.join(spaceRoot, BOOKMARKS_FOLDER, BOOKMARKS_FILENAME));
+  await readNames(contentFiles.path(spaceRoot, BOOKMARKS_FOLDER, BOOKMARKS_FILENAME));
   return named;
 }
 

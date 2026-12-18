@@ -1,7 +1,7 @@
-import { existsSync } from "node:fs";
 import { resolveDeclaredPath } from "../protocol/relativeReference.ts";
 import { dirnameOf, formatRootedPath, isLibraryRoot } from "../protocol/rootedPath.ts";
 import { isFlowFile } from "../protocol/types.ts";
+import { contentFiles } from "./contentFiles.ts";
 import { resolveHeldPath } from "./rootedFiles.ts";
 
 export interface ToolkitCandidate {
@@ -43,7 +43,7 @@ export function resolveToolkits(spaceRoot: string, classes: readonly ClassLinkin
       } catch {
         continue;
       }
-      if (seenPaths.has(toolkitPath) || !isFlowFile(toolkitPath) || !existsSync(absolute)) continue;
+      if (seenPaths.has(toolkitPath) || !isFlowFile(toolkitPath) || !contentFiles.exists(absolute)) continue;
       seenPaths.add(toolkitPath);
       candidates.push({ classPath, path: toolkitPath });
     }

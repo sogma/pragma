@@ -1,12 +1,13 @@
 // A note's first picture, for its gallery tile: the first image it embeds
 // that names a picture file or a canvas in the space or a library. A web
 // picture is never one, so listing a folder contacts nothing.
-import { lstatSync, type Stats } from "node:fs";
+import type { Stats } from "node:fs";
 import type { NotePicture } from "../protocol/api.ts";
 import { resolveFileReference } from "../protocol/relativeReference.ts";
 import { dirnameOf, formatRootedPath } from "../protocol/rootedPath.ts";
 import { fileKindForPath, isMarkdownFile, thumbnailKindForPath } from "../protocol/types.ts";
 import { findCanvas } from "./canvasPicture.ts";
+import { contentFiles } from "./contentFiles.ts";
 import { documentIndex } from "./documentIndex.ts";
 import { type ResolvedRootedPath, resolveHeldPath } from "./rootedFiles.ts";
 import { fileVersion, type ThumbnailStore } from "./thumbnailStore.ts";
@@ -30,7 +31,7 @@ export async function notePicture(
     let stats: Stats | undefined;
     try {
       target = resolveHeldPath(spaceRoot, written, "read");
-      stats = lstatSync(target.filePath, { throwIfNoEntry: false });
+      stats = contentFiles.lstatSync(target.filePath, { throwIfNoEntry: false });
     } catch {
       continue;
     }

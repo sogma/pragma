@@ -3,7 +3,7 @@
 // has one keeps it in its own file, and a folder's is its README's. A
 // folder's `_structure.json` holds only its order, so a description is never
 // read from it.
-import path from "node:path";
+
 import { parseAppletFile } from "../protocol/appletFile.ts";
 import { parseCanvasFile } from "../protocol/canvasFile.ts";
 import { parseClassFile } from "../protocol/classFile.ts";
@@ -23,6 +23,7 @@ import {
   isMarkdownFile,
   isTableFile,
 } from "../protocol/types.ts";
+import { contentFiles } from "./contentFiles.ts";
 import { documentIndex } from "./documentIndex.ts";
 import { namedEntryPath } from "./rootedFiles.ts";
 
@@ -39,7 +40,7 @@ const DESCRIBERS: Array<[(name: string) => boolean, (text: string) => string | u
  * none: a kind that keeps none, such as an image, or a folder with no
  * `README.md`. */
 export function entryDescription(dir: string, name: string, type: "file" | "directory"): string | undefined {
-  const absolute = path.join(dir, name);
+  const absolute = contentFiles.path(dir, name);
   const index = documentIndex();
   if (type === "directory") return frontmatterDescription(index.frontmatter(namedEntryPath(absolute, "README.md")));
   if (isMarkdownFile(name)) return frontmatterDescription(index.frontmatter(absolute));
@@ -55,7 +56,7 @@ const EXCERPT_CHARS = 1000;
  * it has no description. Undefined for any other entry. */
 export function entryExcerpt(dir: string, name: string, type: "file" | "directory"): string | undefined {
   if (type !== "file") return undefined;
-  const file = path.join(dir, name);
+  const file = contentFiles.path(dir, name);
   if (isMarkdownFile(name)) return documentIndex().excerpt(file, (head) => noteOpening(head, EXCERPT_CHARS));
   if (isFountainFile(name)) return documentIndex().excerpt(file, (head) => fountainOpening(head, EXCERPT_CHARS));
   return undefined;

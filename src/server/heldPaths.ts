@@ -3,8 +3,6 @@
 // Class's links, a Flow's file and Applet nodes, an Applet's imports, a
 // Canvas's layers. Each is read as its kind reads it, from the document's
 // folder.
-import { readFile } from "node:fs/promises";
-import path from "node:path";
 import type { GraphEdgeKind, LinkedFromResponse } from "../protocol/api.ts";
 import { parseAppletFile } from "../protocol/appletFile.ts";
 import { APPLET_NODE_TYPE, appletNodeConfig } from "../protocol/appletNode.ts";
@@ -26,6 +24,7 @@ import {
 } from "../protocol/rootedPath.ts";
 import { parseTableFile } from "../protocol/tableFile.ts";
 import { fileKindForPath, holdsPath } from "../protocol/types.ts";
+import { contentFiles } from "./contentFiles.ts";
 import { documentIndex, type IndexRoot } from "./documentIndex.ts";
 import { presetPaths } from "./presets.ts";
 import { resolveRootedPath } from "./rootedFiles.ts";
@@ -70,13 +69,13 @@ export async function readHeldPaths(file: string, absolute: string): Promise<Hel
     return { label: index.noteHead(absolute).title, paths };
   }
   if (kind === "canvas") {
-    const canvas = parseCanvasFile(await readFile(absolute, "utf8"));
+    const canvas = parseCanvasFile(await contentFiles.readText(absolute));
     if (!canvas) return undefined;
     for (const src of canvasPaths(canvas)) hold(src, "markdown", "canvasLayer");
     return { label: canvas.name, paths };
   }
   if (kind !== "table" && kind !== "class" && kind !== "flow" && kind !== "applet") return undefined;
-  const text = await readFile(absolute, "utf8");
+  const text = await contentFiles.readText(absolute);
   if (kind === "table") {
     const table = parseTableFile(text);
     if (!table) return undefined;
@@ -182,7 +181,7 @@ export async function linksInto(spaceRoot: string, targets: readonly string[]): 
   async function count(root: IndexRoot, file: string): Promise<void> {
     if (isGone({ root: root.root, path: file })) return;
     const from = formatRootedPath({ root: root.root, path: file });
-    const held = await readHeldPaths(from, path.join(root.dir, ...file.split("/")));
+    const held = await readHeldPaths(from, contentFiles.path(root.dir, file));
     let links = 0;
     for (const reference of held?.paths ?? []) {
       const target = resolveHeld(reference, indexOf);

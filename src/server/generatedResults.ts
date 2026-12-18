@@ -1,8 +1,7 @@
 import type { Dirent } from "node:fs";
-import { readdir } from "node:fs/promises";
-import path from "node:path";
 import type { TakeAsked } from "../protocol/api.ts";
 import { fileStemFor, isHiddenName } from "../protocol/entryName.ts";
+import { contentFiles } from "./contentFiles.ts";
 import { refuseLink } from "./rootedFiles.ts";
 
 /** How a result's name begins, before `_`, its digest, `_` and its take: the
@@ -89,11 +88,11 @@ export async function findResult(
   const carries = new RegExp(`^${startPattern(start.typed)}$`, "i");
   const carried = (entry: Dirent) =>
     start.typed === "" || carries.test(entry.name.normalize("NFC").replace(ending, ""));
-  const digested = (await readdir(folderPath, { withFileTypes: true })).filter(
+  const digested = (await contentFiles.list(folderPath)).filter(
     (entry) => !isHiddenName(entry.name) && ending.test(entry.name),
   );
   const link = digested.find((entry) => entry.isSymbolicLink() && carried(entry));
-  if (link) refuseLink(folderPath, path.join(folderPath, link.name));
+  if (link) refuseLink(folderPath, contentFiles.path(folderPath, link.name));
   const files = digested.filter((entry) => entry.isFile());
   const found = files.find(carried) ?? files[0];
   return found && { found: found.name, carried: carried(found) };
@@ -104,7 +103,7 @@ export async function findResult(
 export async function highestTake(folderPath: string, digest: string): Promise<number> {
   const ending = takeEnding(digest, "any");
   let highest = 0;
-  for (const name of await readdir(folderPath)) {
+  for (const name of await contentFiles.names(folderPath)) {
     const take = isHiddenName(name) ? 0 : Number(ending.exec(name)?.[1] ?? 0);
     if (Number.isSafeInteger(take)) highest = Math.max(highest, take);
   }
@@ -121,5 +120,5 @@ export async function saveResult(
   take: number,
   write: (base: string) => Promise<string>,
 ): Promise<string> {
-  return write(path.join(folderPath, `${start.filled}_${digest}_${String(take).padStart(4, "0")}`));
+  return write(contentFiles.path(folderPath, `${start.filled}_${digest}_${String(take).padStart(4, "0")}`));
 }

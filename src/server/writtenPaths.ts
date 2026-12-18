@@ -2,11 +2,11 @@
 // every write resolves its target (rootedFiles.ts), so no route names its
 // writes by hand, and named in the response for the page to tell its views
 // (web/core/written.ts).
+
 import { AsyncLocalStorage } from "node:async_hooks";
-import { statSync } from "node:fs";
-import { stat } from "node:fs/promises";
 import type { MiddlewareHandler } from "hono";
 import { formatWrittenPaths, WRITTEN_HEADER } from "../protocol/api.ts";
+import { contentFiles } from "./contentFiles.ts";
 
 interface Resolved {
   filePath: string;
@@ -21,7 +21,10 @@ const requests = new AsyncLocalStorage<Map<string, Resolved>>();
 export function recordWrite(rooted: string, filePath: string): void {
   const resolved = requests.getStore();
   if (!resolved || resolved.has(rooted)) return;
-  resolved.set(rooted, { filePath, wasFile: statSync(filePath, { throwIfNoEntry: false })?.isFile() ?? false });
+  resolved.set(rooted, {
+    filePath,
+    wasFile: contentFiles.statSync(filePath, { throwIfNoEntry: false })?.isFile() ?? false,
+  });
 }
 
 /** Records what each request resolves to write, and names in a response that
@@ -34,7 +37,7 @@ export const nameWrites: MiddlewareHandler = async (c, next) => {
   if (resolved.size === 0 || !c.res.ok) return;
   const changed: string[] = [];
   for (const [rooted, { filePath, wasFile }] of resolved) {
-    const isFile = (await stat(filePath).catch(() => undefined))?.isFile() ?? false;
+    const isFile = (await contentFiles.stat(filePath).catch(() => undefined))?.isFile() ?? false;
     if (!(wasFile && isFile)) changed.push(rooted);
   }
   if (changed.length === 0) return;

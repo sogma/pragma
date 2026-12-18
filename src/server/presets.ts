@@ -2,8 +2,7 @@
 // listed folder holds as this host finds it, changed one folder at a time
 // against the file as it stands, as `_tags.json` is, and kept on its folders
 // through a move or delete.
-import { existsSync, statSync } from "node:fs";
-import path from "node:path";
+
 import type { PresetFolderView, SpacePresetsResponse, SpaceTreeNode } from "../protocol/api.ts";
 import { libraryDeclarations } from "../protocol/libraries.ts";
 import {
@@ -23,6 +22,7 @@ import {
 } from "../protocol/presets.ts";
 import { formatRootedPath, isLibraryRoot, type PathRoot, parseRootedPath } from "../protocol/rootedPath.ts";
 import { readTemplates, type TemplateSource } from "../protocol/templates.ts";
+import { contentFiles } from "./contentFiles.ts";
 import { type EntryListFileKind, readEntryListFile } from "./entryListFile.ts";
 import { readLibraries, readLibrariesFile } from "./libraries.ts";
 import { namedEntryPath, PathAccessError, resolveHeldPath } from "./rootedFiles.ts";
@@ -55,7 +55,7 @@ const listed = new Map<string, { stamp: string; folders: PresetFolder[] }>();
 /** The folders the space lists, kind by kind; none while the file doesn't
  * read. */
 export function listedPresetFolders(spaceRoot: string): PresetFolder[] {
-  const stats = statSync(namedEntryPath(spaceRoot, PRESETS_FILENAME), { throwIfNoEntry: false });
+  const stats = contentFiles.statSync(namedEntryPath(spaceRoot, PRESETS_FILENAME), { throwIfNoEntry: false });
   const stamp = stats ? `${stats.mtimeMs}:${stats.size}` : "";
   const held = listed.get(spaceRoot);
   if (held?.stamp === stamp) return held.folders;
@@ -98,7 +98,7 @@ export async function presetFolderView(spaceRoot: string, preset: PresetFolder):
     const declared = libraryDeclarations(readLibrariesFile(spaceRoot).file).find((library) => library.id === id);
     view.library = { id, label: declared?.label ?? id };
     const located = readLibraries(spaceRoot).find((library) => library.id === id);
-    if (!located || !existsSync(located.path)) return { ...view, missing: "library" };
+    if (!located || !contentFiles.exists(located.path)) return { ...view, missing: "library" };
   }
   let resolved: ReturnType<typeof resolveHeldPath>;
   try {
@@ -106,7 +106,8 @@ export async function presetFolderView(spaceRoot: string, preset: PresetFolder):
   } catch {
     return { ...view, missing: "folder" };
   }
-  if (!statSync(resolved.filePath, { throwIfNoEntry: false })?.isDirectory()) return { ...view, missing: "folder" };
+  if (!contentFiles.statSync(resolved.filePath, { throwIfNoEntry: false })?.isDirectory())
+    return { ...view, missing: "folder" };
   const inLibrary = isLibraryRoot(resolved.rooted.root);
   const nodes = await buildTree(
     resolved.filePath,
@@ -118,8 +119,7 @@ export async function presetFolderView(spaceRoot: string, preset: PresetFolder):
   view.path = formatRootedPath(resolved.rooted);
   if (preset.kind === "templates") view.templates = readTemplates(tree);
   else if (preset.kind === "luts") view.luts = readLuts(tree);
-  else
-    view.sizes = await readSizeTree(tree, (at) => path.join(resolved.rootDir, ...parseRootedPath(at).path.split("/")));
+  else view.sizes = await readSizeTree(tree, (at) => contentFiles.path(resolved.rootDir, parseRootedPath(at).path));
   return view;
 }
 
@@ -145,7 +145,7 @@ export async function changeSpacePresets(spaceRoot: string, change: PresetChange
     const folder = presetFolderOf(change.folder);
     if (folder === undefined) throw new PresetRefusal(`${change.folder || "That"} is no folder a preset list can hold`);
     const resolved = resolveHeldPath(spaceRoot, formatRootedPath(folder), "read");
-    if (!statSync(resolved.filePath, { throwIfNoEntry: false })?.isDirectory()) {
+    if (!contentFiles.statSync(resolved.filePath, { throwIfNoEntry: false })?.isDirectory()) {
       throw new PathAccessError(404, `No folder at ${formatRootedPath(folder)}`);
     }
     const refusal = presetAddRefusal(listedPresetFolders(spaceRoot), change.add, resolved.rooted);

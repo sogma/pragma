@@ -1,9 +1,9 @@
 import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
-import { readAppletFile } from "../../src/protocol/appletFile.ts";
 import type { AppletManifest } from "../../src/protocol/types.ts";
 import { readAppletImports } from "../../src/server/appletImports.ts";
+import { readAppletFile } from "../../src/server/readAppletFile.ts";
 import { tempDir } from "../support/isolation.ts";
 
 let space: string;

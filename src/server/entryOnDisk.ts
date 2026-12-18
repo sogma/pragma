@@ -2,10 +2,11 @@
 // Kept below rootedFiles.ts, which reads the library registry: the registry
 // reads the space's `_libraries.json` through these, and would otherwise
 // import the module that imports it.
-import { lstatSync, readdirSync, realpathSync } from "node:fs";
+
 import path from "node:path";
 import { spellingIn } from "../protocol/entryName.ts";
 import { isHiddenPath } from "../protocol/relativeReference.ts";
+import { contentFiles } from "./contentFiles.ts";
 
 /** The first symbolic link below `dir` on the way to `absolutePath`, as a
  * `/`-separated path from `dir`. Pragma follows none inside a root
@@ -21,8 +22,8 @@ import { isHiddenPath } from "../protocol/relativeReference.ts";
 export function linkBelow(dir: string, absolutePath: string): string | undefined {
   let current = dir;
   for (const segment of path.relative(dir, absolutePath).split(path.sep).filter(Boolean)) {
-    current = path.join(current, segment);
-    const stats = lstatSync(current, { throwIfNoEntry: false });
+    current = contentFiles.path(current, segment);
+    const stats = contentFiles.lstatSync(current, { throwIfNoEntry: false });
     if (!stats) return undefined;
     if (stats.isSymbolicLink()) return path.relative(dir, current).split(path.sep).join("/");
   }
@@ -46,7 +47,7 @@ export function pathOnDisk(absolutePath: string): string {
   const rest: string[] = [];
   for (let at = absolutePath; ; at = path.dirname(at)) {
     try {
-      return path.join(realpathSync.native(at), ...rest);
+      return path.join(contentFiles.spelling(at), ...rest);
     } catch {
       if (path.dirname(at) === at) return absolutePath;
       rest.unshift(path.basename(at));
@@ -61,11 +62,11 @@ export function pathOnDisk(absolutePath: string): string {
 export function namedEntryPath(dir: string, name: string): string {
   let names: string[] = [];
   try {
-    names = readdirSync(dir);
+    names = contentFiles.namesSync(dir);
   } catch {
     // A folder that can't be listed holds nothing to find.
   }
-  return path.join(dir, spellingIn(names, name) ?? name);
+  return contentFiles.path(dir, spellingIn(names, name) ?? name);
 }
 
 /** Whether a space path names its entry by another name than its own on

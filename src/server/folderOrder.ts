@@ -2,7 +2,6 @@
 // folder's own, wherever it is listed, and one install's, wherever it is
 // listed for a user (localSorts.ts).
 import type { Stats } from "node:fs";
-import path from "node:path";
 import {
   compareEntryNames,
   NAME_ORDER,
@@ -13,6 +12,7 @@ import {
   toSortValue,
 } from "../protocol/folderSort.ts";
 import { isMarkdownFile } from "../protocol/types.ts";
+import { contentFiles } from "./contentFiles.ts";
 import { documentIndex } from "./documentIndex.ts";
 import { namedEntryPath } from "./rootedFiles.ts";
 import { applyStructure, readStructure } from "./structure.ts";
@@ -25,9 +25,9 @@ type Listed = { name: string; type: "file" | "directory" };
 function entrySortValue(dir: string, entry: Listed, property: string): SortValue | undefined {
   const source =
     entry.type === "directory"
-      ? namedEntryPath(path.join(dir, entry.name), "index.md")
+      ? namedEntryPath(contentFiles.path(dir, entry.name), "index.md")
       : isMarkdownFile(entry.name)
-        ? path.join(dir, entry.name)
+        ? contentFiles.path(dir, entry.name)
         : undefined;
   return source === undefined ? undefined : toSortValue(documentIndex().frontmatter(source)[property]);
 }

@@ -1,8 +1,8 @@
 // Sites (docs/publishing.md): the site file, resolving which site a path
 // publishes to, listing them, and the pending-delete queue.
 
-import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
-import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { unlinkSync, writeFileSync } from "node:fs";
+import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { SpaceSiteEntry } from "../protocol/api.ts";
 import { isHiddenName, isNamed } from "../protocol/entryName.ts";
@@ -11,6 +11,7 @@ import { QUEUE_FILENAME, SITE_FILENAME } from "../protocol/pragmaFiles.ts";
 import { isHiddenPath } from "../protocol/relativeReference.ts";
 import { isWithin } from "../protocol/rootedPath.ts";
 import { isMarkdownFile } from "../protocol/types.ts";
+import { contentFiles } from "./contentFiles.ts";
 import { namedEntryPath, refuseLink } from "./rootedFiles.ts";
 import { walkSpace } from "./spaceWalk.ts";
 
@@ -21,11 +22,11 @@ import { walkSpace } from "./spaceWalk.ts";
 
 export function readSiteManifest(dir: string): { name: string; assetsFolder?: string } | null {
   const sitePath = namedEntryPath(dir, SITE_FILENAME);
-  if (!existsSync(sitePath)) return null;
+  if (!contentFiles.exists(sitePath)) return null;
 
   try {
     refuseLink(dir, sitePath);
-    const parsed = JSON.parse(readFileSync(sitePath, "utf8")) as { name?: unknown; assetsFolder?: unknown };
+    const parsed = JSON.parse(contentFiles.readTextSync(sitePath)) as { name?: unknown; assetsFolder?: unknown };
     if (typeof parsed.name !== "string") return null;
     return {
       name: parsed.name,
@@ -57,11 +58,11 @@ export interface SiteFile {
 
 export function readSiteFile(dir: string): SiteFile | null {
   const sitePath = namedEntryPath(dir, SITE_FILENAME);
-  if (!existsSync(sitePath)) return null;
+  if (!contentFiles.exists(sitePath)) return null;
 
   try {
     refuseLink(dir, sitePath);
-    const parsed = JSON.parse(readFileSync(sitePath, "utf8")) as Partial<SiteFile>;
+    const parsed = JSON.parse(contentFiles.readTextSync(sitePath)) as Partial<SiteFile>;
     if (typeof parsed.id !== "string" || typeof parsed.slug !== "string" || typeof parsed.name !== "string") {
       return null;
     }
@@ -101,12 +102,12 @@ export function normalizeAssetsFolder(typed: string): { ok: true; folder: string
  * is created, so the first paste has somewhere to land. */
 export async function updateSiteFile(dir: string, changes: { name?: string; assetsFolder?: string }): Promise<void> {
   const { name, assetsFolder } = changes;
-  if (assetsFolder) await mkdir(path.join(dir, ...assetsFolder.split("/")), { recursive: true });
+  if (assetsFolder) await mkdir(contentFiles.path(dir, assetsFolder), { recursive: true });
   const sitePath = namedEntryPath(dir, SITE_FILENAME);
   refuseLink(dir, sitePath);
   // Edited as the parsed file, never rebuilt from SiteFile: every key this
   // write doesn't set stays exactly as written.
-  const site = JSON.parse(await readFile(sitePath, "utf8")) as Record<string, unknown>;
+  const site = JSON.parse(await contentFiles.readText(sitePath)) as Record<string, unknown>;
   if (name !== undefined) site.name = name;
   if (assetsFolder) site.assetsFolder = assetsFolder;
   else if (assetsFolder === "") delete site.assetsFolder;
@@ -128,7 +129,7 @@ export function resolveSiteForPath(spaceRoot: string, relativeFilePath: string):
   const segments = relativeFilePath.split("/");
   for (let i = segments.length - 1; i >= 0; i--) {
     const relativeDir = segments.slice(0, i).join("/");
-    const site = readSiteFile(path.join(spaceRoot, relativeDir));
+    const site = readSiteFile(contentFiles.path(spaceRoot, relativeDir));
     if (site) return { siteDir: relativeDir, site };
   }
   return undefined;
@@ -141,13 +142,13 @@ export function resolveSiteForPath(spaceRoot: string, relativeFilePath: string):
  * shows up as its own entry. */
 
 export async function listSites(dir: string, spaceRoot: string): Promise<SpaceSiteEntry[]> {
-  const entries = await readdir(dir, { withFileTypes: true });
+  const entries = await contentFiles.list(dir);
   const sites: SpaceSiteEntry[] = [];
 
   for (const entry of entries) {
     if (!entry.isDirectory() || isHiddenName(entry.name)) continue;
 
-    const absolute = path.join(dir, entry.name);
+    const absolute = contentFiles.path(dir, entry.name);
     const relative = path.relative(spaceRoot, absolute).split(path.sep).join("/");
 
     const site = readSiteFile(absolute);
@@ -194,10 +195,10 @@ export interface QueuedPendingDelete {
 // A folder that can't be read is passed over: queueing never blocks a
 // delete, so it queues the notes in every folder it can read.
 async function queuePendingDeleteFrom(spaceRoot: string, absolutePath: string): Promise<QueuedPendingDelete[]> {
-  if (!(await stat(absolutePath)).isDirectory()) return queuePendingDeleteOf(spaceRoot, absolutePath);
+  if (!(await contentFiles.stat(absolutePath)).isDirectory()) return queuePendingDeleteOf(spaceRoot, absolutePath);
   const queued: QueuedPendingDelete[] = [];
   for (const file of (await walkSpace(absolutePath, "skip")).files) {
-    queued.push(...(await queuePendingDeleteOf(spaceRoot, path.join(absolutePath, ...file.split("/")))));
+    queued.push(...(await queuePendingDeleteOf(spaceRoot, contentFiles.path(absolutePath, file))));
   }
   return queued;
 }
@@ -206,7 +207,7 @@ async function queuePendingDeleteOf(spaceRoot: string, absolutePath: string): Pr
   if (!isMarkdownFile(absolutePath)) return []; // not a note — nothing Sogma ever received
 
   const relativeFilePath = path.relative(spaceRoot, absolutePath).split(path.sep).join("/");
-  const content = await readFile(absolutePath, "utf8");
+  const content = await contentFiles.readText(absolutePath);
   if (isPrivateDocument(content)) return [];
   const { data } = readFrontmatter(content);
   if (typeof data.id !== "string") return []; // never published — nothing to unpublish
@@ -214,7 +215,7 @@ async function queuePendingDeleteOf(spaceRoot: string, absolutePath: string): Pr
   const target = resolveSiteForPath(spaceRoot, relativeFilePath);
   if (!target) return [];
 
-  addPendingEntry(path.join(spaceRoot, target.siteDir), { op: "delete", id: data.id });
+  addPendingEntry(contentFiles.path(spaceRoot, target.siteDir), { op: "delete", id: data.id });
   return [{ siteDir: target.siteDir, id: data.id, publisherId: target.site.publisherId }];
 }
 
@@ -255,11 +256,11 @@ export interface PendingEntry {
 
 function readPendingQueue(siteAbsoluteDir: string): PendingEntry[] {
   const pendingPath = namedEntryPath(siteAbsoluteDir, QUEUE_FILENAME);
-  if (!existsSync(pendingPath)) return [];
+  if (!contentFiles.exists(pendingPath)) return [];
 
   try {
     refuseLink(siteAbsoluteDir, pendingPath);
-    const parsed = JSON.parse(readFileSync(pendingPath, "utf8"));
+    const parsed = JSON.parse(contentFiles.readTextSync(pendingPath));
     return Array.isArray(parsed) ? parsed : [];
   } catch {
     return [];
@@ -273,7 +274,7 @@ function readPendingQueue(siteAbsoluteDir: string): PendingEntry[] {
 function writePendingQueue(siteAbsoluteDir: string, entries: PendingEntry[]): void {
   const pendingPath = namedEntryPath(siteAbsoluteDir, QUEUE_FILENAME);
   if (entries.length === 0) {
-    if (existsSync(pendingPath)) unlinkSync(pendingPath);
+    if (contentFiles.exists(pendingPath)) unlinkSync(pendingPath);
     return;
   }
   refuseLink(siteAbsoluteDir, pendingPath);
@@ -327,14 +328,14 @@ export async function movePendingPaths(spaceRoot: string, from: string, to: stri
   const siteDirs = new Set<string>();
   const left = resolveSiteForPath(spaceRoot, from);
   if (left) siteDirs.add(left.siteDir);
-  const movedDir = path.join(spaceRoot, to);
-  if ((await stat(movedDir)).isDirectory()) {
+  const movedDir = contentFiles.path(spaceRoot, to);
+  if ((await contentFiles.stat(movedDir)).isDirectory()) {
     if (readSiteFile(movedDir)) siteDirs.add(to);
     for (const site of await listSites(movedDir, spaceRoot)) siteDirs.add(site.path);
   }
 
   for (const siteDir of siteDirs) {
-    const queueDir = path.join(spaceRoot, siteDir);
+    const queueDir = contentFiles.path(spaceRoot, siteDir);
     const entries = readPendingQueue(queueDir);
     if (!entries.some(isMoved)) continue;
     // Keyed, so a rename onto a path a stale entry names leaves one entry.
@@ -347,7 +348,7 @@ export async function movePendingPaths(spaceRoot: string, from: string, to: stri
       const followed = { ...entry, path: to + entry.path.slice(from.length) };
       const site = resolveSiteForPath(spaceRoot, followed.path);
       if (site?.siteDir === siteDir) kept.set(pendingEntryKey(followed), followed);
-      else if (site) addPendingEntry(path.join(spaceRoot, site.siteDir), followed);
+      else if (site) addPendingEntry(contentFiles.path(spaceRoot, site.siteDir), followed);
     }
     writePendingQueue(queueDir, [...kept.values()]);
   }
@@ -360,7 +361,7 @@ export async function movePendingPaths(spaceRoot: string, from: string, to: stri
 export function forgetPendingPaths(spaceRoot: string, removed: string): void {
   const site = resolveSiteForPath(spaceRoot, removed);
   if (!site) return;
-  const queueDir = path.join(spaceRoot, site.siteDir);
+  const queueDir = contentFiles.path(spaceRoot, site.siteDir);
   const entries = readPendingQueue(queueDir);
   const kept = entries.filter((entry) => typeof entry.path !== "string" || !isWithin(removed, entry.path));
   if (kept.length !== entries.length) writePendingQueue(queueDir, kept);

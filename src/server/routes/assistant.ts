@@ -1,5 +1,3 @@
-import { statSync } from "node:fs";
-import { readFile } from "node:fs/promises";
 import type { Context, Hono } from "hono";
 import { loadGlobalConfig, saveGlobalConfig, suggestsNextPrompt } from "../../config/loadConfig.ts";
 import {
@@ -83,11 +81,11 @@ import {
   saveChatImage,
   titleWith,
 } from "../chats.ts";
+import { contentFiles } from "../contentFiles.ts";
 import { type CallFacts, recordCall, spaceIdOf } from "../generationLog.ts";
 import { readLibraries } from "../libraries.ts";
 import { distillerOn } from "../readWebpage.ts";
-import { PathAccessError, resolveRootedPath } from "../rootedFiles.ts";
-import { resolveWithinSpace } from "../spaceFiles.ts";
+import { PathAccessError, resolveRootedPath, resolveWithinSpace } from "../rootedFiles.ts";
 import type { Incoming, RouteContext } from "./shared.ts";
 
 // The range the user has selected, when the editor sent one.
@@ -214,7 +212,7 @@ async function attachedEntries(
     let found: { filePath: string; path: string; folder: boolean; size: number };
     try {
       const { filePath, rooted } = resolveRootedPath(spaceRoot, each.path, "read");
-      const facts = isHiddenPath(rooted.path) ? undefined : statSync(filePath, { throwIfNoEntry: false });
+      const facts = isHiddenPath(rooted.path) ? undefined : contentFiles.statSync(filePath, { throwIfNoEntry: false });
       if (!facts) return missing;
       found = { filePath, path: formatRootedPath(rooted), folder: facts.isDirectory(), size: facts.size };
     } catch (error) {
@@ -230,7 +228,7 @@ async function attachedEntries(
         return `"${name}" is over the ${CHAT_PDF_MAX_BYTES / (1024 * 1024)} MB the copilot takes of a PDF.`;
       }
       try {
-        const text = await keepChatPdf(spaceRoot, chat, name, await readFile(found.filePath), signal);
+        const text = await keepChatPdf(spaceRoot, chat, name, await contentFiles.readBytes(found.filePath), signal);
         entries.push({ path: found.path, text });
       } catch (error) {
         if (error instanceof UnreadablePdf) return error.message;

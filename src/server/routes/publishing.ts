@@ -1,5 +1,4 @@
 // Publishers, sites, and publishing a document.
-import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { Hono } from "hono";
@@ -39,12 +38,13 @@ import type {
 } from "../../protocol/api.ts";
 import { SITE_FILENAME } from "../../protocol/pragmaFiles.ts";
 import { createSogmaSite, deleteSogmaSite, type SogmaSite, verifyPublisherKey } from "../../protocol/publisher.ts";
+import { contentFiles } from "../contentFiles.ts";
 import { requirePublisher, requirePublisherForSite } from "../publishers.ts";
 import { runPublish } from "../publishHandler.ts";
-import { isSpaceTarget, newFolderIn, PathAccessError, resolveRootedPath } from "../rootedFiles.ts";
+import { isSpaceTarget, newFolderIn, PathAccessError, resolveRootedPath, resolveWithinSpace } from "../rootedFiles.ts";
 import { runReadSiteSettings, runSaveSiteSettings, runUploadSiteImage } from "../siteSettingsHandler.ts";
 import { readSiteFile, resolveSiteForPath } from "../sites.ts";
-import { findNameCollision, resolveWithinSpace } from "../spaceFiles.ts";
+import { findNameCollision } from "../spaceFiles.ts";
 import type { RouteContext } from "./shared.ts";
 
 // A refused path keeps the status it was refused with, as on every other
@@ -183,13 +183,13 @@ export function mountPublishingRoutes(app: Hono, { spaceRoot, canvasPictures }: 
         const placed = newFolderIn(parentDir, site.slug);
         if ("refused" in placed) throw new Error(`The publisher named the site "${site.slug}". ${placed.refused}.`);
         const siteDir = placed.folder;
-        if (existsSync(parentDir) && findNameCollision(parentDir, path.basename(siteDir))) {
+        if (contentFiles.exists(parentDir) && findNameCollision(parentDir, path.basename(siteDir))) {
           throw new Error(`"${site.slug}" already exists here.`);
         }
 
         await mkdir(siteDir, { recursive: true });
         await writeFile(
-          path.join(siteDir, SITE_FILENAME),
+          contentFiles.path(siteDir, SITE_FILENAME),
           `${JSON.stringify(
             {
               id: site.id,
@@ -203,7 +203,7 @@ export function mountPublishingRoutes(app: Hono, { spaceRoot, canvasPictures }: 
             2,
           )}\n`,
         );
-        await writeFile(path.join(siteDir, "index.md"), `# ${site.name}\n`);
+        await writeFile(contentFiles.path(siteDir, "index.md"), `# ${site.name}\n`);
 
         const relative = path.relative(spaceRoot, siteDir).split(path.sep).join("/");
         return c.json<CreateSiteResponse>({ path: relative, siteId: site.id, siteSlug: site.slug });

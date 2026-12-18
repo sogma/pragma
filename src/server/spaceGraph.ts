@@ -6,6 +6,7 @@
 //
 // A screenplay's world names are not read: their lines are told apart by the
 // screenplay editor's grammar, which only the browser runs.
+
 import path from "node:path";
 import type {
   GraphEdge,
@@ -31,6 +32,7 @@ import { isScopeAgentsFile, scopeOf } from "../protocol/scopes.ts";
 import { type TagDefinition, tagDefinition, tagKey } from "../protocol/tags.ts";
 import { fileKindForPath, splitDocumentName } from "../protocol/types.ts";
 import { classRows } from "./classRows.ts";
+import { contentFiles } from "./contentFiles.ts";
 import { documentIndex } from "./documentIndex.ts";
 import { type HeldPath, readHeldPaths, resolveHeld } from "./heldPaths.ts";
 import { readLibraries } from "./libraries.ts";
@@ -156,7 +158,7 @@ export async function buildSpaceGraph(spaceRoot: string): Promise<SpaceGraphResp
   async function readDocument(file: string): Promise<void> {
     const node = nodes.get(file);
     if (!node) return;
-    const read = await readHeldPaths(file, path.join(spaceRoot, ...file.split("/")));
+    const read = await readHeldPaths(file, contentFiles.path(spaceRoot, file));
     if (!read) return;
     if (read.label) node.label = read.label;
     held.push(...read.paths);

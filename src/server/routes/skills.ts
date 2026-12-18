@@ -21,6 +21,7 @@ import type {
   SkillSettings,
   SkillsResponse,
 } from "../../protocol/api.ts";
+import { contentFiles } from "../contentFiles.ts";
 import { noteKnown, savedBy, writeDocument } from "../history.ts";
 import {
   addSkillFile,
@@ -138,13 +139,16 @@ export function mountSkillRoutes(app: Hono, { spaceRoot }: RouteContext): void {
     const address = c.req.query("address") ?? "";
     if (c.req.method === "GET") {
       const filePath = skillFilePath(spaceRoot, address);
-      const bytes = await readFile(filePath).catch((error: NodeJS.ErrnoException) => {
-        if (error.code === "ENOENT") return undefined;
-        throw error;
-      });
+      const user = isUserSkillAddress(address);
+      const bytes = await (user ? readFile(filePath) : contentFiles.readBytes(filePath)).catch(
+        (error: NodeJS.ErrnoException) => {
+          if (error.code === "ENOENT") return undefined;
+          throw error;
+        },
+      );
       if (bytes === undefined) return c.text("Not found", 404);
       const content = bytes.toString("utf8");
-      if (!isUserSkillAddress(address)) noteKnown(spaceRoot, filePath, content);
+      if (!user) noteKnown(spaceRoot, filePath, content);
       return c.json<SkillFileResponse>({ address, content, revision: revisionOf(bytes) });
     }
     if (c.req.method === "POST") {

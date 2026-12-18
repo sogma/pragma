@@ -1,6 +1,8 @@
 // A directory's own `_properties.json` (docs/protocol.md, Folder order).
-import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+
+import { unlinkSync, writeFileSync } from "node:fs";
 import { PROPERTIES_FILENAME } from "../protocol/pragmaFiles.ts";
+import { contentFiles } from "./contentFiles.ts";
 import { namedEntryPath, refuseLink } from "./rootedFiles.ts";
 
 /** Reads `<dir>/_properties.json` if present — a directory's counterpart to
@@ -10,11 +12,11 @@ import { namedEntryPath, refuseLink } from "./rootedFiles.ts";
 
 export function readFolderProperties(dir: string): Record<string, unknown> {
   const propertiesPath = namedEntryPath(dir, PROPERTIES_FILENAME);
-  if (!existsSync(propertiesPath)) return {};
+  if (!contentFiles.exists(propertiesPath)) return {};
 
   try {
     refuseLink(dir, propertiesPath);
-    const parsed = JSON.parse(readFileSync(propertiesPath, "utf8"));
+    const parsed = JSON.parse(contentFiles.readTextSync(propertiesPath));
     return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
   } catch {
     return {};
@@ -31,7 +33,7 @@ export function writeFolderProperties(dir: string, data: Record<string, unknown>
   const isEmptyValue = (value: unknown): boolean =>
     Array.isArray(value) ? value.length === 0 : value === "" || value === null || value === undefined;
   if (Object.values(data).every(isEmptyValue)) {
-    if (existsSync(propertiesPath)) unlinkSync(propertiesPath);
+    if (contentFiles.exists(propertiesPath)) unlinkSync(propertiesPath);
     return;
   }
   refuseLink(dir, propertiesPath);

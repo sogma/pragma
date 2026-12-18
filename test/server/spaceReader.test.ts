@@ -219,6 +219,21 @@ describe("a library", () => {
     );
   });
 
+  it("checks visibility and reads content in the same root when two notes share a path", async () => {
+    write("day 1/notes.md", `${PRIVATE}The tunnel draft.\n`);
+    write("day 1/secret.md", "The tunnel entrance.\n");
+    const files = reader({ libraries: footage() });
+    expect(await files.list("day 1")).toBe("day 1/secret.md");
+    expect(await files.search("tunnel", "day 1")).toBe("day 1/secret.md:1: The tunnel entrance.");
+    expect(await files.search("tunnel", "lib:footage/day 1")).toContain(
+      "lib:footage/day 1/notes.md:3: The tunnel shot.",
+    );
+    expect(await files.read("lib:footage/DAY 1/NOTES.md")).toBe("# Day one\n\nThe tunnel shot. [Kit](kit.md)\n");
+    expect(await files.read("lib:footage/day 1/secret.md")).toBe(
+      "There's no file at lib:footage/day 1/secret.md in the space.",
+    );
+  });
+
   it("leaves out a folder of it the space lists as presets, unless that is the folder searched", async () => {
     write("_presets.json", '{ "templates": ["lib:footage/day 1/"] }\n');
     const files = reader({ libraries: footage() });

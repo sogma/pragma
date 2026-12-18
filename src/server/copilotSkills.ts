@@ -7,13 +7,14 @@
 // The user's own skills come after the space's, in any space, trusted or
 // not: they are the user's, not the space's. One the space has a skill of
 // the same name for gives way to it.
-import { readFile } from "node:fs/promises";
-import path from "node:path";
-import { AGENTS_FOLDER, formatSkillAddress, parseSkillAddress, SKILLS_FOLDER } from "../protocol/agentsAddress.ts";
+
+import { formatSkillAddress, parseSkillAddress } from "../protocol/agentsAddress.ts";
 import type { SkillEntry } from "../protocol/api.ts";
 import { isPrivateContent } from "../protocol/privacy.ts";
 import { isReadableSkill, isShadowedUserSkill, SKILL_FILE } from "../protocol/skills.ts";
+import { contentFiles } from "./contentFiles.ts";
 import { linkBelow } from "./entryOnDisk.ts";
+import { spaceSkillsFolder } from "./rootedFiles.ts";
 import { listSkills } from "./skills.ts";
 import { revisionOf } from "./spaceFiles.ts";
 import { userSkillsFolder } from "./userSkills.ts";
@@ -106,15 +107,15 @@ export async function readSkillForCopilot(
 
   // The user's folder and its skill folders may be links (src/server/skills.ts),
   // so a user skill's check starts at its own folder.
-  const dir = user ? userSkillsFolder() : path.join(spaceRoot, AGENTS_FOLDER, SKILLS_FOLDER);
+  const dir = user ? userSkillsFolder() : spaceSkillsFolder(spaceRoot);
   if (dir === undefined) return refused(`There's no skill "${folder}".`);
-  const absolute = path.join(dir, folder, ...wanted.split("/"));
-  if (linkBelow(user ? path.join(dir, folder) : spaceRoot, absolute) !== undefined) {
+  const absolute = contentFiles.path(dir, folder, wanted);
+  if (linkBelow(user ? contentFiles.path(dir, folder) : spaceRoot, absolute) !== undefined) {
     return refused(`The skill "${folder}" has no file "${wanted}".`);
   }
   let bytes: Buffer;
   try {
-    bytes = await readFile(absolute);
+    bytes = await contentFiles.readBytes(absolute);
   } catch {
     return refused(`"${wanted}" in the skill "${folder}" couldn't be read.`);
   }

@@ -3,8 +3,9 @@
 // the tab, so it names the context (web/core/tabContext.ts). Each record is
 // host state in the space's layout (layout.ts): it follows its context's
 // folder when that moves, and goes when that is deleted.
-import { stat } from "node:fs/promises";
+
 import type { ContextPicksResponse } from "../protocol/api.ts";
+import { contentFiles } from "./contentFiles.ts";
 import { readContextPicks, updateContextPicks } from "./layout.ts";
 import type { ContextPicks } from "./layoutStore.ts";
 import { formatWithinRoot, resolveRootedPath } from "./rootedFiles.ts";
@@ -17,7 +18,7 @@ export async function readContext(spaceRoot: string, value: unknown): Promise<st
   if (value === "") return "";
   try {
     const resolved = resolveRootedPath(spaceRoot, value, "read");
-    if (!(await stat(resolved.filePath)).isDirectory()) return undefined;
+    if (!(await contentFiles.stat(resolved.filePath)).isDirectory()) return undefined;
     return formatWithinRoot(resolved, resolved.filePath);
   } catch {
     return undefined;

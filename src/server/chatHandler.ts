@@ -1,5 +1,3 @@
-import { existsSync } from "node:fs";
-import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { APICallError, isStepCount, type ModelMessage, streamText, type ToolSet, tool } from "ai";
 import { z } from "zod";
@@ -11,12 +9,10 @@ import {
   spaceTrust,
 } from "../config/loadConfig.ts";
 import {
-  AGENTS_FOLDER,
   formatSkillAddress,
   isSkillAddress,
   isSpaceSkillAddress,
   parseSkillAddress,
-  SKILLS_FOLDER,
 } from "../protocol/agentsAddress.ts";
 import type {
   CanvasLayerRead,
@@ -80,6 +76,7 @@ import { type CanvasPictureStore, createDiskCanvasPictureStore } from "./canvasP
 import { attachedPdf, attachedText, inTheMessage, REGION_BOXES, regionsInWords } from "./chatLog.ts";
 import type { ChatImages } from "./chats.ts";
 import { checkProposal, type ProposedEntries } from "./checkProposal.ts";
+import { contentFiles } from "./contentFiles.ts";
 import { CONTEXT_SECTION_LIMIT, type ContextSourceRegistry } from "./copilotContext.ts";
 import {
   type CopilotSkill,
@@ -103,7 +100,13 @@ import { type PlaceTypes, placeTypes } from "./propertyTypes.ts";
 import { addressKey, changeAddress, createStagedChanges } from "./proposedChanges.ts";
 import { loadProtocolSpec, noSuchSection, specSectionInput, specToolDescription } from "./protocolSpec.ts";
 import { type ChatPages, readWebpageTool } from "./readWebpage.ts";
-import { formatWithinRoot, type ResolvedRootedPath, resolveRootedPath } from "./rootedFiles.ts";
+import {
+  formatWithinRoot,
+  type ResolvedRootedPath,
+  resolveRootedPath,
+  resolveWithinSpace,
+  spaceSkillsFolder,
+} from "./rootedFiles.ts";
 import { skillFilePath } from "./skills.ts";
 import {
   findNameCollision,
@@ -115,7 +118,6 @@ import {
   readScopeRulesFile,
   readSpaceFile,
   readSpaceRulesFile,
-  resolveWithinSpace,
 } from "./spaceFiles.ts";
 import { createSpaceReader, toolSet } from "./spaceReader.ts";
 import { readStructure } from "./structure.ts";
@@ -310,7 +312,7 @@ function addressOf(spaceRoot: string, view: Exclude<EditorContext, { view: "none
 // A file's text for the model, by its address, through the doorway of the
 // root it sits in, or a skill's own, which the space's refuses.
 function readAddressed(spaceRoot: string, address: string): Promise<string> {
-  if (isSpaceSkillAddress(address)) return readFile(skillFilePath(spaceRoot, address), "utf8");
+  if (isSpaceSkillAddress(address)) return contentFiles.readText(skillFilePath(spaceRoot, address));
   return isLibraryPath(address) ? readRootedFile(spaceRoot, address) : readSpaceFile(spaceRoot, address);
 }
 
@@ -626,7 +628,7 @@ async function lookAtGallery(
   for (let index = from - 1; index < entries.length; index++) {
     const node = entries[index];
     if (node.type !== "file") continue;
-    const file = path.join(folder.filePath, node.name);
+    const file = contentFiles.path(folder.filePath, node.name);
     const named = `${index + 1}. \`${formatWithinRoot(folder, file)}\``;
     const kind = thumbnailKindForPath(node.name);
     if (!kind) {
@@ -643,7 +645,7 @@ async function lookAtGallery(
       return [...items, { text: next }];
     }
     walked++;
-    const stats = await stat(file).catch(() => undefined);
+    const stats = await contentFiles.stat(file).catch(() => undefined);
     if (!stats) continue;
     const key = { root: folder.rootDir, file, version: fileVersion(stats) };
     const facts = await store.facts(key);
@@ -1422,7 +1424,7 @@ export async function runChatOn(
   // A file the pane points at that has gone since is neither named nor seen.
   const selectedOnDisk =
     selected &&
-    (await stat(selected.filePath).then(
+    (await contentFiles.stat(selected.filePath).then(
       (entry) => ({ ...selected, folder: entry.isDirectory() }),
       () => undefined,
     ));
@@ -1875,12 +1877,12 @@ export async function runChatOn(
       return `there's no folder at ${parentPath} in the space.`;
     }
     const parentDir = resolved.filePath;
-    const parent = await stat(parentDir).catch(() => undefined);
+    const parent = await contentFiles.stat(parentDir).catch(() => undefined);
     if (parent && !parent.isDirectory()) return `\`${parentPath}\` is a file, not a folder.`;
     const above = parent ? undefined : foldersToMake(parentDir);
     if (above && "blocked" in above) {
       const there = formatWithinRoot(resolved, above.blocked);
-      return (await stat(above.blocked)).isDirectory()
+      return (await contentFiles.stat(above.blocked)).isDirectory()
         ? `\`${there}\` is already there, spelled that way: put the entry in it.`
         : `\`${there}\` is a file, not a folder.`;
     }
@@ -1928,8 +1930,8 @@ export async function runChatOn(
     } catch (error) {
       return `Nothing was ${done}: ${error instanceof Error ? error.message : String(error)}.`;
     }
-    const skillsDir = path.join(spaceRoot, AGENTS_FOLDER, SKILLS_FOLDER);
-    const taken = existsSync(skillsDir) ? findNameCollision(skillsDir, parsed.skill) : undefined;
+    const skillsDir = spaceSkillsFolder(spaceRoot);
+    const taken = contentFiles.exists(skillsDir) ? findNameCollision(skillsDir, parsed.skill) : undefined;
     const listed = skills.some((each) => !each.user && each.folder === taken);
     if (taken !== undefined && !listed) {
       return `Nothing was ${done}: a skill \`${taken}\` is already here and you can't read it, so pick another name.`;
@@ -1938,7 +1940,7 @@ export async function runChatOn(
       return `Nothing was ${done}: that skill's folder is \`${taken}\`, so name the file \`${formatSkillAddress(taken, parsed.path)}\`.`;
     }
     const parent = path.dirname(filePath);
-    const there = existsSync(parent) ? findNameCollision(parent, path.basename(filePath)) : undefined;
+    const there = contentFiles.exists(parent) ? findNameCollision(parent, path.basename(filePath)) : undefined;
     if (there !== undefined) {
       const at = formatSkillAddress(parsed.skill, path.posix.join(path.posix.dirname(parsed.path), there));
       return `Nothing was ${done}: \`${at}\` already exists. To change it, read it whole and use propose_edit_file.`;
@@ -2118,7 +2120,7 @@ export async function runChatOn(
           (await recheckStaged(relative))
         );
       }
-      if (!existsSync(resolved)) {
+      if (!contentFiles.exists(resolved)) {
         return `No file exists at \`${input.path}\`. Use propose_create_document to create a new file.`;
       }
       const read = wholeReads.get(addressKey(relative));

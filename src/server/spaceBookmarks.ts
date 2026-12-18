@@ -5,7 +5,7 @@
 // A dot-prefixed write the server selects itself (docs/architecture.md's
 // Space identity and state ownership). No route names a path here: the
 // writer resolves its own fixed file, never a request's.
-import { lstatSync } from "node:fs";
+
 import type { SpaceBookmark, SpaceBookmarkItem, SpaceBookmarksResponse } from "../protocol/api.ts";
 import {
   BOOKMARKS_FILENAME,
@@ -16,6 +16,7 @@ import {
   serializeBookmarksFile,
   withBookmarkChange,
 } from "../protocol/bookmarks.ts";
+import { contentFiles } from "./contentFiles.ts";
 import { type EntryListFileKind, readEntryListFile } from "./entryListFile.ts";
 import { namedEntryPath, PathAccessError, resolveRootedPath } from "./rootedFiles.ts";
 import { changeEntryListFile } from "./spaceFiles.ts";
@@ -37,7 +38,9 @@ const BOOKMARKS_FILE: EntryListFileKind = {
  * a link, or into a library this install hasn't registered names nothing. */
 function located(spaceRoot: string, path: string): SpaceBookmark {
   try {
-    const stats = lstatSync(resolveRootedPath(spaceRoot, path, "read").filePath, { throwIfNoEntry: false });
+    const stats = contentFiles.lstatSync(resolveRootedPath(spaceRoot, path, "read").filePath, {
+      throwIfNoEntry: false,
+    });
     if (stats?.isDirectory()) return { path, type: "directory" };
     if (stats?.isFile()) return { path, type: "file" };
   } catch {

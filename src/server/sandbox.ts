@@ -6,9 +6,8 @@
 // The /api/sandbox/* routes do nothing kind-specific themselves: everything
 // that differs between kinds is a row in KINDS below, so another kind is
 // another row, not another set of handlers.
+
 import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
-import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { findSpaceId, loadGlobalConfig } from "../config/loadConfig.ts";
 import {
@@ -139,6 +138,7 @@ import { runGenerate, runGenerateObjects, runGenerateOptions } from "./actionHan
 import { canvasLayerReads, drawCanvasFor, findCanvas, RefusedReplacement, UndrawableCanvas } from "./canvasPicture.ts";
 import { type CanvasPictureStore, createDiskCanvasPictureStore } from "./canvasPictureStore.ts";
 import { type GrantedClass, queryClassRows, readClassRows } from "./classRows.ts";
+import { contentFiles } from "./contentFiles.ts";
 import { type ContextLook, lookFurther, refusesTools } from "./contextLook.ts";
 import { findResult, highestTake, pickTake, resultStart, saveResult } from "./generatedResults.ts";
 import { type CallFacts, recordCall, recordRead, spaceIdOf, traceOf } from "./generationLog.ts";
@@ -154,9 +154,9 @@ import { diskContextHost } from "./pathContext.ts";
 import { readFlowFile } from "./readFlowFile.ts";
 import { keptReferences, ReferencesRefused } from "./referenceImages.ts";
 import { readReferenceNotes } from "./referenceNotes.ts";
-import { resolveHeldPath } from "./rootedFiles.ts";
+import { resolveHeldPath, resolveWithinSpace } from "./rootedFiles.ts";
 import { recordDocumentChange } from "./saveDocument.ts";
-import { readSpaceFile, resolveWithinSpace, withFileLock, writeFileAtomic } from "./spaceFiles.ts";
+import { readSpaceFile, withFileLock, writeFileAtomic } from "./spaceFiles.ts";
 import { walkSpace } from "./spaceWalk.ts";
 import { isPrivateFile, listRootPaths, rootScopesOnDisk } from "./tree.ts";
 import { readClipHeader, UnreadableVideoFormat } from "./videoFormat.ts";
@@ -318,7 +318,7 @@ export function findReadCapability(doc: SandboxDocument, target: RootedPath): Sa
 /** The SHA-256 of a file's bytes, as hex, read through rather than held. */
 export async function fileDigest(filePath: string): Promise<string> {
   const hash = createHash("sha256");
-  for await (const chunk of createReadStream(filePath)) hash.update(chunk as Buffer);
+  for await (const chunk of contentFiles.stream(filePath)) hash.update(chunk as Buffer);
   return hash.digest("hex");
 }
 
@@ -371,7 +371,10 @@ export async function readSandboxTarget(spaceRoot: string, resolvedTargetPath: s
   try {
     const mediaType = rasterImageMediaTypeForPath(filePath);
     if (mediaType) {
-      return { kind: "image", ...(await imageValue(mediaType, await readFile(filePath), resolvedTargetPath)) };
+      return {
+        kind: "image",
+        ...(await imageValue(mediaType, await contentFiles.readBytes(filePath), resolvedTargetPath)),
+      };
     }
     const videoType = videoMediaTypeForPath(filePath);
     if (videoType) return { kind: "video", ...(await readClip(filePath, videoType, resolvedTargetPath)) };
@@ -750,7 +753,7 @@ export async function performSandboxMatchDocuments(
   if (target.root !== "space") throw new SandboxRequestError(400, `"${targetPath}" isn't a folder of the space`);
   const shown = formatRootPath(target, true);
   const { filePath: folder } = resolveHeldPath(spaceRoot, formatRootedPath(target), "read");
-  const found = await stat(folder).catch(() => undefined);
+  const found = await contentFiles.stat(folder).catch(() => undefined);
   if (!found) throw new SandboxRequestError(404, noFileAt(shown));
   if (!found.isDirectory()) throw new SandboxRequestError(400, `"${formatRootPath(target)}" isn't a folder`);
   const { files } = await walkSpace(folder, "skip");
@@ -760,7 +763,7 @@ export async function performSandboxMatchDocuments(
   );
   const documents: NamedDocument[] = [];
   for (const named of documentsNamedIn(text, (name) => resolveGlossaryName(index, name))) {
-    if (await isPrivateFile(path.join(spaceRoot, ...named.path.split("/")))) continue;
+    if (await isPrivateFile(contentFiles.path(spaceRoot, named.path))) continue;
     documents.push({ name: named.name, path: formatRootPath({ root: "space", path: named.path }) });
   }
   return { documents };
@@ -785,7 +788,7 @@ export async function performSandboxReferenceNotes(
     throw new SandboxRequestError(400, "Choose a folder or Class in the space");
   }
   const { filePath } = resolveHeldPath(spaceRoot, target.path, "read");
-  const found = await stat(filePath).catch(() => undefined);
+  const found = await contentFiles.stat(filePath).catch(() => undefined);
   if (!found) throw new SandboxRequestError(404, noFileAt(source.path));
   if (byClass ? !found.isFile() : !found.isDirectory()) {
     throw new SandboxRequestError(400, `Expected a ${byClass ? "Class" : "folder"} at "${source.path}"`);
@@ -822,7 +825,7 @@ export async function performSandboxWrite(
   const { filePath, rooted } = resolveHeldPath(spaceRoot, formatRootedPath(target), "write");
   // A missing folder is refused, never made: a mistyped path would leave a
   // stray one behind.
-  if (!(await stat(path.dirname(filePath)).catch(() => undefined))?.isDirectory()) {
+  if (!(await contentFiles.stat(path.dirname(filePath)).catch(() => undefined))?.isDirectory()) {
     throw new SandboxRequestError(400, `"${formatRootPath(folderOf(target), true)}" isn't a folder`);
   }
   await writeDocument(spaceRoot, filePath, content, { source: "flow", sourceRef: doc.path });
@@ -862,7 +865,7 @@ export async function performSandboxAddToNote(
   const { filePath, rooted } = resolveHeldPath(spaceRoot, target, "write");
 
   await withFileLock(filePath, async () => {
-    const before = await readFile(filePath, "utf8").catch(() => undefined);
+    const before = await contentFiles.readText(filePath).catch(() => undefined);
     if (before === undefined) throw new SandboxRequestError(400, noFileAt(target));
     const content = addTextToNote(before, text, mode);
     if (content === before) return;
@@ -885,14 +888,14 @@ async function changeGrantedTable(
   const target = formatRootedPath(resolved);
   if (!isTableFile(target)) throw new SandboxRequestError(400, `"${targetPath}" isn't a table`);
   const { filePath, rooted } = resolveHeldPath(spaceRoot, target, "write");
-  if (kind === "table" && !(await stat(path.dirname(filePath)).catch(() => undefined))?.isDirectory()) {
+  if (kind === "table" && !(await contentFiles.stat(path.dirname(filePath)).catch(() => undefined))?.isDirectory()) {
     throw new SandboxRequestError(400, `"${formatRootPath(folderOf(resolved), true)}" isn't a folder`);
   }
   const written = formatRootedPath(rooted);
   return withFileLock(filePath, async () => {
     // Only a whole write may create a missing file. Treating a failed
     // read as blank could erase the title, metadata and links.
-    const original = await readFile(filePath, "utf8").catch((error: unknown) => {
+    const original = await contentFiles.readText(filePath).catch((error: unknown) => {
       if (kind === "row") throw new SandboxRequestError(400, noFileAt(target));
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return "";
       throw error;
@@ -1241,7 +1244,7 @@ async function resultsFolder(
   await requireGranted(spaceRoot, doc, capability.key);
   const rooted = formatRootedPath(target);
   const { filePath: folderPath } = resolveHeldPath(spaceRoot, rooted, "write");
-  const folderStat = await stat(folderPath).catch(() => undefined);
+  const folderStat = await contentFiles.stat(folderPath).catch(() => undefined);
   if (!folderStat?.isDirectory()) throw new SandboxRequestError(400, `"${declared}" isn't a folder`);
   return { folderPath, folder: declared.replace(/\/+$/, ""), rooted };
 }
@@ -1349,7 +1352,7 @@ async function readClipReferences(
     const mediaType = video ? videoMediaTypeForPath(filePath) : audioMediaTypeForPath(filePath);
     if (!mediaType)
       throw new SandboxRequestError(400, video ? notAVideo(clip.path) : `"${clip.path}" is not an audio file`);
-    const size = await stat(filePath).then(
+    const size = await contentFiles.stat(filePath).then(
       (found) => found.size,
       (error: NodeJS.ErrnoException) => {
         throw error.code === "ENOENT" ? new SandboxRequestError(404, noFileAt(clip.path)) : error;
@@ -1367,7 +1370,7 @@ async function readClipReferences(
   }
   const read: Array<{ mediaType: string; data: Uint8Array }> = [];
   for (const { clip, filePath, mediaType } of files) {
-    const data = await readFile(filePath);
+    const data = await contentFiles.readBytes(filePath);
     const digest = createHash("sha256").update(data).digest("hex");
     if (digest !== clip.digest) {
       throw new SandboxRequestError(
@@ -1506,7 +1509,7 @@ export async function startSandboxGenerateImage(
   // one take, or both pick the same next take. The next waits, then finds
   // the image. Keyed by the digest, not the name, since a new prefix on the
   // same inputs copies rather than pays.
-  return withFileLock(path.join(folderPath, digest), async (): Promise<StartedImage> => {
+  return withFileLock(contentFiles.path(folderPath, digest), async (): Promise<StartedImage> => {
     const live = jobs ? await liveHighestTake(runner, spaceRoot, rooted, key) : 0;
     const highest = Math.max(await highestTake(folderPath, digest), live);
     const take = pickTake(body.take, highest);
@@ -1514,7 +1517,7 @@ export async function startSandboxGenerateImage(
     if (existing) {
       // Copied to this prefix's name when its own doesn't carry the prefix.
       const { found, carried } = existing;
-      const data = await readFile(path.join(folderPath, found));
+      const data = await contentFiles.readBytes(contentFiles.path(folderPath, found));
       const kept = carried
         ? found
         : path.basename(await saveResult(folderPath, start, digest, take, copyOf(data, found)));
@@ -1606,7 +1609,7 @@ async function imageResponse(
 ): Promise<GenerateImageResponse> {
   const { job, resumed, folder, model, take } = started;
   const { filePath } = resolveHeldPath(spaceRoot, `${job.folder}/${file}`, "read");
-  const data = await readFile(filePath);
+  const data = await contentFiles.readBytes(filePath);
   const provider = job.provider;
   return {
     image: await resultImage(file, data),
@@ -1810,7 +1813,7 @@ export async function startSandboxGenerateVideo(
 
   // One request for these inputs at a time, as for an image, so two new takes
   // never pick the same number.
-  return withFileLock(path.join(folderPath, digest), async (): Promise<StartedVideo> => {
+  return withFileLock(contentFiles.path(folderPath, digest), async (): Promise<StartedVideo> => {
     const highest = Math.max(
       await highestTake(folderPath, digest),
       await liveHighestTake(runner, spaceRoot, rooted, key),
@@ -1827,7 +1830,7 @@ export async function startSandboxGenerateVideo(
               start,
               digest,
               take,
-              copyOf(createReadStream(path.join(folderPath, found)), found),
+              copyOf(contentFiles.stream(contentFiles.path(folderPath, found)), found),
             ),
           );
       await logged(take, { outcome: "reused", outputs: [`${folder}/${kept}`] });

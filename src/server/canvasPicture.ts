@@ -4,7 +4,7 @@
 // digests the canvas's text and each file's version, so a layer a Flow
 // regenerates makes it stale though the canvas file never changed.
 import { createHash } from "node:crypto";
-import { closeSync, existsSync, lstatSync, openSync, readSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { open, readFile } from "node:fs/promises";
 import path from "node:path";
 import { PACKAGE_ROOT } from "../config/packageRoot.ts";
@@ -51,6 +51,7 @@ import {
   type MetadataEntry,
 } from "../protocol/types.ts";
 import type { CanvasPictureStore } from "./canvasPictureStore.ts";
+import { contentFiles } from "./contentFiles.ts";
 import { imageProcessor, type StackText } from "./imageProcessor.ts";
 import { resolveHeldPath } from "./rootedFiles.ts";
 import { readSpaceFile } from "./spaceFiles.ts";
@@ -169,7 +170,7 @@ export async function findCanvas(
   absolute: string,
   replacements: readonly CanvasReplacement[] = [],
 ): Promise<FoundCanvas | undefined> {
-  return findCanvasInText(spaceRoot, canvasPath, await readFile(absolute, "utf8"), replacements);
+  return findCanvasInText(spaceRoot, canvasPath, await contentFiles.readText(absolute), replacements);
 }
 
 /** Plan and version the exact text the caller checked for privacy.
@@ -328,7 +329,7 @@ function findFont(spaceRoot: string, font: string, canvasPath: string): FoundFon
   try {
     const { filePath, rooted } = resolveHeldPath(spaceRoot, formatRootedPath(target), "read");
     const mediaType = fontMediaTypeForPath(filePath);
-    const stats = mediaType && lstatSync(filePath, { throwIfNoEntry: false });
+    const stats = mediaType && contentFiles.lstatSync(filePath, { throwIfNoEntry: false });
     if (!mediaType || !stats?.isFile()) return undefined;
     return { path: formatRootedPath(rooted), filePath, mediaType, version: fileVersion(stats) };
   } catch {
@@ -346,14 +347,14 @@ async function textFace(spaceRoot: string, canvasPath: string, layer: CanvasText
 
 async function textFonts(
   face: TextFace | undefined,
-  bytes: (file: string) => Promise<Uint8Array>,
+  bytes: (file: string, source: "content" | "host") => Promise<Uint8Array>,
 ): Promise<StackText["fonts"]> {
   const own = face?.font
-    ? [{ data: await bytes(face.font.filePath) }]
+    ? [{ data: await bytes(face.font.filePath, "content") }]
     : face?.installed
-      ? [{ data: await bytes(face.installed.path), postscriptName: face.installed.postscriptName }]
+      ? [{ data: await bytes(face.installed.path, "host"), postscriptName: face.installed.postscriptName }]
       : [];
-  return [...own, { data: await bytes(defaultFontFile()) }];
+  return [...own, { data: await bytes(defaultFontFile(), "host") }];
 }
 
 /** A layer being edited may already name a different font from the saved file.
@@ -366,8 +367,8 @@ export async function canvasTextOutlines(
   const processor = imageProcessor();
   if (!processor.outlineText) throw new UndrawableCanvas("This host can't preview text outlines.");
   const face = await textFace(spaceRoot, canvasPath, layer);
-  const fonts = await textFonts(face, async (file) => {
-    const handle = await open(file, "r");
+  const fonts = await textFonts(face, async (file, source) => {
+    const handle = source === "host" ? await open(file, "r") : await contentFiles.open(file);
     try {
       const stats = await handle.stat();
       if (!stats.isFile() || stats.size > 64 * 1024 * 1024) throw new Error("Font too large for a preview");
@@ -386,7 +387,7 @@ function findLut(spaceRoot: string, lut: string, canvasPath: string): FoundLut |
   if (!target) return undefined;
   try {
     const { filePath, rooted } = resolveHeldPath(spaceRoot, formatRootedPath(target), "read");
-    const stats = isLutFile(filePath) ? lstatSync(filePath, { throwIfNoEntry: false }) : undefined;
+    const stats = isLutFile(filePath) ? contentFiles.lstatSync(filePath, { throwIfNoEntry: false }) : undefined;
     if (!stats?.isFile()) return undefined;
     return { path: formatRootedPath(rooted), filePath, version: fileVersion(stats) };
   } catch {
@@ -400,7 +401,7 @@ function findImage(spaceRoot: string, src: string, canvasPath: string): FoundIma
   try {
     const { filePath, rooted } = resolveHeldPath(spaceRoot, formatRootedPath(target), "read");
     const mediaType = imageMediaTypeForPath(filePath);
-    const stats = mediaType && lstatSync(filePath, { throwIfNoEntry: false });
+    const stats = mediaType && contentFiles.lstatSync(filePath, { throwIfNoEntry: false });
     if (!mediaType || !stats?.isFile()) return undefined;
     const found = { path: formatRootedPath(rooted), filePath, mediaType, version: fileVersion(stats) };
     return mediaType === "image/svg+xml" ? { ...found, size: ownSizeOf(filePath) } : found;
@@ -412,15 +413,7 @@ function findImage(spaceRoot: string, src: string, canvasPath: string): FoundIma
 // An SVG's own size in whole pixels: one whose root isn't found early is
 // given the size of one that sets none.
 function ownSizeOf(filePath: string): SvgSize {
-  const head = Buffer.alloc(SVG_HEAD);
-  const file = openSync(filePath, "r");
-  let read: number;
-  try {
-    read = readSync(file, head, 0, SVG_HEAD, 0);
-  } finally {
-    closeSync(file);
-  }
-  return vectorSize(head.subarray(0, read));
+  return vectorSize(contentFiles.readHeadSync(filePath, SVG_HEAD));
 }
 
 // The pictures being drawn, by canvas and version: a flatten can take
@@ -466,9 +459,10 @@ async function flattenFound(found: FoundCanvas): Promise<Uint8Array> {
   const luts = new Map(found.luts.flatMap(({ lut, file }) => (file ? [[lut, file] as const] : [])));
   const fonts = new Map<string, Promise<Uint8Array>>();
   const cubes = new Map<string, Promise<Lut | undefined>>();
-  const bytes = (file: string) => {
-    const held = fonts.get(file) ?? readFile(file);
-    fonts.set(file, held);
+  const bytes = (file: string, source: "content" | "host") => {
+    const key = `${source}\0${file}`;
+    const held = fonts.get(key) ?? (source === "host" ? readFile(file) : contentFiles.readBytes(file));
+    fonts.set(key, held);
     return held;
   };
   const picture = await renderCanvas(
@@ -477,7 +471,7 @@ async function flattenFound(found: FoundCanvas): Promise<Uint8Array> {
       async image(layer) {
         const image = images.get(layer);
         if (!image) return undefined;
-        return { mediaType: image.mediaType, size: image.size, data: () => readFile(image.filePath) };
+        return { mediaType: image.mediaType, size: image.size, data: () => contentFiles.readBytes(image.filePath) };
       },
       fonts: (layer) => textFonts(texts.get(layer), bytes),
       async lut(path) {
@@ -485,7 +479,7 @@ async function flattenFound(found: FoundCanvas): Promise<Uint8Array> {
         if (!file) return undefined;
         const held =
           cubes.get(file.filePath) ??
-          readFile(file.filePath, "utf8").then(
+          contentFiles.readText(file.filePath).then(
             (text) => {
               const read = readLutFile(text);
               return "lut" in read ? read.lut : undefined;

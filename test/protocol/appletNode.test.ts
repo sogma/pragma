@@ -1,7 +1,6 @@
 import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { readAppletFile } from "../../src/protocol/appletFile.ts";
 import {
   appletCodeChanged,
   appletNodeProblem,
@@ -12,6 +11,7 @@ import { NODE_EXECUTORS, type NodeExecutionContext } from "../../src/protocol/fl
 import { nodePorts } from "../../src/protocol/flowNodes.ts";
 import { runFlow } from "../../src/protocol/flowRuntime.ts";
 import type { AppletManifest, AppletPorts, FlowGraph, FlowNodeInstance } from "../../src/protocol/types.ts";
+import { readAppletFile } from "../../src/server/readAppletFile.ts";
 import { tempDir } from "../support/isolation.ts";
 
 const ports: AppletPorts = {

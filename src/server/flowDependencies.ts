@@ -1,4 +1,3 @@
-import { stat } from "node:fs/promises";
 import path from "node:path";
 import type { CanvasLayerRead } from "../protocol/api.ts";
 import { analyzeFlow, prepareRun } from "../protocol/flowCompile.ts";
@@ -14,6 +13,7 @@ import { formatRootedPath } from "../protocol/rootedPath.ts";
 import { parseTableFile } from "../protocol/tableLibrary.ts";
 import { flowCapabilityKey, noFileAt } from "../protocol/types.ts";
 import { canvasLayerReads, findCanvasInText } from "./canvasPicture.ts";
+import { contentFiles } from "./contentFiles.ts";
 import { grantedCapabilities } from "./grants.ts";
 import { inspectHeldWrite, PathAccessError, resolveHeldPath } from "./rootedFiles.ts";
 import {
@@ -63,24 +63,24 @@ async function inspect(
     case "folder":
     case "newNote": {
       const folder = file.kind === "newNote" ? path.dirname(filePath) : filePath;
-      if (!(await stat(folder).catch(() => undefined))?.isDirectory()) {
+      if (!(await contentFiles.stat(folder).catch(() => undefined))?.isDirectory()) {
         throw new SandboxRequestError(
           400,
           file.kind === "newNote" ? `No folder for "${shown}"` : `"${shown}" isn't a folder`,
         );
       }
-      if (file.kind === "newNote" && (await stat(filePath).catch(() => undefined))?.isDirectory()) {
+      if (file.kind === "newNote" && (await contentFiles.stat(filePath).catch(() => undefined))?.isDirectory()) {
         throw new SandboxRequestError(400, `"${shown}" is a folder`);
       }
       break;
     }
     case "image":
     case "video":
-      if (!(await stat(filePath)).isFile()) throw new SandboxRequestError(404, noFileAt(shown));
+      if (!(await contentFiles.stat(filePath)).isFile()) throw new SandboxRequestError(404, noFileAt(shown));
       break;
     case "note":
       if (write) {
-        if (!(await stat(filePath)).isFile()) throw new SandboxRequestError(404, noFileAt(shown));
+        if (!(await contentFiles.stat(filePath)).isFile()) throw new SandboxRequestError(404, noFileAt(shown));
       } else await readSpaceFile(spaceRoot, rooted.path);
       break;
     case "table": {

@@ -1,11 +1,12 @@
 // Writing a document, and the publishing bookkeeping every write of one
 // owes the site it sits in.
-import path from "node:path";
+
 import type { PutFileResponse, SavedDocumentDates } from "../protocol/api.ts";
 import { appletCodeChanged } from "../protocol/appletNode.ts";
 import { capabilityDigest } from "../protocol/flowFile.ts";
 import { editFrontmatter, isPrivate, parseFrontmatter } from "../protocol/frontmatter.ts";
 import { isFlowFile, isMarkdownFile } from "../protocol/types.ts";
+import { contentFiles } from "./contentFiles.ts";
 import { grantPath, remapGrantHash } from "./grants.ts";
 import { type HistoryChange, noteKnown, writeDocument } from "./history.ts";
 import { readFlowFile } from "./readFlowFile.ts";
@@ -78,7 +79,7 @@ export async function recordDocumentChange(
     if (!target) return undefined;
 
     addPendingEntry(
-      path.join(spaceRoot, target.siteDir),
+      contentFiles.path(spaceRoot, target.siteDir),
       typeof data.id === "string" ? { op: "publish", id: data.id } : { op: "publish", path: relativePath },
     );
 

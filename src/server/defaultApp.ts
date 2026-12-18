@@ -8,13 +8,14 @@
 // after the trailing dots and spaces Windows ignores. Linux picks the app by
 // a file's contents when its name gives no type, so a file with no extension
 // never goes there.
+
 import type { Stats } from "node:fs";
-import { lstat, open } from "node:fs/promises";
 import path from "node:path";
 import { isSkillAddress } from "../protocol/agentsAddress.ts";
 import { isHiddenPath } from "../protocol/relativeReference.ts";
 import { isLibraryRoot } from "../protocol/rootedPath.ts";
 import { noFileAt } from "../protocol/types.ts";
+import { contentFiles } from "./contentFiles.ts";
 import { PathAccessError, resolveRootedPath } from "./rootedFiles.ts";
 import { skillEntryPath } from "./skills.ts";
 
@@ -77,14 +78,19 @@ export function riskyTypeRefusal(name: string, pathExt = ""): string | undefined
 
 export type SystemTarget = { file: string; stats: Stats } | { refusal: string };
 
+async function systemEntry(file: string, input: string): Promise<SystemTarget> {
+  if (!contentFiles.isDirect(file)) return { refusal: noFileAt(input) };
+  const stats = await contentFiles.lstat(file).catch(() => undefined);
+  return stats ? { file, stats } : { refusal: noFileAt(input) };
+}
+
 /** The space entry at `input`, a space path, for the system's own file
  * manager: never a library's, a hidden one, or one that isn't there. */
 export async function systemTarget(spaceRoot: string, input: string): Promise<SystemTarget> {
   try {
     const resolved = resolveRootedPath(spaceRoot, input, "read");
     if (isLibraryRoot(resolved.rooted.root) || isHiddenPath(resolved.rooted.path)) return { refusal: noFileAt(input) };
-    const stats = await lstat(resolved.filePath).catch(() => undefined);
-    return stats ? { file: resolved.filePath, stats } : { refusal: noFileAt(input) };
+    return systemEntry(resolved.filePath, input);
   } catch (error) {
     return { refusal: error instanceof PathAccessError ? error.message : noFileAt(input) };
   }
@@ -96,9 +102,7 @@ export async function systemTarget(spaceRoot: string, input: string): Promise<Sy
 export async function shownTarget(spaceRoot: string, input: string): Promise<SystemTarget> {
   if (!isSkillAddress(input)) return systemTarget(spaceRoot, input);
   try {
-    const file = skillEntryPath(spaceRoot, input);
-    const stats = await lstat(file).catch(() => undefined);
-    return stats ? { file, stats } : { refusal: noFileAt(input) };
+    return systemEntry(skillEntryPath(spaceRoot, input), input);
   } catch {
     return { refusal: noFileAt(input) };
   }
@@ -129,7 +133,7 @@ function isProgramHead(head: Uint8Array): boolean {
 }
 
 async function readHead(file: string): Promise<Uint8Array> {
-  const handle = await open(file, "r");
+  const handle = await contentFiles.open(file);
   try {
     const head = new Uint8Array(1024);
     const { bytesRead } = await handle.read(head, 0, head.length, 0);

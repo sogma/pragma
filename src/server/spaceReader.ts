@@ -3,7 +3,6 @@
 // copilot and the agent API hand their models these same tools, each with
 // limits of its own, so a private, hidden or outside file answers like a
 // missing one wherever a model asks. Every read goes through scopedReads.ts.
-import { lstat } from "node:fs/promises";
 import path from "node:path";
 import { type ToolSet, tool } from "ai";
 import { z } from "zod";
@@ -21,6 +20,7 @@ import { type EntryType, findEntry } from "../protocol/pathIndex.ts";
 import { isHiddenPath } from "../protocol/relativeReference.ts";
 import { formatRootedPath, isLibraryRoot, isWithin, parseRootedPath } from "../protocol/rootedPath.ts";
 import { type ContextFile, type ContextMessage, isMarkdownFile } from "../protocol/types.ts";
+import { contentFiles } from "./contentFiles.ts";
 import { entryDescription } from "./descriptions.ts";
 import { documentIndex } from "./documentIndex.ts";
 import { aliasedOnWindows, hiddenBelow, linkBelow, pathOnDisk } from "./entryOnDisk.ts";
@@ -164,14 +164,16 @@ function spacePathOf(written: string): string | undefined {
 // A folder's description is its README's, which a private README keeps.
 async function descriptionIn(rootDir: string, node: SpaceTreeNode): Promise<string | undefined> {
   if (node.description !== undefined) return node.description;
-  const dir = path.join(rootDir, ...path.posix.dirname(node.path).split("/"));
+  const dir = contentFiles.path(rootDir, path.posix.dirname(node.path));
   if (node.type === "file") return entryDescription(dir, node.name, "file");
-  const readme = namedEntryPath(path.join(rootDir, ...node.path.split("/")), "README.md");
+  const readme = namedEntryPath(contentFiles.path(rootDir, node.path), "README.md");
   return (await isPrivateFile(readme)) ? undefined : entryDescription(dir, node.name, "directory");
 }
 
-const isPrivateIn = (rootDir: string, inside: string) =>
-  isPrivateFile(pathOnDisk(path.join(rootDir, ...inside.split("/"))));
+function isPrivateIn(rootDir: string, inside: string) {
+  const file = contentFiles.path(rootDir, inside);
+  return isPrivateFile(file, pathOnDisk(file));
+}
 
 export function createSpaceReader(options: SpaceReaderOptions): SpaceReader {
   const { spaceRoot, scope, where, limits } = options;
@@ -193,7 +195,7 @@ export function createSpaceReader(options: SpaceReaderOptions): SpaceReader {
   let listingOptions: ReturnType<typeof spaceListing> | undefined;
   const listed = (spacePath: string) => {
     listingOptions ??= spaceListing();
-    const filePath = path.join(spaceRoot, ...spacePath.split("/"));
+    const filePath = contentFiles.path(spaceRoot, spacePath);
     if (isHiddenPath(spacePath) || hiddenBelow(spaceRoot, filePath)) return false;
     return isSpaceListedFile(path.basename(pathOnDisk(filePath)), listingOptions);
   };
@@ -207,7 +209,8 @@ export function createSpaceReader(options: SpaceReaderOptions): SpaceReader {
     const relative = spacePathOf(written);
     if (relative === undefined) return undefined;
     if (!options.context && want === "file" && relative) {
-      const entry = await lstat(path.join(spaceRoot, ...relative.split("/"))).catch(() => undefined);
+      const file = contentFiles.path(spaceRoot, relative);
+      const entry = await contentFiles.lstat(file).catch(() => undefined);
       if (entry?.isFile()) return relative;
     }
     const { paths } = await indexed();
@@ -247,8 +250,8 @@ export function createSpaceReader(options: SpaceReaderOptions): SpaceReader {
   async function findInLibrary(library: ReaderLibrary, inside: string, want: EntryType): Promise<string | undefined> {
     if (inside === "") return want === "file" ? undefined : "";
     if (isHiddenPath(inside) || aliasedOnWindows(inside)) return undefined;
-    const absolute = path.join(library.dir, ...inside.split("/"));
-    const entry = await lstat(absolute).catch(() => undefined);
+    const absolute = contentFiles.path(library.dir, inside);
+    const entry = await contentFiles.lstat(absolute).catch(() => undefined);
     const isWanted = want === "file" ? entry?.isFile() : want === "directory" ? entry?.isDirectory() : entry;
     if (isWanted && linkBelow(library.dir, absolute) === undefined && !hiddenBelow(library.dir, absolute)) {
       return inside;

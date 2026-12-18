@@ -2,6 +2,7 @@
 // each scope it sits in (docs/protocol.md's Property types), the one write
 // that changes them, and the values the notes they cover use. A library's
 // places read its own scopes alone, so its notes type alike in every space.
+
 import path from "node:path";
 import type { PropertyValueCount } from "../protocol/api.ts";
 import { PROPERTIES_FILENAME } from "../protocol/pragmaFiles.ts";
@@ -9,6 +10,7 @@ import { type PropertyTypes, readPropertyTypes, withPropertyType } from "../prot
 import { dirnameOf, formatRootedPath, isWithin, parseRootedPath } from "../protocol/rootedPath.ts";
 import { enclosingScopes } from "../protocol/scopes.ts";
 import type { FieldDefinition } from "../protocol/types.ts";
+import { contentFiles } from "./contentFiles.ts";
 import { documentIndex } from "./documentIndex.ts";
 import { readFolderProperties, writeFolderProperties } from "./folderProperties.ts";
 import { presetPaths } from "./presets.ts";
@@ -38,7 +40,7 @@ export function placeTypes(spaceRoot: string, rooted: string): PlaceTypes {
   const place: PlaceTypes = { types: {}, typedIn: {}, context: "" };
   for (const scope of scopes) {
     const folder = formatRootedPath({ root, path: scope });
-    const own = readPropertyTypes(readFolderProperties(path.join(rootDir, ...scope.split("/").filter(Boolean))));
+    const own = readPropertyTypes(readFolderProperties(contentFiles.path(rootDir, scope)));
     for (const [key, field] of Object.entries(own)) {
       place.types[key] = field;
       place.typedIn[key] = folder;
@@ -115,7 +117,7 @@ export async function propertyValuesInUse(
     if (!isWithin(folder, note) || isPreset(note)) continue;
     const notePath = formatRootedPath({ root, path: note });
     if (notePath === rooted || !covers(reader.placeAt(notePath))) continue;
-    const value = documentIndex().frontmatter(path.join(dir, ...note.split("/")))[key];
+    const value = documentIndex().frontmatter(contentFiles.path(dir, note))[key];
     const items = new Set((Array.isArray(value) ? value : [value]).flatMap(valueText));
     for (const item of items) counts.set(item, (counts.get(item) ?? 0) + 1);
   }

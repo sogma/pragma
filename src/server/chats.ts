@@ -2,10 +2,9 @@
 // installed chat store (chatStore.ts) by the space's id. The host keeps each
 // conversation, so a turn hands the model what the log says was said, never
 // what a client claims was.
+
 import { randomUUID } from "node:crypto";
-import { statSync } from "node:fs";
-import { rename, rm, stat } from "node:fs/promises";
-import path from "node:path";
+import { rename, rm } from "node:fs/promises";
 import { findSpaceId, loadGlobalConfig, suggestsNextPrompt } from "../config/loadConfig.ts";
 import type {
   ChatAllowance,
@@ -44,6 +43,7 @@ import {
 } from "./chatLog.ts";
 import { type ChatImageData, chatStore, isChatImageName } from "./chatStore.ts";
 import { type SuggestionInput, suggestNextPrompt } from "./chatSuggestion.ts";
+import { contentFiles } from "./contentFiles.ts";
 import { followMove, isAtOrUnder } from "./contextMemory.ts";
 import { type InlinePicture, inlinePicture } from "./imageProcessor.ts";
 import { readLibraries } from "./libraries.ts";
@@ -178,7 +178,7 @@ const marked = (folders: readonly string[], there: (folder: string) => boolean):
 function folderThere(spaceRoot: string): (folder: string) => boolean {
   return (folder) => {
     try {
-      return statSync(resolveRootedPath(spaceRoot, folder, "read").filePath).isDirectory();
+      return contentFiles.statSync(resolveRootedPath(spaceRoot, folder, "read").filePath).isDirectory();
     } catch {
       return false;
     }
@@ -490,15 +490,15 @@ export async function saveChatImage(
   const kept = await store.readFile(spaceId, chat, image);
   if (!kept) return undefined;
   const parent = resolveRootedPath(spaceRoot, folder, "write");
-  if (!(await stat(parent.filePath).catch(() => undefined))?.isDirectory()) {
+  if (!(await contentFiles.stat(parent.filePath).catch(() => undefined))?.isDirectory()) {
     throw new ChatImageSaveError("No such folder");
   }
   // Written under a hidden name, then named, as an upload is: a name taken
   // while the bytes were written is still seen.
-  const temp = path.join(parent.filePath, `.${image}.${process.pid}.${Date.now().toString(36)}.tmp`);
+  const temp = contentFiles.path(parent.filePath, `.${image}.${process.pid}.${Date.now().toString(36)}.tmp`);
   try {
     await writeFileAtomic(temp, kept.data);
-    const target = path.join(parent.filePath, uniqueEntryName(parent.filePath, image));
+    const target = contentFiles.path(parent.filePath, uniqueEntryName(parent.filePath, image));
     await rename(temp, target);
     const saved = formatWithinRoot(parent, target);
     await store.append(spaceId, chat, [{ type: "saved", at: Date.now(), image, path: saved }]);
