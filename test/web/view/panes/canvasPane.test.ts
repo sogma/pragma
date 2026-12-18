@@ -4460,6 +4460,47 @@ describe("layer thumbnails", () => {
       [false, "", "", "", ""],
     ]);
   });
+
+  it("badges an image layer's thumbnail as linked, found or missing, and no other kind's", async () => {
+    const title: CanvasTextLayer = {
+      kind: "text",
+      name: "Title",
+      text: "Title",
+      x: 0,
+      y: 0,
+      size: 12,
+      lineHeight: 1.2,
+      color: "#000000",
+      align: "left",
+      opacity: 1,
+    };
+    const warm: CanvasAdjustmentLayer = { kind: "adjustment", name: "Warm", filter: "sepia", amount: 50, opacity: 1 };
+    const things: CanvasGroup = {
+      kind: "group",
+      name: "Things",
+      opacity: 1,
+      isolation: "pass-through",
+      layers: [UNDER],
+    };
+    const logo = layer({ name: "Logo", src: "art/logo.png" });
+    const layers = [title, TOP, logo, warm, things];
+    const { open, pane } = setup(newCanvasHtml({ width: 4, height: 4, layers }, PATH), BOTH);
+    await open();
+    const rows = [...(pane.controls?.querySelectorAll<HTMLElement>(".canvas-layer-row") ?? [])];
+    expect(
+      rows.map((row) => [
+        row.querySelector(".canvas-layer-name")?.textContent,
+        row.querySelector(".canvas-layer-thumb > .canvas-layer-link > .canvas-layer-link-glyph") !== null,
+      ]),
+    ).toEqual([
+      ["Title", false],
+      ["Top", true],
+      ["Logo", true],
+      ["Warm", false],
+      ["Things", false],
+      ["Under", true],
+    ]);
+  });
 });
 
 describe("a canvas's properties", () => {

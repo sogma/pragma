@@ -2793,7 +2793,9 @@ export function createCanvasPane(
 
   // A layer's thumbnail: the canvas in miniature, in its shape, an image
   // drawn on it at its place and size; a text layer's and an adjustment's
-  // mark on it; a group's folder and a missing image's warning bare.
+  // mark on it; a group's folder and a missing image's warning bare. An
+  // image layer links its file, so its thumbnail wears the link badge,
+  // found or missing.
   function thumbOf(layer: CanvasLayer): HTMLElement {
     const miniature = () => el("span", "canvas-layer-thumb-canvas");
     if (layer.kind === "adjustment") {
@@ -2827,10 +2829,12 @@ export function createCanvasPane(
     }
     const image = imageOf(layer);
     const thumb = el("span", image ? "canvas-layer-thumb" : "canvas-layer-thumb missing");
+    const link = el("span", "canvas-layer-link");
+    link.append(el("span", "canvas-layer-link-glyph"));
     if (!image) {
       const canvas = miniature();
       canvas.append(el("span", "canvas-layer-missing-glyph"));
-      thumb.append(canvas);
+      thumb.append(canvas, link);
       return thumb;
     }
     const picture = el("img");
@@ -2855,7 +2859,7 @@ export function createCanvasPane(
     if (layer.rotation) picture.style.transform = `rotate(${layer.rotation}deg)`;
     const canvas = miniature();
     canvas.append(picture);
-    thumb.append(canvas);
+    thumb.append(canvas, link);
     return thumb;
   }
 
