@@ -86,7 +86,8 @@ export interface CanvasRunDeps
 export type CanvasRunHost = Pick<CanvasRunDeps, "openToSide" | "besideDocument" | "onBesideChange">;
 
 /** What a Button card's Run says with no document beside the Flow. */
-export const NOTHING_BESIDE = "Nothing to try it on. Open a document beside this Flow.";
+export const NOTHING_BESIDE =
+  "No document selected. Open a document beside this Flow, or link this Flow from a Class to use its Buttons in a document's Tools tab.";
 
 export interface CanvasRun {
   run(): Promise<void>;
