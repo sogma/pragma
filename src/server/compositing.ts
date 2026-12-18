@@ -423,7 +423,7 @@ type Recolor = (from: Uint8Array, to: Uint8Array, at: number) => void;
 
 function recolorFor(change: ColorChange): Recolor {
   if ("lut" in change) return lookUp(change.lut);
-  if ("matrix" in change) return multiply(change.matrix);
+  if ("matrices" in change) return multiply(change.matrices);
   const [red, green, blue] = change.curves;
   return (from, to, at) => {
     to[at] = red[from[at]];
@@ -434,15 +434,23 @@ function recolorFor(change: ColorChange): Recolor {
 
 const byte = (value: number) => Math.round(Math.min(1, Math.max(0, value)) * 255);
 
-function multiply(matrix: readonly (readonly number[])[]): Recolor {
+const unit = (value: number) => Math.min(1, Math.max(0, value));
+
+function multiply(matrices: readonly (readonly (readonly number[])[])[]): Recolor {
   return (from, to, at) => {
-    const r = UNIT[from[at]];
-    const g = UNIT[from[at + 1]];
-    const b = UNIT[from[at + 2]];
-    for (let c = 0; c < 3; c++) {
-      const [mr, mg, mb, add] = matrix[c];
-      to[at + c] = byte(mr * r + mg * g + mb * b + add);
+    let r = UNIT[from[at]];
+    let g = UNIT[from[at + 1]];
+    let b = UNIT[from[at + 2]];
+    for (const [red, green, blue] of matrices) {
+      const nextRed = unit(red[0] * r + red[1] * g + red[2] * b + red[3]);
+      const nextGreen = unit(green[0] * r + green[1] * g + green[2] * b + green[3]);
+      b = unit(blue[0] * r + blue[1] * g + blue[2] * b + blue[3]);
+      r = nextRed;
+      g = nextGreen;
     }
+    to[at] = Math.round(r * 255);
+    to[at + 1] = Math.round(g * 255);
+    to[at + 2] = Math.round(b * 255);
   };
 }
 

@@ -734,6 +734,7 @@ test("draws a layer's own adjustments alike in the editor, from disk and as its 
     ]),
     square("warm.png", 55, [{ filter: "solid-color", color: "#3366cc" }]),
     square("warm.png", 70, [{ filter: "curves", curves: { r: flipRed } }]),
+    square("warm.png", 85, [{ filter: "hue-saturation", hue: 0, saturation: -100, lightness: 50 }]),
     square("warm.png", 100, [
       { filter: "lut", lut: "panchromatic" },
       { filter: "invert", amount: 100, hidden: true },
@@ -752,7 +753,7 @@ test("draws a layer's own adjustments alike in the editor, from disk and as its 
   // The inverted square leaves its stroke blue. Reversed output levels
   // map the warm square's brightest and darkest channels to 15 and 225.
   const at = (x: number, y: number) => [(x + 0.5) / 160, (y + 0.5) / 40] as const;
-  const points = [8, 16, 32, 46, 61, 76, 106, 136, 150].map((x) => at(x, 20));
+  const points = [8, 16, 32, 46, 61, 76, 91, 106, 136, 150].map((x) => at(x, 20));
   const wanted: Rgb[] = [
     BLUE,
     [0, 255, 255],
@@ -760,6 +761,7 @@ test("draws a layer's own adjustments alike in the editor, from disk and as its 
     [180, 180, 180],
     [51, 102, 204],
     [51, 102, 51],
+    [188, 188, 188],
     [120, 120, 120],
     [0, 255, 255],
     [255, 255, 255],
@@ -791,6 +793,16 @@ test("draws every adjustment alike in the editor, from disk and as its PNG, as f
       contrast,
       opacity: 1,
       ...fields,
+    }) as CanvasLayer;
+  const tone = (hue: number, saturation: number, lightness: number) =>
+    ({
+      kind: "adjustment",
+      name: `hue ${hue}, saturation ${saturation}, lightness ${lightness}`,
+      filter: "hue-saturation",
+      hue,
+      saturation,
+      lightness,
+      opacity: 1,
     }) as CanvasLayer;
   const look = (lut: string, fields: Partial<CanvasAdjustmentLayer> = {}) =>
     ({ kind: "adjustment", name: lut, filter: "lut", lut, opacity: 1, ...fields }) as CanvasLayer;
@@ -837,8 +849,8 @@ test("draws every adjustment alike in the editor, from disk and as its PNG, as f
   const cells = [
     pair(150, 100),
     pair(100, 160),
-    adjust("saturate", 40),
-    adjust("hue-rotate", 90),
+    tone(0, -60, 0),
+    tone(90, 0, 0),
     adjust("grayscale", 100),
     adjust("sepia", 60),
     adjust("invert", 100),
@@ -864,6 +876,7 @@ test("draws every adjustment alike in the editor, from disk and as its PNG, as f
     color,
     { ...color, blend: "multiply" as const, opacity: 0.5 },
     pair(150, 50),
+    tone(0, 100, -50),
   ];
   const names = [
     ...cells.slice(0, 7).map((layer) => layer.name),
@@ -880,6 +893,7 @@ test("draws every adjustment alike in the editor, from disk and as its PNG, as f
     "solid color",
     "solid color in multiply at half opacity",
     "brightness past white, then contrast",
+    "saturation past white, then lightness",
   ];
   const layers = cells.map((above, index) => cell(index, above));
   const width = CELL * cells.length;
@@ -900,6 +914,8 @@ test("draws every adjustment alike in the editor, from disk and as its PNG, as f
   expect(png[18]).toEqual([136, 85, 51]);
   // Held at white before contrast reads it: 217 otherwise.
   expect(png[19]).toEqual([191, 140, 102]);
+  // Held at white before lightness reads it: 144 otherwise.
+  expect(png[20]).toEqual([128, 42, 0]);
   await page.goto("/");
   await noteTabs(page);
   const agree = (seen: readonly Rgb[], where: string) => {

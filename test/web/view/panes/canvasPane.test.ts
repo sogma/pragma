@@ -2047,7 +2047,7 @@ describe("text layers", () => {
 });
 
 describe("adjustment layers", () => {
-  const WARM: CanvasAdjustmentLayer = { kind: "adjustment", name: "Warm", filter: "saturate", amount: 150, opacity: 1 };
+  const WARM: CanvasAdjustmentLayer = { kind: "adjustment", name: "Warm", filter: "sepia", amount: 50, opacity: 1 };
   type Pane = ReturnType<typeof setup>["pane"];
   interface Row {
     label: string;
@@ -2091,11 +2091,10 @@ describe("adjustment layers", () => {
     );
     await open();
     pick(pane, 1);
-    const saturation = addAdjustment(pane, deps, "Saturation");
-    expect(saturation.labels).toEqual([
+    const sepia = addAdjustment(pane, deps, "Sepia");
+    expect(sepia.labels).toEqual([
       "Brightness/Contrast",
-      "Saturation",
-      "Hue",
+      "Hue/Saturation",
       "Grayscale",
       "Sepia",
       "Invert",
@@ -2104,15 +2103,15 @@ describe("adjustment layers", () => {
       "LUT",
       "Solid color",
     ]);
-    saturation.run();
-    addAdjustment(pane, deps, "Saturation").run();
+    sepia.run();
+    addAdjustment(pane, deps, "Sepia").run();
     addAdjustment(pane, deps, "Invert").run();
 
     expect(rows()).toEqual([
       ["Top", ""],
       ["Invert", "100%"],
-      ["Saturation 2", "100%"],
-      ["Saturation", "100%"],
+      ["Sepia 2", "100%"],
+      ["Sepia", "100%"],
       ["Under", ""],
     ]);
     expect(pane.controls?.querySelector(".canvas-layer-settings .section-label")?.textContent).toBe("Adjustment");
@@ -2254,48 +2253,46 @@ describe("adjustment layers", () => {
     const { open, pane, rows, saved, stage } = setup(content, BOTH);
     await open();
     pick(pane, 0);
-    const amount = control<HTMLInputElement>(pane, "Saturation");
-    expect(amount.value).toBe("150%");
+    const amount = control<HTMLInputElement>(pane, "Sepia");
+    expect(amount.value).toBe("50%");
     const mark = amount.parentElement?.querySelector<HTMLElement>(".field-mark");
-    if (!mark) throw new Error("no Saturation label");
+    if (!mark) throw new Error("no Sepia label");
     const pointer = (type: string, clientX: number) =>
       mark.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, button: 0, clientX }));
     pointer("pointerdown", 100);
     pointer("pointermove", 80);
-    expect(stage()[0].getAttribute("style")).toContain("backdrop-filter: saturate(140%)");
-    expect(amount.value).toBe("140%");
+    expect(stage()[0].getAttribute("style")).toContain("backdrop-filter: sepia(40%)");
+    expect(amount.value).toBe("40%");
     expect(saved()).toBeUndefined();
     pointer("pointerup", 80);
     expect(changedLines(flatTags(content), saved() ?? "")).toEqual([
-      '    <li data-kind="adjustment" data-name="Warm" data-filter="saturate(140%)" style="width: 4px; height: 4px; backdrop-filter: saturate(140%); z-index: 3"></li>',
+      '    <li data-kind="adjustment" data-name="Warm" data-filter="sepia(40%)" style="width: 4px; height: 4px; backdrop-filter: sepia(40%); z-index: 3"></li>',
     ]);
-    expect(rows()[0]).toEqual(["Warm", "140%"]);
-    expect(control(pane, "Saturation")).toBe(amount);
+    expect(rows()[0]).toEqual(["Warm", "40%"]);
+    expect(control(pane, "Sepia")).toBe(amount);
   });
 
   it("saves an amount typed or picked from its list, which holds the one that changes nothing", async () => {
     const { open, pane, deps, saved } = setup(newCanvasHtml({ width: 4, height: 4, layers: [WARM, TOP] }, PATH), BOTH);
     await open();
     pick(pane, 0);
-    const amount = control<HTMLInputElement>(pane, "Saturation");
+    const amount = control<HTMLInputElement>(pane, "Sepia");
     amount.focus();
     enter(amount, "40");
-    expect(saved()).toContain('data-filter="saturate(40%)"');
-    expect([control(pane, "Saturation"), document.activeElement]).toEqual([amount, amount]);
+    expect(saved()).toContain('data-filter="sepia(40%)"');
+    expect([control(pane, "Sepia"), document.activeElement]).toEqual([amount, amount]);
     expect(amount.value).toBe("40%");
     enter(amount, "500%");
-    expect(saved()).toContain('data-filter="saturate(200%)"');
+    expect(saved()).toContain('data-filter="sepia(100%)"');
     expect(pane.controls?.querySelector(".canvas-slider-reset")).toBeNull();
 
-    control<HTMLButtonElement>(pane, "Show saturation presets").click();
+    control<HTMLButtonElement>(pane, "Show sepia presets").click();
     const items = lastMenu(deps);
-    expect(items.map((item) => item.label)).toEqual(
-      [0, 25, 50, 75, 90, 100, 110, 125, 150, 175, 200].map((n) => `${n}%`),
-    );
-    expect(items.filter((item) => item.checked?.()).map((item) => item.label)).toEqual(["200%"]);
-    items.find((item) => item.label === "100%")?.run?.();
-    expect(saved()).toContain('data-filter="saturate(100%)"');
-    expect(amount.value).toBe("100%");
+    expect(items.map((item) => item.label)).toEqual(["0%", "10%", "25%", "50%", "75%", "90%", "100%"]);
+    expect(items.filter((item) => item.checked?.()).map((item) => item.label)).toEqual(["100%"]);
+    items.find((item) => item.label === "0%")?.run?.();
+    expect(saved()).toContain('data-filter="sepia(0%)"');
+    expect(amount.value).toBe("0%");
   });
 
   it("sets Brightness and Contrast on sliders: a drag draws, its release, a typed value or a double click saves", async () => {
@@ -2335,31 +2332,47 @@ describe("adjustment layers", () => {
     expect([slider("Brightness"), brightness.value]).toEqual([brightness, "100"]);
   });
 
-  it("shows a hue in degrees, its row's below zero with a minus sign, and lists turns both ways", async () => {
-    const hue: CanvasAdjustmentLayer = {
-      kind: "adjustment",
-      name: "Hue",
-      filter: "hue-rotate",
-      amount: -16,
-      opacity: 1,
-    };
-    const { open, pane, deps, rows, saved } = setup(
-      newCanvasHtml({ width: 4, height: 4, layers: [hue, TOP] }, PATH),
+  it("sets Hue, Saturation and Lightness on sliders, below zero with a minus sign, drawn through its SVG filter", async () => {
+    const { open, pane, deps, rows, saved, stage } = setup(
+      newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH),
       BOTH,
     );
     await open();
-    pick(pane, 0);
-    expect(rows()[0]).toEqual(["Hue", "−16°"]);
-    const amount = control<HTMLInputElement>(pane, "Hue");
-    expect(amount.value).toBe("-16°");
-    control<HTMLButtonElement>(pane, "Show hue presets").click();
-    expect(lastMenu(deps).map((item) => item.label)).toEqual(
-      [-180, -135, -90, -60, -45, -30, -15, 0, 15, 30, 45, 60, 90, 135, 180].map((n) => `${n}°`),
-    );
-    enter(amount, "-400");
-    expect(saved()).toContain('data-filter="hue-rotate(-180deg)"');
-    enter(amount, "90°");
-    expect(saved()).toContain('data-filter="hue-rotate(90deg)"');
+    pick(pane, 1);
+    addAdjustment(pane, deps, "Hue/Saturation").run();
+    expect(saved()).toContain('data-name="Hue/Saturation" data-hue-saturation="0 0 0"');
+    expect(rows()[1]).toEqual(["Hue/Saturation", "0° · 0 · 0"]);
+    const slider = (label: string) =>
+      control<HTMLInputElement>(pane, label).parentElement?.querySelector<HTMLInputElement>("input[type=range]");
+    const hue = slider("Hue");
+    if (!hue) throw new Error("no Hue slider");
+    expect([hue.min, hue.max, hue.value]).toEqual(["-180", "180", "0"]);
+    expect(["min", "max"].map((end) => slider("Lightness")?.getAttribute(end))).toEqual(["-100", "100"]);
+
+    const neutral = saved();
+    hue.value = "-16";
+    hue.dispatchEvent(new Event("input"));
+    const id = "adjustment-hue-saturation-m16-0-0-normal";
+    expect(stage()[1].getAttribute("style")).toContain(`backdrop-filter: url('#${id}')`);
+    expect(pane.element.querySelector(`.canvas-filters svg filter#${id}`)).not.toBeNull();
+    expect(control<HTMLInputElement>(pane, "Hue").value).toBe("\u221216°");
+    expect(saved()).toBe(neutral);
+    hue.dispatchEvent(new Event("change"));
+    expect(saved()).toContain('data-hue-saturation="-16 0 0"');
+    expect(rows()[1]).toEqual(["Hue/Saturation", "\u221216° · 0 · 0"]);
+
+    enter(control<HTMLInputElement>(pane, "Lightness"), "-10");
+    expect(saved()).toContain('data-hue-saturation="-16 0 -10"');
+    expect(control<HTMLInputElement>(pane, "Lightness").value).toBe("\u221210");
+    enter(control<HTMLInputElement>(pane, "Saturation"), "\u221230");
+    expect(saved()).toContain('data-hue-saturation="-16 -30 -10"');
+    expect(slider("Saturation")?.value).toBe("-30");
+    enter(control<HTMLInputElement>(pane, "Saturation"), "500");
+    expect(saved()).toContain('data-hue-saturation="-16 100 -10"');
+
+    hue.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    expect(saved()).toContain('data-hue-saturation="0 100 -10"');
+    expect(rows()[1]).toEqual(["Hue/Saturation", "0° · 100 · \u221210"]);
   });
 
   it("lists its own amounts for a filter that runs to 100%", async () => {
@@ -2416,12 +2429,12 @@ describe("adjustment layers", () => {
     expect(modes).toHaveLength(16);
     modes.find((mode) => mode.label === "Luminosity")?.run?.();
 
-    expect(rows()[0]).toEqual(["Warm", "150%"]);
+    expect(rows()[0]).toEqual(["Warm", "50%"]);
     expect(marks()[0]).toBe("Blend mode: Luminosity");
     expect(stage()[0].getAttribute("style")).toBe(
-      "width: 4px; height: 4px; backdrop-filter: url('#adjustment-saturate-150-luminosity'); z-index: 2",
+      "width: 4px; height: 4px; backdrop-filter: url('#adjustment-sepia-50-luminosity'); z-index: 2",
     );
-    const filter = pane.element.querySelector(".canvas-filters svg filter#adjustment-saturate-150-luminosity");
+    const filter = pane.element.querySelector(".canvas-filters svg filter#adjustment-sepia-50-luminosity");
     expect(filter?.querySelector("feBlend")?.getAttribute("mode")).toBe("luminosity");
   });
 
@@ -2511,8 +2524,8 @@ describe("LUT layers", () => {
   }
 
   it("marks a LUT layer's row with the cube, and a filter layer's with the adjustment glyph", async () => {
-    const saturation: CanvasAdjustmentLayer = { ...FILM, name: "Saturation", filter: "saturate", amount: 150 };
-    const { open, pane } = setup(newCanvasHtml({ width: 4, height: 4, layers: [FILM, saturation, TOP] }, PATH), BOTH);
+    const sepia: CanvasAdjustmentLayer = { ...FILM, name: "Sepia", filter: "sepia", amount: 50 };
+    const { open, pane } = setup(newCanvasHtml({ width: 4, height: 4, layers: [FILM, sepia, TOP] }, PATH), BOTH);
     await open();
     const glyphs = [...(pane.controls?.querySelectorAll(".canvas-layer-adjustment-glyph") ?? [])];
     expect(glyphs.map((glyph) => glyph.classList.contains("lut"))).toEqual([true, false]);
@@ -3178,7 +3191,7 @@ describe("a layer's menu", () => {
     lut: "panchromatic",
     opacity: 1,
   };
-  const WARM: CanvasAdjustmentLayer = { kind: "adjustment", name: "Warm", filter: "saturate", amount: 150, opacity: 1 };
+  const WARM: CanvasAdjustmentLayer = { kind: "adjustment", name: "Warm", filter: "sepia", amount: 50, opacity: 1 };
   const GONE = layer({ name: "Gone", src: "art/gone.png" });
   const THINGS: CanvasGroup = { kind: "group", name: "Things", opacity: 1, isolation: "pass-through", layers: [] };
   const OWN = { own: ["Rename…", "Duplicate", "Lock", "Add Adjustment", "Add Effect"], after: ["Delete"] };
@@ -3543,8 +3556,8 @@ describe("a drag on the stage", () => {
     const WARM: CanvasAdjustmentLayer = {
       kind: "adjustment",
       name: "Warm",
-      filter: "saturate",
-      amount: 150,
+      filter: "sepia",
+      amount: 50,
       opacity: 1,
     };
     const { open, stage, saved } = setup(
@@ -3793,8 +3806,8 @@ describe("layer effects", () => {
     const warm: CanvasAdjustmentLayer = {
       kind: "adjustment",
       name: "Warm",
-      filter: "saturate",
-      amount: 150,
+      filter: "sepia",
+      amount: 50,
       opacity: 1,
     };
     const things: CanvasGroup = {
@@ -3895,8 +3908,7 @@ describe("a layer's own adjustments", () => {
     const items = adjustMenu(pane, deps);
     expect(items.map((item) => [item.label, item.group, item.disabled?.()])).toEqual([
       ["Brightness/Contrast", "filters", false],
-      ["Saturation", "filters", false],
-      ["Hue", "filters", false],
+      ["Hue/Saturation", "filters", false],
       ["Grayscale", "filters", false],
       ["Sepia", "filters", false],
       ["Invert", "filters", false],
@@ -4141,7 +4153,7 @@ describe("a layer's own adjustments", () => {
       name: "Things",
       opacity: 1,
       isolation: "pass-through",
-      adjustments: [{ filter: "saturate", amount: 150 }],
+      adjustments: [{ filter: "hue-saturation", hue: 0, saturation: 30, lightness: 0 }],
       layers: [TOP],
     };
     const { open, pane, deps, rows } = setup(

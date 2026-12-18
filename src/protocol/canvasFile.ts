@@ -183,12 +183,11 @@ export const TEXT_DEFAULTS = { size: 48, lineHeight: 1.2, color: "#000000", alig
 export const TEXT_LIMITS = { tracking: { min: -1000, max: 10000 } } as const;
 
 /** The filter functions an adjustment applies alone, by their CSS names. */
-export const ADJUSTMENT_FILTERS = ["saturate", "hue-rotate", "grayscale", "sepia", "invert"] as const;
+export const ADJUSTMENT_FILTERS = ["grayscale", "sepia", "invert"] as const;
 export type AdjustmentFilter = (typeof ADJUSTMENT_FILTERS)[number];
 
 /** What lies beneath it, up to its nearest isolated group or the canvas,
- * changed by one filter function: `amount` in percent, or in degrees for
- * `hue-rotate`. */
+ * changed by one filter function, `amount` in percent. */
 export interface CanvasFilterLayer extends LayerFields {
   kind: "adjustment";
   filter: AdjustmentFilter;
@@ -203,6 +202,24 @@ export interface CanvasBrightnessContrastLayer extends LayerFields {
   brightness: number;
   contrast: number;
 }
+
+/** What lies beneath it, as a filter's, turned in hue and scaled in
+ * saturation, then lightened or darkened: `hue` in degrees, `saturation` and
+ * `lightness` from -100 to 100, each 0 changing nothing. */
+export interface CanvasHueSaturationLayer extends LayerFields {
+  kind: "adjustment";
+  filter: "hue-saturation";
+  hue: number;
+  saturation: number;
+  lightness: number;
+}
+
+/** The ends of a hue and saturation's values. */
+export const HUE_SATURATION_LIMITS = {
+  hue: { min: -180, max: 180 },
+  saturation: { min: -100, max: 100 },
+  lightness: { min: -100, max: 100 },
+} as const;
 
 /** What lies beneath it, as a filter's, looked up in a LUT: `lut` is a
  * `.cube` file's path as the file writes it, one of Pragma's looks by name,
@@ -235,6 +252,7 @@ export interface CanvasSolidColorLayer extends LayerFields {
 export type CanvasAdjustmentLayer =
   | CanvasFilterLayer
   | CanvasBrightnessContrastLayer
+  | CanvasHueSaturationLayer
   | CanvasLutLayer
   | CanvasCurvesLayer
   | CanvasLevelsLayer
@@ -247,8 +265,11 @@ export type FunctionLook =
   | Pick<CanvasFilterLayer, "filter" | "amount">
   | Pick<CanvasBrightnessContrastLayer, "filter" | "brightness" | "contrast">;
 
+type HueSaturationLook = Pick<CanvasHueSaturationLayer, "filter" | "hue" | "saturation" | "lightness">;
+
 export type AdjustmentLook =
   | FunctionLook
+  | HueSaturationLook
   | Pick<CanvasLutLayer, "filter" | "lut">
   | Pick<CanvasSolidColorLayer, "filter" | "color">
   | TableLook;
@@ -364,6 +385,7 @@ const ADJUSTMENT_ATTRIBUTES = new Set([
   "data-lock",
   "data-blend",
   "data-filter",
+  "data-hue-saturation",
   "data-lut",
   "data-curves",
   "data-levels",
@@ -399,13 +421,13 @@ const POSITION = new RegExp(`^(?:${STROKE_POSITIONS.join("|")})$`);
 // No dot, so a Flow's pin id, the layer's id, a dot and what the pin sets,
 // splits one way only.
 const LAYER_ID = /^[A-Za-z0-9_-]{1,64}$/;
-// A filter function as CSS writes it: an amount as a number or a percentage,
-// hue-rotate's in degrees. Brightness and contrast come only as a pair, in
-// that order: either alone is a value this host can't draw.
+// A filter function as CSS writes it: an amount as a number or a percentage.
+// Brightness and contrast come only as a pair, in that order: either alone
+// is a value this host can't draw.
 const AMOUNT = String.raw`(\d+(?:\.\d*)?|\.\d+)(%?)`;
-const AMOUNT_FILTER = new RegExp(`^(saturate|grayscale|sepia|invert)\\(${AMOUNT}\\)$`);
+const AMOUNT_FILTER = new RegExp(`^(grayscale|sepia|invert)\\(${AMOUNT}\\)$`);
 const BRIGHTNESS_CONTRAST = new RegExp(`^brightness\\(${AMOUNT}\\)\\s+contrast\\(${AMOUNT}\\)$`);
-const HUE_FILTER = /^hue-rotate\((-?(?:\d+(?:\.\d*)?|\.\d+))deg\)$/;
+const HUE_SATURATION = /^\s*(-?\d+)\s+(-?\d+)\s+(-?\d+)\s*$/;
 
 interface LayerSource {
   start: number;
@@ -925,6 +947,7 @@ function readLook(entry: string): LayerAdjustment | undefined {
   const points = inside("curves");
   const settings = inside("levels");
   const color = inside("solid-color");
+  const turned = inside("hue-saturation");
   const lut = inside("lut")
     ?.trim()
     .replace(/%(25|28|29|3B)/gi, (_, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)));
@@ -936,6 +959,8 @@ function readLook(entry: string): LayerAdjustment | undefined {
     look = levels && { filter: "levels", levels };
   } else if (color !== undefined) {
     look = readSolidColor(color);
+  } else if (turned !== undefined) {
+    look = readHueSaturation(turned);
   } else if (lut !== undefined) {
     look = lut === "" || isBuiltInLook(lut) || isLutFile(lut) ? { filter: "lut", lut } : undefined;
   } else {
@@ -956,6 +981,7 @@ function lookValue(look: AdjustmentLook): string {
   if (look.filter === "curves") return `curves(${formatCurves(look.curves)})`;
   if (look.filter === "levels") return `levels(${formatLevels(look.levels)})`;
   if (look.filter === "solid-color") return `solid-color(${look.color})`;
+  if (look.filter === "hue-saturation") return `hue-saturation(${hueSaturationValue(look)})`;
   if (look.filter !== "lut") return filterCss(look);
   const path = look.lut.replace(/[%();]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
   return `lut(${path})`;
@@ -996,9 +1022,10 @@ function readAdjustment(
   const points = value(tag, "data-curves");
   const settings = value(tag, "data-levels");
   const color = value(tag, "data-solid-color");
-  if ([written, lut, points, settings, color].filter((each) => each !== undefined).length > 1) {
+  const turned = value(tag, "data-hue-saturation");
+  if ([written, turned, lut, points, settings, color].filter((each) => each !== undefined).length > 1) {
     return refuse(
-      `${label} sets more than one of data-filter, data-lut, data-curves, data-levels and data-solid-color.`,
+      `${label} sets more than one of data-filter, data-hue-saturation, data-lut, data-curves, data-levels and data-solid-color.`,
     );
   }
   const fields = {
@@ -1030,10 +1057,33 @@ function readAdjustment(
     if (!look) return cant("data-solid-color");
     return { ...fields, ...look };
   }
-  if (written === undefined) return refuse(`${label} sets no filter, LUT, curves, levels or solid color.`);
+  if (turned !== undefined) {
+    const look = readHueSaturation(turned);
+    if (!look) return cant("data-hue-saturation");
+    return { ...fields, ...look };
+  }
+  if (written === undefined) {
+    return refuse(`${label} sets no filter, hue and saturation, LUT, curves, levels or solid color.`);
+  }
   const filter = readFilter(written.trim());
   if (!filter) return cant("data-filter");
   return { ...fields, ...filter };
+}
+
+// Whole numbers within their ends, or undefined. Adding 0 reads "-0" as 0,
+// so it writes back as 0.
+function readHueSaturation(text: string): HueSaturationLook | undefined {
+  const found = HUE_SATURATION.exec(text);
+  if (!found) return undefined;
+  const [hue, saturation, lightness] = found.slice(1).map((each) => Number(each) + 0);
+  const look = { filter: "hue-saturation" as const, hue, saturation, lightness };
+  const keys = ["hue", "saturation", "lightness"] as const;
+  return keys.every((key) => Math.abs(look[key]) <= HUE_SATURATION_LIMITS[key].max) ? look : undefined;
+}
+
+/** A hue and saturation as `data-hue-saturation` writes it. */
+export function hueSaturationValue(look: Omit<HueSaturationLook, "filter">): string {
+  return `${look.hue} ${look.saturation} ${look.lightness}`;
 }
 
 function readSolidColor(text: string): Pick<CanvasSolidColorLayer, "filter" | "color"> | undefined {
@@ -1059,14 +1109,10 @@ function readFilter(text: string): FunctionLook | undefined {
       contrast: percent(pair[3], pair[4]),
     };
   }
-  const hue = HUE_FILTER.exec(text);
-  if (hue) return { filter: "hue-rotate", amount: Number(hue[1]) };
   const found = AMOUNT_FILTER.exec(text);
   if (!found) return undefined;
-  const filter = found[1] as AdjustmentFilter;
   const amount = percent(found[2], found[3]);
-  const capped = filter === "grayscale" || filter === "sepia" || filter === "invert";
-  return capped && amount > 100 ? undefined : { filter, amount };
+  return amount > 100 ? undefined : { filter: found[1] as AdjustmentFilter, amount };
 }
 
 /** Whether CSS draws the look as written, with filter functions. */
@@ -1079,9 +1125,7 @@ export function filterCss(look: FunctionLook): string {
   if (look.filter === "brightness-contrast") {
     return `brightness(${formatNumber(look.brightness)}%) contrast(${formatNumber(look.contrast)}%)`;
   }
-  return look.filter === "hue-rotate"
-    ? `hue-rotate(${formatNumber(look.amount)}deg)`
-    : `${look.filter}(${formatNumber(look.amount)}%)`;
+  return `${look.filter}(${formatNumber(look.amount)}%)`;
 }
 
 /** The name a text layer goes by without one of its own: its first line
@@ -1503,14 +1547,16 @@ function svgAdjustment(
   }
   if (layer.filter === "solid-color") return { id: `adjustment-solid-color-${layer.color.slice(1)}-${blend}` };
   if (layer.filter === "curves" || layer.filter === "levels") return svgTables(layer, blend);
+  if (layer.filter === "hue-saturation") return { id: `adjustment-hue-saturation-${hueSaturationKey(layer)}-${blend}` };
   if (blend === "normal") return undefined;
   if (layer.filter === "brightness-contrast") {
     const key = `${formatNumber(layer.brightness)}-${formatNumber(layer.contrast)}`.replace(/\./g, "_");
     return { id: `adjustment-brightness-contrast-${key}-${blend}`, tables: brightnessContrastTables(layer) };
   }
-  const amount = formatNumber(layer.amount).replace("-", "m").replace(".", "_");
-  return { id: `adjustment-${layer.filter}-${amount}-${blend}` };
+  return { id: `adjustment-${layer.filter}-${formatNumber(layer.amount).replace(".", "_")}-${blend}` };
 }
+
+const hueSaturationKey = (look: HueSaturationLook) => hueSaturationValue(look).replace(/-/g, "m").replace(/ /g, "-");
 
 // One table a channel. A browser holds brightness's result to [0, 1]
 // before contrast reads it, so one matrix for the pair would draw apart
@@ -1551,6 +1597,7 @@ function svgTables(look: TableLook, blend?: BlendMode): { id: string; tables: Cu
 function svgLook(look: AdjustmentLook): { id: string; tables?: CurveTables } | undefined {
   if (look.filter === "lut") return isBuiltInLook(look.lut) ? { id: `look-${look.lut}` } : undefined;
   if (look.filter === "solid-color") return { id: `solid-color-${look.color.slice(1)}` };
+  if (look.filter === "hue-saturation") return { id: `hue-saturation-${hueSaturationKey(look)}` };
   return isFunctionLook(look) ? undefined : svgTables(look);
 }
 
@@ -1564,38 +1611,53 @@ export function ownFilters(layer: LayerAdjustments): string[] {
   });
 }
 
-export function adjustmentMatrix(layer: AdjustmentLook): number[][] | undefined {
-  if ("amount" in layer) return filterMatrix(layer.filter, layer.amount);
-  if (layer.filter === "solid-color") return rgbOf(layer.color).map((byte) => [0, 0, 0, byte / 255]);
-  return layer.filter === "lut" && isBuiltInLook(layer.lut) ? lookMatrix(layer.lut) : undefined;
+/** The color matrices a look draws through in turn, each result held to
+ * [0, 1] before the next reads it. */
+export function adjustmentMatrices(layer: AdjustmentLook): number[][][] | undefined {
+  if ("amount" in layer) return [filterMatrix(layer.filter, layer.amount)];
+  if (layer.filter === "hue-saturation") return hueSaturationMatrices(layer);
+  if (layer.filter === "solid-color") return [rgbOf(layer.color).map((byte) => [0, 0, 0, byte / 255])];
+  return layer.filter === "lut" && isBuiltInLook(layer.lut) ? [lookMatrix(layer.lut)] : undefined;
+}
+
+const lineMatrix = (slope: number, intercept: number) => [
+  [slope, 0, 0, intercept],
+  [0, slope, 0, intercept],
+  [0, 0, slope, intercept],
+];
+
+// Hue and saturation turn and scale as hue-rotate() and saturate() do, in
+// one matrix. Lightness comes after the clamp, so a channel saturation
+// pushed past white darkens from white.
+export function hueSaturationMatrices(look: Omit<HueSaturationLook, "filter">): number[][][] {
+  const cos = Math.cos((look.hue * Math.PI) / 180);
+  const sin = Math.sin((look.hue * Math.PI) / 180);
+  const turn = [
+    [0.213 + cos * 0.787 - sin * 0.213, 0.715 - cos * 0.715 - sin * 0.715, 0.072 - cos * 0.072 + sin * 0.928],
+    [0.213 - cos * 0.213 + sin * 0.143, 0.715 + cos * 0.285 + sin * 0.14, 0.072 - cos * 0.072 - sin * 0.283],
+    [0.213 - cos * 0.213 - sin * 0.787, 0.715 - cos * 0.715 + sin * 0.715, 0.072 + cos * 0.928 + sin * 0.072],
+  ];
+  const s = 1 + look.saturation / 100;
+  const scale = [
+    [0.213 + 0.787 * s, 0.715 - 0.715 * s, 0.072 - 0.072 * s],
+    [0.213 - 0.213 * s, 0.715 + 0.285 * s, 0.072 - 0.072 * s],
+    [0.213 - 0.213 * s, 0.715 - 0.715 * s, 0.072 + 0.928 * s],
+  ];
+  const both = scale.map((row) =>
+    [0, 1, 2].map((c) => row[0] * turn[0][c] + row[1] * turn[1][c] + row[2] * turn[2][c]),
+  );
+  const matrices = [both.map((row) => [...row, 0])];
+  const l = look.lightness / 100;
+  if (l > 0) matrices.push(lineMatrix(1 - l, l));
+  if (l < 0) matrices.push(lineMatrix(1 + l, 0));
+  return matrices;
 }
 
 // The filter's color matrix, as Filter Effects Level 1 defines each function,
 // on unpremultiplied sRGB: one row a channel, the last column added.
 export function filterMatrix(filter: AdjustmentFilter, amount: number): number[][] {
   const a = amount / 100;
-  const line = (slope: number, intercept: number) => [
-    [slope, 0, 0, intercept],
-    [0, slope, 0, intercept],
-    [0, 0, slope, intercept],
-  ];
-  if (filter === "invert") return line(1 - 2 * a, a);
-  if (filter === "saturate") {
-    return [
-      [0.213 + 0.787 * a, 0.715 - 0.715 * a, 0.072 - 0.072 * a, 0],
-      [0.213 - 0.213 * a, 0.715 + 0.285 * a, 0.072 - 0.072 * a, 0],
-      [0.213 - 0.213 * a, 0.715 - 0.715 * a, 0.072 + 0.928 * a, 0],
-    ];
-  }
-  if (filter === "hue-rotate") {
-    const cos = Math.cos((amount * Math.PI) / 180);
-    const sin = Math.sin((amount * Math.PI) / 180);
-    return [
-      [0.213 + cos * 0.787 - sin * 0.213, 0.715 - cos * 0.715 - sin * 0.715, 0.072 - cos * 0.072 + sin * 0.928, 0],
-      [0.213 - cos * 0.213 + sin * 0.143, 0.715 + cos * 0.285 + sin * 0.14, 0.072 - cos * 0.072 - sin * 0.283, 0],
-      [0.213 - cos * 0.213 - sin * 0.787, 0.715 - cos * 0.715 + sin * 0.715, 0.072 + cos * 0.928 + sin * 0.072, 0],
-    ];
-  }
+  if (filter === "invert") return lineMatrix(1 - 2 * a, a);
   const g = 1 - a;
   if (filter === "grayscale") {
     return [
@@ -1628,11 +1690,14 @@ function adjustmentTransfer(layer: AdjustmentLook, tables?: CurveTables, own = f
     const alpha = opaque ? '<feFuncA type="linear" slope="0" intercept="1"/>' : "";
     return `<feComponentTransfer in="SourceGraphic">${channels.join("")}${alpha}</feComponentTransfer>`;
   }
-  const values = (adjustmentMatrix(layer) ?? [])
-    .flatMap((row) => [...row.slice(0, 3), 0, row[3]])
-    .map(formatNumber)
-    .join(" ");
-  return `<feColorMatrix in="SourceGraphic" type="matrix" values="${values} ${own ? "0 0 0 1 0" : "0 0 0 0 1"}"/>`;
+  return (adjustmentMatrices(layer) ?? [])
+    .map((matrix, step) => {
+      const values = matrix.flatMap((row) => [...row.slice(0, 3), 0, row[3]]).map(formatNumber);
+      const alpha = own || step > 0 ? "0 0 0 1 0" : "0 0 0 0 1";
+      const input = step === 0 ? ' in="SourceGraphic"' : "";
+      return `<feColorMatrix${input} type="matrix" values="${values.join(" ")} ${alpha}"/>`;
+    })
+    .join("");
 }
 
 /** The SVG filters derived from adjustments and effects. An adjustment
@@ -1904,6 +1969,7 @@ function adjustmentAttribute(layer: AdjustmentLook): [string, string] {
   if (layer.filter === "curves") return ["data-curves", formatCurves(layer.curves)];
   if (layer.filter === "levels") return ["data-levels", formatLevels(layer.levels)];
   if (layer.filter === "solid-color") return ["data-solid-color", layer.color];
+  if (layer.filter === "hue-saturation") return ["data-hue-saturation", hueSaturationValue(layer)];
   return ["data-filter", filterCss(layer)];
 }
 

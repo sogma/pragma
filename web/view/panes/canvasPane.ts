@@ -26,6 +26,7 @@ import type {
   CanvasCurvesLayer,
   CanvasFilterLayer,
   CanvasGroup,
+  CanvasHueSaturationLayer,
   CanvasImageLayer,
   CanvasLayer,
   CanvasLevelsLayer,
@@ -197,6 +198,7 @@ type LayerChange = Partial<
   > &
   Partial<Pick<CanvasFilterLayer, "amount">> &
   Partial<Pick<CanvasBrightnessContrastLayer, "brightness" | "contrast">> &
+  Partial<Pick<CanvasHueSaturationLayer, "hue" | "saturation" | "lightness">> &
   Partial<Pick<CanvasLevelsLayer, "levels">> &
   Partial<Pick<CanvasCurvesLayer, "curves">> &
   Partial<Pick<CanvasLutLayer, "lut">> &
@@ -260,12 +262,10 @@ function resizeFrom({ layer, from }: HandleTarget<PlacedLayer>, corner: { x: num
 
 // The range an adjustment's field takes and the amounts its chevron lists.
 // Each list holds the amount that changes nothing, since the field has no Reset.
-const SCALE = { min: 0, max: 200, presets: [0, 25, 50, 75, 90, 100, 110, 125, 150, 175, 200] };
-const TURN = { min: -180, max: 180, presets: [-180, -135, -90, -60, -45, -30, -15, 0, 15, 30, 45, 60, 90, 135, 180] };
 const MIX = { min: 0, max: 100, presets: [0, 10, 25, 50, 75, 90, 100] };
 
 // Each filter an adjustment applies alone, as + › Adjustment lists it after
-// Brightness/Contrast, with the amount a new layer starts at.
+// Brightness/Contrast and Hue/Saturation, with the amount a new layer starts at.
 const ADJUSTMENTS: readonly {
   filter: AdjustmentFilter;
   label: string;
@@ -275,8 +275,6 @@ const ADJUSTMENTS: readonly {
   presets: readonly number[];
   start: number;
 }[] = [
-  { filter: "saturate", label: "Saturation", glyph: "var(--icon-saturation)", ...SCALE, start: 100 },
-  { filter: "hue-rotate", label: "Hue", glyph: "var(--icon-hue)", ...TURN, start: 0 },
   { filter: "grayscale", label: "Grayscale", glyph: "var(--icon-grayscale)", ...MIX, start: 100 },
   { filter: "sepia", label: "Sepia", glyph: "var(--icon-sepia)", ...MIX, start: 100 },
   { filter: "invert", label: "Invert", glyph: "var(--icon-invert)", ...MIX, start: 100 },
@@ -288,6 +286,7 @@ type LookKind = AdjustmentLook["filter"];
 const SOLID_COLOR = "#000000";
 const LOOKS = [
   { filter: "brightness-contrast", label: "Brightness/Contrast", glyph: "var(--icon-brightness)", group: "filters" },
+  { filter: "hue-saturation", label: "Hue/Saturation", glyph: "var(--icon-hue)", group: "filters" },
   ...ADJUSTMENTS.map(({ filter, label, glyph }) => ({ filter, label, glyph, group: "filters" })),
   { filter: "levels", label: "Levels", glyph: "var(--icon-levels)", group: "looks" },
   { filter: "curves", label: "Curves", glyph: "var(--icon-curves)", group: "looks" },
@@ -302,14 +301,30 @@ function newLook(kind: LookKind): AdjustmentLook {
   if (kind === "curves") return { filter: "curves", curves: {} };
   if (kind === "lut") return { filter: "lut", lut: "" };
   if (kind === "brightness-contrast") return { filter: kind, brightness: 100, contrast: 100 };
+  if (kind === "hue-saturation") return { filter: kind, hue: 0, saturation: 0, lightness: 0 };
   return { filter: kind, amount: adjustmentOf(kind).start };
 }
+
+// The looks set on sliders: each slider's range, unit and the value that
+// changes nothing, which a double click puts back.
+const SLIDERS = {
+  "brightness-contrast": [
+    { key: "brightness", label: "Brightness", min: 0, max: 200, neutral: 100, unit: "%" },
+    { key: "contrast", label: "Contrast", min: 0, max: 200, neutral: 100, unit: "%" },
+  ],
+  "hue-saturation": [
+    { key: "hue", label: "Hue", min: -180, max: 180, neutral: 0, unit: "°" },
+    { key: "saturation", label: "Saturation", min: -100, max: 100, neutral: 0, unit: "" },
+    { key: "lightness", label: "Lightness", min: -100, max: 100, neutral: 0, unit: "" },
+  ],
+} as const;
 
 // What a look's settings change, and where: an adjustment layer's own, or
 // the one at `index` in a layer's list.
 type LookChange =
   | Pick<CanvasFilterLayer, "amount">
   | Partial<Pick<CanvasBrightnessContrastLayer, "brightness" | "contrast">>
+  | Partial<Pick<CanvasHueSaturationLayer, "hue" | "saturation" | "lightness">>
   | Pick<CanvasSolidColorLayer, "color">
   | Pick<CanvasLevelsLayer, "levels">
   | Pick<CanvasCurvesLayer, "curves">
@@ -339,13 +354,17 @@ type LayerPart = { adjust: number } | { effect: EffectKey };
 const partKey = (part: LayerPart | undefined) => (!part ? "" : "effect" in part ? part.effect : String(part.adjust));
 const listOf = (part: LayerPart) => ("effect" in part ? "effects" : "adjustments");
 
-// An amount as its layer's row shows it: a percent, or degrees for a hue.
+// An amount as its layer's row shows it, in percent.
 function amountText(look: FunctionLook): string {
   const shown = (amount: number) => Math.round(amount * 10) / 10;
   if (look.filter === "brightness-contrast") return `${shown(look.brightness)}% · ${shown(look.contrast)}%`;
-  const amount = shown(look.amount);
-  if (look.filter !== "hue-rotate") return `${amount}%`;
-  return `${amount < 0 ? `\u2212${-amount}` : amount}°`;
+  return `${shown(look.amount)}%`;
+}
+
+// Hue/Saturation's values as its row shows them, below zero with a minus sign.
+function hueSaturationText(look: Pick<CanvasHueSaturationLayer, "hue" | "saturation" | "lightness">): string {
+  const signed = (value: number) => (value < 0 ? `\u2212${-value}` : String(value));
+  return `${signed(look.hue)}° · ${signed(look.saturation)} · ${signed(look.lightness)}`;
 }
 
 // Names joined as a sentence lists them, the rest counted past three.
@@ -2351,6 +2370,7 @@ export function createCanvasPane(
     if (look.filter === "solid-color") return look.color;
     if (look.filter === "levels") return channelDetail(look.levels, isDefaultLevels);
     if (look.filter === "curves") return channelDetail(look.curves, isDefaultCurve);
+    if (look.filter === "hue-saturation") return hueSaturationText(look);
     return amountText(look);
   }
 
@@ -2565,7 +2585,9 @@ export function createCanvasPane(
       if (layer.filter === "solid-color") canvas.style.backgroundColor = layer.color;
       else {
         const glyph = el("span", "canvas-layer-adjustment-glyph");
-        if (!("amount" in layer) && layer.filter !== "brightness-contrast") glyph.classList.add(layer.filter);
+        if (layer.filter === "lut" || layer.filter === "levels" || layer.filter === "curves") {
+          glyph.classList.add(layer.filter);
+        }
         canvas.append(glyph);
       }
       thumb.append(canvas);
@@ -3379,15 +3401,16 @@ export function createCanvasPane(
         editor.dispose,
       );
     }
-    if (filter === "brightness-contrast") {
-      const element = el("div", "canvas-brightness-contrast");
-      const rows = (["brightness", "contrast"] as const).map((key) => {
-        const set = (value: number) => (key === "brightness" ? { brightness: value } : { contrast: value });
+    if (filter === "brightness-contrast" || filter === "hue-saturation") {
+      const element = el("div", "canvas-sliders");
+      const rows = SLIDERS[filter].map(({ key, label, min, max, neutral, unit }) => {
+        const set = (value: number) => ({ [key]: value }) as LookChange;
         const row = createSliderRow({
-          label: key === "brightness" ? "Brightness" : "Contrast",
-          min: 0,
-          max: 200,
-          reset: 100,
+          label,
+          min,
+          max,
+          reset: neutral,
+          unit,
           preview: (value) => edits.preview(set(value)),
           change: (value) => edits.change(set(value)),
           cancel: () => drawStage(),
@@ -3396,9 +3419,9 @@ export function createCanvasPane(
         return { key, row };
       });
       return panel(element, (look) => {
-        if (look.filter !== "brightness-contrast") return;
+        if (look.filter !== filter) return;
         for (const { key, row } of rows) {
-          row.show(look[key]);
+          row.show((look as unknown as Record<string, number>)[key]);
           row.setDisabled(!canEditLayer(target.at));
         }
       });
@@ -3410,7 +3433,7 @@ export function createCanvasPane(
       min: kind.min,
       max: kind.max,
       step: 1,
-      unit: filter === "hue-rotate" ? "°" : "%",
+      unit: "%",
       presets: { values: kind.presets, menus: deps.contextMenu },
       preview: (value) => edits.preview({ amount: value }),
       change(value) {

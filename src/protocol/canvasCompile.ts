@@ -4,7 +4,7 @@
 import type { CanvasReplacement, CanvasTextSetting } from "./api.ts";
 import {
   type AdjustmentLook,
-  adjustmentMatrix,
+  adjustmentMatrices,
   adjustmentTables,
   type BlendMode,
   brightnessContrastTables,
@@ -204,8 +204,8 @@ async function changeOf(
     return curves && { curves };
   }
   if (look.filter === "brightness-contrast") return { curves: brightnessContrastTables(look) };
-  const matrix = adjustmentMatrix(look);
-  if (matrix) return { matrix };
+  const matrices = adjustmentMatrices(look);
+  if (matrices) return { matrices };
   if (look.filter !== "lut" || !isLutPath(look.lut)) return undefined;
   const lut = await assets.lut(look.lut);
   return lut && { lut };

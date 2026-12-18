@@ -4,6 +4,7 @@ import {
   type BlendMode,
   brightnessContrastTables,
   filterMatrix,
+  hueSaturationMatrices,
 } from "../../src/protocol/canvasFile.ts";
 import { lookMatrix } from "../../src/protocol/looks.ts";
 import type { Lut } from "../../src/protocol/lutFile.ts";
@@ -130,7 +131,7 @@ describe("an adjustment", () => {
     fields: Partial<PixelAdjustment> = {},
   ): PixelAdjustment => ({
     kind: "adjustment",
-    change: { matrix: filterMatrix(filter, amount) },
+    change: { matrices: [filterMatrix(filter, amount)] },
     opacity: 1,
     ...fields,
   });
@@ -141,12 +142,17 @@ describe("an adjustment", () => {
     opacity: 1,
     ...fields,
   });
+  const toned = (hue: number, saturation: number, lightness: number): PixelAdjustment => ({
+    kind: "adjustment",
+    change: { matrices: hueSaturationMatrices({ hue, saturation, lightness }) },
+    opacity: 1,
+  });
 
   it("changes what lies beneath it by each filter function's own formula, in sRGB", async () => {
     expect(await pixel([paired(140, 100), image(BASE)])).toEqual([224, 112, 67, 255]);
     expect(await pixel([paired(100, 60), image(BASE)])).toEqual([147, 99, 80, 255]);
-    expect(await adjusted("saturate", 250)).toEqual([255, 58, 0, 255]);
-    expect(await adjusted("hue-rotate", -40)).toEqual([175, 70, 101, 255]);
+    expect(await pixel([toned(0, 100, 0), image(BASE)])).toEqual([225, 65, 1, 255]);
+    expect(await pixel([toned(-40, 0, 0), image(BASE)])).toEqual([175, 70, 101, 255]);
     expect(await adjusted("grayscale", 100)).toEqual([95, 95, 95, 255]);
     expect(await adjusted("grayscale", 40)).toEqual([134, 86, 67, 255]);
     expect(await adjusted("sepia", 100)).toEqual([133, 119, 93, 255]);
@@ -155,6 +161,11 @@ describe("an adjustment", () => {
 
   it("holds brightness at white before contrast reads it", async () => {
     expect(await pixel([paired(150, 50), image([255, 200, 100, 255])])).toEqual([191, 191, 139, 255]);
+  });
+
+  it("holds hue and saturation to white and black before lightness moves them", async () => {
+    expect(await pixel([toned(0, 100, -50), image([255, 120, 40, 255])])).toEqual([128, 49, 0, 255]);
+    expect(await pixel([toned(0, 0, 50), image(BASE)])).toEqual([208, 168, 152, 255]);
   });
 
   it("draws over what lies beneath it as a layer of those pixels would, in its mode at its opacity", async () => {
@@ -236,7 +247,7 @@ describe("a LUT adjustment", () => {
 
   it("draws one of Pragma's looks as its matrix, a gray of its mix", async () => {
     const look = await pixel([
-      { kind: "adjustment", change: { matrix: lookMatrix("panchromatic") }, opacity: 1 },
+      { kind: "adjustment", change: { matrices: [lookMatrix("panchromatic")] }, opacity: 1 },
       image(BASE),
     ]);
     expect(look).toEqual([95, 95, 95, 255]);

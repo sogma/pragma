@@ -464,7 +464,7 @@ describe("ratchet: image library", () => {
       width: 8,
       height: 4,
       layers: [
-        { kind: "adjustment", change: { matrix: filterMatrix("invert", 100) }, opacity: 1 },
+        { kind: "adjustment", change: { matrices: [filterMatrix("invert", 100)] }, opacity: 1 },
         { picture: { mediaType: "image/png", data: await solid("#ff0000") }, x: 0, y: 0, opacity: 1 },
       ],
     });
@@ -476,7 +476,7 @@ describe("ratchet: image library", () => {
   it("changes a layer's own pixels before its effects, turned with it, and nothing beneath", async () => {
     const red = { mediaType: "image/png" as const, data: await solid("#ff0000", 2, 2) };
     const blue = { mediaType: "image/png" as const, data: await solid("#0000ff", 10, 4) };
-    const invert = [{ matrix: filterMatrix("invert", 100) }];
+    const invert = [{ matrices: [filterMatrix("invert", 100)] }];
     const stroke = { width: 1, color: "#00ff00", position: "outside" as const };
     const flat = await processor.flatten({
       width: 10,
@@ -508,7 +508,7 @@ describe("ratchet: image library", () => {
         x: 10,
         y: 0,
         opacity: 1,
-        changes: [{ matrix: filterMatrix("invert", 100) }],
+        changes: [{ matrices: [filterMatrix("invert", 100)] }],
         effects: { stroke: { width: 1, color: "#0000ff", position } },
       };
       const at = await pixelsOf((await processor.flatten({ width: 40, height: 40, layers: [text] })).data);
@@ -534,7 +534,7 @@ describe("ratchet: image library", () => {
           kind: "group",
           isolated: true,
           opacity: 1,
-          changes: [{ matrix: filterMatrix("invert", 100) }],
+          changes: [{ matrices: [filterMatrix("invert", 100)] }],
           effects: { stroke: { width: 1, color: "#00ff00", position: "outside" } },
           layers: [{ picture: red, x: 1, y: 1, opacity: 1 }],
         },

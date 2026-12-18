@@ -1,6 +1,6 @@
 // A label and its value over a slider the row's width: Brightness/Contrast's
-// two amounts. The value takes typing; a double click on the slider puts
-// back the value that changes nothing. The slider is the shared
+// and Hue/Saturation's amounts. The value takes typing; a double click on the
+// slider puts back the value that changes nothing. The slider is the shared
 // .settings-slider, so it moves and looks as every other one does.
 import { el } from "./dom.ts";
 
@@ -12,7 +12,7 @@ export interface SliderRowOptions {
   max: number;
   /** The value a double click on the slider returns to. */
   reset: number;
-  /** Written after the number: "%" by default. */
+  /** Written after the number: "%" by default, "°", or "" for none. */
   unit?: string;
   /** The slider moves: draw it, keep nothing. */
   preview(value: number): void;
@@ -33,14 +33,19 @@ export interface SliderRow {
 
 export function createSliderRow(options: SliderRowOptions): SliderRow {
   const { label, min, max, reset, unit = "%" } = options;
-  const valueText = (value: number) => `${Math.round(value)}${unit}`;
+  // Below zero with a minus sign, which typing takes as a hyphen does.
+  const valueText = (value: number) => {
+    const shown = Math.round(value);
+    return `${shown < 0 ? `\u2212${-shown}` : shown}${unit}`;
+  };
   const clamp = (value: number) => Math.min(max, Math.max(min, Math.round(value)));
   let value = reset;
   // Text typed since the value was last shown, until it is applied.
   let typed = false;
 
   const element = el("div", "slider-row");
-  element.style.setProperty("--slider-row-chars", String(String(Math.round(max)).length + unit.length));
+  const widest = Math.max(...[min, max].map((end) => valueText(end).length));
+  element.style.setProperty("--slider-row-chars", String(widest));
   const name = el("span", "slider-row-label", label);
   name.setAttribute("aria-hidden", "true");
   const input = el("input", "form-input form-input-quiet slider-row-value");
@@ -59,7 +64,9 @@ export function createSliderRow(options: SliderRowOptions): SliderRow {
 
   // The number written, held to the ends, or undefined while it isn't one.
   function typedValue(): number | undefined {
-    const text = input.value.replaceAll(unit.trim(), "").replace(/\s/g, "");
+    const text = (unit.trim() ? input.value.replaceAll(unit.trim(), "") : input.value)
+      .replace(/\s/g, "")
+      .replace("\u2212", "-");
     const number = Number(text);
     return text === "" || !Number.isFinite(number) ? undefined : clamp(number);
   }

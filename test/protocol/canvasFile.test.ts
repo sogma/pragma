@@ -885,40 +885,39 @@ describe("a text layer", () => {
 describe("an adjustment layer", () => {
   const page = (li: string) =>
     `<html data-format="canvas"><body><ol data-role="layers" data-width="10" data-height="10">${li}</ol></body></html>`;
-  const WARM: CanvasAdjustmentLayer = { kind: "adjustment", name: "Warm", filter: "saturate", amount: 150, opacity: 1 };
-  const HUE: CanvasAdjustmentLayer = {
+  const WARM: CanvasAdjustmentLayer = { kind: "adjustment", name: "Warm", filter: "sepia", amount: 50, opacity: 1 };
+  const GRAY: CanvasAdjustmentLayer = {
     kind: "adjustment",
-    name: "Hue",
-    filter: "hue-rotate",
-    amount: -16,
+    name: "Gray",
+    filter: "grayscale",
+    amount: 16,
     opacity: 0.5,
   };
 
-  it("writes its filter function in percent, or degrees for a hue, and reads back as written", () => {
-    const html = newCanvasHtml({ width: 900, height: 1200, layers: [WARM, HUE, BEACH] }, PATH);
+  it("writes its filter function in percent, and reads back as written", () => {
+    const html = newCanvasHtml({ width: 900, height: 1200, layers: [WARM, GRAY, BEACH] }, PATH);
     expect(flatTags(html)).toContain(
-      '<li data-kind="adjustment" data-name="Warm" data-filter="saturate(150%)" style="width: 900px; height: 1200px; backdrop-filter: saturate(150%); z-index: 3"></li>',
+      '<li data-kind="adjustment" data-name="Warm" data-filter="sepia(50%)" style="width: 900px; height: 1200px; backdrop-filter: sepia(50%); z-index: 3"></li>',
     );
     expect(flatTags(html)).toContain(
-      '<li data-kind="adjustment" data-name="Hue" data-filter="hue-rotate(-16deg)" data-opacity="0.5" style="width: 900px; height: 1200px; backdrop-filter: hue-rotate(-16deg); opacity: 0.5; z-index: 2"></li>',
+      '<li data-kind="adjustment" data-name="Gray" data-filter="grayscale(16%)" data-opacity="0.5" style="width: 900px; height: 1200px; backdrop-filter: grayscale(16%); opacity: 0.5; z-index: 2"></li>',
     );
     expect(parseCanvasFile(html)?.layers).toEqual([
       { ...WARM, key: 0 },
-      { ...HUE, key: 1 },
+      { ...GRAY, key: 1 },
       { ...BEACH, key: 2 },
     ]);
   });
 
-  it("reads an amount written as a number or a percentage, and a hue in degrees", () => {
+  it("reads an amount written as a number or a percentage", () => {
     const read = (filter: string) => parseCanvasFile(page(`<li data-kind="adjustment" data-filter="${filter}"></li>`));
-    expect(read("saturate(1.5)")?.layers[0]).toMatchObject({ filter: "saturate", amount: 150, name: "Layer 1" });
+    expect(read("sepia(.25)")?.layers[0]).toMatchObject({ filter: "sepia", amount: 25, name: "Layer 1" });
     expect(read(" invert(.5) ")?.layers[0]).toMatchObject({ filter: "invert", amount: 50 });
     expect(read("brightness(250%) contrast(.5)")?.layers[0]).toMatchObject({
       filter: "brightness-contrast",
       brightness: 250,
       contrast: 50,
     });
-    expect(read("hue-rotate(370deg)")?.layers[0]).toMatchObject({ filter: "hue-rotate", amount: 370 });
   });
 
   it("opens read-only for a filter it can't draw, markup inside it, or what its kind doesn't take", () => {
@@ -926,8 +925,8 @@ describe("an adjustment layer", () => {
     for (const filter of [
       "blur(2px)",
       "grayscale(150%)",
-      "saturate(-1)",
-      "hue-rotate(10)",
+      "saturate(120%)",
+      "hue-rotate(10deg)",
       "contrast(2) invert(1)",
       "brightness(120%)",
       "contrast(80%)",
@@ -938,7 +937,7 @@ describe("an adjustment layer", () => {
       );
     }
     expect(refused('<li data-kind="adjustment" data-name="A"></li>')).toBe(
-      'Layer "A" sets no filter, LUT, curves, levels or solid color.',
+      'Layer "A" sets no filter, hue and saturation, LUT, curves, levels or solid color.',
     );
     expect(refused('<li data-kind="adjustment" data-name="A" data-filter="invert(1)" data-x="4"></li>')).toBe(
       'Layer "A" uses data-x, which this version of Pragma can\'t draw.',
@@ -1004,22 +1003,68 @@ describe("an adjustment layer", () => {
     expect(tables).toContain('<feFuncA type="linear" slope="0" intercept="1"/>');
   });
 
+  const TONE: CanvasAdjustmentLayer = {
+    kind: "adjustment",
+    name: "Tone",
+    filter: "hue-saturation",
+    hue: 20,
+    saturation: 30,
+    lightness: -10,
+    opacity: 1,
+  };
+
+  it("writes hue, saturation and lightness as one value, drawn through an SVG filter, and reads back as written", () => {
+    const canvas = made([TONE, BEACH]);
+    expect(flatTags(canvas.html)).toContain(
+      `data-hue-saturation="20 30 -10" style="width: 900px; height: 1200px; backdrop-filter: url('#adjustment-hue-saturation-20-30-m10-normal'); z-index: 2"></li>`,
+    );
+    // Turned and scaled as one matrix, held to [0, 1], then darkened.
+    expect(canvas.html).toContain(
+      '<filter id="adjustment-hue-saturation-20-30-m10-normal" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB"><feColorMatrix in="SourceGraphic" type="matrix" values="1.08 -0.476 0.397 0 0 0.016 1.125 -0.142 0 0 -0.397 0.16 1.238 0 0 0 0 0 0 1"/><feColorMatrix type="matrix" values="0.9 0 0 0 0 0 0.9 0 0 0 0 0 0.9 0 0 0 0 0 1 0"/><feBlend in2="SourceGraphic" mode="normal"/><feComposite in2="SourceGraphic" operator="in"/></filter>',
+    );
+    expect(canvas.layers[0]).toEqual({ ...TONE, key: 0 });
+    const level = { ...canvas.layers[0], lightness: 0 } as CanvasLayer;
+    const flat = writeCanvas(canvas, { width: 900, height: 1200, layers: [level, canvas.layers[1]] }, PATH);
+    expect(flat).toContain('<filter id="adjustment-hue-saturation-20-30-0-normal"');
+    expect(flat.match(/<feColorMatrix/g)).toHaveLength(1);
+    expect(flat).not.toContain("m10");
+  });
+
+  it("reads hue, saturation and lightness as whole numbers within their ends, and opens read-only for others", () => {
+    const read = (value: string) =>
+      parseCanvasFile(page(`<li data-kind="adjustment" data-name="A" data-hue-saturation="${value}"></li>`));
+    expect(read(" -180 100 100 ")?.layers[0]).toMatchObject({ hue: -180, saturation: 100, lightness: 100 });
+    expect(read("-0 0 0")?.layers[0]).toMatchObject({ hue: 0, saturation: 0, lightness: 0 });
+    for (const value of ["181 0 0", "0 -101 0", "0 0 101", "1.5 0 0", "+5 0 0", "0 0", "0 0 0 0", ""]) {
+      expect(read(value)?.readOnly).toBe(
+        `Layer "A" sets data-hue-saturation to "${value}", which this version of Pragma can't draw.`,
+      );
+    }
+    expect(
+      parseCanvasFile(
+        page('<li data-kind="adjustment" data-name="A" data-filter="invert(1)" data-hue-saturation="0 0 0"></li>'),
+      )?.readOnly,
+    ).toBe(
+      'Layer "A" sets more than one of data-filter, data-hue-saturation, data-lut, data-curves, data-levels and data-solid-color.',
+    );
+  });
+
   it("draws a blend mode through an SVG filter after the list, written and taken away as the modes change", () => {
     const canvas = made([WARM, BEACH]);
     const blended = { ...canvas.layers[0], blend: "luminosity" } as CanvasLayer;
     const after = writeCanvas(canvas, { width: 900, height: 1200, layers: [blended, canvas.layers[1]] }, PATH);
     expect(after).toContain(
-      'data-blend="luminosity" style="width: 900px; height: 1200px; backdrop-filter: url(\'#adjustment-saturate-150-luminosity\'); z-index: 2"></li>',
+      'data-blend="luminosity" style="width: 900px; height: 1200px; backdrop-filter: url(\'#adjustment-sepia-50-luminosity\'); z-index: 2"></li>',
     );
     expect(after).toContain(
-      '  </ol>\n  <svg data-role="filters" width="0" height="0" aria-hidden="true" style="position: absolute">\n    <filter id="adjustment-saturate-150-luminosity" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB"><feColorMatrix in="SourceGraphic" type="matrix" values="1.394 -0.358 -0.036 0 0 -0.107 1.143 -0.036 0 0 -0.107 -0.358 1.464 0 0 0 0 0 0 1"/><feBlend in2="SourceGraphic" mode="luminosity"/><feComposite in2="SourceGraphic" operator="in"/></filter>\n  </svg>\n',
+      '  </ol>\n  <svg data-role="filters" width="0" height="0" aria-hidden="true" style="position: absolute">\n    <filter id="adjustment-sepia-50-luminosity" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB"><feColorMatrix in="SourceGraphic" type="matrix" values="0.697 0.385 0.095 0 0 0.175 0.843 0.084 0 0 0.136 0.267 0.566 0 0 0 0 0 0 1"/><feBlend in2="SourceGraphic" mode="luminosity"/><feComposite in2="SourceGraphic" operator="in"/></filter>\n  </svg>\n',
     );
     const read = parseCanvasFile(after);
     if (!read) throw new Error("not a canvas");
-    const stronger = { ...read.layers[0], amount: 200 } as CanvasLayer;
+    const stronger = { ...read.layers[0], amount: 80 } as CanvasLayer;
     const changed = writeCanvas(read, { width: 900, height: 1200, layers: [stronger, read.layers[1]] }, PATH);
-    expect(changed).toContain('<filter id="adjustment-saturate-200-luminosity"');
-    expect(changed).not.toContain("saturate-150");
+    expect(changed).toContain('<filter id="adjustment-sepia-80-luminosity"');
+    expect(changed).not.toContain("sepia-50");
     const normal = { ...read.layers[0], blend: undefined } as CanvasLayer;
     expect(writeCanvas(read, { width: 900, height: 1200, layers: [normal, read.layers[1]] }, PATH)).toBe(canvas.html);
   });
@@ -1076,7 +1121,9 @@ describe("an adjustment layer", () => {
     }
     expect(
       read('<li data-kind="adjustment" data-name="A" data-filter="invert(1)" data-lut="panchromatic"></li>')?.readOnly,
-    ).toBe('Layer "A" sets more than one of data-filter, data-lut, data-curves, data-levels and data-solid-color.');
+    ).toBe(
+      'Layer "A" sets more than one of data-filter, data-hue-saturation, data-lut, data-curves, data-levels and data-solid-color.',
+    );
   });
 
   it("swaps data-filter for data-lut when a filter becomes a LUT, the look's filter written beside", () => {
@@ -1295,13 +1342,13 @@ describe("an adjustment layer", () => {
       writeCanvas(canvas, { ...size, layers: [layer, canvas.layers[1]] }, PATH);
     expect(lineDiff(canvas.html, edit({ ...canvas.layers[0], amount: 80 } as CanvasLayer))).toEqual([
       [
-        expect.stringContaining('data-filter="saturate(150%)"'),
-        '    <li data-kind="adjustment" data-name="Warm" data-filter="saturate(80%)" style="width: 900px; height: 1200px; backdrop-filter: saturate(80%); z-index: 2"></li>',
+        expect.stringContaining('data-filter="sepia(50%)"'),
+        '    <li data-kind="adjustment" data-name="Warm" data-filter="sepia(80%)" style="width: 900px; height: 1200px; backdrop-filter: sepia(80%); z-index: 2"></li>',
       ],
     ]);
     const resized = edit(canvas.layers[0], { width: 300, height: 200 });
     expect(resized).toContain(
-      'data-filter="saturate(150%)" style="width: 300px; height: 200px; backdrop-filter: saturate(150%); z-index: 2"',
+      'data-filter="sepia(50%)" style="width: 300px; height: 200px; backdrop-filter: sepia(50%); z-index: 2"',
     );
   });
 });
@@ -1603,6 +1650,18 @@ describe("a layer's own adjustments", () => {
     expect(read("")).not.toHaveProperty("adjustments");
   });
 
+  it("writes hue and saturation of a layer's own through an SVG filter that keeps each pixel's alpha", () => {
+    const adjustments: LayerAdjustment[] = [{ filter: "hue-saturation", hue: 0, saturation: -100, lightness: 25 }];
+    const { html, layers } = made([{ ...BEACH, adjustments }]);
+    expect(html).toContain(
+      `data-adjust="hue-saturation(0 -100 25)" style="left: 0px; top: 0px; filter: url('#hue-saturation-0-m100-25'); z-index: 1"`,
+    );
+    expect(html).toContain(
+      '<filter id="hue-saturation-0-m100-25" filterUnits="userSpaceOnUse" x="-100000" y="-100000" width="200000" height="200000" color-interpolation-filters="sRGB"><feColorMatrix in="SourceGraphic" type="matrix" values="0.213 0.715 0.072 0 0 0.213 0.715 0.072 0 0 0.213 0.715 0.072 0 0 0 0 0 1 0"/><feColorMatrix type="matrix" values="0.75 0 0 0 0.25 0 0.75 0 0 0.25 0 0 0.75 0 0.25 0 0 0 1 0"/></filter>',
+    );
+    expect(layers[0]).toEqual({ ...BEACH, adjustments, key: 0 });
+  });
+
   it("keeps a layer's own levels in order and shares only identical unblended filters", () => {
     const levels = { b: { black: 10, gamma: 1.25, white: 245, outBlack: 10, outWhite: 240 } };
     const look = { filter: "levels" as const, levels };
@@ -1628,6 +1687,9 @@ describe("a layer's own adjustments", () => {
       "lut(teal.png)",
       "invert(1) off",
       "invert(1);",
+      "saturate(120%)",
+      "hue-saturation(0 0)",
+      "hue-saturation(200 0 0)",
     ]) {
       expect(parseCanvasFile(page(`<li data-name="L" data-src="a.png" data-adjust="${value}"></li>`))?.readOnly).toBe(
         `Layer "L" sets data-adjust to "${value}", which this version of Pragma can't draw.`,
@@ -1873,7 +1935,7 @@ function lineDiff(before: string, after: string): [string, string][] {
 }
 
 describe("a layer's lock", () => {
-  const WARM: CanvasAdjustmentLayer = { kind: "adjustment", name: "Warm", filter: "saturate", amount: 150, opacity: 1 };
+  const WARM: CanvasAdjustmentLayer = { kind: "adjustment", name: "Warm", filter: "sepia", amount: 50, opacity: 1 };
   const LIGHT: CanvasGroup = { kind: "group", name: "Light", opacity: 1, isolation: "isolate", layers: [BOTTLE] };
 
   it("writes a new locked layer of each kind locked, which reads back as written", () => {

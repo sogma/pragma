@@ -78,7 +78,7 @@ describe("a host preparing a canvas", () => {
       {
         kind: "group",
         isolated: true,
-        changes: [{ matrix: expect.any(Array) }],
+        changes: [{ matrices: expect.any(Array) }],
         layers: [
           {
             picture: { mediaType: "image/png", data: new Uint8Array([0, 255, 128]) },

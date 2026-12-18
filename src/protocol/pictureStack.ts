@@ -27,9 +27,13 @@ export interface Effects {
   shadow?: { x: number; y: number; blur: number; color: string; opacity: number };
 }
 
-/** A matrix with its last column added, a 3D LUT sampled between its
- * points, or three curves indexed directly by the red, green and blue bytes. */
-export type ColorChange = { matrix: readonly (readonly number[])[] } | { lut: Lut } | { curves: CurveTables };
+/** Matrices with their last column added, each result held to [0, 1] before
+ * the next and rounded to bytes after the last; a 3D LUT sampled between its
+ * points; or three curves indexed directly by the red, green and blue bytes. */
+export type ColorChange =
+  | { matrices: readonly (readonly (readonly number[])[])[] }
+  | { lut: Lut }
+  | { curves: CurveTables };
 
 /** An SVG's text, which a stack draws at the size its layer gives. */
 export interface VectorPicture {

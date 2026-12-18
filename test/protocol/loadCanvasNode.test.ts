@@ -42,7 +42,16 @@ const POSTER: CanvasLayer[] = [
   { kind: "adjustment", name: "Black and white", filter: "lut", lut: "panchromatic", opacity: 1, id: "l_0000000a" },
   text("Morning light", "l_5c0e8a13"),
   image("Birds"),
-  { kind: "adjustment", name: "Saturation", filter: "saturate", amount: 1.2, opacity: 1, id: "l_0000000c" },
+  {
+    kind: "adjustment",
+    name: "Saturation",
+    filter: "hue-saturation",
+    hue: 0,
+    saturation: 30,
+    lightness: 0,
+    opacity: 1,
+    id: "l_0000000c",
+  },
   {
     kind: "group",
     name: "Light",
