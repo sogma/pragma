@@ -13,7 +13,7 @@ import { isPrivateMetadata } from "../protocol/metadata.ts";
 import { formatRootedPath } from "../protocol/rootedPath.ts";
 import { parseTableFile } from "../protocol/tableLibrary.ts";
 import { flowCapabilityKey, noFileAt } from "../protocol/types.ts";
-import { canvasLayerReads, findCanvas } from "./canvasPicture.ts";
+import { canvasLayerReads, findCanvasInText } from "./canvasPicture.ts";
 import { grantedCapabilities } from "./grants.ts";
 import { inspectHeldWrite, PathAccessError, resolveHeldPath } from "./rootedFiles.ts";
 import {
@@ -90,8 +90,8 @@ async function inspect(
       return { kind: "table", table };
     }
     case "canvas": {
-      await readSpaceFile(spaceRoot, rooted.path);
-      const canvas = await findCanvas(spaceRoot, shown, filePath);
+      const text = await readSpaceFile(spaceRoot, rooted.path);
+      const canvas = await findCanvasInText(spaceRoot, shown, text);
       if (isPrivateMetadata(canvas?.canvas.metadata)) throw new SandboxRequestError(404, noFileAt(shown));
       if (!canvas) throw new SandboxRequestError(400, `"${shown}" isn't a readable canvas`);
       return { kind: "canvas", canvas: canvas.canvas, layers: canvasLayerReads(spaceRoot, canvas) };
@@ -110,6 +110,7 @@ export async function checkFlowDependencies(
   picked?: ReadonlySet<string>,
 ): Promise<FlowDependencyProblem[]> {
   const granted = new Set(await grantedCapabilities(spaceRoot, doc.subject));
+  const hasGrant = (key: string) => granted.has(key);
   const problems: FlowDependencyProblem[] = [];
   const snapshots = new Map<string, Promise<Snapshot | undefined>>();
   for (const check of checks) {
@@ -120,7 +121,7 @@ export async function checkFlowDependencies(
       file,
     } = check;
     const key = flowCapabilityKey(capability);
-    if (!declaresCapability(doc, key) || !granted.has(key)) {
+    if (!declaresCapability(doc, key) || !hasGrant(key)) {
       problems.push({ nodeId, message: denied(check) });
       continue;
     }
@@ -144,7 +145,7 @@ export async function checkFlowDependencies(
       if (snapshot.layers) {
         const replaced = replacedImageLayers(graph, nodeId, picked);
         for (const layer of canvasReadsForRun(snapshot.layers, replaced)) {
-          await requireLayer(spaceRoot, doc, layer, shown);
+          await requireLayer(doc, layer, shown, hasGrant);
         }
       }
     } catch (error) {

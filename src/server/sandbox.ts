@@ -620,7 +620,8 @@ async function readCanvasPicture(
 ): Promise<{ read: SandboxReadResult; layers: string[] }> {
   const shown = formatRootedPath(target);
   try {
-    const allow = (layer: CanvasLayerRead) => requireLayer(spaceRoot, doc, layer, shown);
+    const granted = (key: string) => isCapabilityGranted(spaceRoot, doc.subject, key);
+    const allow = (layer: CanvasLayerRead) => requireLayer(doc, layer, shown, granted);
     const drawn = await drawCanvasFor(spaceRoot, shown, allow, pictures, replacements);
     if (!drawn) throw new SandboxRequestError(400, `"${shown}" isn't a canvas this version of Pragma can read`);
     return { read: { kind: "image", ...(await imageValue("image/png", drawn.data, shown)) }, layers: drawn.images };
@@ -636,18 +637,16 @@ async function readCanvasPicture(
  * key of the scope it sits in, which covers every image there, or by a
  * granted read that covers the image itself. */
 export async function requireLayer(
-  spaceRoot: string,
   doc: SandboxDocument,
   layer: CanvasLayerRead,
   canvas: string,
+  granted: (key: string) => boolean | Promise<boolean>,
 ): Promise<void> {
   const key = flowCapabilityKey({ type: "readLayers", path: layer.scope });
-  if (await isCapabilityGranted(spaceRoot, doc.subject, key)) return;
-  if (await isCapabilityGranted(spaceRoot, doc.subject, flowCapabilityKey({ type: "readFile", path: layer.path }))) {
-    return;
-  }
+  if (await granted(key)) return;
+  if (await granted(flowCapabilityKey({ type: "readFile", path: layer.path }))) return;
   const declared = findReadCapability(doc, parseRootedPath(layer.path));
-  if (declared && (await isCapabilityGranted(spaceRoot, doc.subject, declared.key))) return;
+  if (declared && (await granted(declared.key))) return;
   throw new SandboxRequestError(
     403,
     `${doc.label} hasn't been granted "${key}" for layer "${layer.name}" of "${canvas}"`,

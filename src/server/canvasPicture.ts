@@ -168,7 +168,17 @@ export async function findCanvas(
   absolute: string,
   replacements: readonly CanvasReplacement[] = [],
 ): Promise<FoundCanvas | undefined> {
-  const text = await readFile(absolute, "utf8");
+  return findCanvasInText(spaceRoot, canvasPath, await readFile(absolute, "utf8"), replacements);
+}
+
+/** Plan and version the exact text the caller checked for privacy.
+ * Reopening the file could draw a different revision. */
+export async function findCanvasInText(
+  spaceRoot: string,
+  canvasPath: string,
+  text: string,
+  replacements: readonly CanvasReplacement[] = [],
+): Promise<FoundCanvas | undefined> {
   const canvas = parseCanvasFile(text);
   if (!canvas) return undefined;
   const prepared = prepareCanvas(canvas, canvasPath, replacements);
@@ -243,8 +253,8 @@ export async function drawCanvasFor(
   replacements: readonly CanvasReplacement[] = [],
 ): Promise<{ data: Uint8Array; images: string[] } | undefined> {
   const { filePath, rootDir } = resolveHeldPath(spaceRoot, canvasPath, "read");
-  await readSpaceFile(spaceRoot, canvasPath);
-  const found = await findCanvas(spaceRoot, canvasPath, filePath, replacements);
+  const text = await readSpaceFile(spaceRoot, canvasPath);
+  const found = await findCanvasInText(spaceRoot, canvasPath, text, replacements);
   if (!found) return undefined;
   for (const layer of canvasLayerReads(spaceRoot, found)) await allow(layer);
   const data = await canvasPicture(found, rootDir, filePath, store);

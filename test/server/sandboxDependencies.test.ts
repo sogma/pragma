@@ -1,8 +1,10 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { beforeEach, describe, expect, it } from "vitest";
+import sharp from "sharp";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
 import { serializeTableFile } from "../../src/protocol/tableHtml.ts";
+import { grantStore } from "../../src/server/grantStore.ts";
 import { createSpaceApiRoutes, type SpaceApp } from "../../src/server/routes.ts";
 import { isolateConfig, tempSpace } from "../support/isolation.ts";
 
@@ -102,6 +104,55 @@ describe("a browser Flow's dependency checks", () => {
     expect(await picked.json()).toEqual([]);
     await grant("readLayers:space:art");
     expect(await problems("original", "replaced")).toEqual([]);
+  });
+
+  it("checks all layers with one grant lookup and honors revocation when rendering", async () => {
+    const graph = {
+      nodes: [
+        { id: "first", type: "loadCanvas", position, config: canvas },
+        { id: "second", type: "loadCanvas", position, config: canvas },
+        { id: "folder", type: "loadFolderImage", position, config: { folderPath: "art", imagePath: "art/face.png" } },
+        { id: "where", type: "text", position, config: { text: "sky.png" } },
+        { id: "image", type: "loadImage", position, config: {} },
+      ],
+      edges: [{ id: "path", source: "where", sourcePort: "text", target: "image", targetPort: "path" }],
+    };
+    writeFileSync(path.join(space, flow), serializeFlowFile({ version: "1.0", name: "Board", graph }));
+    mkdirSync(path.join(space, "art"));
+    mkdirSync(path.join(space, "frame"));
+    writeFileSync(path.join(space, "frame/AGENTS.md"), "---\npragma:\n---\n");
+    const png = await sharp({ create: { width: 4, height: 4, channels: 4, background: "red" } })
+      .png()
+      .toBuffer();
+    for (const file of ["art/face.png", "sky.png", "frame/border.png"]) writeFileSync(path.join(space, file), png);
+    writeFileSync(
+      path.join(space, canvas.canvasPath),
+      `<html data-format="canvas"><body><ol data-role="layers" data-width="4" data-height="4">
+        <li data-id="face" data-name="Portrait" data-src="art/face.png"></li>
+        <li data-id="sky" data-name="Sky" data-src="sky.png"></li>
+        <li data-id="border" data-name="Border" data-src="frame/border.png"></li>
+      </ol></body></html>`,
+    );
+    await grant("readFile:space:card.canvas.html");
+    await grant("readFile:space:art");
+    await grant("readFile:space:sky.png");
+    await grant("readLayers:space:frame");
+
+    const lookup = vi.spyOn(grantStore(), "get");
+    onTestFinished(() => lookup.mockRestore());
+    expect(await problems("first", "second")).toEqual([]);
+    expect(lookup).toHaveBeenCalledTimes(1);
+
+    const read = () => post("read", { targetPath: canvas.canvasPath });
+    expect((await read()).status).toBe(200);
+    expect((await post("revoke", { capabilityKey: "readFile:space:art" })).status).toBe(204);
+    const denied = await read();
+    expect(denied.status).toBe(403);
+    expect(await denied.text()).toContain("Portrait");
+
+    lookup.mockClear();
+    expect(await problems("first")).toEqual([{ nodeId: "first", message: expect.stringContaining("Portrait") }]);
+    expect(lookup).toHaveBeenCalledTimes(1);
   });
 
   it("rejects missing, scalar and mixed node id lists", async () => {

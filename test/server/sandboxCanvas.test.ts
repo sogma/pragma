@@ -1,12 +1,13 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import sharp from "sharp";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CanvasReplacement } from "../../src/protocol/api.ts";
 import { type CanvasLayer, newCanvasHtml, parseCanvasFile } from "../../src/protocol/canvasFile.ts";
 import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
 import type { FlowEdgeInstance, FlowNodeInstance } from "../../src/protocol/types.ts";
 import { createDiskCanvasPictureStore } from "../../src/server/canvasPictureStore.ts";
+import { checkSavedDependencies } from "../../src/server/flowDependencies.ts";
 import { grantCapability, grantedCapabilities, revokeCapability } from "../../src/server/grants.ts";
 import { createSpaceApiRoutes } from "../../src/server/routes.ts";
 import {
@@ -19,6 +20,11 @@ import {
 } from "../../src/server/sandbox.ts";
 import { isolateConfig, tempDir, tempSpace } from "../support/isolation.ts";
 import { giveSpaceLibraries } from "../support/libraries.ts";
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  return { ...actual, readFile: vi.fn(actual.readFile) };
+});
 
 // A Flow's read of a canvas: its flattened picture, which holds the pixels
 // of every image its layers draw, so each is allowed too, by its scope.
@@ -92,6 +98,30 @@ describe("a Flow's read of a canvas", () => {
   async function grant(flow: SandboxDocument, keys: string[]) {
     for (const key of keys) await grantCapability(space, flow.subject, key);
   }
+
+  it("reads a shared canvas once at preflight and draws the revision checked at execution", async () => {
+    const canvasPath = "art/poster.canvas.html";
+    await put(space, canvasPath, poster([SUN]));
+    const flow = await flowReading([LOAD_POSTER, node("card", "loadCanvas", { canvasPath })]);
+    await grant(flow, [CANVAS, "readLayers:space:art", "readLayers:space:"]);
+    const file = path.join(space, canvasPath);
+    const reads = () => vi.mocked(readFile).mock.calls.filter(([name]) => name === file).length;
+    const problems = await checkSavedDependencies(space, flow, ["load", "card"], new AbortController().signal);
+    expect(problems).toEqual([]);
+    expect(reads()).toBe(1);
+
+    await put(space, canvasPath, poster([SKY]));
+    const store = pictures();
+    const picture = await read(flow, store);
+    expect(reads()).toBe(2);
+    if (picture.kind !== "image") throw new Error(`read as ${picture.kind}`);
+    const pixels = await sharp(Buffer.from(picture.data, "base64")).raw().toBuffer();
+    expect([...pixels.subarray(0, 3)]).toEqual([0, 0, 255]);
+
+    await put(space, canvasPath, poster([SKY], [{ key: "visibility", values: ["private"] }]));
+    await expect(read(flow, store)).rejects.toThrow(/private/i);
+    expect(reads()).toBe(3);
+  });
 
   it("draws its picture only once each scope its layers sit in is granted, naming a layer refused", async () => {
     const flow = await flowReading([LOAD_POSTER]);
