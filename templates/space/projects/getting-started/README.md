@@ -28,7 +28,7 @@ A note embeds a canvas the way it embeds an image, and shows it as one picture:
 
 A Flow can draw the poster with some of its layers replaced. Open [[retitle-poster.flow.html|Retitle Poster]]: its Load Canvas node has a pin for each image and text layer, named after it. A wire into a pin replaces that layer for the run and never changes the canvas file. Here the New title text takes the place of "Morning light", and Generate Image paints the result again as a watercolor, saving it in `images/`. Choose a **Default image model** in Settings → AI Models, click **Run**, and allow it to read the canvas and use AI when asked. Rename a layer on the canvas and its pin takes the new name, its wire still in place.
 
-Try wiring a **Load Image** node to **Birds**. The layer's **Flow replacement** setting is **Fit**, so the entire image fits inside the 180 × 90 px frame. Choose **Fill** to crop it instead. The linked birds stay the same on the canvas.
+Select **Birds** on the canvas. **Fit** scales the birds to the 480 px canvas width, then Width and Height at 37.5% reduce them to 180 × 90 px. Click **Reset** and align them to the center to compare the **Scaling** options. **Crop** shows the birds at their original size, **Fit** keeps them all in view, **Fill** covers the canvas, and **Stretch** matches both canvas dimensions. Wire a **Load Image** node to **Birds** to apply those settings to another image.
 
 To read the poster's saved description, wire Load Canvas's `properties` output to **Get Field** and enter `description` as the field name. Changing the title layer for a run leaves that description intact.
 

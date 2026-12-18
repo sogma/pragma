@@ -195,7 +195,7 @@ type LayerChange = Partial<
     "name" | "src" | "x" | "y" | "width" | "height" | "rotation" | "opacity" | "blend" | "hidden" | "locked"
   >
 > &
-  Partial<Pick<CanvasImageLayer, "replacementFit" | "replacementAlign">> &
+  Partial<Pick<CanvasImageLayer, "replacementFit" | "replacementAlign" | "scaleX" | "scaleY" | "scaleCanvas">> &
   Partial<
     Pick<CanvasTextLayer, "text" | "font" | "fontFamily" | "size" | "lineHeight" | "tracking" | "color" | "align">
   > &
@@ -413,15 +413,6 @@ function carryFolds(from: readonly CanvasLayer[], to: readonly CanvasLayer[]): v
 function sameLayer(now: CanvasLayer, asked: CanvasLayer): boolean {
   const values = (layer: CanvasLayer) => JSON.stringify(layer, (name, value) => (name === "key" ? undefined : value));
   return values(now) === values(asked);
-}
-
-// `list` with every layer moved by `dx`, `dy`, in groups too.
-function shiftLayers(list: readonly CanvasLayer[], dx: number, dy: number): CanvasLayer[] {
-  return list.map((layer) => {
-    if (layer.kind === "group") return { ...layer, layers: shiftLayers(layer.layers, dx, dy) };
-    if (layer.kind === "adjustment") return layer;
-    return { ...layer, x: layer.x + dx, y: layer.y + dy };
-  });
 }
 
 /** The size `width` × `height` prints at, at `ppi`, in centimeters. */
@@ -907,7 +898,7 @@ export function createCanvasPane(
   function placeLayer(item: HTMLElement, layer: PlacedLayer, at: LayerPath, stack: number): void {
     if (!format) return;
     if (layer.kind !== "text") {
-      item.setAttribute("style", format.layerStyle(layer, stack));
+      item.setAttribute("style", format.layerStyle(imageDrawing(layer), stack));
       return;
     }
     item.setAttribute("style", format.textStyle(layer, stack, stageFamily(layer)));
@@ -931,13 +922,24 @@ export function createCanvasPane(
     img.alt = "";
     img.draggable = false;
     img.addEventListener("load", () => {
+      const fresh = !sizes.has(url);
       sizes.set(url, { width: img.naturalWidth, height: img.naturalHeight });
-      drawSelection();
+      if (fresh && !image.size && imageNodes().some(({ layer }) => layer.replacementFit && imageOf(layer) === image)) {
+        drawStage();
+        drawList();
+      } else drawSelection();
       drawSettings();
     });
-    img.src = url;
     held.push(img);
     return img;
+  }
+
+  function imageDrawing(layer: CanvasImageLayer): CanvasImageLayer {
+    return format?.imageDrawing(layer, canvasSize(), ownSize(layer)) ?? layer;
+  }
+
+  function placed(layer: PlacedLayer): PlacedLayer {
+    return isImage(layer) ? imageDrawing(layer) : layer;
   }
 
   // The size its image has of its own: an SVG's as the server reads it, since
@@ -947,11 +949,15 @@ export function createCanvasPane(
     return image && (image.size ?? sizes.get(stillOf(image)));
   }
 
-  // What Reset, and a new link, set a layer's size to: a vector image's own,
-  // which the layer always holds so the file draws it the same in a browser,
-  // or none, so a raster image follows its file.
-  function startingSize(image: CanvasLayerImage): Pick<CanvasImageLayer, "width" | "height"> {
-    return { width: image.size?.width, height: image.size?.height };
+  // A linked file can change dimensions without an edit to the canvas.
+  // Give standalone HTML the same source size the stage used on save.
+  function withSourceSizes(list: readonly CanvasLayer[]): CanvasLayer[] {
+    return list.map((layer) => {
+      if (layer.kind === "group") return { ...layer, layers: withSourceSizes(layer.layers) };
+      if (!isImage(layer) || !layer.replacementFit) return layer;
+      const size = ownSize(layer);
+      return size ? { ...layer, ...size } : layer;
+    });
   }
 
   // The pivot of a turned line follows its fractional layout height. The
@@ -972,8 +978,9 @@ export function createCanvasPane(
       const item = at && stageItems.get(pathKey(at));
       return item && textBox(item, layer.rotation);
     }
-    if (isImage(layer) && layer.width !== undefined && layer.height !== undefined) {
-      return { width: layer.width, height: layer.height };
+    if (isImage(layer)) {
+      const { width, height } = imageDrawing(layer);
+      if (width !== undefined && height !== undefined) return { width, height };
     }
     return ownSize(layer);
   }
@@ -1064,7 +1071,7 @@ export function createCanvasPane(
           stageItems.set(pathKey(at), text);
           return text;
         }
-        item.setAttribute("style", drawn.layerStyle(layer, stacks.get(layer) ?? 1));
+        item.setAttribute("style", drawn.layerStyle(imageDrawing(layer), stacks.get(layer) ?? 1));
         const image = imageOf(layer);
         if (image) {
           const url = stillOf(image);
@@ -1091,9 +1098,16 @@ export function createCanvasPane(
     drawSelection();
   }
 
-  // The element sized as the file's `<img>` is.
+  function showPicture(img: HTMLImageElement, layer: CanvasImageLayer, image: CanvasLayerImage): void {
+    if (!format) return;
+    const src = format.imageUrl(layer, stillOf(image));
+    if (src && img.getAttribute("src") !== src) img.setAttribute("src", src);
+  }
+
   function sized(img: HTMLImageElement, layer: CanvasImageLayer): HTMLImageElement {
-    const size = format?.imageSize(layer);
+    const image = imageOf(layer);
+    if (image) showPicture(img, layer, image);
+    const size = format?.imageSize(imageDrawing(layer));
     for (const side of ["width", "height"] as const) {
       if (size) img.setAttribute(side, size[side]);
       else img.removeAttribute(side);
@@ -1193,7 +1207,11 @@ export function createCanvasPane(
     if (!format || !parsed || !path || !canEdit() || layer?.kind !== "text") return;
     const next = replaceAt(layers, at, { ...layer, text, ...renamedFor(layer, text) });
     const fit = isInfinite() ? refit(next, true) : undefined;
-    const content = format.writeCanvas(parsed, { ...(fit?.size ?? canvasSize()), layers: fit?.layers ?? next }, path);
+    const content = format.writeCanvas(
+      parsed,
+      { ...(fit?.size ?? canvasSize()), layers: withSourceSizes(fit?.layers ?? next) },
+      path,
+    );
     const read = format.parseCanvasFile(content);
     if (read && read.readOnly === undefined) save(path, content);
   }
@@ -1278,7 +1296,7 @@ export function createCanvasPane(
     if (layer.hidden || layer.kind === "adjustment") return undefined;
     if (layer.kind !== "group") {
       const size = sizeOf(layer, where);
-      return size && DOMRect.fromRect(extent(layer, size));
+      return size && DOMRect.fromRect(extent(placed(layer), size));
     }
     const inner = layer.layers.flatMap((each, index) => boundsOf(each, [...where, index]) ?? []);
     if (!inner.length) return undefined;
@@ -1319,8 +1337,9 @@ export function createCanvasPane(
       const size = sizeOf(layer, selected);
       if (size) {
         const offset = offsetOf(layer, size);
-        rect = new DOMRect(layer.x + offset.x, layer.y + offset.y, size.width, size.height);
-        reach = DOMRect.fromRect(extent(layer, size));
+        const { x, y } = placed(layer);
+        rect = new DOMRect(x + offset.x, y + offset.y, size.width, size.height);
+        reach = DOMRect.fromRect(extent(placed(layer), size));
         if (dragging && preview) reachOver(reach);
       }
     } else if (shown && selected && layer?.kind === "group") reach = rect = boundsOf(layer, selected);
@@ -1365,9 +1384,10 @@ export function createCanvasPane(
     if (!size) return false;
     const rect = box.getBoundingClientRect();
     const offset = offsetOf(layer, size);
+    const position = placed(layer);
     const point = {
-      x: (event.clientX - rect.left) / view.zoom - layer.x - offset.x,
-      y: (event.clientY - rect.top) / view.zoom - layer.y - offset.y,
+      x: (event.clientX - rect.left) / view.zoom - position.x - offset.x,
+      y: (event.clientY - rect.top) / view.zoom - position.y - offset.y,
     };
     const { x, y } = rotatePoint(point, { x: size.width / 2, y: size.height / 2 }, -(layer.rotation ?? 0));
     return x >= 0 && y >= 0 && x < size.width && y < size.height;
@@ -1430,8 +1450,9 @@ export function createCanvasPane(
     let moving = false;
     const place = (next: typeof offset) => {
       const preview = { ...layer, ...next };
-      item.style.left = `${preview.x}px`;
-      item.style.top = `${preview.y}px`;
+      const { x, y } = placed(preview);
+      item.style.left = `${x}px`;
+      item.style.top = `${y}px`;
       drawSelection(preview);
     };
     const move = (moveEvent: PointerEvent) => {
@@ -1590,8 +1611,9 @@ export function createCanvasPane(
     const { layer, item, from, stack, at } = target;
     const rect = box.getBoundingClientRect();
     const offset = offsetOf(layer, from);
-    const x = rect.left + (layer.x + from.width / 2 + offset.x) * view.zoom;
-    const y = rect.top + (layer.y + from.height / 2 + offset.y) * view.zoom;
+    const position = placed(layer);
+    const x = rect.left + (position.x + from.width / 2 + offset.x) * view.zoom;
+    const y = rect.top + (position.y + from.height / 2 + offset.y) * view.zoom;
     const angle = (e: PointerEvent) => Math.atan2(e.clientY - y, e.clientX - x);
     const start = angle(event);
     let rotation = layer.rotation ?? 0;
@@ -1631,21 +1653,38 @@ export function createCanvasPane(
     const { at, item, from, stack } = target;
     const img = item.querySelector("img");
     const resize = resizeFrom(target, corner);
-    let next = { x: layer.x, y: layer.y, width: from.width, height: from.height };
+    const before = imageDrawing(layer);
+    let next: LayerChange | undefined;
     followHandle(
       event,
       (by, moveEvent) => {
         const grow = resize.grow(by);
         const width = layerSide(moveEvent.shiftKey ? grow.width : from.width * grow.scale);
         const height = layerSide(moveEvent.shiftKey ? grow.height : from.height * grow.scale);
-        next = { ...resize.position({ width, height }), width, height };
+        const ratio = Math.min(Math.max(0, grow.scale), MAX_LAYER_SIDE / Math.max(from.width, from.height));
+        const adjusted = layer.replacementFit
+          ? percentages(
+              (layer.scaleX ?? 100) * (moveEvent.shiftKey ? width / from.width : ratio),
+              (layer.scaleY ?? 100) * (moveEvent.shiftKey ? height / from.height : ratio),
+            )
+          : { width, height };
+        const after = imageDrawing({ ...layer, ...adjusted });
+        const position = resize.position({ width: after.width ?? width, height: after.height ?? height });
+        next =
+          after.width === from.width && after.height === from.height
+            ? undefined
+            : {
+                ...adjusted,
+                x: position.x + before.x - after.x,
+                y: position.y + before.y - after.y,
+              };
         const preview = { ...layer, ...next };
         placeLayer(item, preview, at, stack);
         if (img) sized(img, preview);
         drawSelection(preview);
       },
       (keep) => {
-        if (keep && (next.width !== from.width || next.height !== from.height)) changeLater(at, layer, next);
+        if (keep && next) changeLater(at, layer, next);
         else drawStage();
       },
     );
@@ -1817,7 +1856,7 @@ export function createCanvasPane(
     const fit = (infinite ?? isInfinite()) ? refit(next) : undefined;
     const content = format.writeCanvas(
       parsed,
-      { ...(fit?.size ?? size), ppi, infinite, layers: fit?.layers ?? next },
+      { ...(fit?.size ?? size), ppi, infinite, layers: withSourceSizes(fit?.layers ?? next) },
       path,
     );
     const read = format.parseCanvasFile(content);
@@ -1950,6 +1989,27 @@ export function createCanvasPane(
     if (step) restore(step);
   }
 
+  // Fixed resizing already moves aligned images with their canvas anchor.
+  // Freeze that anchor while fitting infinite bounds, then express the
+  // offsets against the new canvas when returning to Fixed.
+  function shiftLayers(list: readonly CanvasLayer[], dx: number, dy: number, refitting = false): CanvasLayer[] {
+    const canvas = canvasSize();
+    return list.map((layer) => {
+      if (layer.kind === "group") return { ...layer, layers: shiftLayers(layer.layers, dx, dy, refitting) };
+      if (layer.kind === "adjustment") return layer;
+      if (!isImage(layer) || !layer.replacementFit) return { ...layer, x: layer.x + dx, y: layer.y + dy };
+      if (refitting) return { ...layer, x: layer.x + dx, y: layer.y + dy, scaleCanvas: layer.scaleCanvas ?? canvas };
+      if (!layer.scaleCanvas || !format) return layer;
+      const [ax, ay] = format.REPLACEMENT_ANCHORS[layer.replacementAlign ?? "center"];
+      return {
+        ...layer,
+        x: layer.x + Math.floor((layer.scaleCanvas.width - canvas.width) * ax),
+        y: layer.y + Math.floor((layer.scaleCanvas.height - canvas.height) * ay),
+        scaleCanvas: undefined,
+      };
+    });
+  }
+
   // An infinite canvas's size is the bounds of what its layers draw, every
   // layer moved so they start at 0, 0 (docs/protocol.md's "Canvas storage").
   // Text is measured as the stage sets it, so the stage draws `next` first,
@@ -1974,7 +2034,7 @@ export function createCanvasPane(
         }
         const size = sizeOf(layer, at);
         if (!size) unknown = true;
-        else if (size.width > 0 && size.height > 0) rects.push(DOMRect.fromRect(extent(layer, size)));
+        else if (size.width > 0 && size.height > 0) rects.push(DOMRect.fromRect(extent(placed(layer), size)));
       });
     };
     walk(next, []);
@@ -1984,7 +2044,7 @@ export function createCanvasPane(
     const width = Math.ceil(Math.max(...rects.map((rect) => rect.right))) - left;
     const height = Math.ceil(Math.max(...rects.map((rect) => rect.bottom))) - top;
     return {
-      layers: shiftLayers(next, -left, -top),
+      layers: shiftLayers(next, -left, -top, true),
       size: { width: Math.min(MAX_CANVAS_SIDE, width), height: Math.min(MAX_CANVAS_SIDE, height) },
       shift: { x: -left, y: -top },
       capped: width > MAX_CANVAS_SIDE || height > MAX_CANVAS_SIDE,
@@ -2147,9 +2207,11 @@ export function createCanvasPane(
     const layer: CanvasImageLayer = {
       name: stripExtension(basenameOf(target)),
       src: linked.src,
-      x: Math.floor((canvas.width - size.width) / 2),
-      y: Math.floor((canvas.height - size.height) / 2),
-      ...(linked.image.size ? linked.image.size : {}),
+      x: 0,
+      y: 0,
+      replacementFit: "crop",
+      scaleCanvas: isInfinite() ? canvas : undefined,
+      ...size,
       opacity: 1,
     };
     const at = selected && selectedLayer() ? selected : [0];
@@ -2161,7 +2223,7 @@ export function createCanvasPane(
     const asked = layerAtPath(layers, at);
     const linked = await linkTo(target);
     if (!linked || !isImage(asked)) return;
-    const size = asked.replacementFit ? await measure(linked.image) : startingSize(linked.image);
+    const size = asked.replacementFit || asked.width === undefined ? await measure(linked.image) : {};
     if (size) changeLater(at, asked, { src: linked.src, ...size });
   }
 
@@ -2627,15 +2689,16 @@ export function createCanvasPane(
     const picture = el("img");
     picture.alt = "";
     picture.draggable = false;
-    picture.src = stillOf(image);
+    showPicture(picture, layer, image);
     const { width, height } = canvasSize();
     const place = (drawn: Size) => {
       if (!width || !height) return;
       const percent = (part: number, whole: number) => `${(part / whole) * 100}%`;
       picture.classList.add("placed");
       const offset = offsetOf(layer, drawn);
-      picture.style.left = percent(layer.x + offset.x, width);
-      picture.style.top = percent(layer.y + offset.y, height);
+      const { x, y } = imageDrawing(layer);
+      picture.style.left = percent(x + offset.x, width);
+      picture.style.top = percent(y + offset.y, height);
       picture.style.width = percent(drawn.width, width);
       picture.style.height = percent(drawn.height, height);
     };
@@ -2973,19 +3036,33 @@ export function createCanvasPane(
     return row;
   }
 
-  // X, Y, W and H in one row, labeled inside their boxes as a text layer's
-  // are; W and H keep their proportion while the lock holds. Then Reset,
-  // which draws the layer at its image's own size again. The settings are
-  // built anew on each edit, so Enter hands focus to the new box.
+  function percentages(x: number, y: number) {
+    const percent = (n: number) => {
+      const rounded = Math.max(0.001, Number(n.toFixed(3)));
+      return rounded === 100 ? undefined : rounded;
+    };
+    return { scaleX: percent(x), scaleY: percent(y) };
+  }
+
+  // Width and height follow scaling. Preserve fractional percentages
+  // across changes of canvas size and round only the drawn rectangle.
   function placeFields(at: LayerPath, layer: CanvasImageLayer): HTMLElement[] {
     const size = sizeOf(layer, at);
+    const native = ownSize(layer);
+    const drawn = imageDrawing(layer);
+    const base = layer.replacementFit ? imageDrawing({ ...layer, scaleX: undefined, scaleY: undefined }) : native;
     const disabled = !canEditLayer(at);
-    const number = (label: string, letter: string, min: number, max: number, set: (next: number) => LayerChange) => {
+    const number = (
+      label: string,
+      letter: string,
+      value: number | undefined,
+      range: Pick<NumberBoxOptions, "min" | "max" | "unit" | "decimals">,
+      set: (next: number) => LayerChange,
+    ) => {
       const box = createNumberBox({
         label,
         mark: { letter },
-        min,
-        max,
+        ...range,
         step: 1,
         preview: (next) => drawStage(replaceAt(layers, at, { ...layer, ...set(next) })),
         change(next) {
@@ -2996,27 +3073,34 @@ export function createCanvasPane(
         },
         cancel: () => drawStage(),
       });
-      return box;
-    };
-    const whole = [-Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER] as const;
-    const x = number("X", "X", ...whole, (next) => ({ x: next }));
-    const y = number("Y", "Y", ...whole, (next) => ({ y: next }));
-    const resize = (width: number, height: number) => ({ width: layerSide(width), height: layerSide(height) });
-    const width = number("Layer width", "W", 1, MAX_LAYER_SIDE, (next) =>
-      size ? resize(next, layerLock ? (next * size.height) / size.width : size.height) : {},
-    );
-    const height = number("Layer height", "H", 1, MAX_LAYER_SIDE, (next) =>
-      size ? resize(layerLock ? (next * size.width) / size.height : size.width, next) : {},
-    );
-    for (const [box, value, off] of [
-      [x, layer.x, disabled],
-      [y, layer.y, disabled],
-      [width, size?.width, disabled || !size],
-      [height, size?.height, disabled || !size],
-    ] as const) {
       box.show(value);
-      box.setDisabled(off);
-    }
+      box.setDisabled(disabled || value === undefined);
+      return box.element;
+    };
+    const whole = { min: -Number.MAX_SAFE_INTEGER, max: Number.MAX_SAFE_INTEGER };
+    const x = number("X", "X", drawn.x, whole, (x) => ({ x: layer.x + x - drawn.x }));
+    const y = number("Y", "Y", drawn.y, whole, (y) => ({ y: layer.y + y - drawn.y }));
+    const dimension = (side: "width" | "height", letter: string) => {
+      const basis = base?.[side];
+      const percent = layer.replacementFit
+        ? ((side === "width" ? layer.scaleX : layer.scaleY) ?? 100)
+        : size && basis
+          ? Number(((100 * size[side]) / basis).toFixed(3))
+          : undefined;
+      const range = { min: 0.001, max: (100 * MAX_LAYER_SIDE) / (basis || 1), unit: "%", decimals: 3 };
+      return number(`Layer ${side}`, letter, percent, range, (next) => {
+        if (!size || !basis || !percent) return {};
+        const ratio = Math.min(next / percent, MAX_LAYER_SIDE / Math.max(size.width, size.height));
+        if (layer.replacementFit) {
+          const w = layer.scaleX ?? 100;
+          const h = layer.scaleY ?? 100;
+          if (layerLock) return percentages(w * ratio, h * ratio);
+          return side === "width" ? percentages(next, h) : percentages(w, next);
+        }
+        if (!layerLock) return { ...size, [side]: layerSide((next * basis) / 100) };
+        return { width: layerSide(ratio * size.width), height: layerSide(ratio * size.height) };
+      });
+    };
     const lockButton = iconButton("canvas-lock", "Lock the ratio");
     const glyph = el("span", "canvas-lock-glyph");
     glyph.style.setProperty("--glyph", layerLock ? "var(--icon-link)" : "var(--icon-unlink)");
@@ -3028,51 +3112,66 @@ export function createCanvasPane(
       drawSettings();
     });
     const row = el("div", "canvas-place-fields");
-    row.append(x.element, y.element, width.element, lockButton, height.element);
-    const image = imageOf(layer);
-    const own = layer.replacementFit ? ownSize(layer) : image && startingSize(image);
+    row.append(x, y, dimension("width", "W"), lockButton, dimension("height", "H"));
     const reset = el("button", "btn canvas-size-reset", "Reset");
     reset.type = "button";
-    reset.dataset.tooltip = "Draw it at its image's own size";
-    reset.disabled = !own || disabled || (layer.width === own.width && layer.height === own.height);
-    reset.addEventListener("click", () => own && changeLayer(at, own));
+    reset.dataset.tooltip = "Reset width and height to 100%";
+    reset.disabled =
+      !base ||
+      disabled ||
+      (layer.replacementFit
+        ? !layer.scaleX && !layer.scaleY
+        : size?.width === base.width && size?.height === base.height);
+    reset.addEventListener("click", () => {
+      if (layer.replacementFit) changeLayer(at, percentages(100, 100));
+      else if (native) changeLayer(at, native);
+    });
     return [row, reset];
   }
 
-  function replacementFields(at: LayerPath, layer: CanvasImageLayer, format: CanvasFormat): HTMLElement {
-    const section = el("div", "canvas-replacement");
-    const size = sizeOf(layer);
+  function imageFitting(at: LayerPath, layer: CanvasImageLayer, format: CanvasFormat): HTMLElement {
+    const section = el("div", "canvas-image-fitting");
+    const size =
+      ownSize(layer) ?? (layer.width && layer.height ? { width: layer.width, height: layer.height } : undefined);
+    const alignToCanvas = (fit: ReplacementFit, align?: ReplacementAlign) => {
+      if (!size) return;
+      const manual =
+        !layer.replacementFit && layer.width && layer.height
+          ? percentages((layer.width * 100) / size.width, (layer.height * 100) / size.height)
+          : {};
+      changeLater(at, layer, {
+        ...size,
+        ...manual,
+        x: 0,
+        y: 0,
+        replacementFit: fit,
+        replacementAlign: align === "center" || fit === "stretch" ? undefined : align,
+        scaleCanvas: isInfinite() ? canvasSize() : undefined,
+      });
+    };
     const button = pickerButton();
     button.disabled = !canEditLayer(at) || !size;
-    button.dataset.tooltip = "How Load Canvas draws a wired image in this layer";
-    const choices = ["original", ...format.REPLACEMENT_FITS].map((value) => ({
+    button.dataset.tooltip = "How the image scales to the canvas before Width and Height apply";
+    const choices = format.REPLACEMENT_FITS.map((value) => ({
       value,
       label: value[0].toUpperCase() + value.slice(1),
     }));
     const picker = wireChoicePicker(button, choices, {
-      role: "Replacement fitting",
+      role: "Scaling",
       contextMenu: deps.contextMenu,
       pick(value) {
-        if (!size) return;
-        // A Flow never opens the replaced file. Record the frame even if
-        // the editor learned its size from the linked image.
-        const fit = value === "original" ? undefined : (value as ReplacementFit);
-        changeLater(at, layer, {
-          ...(fit ? size : {}),
-          replacementFit: fit,
-          replacementAlign: fit && fit !== "stretch" ? layer.replacementAlign : undefined,
-        });
-        const current = settingsBody.querySelector<HTMLElement>(".canvas-replacement");
+        alignToCanvas(value as ReplacementFit, layer.replacementAlign);
+        const current = settingsBody.querySelector<HTMLElement>(".canvas-image-fitting");
         current?.querySelector<HTMLButtonElement>(".picker")?.focus({ preventScroll: true });
         current?.scrollIntoView?.({ block: "nearest" });
       },
     });
-    picker.show(layer.replacementFit ?? "original");
-    section.append(el("span", "canvas-replacement-heading", "Flow replacement"), field("Fitting", button));
-    if (!layer.replacementFit || layer.replacementFit === "stretch") return section;
+    picker.show(layer.replacementFit ?? format.DEFAULT_IMAGE_FIT);
+    section.append(el("span", "canvas-image-fitting-heading", "Scaling"), button);
+    if (layer.replacementFit === "stretch") return section;
     const grid = el("div", "canvas-anchor");
     grid.setAttribute("role", "group");
-    grid.setAttribute("aria-label", "Replacement alignment");
+    grid.setAttribute("aria-label", "Image alignment");
     for (const align of Object.keys(format.REPLACEMENT_ANCHORS) as ReplacementAlign[]) {
       const cell = el("button", "canvas-anchor-cell");
       cell.type = "button";
@@ -3082,7 +3181,7 @@ export function createCanvasPane(
       cell.dataset.tooltip = label;
       cell.setAttribute("aria-pressed", String(align === (layer.replacementAlign ?? "center")));
       cell.addEventListener("click", () => {
-        changeLayer(at, { replacementAlign: align === "center" ? undefined : align });
+        alignToCanvas(layer.replacementFit ?? format.DEFAULT_IMAGE_FIT, align);
         settingsBody
           .querySelector<HTMLButtonElement>('.canvas-anchor-cell[aria-pressed="true"]')
           ?.focus({ preventScroll: true });
@@ -4003,7 +4102,7 @@ export function createCanvasPane(
       return;
     }
     if (!format) return;
-    const replacement = replacementFields(at, layer, format);
+    const fitting = imageFitting(at, layer, format);
     const image = imageOf(layer);
     if (!image) {
       const warning = el("div", "inline-warning", `${layer.src} isn't in the space. The canvas draws without it.`);
@@ -4014,7 +4113,7 @@ export function createCanvasPane(
         if (!path) return;
         deps.pickImage(button, "Choose the image to link", dirnameOf(path), (target) => void relink(at, target));
       });
-      settingsBody.replaceChildren(warning, button, replacement);
+      settingsBody.replaceChildren(warning, button, fitting);
       return;
     }
     const linked = el("button", "canvas-linked");
@@ -4027,7 +4126,7 @@ export function createCanvasPane(
       ...placeFields(at, layer),
       field("Rotation", rotation.element),
       field("Linked", linked),
-      replacement,
+      fitting,
     );
   }
 
@@ -4120,7 +4219,7 @@ export function createCanvasPane(
     const sized = isPlaced(layer) && size && size.width > 0 && size.height > 0;
     const selection = layer && {
       name: layer.name,
-      ...(sized ? { box: extent(layer, size) } : {}),
+      ...(sized ? { box: extent(placed(layer), size) } : {}),
     };
     void openCanvasSizeDialog(dialogsOver(deps.dialog(), group.element), {
       sources: sizeSources,

@@ -34,7 +34,7 @@ const near = (got: number[], want: number[]) => {
   for (const [at, value] of got.entries()) expect(Math.abs(value - want[at])).toBeLessThanOrEqual(2);
 };
 
-describe("a replacement image's frame", () => {
+describe("scaling an image to the canvas", () => {
   const red = [255, 0, 0, 255];
   const green = [0, 255, 0, 255];
   const blue = [0, 0, 255, 255];
@@ -51,7 +51,7 @@ describe("a replacement image's frame", () => {
   };
 
   for (const kind of ["raster", "vector"]) {
-    it(`fills, fits and stretches a ${kind} image inside the frame`, async () => {
+    it(`fills, fits and stretches a ${kind} image before clipping to the canvas`, async () => {
       const svg =
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 6"><rect width="6" height="6" fill="red"/><rect x="6" width="6" height="6" fill="lime"/><rect x="12" width="6" height="6" fill="blue"/></svg>';
       const image =
@@ -59,7 +59,7 @@ describe("a replacement image's frame", () => {
           ? { width: 18, height: 6, picture: { mediaType: "image/svg+xml" as const, data: Buffer.from(svg) } }
           : { picture: { mediaType: "image/png" as const, data: await sharp(Buffer.from(svg)).png().toBuffer() } };
       const fill = await draw(image, "fill");
-      expect([fill(0, 3), fill(1, 3), fill(6, 3), fill(7, 3)]).toEqual([clear, green, green, clear]);
+      expect([fill(0, 3), fill(1, 3), fill(6, 3), fill(7, 3)]).toEqual([red, green, green, blue]);
       const right = await draw(image, "fill", { frame: { ...frame, fit: "fill", anchor: [1, 0] } });
       expect([right(1, 3), right(6, 3)]).toEqual([blue, blue]);
       const fitted = await draw(image, "fit");
@@ -71,20 +71,27 @@ describe("a replacement image's frame", () => {
     });
   }
 
-  it("tiles at native size, preserving the pattern through a clipped edge and a partial final tile", async () => {
+  it("crops at native size, leaving space around a smaller image and clipping a larger one", async () => {
     const data = await sharp(Buffer.from([...red, ...blue, ...green, ...clear]), {
       raw: { width: 2, height: 2, channels: 4 },
     })
       .png()
       .toBuffer();
     const image = { picture: { mediaType: "image/png" as const, data } };
-    const at = await draw(image, "tile", { x: -1, frame: { width: 7, height: 5, fit: "tile", anchor: [1, 1] } });
-    expect([at(0, 1), at(0, 2), at(1, 2), at(4, 4), at(5, 4), at(6, 4)]).toEqual([green, red, blue, red, blue, clear]);
-    const crop = await draw(image, "tile", { frame: { width: 1, height: 1, fit: "tile", anchor: [1, 0] } });
+    const at = await draw(image, "crop");
+    expect([at(2, 3), at(3, 3), at(4, 3), at(3, 4), at(4, 4), at(5, 4)]).toEqual([
+      clear,
+      red,
+      blue,
+      green,
+      clear,
+      clear,
+    ]);
+    const crop = await draw(image, "crop", { frame: { width: 1, height: 1, fit: "crop", anchor: [1, 0] } });
     expect([crop(1, 1), crop(2, 1)]).toEqual([blue, clear]);
   });
 
-  it("fits after orientation and turns around the frame center including the transparent margin", async () => {
+  it("fits after orientation and turns around the center of the drawn image", async () => {
     const data = await sharp(await solid("#ff0000", 6, 3))
       .withMetadata({ orientation: 6 })
       .png()
@@ -93,7 +100,7 @@ describe("a replacement image's frame", () => {
       frame: { ...frame, fit: "fit", anchor: [0, 0] },
       rotation: 90,
     });
-    expect([at(1, 1), at(6, 3), at(6, 4), at(6, 6)]).toEqual([red, red, clear, clear]);
+    expect([at(1, 1), at(1, 3), at(4, 4), at(6, 6)]).toEqual([clear, red, red, clear]);
   });
 });
 

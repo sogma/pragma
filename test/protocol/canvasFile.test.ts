@@ -11,6 +11,7 @@ import {
   fileFontFamily,
   glowParts,
   groupStyle,
+  imageDrawing,
   isIsolated,
   type LayerAdjustment,
   layerStyle,
@@ -520,23 +521,67 @@ describe("groups and blend modes", () => {
 });
 
 describe("a layer's size", () => {
-  it("round trips replacement choices without changing the linked image's rendering", () => {
-    const sized = { ...BOTTLE, width: 120, height: 60 };
-    const original = made([sized]);
-    const layer = { ...sized, replacementFit: "fill", replacementAlign: "bottom-right" } as const;
-    const canvas = made([layer]);
-    expect(canvas.readOnly).toBeUndefined();
-    expect(canvas.layers[0]).toMatchObject(layer);
-    expect(canvas.html.replace(' data-replacement-fit="fill" data-replacement-align="bottom-right"', "")).toBe(
-      original.html,
-    );
-    const edit = { ...layer, key: 0, replacementFit: "fit", replacementAlign: "left" } as const;
-    const changed = parseCanvasFile(writeCanvas(canvas, { ...canvas, layers: [edit] }, PATH)) as ParsedCanvas;
-    expect(changed.layers).toEqual([edit]);
-    expect(writeCanvas(changed, { ...changed, layers: [{ ...sized, key: 0 }] }, PATH)).toBe(original.html);
+  it("scales against the canvas and applies manual percentages afterwards", () => {
+    const canvas = { width: 1920, height: 1080 };
+    const source = { ...BEACH, width: 800, height: 600 };
+    const draw = (replacementFit: "crop" | "fit" | "fill" | "stretch") =>
+      imageDrawing({ ...source, replacementFit }, canvas);
+    expect(draw("crop")).toMatchObject({ x: 560, y: 240, width: 800, height: 600 });
+    expect(draw("fit")).toMatchObject({ x: 240, y: 0, width: 1440, height: 1080 });
+    expect(draw("fill")).toMatchObject({ x: 0, y: -180, width: 1920, height: 1440 });
+    expect(draw("stretch")).toMatchObject({ x: 0, y: 0, width: 1920, height: 1080 });
+    const layer = { ...source, replacementFit: "fit", scaleX: 50, scaleY: 25, x: 10, y: -5 } as const;
+    expect(imageDrawing(layer, canvas)).toMatchObject({ x: 610, y: 400, width: 720, height: 270 });
+    expect(imageDrawing(layer, { width: 600, height: 600 })).toMatchObject({ x: 160, y: 238, width: 300, height: 113 });
   });
 
-  it("requires a known replacement mode, alignment and a frame for fitted images", () => {
+  it("writes the drawn size and anchor to HTML and keeps the source dimensions on resize", () => {
+    const layer = {
+      ...BEACH,
+      width: 120,
+      height: 60,
+      replacementFit: "fill",
+      replacementAlign: "bottom-right",
+    } as const;
+    const canvas = made([layer], { width: 100, height: 100 });
+    expect(canvas.readOnly).toBeUndefined();
+    expect(canvas.layers[0]).toMatchObject(layer);
+    expect(canvas.html).toContain(
+      'style="left: -100px; top: 0px; z-index: 1"><img src="generated/beach-04.png" alt="" width="200" height="100">',
+    );
+    const edit = { ...layer, key: 0, replacementFit: "fit", replacementAlign: "left", scaleX: 50, scaleY: 50 } as const;
+    const changed = parseCanvasFile(
+      writeCanvas(canvas, { ...canvas, width: 160, layers: [edit] }, PATH),
+    ) as ParsedCanvas;
+    expect(changed.layers).toEqual([edit]);
+    expect(changed.html).toContain(
+      'style="left: 0px; top: 30px; z-index: 1"><img src="generated/beach-04.png" alt="" width="80" height="40">',
+    );
+    const resized = writeCanvas(changed, { ...changed, width: 200 }, PATH);
+    expect(resized).toContain('alt="" width="100" height="50"');
+  });
+
+  it("keeps SVG stretching when inlining a download", () => {
+    const canvas = made([{ ...BEACH, src: "art.svg", width: 80, height: 80, replacementFit: "stretch" }]);
+    expect(canvas.html).toContain('src="art.svg#svgView(preserveAspectRatio(none))"');
+    const download = withInlinedFiles(canvas, PATH, () => "data:image/svg+xml;base64,BBBB");
+    expect(download).toContain(
+      'src="data:image/svg+xml;base64,BBBB#svgView(preserveAspectRatio(none))" alt="" width="900" height="1200"',
+    );
+  });
+
+  it("removes discarded scaling choices on save", () => {
+    const canvas = made([{ ...BOTTLE, width: 30, height: 90 }]);
+    for (const discarded of ["tile", "original"]) {
+      const html = canvas.html.replace('data-name="Bottle"', `data-name="Bottle" data-replacement-fit="${discarded}"`);
+      const read = parseCanvasFile(html) as ParsedCanvas;
+      expect(read.readOnly).toBeUndefined();
+      expect(read.layers).toEqual(canvas.layers);
+      expect(writeCanvas(read, read, PATH)).toBe(canvas.html);
+    }
+  });
+
+  it("requires a known scaling mode, alignment and source dimensions for scaling", () => {
     const html = made([BOTTLE]).html;
     const read = (attributes: string) =>
       parseCanvasFile(html.replace('data-name="Bottle"', `data-name="Bottle" ${attributes}`));
@@ -546,6 +591,10 @@ describe("a layer's size", () => {
     expect(read('data-replacement-fit="cover"')?.readOnly).toContain("data-replacement-fit");
     expect(read('data-replacement-align="middle"')?.readOnly).toContain("data-replacement-align");
     expect(read('data-replacement-fit="fit"')?.readOnly).toContain("data-width and data-height");
+    expect(read('data-scale-x="0"')?.readOnly).toContain("data-scale-x");
+    expect(read('data-scale-y="NaN"')?.readOnly).toContain("data-scale-y");
+    expect(read('data-scale-canvas="1 0"')?.readOnly).toContain("data-scale-canvas");
+    expect(read('data-replacement-fit="crop"')?.readOnly).toContain("data-width and data-height");
   });
 
   it("reads data-width and data-height, and opens read-only for one without the other or a size not above 0", () => {

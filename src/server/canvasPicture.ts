@@ -201,6 +201,7 @@ export async function findCanvasInText(
   if (layers.some(({ layer }) => layer.rotation) || texts.some(({ layer }) => layer.rotation)) {
     digest.update("\0rotation:1");
   }
+  if (layers.some(({ layer }) => layer.width !== undefined)) digest.update("\0canvas-scaling:1");
   if (all.some((layer) => layer.kind === "adjustment" && layer.filter === "curves")) {
     digest.update("\0curves:1");
   }

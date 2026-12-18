@@ -2,7 +2,7 @@
 // (imageProcessor.ts). sharp loads on first use, not at start, so a platform
 // it has no build for still starts: each call rejects, and its caller sends
 // the picture as it is.
-import { rotatePoint } from "../protocol/canvasTransform.ts";
+import { rotatePoint, scaledImage } from "../protocol/canvasTransform.ts";
 import type { RegionBox } from "../protocol/pictureRegions.ts";
 import { readSvgRoot, svgAtSize } from "../protocol/svgSize.ts";
 import type { InlineImageMediaType, RasterImageMediaType } from "../protocol/types.ts";
@@ -23,7 +23,6 @@ import type {
   InlinePicture,
   NamedBox,
   Picture,
-  StackImage,
   StackLayer,
   StackTextSetting,
   VectorPicture,
@@ -43,7 +42,7 @@ interface Source {
   box: Rect;
   content: Raster | VectorPicture | TextOutlines;
   turn?: Turn;
-  frame?: StackImage["frame"];
+  native?: { width: number; height: number };
 }
 
 function outline(layer: StackTextSetting, preview = false) {
@@ -106,37 +105,19 @@ export function createSharpImageProcessor(): ImageProcessor {
       return { box, content, turn };
     }
     const content = layer.picture.mediaType === "image/svg+xml" ? layer.picture : await open(layer.picture);
-    const width = layer.width ?? ("width" in content ? content.width : 0);
-    const height = layer.height ?? ("height" in content ? content.height : 0);
-    const { frame } = layer;
-    const turn = rotation
-      ? layerTurn(layer, frame?.width ?? width, frame?.height ?? height, rotation, true)
-      : undefined;
-    return { box: { left: x, top: y, right: x + width, bottom: y + height }, content, turn, frame };
+    const native = {
+      width: layer.width ?? ("width" in content ? content.width : 0),
+      height: layer.height ?? ("height" in content ? content.height : 0),
+    };
+    const drawn = layer.frame ? scaledImage(native, layer.frame) : { ...native, x: 0, y: 0 };
+    const left = x + drawn.x;
+    const top = y + drawn.y;
+    const box = { left, top, right: left + drawn.width, bottom: top + drawn.height };
+    const turn = rotation ? layerTurn({ x: left, y: top }, drawn.width, drawn.height, rotation, true) : undefined;
+    return { box, content, turn, native: layer.frame && "mediaType" in content ? native : undefined };
   };
 
-  const draw = async ({ box, content, turn, frame }: Source, within: Rect): Promise<Placed | undefined> => {
-    if (frame && !("svg" in content)) {
-      const { left, top } = box;
-      const area = clip({ left, top, right: left + frame.width, bottom: top + frame.height }, within);
-      if (!area) return undefined;
-      const native = { width: box.right - left, height: box.bottom - top };
-      const fitted = fitBox(box, frame);
-      if (frame.fit === "tile") {
-        const raster = "mediaType" in content ? await openVector(content, native) : content;
-        return tile(raster, fitted, area);
-      }
-      if ("mediaType" in content) {
-        const visible = clip(fitted, area);
-        if (!visible) return undefined;
-        const scaleX = (fitted.right - fitted.left) / native.width;
-        const scaleY = (fitted.bottom - fitted.top) / native.height;
-        const transform = `translate(${fitted.left} ${fitted.top}) scale(${scaleX} ${scaleY})`;
-        const svg = transformedVector(content, box, transform, visible);
-        return draw({ box: visible, content: { mediaType: "image/svg+xml", data: Buffer.from(svg) } }, area);
-      }
-      return draw({ box: fitted, content }, area);
-    }
+  const draw = async ({ box, content, turn, native }: Source, within: Rect): Promise<Placed | undefined> => {
     const area = clip(turn ? turnedBounds(box, turn) : box, within);
     if (!area) return undefined;
     const width = box.right - box.left;
@@ -168,10 +149,13 @@ export function createSharpImageProcessor(): ImageProcessor {
     const left = area.left - box.left;
     const top = area.top - box.top;
     let svg: string;
-    if (turn) {
-      const { angle, center, offset } = turn;
-      const transform = `translate(${offset.x} ${offset.y}) rotate(${angle} ${center.x} ${center.y}) translate(${box.left} ${box.top})`;
-      svg = transformedVector(content, box, transform, area);
+    if (turn || native) {
+      const rotation = turn
+        ? `translate(${turn.offset.x} ${turn.offset.y}) rotate(${turn.angle} ${turn.center.x} ${turn.center.y}) `
+        : "";
+      const scale = native ? ` scale(${width / native.width} ${height / native.height})` : "";
+      const transform = `${rotation}translate(${box.left} ${box.top})${scale}`;
+      svg = transformedVector(content, native ?? { width, height }, transform, area);
     } else if ("mediaType" in content) {
       const { image } = await openVector(content, { width, height });
       return { x: area.left, y: area.top, pixels: await extract(image, { left, top, ...window }) };
@@ -244,9 +228,9 @@ export function createSharpImageProcessor(): ImageProcessor {
         const { turn } = source;
         const { opacity, blend, changes } = layer;
         let effects = layer.kind === "text" ? outlinedApart(layer.effects) : layer.effects;
-        // Clip a replacement to the unturned frame. Stroke and spread use
-        // a square aligned with the layer, and colors change before the turn.
-        if (turn && (source.frame || changes || effects?.stroke || effects?.innerGlow || effects?.outerGlow)) {
+        // Stroke and spread use a square aligned with the layer, and
+        // colors change before the turn.
+        if (turn && (changes || effects?.stroke || effects?.innerGlow || effects?.outerGlow)) {
           const local = sourceBounds(within, turn);
           const base = await draw({ ...source, turn: undefined }, effects ? grow(local, effectNeeds(effects)) : local);
           const changed = base && changes ? await withChanges(base, changes) : base;
@@ -284,55 +268,14 @@ async function extract(image: Raster["image"], window: { left: number; top: numb
   return { width: info.width, height: info.height, data };
 }
 
-function fitBox(box: Rect, frame: NonNullable<StackImage["frame"]>): Rect {
-  const { width, height, fit, anchor } = frame;
-  const w = box.right - box.left;
-  const h = box.bottom - box.top;
-  const scale = fit === "tile" ? 1 : (fit === "fill" ? Math.max : Math.min)(width / w, height / h);
-  const scaledWidth = fit === "stretch" ? width : Math.max(1, Math.round(w * scale));
-  const scaledHeight = fit === "stretch" ? height : Math.max(1, Math.round(h * scale));
-  const left = box.left + Math.round((width - scaledWidth) * anchor[0]);
-  const top = box.top + Math.round((height - scaledHeight) * anchor[1]);
-  return { left, top, right: left + scaledWidth, bottom: top + scaledHeight };
-}
-
-// Repeat only through the visible window. A clipped edge must not restart
-// the pattern, even when the first visible pixel precedes the anchor tile.
-async function tile(raster: Raster, box: Rect, area: Rect): Promise<Placed> {
-  const width = area.right - area.left;
-  const height = area.bottom - area.top;
-  const axis = (offset: number, period: number, span: number) => {
-    const start = ((offset % period) + period) % period;
-    return start + span <= period ? { from: start, length: span, shift: 0 } : { from: 0, length: period, shift: start };
-  };
-  const x = axis(area.left - box.left, raster.width, width);
-  const y = axis(area.top - box.top, raster.height, height);
-  const source = await extract(raster.image, { left: x.from, top: y.from, width: x.length, height: y.length });
-  if (!x.shift && !y.shift && source.width === width && source.height === height) {
-    return { x: area.left, y: area.top, pixels: source };
-  }
-  const data = new Uint8Array(width * height * 4);
-  const first = Math.min(width, source.width - x.shift);
-  const next = Math.min(width - first, x.shift);
-  for (let row = 0; row < Math.min(source.height, height); row++) {
-    const start = ((row + y.shift) % source.height) * source.width * 4;
-    const to = row * width * 4;
-    data.set(source.data.subarray(start + x.shift * 4, start + (x.shift + first) * 4), to);
-    if (next) data.set(source.data.subarray(start, start + next * 4), to + first * 4);
-    for (let filled = first + next; filled < width; filled *= 2) {
-      data.copyWithin(to + filled * 4, to, to + Math.min(filled, width - filled) * 4);
-    }
-  }
-  for (let rows = source.height; rows < height; rows *= 2) {
-    data.copyWithin(rows * width * 4, 0, rows * width * 4);
-  }
-  return { x: area.left, y: area.top, pixels: { width, height, data } };
-}
-
 // Resolve the SVG's own aspect ratio and viewBox before the outer transform.
 // Stretch must scale the whole viewport, including any empty space.
-function transformedVector(content: VectorPicture | TextOutlines, box: Rect, transform: string, area: Rect): string {
-  const size = { width: box.right - box.left, height: box.bottom - box.top };
+function transformedVector(
+  content: VectorPicture | TextOutlines,
+  size: { width: number; height: number },
+  transform: string,
+  area: Rect,
+): string {
   const svg = "mediaType" in content ? svgAtSize(Buffer.from(content.data).toString("utf8"), size) : content.svg();
   const root = svg && readSvgRoot(svg);
   if (!root || !svg) throw new Error("Invalid SVG");

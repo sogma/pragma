@@ -9,7 +9,7 @@
 // font faces and the adjustments' filters) are ever rewritten.
 import { decodeHTML } from "entities/decode";
 import { type HTMLElement, parse } from "node-html-parser";
-import { rotationOffset } from "./canvasTransform.ts";
+import { type ImageScaling, rotationOffset, scaledImage } from "./canvasTransform.ts";
 import { type Curves, type CurveTables, curveTables, formatCurves, isIdentityTables, parseCurves } from "./curves.ts";
 import { formatLevels, type Levels, levelTables, parseLevels } from "./levels.ts";
 import { isBuiltInLook, lookMatrix } from "./looks.ts";
@@ -18,7 +18,7 @@ import { dirnameOf, isLibraryRoot, parseRootedPath, sameRoot } from "./rootedPat
 import { readStartTag, type StartTag } from "./startTag.ts";
 import { escapeHtml, metadataBlock } from "./tableHtml.ts";
 import { readMetadataBlock } from "./tableReader.ts";
-import { isLutFile, isNewerFormatVersion, type MetadataEntry } from "./types.ts";
+import { imageMediaTypeForPath, isLutFile, isNewerFormatVersion, type MetadataEntry } from "./types.ts";
 
 /** The blend modes a layer composites with, by their W3C names: CSS's
  * `mix-blend-mode` keywords. `plus-lighter` adds. */
@@ -123,7 +123,8 @@ export const EFFECT_KEYS = ["innerGlow", "stroke", "outerGlow", "shadow"] as con
  * draws no wider a dilation. A shadow's distance keeps to the same reach. */
 export const EFFECT_LIMITS = { strokeWidth: 250, blur: 250, distance: 250, glow: 250 } as const;
 
-export const REPLACEMENT_FITS = ["fill", "fit", "stretch", "tile"] as const;
+export const REPLACEMENT_FITS = ["crop", "fit", "fill", "stretch"] as const;
+export const DEFAULT_IMAGE_FIT = "crop";
 export type ReplacementFit = (typeof REPLACEMENT_FITS)[number];
 export const REPLACEMENT_ANCHORS = {
   "top-left": [0, 0],
@@ -138,8 +139,8 @@ export const REPLACEMENT_ANCHORS = {
 } as const;
 export type ReplacementAlign = keyof typeof REPLACEMENT_ANCHORS;
 
-/** An image drawn at `width` × `height`, or its own size without them, its
- * top left corner at `x`, `y` in canvas pixels. */
+/** X and Y place a free image or offset an aligned image from its anchor.
+ * The saved dimensions give standalone HTML the source size for scaling. */
 export interface CanvasImageLayer extends LayerFields, LayerEffects, LayerAdjustments {
   kind?: "image";
   /** The image's path as the file writes it, read from the canvas's folder. */
@@ -150,9 +151,13 @@ export interface CanvasImageLayer extends LayerFields, LayerEffects, LayerAdjust
   /** Set together, or neither. */
   width?: number;
   height?: number;
-  /** Only wired images use the frame. Without a fit they keep their own size. */
   replacementFit?: ReplacementFit;
   replacementAlign?: ReplacementAlign;
+  scaleX?: number;
+  scaleY?: number;
+  /** Infinite bounds depend on the drawing. Keep the reference size fixed
+   * so refitting the canvas cannot recursively resize the image. */
+  scaleCanvas?: Size;
 }
 
 /** Layers drawn as one. A pass-through group's layers blend with what lies
@@ -360,6 +365,9 @@ const LAYER_ATTRIBUTES = new Set([
   "data-height",
   "data-replacement-fit",
   "data-replacement-align",
+  "data-scale-x",
+  "data-scale-y",
+  "data-scale-canvas",
   "data-rotation",
   "data-opacity",
   "data-visibility",
@@ -436,7 +444,7 @@ const ISOLATION = /^(?:isolate|pass-through)$/;
 const DECIMAL = /^(?:\d+(?:\.\d*)?|\.\d+)$/;
 const COLOR = /^#[0-9a-fA-F]{6}$/;
 const ALIGN = new RegExp(`^(?:${TEXT_ALIGNS.join("|")})$`);
-const REPLACEMENT_FIT = new RegExp(`^(?:original|${REPLACEMENT_FITS.join("|")})$`);
+const REPLACEMENT_FIT = new RegExp(`^(?:${REPLACEMENT_FITS.join("|")})$`);
 const REPLACEMENT_ALIGN = new RegExp(`^(?:${Object.keys(REPLACEMENT_ANCHORS).join("|")})$`);
 const WHOLE = /^\d+$/;
 const POSITION = new RegExp(`^(?:${STROKE_POSITIONS.join("|")})$`);
@@ -684,7 +692,8 @@ function readLayer(
   const isolation = value(tag, "data-isolation") ?? "isolate";
   const width = value(tag, "data-width");
   const height = value(tag, "data-height");
-  const fit = value(tag, "data-replacement-fit")?.trim() ?? "original";
+  const scaling = value(tag, "data-replacement-fit")?.trim();
+  const fit = scaling === "original" || scaling === "tile" ? undefined : scaling;
   const align = value(tag, "data-replacement-align")?.trim() ?? "center";
   if ((width === undefined) !== (height === undefined)) {
     const [set, unset] = width === undefined ? ["data-height", "data-width"] : ["data-width", "data-height"];
@@ -700,7 +709,7 @@ function readLayer(
     ["data-isolation", isolation, ISOLATION],
     ["data-width", width ?? "1", POSITIVE],
     ["data-height", height ?? "1", POSITIVE],
-    ["data-replacement-fit", fit, REPLACEMENT_FIT],
+    ["data-replacement-fit", fit ?? DEFAULT_IMAGE_FIT, REPLACEMENT_FIT],
     ["data-replacement-align", align, REPLACEMENT_ALIGN],
   ] as const) {
     if (!valid.test(written.trim()) || (attribute === "data-opacity" && Number(written) > 1)) {
@@ -725,8 +734,24 @@ function readLayer(
     const mode = isolation.trim() === "pass-through" ? "pass-through" : "isolate";
     return { kind: "group", ...fields, isolation: mode, layers: [] };
   }
-  if (fit !== "original" && width === undefined) {
-    return refuse(`${label} needs data-width and data-height for data-replacement-fit="${fit}".`);
+  const scaleX = value(tag, "data-scale-x")?.trim();
+  const scaleY = value(tag, "data-scale-y")?.trim();
+  const reference = value(tag, "data-scale-canvas")?.trim();
+  const scaleCanvas = reference?.split(/\s+/).map(Number);
+  if (scaleCanvas && (scaleCanvas.length !== 2 || scaleCanvas.some((n) => !Number.isSafeInteger(n) || n < 1))) {
+    return refuse(`${label} sets an invalid data-scale-canvas.`);
+  }
+  for (const [axis, scale] of [
+    ["x", scaleX],
+    ["y", scaleY],
+  ] as const) {
+    if (scale !== undefined && (!DECIMAL.test(scale) || !(Number(scale) > 0 && Number(scale) <= 1600000))) {
+      return refuse(`${label} sets an invalid data-scale-${axis}.`);
+    }
+  }
+  const scaled = fit || scaleX || scaleY || scaleCanvas || align !== "center";
+  if (scaled && width === undefined) {
+    return refuse(`${label} needs data-width and data-height for scaling.`);
   }
   const size = width === undefined ? {} : { width: Number(width), height: Number(height) };
   return {
@@ -736,8 +761,11 @@ function readLayer(
     x: Number(x),
     y: Number(y),
     ...(rotation ? { rotation } : {}),
-    ...(fit === "original" ? {} : { replacementFit: fit as ReplacementFit }),
+    ...(scaled ? { replacementFit: (fit ?? DEFAULT_IMAGE_FIT) as ReplacementFit } : {}),
     ...(align === "center" ? {} : { replacementAlign: align as ReplacementAlign }),
+    ...(scaleX ? { scaleX: Number(scaleX) } : {}),
+    ...(scaleY ? { scaleY: Number(scaleY) } : {}),
+    ...(scaleCanvas ? { scaleCanvas: { width: scaleCanvas[0], height: scaleCanvas[1] } } : {}),
     ...size,
   };
 }
@@ -1806,15 +1834,11 @@ function formatNumber(n: number): string {
   return String(Math.round(n * 1000) / 1000);
 }
 
-interface Writing {
+interface Writing extends NewLayers {
   html: string;
   sources: LayerSource[];
   read: Map<number, CanvasLayer>;
   seen: Set<number>;
-  stacks: Map<CanvasLayer, number>;
-  canvasPath: string;
-  size: Size;
-  newId: () => string;
 }
 
 interface Size {
@@ -1928,11 +1952,8 @@ function facesEdits(
   return [];
 }
 
-/** The canvas at `canvasPath` with each image layer's `<img>` given the
- * `src` that `srcOf` names, one without an `<img>` given one, its font faces
- * at the URLs `fontOf` names, and every other byte as written: how a canvas
- * leaves a host, its files inlined. A layer or font they name nothing for
- * keeps its `<img>` as it is, or its derived URL. */
+/** A download inlines each available image and font face, keeping
+ * the layer paths so the layers stay editable. */
 export function withInlinedFiles(
   parsed: ParsedCanvas,
   canvasPath: string,
@@ -1943,16 +1964,30 @@ export function withInlinedFiles(
   if (!source) return html;
   const faces = fontFaces(parsed.layers, canvasPath, (font) => fontOf(font) ?? derivedSrc(font, canvasPath));
   const edits = facesEdits(html, source, faces);
+  const stacks = stackPositions(parsed.layers);
   for (const layer of everyLayer(parsed.layers)) {
     if (!isImageLayer(layer) || layer.key === undefined) continue;
     const from = source.layers[layer.key];
     const src = from && srcOf(layer);
     if (!from || src === undefined) continue;
-    edits.push(
-      from.image
-        ? { start: from.image.start, end: from.image.end, text: patchTag(html, from.image, [["src", src, true]]) }
-        : { start: from.contentEnd, end: from.contentEnd, text: imageHtml(src, layer) },
-    );
+    const drawn = imageDrawing(layer, parsed);
+    const url = imageUrl(layer, src);
+    if (layer.replacementFit) {
+      const text = patchTag(html, from.tag, [["style", layerStyle(drawn, stacks.get(layer) ?? 1), true]]);
+      edits.push({ start: from.tag.start, end: from.tag.end, text });
+    }
+    if (from.image) {
+      const size = imageSize(drawn);
+      const text = patchTag(html, from.image, [
+        ["src", url, true],
+        ["width", size?.width, !!layer.replacementFit],
+        ["height", size?.height, !!layer.replacementFit],
+        ["style", undefined, !!layer.replacementFit],
+      ]);
+      edits.push({ start: from.image.start, end: from.image.end, text });
+    } else {
+      edits.push({ start: from.contentEnd, end: from.contentEnd, text: imageHtml(url, drawn) });
+    }
   }
   return applyEdits(html, edits);
 }
@@ -1971,10 +2006,7 @@ function listContent(writing: Writing, list: ListSource, layers: readonly Canvas
 
 function writeLayer(writing: Writing, layer: CanvasLayer, indent: string): string {
   if (layer.key === undefined) {
-    const { stacks, canvasPath, size, newId } = writing;
-    return newLayerHtml(layer, { stacks, canvasPath, size, newId }, indent, (each, at) =>
-      writeLayer(writing, each, at),
-    );
+    return newLayerHtml(layer, writing, indent, (each, at) => writeLayer(writing, each, at));
   }
   const from = writing.sources[layer.key];
   const was = writing.read.get(layer.key);
@@ -2095,6 +2127,7 @@ function patchLayer(writing: Writing, from: LayerSource, was: CanvasImageLayer, 
   const { html } = writing;
   const element = html.slice(from.start, from.end);
   const at = (n: number) => n - from.start;
+  const drawn = imageDrawing(layer, writing.size);
   const tag = patchTag(html, from.tag, [
     ...drawingAttributes(layer, was),
     ["data-src", layer.src, layer.src !== was.src],
@@ -2102,24 +2135,32 @@ function patchLayer(writing: Writing, from: LayerSource, was: CanvasImageLayer, 
     ["data-y", String(layer.y), layer.y !== was.y],
     ["data-width", layer.width === undefined ? undefined : String(layer.width), layer.width !== was.width],
     ["data-height", layer.height === undefined ? undefined : String(layer.height), layer.height !== was.height],
-    ["data-replacement-fit", layer.replacementFit, layer.replacementFit !== was.replacementFit],
+    [
+      "data-replacement-fit",
+      layer.replacementFit,
+      layer.replacementFit !== value(from.tag, "data-replacement-fit")?.trim(),
+    ],
     ["data-replacement-align", layer.replacementAlign, layer.replacementAlign !== was.replacementAlign],
+    ["data-scale-x", layer.scaleX?.toString(), layer.scaleX !== was.scaleX],
+    ["data-scale-y", layer.scaleY?.toString(), layer.scaleY !== was.scaleY],
+    ["data-scale-canvas", scaleCanvasValue(layer), scaleCanvasValue(layer) !== scaleCanvasValue(was)],
     ["data-rotation", layer.rotation ? String(layer.rotation) : undefined, layer.rotation !== was.rotation],
     ...effectAttributes(layer, was),
-    ["style", layerStyle(layer, writing.stacks.get(layer) ?? 1), true],
+    ["style", layerStyle(drawn, writing.stacks.get(layer) ?? 1), true],
   ]);
   const edits = [{ start: at(from.tag.start), end: at(from.tag.end), text: tag }];
-  const src = derivedSrc(layer.src, writing.canvasPath);
+  const src = imageUrl(layer, derivedSrc(layer.src, writing.canvasPath));
   if (from.image) {
-    const size = imageSize(layer);
+    const size = imageSize(drawn);
     const image = patchTag(html, from.image, [
       ["src", src, true],
       ["width", size?.width, true],
       ["height", size?.height, true],
+      ["style", undefined, !!layer.replacementFit || !!was.replacementFit],
     ]);
     edits.push({ start: at(from.image.start), end: at(from.image.end), text: image });
   } else {
-    edits.push({ start: at(from.contentEnd), end: at(from.contentEnd), text: imageHtml(src, layer) });
+    edits.push({ start: at(from.contentEnd), end: at(from.contentEnd), text: imageHtml(src, drawn) });
   }
   return applyEdits(element, edits);
 }
@@ -2302,6 +2343,42 @@ function applyEdits(text: string, edits: { start: number; end: number; text: str
   return out;
 }
 
+function scaleCanvasValue(layer: CanvasImageLayer): string | undefined {
+  return layer.scaleCanvas && `${layer.scaleCanvas.width} ${layer.scaleCanvas.height}`;
+}
+
+/** Free placement uses canvas coordinates directly. Choosing a scaling
+ * mode aligns the result to the canvas and keeps manual offsets in pixels. */
+export function imageScaling(layer: CanvasImageLayer, canvas: Size): ImageScaling | undefined {
+  if (!layer.replacementFit && !layer.replacementAlign && !layer.scaleX && !layer.scaleY && !layer.scaleCanvas) {
+    return undefined;
+  }
+  const { width, height } = layer.scaleCanvas ?? canvas;
+  return {
+    width,
+    height,
+    fit: layer.replacementFit ?? DEFAULT_IMAGE_FIT,
+    anchor: REPLACEMENT_ANCHORS[layer.replacementAlign ?? "center"],
+    scaleX: layer.scaleX,
+    scaleY: layer.scaleY,
+  };
+}
+
+export function imageDrawing(layer: CanvasImageLayer, canvas: Size, native?: Size): CanvasImageLayer {
+  const scaling = imageScaling(layer, canvas);
+  if (!scaling || !layer.width || !layer.height) return layer;
+  const box = scaledImage(native ?? { width: layer.width, height: layer.height }, scaling);
+  return { ...layer, x: box.x + layer.x, y: box.y + layer.y, width: box.width, height: box.height };
+}
+
+export function imageUrl(layer: CanvasImageLayer, src: string | undefined): string | undefined {
+  // An SVG's viewBox can keep its aspect ratio inside a stretched element.
+  const stretch = layer.replacementFit === "stretch" || (layer.scaleX ?? 100) !== (layer.scaleY ?? 100);
+  if (src && stretch && imageMediaTypeForPath(layer.src) === "image/svg+xml")
+    return `${src}#svgView(preserveAspectRatio(none))`;
+  return src;
+}
+
 function imageHtml(src: string | undefined, layer: CanvasImageLayer): string {
   const size = imageSize(layer);
   const attributes = [
@@ -2353,6 +2430,10 @@ function newLayerHtml(
     }
     if (layer.replacementFit) attributes.push(["data-replacement-fit", layer.replacementFit]);
     if (layer.replacementAlign) attributes.push(["data-replacement-align", layer.replacementAlign]);
+    if (layer.scaleX) attributes.push(["data-scale-x", String(layer.scaleX)]);
+    if (layer.scaleY) attributes.push(["data-scale-y", String(layer.scaleY)]);
+    const reference = scaleCanvasValue(layer);
+    if (reference) attributes.push(["data-scale-canvas", reference]);
     if (layer.rotation) attributes.push(["data-rotation", String(layer.rotation)]);
   }
   attributes.push(...drawingPairs(layer));
@@ -2361,8 +2442,10 @@ function newLayerHtml(
   if (layer.locked) attributes.push(["data-lock", "locked"]);
   attributes.push(...newEffectAttributes(layer));
   if (layer.kind !== "group") {
-    attributes.push(["style", layerStyle(layer, stacks.get(layer) ?? 1)]);
-    return `${startTagHtml("li", attributes, indent)}${imageHtml(derivedSrc(layer.src, canvasPath), layer)}</li>`;
+    const drawn = imageDrawing(layer, context.size);
+    attributes.push(["style", layerStyle(drawn, stacks.get(layer) ?? 1)]);
+    const src = imageUrl(layer, derivedSrc(layer.src, canvasPath));
+    return `${startTagHtml("li", attributes, indent)}${imageHtml(src, drawn)}</li>`;
   }
   const style = groupStyle(layer, stacks.get(layer));
   if (style) attributes.push(["style", style]);
@@ -2450,7 +2533,12 @@ export function newCanvasHtml(
   canvas: CanvasEdit & { name?: string; metadata?: readonly MetadataEntry[] },
   canvasPath: string,
 ): string {
-  const context = { stacks: stackPositions(canvas.layers), canvasPath, size: canvas, newId: idsBesides([]) };
+  const context = {
+    stacks: stackPositions(canvas.layers),
+    canvasPath,
+    size: canvas,
+    newId: idsBesides([]),
+  };
   const layers = canvas.layers.map((layer) => `    ${newLayerHtml(layer, context, "    ")}\n`).join("");
   const list = startTagHtml(
     "ol",

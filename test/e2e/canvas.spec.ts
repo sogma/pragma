@@ -1351,24 +1351,84 @@ test("sets a blend mode and wraps a layer in a group from the Controls tab", asy
   expectNear(await asPng(request, canvasPath), DRAWN, "the PNG, isolated");
 });
 
-test("sets fitting for a Flow replacement without moving or cropping the linked image", async ({ page, request }) => {
-  const { root, canvasPath } = await made(request);
+test("scales a portrait to the canvas before applying percentages in the editor, HTML and PNG", async ({
+  page,
+  request,
+}, testInfo) => {
+  const root = await spaceRoot(request);
+  const folder = `canvas-${Date.now()}`;
+  left = { folder };
+  const canvasPath = `${folder}/poster.canvas.html`;
+  const stripe =
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 40"><rect width="20" height="40" fill="blue"/><rect width="20" height="20" fill="red"/></svg>';
+  await put(root, `${folder}/stripe.svg`, stripe);
+  await put(root, `${folder}/paper.png`, await solid("#00ff00", 80, 80));
+  const layers: CanvasLayer[] = [
+    { name: "Stripe", src: "stripe.svg", x: 0, y: 0, width: 20, height: 40, opacity: 1, replacementFit: "crop" },
+    { name: "Paper", src: "paper.png", x: 0, y: 0, opacity: 1, width: 80, height: 80, replacementFit: "stretch" },
+  ];
+  await put(root, canvasPath, newCanvasHtml({ width: 80, height: 80, layers }, canvasPath));
   await page.goto("/");
   await noteTabs(page);
   await inEditor(page, canvasPath);
   await controlsTab(page);
-  await page.getByRole("button", { name: "Replacement fitting: Original" }).click();
-  await page.getByRole("menuitemradio", { name: "Fill", exact: true }).click();
-  const grid = page.getByRole("group", { name: "Replacement alignment" });
+  const box = page.locator(".editor-canvas .canvas-box");
+  const chooseFit = async (mode: string) => {
+    await page.getByRole("button", { name: /^Scaling:/ }).click();
+    await page.getByRole("menuitemradio", { name: mode, exact: true }).click();
+    await expect
+      .poll(fileText(root, canvasPath))
+      .toMatch(new RegExp(`data-name="Stripe"[^>]*data-replacement-fit="${mode.toLowerCase()}"`));
+  };
+  const points = [
+    [0.1, 0.2],
+    [0.32, 0.15],
+    [0.45, 0.35],
+    [0.55, 0.65],
+    [0.68, 0.85],
+    [0.9, 0.8],
+  ] as const;
+  const green: Rgb = [0, 255, 0];
+  const check = async (colors: Rgb[]) => {
+    expectNear(await sample(await box.screenshot(), points), colors, "the editor");
+    expectNear(await asPng(request, canvasPath, points), colors, "the PNG");
+    expectNear(await fromDisk(page, path.join(root, canvasPath), points), colors, "the file from disk");
+  };
+  const cropped = [green, green, RED, BLUE, green, green];
+  await expect(page.getByRole("button", { name: "Scaling: Crop" })).toBeVisible();
+  await check(cropped);
+  await chooseFit("Fit");
+  await check([green, RED, RED, BLUE, BLUE, green]);
+  await chooseFit("Fill");
+  const grid = page.getByRole("group", { name: "Image alignment" });
   await expect(grid).toBeInViewport({ ratio: 1 });
   await expect(grid.getByRole("button", { name: "Align center" })).toHaveAttribute("aria-pressed", "true");
   await grid.getByRole("button", { name: "Align top right" }).click();
-  await expect
-    .poll(fileText(root, canvasPath))
-    .toContain('data-width="10" data-height="10" data-replacement-fit="fill" data-replacement-align="top-right"');
-  expectNear(await sample(await page.locator(".editor-canvas .canvas-box").screenshot()), DRAWN, "the editor");
-  expectNear(await asPng(request, canvasPath), DRAWN, "the PNG");
-  expectNear(await fromDisk(page, path.join(root, ...canvasPath.split("/"))), DRAWN, "the file from disk");
+  await expect.poll(fileText(root, canvasPath)).toContain('data-replacement-align="top-right"');
+  await check([RED, RED, RED, RED, RED, RED]);
+  await chooseFit("Stretch");
+  await check([RED, RED, RED, BLUE, BLUE, BLUE]);
+  await chooseFit("Fit");
+  const width = page.getByLabel("Layer width", { exact: true });
+  await expect(width).toHaveValue("100%");
+  await width.fill("50%");
+  await width.press("Enter");
+  await expect.poll(fileText(root, canvasPath)).toContain('data-scale-x="50" data-scale-y="50"');
+  await check(cropped);
+  await page.locator('.editor-toolbar-box button[aria-label="More options"]').click();
+  await page.locator(".context-menu button", { hasText: "Canvas size…" }).click();
+  const dialog = page.locator(".size-dialog-panel");
+  await dialog.locator('button[aria-label="Keep the ratio"]').click();
+  await dialog.getByLabel("Width", { exact: true }).fill("160");
+  await dialog.getByLabel("Width", { exact: true }).press("Enter");
+  await expect.poll(fileText(root, canvasPath)).toContain('data-width="160" data-height="160"');
+  await expect(box.locator("img").first()).toHaveAttribute("width", "40");
+  await expect(box.locator("img").first()).toHaveAttribute("height", "80");
+  await check(cropped);
+  const download = await request.get(`/api/file/download?path=${encodeURIComponent(canvasPath)}`);
+  const file = testInfo.outputPath("cropped.canvas.html");
+  await writeFile(file, await download.body());
+  expectNear(await fromDisk(page, file, points), cropped, "the download");
 });
 
 test("scales a layer from a corner handle and its Size fields, and the editor, the file from disk and the PNG agree", async ({
@@ -1411,11 +1471,12 @@ test("scales a layer from a corner handle and its Size fields, and the editor, t
   // Typed with the ratio locked, then drawn at its own size again.
   await controlsTab(page);
   const width = page.locator('.canvas-layer-settings input[aria-label="Layer width"]');
-  await width.fill("4");
+  await expect(width).toHaveValue("150%");
+  await width.fill("40%");
   await width.press("Enter");
   await expect.poll(text, { timeout: 10_000 }).toMatch(/data-name="Dot"[^>]*data-width="4" data-height="4"/);
   await page.locator(".canvas-layer-settings .canvas-size-reset").click();
-  await expect.poll(text, { timeout: 10_000 }).not.toMatch(/data-name="Dot"[^>]*data-width/);
+  await expect.poll(text, { timeout: 10_000 }).toMatch(/data-name="Dot"[^>]*data-width="10" data-height="10"/);
   expectNear(await sample(await box.screenshot()), DRAWN, "the editor at its own size");
 });
 
@@ -1517,7 +1578,7 @@ test("rotates an oriented image from its handle, then resizes and picks it on it
   await page.mouse.up();
   await expect.poll(text).toMatch(/data-x="34" data-y="28"[^>]*data-width="24" data-height="48"/);
   await page.keyboard.press("ControlOrMeta+z");
-  await expect(page.getByLabel("Layer width", { exact: true })).toHaveValue("20");
+  await expect(page.getByLabel("Layer width", { exact: true })).toHaveValue("100%");
   await angle.fill("45.25");
   await angle.press("Enter");
   await expect.poll(text).toContain('data-rotation="45.25"');
@@ -1563,7 +1624,7 @@ test("adds an SVG from Add image… at its own size, and the editor, the file fr
   await expect
     .poll(text, { timeout: 10_000 })
     .toMatch(
-      /data-name="mark" data-src="[^"]*\/art\/mark\.svg" data-x="5" data-y="10" data-width="10" data-height="20"/,
+      /data-name="mark" data-src="[^"]*\/art\/mark\.svg" data-width="10" data-height="20" data-replacement-fit="crop"[^>]*left: 5px; top: 10px/,
     );
 
   const points: readonly (readonly [number, number])[] = [

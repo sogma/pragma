@@ -13,13 +13,13 @@ import {
   type CanvasLayer,
   type CanvasTextLayer,
   everyLayer,
+  imageScaling,
   isImageLayer,
   isIsolated,
   isLutPath,
   type LayerAdjustments,
   type LayerEffects,
   layerWithId,
-  REPLACEMENT_ANCHORS,
   shadowOffset,
   shownEffects,
 } from "./canvasFile.ts";
@@ -30,7 +30,6 @@ import type {
   Effects,
   Picture,
   PictureStack,
-  StackImage,
   StackLayer,
   StackText,
   StackTextSetting,
@@ -180,7 +179,7 @@ export async function compileCanvas({ canvas, replaced }: PreparedCanvas, assets
   const problem = canvasSizeProblem(canvas);
   if (problem) throw new UndrawableCanvas(problem);
   const { width, height } = canvas;
-  return { width, height, layers: await stackOf(canvas.layers, replaced, assets) };
+  return { width, height, layers: await stackOf(canvas.layers, canvas, replaced, assets) };
 }
 
 export async function renderCanvas(
@@ -224,6 +223,7 @@ async function changesOf(layer: LayerAdjustments, assets: CanvasAssets): Promise
 
 async function stackOf(
   layers: readonly CanvasLayer[],
+  canvas: CanvasFile,
   replaced: Replacements,
   assets: CanvasAssets,
 ): Promise<StackLayer[]> {
@@ -232,7 +232,7 @@ async function stackOf(
     if (layer.hidden) continue;
     const { blend, opacity } = layer;
     if (layer.kind === "group") {
-      const inner = await stackOf(layer.layers, replaced, assets);
+      const inner = await stackOf(layer.layers, canvas, replaced, assets);
       const changes = await changesOf(layer, assets);
       const effects = drawnEffects(layer);
       stack.push({ kind: "group", isolated: isIsolated(layer), opacity, blend, changes, effects, layers: inner });
@@ -254,17 +254,13 @@ async function stackOf(
     const source: CanvasImageSource | undefined = swap && "picture" in swap ? swap.picture : await assets.image(layer);
     if (!source) continue;
     const { mediaType } = source;
+    const frame = imageScaling(layer, canvas);
     const sized =
       layer.width !== undefined && layer.height !== undefined
-        ? { width: layer.width, height: layer.height }
+        ? checkLayerSize(layer, { width: layer.width, height: layer.height })
         : undefined;
-    const size = !swap && sized ? sized : source.size;
-    let frame: StackImage["frame"];
-    if (swap && layer.replacementFit) {
-      if (!sized) throw new UndrawableCanvas(`Layer "${layer.name}" has no replacement frame size.`);
-      const anchor = REPLACEMENT_ANCHORS[layer.replacementAlign ?? "center"];
-      frame = { ...checkLayerSize(layer, sized), fit: layer.replacementFit, anchor };
-    }
+    if (frame) checkLayerSize(layer, frame);
+    const size = !frame && !swap && sized ? sized : source.size;
     if (size) checkLayerSize(layer, size);
     const data = typeof source.data === "function" ? await source.data() : source.data;
     const picture = { mediaType, data };

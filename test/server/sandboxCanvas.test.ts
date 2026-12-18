@@ -255,51 +255,63 @@ describe("a Load Canvas's picture with layers replaced", () => {
   }
   const ALL = [CANVAS, "readFile:space:art/copy.canvas.html", "readLayers:space:art", "readLayers:space:"];
   const green = () => solid("#00ff00", 2, 2);
-  // Sun scaled to 3 × 3 at 1, 1 over Sky: a replacement takes its place at
-  // its own size.
   const scaled = (sun: string) =>
     newCanvasHtml(
       {
         width: 4,
         height: 4,
         layers: [
-          { name: "Sun", src: sun, x: 1, y: 1, width: 3, height: 3, opacity: 1 },
+          { name: "Sun", src: sun, x: 0, y: 0, width: 3, height: 3, replacementFit: "crop", opacity: 1 },
           { name: "Sky", src: "../sky.png", x: 0, y: 0, opacity: 1 },
         ],
       },
       "art/poster.canvas.html",
     );
 
-  it("fits a wired picture to the bottom of the saved frame without a grant for the linked file", async () => {
-    const html = newCanvasHtml(
-      {
-        width: 6,
-        height: 6,
-        layers: [
-          { ...SUN, x: 1, y: 1, width: 4, height: 4, opacity: 1, replacementFit: "fit", replacementAlign: "bottom" },
-        ],
-      },
-      "art/poster.canvas.html",
-    );
-    await put(space, "art/poster.canvas.html", html);
-    const flow = await granted([CANVAS]);
-    const { Sun } = await idsOf("art/poster.canvas.html");
-    const image = { mediaType: "image/png", data: (await solid("#00ff00", 8, 4)).toString("base64") };
-    const result = await performSandboxCanvasPicture(space, flow, POSTER, [{ id: Sun, name: "Sun", image }]);
-    const raw = await pixels(result);
-    for (let y = 0; y < 6; y++) {
-      for (let x = 0; x < 6; x++) {
-        const inside = x >= 1 && x < 5 && y >= 3 && y < 5;
-        expect(raw[(y * 6 + x) * 4 + 3]).toBe(inside ? 255 : 0);
+  it.each([100, 50])(
+    "fits a wired picture to the canvas bottom at %i%% without reading the linked file",
+    async (scale) => {
+      const html = newCanvasHtml(
+        {
+          width: 6,
+          height: 6,
+          layers: [
+            {
+              ...SUN,
+              x: 0,
+              y: 0,
+              width: 4,
+              height: 4,
+              opacity: 1,
+              replacementFit: "fit",
+              replacementAlign: "bottom",
+              scaleX: scale,
+              scaleY: scale,
+            },
+          ],
+        },
+        "art/poster.canvas.html",
+      );
+      await put(space, "art/poster.canvas.html", html);
+      const flow = await granted([CANVAS]);
+      const { Sun } = await idsOf("art/poster.canvas.html");
+      const image = { mediaType: "image/png", data: (await solid("#00ff00", 8, 4)).toString("base64") };
+      const result = await performSandboxCanvasPicture(space, flow, POSTER, [{ id: Sun, name: "Sun", image }]);
+      const raw = await pixels(result);
+      for (let y = 0; y < 6; y++) {
+        for (let x = 0; x < 6; x++) {
+          const inside = scale === 100 ? y >= 3 : y >= 4 && x >= 1 && x < 4;
+          expect(raw[(y * 6 + x) * 4 + 3]).toBe(inside ? 255 : 0);
+        }
       }
-    }
-    expect(await readFile(path.join(space, "art/poster.canvas.html"), "utf8")).toBe(html);
-  });
+      expect(await readFile(path.join(space, "art/poster.canvas.html"), "utf8")).toBe(html);
+    },
+  );
 
-  it("draws a wired image in its layer's place at its own size, as a copy linking it draws, the file and cache untouched", async () => {
+  it("crops a replacement at its own size, the file and cache untouched", async () => {
     await put(space, "art/poster.canvas.html", scaled("sun.png"));
     await put(space, "art/green.png", await green());
-    await put(space, "art/copy.canvas.html", scaled("green.png").replace(/ data-width="3"\s*data-height="3"/, ""));
+    await put(space, "art/copy.canvas.html", scaled("green.png"));
     const before = await readFile(path.join(space, "art/poster.canvas.html"), "utf8");
     const flow = await granted([...ALL, "readFile:space:art/green.png"]);
     const store = tempDir("pragma-canvas-pictures-");

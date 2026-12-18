@@ -126,19 +126,15 @@
   color: var(--text-muted);
 }
 
-/* An image layer's X, Y, W and H share one row, the ratio's lock between
-   W and H. Their boxes give up some gap and right padding so a 4-digit
-   number fits at the panel's default width. */
 .canvas-place-fields {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr)) auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
-  gap: 6px;
+  gap: 8px 6px;
 }
 
-.canvas-place-fields .number-box {
-  gap: 4px;
-  padding-right: 4px;
+.canvas-place-fields > :nth-child(2) {
+  grid-column: 3;
 }
 
 .canvas-slider {
@@ -192,7 +188,7 @@
   color: var(--text-primary);
 }
 
-.canvas-replacement {
+.canvas-image-fitting {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
@@ -202,15 +198,15 @@
   border-top: 1px solid var(--border-color);
 }
 
-.canvas-replacement-heading {
+.canvas-image-fitting-heading {
   font-weight: 500;
 }
 
-.canvas-replacement .canvas-field {
+.canvas-image-fitting .picker {
   grid-column: 1;
 }
 
-.canvas-replacement .canvas-anchor {
+.canvas-image-fitting .canvas-anchor {
   grid-column: 2;
   grid-row: 1 / 3;
   margin-inline-start: 12px;

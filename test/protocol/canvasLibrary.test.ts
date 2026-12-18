@@ -40,7 +40,7 @@ const assets = () => ({
 const photo = { id: "photo", name: "Photo" };
 
 describe("a host preparing a canvas", () => {
-  it("uses the saved frame only for a wired image and never needs the original to fit it", async () => {
+  it("scales linked and wired images to the canvas without reading the replaced file", async () => {
     const source = canvas({ ...image, replacementFit: "fill", replacementAlign: "bottom" });
     const host = assets();
     const png = { mediaType: "image/png" as const, data: "AAAA" };
@@ -53,13 +53,23 @@ describe("a host preparing a canvas", () => {
       rotation: 30,
       width: undefined,
       height: undefined,
-      frame: { width: 80, height: 75, fit: "fill", anchor: [0.5, 1] },
+      frame: { width: 320, height: 180, fit: "fill", anchor: [0.5, 1] },
     });
     expect(host.image).not.toHaveBeenCalled();
     host.image.mockResolvedValue({ mediaType: png.mediaType, data: new Uint8Array() });
     const original = await compileCanvas(prepareCanvas(source, path), host);
-    expect(original.layers[0]).toMatchObject({ width: 80, height: 75, frame: undefined });
-    const oversized = canvas({ ...image, width: 50000, height: 50000, replacementFit: "tile" });
+    expect(original.layers[0]).toMatchObject({
+      width: undefined,
+      height: undefined,
+      frame: { width: 320, height: 180, fit: "fill", anchor: [0.5, 1] },
+    });
+    const defaults = await compileCanvas(prepareCanvas(canvas({ ...image, replacementFit: "crop" }), path), host);
+    expect(defaults.layers[0]).toMatchObject({
+      width: undefined,
+      height: undefined,
+      frame: { width: 320, height: 180, fit: "crop", anchor: [0.5, 0.5] },
+    });
+    const oversized = canvas({ ...image, width: 50000, height: 50000, replacementFit: "crop" });
     await expect(compileCanvas(prepareCanvas(oversized, path, [{ ...photo, image: png }]), host)).rejects.toThrow(
       /too large/,
     );

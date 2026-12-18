@@ -1,3 +1,5 @@
+import type { ReplacementFit } from "./canvasFile.ts";
+
 interface Point {
   x: number;
   y: number;
@@ -6,6 +8,28 @@ interface Point {
 interface Box extends Point {
   width: number;
   height: number;
+}
+
+export interface ImageScaling {
+  width: number;
+  height: number;
+  fit: ReplacementFit;
+  anchor: readonly [number, number];
+  scaleX?: number;
+  scaleY?: number;
+}
+
+/** Scale against the canvas first. The two percentages adjust the
+ * resulting image independently, before alignment and translation. */
+export function scaledImage(native: Pick<Box, "width" | "height">, frame: ImageScaling): Box {
+  const { width: w, height: h } = native;
+  const { width: cw, height: ch, fit, anchor, scaleX = 100, scaleY = 100 } = frame;
+  const factor = fit === "crop" ? 1 : (fit === "fill" ? Math.max : Math.min)(cw / w, ch / h);
+  const width = Math.max(1, Math.round(((fit === "stretch" ? cw : w * factor) * scaleX) / 100));
+  const height = Math.max(1, Math.round(((fit === "stretch" ? ch : h * factor) * scaleY) / 100));
+  const x = Math.floor((cw - width) * anchor[0]);
+  const y = Math.floor((ch - height) * anchor[1]);
+  return { x, y, width, height };
 }
 
 export function normalizeRotation(angle: number): number {
