@@ -5,7 +5,7 @@ import { createSliderField, type SliderField, type SliderFieldOptions } from "..
 const made: SliderField[] = [];
 
 function field(options: Partial<SliderFieldOptions> = {}, { resets = false } = {}) {
-  const made_ = createSliderField({ label: "Opacity", min: 0, max: 100, reset: 100, look: "boxed", ...options });
+  const made_ = createSliderField({ label: "Opacity", min: 0, max: 100, reset: 100, ...options });
   made.push(made_);
   document.body.append(made_.element);
   const actions = {
@@ -35,8 +35,6 @@ const type = (input: HTMLInputElement, text: string) => {
 };
 const key = (target: HTMLElement, name: string, init: KeyboardEventInit = {}) =>
   target.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true, ...init }));
-const pointer = (target: HTMLElement, type: string, clientX: number) =>
-  target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, button: 0, clientX }));
 const slide = (slider: HTMLInputElement, position: number, event = "input") => {
   slider.value = String(position);
   slider.dispatchEvent(new Event(event));
@@ -52,7 +50,7 @@ afterEach(() => {
 describe("createSliderField", () => {
   it("shows its value as a percent in a field named for it, its slider and Reset closed under a chevron", () => {
     const { field: made_, input, chevron, popover, slider, reset } = field();
-    expect(made_.element.className).toBe("slider-field slider-field-boxed form-input");
+    expect(made_.element.className).toBe("slider-field");
     expect([input.value, input.getAttribute("aria-label")]).toEqual(["80%", "Opacity"]);
     expect([chevron.getAttribute("aria-label"), chevron.getAttribute("aria-expanded")]).toEqual([
       "Show the opacity slider",
@@ -187,13 +185,8 @@ describe("createSliderField", () => {
   });
 
   it("multiplies the value alike for equal travel on a logarithmic slider, a value past its ends pinning the thumb", () => {
-    const {
-      field: made_,
-      actions,
-      slider,
-      input,
-    } = field({ label: "Zoom", min: 10, max: 800, logarithmic: true, look: "flat" });
-    expect([made_.element.className, slider.min, slider.max]).toEqual(["slider-field slider-field-flat", "0", "1000"]);
+    const { field: made_, actions, slider, input } = field({ label: "Zoom", min: 10, max: 800, logarithmic: true });
+    expect([slider.min, slider.max]).toEqual(["0", "1000"]);
     made_.show(100);
     expect(Number(slider.value)).toBeGreaterThan(500);
     slide(slider, 1000);
@@ -219,38 +212,12 @@ describe("createSliderField", () => {
     expect(actions.preview.mock.calls.at(-1)?.[0]).toBeCloseTo(250);
   });
 
-  it("writes its unit after the number, and drags the number from its mark, keeping it on release", () => {
-    const {
-      field: made_,
-      actions,
-      input,
-      reset,
-    } = field({
-      label: "Size",
-      min: 1,
-      max: 4000,
-      logarithmic: true,
-      reset: 48,
-      unit: " px",
-      mark: { glyph: "var(--icon-text-size)" },
-    });
+  it("writes its unit after the number, and reads a number typed with it", () => {
+    const { actions, input, reset } = field({ label: "Size", min: 1, max: 4000, reset: 48, unit: " px" });
     expect([input.value, reset.getAttribute("aria-label")]).toEqual(["80 px", "Reset size to 48 px"]);
     type(input, "120 px");
     key(input, "Enter");
     expect(actions.change).toHaveBeenLastCalledWith(120);
-    made_.show(80);
-    const mark = made_.element.querySelector(".field-mark") as HTMLElement;
-    expect([made_.element.firstElementChild, mark.dataset.tooltip]).toEqual([mark, "Size"]);
-    pointer(mark, "pointerdown", 100);
-    pointer(mark, "pointermove", 120);
-    expect([actions.preview.mock.calls.at(-1)?.[0], input.value]).toEqual([90, "90 px"]);
-    expect(actions.change).toHaveBeenCalledTimes(1);
-    pointer(mark, "pointerup", 120);
-    expect(actions.change).toHaveBeenLastCalledWith(90);
-    pointer(mark, "pointerdown", 100);
-    pointer(mark, "pointermove", 140);
-    pointer(mark, "pointercancel", 140);
-    expect([input.value, actions.cancel.mock.calls.length, actions.change.mock.calls.length]).toEqual(["90 px", 1, 2]);
   });
 
   it("listens for outside clicks only while open, and closes when disposed", () => {

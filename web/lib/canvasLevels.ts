@@ -163,6 +163,7 @@ export function createLevelsEditor(options: {
       label: LABELS[key],
       mark: { letter: key === "gamma" ? "γ" : "" },
       ...limits(key, DEFAULT_LEVELS),
+      reset: DEFAULT_LEVELS[key],
       preview(value) {
         if (active()) update(key, value, false);
       },

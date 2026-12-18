@@ -1,9 +1,8 @@
-// A number in a field, with a slider under its chevron: the canvas's Opacity,
-// a pane's zoom, a text layer's size. A click on the number selects it to type
-// over and opens the slider; the chevron opens and closes it. Every such field
-// draws from here, so none drifts from the others in look or keys.
+// A number in a field, with a slider under its chevron: a pane's zoom. A click
+// on the number selects it to type over and opens the slider; the chevron
+// opens and closes it. A number with a label to drag is a number box
+// (numberBox.ts) instead, with no slider: the drag does what one would.
 import { el, iconButton, scrollParent } from "./dom.ts";
-import { createFieldMark, type FieldMarkShape } from "./fieldMark.ts";
 
 const RESET_ICON =
   '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 4v6h6" /><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10" /></svg>';
@@ -27,10 +26,6 @@ export interface SliderFieldOptions {
   reset: number;
   /** Written after the number: "%" by default, " px". */
   unit?: string;
-  /** The label drawn inside the box, which drags the number sideways. */
-  mark?: FieldMarkShape;
-  /** Boxed as a form field is, or flat as a floating toolbar's buttons. */
-  look: "boxed" | "flat";
 }
 
 /** What the field does with a value, in its unit. */
@@ -74,10 +69,7 @@ export function createSliderField(options: SliderFieldOptions): SliderField {
   // The text typed since the number was last shown, until it is applied.
   let typed = false;
 
-  const element = el(
-    "div",
-    options.look === "boxed" ? "slider-field slider-field-boxed form-input" : "slider-field slider-field-flat",
-  );
+  const element = el("div", "slider-field");
   // The number is as wide as its widest value, so it never scrolls and the
   // field never jumps in width as the value changes.
   element.style.setProperty("--slider-field-digits", String(String(Math.round(max)).length));
@@ -104,8 +96,6 @@ export function createSliderField(options: SliderFieldOptions): SliderField {
   const reset = iconButton("slider-field-reset", `Reset ${name} to ${valueText(resetValue)}`);
   reset.innerHTML = RESET_ICON;
   popover.append(slider, reset);
-  if (options.mark)
-    element.append(createFieldMark(label, options.mark, { start, move, end, click: () => input.focus() }));
   element.append(input, chevron, popover);
 
   const shift = min > 0 ? 0 : 1 - min;
@@ -121,12 +111,11 @@ export function createSliderField(options: SliderFieldOptions): SliderField {
 
   const clamp = (percent: number) => Math.min(max, Math.max(min, percent));
   // The number written, held to the ends, or undefined while it isn't one.
-  function typedValueOf(written: string): number | undefined {
-    const text = written.replaceAll(unit.trim(), "").replace(/\s/g, "");
+  function typedValue(): number | undefined {
+    const text = input.value.replaceAll(unit.trim(), "").replace(/\s/g, "");
     const number = Number(text);
     return text === "" || !Number.isFinite(number) ? undefined : clamp(Math.round(number));
   }
-  const typedValue = () => typedValueOf(input.value);
 
   function place(percent: number | undefined): void {
     slider.value = percent === undefined ? slider.min : String(toSlider(percent));
@@ -194,29 +183,6 @@ export function createSliderField(options: SliderFieldOptions): SliderField {
     input.select();
     if (changed) actions?.change(next);
     else if (previewed) actions?.cancel?.();
-  }
-
-  // A drag of the mark draws as it goes and keeps the number where it stops.
-  function start(): number | undefined {
-    if (input.disabled) return undefined;
-    return (typed ? typedValue() : undefined) ?? value;
-  }
-  function move(from: number, steps: number): void {
-    typed = false;
-    const next = clamp(Math.round(from) + steps);
-    input.value = valueText(next);
-    place(next);
-    actions?.preview(next);
-  }
-  function end(kept: boolean): void {
-    const next = typedValueOf(input.value);
-    if (kept && next !== undefined && next !== value) {
-      show(next);
-      actions?.change(next);
-    } else {
-      show(value);
-      actions?.cancel?.();
-    }
   }
 
   // A press on the number opens the slider; the press's own mouseup would

@@ -30,19 +30,6 @@
   height: auto;
 }
 
-/* Each slider field fills its column. One in the middle column opens
-   rightward: from the column's end it would run out past the panel's left
-   edge. */
-.canvas-effect-fields .slider-field-input {
-  flex: 1;
-  width: 0;
-}
-
-.canvas-effect-rightward .slider-field-popover {
-  right: auto;
-  left: -1px;
-}
-
 .canvas-stroke-outside {
   --segmented-icon: var(--icon-stroke-outside);
 }

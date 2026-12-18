@@ -52,7 +52,6 @@ export function createZoomControls(range: ZoomRange): ZoomControls {
     max: range.max * 100,
     logarithmic: range.logarithmic,
     reset: 100,
-    look: "flat",
   });
   field.connect({
     preview: (percent) => actions?.zoom(percent / 100),

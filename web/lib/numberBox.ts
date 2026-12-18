@@ -1,5 +1,6 @@
-// A number in a box that carries its own label (fieldMark.ts): a canvas text
-// layer's size, line height, tracking, X and box width.
+// A number in a box that carries its own label (fieldMark.ts). Its one
+// dropdown is a list of presets, for a number that has useful ones: the
+// label's drag already does what a slider would.
 //
 // Typing, the arrow keys and a drag of the label all draw as they go and keep
 // nothing until the number is applied, so each is one edit.
@@ -26,6 +27,8 @@ export interface NumberBoxOptions {
   emptyStart?(): number | undefined;
   /** Shown after the number, as " px"; a number typed without it is read alike. */
   unit?: string;
+  /** The number a double click on the label puts back. */
+  reset?: number;
   /** Numbers listed under a chevron at the box's end, a pick kept at once;
    * "end" for a box at the end of its row, so the list's right edge meets it. */
   presets?: { values: readonly number[]; menus: PickerMenus; align?: "start" | "end" };
@@ -92,6 +95,16 @@ export function createNumberBox(options: NumberBoxOptions): NumberBox {
     options.cancel();
   }
 
+  // A number picked whole, a preset or the default, is kept at once over
+  // whatever was typed or stepped to.
+  function pick(n: number): void {
+    const was = pending;
+    pending = false;
+    input.value = text(n);
+    if (n !== value) options.change(n);
+    else if (was) options.cancel();
+  }
+
   function apply(): void {
     if (!pending) return;
     pending = false;
@@ -114,6 +127,9 @@ export function createNumberBox(options: NumberBoxOptions): NumberBox {
       input.focus();
       input.select();
     },
+    reset() {
+      if (options.reset !== undefined && !input.disabled) pick(options.reset);
+    },
   });
   const element = el("div", "number-box form-input");
   element.append(mark, input);
@@ -135,11 +151,7 @@ export function createNumberBox(options: NumberBoxOptions): NumberBox {
         (n): MenuItem => ({
           label: text(n),
           checked: () => n === value,
-          run: () => {
-            pending = false;
-            input.value = text(n);
-            if (n !== value) options.change(n);
-          },
+          run: () => pick(n),
         }),
       );
     button.addEventListener("click", () => togglePickerMenu(menus, element, { items, ariaLabel: label, align }));

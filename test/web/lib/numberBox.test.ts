@@ -153,6 +153,29 @@ describe("createNumberBox", () => {
     expect(actions.change).not.toHaveBeenCalled();
   });
 
+  it("puts its default back on a double click of its label, over what was typed, and not while disabled", () => {
+    const { mark, input, actions } = box({ reset: 48 });
+    mark.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    expect([actions.change.mock.calls.at(-1)?.[0], input.value]).toEqual([48, "48"]);
+    type(input, "70");
+    mark.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    expect([actions.change.mock.calls.length, actions.cancel.mock.calls.length, input.value]).toEqual([2, 0, "48"]);
+    input.blur();
+    expect(actions.change).toHaveBeenCalledTimes(2);
+
+    const shown = box({ reset: 40 });
+    type(shown.input, "70");
+    shown.mark.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    expect([shown.actions.change.mock.calls.length, shown.actions.cancel.mock.calls.length]).toEqual([0, 1]);
+
+    const locked = box({ reset: 48, disabled: true });
+    locked.mark.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    expect([locked.actions.change.mock.calls.length, locked.input.value]).toEqual([0, "40"]);
+    const plain = box();
+    plain.mark.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    expect(plain.actions.change).not.toHaveBeenCalled();
+  });
+
   it("shows a new value, and keeps a number being typed until it is applied against that value", () => {
     const { field, input, actions } = box();
     field.show(64);

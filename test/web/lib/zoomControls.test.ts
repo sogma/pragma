@@ -37,7 +37,7 @@ afterEach(() => {
 describe("createZoomControls", () => {
   it("names the zoom in a flat field, its slider with Reset to 100%, beside Fit view", () => {
     const { zoom, input, slider, reset, fit } = controls({ min: 0.25, max: 2 });
-    expect(zoom.element.firstElementChild?.className).toBe("slider-field slider-field-flat");
+    expect(zoom.element.firstElementChild?.className).toBe("slider-field");
     expect([input.value, input.getAttribute("aria-label")]).toEqual(["100%", "Zoom"]);
     expect([slider.min, slider.max, slider.value]).toEqual(["25", "200", "100"]);
     expect(reset.getAttribute("aria-label")).toBe("Reset zoom to 100%");

@@ -134,7 +134,6 @@ import {
   wireChoicePicker,
 } from "../../lib/picker.ts";
 import { createSegmented, type SegmentedOption } from "../../lib/segmented.ts";
-import { createSliderField } from "../../lib/sliderField.ts";
 import { createSliderRow } from "../../lib/sliderRow.ts";
 import { type ContentBox, createStageScrollbars } from "../../lib/stageScrollbars.ts";
 import { createGuidesOverlay, toggleGuides } from "../../lib/videoGuides.ts";
@@ -2440,13 +2439,26 @@ export function createCanvasPane(
   // settings; the fields after them are what its kind has.
   const strip = el("div", "canvas-layer-strip");
   const blendSlot = el("div", "canvas-strip-blend");
-  const opacityField = createSliderField({
+  // Drawn as it is stepped or dragged, saved once it is applied.
+  const opacityField = createNumberBox({
     label: "Opacity",
+    mark: { glyph: "var(--icon-opacity)" },
     min: 0,
     max: 100,
+    step: 1,
+    unit: "%",
     reset: 100,
-    look: "boxed",
-    mark: { glyph: "var(--icon-opacity)" },
+    preview(percent) {
+      const layer = selectedLayer();
+      if (selected && layer) drawStage(replaceAt(layers, selected, { ...layer, opacity: percent / 100 }));
+    },
+    change(percent) {
+      const layer = selectedLayer();
+      if (percent === undefined || !selected || !layer) return;
+      if (percent / 100 === layer.opacity) drawStage();
+      else changeLayer(selected, { opacity: percent / 100 });
+    },
+    cancel: () => drawStage(),
   });
   const opacitySlot = el("div", "canvas-strip-opacity");
   opacitySlot.append(opacityField.element);
@@ -3354,6 +3366,7 @@ export function createCanvasPane(
       max: Number.MAX_SAFE_INTEGER,
       step: 1,
       decimals: 2,
+      reset: 0,
       preview(value) {
         const current = layerAtPath(layers, at);
         if (isPlaced(current)) drawStage(replaceAt(layers, at, { ...current, rotation: normalizeRotation(value) }));
@@ -3431,23 +3444,6 @@ export function createCanvasPane(
     return button;
   }
 
-  // Drawn as it is typed or slid, saved once it is applied.
-  function previewOpacity(percent: number): void {
-    const layer = selectedLayer();
-    if (selected && layer) drawStage(replaceAt(layers, selected, { ...layer, opacity: percent / 100 }));
-  }
-  opacityField.connect({
-    preview: previewOpacity,
-    previewTyped: previewOpacity,
-    change: (percent) => {
-      const layer = selectedLayer();
-      if (!selected || !layer) return;
-      if (percent / 100 === layer.opacity) drawStage();
-      else changeLayer(selected, { opacity: percent / 100 });
-    },
-    cancel: () => drawStage(),
-  });
-
   // Blend and Opacity are the layer's own: not the canvas's, nor shown while
   // one of its effects or adjustments is selected.
   function drawStrip(): void {
@@ -3456,7 +3452,7 @@ export function createCanvasPane(
     applySections();
     blendSlot.replaceChildren(blendPicker(layer && selected, layer));
     opacityField.setDisabled(!layer || !canEditLayer(selected));
-    opacityField.show(layer ? layer.opacity * 100 : undefined);
+    opacityField.show(layer ? Math.round(layer.opacity * 100) : undefined);
   }
 
   // The name of the font a text layer is set in.
@@ -4079,7 +4075,7 @@ export function createCanvasPane(
     const number = (
       label: string,
       mark: NumberBoxOptions["mark"],
-      range: Pick<NumberBoxOptions, "min" | "max" | "step" | "empty" | "emptyStart" | "unit" | "presets">,
+      range: Pick<NumberBoxOptions, "min" | "max" | "step" | "empty" | "emptyStart" | "unit" | "presets" | "reset">,
       set: (value: number | undefined) => LayerChange,
     ) =>
       createNumberBox({
@@ -4095,20 +4091,26 @@ export function createCanvasPane(
     const size = number(
       "Size",
       { glyph: "var(--icon-text-size)" },
-      { min: 1, max: MAX_TEXT_SIZE, step: 1, unit: " px", presets: presets(SIZE_PRESETS) },
+      { min: 1, max: MAX_TEXT_SIZE, step: 1, unit: " px", presets: presets(SIZE_PRESETS), reset: defaults.size },
       (next) => (next === undefined ? {} : { size: next }),
     );
     const lineHeight = number(
       "Line height",
       { glyph: "var(--icon-line-height)" },
-      { min: 0.5, max: MAX_LINE_HEIGHT, step: 0.05, presets: presets(LINE_HEIGHT_PRESETS) },
+      {
+        min: 0.5,
+        max: MAX_LINE_HEIGHT,
+        step: 0.05,
+        presets: presets(LINE_HEIGHT_PRESETS),
+        reset: defaults.lineHeight,
+      },
       (next) => (next === undefined ? {} : { lineHeight: next }),
     );
     // In thousandths of an em, 0 left out of the file.
     const tracking = number(
       "Tracking",
       { glyph: "var(--icon-tracking)" },
-      { ...limits.tracking, step: 1, presets: presets(TRACKING_PRESETS, "end") },
+      { ...limits.tracking, step: 1, presets: presets(TRACKING_PRESETS, "end"), reset: 0 },
       (next) => ({ tracking: next || undefined }),
     );
     const x = number("X", { letter: "X" }, whole, (next) => (next === undefined ? {} : { x: next }));
@@ -4191,10 +4193,7 @@ export function createCanvasPane(
     }
     settings.hidden = !parsed;
     if (!parsed) return;
-    if (effectPanel && (!effect || !samePath(effectPanel.at, selected))) {
-      effectPanel.fields.dispose();
-      effectPanel = undefined;
-    }
+    if (effectPanel && (!effect || !samePath(effectPanel.at, selected))) effectPanel = undefined;
     if (effect && selected && layer && layer.kind !== "adjustment" && format) {
       settingsBody.classList.remove("adjustment");
       settingsHeading.textContent = EFFECT_NAMES[effect];
@@ -4805,10 +4804,9 @@ export function createCanvasPane(
     title: () => parsed?.name || undefined,
     spaceChanged: () => void refreshImages(),
     toolbarBelow: toolColumn.element,
-    hasTransient: () => zoom.isOpen() || opacityField.isOpen() || area.drawing() || area.current() !== undefined,
+    hasTransient: () => zoom.isOpen() || area.drawing() || area.current() !== undefined,
     dismissTransient: () => {
-      if (opacityField.isOpen()) opacityField.dismiss();
-      else if (zoom.isOpen()) zoom.dismiss();
+      if (zoom.isOpen()) zoom.dismiss();
       else area.clear();
     },
     selectedFile() {
@@ -4842,9 +4840,7 @@ export function createCanvasPane(
       panZoom.destroy();
       zoom.dispose();
       scrollbars.dispose();
-      opacityField.dispose();
       adjustmentPanel?.dispose?.();
-      effectPanel?.fields.dispose();
       window.clearTimeout(rescaling);
       lutStage.dispose();
       guides.dispose();

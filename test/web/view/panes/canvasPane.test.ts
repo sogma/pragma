@@ -401,7 +401,7 @@ describe("an open canvas", () => {
     );
   });
 
-  it("saves an opacity change as that layer's data-opacity and style alone", async () => {
+  it("saves an opacity change as that layer's data-opacity and style alone, and its label puts back 100%", async () => {
     const content = newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH);
     const { open, pane, saved, stage } = setup(content, BOTH);
     await open();
@@ -413,7 +413,7 @@ describe("an open canvas", () => {
 
     opacity.value = "50";
     opacity.dispatchEvent(new Event("input"));
-    expect(stage()[0].getAttribute("style")).toContain("opacity: 0.5");
+    expect(stage()[0].getAttribute("style")).toContain("opacity: 0.8");
     expect(saved()).toBeUndefined();
 
     opacity.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
@@ -421,6 +421,12 @@ describe("an open canvas", () => {
     expect(changedLines(flatTags(content), after)).toEqual([
       '    <li data-name="Top" data-src="art/top.png" data-x="1" data-y="1" data-opacity="0.5" style="left: 1px; top: 1px; opacity: 0.5; z-index: 2"><img src="art/top.png" alt=""></li>',
     ]);
+
+    const strip = pane.controls?.querySelector(".canvas-layer-strip");
+    expect(strip?.querySelector('input[type="range"], .number-box-chevron')).toBeNull();
+    strip?.querySelector(".field-mark")?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    expect(opacity.value).toBe("100%");
+    expect(saved()).toContain('data-opacity="1" style="left: 1px; top: 1px; z-index: 2"');
   });
 
   it("moves a dragged row, restacking the layers", async () => {
@@ -696,10 +702,7 @@ describe("an image replaced under an open canvas", () => {
       BOTH,
     );
     await open();
-    const slider = pane.controls?.querySelector<HTMLInputElement>('input[type="range"][aria-label="Opacity"]');
-    if (!slider) throw new Error("no opacity slider");
-    slider.value = "50";
-    slider.dispatchEvent(new Event("change"));
+    enterNumber(pane, "Opacity", "50");
 
     replaceImages({ ...BOTH, "art/top.png": { path: "art/top.png", version: "t2" } });
     pane.spaceChanged?.();
@@ -4037,6 +4040,11 @@ describe("layer effects", () => {
       BOTH,
     );
     await open();
+    const reset = (label: string) =>
+      control(pane, label)
+        .closest(".number-box")
+        ?.querySelector(".field-mark")
+        ?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
     pressEffect(pane, "Stroke");
     enter(control<HTMLInputElement>(pane, "Stroke width"), "6");
     expect(saved()).toContain('data-stroke="6 #000000 outside"');
@@ -4047,7 +4055,7 @@ describe("layer effects", () => {
     expect(saved()).toContain('data-stroke="250 #000000 inside"');
     expect(control<HTMLButtonElement>(pane, "Stroke color: #000000")).toBeTruthy();
     expect(control<HTMLInputElement>(pane, "Stroke width").value).toBe("250 px");
-    control<HTMLButtonElement>(pane, "Reset stroke width to 3 px").click();
+    reset("Stroke width");
     expect(saved()).toContain('data-stroke="3 #000000 inside"');
     pressEffect(pane, "Shadow");
     enter(control<HTMLInputElement>(pane, "Shadow opacity"), "80");
@@ -4059,7 +4067,7 @@ describe("layer effects", () => {
     expect(stage()[0].getAttribute("style")).toContain("drop-shadow(-7px 7px 10px rgb(0 0 0 / 0.8))");
     expect(control<HTMLInputElement>(pane, "Shadow angle").value).toBe("45°");
     expect(control<HTMLInputElement>(pane, "Shadow blur").value).toBe("10 px");
-    control<HTMLButtonElement>(pane, "Reset shadow blur to 6 px").click();
+    reset("Shadow blur");
     expect(saved()).toContain('data-shadow="45 10 6 #000000 0.8"');
   });
 

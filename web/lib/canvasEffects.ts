@@ -10,8 +10,8 @@ import type {
 } from "../../src/protocol/canvasFile.ts";
 import { createCanvasSwatch } from "./canvasSwatch.ts";
 import { el } from "./dom.ts";
+import { createNumberBox, type NumberBox, type NumberBoxOptions } from "./numberBox.ts";
 import { createSegmented, type SegmentedOption } from "./segmented.ts";
-import { createSliderField, type SliderField, type SliderFieldOptions } from "./sliderField.ts";
 
 export type EffectKey = keyof LayerEffects;
 
@@ -79,7 +79,6 @@ export interface EffectFields {
   /** Shows one of a layer's effects, the fields keeping their focus and
    * typing. */
   show(key: EffectKey, layer: LayerEffects, editable: boolean): void;
-  dispose(): void;
 }
 
 export function createEffectFields(options: EffectFieldsOptions): EffectFields {
@@ -100,33 +99,35 @@ export function createEffectFields(options: EffectFieldsOptions): EffectFields {
     effects.shadow ? { shadow: { ...effects.shadow, ...next } } : {};
   const element = el("div", "canvas-effect-panel");
 
-  const slider = (shape: Omit<SliderFieldOptions, "look">, set: (value: number) => LayerEffects): SliderField => {
-    const field = createSliderField({ ...shape, look: "boxed" });
-    field.connect({
-      preview: (value) => preview(set(Math.round(value))),
-      change: (value) => change(set(Math.round(value))),
+  const number = (
+    shape: Pick<NumberBoxOptions, "label" | "mark" | "min" | "max" | "reset" | "unit">,
+    set: (value: number) => LayerEffects,
+  ): NumberBox =>
+    createNumberBox({
+      ...shape,
+      step: 1,
+      preview: (value) => preview(set(value)),
+      change: (value) => {
+        if (value !== undefined) change(set(value));
+      },
       cancel: () => options.cancel(),
     });
-    return field;
-  };
   const grid = (kind: string) => el("div", `canvas-effect-fields canvas-effect-${kind}`);
 
   // The stroke: its color, width and where it lies against the edge.
   const stroke = grid("stroke");
   const strokeColor = swatch("Stroke color", (color) => stroked({ color }));
-  const strokeWidth = slider(
+  const strokeWidth = number(
     {
       label: "Stroke width",
       min: 1,
       max: limits.strokeWidth,
-      logarithmic: true,
       reset: NEW_STROKE.width,
       unit: " px",
       mark: { glyph: "var(--icon-stroke-width)" },
     },
     (width) => stroked({ width }),
   );
-  strokeWidth.element.classList.add("canvas-effect-rightward");
   const position = createSegmented("Stroke position", POSITIONS, (value) => change(stroked({ position: value })));
   position.setCompact(true);
   stroke.append(strokeColor.element, strokeWidth.element, position.element);
@@ -141,38 +142,42 @@ export function createEffectFields(options: EffectFieldsOptions): EffectFields {
     };
     const fields = grid("glow");
     const color = swatch(`${name} color`, (color) => glowed({ color }));
-    const glowOpacity = slider(
+    const glowOpacity = number(
       {
         label: `${name} opacity`,
         min: 0,
         max: 100,
         reset: fresh.opacity * 100,
+        unit: "%",
         mark: { glyph: "var(--icon-opacity)" },
       },
       (value) => glowed({ opacity: value / 100 }),
     );
-    glowOpacity.element.classList.add("canvas-effect-rightward");
-    const size = slider(
+    const size = number(
       {
         label: `${name} size`,
         min: 1,
         max: limits.glow,
-        logarithmic: true,
         reset: fresh.size,
         unit: " px",
         mark: { glyph: "var(--icon-blur)" },
       },
       (value) => glowed({ size: value }),
     );
-    const spread = slider(
-      { label: `${name} spread`, min: 0, max: 100, reset: fresh.spread, mark: { glyph: "var(--icon-spread)" } },
+    const spread = number(
+      {
+        label: `${name} spread`,
+        min: 0,
+        max: 100,
+        reset: fresh.spread,
+        unit: "%",
+        mark: { glyph: "var(--icon-spread)" },
+      },
       (value) => glowed({ spread: value }),
     );
-    spread.element.classList.add("canvas-effect-rightward");
     fields.append(color.element, glowOpacity.element, size.element, el("span"), spread.element);
     return {
       element: fields,
-      sliders: [glowOpacity, size, spread],
       show(glow: LayerGlow, editable: boolean) {
         color.show(glow.color, editable);
         for (const [field, value] of [
@@ -192,30 +197,29 @@ export function createEffectFields(options: EffectFieldsOptions): EffectFields {
   // The shadow: its color, opacity and blur, then where it falls.
   const shadow = grid("shadow");
   const shadowColor = swatch("Shadow color", (color) => shadowed({ color }));
-  const opacity = slider(
+  const opacity = number(
     {
       label: "Shadow opacity",
       min: 0,
       max: 100,
       reset: NEW_SHADOW.opacity * 100,
+      unit: "%",
       mark: { glyph: "var(--icon-opacity)" },
     },
     (value) => shadowed({ opacity: value / 100 }),
   );
-  opacity.element.classList.add("canvas-effect-rightward");
-  const blur = slider(
+  const blur = number(
     {
       label: "Shadow blur",
       min: 0,
       max: limits.blur,
-      logarithmic: true,
       reset: NEW_SHADOW.blur,
       unit: " px",
       mark: { glyph: "var(--icon-blur)" },
     },
     (value) => shadowed({ blur: value }),
   );
-  const angle = slider(
+  const angle = number(
     {
       label: "Shadow angle",
       min: 0,
@@ -226,13 +230,11 @@ export function createEffectFields(options: EffectFieldsOptions): EffectFields {
     },
     (value) => shadowed({ angle: value }),
   );
-  angle.element.classList.add("canvas-effect-rightward");
-  const distance = slider(
+  const distance = number(
     {
       label: "Shadow distance",
       min: 0,
       max: limits.distance,
-      logarithmic: true,
       reset: NEW_SHADOW.distance,
       unit: " px",
       mark: { glyph: "var(--icon-distance)" },
@@ -279,11 +281,6 @@ export function createEffectFields(options: EffectFieldsOptions): EffectFields {
           field.show(value);
           field.setDisabled(!editable);
         }
-      }
-    },
-    dispose() {
-      for (const field of [strokeWidth, opacity, blur, angle, distance, ...innerGlow.sliders, ...outerGlow.sliders]) {
-        field.dispose();
       }
     },
   };

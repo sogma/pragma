@@ -1,6 +1,7 @@
 // A field's label drawn inside its box, a letter or a glyph whose name shows
 // as its tooltip. Dragging it sideways changes the field's number, one step
-// every two pixels and ten with Shift; a press that doesn't move is a click.
+// every two pixels and ten with Shift; a press that doesn't move is a click,
+// and a double click puts back the field's default where it has one.
 import { el } from "./dom.ts";
 
 // Pixels of travel for one step, and the travel a press may wobble by and
@@ -20,6 +21,8 @@ export interface FieldMarkDrag {
   end(kept: boolean): void;
   /** A press that didn't move. */
   click(): void;
+  /** A double click: put back the field's default. */
+  reset?(): void;
 }
 
 export function createFieldMark(label: string, shape: FieldMarkShape, drag: FieldMarkDrag): HTMLSpanElement {
@@ -62,6 +65,7 @@ export function createFieldMark(label: string, shape: FieldMarkShape, drag: Fiel
     mark.addEventListener("pointerup", end);
     mark.addEventListener("pointercancel", end);
   });
+  mark.addEventListener("dblclick", () => drag.reset?.());
 
   return mark;
 }
