@@ -329,7 +329,7 @@
   width: 15px;
   height: 15px;
   background-color: currentColor;
-  mask: var(--icon-opacity) center / contain no-repeat;
+  mask: var(--canvas-layer-glyph, var(--icon-opacity)) center / contain no-repeat;
 }
 
 .canvas-layer-row:has(.canvas-layer-rename) :is(.canvas-layer-detail, .canvas-layer-opacity) {

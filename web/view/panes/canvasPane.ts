@@ -2464,18 +2464,22 @@ export function createCanvasPane(
   }
 
   // A row's blend mode and opacity show as one icon, only while either is
-  // off its default; its tooltip names which. A click selects the layer and
-  // brings in the strip that sets both, flashing it.
+  // off its default; its tooltip names which, and its glyph is the blend
+  // mode's while that is off Normal. A click selects the layer and brings
+  // in the strip that sets both, flashing it.
   function opacityMark(at: LayerPath, layer: CanvasLayer): HTMLElement[] {
+    const blended = !!layer.blend && layer.blend !== "normal";
     const text = [
-      layer.blend && layer.blend !== "normal" ? `Blend mode: ${blendName(layer.blend)}` : "",
+      blended ? `Blend mode: ${blendName(layer.blend)}` : "",
       layer.opacity < 1 ? `Opacity: ${Math.round(layer.opacity * 100)}%` : "",
     ]
       .filter(Boolean)
       .join("\n");
     if (!text) return [];
     const mark = iconButton("canvas-layer-opacity", text);
-    mark.append(el("span", "canvas-layer-opacity-glyph"));
+    const glyph = el("span", "canvas-layer-opacity-glyph");
+    if (blended) glyph.style.setProperty("--canvas-layer-glyph", "var(--icon-blend-mode)");
+    mark.append(glyph);
     mark.addEventListener("click", () => {
       select(at);
       revealSettings(strip);
