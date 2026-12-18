@@ -16,6 +16,7 @@ import {
   isTableFile,
   notARasterImage,
   notAVideo,
+  notReadableFromLibrary,
   rasterImageMediaTypeForPath,
   type TableFile,
   videoMediaTypeForPath,
@@ -61,8 +62,8 @@ function fileFor(
         if (!rasterImageMediaTypeForPath(child.path)) throw new Error(notARasterImage(path));
         return { kind: "image", target: child };
       }
-      if (child.root !== "space" || !isMarkdownFile(child.path))
-        throw new Error(`"${path}" is no longer a markdown note`);
+      if (child.root !== "space") throw new Error(notReadableFromLibrary(path));
+      if (!isMarkdownFile(child.path)) throw new Error(`"${path}" is no longer a markdown note`);
       return { kind: "note", target: child };
     }
     case "references":
@@ -79,8 +80,8 @@ function fileFor(
       return { kind: source, target };
     case "note":
     case "newNote":
-      if ((!space && !writable) || !isMarkdownFile(target.path))
-        throw new Error(`"${declared}" is no longer a markdown note`);
+      if (!space && !writable) throw new Error(notReadableFromLibrary(declared));
+      if (!isMarkdownFile(target.path)) throw new Error(`"${declared}" is no longer a markdown note`);
       return { kind: source, target };
     case "canvas":
       if (!space || !isCanvasFile(target.path)) throw new Error(`"${declared}" isn't a canvas of the space`);

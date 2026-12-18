@@ -807,6 +807,12 @@ export function notARasterImage(rootedPath: string): string {
     : `"${rootedPath}" is not a raster image`;
 }
 
+/** What a run says of a library file of a kind it never reads, and what the
+ * check before the run says, shared as `noFileAt` is. */
+export function notReadableFromLibrary(rootedPath: string): string {
+  return `Only raster images, audio and video clips can be read from a library: "${rootedPath}"`;
+}
+
 export const MARKDOWN_EXTENSION = ".md";
 
 // A plain markdown note — also the extension src/server/routes/entries.ts

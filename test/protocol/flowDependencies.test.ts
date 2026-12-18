@@ -9,6 +9,7 @@ import {
   prepareRun,
   runPrepared,
 } from "../../src/protocol/flowLibrary.ts";
+import { notReadableFromLibrary } from "../../src/protocol/types.ts";
 
 function node(id: string, type: string, config: Record<string, unknown> = {}): FlowNodeInstance {
   return { id, type, config, position: { x: 0, y: 0 } };
@@ -76,6 +77,19 @@ describe("a prepared run's dependencies", () => {
     expect(new Set(dependencies.problems.map((problem) => problem.nodeId))).toEqual(
       new Set(nodes.map((node) => node.id)),
     );
+    expect(dependencies.checks).toEqual([]);
+  });
+
+  it("refuses a library note with the reason the run gives, before any file check", () => {
+    const nodes = [
+      node("note", "loadNote", { notePath: "lib:footage/scene.md" }),
+      node("picked", "loadFolderNote", { folderPath: "lib:footage", notePath: "lib:footage/scene.md" }),
+    ];
+    const { dependencies } = prepareRun(analyzeFlow({ nodes, edges: [] }), all);
+    expect(dependencies.problems).toEqual([
+      { nodeId: "note", message: notReadableFromLibrary("lib:footage/scene.md") },
+      { nodeId: "picked", message: notReadableFromLibrary("lib:footage/scene.md") },
+    ]);
     expect(dependencies.checks).toEqual([]);
   });
 

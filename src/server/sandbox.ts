@@ -127,6 +127,7 @@ import {
   isTableFile,
   noFileAt,
   notAVideo,
+  notReadableFromLibrary,
   RASTER_IMAGE_EXTENSIONS,
   type RasterImageMediaType,
   rasterImageMediaTypeForPath,
@@ -389,12 +390,7 @@ export async function readSandboxTarget(spaceRoot: string, resolvedTargetPath: s
       return { kind: "table", columns: table.columns, rows: table.rows };
     }
 
-    if (inLibrary) {
-      throw new SandboxRequestError(
-        400,
-        `Only raster images, audio and video clips can be read from a library: "${resolvedTargetPath}"`,
-      );
-    }
+    if (inLibrary) throw new SandboxRequestError(400, notReadableFromLibrary(resolvedTargetPath));
     return { kind: "text", content: await readSpaceFile(spaceRoot, rooted.path) };
   } catch (error) {
     // A graph keeps a path after its file moves or goes, and the raw ENOENT

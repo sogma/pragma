@@ -81,7 +81,7 @@ async function inspect(
     case "note":
       if (write) {
         if (!(await contentFiles.stat(filePath)).isFile()) throw new SandboxRequestError(404, noFileAt(shown));
-      } else await readSpaceFile(spaceRoot, rooted.path);
+      } else await readSpaceFile(rootDir, rooted.path);
       break;
     case "table": {
       const table = parseTableFile(await readSpaceFile(rootDir, rooted.path));
@@ -90,7 +90,7 @@ async function inspect(
       return { kind: "table", table };
     }
     case "canvas": {
-      const text = await readSpaceFile(spaceRoot, rooted.path);
+      const text = await readSpaceFile(rootDir, rooted.path);
       const canvas = await findCanvasInText(spaceRoot, shown, text);
       if (isPrivateMetadata(canvas?.canvas.metadata)) throw new SandboxRequestError(404, noFileAt(shown));
       if (!canvas) throw new SandboxRequestError(400, `"${shown}" isn't a readable canvas`);
