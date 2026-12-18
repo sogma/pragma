@@ -1,0 +1,122 @@
+/* A layer's thumbnail in a canvas's Controls tab: the canvas in
+   miniature with the layer drawn in it, or the glyph of an adjustment,
+   text or missing image, and a linked image's badge. */
+
+/* A square slot, so names line up whatever the canvas's shape. */
+.canvas-layer-thumb {
+  position: relative;
+  width: 34px;
+  height: 34px;
+  flex: none;
+  display: grid;
+  place-items: center;
+}
+
+/* The canvas in miniature, fit to the slot by --canvas-ratio, its width over
+   its height, set on the list. */
+.canvas-layer-thumb-canvas {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: calc(100% * min(1, var(--canvas-ratio, 1)));
+  height: calc(100% * min(1, 1 / var(--canvas-ratio, 1)));
+  overflow: hidden;
+  border-radius: var(--control-radius);
+  background: repeating-conic-gradient(var(--border-color) 0 25%, var(--bg-primary) 0 50%) 0 0 / 8px 8px;
+  box-shadow: inset 0 0 0 1px var(--border-color);
+}
+
+.canvas-layer-thumb:is(.adjustment, .text) .canvas-layer-thumb-canvas {
+  background: var(--bg-primary);
+}
+
+.canvas-layer-adjustment-glyph {
+  width: 18px;
+  height: 18px;
+  background-color: var(--text-secondary);
+  mask: var(--icon-adjustment) center / contain no-repeat;
+}
+
+/* A LUT wears the cube, as a .cube file does in the tree and the Looks menus. */
+.canvas-layer-adjustment-glyph.lut {
+  mask-image: var(--icon-cube);
+}
+
+.canvas-layer-adjustment-glyph.levels {
+  mask-image: var(--icon-levels);
+}
+
+.canvas-layer-adjustment-glyph.curves {
+  mask-image: var(--icon-curves);
+}
+
+.canvas-layer-thumb.text {
+  font-size: var(--ui-font-size);
+  line-height: 1;
+  color: var(--text-secondary);
+}
+
+.canvas-layer-thumb img {
+  max-width: 100%;
+  max-height: 100%;
+  display: block;
+}
+
+/* An image at its place and size on the canvas, set on the element. */
+.canvas-layer-thumb img.placed {
+  position: absolute;
+  max-width: none;
+  max-height: none;
+}
+
+/* A missing image, in the problem colors of media gone offline. */
+.canvas-layer-thumb.missing .canvas-layer-thumb-canvas {
+  background: var(--problem-bg);
+  box-shadow: none;
+}
+
+.canvas-layer-missing-glyph {
+  width: 16px;
+  height: 16px;
+  max-width: 70%;
+  max-height: 70%;
+  background-color: var(--problem-fg);
+  mask: var(--icon-triangle-alert) center / contain no-repeat;
+}
+
+/* A linked image's badge, hung on the miniature's bottom-right corner, its
+   center 1px in. Placed from --canvas-ratio as the miniature is sized, and
+   held 4px above the slot's foot so the disc stays inside its 40px row.
+
+   The disc is the row's own color, hover and selection included, laid over
+   the panel's: a fixed fill or a ring would read as a box over the picture.
+
+   The glyph is 12px because every icon strokes at 1.5 (icons.css): any
+   smaller and its lines fade, and a heavier copy isn't allowed. */
+.canvas-layer-link {
+  --canvas-layer-link-under: transparent;
+  position: absolute;
+  left: calc(50% * (1 + min(1, var(--canvas-ratio, 1))) - 8px);
+  top: calc(min(50% * (1 + min(1, 1 / var(--canvas-ratio, 1))) - 1px, 100% - 4px) - 7px);
+  width: 14px;
+  height: 14px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: linear-gradient(var(--canvas-layer-link-under) 0 0), var(--bg-panel);
+}
+
+.canvas-layer-row:hover .canvas-layer-link {
+  --canvas-layer-link-under: var(--bg-hover);
+}
+
+.canvas-layer-row[aria-selected="true"] .canvas-layer-link {
+  --canvas-layer-link-under: var(--bg-selected);
+}
+
+.canvas-layer-link-glyph {
+  width: 12px;
+  height: 12px;
+  background-color: var(--text-secondary);
+  mask: var(--icon-link) center / contain no-repeat;
+}
