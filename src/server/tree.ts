@@ -2,12 +2,13 @@
 // filter every model-facing caller applies, and search.
 
 import { type Dirent, readdirSync, type Stats } from "node:fs";
-import { readdir, readFile, stat } from "node:fs/promises";
+import { open, readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { loadGlobalConfig, showsAllFileTypes } from "../config/loadConfig.ts";
 import type { RootPathsResponse, SpaceTreeNode } from "../protocol/api.ts";
 import { isHiddenName, isNamed } from "../protocol/entryName.ts";
 import { compareEntryNames, parseFolderSort } from "../protocol/folderSort.ts";
+import { opensFrontmatter, splitFrontmatter } from "../protocol/frontmatter.ts";
 import { hasMetadataBlock } from "../protocol/metadata.ts";
 import { pragmaFileRole, SITE_FILENAME } from "../protocol/pragmaFiles.ts";
 import { isPrivateContent } from "../protocol/privacy.ts";
@@ -91,7 +92,10 @@ export type TreeRoot = "space" | "library";
  * `depth` stops the walk that many levels down: a folder at the limit comes
  * back with no `children` at all, which is what tells a reader it was not
  * listed rather than listed empty. Kept even where `keepEmpty` would prune
- * it, since knowing it is empty would mean walking it. */
+ * it, since knowing it is empty would mean walking it.
+ *
+ * A names-only walk keeps every ordering rule. It skips editor details
+ * and leaves descriptions to the caller that knows which ones fit. */
 export async function buildTree(
   dir: string,
   root: string,
@@ -99,8 +103,9 @@ export async function buildTree(
   {
     keepEmpty = false,
     depth = Number.POSITIVE_INFINITY,
+    namesOnly = false,
     ...listing
-  }: { keepEmpty?: boolean; depth?: number } & ListingOptions = {},
+  }: { keepEmpty?: boolean; depth?: number; namesOnly?: boolean } & ListingOptions = {},
 ): Promise<SpaceTreeNode[]> {
   const isVisible = fileTest(treeRoot, listing);
   // The folders a scope's World setting names. A scope names only a folder
@@ -117,9 +122,9 @@ export async function buildTree(
     const entries = await readdir(dir, { withFileTypes: true });
     const place = {
       atRoot: path.relative(root, dir) === "",
-      inSite: entries.some((entry) => entry.isFile() && isNamed(entry.name, SITE_FILENAME)),
+      inSite: !namesOnly && entries.some((entry) => entry.isFile() && isNamed(entry.name, SITE_FILENAME)),
     };
-    const agents = entries.find((entry) => entry.isFile() && isAgentsFile(entry.name));
+    const agents = !namesOnly && entries.find((entry) => entry.isFile() && isAgentsFile(entry.name));
     if (agents) {
       const scope = path.relative(root, dir).split(path.sep).join("/");
       const world = settingValue(documentIndex().frontmatter(path.join(dir, agents.name)).pragma, WORLD_SETTING);
@@ -157,6 +162,7 @@ export async function buildTree(
           // anyone had a chance to create a file inside it.
           const folderProperties = readFolderProperties(absolute);
           const children = await walk(absolute, folderProperties, level + 1);
+          if (namesOnly) return { name: entry.name, path: relative, type: "directory", children };
           const sort = parseFolderSort(folderProperties.sort);
           const sortable = sort === undefined && readStructure(absolute) !== null;
           const site = readSiteManifest(absolute);
@@ -173,6 +179,7 @@ export async function buildTree(
         }
 
         if (!isVisible(entry.name)) return undefined;
+        if (namesOnly) return { name: entry.name, path: relative, type: "file" };
         const opens = () => opensScope(entry.name, () => documentIndex().frontmatter(absolute));
         const scope = isScopeAgentsFile(relative, opens);
         const role = treeRoot === "space" ? pragmaFileRole(entry.name, place) : undefined;
@@ -193,7 +200,7 @@ export async function buildTree(
 
     const statsOf = (node: SpaceTreeNode) => stat(path.join(dir, node.name)).catch(() => undefined);
     const { ordered, manifest } = await orderByFolder(dir, nodes, properties, statsOf);
-    if (!manifest) return ordered;
+    if (namesOnly || !manifest) return ordered;
 
     return ordered.map((node) => {
       const description = entryDescription(dir, node.name, node.type);
@@ -309,6 +316,27 @@ export async function listFolder(
   return listed.filter((entry): entry is FolderListingEntry => entry !== undefined).sort(compareEntryNames);
 }
 
+const LONGEST_OPENING = Buffer.byteLength("\uFEFF---\r\n");
+
+// A Markdown block ends on a line of its own. A prefix ending in "---"
+// may have cut a longer line, so only trust complete lines. A page's
+// metadata may appear anywhere, even after a long document.
+async function privacyText(file: string): Promise<string> {
+  if (!isMarkdownFile(file)) return readFile(file, "utf8");
+  const handle = await open(file, "r");
+  try {
+    const { buffer, bytesRead } = await handle.read(Buffer.alloc(4096));
+    const head = buffer.subarray(0, bytesRead);
+    const text = head.toString("utf8");
+    if (bytesRead >= LONGEST_OPENING) {
+      if (!opensFrontmatter(text) || splitFrontmatter(text.slice(0, text.lastIndexOf("\n") + 1))) return text;
+    }
+    return Buffer.concat([head, await handle.readFile()]).toString("utf8");
+  } finally {
+    await handle.close();
+  }
+}
+
 /** Whether a file is marked `visibility: private` (see docs/architecture.md's
  * Privacy section): a note in its frontmatter, a Table, Flow,
  * Class or Canvas in its metadata block. Anything else is never private.
@@ -322,37 +350,40 @@ export async function isPrivateFile(absolutePath: string): Promise<boolean> {
   if (!isMarkdownFile(absolutePath) && !hasMetadataBlock(absolutePath)) return false;
   let content: string;
   try {
-    content = await readFile(absolutePath, "utf8");
+    content = await privacyText(absolutePath);
   } catch {
     return false;
   }
   return isPrivateContent(absolutePath, content);
 }
 
-/** Strips `visibility: private` files out of an already-built tree — used
- * only by surfaces that hand the tree to a model (the copilot's
- * list_space_files, the agent API). The space tree UI shows everything
- * unfiltered: `private` hides content from a remote model, not from the
- * user who owns the space.
- *
- * Directories are kept even once every child inside them turns out private,
- * so a private note doesn't also erase its parent folder from what the model
- * sees exists. */
+// Check siblings together, but descend one folder at a time so a large
+// tree can't open every file at once. A metadata check can read a whole Flow.
+const PRIVACY_BATCH = 4;
 
+/** Keep directories even if all their files are private. Only the model's
+ * listing loses private files. The user's own tree shows them all. */
 export async function filterPrivateNodes(spaceRoot: string, nodes: SpaceTreeNode[]): Promise<SpaceTreeNode[]> {
   const result: SpaceTreeNode[] = [];
-  for (const node of nodes) {
-    if (node.type === "directory") {
+  for (let start = 0; start < nodes.length; start += PRIVACY_BATCH) {
+    const batch = nodes.slice(start, start + PRIVACY_BATCH);
+    const hidden = await Promise.all(
+      batch.map((node) => {
+        const file = path.join(spaceRoot, node.path);
+        if (node.type === "file") return isPrivateFile(file);
+        return node.description !== undefined && isPrivateFile(namedEntryPath(file, "README.md"));
+      }),
+    );
+    for (const [index, node] of batch.entries()) {
+      if (node.type === "file") {
+        if (!hidden[index]) result.push(node);
+        continue;
+      }
       const children = node.children ? await filterPrivateNodes(spaceRoot, node.children) : undefined;
       // A folder's description is its README's, so a private README keeps it.
       const { description, ...rest } = node;
-      const readme = namedEntryPath(path.join(spaceRoot, node.path), "README.md");
-      const hidden = description !== undefined && (await isPrivateFile(readme));
-      result.push({ ...(hidden ? rest : node), children });
-      continue;
+      result.push({ ...(hidden[index] ? rest : node), children });
     }
-    if (await isPrivateFile(path.join(spaceRoot, node.path))) continue;
-    result.push(node);
   }
   return result;
 }

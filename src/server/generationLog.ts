@@ -56,6 +56,7 @@ export interface CallFacts {
   finish?: string;
   job?: string;
   ms?: number;
+  contextPrepMs?: number;
 }
 
 /** A Flow run's start or end. */

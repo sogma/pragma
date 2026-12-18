@@ -272,6 +272,7 @@ function callLines(call: LoggedCall, indent: string): string[] {
   const facts = [
     call.model ? `on ${call.model}${call.effort ? ` at ${call.effort} effort` : ""}` : "",
     `${OUTCOME_WORDS[call.outcome] ?? call.outcome}${call.ms !== undefined ? ` after ${seconds(call.ms)}` : ""}`,
+    call.contextPrepMs !== undefined ? `context prepared in ${call.contextPrepMs} ms` : "",
     call.steps !== undefined ? `${call.steps} steps` : "",
     call.usage ? `${call.usage.input ?? 0} tokens in, ${call.usage.output ?? 0} out` : "",
     call.cost ? cost(call.cost) : "",

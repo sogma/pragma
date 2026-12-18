@@ -4,8 +4,7 @@
 // The tools are spaceReader.ts's, held to a look's budget.
 import { APICallError, RetryError, tool } from "ai";
 import { z } from "zod";
-import type { EffortLevel, RootPathsResponse } from "../protocol/api.ts";
-import type { GenerationLook } from "../protocol/dispatchAction.ts";
+import type { EffortLevel } from "../protocol/api.ts";
 import {
   CONTEXT_FILE_LIMIT,
   type ContextAllows,
@@ -13,8 +12,11 @@ import {
   createPictureBudget,
   fromRoot,
   type PictureBudget,
+  type PreparedContext,
   withPictures,
-} from "./pathContext.ts";
+} from "../protocol/contextLibrary.ts";
+import type { GenerationLook } from "../protocol/dispatchAction.ts";
+import { diskContextHost } from "./pathContext.ts";
 import { scopeTree } from "./scopedReads.ts";
 import { createSpaceReader, entriesOf, type ReadTrace, toolSet } from "./spaceReader.ts";
 
@@ -54,7 +56,7 @@ const shownCount = (count: number) => count.toLocaleString("en-US");
  * from the scope's folder or one `allows` lets it send from. */
 export async function lookFurther(
   spaceRoot: string,
-  listing: RootPathsResponse,
+  plan: PreparedContext,
   place: ContextPlace,
   sent: readonly string[],
   {
@@ -70,7 +72,7 @@ export async function lookFurther(
   const reader = createSpaceReader({
     spaceRoot,
     scope,
-    listing,
+    context: plan,
     rooted: true,
     where,
     limits: {
@@ -149,7 +151,7 @@ export async function lookFurther(
   const warn = (text: string) => reader.trace.messages.push({ level: "warn", text });
   return {
     tools: { set, guidance, mustStop },
-    found: () => withPictures(spaceRoot, listing, { scope, allows }, reader.taken(), pictures, warn),
+    found: () => withPictures(diskContextHost(spaceRoot), plan, { scope, allows }, reader.taken(), pictures, warn),
     trace: reader.trace,
   };
 }

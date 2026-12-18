@@ -7,14 +7,8 @@ import { lstat } from "node:fs/promises";
 import path from "node:path";
 import { type ToolSet, tool } from "ai";
 import { z } from "zod";
-import type { RootPathsResponse, SpaceTreeNode } from "../protocol/api.ts";
-import { createPathIndex, type EntryType, findEntry, type PathIndex } from "../protocol/pathIndex.ts";
-import { isHiddenPath } from "../protocol/relativeReference.ts";
-import { formatRootedPath, isLibraryRoot, isWithin, parseRootedPath } from "../protocol/rootedPath.ts";
-import { type ContextFile, type ContextMessage, isMarkdownFile } from "../protocol/types.ts";
-import { entryDescription } from "./descriptions.ts";
-import { documentIndex } from "./documentIndex.ts";
-import { aliasedOnWindows, hiddenBelow, linkBelow, pathOnDisk } from "./entryOnDisk.ts";
+import type { SpaceTreeNode } from "../protocol/api.ts";
+import { cut, filesNamedBy, fromRoot, type PreparedContext, prepareContext } from "../protocol/contextLibrary.ts";
 import {
   anchorKey,
   findSection,
@@ -22,8 +16,14 @@ import {
   type MarkdownSection,
   outlineOf,
   sectionText,
-} from "./markdownSections.ts";
-import { cut, filesNamedBy, fromRoot } from "./pathContext.ts";
+} from "../protocol/markdownSections.ts";
+import { type EntryType, findEntry } from "../protocol/pathIndex.ts";
+import { isHiddenPath } from "../protocol/relativeReference.ts";
+import { formatRootedPath, isLibraryRoot, isWithin, parseRootedPath } from "../protocol/rootedPath.ts";
+import { type ContextFile, type ContextMessage, isMarkdownFile } from "../protocol/types.ts";
+import { entryDescription } from "./descriptions.ts";
+import { documentIndex } from "./documentIndex.ts";
+import { aliasedOnWindows, hiddenBelow, linkBelow, pathOnDisk } from "./entryOnDisk.ts";
 import { presetPaths } from "./presets.ts";
 import { namedEntryPath, PathAccessError } from "./rootedFiles.ts";
 import { libraryTree, readInScope, type SearchMatch, scopeTree, searchFiles } from "./scopedReads.ts";
@@ -58,8 +58,8 @@ export interface SpaceReaderOptions {
   spaceRoot: string;
   /** The folder the reads are bounded to, "" for the whole space. */
   scope: string;
-  /** The space's listing, where the caller has it; read on first need. */
-  listing?: RootPathsResponse;
+  /** Share a generation's indexes. Other readers prepare them on first use. */
+  context?: PreparedContext;
   /** Paths shown from the root, `/a/b.md`, rather than `a/b.md`. */
   rooted?: boolean;
   /** The reads' bound, as the model is told it. */
@@ -188,14 +188,8 @@ export function createSpaceReader(options: SpaceReaderOptions): SpaceReader {
   let room = limits.total ?? Number.POSITIVE_INFINITY;
   let full = false;
 
-  let index: Promise<{ listing: RootPathsResponse; paths: PathIndex }> | undefined;
-  const indexed = () => {
-    index ??= (async () => {
-      const listing = options.listing ?? (await listRootPaths(spaceRoot));
-      return { listing, paths: createPathIndex(listing) };
-    })();
-    return index;
-  };
+  let index = options.context && Promise.resolve(options.context);
+  const indexed = () => (index ??= listRootPaths(spaceRoot).then(prepareContext));
   let listingOptions: ReturnType<typeof spaceListing> | undefined;
   const listed = (spacePath: string) => {
     listingOptions ??= spaceListing();
@@ -212,7 +206,7 @@ export function createSpaceReader(options: SpaceReaderOptions): SpaceReader {
   async function find(written: string, want: EntryType): Promise<string | undefined> {
     const relative = spacePathOf(written);
     if (relative === undefined) return undefined;
-    if (!options.listing && want === "file" && relative) {
+    if (!options.context && want === "file" && relative) {
       const entry = await lstat(path.join(spaceRoot, ...relative.split("/"))).catch(() => undefined);
       if (entry?.isFile()) return relative;
     }
@@ -237,11 +231,11 @@ export function createSpaceReader(options: SpaceReaderOptions): SpaceReader {
     }
   }
 
-  const libraryIndexes = new Map<string, Promise<{ listing: RootPathsResponse; paths: PathIndex }>>();
+  const libraryIndexes = new Map<string, Promise<PreparedContext>>();
   const libraryIndexed = (library: ReaderLibrary) => {
     let found = libraryIndexes.get(library.id);
     if (!found) {
-      found = listRootPaths(library.dir).then((listing) => ({ listing, paths: createPathIndex(listing) }));
+      found = listRootPaths(library.dir).then(prepareContext);
       libraryIndexes.set(library.id, found);
     }
     return found;
@@ -561,10 +555,10 @@ export function createSpaceReader(options: SpaceReaderOptions): SpaceReader {
       }
       if (unseen(error)) return undefined;
     }
-    const { listing, paths } = await libraryIndexed(library);
+    const plan = await libraryIndexed(library);
     const root = { library: library.id };
     const linksTo: string[] = [];
-    for (const named of source ? filesNamedBy(listing, paths, found, source, root) : []) {
+    for (const named of source ? filesNamedBy(plan, found, source, root) : []) {
       if (!(await isPrivateIn(library.dir, named))) linksTo.push(libraryAddress(library, named));
     }
     const address = libraryAddress(library, found);
@@ -599,8 +593,8 @@ export function createSpaceReader(options: SpaceReaderOptions): SpaceReader {
       }
       if (unseen(error)) return undefined;
     }
-    const { listing, paths } = await indexed();
-    const linksTo = source ? await visible(filesNamedBy(listing, paths, found, source)) : [];
+    const plan = await indexed();
+    const linksTo = source ? await visible(filesNamedBy(plan, found, source)) : [];
     const space = { dir: spaceRoot, root: "space" as const };
     const target = formatRootedPath({ root: "space", path: found });
     const backlinks = await documentIndex().backlinks(target, [space], presetPaths(spaceRoot));

@@ -69,6 +69,19 @@ beforeEach(() => {
 });
 
 describe("readGenerations", () => {
+  it("reports Context preparation separately from the model call", async () => {
+    await recordCall(spaceId, {
+      media: "text",
+      flow: "names.flow.html",
+      model: "test/m",
+      outcome: "answered",
+      contextPrepMs: 12,
+      ms: 3400,
+    });
+    const entries = await readGenerations(spaceId, reader(), {}, false);
+    expect(describeGenerations(entries, {})).toContain("after 3.4 s, context prepared in 12 ms");
+  });
+
   it("puts a run back together, its job's call ending as the job did", async () => {
     await flowRun("names.flow.html", "r1", [{ node: "gen-1" }]);
     await recordRead(spaceId, { flow: "names.flow.html", run: "r1", path: "cast/lina.md" });

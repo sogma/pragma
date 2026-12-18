@@ -1312,7 +1312,7 @@ The source map below is the only part of this document that names implementation
 | What a note links to, and the backlinks a host keeps | `src/protocol/markdownLinks.ts`, `src/server/documentIndex.ts` |
 | Scope settings | `src/protocol/scopeSettings.ts` |
 | World names, and the Fountain elements they are read from | `src/protocol/glossaryNames.ts`, `src/protocol/worldNames.ts`, `src/protocol/fountainElements.ts`, `src/protocol/fountainSceneNumber.ts`, `web/formats/screenplay/language.ts` |
-| Context of a path, and the look further | `src/server/pathContext.ts`, `src/server/contextLook.ts` |
+| Context of a path, and the look further | `src/protocol/contextLibrary.ts`, `src/protocol/contextCompile.ts`, `src/server/pathContext.ts`, `src/server/contextLook.ts` |
 | Descriptions, and the Fountain lines they read | `src/protocol/fountainSynopsis.ts`, `src/protocol/fountainLines.ts` |
 | Date placeholders, and the clock reading they take | `src/protocol/datePlaceholders.ts` |
 | Math Expression nodes: the expression grammar | `src/protocol/mathExpression.ts` |

@@ -18,10 +18,11 @@ import { readSpaceFile, resolveWithinSpace } from "./spaceFiles.ts";
 import { carrying, matchingLines, writtenTags } from "./spaceSearch.ts";
 import { buildTree, filterPrivateNodes, isSearchableFile, spaceListing } from "./tree.ts";
 
-/** The scope's folder as the space tree shows it, private files left out. */
+/** The scope's entries in tree order, checked again for privacy on every list. */
 export async function scopeTree(spaceRoot: string, scope: string): Promise<SpaceTreeNode[]> {
   const dir = path.join(spaceRoot, ...scope.split("/"));
-  return filterPrivateNodes(spaceRoot, await buildTree(dir, spaceRoot, "space", spaceListing()));
+  const nodes = await buildTree(dir, spaceRoot, "space", { ...spaceListing(), namesOnly: true });
+  return filterPrivateNodes(spaceRoot, nodes);
 }
 
 /** A file's text by its space-relative path, through the space's privacy

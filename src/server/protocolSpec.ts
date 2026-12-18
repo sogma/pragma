@@ -9,7 +9,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import { PACKAGE_ROOT } from "../config/packageRoot.ts";
-import { findSection, type MarkdownOutline, outlineOf, sectionText } from "./markdownSections.ts";
+import { findSection, type MarkdownOutline, outlineOf, sectionText } from "../protocol/markdownSections.ts";
 
 const DOCS_DIR = path.join(PACKAGE_ROOT, "docs");
 

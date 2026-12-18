@@ -118,7 +118,7 @@ export async function isCapabilityGranted(
 export async function grantedCapabilities(spaceRoot: string, subject: GrantSubject): Promise<string[]> {
   const found = await recordFor(spaceRoot, subject);
   return Object.entries(found?.capabilities ?? {})
-    .filter(([, granted]) => granted)
+    .filter(([, granted]) => granted === true)
     .map(([key]) => key);
 }
 

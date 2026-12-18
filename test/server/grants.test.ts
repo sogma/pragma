@@ -48,6 +48,19 @@ function stored(): Record<string, unknown> {
 }
 
 describe("grants", () => {
+  it("accepts only true in both a single grant check and a snapshot", async () => {
+    await grantCapability(space, flow, "generateText");
+    const key = "sendContext:space:story";
+    writeFileSync(
+      globalGrantsPath(idOf(space)),
+      JSON.stringify({
+        [flow.path]: { contentHash: flow.contentHash, capabilities: { generateText: true, [key]: "false" } },
+      }),
+    );
+    expect(await isCapabilityGranted(space, flow, key)).toBe(false);
+    expect(await grantedCapabilities(space, flow)).toEqual(["generateText"]);
+  });
+
   it("starts empty and records a grant per document path in one file", async () => {
     expect(await isCapabilityGranted(space, applet, "generateText")).toBe(false);
     expect(await grantedCapabilities(space, applet)).toEqual([]);

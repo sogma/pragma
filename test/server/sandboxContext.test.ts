@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { APICallError } from "ai";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { generationEffort } from "../../src/protocol/dispatchAction.ts";
 import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
 import type { FlowGraph } from "../../src/protocol/types.ts";
@@ -9,7 +9,8 @@ import { runGenerate, runGenerateOptions } from "../../src/server/actionHandler.
 import { LOOK_REACH } from "../../src/server/contextLook.ts";
 import { spaceIdOf } from "../../src/server/generationLog.ts";
 import { generationStore } from "../../src/server/generationStore.ts";
-import { grantCapability } from "../../src/server/grants.ts";
+import { grantStore } from "../../src/server/grantStore.ts";
+import { grantCapability, revokeCapability } from "../../src/server/grants.ts";
 import {
   declaresCapability,
   performSandboxContextScopes,
@@ -341,6 +342,33 @@ describe("a generation's context from other scopes", () => {
     expect(runGenerate).not.toHaveBeenCalled();
   });
 
+  it("rechecks privacy, scope boundaries and grants after discovery", async () => {
+    const doc = await readSandboxDocument(space, "flow", "tools/wired.flow.html");
+    const home = "sendContext:space:projects/story";
+    await grantCapability(space, doc.subject, "generateText");
+    await grantCapability(space, doc.subject, home);
+    await grantCapability(space, doc.subject, "sendContext:lib:refs");
+    expect((await performSandboxContextScopes(space, doc, NOTE)).scopes).toContain("lib:refs");
+
+    write("projects/story/notes/costume.md", "---\nvisibility: private\n---\n[Mara](lib:refs/cast/Mara.md)");
+    write("projects/story/README.md", "Fresh text");
+    const lookup = vi.spyOn(grantStore(), "get");
+    onTestFinished(() => lookup.mockRestore());
+    const body = { instruction: "Dress her.", context: NOTE };
+    const result = await performSandboxGenerate(space, doc, body);
+    // One check for generation, one snapshot for all Context grants.
+    expect(lookup).toHaveBeenCalledTimes(2);
+    expect(result.context?.files).toEqual(HOME);
+    expect(vi.mocked(runGenerate).mock.calls[0][2]?.[1].content).toBe("Fresh text");
+
+    await revokeCapability(space, doc.subject, home);
+    expect(await statusOf(performSandboxGenerate(space, doc, body))).toBe(403);
+    await grantCapability(space, doc.subject, home);
+    write("projects/story/notes/AGENTS.md", "---\npragma: {}\n---\n");
+    expect(await statusOf(performSandboxGenerate(space, doc, body))).toBe(403);
+    expect(runGenerate).toHaveBeenCalledTimes(1);
+  });
+
   it("names none for a Flow that wires no context, a path that names nothing, or a library's", async () => {
     const unwired = await readSandboxDocument(space, "flow", "tools/unwired.flow.html");
     await grantCapability(space, unwired.subject, "generateText");
@@ -380,6 +408,8 @@ describe("a generation's line in the generation log", () => {
         prompt: "List the shots of the chase.",
         values: { scene: "the chase" },
         settings: { context: SCENE },
+        contextPrepMs: expect.any(Number),
+        ms: expect.any(Number),
         files: expect.arrayContaining(["/projects/story/world/Lina.md"]),
         reply: "Shot 1",
         outcome: "answered",
@@ -393,6 +423,8 @@ describe("a generation's line in the generation log", () => {
     vi.mocked(runGenerate).mockRejectedValueOnce(new Error("Too many requests"));
 
     await expect(performSandboxGenerate(space, doc, { instruction: "Go.", run: "r2" })).rejects.toThrow();
-    expect(await logged()).toMatchObject([{ run: "r2", outcome: "failed", error: "Too many requests" }]);
+    const entries = await logged();
+    expect(entries).toMatchObject([{ run: "r2", outcome: "failed", error: "Too many requests" }]);
+    expect(entries[0]).not.toHaveProperty("contextPrepMs");
   });
 });

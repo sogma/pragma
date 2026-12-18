@@ -2,8 +2,8 @@
 // at a time: Pragma's spec through the copilot, a long note through a
 // generation's look. A section runs from its heading to the next heading of
 // its level or above, so it holds its subsections.
-import { documentBody } from "../protocol/frontmatter.ts";
-import { titleHeadingSpan } from "../protocol/markdownTitle.ts";
+import { documentBody } from "./frontmatter.ts";
+import { titleHeadingSpan } from "./markdownTitle.ts";
 
 /** One heading and the lines it heads, `start` to before `end`. */
 export interface MarkdownSection {
@@ -58,12 +58,18 @@ export function outlineOf(markdown: string): MarkdownOutline {
   // A repeated title takes GitHub's -1, -2 suffix, so an anchor never names
   // two headings.
   const seen = new Map<string, number>();
-  const sections = headings.map((heading, at) => {
+  const open: MarkdownSection[] = [];
+  const sections = headings.map((heading) => {
     const base = anchorKey(heading.title);
     const repeats = seen.get(base) ?? 0;
     seen.set(base, repeats + 1);
-    const next = headings.slice(at + 1).find((later) => later.level <= heading.level);
-    return { ...heading, anchor: repeats === 0 ? base : `${base}-${repeats}`, end: next?.start ?? lines.length };
+    while (open.length && open[open.length - 1].level >= heading.level) {
+      open[open.length - 1].end = heading.start;
+      open.pop();
+    }
+    const section = { ...heading, anchor: repeats === 0 ? base : `${base}-${repeats}`, end: lines.length };
+    open.push(section);
+    return section;
   });
   return { lines, sections };
 }
@@ -80,17 +86,16 @@ export function sectionText(outline: MarkdownOutline, section: MarkdownSection):
   return outline.lines.slice(section.start, section.end).join("\n").trim();
 }
 
-/** Where a section starts, in characters from the document's start. */
-function sectionOffset(outline: MarkdownOutline, section: MarkdownSection): number {
-  return outline.lines.slice(0, section.start).reduce((sum, line) => sum + line.length + 1, 0);
-}
-
 /** Where a cut at `offset` characters falls: the last heading before it,
  * and every heading past it. */
 export function headingsPast(
   outline: MarkdownOutline,
   offset: number,
 ): { within?: MarkdownSection; after: MarkdownSection[] } {
-  const before = outline.sections.filter((section) => sectionOffset(outline, section) < offset);
-  return { within: before.at(-1), after: outline.sections.slice(before.length) };
+  let line = 0;
+  let at = 0;
+  while (line < outline.lines.length && at < offset) at += outline.lines[line++].length + 1;
+  const first = outline.sections.findIndex((section) => section.start >= line);
+  if (first === -1) return { within: outline.sections.at(-1), after: [] };
+  return { within: outline.sections[first - 1], after: outline.sections.slice(first) };
 }

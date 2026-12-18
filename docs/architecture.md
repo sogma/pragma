@@ -102,6 +102,8 @@ The Table library (`src/protocol/tableLibrary.ts`) prepares row and column index
 
 The Class library (`src/protocol/classLibrary.ts`) prepares queries without server or UI dependencies, and the host supplies authorized, up-to-date records for each evaluation.
 
+The Context library (`src/protocol/contextLibrary.ts`) resolves paths and applies budgets without server or UI dependencies, and the host checks grants and supplies fresh, privacy-filtered content.
+
 Shipped content stays outside `src/`; packages include templates and both specs. Files shipped beside code resolve from the package root, never module-relative paths.
 
 Ratchets enforce view-import, store-path and protocol-rule boundaries, icon rules, and ceilings on module size, bootstrap mutable state, literal styling and ID prefixes. Ceilings only decrease.

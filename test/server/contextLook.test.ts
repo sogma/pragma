@@ -3,8 +3,9 @@ import path from "node:path";
 import { APICallError, RetryError } from "ai";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { EffortLevel } from "../../src/protocol/api.ts";
+import { CONTEXT_FILE_LIMIT, placeContext, prepareContext, readContext } from "../../src/protocol/contextLibrary.ts";
 import { type ContextLook, LOOK_REACH, lookFurther, refusesTools } from "../../src/server/contextLook.ts";
-import { CONTEXT_FILE_LIMIT, placeContext, readContext } from "../../src/server/pathContext.ts";
+import { diskContextHost } from "../../src/server/pathContext.ts";
 
 import { listRootPaths } from "../../src/server/tree.ts";
 import { isolateConfig, tempDir } from "../support/isolation.ts";
@@ -33,13 +34,13 @@ const said = (look: ContextLook, level: "info" | "warn") =>
   look.trace.messages.filter((message) => message.level === level).map((message) => message.text);
 
 async function lookFrom(relative: string, effort?: EffortLevel): Promise<ContextLook> {
-  const listing = await listRootPaths(space);
-  const place = placeContext(listing, relative);
+  const plan = prepareContext(await listRootPaths(space));
+  const place = placeContext(plan, relative);
   if (!place) throw new Error(`nothing at ${relative}`);
-  const { files } = await readContext(space, listing, place);
+  const { files } = await readContext(diskContextHost(space), plan, place);
   return await lookFurther(
     space,
-    listing,
+    plan,
     place,
     files.map((file) => file.path),
     { effort, now: () => clock },

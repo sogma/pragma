@@ -1,15 +1,17 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
-import type { ContextMessage } from "../../src/protocol/types.ts";
 import {
   CONTEXT_FILE_LIMIT,
   type ContextAllows,
   contextScopes,
   createPictureBudget,
   placeContext,
+  prepareContext,
   readContext,
-} from "../../src/server/pathContext.ts";
+} from "../../src/protocol/contextLibrary.ts";
+import type { ContextMessage } from "../../src/protocol/types.ts";
+import { diskContextHost } from "../../src/server/pathContext.ts";
 import { listRootPaths } from "../../src/server/tree.ts";
 import { isolateConfig, tempDir } from "../support/isolation.ts";
 import { giveSpaceLibraries } from "../support/libraries.ts";
@@ -35,10 +37,10 @@ const said = (messages: readonly ContextMessage[], level: ContextMessage["level"
   messages.filter((message) => message.level === level).map((message) => message.text);
 
 async function contextOf(relative: string, allows?: ContextAllows) {
-  const listing = await listRootPaths(space);
-  const place = placeContext(listing, relative);
+  const plan = prepareContext(await listRootPaths(space));
+  const place = placeContext(plan, relative);
   if (!place) throw new Error(`nothing at ${relative}`);
-  const read = await readContext(space, listing, place, { allows });
+  const read = await readContext(diskContextHost(space), plan, place, { allows });
   return {
     scope: place.scope,
     files: read.files.map((file) => file.path),
@@ -146,7 +148,7 @@ describe("the context of a folder, and of the space's own scope", () => {
   });
 
   it("finds nothing at a path that names nothing", async () => {
-    expect(placeContext(await listRootPaths(space), "projects/nowhere.md")).toBeUndefined();
+    expect(placeContext(prepareContext(await listRootPaths(space)), "projects/nowhere.md")).toBeUndefined();
   });
 });
 
@@ -203,10 +205,10 @@ describe("the pictures a context's files show", () => {
     read.files.flatMap((file) => (file.pictures ?? []).map(({ pin, path, note }) => ({ pin, path, note })));
 
   async function contextWith(relative: string, firstPin: number) {
-    const listing = await listRootPaths(space);
-    const place = placeContext(listing, relative);
+    const plan = prepareContext(await listRootPaths(space));
+    const place = placeContext(plan, relative);
     if (!place) throw new Error(`nothing at ${relative}`);
-    const read = await readContext(space, listing, place, { pictures: createPictureBudget(firstPin) });
+    const read = await readContext(diskContextHost(space), plan, place, { pictures: createPictureBudget(firstPin) });
     return { read, warnings: said(read.messages, "warn") };
   }
 
@@ -320,10 +322,10 @@ describe("what a context sends from other scopes", () => {
       NOTE,
       "[Lina](../world/characters/Lina.md), [in the library](lib:refs/cast/Lina.md), [loglines](../../loglines.md), [draft](lib:refs/.drafts/Lina.md)\n",
     );
-    const listing = await listRootPaths(space);
-    const place = placeContext(listing, NOTE);
+    const plan = prepareContext(await listRootPaths(space));
+    const place = placeContext(plan, NOTE);
     if (!place) throw new Error(`nothing at ${NOTE}`);
-    expect(await contextScopes(space, listing, place)).toEqual([
+    expect(await contextScopes(diskContextHost(space), plan, place)).toEqual([
       "space:projects/forbidden/story",
       "lib:refs/boards",
       "lib:refs",

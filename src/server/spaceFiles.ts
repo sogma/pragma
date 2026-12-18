@@ -12,6 +12,7 @@ import { isPrivateContent } from "../protocol/privacy.ts";
 import { isHiddenPath } from "../protocol/relativeReference.ts";
 import {
   audioMediaTypeForPath,
+  isInlineImageMediaType,
   isLutFile,
   isMarkdownFile,
   notARasterImage,
@@ -331,8 +332,9 @@ export async function emptyTrash(rootDir: string): Promise<void> {
 
 const PRIVATE_REFUSAL = "This document is marked `visibility: private` and can't be read this way.";
 
-// What reading a file that isn't there throws, word for word, so refusing a
-// hidden file never confirms that it exists.
+// A caller reporting omissions must not open a refused path again to
+// distinguish a private file from one it cannot access.
+export class PrivateDocumentError extends Error {}
 
 /** Reads any space-relative file as text, whatever its extension — the tree's
  * filter is display, not security — but refuses raster images, video, PDFs
@@ -388,15 +390,22 @@ async function readContentFile(rootDir: string, relativePath: string, escapeMess
   if (isMarkdownFile(onDisk)) {
     const { data, error } = readFrontmatter(content);
     if (error !== undefined) {
-      throw new Error(
+      throw new PrivateDocumentError(
         `This document's frontmatter isn't valid YAML (${error}), so it is treated as private and can't be read this way.`,
       );
     }
-    if (isPrivate(data)) throw new Error(PRIVATE_REFUSAL);
+    if (isPrivate(data)) throw new PrivateDocumentError(PRIVATE_REFUSAL);
   } else if (isPrivateContent(onDisk, content)) {
-    throw new Error(PRIVATE_REFUSAL);
+    throw new PrivateDocumentError(PRIVATE_REFUSAL);
   }
   return content;
+}
+
+function rasterSource(spaceRoot: string, input: string) {
+  const { filePath } = resolveRootedPath(spaceRoot, input, "read");
+  const mediaType = rasterImageMediaTypeForPath(filePath);
+  if (mediaType === undefined) throw new Error(notARasterImage(input));
+  return { filePath, mediaType, read: async () => inlinePicture({ mediaType, data: await readFile(filePath) }) };
 }
 
 /** The doorway's read of a raster image's bytes, for a model to see, from the
@@ -404,10 +413,28 @@ async function readContentFile(rootDir: string, relativePath: string, escapeMess
  * and none is private, since neither a raster image nor a library holds a
  * `visibility`. */
 export async function readRasterImage(spaceRoot: string, input: string): Promise<InlinePicture> {
-  const { filePath } = resolveRootedPath(spaceRoot, input, "read");
-  const mediaType = rasterImageMediaTypeForPath(filePath);
-  if (mediaType === undefined) throw new Error(notARasterImage(input));
-  return inlinePicture({ mediaType, data: await readFile(filePath) });
+  return rasterSource(spaceRoot, input).read();
+}
+
+/** Only a picture sent unchanged can be ruled out by its size on disk.
+ * Count the bytes actually sent, since conversion changes the size and
+ * even an unchanged format can grow between the size check and the read. */
+export async function readRasterImageWithin(
+  spaceRoot: string,
+  input: string,
+  maxBytes: number,
+  remainingBytes: number,
+): Promise<InlinePicture | "oversized" | "full"> {
+  const source = rasterSource(spaceRoot, input);
+  const excess = (size: number) => (size > maxBytes ? "oversized" : size > remainingBytes ? "full" : undefined);
+  if (isInlineImageMediaType(source.mediaType)) {
+    const info = await stat(source.filePath);
+    if (!info.isFile()) throw absent(source.filePath);
+    const over = excess(info.size);
+    if (over) return over;
+  }
+  const image = await source.read();
+  return excess(image.data.byteLength) ?? image;
 }
 
 /** The doorway read for a file the copilot's prompt folds in on its own:

@@ -1,9 +1,16 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { beforeEach, describe, expect, it } from "vitest";
-import { moveFromTrash, readSpaceFile } from "../../src/server/spaceFiles.ts";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { moveFromTrash, readRasterImage, readRasterImageWithin, readSpaceFile } from "../../src/server/spaceFiles.ts";
+import { avif } from "../support/avif.ts";
 import { tempDir } from "../support/isolation.ts";
 import { canLockFolders, lockedFolder } from "../support/lockedFolder.ts";
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  return { ...actual, readFile: vi.fn(actual.readFile) };
+});
 
 let space: string;
 
@@ -17,6 +24,43 @@ describe("readSpaceFile", () => {
     await expect(readSpaceFile(space, "Print.CUBE")).rejects.toThrow(
       "This is a LUT file. Its contents can't be read as text.",
     );
+  });
+});
+
+describe("readRasterImageWithin", () => {
+  it("skips the read at either byte limit and accepts an exact fit", async () => {
+    const file = path.join(space, "card.png");
+    writeFileSync(file, "12345");
+    vi.mocked(readFile).mockClear();
+    expect(await readRasterImageWithin(space, "card.png", 4, 3)).toBe("oversized");
+    expect(await readRasterImageWithin(space, "card.png", 5, 4)).toBe("full");
+    expect(readFile).not.toHaveBeenCalledWith(file);
+    expect(await readRasterImageWithin(space, "card.png", 5, 5)).toEqual({
+      mediaType: "image/png",
+      data: Buffer.from("12345"),
+    });
+    expect(readFile).toHaveBeenCalledWith(file);
+  });
+
+  it("checks the bytes again if the image grows after the size check", async () => {
+    writeFileSync(path.join(space, "card.png"), "12");
+    vi.mocked(readFile).mockResolvedValueOnce(Buffer.from("12345"));
+    expect(await readRasterImageWithin(space, "card.png", 5, 4)).toBe("full");
+  });
+
+  it("counts an AVIF by its converted WebP size", async () => {
+    const source = await avif();
+    writeFileSync(path.join(space, "frame.avif"), source);
+    const converted = await readRasterImage(space, "frame.avif");
+    const size = converted.data.byteLength;
+    expect(size).toBeLessThan(source.byteLength);
+    expect(await readRasterImageWithin(space, "frame.avif", size, size)).toEqual(converted);
+    expect(await readRasterImageWithin(space, "frame.avif", size - 1, size)).toBe("oversized");
+  });
+
+  it("withholds hidden images before revealing whether they fit", async () => {
+    writeFileSync(path.join(space, ".hidden.png"), "12345");
+    await expect(readRasterImageWithin(space, ".hidden.png", 1, 1)).rejects.toMatchObject({ code: "ENOENT" });
   });
 });
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { findSection, headingsPast, outlineOf, sectionText } from "../../src/server/markdownSections.ts";
+import { findSection, headingsPast, outlineOf, sectionText } from "../../src/protocol/markdownSections.ts";
 
 const NOTE = [
   "---",
@@ -63,5 +63,14 @@ describe("a note's outline", () => {
     const { within, after } = headingsPast(outline, 12);
     expect(within?.title).toBe("B");
     expect(after.map((section) => section.title)).toEqual(["C"]);
+  });
+
+  it("closes nested sections together and keeps a heading starting at the cut in the remainder", () => {
+    const text = "## A\r\n### B\r\n#### C\r\n## D";
+    const outline = outlineOf(text);
+    expect(outline.sections.map((section) => section.end)).toEqual([3, 3, 3, 4]);
+    expect(headingsPast(outline, 0).after).toEqual(outline.sections);
+    expect(headingsPast(outline, text.indexOf("## D")).after).toEqual(outline.sections.slice(3));
+    expect(headingsPast(outline, text.length).after).toEqual([]);
   });
 });

@@ -10,6 +10,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import { keepsGenerationLog, loadGlobalConfig } from "../config/loadConfig.ts";
 import { FlowInputError } from "../protocol/flowInputs.ts";
+import { findSection, outlineOf, sectionText } from "../protocol/markdownSections.ts";
 import { isWithin } from "../protocol/rootedPath.ts";
 import { isFlowFile, isMarkdownFile } from "../protocol/types.ts";
 import {
@@ -25,7 +26,6 @@ import { inspectFlow } from "./flowInspection.ts";
 import { FlowAlreadyRunningError, FlowUnreadableError, runFlowHeadless, UnattendedRunRefusedError } from "./flowRun.ts";
 import { spaceIdOf } from "./generationLog.ts";
 import { readGenerations } from "./generationsTool.ts";
-import { findSection, outlineOf, sectionText } from "./markdownSections.ts";
 import { loadProtocolSpec, sectionAnchors } from "./protocolSpec.ts";
 import { runnableFlows } from "./runnableFlows.ts";
 import { searchFiles } from "./scopedReads.ts";

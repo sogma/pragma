@@ -49,15 +49,3 @@ export function matchName(index: NameIndex, name: string): string | undefined {
   const folded = entryNameKey(trimmed);
   return index.byPath.get(folded) ?? index.byPath.get(`${folded}.md`) ?? uniqueStem(index, wikilinkStem(trimmed));
 }
-
-/** The project a document in `docDir` belongs to: the folder of the nearest
- * `README.md`, its name in any case, at or above it, stopping before the
- * root — docs/protocol.md's Project context. Undefined outside any project. */
-export function projectFolder(index: NameIndex, docDir: string): string | undefined {
-  const segments = docDir === "" ? [] : docDir.split("/");
-  for (let depth = segments.length; depth >= 1; depth--) {
-    const folder = segments.slice(0, depth).join("/");
-    if (index.byPath.has(entryNameKey(`${folder}/README.md`))) return folder;
-  }
-  return undefined;
-}

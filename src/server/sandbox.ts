@@ -30,7 +30,6 @@ import {
   type GenerateVideoResponse,
   isEffortLevel,
   type ReferenceImagePayload,
-  type RootPathsResponse,
   type SandboxKind,
   type SandboxMatchDocumentsResponse,
   type SandboxReadResult,
@@ -39,6 +38,17 @@ import {
   type WriteTableResponse,
 } from "../protocol/api.ts";
 import { parseClassFile } from "../protocol/classFile.ts";
+import {
+  type ContextAllows,
+  type ContextPlace,
+  contextScopes,
+  createPictureBudget,
+  type PictureBudget,
+  type PreparedContext,
+  placeContext,
+  prepareContext,
+  readContext,
+} from "../protocol/contextLibrary.ts";
 import { generationEffort, substituteVariables } from "../protocol/dispatchAction.ts";
 import { columnAddresses } from "../protocol/flowExecutors.ts";
 import { capabilityDigest } from "../protocol/flowFile.ts";
@@ -140,15 +150,7 @@ import { type JobOutcome, type JobRunner, jobRunner, type NewJob } from "./jobRu
 import { type JobRecord, jobSummary } from "./jobs.ts";
 import { type ResolvedImageModel, type ResolvedVideoModel, resolveImageModel } from "./mediaModels.ts";
 import { type ModelSupport, modelSupport, supportWith } from "./modelSupport.ts";
-import {
-  type ContextAllows,
-  type ContextPlace,
-  contextScopes,
-  createPictureBudget,
-  type PictureBudget,
-  placeContext,
-  readContext,
-} from "./pathContext.ts";
+import { diskContextHost } from "./pathContext.ts";
 import { readFlowFile } from "./readFlowFile.ts";
 import { keptReferences, ReferencesRefused } from "./referenceImages.ts";
 import { readReferenceNotes } from "./referenceNotes.ts";
@@ -410,7 +412,11 @@ export async function readSandboxTarget(spaceRoot: string, resolvedTargetPath: s
 // implementation of it.
 
 async function requireGranted(spaceRoot: string, doc: SandboxDocument, key: string): Promise<void> {
-  if (!(await isCapabilityGranted(spaceRoot, doc.subject, key))) {
+  checkGrant(doc, key, await isCapabilityGranted(spaceRoot, doc.subject, key));
+}
+
+function checkGrant(doc: SandboxDocument, key: string, granted: boolean): void {
+  if (!granted) {
     throw new SandboxRequestError(403, `${doc.label} hasn't been granted "${key}"`);
   }
 }
@@ -976,18 +982,18 @@ async function placeRequested(
   spaceRoot: string,
   doc: SandboxDocument,
   address: unknown,
-): Promise<{ listing: RootPathsResponse; place: ContextPlace; key: string }> {
+): Promise<{ plan: PreparedContext; place: ContextPlace; key: string }> {
   if (typeof address !== "string" || !address.trim()) throw new SandboxRequestError(400, "context must be a path");
   const target = resolveDeclared(doc, address);
   if (isLibraryRoot(target.root)) {
     throw new SandboxRequestError(400, `"${address}" is in a library, which has no context to send`);
   }
-  const listing = await listRootPaths(spaceRoot);
-  const place = placeContext(listing, target.path);
+  const plan = prepareContext(await listRootPaths(spaceRoot));
+  const place = placeContext(plan, target.path);
   if (!place) throw new SandboxRequestError(404, noFileAt(formatRootPath(target)));
   const capability = wiredCapability(doc.wired, "context", formatDeclaredPath({ root: "space", path: place.scope }));
   if (!capability) throw new SandboxRequestError(400, `${doc.label} has no context pin with a wire`);
-  return { listing, place, key: flowCapabilityKey(capability) };
+  return { plan, place, key: flowCapabilityKey(capability) };
 }
 
 /** The files a generation request's `context` starts from, once the scope
@@ -1001,9 +1007,9 @@ async function requestContext(
   body: GenerateRequestBody,
 ): Promise<RequestContext | undefined> {
   if (body.context === undefined) return undefined;
-  const { listing, place, key } = await placeRequested(spaceRoot, doc, body.context);
-  await requireGranted(spaceRoot, doc, key);
+  const { plan, place, key } = await placeRequested(spaceRoot, doc, body.context);
   const granted = new Set(await grantedCapabilities(spaceRoot, doc.subject));
+  checkGrant(doc, key, granted.has(key));
   const allows: ContextAllows = (scope) => {
     const capability = wiredCapability(doc.wired, "context", scope);
     return capability !== undefined && granted.has(flowCapabilityKey(capability));
@@ -1011,12 +1017,12 @@ async function requestContext(
   // A context's pictures are labeled past every image pin the node sent.
   const sentPins = Object.keys(body.images ?? {}).map((key) => Number(/^image_(\d+)$/.exec(key)?.[1] ?? 0));
   const pictures = createPictureBudget(Math.max(0, ...sentPins) + 1);
-  const { files, messages } = await readContext(spaceRoot, listing, place, { pictures, allows });
+  const { files, messages } = await readContext(diskContextHost(spaceRoot), plan, place, { pictures, allows });
   const shown = formatRootPath({ root: "space", path: place.path }, place.type === "directory");
   // The look reaches as far as the level the generation will run at.
   const look = await lookFurther(
     spaceRoot,
-    listing,
+    plan,
     place,
     files.map((file) => file.path),
     { effort: generationEffort(body.model, body.effort), pictures, allows },
@@ -1033,8 +1039,8 @@ export async function performSandboxContextScopes(
   context: unknown,
 ): Promise<ContextScopesResponse> {
   await requireGenerate(spaceRoot, doc);
-  const { listing, place } = await placeRequested(spaceRoot, doc, context);
-  return { scopes: await contextScopes(spaceRoot, listing, place) };
+  const { plan, place } = await placeRequested(spaceRoot, doc, context);
+  return { scopes: await contextScopes(diskContextHost(spaceRoot), plan, place) };
 }
 
 // A model that takes no tools answers from the starting files alone, and the
@@ -1091,7 +1097,7 @@ function logText(
   doc: SandboxDocument,
   body: GenerateRequestBody & { numOptions?: number; numObjects?: number },
   media: "text" | "options" | "objects",
-  started: number,
+  timing: { started: number; contextPrepMs?: number },
   answer: { result: TextResponse } | { error: unknown },
 ): Promise<void> {
   const result = "result" in answer ? answer.result : undefined;
@@ -1128,7 +1134,8 @@ function logText(
       ? { error: answer.error instanceof Error ? answer.error.message : String(answer.error) }
       : {}),
     ...(sent ? { warnings: sent.messages.filter((each) => each.level === "warn").map((each) => each.text) } : {}),
-    ms: Date.now() - started,
+    ms: Date.now() - timing.started,
+    contextPrepMs: timing.contextPrepMs,
   });
 }
 
@@ -1144,18 +1151,22 @@ async function performTextGeneration<T extends TextResponse>(
   await requireGenerate(spaceRoot, doc);
   requireEffort(body.effort);
   requireImages(body.images);
+  const preparing = performance.now();
   const context = await requestContext(spaceRoot, doc, body);
-  const started = Date.now();
+  const timing = {
+    started: Date.now(),
+    contextPrepMs: context ? Math.round(performance.now() - preparing) : undefined,
+  };
   let result: T;
   try {
     result = context
       ? { ...(await generateLooking(context, (look) => run(context.files, look))), context: contextSent(context) }
       : await run();
   } catch (error) {
-    await logText(spaceRoot, doc, body, media, started, { error });
+    await logText(spaceRoot, doc, body, media, timing, { error });
     throw error;
   }
-  await logText(spaceRoot, doc, body, media, started, { result });
+  await logText(spaceRoot, doc, body, media, timing, { result });
   return result;
 }
 
