@@ -170,19 +170,19 @@ function setup(
     reportReadout: vi.fn(),
     announce: vi.fn(),
     rendered: vi.fn(),
-    showLayers: vi.fn(),
+    showControls: vi.fn(),
   };
   const pane = createCanvasPane(group, deps);
-  document.body.replaceChildren(pane.element, pane.layers as HTMLElement, pane.inspector as HTMLElement);
+  document.body.replaceChildren(pane.element, pane.controls as HTMLElement, pane.inspector as HTMLElement);
   const open = () => pane.setInput({ kind: "canvas", path: PATH }, { isCurrent: () => true });
   const stage = () => [...pane.element.querySelectorAll<HTMLElement>(".canvas-box > li")];
   const rows = () =>
-    [...(pane.layers?.querySelectorAll(".canvas-layer-row") ?? [])].map((row) => [
+    [...(pane.controls?.querySelectorAll(".canvas-layer-row") ?? [])].map((row) => [
       row.querySelector(".canvas-layer-name")?.textContent,
       row.querySelector(".canvas-layer-detail")?.textContent ?? "",
     ]);
   const marks = () =>
-    [...(pane.layers?.querySelectorAll(".canvas-layer-row") ?? [])].map((row) =>
+    [...(pane.controls?.querySelectorAll(".canvas-layer-row") ?? [])].map((row) =>
       row.querySelector(".canvas-layer-opacity")?.getAttribute("aria-label"),
     );
   const info = () =>
@@ -238,8 +238,8 @@ function openOther(pane: { setInput: CanvasPane["setInput"] }, content: string, 
 
 // A press and let go on the layer row at `index`, which selects its layer
 // and gives the list the keys.
-function pressRow(pane: { layers?: HTMLElement }, index: number): void {
-  pane.layers
+function pressRow(pane: { controls?: HTMLElement }, index: number): void {
+  pane.controls
     ?.querySelectorAll<HTMLElement>(".canvas-layer-row")
     [index]?.dispatchEvent(new PointerEvent("pointerdown", { button: 0, bubbles: true }));
   window.dispatchEvent(new PointerEvent("pointerup"));
@@ -271,8 +271,8 @@ function changedLines(before: string, after: string): string[] {
 }
 
 // Types a number into the layer setting's box of that name and applies it.
-function enterNumber(pane: { layers?: HTMLElement }, label: string, value: string): void {
-  const input = pane.layers?.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
+function enterNumber(pane: { controls?: HTMLElement }, label: string, value: string): void {
+  const input = pane.controls?.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
   if (!input) throw new Error(`no ${label}`);
   input.value = value;
   input.dispatchEvent(new Event("input"));
@@ -283,7 +283,7 @@ describe("an open canvas", () => {
   it("lays the Layers heading over the tab's own scroller, which holds the rows and the settings", async () => {
     const { open, pane } = setup(newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH), BOTH);
     await open();
-    const [head, body] = [...(pane.layers?.children ?? [])];
+    const [head, body] = [...(pane.controls?.children ?? [])];
     expect(head.classList.contains("frost-header")).toBe(true);
     expect(head.querySelector(".canvas-layers-add")).not.toBeNull();
     expect(body.classList.contains("frost-header-scroller")).toBe(true);
@@ -330,7 +330,7 @@ describe("an open canvas", () => {
 
     expect(stage().map((item) => item.dataset.name)).toEqual(["Under"]);
     expect(deps.noteRevision).not.toHaveBeenCalled();
-    const opacity = pane.layers?.querySelector<HTMLInputElement>(
+    const opacity = pane.controls?.querySelector<HTMLInputElement>(
       '.canvas-layer-strip input[type="text"][aria-label="Opacity"]',
     );
     if (!opacity) throw new Error("no opacity field");
@@ -360,7 +360,7 @@ describe("an open canvas", () => {
     expect(deps.scheduleSave).not.toHaveBeenCalled();
     expect(group.announce).toHaveBeenCalledWith(expect.stringMatching(/^That change can't be saved: .*data-x/));
     expect(pane.canEdit()).toBe(true);
-    expect(pane.layers?.querySelector<HTMLInputElement>('input[aria-label="X"]')?.value).toBe("1");
+    expect(pane.controls?.querySelector<HTMLInputElement>('input[aria-label="X"]')?.value).toBe("1");
   });
 
   it("finds the files a queued copy links that the fetch didn't", async () => {
@@ -381,7 +381,7 @@ describe("an open canvas", () => {
     const content = newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH);
     const { open, pane, saved, stage } = setup(content, BOTH);
     await open();
-    const opacity = pane.layers?.querySelector<HTMLInputElement>(
+    const opacity = pane.controls?.querySelector<HTMLInputElement>(
       '.canvas-layer-strip input[type="text"][aria-label="Opacity"]',
     );
     if (!opacity) throw new Error("no opacity field");
@@ -402,7 +402,7 @@ describe("an open canvas", () => {
   it("moves a dragged row, restacking the layers", async () => {
     const { open, pane, saved, rows } = setup(newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH), BOTH);
     await open();
-    const list = [...(pane.layers?.querySelectorAll<HTMLElement>(".canvas-layer-row") ?? [])];
+    const list = [...(pane.controls?.querySelectorAll<HTMLElement>(".canvas-layer-row") ?? [])];
     for (const [index, row] of list.entries()) {
       vi.spyOn(row, "getBoundingClientRect").mockReturnValue(new DOMRect(0, index * 40, 200, 40));
     }
@@ -422,7 +422,7 @@ describe("an open canvas", () => {
   it("drops a row dragged on one canvas nowhere once another opens", async () => {
     const { open, pane, deps, rows } = setup(newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH), BOTH);
     await open();
-    const list = [...(pane.layers?.querySelectorAll<HTMLElement>(".canvas-layer-row") ?? [])];
+    const list = [...(pane.controls?.querySelectorAll<HTMLElement>(".canvas-layer-row") ?? [])];
     for (const [index, row] of list.entries()) {
       vi.spyOn(row, "getBoundingClientRect").mockReturnValue(new DOMRect(0, index * 40, 200, 40));
     }
@@ -441,7 +441,7 @@ describe("an open canvas", () => {
   it("lets a cancelled row drag go without moving or selecting", async () => {
     const { open, pane, deps, rows } = setup(newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH), BOTH);
     await open();
-    const list = [...(pane.layers?.querySelectorAll<HTMLElement>(".canvas-layer-row") ?? [])];
+    const list = [...(pane.controls?.querySelectorAll<HTMLElement>(".canvas-layer-row") ?? [])];
     for (const [index, row] of list.entries()) {
       vi.spyOn(row, "getBoundingClientRect").mockReturnValue(new DOMRect(0, index * 40, 200, 40));
     }
@@ -454,7 +454,7 @@ describe("an open canvas", () => {
     pointer("pointerup", window, 100);
 
     expect(rows().map(([name]) => name)).toEqual(["Top", "Under"]);
-    expect(pane.layers?.querySelector(".canvas-layer-row.dragging")).toBeNull();
+    expect(pane.controls?.querySelector(".canvas-layer-row.dragging")).toBeNull();
     expect(deps.scheduleSave).not.toHaveBeenCalled();
   });
 
@@ -463,7 +463,7 @@ describe("an open canvas", () => {
     await open();
     expect(pane.element.querySelector(".canvas-notice")?.textContent).toBe("This file isn't a canvas Pragma can read.");
     expect(pane.isOpen()).toBe(false);
-    expect(pane.layers?.hasAttribute("data-empty")).toBe(true);
+    expect(pane.controls?.hasAttribute("data-empty")).toBe(true);
     expect(group.reportReadout).toHaveBeenLastCalledWith("");
   });
 });
@@ -563,7 +563,7 @@ describe("a canvas Pragma can't fully draw", () => {
     setLibraryPermissions([{ ...footage, access: "read-only" }]);
     const content = newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, at);
     const { pane, deps } = setup(content, BOTH);
-    const add = () => pane.layers?.querySelector<HTMLButtonElement>(".canvas-layers-add")?.disabled;
+    const add = () => pane.controls?.querySelector<HTMLButtonElement>(".canvas-layers-add")?.disabled;
     try {
       await pane.setInput(
         { kind: "canvas", path: at },
@@ -591,8 +591,8 @@ describe("a canvas Pragma can't fully draw", () => {
     expect(pane.element.querySelector(".canvas-notice")?.textContent).toBe(
       'This canvas is read-only. Layer "Shadow" uses data-filter, which this version of Pragma can\'t draw.',
     );
-    expect(pane.layers?.querySelector<HTMLButtonElement>(".canvas-layers-add")?.disabled).toBe(true);
-    expect(pane.layers?.querySelector<HTMLInputElement>('input[aria-label="Opacity"]')?.disabled).toBe(true);
+    expect(pane.controls?.querySelector<HTMLButtonElement>(".canvas-layers-add")?.disabled).toBe(true);
+    expect(pane.controls?.querySelector<HTMLInputElement>('input[aria-label="Opacity"]')?.disabled).toBe(true);
     expect(info()).toContainEqual(["Layers", "1 image, 1 Pragma can't draw"]);
     pane.addImage();
     expect(deps.pickImage).not.toHaveBeenCalled();
@@ -629,7 +629,7 @@ describe("a missing image", () => {
       ["Under", ""],
     ]);
     expect(stage()[0].querySelector("img")).toBeNull();
-    expect(pane.layers?.querySelector(".canvas-layer-settings-body .inline-warning")?.textContent).toBe(
+    expect(pane.controls?.querySelector(".canvas-layer-settings-body .inline-warning")?.textContent).toBe(
       "art/logo.png isn't in the space. The canvas draws without it.",
     );
     expect(info()).toContainEqual(["Linked", "2 files, 1 missing"]);
@@ -645,7 +645,7 @@ describe("a missing image", () => {
   it("draws again once relinked, its path written from the canvas's folder", async () => {
     const { open, pane, deps, rows, stage, saved, replaceImages } = setup(content, UNDER_ONLY);
     await open();
-    pane.layers?.querySelector<HTMLButtonElement>(".canvas-layer-settings-body .btn")?.click();
+    pane.controls?.querySelector<HTMLButtonElement>(".canvas-layer-settings-body .btn")?.click();
     expect(deps.pickImage).toHaveBeenCalledTimes(1);
 
     replaceImages({ ...UNDER_ONLY, "art/new%20logo.png": { path: "art/new logo.png", version: "n1" } });
@@ -666,7 +666,7 @@ describe("an image replaced under an open canvas", () => {
       BOTH,
     );
     await open();
-    const slider = pane.layers?.querySelector<HTMLInputElement>('input[type="range"][aria-label="Opacity"]');
+    const slider = pane.controls?.querySelector<HTMLInputElement>('input[type="range"][aria-label="Opacity"]');
     if (!slider) throw new Error("no opacity slider");
     slider.value = "50";
     slider.dispatchEvent(new Event("change"));
@@ -742,7 +742,7 @@ describe("adding an image", () => {
     );
     expect(stage()[0].querySelector("img")?.getAttribute("width")).toBe("120");
 
-    const root = pane.layers as HTMLElement;
+    const root = pane.controls as HTMLElement;
     const reset = () => root.querySelector<HTMLButtonElement>(".canvas-size-reset") as HTMLButtonElement;
     expect(reset().disabled).toBe(true);
     enterNumber(pane, "Layer width", "240");
@@ -762,15 +762,15 @@ describe("groups and blend modes", () => {
     ...fields,
   });
   const nested = () => newCanvasHtml({ width: 4, height: 4, layers: [things(), UNDER] }, PATH);
-  const rowsAt = (pane: { layers?: HTMLElement }) => [
-    ...(pane.layers?.querySelectorAll<HTMLElement>(".canvas-layer-row") ?? []),
+  const rowsAt = (pane: { controls?: HTMLElement }) => [
+    ...(pane.controls?.querySelectorAll<HTMLElement>(".canvas-layer-row") ?? []),
   ];
-  const levels = (pane: { layers?: HTMLElement }) =>
+  const levels = (pane: { controls?: HTMLElement }) =>
     rowsAt(pane).map((row) => [row.querySelector(".canvas-layer-name")?.textContent, row.getAttribute("aria-level")]);
-  const heading = (pane: { layers?: HTMLElement }) =>
-    pane.layers?.querySelector(".canvas-layer-settings .section-label")?.textContent;
-  const control = <T extends HTMLElement>(pane: { layers?: HTMLElement }, label: string) => {
-    const found = pane.layers?.querySelector<T>(`[aria-label="${label}"]`);
+  const heading = (pane: { controls?: HTMLElement }) =>
+    pane.controls?.querySelector(".canvas-layer-settings .section-label")?.textContent;
+  const control = <T extends HTMLElement>(pane: { controls?: HTMLElement }, label: string) => {
+    const found = pane.controls?.querySelector<T>(`[aria-label="${label}"]`);
     if (!found) throw new Error(`no ${label}`);
     return found;
   };
@@ -781,8 +781,8 @@ describe("groups and blend modes", () => {
     disabled?(): boolean;
     preview?: { show(): void; end(): void };
   }
-  const picker = (pane: { layers?: HTMLElement }, role: string) => {
-    const found = pane.layers?.querySelector<HTMLButtonElement>(`button.picker[aria-label^="${role}: "]`);
+  const picker = (pane: { controls?: HTMLElement }, role: string) => {
+    const found = pane.controls?.querySelector<HTMLButtonElement>(`button.picker[aria-label^="${role}: "]`);
     if (!found) throw new Error(`no ${role} picker`);
     return found;
   };
@@ -874,12 +874,12 @@ describe("groups and blend modes", () => {
   it("selects a layer from its blend and opacity icon, flashing the strip that sets them", async () => {
     const { open, pane, rows } = setup(newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH), BOTH);
     await open();
-    const strip = pane.layers?.querySelector<HTMLElement>(".canvas-layer-strip");
-    const rowEls = () => [...(pane.layers?.querySelectorAll<HTMLElement>(".canvas-layer-row") ?? [])];
+    const strip = pane.controls?.querySelector<HTMLElement>(".canvas-layer-strip");
+    const rowEls = () => [...(pane.controls?.querySelectorAll<HTMLElement>(".canvas-layer-row") ?? [])];
     rowEls()[1].dispatchEvent(new PointerEvent("pointerdown", { button: 0, bubbles: true }));
     window.dispatchEvent(new PointerEvent("pointerup"));
     expect(strip?.classList.contains("flash")).toBe(false);
-    pane.layers?.querySelector<HTMLButtonElement>(".canvas-layer-settings-head .canvas-section-toggle")?.click();
+    pane.controls?.querySelector<HTMLButtonElement>(".canvas-layer-settings-head .canvas-section-toggle")?.click();
     expect(strip?.hidden).toBe(true);
 
     rowEls()[0].querySelector<HTMLButtonElement>(".canvas-layer-opacity")?.click();
@@ -910,7 +910,7 @@ describe("groups and blend modes", () => {
   it("wraps the selected layer in a new pass-through group from the add menu", async () => {
     const { open, pane, deps, saved } = setup(newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH), BOTH);
     await open();
-    pane.layers?.querySelector<HTMLButtonElement>(".canvas-layers-add")?.click();
+    pane.controls?.querySelector<HTMLButtonElement>(".canvas-layers-add")?.click();
     const items = deps.contextMenu.open.mock.calls.at(-1)?.[0].items ?? [];
     expect(items.map((item: { label: string }) => item.label)).toEqual(["Image…", "Text", "Adjustment", "Group"]);
     items[3].run();
@@ -925,7 +925,7 @@ describe("groups and blend modes", () => {
     );
     expect(heading(pane)).toBe("Group");
     expect(picker(pane, "Blend mode").getAttribute("aria-label")).toBe("Blend mode: Pass through");
-    expect(pane.layers?.querySelector(".canvas-layer-settings-body")?.textContent).toContain(
+    expect(pane.controls?.querySelector(".canvas-layer-settings-body")?.textContent).toContain(
       "Its layers blend with everything beneath the group.",
     );
     pane.newGroup();
@@ -958,7 +958,7 @@ describe("groups and blend modes", () => {
     opacity.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     expect(picker(pane, "Blend mode").getAttribute("aria-label")).toBe("Blend mode: Normal");
     expect(row(menu(deps, picker(pane, "Blend mode")), "Pass through").disabled?.()).toBe(true);
-    expect(pane.layers?.querySelector(".canvas-layer-settings-body")?.textContent).toContain(
+    expect(pane.controls?.querySelector(".canvas-layer-settings-body")?.textContent).toContain(
       "Below 100% opacity a group is isolated.",
     );
   });
@@ -966,8 +966,8 @@ describe("groups and blend modes", () => {
   it("opens a layer's settings with its Blend and Opacity, before its kind's own fields", async () => {
     const { open, pane, rows } = setup(newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH), BOTH);
     await open();
-    const strip = pane.layers?.querySelector<HTMLElement>(".canvas-layer-strip");
-    const settingsBody = pane.layers?.querySelector(".canvas-layer-settings-body");
+    const strip = pane.controls?.querySelector<HTMLElement>(".canvas-layer-strip");
+    const settingsBody = pane.controls?.querySelector(".canvas-layer-settings-body");
     expect(strip?.previousElementSibling?.classList.contains("canvas-layer-settings-head")).toBe(true);
     expect(strip?.nextElementSibling).toBe(settingsBody);
     expect(strip?.hidden).toBe(false);
@@ -982,7 +982,7 @@ describe("groups and blend modes", () => {
     expect(
       [...(settingsBody?.querySelectorAll(".canvas-field-label") ?? [])].map((label) => label.textContent),
     ).toEqual(["Rotation", "Linked"]);
-    pane.layers
+    pane.controls
       ?.querySelectorAll<HTMLElement>(".canvas-layer-row")[1]
       ?.dispatchEvent(new PointerEvent("pointerdown", { button: 0, bubbles: true }));
     window.dispatchEvent(new PointerEvent("pointerup"));
@@ -991,7 +991,7 @@ describe("groups and blend modes", () => {
 
     // It folds with the Layer section, not with the list.
     const toggle = (part: string) =>
-      pane.layers?.querySelector<HTMLButtonElement>(`${part} .canvas-section-toggle`)?.click();
+      pane.controls?.querySelector<HTMLButtonElement>(`${part} .canvas-section-toggle`)?.click();
     toggle(".canvas-layers-head");
     expect(strip?.hidden).toBe(false);
     toggle(".canvas-layers-head");
@@ -1008,12 +1008,12 @@ describe("groups and blend modes", () => {
     window.dispatchEvent(new PointerEvent("pointerup"));
     expect(heading(pane)).toBe("Layer");
 
-    pane.layers?.querySelector<HTMLButtonElement>(".canvas-layer-fold")?.click();
+    pane.controls?.querySelector<HTMLButtonElement>(".canvas-layer-fold")?.click();
     expect(levels(pane).map(([name]) => name)).toEqual(["Things", "Under"]);
     expect(rowsAt(pane)[0].getAttribute("aria-selected")).toBe("true");
     rowsAt(pane)[1].querySelector<HTMLButtonElement>(".canvas-layer-eye")?.click();
     expect(levels(pane).map(([name]) => name)).toEqual(["Things", "Under"]);
-    pane.layers?.querySelector<HTMLButtonElement>(".canvas-layer-fold")?.click();
+    pane.controls?.querySelector<HTMLButtonElement>(".canvas-layer-fold")?.click();
     expect(levels(pane).map(([name]) => name)).toEqual(["Things", "Top", "Under"]);
   });
 
@@ -1123,7 +1123,7 @@ describe("scaling a layer", () => {
     window.dispatchEvent(new PointerEvent("pointerup"));
     expect(deps.scheduleSave).toHaveBeenCalledTimes(1);
     expect(saved()).toContain('data-x="20" data-y="10" data-rotation="90"');
-    expect(pane.layers?.querySelector<HTMLImageElement>(".canvas-layer-thumb img")?.style.transform).toBe(
+    expect(pane.controls?.querySelector<HTMLImageElement>(".canvas-layer-thumb img")?.style.transform).toBe(
       "rotate(90deg)",
     );
     pane.keyEdit("undo");
@@ -1144,7 +1144,7 @@ describe("scaling a layer", () => {
   it("keeps focus on Enter to let the arrow keys refine a typed angle", async () => {
     const { pane, stage, saved } = await opened();
     const angle = () =>
-      pane.layers?.querySelector<HTMLInputElement>('input[aria-label="Rotation"]') as HTMLInputElement;
+      pane.controls?.querySelector<HTMLInputElement>('input[aria-label="Rotation"]') as HTMLInputElement;
     const key = (key: string) => angle().dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
     angle().focus();
     angle().value = "32.25";
@@ -1160,7 +1160,7 @@ describe("scaling a layer", () => {
 
   it("sets the size in the layer's settings, kept in proportion while locked, and Reset takes it away", async () => {
     const { pane, saved } = await opened();
-    const root = pane.layers as HTMLElement;
+    const root = pane.controls as HTMLElement;
     const reset = () => root.querySelector<HTMLButtonElement>(".canvas-size-reset") as HTMLButtonElement;
     expect(reset().disabled).toBe(true);
 
@@ -1177,7 +1177,7 @@ describe("scaling a layer", () => {
   it("draws a width stepped with an arrow, the height kept in proportion, and keeps focus on Enter", async () => {
     const { pane, saved, stage } = await opened();
     const width = () =>
-      pane.layers?.querySelector<HTMLInputElement>('input[aria-label="Layer width"]') as HTMLInputElement;
+      pane.controls?.querySelector<HTMLInputElement>('input[aria-label="Layer width"]') as HTMLInputElement;
     const key = (key: string, shiftKey = false) =>
       width().dispatchEvent(new KeyboardEvent("keydown", { key, shiftKey, bubbles: true }));
     const drawn = () => ["width", "height"].map((side) => stage()[0].querySelector("img")?.getAttribute(side));
@@ -1202,7 +1202,7 @@ describe("scaling a layer", () => {
     const missing = newCanvasHtml({ width: 100, height: 80, layers: [sized, UNDER] }, PATH);
     const { open, pane, deps, saved, replaceImages } = setup(missing, { "art/under.png": BOTH["art/under.png"] });
     await open();
-    pane.layers?.querySelector<HTMLButtonElement>(".canvas-layer-settings-body .btn")?.click();
+    pane.controls?.querySelector<HTMLButtonElement>(".canvas-layer-settings-body .btn")?.click();
     replaceImages({ ...BOTH, "art/logo2.png": { path: "art/logo2.png", version: "l2" } });
     const [, , , onPick] = deps.pickImage.mock.calls[0];
     onPick("art/logo2.png");
@@ -1216,7 +1216,7 @@ describe("scaling a layer", () => {
     const missing = newCanvasHtml({ width: 100, height: 80, layers: [sized, UNDER] }, PATH);
     const { open, pane, deps } = setup(missing, { "art/under.png": BOTH["art/under.png"] });
     await open();
-    pane.layers?.querySelector<HTMLButtonElement>(".canvas-layer-settings-body .btn")?.click();
+    pane.controls?.querySelector<HTMLButtonElement>(".canvas-layer-settings-body .btn")?.click();
     const answer = heldAnswer(deps);
     const [, , , onPick] = deps.pickImage.mock.calls[0];
     onPick("art/logo2.png");
@@ -1460,7 +1460,7 @@ describe("a late pick", () => {
     );
     const { open, pane, deps, saved } = setup(missing, { "art/under.png": BOTH["art/under.png"] });
     await open();
-    pane.layers?.querySelector<HTMLButtonElement>(".canvas-layer-settings-body .btn")?.click();
+    pane.controls?.querySelector<HTMLButtonElement>(".canvas-layer-settings-body .btn")?.click();
     const answer = heldAnswer(deps);
     const [, , , onPick] = deps.pickImage.mock.calls[0];
     onPick("art/logo2.png");
@@ -1481,15 +1481,15 @@ describe("canvas settings", () => {
 
   // Canvas settings' summary rows, label and value.
   function summary(pane: CanvasPane): string[][] {
-    return [...(pane.layers?.querySelectorAll(".canvas-summary > .canvas-field") ?? [])].map((row) => [
+    return [...(pane.controls?.querySelectorAll(".canvas-summary > .canvas-field") ?? [])].map((row) => [
       row.querySelector(".canvas-field-label")?.textContent ?? "",
       row.querySelector(".canvas-summary-value")?.textContent ?? "",
     ]);
   }
   const heading = (pane: CanvasPane) =>
-    pane.layers?.querySelector(".canvas-layer-settings .section-label")?.textContent;
+    pane.controls?.querySelector(".canvas-layer-settings .section-label")?.textContent;
   const changeSizeButton = (pane: CanvasPane) =>
-    pane.layers?.querySelector<HTMLButtonElement>(".canvas-change-size") as HTMLButtonElement;
+    pane.controls?.querySelector<HTMLButtonElement>(".canvas-change-size") as HTMLButtonElement;
 
   // Canvas Size, opened over the pane's group.
   function sizeDialog(group: { element: HTMLElement }) {
@@ -1597,7 +1597,7 @@ describe("canvas settings", () => {
     Object.defineProperty(placed, "naturalWidth", { value: 60 });
     Object.defineProperty(placed, "naturalHeight", { value: 40 });
     placed.dispatchEvent(new Event("load"));
-    const row = [...(pane.layers?.querySelectorAll<HTMLElement>(".canvas-layer-row") ?? [])].find(
+    const row = [...(pane.controls?.querySelectorAll<HTMLElement>(".canvas-layer-row") ?? [])].find(
       (one) => one.querySelector(".canvas-layer-name")?.textContent === "Placed",
     );
     row?.dispatchEvent(new PointerEvent("pointerdown", { button: 0, bubbles: true }));
@@ -1616,9 +1616,9 @@ describe("canvas settings", () => {
     const { open, pane, group, deps, saved, replaceImages } = setup("", {}, { width: 1080, height: 1350 });
     replaceImages({ "art/sun.png": sun });
     await open();
-    expect(group.showLayers).toHaveBeenCalled();
+    expect(group.showControls).toHaveBeenCalled();
     expect(heading(pane)).toBe("Canvas");
-    expect(pane.layers?.querySelector<HTMLElement>(".canvas-layer-strip")?.hidden).toBe(true);
+    expect(pane.controls?.querySelector<HTMLElement>(".canvas-layer-strip")?.hidden).toBe(true);
     expect(summary(pane)[0]).toEqual(["Size", "1080 × 1350 px · 4:5"]);
     expect(group.reportReadout).toHaveBeenLastCalledWith("0 layers · 1080 × 1350", expect.anything());
     expect(saved()).toBeUndefined();
@@ -1716,13 +1716,13 @@ describe("text layers", () => {
   const FONT = { "fonts/Display.woff2": { path: "fonts/Display.woff2", version: "f1" } };
   const withSale = (fields: Partial<CanvasTextLayer> = {}) =>
     newCanvasHtml({ width: 600, height: 400, layers: [{ ...SALE, ...fields }, TOP] }, PATH);
-  const control = <T extends HTMLElement>(pane: { layers?: HTMLElement }, label: string) => {
-    const found = pane.layers?.querySelector<T>(`[aria-label="${label}"]`);
+  const control = <T extends HTMLElement>(pane: { controls?: HTMLElement }, label: string) => {
+    const found = pane.controls?.querySelector<T>(`[aria-label="${label}"]`);
     if (!found) throw new Error(`no ${label}`);
     return found;
   };
-  const settingsText = (pane: { layers?: HTMLElement }) =>
-    pane.layers?.querySelector(".canvas-layer-settings-body")?.textContent ?? "";
+  const settingsText = (pane: { controls?: HTMLElement }) =>
+    pane.controls?.querySelector(".canvas-layer-settings-body")?.textContent ?? "";
   const change = (input: HTMLInputElement | HTMLTextAreaElement, value: string) => {
     input.value = value;
     input.dispatchEvent(new Event("change"));
@@ -1745,7 +1745,7 @@ describe("text layers", () => {
       BOTH,
     );
     await open();
-    pane.layers?.querySelector<HTMLButtonElement>(".canvas-layers-add")?.click();
+    pane.controls?.querySelector<HTMLButtonElement>(".canvas-layers-add")?.click();
     lastMenu(deps)
       .find((item) => item.label === "Text")
       ?.run();
@@ -1787,7 +1787,7 @@ describe("text layers", () => {
       "fonts/Display.woff2 isn't in the space. The text is set in DINish until it's relinked.",
     );
     replaceFonts({ "fonts/Other.ttf": { path: "fonts/Other.ttf", version: "o1" } });
-    [...(pane.layers?.querySelectorAll<HTMLButtonElement>(".canvas-layer-settings-body .btn") ?? [])]
+    [...(pane.controls?.querySelectorAll<HTMLButtonElement>(".canvas-layer-settings-body .btn") ?? [])]
       .find((button) => button.textContent === "Relink…")
       ?.click();
     deps.pickFont.mock.calls.at(-1)?.[3]("fonts/Other.ttf");
@@ -1805,7 +1805,7 @@ describe("text layers", () => {
       BOTH,
     );
     await open();
-    [...(pane.layers?.querySelectorAll<HTMLButtonElement>(".canvas-layer-settings-body .btn") ?? [])]
+    [...(pane.controls?.querySelectorAll<HTMLButtonElement>(".canvas-layer-settings-body .btn") ?? [])]
       .find((button) => button.textContent === "Relink…")
       ?.click();
     const answer = heldAnswer(deps);
@@ -1896,7 +1896,7 @@ describe("text layers", () => {
   it("labels each text field inside its box and shows its color as a swatch alone", async () => {
     const { open, pane } = setup(withSale(), BOTH);
     await open();
-    const body = pane.layers?.querySelector(".canvas-layer-settings-body");
+    const body = pane.controls?.querySelector(".canvas-layer-settings-body");
     expect(body?.lastElementChild).toBe(control(pane, "Text"));
     const rows = [...(body?.querySelectorAll<HTMLElement>(".canvas-text-row") ?? [])];
     const named = (row: HTMLElement) =>
@@ -1954,7 +1954,7 @@ describe("text layers", () => {
     await open();
     const before = saved();
     const fill = () =>
-      pane.layers?.querySelector<HTMLElement>(".canvas-text-font .canvas-text-swatch-fill")?.style.background;
+      pane.controls?.querySelector<HTMLElement>(".canvas-text-font .canvas-text-swatch-fill")?.style.background;
     control<HTMLButtonElement>(pane, "Text color: #112233").click();
     typeHex("#ff0000");
     expect(stage()[0].getAttribute("style")).toContain("color: #ff0000");
@@ -2016,7 +2016,7 @@ describe("text layers", () => {
       families: ["India Sans", "Golf Serif"],
     });
     await open();
-    pane.layers?.querySelector<HTMLButtonElement>(".canvas-font-picker")?.click();
+    pane.controls?.querySelector<HTMLButtonElement>(".canvas-font-picker")?.click();
     await vi.waitFor(() => expect(deps.contextMenu.open).toHaveBeenCalled());
     expect(lastMenu(deps).map((item) => item.label)).toEqual([
       "Display",
@@ -2031,7 +2031,7 @@ describe("text layers", () => {
     expect(saved()).toContain('data-font-family="India Sans"');
     expect(saved()).not.toContain("data-font=");
     expect(saved()).not.toContain('data-role="fonts"');
-    expect(pane.layers?.querySelector(".canvas-font-picker")?.textContent).toBe("India Sans");
+    expect(pane.controls?.querySelector(".canvas-font-picker")?.textContent).toBe("India Sans");
   });
 
   it("says when the family it names isn't installed where its picture is drawn", async () => {
@@ -2056,7 +2056,7 @@ describe("adjustment layers", () => {
     submenu?: Row[];
   }
   const control = <T extends HTMLElement>(pane: Pane, label: string) => {
-    const found = pane.layers?.querySelector<T>(`[aria-label="${label}"]`);
+    const found = pane.controls?.querySelector<T>(`[aria-label="${label}"]`);
     if (!found) throw new Error(`no ${label}`);
     return found;
   };
@@ -2067,15 +2067,15 @@ describe("adjustment layers", () => {
   };
   const lastMenu = (deps: { contextMenu: { open: Mock } }): Row[] => deps.contextMenu.open.mock.calls.at(-1)?.[0].items;
   const pick = (pane: Pane, index: number) => {
-    pane.layers
+    pane.controls
       ?.querySelectorAll<HTMLElement>(".canvas-layer-row")
       [index]?.dispatchEvent(new PointerEvent("pointerdown", { button: 0, bubbles: true }));
     window.dispatchEvent(new PointerEvent("pointerup"));
   };
   const caption = (pane: Pane) =>
-    pane.layers?.querySelector(".canvas-layer-settings-body .canvas-caption")?.textContent;
+    pane.controls?.querySelector(".canvas-layer-settings-body .canvas-caption")?.textContent;
   const addAdjustment = (pane: Pane, deps: { contextMenu: { open: Mock } }, label: string) => {
-    pane.layers?.querySelector<HTMLButtonElement>(".canvas-layers-add")?.click();
+    pane.controls?.querySelector<HTMLButtonElement>(".canvas-layers-add")?.click();
     const items: Row[] = deps.contextMenu.open.mock.calls.at(-1)?.[0].items ?? [];
     const submenu = items.find((item) => item.label === "Adjustment")?.submenu ?? [];
     return {
@@ -2115,7 +2115,7 @@ describe("adjustment layers", () => {
       ["Saturation", "100%"],
       ["Under", ""],
     ]);
-    expect(pane.layers?.querySelector(".canvas-layer-settings .section-label")?.textContent).toBe("Adjustment");
+    expect(pane.controls?.querySelector(".canvas-layer-settings .section-label")?.textContent).toBe("Adjustment");
     expect(saved()).toContain(
       '<li data-kind="adjustment" data-name="Invert" data-filter="invert(100%)" style="width: 4px; height: 4px; backdrop-filter: invert(100%); z-index: 4"></li>',
     );
@@ -2126,7 +2126,7 @@ describe("adjustment layers", () => {
     expect(stage()[1].querySelector("img")).toBeNull();
     expect(pane.element.querySelector<HTMLElement>(".canvas-box")?.style.filter).toBe("opacity(1)");
     expect(info()).toContainEqual(["Layers", "2 images, 3 adjustments"]);
-    expect(pane.layers?.querySelector(".canvas-layer-row .canvas-layer-thumb.adjustment")).not.toBeNull();
+    expect(pane.controls?.querySelector(".canvas-layer-row .canvas-layer-thumb.adjustment")).not.toBeNull();
   });
 
   it("previews Solid color over the layers below, saving the picked color and restoring a cancelled preview", async () => {
@@ -2150,7 +2150,9 @@ describe("adjustment layers", () => {
     typeHex("#336699", true);
     expect(saved()).toContain('data-solid-color="#336699"');
     expect(rows()[1]).toEqual(["Solid color", "#336699"]);
-    const thumb = pane.layers?.querySelector<HTMLElement>(".canvas-layer-thumb.adjustment .canvas-layer-thumb-canvas");
+    const thumb = pane.controls?.querySelector<HTMLElement>(
+      ".canvas-layer-thumb.adjustment .canvas-layer-thumb-canvas",
+    );
     expect(thumb?.style.backgroundColor).toBe("rgb(51, 102, 153)");
     expect(thumb?.childElementCount).toBe(0);
     escapePicker();
@@ -2164,17 +2166,17 @@ describe("adjustment layers", () => {
     );
     await open();
     pick(pane, 1);
-    pane.layers?.querySelector<HTMLButtonElement>(".canvas-layer-settings .canvas-section-toggle")?.click();
+    pane.controls?.querySelector<HTMLButtonElement>(".canvas-layer-settings .canvas-section-toggle")?.click();
     addAdjustment(pane, deps, "Levels").run();
-    expect(pane.layers?.querySelector<HTMLElement>(".canvas-layer-settings-body")?.hidden).toBe(false);
-    expect(pane.layers?.querySelector(".canvas-layer-adjustment-glyph.levels")).not.toBeNull();
+    expect(pane.controls?.querySelector<HTMLElement>(".canvas-layer-settings-body")?.hidden).toBe(false);
+    expect(pane.controls?.querySelector(".canvas-layer-adjustment-glyph.levels")).not.toBeNull();
     expect(rows()[1]).toEqual(["Levels", "Default"]);
     expect(caption(pane)).toBe("Changes Under, the layer below it.");
     const neutral = saved();
     expect(neutral).toContain('data-levels="rgb(0 1 255 0 255)"');
     expect(stage()[1].getAttribute("style")).not.toContain("backdrop-filter");
 
-    const editor = pane.layers?.querySelector(".canvas-levels");
+    const editor = pane.controls?.querySelector(".canvas-levels");
     if (!editor) throw new Error("no Levels editor");
     const gamma = () => {
       const field = editor.querySelector<HTMLInputElement>('input[aria-label="Gamma"]');
@@ -2199,7 +2201,7 @@ describe("adjustment layers", () => {
     expect(saved()).toBe(neutral);
     pane.keyEdit("undo");
     expect(saved()).toBe(changed);
-    expect(pane.layers?.querySelector(".canvas-levels")).toBe(editor);
+    expect(pane.controls?.querySelector(".canvas-levels")).toBe(editor);
   });
 
   it("adds neutral Curves, previews one channel and undoes the whole drag in one step", async () => {
@@ -2209,16 +2211,16 @@ describe("adjustment layers", () => {
     );
     await open();
     pick(pane, 1);
-    pane.layers?.querySelector<HTMLButtonElement>(".canvas-layer-settings .canvas-section-toggle")?.click();
+    pane.controls?.querySelector<HTMLButtonElement>(".canvas-layer-settings .canvas-section-toggle")?.click();
     addAdjustment(pane, deps, "Curves").run();
-    expect(pane.layers?.querySelector<HTMLElement>(".canvas-layer-settings-body")?.hidden).toBe(false);
+    expect(pane.controls?.querySelector<HTMLElement>(".canvas-layer-settings-body")?.hidden).toBe(false);
     const neutral = saved();
     expect(neutral).toContain('data-curves="rgb(0 0, 255 255)"');
     expect(rows()[1]).toEqual(["Curves", "Default"]);
     expect(caption(pane)).toBe("Changes Under, the layer below it.");
     expect(stage()[1].getAttribute("style")).not.toContain("backdrop-filter");
 
-    const editor = pane.layers?.querySelector(".canvas-curves");
+    const editor = pane.controls?.querySelector(".canvas-curves");
     const graph = editor?.querySelector<HTMLElement>(".canvas-curves-graph");
     if (!graph) throw new Error("no curves editor");
     editor?.querySelector<HTMLButtonElement>(".canvas-curves-r")?.click();
@@ -2240,11 +2242,11 @@ describe("adjustment layers", () => {
     expect(saved()).toBe(neutral);
     pane.keyEdit("redo");
     expect(saved()).toBe(changed);
-    expect(pane.layers?.querySelector(".canvas-curves")).toBe(editor);
+    expect(pane.controls?.querySelector(".canvas-curves")).toBe(editor);
     pick(pane, 0);
-    expect(pane.layers?.querySelector(".canvas-curves")).toBeNull();
+    expect(pane.controls?.querySelector(".canvas-curves")).toBeNull();
     pick(pane, 1);
-    expect(pane.layers?.querySelector(".canvas-curves-graph")?.getAttribute("data-channel")).toBe("rgb");
+    expect(pane.controls?.querySelector(".canvas-curves-graph")?.getAttribute("data-channel")).toBe("rgb");
   });
 
   it("draws its amount as its label is dragged and saves it once, on release", async () => {
@@ -2283,7 +2285,7 @@ describe("adjustment layers", () => {
     expect(amount.value).toBe("40%");
     enter(amount, "500%");
     expect(saved()).toContain('data-filter="saturate(200%)"');
-    expect(pane.layers?.querySelector(".canvas-slider-reset")).toBeNull();
+    expect(pane.controls?.querySelector(".canvas-slider-reset")).toBeNull();
 
     control<HTMLButtonElement>(pane, "Show saturation presets").click();
     const items = lastMenu(deps);
@@ -2407,7 +2409,7 @@ describe("adjustment layers", () => {
     const { open, pane, deps, rows, marks, stage } = setup(content, BOTH);
     await open();
     pick(pane, 0);
-    const blend = pane.layers?.querySelector<HTMLButtonElement>('button.picker[aria-label^="Blend mode: "]');
+    const blend = pane.controls?.querySelector<HTMLButtonElement>('button.picker[aria-label^="Blend mode: "]');
     blend?.click();
     const modes: Row[] = deps.contextMenu.open.mock.calls.at(-1)?.[0].items ?? [];
     expect(modes.map((mode) => mode.label)).not.toContain("Linear dodge (Add)");
@@ -2447,16 +2449,16 @@ describe("LUT layers", () => {
   const FILM: CanvasAdjustmentLayer = { kind: "adjustment", name: "Film", filter: "lut", lut: "", opacity: 1 };
   const WARM_FILE = { "looks/warm.cube": { path: "looks/warm.cube", version: "w1" } };
   const pick = (pane: Pane, index: number) => {
-    pane.layers
+    pane.controls
       ?.querySelectorAll<HTMLElement>(".canvas-layer-row")
       [index]?.dispatchEvent(new PointerEvent("pointerdown", { button: 0, bubbles: true }));
     window.dispatchEvent(new PointerEvent("pointerup"));
   };
   const captions = (pane: Pane) =>
-    [...(pane.layers?.querySelectorAll(".canvas-layer-settings-body .canvas-caption") ?? [])].map(
+    [...(pane.controls?.querySelectorAll(".canvas-layer-settings-body .canvas-caption") ?? [])].map(
       (each) => each.textContent,
     );
-  const picker = (pane: Pane) => pane.layers?.querySelector<HTMLButtonElement>(".canvas-lut-picker");
+  const picker = (pane: Pane) => pane.controls?.querySelector<HTMLButtonElement>(".canvas-lut-picker");
   const lutMenu = (pane: Pane, deps: { contextMenu: { open: Mock } }): Row[] => {
     picker(pane)?.click();
     return deps.contextMenu.open.mock.calls.at(-1)?.[0].items ?? [];
@@ -2512,7 +2514,7 @@ describe("LUT layers", () => {
     const saturation: CanvasAdjustmentLayer = { ...FILM, name: "Saturation", filter: "saturate", amount: 150 };
     const { open, pane } = setup(newCanvasHtml({ width: 4, height: 4, layers: [FILM, saturation, TOP] }, PATH), BOTH);
     await open();
-    const glyphs = [...(pane.layers?.querySelectorAll(".canvas-layer-adjustment-glyph") ?? [])];
+    const glyphs = [...(pane.controls?.querySelectorAll(".canvas-layer-adjustment-glyph") ?? [])];
     expect(glyphs.map((glyph) => glyph.classList.contains("lut"))).toEqual([true, false]);
   });
 
@@ -2522,7 +2524,7 @@ describe("LUT layers", () => {
       BOTH,
     );
     await open();
-    pane.layers?.querySelector<HTMLButtonElement>(".canvas-layers-add")?.click();
+    pane.controls?.querySelector<HTMLButtonElement>(".canvas-layers-add")?.click();
     const items: Row[] = deps.contextMenu.open.mock.calls.at(-1)?.[0].items ?? [];
     row(row(items, "Adjustment").submenu ?? [], "LUT").run?.();
 
@@ -2613,7 +2615,7 @@ describe("LUT layers", () => {
     await open();
     pick(pane, 0);
     await vi.waitFor(() =>
-      expect(pane.layers?.querySelector(".canvas-layer-settings-body .inline-warning")?.textContent).toBe(
+      expect(pane.controls?.querySelector(".canvas-layer-settings-body .inline-warning")?.textContent).toBe(
         "warm.cube can't be drawn. This is a 1D LUT, which Pragma can't apply yet.",
       ),
     );
@@ -2759,7 +2761,7 @@ describe("LUT layers", () => {
     expect(rows()[0]).toEqual(["Film", "Missing"]);
     expect(info()).toContainEqual(["Linked", "2 files, 1 missing"]);
     pick(pane, 0);
-    expect(pane.layers?.querySelector(".canvas-layer-settings-body .inline-warning")?.textContent).toBe(
+    expect(pane.controls?.querySelector(".canvas-layer-settings-body .inline-warning")?.textContent).toBe(
       "gone.cube isn't in the space. The canvas draws without it.",
     );
     expect(captions(pane)).toEqual([]);
@@ -2782,9 +2784,9 @@ describe("an infinite canvas", () => {
   const content = newCanvasHtml({ width: 100, height: 80, layers: [LEFT, RIGHT, HIDDEN] }, PATH);
   type Pane = ReturnType<typeof setup>["pane"];
   const settingsHeading = (pane: Pane) =>
-    pane.layers?.querySelector(".canvas-layer-settings .section-label")?.textContent;
+    pane.controls?.querySelector(".canvas-layer-settings .section-label")?.textContent;
   const sizeRow = (pane: Pane) =>
-    pane.layers?.querySelector(".canvas-summary > .canvas-field .canvas-summary-value")?.textContent;
+    pane.controls?.querySelector(".canvas-summary > .canvas-field .canvas-summary-value")?.textContent;
   // Picks a mode in Canvas Size and applies it.
   async function switchTo(pane: Pane, group: { element: HTMLElement }, mode: "Fixed" | "Infinite") {
     pane.changeSize();
@@ -2904,8 +2906,8 @@ describe("selecting, deleting and taking edits back", () => {
   type SetUp = ReturnType<typeof setup>;
 
   const selectedRow = ({ pane }: SetUp) =>
-    pane.layers?.querySelector('.canvas-layer-row[aria-selected="true"] .canvas-layer-name')?.textContent;
-  const caption = ({ pane }: SetUp) => pane.layers?.querySelector(".canvas-layer-settings-body")?.textContent;
+    pane.controls?.querySelector('.canvas-layer-row[aria-selected="true"] .canvas-layer-name')?.textContent;
+  const caption = ({ pane }: SetUp) => pane.controls?.querySelector(".canvas-layer-settings-body")?.textContent;
   const stageAt = ({ pane }: SetUp) => pane.element.querySelector(".canvas-stage") as HTMLElement;
   const press = (target: Element, x: number, y: number) =>
     target.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: x, clientY: y }));
@@ -2914,7 +2916,7 @@ describe("selecting, deleting and taking edits back", () => {
   // Applied as the box loses focus, which begins no action, so changes
   // typed after a press join its step.
   const typeX = ({ pane }: SetUp, value: string) => {
-    const x = pane.layers?.querySelector<HTMLInputElement>('input[aria-label="X"]') as HTMLInputElement;
+    const x = pane.controls?.querySelector<HTMLInputElement>('input[aria-label="X"]') as HTMLInputElement;
     x.value = value;
     x.dispatchEvent(new Event("input"));
     x.dispatchEvent(new Event("blur"));
@@ -2969,7 +2971,7 @@ describe("selecting, deleting and taking edits back", () => {
   it("keeps the keyboard in the list after a row's eye hides its layer, so Undo shows it again", async () => {
     const setUp = await opened();
     const { pane, saved } = setUp;
-    const eye = pane.layers?.querySelector<HTMLButtonElement>(".canvas-layer-eye") as HTMLButtonElement;
+    const eye = pane.controls?.querySelector<HTMLButtonElement>(".canvas-layer-eye") as HTMLButtonElement;
     eye.focus();
     eye.click();
     expect(saved()).toContain(
@@ -3015,14 +3017,14 @@ describe("selecting, deleting and taking edits back", () => {
     expect(saved()).not.toContain('data-name="Big"');
     expect(selectedRow(setUp)).toBe("Small");
 
-    pane.layers?.querySelector<HTMLElement>(".canvas-layer-list")?.focus();
+    pane.controls?.querySelector<HTMLElement>(".canvas-layer-list")?.focus();
     pane.keyEdit("delete");
     expect(rows().map(([name]) => name)).toEqual(["Under"]);
 
-    pane.layers?.querySelector<HTMLInputElement>('input[aria-label="X"]')?.focus();
+    pane.controls?.querySelector<HTMLInputElement>('input[aria-label="X"]')?.focus();
     expect(pane.canKeyEdit("delete")).toBe(false);
     expect(pane.canKeyEdit("undo")).toBe(false);
-    pane.layers?.querySelector<HTMLButtonElement>(".canvas-layers-add")?.focus();
+    pane.controls?.querySelector<HTMLButtonElement>(".canvas-layers-add")?.focus();
     expect(pane.canKeyEdit("delete")).toBe(false);
     expect(pane.canKeyEdit("undo")).toBe(true);
   });
@@ -3193,7 +3195,7 @@ describe("a layer's menu", () => {
   // What a right-click on the row named `name`, or on its thumbnail, opened,
   // if anything.
   const menuAt = ({ pane, deps }: SetUp, name: string, on: "row" | "thumb" = "row") => {
-    const row = [...(pane.layers?.querySelectorAll<HTMLElement>(".canvas-layer-row") ?? [])].find(
+    const row = [...(pane.controls?.querySelectorAll<HTMLElement>(".canvas-layer-row") ?? [])].find(
       (each) => each.querySelector(".canvas-layer-name")?.textContent === name,
     );
     if (!row) throw new Error(`no row ${name}`);
@@ -3208,7 +3210,7 @@ describe("a layer's menu", () => {
     );
   };
   const selectedRow = ({ pane }: SetUp) =>
-    pane.layers?.querySelector('.canvas-layer-row[aria-selected="true"] .canvas-layer-name')?.textContent;
+    pane.controls?.querySelector('.canvas-layer-row[aria-selected="true"] .canvas-layer-name')?.textContent;
 
   it("gives a Duplicate's copy a new id, keeping the layer's own, which Undo and Redo keep", async () => {
     const content = writeNewCanvas({ width: 100, height: 80, layers: [TOP, UNDER] }, PATH);
@@ -3252,7 +3254,7 @@ describe("a layer's menu", () => {
         .filter((item) => item.disabled?.())
         .map((item) => item.label);
     const chosen = () =>
-      pane.layers?.querySelector('.canvas-layer-part[aria-selected="true"] .canvas-layer-part-name')?.textContent;
+      pane.controls?.querySelector('.canvas-layer-part[aria-selected="true"] .canvas-layer-part-name')?.textContent;
     const under = () => (parseCanvasFile(deps.scheduleSave.mock.calls.at(-1)?.[1] as string) as ParsedCanvas).layers[1];
 
     menuAt(setUp, "Under");
@@ -3354,8 +3356,8 @@ describe("a layer's menu", () => {
       .at(-1)?.[0]
       .items.find((item: Row) => item.label === "Rename…")
       ?.run();
-    expect(group.showLayers).toHaveBeenCalled();
-    const field = pane.layers?.querySelector<HTMLInputElement>(".canvas-layer-rename");
+    expect(group.showControls).toHaveBeenCalled();
+    const field = pane.controls?.querySelector<HTMLInputElement>(".canvas-layer-rename");
     expect(document.activeElement).toBe(field);
     expect(field?.value).toBe("Over");
 
@@ -3384,7 +3386,7 @@ describe("a locked layer", () => {
     return setUp;
   }
   const rowNamed = ({ pane }: SetUp, name: string) => {
-    const row = [...(pane.layers?.querySelectorAll<HTMLElement>(".canvas-layer-row") ?? [])].find(
+    const row = [...(pane.controls?.querySelectorAll<HTMLElement>(".canvas-layer-row") ?? [])].find(
       (each) => each.querySelector(".canvas-layer-name")?.textContent === name,
     );
     if (!row) throw new Error(`no row ${name}`);
@@ -3397,7 +3399,7 @@ describe("a locked layer", () => {
     return [...(options?.items ?? []), ...(options?.itemsAfter ?? [])];
   };
   const selectedRow = ({ pane }: SetUp) =>
-    pane.layers?.querySelector('.canvas-layer-row[aria-selected="true"] .canvas-layer-name')?.textContent;
+    pane.controls?.querySelector('.canvas-layer-row[aria-selected="true"] .canvas-layer-name')?.textContent;
   const click = ({ pane }: SetUp, x: number, y: number) =>
     pane.element
       .querySelector(".canvas-checker")
@@ -3444,12 +3446,12 @@ describe("a locked layer", () => {
     const setUp = await opened([{ ...OVER, locked: true }, BENEATH]);
     const { pane, saved } = setUp;
     pressRow(pane, 1);
-    expect(pane.layers?.querySelector<HTMLInputElement>('input[aria-label="X"]')?.disabled).toBe(false);
+    expect(pane.controls?.querySelector<HTMLInputElement>('input[aria-label="X"]')?.disabled).toBe(false);
     expect(pane.canKeyEdit("delete")).toBe(true);
 
     pressRow(pane, 0);
-    expect(pane.layers?.querySelector<HTMLInputElement>('input[aria-label="X"]')?.disabled).toBe(true);
-    expect(pane.layers?.querySelector<HTMLInputElement>('input[type="text"][aria-label="Opacity"]')?.disabled).toBe(
+    expect(pane.controls?.querySelector<HTMLInputElement>('input[aria-label="X"]')?.disabled).toBe(true);
+    expect(pane.controls?.querySelector<HTMLInputElement>('input[type="text"][aria-label="Opacity"]')?.disabled).toBe(
       true,
     );
     expect(pane.canKeyEdit("delete")).toBe(false);
@@ -3464,7 +3466,7 @@ describe("a locked layer", () => {
     menuOf(setUp, "Over")
       .find((item) => item.label === "Rename…")
       ?.run();
-    const field = pane.layers?.querySelector<HTMLInputElement>(".canvas-layer-rename") as HTMLInputElement;
+    const field = pane.controls?.querySelector<HTMLInputElement>(".canvas-layer-rename") as HTMLInputElement;
     field.value = "Sky";
     field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     expect(saved()).toMatch(/data-name="Sky"[^>]*data-lock="locked"/);
@@ -3487,7 +3489,7 @@ describe("a locked layer", () => {
 
     pressRow(setUp.pane, 1);
     expect(selectedRow(setUp)).toBe("Over");
-    expect(setUp.pane.layers?.querySelector<HTMLInputElement>('input[aria-label="X"]')?.disabled).toBe(true);
+    expect(setUp.pane.controls?.querySelector<HTMLInputElement>('input[aria-label="X"]')?.disabled).toBe(true);
     expect(setUp.pane.canKeyEdit("delete")).toBe(false);
   });
 });
@@ -3578,13 +3580,13 @@ describe("layer effects", () => {
     submenu?: Row[];
   }
   const control = <T extends HTMLElement>(pane: Pane, label: string) => {
-    const found = pane.layers?.querySelector<T>(`[aria-label="${label}"]`);
+    const found = pane.controls?.querySelector<T>(`[aria-label="${label}"]`);
     if (!found) throw new Error(`no ${label}`);
     return found;
   };
   // What a right-click on the layer row at `index` offers.
   const rowMenu = (pane: Pane, deps: { contextMenu: { open: Mock } }, index = 0): Row[] => {
-    pane.layers
+    pane.controls
       ?.querySelectorAll(".canvas-layer-row")
       [index]?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
     return deps.contextMenu.open.mock.calls.at(-1)?.[0].items ?? [];
@@ -3600,7 +3602,7 @@ describe("layer effects", () => {
     input.dispatchEvent(new Event("input"));
     input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
   };
-  const effectRows = (pane: Pane) => [...(pane.layers?.querySelectorAll<HTMLElement>(".canvas-layer-part") ?? [])];
+  const effectRows = (pane: Pane) => [...(pane.controls?.querySelectorAll<HTMLElement>(".canvas-layer-part") ?? [])];
   const listed = (pane: Pane) =>
     effectRows(pane).map((row) => row.querySelector(".canvas-layer-part-name")?.textContent);
   const pressEffect = (pane: Pane, name: string) =>
@@ -3609,8 +3611,8 @@ describe("layer effects", () => {
       ?.dispatchEvent(new PointerEvent("pointerdown", { button: 0, bubbles: true }));
   const selectedEffect = (pane: Pane) =>
     effectRows(pane).find((row) => row.getAttribute("aria-selected") === "true")?.textContent;
-  const heading = (pane: Pane) => pane.layers?.querySelector(".canvas-layer-settings .section-label")?.textContent;
-  const fx = (pane: Pane) => pane.layers?.querySelector<HTMLButtonElement>(".canvas-layer-row .canvas-layer-fx");
+  const heading = (pane: Pane) => pane.controls?.querySelector(".canvas-layer-settings .section-label")?.textContent;
+  const fx = (pane: Pane) => pane.controls?.querySelector<HTMLButtonElement>(".canvas-layer-row .canvas-layer-fx");
   const SHADOW = { angle: 90, distance: 4, blur: 6, color: "#000000", opacity: 0.5 };
   const STROKE = { width: 3, color: "#000000", position: "outside" as const };
 
@@ -3629,7 +3631,7 @@ describe("layer effects", () => {
     expect(pane.element.querySelector("filter#stroke-outside-3-000000")).not.toBeNull();
     expect(listed(pane)).toEqual(["Stroke"]);
     expect(selectedEffect(pane)).toBe("Stroke");
-    expect(pane.layers?.querySelector(".canvas-layer-row")?.getAttribute("aria-selected")).toBe("false");
+    expect(pane.controls?.querySelector(".canvas-layer-row")?.getAttribute("aria-selected")).toBe("false");
     expect(heading(pane)).toBe("Stroke");
     expect(control<HTMLInputElement>(pane, "Stroke width").value).toBe("3 px");
     expect(added(pane, deps).map((item) => [item.label, item.disabled?.()])).toEqual([
@@ -3686,7 +3688,7 @@ describe("layer effects", () => {
     expect(listed(pane)).toEqual(["Stroke"]);
     expect(heading(pane)).toBe("Layer");
     pressEffect(pane, "Stroke");
-    pane.layers?.querySelector<HTMLElement>(".canvas-layer-list")?.focus();
+    pane.controls?.querySelector<HTMLElement>(".canvas-layer-list")?.focus();
     pane.keyEdit("delete");
     expect(saved()).not.toContain("data-stroke");
     expect(saved()).toContain("Top");
@@ -3697,7 +3699,7 @@ describe("layer effects", () => {
     const stroked = { ...TOP, stroke: STROKE };
     const { open, pane } = setup(newCanvasHtml({ width: 4, height: 4, layers: [stroked, UNDER] }, PATH), BOTH);
     await open();
-    const strip = pane.layers?.querySelector<HTMLElement>(".canvas-layer-strip");
+    const strip = pane.controls?.querySelector<HTMLElement>(".canvas-layer-strip");
     pressRow(pane, 0);
     expect(strip?.hidden).toBe(false);
     pressEffect(pane, "Stroke");
@@ -3711,7 +3713,7 @@ describe("layer effects", () => {
     const both = { ...TOP, stroke: STROKE, shadow: SHADOW };
     const { open, pane } = setup(newCanvasHtml({ width: 4, height: 4, layers: [both, UNDER] }, PATH), BOTH);
     await open();
-    const list = pane.layers?.querySelector<HTMLElement>(".canvas-layer-list");
+    const list = pane.controls?.querySelector<HTMLElement>(".canvas-layer-list");
     const press = (key: string) => list?.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
     pressRow(pane, 0);
     press("ArrowDown");
@@ -3726,9 +3728,9 @@ describe("layer effects", () => {
     fx(pane)?.click();
     expect(listed(pane)).toEqual([]);
     expect(heading(pane)).toBe("Layer");
-    expect(pane.layers?.querySelector(".canvas-layer-row")?.getAttribute("aria-selected")).toBe("true");
+    expect(pane.controls?.querySelector(".canvas-layer-row")?.getAttribute("aria-selected")).toBe("true");
     press("ArrowDown");
-    expect(pane.layers?.querySelectorAll(".canvas-layer-row")[1]?.getAttribute("aria-selected")).toBe("true");
+    expect(pane.controls?.querySelectorAll(".canvas-layer-row")[1]?.getAttribute("aria-selected")).toBe("true");
     fx(pane)?.click();
     expect(listed(pane)).toEqual(["Stroke", "Shadow"]);
   });
@@ -3815,7 +3817,7 @@ describe("layer effects", () => {
     expect(listed(pane)).toEqual(["Shadow"]);
     expect(effectRows(pane)[0].getAttribute("aria-level")).toBe("2");
     expect(rows()[1]).toEqual(["Things", "Isolated"]);
-    expect(pane.layers?.querySelector(".canvas-layer-settings-body")?.textContent).toContain(
+    expect(pane.controls?.querySelector(".canvas-layer-settings-body")?.textContent).toContain(
       "A group with adjustments or effects is isolated.",
     );
   });
@@ -3832,13 +3834,13 @@ describe("a layer's own adjustments", () => {
     submenu?: Row[];
   }
   const control = <T extends HTMLElement>(pane: Pane, label: string) => {
-    const found = pane.layers?.querySelector<T>(`[aria-label="${label}"]`);
+    const found = pane.controls?.querySelector<T>(`[aria-label="${label}"]`);
     if (!found) throw new Error(`no ${label}`);
     return found;
   };
   // The first layer's menu's Add Adjustment rows.
   const adjustMenu = (pane: Pane, deps: { contextMenu: { open: Mock } }): Row[] => {
-    pane.layers
+    pane.controls
       ?.querySelector(".canvas-layer-row")
       ?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
     const items: Row[] = deps.contextMenu.open.mock.calls.at(-1)?.[0].items ?? [];
@@ -3855,7 +3857,7 @@ describe("a layer's own adjustments", () => {
   };
   // Each row under a layer as the list shows it, a label's text marked.
   const listed = (pane: Pane) =>
-    [...(pane.layers?.querySelectorAll<HTMLElement>(".canvas-layer-parts-label, .canvas-layer-part") ?? [])].map(
+    [...(pane.controls?.querySelectorAll<HTMLElement>(".canvas-layer-parts-label, .canvas-layer-part") ?? [])].map(
       (row) =>
         row.classList.contains("canvas-layer-parts-label")
           ? `[${row.lastElementChild?.textContent}]`
@@ -3866,7 +3868,7 @@ describe("a layer's own adjustments", () => {
               .filter(Boolean)
               .join(" "),
     );
-  const parts = (pane: Pane) => [...(pane.layers?.querySelectorAll<HTMLElement>(".canvas-layer-part") ?? [])];
+  const parts = (pane: Pane) => [...(pane.controls?.querySelectorAll<HTMLElement>(".canvas-layer-part") ?? [])];
   const pressPart = (pane: Pane, name: string) =>
     parts(pane)
       .find((row) => row.querySelector(".canvas-layer-part-name")?.textContent === name)
@@ -3875,12 +3877,12 @@ describe("a layer's own adjustments", () => {
     parts(pane)
       .find((row) => row.getAttribute("aria-selected") === "true")
       ?.querySelector(".canvas-layer-part-name")?.textContent;
-  const heading = (pane: Pane) => pane.layers?.querySelector(".canvas-layer-settings .section-label")?.textContent;
+  const heading = (pane: Pane) => pane.controls?.querySelector(".canvas-layer-settings .section-label")?.textContent;
   const captions = (pane: Pane) =>
-    [...(pane.layers?.querySelectorAll(".canvas-layer-settings-body .canvas-caption") ?? [])].map(
+    [...(pane.controls?.querySelectorAll(".canvas-layer-settings-body .canvas-caption") ?? [])].map(
       (each) => each.textContent,
     );
-  const mark = (pane: Pane) => pane.layers?.querySelector<HTMLButtonElement>(".canvas-layer-row .canvas-layer-fx");
+  const mark = (pane: Pane) => pane.controls?.querySelector<HTMLButtonElement>(".canvas-layer-row .canvas-layer-fx");
   const SHADOW = { angle: 90, distance: 4, blur: 6, color: "#000000", opacity: 0.5 };
 
   it("adds one of each look from the layer's menu, last in the layer's list, opened selected", async () => {
@@ -3934,14 +3936,14 @@ describe("a layer's own adjustments", () => {
     const { open, pane } = setup(newCanvasHtml({ width: 4, height: 4, layers: [top, UNDER] }, PATH), BOTH);
     await open();
     expect(listed(pane)).toEqual(["[Adjustments]", "Invert 100%", "[Effects]", "Shadow"]);
-    expect(pane.layers?.querySelector(".canvas-layer-parts-label")?.getAttribute("aria-hidden")).toBe("true");
+    expect(pane.controls?.querySelector(".canvas-layer-parts-label")?.getAttribute("aria-hidden")).toBe("true");
     expect(mark(pane)?.getAttribute("aria-label")).toBe("Hide the adjustments and effects of Top");
     expect(mark(pane)?.dataset.tooltip).toBe("Invert\nShadow");
     expect(mark(pane)?.querySelector(".canvas-layer-fx-adjust")).not.toBeNull();
     pressPart(pane, "Invert");
     expect(parts(pane).map((row) => row.classList.contains("guide-active"))).toEqual([true, false]);
     expect(captions(pane)).toEqual(["Changes Top alone, before its effects."]);
-    const list = pane.layers?.querySelector<HTMLElement>(".canvas-layer-list");
+    const list = pane.controls?.querySelector<HTMLElement>(".canvas-layer-list");
     const press = (key: string) => list?.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
     press("ArrowDown");
     expect(chosen(pane)).toBe("Shadow");
@@ -3981,7 +3983,7 @@ describe("a layer's own adjustments", () => {
     expect(saved()).toContain('data-adjust="grayscale(50%) hidden"');
     expect(heading(pane)).toBe("Layer");
     pressPart(pane, "Grayscale");
-    pane.layers?.querySelector<HTMLElement>(".canvas-layer-list")?.focus();
+    pane.controls?.querySelector<HTMLElement>(".canvas-layer-list")?.focus();
     pane.keyEdit("delete");
     expect(saved()).not.toContain("data-adjust");
     expect(saved()).toContain("Top");
@@ -4059,7 +4061,7 @@ describe("a layer's own adjustments", () => {
     expect(captions(pane)).toEqual(["Changes Top alone."]);
     const levels = adjustMenu(pane, deps).find((item) => item.label === "Levels");
     expect(levels?.disabled?.()).toBe(true);
-    const black = pane.layers?.querySelector<HTMLInputElement>('input[aria-label="Input black"]');
+    const black = pane.controls?.querySelector<HTMLInputElement>('input[aria-label="Input black"]');
     if (!black) throw new Error("no input black field");
     enter(black, "27");
     expect(listed(pane)).toEqual(["[Adjustments]", "Invert 100%", "Levels RGB"]);
@@ -4092,13 +4094,13 @@ describe("a layer's own adjustments", () => {
       pressRow(pane, 0);
       add(pane, deps, "Curves");
       expect(heading(pane)).toBe("Curves");
-      expect(pane.layers?.querySelector(".canvas-curves-graph")).not.toBeNull();
+      expect(pane.controls?.querySelector(".canvas-curves-graph")).not.toBeNull();
       expect(saved()).toContain('data-adjust="curves(rgb(0 0, 255 255))"');
       expect(listed(pane)).toEqual(["[Adjustments]", "Curves Default"]);
       add(pane, deps, "LUT");
       expect(heading(pane)).toBe("LUT");
       expect(captions(pane)).toEqual(["Pick a LUT to change Top."]);
-      pane.layers?.querySelector<HTMLButtonElement>(".canvas-lut-picker")?.click();
+      pane.controls?.querySelector<HTMLButtonElement>(".canvas-lut-picker")?.click();
       const looks: (Row & { preview?: { show(): void; end(): void } })[] =
         deps.contextMenu.open.mock.calls.at(-1)?.[0].items ?? [];
       looks.find((item) => item.label === "Panchromatic")?.preview?.show();
@@ -4151,7 +4153,7 @@ describe("a layer's own adjustments", () => {
     pressRow(pane, 0);
     expect(captions(pane)).toContain("A group with adjustments or effects is isolated.");
     const looks = adjustMenu(pane, deps).map((item) => [item.label, item.glyph, item.group]);
-    pane.layers?.querySelector<HTMLButtonElement>(".canvas-layers-add")?.click();
+    pane.controls?.querySelector<HTMLButtonElement>(".canvas-layers-add")?.click();
     const items: (Row & { submenu?: Row[] })[] = deps.contextMenu.open.mock.calls.at(-1)?.[0].items ?? [];
     const submenu = items.find((item) => item.label === "Adjustment")?.submenu ?? [];
     expect(submenu.map((item) => [item.label, item.glyph, item.group])).toEqual(looks);
@@ -4164,7 +4166,7 @@ describe("layer thumbnails", () => {
     const logo = { ...TOP, rotation: 270 };
     const { open, pane } = setup(newCanvasHtml({ width: 100, height: 100, layers: [logo] }, PATH), BOTH);
     await open();
-    const picture = pane.layers?.querySelector(".canvas-layer-thumb img") as HTMLImageElement;
+    const picture = pane.controls?.querySelector(".canvas-layer-thumb img") as HTMLImageElement;
     Object.defineProperty(picture, "naturalWidth", { value: 61 });
     Object.defineProperty(picture, "naturalHeight", { value: 40 });
     picture.dispatchEvent(new Event("load"));
@@ -4176,9 +4178,9 @@ describe("layer thumbnails", () => {
     const logo = layer({ name: "Logo", src: "art/top.png", x: 50, y: 25, width: 100, height: 50 });
     const { open, pane } = setup(newCanvasHtml({ width: 200, height: 100, layers: [logo, UNDER] }, PATH), BOTH);
     await open();
-    const list = pane.layers?.querySelector<HTMLElement>(".canvas-layer-list");
+    const list = pane.controls?.querySelector<HTMLElement>(".canvas-layer-list");
     expect(list?.style.getPropertyValue("--canvas-ratio")).toBe("2");
-    const pictures = [...(pane.layers?.querySelectorAll<HTMLImageElement>(".canvas-layer-thumb-canvas img") ?? [])];
+    const pictures = [...(pane.controls?.querySelectorAll<HTMLImageElement>(".canvas-layer-thumb-canvas img") ?? [])];
     expect(
       pictures.map((picture) => [
         picture.classList.contains("placed"),

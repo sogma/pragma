@@ -1,6 +1,6 @@
 // A canvas's tab (docs/protocol.md's "Canvases"): the canvas on a plain
 // stage, panned and zoomed as a Flow's graph is, its layers and its size
-// settings in the inspector's Layers tab, its metadata in Properties and its
+// settings in the inspector's Controls tab, its metadata in Properties and its
 // facts in Info.
 //
 // The stage draws the parsed canvas with the file's own stylesheet and each
@@ -164,7 +164,7 @@ const MIN_ZOOM = 0.02;
 const MAX_ZOOM = 32;
 const FIT_MARGIN = 32;
 
-// Which of the Layers tab's sections are open, held across canvases.
+// Which of the Controls tab's sections are open, held across canvases.
 const sections = { list: true, settings: true };
 
 // How far each group's layers sit in from it in the list.
@@ -473,7 +473,7 @@ export interface CanvasPane extends EditorPane {
   /** Wraps the selected layer in a new group, or adds an empty one on top. */
   newGroup(): void;
   exportPng(): Promise<void>;
-  /** Shows Canvas settings in the Layers tab, Change Size… focused. */
+  /** Shows Canvas settings in the Controls tab, Change Size… focused. */
   showCanvasSettings(): void;
   /** Opens Canvas Size, or Canvas settings for a canvas that can't change. */
   changeSize(): void;
@@ -641,7 +641,7 @@ interface ShownEdit {
 }
 
 export function createCanvasPane(
-  group: Pick<PaneGroup, "element" | "reportReadout" | "announce" | "rendered" | "showLayers">,
+  group: Pick<PaneGroup, "element" | "reportReadout" | "announce" | "rendered" | "showControls">,
   deps: CanvasPaneDeps,
 ): CanvasPane {
   let format: CanvasFormat | undefined;
@@ -738,7 +738,7 @@ export function createCanvasPane(
   viewport.append(checker, box, outline);
   stage.append(viewport);
   stage.tabIndex = -1;
-  const hint = el("p", "canvas-hint", "Drop an image here from the space, or add one in the Layers tab.");
+  const hint = el("p", "canvas-hint", "Drop an image here from the space, or add one in the Controls tab.");
   hint.hidden = true;
   const notice = el("div", "canvas-notice inline-warning");
   notice.hidden = true;
@@ -1889,7 +1889,7 @@ export function createCanvasPane(
     );
   }
 
-  // Keys are the canvas's while focus is on its stage or in its Layers tab,
+  // Keys are the canvas's while focus is on its stage or in its Controls tab,
   // never in a field that takes typing, which keeps its own Undo and Delete.
   // Delete takes a layer only from the stage or the list of layers: a
   // focused slider or button keeps the key.
@@ -2182,7 +2182,7 @@ export function createCanvasPane(
     deps.pickImage(anchor, "Choose an image to add", dirnameOf(path), (target) => void addImageFrom(target));
   }
 
-  // ---- The Layers tab ----
+  // ---- The Controls tab ----
 
   const layersPart = el("div", "canvas-layers");
   const layersBody = el("div", "canvas-layers-body");
@@ -2892,9 +2892,9 @@ export function createCanvasPane(
     return imageOf(layer)?.path;
   }
 
-  // A rename asked from the stage types in the Layers tab's row.
+  // A rename asked from the stage types in the Controls tab's row.
   function renameShown(at: LayerPath): void {
-    group.showLayers();
+    group.showControls();
     startRename(at);
   }
 
@@ -4178,7 +4178,7 @@ export function createCanvasPane(
     showingCanvas = true;
     sections.settings = true;
     applySections();
-    group.showLayers();
+    group.showControls();
     drawList();
     drawSettings();
     drawSelection();
@@ -4414,7 +4414,7 @@ export function createCanvasPane(
     kind: "canvas",
     element,
     inspector: info.section,
-    layers: layersPart,
+    controls: layersPart,
     properties: properties.section,
     async setInput(tab: Tab, ctx: OpenContext, prefetched?: FileResponse) {
       if (tab.kind !== "canvas") return;

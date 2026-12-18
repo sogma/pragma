@@ -14,7 +14,7 @@ export function fakePaneGroup(overrides: Partial<PaneGroup> = {}): PaneGroup {
     setFlowRuns: vi.fn(),
     showRuns: vi.fn(),
     showInfo: vi.fn(),
-    showLayers: vi.fn(),
+    showControls: vi.fn(),
     setAddPropertyAvailable: vi.fn(),
     reportWordCount: vi.fn(),
     reportReadout: vi.fn(),

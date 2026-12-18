@@ -1,7 +1,8 @@
 // The assistant column: its width drag, its header toggle, and the inspector
-// (Tools, Links, Properties, the tabs modules contribute and Info, tabbed in
-// the app header in the order the user gives them) over the copilot chat. A
-// plain visibility toggle, unlike the sidebar's: no rail views compete for it.
+// (Tools, Links, Properties, the tabs modules contribute, Controls and Info,
+// tabbed in the app header in the order the user gives them) over the copilot
+// chat. A plain visibility toggle, unlike the sidebar's: no rail views compete
+// for it.
 //
 // Following the active tab never changes the inspector's view — a switch the
 // user did not ask for moves the ground under them. Only an explicit reveal
@@ -37,9 +38,9 @@ import { currentPlatform, type KeybindingRegistry } from "../services/keybinding
 import { COMMAND_PALETTE, type ContextMenuService, type MenuRegistry } from "../services/menus.ts";
 import type { Setting } from "../services/settings.ts";
 
-export type InspectorView = "info" | "layers" | "links" | "properties" | "tools";
+export type InspectorView = "controls" | "info" | "links" | "properties" | "tools";
 
-const VIEWS: readonly InspectorView[] = ["tools", "links", "properties", "layers", "info"];
+const VIEWS: readonly InspectorView[] = ["tools", "links", "properties", "controls", "info"];
 
 export interface InspectorDeps {
   fileInfo(path: string): Promise<FileInfoResponse>;
@@ -81,15 +82,15 @@ export function createInspector(deps: InspectorDeps): Inspector {
   // Every tab in the strip's order: the bar steps along it by index.
   let order: string[] = [...VIEWS];
   const tabs: Record<string, HTMLButtonElement> = {
+    controls: must("#inspector-tab-controls"),
     info: must("#inspector-tab-info"),
-    layers: must("#inspector-tab-layers"),
     links: must("#inspector-tab-links"),
     properties: must("#inspector-tab-properties"),
     tools: must("#inspector-tab-tools"),
   };
   const panels: Record<string, HTMLElement> = {
+    controls: must("#inspector-controls", container),
     info: must("#inspector-info", container),
-    layers: must("#inspector-layers", container),
     links: must("#inspector-links", container),
     properties: must("#inspector-properties", container),
     tools: must("#inspector-tools", container),
@@ -100,8 +101,8 @@ export function createInspector(deps: InspectorDeps): Inspector {
   const linksSlot = must<HTMLElement>("#inspector-links-slot", container);
   // Where the mounted pane's properties go.
   const propertiesSlot = must<HTMLElement>("#inspector-properties-slot", container);
-  // Where the mounted pane's layers go.
-  const layersSlot = must<HTMLElement>("#inspector-layers-slot", container);
+  // Where the mounted pane's controls go.
+  const controlsSlot = must<HTMLElement>("#inspector-controls-slot", container);
   // Where the mounted pane's jobs go, in the Tools tab.
   const toolsSlot = must<HTMLElement>("#inspector-tools-slot", container);
   // The drag strip between the inspector and the chat.
@@ -160,9 +161,9 @@ export function createInspector(deps: InspectorDeps): Inspector {
   // ---- The tabs' order ----
 
   // Until the user moves a tab: the inspector's own, with the contributed
-  // ones before Layers and Info in registration order.
+  // ones before Controls and Info in registration order.
   function defaultOrder(): string[] {
-    return ["tools", "links", "properties", ...contributed.keys(), "layers", "info"];
+    return ["tools", "links", "properties", ...contributed.keys(), "controls", "info"];
   }
 
   // A tab the saved order lacks goes after the tab it follows by default.
@@ -366,18 +367,18 @@ export function createInspector(deps: InspectorDeps): Inspector {
   }
   applyPropertiesEmpty();
 
-  // ---- Layers ----
+  // ---- Controls ----
 
-  const layersEmpty = document.createElement("p");
-  layersEmpty.className = "inspector-empty";
-  panels.layers.prepend(layersEmpty);
-  let paneLayers: HTMLElement | undefined;
+  const controlsEmpty = document.createElement("p");
+  controlsEmpty.className = "inspector-empty";
+  panels.controls.prepend(controlsEmpty);
+  let paneControls: HTMLElement | undefined;
 
-  function applyLayersEmpty(): void {
-    layersEmpty.hidden = paneLayers !== undefined;
-    layersEmpty.textContent = factsPath === undefined ? "No file open." : "Layers are kept for canvases.";
+  function applyControlsEmpty(): void {
+    controlsEmpty.hidden = paneControls !== undefined;
+    controlsEmpty.textContent = factsPath === undefined ? "No file open." : "Controls are shown for canvases.";
   }
-  applyLayersEmpty();
+  applyControlsEmpty();
 
   // ---- Empty tabs ----
 
@@ -396,7 +397,7 @@ export function createInspector(deps: InspectorDeps): Inspector {
       tools: open && (toolsParts.some(shows) || shows(paneTools)),
       links: open && shows(paneLinks),
       properties: open && shows(paneProperties),
-      layers: open && shows(paneLayers),
+      controls: open && shows(paneControls),
       info: open,
     };
     for (const each of VIEWS) tabs[each].classList.toggle("empty", !shown[each]);
@@ -438,7 +439,7 @@ export function createInspector(deps: InspectorDeps): Inspector {
   const partWatcher = new MutationObserver(applyParts);
   function watchParts(): void {
     partWatcher.disconnect();
-    for (const part of [...toolsParts, paneTools, paneLinks, paneProperties, paneLayers]) {
+    for (const part of [...toolsParts, paneTools, paneLinks, paneProperties, paneControls]) {
       if (part) {
         partWatcher.observe(part, { attributes: true, attributeFilter: ["hidden", "data-empty", "data-running"] });
       }
@@ -460,7 +461,7 @@ export function createInspector(deps: InspectorDeps): Inspector {
     empty.hidden = factsPath !== undefined;
     applyLinksEmpty();
     applyPropertiesEmpty();
-    applyLayersEmpty();
+    applyControlsEmpty();
     applyEmptyTabs();
     if (factsPath === undefined) return;
 
@@ -523,13 +524,13 @@ export function createInspector(deps: InspectorDeps): Inspector {
       linksSlot.replaceChildren(...(pane?.links ? [pane.links] : []));
       propertiesSlot.replaceChildren(...(pane?.properties ? [pane.properties] : []));
       toolsSlot.replaceChildren(...(pane?.tools ? [pane.tools] : []));
-      layersSlot.replaceChildren(...(pane?.layers ? [pane.layers] : []));
+      controlsSlot.replaceChildren(...(pane?.controls ? [pane.controls] : []));
       paneLinks = pane?.links;
       paneProperties = pane?.properties;
       paneTools = pane?.tools;
-      paneLayers = pane?.layers;
+      paneControls = pane?.controls;
       applyLinksEmpty();
-      applyLayersEmpty();
+      applyControlsEmpty();
       watchParts();
     },
     refreshFacts(path) {

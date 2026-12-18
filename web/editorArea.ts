@@ -475,7 +475,7 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
       setFlowRuns: (count) => chrome.setFlowRuns(count),
       showRuns: () => deps.inspector.show("tools"),
       showInfo: () => deps.inspector.show("info"),
-      showLayers: () => deps.inspector.show("layers"),
+      showControls: () => deps.inspector.show("controls"),
       setAddPropertyAvailable: (available) => chrome.setAddPropertyAvailable(available),
       reportWordCount: (count) => statusbar.setWordCount(count),
       reportReadout: (text, action) => statusbar.setReadout(text, action),

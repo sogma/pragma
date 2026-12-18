@@ -53,19 +53,19 @@
   padding: 8px;
 }
 
-/* The Layers tab gives its whole box to the pane's layers, which scroll
+/* The Controls tab gives its whole box to the pane's controls, which scroll
    under their own heading (canvas-layers.css). */
-#inspector-layers {
+#inspector-controls {
   padding: 0;
   gap: 0;
   overflow: hidden;
 }
 
-#inspector-layers > .inspector-empty {
+#inspector-controls > .inspector-empty {
   padding: 10px;
 }
 
-#inspector-layers-slot {
+#inspector-controls-slot {
   flex: 1;
   min-height: 0;
   display: flex;

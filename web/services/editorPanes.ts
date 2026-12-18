@@ -58,10 +58,11 @@ export interface EditorPane {
   // can keep none, so the tab says so; `data-empty` while it keeps none,
   // which dims the tab. Absent for a kind that never does.
   readonly properties?: HTMLElement;
-  // The open canvas's layers and the selected layer's settings, mounted in
-  // the assistant's Layers tab while the pane is, like the above. Carries
-  // `data-empty` while no canvas is read. Absent for a kind with no layers.
-  readonly layers?: HTMLElement;
+  // The open document's controls (a canvas's layers and the selected layer's
+  // settings), mounted in the assistant's Controls tab while the pane is,
+  // like the above. Carries `data-empty` while it has none to show. Absent
+  // for a kind that has none.
+  readonly controls?: HTMLElement;
   // The open document's async jobs, mounted in the assistant's Tools tab
   // while the pane is, like the above. Carries `data-empty` while it has
   // none, which dims the tab unless the tab's own parts show something.
@@ -203,8 +204,8 @@ export interface PaneGroup {
   showRuns(): void;
   // The inspector's Info tab, where the pane's own section is, shown.
   showInfo(): void;
-  // The inspector's Layers tab, where the pane's layers are, shown.
-  showLayers(): void;
+  // The inspector's Controls tab, where the pane's controls are, shown.
+  showControls(): void;
   setAddPropertyAvailable(available: boolean): void;
   // Shown in the status bar while this group has focus.
   reportWordCount(count: { words: number; chars: number }): void;

@@ -1,4 +1,4 @@
-#inspector-layers:has(.canvas-curves, .canvas-levels) {
+#inspector-controls:has(.canvas-curves, .canvas-levels) {
   container-type: size;
 }
 

@@ -43,7 +43,7 @@ beforeEach(() => {
         <button id="inspector-tab-tools" class="inspector-tab"></button>
         <button id="inspector-tab-links" class="inspector-tab"></button>
         <button id="inspector-tab-properties" class="inspector-tab"></button>
-        <button id="inspector-tab-layers" class="inspector-tab"></button>
+        <button id="inspector-tab-controls" class="inspector-tab"></button>
         <button id="inspector-tab-info" class="inspector-tab"></button>
       </div>
       <button id="header-assistant-toggle"></button>
@@ -55,7 +55,7 @@ beforeEach(() => {
         <div id="inspector-info"><div id="inspector-pane-slot"></div></div>
         <div id="inspector-links" hidden><div id="inspector-links-slot"></div></div>
         <div id="inspector-properties" hidden><div id="inspector-properties-slot"></div></div>
-        <div id="inspector-layers" hidden><div id="inspector-layers-slot"></div></div>
+        <div id="inspector-controls" hidden><div id="inspector-controls-slot"></div></div>
         <div id="inspector-tools" hidden><div id="context-panel" hidden></div><div id="button-list"></div><div id="inspector-tools-slot"></div></div>
       </section>
       <div id="assistant-split-handle"></div>
@@ -328,30 +328,30 @@ describe("the inspector's Info tab", () => {
     expect(el("#inspector-properties-slot").childElementCount).toBe(0);
   });
 
-  it("mounts a canvas's layers in the Layers tab, dimmed until the canvas is read", async () => {
+  it("mounts a canvas's layers in the Controls tab, dimmed until the canvas is read", async () => {
     const { inspector } = setup();
-    const line = () => el("#inspector-layers > .inspector-empty");
+    const line = () => el("#inspector-controls > .inspector-empty");
     expect(line().textContent).toBe("No file open.");
 
     inspector.setTab({ kind: "document", path: "notes/song.md", documentType: "note" });
     inspector.setPane({} as EditorPane);
-    expect(line().textContent).toBe("Layers are kept for canvases.");
-    expect(el("#inspector-tab-layers").classList.contains("empty")).toBe(true);
+    expect(line().textContent).toBe("Controls are shown for canvases.");
+    expect(el("#inspector-tab-controls").classList.contains("empty")).toBe(true);
 
     const layers = document.createElement("section");
     layers.setAttribute("data-empty", "");
     inspector.setTab({ kind: "canvas", path: "poster.canvas.html" });
-    inspector.setPane({ layers } as EditorPane);
-    expect(el("#inspector-layers-slot").firstElementChild).toBe(layers);
+    inspector.setPane({ controls: layers } as EditorPane);
+    expect(el("#inspector-controls-slot").firstElementChild).toBe(layers);
     expect(line().hidden).toBe(true);
-    expect(el("#inspector-tab-layers").classList.contains("empty")).toBe(true);
+    expect(el("#inspector-tab-controls").classList.contains("empty")).toBe(true);
 
     layers.removeAttribute("data-empty");
     await Promise.resolve();
-    expect(el("#inspector-tab-layers").classList.contains("empty")).toBe(false);
+    expect(el("#inspector-tab-controls").classList.contains("empty")).toBe(false);
 
     inspector.setPane({} as EditorPane);
-    expect(el("#inspector-layers-slot").childElementCount).toBe(0);
+    expect(el("#inspector-controls-slot").childElementCount).toBe(0);
   });
 
   it("mounts the pane's own section, and clears it for a pane with none", () => {
@@ -824,13 +824,13 @@ function contributedTab(id = "graph") {
 }
 
 describe("a contributed inspector tab", () => {
-  it("draws before Layers and Info, and its panel shows only while it is picked", () => {
+  it("draws before Controls and Info, and its panel shows only while it is picked", () => {
     const contributed = createInspectorTabs();
     const tab = contributedTab();
     contributed.register(tab);
     setup(undefined, undefined, contributed);
     const ids = [...el("#inspector-tabs").querySelectorAll("button")].map((button) => button.id);
-    expect(ids.slice(-3)).toEqual(["inspector-tab-graph", "inspector-tab-layers", "inspector-tab-info"]);
+    expect(ids.slice(-3)).toEqual(["inspector-tab-graph", "inspector-tab-controls", "inspector-tab-info"]);
     expect(el("#inspector-tab-graph").getAttribute("aria-label")).toBe("Graph");
     expect(tab.panel.hidden).toBe(true);
 
@@ -898,8 +898,8 @@ describe("the inspector's tab order", () => {
   };
 
   it("draws the saved order, the bar stepping along it", () => {
-    setup(undefined, undefined, undefined, "", ["info", "properties", "links", "tools", "layers"]);
-    expect(strip()).toEqual(["info", "properties", "links", "tools", "layers"]);
+    setup(undefined, undefined, undefined, "", ["info", "properties", "links", "tools", "controls"]);
+    expect(strip()).toEqual(["info", "properties", "links", "tools", "controls"]);
     expect(bar().style.transform).toBe("translateX(0%)");
 
     el("#inspector-tab-tools").click();
@@ -910,21 +910,21 @@ describe("the inspector's tab order", () => {
     const contributed = createInspectorTabs();
     contributed.register(contributedTab("graph"));
     setup(undefined, undefined, contributed, "", ["info", "tools", "links", "properties"]);
-    expect(strip()).toEqual(["info", "tools", "links", "properties", "graph", "layers"]);
+    expect(strip()).toEqual(["info", "tools", "links", "properties", "graph", "controls"]);
   });
 
   it("keeps the place of a tab not registered, through a move, for when it comes", () => {
     const contributed = createInspectorTabs();
-    const saved = ["graph", "info", "tools", "links", "properties", "layers"];
+    const saved = ["graph", "info", "tools", "links", "properties", "controls"];
     const { order } = setup(undefined, undefined, contributed, "", saved);
-    expect(strip()).toEqual(["info", "tools", "links", "properties", "layers"]);
+    expect(strip()).toEqual(["info", "tools", "links", "properties", "controls"]);
 
     press("#inspector-tab-links", "ArrowLeft");
-    expect(strip()).toEqual(["info", "links", "tools", "properties", "layers"]);
-    expect(order.get()).toEqual(["graph", "info", "links", "tools", "properties", "layers"]);
+    expect(strip()).toEqual(["info", "links", "tools", "properties", "controls"]);
+    expect(order.get()).toEqual(["graph", "info", "links", "tools", "properties", "controls"]);
 
     contributed.register(contributedTab("graph"));
-    expect(strip()).toEqual(["graph", "info", "links", "tools", "properties", "layers"]);
+    expect(strip()).toEqual(["graph", "info", "links", "tools", "properties", "controls"]);
   });
 
   it("moves the focused tab with Alt+Left and Alt+Right, keeping its focus", () => {
@@ -932,14 +932,14 @@ describe("the inspector's tab order", () => {
     el("#inspector-tab-tools").focus();
 
     expect(press("#inspector-tab-tools", "ArrowRight").defaultPrevented).toBe(true);
-    expect(strip()).toEqual(["links", "tools", "properties", "layers", "info"]);
-    expect(order.get()).toEqual(["links", "tools", "properties", "layers", "info"]);
+    expect(strip()).toEqual(["links", "tools", "properties", "controls", "info"]);
+    expect(order.get()).toEqual(["links", "tools", "properties", "controls", "info"]);
     expect(document.activeElement).toBe(el("#inspector-tab-tools"));
     // Info, still selected, has kept its place.
     expect(bar().style.transform).toBe("translateX(400%)");
 
     press("#inspector-tab-info", "ArrowLeft");
-    expect(strip()).toEqual(["links", "tools", "properties", "info", "layers"]);
+    expect(strip()).toEqual(["links", "tools", "properties", "info", "controls"]);
     expect(bar().style.transform).toBe("translateX(300%)");
   });
 
@@ -948,7 +948,7 @@ describe("the inspector's tab order", () => {
     expect(press("#inspector-tab-tools", "ArrowLeft").defaultPrevented).toBe(true);
     expect(press("#inspector-tab-tools", "ArrowRight", { ctrlKey: true }).defaultPrevented).toBe(false);
     expect(press("#inspector-tab-tools", "ArrowRight", { altKey: false }).defaultPrevented).toBe(false);
-    expect(strip()).toEqual(["tools", "links", "properties", "layers", "info"]);
+    expect(strip()).toEqual(["tools", "links", "properties", "controls", "info"]);
     expect(order.get()).toEqual([]);
   });
 
@@ -982,8 +982,8 @@ describe("the inspector's tab order", () => {
       expect(el("#inspector-tabs").classList.contains("tab-dragging")).toBe(true);
 
       pointer("pointerup", window, 110);
-      expect(strip()).toEqual(["links", "properties", "tools", "layers", "info"]);
-      expect(order.get()).toEqual(["links", "properties", "tools", "layers", "info"]);
+      expect(strip()).toEqual(["links", "properties", "tools", "controls", "info"]);
+      expect(order.get()).toEqual(["links", "properties", "tools", "controls", "info"]);
       expect(el("#inspector-tabs").classList.contains("tab-dragging")).toBe(false);
     });
 
@@ -994,7 +994,7 @@ describe("the inspector's tab order", () => {
       await frame();
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
       pointer("pointerup", window, 110);
-      expect(strip()).toEqual(["tools", "links", "properties", "layers", "info"]);
+      expect(strip()).toEqual(["tools", "links", "properties", "controls", "info"]);
       expect(order.get()).toEqual([]);
     });
   });
@@ -1020,7 +1020,7 @@ describe("the inspector's tab order", () => {
     expect(at).toEqual({ x: 40, y: 10 });
 
     items[0].run();
-    expect(strip()).toEqual(["tools", "links", "properties", "layers", "info"]);
+    expect(strip()).toEqual(["tools", "links", "properties", "controls", "info"]);
     expect(order.get()).toEqual([]);
   });
 });

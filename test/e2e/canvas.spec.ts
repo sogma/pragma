@@ -219,7 +219,7 @@ test("keeps an opacity edit over an image replaced under it, and exports what th
   await noteTabs(page);
   await inEditor(page, canvasPath);
   if (!(await page.locator("#assistant").isVisible())) await page.locator("#header-assistant-toggle").click();
-  await page.locator("#inspector-tab-layers").click();
+  await page.locator("#inspector-tab-controls").click();
 
   const opacity = page.getByRole("textbox", { name: "Opacity" });
   await opacity.fill("100");
@@ -345,10 +345,10 @@ test("resizes from ⋮ › Canvas size…, and the editor, the file from disk an
   await expect(width).toHaveValue("40");
 });
 
-async function layersTab(page: Page) {
+async function controlsTab(page: Page) {
   if (!(await page.locator("#assistant").isVisible())) await page.locator("#header-assistant-toggle").click();
-  await page.locator("#inspector-tab-layers").click();
-  return page.locator("#inspector-layers .canvas-layer-row");
+  await page.locator("#inspector-tab-controls").click();
+  return page.locator("#inspector-controls .canvas-layer-row");
 }
 
 const fileText = (root: string, canvasPath: string) => async () =>
@@ -407,7 +407,7 @@ test("hides a layer from its row's eye, which the editor, the file from disk and
   await page.goto("/");
   await noteTabs(page);
   await inEditor(page, canvasPath);
-  const rows = await layersTab(page);
+  const rows = await controlsTab(page);
   const text = fileText(root, canvasPath);
 
   await rows.first().locator(".canvas-layer-eye").click();
@@ -430,7 +430,7 @@ test("renames, duplicates and deletes a layer from its row's menu", async ({ pag
   await page.goto("/");
   await noteTabs(page);
   await inEditor(page, canvasPath);
-  const rows = await layersTab(page);
+  const rows = await controlsTab(page);
   const names = rows.locator(".canvas-layer-name");
   const text = fileText(root, canvasPath);
   const menu = (label: string) => page.locator(".context-menu button", { hasText: label });
@@ -450,12 +450,12 @@ test("renames, duplicates and deletes a layer from its row's menu", async ({ pag
   await rows.first().click({ button: "right" });
   await expect(layerMenu.getByRole("menuitem")).toHaveText(["Rename…", "Duplicate", "Lock", "Delete"]);
   await menu("Rename…").click();
-  const field = page.locator("#inspector-layers .canvas-layer-rename");
+  const field = page.locator("#inspector-controls .canvas-layer-rename");
   await expect(field).toBeFocused();
   await field.fill("Spot");
   await field.press("Enter");
   await expect.poll(text, { timeout: 10_000 }).toContain('data-name="Spot"');
-  await expect(page.locator("#inspector-layers .canvas-layer-list")).toBeFocused();
+  await expect(page.locator("#inspector-controls .canvas-layer-list")).toBeFocused();
 
   // F2 renames the selected layer too, and Escape keeps its name.
   await page.keyboard.press("F2");
@@ -496,9 +496,9 @@ test("selects no layer from empty stage, deletes the one clicked with Delete, an
   await page.goto("/");
   await noteTabs(page);
   await inEditor(page, canvasPath);
-  const rows = await layersTab(page);
+  const rows = await controlsTab(page);
   const names = rows.locator(".canvas-layer-name");
-  const chosen = page.locator('#inspector-layers .canvas-layer-row[aria-selected="true"] .canvas-layer-name');
+  const chosen = page.locator('#inspector-controls .canvas-layer-row[aria-selected="true"] .canvas-layer-name');
   const text = fileText(root, canvasPath);
   const written = await text();
   const at = await page.locator(".editor-canvas .canvas-box").boundingBox();
@@ -1057,16 +1057,16 @@ test("previews Levels while preserving the input histogram and undoes the drag i
   await page.goto("/");
   await noteTabs(page);
   await inEditor(page, canvasPath);
-  const rows = await layersTab(page);
+  const rows = await controlsTab(page);
   const text = fileText(root, canvasPath);
   const box = page.locator(".editor-canvas .canvas-box");
-  await page.locator("#inspector-layers .canvas-layers-add").click();
+  await page.locator("#inspector-controls .canvas-layers-add").click();
   await page.locator(".context-menu .has-submenu", { hasText: "Adjustment" }).hover();
   await page.getByRole("menuitem", { name: "Levels", exact: true }).click();
   await expect(rows.locator(".canvas-layer-name")).toHaveText(["Levels", "Dot", "Side"]);
   const neutral = 'data-levels="rgb(0 1 255 0 255)"';
   await expect.poll(text).toContain(neutral);
-  const editor = page.locator("#inspector-layers .canvas-levels");
+  const editor = page.locator("#inspector-controls .canvas-levels");
   await editor.getByRole("button", { name: "R", exact: true }).click();
   const histogram = editor.locator(".canvas-levels-group > svg path");
   await expect(histogram).toHaveAttribute("d", /^M/);
@@ -1102,14 +1102,14 @@ test("samples a layer's own Levels after earlier adjustments, without the backgr
   await page.goto("/");
   await noteTabs(page);
   await inEditor(page, canvasPath);
-  const rows = await layersTab(page);
+  const rows = await controlsTab(page);
   await rows.locator(".canvas-layer-name", { hasText: "Dot" }).click();
   for (const name of ["Invert", "Levels"]) {
     await rows.locator(".canvas-layer-name", { hasText: "Dot" }).click({ button: "right" });
     await page.locator(".context-menu .has-submenu", { hasText: "Add Adjustment" }).hover();
     await page.getByRole("menuitem", { name, exact: true }).click();
   }
-  const editor = page.locator("#inspector-layers .canvas-levels");
+  const editor = page.locator("#inspector-controls .canvas-levels");
   await editor.getByRole("button", { name: "R", exact: true }).click();
   // The green dot becomes magenta. Only red 255 reaches this input.
   const bars = editor.locator(".canvas-levels-group > svg path");
@@ -1138,15 +1138,15 @@ test("edits a Curves point live, drags it off the grid, undoes and resets a poin
   await page.goto("/");
   await noteTabs(page);
   await inEditor(page, canvasPath);
-  const rows = await layersTab(page);
+  const rows = await controlsTab(page);
   const text = fileText(root, canvasPath);
   const box = page.locator(".editor-canvas .canvas-box");
-  await page.locator("#inspector-layers .canvas-layers-add").click();
+  await page.locator("#inspector-controls .canvas-layers-add").click();
   await page.locator(".context-menu .has-submenu", { hasText: "Adjustment" }).hover();
   await page.getByRole("menuitem", { name: "Curves", exact: true }).click();
   await expect(rows.locator(".canvas-layer-name")).toHaveText(["Curves", "Dot", "Side"]);
   await expect.poll(text).toContain('data-curves="rgb(0 0, 255 255)"');
-  const editor = page.locator("#inspector-layers .canvas-curves");
+  const editor = page.locator("#inspector-controls .canvas-curves");
   await expect(editor.getByRole("button", { name: /^(Add|Delete) point$/ })).toHaveCount(0);
   const resetAll = editor.getByRole("button", { name: "Reset all channels" });
   const reset = editor.getByRole("button", { name: "Reset point" });
@@ -1220,7 +1220,7 @@ test("edits a Curves point live, drags it off the grid, undoes and resets a poin
   expectNear(await sample(await box.screenshot()), DRAWN, "the reset curve");
 });
 
-test("adds an adjustment from the Layers tab, its amount picked from its list, the canvas's clear parts left clear", async ({
+test("adds an adjustment from the Controls tab, its amount picked from its list, the canvas's clear parts left clear", async ({
   page,
   request,
 }) => {
@@ -1228,11 +1228,11 @@ test("adds an adjustment from the Layers tab, its amount picked from its list, t
   await page.goto("/");
   await noteTabs(page);
   await inEditor(page, canvasPath);
-  const rows = await layersTab(page);
+  const rows = await controlsTab(page);
   const text = fileText(root, canvasPath);
   const box = page.locator(".editor-canvas .canvas-box");
 
-  await page.locator("#inspector-layers .canvas-layers-add").click();
+  await page.locator("#inspector-controls .canvas-layers-add").click();
   await page.locator(".context-menu .has-submenu", { hasText: "Adjustment" }).hover();
   await page.getByRole("menuitem", { name: "Invert", exact: true }).click();
   await expect.poll(text, { timeout: 10_000 }).toContain('data-kind="adjustment" data-name="Invert"');
@@ -1281,15 +1281,15 @@ test("adds an adjustment from the Layers tab, its amount picked from its list, t
   expectNear(await sample(await page.screenshot({ clip: area }), corners), under, "the checker");
 });
 
-test("sets a blend mode and wraps a layer in a group from the Layers tab", async ({ page, request }) => {
+test("sets a blend mode and wraps a layer in a group from the Controls tab", async ({ page, request }) => {
   const { root, canvasPath } = await made(request);
   await page.goto("/");
   await noteTabs(page);
   await inEditor(page, canvasPath);
-  const rows = await layersTab(page);
+  const rows = await controlsTab(page);
   const text = fileText(root, canvasPath);
   const box = page.locator(".editor-canvas .canvas-box");
-  const strip = page.locator("#inspector-layers .canvas-layer-strip");
+  const strip = page.locator("#inspector-controls .canvas-layer-strip");
 
   // Green multiplied into red is black, at half opacity. Pointing at the
   // mode draws it, Escape puts the layer back, and only a pick saves.
@@ -1373,7 +1373,7 @@ test("scales a layer from a corner handle and its Size fields, and the editor, t
   expectNear(await asPng(request, canvasPath, points), drawn, "the PNG");
 
   // Typed with the ratio locked, then drawn at its own size again.
-  await layersTab(page);
+  await controlsTab(page);
   const width = page.locator('.canvas-layer-settings input[aria-label="Layer width"]');
   await width.fill("4");
   await width.press("Enter");
@@ -1431,7 +1431,7 @@ test("rotates an oriented image from its handle, then resizes and picks it on it
   await page.goto("/");
   await noteTabs(page);
   await inEditor(page, canvasPath);
-  const rows = await layersTab(page);
+  const rows = await controlsTab(page);
   const angle = page.getByRole("textbox", { name: "Rotation", exact: true });
   const box = page.locator(".editor-canvas .canvas-box");
   const at = await box.boundingBox();
@@ -1572,7 +1572,7 @@ test("keeps an SVG's colors in the canvas, Layers and Pixel view when the editor
   const png = await asPng(request, canvasPath, center);
   expect(png).toEqual([[28, 28, 26]]);
   expect(await inEditor(page, canvasPath, center, 1)).toEqual(png);
-  const thumb = (await layersTab(page)).locator(".canvas-layer-thumb img");
+  const thumb = (await controlsTab(page)).locator(".canvas-layer-thumb img");
   expect(await sample(await thumb.screenshot(), center)).toEqual(png);
   const pixelView = page.getByRole("button", { name: "Pixel view" });
   await pixelView.click();
