@@ -1,6 +1,6 @@
-// The document's Tools and Format share one column. The picker keeps every
-// action in the enabled sections, including those a drag or a short pane
-// takes out of the column.
+// Tables and documents share the Tools column. A document can also show
+// formatting controls. The picker keeps even the actions a drag or a short
+// pane takes out of the column.
 import type { EditorView } from "@codemirror/view";
 import type { TextToolkitInfo } from "../src/protocol/api.ts";
 import type { FlowAction } from "../src/protocol/flowActions.ts";
@@ -22,10 +22,13 @@ import type { Setting } from "./services/settings.ts";
 
 export interface FormatColumnDeps {
   contextMenu: ContextMenuService;
-  // A command's chord as a user reads it, for a button's tooltip.
-  shortcutFor(command: string): string | undefined;
-  // The group's Source mode, which the column offers as ⋮ does.
-  sourceMode: { isOn(): boolean; toggle(): void };
+  editor?: {
+    view: EditorView;
+    shortcutFor(command: string): string | undefined;
+    sourceMode: { isOn(): boolean; toggle(): void };
+    // A title can live in the pane's title bar outside the text.
+    toTitle(): boolean;
+  };
   // Where the column's room ends: the bottom of the pane it sits over.
   bottom(): number;
   // How many tools past the format's usual ones the column holds, fewer
@@ -33,15 +36,15 @@ export interface FormatColumnDeps {
   extra: Setting<number>;
   runToolkit(toolkit: TextToolkitInfo, action: FlowAction): void;
   close(): void;
-  // Moves the cursor into the title bar where the pane shows one, and says
-  // whether it did: what the title's kind of line does there.
-  toTitle(): boolean;
 }
 
 interface ColumnTarget {
-  view: EditorView;
   actions?: FormatActions;
   toolkits?: readonly TextToolkitInfo[];
+}
+
+export function availableToolkits(toolkits?: readonly TextToolkitInfo[]): readonly TextToolkitInfo[] | undefined {
+  return toolkits?.some((toolkit) => toolkit.actions.length) ? toolkits : undefined;
 }
 
 export interface FormatColumn {
@@ -92,6 +95,7 @@ function menuRow(
 
 export function createFormatColumn(deps: FormatColumnDeps): FormatColumn {
   const element = createToolbarColumn("format-column", "Format");
+  const { editor } = deps;
 
   let target: ColumnTarget | undefined;
   // Display order and the order buttons return as the column grows.
@@ -105,16 +109,16 @@ export function createFormatColumn(deps: FormatColumnDeps): FormatColumn {
   let others: FormatAction[] = [];
 
   function apply(action: FormatAction): void {
-    if (!target?.actions || (action.title && deps.toTitle())) return;
-    applyFormat(target.actions, action.id, target.view);
-    target.view.focus();
+    if (!editor || !target?.actions || (action.title && editor.toTitle())) return;
+    applyFormat(target.actions, action.id, editor.view);
+    editor.view.focus();
   }
 
   const isOn = (action: FormatAction) =>
-    action.isOn && (() => (target && action.isOn ? action.isOn(target.view.state) : false));
+    action.isOn && (() => (editor && action.isOn ? action.isOn(editor.view.state) : false));
 
   const applies = (action: FormatAction) =>
-    action.applies && (() => (target && action.applies ? action.applies(target.view.state) : true));
+    action.applies && (() => (editor && action.applies ? action.applies(editor.view.state) : true));
 
   const greyed = (action: FormatAction) => {
     const can = applies(action);
@@ -152,7 +156,7 @@ export function createFormatColumn(deps: FormatColumnDeps): FormatColumn {
           if (!target?.toolkits?.includes(toolkit)) return;
           // A menu pick leaves focus on the picker. Give it back to the
           // editor whose selection the run will use.
-          target.view.focus();
+          editor?.view.focus();
           deps.runToolkit(toolkit, action);
         };
         const detail = toolkits.length > 1 ? toolkit.name || basenameOf(toolkit.path) : undefined;
@@ -181,14 +185,14 @@ export function createFormatColumn(deps: FormatColumnDeps): FormatColumn {
 
   const sourceButton = columnButton("format-column-button icon-toggle", "Source mode", "source-mode");
   sourceButton.setAttribute("aria-pressed", "false");
-  sourceButton.addEventListener("click", () => deps.sourceMode.toggle());
+  sourceButton.addEventListener("click", () => editor?.sourceMode.toggle());
   const source: Entry = {
     button: sourceButton,
     group: "source",
     usual: true,
     last: false,
     command: "editor.toggleSourceMode",
-    isOn: () => deps.sourceMode.isOn(),
+    isOn: () => editor?.sourceMode.isOn() ?? false,
   };
 
   // Where Format is on, its glyph is the caret's kind of line.
@@ -201,9 +205,9 @@ export function createFormatColumn(deps: FormatColumnDeps): FormatColumn {
       deps.contextMenu.close();
       return;
     }
-    const { view } = target;
     const choose = (line: FormatAction) => () => {
-      if (line.title && deps.toTitle()) return;
+      if (!editor || (line.title && editor.toTitle())) return;
+      const { view } = editor;
       if (!line.isOn?.(view.state)) line.run(view);
       view.focus();
     };
@@ -296,10 +300,12 @@ export function createFormatColumn(deps: FormatColumnDeps): FormatColumn {
       if (entry.isOn) entry.button.setAttribute("aria-pressed", String(entry.isOn()));
       if (entry.applies) entry.button.disabled = !entry.applies();
     }
-    const { view, actions } = target;
-    const line = actions?.lines.find((each) => each.isOn?.(view.state)) ?? actions?.plain;
+    const { actions } = target;
+    const state = editor?.view.state;
+    const line = state && (actions?.lines.find((each) => each.isOn?.(state)) ?? actions?.plain);
     setColumnGlyph(picker, line?.glyph ?? "wrench");
-    picker.disabled = !toolRows.length && ![...kinds, ...others].some((each) => each.applies?.(view.state) !== false);
+    picker.disabled =
+      !toolRows.length && (!state || ![...kinds, ...others].some((each) => each.applies?.(state) !== false));
   }
 
   function fitToRoom(): void {
@@ -383,7 +389,7 @@ export function createFormatColumn(deps: FormatColumnDeps): FormatColumn {
       [close, next.toolkits ? undefined : "editor.toggleFormat"] as const,
     ]) {
       const label = button.getAttribute("aria-label") ?? "";
-      const chord = command ? deps.shortcutFor(command) : undefined;
+      const chord = command ? editor?.shortcutFor(command) : undefined;
       if (chord) button.dataset.tooltip = `${label} (${chord})`;
       else delete button.dataset.tooltip;
     }
@@ -392,6 +398,7 @@ export function createFormatColumn(deps: FormatColumnDeps): FormatColumn {
   }
 
   function dispose(): void {
+    show(undefined, false);
     unsubscribe();
     resize.dispose();
   }

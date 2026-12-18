@@ -79,7 +79,6 @@ function setup(
   let sourceMode = false;
   const focusEditor = vi.fn();
   const formatColumn = memorySetting(false);
-  const documentTools = memorySetting(false);
   const takeBack = vi.fn();
   const announce = vi.fn(() => takeBack);
   const titleBar = { show: vi.fn(), hide: vi.fn() } satisfies EditorTitleBar;
@@ -136,7 +135,6 @@ function setup(
     runApplet: vi.fn(async () => undefined),
     formats: testFormats(),
     formatColumn,
-    documentTools,
   });
   chrome.activate(tab);
   const readingToggle = chrome.toolbar.querySelector<HTMLButtonElement>(".editor-toolbar-reading-toggle");
@@ -171,6 +169,25 @@ const note: Tab = { kind: "document", path: "note.md", documentType: "note" };
 const flow: Tab = { kind: "flow", path: "a.flow.html" };
 
 describe("editorChrome modes", () => {
+  it("toggles Table tools only while the Table offers toolkit actions", async () => {
+    const { pane, item, palette, commands, context } = setup(table);
+    const tools = memorySetting(true);
+    let available = true;
+    Object.assign(pane, { toolkitColumn: () => (available ? tools : undefined) });
+    expect(item("Tools")).toMatchObject({ checked: true, command: "editor.toggleTools" });
+    expect(palette()).toContain("Toggle Table tools");
+    expect(palette()).not.toContain("Toggle document tools");
+    await commands.run("editor.toggleTools", context());
+    expect(tools.get()).toBe(false);
+    expect(item("Tools")?.checked).toBe(false);
+
+    available = false;
+    expect(item("Tools")).toBeUndefined();
+    expect(palette()).not.toContain("Toggle Table tools");
+    expect(await commands.run("editor.toggleTools", context())).toBe(false);
+    expect(tools.get()).toBe(false);
+  });
+
   it("a table's menu offers Design as a checkbox below Layout, unchecked to start", () => {
     const { toolbar, readingToggle } = setup(table);
     expect(toolbar().map((entry) => [entry.label, entry.checked, entry.disabled])).toEqual([
@@ -403,7 +420,6 @@ describe("editorChrome Source mode", () => {
       hasSourceMode: () => hasSourceMode,
       sourceGlyph: () => "markdown-source-mode",
       formatActions: () => undefined,
-      hasTools: () => false,
       formatApplies: () => false,
       formatMenu: () => [],
     } as unknown as DocumentPane;
@@ -477,7 +493,6 @@ describe("editorChrome find", () => {
       hasSourceMode: () => false,
       sourceGlyph: () => "source-mode",
       formatActions: () => undefined,
-      hasTools: () => false,
       formatApplies: () => false,
       formatMenu: () => [],
       openFind: vi.fn(),
@@ -546,7 +561,6 @@ describe("editorChrome Format", () => {
       hasSourceMode: () => true,
       sourceGlyph: () => "source-mode",
       formatActions: () => actions,
-      hasTools: () => false,
       formatApplies: (id: string) =>
         actions !== undefined && [...actions.lines, ...actions.marks].some((each) => each.id === id) && applies(id),
       formatMenu: () => menu,
@@ -580,9 +594,9 @@ describe("editorChrome Format", () => {
   });
 
   it("lists Tools first where there are toolkit actions, checked independently of Format", () => {
-    const pane = formatPane(offered);
-    pane.hasTools = () => true;
-    const { toolbar, item, commands, context, palette } = setup(note, false, pane);
+    const { pane, toolbar, item, commands, context, palette } = setup(note, false, formatPane(offered));
+    const tools = memorySetting(false);
+    Object.assign(pane, { toolkitColumn: () => tools });
     expect(
       toolbar()
         .slice(0, 2)
@@ -591,12 +605,13 @@ describe("editorChrome Format", () => {
     expect(item("Tools")).toMatchObject({ checked: false, glyph: "var(--icon-wrench)" });
     expect(palette()).toContain("Toggle document tools");
     void commands.run("editor.toggleTools", context());
+    expect(tools.get()).toBe(true);
     expect(item("Tools")?.checked).toBe(true);
     expect(item("Format")?.checked).toBe(false);
     void commands.run("editor.toggleFormat", context());
     expect(item("Tools")?.checked).toBe(true);
     expect(item("Format")?.checked).toBe(true);
-    pane.hasTools = () => false;
+    Object.assign(pane, { toolkitColumn: () => undefined });
     expect(item("Tools")).toBeUndefined();
     expect(palette()).not.toContain("Toggle document tools");
   });

@@ -1,5 +1,6 @@
 import { serializeClassFile } from "../../src/protocol/classHtml.ts";
 import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
+import { serializeTableFile } from "../../src/protocol/tableHtml.ts";
 import { expect, test } from "./fixtures.ts";
 import { treeRow } from "./tree.ts";
 
@@ -129,4 +130,91 @@ test("edits a toolkit button and uses it to open a file beside the focused docum
   // Back to one group, as the tests after expect.
   await strips.nth(1).locator(".editor-tab-close").click();
   await expect(groups).toHaveCount(1);
+});
+
+test("a Table's Tools column runs its linked button on just the ticked rows", async ({ page, request }) => {
+  const stamp = Date.now();
+  const flow = `titles-${stamp}.flow.html`;
+  const table = `shots-${stamp}.table.html`;
+  const titles = serializeFlowFile({
+    version: "1.0",
+    name: "Shot titles",
+    graph: {
+      nodes: [
+        {
+          id: "go",
+          type: "button",
+          position: { x: 0, y: 0 },
+          config: {},
+          buttonLabel: "List titles",
+          buttonIcon: "book-open",
+        },
+        { id: "each", type: "forEach", position: { x: 300, y: 0 }, config: {} },
+        { id: "field", type: "getField", position: { x: 600, y: 0 }, config: { field1Key: "title" } },
+        { id: "end", type: "forEachEnd", position: { x: 900, y: 0 }, config: { forEach: "each" } },
+        { id: "join", type: "joinText", position: { x: 1200, y: 0 }, config: { separator: ", " }, exposed: ["text"] },
+      ],
+      edges: [
+        { id: "e1", source: "go", sourcePort: "selected_rows", target: "each", targetPort: "list" },
+        { id: "e2", source: "each", sourcePort: "item", target: "field", targetPort: "object" },
+        { id: "e3", source: "field", sourcePort: "field_1", target: "end", targetPort: "value_1" },
+        { id: "e4", source: "end", sourcePort: "list_1", target: "join", targetPort: "list" },
+      ],
+    },
+  });
+  const shots = serializeTableFile({
+    version: "1.0",
+    columns: [{ id: "title", label: "Title", type: "text" }],
+    rows: ["Dawn", "Noon", "Dusk"].map((title) => ({ values: { title } })),
+    links: [flow],
+  });
+  for (const [name, content] of [
+    [flow, titles],
+    [table, shots],
+  ]) {
+    const created = await request.post("/api/space/create", { data: { parentPath: "", name, type: "file", content } });
+    expect(created.ok()).toBe(true);
+  }
+
+  await page.goto("/");
+  await (await treeRow(page, table)).click();
+  const group = page.locator(".editor-group").filter({ has: page.locator(".editor-table", { hasText: "Dawn" }) });
+  const ticks = group.getByRole("checkbox", { name: "Select row", exact: true });
+  await ticks.nth(0).check();
+  await ticks.nth(2).check();
+  if (await page.locator("#assistant").isVisible()) await page.locator("#header-assistant-toggle").click();
+  await expect(page.locator("#inspector-tools")).toBeHidden();
+  const more = group.locator('.editor-toolbar-box button[aria-label="More options"]');
+  const tools = page.getByRole("menuitemcheckbox", { name: "Tools", exact: true });
+  await more.click();
+  await expect(tools).toBeVisible();
+  await expect(page.getByRole("menuitemcheckbox", { name: "Format", exact: true })).toHaveCount(0);
+  await tools.click();
+
+  const tool = group.locator(".format-column-tool:visible");
+  await tool.hover();
+  await expect(page.getByRole("tooltip")).toHaveText("List titles");
+  const grid = group.locator(".editor-table table.data-table");
+  const column = group.getByRole("toolbar", { name: "Tools", exact: true });
+  const edge = await grid.evaluate((el) => el.getBoundingClientRect().right);
+  expect(edge).toBeLessThan(await column.evaluate((el) => el.getBoundingClientRect().left));
+  const mask = await tool.locator(".toolbar-column-glyph").evaluate((el) => getComputedStyle(el).maskImage);
+  expect(mask).not.toBe("none");
+  await tool.click();
+  await page.getByRole("dialog", { name: "Flow permissions" }).getByRole("button", { name: "Allow" }).click();
+  await expect(page.locator("#inspector-tools")).toBeVisible();
+  const button = page.locator("#button-list .run-button", { hasText: "List titles" });
+  await expect(button.locator(".flow-node-dot")).toHaveCSS("mask-image", mask);
+  await expect(page.locator("#action-results .option-text")).toHaveText("Join Text · text: Dawn, Dusk");
+  await expect(ticks.nth(0)).toBeChecked();
+  await expect(ticks.nth(1)).not.toBeChecked();
+  await expect(ticks.nth(2)).toBeChecked();
+
+  // Revealing the Tools tab changed the width of the Table's group.
+  const withTools = await grid.evaluate((el) => el.clientWidth);
+  await more.click();
+  await expect(tools).toBeChecked();
+  await tools.click();
+  await expect(tool).toBeHidden();
+  await expect.poll(() => grid.evaluate((el) => el.clientWidth)).toBeGreaterThan(withTools);
 });

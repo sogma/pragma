@@ -53,30 +53,32 @@ export const menuHints = createBooleanSetting("pragma:menu-hints", (stored) => s
 
 export const sidebarHidden = createBooleanSetting("pragma:sidebar-hidden", (stored) => stored === "true");
 
-// Independent sections of the same column, shared across editor groups.
+// Documents share one column for Format and Tools. Tables have their own
+// Tools preference. Each applies across editor groups.
 export const formatColumn = createBooleanSetting("pragma:format-column", (stored) => stored === "true");
 export const documentTools = createBooleanSetting("pragma:document-tools", (stored) => stored === "true");
+export const tableTools = createBooleanSetting("pragma:table-tools", (stored) => stored === "true");
 
 // The Tools column beside a canvas, in every group, as the Format column is.
 // Off until turned on in ⋮.
 export const canvasToolsColumn = createBooleanSetting("pragma:canvas-tools", (stored) => stored === "true");
 
-// How many tools past a format's usual ones the Format column holds, fewer
-// below 0, as a drag on its foot left it: one count for every group, as the
-// column is. Counted from the usual tools, so a format that adds one still
-// shows it.
-const FORMAT_COLUMN_EXTRA_KEY = "pragma:format-column-extra";
-const formatColumnExtraEmitter = new Emitter<number>(
-  Number.parseInt(localStorage.getItem(FORMAT_COLUMN_EXTRA_KEY) ?? "", 10) || 0,
-);
-export const formatColumnExtra: Setting<number> = {
-  get: () => formatColumnExtraEmitter.get(),
-  set(value: number): void {
-    localStorage.setItem(FORMAT_COLUMN_EXTRA_KEY, String(value));
-    formatColumnExtraEmitter.set(value);
-  },
-  subscribe: (listener) => formatColumnExtraEmitter.subscribe(listener),
-};
+// Measure a drag from the usual number of buttons so new tools still show.
+// Shortening a long Format column must leave a Table's tools visible.
+function columnExtra(key: string): Setting<number> {
+  const emitter = new Emitter(Number.parseInt(localStorage.getItem(key) ?? "", 10) || 0);
+  return {
+    get: () => emitter.get(),
+    set(value) {
+      localStorage.setItem(key, String(value));
+      emitter.set(value);
+    },
+    subscribe: (listener) => emitter.subscribe(listener),
+  };
+}
+
+export const formatColumnExtra = columnExtra("pragma:format-column-extra");
+export const tableToolsExtra = columnExtra("pragma:table-tools-extra");
 
 function createStringSetting(key: string): Setting<string> {
   const emitter = new Emitter<string>(localStorage.getItem(key) ?? "");

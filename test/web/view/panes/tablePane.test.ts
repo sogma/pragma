@@ -12,7 +12,7 @@ import { createFormats } from "../../../../web/services/formats.ts";
 import { MEDIA_MENU } from "../../../../web/services/videoMenu.ts";
 import { createTablePane, isTablePane, tablePane } from "../../../../web/view/panes/tablePane.ts";
 import { polyfillRangeRects } from "../../support/codemirrorJsdom.ts";
-import { memoryCardModes, memoryViews } from "../../support/editorLayout.ts";
+import { memoryCardModes, memorySetting, memoryViews } from "../../support/editorLayout.ts";
 import { testMetadataProperties } from "../../support/metadataProperties.ts";
 import { testPreviewSources } from "../../support/previewSources.ts";
 import { listSpace, unlistSpace } from "../../support/spaceListing.ts";
@@ -45,6 +45,9 @@ function file(overrides: Partial<TableFileResponse> = {}): TableFileResponse {
 function setup(loaded: FileResponse = file(), held = memoryViews()) {
   const loadFile = vi.fn(async (_path: string): Promise<FileResponse> => loaded);
   const toolkitsRead = vi.fn();
+  const tableTools = memorySetting(false);
+  const tableToolsExtra = memorySetting(0);
+  const runToolkit = vi.fn();
   const onRendered = vi.fn();
   const scheduleSave =
     vi.fn<(path: string, content: string, onWritten?: () => void, source?: { source: string }) => void>();
@@ -77,6 +80,9 @@ function setup(loaded: FileResponse = file(), held = memoryViews()) {
     metadataProperties: testMetadataProperties(),
     saveLayout,
     toolkitsRead,
+    tableTools,
+    tableToolsExtra,
+    runToolkit,
     announce,
   });
   document.body.append(pane.element);
@@ -97,6 +103,9 @@ function setup(loaded: FileResponse = file(), held = memoryViews()) {
     contextMenu,
     setReadingView,
     toolkitsRead,
+    tableTools,
+    tableToolsExtra,
+    runToolkit,
     cardModes,
   };
 }
@@ -835,6 +844,60 @@ describe("a row's card", () => {
 describe("a Table's toolkits", () => {
   const make = { classPath: "models.table.html", path: "tools/make.flow.html", name: "Make", actions: [] };
   const cut = { classPath: "models.table.html", path: "tools/cut.flow.html", name: "Cut", actions: [] };
+  const action = { nodeId: "make", nodeType: "button", label: "Make draft", buttonIcon: "pencil", color: "#0189d2" };
+  const drafts = { ...make, actions: [action] };
+
+  it("runs from the Table's column and its picker, keeping the rows ticked in reading view", async () => {
+    const { pane, tableTools, tableToolsExtra, runToolkit, setReadingView } = setup(file({ toolkits: [drafts] }));
+    const column = pane.toolbarBelow;
+    if (!column) throw new Error("no Tools column");
+    vi.spyOn(pane.element, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 600, 800));
+    document.body.append(column);
+    onTestFinished(() => pane.dispose());
+    await pane.setInput({ kind: "table", path: "models.table.html" }, current);
+    expect(pane.toolkitColumn?.()).toBe(tableTools);
+    expect(column.hidden).toBe(true);
+    setReadingView(true);
+    pane.element.querySelector<HTMLInputElement>(".row-select-box[aria-label='Select row']")?.click();
+    tableTools.set(true);
+    expect(column.hidden).toBe(false);
+    const button = column.querySelector<HTMLButtonElement>('[aria-label="Make draft"]');
+    expect(button?.hidden).toBe(false);
+    expect(button?.style.getPropertyValue("--node-glyph")).toBe("var(--icon-pencil)");
+    expect(button?.style.getPropertyValue("--node-color")).toBe("#0189d2");
+    button?.click();
+    expect(runToolkit).toHaveBeenCalledExactlyOnceWith(drafts, action);
+    tableToolsExtra.set(-1);
+    expect(button?.hidden).toBe(true);
+    column.querySelector<HTMLButtonElement>('[aria-label="Tools"]')?.click();
+    document.querySelector<HTMLButtonElement>(".context-menu .format-tool-row")?.click();
+    expect(runToolkit).toHaveBeenCalledTimes(2);
+    expect(pane.atClick()?.places).toEqual([0]);
+    column.querySelector<HTMLButtonElement>('[aria-label="Close"]')?.click();
+    expect(tableTools.get()).toBe(false);
+    expect(column.hidden).toBe(true);
+  });
+
+  it("drops stale tools on a Table switch and restores the column when actions return", async () => {
+    const { pane, tableTools, runToolkit } = setup(file({ toolkits: [drafts] }));
+    tableTools.set(true);
+    const tab = { kind: "table", path: "models.table.html" } as const;
+    await pane.setInput(tab, current);
+    const column = pane.toolbarBelow;
+    expect(column?.hidden).toBe(false);
+    const stale = column?.querySelector<HTMLButtonElement>(".format-column-tool");
+    const other = { kind: "table", path: "empty.table.html" } as const;
+    await pane.setInput(other, current, file({ path: other.path, toolkits: [cut] }));
+    expect(column?.hidden).toBe(true);
+    expect(pane.toolkitColumn?.()).toBeUndefined();
+    stale?.click();
+    expect(runToolkit).not.toHaveBeenCalled();
+    await pane.setInput(tab, current);
+    expect(column?.hidden).toBe(false);
+    pane.clearInput();
+    expect(column?.hidden).toBe(true);
+    expect(tableTools.get()).toBe(true);
+  });
 
   it("hands the Tools tab the toolkits its read gave, on each open", async () => {
     const { pane, toolkitsRead } = setup(file({ links: ["tools/make.flow.html"], toolkits: [make] }));
@@ -848,10 +911,12 @@ describe("a Table's toolkits", () => {
   });
 
   it("reads them again once a change to its links is written", async () => {
-    const { pane, loadFile, scheduleSave, toolkitsRead } = setup(
-      file({ links: ["tools/make.flow.html", "tools/cut.flow.html"], toolkits: [make, cut] }),
+    const { pane, loadFile, scheduleSave, toolkitsRead, tableTools } = setup(
+      file({ links: ["tools/make.flow.html", "tools/cut.flow.html"], toolkits: [drafts, cut] }),
     );
+    tableTools.set(true);
     await pane.setInput({ kind: "table", path: "models.table.html" }, current);
+    expect(pane.toolbarBelow?.hidden).toBe(false);
     const links = [...(pane.toolbar?.querySelectorAll<HTMLButtonElement>(".table-toolbar-button") ?? [])].find(
       (button) => button.textContent?.startsWith("Links"),
     );
@@ -864,6 +929,8 @@ describe("a Table's toolkits", () => {
     await vi.waitFor(() => expect(toolkitsRead).toHaveBeenCalledTimes(2));
     expect(loadFile).toHaveBeenLastCalledWith("models.table.html");
     expect(pane.shownTable()?.toolkits).toEqual([cut]);
+    expect(pane.toolbarBelow?.hidden).toBe(true);
+    expect(pane.toolkitColumn?.()).toBeUndefined();
   });
 
   it("marks a linked Flow the space no longer has as missing", async () => {

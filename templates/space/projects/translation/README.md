@@ -22,6 +22,8 @@ Translate a hotel's spring brochure from English into Latin American Spanish. Dr
 
 ## Try it
 
+To keep a Table's buttons beside its rows, choose `⋮` › **Tools** in the Table's toolbar. Hover over an icon to see its label. Clicking it opens the Tools tab with the run's progress and results.
+
 1. Open [[passages.table.html]], tick the first two rows, and click **Translate selected passages** in the Tools tab. Allow the Flow to read the Table, style guide, glossary and memory, write to the Table and use AI when asked. The first draft fills in its row; click **Continue with 1 more** for the second.
 2. Right-click a row and choose **Open card** to read its whole draft under the English, and edit it there if you like. Check how the second draft handles “the Garden Room” against [[glossary.table.html]], and compare its words about bags with last winter's in [[memory.table.html]]. Then set its Status to Approved. Copy the Spanish you want to keep over the matching unquoted text in [[brochure]].
 3. Tick only the approved row and click **Add to memory**, allowing it to write to the memory. The passage joins the end of [[memory.table.html]], for later jobs to reuse. The button can't tell an approved row from a draft, so it adds whatever you tick.

@@ -9,6 +9,7 @@ import type { CommandRegistry } from "./commands.ts";
 import type { BesideDocument } from "./documentBinding.ts";
 import type { FileNotices } from "./fileNotices.ts";
 import type { KeybindingRegistry } from "./keybindings.ts";
+import type { Setting } from "./settings.ts";
 
 /** What a click on a pane's readout does, such as a canvas's size opening
  * its settings, named in its tooltip. */
@@ -68,6 +69,9 @@ export interface EditorPane {
   // none, which dims the tab unless the tab's own parts show something.
   // Absent for a kind that starts none.
   readonly tools?: HTMLElement;
+  // The visibility preference for this kind of pane, offered only while
+  // the open file has toolkit actions.
+  toolkitColumn?(): Setting<boolean> | undefined;
   // Shows `tab`. `prefetched` is the tab's already-loaded file when the
   // caller has it in hand (a tree click fetches before it knows the kind);
   // otherwise the pane loads it.

@@ -124,7 +124,7 @@ import {
   rejectAll,
 } from "../../editProposal.ts";
 import { FIND_KEYMAP, findOnPage, findPanel, openFindOnPage, openReplace } from "../../findPanel.ts";
-import { createFormatColumn } from "../../formatColumn.ts";
+import { availableToolkits, createFormatColumn } from "../../formatColumn.ts";
 import { activeLineHighlight } from "../../lib/activeLine.ts";
 import { completionFollowsPointer } from "../../lib/completionPointer.ts";
 import { type Disposable, DisposableStore, listen, toDisposable } from "../../lib/disposable.ts";
@@ -295,7 +295,7 @@ export interface DocumentPane extends EditorPane {
   // Format column, the palette and their keys: undefined while its editor
   // isn't showing or can't change.
   formatActions(): FormatActions | undefined;
-  hasTools(): boolean;
+  toolkitColumn(): Setting<boolean> | undefined;
   // Applies one of them by id, the editor keeping focus.
   applyFormat(id: string): void;
   // Whether the format offers the action `id` and it can run where the
@@ -670,16 +670,19 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
 
   const column = createFormatColumn({
     contextMenu: deps.contextMenu,
-    shortcutFor: deps.shortcutFor,
-    sourceMode: { isOn: () => deps.isSourceMode(), toggle: () => deps.runCommand("editor.toggleSourceMode") },
+    editor: {
+      view,
+      shortcutFor: deps.shortcutFor,
+      sourceMode: { isOn: () => deps.isSourceMode(), toggle: () => deps.runCommand("editor.toggleSourceMode") },
+      toTitle,
+    },
     bottom: () => element.getBoundingClientRect().bottom,
     extra: deps.formatColumnExtra,
     runToolkit: deps.runToolkit,
     close: () => {
-      if (deps.documentTools.get() && availableToolkits()) deps.documentTools.set(false);
+      if (deps.documentTools.get() && documentToolkits()) deps.documentTools.set(false);
       if (deps.formatColumn.get()) deps.formatColumn.set(false);
     },
-    toTitle,
   });
   store.add(column);
 
@@ -693,17 +696,16 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
     return model && formatOf(model).actions;
   }
 
-  function availableToolkits(): readonly TextToolkitInfo[] | undefined {
-    const toolkits = editableModel()?.toolkits;
-    return toolkits?.some((toolkit) => toolkit.actions.length) ? toolkits : undefined;
+  function documentToolkits(): readonly TextToolkitInfo[] | undefined {
+    return availableToolkits(editableModel()?.toolkits);
   }
 
   // Redrawn whenever what shows changes. It slides only when the setting
   // itself flips, as Find's card slides only when opened or closed.
   function drawColumn(slide = false): void {
     const actions = deps.formatColumn.get() ? formatActions() : undefined;
-    const toolkits = deps.documentTools.get() ? availableToolkits() : undefined;
-    column.show(actions || toolkits ? { view, actions, toolkits } : undefined, slide);
+    const toolkits = deps.documentTools.get() ? documentToolkits() : undefined;
+    column.show(actions || toolkits ? { actions, toolkits } : undefined, slide);
   }
   store.add(deps.formatColumn.subscribe(() => drawColumn(true)));
   store.add(deps.documentTools.subscribe(() => drawColumn(true)));
@@ -1876,7 +1878,7 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
     hasTransient: () => !reading.hidden && searchPanelOpen(view.state),
     dismissTransient: () => void closeSearchPanel(view),
     formatActions,
-    hasTools: () => availableToolkits() !== undefined,
+    toolkitColumn: () => (documentToolkits() ? deps.documentTools : undefined),
     applyFormat(id) {
       const actions = formatActions();
       if (!actions) return;

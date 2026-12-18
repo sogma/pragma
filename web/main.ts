@@ -547,9 +547,9 @@ async function main(): Promise<void> {
   const toolkitTargets = createToolkitTargets({
     focusedPane: () => editorArea.focusedPane(),
     tabs: () => tabs,
-    show: (toolkits, path) => toolkitPanel.setToolkits(toolkits, path),
+    show: (toolkits, path) => setToolkits(toolkits, path),
   });
-  const toolkitPanel = createToolkitPanel(
+  const { runFromColumn: runToolkit, setToolkits } = createToolkitPanel(
     { buttons: buttonList, results: actionResults },
     {
       ...toolkitTargets,
@@ -660,7 +660,7 @@ async function main(): Promise<void> {
     createPropertyEditor,
     tags: tagVocabulary,
     createLinksList,
-    runToolkit: toolkitPanel.runFromColumn,
+    runToolkit,
     revealProperties: () => inspector.show("properties"),
     onSpaceChanged: () => void space.refresh(),
     notify: (message: string) => window.alert(message),
@@ -681,7 +681,7 @@ async function main(): Promise<void> {
     metadataProperties: () =>
       createMetadataProperties({ createPropertyEditor, contextMenu, dialog, tags: tagVocabulary }),
   };
-  editorPanes.register(tablePane({ ...dataPaneDeps, toolkitsRead: toolkitTargets.follow }));
+  editorPanes.register(tablePane({ ...dataPaneDeps, toolkitsRead: toolkitTargets.follow, runToolkit }));
   editorPanes.register(classPane({ ...dataPaneDeps, editProperties: documents.editProperties }));
   editorPanes.register(
     flowPane({

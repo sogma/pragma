@@ -32,6 +32,22 @@ describe("boolean settings — get/set/subscribe", () => {
   });
 });
 
+it("remembers a Table's Tools column separately from document Tools and Format", async () => {
+  vi.resetModules();
+  const initial = await import("../../../web/services/settings.ts");
+  expect(initial.tableTools.get()).toBe(false);
+  initial.tableTools.set(true);
+  initial.tableToolsExtra.set(-1);
+  initial.formatColumnExtra.set(2);
+
+  vi.resetModules();
+  const reopened = await import("../../../web/services/settings.ts");
+  expect(reopened.tableTools.get()).toBe(true);
+  expect(reopened.tableToolsExtra.get()).toBe(-1);
+  expect(reopened.documentTools.get()).toBe(false);
+  expect(reopened.formatColumnExtra.get()).toBe(2);
+});
+
 describe("boolean settings — load-time default", () => {
   it("defaults false for an absent show-extensions key", async () => {
     vi.resetModules();

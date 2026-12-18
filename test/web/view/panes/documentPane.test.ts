@@ -1729,7 +1729,7 @@ describe("documentPane Format column", () => {
     await pane.setInput(songTab(), current);
     const column = pane.toolbarBelow;
     if (!column) throw new Error("the document pane has no column");
-    expect(pane.hasTools()).toBe(true);
+    expect(pane.toolkitColumn()).toBe(deps.documentTools);
     expect(column.hidden).toBe(true);
     deps.documentTools.set(true);
     expect(column.hidden).toBe(false);
@@ -1738,7 +1738,7 @@ describe("documentPane Format column", () => {
     expect(column.querySelector('[aria-label="Bold"]')).toBeNull();
     setReadingView(true);
     pane.refresh();
-    expect(pane.hasTools()).toBe(false);
+    expect(pane.toolkitColumn()).toBeUndefined();
     expect(column.hidden).toBe(true);
     setReadingView(false);
     pane.refresh();
@@ -1752,7 +1752,7 @@ describe("documentPane Format column", () => {
     deps.documentTools.set(true);
     deps.loadFile.mockResolvedValue(noteFile({ toolkits: [{ ...toolkit, actions: [] }] }));
     await model.reload();
-    expect(pane.hasTools()).toBe(false);
+    expect(pane.toolkitColumn()).toBeUndefined();
     expect(column.hidden).toBe(true);
     expect(deps.documentTools.get()).toBe(true);
   });

@@ -47,18 +47,21 @@ function setup(marked: string, room = 1000, extra: Setting<number> = memorySetti
   const toTitle = vi.fn(() => !sourceMode);
   const column = createFormatColumn({
     contextMenu,
-    shortcutFor: (command) => (command === "format.bold" ? "Ctrl + B" : undefined),
-    sourceMode: {
-      isOn: () => sourceMode,
-      toggle: () => {
-        sourceMode = !sourceMode;
+    editor: {
+      view: editor,
+      shortcutFor: (command) => (command === "format.bold" ? "Ctrl + B" : undefined),
+      sourceMode: {
+        isOn: () => sourceMode,
+        toggle: () => {
+          sourceMode = !sourceMode;
+        },
       },
+      toTitle,
     },
     bottom: () => room,
     extra,
     close,
     runToolkit,
-    toTitle,
   });
   document.body.append(column.element);
   const shown = () =>
@@ -70,7 +73,7 @@ function setup(marked: string, room = 1000, extra: Setting<number> = memorySetti
     if (!found) throw new Error(`no ${label} button`);
     return found;
   };
-  const show = (slide = false) => column.show({ view: editor, actions }, slide);
+  const show = (slide = false) => column.show({ actions }, slide);
   return {
     editor,
     column,
@@ -154,7 +157,7 @@ describe("formatColumn", () => {
   it("puts toolkits first in the column and its one picker, including tools hidden by the shared handle", () => {
     const { column, shown, button, editor, contextMenu, runToolkit } = setup("one tw|o");
     buttonHeights(column.element);
-    column.show({ view: editor, actions, toolkits: [toolkit] }, false);
+    column.show({ actions, toolkits: [toolkit] }, false);
     expect(shown()).toEqual(["Tools and formatting", "|", "Tighten", "Review", ...USUAL.slice(1)]);
     const first = button("Tighten");
     expect(first.style.getPropertyValue("--node-glyph")).toBe("var(--icon-scissors)");
@@ -176,15 +179,15 @@ describe("formatColumn", () => {
   });
 
   it("supports Tools alone, distinguishes Flows and drops old actions on a same-format tab switch", () => {
-    const { column, shown, button, editor, contextMenu, runToolkit } = setup("te|xt");
+    const { column, shown, button, contextMenu, runToolkit } = setup("te|xt");
     const other = { ...toolkit, name: "Copy", path: "copy.flow.html", actions: [toolkit.actions[1]] };
-    column.show({ view: editor, toolkits: [toolkit, other] }, false);
+    column.show({ toolkits: [toolkit, other] }, false);
     expect(shown()).toEqual(["Tools", "|", "Tighten (Edit)", "Review (Edit)", "Review (Copy)", "|", "Close"]);
     const stale = button("Review (Edit)");
     button("Tools").click();
     expect(contextMenu.labels()).toEqual(["Tighten", "Review", "Review"]);
     expect(contextMenu.rows().map((row) => row.detail)).toEqual(["Edit", "Edit", "Copy"]);
-    column.show({ view: editor, toolkits: [other] }, false);
+    column.show({ toolkits: [other] }, false);
     expect(contextMenu.isOpen()).toBe(false);
     expect(shown()).toEqual(["Tools", "|", "Review", "|", "Close"]);
     stale.click();
@@ -194,13 +197,13 @@ describe("formatColumn", () => {
   });
 
   it("keeps the first tools in a short pane and opens a long menu at the top", () => {
-    const { column, shown, button, editor, contextMenu, runToolkit } = setup("te|xt", 16 + 120);
+    const { column, shown, button, contextMenu, runToolkit } = setup("te|xt", 16 + 120);
     buttonHeights(column.element);
     const many = {
       ...toolkit,
       actions: Array.from({ length: 50 }, (_, i) => ({ nodeId: String(i), label: `Tool ${i}`, nodeType: "button" })),
     };
-    column.show({ view: editor, toolkits: [many], actions }, false);
+    column.show({ toolkits: [many], actions }, false);
     expect(shown()).toEqual(["Tools and formatting", "|", "Tool 0", "Tool 1", "|", "Close"]);
     button("Tools and formatting").click();
     expect(contextMenu.opened[0].highlightFirst).toBe(true);
@@ -486,16 +489,19 @@ describe("formatColumn on a screenplay", () => {
     const contextMenu = fakeContextMenu();
     const column = createFormatColumn({
       contextMenu,
-      shortcutFor: () => undefined,
-      sourceMode: { isOn: () => false, toggle: vi.fn() },
+      editor: {
+        view: editor,
+        shortcutFor: () => undefined,
+        sourceMode: { isOn: () => false, toggle: vi.fn() },
+        toTitle: () => false,
+      },
       bottom: () => 1000,
       extra,
       close: vi.fn(),
       runToolkit: vi.fn(),
-      toTitle: () => false,
     });
     document.body.append(column.element);
-    column.show({ view: editor, actions: scriptActions }, false);
+    column.show({ actions: scriptActions }, false);
     const shown = () =>
       [...column.element.children]
         .filter((node) => !(node as HTMLElement).hidden && !node.classList.contains("format-column-handle"))

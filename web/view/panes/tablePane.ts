@@ -1,6 +1,7 @@
 import type { CardMode, TextToolkitInfo } from "../../../src/protocol/api.ts";
 import { cardWithField, cardWithFieldRenamed, cardWithoutField } from "../../../src/protocol/card.ts";
 import { columnIdFor, columnIdOf } from "../../../src/protocol/columnId.ts";
+import type { FlowAction } from "../../../src/protocol/flowActions.ts";
 import { isPrivateMetadata, stampTableDates, TABLE_DATE_KEYS } from "../../../src/protocol/metadata.ts";
 import { basenameOf, dirnameOf, isLibraryRoot, parseRootedPath } from "../../../src/protocol/rootedPath.ts";
 import { serializeTableFile } from "../../../src/protocol/tableHtml.ts";
@@ -39,6 +40,7 @@ import {
   type SelectedReads,
   servedPreviewSources,
 } from "../../filePreview.ts";
+import { availableToolkits, createFormatColumn } from "../../formatColumn.ts";
 import { createLayoutPanel } from "../../layoutPanel.ts";
 import {
   cardParts,
@@ -73,7 +75,7 @@ import { promptMediaFolder } from "../../services/mediaField.ts";
 import type { ContextMenuService } from "../../services/menus.ts";
 import { readPathValue } from "../../services/pathField.ts";
 import type { SaveSource } from "../../services/saveQueue.ts";
-import type { Setting } from "../../services/settings.ts";
+import { type Setting, tableTools, tableToolsExtra } from "../../services/settings.ts";
 import type { Tabs } from "../../services/tabs.ts";
 import { openTreePicker } from "../../services/treePicker.ts";
 import { tableCellControls } from "../../tableCells.ts";
@@ -1200,6 +1202,9 @@ export interface TablePaneDeps
   // What a media cell's preview and the Info section it fills read.
   previewSources: PreviewSources & SelectedReads;
   formats: Pick<FormatRegistry, "get">;
+  tableTools: Setting<boolean>;
+  tableToolsExtra: Setting<number>;
+  runToolkit(toolkit: TextToolkitInfo, action: FlowAction): void;
   // The pane read the toolkits of the Table it shows: on each open, and once
   // a change to its links is written.
   toolkitsRead?: (pane: TablePane) => void;
@@ -1228,6 +1233,8 @@ export type TablePaneWiring = Omit<
   | "isReadingView"
   | "canLeaveReadingView"
   | "cardModes"
+  | "tableTools"
+  | "tableToolsExtra"
   | "onRendered"
   | "saveLayout"
   | "previewSources"
@@ -1246,6 +1253,8 @@ export function tablePane({ tabs, ...deps }: TablePaneWiring): EditorPaneDescrip
         ...deps,
         saveLayout: postTableLayout,
         cardModes: contextCardMode,
+        tableTools,
+        tableToolsExtra,
         previewSources: servedPreviewSources(),
         openPath: (path, place) => void tabs().openSpacePath(path, { place }),
         reloadPath: (path) => void tabs().reloadPath(path),
@@ -1311,14 +1320,33 @@ export function createTablePane(deps: TablePaneDeps): TablePane {
   // Its toolkits, as the server resolved them from its links.
   let toolkits: readonly TextToolkitInfo[] = [];
 
+  const column = createFormatColumn({
+    contextMenu: deps.contextMenu,
+    bottom: () => frame.getBoundingClientRect().bottom,
+    extra: deps.tableToolsExtra,
+    runToolkit: deps.runToolkit,
+    close: () => deps.tableTools.set(false),
+  });
+  function drawColumn(slide = false): void {
+    const visible = deps.tableTools.get() && availableToolkits(toolkits);
+    column.show(visible ? { toolkits } : undefined, slide);
+  }
+  const unsubscribe = deps.tableTools.subscribe(() => drawColumn(true));
+  const resize = new ResizeObserver(column.fitToRoom);
+  resize.observe(frame);
+
+  function showToolkits(file: TableFileResponse): void {
+    toolkits = file.toolkits ?? [];
+    drawColumn();
+    deps.toolkitsRead?.(pane);
+  }
+
   // A failed read keeps the buttons shown until the next open.
   async function readToolkits(): Promise<void> {
-    const path = shown?.path;
-    if (!path) return;
-    const file = await deps.loadFile(path).catch(() => undefined);
-    if (shown?.path !== path || file?.kind !== "table") return;
-    toolkits = file.toolkits ?? [];
-    deps.toolkitsRead?.(pane);
+    const table = shown;
+    if (!table) return;
+    const file = await deps.loadFile(table.path).catch(() => undefined);
+    if (shown === table && file?.kind === "table") showToolkits(file);
   }
 
   // Drawn at once, since the view holds every row it needs; the pick is kept
@@ -1362,6 +1390,8 @@ export function createTablePane(deps: TablePaneDeps): TablePane {
     inspector: selected.section,
     toolbar,
     toolbarAside: find.host,
+    toolbarBelow: column.element,
+    toolkitColumn: () => (availableToolkits(toolkits) ? deps.tableTools : undefined),
     properties: properties.section,
     async setInput(tab, ctx, prefetched) {
       if (tab.kind !== "table") throw new Error(`the table pane can't show a "${tab.kind}" tab`);
@@ -1376,10 +1406,9 @@ export function createTablePane(deps: TablePaneDeps): TablePane {
       view.render(file);
       shown = file;
       proposals.shownChanged();
-      toolkits = file.toolkits ?? [];
       find.show(file.path);
       showProperties(file);
-      deps.toolkitsRead?.(pane);
+      showToolkits(file);
     },
     clearInput: () => {
       media.close(false);
@@ -1388,6 +1417,7 @@ export function createTablePane(deps: TablePaneDeps): TablePane {
       shown = undefined;
       proposals.shownChanged();
       toolkits = [];
+      drawColumn();
       properties.clear();
     },
     shownTable: () => (shown ? { path: shown.path, toolkits } : undefined),
@@ -1426,6 +1456,11 @@ export function createTablePane(deps: TablePaneDeps): TablePane {
       available: () => (proposals.reviewing() ? TABLE_LAYOUTS.filter(({ id }) => id === "list") : TABLE_LAYOUTS),
     },
     dispose() {
+      unsubscribe();
+      resize.disconnect();
+      column.dispose();
+      column.element.remove();
+      shown = undefined;
       media.dispose();
       find.dispose();
       view.clear();
