@@ -357,12 +357,6 @@ type LayerPart = { adjust: number } | { effect: EffectKey };
 const partKey = (part: LayerPart | undefined) => (!part ? "" : "effect" in part ? part.effect : String(part.adjust));
 const listOf = (part: LayerPart) => ("effect" in part ? "effects" : "adjustments");
 
-// Names joined as a sentence lists them, the rest counted past three.
-function listNames(names: readonly string[]): string {
-  const shown = names.length > 3 ? [...names.slice(0, 3), `${names.length - 3} more`] : names;
-  return shown.length < 2 ? shown.join("") : `${shown.slice(0, -1).join(", ")} and ${shown.at(-1)}`;
-}
-
 const ALIGN_CHOICES: SegmentedOption<TextAlign>[] = [
   { value: "left", label: "Left", className: "canvas-align-left" },
   { value: "center", label: "Center", className: "canvas-align-center" },
@@ -3215,22 +3209,6 @@ export function createCanvasPane(
     opacityField.show(layer ? layer.opacity * 100 : undefined);
   }
 
-  function groupSettings(group: CanvasGroup): HTMLElement[] {
-    if (!format?.isIsolated(group))
-      return [el("p", "canvas-caption", "Its layers blend with everything beneath the group.")];
-    return [
-      el(
-        "p",
-        "canvas-caption",
-        "Its layers draw as one picture first, which then blends with what lies beneath the group.",
-      ),
-      ...(group.opacity < 1 ? [el("p", "canvas-caption", "Below 100% opacity a group is isolated.")] : []),
-      ...(format.drawsAdjustments(group) || format.drawsEffects(group)
-        ? [el("p", "canvas-caption", "A group with adjustments or effects is isolated.")]
-        : []),
-    ];
-  }
-
   // The name of the font a text layer is set in.
   function fontName(layer: CanvasTextLayer): string {
     if (layer.font !== undefined) return stripExtension(basenameOf(fontOf(layer)?.path ?? layer.font));
@@ -3358,25 +3336,9 @@ export function createCanvasPane(
     return [];
   }
 
-  // The layers an adjustment changes: those under it, shown, as far as the
-  // nearest isolated group, past the end of each group that passes through.
-  function changedBy(at: LayerPath): string[] {
-    const names: string[] = [];
-    for (let depth = at.length; depth > 0; depth--) {
-      const parent = at.slice(0, depth - 1);
-      const holder = parent.length ? layerAtPath(layers, parent) : undefined;
-      const list = holder?.kind === "group" ? holder.layers : layers;
-      for (const layer of list.slice(at[depth - 1] + 1)) {
-        if (!layer.hidden && layer.kind !== "adjustment") names.push(layer.name);
-      }
-      if (holder?.kind === "group" && format?.isIsolated(holder)) break;
-    }
-    return names;
-  }
-
   interface AdjustmentPanel extends LookTarget {
     filter: Exclude<LookKind, "lut">;
-    nodes: HTMLElement[];
+    element: HTMLElement;
     show(look: AdjustmentLook): void;
     dispose?(): void;
   }
@@ -3408,19 +3370,9 @@ export function createCanvasPane(
   }
 
   function adjustmentSettings(target: LookTarget, filter: AdjustmentPanel["filter"]): AdjustmentPanel {
-    const caption = el("p", "canvas-caption");
     const edits = lookEdits(target, filter);
-    function panel(control: HTMLElement, show: AdjustmentPanel["show"], dispose?: () => void): AdjustmentPanel {
-      return {
-        ...target,
-        filter,
-        nodes: [control, caption],
-        show(look) {
-          show(look);
-          caption.textContent = changesCaption(target);
-        },
-        dispose,
-      };
+    function panel(element: HTMLElement, show: AdjustmentPanel["show"], dispose?: () => void): AdjustmentPanel {
+      return { ...target, filter, element, show, dispose };
     }
     if (filter === "solid-color") {
       const swatch = createCanvasSwatch({
@@ -3516,18 +3468,6 @@ export function createCanvasPane(
       amount.show(look.amount);
       amount.setDisabled(!canEditLayer(target.at));
     });
-  }
-
-  // An adjustment layer changes the layers below it; a layer's own
-  // adjustment, the layer alone.
-  function changesCaption({ at, index }: LookTarget): string {
-    const layer = layerAtPath(layers, at);
-    if (index !== undefined && layer) {
-      return `Changes ${layer.name} alone${effectsOf(layer).length ? ", before its effects" : ""}.`;
-    }
-    const names = changedBy(at);
-    const below = names.length === 1 ? "the layer below it" : "the layers below it";
-    return names.length ? `Changes ${listNames(names)}, ${below}.` : "Nothing below it to change.";
   }
 
   // ---- LUT layers ----
@@ -3807,43 +3747,16 @@ export function createCanvasPane(
     return field("LUT", button);
   }
 
-  // The LUT field first, then what the look changes, and what draws
-  // without it. The stage draws a LUT file only on a LUT layer, from what
-  // lies beneath it; on a layer's own list only the server does.
   function lutSettings(target: LookTarget, look: Pick<CanvasLutLayer, "lut">): HTMLElement[] {
-    const parts: HTMLElement[] = [lutField(target, look)];
+    const picker = lutField(target, look);
     if (isLutMissing(look)) {
-      parts.push(el("div", "inline-warning", `${look.lut} isn't in the space. The canvas draws without it.`));
-      return parts;
+      return [picker, el("div", "inline-warning", `${look.lut} isn't in the space. The canvas draws without it.`)];
     }
     const read = cubeOf(look);
     if (typeof read === "object" && "problem" in read) {
-      parts.push(el("div", "inline-warning", `${basenameOf(look.lut)} can't be drawn. ${read.problem}`));
-      return parts;
+      return [picker, el("div", "inline-warning", `${basenameOf(look.lut)} can't be drawn. ${read.problem}`)];
     }
-    const own = target.index !== undefined;
-    if (look.lut === "") {
-      const names = own ? [layerAtPath(layers, target.at)?.name ?? ""] : changedBy(target.at);
-      const what = names.length ? listNames(names) : "the layers below it";
-      parts.push(el("p", "canvas-caption", `Pick a LUT to change ${what}.`));
-      return parts;
-    }
-    const outside = isLutFile(look.lut) ? " Opened outside Pragma, the file draws without it." : "";
-    parts.push(el("p", "canvas-caption", `${changesCaption(target)}${outside}`));
-    if (isLutFile(look.lut) && own) {
-      parts.push(
-        el(
-          "p",
-          "canvas-caption",
-          "Vector view can't show a LUT file on a layer. Pixel view, export and the gallery do.",
-        ),
-      );
-    } else if (isLutFile(look.lut) && !showsLutFiles()) {
-      parts.push(
-        el("p", "canvas-caption", "This browser can't show a LUT file's look as you edit. Export and the gallery do."),
-      );
-    }
-    return parts;
+    return [picker];
   }
 
   // The selected effect's fields, built anew for each layer selected as its
@@ -4051,31 +3964,31 @@ export function createCanvasPane(
       drawLook({ at: selected, index: adjust }, look);
       return;
     }
-    settingsHeading.textContent = showingCanvas
-      ? "Canvas"
-      : layer?.kind === "group"
-        ? "Group"
-        : layer?.kind === "text"
-          ? "Text"
-          : layer?.kind === "adjustment"
-            ? "Adjustment"
-            : "Layer";
     if (showingCanvas) {
+      settingsHeading.textContent = "Canvas";
       if (settingsBody.firstChild !== canvasFields) settingsBody.replaceChildren(canvasFields);
       drawCanvasFields();
       return;
     }
     if (!selected || !layer) {
-      settingsBody.replaceChildren(
-        el("p", "canvas-caption", layers.length ? "Select a layer." : "Add an image to start the canvas."),
-      );
+      settings.hidden = true;
+      settingsBody.replaceChildren();
+      return;
+    }
+    settingsHeading.textContent =
+      layer.kind === "group"
+        ? "Group"
+        : layer.kind === "text"
+          ? "Text"
+          : layer.kind === "adjustment"
+            ? "Adjustment"
+            : "Layer";
+    // A group has Blend and Opacity alone.
+    if (layer.kind === "group") {
+      settingsBody.replaceChildren();
       return;
     }
     const at = selected;
-    if (layer.kind === "group") {
-      settingsBody.replaceChildren(...groupSettings(layer));
-      return;
-    }
     if (layer.kind === "text") {
       if (!format) return;
       if (settingsBody.firstChild !== textPanel?.nodes[0]) {
@@ -4123,9 +4036,9 @@ export function createCanvasPane(
       settingsBody.replaceChildren(...lutSettings(target, look));
       return;
     }
-    if (settingsBody.firstChild !== adjustmentPanel?.nodes[0]) {
+    if (settingsBody.firstChild !== adjustmentPanel?.element) {
       adjustmentPanel = adjustmentSettings(target, look.filter);
-      settingsBody.replaceChildren(...adjustmentPanel.nodes);
+      settingsBody.replaceChildren(adjustmentPanel.element);
     }
     adjustmentPanel.show(look);
   }

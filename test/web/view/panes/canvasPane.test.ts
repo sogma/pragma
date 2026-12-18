@@ -946,10 +946,8 @@ describe("groups and blend modes", () => {
       '    <li data-kind="group" data-name="Group 1" data-isolation="pass-through">\n      <ol>\n        <li data-name="Top"',
     );
     expect(heading(pane)).toBe("Group");
+    expect(pane.controls?.querySelector(".canvas-layer-settings-body")?.childElementCount).toBe(0);
     expect(picker(pane, "Blend mode").getAttribute("aria-label")).toBe("Blend mode: Pass through");
-    expect(pane.controls?.querySelector(".canvas-layer-settings-body")?.textContent).toContain(
-      "Its layers blend with everything beneath the group.",
-    );
     pane.newGroup();
     expect(levels(pane).map(([name]) => name)).toEqual(["Group 2", "Group 1", "Top", "Under"]);
   });
@@ -980,9 +978,7 @@ describe("groups and blend modes", () => {
     opacity.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     expect(picker(pane, "Blend mode").getAttribute("aria-label")).toBe("Blend mode: Normal");
     expect(row(menu(deps, picker(pane, "Blend mode")), "Pass through").disabled?.()).toBe(true);
-    expect(pane.controls?.querySelector(".canvas-layer-settings-body")?.textContent).toContain(
-      "Below 100% opacity a group is isolated.",
-    );
+    expect(rows()[0]).toEqual(["Things", "Isolated"]);
   });
 
   it("opens a layer's settings with its Blend and Opacity, before its kind's own fields", async () => {
@@ -2132,8 +2128,6 @@ describe("adjustment layers", () => {
       [index]?.dispatchEvent(new PointerEvent("pointerdown", { button: 0, bubbles: true }));
     window.dispatchEvent(new PointerEvent("pointerup"));
   };
-  const caption = (pane: Pane) =>
-    pane.controls?.querySelector(".canvas-layer-settings-body .canvas-caption")?.textContent;
   const addAdjustment = (pane: Pane, deps: { contextMenu: { open: Mock } }, label: string) => {
     pane.controls?.querySelector<HTMLButtonElement>(".canvas-layers-add")?.click();
     const items: Row[] = deps.contextMenu.open.mock.calls.at(-1)?.[0].items ?? [];
@@ -2197,7 +2191,6 @@ describe("adjustment layers", () => {
     pick(pane, 1);
     addAdjustment(pane, deps, "Solid color").run();
     expect(rows()[1]).toEqual(["Solid color", ""]);
-    expect(caption(pane)).toBe("Changes Under, the layer below it.");
     const before = saved();
     control<HTMLButtonElement>(pane, "Solid color: #000000").click();
     typeHex("#336699");
@@ -2230,7 +2223,6 @@ describe("adjustment layers", () => {
     expect(pane.controls?.querySelector<HTMLElement>(".canvas-layer-settings-body")?.hidden).toBe(false);
     expect(pane.controls?.querySelector(".canvas-layer-adjustment-glyph.levels")).not.toBeNull();
     expect(rows()[1]).toEqual(["Levels", ""]);
-    expect(caption(pane)).toBe("Changes Under, the layer below it.");
     const neutral = saved();
     expect(neutral).toContain('data-levels="rgb(0 1 255 0 255)"');
     expect(stage()[1].getAttribute("style")).not.toContain("backdrop-filter");
@@ -2276,7 +2268,6 @@ describe("adjustment layers", () => {
     const neutral = saved();
     expect(neutral).toContain('data-curves="rgb(0 0, 255 255)"');
     expect(rows()[1]).toEqual(["Curves", ""]);
-    expect(caption(pane)).toBe("Changes Under, the layer below it.");
     expect(stage()[1].getAttribute("style")).not.toContain("backdrop-filter");
 
     const editor = pane.controls?.querySelector(".canvas-curves");
@@ -2446,35 +2437,13 @@ describe("adjustment layers", () => {
     expect(items.filter((item) => item.checked?.()).map((item) => item.label)).toEqual(["100%"]);
   });
 
-  it("names the layers it changes, as far as the nearest isolated group", async () => {
-    const inner = { ...WARM, name: "Inner" };
-    const things = (isolation: CanvasGroup["isolation"]): CanvasGroup => ({
-      kind: "group",
-      name: "Things",
-      opacity: 1,
-      isolation,
-      layers: [inner, TOP],
-    });
-    const hidden = { ...UNDER, name: "Hidden", hidden: true };
-    const canvas = (isolation: CanvasGroup["isolation"]) =>
-      newCanvasHtml({ width: 4, height: 4, layers: [WARM, things(isolation), UNDER, hidden] }, PATH);
-
-    const through = setup(canvas("pass-through"), BOTH);
-    await through.open();
-    pick(through.pane, 0);
-    expect(caption(through.pane)).toBe("Changes Things and Under, the layers below it.");
-    pick(through.pane, 2);
-    expect(caption(through.pane)).toBe("Changes Top and Under, the layers below it.");
-
-    const isolated = setup(canvas("isolate"), BOTH);
-    await isolated.open();
-    pick(isolated.pane, 2);
-    expect(caption(isolated.pane)).toBe("Changes Top, the layer below it.");
-
-    const bottom = setup(newCanvasHtml({ width: 4, height: 4, layers: [TOP, WARM] }, PATH), BOTH);
-    await bottom.open();
-    pick(bottom.pane, 1);
-    expect(caption(bottom.pane)).toBe("Nothing below it to change.");
+  it("shows only the adjustment control even when there is nothing below the layer", async () => {
+    const { open, pane } = setup(newCanvasHtml({ width: 4, height: 4, layers: [TOP, WARM] }, PATH), BOTH);
+    await open();
+    pick(pane, 1);
+    const body = pane.controls?.querySelector(".canvas-layer-settings-body");
+    expect(body?.childElementCount).toBe(1);
+    expect(control<HTMLInputElement>(pane, "Sepia").value).toBe("50%");
   });
 
   it("blends through an SVG filter its style names, every mode offered but Linear dodge (Add)", async () => {
@@ -2527,10 +2496,6 @@ describe("LUT layers", () => {
       [index]?.dispatchEvent(new PointerEvent("pointerdown", { button: 0, bubbles: true }));
     window.dispatchEvent(new PointerEvent("pointerup"));
   };
-  const captions = (pane: Pane) =>
-    [...(pane.controls?.querySelectorAll(".canvas-layer-settings-body .canvas-caption") ?? [])].map(
-      (each) => each.textContent,
-    );
   const picker = (pane: Pane) => pane.controls?.querySelector<HTMLButtonElement>(".canvas-lut-picker");
   const lutMenu = (pane: Pane, deps: { contextMenu: { open: Mock } }): Row[] => {
     picker(pane)?.click();
@@ -2611,7 +2576,7 @@ describe("LUT layers", () => {
     );
     expect(stage()[0].getAttribute("style")).toBe("width: 4px; height: 4px; z-index: 3");
     expect(picker(pane)?.textContent).toBe("None");
-    expect(captions(pane)).toEqual(["Pick a LUT to change Top and Under."]);
+    expect(pane.controls?.querySelector(".canvas-layer-settings-body")?.childElementCount).toBe(1);
   });
 
   it("offers None, the space's LUTs, Pragma's looks and Manage Presets, a look drawn as it is pointed at", async () => {
@@ -2648,10 +2613,9 @@ describe("LUT layers", () => {
     );
     expect(rows()[0]).toEqual(["Film", ""]);
     expect(picker(pane)?.textContent).toBe("Panchromatic");
-    expect(captions(pane)).toEqual(["Changes Top, the layer below it."]);
   });
 
-  it("links a LUT file by its path from the canvas's folder, saying where it draws", async () => {
+  it("links a LUT file by its path from the canvas's folder", async () => {
     const { open, pane, deps, rows, saved, stage, info } = setup(
       newCanvasHtml({ width: 4, height: 4, layers: [FILM, TOP] }, PATH),
       BOTH,
@@ -2667,10 +2631,7 @@ describe("LUT layers", () => {
     expect(stage()[0].getAttribute("style")).toBe("width: 4px; height: 4px; z-index: 2");
     expect(rows()[0]).toEqual(["Film", ""]);
     expect(row(lutMenu(pane, deps), "warm").checked?.()).toBe(true);
-    expect(captions(pane)).toEqual([
-      "Changes Top, the layer below it. Opened outside Pragma, the file draws without it.",
-      "This browser can't show a LUT file's look as you edit. Export and the gallery do.",
-    ]);
+    expect(pane.controls?.querySelector(".canvas-layer-settings-body")?.childElementCount).toBe(1);
     expect(info()).toContainEqual(["Linked", "2 files"]);
   });
 
@@ -2692,7 +2653,6 @@ describe("LUT layers", () => {
         "warm.cube can't be drawn. This is a 1D LUT, which Pragma can't apply yet.",
       ),
     );
-    expect(captions(pane)).toEqual([]);
     pick(pane, 1);
     pick(pane, 0);
     expect(deps.readLut).toHaveBeenCalledTimes(1);
@@ -2837,7 +2797,6 @@ describe("LUT layers", () => {
     expect(pane.controls?.querySelector(".canvas-layer-settings-body .inline-warning")?.textContent).toBe(
       "gone.cube isn't in the space. The canvas draws without it.",
     );
-    expect(captions(pane)).toEqual([]);
     const items = lutMenu(pane, deps);
     expect(items.slice(0, 2).map((item) => [item.label, item.detail])).toEqual([
       ["None", undefined],
@@ -2980,7 +2939,6 @@ describe("selecting, deleting and taking edits back", () => {
 
   const selectedRow = ({ pane }: SetUp) =>
     pane.controls?.querySelector('.canvas-layer-row[aria-selected="true"] .canvas-layer-name')?.textContent;
-  const caption = ({ pane }: SetUp) => pane.controls?.querySelector(".canvas-layer-settings-body")?.textContent;
   const stageAt = ({ pane }: SetUp) => pane.element.querySelector(".canvas-stage") as HTMLElement;
   const press = (target: Element, x: number, y: number) =>
     target.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: x, clientY: y }));
@@ -3008,10 +2966,13 @@ describe("selecting, deleting and taking edits back", () => {
 
     click(checker, 90, 70);
     expect(selectedRow(setUp)).toBeUndefined();
-    expect(caption(setUp)).toBe("Select a layer.");
+    const settings = setUp.pane.controls?.querySelector<HTMLElement>(".canvas-layer-settings");
+    expect(settings?.hidden).toBe(true);
+    expect(settings?.querySelector(".canvas-layer-settings-body")?.childElementCount).toBe(0);
 
     click(checker, 5, 5);
     expect(selectedRow(setUp)).toBe("Small");
+    expect(settings?.hidden).toBe(false);
 
     press(checker, 90, 70);
     click(checker, 96, 74);
@@ -3897,9 +3858,9 @@ describe("layer effects", () => {
     expect(listed(pane)).toEqual(["Shadow"]);
     expect(effectRows(pane)[0].getAttribute("aria-level")).toBe("2");
     expect(rows()[1]).toEqual(["Things", "Isolated"]);
-    expect(pane.controls?.querySelector(".canvas-layer-settings-body")?.textContent).toContain(
-      "A group with adjustments or effects is isolated.",
-    );
+    pressEffect(pane, "Shadow");
+    expect(pane.controls?.querySelector<HTMLElement>(".canvas-layer-settings")?.hidden).toBe(false);
+    expect(heading(pane)).toBe("Shadow");
   });
 });
 
@@ -3958,10 +3919,6 @@ describe("a layer's own adjustments", () => {
       .find((row) => row.getAttribute("aria-selected") === "true")
       ?.querySelector(".canvas-layer-part-name")?.textContent;
   const heading = (pane: Pane) => pane.controls?.querySelector(".canvas-layer-settings .section-label")?.textContent;
-  const captions = (pane: Pane) =>
-    [...(pane.controls?.querySelectorAll(".canvas-layer-settings-body .canvas-caption") ?? [])].map(
-      (each) => each.textContent,
-    );
   const mark = (pane: Pane) => pane.controls?.querySelector<HTMLButtonElement>(".canvas-layer-row .canvas-layer-fx");
   const SHADOW = { angle: 90, distance: 4, blur: 6, color: "#000000", opacity: 0.5 };
 
@@ -3993,7 +3950,6 @@ describe("a layer's own adjustments", () => {
     expect(listed(pane)).toEqual(["[Adjustments]", "Sepia"]);
     expect(chosen(pane)).toBe("Sepia");
     expect(heading(pane)).toBe("Sepia");
-    expect(captions(pane)).toEqual(["Changes Top alone."]);
     enter(control<HTMLInputElement>(pane, "Sepia"), "40");
     expect(saved()).toContain('data-adjust="sepia(40%)"');
     add(pane, deps, "Brightness/Contrast");
@@ -4021,7 +3977,6 @@ describe("a layer's own adjustments", () => {
     expect(mark(pane)?.querySelector(".canvas-layer-fx-adjust")).not.toBeNull();
     pressPart(pane, "Invert");
     expect(parts(pane).map((row) => row.classList.contains("guide-active"))).toEqual([true, false]);
-    expect(captions(pane)).toEqual(["Changes Top alone, before its effects."]);
     const list = pane.controls?.querySelector<HTMLElement>(".canvas-layer-list");
     const press = (key: string) => list?.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
     press("ArrowDown");
@@ -4111,7 +4066,6 @@ describe("a layer's own adjustments", () => {
     pressRow(pane, 0);
     add(pane, deps, "Invert");
     add(pane, deps, "Solid color");
-    expect(captions(pane)).toEqual(["Changes Top alone."]);
     expect(
       adjustMenu(pane, deps)
         .find((item) => item.label === "Solid color")
@@ -4137,7 +4091,6 @@ describe("a layer's own adjustments", () => {
     add(pane, deps, "Levels");
     expect(saved()).toContain('data-adjust="invert(100%); levels(rgb(0 1 255 0 255))"');
     expect(heading(pane)).toBe("Levels");
-    expect(captions(pane)).toEqual(["Changes Top alone."]);
     const levels = adjustMenu(pane, deps).find((item) => item.label === "Levels");
     expect(levels?.disabled?.()).toBe(true);
     const black = pane.controls?.querySelector<HTMLInputElement>('input[aria-label="Input black"]');
@@ -4151,7 +4104,7 @@ describe("a layer's own adjustments", () => {
     expect(saved()).toContain('data-adjust="invert(100%); levels(rgb(27 1 255 0 255)) hidden"');
   });
 
-  it("edits Curves and a LUT on a layer with the adjustment layer's panels, saying where a LUT file draws", async () => {
+  it("edits Curves and a LUT on a layer with the adjustment layer's panels", async () => {
     setPresets({
       folders: [
         {
@@ -4178,7 +4131,6 @@ describe("a layer's own adjustments", () => {
       expect(listed(pane)).toEqual(["[Adjustments]", "Curves"]);
       add(pane, deps, "LUT");
       expect(heading(pane)).toBe("LUT");
-      expect(captions(pane)).toEqual(["Pick a LUT to change Top."]);
       pane.controls?.querySelector<HTMLButtonElement>(".canvas-lut-picker")?.click();
       const looks: (Row & { preview?: { show(): void; end(): void } })[] =
         deps.contextMenu.open.mock.calls.at(-1)?.[0].items ?? [];
@@ -4188,10 +4140,7 @@ describe("a layer's own adjustments", () => {
       await vi.waitFor(() => expect(saved()).toContain("curves(rgb(0 0, 255 255)); lut(looks/warm.cube)"));
       expect(deps.fetchImages).toHaveBeenLastCalledWith(PATH, ["looks/warm.cube"]);
       expect(listed(pane)).toEqual(["[Adjustments]", "Curves", "LUT"]);
-      expect(captions(pane)).toEqual([
-        "Changes Top alone. Opened outside Pragma, the file draws without it.",
-        "Vector view can't show a LUT file on a layer. Pixel view, export and the gallery do.",
-      ]);
+      expect(pane.controls?.querySelector(".canvas-layer-settings-body")?.childElementCount).toBe(1);
     } finally {
       setPresets({ folders: [] });
     }
@@ -4230,7 +4179,12 @@ describe("a layer's own adjustments", () => {
     await open();
     expect(rows()[0]).toEqual(["Things", "Isolated"]);
     pressRow(pane, 0);
-    expect(captions(pane)).toContain("A group with adjustments or effects is isolated.");
+    const strip = pane.controls?.querySelector<HTMLElement>(".canvas-layer-strip");
+    expect(heading(pane)).toBe("Group");
+    expect(strip?.hidden).toBe(false);
+    pressPart(pane, "Hue/Saturation");
+    expect(heading(pane)).toBe("Hue/Saturation");
+    expect(strip?.hidden).toBe(true);
     const looks = adjustMenu(pane, deps).map((item) => [item.label, item.glyph, item.group]);
     pane.controls?.querySelector<HTMLButtonElement>(".canvas-layers-add")?.click();
     const items: (Row & { submenu?: Row[] })[] = deps.contextMenu.open.mock.calls.at(-1)?.[0].items ?? [];

@@ -1,6 +1,5 @@
-/* The selected layer's settings in a canvas's Controls tab
-   (web/view/panes/canvasPane.ts), and the labeled fields and captions the
-   canvas's own settings share. */
+/* The selected layer's settings in a canvas's Controls tab and the labeled
+   fields the canvas's own settings share. */
 .canvas-layer-settings {
   display: flex;
   flex-direction: column;
@@ -23,6 +22,11 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+/* A group's settings are its strip alone, with no gap after it. */
+.canvas-layer-settings-body:empty {
+  display: none;
 }
 
 .canvas-layer-settings-body > .btn,
@@ -118,13 +122,8 @@
   --segmented-icon: var(--icon-text-align-right);
 }
 
-.canvas-field-label,
-.canvas-caption {
+.canvas-field-label {
   color: var(--text-muted);
-}
-
-.canvas-caption {
-  margin: 0;
 }
 
 /* An image layer's X, Y, W and H share one row, the ratio's lock between
