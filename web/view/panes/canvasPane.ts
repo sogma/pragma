@@ -1328,7 +1328,7 @@ export function createCanvasPane(
   // own corner, even as the corner moves to the other side of the box.
   // The scrollbars are measured at each of its draws: a restage, an
   // image's size arriving, a step of a drag.
-  function drawSelection(preview?: PlacedLayer): void {
+  function drawSelection(preview?: CanvasLayer): void {
     const layer = preview ?? (selected && layerAtPath(staged, selected));
     const shown = selected && layer && drawnSelection(layer);
     let rect: DOMRect | undefined;
@@ -1340,9 +1340,9 @@ export function createCanvasPane(
         const { x, y } = placed(layer);
         rect = new DOMRect(x + offset.x, y + offset.y, size.width, size.height);
         reach = DOMRect.fromRect(extent(placed(layer), size));
-        if (dragging && preview) reachOver(reach);
       }
     } else if (shown && selected && layer?.kind === "group") reach = rect = boundsOf(layer, selected);
+    if (dragging && preview && reach) reachOver(reach);
     scrollbars.setContent(contentBox(reach));
     outline.hidden = !rect;
     if (!rect) return;
@@ -1380,6 +1380,7 @@ export function createCanvasPane(
   // Whether `layer`, at `at` in the tree, is drawn at the pointer, in canvas
   // pixels.
   function covers(layer: PlacedLayer, at: LayerPath, event: MouseEvent): boolean {
+    if (isImage(layer) && !imageOf(layer)) return false;
     const size = sizeOf(layer, at);
     if (!size) return false;
     const rect = box.getBoundingClientRect();
@@ -1397,10 +1398,7 @@ export function createCanvasPane(
   // through a locked layer, and through an image that isn't there, which
   // draws nothing though its size is set.
   function layerAt(event: MouseEvent): LayerPath | undefined {
-    return drawnNodes().find(
-      (node) =>
-        !lockedAt(node.path) && !(isImage(node.layer) && !imageOf(node.layer)) && covers(node.layer, node.path, event),
-    )?.path;
+    return drawnNodes().find((node) => !lockedAt(node.path) && covers(node.layer, node.path, event))?.path;
   }
 
   // A press gives the stage the keyboard, for Delete, Undo and Redo, unless
@@ -1430,40 +1428,60 @@ export function createCanvasPane(
     else if (selected) select(undefined);
   });
 
-  // A press on the selected layer, or else on the top one under the
-  // pointer, drags that layer once it has moved a few pixels, drawn as it
-  // moves and saved where it stops. Text being typed in takes its own
-  // presses.
+  // Groups have no position of their own. Move even hidden descendants
+  // so showing them again keeps the layout. Adjustments span the canvas.
+  function translated(layer: CanvasLayer, dx: number, dy: number, previewAt?: LayerPath): CanvasLayer {
+    if (layer.kind === "adjustment") return layer;
+    if (layer.kind === "group") {
+      return {
+        ...layer,
+        layers: layer.layers.map((child, index) => translated(child, dx, dy, previewAt && [...previewAt, index])),
+      };
+    }
+    const next = { ...layer, x: layer.x + dx, y: layer.y + dy };
+    const item = previewAt && stageItems.get(pathKey(previewAt));
+    if (item) {
+      const { x, y } = placed(next);
+      item.style.left = `${x}px`;
+      item.style.top = `${y}px`;
+    }
+    return next;
+  }
+
+  // Drag a selected group by its contents. A click without a drag still
+  // picks the individual layer, even when a lock prevents the group moving.
   stage.addEventListener("pointerdown", (event) => {
     if (event.button !== 0 || !canEdit() || !format) return;
     if (!(event.target as Element).closest(".canvas-box li")) return;
     if (editing?.item.contains(event.target as Node)) return;
     stopTyping();
-    const at = pressedLayer(event);
-    const layer = at && layerAtPath(layers, at);
-    const item = at && stageItems.get(pathKey(at));
-    if (!at || !isPlaced(layer) || !item) return;
+    const at = pressedLayer(event, "drag");
+    if (!at) return;
+    const layer = layerAtPath(layers, at);
+    if (!layer || layer.kind === "adjustment") return;
+    const locked = layer.kind === "group" && format.everyLayer(layer.layers).find((child) => child.locked);
     dragging = true;
     const opened = path;
     const start = { x: event.clientX, y: event.clientY };
-    let offset = { x: layer.x, y: layer.y };
+    let offset = { x: 0, y: 0 };
     let moving = false;
-    const place = (next: typeof offset) => {
-      const preview = { ...layer, ...next };
-      const { x, y } = placed(preview);
-      item.style.left = `${x}px`;
-      item.style.top = `${y}px`;
-      drawSelection(preview);
-    };
     const move = (moveEvent: PointerEvent) => {
       const dx = moveEvent.clientX - start.x;
       const dy = moveEvent.clientY - start.y;
       if (!moving && Math.hypot(dx, dy) < 4) return;
+      if (locked) {
+        group.announce(`Unlock “${locked.name}” to move “${layer.name}”.`);
+        stop(false);
+        return;
+      }
       if (!moving) proof.clear();
       if (!moving && !samePath(selected, at)) select(at);
       moving = true;
-      offset = { x: layer.x + Math.round(dx / view.zoom), y: layer.y + Math.round(dy / view.zoom) };
-      place(offset);
+      const x = Math.round(dx / view.zoom);
+      const y = Math.round(dy / view.zoom);
+      if (offset.x === x && offset.y === y) return;
+      offset = { x, y };
+      drawSelection(translated(layer, x, y, at));
     };
     const stop = (keep: boolean) => {
       window.removeEventListener("pointermove", move);
@@ -1476,11 +1494,10 @@ export function createCanvasPane(
         dragEnded = false;
       });
       if (!current) return;
-      if (keep && (offset.x !== layer.x || offset.y !== layer.y)) changeLater(at, layer, offset);
-      else {
-        place(layer);
-        updateProof();
-      }
+      const now = layerAtPath(layers, at);
+      if (keep && (offset.x || offset.y) && now && canEditLayer(at) && sameLayer(now, layer)) {
+        commit(replaceAt(layers, at, translated(now, offset.x, offset.y)));
+      } else drawStage();
     };
     const up = () => stop(true);
     const cancel = () => stop(false);
@@ -1489,18 +1506,16 @@ export function createCanvasPane(
     window.addEventListener("pointercancel", cancel);
   });
 
-  // The selected layer where it's under the pointer, though another covers
-  // it, so a press or a right-click on the selection keeps it; else the top
-  // layer there. A locked selection lets the press through.
-  function pressedLayer(event: MouseEvent): LayerPath | undefined {
-    const current = selectedLayer();
+  // Prefer the selection even through an overlapping layer. Only a drag
+  // can pick the group, and only on its contents, never in the gaps.
+  function pressedLayer(event: MouseEvent, action: "drag" | "menu"): LayerPath | undefined {
+    const at = selected;
     const onSelected =
-      selected &&
-      !lockedAt(selected) &&
-      isPlaced(current) &&
-      drawnNodes().some((node) => node.layer === current) &&
-      covers(current, selected, event);
-    return onSelected ? selected : layerAt(event);
+      at &&
+      !lockedAt(at) &&
+      (action === "drag" || isPlaced(selectedLayer())) &&
+      drawnNodes().some((node) => isWithin(node.path, at) && covers(node.layer, node.path, event));
+    return onSelected ? at : layerAt(event);
   }
 
   // Ends a stage drag begun on the canvas at `opened`, drawing a redraw it
@@ -1543,7 +1558,7 @@ export function createCanvasPane(
   // Text being typed in keeps the browser's own menu.
   stage.addEventListener("contextmenu", (event) => {
     if (editing?.item.contains(event.target as Node)) return;
-    const at = format && pressedLayer(event);
+    const at = format && pressedLayer(event, "menu");
     if (!at) return;
     event.preventDefault();
     if (!samePath(at, selected)) select(at);

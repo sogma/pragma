@@ -399,6 +399,55 @@ test("moves a layer dragged on the stage, pans from empty stage, and the editor,
   expect(await text()).toBe(written);
 });
 
+test("drags the selected group together, then picks an individual layer with a click", async ({ page, request }) => {
+  const root = await spaceRoot(request);
+  const folder = `canvas-${Date.now()}`;
+  left = { folder };
+  const canvasPath = `${folder}/pair.canvas.html`;
+  await put(root, `${folder}/red.png`, await solid("#ff0000", 10, 10));
+  await put(root, `${folder}/blue.png`, await solid("#0000ff", 40, 20));
+  const layers: CanvasLayer[] = [
+    {
+      kind: "group",
+      name: "Pair",
+      opacity: 1,
+      isolation: "isolate",
+      layers: [
+        { name: "Left", src: "red.png", x: 0, y: 0, opacity: 1 },
+        { name: "Right", src: "red.png", x: 20, y: 0, opacity: 1 },
+      ],
+    },
+    { name: "Background", src: "blue.png", x: 0, y: 0, opacity: 1 },
+  ];
+  await put(root, canvasPath, newCanvasHtml({ width: 40, height: 20, layers }, canvasPath));
+  await page.goto("/");
+  await noteTabs(page);
+  const points = [
+    [0.125, 0.25],
+    [0.625, 0.25],
+    [0.375, 0.75],
+    [0.875, 0.75],
+  ] as const;
+  expectNear(await inEditor(page, canvasPath, points), [RED, RED, BLUE, BLUE], "before");
+  const rows = await controlsTab(page);
+  await rows.first().click();
+  const box = page.locator(".editor-canvas .canvas-box");
+  const at = await box.boundingBox();
+  if (!at) throw new Error("no canvas box");
+  const zoom = at.width / 40;
+  await page.mouse.move(at.x + 5 * zoom, at.y + 5 * zoom);
+  await page.mouse.down();
+  await page.mouse.move(at.x + 15 * zoom, at.y + 15 * zoom, { steps: 8 });
+  const moved = [BLUE, BLUE, RED, RED];
+  expectNear(await sample(await box.screenshot(), points), moved, "during the drag");
+  await page.mouse.up();
+  await expect(rows.first()).toHaveAttribute("aria-selected", "true");
+  await expect.poll(fileText(root, canvasPath)).toMatch(/data-name="Right"[^>]*data-x="30" data-y="10"/);
+  expectNear(await asPng(request, canvasPath, points), moved, "the PNG");
+  await page.mouse.click(at.x + 35 * zoom, at.y + 15 * zoom);
+  await expect(rows.nth(2)).toHaveAttribute("aria-selected", "true");
+});
+
 test("hides a layer from its row's eye, which the editor, the file from disk and the PNG leave out", async ({
   page,
   request,

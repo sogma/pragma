@@ -15,6 +15,7 @@ import {
   type CanvasTextLayer,
   type ParsedCanvas,
   parseCanvasFile,
+  TEXT_DEFAULTS,
   newCanvasHtml as writeNewCanvas,
 } from "../../../../src/protocol/canvasFile.ts";
 import { type LutRead, readLutFile } from "../../../../src/protocol/lutFile.ts";
@@ -3645,6 +3646,125 @@ describe("a drag on the stage", () => {
     window.dispatchEvent(new PointerEvent("pointermove", { clientX: x, clientY: y }));
   const letGo = () => window.dispatchEvent(new PointerEvent("pointerup"));
   const placed = (item: HTMLElement) => [item.style.left, item.style.top];
+  const folder = (layers: CanvasLayer[], name = "Artwork"): CanvasGroup => ({
+    kind: "group",
+    name,
+    opacity: 1,
+    isolation: "pass-through",
+    layers,
+  });
+
+  it("drags a selected group by a nested image, saving its text and hidden layers in the same undo step", async () => {
+    const title: CanvasTextLayer = {
+      ...TEXT_DEFAULTS,
+      kind: "text",
+      name: "Title",
+      text: "Hi",
+      x: 25,
+      y: 20,
+      opacity: 1,
+    };
+    const artwork = folder([title, folder([BIG, { ...SMALL, hidden: true }], "Inside")]);
+    const html = newCanvasHtml({ width: 100, height: 80, layers: [SMALL, artwork] }, PATH);
+    const { open, pane, stage, deps, saved } = setup(html, BOTH);
+    await open();
+    pressRow(pane, 1);
+    const outline = pane.element.querySelector(".canvas-selection") as HTMLElement;
+    const items = () => [...stage()[1].querySelectorAll<HTMLElement>("li:not([data-kind=group])")];
+    const moved = [
+      ["37px", "16px"],
+      ["32px", "6px"],
+      ["12px", "-4px"],
+    ];
+    press(items()[1], 30, 20);
+    moveTo(32, 21);
+    expect(placed(outline)).toEqual(["20px", "10px"]);
+    moveTo(35, 25);
+    moveTo(42, 16);
+    expect(placed(outline)).toEqual(["32px", "6px"]);
+    expect(items().map(placed)).toEqual(moved);
+    expect(deps.scheduleSave).not.toHaveBeenCalled();
+    letGo();
+    expect(deps.scheduleSave).toHaveBeenCalledTimes(1);
+    expect(placed(stage()[0])).toEqual(["0px", "0px"]);
+    expect(items().map(placed)).toEqual(moved);
+    expect(
+      pane.controls?.querySelector('.canvas-layer-row[aria-selected="true"] .canvas-layer-name')?.textContent,
+    ).toBe("Artwork");
+    pane.keyEdit("undo");
+    expect(saved()).toBe(flatTags(html));
+    pane.keyEdit("redo");
+    expect(placed(outline)).toEqual(["32px", "6px"]);
+  });
+
+  it("restores the whole group on cancellation", async () => {
+    const { open, pane, stage, saved } = setup(
+      newCanvasHtml({ width: 100, height: 80, layers: [folder([BIG, SMALL])] }, PATH),
+      BOTH,
+    );
+    await open();
+    const items = () => [...stage()[0].querySelectorAll<HTMLElement>("li")];
+    press(items()[1], 5, 5);
+    moveTo(16, 15);
+    expect(items().map(placed)).toEqual([
+      ["31px", "20px"],
+      ["11px", "10px"],
+    ]);
+    window.dispatchEvent(new PointerEvent("pointercancel"));
+    expect(items().map(placed)).toEqual([
+      ["20px", "10px"],
+      ["0px", "0px"],
+    ]);
+    expect(placed(pane.element.querySelector(".canvas-selection") as HTMLElement)).toEqual(["0px", "0px"]);
+    expect(saved()).toBeUndefined();
+  });
+
+  it("blocks a group drag for a nested lock but a click still selects an unlocked child to move alone", async () => {
+    const artwork = folder([BIG, folder([{ ...SMALL, locked: true, hidden: true }], "Inside")]);
+    const { open, stage, group, saved } = setup(
+      newCanvasHtml({ width: 100, height: 80, layers: [artwork] }, PATH),
+      BOTH,
+    );
+    await open();
+    const big = stage()[0].querySelector("li") as HTMLElement;
+    press(big, 30, 20);
+    moveTo(45, 32);
+    expect(placed(big)).toEqual(["20px", "10px"]);
+    letGo();
+    expect(group.announce).toHaveBeenCalledWith("Unlock “Small” to move “Artwork”.");
+    expect(saved()).toBeUndefined();
+    press(big, 30, 20);
+    letGo();
+    big.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 30, clientY: 20 }));
+    press(big, 30, 20);
+    moveTo(45, 32);
+    letGo();
+    expect(placed(stage()[0].querySelector("li") as HTMLElement)).toEqual(["35px", "22px"]);
+  });
+
+  it("moves only the selected subgroup, keeping its aligned image and adjustment in place through an infinite refit", async () => {
+    const warm: CanvasAdjustmentLayer = { kind: "adjustment", name: "Warm", filter: "sepia", amount: 50, opacity: 1 };
+    const inner = folder([warm, { ...BIG, replacementFit: "crop" }, SMALL], "Inside");
+    const layers = [folder([inner, { ...SMALL, name: "Outside", x: 90, y: 70 }])];
+    const html = newCanvasHtml({ width: 100, height: 80, infinite: true, layers }, PATH);
+    const { open, pane, stage, saved } = setup(html, BOTH);
+    await open();
+    pressRow(pane, 1);
+    const item = (name: string) => stage()[0].querySelector(`li[data-name="${name}"]`) as HTMLElement;
+    expect(placed(item("Big"))).toEqual(["40px", "30px"]);
+    press(item("Big"), 50, 40);
+    moveTo(35, 32);
+    expect(placed(item("Big"))).toEqual(["25px", "22px"]);
+    expect(placed(item("Small"))).toEqual(["-15px", "-8px"]);
+    expect(placed(item("Outside"))).toEqual(["90px", "70px"]);
+    expect(item("Warm").style.width).toBe("115px");
+    expect(item("Warm").style.height).toBe("88px");
+    letGo();
+    expect(saved()).toContain('data-width="115" data-height="88" data-extent="infinite"');
+    expect(placed(item("Big"))).toEqual(["40px", "30px"]);
+    expect(placed(item("Small"))).toEqual(["0px", "0px"]);
+    expect(placed(item("Outside"))).toEqual(["105px", "78px"]);
+  });
 
   it("keeps the layer under the pointer while the stage would redraw, and redraws once it's let go", async () => {
     const { open, pane, deps, stage, saved, replaceImages } = setup(content, BOTH);
