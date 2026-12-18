@@ -154,7 +154,7 @@
   align-items: center;
   gap: 8px;
   height: 28px;
-  padding: 0 6px 0 calc(41px + var(--indent, 0px));
+  padding: 0 var(--canvas-layer-row-end) 0 calc(41px + var(--indent, 0px));
   border-radius: var(--control-radius);
   color: var(--text-primary);
 }

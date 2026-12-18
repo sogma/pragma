@@ -8,6 +8,7 @@
    (assistant.css). */
 .canvas-layers {
   --frost-header-height: 32px;
+  --canvas-layer-row-end: 6px;
   flex: 1;
   min-height: 0;
   display: flex;
@@ -15,15 +16,23 @@
   isolation: isolate;
 }
 
-/* The gutter stays while the list is short, and the heading's end padding
-   is the panel's plus the bar's 8px (scrollbars.css), so + sits over the
-   rows' eyes whether or not the bar shows. */
+/* The scrollbar's 8px room (scrollbars.css) is kept whether the bar shows
+   or not and stands in for most of the end padding, so rows end 10px from
+   the panel's edge, as they start. The heading's end padding is that 10px
+   and the rows' own less 2px, + being 4px wider than an eye, so + sits over
+   their eyes. Firefox draws its own bar and keeps the whole padding. */
 .canvas-layers-body {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  scrollbar-gutter: stable;
   padding: var(--frost-header-height) 10px 10px;
+}
+
+@supports selector(::-webkit-scrollbar) {
+  .canvas-layers-body {
+    padding-inline-end: 2px;
+    scrollbar-gutter: stable;
+  }
 }
 
 .canvas-layers-head,
@@ -36,7 +45,7 @@
 
 .canvas-layers-head {
   height: var(--frost-header-height);
-  padding: 4px 18px 4px 10px;
+  padding: 4px calc(10px + var(--canvas-layer-row-end) - 2px) 4px 10px;
 }
 
 .canvas-section-toggle {
@@ -126,7 +135,7 @@
   align-items: center;
   gap: 8px;
   height: 40px;
-  padding: 0 6px 0 calc(2px + var(--indent, 0px));
+  padding: 0 var(--canvas-layer-row-end) 0 calc(2px + var(--indent, 0px));
   border-radius: var(--control-radius);
   color: var(--text-primary);
 }
