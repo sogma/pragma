@@ -352,7 +352,7 @@ test("adds text from the Controls tab, typed on the canvas, which the PNG sets a
   await page.goto("/");
   await openFolder(page, folder);
   await (await treeRow(page, canvasPath)).click();
-  await page.locator(".inspector-tab[aria-label='Controls']").click();
+  await expect(page.getByRole("tabpanel", { name: "Controls" })).toBeVisible();
   await page.locator(".canvas-layers-add").click();
   await page.getByRole("menuitem", { name: "Text" }).click();
   const typed = page.locator(".canvas-box li.editing");
@@ -416,7 +416,7 @@ test("saves text typed on an infinite canvas as it goes, the canvas growing with
 
   // A quarter turn exchanges the infinite canvas's sides, leaving the
   // text's own wrapping width and line count intact.
-  await page.locator(".inspector-tab[aria-label='Controls']").click();
+  await expect(page.getByRole("tabpanel", { name: "Controls" })).toBeVisible();
   const angle = page.getByRole("textbox", { name: "Rotation", exact: true });
   await angle.fill("90");
   await angle.press("Enter");

@@ -218,8 +218,7 @@ test("keeps an opacity edit over an image replaced under it, and exports what th
   await page.goto("/");
   await noteTabs(page);
   await inEditor(page, canvasPath);
-  if (!(await page.locator("#assistant").isVisible())) await page.locator("#header-assistant-toggle").click();
-  await page.locator("#inspector-tab-controls").click();
+  await controlsTab(page);
 
   const opacity = page.getByRole("textbox", { name: "Opacity" });
   await opacity.fill("100");
@@ -347,8 +346,9 @@ test("resizes from ⋮ › Canvas size…, and the editor, the file from disk an
 
 async function controlsTab(page: Page) {
   if (!(await page.locator("#assistant").isVisible())) await page.locator("#header-assistant-toggle").click();
-  await page.locator("#inspector-tab-controls").click();
-  return page.locator("#inspector-controls .canvas-layer-row");
+  const controls = page.getByRole("tabpanel", { name: "Controls" });
+  await expect(controls).toBeVisible();
+  return controls.locator(".canvas-layer-row");
 }
 
 const fileText = (root: string, canvasPath: string) => async () =>
