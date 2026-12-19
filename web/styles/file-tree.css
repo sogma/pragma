@@ -275,6 +275,25 @@
   color: var(--text-primary);
 }
 
+/* A file's type at the row's end while the pointer is on the row. In the
+   flow like the Open button, so a long name ellipsizes clear of it; its line
+   is the row's, so showing it never changes the row's height. */
+.file-tree .node-type {
+  display: none;
+  flex-shrink: 0;
+  margin-inline-start: auto;
+  padding-inline-start: 12px;
+  font-size: 0.72em;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.file-tree .node-label:hover > .node-type {
+  display: block;
+}
+
 /* The input's padding and border make up the label's 2px, so an editing
    row is exactly a row's height and fits the tree's fixed pitch. */
 .file-tree .node-label.editing {

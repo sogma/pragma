@@ -458,11 +458,9 @@ export function createTreeView(listPath: string | (() => string), options: TreeV
     if (tooltip) label.dataset.tooltip = tooltip;
     else delete label.dataset.tooltip;
     // A scope's folder wears its AGENTS.md's colours, so its icon is named the
-    // same; one of Pragma's files names the job it does.
-    const iconLabel = node.pragmaFile
-      ? pragmaFileLabel(node.pragmaFile)
-      : fileTypeLabel(icon.scope ? "scope" : typeClass);
-    const parts: HTMLElement[] = [renderTreeIcon(icon, iconLabel)];
+    // same. A file's icon is named by the type its row writes, below.
+    const scopeFolder = node.type === "directory" && icon.scope;
+    const parts: HTMLElement[] = [renderTreeIcon(icon, scopeFolder ? fileTypeLabel("scope") : undefined)];
 
     if (editing) {
       label.classList.add("editing");
@@ -493,6 +491,16 @@ export function createTreeView(listPath: string | (() => string), options: TreeV
       name.textContent = displayName(node, context.showExtensions);
       name.dataset.tooltipOverflow = "";
       parts.push(name);
+      // A file's type, at the row's end while the pointer is on it; its icon
+      // carries no tooltip saying the same. One of Pragma's files names the
+      // job it does. A folder's row has its Open button there.
+      const typeLabel = node.pragmaFile ? pragmaFileLabel(node.pragmaFile) : fileTypeLabel(typeClass);
+      if (node.type === "file" && typeLabel) {
+        const type = document.createElement("span");
+        type.className = "node-type";
+        type.textContent = typeLabel;
+        parts.push(type);
+      }
       // The sort badge is a real child element, not ::after: a
       // pseudo-element renders after every real child, so it would land
       // after the Open button.

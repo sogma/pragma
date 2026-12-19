@@ -72,10 +72,10 @@ describe("createTreeView — basic structure", () => {
 
   it("hides the extension by default and shows it when showExtensions is true", () => {
     const hidden = drawTree([FILE], "", baseCtx({ showExtensions: false }));
-    expect(hidden.querySelector(".node-label")?.textContent).toBe("note");
+    expect(hidden.querySelector(".node-name")?.textContent).toBe("note");
 
     const shown = drawTree([FILE], "", baseCtx({ showExtensions: true }));
-    expect(shown.querySelector(".node-label")?.textContent).toBe("note.md");
+    expect(shown.querySelector(".node-name")?.textContent).toBe("note.md");
   });
 
   it("keeps the extension on a file Pragma can't open, and says it can't", () => {
@@ -102,7 +102,7 @@ describe("createTreeView — basic structure", () => {
   it("draws an open directory's children after it, one step deeper", () => {
     const open = drawTree([DIR], "", baseCtx());
     const [folder, child] = open.querySelectorAll<HTMLElement>(":scope > li.tree-row");
-    expect(child.querySelector(".node-label")?.textContent).toBe("a");
+    expect(child.querySelector(".node-name")?.textContent).toBe("a");
     expect(folder.style.getPropertyValue("--depth")).toBe("0");
     expect(child.style.getPropertyValue("--depth")).toBe("1");
   });
@@ -194,12 +194,19 @@ describe("createTreeView — basic structure", () => {
     expect([...icons].map((icon) => icon.dataset.entryIcon)).toEqual(["folder", "site", "markdown"]);
   });
 
-  it("names a file's kind on its icon, and leaves a plain file's and a plain folder's without one", () => {
+  it("writes a file's type after its name, none for a plain file or a folder, and no tooltip on an icon", () => {
     const flow: SpaceTreeNode = { name: "plot.flow.html", path: "plot.flow.html", type: "file" };
     const plain: SpaceTreeNode = { name: "todo.txt", path: "todo.txt", type: "file" };
     const list = drawTree([flow, FILE, plain, DIR], "", baseCtx({ isCollapsed: () => true }));
-    const icons = list.querySelectorAll<HTMLElement>(":scope > li > .node-label > .node-icon");
-    expect([...icons].map((icon) => icon.dataset.tooltip)).toEqual(["Flow", "Note", undefined, undefined]);
+    const labels = [...list.querySelectorAll(":scope > li > .node-label")];
+    const types = labels.map((label) => label.querySelector(".node-name + .node-type")?.textContent);
+    expect(types).toEqual(["Flow", "Note", undefined, undefined]);
+    expect(labels.map((label) => label.querySelector<HTMLElement>(".node-icon")?.dataset.tooltip)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ]);
   });
 });
 
@@ -666,15 +673,15 @@ describe("createTreeView — rows kept across renders", () => {
     tree.render([{ ...readme, opensScope: true }], baseCtx());
     expect(tree.element.querySelector(":scope > li")).toBe(row);
     expect(row?.classList.contains("scope")).toBe(true);
-    expect(row?.querySelector<HTMLElement>(".node-icon")?.dataset.tooltip).toBe("Pragma scope");
+    expect(row?.querySelector(".node-type")?.textContent).toBe("Pragma scope");
   });
 
-  it("names the job one of Pragma's files does in its icon's tooltip", () => {
+  it("names the job one of Pragma's files does after its name", () => {
     const tree = createTreeView("");
     tree.render([{ name: "_structure.json", path: "_structure.json", type: "file", pragmaFile: "order" }], baseCtx());
     const icon = tree.element.querySelector<HTMLElement>(":scope > li .node-icon");
     expect(icon?.dataset.entryIcon).toBe("pragma-file");
-    expect(icon?.dataset.tooltip).toBe("Pragma order");
+    expect(tree.element.querySelector(":scope > li .node-type")?.textContent).toBe("Pragma order");
   });
 
   it("marks a folder as its scope's once its README opens one, on the same row", () => {
