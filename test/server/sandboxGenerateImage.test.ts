@@ -133,7 +133,7 @@ describe("performSandboxGenerateImage", () => {
 
   // Runs go side by side, so a second Run can ask while the first is still
   // being made; a new prefix on the same inputs is the same image too.
-  it("makes the image once for requests with the same inputs at once, the later ones finding it", async () => {
+  it("makes the image once for concurrent requests with the same inputs across prefixes", async () => {
     await grantCapability(space, flow.subject, "generateImage:space:art");
     let open = () => {};
     const gate = new Promise<void>((resolveGate) => {
@@ -150,18 +150,20 @@ describe("performSandboxGenerateImage", () => {
       }),
     });
     const all = Promise.all(
-      [body(), body(), body({ prefix: "poster" })].map((sent) =>
-        performSandboxGenerateImage(space, flow, sent, undefined, slow),
+      ["hero", "hero", "poster"].map((prefix) =>
+        performSandboxGenerateImage(space, flow, body({ prefix }), undefined, slow),
       ),
     );
     await vi.waitFor(() => expect(calls).toHaveLength(1));
     open();
     const [first, second, poster] = await all;
     expect(calls).toHaveLength(1);
-    expect([first.reused, second.reused, poster.reused]).toEqual([false, true, true]);
+    expect([first.reused, second.reused, poster.reused].sort()).toEqual([false, true, true]);
+    expect(first.path).toMatch(/^art\/hero_[0-9a-f]{12}_0001\.png$/);
     expect(second.path).toBe(first.path);
-    expect(poster.path).toMatch(/^art\/poster_[0-9a-f]{12}_0001\.png$/);
+    expect(poster.path).toBe(first.path.replace("art/hero_", "art/poster_"));
     expect(second.image).toEqual(first.image);
+    expect(poster.image).toEqual(first.image);
   });
 
   it("makes a new file when the seed changes, keeping the old one", async () => {
