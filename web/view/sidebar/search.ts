@@ -71,7 +71,7 @@ export function highlightedSnippet(text: string, needle: string): DocumentFragme
   return fragment;
 }
 
-export function createSearchView(deps: SearchViewDeps): SidebarView {
+export function createSearchView(deps: SearchViewDeps): SidebarView & { noteSpaceChanged(): void } {
   const panel = el("section", "sidebar-panel search-panel");
   panel.hidden = true;
   const input = el("input", "form-input search-input");
@@ -281,6 +281,9 @@ export function createSearchView(deps: SearchViewDeps): SidebarView {
     label: "Search",
     icon: ICON,
     panel,
+    noteSpaceChanged() {
+      if (!panel.hidden && input.value.trim()) void run();
+    },
     onShow: () => {
       input.focus();
       if (input.value.trim()) void run();

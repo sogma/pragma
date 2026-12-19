@@ -29,6 +29,7 @@ import { namedEntryPath, PathAccessError, resolveHeldPath } from "./rootedFiles.
 import { readSizeTree } from "./sizePresets.ts";
 import { changeEntryListFile } from "./spaceFiles.ts";
 import { buildTree, spaceListing } from "./tree.ts";
+import { withoutContentView } from "./workArea/contentView.ts";
 
 /** A folder the list can't take as asked, in the user's words. */
 export class PresetRefusal extends Error {}
@@ -55,6 +56,11 @@ const listed = new Map<string, { stamp: string; folders: PresetFolder[] }>();
 /** The folders the space lists, kind by kind; none while the file doesn't
  * read. */
 export function listedPresetFolders(spaceRoot: string): PresetFolder[] {
+  // A staged declaration cannot hide documents from search or activate templates.
+  return withoutContentView(() => keptPresetFolders(spaceRoot));
+}
+
+function keptPresetFolders(spaceRoot: string): PresetFolder[] {
   const stats = contentFiles.statSync(namedEntryPath(spaceRoot, PRESETS_FILENAME), { throwIfNoEntry: false });
   const stamp = stats ? `${stats.mtimeMs}:${stats.size}` : "";
   const held = listed.get(spaceRoot);

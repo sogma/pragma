@@ -5,13 +5,17 @@
 // holding a connection open: an ask is one small read, through any proxy.
 import { fetchSpaceChanges } from "../core/apiClient.ts";
 import * as spaceTree from "../core/spaceTree.ts";
+import { Emitter } from "../lib/emitter.ts";
 
 const ASK_EVERY_MS = 3000;
 
 export interface SpaceChanges {
+  readonly sandbox: Pick<Emitter<string | undefined>, "subscribe">;
   /** Calls `onChanged` whenever the space's version moves past the one its
    * tree was last read at. Returns the way to stop following. */
   followSpace(onChanged: () => void): () => void;
+  /** A failed tree read leaves the same version eligible on the next poll. */
+  retrySpace(onChanged: () => void): void;
   /** The same for library `id`, against the version `readAt` names: the one
    * the follower's own copy of the library was read at. */
   followLibrary(id: string, readAt: () => string | undefined, onChanged: () => void): () => void;
@@ -39,8 +43,7 @@ export interface SpaceChangesDeps {
 interface Follower {
   readAt: () => string | undefined;
   onChanged: () => void;
-  // Told once per copy and version: a refresh still reading, or one that
-  // failed, is not asked for again until either side moves.
+  // Only one notification per copy and version while a refresh is in flight.
   told?: string;
 }
 
@@ -54,6 +57,7 @@ function tell(follower: Follower, version: string | undefined): void {
 }
 
 export function createSpaceChanges(deps: SpaceChangesDeps): SpaceChanges {
+  const sandbox = new Emitter<string | undefined>(undefined);
   const space = new Set<Follower>();
   const libraries = new Map<string, Set<Follower>>();
   const files = new Set<FileFollower>();
@@ -78,6 +82,7 @@ export function createSpaceChanges(deps: SpaceChangesDeps): SpaceChanges {
     const asked = new Map([...files].map((follower) => [follower, follower.paths()] as const));
     try {
       const versions = await deps.fetch(library, [...new Set([...asked.values()].flat())], skills.size > 0);
+      if (versions.sandbox !== sandbox.get()) sandbox.set(versions.sandbox);
       for (const follower of space) tell(follower, versions.space);
       for (const follower of skills) tell(follower, versions.skills);
       if (library !== undefined) for (const follower of libraries.get(library) ?? []) tell(follower, versions.library);
@@ -123,10 +128,15 @@ export function createSpaceChanges(deps: SpaceChangesDeps): SpaceChanges {
   // What changed while the window was away shows as it comes back.
   const askNow = () => void ask();
   window.addEventListener("focus", askNow);
+  window.addEventListener("online", askNow);
   document.addEventListener("visibilitychange", askNow);
 
   return {
+    sandbox,
     followSpace: (onChanged) => follow(space, { readAt: deps.treeChanges, onChanged }, () => undefined),
+    retrySpace(onChanged) {
+      for (const follower of space) if (follower.onChanged === onChanged) follower.told = undefined;
+    },
     followLibrary(id, readAt, onChanged) {
       const followers = libraries.get(id) ?? new Set<Follower>();
       libraries.set(id, followers);

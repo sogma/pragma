@@ -43,6 +43,7 @@ import { mountUpdateRoutes } from "./routes/updates.ts";
 import type { ServedSpace } from "./servedSpace.ts";
 import { createDiskThumbnailStore } from "./thumbnailStore.ts";
 import { createDiskWaveformStore } from "./waveformStore.ts";
+import { createEditorSandbox } from "./workArea/editorSandbox.ts";
 import { nameWrites } from "./writtenPaths.ts";
 
 export type { RouteContext, RouteOptions, SpaceSwitcher } from "./routes/shared.ts";
@@ -87,8 +88,11 @@ export function createSpaceApiRoutes(
   app.notFound((c) => c.body(null, 404));
   app.onError(answerError);
   app.use(nameWrites);
+  const editorSandbox = options.ownMachine && options.editorSandbox ? createEditorSandbox(spaceRoot) : undefined;
+  if (editorSandbox) app.use(editorSandbox.read);
   const context: RouteContext = {
     spaceRoot,
+    editorSandbox,
     spaceSwitcher,
     agentEndpoint: options.agentEndpoint,
     ownMachine: options.ownMachine,

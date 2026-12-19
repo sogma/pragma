@@ -438,7 +438,7 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
   // agent) re-reads the tree the way the refresh button does, and so does a
   // write this window made in the space, at once: unless a read started since
   // will list it, as one does after the tree's own actions. One at a time.
-  const refreshOnce = oneAtATime(refresh);
+  const refreshOnce = oneAtATime(() => refresh().catch(() => spaceChanges.retrySpace(refreshOnce)));
   spaceChanges.followSpace(refreshOnce);
   onWritten((paths, through) => {
     const inTree = (path: string) => !isLibraryPath(path) && !isSpaceSkillAddress(path);

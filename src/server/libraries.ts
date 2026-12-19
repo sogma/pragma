@@ -10,6 +10,7 @@ import { LIBRARIES_FILENAME, libraryDeclarations, serializeLibrariesFile } from 
 import { isLibraryId } from "../protocol/rootedPath.ts";
 import { type EntryListFileKind, readEntryListFile } from "./entryListFile.ts";
 import { namedEntryPath } from "./entryOnDisk.ts";
+import { withoutContentView } from "./workArea/contentView.ts";
 
 export const LIBRARIES_FILE: EntryListFileKind = {
   name: LIBRARIES_FILENAME,
@@ -22,7 +23,8 @@ export const LIBRARIES_FILE: EntryListFileKind = {
 /** The space's `_libraries.json`, or why it declares nothing when it exists
  * but doesn't read. Missing declares nothing. */
 export function readLibrariesFile(spaceRoot: string): { file: Record<string, unknown> | undefined; problem?: string } {
-  return readEntryListFile(spaceRoot, LIBRARIES_FILE);
+  // Staged declarations cannot activate a host library or change its access.
+  return withoutContentView(() => readEntryListFile(spaceRoot, LIBRARIES_FILE));
 }
 
 /** Where this host keeps each of the space's libraries, by id: none at all

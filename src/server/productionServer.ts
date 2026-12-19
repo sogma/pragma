@@ -8,6 +8,7 @@ import type { ServedSpace } from "./servedSpace.ts";
 import { serveStaticFile } from "./staticFiles.ts";
 
 export interface ProductionServerOptions {
+  editorSandbox?: boolean;
   port: number;
   served: ServedSpace;
   staticRoot: string;
@@ -41,7 +42,7 @@ export function createProductionServer(options: ProductionServerOptions): Produc
   // Off unless the target says otherwise: only one on the user's own
   // machine opts in. See RouteContext.ownMachine.
   const ownMachine = options.ownMachine ?? false;
-  const routes = spaceRoutes(served, { agentEndpoint, ownMachine });
+  const routes = spaceRoutes(served, { agentEndpoint, ownMachine, editorSandbox: options.editorSandbox });
 
   const server = createServer((req, res) => {
     // Any Host but a loopback name or the external URL's is refused, before

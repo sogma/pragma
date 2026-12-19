@@ -175,6 +175,8 @@ export interface SpaceListResponse {
 // GET /api/space/skills would.
 export interface SpaceChangesResponse {
   space: string;
+  /** The host-selected sandbox ID, absent in the kept view. */
+  sandbox?: string;
   library?: string;
   files?: Record<string, string | null>;
   skills?: string;

@@ -4,6 +4,7 @@
 // the first search after a launch reads each PDF again.
 import { contentFiles } from "./contentFiles.ts";
 import { pdfTextReader } from "./pdfText.ts";
+import { type ContentView, currentContentView } from "./workArea/contentView.ts";
 
 // So one huge PDF can't hold a search up or fill the host's memory.
 const MAX_CHARS = 1_000_000;
@@ -15,7 +16,8 @@ interface Kept {
   pages: Promise<string[]>;
 }
 
-const kept = new Map<string, Kept>();
+const diskPages = new Map<string, Kept>();
+const views = new WeakMap<ContentView, Map<string, Kept>>();
 let running = 0;
 const waiting: (() => void)[] = [];
 
@@ -44,6 +46,9 @@ async function readPages(filePath: string): Promise<string[]> {
  * password included: it waits for the file to change before it is read
  * again. A read that timed out is tried again by the next search. */
 export async function pdfPages(filePath: string): Promise<string[]> {
+  const view = currentContentView();
+  const kept = view ? (views.get(view) ?? new Map<string, Kept>()) : diskPages;
+  if (view) views.set(view, kept);
   const stats = await contentFiles.lstat(filePath).catch(() => undefined);
   if (!stats?.isFile()) {
     kept.delete(filePath);

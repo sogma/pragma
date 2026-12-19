@@ -7,6 +7,7 @@ import {
   fetchLibraryFolder,
   fetchLibraryTree,
   fetchSiteSettings,
+  fetchSpacePaths,
   fetchTree,
   postChat,
   postCreateEntry,
@@ -88,6 +89,13 @@ describe("fetchTree", () => {
   it("throws with the status code when the response isn't ok", async () => {
     fetchMock.mockResolvedValue(new Response("", { status: 500 }));
     await expect(fetchTree()).rejects.toThrow("Failed to load space tree: 500");
+  });
+
+  it("keeps the paths response's own change version alongside its names and scopes", async () => {
+    const paths = { files: ["a.md"], folders: [], scopes: [] };
+    fetchMock.mockResolvedValue(Response.json(paths, { headers: { "X-Pragma-Changes": "1.5" } }));
+    expect(await fetchSpacePaths()).toEqual({ ...paths, changes: "1.5" });
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/space/paths");
   });
 });
 

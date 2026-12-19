@@ -13,6 +13,7 @@ import { THUMBNAIL_MAX_EDGE } from "../protocol/types.ts";
 import { bytesReader } from "./headerReader.ts";
 import { rasterTypeOf, readImageDimensions } from "./imageHeader.ts";
 import { writeFileAtomic } from "./spaceFiles.ts";
+import { contentViewVersion } from "./workArea/contentView.ts";
 
 export interface ThumbnailKey {
   /** The root's own directory, absolute. */
@@ -70,6 +71,8 @@ export type ThumbnailStore = DerivedStore<ThumbnailFacts>;
  * a thumbnail rendered from bytes that changed since is refused rather than
  * filed under the new version. */
 export function fileVersion(stats: Pick<Stats, "mtimeMs" | "size">): string {
+  const hash = contentViewVersion(stats);
+  if (hash && /^[a-f0-9]{64}$/.test(hash)) return `1${BigInt(`0x${hash}`)}-${stats.size}`;
   return `${Math.trunc(stats.mtimeMs)}-${stats.size}`;
 }
 

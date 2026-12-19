@@ -79,6 +79,8 @@ let readAt: string | undefined;
 // with, landed or still going.
 let listedThrough: number | undefined;
 let startedThrough = 0;
+let readsStarted = 0;
+let lastInstalled = 0;
 
 export function getTree(): SpaceTreeNode[] {
   return currentTree;
@@ -193,21 +195,35 @@ export function onLibraryTreeLoaded(listener: () => void): () => void {
 // A read started before a write never counts that write as listed, even
 // landing after a newer read.
 export async function refresh(): Promise<SpaceTreeNode[]> {
+  const request = ++readsStarted;
   const through = writesNotified();
   startedThrough = Math.max(startedThrough, through);
-  // The presets come with the tree, so what they hold and what offers the
-  // space's content always agree. One that won't load keeps the last read.
-  const [read, paths, listed] = await Promise.all([
-    fetchTree(),
-    fetchSpacePaths(),
-    fetchSpacePresets().catch(() => undefined),
-  ]);
-  currentTree = read.tree;
-  readAt = read.changes;
-  currentPaths = paths;
-  listedThrough = through;
-  if (listed) setPresets(listed);
-  return currentTree;
+  // A change between requests can leave link resolution one version behind
+  // the visible tree indefinitely. Retry the pair once before the next poll.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const [read, paths, listed] = await Promise.all([
+      fetchTree(),
+      fetchSpacePaths(),
+      fetchSpacePresets().catch(() => undefined),
+    ]);
+    if (request < lastInstalled) return currentTree;
+    if (read.changes !== undefined && paths.changes !== undefined && read.changes !== paths.changes) continue;
+    lastInstalled = request;
+    currentTree = read.tree;
+    readAt = read.changes;
+    currentPaths = paths;
+    listedThrough = through;
+    if (listed) setPresets(listed);
+    return currentTree;
+  }
+  if (request === readsStarted) startedThrough = listedThrough ?? 0;
+  // A failed first listing would stop tab restoration. An empty stamp asks
+  // the next poll to refresh while the missing listing confirms no deletions.
+  if (!currentPaths && readAt === undefined) {
+    readAt = "";
+    return currentTree;
+  }
+  throw new Error("The space changed while loading the tree. Try refreshing again.");
 }
 
 /** Whether a read of the space has started since the window's writes

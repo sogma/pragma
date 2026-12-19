@@ -40,6 +40,7 @@ import { tagsOf } from "../protocol/tags.ts";
 import { type ClassFile, isClassFile, isMarkdownFile, type MetadataEntry } from "../protocol/types.ts";
 import { contentFiles } from "./contentFiles.ts";
 import { type SpaceWalk, walkSpace } from "./spaceWalk.ts";
+import { type ContentView, currentContentView } from "./workArea/contentView.ts";
 
 /** A note's frontmatter and its display title, the plain text of a leading
  * heading (docs/protocol.md's Display titles section). The title is
@@ -622,11 +623,18 @@ export function createDocumentIndex(snapshot?: IndexSnapshot): MemoryDocumentInd
 }
 
 let installed: DocumentIndex | undefined;
+const views = new WeakMap<ContentView, DocumentIndex>();
 
 /** The process's one index, made the first time anything asks for it. The
  * space and every library share it, so a space switched back to is still
  * indexed and a library's facts serve every space. */
 export function documentIndex(): DocumentIndex {
+  const view = currentContentView();
+  if (view) {
+    const index = views.get(view) ?? createDocumentIndex();
+    views.set(view, index);
+    return index;
+  }
   installed ??= createDocumentIndex();
   return installed;
 }

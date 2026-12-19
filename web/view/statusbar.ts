@@ -5,7 +5,7 @@
 // save overrides it.
 //
 // One bar at a time also holds the app's own indicators, which belong to no
-// file: a write that hasn't reached disk, and a model request in flight.
+// file and follow the window across editor groups.
 import { isSkillAddress, parseSkillAddress, skillFolderPath } from "../../src/protocol/agentsAddress.ts";
 import {
   basenameOf,
@@ -40,9 +40,9 @@ export interface AppIndicatorsDeps {
   reviewConflicts(): void;
 }
 
-/** The save warning and the model activity glyph: one of each for the app,
- * in whichever bar holds them. */
 export interface AppIndicators {
+  readonly sandbox: HTMLElement;
+  renderSandbox(id: string | undefined): void;
   /** Lit by the Console's model calls, which write its tooltip too. */
   readonly activity: HTMLElement;
   readonly save: HTMLButtonElement;
@@ -107,6 +107,15 @@ function element<K extends keyof HTMLElementTagNameMap>(tag: K, className: strin
 }
 
 export function createAppIndicators(deps: AppIndicatorsDeps): AppIndicators {
+  const sandbox = element("span", "editor-statusbar-sandbox");
+  sandbox.hidden = true;
+
+  function renderSandbox(id: string | undefined): void {
+    const valid = id && /^[a-z0-9][a-z0-9_-]*$/.test(id);
+    sandbox.textContent = valid ? `Sandbox · ${id}` : "";
+    sandbox.hidden = !valid;
+  }
+
   const activity = element("div", "editor-statusbar-activity");
   activity.hidden = true;
   activity.setAttribute("aria-hidden", "true");
@@ -153,7 +162,7 @@ export function createAppIndicators(deps: AppIndicatorsDeps): AppIndicators {
 
   save.addEventListener("click", () => (conflictsHeld ? deps.reviewConflicts() : deps.retrySaves()));
 
-  return { activity, save, renderSave, failing };
+  return { sandbox, renderSandbox, activity, save, renderSave, failing };
 }
 
 // The notices a bar can show about its file, most severe first, each named
@@ -517,7 +526,7 @@ export function createStatusbar(deps: StatusbarDeps, indicators: AppIndicators):
       // Either side of the file's notices, moved only from another bar: a
       // move takes keyboard focus off the save warning.
       if (hold && indicators.save.parentElement !== elements.root) {
-        elements.notices[0].button.before(indicators.activity);
+        elements.notices[0].button.before(indicators.sandbox, indicators.activity);
         elements.notices[elements.notices.length - 1].button.after(indicators.save);
       }
       applyVisibility();

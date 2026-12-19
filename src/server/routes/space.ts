@@ -64,7 +64,7 @@ import { columnIdOf } from "../../protocol/columnId.ts";
 import { parseFlowFile } from "../../protocol/flowFile.ts";
 import { parseSortChoice } from "../../protocol/folderSort.ts";
 import { isHiddenPath } from "../../protocol/relativeReference.ts";
-import { formatRootedPath } from "../../protocol/rootedPath.ts";
+import { formatRootedPath, isLibraryPath } from "../../protocol/rootedPath.ts";
 import { parseTableFile } from "../../protocol/tableFile.ts";
 import {
   audioMediaTypeForPath,
@@ -122,6 +122,9 @@ import { forgetSpaceStorage } from "../spaceStorage.ts";
 import { fileVersion } from "../thumbnailStore.ts";
 import { buildTree, listRootPaths, spaceListing } from "../tree.ts";
 import { userSkillsFolder } from "../userSkills.ts";
+import { withoutContentView } from "../workArea/contentView.ts";
+import { editorSelection, writeKeptEntries } from "../workArea/editorSandbox.ts";
+import { WorkAreaError } from "../workArea/spaceFS.ts";
 import type { Incoming, RouteContext } from "./shared.ts";
 import { skillsShownVersion } from "./skills.ts";
 
@@ -130,7 +133,11 @@ const MAX_UI_SEARCH_MATCHES = 1000;
 // Null tells the client the file is gone, and it empties the file's tabs. A
 // file whose root is missing (a library's drive unmounted), or that can't be
 // read, is left out instead: nothing is known about it.
-async function fileRevisions(spaceRoot: string, paths: readonly string[]): Promise<Record<string, string | null>> {
+async function fileRevisions(
+  spaceRoot: string,
+  paths: readonly string[],
+  view: ReturnType<typeof editorSelection>,
+): Promise<Record<string, string | null>> {
   const revisions: Record<string, string | null> = {};
   await Promise.all(
     paths.map(async (input) => {
@@ -142,10 +149,19 @@ async function fileRevisions(spaceRoot: string, paths: readonly string[]): Promi
           revisions[input] = null;
           return;
         }
-        const { filePath, rootDir } = isSkillAddress(input)
+        const resolved = isSkillAddress(input)
           ? { filePath: skillFilePath(spaceRoot, input), rootDir: user ? (userSkillsFolder() ?? "") : spaceRoot }
-          : resolveRootedPath(spaceRoot, input, "read");
-        const revision = await currentRevision(filePath);
+          : isLibraryPath(input)
+            ? withoutContentView(() => resolveRootedPath(spaceRoot, input, "read"))
+            : resolveRootedPath(spaceRoot, input, "read");
+        const { filePath, rootDir } = resolved;
+        const pending =
+          "rooted" in resolved && resolved.rooted.root === "space" ? view?.revision(resolved.rooted.path) : undefined;
+        if (pending !== undefined) {
+          revisions[input] = pending;
+          return;
+        }
+        const revision = await withoutContentView(() => currentRevision(filePath));
         if (revision !== undefined) revisions[input] = revision;
         else if (contentFiles.exists(rootDir)) revisions[input] = null;
         // A followed file past every text this server last knew of it was
@@ -161,7 +177,7 @@ async function fileRevisions(spaceRoot: string, paths: readonly string[]): Promi
 
 export function mountSpaceRoutes(
   app: Hono,
-  { spaceRoot, spaceSwitcher, ownMachine, thumbnails, waveforms, changes }: RouteContext,
+  { spaceRoot, spaceSwitcher, ownMachine, thumbnails, waveforms, changes, editorSandbox }: RouteContext,
 ): void {
   // A target serving other devices serves one space (docs/architecture.md's
   // Runtime and hosting section), so the rest of the registry is unknown to
@@ -300,15 +316,21 @@ export function mountSpaceRoutes(
     if (!knownSpace(config, body.id)) return c.text("Not a known space", 400);
     if (body.id === findSpaceId(config, spaceRoot)) return c.text("Cannot forget the current space", 400);
 
-    const spaces = { ...config.spaces };
-    delete spaces[body.id];
-    saveGlobalConfig({
-      ...config,
-      spaces,
-      recentSpaceIds: (config.recentSpaceIds ?? []).filter((entry) => entry !== body.id),
-      ...(config.apiTokens && { apiTokens: config.apiTokens.filter((token) => token.spaceId !== body.id) }),
+    await forgetSpaceStorage(body.id, () => {
+      const latest = loadGlobalConfig();
+      const space = knownSpace(latest, body.id);
+      if (!space || space.path !== config.spaces?.[body.id]?.path || body.id === findSpaceId(latest, spaceRoot)) {
+        throw new WorkAreaError("conflict", "The space registration changed");
+      }
+      const spaces = { ...latest.spaces };
+      delete spaces[body.id];
+      saveGlobalConfig({
+        ...latest,
+        spaces,
+        recentSpaceIds: (latest.recentSpaceIds ?? []).filter((entry) => entry !== body.id),
+        ...(latest.apiTokens && { apiTokens: latest.apiTokens.filter((token) => token.spaceId !== body.id) }),
+      });
     });
-    await forgetSpaceStorage(body.id);
     return c.body(null, 204);
   });
 
@@ -329,13 +351,15 @@ export function mountSpaceRoutes(
   // gallery's alone: the tree follows it once Set as default makes it the
   // folder's own.
   app.all("/api/space/tree", async (c) => {
-    c.header(CHANGES_HEADER, changes.version(spaceRoot));
+    const version = changes.version(spaceRoot);
+    c.header(CHANGES_HEADER, editorSelection(c)?.stamp(version) ?? version);
     return c.json(await buildTree(spaceRoot, spaceRoot, "space", spaceListing()));
   });
 
   app.all("/api/space/paths", async (c) => {
     if (c.req.method !== "GET") return c.body(null, 405);
-    c.header(CHANGES_HEADER, changes.version(spaceRoot));
+    const version = changes.version(spaceRoot);
+    c.header(CHANGES_HEADER, editorSelection(c)?.stamp(version) ?? version);
     return c.json<RootPathsResponse>(await listRootPaths(spaceRoot));
   });
 
@@ -447,7 +471,9 @@ export function mountSpaceRoutes(
   app.all("/api/space/changes", async (c) => {
     if (c.req.method !== "GET") return c.body(null, 405);
 
-    const response: SpaceChangesResponse = { space: changes.version(spaceRoot) };
+    const view = editorSelection(c);
+    const version = changes.version(spaceRoot);
+    const response: SpaceChangesResponse = { space: view?.stamp(version) ?? version, sandbox: view?.sandbox };
     const id = c.req.query("library");
     if (id !== undefined) {
       const library = readLibraries(spaceRoot).find((entry) => entry.id === id);
@@ -455,7 +481,7 @@ export function mountSpaceRoutes(
       response.library = changes.version(library.path);
     }
     const files = c.req.queries("file");
-    if (files) response.files = await fileRevisions(spaceRoot, files);
+    if (files) response.files = await fileRevisions(spaceRoot, files, view);
     if (c.req.query("skills") !== undefined) response.skills = await skillsShownVersion(spaceRoot);
     return c.json(response);
   });
@@ -816,7 +842,11 @@ export function mountSpaceRoutes(
     const resolved = resolveRootedPath(spaceRoot, body.path, "write");
     if (!isSpaceTarget(resolved)) return c.text("path must be a Table in the space", 400);
     const tablePath = formatWithinRoot(resolved, resolved.filePath);
-    const flows = await changeColumnIdInFlows(spaceRoot, tablePath, body.from, body.to, body.apply === true);
+    const { from, to } = body;
+    const flows =
+      body.apply === true
+        ? await writeKeptEntries(editorSandbox, [""], () => changeColumnIdInFlows(spaceRoot, tablePath, from, to, true))
+        : await changeColumnIdInFlows(spaceRoot, tablePath, from, to, false);
     return c.json<TableColumnIdResponse>({ flows });
   });
 

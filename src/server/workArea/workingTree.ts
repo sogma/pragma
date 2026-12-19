@@ -30,7 +30,7 @@ function key(path: string): string {
   return path.split("/").map(entryNameKey).join("/");
 }
 
-function overlaps(left: string, right: string) {
+export function overlaps(left: string, right: string) {
   return isWithinAddress(key(left), key(right)) || isWithinAddress(key(right), key(left));
 }
 
@@ -77,6 +77,22 @@ export function emptyTree(spaceId: string, sandboxIds: readonly string[] = []) {
 }
 
 export type TreeState = ReturnType<typeof emptyTree>;
+
+// A manual edit can replace only an existing pending file. Its base and
+// dependencies belong to the original operation even after several saves.
+export function savePending(tree: TreeState, state: Pending, path: string, expected: string, content: Content) {
+  const prior = state.changes.get(path);
+  const before = prior?.after;
+  check(prior && before?.kind === "file" && before.revision === expected, "conflict", "The pending file changed");
+  const after = snapshotFiles(tree.bytes).file(path, content, tree.sequence + 1, before.sources);
+  const change: EntryChange = { path, base: prior.base, before, after, needs: prior.needs };
+  const operation: Operation = { actor: "user", operationId: randomUUID(), changes: [change] };
+  state.changes.set(path, change);
+  state.operations.push(operation);
+  state.version = ++tree.sequence;
+  tree.versions.set(state.set.sandboxId, state.version);
+  return { operation, after };
+}
 
 export function createWorkingTree(initial: ReadonlyMap<string, Content | null>, tree: TreeState): StagingBackend {
   const { spaceId, threads, pending, versions } = tree;
@@ -284,7 +300,10 @@ export function createWorkingTree(initial: ReadonlyMap<string, Content | null>, 
     async save(sandboxId, input, expected, content) {
       const path = address(input, true);
       const state = owner(sandboxId, path);
-      if (state) return commit(state, { actor: "user" }, [{ kind: "replace", path, expected, content }]);
+      if (state) {
+        const { operation } = savePending(tree, state, path, expected, content);
+        return { operationId: operation.operationId, version: state.version, paths: [path] };
+      }
       const entry = kept.get(path);
       check(entry?.kind === "file" && entry.revision === expected, "conflict", "The kept file changed");
       kept = new Map(kept).set(path, files.file(path, content, tree.sequence + 1));

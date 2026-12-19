@@ -169,10 +169,15 @@ function verifySteps(steps: readonly KeepStep[], changes: ReadonlyMap<string, En
   }
 }
 
-export function readJournal(spaceId: string, rootId: string, sandboxIds: readonly string[], records: unknown[]) {
+export function readJournal(
+  spaceId: string,
+  rootId: string | undefined,
+  sandboxIds: readonly string[],
+  records: unknown[],
+) {
   const tree = emptyTree(spaceId, sandboxIds);
   const closed = new Set<string>();
-  const recovery: { sandboxId: string; file: SpaceEntry }[] = [];
+  const recovery: { sandboxId: string; threadId: string; file: SpaceEntry }[] = [];
   let intent: Intent | undefined;
   let chain = "";
   let position = 0;
@@ -185,6 +190,7 @@ export function readJournal(spaceId: string, rootId: string, sandboxIds: readonl
     chain = stored;
     const { set, previous, sequence, event } = data;
     valid(sequence === ++position && set.spaceId === spaceId && !closed.has(set.setId));
+    rootId ??= data.rootId;
     check(rootId === data.rootId, "conflict", "The registered space root changed");
     const { threadId, sandboxId, setId } = set;
     assertSandboxId(sandboxId);
@@ -240,7 +246,7 @@ export function readJournal(spaceId: string, rootId: string, sandboxIds: readonl
           valid(expected.length === event.recovery.length);
           for (const [i, file] of event.recovery.entries()) {
             valid(file.path === expected[i].path && file.revision === expected[i].revision);
-            recovery.push({ sandboxId, file });
+            recovery.push({ sandboxId, threadId, file });
           }
         }
         closed.add(setId);

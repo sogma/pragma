@@ -469,10 +469,12 @@ export async function fetchTree(): Promise<{ tree: SpaceTreeNode[]; changes: str
   };
 }
 
-/** Every file and folder the space holds, and its scopes: what a written
- * path is read against. */
-export async function fetchSpacePaths(): Promise<RootPathsResponse> {
-  return request<RootPathsResponse>("/api/space/paths", { fallback: "Failed to list the space" });
+/** A listing can arrive from a different version than the tree read beside it. */
+export async function fetchSpacePaths(): Promise<RootPathsResponse & { changes?: string }> {
+  const response = await apiFetch("/api/space/paths", { fallback: "Failed to list the space" });
+  const paths = (await response.json()) as RootPathsResponse;
+  const changes = response.headers.get(CHANGES_HEADER);
+  return changes === null ? paths : { ...paths, changes };
 }
 
 /** The same for one library. */

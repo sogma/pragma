@@ -26,10 +26,11 @@ import { contentFiles } from "../contentFiles.ts";
 import { formatWithinRoot, isSpaceTarget, resolveRootedPath } from "../rootedFiles.ts";
 import { trashedSkill } from "../skills.ts";
 import { deleteFromTrash, emptyTrash, listTrash, moveFromTrash, revisionOf, trashEntryPath } from "../spaceFiles.ts";
+import { writeKeptEntries } from "../workArea/editorSandbox.ts";
 import { answerPixelFormat, answerVideoFormat, lockFor, serveRawFile } from "./file.ts";
 import type { RouteContext } from "./shared.ts";
 
-export function mountTrashRoutes(app: Hono, { spaceRoot }: RouteContext): void {
+export function mountTrashRoutes(app: Hono, { spaceRoot, editorSandbox }: RouteContext): void {
   // Install-global, not per space: it decides what happens to the host's
   // files, so every browser on the host offers the same.
   app.all("/api/trash-settings", async (c) => {
@@ -146,7 +147,9 @@ export function mountTrashRoutes(app: Hono, { spaceRoot }: RouteContext): void {
     if (typeof body.dir !== "string") return c.text("dir must be a folder of the space", 400);
     const destination = resolveRootedPath(spaceRoot, body.dir, "write");
     if (!isSpaceTarget(destination)) return c.text("The trash moves only into the space", 400);
-    const landed = await moveFromTrash(spaceRoot, body.name, destination.filePath);
+    const landed = await writeKeptEntries(editorSandbox, [destination.rooted.path], () =>
+      moveFromTrash(spaceRoot, body.name, destination.filePath),
+    );
     return c.json<MoveFromTrashResponse>({ path: formatWithinRoot(destination, landed) });
   });
 

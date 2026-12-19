@@ -18,10 +18,10 @@ const webRoot = path.join(PACKAGE_ROOT, "web");
 //
 // Not `use("/api", ...)`: connect strips the mount prefix from `req.url`, and
 // the route lookup is keyed by the full "/api/..." pathname.
-export function spaceApiPlugin(served: ServedSpace, agentEndpoint?: AgentEndpoint): Plugin {
+export function spaceApiPlugin(served: ServedSpace, agentEndpoint?: AgentEndpoint, editorSandbox?: boolean): Plugin {
   // Dev runs on the user's own machine, as Electron does (see
   // RouteContext.ownMachine, routes/shared.ts).
-  const routes = spaceRoutes(served, { agentEndpoint, ownMachine: true });
+  const routes = spaceRoutes(served, { agentEndpoint, ownMachine: true, editorSandbox });
 
   return {
     name: "pragma-space-api",
@@ -45,6 +45,7 @@ export function spaceApiPlugin(served: ServedSpace, agentEndpoint?: AgentEndpoin
 }
 
 export interface EditorServerOptions {
+  editorSandbox?: boolean;
   agentEndpoint?: AgentEndpoint;
   port: number;
 }
@@ -52,7 +53,7 @@ export interface EditorServerOptions {
 export async function createEditorServer(served: ServedSpace, options: EditorServerOptions): Promise<ViteDevServer> {
   return createViteServer({
     root: webRoot,
-    plugins: [spaceApiPlugin(served, options.agentEndpoint)],
+    plugins: [spaceApiPlugin(served, options.agentEndpoint, options.editorSandbox)],
     // `strictPort` rather than Vite's fallback to the next free port: a stale
     // server still holding the port would silently push a new one to the
     // next, and the URL would drift out from under the tab checking it. A

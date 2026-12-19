@@ -96,6 +96,9 @@ import {
 } from "../thumbnailStore.ts";
 import { type ClipHeader, readClipHeader, UnreadableVideoFormat } from "../videoFormat.ts";
 import type { WaveformFacts } from "../waveformStore.ts";
+import { withoutContentView } from "../workArea/contentView.ts";
+import { editorSelection, writeKeptEntries } from "../workArea/editorSandbox.ts";
+import { WorkAreaError } from "../workArea/spaceFS.ts";
 import type { RouteContext } from "./shared.ts";
 
 const NO_CLIP_DETAILS: ClipDetails = {
@@ -256,7 +259,10 @@ export async function audioFormatOf(filePath: string): Promise<AudioFormatRespon
   );
 }
 
-export function mountFileRoutes(app: Hono, { spaceRoot, thumbnails, waveforms, canvasPictures }: RouteContext): void {
+export function mountFileRoutes(
+  app: Hono,
+  { spaceRoot, thumbnails, waveforms, canvasPictures, editorSandbox }: RouteContext,
+): void {
   // Binary counterpart to /api/file, read-only, and never decoded as utf8 —
   // a text decode corrupts an image's, a video's or a PDF's bytes. The media
   // panes and reading view's inline embeds point their src here, and a LUT's
@@ -607,6 +613,10 @@ export function mountFileRoutes(app: Hono, { spaceRoot, thumbnails, waveforms, c
     const inSpace = !isLibraryRoot(rooted.root);
 
     if (c.req.method === "GET") {
+      const pending = inSpace ? editorSelection(c)?.revision(rooted.path) : undefined;
+      if (pending === null) return c.text("Not found", 404);
+      if (pending && (isAppletFile(filePath) || isFlowFile(filePath)))
+        return c.text("Review this file before opening it for execution", 409);
       // Media never comes back through this route. An image or a PDF
       // decoded as utf8 is mangled, and a video decoded as utf8 is a
       // gigabyte-scale string built to be thrown away — each has a pane
@@ -623,11 +633,11 @@ export function mountFileRoutes(app: Hono, { spaceRoot, thumbnails, waveforms, c
         if (error.code === "ENOENT") return undefined;
         throw error;
       });
-      const revision = revisionOf(bytes ?? "");
+      const revision = pending ?? revisionOf(bytes ?? "");
       const text = bytes?.toString("utf8") ?? "";
       // The text this window now holds, kept if something outside Pragma
       // writes over it before the window next saves.
-      if (inSpace && bytes !== undefined) noteKnown(spaceRoot, filePath, text);
+      if (inSpace && pending === undefined && bytes !== undefined) noteKnown(spaceRoot, filePath, text);
 
       // Tables: docs/protocol.md's Tables section. No dedicated write
       // route — the client re-serializes the whole table to HTML and saves
@@ -647,8 +657,13 @@ export function mountFileRoutes(app: Hono, { spaceRoot, thumbnails, waveforms, c
         const links = table.links ?? [];
         // A Table not yet on disk is no Class's row.
         const held = inSpace && bytes !== undefined;
-        const classes = held ? await classesHolding(spaceRoot, { path: rooted.path, filePath }) : [];
-        const toolkits = inSpace ? await toolkitsOf(spaceRoot, [{ classPath: rooted.path, links }, ...classes]) : [];
+        const classes = held
+          ? await withoutContentView(() => classesHolding(spaceRoot, { path: rooted.path, filePath }))
+          : [];
+        const toolkits =
+          inSpace && !pending
+            ? await withoutContentView(() => toolkitsOf(spaceRoot, [{ classPath: rooted.path, links }, ...classes]))
+            : [];
         return c.json<TableFileResponse>({
           kind: "table",
           path: relativePath,
@@ -694,10 +709,9 @@ export function mountFileRoutes(app: Hono, { spaceRoot, thumbnails, waveforms, c
         const { manifest, html } = parseAppletFile(text);
         // From the resolved path, not the request's spelling: an Applet
         // opened as `space:a/x.applet.html` imports from `a`.
-        const { imports, error: importError } = await readAppletImports(
-          spaceRoot,
-          dirnameOf(inSpace ? rooted.path : relativePath),
-          manifest,
+        // A kept applet must never execute a staged import under a kept grant.
+        const { imports, error: importError } = await withoutContentView(() =>
+          readAppletImports(spaceRoot, dirnameOf(inSpace ? rooted.path : relativePath), manifest),
         );
         return c.json<AppletFileResponse>({
           kind: "applet",
@@ -774,8 +788,10 @@ export function mountFileRoutes(app: Hono, { spaceRoot, thumbnails, waveforms, c
       // Toolkits are space machinery: resolution reads the space's own
       // Classes, and a library document has none, nor any use for buttons
       // that would write to a root it can't write to.
-      const classes = inSpace ? await classesHolding(spaceRoot, { path: rooted.path, filePath }) : [];
-      const toolkits = await toolkitsOf(spaceRoot, classes);
+      const classes = inSpace
+        ? await withoutContentView(() => classesHolding(spaceRoot, { path: rooted.path, filePath }))
+        : [];
+      const toolkits = pending ? [] : await withoutContentView(() => toolkitsOf(spaceRoot, classes));
       const here = place();
 
       return c.json<TextFileResponse>({
@@ -795,13 +811,19 @@ export function mountFileRoutes(app: Hono, { spaceRoot, thumbnails, waveforms, c
     if (c.req.method === "PUT") {
       const body = (await c.req.json()) as PutFileRequestBody;
       return await withFileLock(filePath, async () => {
-        if (body.baseRevision !== undefined && (await readRevision(filePath)) !== body.baseRevision) {
-          return c.text("The file changed since this copy of it was read", 409);
-        }
-        const change = savedBy(body);
-        // A restore may bring back a deleted file, and the folder it was in.
-        if (change.source === "restored") await mkdir(path.dirname(filePath), { recursive: true });
-        const saved = await saveDocument(spaceRoot, { filePath, relativePath }, body.content, change);
+        const kept = async () => {
+          if (body.baseRevision !== undefined && (await readRevision(filePath)) !== body.baseRevision) {
+            throw new WorkAreaError("conflict", "The file changed since this copy of it was read");
+          }
+          const change = savedBy(body);
+          // A restore may bring back a deleted file, and the folder it was in.
+          if (change.source === "restored") await mkdir(path.dirname(filePath), { recursive: true });
+          return saveDocument(spaceRoot, { filePath, relativePath }, body.content, change);
+        };
+        const saved =
+          inSpace && editorSandbox
+            ? await editorSandbox.save(rooted.path, body, kept)
+            : await writeKeptEntries(editorSandbox, [relativePath], kept);
         return c.json<PutFileResponse>(saved);
       });
     }

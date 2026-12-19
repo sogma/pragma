@@ -118,10 +118,11 @@ function writeNew(file: string, data: Uint8Array | string) {
   writeFileSync(file, data, { flag: "wx", mode: 0o600, flush: true });
 }
 
-function loadLog(log: string): unknown[] {
-  const folder = directory(path.dirname(log), true);
+function loadLog(log: string, repair = true): unknown[] {
+  const folder = directory(path.dirname(log), repair);
   if (!regular(log)) {
     check(!readdirSync(folder).length, "storage", "Missing sandbox log in a nonempty store");
+    if (!repair) return [];
     writeNew(log, "");
   }
   const bytes = withFile(log, constants.O_RDONLY, (fd) => readFileSync(fd));
@@ -141,10 +142,61 @@ function loadLog(log: string): unknown[] {
   // A torn write can end inside a UTF-8 character. Preserve the exact bytes
   // before truncating, and never discard a malformed newline-terminated line.
   if (start < bytes.length) {
+    check(repair, "conflict", "The sandbox log has an incomplete record");
     writeNew(path.join(folder, `changes.${randomUUID()}.fragment`), bytes.subarray(start));
     withFile(log, constants.O_WRONLY, (fd) => ftruncateSync(fd, start));
   }
   return records;
+}
+
+function normalizedHost(hostDir: string) {
+  // macOS uses system links for the temporary roots that host disposable stores.
+  const absolute = path.resolve(hostDir);
+  return process.platform === "darwin"
+    ? absolute.replace(/^\/(?:tmp|var)(?=\/)/, (dir) => realpathSync.native(dir))
+    : absolute;
+}
+
+function lockHost<T>(host: string, run: () => Promise<T>) {
+  storage(() => {
+    const parent = directory(path.dirname(host), true);
+    regular(path.join(parent, `.${path.basename(host)}.lock`));
+  });
+  return withHostStateLock(host, run);
+}
+
+// Removing a space can happen while its content drive is offline. Inspect
+// host records without mounting the space or replaying an unfinished Keep.
+export function withSandboxRecords<T>(
+  spaceId: string,
+  consume: (records: unknown[]) => Promise<T>,
+  removingSpace = false,
+) {
+  const host = normalizedHost(globalSpaceStorageDir(spaceId));
+  return lockHost(host, async () => {
+    const records = storage(() => {
+      if (!lstatSync(host, { throwIfNoEntry: false })) return [];
+      directory(host);
+      const root = path.join(host, "sandboxes");
+      if (!lstatSync(root, { throwIfNoEntry: false })) return [];
+      directory(root);
+      const log = loadLog(path.join(root, "changes.jsonl"), false);
+      if (removingSpace) {
+        for (const entry of readdirSync(root, { withFileTypes: true })) {
+          if (entry.name === "changes.jsonl") continue;
+          check(entry.isDirectory(), "conflict", "Sandbox data needs recovery before removing this space");
+          const backups = path.join(root, entry.name, "recovery");
+          check(
+            !lstatSync(backups, { throwIfNoEntry: false }) || readdirSync(directory(backups)).length === 0,
+            "conflict",
+            "This space has recovered sandbox files",
+          );
+        }
+      }
+      return log;
+    });
+    return consume(records);
+  });
 }
 
 function pendingTree(files: ReadonlyMap<string, string | null>) {
@@ -175,22 +227,23 @@ export function createSandboxStore(
   spaceId: string,
   spaceRoot: string,
   hostDir = globalSpaceStorageDir(spaceId),
-  libraryRoots: readonly string[] = [],
+  libraryRoots: readonly string[] | (() => readonly string[]) = [],
+  verifyRegistration?: () => void,
 ) {
-  // macOS uses system links for the temporary roots that host disposable stores.
-  const absolute = path.resolve(hostDir);
-  const host =
-    process.platform === "darwin"
-      ? absolute.replace(/^\/(?:tmp|var)(?=\/)/, (dir) => realpathSync.native(dir))
-      : absolute;
+  const host = normalizedHost(hostDir);
   const root = path.join(host, "sandboxes");
   const log = path.join(root, "changes.jsonl");
-  const keptRoots = [spaceRoot, ...libraryRoots];
   let records: unknown[] | undefined;
 
   function assertLocation() {
-    for (const kept of keptRoots) {
-      const folder = realpathSync.native(kept);
+    const libraries = typeof libraryRoots === "function" ? libraryRoots() : libraryRoots;
+    for (const kept of [spaceRoot, ...libraries]) {
+      // An unplugged library still reserves its location. Resolve aliases
+      // again on every lock so a remount cannot expose host storage.
+      const folder =
+        kept !== spaceRoot && !lstatSync(kept, { throwIfNoEntry: false })
+          ? normalizedHost(kept)
+          : realpathSync.native(kept);
       check(
         !contains(folder, host) && !contains(root, folder),
         "storage",
@@ -208,10 +261,9 @@ export function createSandboxStore(
     let entered = false;
     try {
       assertLocation();
-      directory(host, true);
-      const parent = path.dirname(host);
-      regular(path.join(parent, `.${path.basename(host)}.lock`));
-      return await withHostStateLock(host, async () => {
+      return await lockHost(host, async () => {
+        // A queued operation must not recreate a space forgotten under this lock.
+        verifyRegistration?.();
         records = loadLog(log);
         entered = true;
         try {
@@ -241,6 +293,25 @@ export function createSandboxStore(
   function sandbox(id: string) {
     assertSandboxId(id);
     return path.join(root, id);
+  }
+
+  // Editor streams need a seekable file. Only hand out the immutable
+  // version after checking its identity, never a writable working copy.
+  const verified = new Map<string, string>();
+  function versionPath(id: string, hash: string): string {
+    return storage(() => {
+      lockedRecords();
+      assertHash(hash);
+      const file = path.join(directory(path.join(sandbox(id), "versions")), hash);
+      check(regular(file), "storage", "Missing sandbox version");
+      const stat = lstatSync(file, { bigint: true });
+      const stamp = [stat.dev, stat.ino, stat.ctimeNs, stat.size].join(":");
+      if (verified.get(file) !== stamp) {
+        source(id, hash);
+        verified.set(file, stamp);
+      }
+      return file;
+    });
   }
 
   function source(id: string, hash: string): ByteSource {
@@ -391,5 +462,15 @@ export function createSandboxStore(
     });
   }
 
-  return { locked, readLog: () => lockedRecords().slice(), append, prepare, install, source, read, materialize };
+  return {
+    locked,
+    readLog: () => lockedRecords().slice(),
+    append,
+    prepare,
+    install,
+    source,
+    read,
+    materialize,
+    versionPath,
+  };
 }

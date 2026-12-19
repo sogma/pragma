@@ -30,6 +30,26 @@ afterEach(() => {
 });
 
 describe("following the space", () => {
+  it("uses the same poll for the sandbox and clears it on return to the kept view", async () => {
+    const following = changes();
+    const render = vi.fn();
+    following.sandbox.subscribe(render);
+    expect(fetch).not.toHaveBeenCalled();
+    answer = { space: "1.0", sandbox: "default" };
+    const stop = following.followSpace(vi.fn());
+    await tick(0);
+    await tick();
+    fetch.mockRejectedValueOnce(new Error("offline"));
+    await tick();
+    expect(render.mock.calls).toEqual([[undefined], ["default"]]);
+
+    answer = { space: "1.0" };
+    window.dispatchEvent(new Event("focus"));
+    await tick(0);
+    expect(render.mock.calls).toEqual([[undefined], ["default"], [undefined]]);
+    stop();
+  });
+
   it("announces a change once, when the space moves past the version its tree was read at", async () => {
     const changed = vi.fn();
     const stop = changes().followSpace(changed);
@@ -58,6 +78,27 @@ describe("following the space", () => {
     await tick();
     expect(changed).not.toHaveBeenCalled();
     stop();
+  });
+
+  it("retries only the failed tree refresh on reconnect even if the stamp stayed the same", async () => {
+    const following = changes();
+    const refresh = vi.fn();
+    const graph = vi.fn();
+    const stop = following.followSpace(refresh);
+    const stopGraph = following.followSpace(graph);
+    await tick(0);
+    answer = { space: "1.1" };
+    await tick();
+    expect(refresh).toHaveBeenCalledOnce();
+    following.retrySpace(refresh);
+    fetch.mockRejectedValueOnce(new Error("offline"));
+    await tick();
+    window.dispatchEvent(new Event("online"));
+    await tick(0);
+    expect(refresh).toHaveBeenCalledTimes(2);
+    expect(graph).toHaveBeenCalledOnce();
+    stop();
+    stopGraph();
   });
 
   it("stops asking once nothing is followed", async () => {

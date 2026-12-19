@@ -1,0 +1,233 @@
+import { createHash } from "node:crypto";
+import path from "node:path";
+import type { Context, MiddlewareHandler } from "hono";
+import { findSpaceId, loadGlobalConfig } from "../../config/loadConfig.ts";
+import type { PutFileRequestBody, PutFileResponse } from "../../protocol/api.ts";
+import { dirnameOf, isLibraryPath } from "../../protocol/rootedPath.ts";
+import { fileKindForPath } from "../../protocol/types.ts";
+import { contentFiles } from "../contentFiles.ts";
+import { readLibraries } from "../libraries.ts";
+import { resolveRootedPath } from "../rootedFiles.ts";
+import { type ContentView, createContentView, withContentView } from "./contentView.ts";
+import { pendingFiles, rootIdentity } from "./sandboxBackend.ts";
+import { fileHash, readJournal } from "./sandboxJournal.ts";
+import { createSandboxStore } from "./sandboxStore.ts";
+import { DEFAULT_SANDBOX } from "./spaceFS.ts";
+import { address, check } from "./spaceSnapshot.ts";
+import { overlaps, type Pending, savePending, type TreeState } from "./workingTree.ts";
+
+const selected = DEFAULT_SANDBOX;
+const reads = new Set([
+  "file",
+  "file/raw",
+  "file/still",
+  "file/download",
+  "file/sha256",
+  "file/thumbnail",
+  "file/thumbnail-facts",
+  "file/pixel-format",
+  "file/video-format",
+  "file/audio-format",
+  "file/waveform",
+  "file/info",
+  "file/description",
+  "file/backlinks",
+  "space/tree",
+  "space/paths",
+  "space/search",
+  "space/changes",
+  "space/tags",
+  "space/graph",
+  "space/linked-from",
+  "space/sort-keys",
+  "space/property-values",
+  "space/folder",
+  "space/class",
+  "canvas/layers",
+  "canvas/picture",
+  "canvas/images",
+]);
+
+function digest(parts: unknown[]) {
+  return createHash("sha256").update(JSON.stringify(parts)).digest("hex");
+}
+
+function token(state: Pending, path: string) {
+  const op = state.operations.findLast((op) => op.changes.some((item) => item.path === path));
+  check(op, "storage", "Missing pending change");
+  return digest([state.set.setId, path, op.operationId]);
+}
+
+function selection(tree: TreeState) {
+  const entries = new Map<string, Pending>();
+  for (const state of tree.pending.values()) {
+    if (state.set.sandboxId !== selected) continue;
+    for (const path of state.changes.keys()) entries.set(path, state);
+  }
+  return entries;
+}
+
+function checkKept(tree: TreeState, path: string) {
+  for (const owner of tree.pending.values()) {
+    if (owner.set.sandboxId !== selected) continue;
+    for (const name of owner.changes.keys())
+      check(!overlaps(name, path), "conflict", "A pending change owns this path");
+    for (const job of owner.jobs.values())
+      check(!overlaps(address(job.path), path), "conflict", "A pending job owns this path");
+  }
+}
+
+function readSelection(tree: TreeState, entries: Map<string, Pending>) {
+  return {
+    sandbox: selected,
+    stamp: (physical: string) =>
+      digest([tree.spaceId, selected, tree.versions.get(selected), tree.keptVersion, physical]),
+    revision(path: string): string | null | undefined {
+      const state = entries.get(path);
+      if (state) return state.changes.get(path)?.after?.kind === "file" ? token(state, path) : null;
+      for (let parent = dirnameOf(path); parent; parent = dirnameOf(parent)) {
+        const folder = entries.get(parent);
+        if (folder && folder.changes.get(parent)?.after?.kind !== "directory") return null;
+      }
+      return undefined;
+    },
+  };
+}
+
+const requests = new WeakMap<Context, ReturnType<typeof readSelection>>();
+export function editorSelection(c: Context) {
+  return requests.get(c);
+}
+
+export function createEditorSandbox(spaceRoot: string) {
+  const spaceId = findSpaceId(loadGlobalConfig(), spaceRoot);
+  if (!spaceId) return;
+  const rootId = rootIdentity(spaceRoot);
+  const store = createSandboxStore(
+    spaceId,
+    spaceRoot,
+    undefined,
+    () => readLibraries(spaceRoot).map(({ path }) => path),
+    () => {
+      check(rootIdentity(spaceRoot) === rootId, "conflict", "The space root changed");
+      check(findSpaceId(loadGlobalConfig(), spaceRoot) === spaceId, "closed", "The space registration changed");
+    },
+  );
+  let cached: { stamp: string; view: ContentView } | undefined;
+  const journal = () => {
+    const log = readJournal(spaceId, rootId, [], store.readLog());
+    check(!log.intent, "busy", "A pending Keep needs recovery");
+    return log;
+  };
+  const read: MiddlewareHandler = async (c, next) => {
+    const route = c.req.path.slice("/api/".length);
+    const cacheWrite =
+      c.req.method === "PUT" &&
+      (route === "file/thumbnail" || route === "file/thumbnail-facts" || route === "file/waveform");
+    const query = c.req.method === "POST" && (route === "space/linked-from" || route === "space/tags");
+    if ((!query && !cacheWrite && c.req.method !== "GET" && c.req.method !== "HEAD") || !reads.has(route))
+      return next();
+    if ((route === "file" || route.startsWith("file/")) && isLibraryPath(c.req.query("path") ?? "")) return next();
+    const snapshot = await store.locked(async () => {
+      const { tree } = journal();
+      const entries = selection(tree);
+      const current = readSelection(tree, entries);
+      requests.set(c, current);
+      if (!entries.size) {
+        cached = undefined;
+        return;
+      }
+      const paths = new Map<string, string | null>();
+      for (const [path, state] of entries) {
+        const entry = state.changes.get(path)?.after;
+        paths.set(
+          path,
+          !entry ? null : entry.kind === "directory" ? "directory" : store.versionPath(selected, fileHash(entry)),
+        );
+      }
+      const stamp = current.stamp("");
+      if (cached?.stamp !== stamp) cached = { stamp, view: createContentView(spaceRoot, paths) };
+      return cached.view;
+    });
+    return snapshot ? withContentView(snapshot, next) : next();
+  };
+
+  function checkDestination(tree: TreeState, name: string) {
+    if (!tree.pending.size) return;
+    const library = isLibraryPath(name);
+    if (!library) {
+      checkKept(tree, name);
+      if (process.platform !== "win32") return;
+    }
+    // A library can point inside the space. Windows short names can also
+    // bypass a spelling comparison. Check the nearest real parent as well.
+    const target = library ? resolveRootedPath(spaceRoot, name, "write").filePath : contentFiles.path(spaceRoot, name);
+    let parent = target;
+    while (!contentFiles.exists(parent)) {
+      const next = path.dirname(parent);
+      if (next === parent) return;
+      parent = next;
+    }
+    const actual = contentFiles.path(contentFiles.spelling(parent), path.relative(parent, target));
+    const relative = path.relative(contentFiles.spelling(spaceRoot), actual);
+    if (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))
+      checkKept(tree, relative.split(path.sep).join("/"));
+  }
+
+  function writeKept<T>(paths: readonly string[], write: () => Promise<T>) {
+    return store.locked(async () => {
+      const { tree } = journal();
+      for (const path of paths) checkDestination(tree, path);
+      return write();
+    });
+  }
+
+  // Resolve ownership again after acquiring the same lock as staging. A
+  // first edit may have landed since the editor read its kept revision.
+  async function save(path: string, body: PutFileRequestBody, kept: () => Promise<PutFileResponse>) {
+    return store.locked(async () => {
+      const log = journal();
+      const { tree } = log;
+      const entries = selection(tree);
+      const state = entries.get(path);
+      if (!state) {
+        checkDestination(tree, path);
+        return kept();
+      }
+      const before = state.changes.get(path)?.after;
+      check(
+        before?.kind === "file" && body.baseRevision === token(state, path),
+        "conflict",
+        "Refresh the pending file before saving",
+      );
+      check(
+        ["note", "screenplay", "table", "class", "canvas"].includes(fileKindForPath(path) ?? "") && !body.source,
+        "conflict",
+        "Only manual document edits can join this review",
+      );
+      check(typeof body.content === "string", "invalid", "Expected document text");
+      store.versionPath(selected, fileHash(before));
+      const prior = state.version;
+      const { operation, after } = savePending(tree, state, path, before.revision, body.content);
+      const hash = store.install(selected, Buffer.from(body.content));
+      check(hash === fileHash(after), "storage", "The saved version changed");
+      store.append(log.record(state.set, prior, { kind: "change", operation }));
+      store.materialize(selected, pendingFiles(tree, selected));
+      return { revision: token(state, path) };
+    });
+  }
+  return { read, save, writeKept };
+}
+
+export type EditorSandbox = NonNullable<ReturnType<typeof createEditorSandbox>>;
+
+// A structural edit can replace an entire subtree. Hold the staging lock
+// from the overlap check through the filesystem mutation.
+export function writeKeptEntries<T>(
+  sandbox: EditorSandbox | undefined,
+  paths: readonly string[],
+  write: () => Promise<T>,
+) {
+  if (!sandbox) return write();
+  return sandbox.writeKept(paths, write);
+}

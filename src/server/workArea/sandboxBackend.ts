@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { findSpaceId, loadGlobalConfig } from "../../config/loadConfig.ts";
 import { formatRootedPath, isLibraryId } from "../../protocol/rootedPath.ts";
 import { contentFiles } from "../contentFiles.ts";
 import { byteHash, type FileBytes } from "./byteSource.ts";
@@ -27,7 +28,7 @@ export interface SandboxBackend extends StagingBackend {
 type Store = ReturnType<typeof createSandboxStore>;
 type Kept = Map<string, FileBytes | null>;
 
-function rootIdentity(root: string) {
+export function rootIdentity(root: string) {
   const info = contentFiles.lstatSync(root, { throwIfNoEntry: false });
   if (!info?.isDirectory()) throw new WorkAreaError("conflict", "Missing or changed space root");
   return `${info.dev}:${info.ino}`;
@@ -74,7 +75,7 @@ function loadVersions(store: Store, journal: Journal) {
   for (const { sandboxId, file } of recovery) load(sandboxId, file);
 }
 
-function pendingFiles(tree: TreeState, sandboxId: string) {
+export function pendingFiles(tree: TreeState, sandboxId: string) {
   const files = new Map<string, string | null>();
   for (const state of tree.pending.values()) {
     if (state.set.sandboxId !== sandboxId) continue;
@@ -138,10 +139,13 @@ export async function openSandboxBackend(options: SandboxOptions): Promise<Sandb
     spaceRoot,
     hostDir,
     libraries.map(([, root]) => root),
+    verifyRoot,
   );
   let current: Loaded;
 
   function verifyRoot() {
+    if (!hostDir)
+      check(findSpaceId(loadGlobalConfig(), spaceRoot) === spaceId, "closed", "The space registration changed");
     check(rootIdentity(spaceRoot) === rootId, "conflict", "Space root changed");
   }
 
@@ -168,7 +172,6 @@ export async function openSandboxBackend(options: SandboxOptions): Promise<Sandb
   }
 
   function replay() {
-    verifyRoot();
     let journal: Journal;
     try {
       journal = readJournal(spaceId, rootId, sandboxIds, store.readLog());

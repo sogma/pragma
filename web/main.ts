@@ -59,6 +59,7 @@ import { createSaveConflicts } from "./services/saveConflicts.ts";
 import { createSaveQueue, guardUnload, type SaveQueueState } from "./services/saveQueue.ts";
 import * as settings from "./services/settings.ts";
 import { createSidebarViews } from "./services/sidebarViews.ts";
+import { spaceChanges } from "./services/spaceChanges.ts";
 import { switchSpace } from "./services/spaceSwitch.ts";
 import { createTabs, type PlacedOpenOptions } from "./services/tabs.ts";
 import { createToolkitTargets } from "./toolkitTargets.ts";
@@ -174,11 +175,11 @@ async function main(): Promise<void> {
   const activeRow = createActiveRowMarker(sidebar);
   const createTree = (listPath: string | (() => string)) => createTreeView(listPath, { active: activeRow });
 
-  // The save warning and model activity, which one group's status bar holds.
   const indicators = createAppIndicators({
     retrySaves: () => void saveQueue.flush(),
     reviewConflicts: () => saveConflicts.review(),
   });
+  spaceChanges.sandbox.subscribe(indicators.renderSandbox);
   const modelConsole = createModelConsole({ consoleEntries, activityIndicator: indicators.activity });
   startActivityFeed({ modelConsole, showConsole: settings.showConsole });
   // What each open file has to say for itself, counted on its status bar.
@@ -308,13 +309,11 @@ async function main(): Promise<void> {
       show: () => sidebarViews.activate("space"),
       // An open site's accordion draws the same rows, so it redraws with them.
       onRendered: () => websitesView.refreshExpanded(),
-      // A gallery lists its folder again, and a screenplay's names and an
-      // open folder's count in Info read the same core/spaceTree.ts tree the
-      // view does, so all follow whatever just changed it; so do the
-      // uncommitted count and the bookmarks, for a create, move or delete.
+      // Refresh dependent views only after the sidebar has installed its new listing.
       onChanged: () => {
         editorArea.noteSpaceChanged();
         inspector.noteSpaceChanged();
+        searchView.noteSpaceChanged();
         gitStatusStore.noteLocalChange();
         void bookmarks.read();
       },
@@ -363,18 +362,16 @@ async function main(): Promise<void> {
     collapsed,
   });
   sidebarViews.register({ ...space.view, onContextMenu: spaceSwitcher.openAt });
-  sidebarViews.register(
-    createSearchView({
-      commands,
-      menus,
-      keybindings,
-      search: fetchSpaceSearch,
-      show: () => sidebarViews.activate(SEARCH_VIEW_ID),
-      // A getter: the tab session is built further down.
-      tabs: () => tabs,
-      activePane: () => editorArea.focusedPane(),
-    }),
-  );
+  const searchView = createSearchView({
+    commands,
+    menus,
+    keybindings,
+    search: fetchSpaceSearch,
+    show: () => sidebarViews.activate(SEARCH_VIEW_ID),
+    tabs: () => tabs,
+    activePane: () => editorArea.focusedPane(),
+  });
+  sidebarViews.register(searchView);
   const showThreads = () => sidebarViews.activate(THREADS_VIEW_ID);
   // A getter: the chat panel is wired further down.
   sidebarViews.register(createThreadsView({ chat: () => chat, contextMenu, commands, show: showThreads }));

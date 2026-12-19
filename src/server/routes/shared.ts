@@ -12,6 +12,8 @@ import { PathAccessError } from "../rootedFiles.ts";
 import { SkillRequestError } from "../skills.ts";
 import type { ThumbnailStore } from "../thumbnailStore.ts";
 import type { WaveformStore } from "../waveformStore.ts";
+import type { EditorSandbox } from "../workArea/editorSandbox.ts";
+import { WorkAreaError } from "../workArea/spaceFS.ts";
 
 // Lets a route hand "switch which space this process serves" to whoever owns
 // the running server; routes hold only the spaceRoot they were built for,
@@ -23,6 +25,7 @@ export interface SpaceSwitcher {
 
 export interface RouteContext {
   spaceRoot: string;
+  editorSandbox?: EditorSandbox;
   spaceSwitcher?: SpaceSwitcher;
   /** The agent endpoint, when this host runs one. A route may read its port and
    * ask it to re-read config; it can never open a listener itself, and a host
@@ -50,6 +53,7 @@ export interface RouteContext {
 // machine's folders, and one that names no context sources gets those of the
 // modules Pragma ships.
 export interface RouteOptions {
+  editorSandbox?: boolean;
   agentEndpoint?: AgentEndpoint;
   ownMachine: boolean;
   thumbnails?: ThumbnailStore;
@@ -81,6 +85,11 @@ export function sendTextError(c: Context, error: unknown): Response {
  * doesn't parse as 409, anything else as sendTextError does. A route
  * catches only what has a status of its own. */
 export function answerError(error: unknown, c: Context): Response {
+  if (error instanceof WorkAreaError) {
+    if (error.code === "storage") return c.text("Could not read the sandbox", 500);
+    if (error.code === "unavailable") return c.text("Not found", 404);
+    return c.text(error.message, error.code === "invalid" ? 400 : error.code === "denied" ? 403 : 409);
+  }
   if (error instanceof PathAccessError) return c.text(error.message, error.status);
   if (error instanceof EntryListFileError) return c.text(error.message, 409);
   if (error instanceof SkillRequestError) return c.text(error.message, error.status);

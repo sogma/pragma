@@ -46,6 +46,7 @@
    text on the arrows. Untrimmed, the line box centres the capitals, and a
    path, mostly lowercase, sits about a pixel low. */
 .editor-statusbar-path,
+.editor-statusbar-sandbox,
 .editor-statusbar-wordcount,
 .editor-statusbar-save-label {
   text-box: trim-both ex alphabetic;
@@ -62,6 +63,15 @@
   font-weight: 300;
   color: var(--text-muted);
   user-select: text;
+}
+
+.editor-statusbar-sandbox {
+  min-width: 0;
+  max-width: 24ch;
+  overflow-x: clip;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text-muted);
 }
 
 /* LLM activity indicator, shown while an applet or a Flow has a generate call

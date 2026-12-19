@@ -223,9 +223,12 @@ function heldEntry(rootDir: string, input: string, relativePath: string, access:
 // written path would, so a stale case still opens; a write never folds, or
 // renaming `a.md` to `A.md` would land on itself.
 function spelledEntry(rootDir: string, relativePath: string, resolved: string, access: Access): string {
-  if (access === "write" || contentFiles.lstatSync(resolved, { throwIfNoEntry: false })) return resolved;
-  const found = matchEntries(relativePath, "any", namesOnDisk(rootDir));
-  return found.length === 1 ? contentFiles.path(rootDir, found[0].path) : resolved;
+  if (access === "write") return resolved;
+  const entry = contentFiles.readEntry(resolved);
+  if (entry.exists) return entry.path;
+  const name = entry.path === resolved ? relativePath : path.relative(rootDir, entry.path).split(path.sep).join("/");
+  const found = matchEntries(name, "any", namesOnDisk(rootDir));
+  return found.length === 1 ? contentFiles.path(rootDir, found[0].path) : entry.path;
 }
 
 function locate(

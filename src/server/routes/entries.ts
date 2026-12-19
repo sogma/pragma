@@ -93,10 +93,11 @@ import {
   writeStructure,
 } from "../structure.ts";
 import { isSpaceListedFile, spaceListing } from "../tree.ts";
+import { writeKeptEntries } from "../workArea/editorSandbox.ts";
 import { recordWrite } from "../writtenPaths.ts";
 import type { Incoming, RouteContext } from "./shared.ts";
 
-export function mountEntryRoutes(app: Hono, { spaceRoot }: RouteContext): void {
+export function mountEntryRoutes(app: Hono, { spaceRoot, editorSandbox }: RouteContext): void {
   // A root's own top level: the tree spells it "." and the path grammar
   // spells it "", which is the one place the two have to be reconciled —
   // "." is a traversal segment the parser refuses by design.
@@ -231,12 +232,14 @@ export function mountEntryRoutes(app: Hono, { spaceRoot }: RouteContext): void {
     const folders = above.make.map((made) => formatWithinRoot(parent, made));
     if (folders.length > 0) recordWrite(folders[0], above.make[0]);
 
-    if (body.type === "directory") {
-      await mkdir(targetPath, { recursive: true });
-    } else {
-      await mkdir(parentDir, { recursive: true });
-      await writeFile(targetPath, typeof body.content === "string" ? body.content : "", { flag: "wx" });
-    }
+    await writeKeptEntries(editorSandbox, [formatWithinRoot(parent, targetPath)], async () => {
+      if (body.type === "directory") {
+        await mkdir(targetPath, { recursive: true });
+      } else {
+        await mkdir(parentDir, { recursive: true });
+        await writeFile(targetPath, typeof body.content === "string" ? body.content : "", { flag: "wx" });
+      }
+    });
 
     return c.json<CreateEntryResponse>({
       path: formatWithinRoot(parent, targetPath),
@@ -287,7 +290,9 @@ export function mountEntryRoutes(app: Hono, { spaceRoot }: RouteContext): void {
       // racing each other would otherwise be handed one name twice.
       const finalName = uniqueEntryName(parentDir, name);
       const destination = contentFiles.path(parentDir, finalName);
-      await rename(tempPath, destination);
+      await writeKeptEntries(editorSandbox, [formatWithinRoot(parent, destination)], () =>
+        rename(tempPath, destination),
+      );
       return c.json<UploadEntryResponse>({
         path: formatWithinRoot(parent, destination),
         name: finalName,
@@ -323,11 +328,17 @@ export function mountEntryRoutes(app: Hono, { spaceRoot }: RouteContext): void {
     const inSite = isSpaceTarget(source) && resolveSiteForPath(spaceRoot, relative) !== undefined;
     const unpublished =
       inSite && isMarkdownFile(sourcePath) ? withoutPublishState(contentFiles.readTextSync(sourcePath)) : undefined;
-    if (unpublished !== undefined) {
-      await writeFile(copyPath, unpublished, { flag: "wx" });
-    } else {
-      await contentFiles.copyTo(sourcePath, copyPath);
-    }
+    await writeKeptEntries(
+      editorSandbox,
+      [formatWithinRoot(source, sourcePath), formatWithinRoot(source, copyPath)],
+      async () => {
+        if (unpublished !== undefined) {
+          await writeFile(copyPath, unpublished, { flag: "wx" });
+        } else {
+          await contentFiles.copyTo(sourcePath, copyPath);
+        }
+      },
+    );
 
     if (isSpaceTarget(source)) duplicateStructureEntry(dir, path.basename(sourcePath), copyName);
     await keepLocalSorts((sorts) => duplicatedLocalSorts(sorts, formatWithinRoot(source, sourcePath), copyName));
@@ -379,7 +390,10 @@ export function mountEntryRoutes(app: Hono, { spaceRoot }: RouteContext): void {
 
     const isDirectory = contentFiles.statSync(fromPath).isDirectory();
 
-    await rename(fromPath, toPath);
+    // Moving a space entry can rewrite links across the entire space.
+    await writeKeptEntries(editorSandbox, isSpaceTarget(from) ? [""] : [body.from, body.to], () =>
+      rename(fromPath, toPath),
+    );
     await keepLocalSorts((sorts) =>
       movedLocalSorts(sorts, formatWithinRoot(from, fromPath), formatWithinRoot(to, toPath)),
     );
@@ -535,9 +549,11 @@ export function mountEntryRoutes(app: Hono, { spaceRoot }: RouteContext): void {
     // An empty folder holds nothing to restore, so it skips the trash; the
     // removal itself refuses a folder that holds anything by then.
     if (body.ifEmpty === true) {
-      const removed = await rmdir(targetPath).then(
-        () => true,
-        () => false,
+      const removed = await writeKeptEntries(editorSandbox, [formatWithinRoot(target, targetPath)], () =>
+        rmdir(targetPath).then(
+          () => true,
+          () => false,
+        ),
       );
       if (!removed) return c.text("Not empty", 409);
       await forgetEntry(spaceRoot, target);
@@ -547,15 +563,18 @@ export function mountEntryRoutes(app: Hono, { spaceRoot }: RouteContext): void {
     // Published documents are captured before they're gone — afterwards
     // there is no frontmatter left to read an id from. Best-effort and never
     // blocks the delete. Nothing in a library is published.
-    const queuedDeletes = inSpace ? await queuePendingDeletes(spaceRoot, targetPath) : [];
+    const queuedDeletes = await writeKeptEntries(editorSandbox, [formatWithinRoot(target, targetPath)], async () => {
+      const queued = inSpace ? await queuePendingDeletes(spaceRoot, targetPath) : [];
 
-    // Soft delete unless the client sends an explicit `false`: a missing
-    // field must never mean a real `rm`.
-    //
-    // Into the deleted entry's *own* root's `.trash`, not the open space's:
-    // a rename onto another device would fail outright.
-    if (body.trash !== false) await moveEntryToTrash(target.rootDir, targetPath);
-    else await rm(targetPath, { recursive: true });
+      // Soft delete unless the client sends an explicit `false`: a missing
+      // field must never mean a real `rm`.
+      //
+      // Into the deleted entry's *own* root's `.trash`, not the open space's:
+      // a rename onto another device would fail outright.
+      if (body.trash !== false) await moveEntryToTrash(target.rootDir, targetPath);
+      else await rm(targetPath, { recursive: true });
+      return queued;
+    });
     await forgetEntry(spaceRoot, target);
 
     // Best-effort unpublish of each queued document, after the local

@@ -51,6 +51,9 @@ import type { ChatPages } from "./readWebpage.ts";
 import { formatWithinRoot, PathAccessError, resolveHeldPath, resolveRootedPath } from "./rootedFiles.ts";
 import { uniqueEntryName, writeFileAtomic } from "./spaceFiles.ts";
 import { scopesOnDisk } from "./tree.ts";
+import { readJournal } from "./workArea/sandboxJournal.ts";
+import { withSandboxRecords } from "./workArea/sandboxStore.ts";
+import { WorkAreaError } from "./workArea/spaceFS.ts";
 
 const spaceIdOf = (spaceRoot: string) => findSpaceId(loadGlobalConfig(), spaceRoot);
 
@@ -534,8 +537,16 @@ export async function closeChat(spaceRoot: string, chat: string, closed: boolean
 export async function deleteChat(spaceRoot: string, chat: string): Promise<void> {
   const spaceId = spaceIdOf(spaceRoot);
   if (spaceId === undefined) return;
-  predictions.get(`${spaceId}/${chat}`)?.controller.abort();
-  await chatStore().remove(spaceId, chat);
+  await withSandboxRecords(spaceId, async (records) => {
+    if (spaceIdOf(spaceRoot) !== spaceId) return;
+    const { tree, recovery } = readJournal(spaceId, undefined, [], records);
+    if (tree.pending.has(chat)) throw new WorkAreaError("conflict", "Cannot delete a thread with pending work.");
+    if (recovery.some((entry) => entry.threadId === chat)) {
+      throw new WorkAreaError("conflict", "Cannot delete a thread with recovery copies.");
+    }
+    predictions.get(`${spaceId}/${chat}`)?.controller.abort();
+    await chatStore().remove(spaceId, chat);
+  });
 }
 
 /** Lets a chat change a folder besides its own, in the space or a library

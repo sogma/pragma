@@ -97,6 +97,25 @@ describe("search view", () => {
     expect(search).toHaveBeenCalledWith("fox", undefined);
   });
 
+  it("refreshes active results after a tree change and drops the older response without moving focus", async () => {
+    const { view, type, search, input } = setup();
+    view.noteSpaceChanged();
+    expect(search).not.toHaveBeenCalled();
+    const prior = Promise.withResolvers<SpaceSearchResponse>();
+    search.mockReturnValueOnce(prior.promise).mockResolvedValueOnce({ files: [], truncated: false });
+    await type("fox");
+    view.noteSpaceChanged();
+    prior.resolve(RESPONSE);
+    await flush();
+    expect(search).toHaveBeenCalledTimes(2);
+    expect(q(".search-summary")[0].textContent).toBe("No results.");
+    expect(document.activeElement).not.toBe(input);
+
+    view.panel.hidden = true;
+    view.noteSpaceChanged();
+    expect(search).toHaveBeenCalledTimes(2);
+  });
+
   it("groups results by file with kind and count, labels a value match, and marks every match", async () => {
     const { type } = setup();
     await type("fox");

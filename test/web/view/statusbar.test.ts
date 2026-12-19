@@ -407,6 +407,7 @@ describe("the app's indicators", () => {
     expect(classes(statusbar.element)).toEqual([
       "editor-statusbar-nav",
       "editor-statusbar-path",
+      "editor-statusbar-sandbox",
       "editor-statusbar-activity",
       "editor-statusbar-errors",
       "editor-statusbar-problems",
@@ -421,6 +422,24 @@ describe("the app's indicators", () => {
     expect(statusbar.element.contains(indicators.save)).toBe(false);
     expect(other.element.contains(indicators.save)).toBe(true);
     expect(other.element.contains(indicators.activity)).toBe(true);
+    expect(other.element.contains(indicators.sandbox)).toBe(true);
+  });
+
+  it("names the active sandbox without revealing a host path or forcing a hidden bar open", () => {
+    const { statusbar, indicators } = setup();
+    statusbar.holdIndicators(true);
+    const { sandbox, renderSandbox } = indicators;
+    expect(sandbox.hidden).toBe(true);
+    renderSandbox("default");
+    expect(statusbar.element.hidden).toBe(true);
+    statusbar.setDeclared(true);
+    expect([sandbox.hidden, sandbox.textContent]).toEqual([false, "Sandbox · default"]);
+    renderSandbox("draft");
+    expect(sandbox.textContent).toBe("Sandbox · draft");
+    renderSandbox(undefined);
+    expect([sandbox.hidden, sandbox.textContent]).toEqual([true, ""]);
+    renderSandbox("/host/sandboxes/default");
+    expect([sandbox.hidden, sandbox.textContent]).toEqual([true, ""]);
   });
 
   it("draws model activity as the spinner a run's row shows", () => {

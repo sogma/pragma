@@ -3,9 +3,11 @@
 // changing different tags never write over each other.
 import type { Hono } from "hono";
 import type { SpaceTagChangeRequestBody, SpaceTagsResponse } from "../../protocol/api.ts";
-import { illegalTagNameReason, type TagChange, tagNameOf } from "../../protocol/tags.ts";
+import { illegalTagNameReason, TAGS_FILENAME, type TagChange, tagNameOf } from "../../protocol/tags.ts";
 import { normalizeHexColor } from "../../protocol/types.ts";
 import { changeSpaceTag, readSpaceTags, tagsInUse } from "../spaceTags.ts";
+import { withoutContentView } from "../workArea/contentView.ts";
+import { writeKeptEntries } from "../workArea/editorSandbox.ts";
 import type { Incoming, RouteContext } from "./shared.ts";
 
 // The body as a change, or why it isn't one.
@@ -26,7 +28,7 @@ function readChange(body: Incoming<SpaceTagChangeRequestBody>): TagChange | stri
   return change;
 }
 
-export function mountTagRoutes(app: Hono, { spaceRoot }: RouteContext): void {
+export function mountTagRoutes(app: Hono, { spaceRoot, editorSandbox }: RouteContext): void {
   // Each answer carries the tags in use beside the declared ones, and how
   // many documents carry each, so a change leaves the browser's copy whole.
   const withUsed = async (answer: SpaceTagsResponse): Promise<SpaceTagsResponse> => ({
@@ -40,6 +42,9 @@ export function mountTagRoutes(app: Hono, { spaceRoot }: RouteContext): void {
 
     const change = readChange((await c.req.json()) as Incoming<SpaceTagChangeRequestBody>);
     if (typeof change === "string") return c.text(change, 400);
-    return c.json<SpaceTagsResponse>(await withUsed(await changeSpaceTag(spaceRoot, change)));
+    const declared = await withoutContentView(() =>
+      writeKeptEntries(editorSandbox, [TAGS_FILENAME], () => changeSpaceTag(spaceRoot, change)),
+    );
+    return c.json<SpaceTagsResponse>(await withUsed(declared));
   });
 }

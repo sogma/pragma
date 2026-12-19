@@ -85,6 +85,16 @@ describe("getTree / refresh", () => {
     vi.unstubAllGlobals();
   });
 
+  function versioned(tree: SpaceTreeNode[], treeVersion?: string, pathsVersion?: string) {
+    const read = serve(tree);
+    return vi.fn(async (url: string) => {
+      const reply = await read(url);
+      if (url === "/api/space/tree" && treeVersion) reply.headers.set("X-Pragma-Changes", treeVersion);
+      if (url === "/api/space/paths" && pathsVersion) reply.headers.set("X-Pragma-Changes", pathsVersion);
+      return reply;
+    });
+  }
+
   it("starts empty before any refresh()", async () => {
     const spaceTree = await freshSpaceTree();
     expect(spaceTree.getTree()).toEqual([]);
@@ -102,6 +112,73 @@ describe("getTree / refresh", () => {
       "/api/space/paths",
       "/api/space/presets",
     ]);
+  });
+
+  it("retries a split read and installs both results from the matching attempt", async () => {
+    const spaceTree = await freshSpaceTree();
+    const read = versioned(SAMPLE_TREE, "new", "new");
+    read.mockResolvedValueOnce(Response.json([], { headers: { "X-Pragma-Changes": "old" } }));
+    vi.stubGlobal("fetch", read);
+    expect(await spaceTree.refresh()).toEqual(SAMPLE_TREE);
+    expect(spaceTree.treeChanges()).toBe("new");
+    expect(spaceTree.listedAsGone("root.md")).toBe(false);
+    for (const route of ["tree", "paths"]) {
+      expect(read.mock.calls.filter(([url]) => url === `/api/space/${route}`)).toHaveLength(2);
+    }
+  });
+
+  it("keeps the last coherent tree and path index if the second attempt also races", async () => {
+    const spaceTree = await freshSpaceTree();
+    vi.stubGlobal("fetch", versioned(SAMPLE_TREE, "stable", "stable"));
+    const prior = await spaceTree.refresh();
+    const read = versioned([], "new", "older");
+    vi.stubGlobal("fetch", read);
+    await expect(spaceTree.refresh()).rejects.toThrow("space changed");
+    expect(read.mock.calls.filter(([url]) => url === "/api/space/tree")).toHaveLength(2);
+    expect(spaceTree.getTree()).toBe(prior);
+    expect(spaceTree.treeChanges()).toBe("stable");
+    expect(spaceTree.listedAsGone("root.md")).toBe(false);
+    expect(spaceTree.listedAsGone("missing.md")).toBe(true);
+  });
+
+  it("allows startup to continue with an unknown listing until a poll can load a matching pair", async () => {
+    const spaceTree = await freshSpaceTree();
+    const written = await import("../../../web/core/written.ts");
+    written.notifyWritten(["root.md"]);
+    vi.stubGlobal("fetch", versioned([], "a", "b"));
+    expect(await spaceTree.refresh()).toEqual([]);
+    expect(spaceTree.treeChanges()).toBe("");
+    expect(spaceTree.listedAsGone("root.md")).toBe(false);
+    expect(spaceTree.listingCovers(written.writesNotified())).toBe(false);
+    vi.stubGlobal("fetch", versioned(SAMPLE_TREE, "b", "b"));
+    expect(await spaceTree.refresh()).toEqual(SAMPLE_TREE);
+    expect(spaceTree.treeChanges()).toBe("b");
+    expect(spaceTree.listingCovers(written.writesNotified())).toBe(true);
+  });
+
+  it("ignores a matching pair that arrives after a newer refresh finished", async () => {
+    const spaceTree = await freshSpaceTree();
+    const late = Promise.withResolvers<Response>();
+    vi.stubGlobal("fetch", versioned([], "old", "old").mockReturnValueOnce(late.promise));
+    const first = spaceTree.refresh();
+    vi.stubGlobal("fetch", versioned(SAMPLE_TREE, "new", "new"));
+    const current = await spaceTree.refresh();
+    late.resolve(Response.json([], { headers: { "X-Pragma-Changes": "old" } }));
+    expect(await first).toBe(current);
+    expect(spaceTree.treeChanges()).toBe("new");
+    expect(spaceTree.listedAsGone("root.md")).toBe(false);
+  });
+
+  it.each([
+    ["tree", undefined],
+    [undefined, "paths"],
+  ])("accepts a single version header (%s, %s) without retrying", async (tree, paths) => {
+    const spaceTree = await freshSpaceTree();
+    const read = versioned(SAMPLE_TREE, tree, paths);
+    vi.stubGlobal("fetch", read);
+    expect(await spaceTree.refresh()).toEqual(SAMPLE_TREE);
+    expect(spaceTree.treeChanges()).toBe(tree);
+    expect(read).toHaveBeenCalledTimes(3);
   });
 });
 
