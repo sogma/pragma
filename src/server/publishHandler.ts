@@ -26,6 +26,7 @@ import { writeDocument } from "./history.ts";
 import { collectPublishImages, describeImageNotes, rewriteImageEmbeds, uploadPublishImages } from "./publishAssets.ts";
 import { resolvePublisherSchemas } from "./publisherSchemas.ts";
 import { namedEntryPath, PathAccessError, resolveRootedPath, resolveWithinSpace } from "./rootedFiles.ts";
+import { rewritePageLinks, slugify } from "./siteLinks.ts";
 import { addPendingEntry, parentIndexPath, removePendingEntry, resolveSiteForPath } from "./sites.ts";
 import { revisionOf, writeFileAtomic } from "./spaceFiles.ts";
 
@@ -39,19 +40,6 @@ export type PublishResult =
   | { ok: false; message: string; status: 400 | 403 | 404 | 502 };
 
 const HOME_PAGE_SLUG = "index";
-
-// Lowercase alphanumeric segments separated by hyphens, per public-api.md
-// §4's `slug` field — a fallback of "untitled" only ever fires for a name
-// that's entirely punctuation/whitespace (an edge case the API doesn't
-// specify a behavior for), not a normal filename or folder name.
-function slugify(name: string): string {
-  return (
-    name
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-+|-+$/g, "") || "untitled"
-  );
-}
 
 // The page's title is the document's display title (docs/protocol.md's
 // Document kinds section), else the file name, as the editor's title-bar
@@ -242,7 +230,15 @@ export async function runPublish(
   const uploaded = await uploadPublishImages(publisher, target.site.id, collected.images);
   if (!uploaded.ok) return { ok: false, message: uploaded.message, status: uploaded.responded ? 400 : 502 };
 
-  const publishedMarkdown = rewriteImageEmbeds(markdown, collected.images, uploaded.references);
+  // Links after images: the image swap's spans are offsets into `markdown`
+  // as it was collected, which a link rewrite would move.
+  const linked = await rewritePageLinks(
+    spaceRoot,
+    relativeFilePath,
+    target.siteDir,
+    rewriteImageEmbeds(markdown, collected.images, uploaded.references),
+  );
+  const publishedMarkdown = linked.markdown;
 
   const result = existingId
     ? await updateSogmaDocument(publisher, existingId, {
@@ -300,7 +296,7 @@ export async function runPublish(
   return {
     ok: true,
     document: result.document,
-    notes: describeImageNotes(collected.images, collected.skipped),
+    notes: [...describeImageNotes(collected.images, collected.skipped), ...linked.notes],
     date: seededDate,
     writeBacks: [...(parent.writeBacks ?? []), { path: relativeFilePath, revision: revisionOf(written), ...writeBack }],
   };

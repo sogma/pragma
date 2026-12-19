@@ -72,6 +72,7 @@ import {
   resolveRootedPath,
   resolveWithinSpace,
 } from "../rootedFiles.ts";
+import { queuePagesLinkingWithin } from "../siteLinks.ts";
 import {
   addPendingEntry,
   movePendingPaths,
@@ -501,6 +502,13 @@ export function mountEntryRoutes(app: Hono, { spaceRoot }: RouteContext): void {
           contentFiles.path(spaceRoot, target.siteDir),
           typeof data.id === "string" ? { op: "publish", id: data.id } : { op: "publish", path: rewrittenPath },
         );
+      } catch {
+        // best-effort only — the move and the rewrite both already succeeded
+      }
+    }
+    if (isDirectory) {
+      try {
+        await queuePagesLinkingWithin(spaceRoot, relative);
       } catch {
         // best-effort only — the move and the rewrite both already succeeded
       }

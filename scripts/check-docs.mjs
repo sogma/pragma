@@ -32,7 +32,7 @@ const SIZE_LIMITS = {
   "architecture.md": 33_480,
   "protocol.md": 146_666,
   "flow-nodes.md": 51_756,
-  "publishing.md": 19_120,
+  "publishing.md": 20_327,
   "deployment.md": 10_980,
   "README.md": 6_000,
 };

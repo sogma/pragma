@@ -123,6 +123,15 @@ An image embedded in a document is uploaded to the site, and the body that goes 
 
 An image over the publisher's size ceiling refuses the publish, naming the file, rather than quietly dropping it from the page. Pragma's own ceiling is only a pre-flight, spared upload; a refusal from the service reports the cap the service names, since its limits move and Pragma's copy of them can be stale. An embed that cannot be uploaded for any other reason — a missing file, an unsupported kind, a path outside the space — is left as written and reported, so one stale reference does not stop the rest of a page going out. Publishing also reports any image it sent from outside the site folder, a canvas's layers included, since the site folder is otherwise the whole of what a site publishes.
 
+## Links
+
+A link in a page to another page of its site goes out as that page's path from the site's root, built from the names it is published under: `[[installation]]` in `docs/getting-started/` is sent as `[installation](/docs/getting-started/installation)`. A folder's `index.md`, and a link to the folder, answer at the folder's path; the home page at `/`. As with images, the file in the space keeps the link the author wrote.
+
+- **Wikilinks and Markdown links alike.** A wikilink becomes a Markdown link showing what Pragma shows for it; a Markdown link keeps its `#fragment`.
+- **From the root, never relative.** The service shows a page's text at other addresses than its own, as a section showing its pages in full does, where a relative link would resolve against the wrong one. A path carries no domain, so it holds on every hostname the site answers to.
+- **A link naming no page of the site isn't linked**: a missing file, one outside the site or in another site, a private document, anything but a note. A wikilink goes out as its display text, since the service reads no wikilinks, and a Markdown link as written. Both are reported.
+- **A page not yet published is linked all the same**, and reported: its path answers once it goes out.
+
 ## The pending queue
 
 `<site>/_queue.json` is a list of what the site has locally that the service does not:
@@ -137,7 +146,7 @@ What adds an entry:
 
 - Saving an eligible document adds a `publish` entry — every save, no diffing. Any write to the document counts as a save, not only one a human typed: an assistant's edit and a granted `writeDocument` from a Flow queue it and refresh `updated` the same way. A link rewrite after a move is the one exception, below.
 - Deleting a published document adds a `delete` entry, captured before the local delete runs (the last moment the `id` exists). A deleted folder does this for every published markdown file under it. Pragma then attempts the remote delete immediately; whatever fails stays queued, and the delete's result reports how many remain. The local delete always proceeds.
-- Moving or renaming a published document adds a `publish` entry for it, since its slug or its parent changed. A moved or renamed folder does this for its own `index.md`; the pages under it follow their parent on the service. The links other documents hold to what moved are rewritten too, and each rewritten document in a site gets a `publish` entry, since its text changed. Unlike a save, a rewrite leaves the document's dates alone: the user didn't edit it.
+- Moving or renaming a published document adds a `publish` entry for it, since its slug or its parent changed. A moved or renamed folder does this for its own `index.md`; the pages under it follow their parent on the service. The links other documents hold to what moved are rewritten too, and each rewritten document in a site gets a `publish` entry, since its text changed. Unlike a save, a rewrite leaves the document's dates alone: the user didn't edit it. A moved folder also queues each page under it that links to another page moved with it: the move left those links alone, but the site paths they were sent as changed.
 
 What removes an entry: a successful publish or update clears every entry matching the document's `id` or `path`.
 
@@ -147,7 +156,6 @@ Nothing lists the queue back to the user, and there is no retry loop; the queue 
 
 - **A distinct reaction to a 404 on update** (the remote document was deleted). It surfaces as a plain error rather than an offer to re-publish under a new id.
 - **Standalone Unpublish** for a document that stays in the space. Unpublish only happens as a side effect of deleting the file.
-- **Relative links to other pages** inside the markdown body. A link to another document is sent as written and does not become that document's published URL. Images are carried (see Images above); links are not.
 - **Site management beyond creation and renaming** — re-parent or delete a site from the UI.
 - **A queue UI** and automatic retry.
 - **Publishing non-markdown kinds.** The control is gated to markdown documents.

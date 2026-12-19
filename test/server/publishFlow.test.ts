@@ -813,3 +813,95 @@ describe("publishing a page's params", () => {
     });
   });
 });
+
+describe("publishing a page's links to other pages", () => {
+  const published = (id: string, heading: string) => `---\nid: ${id}\n---\n# ${heading}\n`;
+  const guide = {
+    "blog/_site.json": siteFile,
+    "blog/index.md": published("doc_home", "Home"),
+    "blog/docs/index.md": published("doc_docs", "Guide"),
+    "blog/docs/Getting Started/index.md": published("doc_start", "Getting started"),
+    "blog/docs/Getting Started/installation.md": published("doc_install", "Installation"),
+    "blog/docs/Getting Started/Your First Space.md": published("doc_space", "Your first space"),
+  };
+  const page = "blog/docs/Getting Started/interface.md";
+  const sent = () => stub.documents.at(-1)?.content;
+
+  it("sends each link to a page of the site as its path from the site's root, the file keeping its own", async () => {
+    const body = [
+      "# Interface",
+      "",
+      "Start with [[Your First Space|your first space]], then [[installation]].",
+      "Back to [[index|Getting started]], the [[../index|guide]], [[/blog/index|home]] or [[../../docs/]].",
+      "See [the steps](installation.md#on-a-mac) and [the space](<Your First Space.md>).",
+      "Not `[[installation]]`, nor [the web](https://example.com) or [here](#top).",
+      "",
+    ].join("\n");
+    const root = await space({ ...guide, [page]: body });
+
+    const result = await runPublish(root, publisher(), page, pictures);
+
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.notes).toEqual([]);
+    expect(sent()).toBe(
+      [
+        "Start with [your first space](/docs/getting-started/your-first-space), then [installation](/docs/getting-started/installation).",
+        "Back to [Getting started](/docs/getting-started), the [guide](/docs), [home](/) or [docs](/docs).",
+        "See [the steps](/docs/getting-started/installation#on-a-mac) and [the space](</docs/getting-started/your-first-space>).",
+        "Not `[[installation]]`, nor [the web](https://example.com) or [here](#top).",
+        "",
+      ].join("\n"),
+    );
+    expect(await readFile(path.join(root, page), "utf8")).toContain("[[Your First Space|your first space]]");
+  });
+
+  it("sends a wikilink naming no page as its text, leaves such a Markdown link as written, and reports both", async () => {
+    const body = [
+      "# Interface",
+      "",
+      "[[gone|Gone]] [[/outside|Outside]] [[secret]] [[plan.table.html]] [[/blog/shop/item|Item]]",
+      "[Gone](gone.md) [Outside](../../../outside.md)",
+      "",
+    ].join("\n");
+    const root = await space({
+      ...guide,
+      [page]: body,
+      "outside.md": "# Outside\n",
+      "blog/docs/Getting Started/secret.md": "---\nvisibility: private\n---\n# Secret\n",
+      "blog/docs/Getting Started/plan.table.html": "<table></table>",
+      "blog/shop/_site.json": JSON.stringify({ id: "ste_2", slug: "shop", name: "Shop" }),
+      "blog/shop/item.md": published("doc_item", "Item"),
+    });
+
+    const result = await runPublish(root, publisher(), page, pictures);
+
+    expect(result.ok).toBe(true);
+    expect(sent()).toBe("Gone Outside secret plan Item\n[Gone](gone.md) [Outside](../../../outside.md)\n");
+    if (result.ok)
+      expect(result.notes).toEqual([
+        { level: "warn", text: 'Sent "[[gone|Gone]]" as plain text: the file is missing.' },
+        { level: "warn", text: 'Sent "[[/outside|Outside]]" as plain text: it is outside the site.' },
+        { level: "warn", text: `Sent "[[secret]]" as plain text: the page can't be published.` },
+        { level: "warn", text: `Sent "[[plan.table.html]]" as plain text: it isn't a page.` },
+        { level: "warn", text: 'Sent "[[/blog/shop/item|Item]]" as plain text: it is in another site.' },
+        { level: "warn", text: 'Left "gone.md" as written: the file is missing.' },
+        { level: "warn", text: 'Left "../../../outside.md" as written: it is outside the site.' },
+      ]);
+  });
+
+  it("links a page not published yet, and says so once", async () => {
+    const root = await space({
+      ...guide,
+      [page]: "# Interface\n\n[[draft]] and [the draft](draft.md).\n",
+      "blog/docs/Getting Started/draft.md": "# Draft\n",
+    });
+
+    const result = await runPublish(root, publisher(), page, pictures);
+
+    expect(sent()).toBe("[draft](/docs/getting-started/draft) and [the draft](/docs/getting-started/draft).\n");
+    if (result.ok)
+      expect(result.notes).toEqual([
+        { level: "info", text: "Linked 1 page not published yet: blog/docs/Getting Started/draft.md." },
+      ]);
+  });
+});
