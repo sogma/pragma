@@ -7,7 +7,6 @@
 // The zoom lands as `--screenplay-zoom`, which fountain.css sizes the page by.
 import type { Extension } from "@codemirror/state";
 import { ViewPlugin } from "@codemirror/view";
-import { fileTypeLabel } from "../../core/paths.ts";
 import {
   createInstalledFonts,
   cssFamily,
@@ -104,7 +103,8 @@ export function screenplaySettings(
   fonts: InstalledFonts = createInstalledFonts(),
 ): FormatSettings {
   return {
-    label: fileTypeLabel("fountain") ?? "",
+    // The kind's name, which Settings keeps: only the file type is a Script.
+    label: "Screenplay",
     detail: "Fountain files (.fountain)",
     page() {
       const row = fontSettingRow({

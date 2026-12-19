@@ -315,7 +315,7 @@ describe("mediaTabKind / fileTypeClass", () => {
     expect(typeOf("AGENTS.md")).toBe("Agent instructions (text/markdown)");
     expect(typeOf("shots.table.html")).toBe("Table (text/html)");
     expect(typeOf("make.flow.html")).toBe("Flow (text/html)");
-    expect(typeOf("act1.fountain")).toBe("Screenplay (text/plain)");
+    expect(typeOf("act1.fountain")).toBe("Script (text/plain)");
     expect(typeOf("data/a.json")).toBe("JSON (application/json)");
     expect(typeOf("fonts/Display.WOFF2")).toBe("Font (font/woff2)");
     expect(typeOf("notes/a.txt")).toBe("text/plain");

@@ -342,7 +342,7 @@ const FILE_TYPE_LABELS: Record<FileType, string> = {
   font: "Font",
   markdown: "Note",
   readme: "Readme",
-  fountain: "Screenplay",
+  fountain: "Script",
   table: "Table",
   class: "Class",
   flow: "Flow",
