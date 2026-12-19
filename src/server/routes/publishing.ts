@@ -28,6 +28,8 @@ import type {
   PublisherRow,
   PublisherSaveResult,
   PublishersResponse,
+  PublishOrderRequestBody,
+  PublishOrderResponse,
   SavePublisherRequestBody,
   SaveSiteSettingsRequestBody,
   SaveSiteSettingsResponse,
@@ -41,6 +43,7 @@ import { createSogmaSite, deleteSogmaSite, type SogmaSite, verifyPublisherKey } 
 import { contentFiles } from "../contentFiles.ts";
 import { requirePublisher, requirePublisherForSite } from "../publishers.ts";
 import { runPublish } from "../publishHandler.ts";
+import { runPublishOrder } from "../publishOrder.ts";
 import { isSpaceTarget, newFolderIn, PathAccessError, resolveRootedPath, resolveWithinSpace } from "../rootedFiles.ts";
 import { runReadSiteSettings, runSaveSiteSettings, runUploadSiteImage } from "../siteSettingsHandler.ts";
 import { readSiteFile, resolveSiteForPath } from "../sites.ts";
@@ -270,6 +273,27 @@ export function mountPublishingRoutes(app: Hono, { spaceRoot, canvasPictures }: 
         notes: result.notes,
         writeBacks: result.writeBacks,
       });
+    } catch (error) {
+      return c.json({ message: error instanceof Error ? error.message : "Internal error" }, refusalStatus(error));
+    }
+  });
+
+  // Update Page Order (docs/publishing.md's Page order). The same posture as
+  // Publish/Update: the site the index.md sits in names the publisher.
+  app.all("/api/space/publish/order", async (c) => {
+    if (c.req.method !== "POST") return c.body(null, 405);
+
+    try {
+      const body = (await c.req.json()) as Partial<PublishOrderRequestBody>;
+      if (!body.path) return c.json({ message: "Missing path." }, 400);
+      resolveWithinSpace(spaceRoot, body.path); // throws on a path escaping the space, before any site file is read
+
+      const resolved = await requirePublisher(resolveSiteForPath(spaceRoot, body.path)?.site.publisherId);
+      if (!resolved.ok) return c.json<ErrorBody>({ message: resolved.message, need: resolved.need }, 400);
+
+      const result = await runPublishOrder(spaceRoot, resolved.publisher, body.path);
+      if (!result.ok) return c.json({ message: result.message }, result.status);
+      return c.json<PublishOrderResponse>({ pages: result.pages });
     } catch (error) {
       return c.json({ message: error instanceof Error ? error.message : "Internal error" }, refusalStatus(error));
     }

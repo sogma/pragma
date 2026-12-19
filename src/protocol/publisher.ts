@@ -449,6 +449,35 @@ export async function updateSogmaDocument(
   return { ok: true, document: parseSogmaDocument(updated) };
 }
 
+// Page order (docs/publishing.md's Page order section) — `PATCH
+// /v1/documents/reorder`. `documentIds` must be every page the service holds
+// under `parentId`, no more and no fewer: there is no per-item move, and a
+// partial list is refused rather than merged.
+export async function reorderSogmaDocuments(
+  publisher: PublisherConnection,
+  input: { siteId: string; parentId: string | null; documentIds: string[] },
+): Promise<{ ok: true } | { ok: false; message: string; code?: string; field?: string; responded?: true }> {
+  let response: Response;
+  try {
+    response = await fetch(`${sogmaBase(publisher)}/documents/reorder`, {
+      method: "PATCH",
+      headers: sogmaHeaders(publisher, { "content-type": "application/json" }),
+      body: JSON.stringify({ site_id: input.siteId, parent_id: input.parentId, document_ids: input.documentIds }),
+    });
+  } catch {
+    return { ok: false, message: "Couldn't reach the publisher. Check the connection and try again." };
+  }
+
+  if (!response.ok) {
+    return {
+      ok: false,
+      ...(await readSogmaDocumentError(response, `Sogma rejected the request (${response.status}).`)),
+      responded: true,
+    };
+  }
+  return { ok: true };
+}
+
 export interface DeleteSogmaDocumentResult {
   ok: boolean;
 }

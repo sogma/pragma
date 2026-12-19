@@ -152,6 +152,8 @@ import type {
   PublisherIdRequestBody,
   PublisherSaveResult,
   PublishersResponse,
+  PublishOrderRequestBody,
+  PublishOrderResponse,
   PutFileRequestBody,
   PutFileResponse,
   RenameSkillRequest,
@@ -2415,6 +2417,17 @@ export async function postPublishDocument(path: string): Promise<PublishDocument
     method: "POST",
     body: { path } satisfies PublishDocumentRequestBody,
     fallback: "Failed to publish",
+    error: (message) => new PublishDocumentError(message),
+  });
+}
+
+// Update Page Order, beside Update on a published index.md
+// (docs/publishing.md's Page order section).
+export async function postPublishOrder(path: string): Promise<PublishOrderResponse> {
+  return request<PublishOrderResponse>("/api/space/publish/order", {
+    method: "POST",
+    body: { path } satisfies PublishOrderRequestBody,
+    fallback: "Couldn't update the page order",
     error: (message) => new PublishDocumentError(message),
   });
 }

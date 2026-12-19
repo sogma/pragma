@@ -1,15 +1,17 @@
 // The context panel, first in the assistant's Tools tab: document-scoped native
-// controls that are deliberately not a toolkit. Publish/Update is its only
-// tenant. It sits above the toolkit accordion rather than below it, so a
-// running toolkit's result stays against its buttons and never pushes Publish
-// down.
+// controls that are deliberately not a toolkit, Publish/Update and, on a
+// published index.md, Update Page Order. It sits above the toolkit accordion
+// rather than below it, so a running toolkit's result stays against its
+// buttons and never pushes Publish down.
 //
 // The panel renders from what it is handed, never from a remembered path, so
 // a tab switch cannot leave the previous document's button behind.
 
-import type { PublishDocumentResponse } from "../../src/protocol/api.ts";
+import type { PublishDocumentResponse, PublishOrderResponse } from "../../src/protocol/api.ts";
+import { isNamed } from "../../src/protocol/entryName.ts";
 import { isPrivate } from "../../src/protocol/frontmatter.ts";
-import { PublishDocumentError } from "../core/apiClient.ts";
+import { basenameOf } from "../../src/protocol/rootedPath.ts";
+import { PublishDocumentError, postPublishOrder } from "../core/apiClient.ts";
 import type { SiteRoot } from "../core/spaceTree.ts";
 import { markExternalLink } from "../lib/externalLinks.ts";
 import { createOutcomeLine, type OutcomeLine } from "../lib/outcomeLine.ts";
@@ -22,6 +24,10 @@ export interface ContextPanelDeps {
    * copy of it (services/documentPublish.ts). Rejects with a
    * PublishDocumentError carrying the message to show. */
   publish(filePath: string): Promise<PublishDocumentResponse>;
+  /** Sends the order of the pages in the folder of `filePath`, an index.md,
+   * to its site; the order route unless a test stands in. Rejects as
+   * `publish` does. */
+  publishOrder?(filePath: string): Promise<PublishOrderResponse>;
   /** The live properties of `filePath`, or undefined once it is no longer the
    * open document. Publishing is slow enough that the tab can change under
    * it, and the panel must not render a result over whatever is open now. */
@@ -50,14 +56,17 @@ export function createContextPanel(deps: ContextPanelDeps): ContextPanel {
   // when the domain changes or an ancestor moves.
   const publishedUrls = new Map<string, string>();
 
-  // Reuses the button and status line in place on both outcomes. Only a
+  // Reuses the buttons and status line in place on both outcomes. Only a
   // successful publish re-renders the panel, which is what flips the label to
   // Update and shows the new link.
-  async function publish(filePath: string, button: HTMLButtonElement, status: OutcomeLine): Promise<void> {
-    button.disabled = true;
+  //
+  // Both buttons wait while either runs: an order sent while a first publish
+  // is adding a page would name a different set of pages than the site holds.
+  async function publish(filePath: string, buttons: HTMLButtonElement[], status: OutcomeLine): Promise<void> {
+    setDisabled(buttons, true);
     const result = await status.run(() => deps.publish(filePath));
     if (!result) {
-      button.disabled = false;
+      setDisabled(buttons, false);
       return;
     }
     notices.begin(filePath, "publish");
@@ -114,11 +123,36 @@ export function createContextPanel(deps: ContextPanelDeps): ContextPanel {
       status.show("Published: ", link);
     }
 
-    button.addEventListener("click", () => void publish(filePath, button, status));
+    const buttons = [button];
+    if (existingId && isNamed(basenameOf(filePath), "index.md")) {
+      const orderButton = document.createElement("button");
+      orderButton.type = "button";
+      orderButton.className = "action-button context-panel-button";
+      orderButton.textContent = "Update Page Order";
+      orderButton.addEventListener("click", () => void publishOrder(filePath, buttons, status));
+      buttons.push(orderButton);
+    }
+    button.addEventListener("click", () => void publish(filePath, buttons, status));
 
-    element.appendChild(button);
-    element.appendChild(statusEl);
+    element.append(...buttons, statusEl);
+  }
+
+  async function publishOrder(filePath: string, buttons: HTMLButtonElement[], status: OutcomeLine): Promise<void> {
+    setDisabled(buttons, true);
+    await status.run(() => (deps.publishOrder ?? postPublishOrder)(filePath), {
+      title: "Couldn't update the page order",
+      result: ({ pages }) => [
+        pages < 2
+          ? "Nothing to order: fewer than two pages in this folder are published."
+          : `Page order updated for ${pages} pages.`,
+      ],
+    });
+    setDisabled(buttons, false);
   }
 
   return { render };
+}
+
+function setDisabled(buttons: HTMLButtonElement[], disabled: boolean): void {
+  for (const button of buttons) button.disabled = disabled;
 }

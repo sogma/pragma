@@ -86,6 +86,15 @@ A document with no `id` is then created with a fresh idempotency key; one with a
 
 **Update** sends `parent_id`, `slug`, `title`, `content`, `content_format`, `visibility`, `published_at` and, when the publisher takes them, `params` against the existing `id`. `parent_id` is always sent, `null` for a top-level document, and a parent different from the one the service holds moves the document there: the space folder decides where a page lives, so a document moved in the space moves on the site at its next publish, taking its URL and every URL beneath it along, with no redirect left behind. The site is fixed at creation and never resent. Last write wins; there is no optimistic concurrency.
 
+## Page order
+
+A published `index.md` also shows **Update Page Order**. It sends the order its folder keeps in the space as the order of that section's pages on the site, the one its navigation and sidebars follow. The home page orders the site's top level, itself among those pages.
+
+- **The pages** are the folder's documents and subfolders that carry an `id`, a subfolder's from its `index.md`, `private` or not. A subfolder holding a `_site.json` belongs to another site and is left out.
+- **The order** is the folder's own, as the tree lists it: its `_structure.json`, its sort, or name order.
+- **The service takes the whole section or nothing.** A page moved into or out of the folder and not yet published again leaves the two sets different, and the service refuses the order. Two files carrying one `id`, or a page whose frontmatter doesn't parse, refuse it before anything is sent.
+- Fewer than two published pages send nothing. Nothing else sends the order: a first publish puts a page last among its siblings, and a move puts it last in its new section.
+
 ## Site settings
 
 Settings live on the service, not in the space, except the site's `assetsFolder`, which lives in `_site.json`. Nothing about the service's settings is mirrored locally, and their field set is not hardcoded: Pragma reads the service's own settings schema and renders whatever it describes, so a setting the service adds appears without a Pragma release.

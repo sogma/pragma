@@ -15,7 +15,14 @@ const RESPONSE: PublishDocumentResponse = {
   writeBacks: [],
 };
 
-function setup(publish: ContextPanelDeps["publish"], properties: Record<string, unknown> = {}) {
+function setup(
+  publish: ContextPanelDeps["publish"],
+  properties: Record<string, unknown> = {},
+  {
+    path = "blog/post.md",
+    publishOrder = vi.fn(),
+  }: { path?: string; publishOrder?: ContextPanelDeps["publishOrder"] } = {},
+) {
   const element = document.createElement("div");
   // On the page: an outcome lands only on a line that is.
   document.body.replaceChildren(element);
@@ -26,12 +33,13 @@ function setup(publish: ContextPanelDeps["publish"], properties: Record<string, 
     element,
     findSiteRoot: () => ({ siteDir: "blog", siteName: "Blog" }),
     publish,
+    publishOrder,
     livePropertiesFor: () => properties,
     notices,
     onPublished,
     reveal,
   });
-  panel.render("blog/post.md", properties);
+  panel.render(path, properties);
   return { element, onPublished, notices, reveal };
 }
 
@@ -116,5 +124,63 @@ describe("context panel publish", () => {
 
     expect(element.textContent).toContain('"Sogma" has no API key.');
     expect(element.querySelector(".setting-link")?.textContent).toBe("Go to Publishing settings");
+  });
+});
+
+describe("context panel page order", () => {
+  const never = () => new Promise<never>(() => {});
+  const labels = (element: HTMLElement) => [...element.querySelectorAll("button")].map((button) => button.textContent);
+
+  it("offers Update Page Order only on an index.md that is published", () => {
+    const published = { id: "doc_1" };
+    expect(labels(setup(never, published, { path: "blog/guide/index.md" }).element)).toEqual([
+      "Update",
+      "Update Page Order",
+    ]);
+    expect(labels(setup(never, published, { path: "blog/guide/Index.md" }).element)).toEqual([
+      "Update",
+      "Update Page Order",
+    ]);
+    expect(labels(setup(never, published, { path: "blog/guide/intro.md" }).element)).toEqual(["Update"]);
+    expect(labels(setup(never, {}, { path: "blog/guide/index.md" }).element)).toEqual(["Publish"]);
+  });
+
+  it("sends the folder's order, holding both buttons until it is done, and says how many pages it ordered", async () => {
+    let finish: (value: { pages: number }) => void = () => {};
+    const publishOrder = vi.fn(() => new Promise<{ pages: number }>((resolve) => (finish = resolve)));
+    const { element } = setup(never, { id: "doc_1" }, { path: "blog/guide/index.md", publishOrder });
+    const [update, order] = element.querySelectorAll("button");
+
+    order.click();
+    expect(publishOrder).toHaveBeenCalledWith("blog/guide/index.md");
+    expect([update.disabled, order.disabled]).toEqual([true, true]);
+
+    finish({ pages: 3 });
+    await tick();
+    expect([update.disabled, order.disabled]).toEqual([false, false]);
+    expect(element.querySelector(".context-panel-status")?.textContent).toBe("Page order updated for 3 pages.");
+  });
+
+  it("says there was nothing to order when fewer than two pages are published", async () => {
+    const publishOrder = vi.fn(async () => ({ pages: 1 }));
+    const { element } = setup(never, { id: "doc_1" }, { path: "blog/guide/index.md", publishOrder });
+
+    element.querySelectorAll("button")[1].click();
+    await tick();
+
+    expect(element.querySelector(".context-panel-status")?.textContent).toContain("Nothing to order");
+  });
+
+  it("titles a refused order so it reads apart from a refused publish", async () => {
+    const publishOrder = vi.fn(async () => {
+      throw new PublishDocumentError("The site has a different set of pages in this section than this folder.");
+    });
+    const { element } = setup(never, { id: "doc_1" }, { path: "blog/guide/index.md", publishOrder });
+
+    element.querySelectorAll("button")[1].click();
+    await tick();
+
+    expect(element.querySelector(".inline-error-title")?.textContent).toBe("Couldn't update the page order");
+    expect(element.textContent).toContain("different set of pages");
   });
 });

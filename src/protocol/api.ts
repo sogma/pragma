@@ -1843,6 +1843,11 @@ export interface PublishNote {
   text: string;
 }
 
+/** How many published pages the order named. Below two, nothing was sent. */
+export interface PublishOrderResponse {
+  pages: number;
+}
+
 export interface PublishDocumentResponse {
   id: string;
   url: string;
@@ -3162,6 +3167,12 @@ export interface CreateSiteRequestBody {
 
 // /api/space/publish: the document to send.
 export interface PublishDocumentRequestBody {
+  path: string;
+}
+
+/** /api/space/publish/order: `path` is a section's or the home page's
+ * `index.md`. */
+export interface PublishOrderRequestBody {
   path: string;
 }
 
