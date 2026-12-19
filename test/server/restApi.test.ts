@@ -300,7 +300,6 @@ describe("the REST surface", () => {
     leaving.abort();
     await first;
     await vi.waitFor(() => expect(model.closed()).toBe(true));
-    model.stop();
   });
 });
 
@@ -385,6 +384,5 @@ describe("a request held open", () => {
     endpoint?.dropToken(tokenId(writeToken));
     await expect(running).rejects.toThrow();
     await vi.waitFor(() => expect(model.closed()).toBe(true));
-    model.stop();
   });
 });

@@ -306,6 +306,5 @@ describe("running flows over MCP", () => {
     ).rejects.toThrow(/timed out/);
     await vi.waitFor(() => expect(model.closed()).toBe(true));
     await writer.close();
-    model.stop();
   });
 });
