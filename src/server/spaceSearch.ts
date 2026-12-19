@@ -173,9 +173,13 @@ export function writtenTags(
 
 /** The documents in a root carrying every tag in `wanted`, by their paths
  * in it, each with its tags. */
-export async function carrying(root: IndexRoot, wanted: readonly string[]): Promise<Map<string, IndexedTag[]>> {
+export async function carrying(
+  root: IndexRoot,
+  wanted: readonly string[],
+  index = documentIndex(),
+): Promise<Map<string, IndexedTag[]>> {
   const found = new Map<string, IndexedTag[]>();
-  for (const document of await documentIndex().tagged(root)) {
+  for (const document of await index.tagged(root)) {
     const carries = (name: string) => document.tags.some((tag) => isTagOrNested(tag.name, name));
     if (wanted.every(carries)) found.set(document.path, document.tags);
   }

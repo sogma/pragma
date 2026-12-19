@@ -1,0 +1,313 @@
+import { describe, expect, it } from "vitest";
+import {
+  type AgentAdapter,
+  type AgentCommand,
+  type AgentGrants,
+  type AgentRequest,
+  createAgentHost,
+} from "../../src/server/workArea/agentHost.ts";
+import type { SpaceFS } from "../../src/server/workArea/spaceFS.ts";
+import type { StagingBackend } from "../../src/server/workArea/stagingBackend.ts";
+import { createMemoryWorkArea } from "../support/memoryWorkArea.ts";
+
+const plan = "Notes/Plan.md";
+const library = "lib:reference/Notes/Plan.md";
+const hidden = "---\nvisibility: private\n---\nSecret";
+const read = (path = plan): AgentCommand => ({ name: "read_space_file", arguments: { path } });
+const edit = (path = plan): AgentCommand => ({ name: "propose_edit_file", arguments: { path, newContent: "revised" } });
+
+type Script = (request: AgentRequest) => Promise<void>;
+
+function builtIn(script: Script): AgentAdapter {
+  return {
+    async run(request) {
+      await script(request);
+      return { status: "completed", sessionId: "agent-session" };
+    },
+  };
+}
+
+function privateMcp(script: Script): AgentAdapter {
+  return builtIn(async (request) => {
+    async function callTool(input: AgentCommand) {
+      const result = await request.invoke(JSON.parse(JSON.stringify(input)));
+      return { content: [{ type: "text", text: JSON.stringify(result) }] };
+    }
+    await script({
+      ...request,
+      async invoke(command) {
+        const result = await callTool(command);
+        return JSON.parse(result.content[0].text);
+      },
+    });
+  });
+}
+
+function revision(view: SpaceFS, path: string) {
+  const entry = view.stat(path);
+  if (!entry) throw new Error(`Missing fixture file ${path}`);
+  return entry.revision;
+}
+
+function fixture(sandboxId?: string) {
+  const backend = createMemoryWorkArea(
+    {
+      [plan]: "kept",
+      [library]: "library",
+      "Notes/Private.md": hidden,
+      "Notes/Draft.md": "public",
+      "Notes/Agents.MD": "instructions",
+      "Notes-old/Plan.md": "outside",
+      "Notes/Broken.md": "---\ninvalid: [\n---\nSecret",
+    },
+    { sandboxIds: sandboxId ? [sandboxId] : [] },
+  );
+  const thread = backend.thread("A", sandboxId);
+  const set = backend.begin(thread);
+  const controller = new AbortController();
+  const access: { current?: AgentGrants } = { current: { read: ["", "lib:reference"], edit: ["Notes"] } };
+  const turn = { turnId: "turn", prompt: "Revise the plan", signal: controller.signal, grants: () => access.current };
+  async function seed(path = plan, content = "working") {
+    await backend.stage(
+      { set, turnId: "previous", callId: path },
+      [{ kind: "replace", path, expected: revision(backend.working(sandboxId), path), content }],
+      () => {},
+    );
+  }
+  return { backend, thread, set, turn, controller, access, seed };
+}
+
+describe.each([
+  { name: "built-in", adapter: builtIn },
+  { name: "private MCP", adapter: privateMcp },
+])("$name editor commands", ({ adapter }) => {
+  it("reads the working predecessor and credits one replacement to the bound call", async () => {
+    const { backend, thread, set, turn, seed } = fixture();
+    await seed();
+    const before = backend.working();
+    const host = createAgentHost(
+      backend,
+      thread,
+      adapter(async ({ invoke }) => {
+        expect(await invoke(read())).toEqual({ kind: "read", path: plan, content: "working" });
+        const result = await invoke(edit());
+        expect(result).toMatchObject({ kind: "staged", receipt: { paths: [plan] } });
+        if (result.kind !== "staged") throw new Error("Expected a staged edit");
+        const review = backend.review(set);
+        expect(review.operations).toHaveLength(2);
+        expect(review.operations[1]).toMatchObject({
+          actor: "agent",
+          turnId: turn.turnId,
+          callId: result.callId,
+          changes: [
+            {
+              path: plan,
+              base: backend.kept().stat(plan),
+              before: before.stat(plan),
+              after: backend.working().stat(plan),
+            },
+          ],
+        });
+      }),
+    );
+    await host.prompt(turn);
+    expect(backend.working().readText(plan)).toBe("revised");
+    expect(backend.kept().readText(plan)).toBe("kept");
+  });
+
+  it("preserves a user save between the full read and the edit", async () => {
+    const { backend, thread, set, turn, seed } = fixture();
+    await seed();
+    const host = createAgentHost(
+      backend,
+      thread,
+      adapter(async ({ invoke }) => {
+        await invoke(read());
+        await backend.save(set.sandboxId, plan, revision(backend.working(), plan), "manual");
+        expect(await invoke(edit())).toEqual({ kind: "refused", code: "conflict" });
+      }),
+    );
+    await host.prompt(turn);
+    expect(backend.working().readText(plan)).toBe("manual");
+    expect(backend.review(set).operations.map((op) => op.actor)).toEqual(["agent", "user"]);
+  });
+
+  it("lets another thread read pending work without taking ownership", async () => {
+    const { backend, set, turn, seed } = fixture();
+    await seed();
+    const host = createAgentHost(
+      backend,
+      backend.thread("B"),
+      adapter(async ({ invoke }) => {
+        expect(await invoke(read())).toMatchObject({ content: "working" });
+        expect(await invoke(edit())).toEqual({ kind: "refused", code: "owned" });
+      }),
+    );
+    await host.prompt(turn);
+    expect(backend.review(set).operations).toHaveLength(1);
+    expect(backend.working().readText(plan)).toBe("working");
+  });
+
+  it("hides both private versions and refuses access outside the current grants", async () => {
+    const { backend, thread, set, turn, access, seed } = fixture();
+    await seed("Notes/Private.md", "pending removal of the private marker");
+    await seed("Notes/Draft.md", hidden);
+    const host = createAgentHost(
+      backend,
+      thread,
+      adapter(async ({ invoke }) => {
+        const missing = await invoke(read("Notes/Missing.md"));
+        expect(missing).toEqual({ kind: "refused", code: "unavailable" });
+        for (const path of ["Notes/Private.md", "Notes/Draft.md", "Notes/Broken.md", ".pragma/settings.json"]) {
+          expect(await invoke(read(path))).toEqual(missing);
+          expect(await invoke(edit(path))).toEqual(missing);
+        }
+        for (const path of ["Notes/Agents.MD", "Notes-old/Plan.md"]) {
+          expect(await invoke(read(path))).toMatchObject({ kind: "read" });
+          expect(await invoke(edit(`space:${path}`))).toEqual({ kind: "approval", path });
+        }
+        expect(await invoke(read(library))).toMatchObject({ content: "library" });
+        expect(await invoke(edit(library))).toEqual({ kind: "refused", code: "denied" });
+        access.current = { read: [""] };
+        expect(await invoke(read(library))).toEqual(missing);
+        expect(await invoke(read())).toMatchObject({ content: "kept" });
+        expect(await invoke(edit())).toEqual({ kind: "refused", code: "denied" });
+      }),
+    );
+    await host.prompt(turn);
+    expect(backend.review(set).operations).toHaveLength(2);
+  });
+
+  it("keeps privacy and scope checks across pending moves and extension changes", async () => {
+    const { backend, set, turn, access, seed } = fixture();
+    await seed("Notes/Private.md", "pending removal of the private marker");
+    await seed("Notes/Draft.md", hidden);
+    async function move(path: string, to: string) {
+      await backend.stage(
+        { set, turnId: "move", callId: to },
+        [{ kind: "move", path, expected: revision(backend.working(), path), to }],
+        () => {},
+      );
+    }
+    await move("Notes/Private.md", "Notes/First.txt");
+    await move("Notes/First.txt", "Notes/Second.txt");
+    await backend.save(set.sandboxId, "Notes/Second.txt", revision(backend.working(), "Notes/Second.txt"), "manual");
+    await move("Notes/Draft.md", "Notes/Draft.txt");
+    await move("Notes-old/Plan.md", "Notes/Other.md");
+    const host = createAgentHost(
+      backend,
+      backend.thread("B"),
+      adapter(async ({ invoke }) => {
+        expect(await invoke(read("Notes/Other.md"))).toMatchObject({ content: "outside" });
+        access.current = { read: ["Notes"], edit: ["Notes"] };
+        for (const path of ["Notes/Second.txt", "Notes/Draft.txt", "Notes/Other.md"]) {
+          expect(backend.working().stat(path)?.kind).toBe("file");
+          expect(await invoke(read(path))).toEqual({ kind: "refused", code: "unavailable" });
+          expect(await invoke(edit(path))).toEqual({ kind: "refused", code: "unavailable" });
+        }
+      }),
+    );
+    await host.prompt(turn);
+  });
+
+  it("accepts only whole reads and refuses forged authority and user-only actions", async () => {
+    const { backend, thread, set, turn } = fixture();
+    const host = createAgentHost(
+      backend,
+      thread,
+      adapter(async ({ invoke }) => {
+        const invalid = { kind: "refused", code: "invalid" };
+        expect(await invoke(read(library))).toMatchObject({ content: "library" });
+        const partial = { ...read(), arguments: { path: plan, section: "Part" } };
+        expect(await invoke(partial as AgentCommand)).toEqual(invalid);
+        expect(await invoke(edit())).toEqual(invalid);
+        expect(await invoke(read())).toMatchObject({ content: "kept" });
+        for (const request of [
+          { ...edit(), callId: "spoofed", threadId: "B", actor: "user" },
+          { ...edit(), arguments: { ...edit().arguments, set, scope: "", view: "kept" } },
+          { ...edit(), arguments: { path: plan, newContent: 4 } },
+          read("/etc/passwd"),
+          read("../Plan.md"),
+          ...["keep", "discard", "allow_scope"].map((name) => ({ name, arguments: {} })),
+        ]) {
+          expect(await invoke(request as AgentCommand)).toEqual(invalid);
+        }
+      }),
+    );
+    await host.prompt(turn);
+    expect(backend.review(set).operations).toEqual([]);
+  });
+
+  it.each(["revoke", "cancel"] as const)("rechecks authority at commit after %s", async (event) => {
+    const { backend, thread, set, turn, access, controller } = fixture();
+    const delayed: StagingBackend = {
+      ...backend,
+      stage(call, mutations, authorize) {
+        if (event === "cancel") controller.abort();
+        else access.current = undefined;
+        return backend.stage(call, mutations, authorize);
+      },
+    };
+    const host = createAgentHost(
+      delayed,
+      thread,
+      adapter(async ({ invoke }) => {
+        await invoke(read());
+        expect(await invoke(edit())).toEqual({ kind: "refused", code: "denied" });
+      }),
+    );
+    const result = await host.prompt(turn);
+    if (event === "cancel") expect(result.status).toBe("cancelled");
+    expect(backend.review(set).operations).toEqual([]);
+    expect(backend.working().readText(plan)).toBe("kept");
+  });
+
+  it("leaves a committed edit in its bound sandbox when cancellation follows", async () => {
+    const { backend, thread, set, turn, controller, seed } = fixture("project");
+    await seed();
+    const messages: string[] = [];
+    const host = createAgentHost(
+      backend,
+      thread,
+      adapter(async ({ invoke, progress }) => {
+        progress("Reading");
+        expect(await invoke(read())).toMatchObject({ content: "working" });
+        expect(await invoke(edit())).toMatchObject({ kind: "staged" });
+        controller.abort();
+        progress("Late update");
+        expect(await invoke(read())).toEqual({ kind: "refused", code: "denied" });
+      }),
+    );
+    expect(await host.prompt({ ...turn, progress: (text) => messages.push(text) })).toMatchObject({
+      status: "cancelled",
+    });
+    expect(messages).toEqual(["Reading"]);
+    expect(backend.working().readText(plan)).toBe("kept");
+    expect(backend.working(set.sandboxId).readText(plan)).toBe("revised");
+    expect(backend.review(set).operations).toHaveLength(2);
+  });
+
+  it("resumes a session with fresh authority and no reads from the last turn", async () => {
+    const { backend, thread, set, turn } = fixture();
+    const requests: AgentRequest[] = [];
+    const host = createAgentHost(
+      backend,
+      thread,
+      adapter(async (request) => {
+        requests.push(request);
+        if (requests.length === 1) {
+          expect(request.sessionId).toBeUndefined();
+          await request.invoke(read());
+          return;
+        }
+        expect(request.sessionId).toBe("agent-session");
+        expect(await requests[0].invoke(read())).toEqual({ kind: "refused", code: "denied" });
+        expect(await request.invoke(edit())).toEqual({ kind: "refused", code: "invalid" });
+        await backend.decide(backend.review(set), "discard", () => {});
+        expect(await request.invoke(read())).toEqual({ kind: "refused", code: "closed" });
+      }),
+    );
+    await host.prompt(turn);
+    await host.prompt({ ...turn, turnId: "next" });
+  });
+});

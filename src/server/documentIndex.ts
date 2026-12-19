@@ -28,6 +28,7 @@ import { type PathForm, readWrittenPath } from "../protocol/relativeReference.ts
 import {
   dirnameOf,
   formatRootedPath,
+  isWithinAddress,
   type PathRoot,
   parseRootedPath,
   type RootedPath,
@@ -38,7 +39,7 @@ import { readMetadataBlock } from "../protocol/tableReader.ts";
 import { tagsOf } from "../protocol/tags.ts";
 import { type ClassFile, isClassFile, isMarkdownFile, type MetadataEntry } from "../protocol/types.ts";
 import { contentFiles } from "./contentFiles.ts";
-import { walkSpace } from "./spaceWalk.ts";
+import { type SpaceWalk, walkSpace } from "./spaceWalk.ts";
 
 /** A note's frontmatter and its display title, the plain text of a leading
  * heading (docs/protocol.md's Display titles section). The title is
@@ -58,10 +59,19 @@ export interface TableHead {
   private?: true;
 }
 
-/** A root a question reads: its folder, absolute, and how a path names it. */
+/** A root a question reads. A disk index uses the folder's absolute path,
+ * a snapshot index the root's address. */
 export interface IndexRoot {
   dir: string;
   root: PathRoot;
+}
+
+/** A single view supplies its listing, versions and text by rooted address.
+ * Each index owns its own cache and in-flight scans for that view. */
+export interface IndexSnapshot {
+  walk(dir: string): SpaceWalk;
+  revision(file: string): string | undefined;
+  readText(file: string): string;
 }
 
 /** A Class in a root, by its path within it, with its definition. */
@@ -92,8 +102,7 @@ export interface TaggedDocument {
   tags: IndexedTag[];
 }
 
-/** The questions the index answers. Each names a file by its absolute path,
- * in the space or a library, but for a whole root's. */
+/** A file is named by absolute path on disk or rooted address in a snapshot. */
 export interface DocumentIndex {
   /** A document's frontmatter, `{}` for one with none, a malformed block, or
    * a file that can't be read. */
@@ -151,13 +160,11 @@ interface IndexedLink {
   at: number;
 }
 
-// One file's stats when it was first read, and each fact read from it since.
+// One file's stamp when it was first read, and each fact read from it since.
 // A fact read as none is held as `{ value: undefined }`, so it isn't read
 // again.
 interface Entry {
-  mtimeMs: number;
-  size: number;
-  ino: number;
+  stamp: string;
   frontmatter?: { data: Record<string, unknown>; error?: string };
   title?: { value: string | undefined };
   excerpt?: { value: string | undefined };
@@ -298,14 +305,28 @@ function linkKey(target: RootedPath): string {
   return formatRootedPath({ root: target.root, path: entryNameKey(target.path) });
 }
 
-const sameStats = (entry: Entry, stats: Stats) =>
-  entry.mtimeMs === stats.mtimeMs && entry.size === stats.size && entry.ino === stats.ino;
+function fileStamp(stats?: Stats): string | undefined {
+  return stats?.isFile() ? `${stats.mtimeMs}:${stats.size}:${stats.ino}` : undefined;
+}
+
+const diskScan = {
+  walk: (dir: string) => walkSpace(dir, "skip"),
+  revision: (file: string) => contentFiles.lstat(file).then(fileStamp, () => undefined),
+  readText: (file: string) => contentFiles.readText(file).catch(() => undefined),
+};
 
 /** How many files a check reads at once. Enough to keep a slow mount busy;
  * other requests run between one batch and the next. */
 const CHECK_BATCH = 64;
 
-export function createDocumentIndex(): MemoryDocumentIndex {
+export function createDocumentIndex(snapshot?: IndexSnapshot): MemoryDocumentIndex {
+  const scan = snapshot ?? diskScan;
+  const fileAt = snapshot
+    ? ({ root }: IndexRoot, path: string) => formatRootedPath({ root, path })
+    : ({ dir }: IndexRoot, relative: string) => contentFiles.path(dir, relative);
+  const readText = snapshot ? (file: string) => snapshot.readText(file) : contentFiles.readTextSync;
+  const head = snapshot ? readText : readHeadText;
+  const frontmatter = snapshot ? (file: string) => frontmatterIn(readText(file)) : readFrontmatterBlock;
   const entries = new Map<string, Entry>();
   const roots = new Map<string, RootState>();
   const checks = new Map<string, { state: Promise<RootState>; done?: Promise<void> }>();
@@ -330,22 +351,22 @@ export function createDocumentIndex(): MemoryDocumentIndex {
   }
 
   function entryFor(file: string): Entry | undefined {
-    let stats: Stats | undefined;
+    let stamp: string | undefined;
     try {
       // Not stat: a link is no file here, so its facts never reach the
       // tree. Pragma follows no link in a space.
-      stats = contentFiles.lstatSync(file, { throwIfNoEntry: false });
+      stamp = snapshot ? snapshot.revision(file) : fileStamp(contentFiles.lstatSync(file, { throwIfNoEntry: false }));
     } catch {
-      stats = undefined;
+      stamp = undefined;
     }
-    if (!stats?.isFile()) {
+    if (stamp === undefined) {
       drop(file);
       return undefined;
     }
     const held = entries.get(file);
-    if (held && sameStats(held, stats)) return held;
+    if (held?.stamp === stamp) return held;
     drop(file);
-    const entry: Entry = { mtimeMs: stats.mtimeMs, size: stats.size, ino: stats.ino };
+    const entry: Entry = { stamp };
     entries.set(file, entry);
     return entry;
   }
@@ -353,7 +374,7 @@ export function createDocumentIndex(): MemoryDocumentIndex {
   function frontmatterOf(file: string, entry: Entry): { data: Record<string, unknown>; error?: string } {
     if (!entry.frontmatter) {
       try {
-        entry.frontmatter = readFrontmatterBlock(file);
+        entry.frontmatter = frontmatter(file);
       } catch {
         entry.frontmatter = { data: {} };
       }
@@ -384,21 +405,21 @@ export function createDocumentIndex(): MemoryDocumentIndex {
   // stats read here when the reads end, whatever a question did to it
   // meanwhile; one that changed after them is caught by the next check.
   async function refresh(state: RootState, relative: string): Promise<void> {
-    const file = contentFiles.path(state.dir, relative);
-    const stats = await contentFiles.lstat(file).catch(() => undefined);
-    if (!stats?.isFile()) return drop(file);
+    const file = fileAt(state, relative);
+    const stamp = await scan.revision(file);
+    if (stamp === undefined) return drop(file);
     if (!isMarkdownFile(relative)) {
       const held = entries.get(file);
-      if (held && !sameStats(held, stats)) drop(file);
+      if (held && held.stamp !== stamp) drop(file);
       return;
     }
     const held = entries.get(file);
-    const known = held && sameStats(held, stats) && held.links;
-    const text = known ? undefined : await contentFiles.readText(file).catch(() => undefined);
+    const known = held?.stamp === stamp && held.links;
+    const text = known ? undefined : await scan.readText(file);
     let entry = entries.get(file);
-    if (!entry || !sameStats(entry, stats)) {
+    if (entry?.stamp !== stamp) {
       drop(file);
-      entry = { mtimeMs: stats.mtimeMs, size: stats.size, ino: stats.ino };
+      entry = { stamp };
       entries.set(file, entry);
     }
     if (!entry.links) {
@@ -412,15 +433,16 @@ export function createDocumentIndex(): MemoryDocumentIndex {
   }
 
   async function checkRoot(state: RootState): Promise<RootState> {
-    const listing = await walkSpace(state.dir, "skip");
+    const listing = await scan.walk(state.dir);
     state.files = listing.files;
     state.paths = createPathIndex(listing);
-    const listed = new Set(listing.files.map((relative) => contentFiles.path(state.dir, relative)));
+    const listed = new Set(listing.files.map((relative) => fileAt(state, relative)));
     const inside = state.dir.endsWith(path.sep) ? state.dir : state.dir + path.sep;
-    for (const file of [...entries.keys()]) if (file.startsWith(inside) && !listed.has(file)) drop(file);
-    const work = listing.files.filter(
-      (relative) => isMarkdownFile(relative) || entries.has(contentFiles.path(state.dir, relative)),
-    );
+    for (const file of [...entries.keys()]) {
+      const belongs = snapshot ? isWithinAddress(state.dir, file) : file.startsWith(inside);
+      if (belongs && !listed.has(file)) drop(file);
+    }
+    const work = listing.files.filter((relative) => isMarkdownFile(relative) || entries.has(fileAt(state, relative)));
     for (let i = 0; i < work.length; i += CHECK_BATCH) {
       await Promise.all(work.slice(i, i + CHECK_BATCH).map((relative) => refresh(state, relative)));
     }
@@ -430,7 +452,7 @@ export function createDocumentIndex(): MemoryDocumentIndex {
   // A root is one folder: one named another way than before files afresh,
   // since its notes' keys spell its old root.
   function stateFor({ dir, root }: IndexRoot): RootState {
-    const key = path.resolve(dir);
+    const key = snapshot ? dir : path.resolve(dir);
     const held = roots.get(key);
     if (held && sameRoot(held.root, root)) return held;
     if (held) {
@@ -473,25 +495,25 @@ export function createDocumentIndex(): MemoryDocumentIndex {
       const entry = entryFor(file);
       if (!entry) return { data: {}, title: undefined };
       const { data, error } = frontmatterOf(file, entry);
-      entry.title ??= attempt(() => splitNoteTitle(readHeadText(file)).title);
+      entry.title ??= attempt(() => splitNoteTitle(head(file)).title);
       return { data, title: entry.title.value, ...(error ? { error } : {}) };
     },
     tableHead(file) {
       const entry = entryFor(file);
       if (!entry) return { title: undefined, metadata: [] };
-      entry.tableHead ??= attempt(() => tableHeadIn(file, contentFiles.readTextSync(file)));
+      entry.tableHead ??= attempt(() => tableHeadIn(file, readText(file)));
       return entry.tableHead.value ?? { title: undefined, metadata: [], private: true };
     },
     excerpt(file, read) {
       const entry = entryFor(file);
       if (!entry) return undefined;
-      entry.excerpt ??= attempt(() => read(readHeadText(file)));
+      entry.excerpt ??= attempt(() => read(head(file)));
       return entry.excerpt.value;
     },
     description(file, describe) {
       const entry = entryFor(file);
       if (!entry) return undefined;
-      entry.description ??= attempt(() => describe(contentFiles.readTextSync(file)));
+      entry.description ??= attempt(() => describe(readText(file)));
       return entry.description.value;
     },
     // A wikilink may leave off `.md`, so a note's links file under its path
@@ -513,8 +535,9 @@ export function createDocumentIndex(): MemoryDocumentIndex {
       for (const state of states) {
         const notes = new Set(keys.flatMap((key) => [...(state.lookup.get(key) ?? [])]));
         for (const note of notes) {
-          const relative = path.relative(state.dir, note).split(path.sep).join("/");
-          const linking = formatRootedPath({ root: state.root, path: relative });
+          const linking = snapshot
+            ? note
+            : formatRootedPath({ root: state.root, path: path.relative(state.dir, note).split(path.sep).join("/") });
           if (linking === spelled || (isPreset(linking) && !isPreset(spelled))) continue;
           const docDir = dirnameOf(linking);
           const mentions = (entries.get(note)?.links ?? [])
@@ -533,10 +556,10 @@ export function createDocumentIndex(): MemoryDocumentIndex {
       const found: IndexedClass[] = [];
       for (const relative of state.files) {
         if (!isClassFile(relative)) continue;
-        const file = contentFiles.path(state.dir, relative);
+        const file = fileAt(state, relative);
         const entry = entryFor(file);
         if (!entry) continue;
-        entry.classFile ??= attempt(() => parseClassFile(contentFiles.readTextSync(file)));
+        entry.classFile ??= attempt(() => parseClassFile(readText(file)));
         if (entry.classFile.value) found.push({ path: relative, definition: entry.classFile.value });
       }
       return found;
@@ -545,7 +568,7 @@ export function createDocumentIndex(): MemoryDocumentIndex {
       const entry = entryFor(file);
       if (!entry) return [];
       if (!entry.inlineTags) {
-        const read = attempt(() => readNote(contentFiles.readTextSync(file))).value;
+        const read = attempt(() => readNote(readText(file))).value;
         entry.links ??= read?.links ?? [];
         entry.embeds ??= read?.embeds ?? [];
         entry.inlineTags = read?.tags ?? [];
@@ -556,7 +579,7 @@ export function createDocumentIndex(): MemoryDocumentIndex {
       const entry = entryFor(file);
       if (!entry) return { links: [], embeds: [] };
       if (!entry.links || !entry.embeds) {
-        const read = attempt(() => readNote(contentFiles.readTextSync(file))).value;
+        const read = attempt(() => readNote(readText(file))).value;
         entry.links ??= read?.links ?? [];
         entry.inlineTags ??= read?.tags ?? [];
         entry.embeds ??= read?.embeds ?? [];
@@ -569,7 +592,7 @@ export function createDocumentIndex(): MemoryDocumentIndex {
       const state = await checked(root).state;
       const found: TaggedDocument[] = [];
       for (const relative of state.files) {
-        const file = contentFiles.path(state.dir, relative);
+        const file = fileAt(state, relative);
         const tags: IndexedTag[] = [];
         if (isMarkdownFile(relative)) {
           const entry = entries.get(file);
@@ -579,7 +602,7 @@ export function createDocumentIndex(): MemoryDocumentIndex {
         } else if (hasMetadataBlock(relative)) {
           const entry = entryFor(file);
           if (!entry) continue;
-          entry.metadataTags ??= attempt(() => metadataTagsIn(contentFiles.readTextSync(file)));
+          entry.metadataTags ??= attempt(() => metadataTagsIn(readText(file)));
           for (const name of entry.metadataTags.value ?? []) tags.push({ name });
         }
         if (tags.length > 0) found.push({ path: relative, tags });
