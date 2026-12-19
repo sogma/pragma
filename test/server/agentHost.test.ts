@@ -8,7 +8,7 @@ import {
 } from "../../src/server/workArea/agentHost.ts";
 import type { SpaceFS } from "../../src/server/workArea/spaceFS.ts";
 import type { StagingBackend } from "../../src/server/workArea/stagingBackend.ts";
-import { createMemoryWorkArea } from "../support/memoryWorkArea.ts";
+import { type SetupWorkArea, workAreas } from "../support/workAreaFixtures.ts";
 
 const plan = "Notes/Plan.md";
 const library = "lib:reference/Notes/Plan.md";
@@ -49,8 +49,8 @@ function revision(view: SpaceFS, path: string) {
   return entry.revision;
 }
 
-function fixture(sandboxId?: string) {
-  const backend = createMemoryWorkArea(
+async function fixture(create: SetupWorkArea, sandboxId?: string) {
+  const backend = await create(
     {
       [plan]: "kept",
       [library]: "library",
@@ -77,12 +77,14 @@ function fixture(sandboxId?: string) {
   return { backend, thread, set, turn, controller, access, seed };
 }
 
-describe.each([
-  { name: "built-in", adapter: builtIn },
-  { name: "private MCP", adapter: privateMcp },
-])("$name editor commands", ({ adapter }) => {
+describe.each(
+  workAreas.flatMap((area) => [
+    { ...area, name: "built-in", adapter: builtIn },
+    { ...area, name: "private MCP", adapter: privateMcp },
+  ]),
+)("$storage $name editor commands", ({ adapter, create }) => {
   it("reads the working predecessor and credits one replacement to the bound call", async () => {
-    const { backend, thread, set, turn, seed } = fixture();
+    const { backend, thread, set, turn, seed } = await fixture(create);
     await seed();
     const before = backend.working();
     const host = createAgentHost(
@@ -116,7 +118,7 @@ describe.each([
   });
 
   it("preserves a user save between the full read and the edit", async () => {
-    const { backend, thread, set, turn, seed } = fixture();
+    const { backend, thread, set, turn, seed } = await fixture(create);
     await seed();
     const host = createAgentHost(
       backend,
@@ -133,7 +135,7 @@ describe.each([
   });
 
   it("lets another thread read pending work without taking ownership", async () => {
-    const { backend, set, turn, seed } = fixture();
+    const { backend, set, turn, seed } = await fixture(create);
     await seed();
     const host = createAgentHost(
       backend,
@@ -149,7 +151,7 @@ describe.each([
   });
 
   it("hides both private versions and refuses access outside the current grants", async () => {
-    const { backend, thread, set, turn, access, seed } = fixture();
+    const { backend, thread, set, turn, access, seed } = await fixture(create);
     await seed("Notes/Private.md", "pending removal of the private marker");
     await seed("Notes/Draft.md", hidden);
     const host = createAgentHost(
@@ -179,7 +181,7 @@ describe.each([
   });
 
   it("keeps privacy and scope checks across pending moves and extension changes", async () => {
-    const { backend, set, turn, access, seed } = fixture();
+    const { backend, set, turn, access, seed } = await fixture(create);
     await seed("Notes/Private.md", "pending removal of the private marker");
     await seed("Notes/Draft.md", hidden);
     async function move(path: string, to: string) {
@@ -211,7 +213,7 @@ describe.each([
   });
 
   it("accepts only whole reads and refuses forged authority and user-only actions", async () => {
-    const { backend, thread, set, turn } = fixture();
+    const { backend, thread, set, turn } = await fixture(create);
     const host = createAgentHost(
       backend,
       thread,
@@ -239,7 +241,7 @@ describe.each([
   });
 
   it.each(["revoke", "cancel"] as const)("rechecks authority at commit after %s", async (event) => {
-    const { backend, thread, set, turn, access, controller } = fixture();
+    const { backend, thread, set, turn, access, controller } = await fixture(create);
     const delayed: StagingBackend = {
       ...backend,
       stage(call, mutations, authorize) {
@@ -263,7 +265,7 @@ describe.each([
   });
 
   it("leaves a committed edit in its bound sandbox when cancellation follows", async () => {
-    const { backend, thread, set, turn, controller, seed } = fixture("project");
+    const { backend, thread, set, turn, controller, seed } = await fixture(create, "project");
     await seed();
     const messages: string[] = [];
     const host = createAgentHost(
@@ -288,7 +290,7 @@ describe.each([
   });
 
   it("resumes a session with fresh authority and no reads from the last turn", async () => {
-    const { backend, thread, set, turn } = fixture();
+    const { backend, thread, set, turn } = await fixture(create);
     const requests: AgentRequest[] = [];
     const host = createAgentHost(
       backend,

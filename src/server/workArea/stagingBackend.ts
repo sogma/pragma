@@ -1,6 +1,7 @@
+import type { FileBytes } from "./byteSource.ts";
 import type { PendingSet, SpaceEntry, SpaceFS, WorkThread } from "./spaceFS.ts";
 
-export type Content = string | Uint8Array;
+export type Content = string | FileBytes;
 
 export interface ToolCall {
   readonly set: PendingSet;

@@ -1,0 +1,259 @@
+import { createHash } from "node:crypto";
+import {
+  appendFileSync,
+  existsSync,
+  linkSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
+import path from "node:path";
+import { assert, describe, expect, it } from "vitest";
+import { globalSpaceStorageDir } from "../../src/config/loadConfig.ts";
+import type { ByteSource } from "../../src/server/workArea/byteSource.ts";
+import {
+  assertSandboxId,
+  assertSandboxPath,
+  createSandboxStore,
+  validateSandboxFiles,
+} from "../../src/server/workArea/sandboxStore.ts";
+import { isolateConfig, tempDir } from "../support/isolation.ts";
+
+function fixture() {
+  const space = tempDir();
+  const host = path.join(tempDir(), "host");
+  const root = path.join(host, "sandboxes");
+  const base = path.join(root, "default");
+  const log = path.join(root, "changes.jsonl");
+  const store = createSandboxStore("test", space, host);
+  return { space, host, root, base, log, store };
+}
+
+const bytes = new Uint8Array([0, 255, 32, 97]);
+const idle = async () => undefined;
+
+describe("sandbox storage", () => {
+  it("uses the registered host directory and leaves the kept space alone", async () => {
+    isolateConfig();
+    const space = tempDir();
+    const id = "spc_1234abcd";
+    const store = createSandboxStore(id, space);
+    await store.locked(async () => {
+      expect(store.readLog()).toEqual([]);
+      store.append({ sandbox: "default" });
+      store.append({ sandbox: "other" });
+      expect(store.readLog()).toEqual([{ sandbox: "default" }, { sandbox: "other" }]);
+    });
+    const log = path.join(globalSpaceStorageDir(id), "sandboxes", "changes.jsonl");
+    expect(readFileSync(log, "utf8")).toBe('{"sandbox":"default"}\n{"sandbox":"other"}\n');
+    expect(readdirSync(space)).toEqual([]);
+  });
+
+  it("preserves a split UTF-8 character before accepting another record", async () => {
+    const { root, log, store } = fixture();
+    const fragment = Buffer.from([123, 34, 0xe2, 0x82]);
+    await store.locked(async () => store.append({ first: true }));
+    appendFileSync(log, fragment);
+    await store.locked(async () => {
+      expect(store.readLog()).toEqual([{ first: true }]);
+      store.append({ second: true });
+    });
+    const saved = readdirSync(root).find((name) => name.endsWith(".fragment"));
+    assert(saved);
+    expect(readFileSync(path.join(root, saved))).toEqual(fragment);
+    expect(readFileSync(log, "utf8")).toBe('{"first":true}\n{"second":true}\n');
+  });
+
+  it("blocks a malformed complete line even when a repairable fragment follows", async () => {
+    const { log, store } = fixture();
+    await store.locked(idle);
+    const damaged = Buffer.concat([Buffer.from('{"ok":true}\n{"bad":"'), Buffer.from([255]), Buffer.from('"}\n{')]);
+    writeFileSync(log, damaged);
+    await expect(store.locked(idle)).rejects.toThrow("line 2");
+    expect(readFileSync(log)).toEqual(damaged);
+  });
+
+  it("refuses to start over if the log disappears after a version was installed", async () => {
+    const { log, store } = fixture();
+    const hash = await store.locked(async () => store.install("default", bytes));
+    unlinkSync(log);
+    await expect(store.locked(idle)).rejects.toMatchObject({ code: "storage" });
+    expect(existsSync(log)).toBe(false);
+    expect(store.read("default", hash)).toEqual(bytes);
+  });
+
+  it("keeps each sandbox's versions independent and refuses to replace a damaged one", async () => {
+    const { base, store } = fixture();
+    const hash = await store.locked(async () => {
+      const hash = store.install("default", bytes);
+      expect(store.install("default", bytes)).toBe(hash);
+      expect(() => store.read("other", hash)).toThrow();
+      expect(store.install("other", bytes)).toBe(hash);
+      return hash;
+    });
+    expect(readdirSync(path.join(base, "versions"))).toEqual([hash]);
+    const version = path.join(base, "versions", hash);
+    writeFileSync(version, "unexpected");
+    expect(() => store.read("default", hash)).toThrow("Damaged");
+    expect(store.read("other", hash)).toEqual(bytes);
+    await expect(store.locked(async () => store.install("default", bytes))).rejects.toMatchObject({ code: "storage" });
+    expect(readFileSync(version, "utf8")).toBe("unexpected");
+  });
+
+  it("streams reusable buffers to a version, a working copy and a second sandbox", async () => {
+    const { base, store } = fixture();
+    const chunk = Buffer.alloc(8193);
+    function visit(consume: (part: Uint8Array) => void) {
+      for (let i = 0; i < 40; i++) consume(chunk.fill(i));
+    }
+    const digest = createHash("sha256");
+    visit((part) => digest.update(part));
+    const input = { size: chunk.length * 40, hash: digest.digest("hex"), visit };
+    const source = await store.locked(async () => {
+      const hash = store.install("default", input);
+      const source = store.source("default", hash);
+      store.materialize("default", new Map([["video.mov", hash]]));
+      expect(store.install("other", source)).toBe(hash);
+      return source;
+    });
+    expect(source).toMatchObject({ size: input.size, hash: input.hash });
+    const actual = createHash("sha256");
+    source.visit((part) => {
+      expect(part.byteLength).toBeLessThanOrEqual(64 * 1024);
+      actual.update(part);
+    });
+    expect(actual.digest("hex")).toBe(input.hash);
+    expect(readFileSync(path.join(base, "files/video.mov")).equals(store.read("other", input.hash))).toBe(true);
+    writeFileSync(path.join(base, "versions", input.hash), Buffer.alloc(input.size));
+    expect(() => source.visit(() => {})).toThrow("Damaged");
+    expect(() => store.source("default", input.hash)).toThrow("Damaged");
+  });
+
+  it("drops incomplete or misidentified input without publishing a version", async () => {
+    const { base, store } = fixture();
+    const input: ByteSource = {
+      size: bytes.length,
+      hash: createHash("sha256").update(bytes).digest("hex"),
+      visit: (consume) => consume(bytes),
+    };
+    await store.locked(async () => {
+      for (const invalid of [
+        { ...input, size: 1 },
+        { ...input, size: 5 },
+        { ...input, hash: "a".repeat(64) },
+      ]) {
+        expect(() => store.install("default", invalid)).toThrow();
+      }
+      expect(readdirSync(path.join(base, "tmp"))).toEqual([]);
+      expect(readdirSync(path.join(base, "versions"))).toEqual([]);
+      expect(store.install("default", input)).toBe(input.hash);
+    });
+  });
+
+  it("repairs stale copies, saves unknown bytes and removes obsolete files and directories", async () => {
+    const { base, store } = fixture();
+    const copies = path.join(base, "files");
+    const file = path.join(copies, "Notes", "A.md");
+    await store.locked(async () => {
+      const hash = store.install("default", bytes);
+      const files = new Map<string, string | null>([
+        ["Notes/A.md", hash],
+        ["Empty", null],
+      ]);
+      store.materialize("default", files);
+      expect(readdirSync(path.join(copies, "Empty"))).toEqual([]);
+      writeFileSync(file, "external edit");
+      expect(store.read("default", hash)).toEqual(bytes);
+      store.materialize("default", files);
+      expect(readFileSync(file)).toEqual(Buffer.from(bytes));
+      const recovery = path.join(base, "recovery");
+      const [saved] = readdirSync(recovery);
+      expect(readFileSync(path.join(recovery, saved, "Notes/A.md"), "utf8")).toBe("external edit");
+      unlinkSync(file);
+      store.materialize("default", files);
+      expect(readFileSync(file)).toEqual(Buffer.from(bytes));
+      store.materialize("default", new Map([["Notes", hash]]));
+      expect(readFileSync(path.join(copies, "Notes"))).toEqual(Buffer.from(bytes));
+      store.materialize("default", new Map());
+      expect(readdirSync(copies)).toEqual([]);
+      expect(store.read("default", hash)).toEqual(bytes);
+    });
+  });
+});
+
+describe("sandbox boundaries", () => {
+  it("rejects unsafe IDs, names, hashes and colliding pending paths", async () => {
+    const { store } = fixture();
+    for (const id of ["", ".", "..", "../host", "one/two", "Foo", "con", "changes.jsonl"]) {
+      expect(() => assertSandboxId(id)).toThrow("Invalid sandbox ID");
+    }
+    for (const name of ["", "../outside", "a/../b", "lib:a/b", "/file", "NUL.md", "a\\b", "a./b"]) {
+      expect(() => assertSandboxPath(name)).toThrow("Unsafe sandbox path");
+    }
+    expect(() => store.read("default", "../../space")).toThrow("Invalid sandbox version");
+    await store.locked(async () => {
+      const files = new Map([
+        ["Notes/a", null],
+        ["notes/B", null],
+      ]);
+      expect(() => validateSandboxFiles(files)).toThrow("Ambiguous");
+      expect(() => store.materialize("default", files)).toThrow("Ambiguous");
+    });
+  });
+
+  it("refuses host paths inside the space before creating even the lock file", async () => {
+    const space = tempDir();
+    const store = createSandboxStore("test", space, path.join(space, "nested/host"));
+    await expect(store.locked(idle)).rejects.toMatchObject({ code: "storage" });
+    expect(readdirSync(space)).toEqual([]);
+  });
+
+  it("checks library overlap in both directions before reading versions or taking the lock", async () => {
+    const { space, host, root } = fixture();
+    const library = tempDir();
+    const nested = path.join(root, "library");
+    mkdirSync(nested, { recursive: true });
+    for (const store of [
+      createSandboxStore("test", space, path.join(library, "host"), [library]),
+      createSandboxStore("test", space, host, [nested]),
+    ]) {
+      expect(() => store.read("default", "a".repeat(64))).toThrow("outside kept roots");
+      await expect(store.locked(idle)).rejects.toMatchObject({ code: "storage" });
+    }
+    expect(readdirSync(library)).toEqual([]);
+    expect(readdirSync(root)).toEqual(["library"]);
+  });
+
+  it("refuses redirected folders at the host, version and working-copy boundaries", async () => {
+    const { space, host, base, store } = fixture();
+    const alias = path.join(path.dirname(host), "alias");
+    symlinkSync(space, alias, "junction");
+    const unsafe = createSandboxStore("test", space, path.join(alias, "host"));
+    await expect(unsafe.locked(idle)).rejects.toMatchObject({ code: "storage" });
+    await store.locked(async () => {
+      mkdirSync(path.join(base, "files"), { recursive: true });
+      symlinkSync(space, path.join(base, "files/Notes"), "junction");
+      const hash = store.install("default", bytes);
+      expect(() => store.materialize("default", new Map([["Notes/A.md", hash]]))).toThrow();
+    });
+    const other = path.join(base, "../other");
+    mkdirSync(other);
+    symlinkSync(space, path.join(other, "versions"), "junction");
+    await expect(store.locked(async () => store.install("other", bytes))).rejects.toMatchObject({ code: "storage" });
+    expect(readdirSync(space)).toEqual([]);
+  });
+
+  it("never appends to a log hard-linked to a kept file", async () => {
+    const { space, log, store } = fixture();
+    await store.locked(idle);
+    const file = path.join(space, "A.md");
+    writeFileSync(file, '{"ok":true}\n');
+    unlinkSync(log);
+    linkSync(file, log);
+    await expect(store.locked(async () => store.append({ next: true }))).rejects.toMatchObject({ code: "storage" });
+    expect(readFileSync(file, "utf8")).toBe('{"ok":true}\n');
+  });
+});

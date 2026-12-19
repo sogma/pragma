@@ -1,0 +1,360 @@
+import { randomUUID } from "node:crypto";
+import { formatRootedPath, isLibraryId } from "../../protocol/rootedPath.ts";
+import { contentFiles } from "../contentFiles.ts";
+import { byteHash, type FileBytes } from "./byteSource.ts";
+import { applyStep, planSteps, preflightSteps, scanKept } from "./keptTree.ts";
+import { fileHash, type Intent, type Journal, type JournalEvent, readJournal } from "./sandboxJournal.ts";
+import { assertSandboxId, assertSandboxPath, createSandboxStore, validateSandboxFiles } from "./sandboxStore.ts";
+import { type PendingSet, type SpaceEntry, type SpaceFS, WorkAreaError } from "./spaceFS.ts";
+import { address, check } from "./spaceSnapshot.ts";
+import type { Content, Operation, StagingBackend } from "./stagingBackend.ts";
+import { createWorkingTree, emptySet, type TreeState } from "./workingTree.ts";
+
+interface SandboxOptions {
+  spaceId: string;
+  spaceRoot: string;
+  hostDir?: string;
+  sandboxIds?: readonly string[];
+  libraries?: Readonly<Record<string, string>>;
+  onBoundary?(name: string): void;
+}
+
+export interface SandboxBackend extends StagingBackend {
+  refresh(): Promise<void>;
+  recoveries(): readonly SpaceEntry[];
+}
+
+type Store = ReturnType<typeof createSandboxStore>;
+type Kept = Map<string, FileBytes | null>;
+
+function rootIdentity(root: string) {
+  const info = contentFiles.lstatSync(root, { throwIfNoEntry: false });
+  if (!info?.isDirectory()) throw new WorkAreaError("conflict", "Missing or changed space root");
+  return `${info.dev}:${info.ino}`;
+}
+
+function fileData(tree: TreeState, file: SpaceEntry) {
+  const data = tree.bytes.get(file.revision);
+  check(data, "storage", "Missing version data");
+  return data;
+}
+
+function contents(view: SpaceFS, tree: TreeState) {
+  const entries: Kept = new Map();
+  function walk(folder: string) {
+    for (const entry of view.list(folder)) {
+      entries.set(entry.path, entry.kind === "file" ? fileData(tree, entry) : null);
+      if (entry.kind === "directory") walk(entry.path);
+    }
+  }
+  walk("");
+  return entries;
+}
+
+function eachFile(operation: Operation, visit: (entry: SpaceEntry) => void) {
+  for (const change of operation.changes) {
+    for (const file of [change.base, change.before, change.after]) if (file?.kind === "file") visit(file);
+  }
+}
+
+function loadVersions(store: Store, journal: Journal) {
+  const { tree, recovery } = journal;
+  const loaded = new Set<string>();
+  function load(id: string, file: SpaceEntry) {
+    const key = `${id}/${file.revision}`;
+    if (loaded.has(key)) return;
+    const data = store.source(id, fileHash(file));
+    check(file.size === data.size, "storage", "Unexpected version length");
+    tree.bytes.set(file.revision, data);
+    loaded.add(key);
+  }
+  for (const state of tree.pending.values()) {
+    for (const op of state.operations) eachFile(op, (entry) => load(state.set.sandboxId, entry));
+  }
+  for (const { sandboxId, file } of recovery) load(sandboxId, file);
+}
+
+function pendingFiles(tree: TreeState, sandboxId: string) {
+  const files = new Map<string, string | null>();
+  for (const state of tree.pending.values()) {
+    if (state.set.sandboxId !== sandboxId) continue;
+    for (const { path, after } of state.changes.values()) {
+      if (after) files.set(path, after.kind === "file" ? fileHash(after) : null);
+    }
+  }
+  return files;
+}
+
+// A replacement of one kind by another can revisit a path. An interrupted
+// step might already have published its result before progress was logged.
+function verifyProgress(kept: Kept, intent: Intent) {
+  const done = new Map<string, string | null>();
+  for (const step of intent.steps.slice(0, intent.completed)) done.set(step.path, step.after);
+  const next = intent.steps[intent.completed];
+  for (const [path, expected] of done) {
+    const data = kept.get(path);
+    const actual = data === undefined ? null : data === null ? "directory" : byteHash(data);
+    check(
+      actual === expected || (next?.path === path && actual === next.after),
+      "conflict",
+      "A completed Keep step changed",
+    );
+  }
+}
+
+// Empty sets have no durable work. Retain the local handle across refreshes
+// until another host records work or closes that exact set.
+function carryBindings(from: TreeState, journal: Journal) {
+  const { tree, closed } = journal;
+  for (const [threadId, thread] of from.threads) {
+    if (!tree.threads.has(threadId)) tree.threads.set(threadId, thread);
+    const state = from.pending.get(threadId);
+    if (
+      state?.version === 0 &&
+      !tree.pending.has(threadId) &&
+      !closed.has(state.set.setId) &&
+      tree.threads.get(threadId)?.sandboxId === state.set.sandboxId
+    ) {
+      tree.pending.set(threadId, emptySet(state.set));
+    }
+  }
+}
+
+interface Loaded {
+  journal: Journal;
+  kept: Kept;
+  initial: Kept;
+  backend: StagingBackend;
+}
+
+export async function openSandboxBackend(options: SandboxOptions): Promise<SandboxBackend> {
+  const { spaceId, spaceRoot, hostDir, sandboxIds = [], onBoundary } = options;
+  for (const id of sandboxIds) assertSandboxId(id);
+  const rootId = rootIdentity(spaceRoot);
+  const libraries = Object.entries(options.libraries ?? {});
+  for (const [id] of libraries) check(isLibraryId(id), "invalid", "Invalid library ID");
+  const store = createSandboxStore(
+    spaceId,
+    spaceRoot,
+    hostDir,
+    libraries.map(([, root]) => root),
+  );
+  let current: Loaded;
+
+  function verifyRoot() {
+    check(rootIdentity(spaceRoot) === rootId, "conflict", "Space root changed");
+  }
+
+  function append(journal: Journal, set: PendingSet, previous: number, event: JournalEvent) {
+    verifyRoot();
+    store.append(journal.record(set, previous, event));
+  }
+
+  function finish(journal: Journal, intent: Intent) {
+    const { set, previous, decisionId, steps } = intent;
+    verifyRoot();
+    if (intent.completed) verifyProgress(scanKept(spaceRoot, true), intent);
+    for (let index = intent.completed; index < steps.length; index++) {
+      verifyRoot();
+      applyStep(spaceRoot, steps[index], (hash) => store.source(set.sandboxId, hash));
+      onBoundary?.("applied");
+      append(journal, set, previous, { kind: "progress", decisionId, index });
+      intent.completed++;
+      onBoundary?.("progress");
+    }
+    verifyProgress(scanKept(spaceRoot, true), intent);
+    append(journal, set, previous, { kind: "kept", decisionId });
+    onBoundary?.("decided");
+  }
+
+  function replay() {
+    verifyRoot();
+    let journal: Journal;
+    try {
+      journal = readJournal(spaceId, rootId, sandboxIds, store.readLog());
+    } catch (error) {
+      if (error instanceof WorkAreaError && error.code === "conflict") throw error;
+      throw new WorkAreaError("storage", "Cannot replay sandbox history");
+    }
+    loadVersions(store, journal);
+    return journal;
+  }
+
+  function load(rebuild: boolean): Loaded {
+    let journal = replay();
+    if (journal.intent) {
+      finish(journal, journal.intent);
+      journal = replay();
+      rebuild = true;
+    }
+    const { tree } = journal;
+    if (current) carryBindings(current.journal.tree, journal);
+    const kept = scanKept(spaceRoot, true);
+    const initial = new Map(kept);
+    for (const [library, root] of libraries) {
+      const prefix = address(formatRootedPath({ root: { library }, path: "" }));
+      initial.set(prefix, null);
+      for (const [path, data] of scanKept(root, true)) initial.set(`${prefix}/${path}`, data);
+    }
+    const backend = createWorkingTree(initial, tree);
+    if (current) {
+      const prior = current.backend.kept();
+      const next = backend.kept();
+      const changed = ["", ...libraries.map(([id]) => `lib:${id}`)].some(
+        (root) => prior.stat(root)?.revision !== next.stat(root)?.revision,
+      );
+      tree.externalChanges =
+        current.journal.tree.externalChanges +
+        (changed && tree.keptVersion === current.journal.tree.keptVersion ? 1 : 0);
+    }
+    if (rebuild) {
+      for (const id of tree.versions.keys()) store.materialize(id, pendingFiles(tree, id));
+    }
+    return { journal, kept, initial, backend };
+  }
+
+  async function refresh() {
+    await store.locked(async () => {
+      current = load(true);
+    });
+  }
+
+  // Mutate a private candidate. Readers and the permission recheck see only
+  // the last committed tree, even while the writer is waiting for its lock.
+  function write<T>(run: (draft: StagingBackend, tree: TreeState, journal: Journal, kept: Kept) => Promise<T>) {
+    return store.locked(async () => {
+      current = load(false);
+      const { journal, kept } = current;
+      const { bytes, ...state } = journal.tree;
+      const tree: TreeState = { ...structuredClone(state), bytes: new Map(bytes) };
+      const draft = createWorkingTree(current.initial, tree);
+      const result = await run(draft, tree, journal, kept);
+      current = load(true);
+      return result;
+    });
+  }
+
+  async function withInputs<T>(
+    sandboxId: string,
+    authorize: () => undefined,
+    run: (prepare: (content: Content) => Content) => Promise<T>,
+  ) {
+    const pending: ReturnType<Store["prepare"]>[] = [];
+    try {
+      return await run((content) => {
+        if (typeof content === "string" || content instanceof Uint8Array) return content;
+        authorize();
+        check(current.journal.tree.versions.has(sandboxId), "unavailable", "Unknown sandbox");
+        const input = store.prepare(sandboxId, content);
+        pending.push(input);
+        return input.file;
+      });
+    } finally {
+      for (const input of pending) input.release();
+    }
+  }
+
+  function mutate<T>(run: (draft: StagingBackend) => Promise<T>, authorize: () => undefined) {
+    return write(async (draft, tree, journal, kept) => {
+      const result = await run(draft);
+      if (tree.sequence === journal.tree.sequence) return result;
+      const state = [...tree.pending.values()].find((item) => item.version === tree.sequence);
+      if (!state) {
+        const after = contents(draft.kept(), tree);
+        for (const step of planSteps(kept, after)) {
+          verifyRoot();
+          applyStep(spaceRoot, step, () => {
+            const bytes = after.get(step.path);
+            check(bytes, "storage", "Missing save input");
+            return bytes;
+          });
+        }
+        return result;
+      }
+      const { set } = state;
+      const prior = journal.tree.pending.get(set.threadId);
+      check(prior, "closed", "Unknown pending set");
+      const op = state.operations[prior.operations.length];
+      let event: JournalEvent;
+      if (op) {
+        for (const { path } of op.changes) assertSandboxPath(path);
+        validateSandboxFiles(pendingFiles(tree, set.sandboxId));
+        eachFile(op, (file) => {
+          const installed = store.install(set.sandboxId, fileData(tree, file));
+          check(installed === fileHash(file), "storage", "Unexpected version hash");
+        });
+        const fingerprint = op.actor === "agent" && op.callId ? state.receipts.get(op.callId)?.fingerprint : undefined;
+        event = { kind: "change", operation: op, fingerprint };
+      } else {
+        const job = [...state.jobs.values()].find((item) => !prior.jobs.has(item.jobId));
+        const settled = [...prior.jobs.keys()].find((id) => !state.jobs.has(id));
+        if (job) assertSandboxPath(address(job.path, true));
+        check(job || settled, "storage", "Unknown pending change");
+        event = job ? { kind: "reserved", job } : { kind: "settled", jobId: settled as string };
+      }
+      onBoundary?.("prepared");
+      authorize();
+      append(journal, set, prior.version, event);
+      onBoundary?.("committed");
+      return result;
+    }).then((result) => {
+      onBoundary?.("materialized");
+      return result;
+    });
+  }
+
+  await refresh();
+  return {
+    refresh,
+    recoveries: () => structuredClone(current.journal.recovery.map(({ file }) => file)),
+    thread: (...args) => current.backend.thread(...args),
+    begin: (thread) => current.backend.begin(thread),
+    kept: () => current.backend.kept(),
+    working: (id) => current.backend.working(id),
+    readVersion: (file) => current.backend.readVersion(file),
+    review: (set) => current.backend.review(set),
+    reviewView: (set) => current.backend.reviewView(set),
+    stage: (call, changes, authorize) =>
+      withInputs(call.set.sandboxId, authorize, (prepare) => {
+        const inputs = changes.map((change) =>
+          "content" in change ? { ...change, content: prepare(change.content) } : change,
+        );
+        return mutate((draft) => draft.stage(call, inputs, authorize), authorize);
+      }),
+    save: (id, path, expected, content) =>
+      withInputs(
+        id,
+        () => undefined,
+        (prepare) => {
+          const input = prepare(content);
+          return mutate(
+            (draft) => draft.save(id, path, expected, input),
+            () => undefined,
+          );
+        },
+      ),
+    reserveJob: (job, authorize) => mutate((draft) => draft.reserveJob(job, authorize), authorize),
+    settleJob: (job, content, authorize) =>
+      withInputs(job.set.sandboxId, authorize, (prepare) => {
+        const input = content === undefined ? undefined : prepare(content);
+        return mutate((draft) => draft.settleJob(job, input, authorize), authorize);
+      }),
+    decide: (review, action, validate) =>
+      write(async (draft, tree, journal, kept) => {
+        const result = await draft.decide(review, action, validate);
+        const { set, version } = review;
+        const decisionId = randomUUID();
+        if (action === "keep") {
+          const steps = planSteps(kept, contents(draft.kept(), tree));
+          preflightSteps(spaceRoot, steps);
+          append(journal, set, version, { kind: "intent", decisionId, steps });
+          onBoundary?.("intent");
+          finish(journal, { set, previous: version, decisionId, steps, completed: 0 });
+        } else {
+          append(journal, set, version, { kind: "discarded", decisionId, recovery: result.recovery });
+          onBoundary?.("decided");
+        }
+        return result;
+      }),
+  };
+}

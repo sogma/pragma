@@ -6,6 +6,8 @@ import {
   constants,
   createReadStream,
   existsSync,
+  fstatSync,
+  fsyncSync,
   lstatSync,
   openSync,
   readdirSync,
@@ -14,16 +16,37 @@ import {
   realpathSync,
   type Stats,
   statSync,
+  unlinkSync,
+  writeFileSync,
 } from "node:fs";
 import { copyFile, lstat, open, readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 
 type ReadChunk = (buffer: Buffer, position: number) => number;
 
-export function createContentFiles(source: (file: string) => string) {
-  function withReaderSync<T>(file: string, consume: (read: ReadChunk) => T): T {
-    const fd = openSync(source(file), "r");
+/** Keep one exclusive descriptor through the flush. Reopening by name for
+ * each chunk could append to a different file after a rename. */
+export function writeExclusiveSync(file: string, mode: number, produce: (write: (chunk: Uint8Array) => void) => void) {
+  const fd = openSync(file, "wx", mode);
+  try {
     try {
+      produce((chunk) => writeFileSync(fd, chunk));
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+  } catch (error) {
+    unlinkSync(file);
+    throw error;
+  }
+}
+
+export function createContentFiles(source: (file: string) => string) {
+  function withReaderSync<T>(file: string, consume: (read: ReadChunk) => T, verify?: (opened: Stats) => void): T {
+    const flags = verify ? constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0) : "r";
+    const fd = openSync(source(file), flags);
+    try {
+      if (verify) verify(fstatSync(fd));
       return consume((buffer, position) => readSync(fd, buffer, 0, buffer.length, position));
     } finally {
       closeSync(fd);

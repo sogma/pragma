@@ -527,6 +527,7 @@ const STORE_MODULES = [
   "src/server/thumbnailStore.ts",
   "src/server/uploadIds.ts",
   "src/server/waveformStore.ts",
+  "src/server/workArea/sandboxStore.ts",
 ];
 // Named apart, each for a reason of its own.
 const HOST_STATE_EXCEPTIONS: Record<string, string> = {

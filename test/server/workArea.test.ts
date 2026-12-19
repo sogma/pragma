@@ -1,6 +1,6 @@
 import { assert, describe, expect, it } from "vitest";
 import { type PendingSet, type SpaceFS, WorkAreaError } from "../../src/server/workArea/spaceFS.ts";
-import { createMemoryWorkArea } from "../support/memoryWorkArea.ts";
+import { workAreas } from "../support/workAreaFixtures.ts";
 
 const allow = () => undefined;
 const deny = () => {
@@ -26,9 +26,9 @@ const scene = "Scene.fountain";
 const budget = "Budget.md";
 const props = "Notes/Props.md";
 
-describe("whole-thread review", () => {
+describe.each(workAreas)("$storage whole-thread review", ({ create }) => {
   it("binds each thread to one known sandbox and replaces the pending set after a decision", async () => {
-    const area = createMemoryWorkArea();
+    const area = await create();
     const thread = area.thread("A");
     expect(thread.sandboxId).toBe("default");
     expect(() => area.working("missing")).toThrow(/Unknown sandbox/);
@@ -43,7 +43,7 @@ describe("whole-thread review", () => {
   });
 
   it.each(["keep", "discard"] as const)("isolates two variants and a second thread on %s", async (action) => {
-    const area = createMemoryWorkArea(
+    const area = await create(
       { [cast]: "Mara", [scene]: "Original", [budget]: "Draft", [`lib:refs/${cast}`]: "Reference" },
       { sandboxIds: ["other"] },
     );
@@ -106,7 +106,7 @@ describe("whole-thread review", () => {
   });
 
   it("preserves a manual version after a later edit and reveals a newer kept save on Discard", async () => {
-    const area = createMemoryWorkArea({ [cast]: "Mara" }, { sandboxIds: ["other"] });
+    const area = await create({ [cast]: "Mara" }, { sandboxIds: ["other"] });
     const a = area.begin(area.thread("A", "other"));
     const view = () => area.working("other");
     const first = revision(view(), cast);
@@ -123,7 +123,7 @@ describe("whole-thread review", () => {
   });
 
   it("requires a pending dependency to be kept separately, even after the user edits the dependent file", async () => {
-    const area = createMemoryWorkArea();
+    const area = await create();
     const a = area.begin(area.thread("A"));
     const b = area.begin(area.thread("B"));
     await area.stage(call(a), [{ kind: "create", path: "Tool.md", content: "new" }], allow);
@@ -140,9 +140,9 @@ describe("whole-thread review", () => {
   });
 });
 
-describe("staging an operation", () => {
+describe.each(workAreas)("$storage staging an operation", ({ create }) => {
   it("publishes once, checks authority on retries and rejects another writer without partial changes", async () => {
-    const area = createMemoryWorkArea({ [cast]: "Mara" });
+    const area = await create({ [cast]: "Mara" });
     const a = area.begin(area.thread("A"));
     const b = area.begin(area.thread("B"));
     const edit = [replace(area.working(), cast, "Mira")];
@@ -167,7 +167,7 @@ describe("staging an operation", () => {
   });
 
   it("checks exact and held spelling, empty files, Unicode equivalents, hidden entries and roots", async () => {
-    const area = createMemoryWorkArea({ "A.md": "one", "a.md": "two", "Café.md": "", "lib:refs/A.md": "three" });
+    const area = await create({ "A.md": "one", "a.md": "two", "Café.md": "", "lib:refs/A.md": "three" });
     const a = area.begin(area.thread("A"));
     const view = area.working();
     expect(view.stat("A.md", "held")).toBeUndefined();
@@ -191,7 +191,7 @@ describe("staging an operation", () => {
   });
 
   it("moves a folder with its empty children and link rewrite, then detects a new kept child", async () => {
-    const area = createMemoryWorkArea(
+    const area = await create(
       { [cast]: "Mara", "Notes/Empty": null, "Index.md": "[[Notes/Cast]]" },
       { sandboxIds: ["other"] },
     );
@@ -223,7 +223,7 @@ describe("staging an operation", () => {
   });
 
   it("keeps pending children visible when a second sandbox removes their kept parent", async () => {
-    const area = createMemoryWorkArea({ [cast]: "Mara" }, { sandboxIds: ["other"] });
+    const area = await create({ [cast]: "Mara" }, { sandboxIds: ["other"] });
     const a = area.begin(area.thread("A"));
     const b = area.begin(area.thread("B", "other"));
     await area.stage(call(a), [{ kind: "create", path: props, content: "Manual" }], allow);
@@ -251,7 +251,7 @@ describe("staging an operation", () => {
   });
 
   it("keeps a folder move without changing the snapshot used to validate it", async () => {
-    const area = createMemoryWorkArea({ [cast]: "Mara" });
+    const area = await create({ [cast]: "Mara" });
     const a = area.begin(area.thread("A"));
     const path = "Drafts/Cast.md";
     await area.stage(
@@ -276,7 +276,7 @@ describe("staging an operation", () => {
 
   it("pins immutable media ranges across a pending removal", async () => {
     const content = new Uint8Array([1, 2, 3, 4]);
-    const area = createMemoryWorkArea({ "Clip.mp4": content });
+    const area = await create({ "Clip.mp4": content });
     const before = area.working();
     const a = area.begin(area.thread("A"));
     await area.stage(call(a), [{ kind: "delete", path: "Clip.mp4", expected: revision(before, "Clip.mp4") }], allow);

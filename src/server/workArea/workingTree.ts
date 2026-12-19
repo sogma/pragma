@@ -1,14 +1,11 @@
-// An isolated store for exercising the host contracts. Every published map
-// stays immutable so a reader can finish against the snapshot it started on.
-import { randomUUID } from "node:crypto";
-import { entryNameKey } from "../../src/protocol/entryName.ts";
-import { dirnameOf, isWithinAddress } from "../../src/protocol/rootedPath.ts";
-import {
-  DEFAULT_SANDBOX,
-  type PendingSet,
-  type SpaceEntry,
-  type WorkThread,
-} from "../../src/server/workArea/spaceFS.ts";
+// Published maps stay immutable so readers can finish against their original
+// view while a new transaction checks the next set of changes.
+import { createHash, randomUUID } from "node:crypto";
+import { entryNameKey } from "../../protocol/entryName.ts";
+import { dirnameOf, isWithinAddress } from "../../protocol/rootedPath.ts";
+import { byteHash, type FileBytes } from "./byteSource.ts";
+import { DEFAULT_SANDBOX, type PendingSet, type SpaceEntry, type WorkThread } from "./spaceFS.ts";
+import { address, check, directory, type Entries, snapshotFiles, stampFolders } from "./spaceSnapshot.ts";
 import type {
   Content,
   EntryChange,
@@ -17,10 +14,9 @@ import type {
   Operation,
   Receipt,
   StagingBackend,
-} from "../../src/server/workArea/stagingBackend.ts";
-import { address, check, directory, type Entries, memoryFiles, stampFolders } from "./memorySpaceFS.ts";
+} from "./stagingBackend.ts";
 
-interface Pending {
+export interface Pending {
   set: PendingSet;
   version: number;
   changes: Map<string, EntryChange>;
@@ -55,20 +51,39 @@ function matches(held: JobReservation, job: JobReservation) {
   );
 }
 
-export function createMemoryWorkArea(
-  initial: Record<string, Content | null> = {},
-  options: { spaceId?: string; sandboxIds?: readonly string[] } = {},
-): StagingBackend {
-  const spaceId = options.spaceId ?? "test";
-  const files = memoryFiles();
-  let kept: Entries = new Map([["", directory("")]]);
-  const threads = new Map<string, WorkThread>();
-  const pending = new Map<string, Pending>();
-  const versions = new Map([DEFAULT_SANDBOX, ...(options.sandboxIds ?? [])].map((id) => [id, 0]));
-  let sequence = 0;
-  let keptVersion = 0;
+export function emptySet(set: PendingSet): Pending {
+  return {
+    set,
+    version: 0,
+    changes: new Map(),
+    operations: [],
+    jobs: new Map(),
+    settled: new Map(),
+    receipts: new Map(),
+  };
+}
 
-  for (const [input, content] of Object.entries(initial)) {
+export function emptyTree(spaceId: string, sandboxIds: readonly string[] = []) {
+  return {
+    spaceId,
+    threads: new Map<string, WorkThread>(),
+    pending: new Map<string, Pending>(),
+    versions: new Map([DEFAULT_SANDBOX, ...sandboxIds].map((id) => [id, 0])),
+    sequence: 0,
+    keptVersion: 0,
+    externalChanges: 0,
+    bytes: new Map<string, FileBytes>(),
+  };
+}
+
+export type TreeState = ReturnType<typeof emptyTree>;
+
+export function createWorkingTree(initial: ReadonlyMap<string, Content | null>, tree: TreeState): StagingBackend {
+  const { spaceId, threads, pending, versions } = tree;
+  const files = snapshotFiles(tree.bytes);
+  let kept: Entries = new Map([["", directory("")]]);
+
+  for (const [input, content] of initial) {
     const path = address(input);
     for (let parent = dirnameOf(path); parent; parent = dirnameOf(parent)) {
       if (!kept.has(parent)) kept.set(parent, directory(parent));
@@ -125,8 +140,8 @@ export function createMemoryWorkArea(
   }
 
   function bump(state: Pending) {
-    state.version = ++sequence;
-    versions.set(state.set.sandboxId, sequence);
+    state.version = ++tree.sequence;
+    versions.set(state.set.sandboxId, tree.sequence);
   }
 
   function commit(
@@ -164,7 +179,7 @@ export function createMemoryWorkArea(
         canAdd(entries, path);
         change(
           path,
-          mutation.kind === "mkdir" ? directory(path) : files.file(path, mutation.content, sequence + 1),
+          mutation.kind === "mkdir" ? directory(path) : files.file(path, mutation.content, tree.sequence + 1),
           needs,
         );
         continue;
@@ -173,7 +188,7 @@ export function createMemoryWorkArea(
       check(existing && existing.revision === mutation.expected, "conflict", "The entry changed");
       if (mutation.kind === "replace") {
         check(existing.kind === "file", "invalid", "Cannot replace a folder with text");
-        change(path, files.file(path, mutation.content, sequence + 1, existing.sources), needs);
+        change(path, files.file(path, mutation.content, tree.sequence + 1, existing.sources), needs);
         continue;
       }
       const removed = [...entries.values()].filter((e) => isWithinAddress(path, e.path));
@@ -217,30 +232,26 @@ export function createMemoryWorkArea(
       const opened = pending.get(thread.threadId);
       if (opened) return opened.set;
       const set = Object.freeze({ ...thread, setId: randomUUID() });
-      pending.set(set.threadId, {
-        set,
-        version: 0,
-        changes: new Map(),
-        operations: [],
-        jobs: new Map(),
-        settled: new Map(),
-        receipts: new Map(),
-      });
+      pending.set(set.threadId, emptySet(set));
       return set;
     },
-    kept: () => files.snapshot({ kind: "kept", spaceId }, keptVersion, kept),
+    kept: () => files.snapshot({ kind: "kept", spaceId }, tree.keptVersion + tree.externalChanges, kept),
     working(sandboxId = DEFAULT_SANDBOX) {
       const entries = project(sharing(sandboxId));
       return files.snapshot(
         { kind: "working", spaceId, sandboxId },
-        Math.max(versions.get(sandboxId) ?? 0, keptVersion),
+        Math.max(versions.get(sandboxId) ?? 0, tree.keptVersion) + tree.externalChanges,
         entries,
       );
     },
     readVersion: files.readVersion,
     reviewView(set) {
       const state = active(set);
-      return files.snapshot({ kind: "review", ...state.set }, Math.max(state.version, keptVersion), project([state]));
+      return files.snapshot(
+        { kind: "review", ...state.set },
+        Math.max(state.version, tree.keptVersion) + tree.externalChanges,
+        project([state]),
+      );
     },
     review(set) {
       const state = active(set);
@@ -254,7 +265,13 @@ export function createMemoryWorkArea(
     async stage({ set, turnId, callId }, mutations, authorize) {
       authorize();
       const state = active(set);
-      const fingerprint = JSON.stringify([turnId, mutations]);
+      const inputs = mutations.map((mutation) => {
+        if (!("content" in mutation) || typeof mutation.content === "string") return mutation;
+        return { ...mutation, content: { hash: byteHash(mutation.content) } };
+      });
+      const fingerprint = createHash("sha256")
+        .update(JSON.stringify([turnId, inputs]))
+        .digest("hex");
       const previous = state.receipts.get(callId);
       if (previous) {
         check(previous.fingerprint === fingerprint, "conflict", "Call ID already used");
@@ -270,10 +287,10 @@ export function createMemoryWorkArea(
       if (state) return commit(state, { actor: "user" }, [{ kind: "replace", path, expected, content }]);
       const entry = kept.get(path);
       check(entry?.kind === "file" && entry.revision === expected, "conflict", "The kept file changed");
-      kept = new Map(kept).set(path, files.file(path, content, sequence + 1));
+      kept = new Map(kept).set(path, files.file(path, content, tree.sequence + 1));
       stampFolders(kept);
-      keptVersion = ++sequence;
-      return { operationId: randomUUID(), version: sequence, paths: [path] };
+      tree.keptVersion = ++tree.sequence;
+      return { operationId: randomUUID(), version: tree.sequence, paths: [path] };
     },
     async reserveJob(job, authorize) {
       authorize();
@@ -329,14 +346,20 @@ export function createMemoryWorkArea(
             }
           }
         }
-        const prior = sequence;
-        validate(files.snapshot({ kind: "review", ...state.set }, Math.max(state.version, keptVersion), result));
-        check(sequence === prior, "conflict", "Changes during validation");
+        const prior = tree.sequence;
+        validate(
+          files.snapshot(
+            { kind: "review", ...state.set },
+            Math.max(state.version, tree.keptVersion) + tree.externalChanges,
+            result,
+          ),
+        );
+        check(tree.sequence === prior, "conflict", "Changes during validation");
         kept = new Map(result);
         for (const [path, entry] of result) {
-          if (entry.sources) kept.set(path, Object.freeze({ path, kind: entry.kind, revision: entry.revision }));
+          if (entry.sources) kept.set(path, Object.freeze({ ...entry, sources: undefined }));
         }
-        keptVersion = sequence + 1;
+        tree.keptVersion = tree.sequence + 1;
       } else {
         for (const op of state.operations)
           if (op.actor === "user") {

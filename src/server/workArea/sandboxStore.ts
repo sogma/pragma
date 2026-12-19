@@ -1,0 +1,395 @@
+import { createHash, randomUUID } from "node:crypto";
+import {
+  closeSync,
+  constants,
+  fsyncSync,
+  ftruncateSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  readSync,
+  realpathSync,
+  renameSync,
+  rmdirSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
+import path from "node:path";
+import { LockBusyError } from "../../config/fileLock.ts";
+import { withHostStateLock } from "../../config/hostStateFile.ts";
+import { globalSpaceStorageDir } from "../../config/loadConfig.ts";
+import { entryNameKey, newEntryNameProblem } from "../../protocol/entryName.ts";
+import { type ByteSource, byteHash, byteSize, copyBytes, type FileBytes, visitBytes } from "./byteSource.ts";
+import { WorkAreaError } from "./spaceFS.ts";
+import { check } from "./spaceSnapshot.ts";
+
+const DEVICE = /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³]) *(?:\.|$)/i;
+
+export function assertSandboxId(id: string): void {
+  check(
+    typeof id === "string" && /^[a-z0-9][a-z0-9_-]{0,127}$/.test(id) && !DEVICE.test(id),
+    "invalid",
+    "Invalid sandbox ID",
+  );
+}
+
+export function assertSandboxPath(name: string): void {
+  check(typeof name === "string" && name.isWellFormed(), "invalid", "Unsafe sandbox path");
+  for (const part of name.split("/")) {
+    check(!newEntryNameProblem(part) && !DEVICE.test(part) && !/[. ]$/.test(part), "invalid", "Unsafe sandbox path");
+  }
+}
+
+function assertHash(hash: string): void {
+  check(typeof hash === "string" && /^[0-9a-f]{64}$/.test(hash), "invalid", "Invalid sandbox version");
+}
+
+function storage<T>(run: () => T): T {
+  try {
+    return run();
+  } catch (error) {
+    if (error instanceof WorkAreaError) throw error;
+    throw new WorkAreaError("storage", "Unable to access sandbox storage");
+  }
+}
+
+function contains(folder: string, candidate: string): boolean {
+  if (process.platform === "darwin") {
+    folder = entryNameKey(folder);
+    candidate = entryNameKey(candidate);
+  }
+  const relative = path.relative(folder, candidate);
+  return !path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(`..${path.sep}`);
+}
+
+// Check every existing ancestor before creating any missing ones. A redirected
+// host directory could otherwise put the log or the lock inside the space.
+function directory(dir: string, create = false): string {
+  const parent = path.dirname(dir);
+  if (dir !== parent) directory(parent, create);
+  let stat = lstatSync(dir, { throwIfNoEntry: false });
+  if (!stat && create) {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    stat = lstatSync(dir);
+  }
+  check(stat?.isDirectory(), "storage", "Unsafe sandbox folder");
+  return dir;
+}
+
+function regular(file: string): boolean {
+  const stat = lstatSync(file, { throwIfNoEntry: false });
+  if (!stat) return false;
+  check(stat.isFile() && stat.nlink === 1, "storage", "Unsafe sandbox file");
+  return true;
+}
+
+function withFile<T>(file: string, flags: number, run: (fd: number) => T): T {
+  check(regular(file), "storage", "Missing sandbox file");
+  const fd = openSync(file, flags | (constants.O_NOFOLLOW ?? 0));
+  try {
+    const value = run(fd);
+    if (flags & constants.O_WRONLY) fsyncSync(fd);
+    return value;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function inspectFile(file: string, consume?: (chunk: Uint8Array) => void) {
+  return withFile(file, constants.O_RDONLY, (fd) => {
+    const digest = createHash("sha256");
+    const buffer = Buffer.allocUnsafe(64 * 1024);
+    let size = 0;
+    for (;;) {
+      const count = readSync(fd, buffer);
+      if (!count) break;
+      size += count;
+      const chunk = buffer.subarray(0, count);
+      digest.update(chunk);
+      consume?.(chunk);
+    }
+    return { hash: digest.digest("hex"), size };
+  });
+}
+
+function writeNew(file: string, data: Uint8Array | string) {
+  writeFileSync(file, data, { flag: "wx", mode: 0o600, flush: true });
+}
+
+function loadLog(log: string): unknown[] {
+  const folder = directory(path.dirname(log), true);
+  if (!regular(log)) {
+    check(!readdirSync(folder).length, "storage", "Missing sandbox log in a nonempty store");
+    writeNew(log, "");
+  }
+  const bytes = withFile(log, constants.O_RDONLY, (fd) => readFileSync(fd));
+  const records: unknown[] = [];
+  const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+  let start = 0;
+  for (let end = bytes.indexOf(10); end !== -1; end = bytes.indexOf(10, start)) {
+    try {
+      const record = JSON.parse(decoder.decode(bytes.subarray(start, end)));
+      if (!record || typeof record !== "object" || Array.isArray(record)) throw new Error();
+      records.push(record);
+    } catch {
+      throw new WorkAreaError("storage", `Damaged sandbox log at line ${records.length + 1}`);
+    }
+    start = end + 1;
+  }
+  // A torn write can end inside a UTF-8 character. Preserve the exact bytes
+  // before truncating, and never discard a malformed newline-terminated line.
+  if (start < bytes.length) {
+    writeNew(path.join(folder, `changes.${randomUUID()}.fragment`), bytes.subarray(start));
+    withFile(log, constants.O_WRONLY, (fd) => ftruncateSync(fd, start));
+  }
+  return records;
+}
+
+function pendingTree(files: ReadonlyMap<string, string | null>) {
+  const tree = new Map<string, string | null>();
+  const spellings = new Map<string, string>();
+  for (const [name, hash] of files) {
+    assertSandboxPath(name);
+    if (hash !== null) assertHash(hash);
+    let logical = "";
+    for (const part of name.split("/")) {
+      logical = logical ? `${logical}/${part}` : part;
+      const key = entryNameKey(logical);
+      check(!spellings.has(key) || spellings.get(key) === logical, "invalid", "Ambiguous sandbox path");
+      spellings.set(key, logical);
+      const expected = logical === name ? hash : null;
+      check(!tree.has(logical) || tree.get(logical) === expected, "invalid", "Sandbox path crosses a file");
+      tree.set(logical, expected);
+    }
+  }
+  return tree;
+}
+
+export function validateSandboxFiles(files: ReadonlyMap<string, string | null>): void {
+  pendingTree(files);
+}
+
+export function createSandboxStore(
+  spaceId: string,
+  spaceRoot: string,
+  hostDir = globalSpaceStorageDir(spaceId),
+  libraryRoots: readonly string[] = [],
+) {
+  // macOS uses system links for the temporary roots that host disposable stores.
+  const absolute = path.resolve(hostDir);
+  const host =
+    process.platform === "darwin"
+      ? absolute.replace(/^\/(?:tmp|var)(?=\/)/, (dir) => realpathSync.native(dir))
+      : absolute;
+  const root = path.join(host, "sandboxes");
+  const log = path.join(root, "changes.jsonl");
+  const keptRoots = [spaceRoot, ...libraryRoots];
+  let records: unknown[] | undefined;
+
+  function assertLocation() {
+    for (const kept of keptRoots) {
+      const folder = realpathSync.native(kept);
+      check(
+        !contains(folder, host) && !contains(root, folder),
+        "storage",
+        "Sandbox storage must be outside kept roots",
+      );
+    }
+  }
+
+  function lockedRecords() {
+    check(records, "storage", "Sandbox changes require the space lock");
+    return records;
+  }
+
+  async function locked<T>(run: () => Promise<T>): Promise<T> {
+    let entered = false;
+    try {
+      assertLocation();
+      directory(host, true);
+      const parent = path.dirname(host);
+      regular(path.join(parent, `.${path.basename(host)}.lock`));
+      return await withHostStateLock(host, async () => {
+        records = loadLog(log);
+        entered = true;
+        try {
+          return await run();
+        } finally {
+          records = undefined;
+        }
+      });
+    } catch (error) {
+      if (entered || error instanceof WorkAreaError) throw error;
+      if (error instanceof LockBusyError) throw new WorkAreaError("busy", "The space lock is busy");
+      throw new WorkAreaError("storage", "Unable to open sandbox storage");
+    }
+  }
+
+  function append(record: unknown) {
+    storage(() => {
+      const current = lockedRecords();
+      directory(root);
+      const json = JSON.stringify(record);
+      check(json?.startsWith("{"), "invalid", "Expected a sandbox log record");
+      withFile(log, constants.O_WRONLY | constants.O_APPEND, (fd) => writeFileSync(fd, `${json}\n`));
+      current.push(JSON.parse(json));
+    });
+  }
+
+  function sandbox(id: string) {
+    assertSandboxId(id);
+    return path.join(root, id);
+  }
+
+  function source(id: string, hash: string): ByteSource {
+    assertHash(hash);
+    const folder = path.join(sandbox(id), "versions");
+    function verify(consume?: (chunk: Uint8Array) => void) {
+      return storage(() => {
+        if (!records) assertLocation();
+        const data = inspectFile(path.join(directory(folder), hash), consume);
+        check(data.hash === hash, "storage", "Damaged sandbox version");
+        return data.size;
+      });
+    }
+    const size = verify();
+    return Object.freeze({
+      hash,
+      size,
+      visit(consume: (chunk: Uint8Array) => void) {
+        check(verify(consume) === size, "storage", "Unexpected version length");
+      },
+    });
+  }
+
+  function read(id: string, hash: string): Uint8Array {
+    return copyBytes(source(id, hash));
+  }
+
+  function writeTemporary(base: string, data: FileBytes, hash: string) {
+    const temp = path.join(directory(path.join(base, "tmp"), true), randomUUID());
+    const fd = openSync(temp, "wx", 0o600);
+    try {
+      try {
+        const digest = createHash("sha256");
+        let remaining = byteSize(data);
+        visitBytes(data, (chunk) => {
+          remaining -= chunk.byteLength;
+          check(remaining >= 0, "storage", "Unexpected version length");
+          digest.update(chunk);
+          writeFileSync(fd, chunk);
+        });
+        check(remaining === 0 && digest.digest("hex") === hash, "storage", "Damaged sandbox input");
+        fsyncSync(fd);
+      } finally {
+        closeSync(fd);
+      }
+      return temp;
+    } catch (error) {
+      unlinkSync(temp);
+      throw error;
+    }
+  }
+
+  function publish(base: string, destination: string, data: FileBytes, hash: string) {
+    const temp = writeTemporary(base, data, hash);
+    try {
+      directory(path.dirname(destination));
+      check(!regular(destination), "storage", "Sandbox destination changed");
+      renameSync(temp, destination);
+    } catch (error) {
+      unlinkSync(temp);
+      throw error;
+    }
+  }
+
+  // The producer can be slow. Consume it before taking the shared lock, then
+  // recheck the private copy before installing it or writing a kept file.
+  function prepare(id: string, data: ByteSource) {
+    return storage(() => {
+      assertLocation();
+      const base = sandbox(id);
+      const { hash, size } = data;
+      assertHash(hash);
+      directory(base);
+      const temp = writeTemporary(base, data, hash);
+      const file: ByteSource = {
+        hash,
+        size,
+        visit(consume) {
+          directory(path.dirname(temp));
+          const bytes = inspectFile(temp, consume);
+          check(bytes.hash === hash && bytes.size === size, "storage", "Staged input changed");
+        },
+      };
+      return {
+        file,
+        release() {
+          storage(() => {
+            directory(path.dirname(temp));
+            if (regular(temp)) unlinkSync(temp);
+          });
+        },
+      };
+    });
+  }
+
+  function install(id: string, data: FileBytes): string {
+    return storage(() => {
+      lockedRecords();
+      const base = sandbox(id);
+      const hash = byteHash(data);
+      assertHash(hash);
+      const file = path.join(directory(path.join(base, "versions"), true), hash);
+      if (regular(file)) check(source(id, hash).size === byteSize(data), "storage", "Unexpected version length");
+      else publish(base, file, data, hash);
+      return hash;
+    });
+  }
+
+  function materialize(id: string, files: ReadonlyMap<string, string | null>): void {
+    storage(() => {
+      lockedRecords();
+      const base = sandbox(id);
+      const tree = pendingTree(files);
+      const copies = directory(path.join(base, "files"), true);
+      const versions = directory(path.join(base, "versions"), true);
+      const recovery = path.join(base, "recovery", randomUUID());
+
+      function reconcile(folder: string, prefix: string) {
+        for (const name of readdirSync(folder)) {
+          const file = path.join(folder, name);
+          const logical = prefix + name;
+          if (lstatSync(file).isDirectory()) {
+            reconcile(file, `${logical}/`);
+            if (tree.get(logical) !== null) rmdirSync(file);
+            continue;
+          }
+          const { hash } = inspectFile(file);
+          if (tree.get(logical) === hash) {
+            tree.delete(logical);
+          } else if (regular(path.join(versions, hash))) {
+            // A verified immutable copy survives removing an obsolete projection.
+            source(id, hash);
+            unlinkSync(file);
+          } else {
+            const saved = path.join(recovery, logical);
+            directory(path.dirname(saved), true);
+            renameSync(file, saved);
+          }
+        }
+      }
+
+      reconcile(copies, "");
+      for (const [logical, hash] of tree) {
+        const file = path.join(copies, logical);
+        if (hash === null) directory(file, true);
+        else publish(base, file, source(id, hash), hash);
+      }
+    });
+  }
+
+  return { locked, readLog: () => lockedRecords().slice(), append, prepare, install, source, read, materialize };
+}

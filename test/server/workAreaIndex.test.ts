@@ -1,7 +1,7 @@
 import { assert, describe, expect, it } from "vitest";
 import type { SpaceFS } from "../../src/server/workArea/spaceFS.ts";
 import { createViewIndex } from "../../src/server/workArea/viewIndex.ts";
-import { createMemoryWorkArea } from "../support/memoryWorkArea.ts";
+import { workAreas } from "../support/workAreaFixtures.ts";
 
 function revision(files: SpaceFS, path: string) {
   const file = files.stat(path);
@@ -9,9 +9,9 @@ function revision(files: SpaceFS, path: string) {
   return file.revision;
 }
 
-describe("the index of a SpaceFS snapshot", () => {
+describe.each(workAreas)("$storage the index of a SpaceFS snapshot", ({ create }) => {
   it("keeps concurrent tag, search and backlink scans separate across a deletion", async () => {
-    const area = createMemoryWorkArea(
+    const area = await create(
       { "Notes/Cast.md": "# Cast", "Notes/Scene.md": "Mara in [[Cast]] #cast/lead" },
       { sandboxIds: ["default", "other"] },
     );
@@ -46,7 +46,7 @@ describe("the index of a SpaceFS snapshot", () => {
   });
 
   it("resolves a review's links against its own changes and the addressed library", async () => {
-    const area = createMemoryWorkArea({
+    const area = await create({
       "Cast.md": "Mara",
       "Scene.md": "Mara in [[Cast]]",
       "lib:refs/Cast.md": "Mara in reference",

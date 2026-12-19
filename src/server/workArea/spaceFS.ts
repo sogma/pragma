@@ -22,6 +22,8 @@ export interface SpaceEntry {
   readonly path: string;
   readonly kind: "file" | "directory";
   readonly revision: string;
+  readonly hash?: string;
+  readonly size?: number;
   /** Pending renames must preserve read restrictions on their source paths. */
   readonly sources?: readonly string[];
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { WorkAreaError } from "../../src/server/workArea/spaceFS.ts";
-import { createMemoryWorkArea } from "../support/memoryWorkArea.ts";
+import { type SetupWorkArea, workAreas } from "../support/workAreaFixtures.ts";
 
 const allow = () => undefined;
 const deny = () => {
@@ -8,16 +8,16 @@ const deny = () => {
 };
 const image = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
 
-function fixture() {
-  const backend = createMemoryWorkArea({ "Notes/Plan.md": "test" }, { sandboxIds: ["default", "other"] });
+async function fixture(create: SetupWorkArea) {
+  const backend = await create({ "Notes/Plan.md": "test" }, { sandboxIds: ["default", "other"] });
   const set = backend.begin(backend.thread("scene"));
   const job = { set, turnId: "turn", callId: "call", jobId: "job", path: "Notes/result.png", inputs: "inputs" };
   return { backend, job, set };
 }
 
-describe("jobs in a pending set", () => {
+describe.each(workAreas)("$storage jobs in a pending set", ({ create }) => {
   it("blocks Keep while an output is due and credits its arrival to the originating call", async () => {
-    const { backend, job, set } = fixture();
+    const { backend, job, set } = await fixture(create);
     await backend.reserveJob(job, allow);
     const waiting = backend.review(set);
     expect(waiting.jobs).toEqual([job]);
@@ -36,7 +36,7 @@ describe("jobs in a pending set", () => {
   });
 
   it("invalidates the review when a job ends without an output and never reopens it on retry", async () => {
-    const { backend, job, set } = fixture();
+    const { backend, job, set } = await fixture(create);
     await backend.reserveJob(job, allow);
     const waiting = backend.review(set);
     await backend.settleJob(job, undefined, allow);
@@ -50,7 +50,7 @@ describe("jobs in a pending set", () => {
   });
 
   it("reserves once on retry and refuses to reuse the job ID for different inputs", async () => {
-    const { backend, job, set } = fixture();
+    const { backend, job, set } = await fixture(create);
     const before = backend.review(set);
     await backend.reserveJob(job, allow);
     const waiting = backend.review(set);
@@ -61,7 +61,7 @@ describe("jobs in a pending set", () => {
   });
 
   it("checks for an absent output at reservation and again when it arrives", async () => {
-    const { backend, job } = fixture();
+    const { backend, job } = await fixture(create);
     await expect(backend.reserveJob({ ...job, path: "Notes/Plan.md" }, allow)).rejects.toMatchObject({
       code: "conflict",
     });
@@ -78,7 +78,7 @@ describe("jobs in a pending set", () => {
   });
 
   it("protects the output and its parent from competing writes until release", async () => {
-    const { backend, job } = fixture();
+    const { backend, job } = await fixture(create);
     const other = { ...job, set: backend.begin(backend.thread("alternate")) };
     await backend.reserveJob(job, allow);
     await expect(backend.reserveJob(other, allow)).rejects.toMatchObject({ code: "owned" });
@@ -93,7 +93,7 @@ describe("jobs in a pending set", () => {
   });
 
   it("checks approval both before reservation and before accepting an output", async () => {
-    const { backend, job, set } = fixture();
+    const { backend, job, set } = await fixture(create);
     await expect(backend.reserveJob(job, deny)).rejects.toMatchObject({ code: "denied" });
     expect(backend.review(set).jobs).toEqual([]);
     await backend.reserveJob(job, allow);
@@ -104,7 +104,7 @@ describe("jobs in a pending set", () => {
   });
 
   it("refuses a result with a different origin, input or destination", async () => {
-    const { backend, job, set } = fixture();
+    const { backend, job, set } = await fixture(create);
     await backend.reserveJob(job, allow);
     for (const field of ["jobId", "turnId", "callId", "inputs", "path"]) {
       const changed = { ...job, [field]: field === "path" ? "Notes/other.png" : "changed" };
@@ -114,7 +114,7 @@ describe("jobs in a pending set", () => {
   });
 
   it("keeps a late result out of a new set in the same thread after Discard", async () => {
-    const { backend, job, set } = fixture();
+    const { backend, job, set } = await fixture(create);
     await backend.reserveJob(job, allow);
     await expect(backend.decide(backend.review(set), "discard", allow)).resolves.toMatchObject({
       outcome: "discarded",
@@ -127,7 +127,7 @@ describe("jobs in a pending set", () => {
   });
 
   it("separates identical job IDs, destinations and inputs across sandboxes", async () => {
-    const { backend, job, set } = fixture();
+    const { backend, job, set } = await fixture(create);
     const other = { ...job, set: backend.begin(backend.thread("alternate", "other")) };
     await backend.reserveJob(job, allow);
     await backend.reserveJob(other, allow);

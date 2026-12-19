@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
-import { illegalEntryNameReason } from "../../src/protocol/entryName.ts";
-import { createPathIndex, findEntry } from "../../src/protocol/pathIndex.ts";
-import { dirnameOf, formatRootedPath, isWithinAddress, parseRootedPath } from "../../src/protocol/rootedPath.ts";
-import { type SpaceEntry, type SpaceFS, type SpaceView, WorkAreaError } from "../../src/server/workArea/spaceFS.ts";
-import type { Content } from "../../src/server/workArea/stagingBackend.ts";
+import { illegalEntryNameReason } from "../../protocol/entryName.ts";
+import { createPathIndex, findEntry } from "../../protocol/pathIndex.ts";
+import { dirnameOf, formatRootedPath, isWithinAddress, parseRootedPath } from "../../protocol/rootedPath.ts";
+import { byteHash, byteSize, copyBytes, type FileBytes } from "./byteSource.ts";
+import { type SpaceEntry, type SpaceFS, type SpaceView, WorkAreaError } from "./spaceFS.ts";
+import type { Content } from "./stagingBackend.ts";
 
 export type Entries = Map<string, SpaceEntry>;
 
@@ -48,35 +49,35 @@ function childrenOf(entries: Entries, path: string) {
     .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 }
 
-export function memoryFiles() {
-  const bytes = new Map<string, Uint8Array>();
+export function snapshotFiles(bytes: Map<string, FileBytes>) {
   function file(path: string, content: Content, version = 0, sources?: readonly string[]): SpaceEntry {
-    const data = typeof content === "string" ? Buffer.from(content) : new Uint8Array(content);
-    // Equal bytes alone cannot tell a kept save from a save into pending work.
-    const revision = `${version}:${createHash("sha256").update(data).digest("hex")}`;
-    bytes.set(revision, data);
-    return Object.freeze({ path, kind: "file", revision, sources });
+    const data =
+      typeof content === "string"
+        ? Buffer.from(content)
+        : content instanceof Uint8Array
+          ? new Uint8Array(content)
+          : content;
+    // Two names with identical bytes can have different backing files. A
+    // deferred read must verify the right one, even after an outside edit.
+    const hash = byteHash(data);
+    const revision = createHash("sha256")
+      .update(JSON.stringify([path, version, hash]))
+      .digest("hex");
+    if (!bytes.has(revision)) bytes.set(revision, data);
+    return Object.freeze({ path, kind: "file", revision, hash, size: byteSize(data), ...(sources ? { sources } : {}) });
   }
 
-  function readVersion(entry: SpaceEntry): Uint8Array {
+  function readVersion(entry: SpaceEntry, range?: { start: number; end: number }): Uint8Array {
     const data = bytes.get(entry.revision);
     check(entry.kind === "file" && data, "unavailable", "No such file version");
-    return new Uint8Array(data);
+    return copyBytes(data, range);
   }
 
   function snapshot(view: SpaceView, version: number, entries: Entries): SpaceFS {
     function readBytes(input: string, range?: { start: number; end: number }) {
       const entry = entries.get(address(input));
       check(entry, "unavailable", "No such entry");
-      const data = readVersion(entry);
-      if (!range) return data;
-      const { start, end } = range;
-      check(
-        Number.isInteger(start) && Number.isInteger(end) && start >= 0 && end >= start && end < data.length,
-        "invalid",
-        "Invalid range",
-      );
-      return data.subarray(start, end + 1);
+      return readVersion(entry, range);
     }
 
     return {

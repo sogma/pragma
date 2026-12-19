@@ -30,6 +30,7 @@ const HOST_ONLY = new Set([
   "server/thumbnailStore.ts",
   "server/uploadIds.ts",
   "server/version.ts",
+  "server/workArea/sandboxStore.ts",
 ]);
 const HOST_CALLS: Record<string, string[]> = {
   "server/canvasPicture.ts": ["existsSync(file)", 'open(file, "r")', "readFile(file)"],
@@ -45,7 +46,7 @@ const HOST_CALLS: Record<string, string[]> = {
 // including by require or dynamic import, would bypass that distinction.
 const FS_IMPORT =
   /(?:^[ \t]*(?:import|export)\s*([^;"']+?)\s*from|\b(?:import|require)\s*\()\s*["'`](?:node:)?fs(?:\/promises)?["'`]/gm;
-const WRITE = /^(?:createWriteStream|mkdir|rename|rm|rmdir|unlink|writeFile)(?:Sync)?\b/;
+const WRITE = /^(?:linkSync|(?:createWriteStream|mkdir|rename|rm|rmdir|unlink|writeFile)(?:Sync)?)\b/;
 
 function directReads(file: string, source: string): string[] {
   const kept = HOST_CALLS[file] ?? [];
