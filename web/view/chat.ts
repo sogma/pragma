@@ -23,7 +23,7 @@ import type {
   TurnChange,
 } from "../../src/protocol/api.ts";
 import { unansweredReason } from "../../src/protocol/chatUnanswered.ts";
-import { isLibraryPath, isLibraryRoot, type PathRoot, parseRootedPath } from "../../src/protocol/rootedPath.ts";
+import { isLibraryRoot, type PathRoot, parseRootedPath } from "../../src/protocol/rootedPath.ts";
 import { setupNeedOf } from "../../src/protocol/setupNeed.ts";
 import {
   type ChatMessage,
@@ -103,6 +103,9 @@ function galleryLookRow({ folder, images }: { folder: string; images: number }):
 // How many of the scope's chats an empty chat lists before Show all.
 const RECENT_CHATS = 5;
 
+// How many threads, of every context, the header's Threads menu lists.
+const RECENT_THREADS = 10;
+
 // The transcript's glide to a message that lands: the Find card's curve
 // (--card-slide, find-card.css) over a longer run.
 const GLIDE: KeyframeAnimationOptions = { duration: 300, easing: "cubic-bezier(0.22, 1, 0.36, 1)" };
@@ -145,9 +148,9 @@ export interface ChatDeps {
    * row. */
   spaceTrust: { askForOpenSpace(): Promise<void> };
   /** Runs a library's Properties, from a chat its copilot may not see,
-   * reveals a context's folder from the Threads list, and brings the assistant
+   * shows the Threads view from the Threads list, and brings the assistant
    * up for a chat shown from outside it. */
-  commands: Pick<CommandRegistry, "run" | "isEnabled">;
+  commands: Pick<CommandRegistry, "run">;
   commandContext(): CommandContext;
   /** Kept current with the chats this panel knows of, for the Threads view:
    * the app's own, unless a test hands in another. */
@@ -544,76 +547,50 @@ export function wireChat(deps: ChatDeps): Chat {
       all.type = "button";
       all.className = "flat-button chat-recent-all";
       all.textContent = "Show all";
-      all.addEventListener("click", () => void toggleChats());
+      all.addEventListener("click", showAllThreads);
       recent.append(all);
     }
   }
 
-  // A context's folder, revealed by the command its folder's own menu
-  // offers: in the space's tree, or a library's in the Libraries view. The
-  // space's root has no row to reveal, so its name reveals nothing.
-  function revealer(scope: string): (() => void) | undefined {
-    const command = isLibraryPath(scope) ? "library.show" : "space.reveal";
-    const arg = { folder: scope };
-    if (!deps.commands.isEnabled(command, deps.commandContext(), arg)) return undefined;
-    return () => void deps.commands.run(command, deps.commandContext(), arg);
+  // The Threads view, on the showing thread's context.
+  function showAllThreads(): void {
+    void deps.commands.run("threads.show", deps.commandContext(), { scope: showing.scope });
   }
 
-  // Every context's kept chats under its name, its path on hover where that
-  // says more, the showing chat's context first, the focused tab's next,
-  // then the others by their latest chat; the one showing checked, each
-  // row's right-click its own menu. A search matches a chat's title or its
-  // context's name.
-  //
-  // A context's name reveals its folder, but not among a search's results,
-  // which the highlight starts at the top of: Enter there opens the first
-  // matching chat.
-  function chatRows(query: string): MenuItem[] {
-    const typed = query.trim().toLowerCase();
-    const { focused } = deps.screen().scopes;
-    const scopes = [showing.scope];
-    if (focused !== undefined && focused !== showing.scope) scopes.push(focused);
-    for (const chat of chats ?? []) if (!scopes.includes(chat.scope)) scopes.push(chat.scope);
-    const names = contextNames(scopes);
-    const rows: MenuItem[] = [];
-    for (const scope of scopes) {
-      const name = names.get(scope) ?? "";
-      const named = typed !== "" && name.toLowerCase().includes(typed);
-      const listed = scopeChats(scope).filter((chat) => named || chat.title.toLowerCase().includes(typed));
-      if (listed.length === 0) continue;
-      const path = pathTitle(scope);
-      rows.push({
-        label: name,
-        group: scope,
-        icon: true,
-        entryIcon: scopeIconAt(scope),
-        tooltip: path === name ? undefined : path,
-        className: "chat-list-context",
-        run: typed === "" ? revealer(scope) : undefined,
-      });
-      for (const chat of listed) {
-        rows.push({
-          label: chat.title,
-          group: scope,
-          detail: [chat.formerScope === undefined ? "" : cameFrom(chat.formerScope), timeSince(chat.updated).text]
-            .filter(Boolean)
-            .join(" · "),
-          checked: () => showing.chat === chat.id,
-          run: () => openKept(chat),
-          rightClickMenu: { menu: CHAT_ROW_MENU, arg: chat },
-        });
-      }
-    }
+  // The threads that moved last, whatever their context, each led by its
+  // context's icon and naming it, the one showing checked, each row's
+  // right-click its own menu. The Threads view lists them all by context.
+  function recentThreadRows(): MenuItem[] {
+    const listed = (chats ?? []).filter((chat) => chat.closed === undefined).slice(0, RECENT_THREADS);
+    const names = contextNames([...new Set(listed.map((chat) => chat.scope))]);
+    const { working, unread } = knownChats.get();
+    const rows = listed.map((chat): MenuItem => {
+      const busy = working?.chat === chat.id;
+      const from = chat.formerScope === undefined ? undefined : cameFrom(chat.formerScope);
+      return {
+        label: chat.title,
+        group: "recent",
+        entryIcon: scopeIconAt(chat.scope),
+        detail: [names.get(chat.scope), from, busy ? undefined : timeSince(chat.updated).text]
+          .filter(Boolean)
+          .join(" · "),
+        mark: unread.has(chat.id) ? "Unread reply" : undefined,
+        busy: busy ? "Working" : undefined,
+        checked: () => showing.chat === chat.id,
+        run: () => openKept(chat),
+        rightClickMenu: { menu: CHAT_ROW_MENU, arg: chat },
+      };
+    });
+    if (rows.length === 0) rows.push({ label: "No threads yet", group: "recent" });
+    rows.push({ label: "All threads", group: "all", glyph: "var(--icon-threads)", run: showAllThreads });
     return rows;
   }
 
   const chatsMenu: PickerMenu = {
-    items: chatRows,
-    search: "Search threads",
-    ariaLabel: "Threads",
+    items: recentThreadRows,
+    ariaLabel: "Recent threads",
     align: "end",
     className: "chat-list-menu",
-    empty: "No threads yet",
   };
 
   async function toggleChats(): Promise<void> {

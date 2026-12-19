@@ -91,28 +91,20 @@
 }
 
 /* A long title ends in an ellipsis rather than widening the menu past the
-   panel. Its time stays whole: a search's results let a trailing value
-   shrink. */
+   panel; its context and time stay whole. */
 .context-menu.chat-list-menu {
   max-width: 320px;
 }
 
-.chat-list-menu .context-menu-detail {
-  flex: none;
+/* An unread reply's dot is a notice, so the accent, as in the Threads view.
+   Set on the row, not the menu, so the row's own ink under the pointer
+   still wins. */
+.chat-list-menu button {
+  --menu-mark: var(--row-ink, var(--color-accent));
 }
 
-/* A context's name, which reveals its folder, looks at rest like the
-   headings it sits among, and under the pointer or the keys takes a
-   button's quiet hover in place of a choice's fill, its icon back in its
-   own colors. */
-.chat-list-menu button.chat-list-context {
-  gap: 6px;
-  color: var(--text-muted);
-}
-
-.chat-list-menu button.chat-list-context:is(.highlighted, :hover:not(:has(> .highlighted) > *)) {
-  --row-ink: initial;
-  --row-ink-faint: initial;
-  background: var(--bg-hover);
-  color: var(--text-primary);
+/* The space's artwork keeps its own colors on the checked row: the row's
+   icon ink would fill the box behind the picture. */
+.chat-list-menu button[aria-checked="true"] [data-entry-icon="space-color"] {
+  background-color: transparent;
 }

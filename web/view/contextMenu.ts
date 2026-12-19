@@ -9,7 +9,7 @@
 import { fetchSpaceInfo, getSystemPath } from "../core/apiClient.ts";
 import { installCopyPath } from "../lib/copyPath.ts";
 import { DisposableStore, listen } from "../lib/disposable.ts";
-import { el, keyLabel, setEntryIcon } from "../lib/dom.ts";
+import { buildSpinner, el, keyLabel, setEntryIcon } from "../lib/dom.ts";
 import { installPathChipMenu } from "../lib/fileChip.ts";
 import { topPlace } from "../lib/flyout.ts";
 import { type OpenPlace, openPlaceOf } from "../lib/openPlace.ts";
@@ -209,6 +209,14 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
       const shortcut = el("span", "context-menu-detail");
       shortcut.append(keyLabel(item.shortcut));
       row.append(shortcut);
+    }
+    if (item.busy !== undefined) {
+      const spinner = buildSpinner();
+      spinner.classList.add("context-menu-busy");
+      spinner.removeAttribute("aria-hidden");
+      spinner.setAttribute("role", "img");
+      spinner.setAttribute("aria-label", item.busy);
+      row.append(spinner);
     }
   }
 

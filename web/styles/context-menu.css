@@ -384,6 +384,12 @@
   color: var(--row-ink, var(--text-muted));
 }
 
+/* After the trailing value, whose margin takes both to the edge: a margin
+   of its own would split the room and pull the value off it. */
+.context-menu-busy {
+  color: var(--row-ink, var(--color-accent));
+}
+
 /* A static row's value selects whole on one click, for copying. Not `text`:
    a double-click would take half of an id like `generateImage-3`. A row
    that picks keeps its value unselectable, since a press there picks it. */

@@ -88,6 +88,9 @@ export interface MenuItem {
   // row's name: what sets the row apart, a font picker's default, said
   // without a word in the row.
   mark?: string;
+  // A spinner after the trailing value, this text its name: work under way
+  // on what the row stands for.
+  busy?: string;
   // A search box atop this item's flyout. Typing swaps its rows for the
   // matches, which the arrow keys walk and Enter picks; the flyout stays
   // open while the box has focus, and a key typed while it shows goes there.
@@ -133,6 +136,7 @@ export interface ResolvedMenuItem {
   style?: Record<string, string>;
   font?: string;
   mark?: string;
+  busy?: string;
   submenu?: ResolvedMenuItem[];
   tiles?: MenuTileSection[];
   search?: MenuSearch;
@@ -357,6 +361,7 @@ export function createMenus(commands: CommandRegistry): MenuRegistry {
         style: item.style,
         font: item.font,
         mark: item.mark,
+        busy: item.busy,
         submenu,
         tiles,
         search: typeof item.search === "function" ? item.search(context, arg) : item.search,

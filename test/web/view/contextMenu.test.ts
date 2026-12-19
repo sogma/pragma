@@ -542,6 +542,24 @@ describe("contextMenu", () => {
     expect(name.querySelector(".context-menu-direction")?.className).toBe("context-menu-direction is-ascending");
   });
 
+  it("draws a busy row's spinner after its trailing detail, named, before the check", () => {
+    const { contextMenu } = setup();
+    contextMenu.open({
+      items: [{ label: "Act two", run: vi.fn(), checked: () => true, detail: "notes", busy: "Working" }],
+      at: { x: 0, y: 0 },
+    });
+    const [row] = [...(menu()?.children ?? [])] as HTMLElement[];
+    expect([...row.children].map((child) => child.getAttribute("class"))).toEqual([
+      "context-menu-name",
+      "context-menu-detail",
+      "spinner context-menu-busy",
+      "menu-item-check",
+    ]);
+    const spinner = row.querySelector(".context-menu-busy");
+    expect([spinner?.getAttribute("role"), spinner?.getAttribute("aria-label")]).toEqual(["img", "Working"]);
+    expect(spinner?.hasAttribute("aria-hidden")).toBe(false);
+  });
+
   describe("a flyout of tiles", () => {
     function openWithTiles() {
       const { contextMenu } = setup();

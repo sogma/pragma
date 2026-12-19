@@ -392,3 +392,25 @@ describe("Show threads, on a tree row", () => {
     expect(header("a").classList.contains("flash")).toBe(true);
   });
 });
+
+describe("All threads, from the assistant", () => {
+  const context = { tab: { kind: "empty" }, pane: undefined } as unknown as CommandContext;
+
+  it("brings the view up on the showing thread's context, unfolded and its header flashed", async () => {
+    const { commands, show } = shown([summary("a1", "Cold open", "projects/a"), summary("b1", "Post", "projects/b")]);
+    toggle("a").click();
+    await commands.run("threads.show", context, { scope: "projects/a" });
+    expect(show).toHaveBeenCalledTimes(1);
+    expect(toggle("a").getAttribute("aria-expanded")).toBe("true");
+    expect(group("a").querySelector(".threads-group-header")?.classList.contains("flash")).toBe(true);
+  });
+
+  it("brings the view up as it was left when that context has no open thread, a search kept", async () => {
+    const { commands, show } = shown([summary("a1", "Cold open", "projects/a")]);
+    type("post");
+    await commands.run("threads.show", context, { scope: "projects/b" });
+    expect(show).toHaveBeenCalledTimes(1);
+    expect(search().value).toBe("post");
+    expect(document.querySelector(".flash")).toBeNull();
+  });
+});

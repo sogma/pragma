@@ -1,5 +1,5 @@
 // The Threads view: every Copilot thread the space keeps, under its context,
-// newest first, as the assistant's Threads list has them but open to scroll.
+// newest first.
 // What it draws is the chat panel's (services/chatList.ts); a row shows its
 // thread in the assistant, and its right-click opens the Threads list's row
 // menu. The interface says thread; the code and the host keep "chat".
@@ -418,6 +418,19 @@ export function createThreadsView(deps: ThreadsViewDeps): SidebarView {
     run: async (_, arg) => {
       const scope = contextOf(arg);
       if (scope !== undefined) await showContext(scope);
+    },
+  });
+
+  // With `{ scope }`, the assistant's way here: the view on that context, or
+  // as it was left when the context has no open thread, so a search that
+  // never hid it stays.
+  deps.commands.register({
+    id: "threads.show",
+    label: "All threads",
+    run: async (_, arg) => {
+      const scope = (arg as { scope?: string } | undefined)?.scope;
+      if (scope !== undefined && rowsOf(known.get()).some((row) => row.scope === scope)) await showContext(scope);
+      else deps.show();
     },
   });
 

@@ -174,7 +174,7 @@ function setup(mode: ChatMode = "suggesting", overrides: Partial<ChatDeps> = {})
       openPath: vi.fn(),
     }),
     spaceTrust: { askForOpenSpace: vi.fn(async () => {}) },
-    commands: { run: vi.fn(async () => true), isEnabled: () => true },
+    commands: { run: vi.fn(async () => true) },
     commandContext: () => ({ tab: { kind: "empty" }, pane: undefined }),
     list: createChatList(),
     ...overrides,
@@ -422,7 +422,7 @@ describe("what a turn carries", () => {
 
   it("names the library the copilot can't see, beside the way to its Properties", () => {
     const run = vi.fn(async () => true);
-    setup("suggesting", { commands: { run, isEnabled: () => true } });
+    setup("suggesting", { commands: { run } });
     const footage = { id: "footage", label: "Footage", access: "read-only", path: "/f", missing: false } as const;
     setLibraryPermissions([{ ...footage, copilot: "none" }]);
     dropOnComposer({ path: "lib:footage/day1/take_ 2 long generated name.png" });
@@ -739,7 +739,7 @@ describe("a library's chat", () => {
 
   it("gives way to a line and the library's Properties while its copilot can't see the library", async () => {
     const run = vi.fn(async () => true);
-    setup("suggesting", { commands: { run, isEnabled: () => true } });
+    setup("suggesting", { commands: { run } });
     setLibraryPermissions([{ ...footage, copilot: "none" }]);
     screen = { focused: { view: "none" }, scopes: { focused: "lib:footage/day1", shown: ["lib:footage/day1"] } };
     chat.follow();
@@ -1127,11 +1127,12 @@ describe("a chat per scope", () => {
     newChatButton().click();
     await say("about b");
     look("projects/a", "projects/a");
-    // The showing chat's context first, the focused tab's next.
+    // Each names its own context.
     const items = await chatsList(deps, "about a");
-    expect(items.filter((item) => item.className === "chat-list-context").map((item) => item.label)).toEqual([
-      "b",
-      "a",
+    expect(items.map((item) => [item.label, item.detail?.split(" · ")[0]])).toEqual([
+      ["about a", "a"],
+      ["about b", "b"],
+      ["All threads", undefined],
     ]);
     await say("more on a");
 
@@ -1429,7 +1430,7 @@ describe("a kept chat", () => {
       chat: chats.find((chat) => chat.id === id) ?? chats[0],
       entries: [{ kind: "asked", text: `said in ${id.slice(0, 1)}` }],
     }));
-    setup();
+    const deps = setup();
     await vi.waitFor(() => expect(transcript()).toEqual(["said in 1"]));
     expect(recentRows()).toEqual([]);
 
@@ -1438,65 +1439,81 @@ describe("a kept chat", () => {
     const times = [...document.querySelectorAll(".chat-recent-when")].map((when) => when.textContent);
     expect(times).toEqual(["1d", "2d", "3d", "4d", "5d"]);
     expect(document.querySelector(".chat-recent-all")?.textContent).toBe("Show all");
+    // The rest are in the Threads view, on this context.
+    document.querySelector<HTMLElement>(".chat-recent-all")?.click();
+    expect(deps.commands.run).toHaveBeenCalledWith("threads.show", expect.anything(), { scope: "" });
 
     document.querySelectorAll<HTMLElement>(".chat-recent-row")[2]?.click();
     await vi.waitFor(() => expect(transcript()).toEqual(["said in 3"]));
     expect(recentRows()).toEqual([]);
   });
 
-  it("lists every context's chats under its name, its path on hover, a click revealing it, the showing chat's first, the open one checked", async () => {
+  it("lists the threads that moved last, whatever their context, each naming its own, All threads at the foot", async () => {
     const today = kept("a", "Act two");
+    const older = Array.from({ length: 9 }, (_, at) => kept(String(at + 1), `Older ${at + 1}`, "notes", at + 2));
     vi.mocked(fetchChats).mockResolvedValue([
-      kept("n", "Notes", "notes"),
       today,
-      kept("b", "Act one", "", 1),
-      kept("m", "Mara's notes", "projects/mara/notes"),
-      kept("d", "Pitch", "", 40),
-      kept("s", "Shot list", "projects/shoot", 41),
+      kept("s", "Shot list", "projects/shoot", 1),
+      { ...kept("c", "Closed", "", 1), closed: Date.now() },
+      ...older,
     ]);
     vi.mocked(fetchChat).mockResolvedValue({ chat: today, entries: [{ kind: "asked", text: "hi" }] });
-    // As the reveal commands are: the space's root has no row to reveal.
-    const run = vi.fn(async () => true);
-    const isEnabled = (_id: string, _context: unknown, arg?: unknown) => (arg as { folder: string }).folder !== "";
-    const deps = setup("suggesting", { commands: { run, isEnabled } });
+    const deps = setup();
     await vi.waitFor(() => expect(transcript()).toEqual(["hi"]));
 
     document.querySelector<HTMLButtonElement>(".chat-list")?.click();
     await vi.waitFor(() => expect(deps.contextMenu.open).toHaveBeenCalled());
     const options = vi.mocked(deps.contextMenu.open).mock.lastCall?.[0];
+    expect(options?.search).toBeUndefined();
     const items = (options?.items ?? []) as MenuItem[];
+    // Ten, newest first, a closed one left out.
     expect(items.map((item) => item.label)).toEqual([
-      "Space",
       "Act two",
-      "Act one",
-      "Pitch",
-      "notes",
-      "Notes",
-      "projects/mara/notes",
-      "Mara's notes",
-      "shoot",
       "Shot list",
+      ...older.slice(0, 8).map((chat) => chat.title),
+      "All threads",
     ]);
-    const headings = items.filter((item) => item.className === "chat-list-context");
-    expect(headings.map((item) => item.label)).toEqual(["Space", "notes", "projects/mara/notes", "shoot"]);
-    expect(headings.every((item) => item.icon && item.entryIcon !== undefined)).toBe(true);
-    // Only where the path says more than the heading does.
-    expect(headings.map((item) => item.tooltip)).toEqual([undefined, undefined, undefined, "projects/shoot"]);
-    // A context's name reveals its folder, but the space's root has none.
-    expect(headings[0]?.run).toBeUndefined();
-    await headings[3]?.run?.({} as never, undefined);
-    expect(run).toHaveBeenCalledWith("space.reveal", expect.anything(), { folder: "projects/shoot" });
+    expect(items.slice(0, 3).map((item) => [item.entryIcon?.glyph, item.detail])).toEqual([
+      ["space-color", expect.stringMatching(/^Space · /)],
+      ["folder", "shoot · 1d"],
+      ["folder", "notes · 2d"],
+    ]);
     const checked = items.filter((item) => item.checked?.({} as never, undefined)).map((item) => item.label);
     expect(checked).toEqual(["Act two"]);
-    expect(items[1]?.rightClickMenu).toEqual({ menu: CHAT_ROW_MENU, arg: today });
+    expect(items[0]?.rightClickMenu).toEqual({ menu: CHAT_ROW_MENU, arg: today });
 
-    // A search matches a title, or a context's name with all its chats.
-    const search = options?.search as { filter(typed: string): MenuItem[] };
-    expect(search.filter("act").map((item) => item.label)).toEqual(["Space", "Act two", "Act one"]);
-    expect(search.filter("mara").map((item) => item.label)).toEqual(["projects/mara/notes", "Mara's notes"]);
-    // Among a search's results it is a plain heading, so Enter opens the
-    // first match.
-    expect(search.filter("mara")[0]?.run).toBeUndefined();
+    // All threads is the Threads view, on the showing thread's context.
+    const all = items.at(-1);
+    expect([all?.group === items[0]?.group, all?.glyph]).toEqual([false, "var(--icon-threads)"]);
+    await all?.run?.({} as never, undefined);
+    expect(deps.commands.run).toHaveBeenCalledWith("threads.show", expect.anything(), { scope: "" });
+  });
+
+  it("marks a thread with an unread reply, and one at work with a spinner in its time's place", async () => {
+    const today = kept("a", "Act two");
+    vi.mocked(fetchChats).mockResolvedValue([today, kept("n", "Notes", "notes", 1), kept("m", "Mara", "mara", 2)]);
+    vi.mocked(fetchChat).mockResolvedValue({ chat: today, entries: [{ kind: "asked", text: "hi" }] });
+    const list = createChatList();
+    const deps = setup("suggesting", { list });
+    await vi.waitFor(() => expect(transcript()).toEqual(["hi"]));
+    list.markUnread(kept("n", "").id);
+    list.setWorking({ chat: kept("m", "").id, scope: "mara" });
+
+    const items = await chatsList(deps);
+    expect(items.slice(0, 3).map((item) => [item.label, item.mark, item.busy, item.detail])).toEqual([
+      ["Act two", undefined, undefined, expect.stringMatching(/^Space · /)],
+      ["Notes", "Unread reply", undefined, "notes · 1d"],
+      ["Mara", undefined, "Working", "mara"],
+    ]);
+  });
+
+  it("says there is no thread yet, All threads still offered", async () => {
+    const deps = setup();
+    const items = await chatsList(deps);
+    expect(items.map((item) => [item.label, item.run === undefined])).toEqual([
+      ["No threads yet", true],
+      ["All threads", false],
+    ]);
   });
 
   it("gives the space's root and a library's top their own icons, in the header and the Threads list", async () => {
@@ -1515,8 +1532,13 @@ describe("a kept chat", () => {
     document.querySelector<HTMLButtonElement>(".chat-list")?.click();
     await vi.waitFor(() => expect(deps.contextMenu.open).toHaveBeenCalled());
     const items = (vi.mocked(deps.contextMenu.open).mock.lastCall?.[0]?.items ?? []) as MenuItem[];
-    const headings = items.filter((item) => item.className === "chat-list-context");
-    expect(headings.map((item) => item.entryIcon?.glyph)).toEqual(["space-color", "library", "folder", "folder"]);
+    expect(items.map((item) => item.entryIcon?.glyph)).toEqual([
+      "space-color",
+      "library",
+      "folder",
+      "folder",
+      undefined,
+    ]);
   });
 
   it("shows the chat's title after its scope's name once it has one, and the model's once it names the chat", async () => {
@@ -1597,8 +1619,8 @@ describe("a kept chat", () => {
     document.querySelector<HTMLButtonElement>(".chat-list")?.click();
     await vi.waitFor(() => expect(deps.contextMenu.open).toHaveBeenCalled());
     const items = (vi.mocked(deps.contextMenu.open).mock.lastCall?.[0].items ?? []) as MenuItem[];
-    expect(items.find((item) => item.label === "Old a")?.detail).toMatch(/^from a · /);
-    expect(items.find((item) => item.label === "Root chat")?.detail).toBe("1d");
+    expect(items.find((item) => item.label === "Old a")?.detail).toMatch(/^Space · from a · /);
+    expect(items.find((item) => item.label === "Root chat")?.detail).toBe("Space · 1d");
   });
 
   it("shows a chat opened before its folder went in the scope it is listed in now", async () => {
