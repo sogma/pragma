@@ -4,14 +4,19 @@ import { connect, createServer, Socket } from "node:net";
 import { join } from "node:path";
 import { text } from "node:stream/consumers";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { openClaudeTunnel } from "../../src/cli/claudeTunnel.ts";
+import { openAcpTunnel } from "../../src/cli/acpTunnel.ts";
 import { tempDir } from "../support/isolation.ts";
 
-const api = "api.anthropic.com:443";
-const request = (target = api, host = target, extra = "") =>
+const endpoints = [
+  ["claude", "api.anthropic.com"],
+  ["claude", "platform.claude.com"],
+  ["codex", "chatgpt.com"],
+  ["codex", "auth.openai.com"],
+] as const;
+const request = (target = "api.anthropic.com:443", host = target, extra = "") =>
   `CONNECT ${target} HTTP/1.1\r\nHost: ${host}\r\n${extra}\r\n`;
 
-async function fixture(connector?: () => Socket) {
+async function fixture(cli: "claude" | "codex" = "claude", connector?: () => Socket) {
   const folder = tempDir("pragma-tunnel-");
   const path = join(folder, "tunnel.sock");
   const upstream = join(folder, "echo.sock");
@@ -20,7 +25,7 @@ async function fixture(connector?: () => Socket) {
   await once(echo, "listening");
   const dial = vi.fn(connector ?? (() => connect(upstream)));
   const controller = new AbortController();
-  const tunnel = await openClaudeTunnel(path, controller.signal, dial);
+  const tunnel = await openAcpTunnel(cli, path, controller.signal, dial);
   onTestFinished(async () => {
     await tunnel.close();
     await echo[Symbol.asyncDispose]();
@@ -40,9 +45,9 @@ async function exchange(client: Socket, bytes: string | Buffer) {
   return chunk as Buffer;
 }
 
-describe.skipIf(process.platform === "win32")("private Claude CONNECT tunnel", () => {
-  it.each(["api.anthropic.com", "platform.claude.com"])("pipes opaque bytes to %s on port 443", async (host) => {
-    const { open, dial, path } = await fixture();
+describe.skipIf(process.platform === "win32")("private ACP CONNECT tunnel", () => {
+  it.each(endpoints)("%s pipes opaque bytes to %s on port 443", async (cli, host) => {
+    const { open, dial, path } = await fixture(cli);
     expect(statSync(path).isSocket()).toBe(true);
     expect(statSync(path).mode & 0o777).toBe(0o600);
     const client = await open();
@@ -55,22 +60,41 @@ describe.skipIf(process.platform === "win32")("private Claude CONNECT tunnel", (
     client.destroy();
   });
 
-  it("never dials for plain HTTP, alternate authorities, ambiguous headers or an early body", async () => {
-    const { open, dial } = await fixture();
+  it.each(["claude", "codex"] as const)(
+    "%s rejects every destination reserved for the other CLI and the OpenAI API",
+    async (cli) => {
+      const { open, dial } = await fixture(cli);
+      const others = endpoints.filter(([owner]) => owner !== cli).map(([, host]) => host);
+      for (const host of [...others, "api.openai.com"]) {
+        const client = await open();
+        client.write(request(`${host}:443`));
+        expect(await text(client)).toContain("403 Forbidden");
+        expect(dial).not.toHaveBeenCalled();
+      }
+    },
+  );
+
+  it.each(endpoints)("%s rejects malformed requests for %s before dialing", async (cli, host) => {
+    const { open, dial } = await fixture(cli);
+    const api = `${host}:443`;
     for (const wire of [
       `GET https://${api}/ HTTP/1.1\r\nHost: ${api}\r\n\r\n`,
+      `CONNECT ${api} HTTP/1.0\r\nHost: ${api}\r\n\r\n`,
+      `CONNECT ${api} HTTP/1.1\r\n\r\n`,
       ...[
         "other.example:443",
         "127.0.0.1:443",
-        "api.anthropic.com:80",
-        "api.anthropic.com",
-        "api.anthropic.com.evil:443",
-        "user@api.anthropic.com:443",
+        `${host}:80`,
+        `${host}:0443`,
+        host,
+        `${host}.evil:443`,
+        `${host}.:443`,
+        `user@${api}`,
         `${api}/`,
         `${api}?x`,
         `https://${api}`,
       ].map((name) => request(name)),
-      request(api, "platform.claude.com:443"),
+      ...endpoints.filter(([, name]) => name !== host).map(([, name]) => request(api, `${name}:443`)),
       request(api, api, `Host: ${api}\r\n`),
       ...[
         "Origin: null",
@@ -83,7 +107,7 @@ describe.skipIf(process.platform === "win32")("private Claude CONNECT tunnel", (
         "Content-Length: 1",
         "Transfer-Encoding: chunked",
       ].map((line) => request(api, api, `${line}\r\n`)),
-      `${request()}unexpected`,
+      `${request(api)}unexpected`,
     ]) {
       const client = await open();
       client.write(wire);
@@ -121,7 +145,7 @@ describe.skipIf(process.platform === "win32")("private Claude CONNECT tunnel", (
   it("rejects a delayed body while the upstream connection is pending", async () => {
     const started = Promise.withResolvers<void>();
     const pending = new Socket();
-    const { open } = await fixture(() => {
+    const { open } = await fixture("claude", () => {
       started.resolve();
       return pending;
     });
@@ -136,7 +160,7 @@ describe.skipIf(process.platform === "win32")("private Claude CONNECT tunnel", (
   it("cancels an unfinished connection when its client leaves", async () => {
     const started = Promise.withResolvers<void>();
     const pending = new Socket();
-    const { open } = await fixture(() => {
+    const { open } = await fixture("claude", () => {
       started.resolve();
       return pending;
     });
@@ -149,7 +173,7 @@ describe.skipIf(process.platform === "win32")("private Claude CONNECT tunnel", (
   });
 
   it("returns a fixed refusal when dialing fails without returning network details", async () => {
-    const { open } = await fixture(() => {
+    const { open } = await fixture("claude", () => {
       const socket = new Socket();
       queueMicrotask(() => socket.destroy(new Error("private dial detail")));
       return socket;
@@ -164,20 +188,22 @@ describe.skipIf(process.platform === "win32")("private Claude CONNECT tunnel", (
   it("does not create a socket in a shared folder or for a cancelled turn", async () => {
     const folder = tempDir();
     const path = join(folder, "tunnel.sock");
-    await expect(openClaudeTunnel(path, AbortSignal.abort(), vi.fn())).rejects.toMatchObject({ name: "AbortError" });
+    await expect(openAcpTunnel("claude", path, AbortSignal.abort(), vi.fn())).rejects.toMatchObject({
+      name: "AbortError",
+    });
     const controller = new AbortController();
-    const opening = openClaudeTunnel(path, controller.signal, vi.fn());
+    const opening = openAcpTunnel("claude", path, controller.signal, vi.fn());
     controller.abort();
     await expect(opening).rejects.toMatchObject({ name: "AbortError" });
     expect(existsSync(path)).toBe(false);
     chmodSync(folder, 0o755);
-    await expect(openClaudeTunnel(path, new AbortController().signal, vi.fn())).rejects.toThrow("private");
+    await expect(openAcpTunnel("claude", path, new AbortController().signal, vi.fn())).rejects.toThrow("private");
     expect(existsSync(path)).toBe(false);
   });
 
   it("does not replace a live socket owned by a different turn", async () => {
     const { path, open } = await fixture();
-    await expect(openClaudeTunnel(path, new AbortController().signal, vi.fn())).rejects.toMatchObject({
+    await expect(openAcpTunnel("codex", path, new AbortController().signal, vi.fn())).rejects.toMatchObject({
       code: "EADDRINUSE",
     });
     const client = await open();

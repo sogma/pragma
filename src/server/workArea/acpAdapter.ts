@@ -4,6 +4,7 @@ import { Readable, Writable } from "node:stream";
 import {
   type AuthStatusResponse,
   ClientApp,
+  type ClientContext,
   type NewSessionRequest,
   ndJsonStream,
   PROTOCOL_VERSION,
@@ -31,8 +32,20 @@ export interface AcpLaunch {
   timeoutMs?: number;
   mcpSocket?: string;
   bindFd?: number;
+  codexAccount?: true;
   activity?: Pick<AcpActivity, "working" | "stopping" | "tool">;
   prompting?(active: boolean): void;
+}
+
+// Codex can report a cached login method when an account read fails.
+// Standard ACP reports an unknown state then, but its account labels
+// are display text and cannot establish the login method.
+async function hasCodexAccount(agent: ClientContext) {
+  const login = await agent.request<{ type?: unknown }>("authentication/status", {});
+  if (login?.type !== "chat-gpt") return false;
+  const status = await agent.request("auth/status", {});
+  const active = status.accounts?.filter((account) => account.active === true);
+  return status.state === "authenticated" && active?.length === 1 && active[0]._meta === undefined;
 }
 
 function hasSubscription(status: AuthStatusResponse) {
@@ -178,6 +191,11 @@ async function run(
       };
       if (sessionId !== undefined && !init.agentCapabilities.loadSession)
         return failed("The agent cannot reload this session.");
+      const checkAccount = kind === "codex" && launch.codexAccount;
+      const unverified = "Codex did not confirm an active ChatGPT login.";
+      if (checkAccount && (!init.agentCapabilities.auth?.status || !(await hasCodexAccount(agent))))
+        return failed(unverified);
+      signal.throwIfAborted();
       loading = sessionId !== undefined;
       const opened =
         sessionId === undefined
@@ -187,20 +205,21 @@ async function run(
       signal.throwIfAborted();
       if (kind === "codex" && opened.modes?.currentModeId !== "read-only")
         return failed("Codex must run in read-only mode.");
+      if (checkAccount && !(await hasCodexAccount(agent))) return failed(unverified);
       if (kind === "claude-subscription") {
         if (!hasSubscription(await agent.request("auth/status", {})))
           return failed("The agent did not confirm an active Claude subscription.");
       }
+      const id = sessionId ?? ("sessionId" in opened ? opened.sessionId : undefined);
+      if (typeof id !== "string" || !id) return failed("The agent returned no session.");
+      // Only transcripts persist in an account session. Restore the title
+      // after reload too, or Codex makes a second model request to infer it.
+      if (kind === "codex" && (sessionId === undefined || checkAccount))
+        await agent.request("session/set_title", { sessionId: id, title: "Pragma" });
       if (sessionId === undefined) {
-        if (!("sessionId" in opened) || typeof opened.sessionId !== "string" || !opened.sessionId)
-          return failed("The agent returned no session.");
-        // Pragma titles the thread. Letting Codex infer one would start an
-        // extra model request outside the user's prompt.
-        if (kind === "codex")
-          await agent.request("session/set_title", { sessionId: opened.sessionId, title: "Pragma" });
         signal.throwIfAborted();
-        await remember?.(opened.sessionId);
-        sessionId = opened.sessionId;
+        await remember?.(id);
+        sessionId = id;
       }
       signal.throwIfAborted();
       prompting = true;

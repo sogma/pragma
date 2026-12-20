@@ -1,0 +1,7 @@
+[features]
+apps = false
+plugins = false
+remote_plugin = false
+
+[mcp_servers.pragma.identity]
+url = "http://127.0.0.1:45679/mcp"

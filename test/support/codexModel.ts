@@ -65,7 +65,7 @@ function respond(res: ServerResponse, model: string, reply: Reply) {
 
 /** Script only the model. A reloaded thread can replay old tool outputs,
  * so only calls issued by this fixture can advance the exercise. */
-export async function mockCodex(socketPath: string) {
+export function codexModel() {
   const requests: Seen[] = [];
   const results: Result[] = [];
   const calls = new Map<string, string>();
@@ -90,13 +90,8 @@ export async function mockCodex(socketPath: string) {
     return { type: "function_call", ...tool, call_id, arguments: JSON.stringify(input) };
   }
 
-  const server = createServer(async (req, res) => {
-    if (req.method !== "POST" || req.url !== "/v1/responses") return res.writeHead(404).end();
-    if (req.headers.authorization !== "Bearer pragma-test") return res.writeHead(401).end();
+  function respondToPrompt(raw: string, res: ServerResponse) {
     try {
-      let raw = "";
-      req.setEncoding("utf8");
-      for await (const chunk of req) raw += chunk;
       const { model, stream, tools = [], input }: Prompt = JSON.parse(raw);
       if (!stream) return res.writeHead(400).end();
       for (const item of input) {
@@ -132,13 +127,29 @@ export async function mockCodex(socketPath: string) {
     } catch {
       res.writeHead(400).end("Invalid fixture request");
     }
+  }
+  return { requests, results, respond: respondToPrompt };
+}
+
+export async function mockCodex(socketPath: string) {
+  const model = codexModel();
+  const server = createServer(async (req, res) => {
+    if (req.method !== "POST" || req.url !== "/v1/responses") return res.writeHead(404).end();
+    if (req.headers.authorization !== "Bearer pragma-test") return res.writeHead(401).end();
+    try {
+      let raw = "";
+      req.setEncoding("utf8");
+      for await (const chunk of req) raw += chunk;
+      model.respond(raw, res);
+    } catch {
+      res.writeHead(400).end("Invalid fixture request");
+    }
   });
   server.listen(socketPath);
   await once(server, "listening");
   chmodSync(socketPath, 0o600);
   return {
-    requests,
-    results,
+    ...model,
     async close() {
       if (!server.listening) return;
       const closed = once(server, "close");

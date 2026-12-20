@@ -7,7 +7,13 @@ import { PRIVATE_MCP_PORT } from "../server/workArea/privateMcp.ts";
 import { assertAgentRuntime } from "../server/workArea/sandboxStore.ts";
 import { check } from "../server/workArea/spaceSnapshot.ts";
 
-export function acpRuntime(prefix: string, cli: "claude" | "codex", env: Record<string, string>, modelPort: number) {
+export function acpRuntime(
+  prefix: string,
+  cli: "claude" | "codex",
+  env: Record<string, string>,
+  modelPort: number,
+  readOnly: [string, string][] = [],
+) {
   const agent = cli === "claude" ? "Claude Code" : "Codex";
   check(
     process.platform === "linux" && process.arch === "x64",
@@ -38,6 +44,7 @@ export function acpRuntime(prefix: string, cli: "claude" | "codex", env: Record<
     [command(cli), native],
     [modules, "/node_modules"],
     [join(import.meta.dirname, "acpBridge.mjs"), "/bridge.mjs"],
+    ...readOnly,
   ].map(([src, dest]) => [realpathSync(src), dest]);
   const args = [
     "--unshare-all",

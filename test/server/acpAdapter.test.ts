@@ -1,7 +1,7 @@
 import { closeSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { type AcpAgent, createAcpAdapter } from "../../src/server/workArea/acpAdapter.ts";
+import { type AcpAgent, type AcpLaunch, createAcpAdapter } from "../../src/server/workArea/acpAdapter.ts";
 import { createAgentHost } from "../../src/server/workArea/agentHost.ts";
 import { createWorkingTree, emptyTree } from "../../src/server/workArea/workingTree.ts";
 
@@ -11,14 +11,14 @@ function fixture(
   mode: string,
   remember?: (id: string) => Promise<void>,
   agent: AcpAgent = "claude-code",
-  bindFd?: number,
+  options: Pick<AcpLaunch, "bindFd" | "codexAccount"> = {},
 ) {
   const cwd = tempDir("pragma-acp-");
   const sessionCwd = join(cwd, "isolated");
   const adapter = createAcpAdapter(
     agent,
     {
-      bindFd,
+      ...options,
       executable: mode === "missing" ? join(cwd, "missing") : process.execPath,
       args: [join(import.meta.dirname, "../support/acpStandIn.ts"), mode, sessionCwd],
       env: {},
@@ -49,14 +49,15 @@ function fixture(
   return { send, events, chunks, backend, operations: () => backend.review(set).operations };
 }
 
-function subscription(mode: string) {
+function accountFixture(mode: string, agent: "claude-subscription" | "codex") {
   const sessions: string[] = [];
   const test = fixture(
     mode,
     async (id) => {
       sessions.push(id);
     },
-    "claude-subscription",
+    agent,
+    agent === "codex" ? { codexAccount: true } : {},
   );
   return { ...test, sessions };
 }
@@ -65,6 +66,71 @@ const first = ["initialize", "session/new", "session/prompt"];
 const completed = { status: "completed", sessionId: "agent-session" };
 
 describe("Codex ACP over stdio", () => {
+  const codexAccount = (mode: string) => accountFixture(mode, "codex");
+  const checks = ["authentication/status", "auth/status"];
+
+  it("verifies ChatGPT before opening and before prompting on both new and resumed sessions", async () => {
+    const { send, events, chunks, sessions } = codexAccount("codex");
+    expect(await send()).toEqual(completed);
+    expect(await send("Second")).toEqual(completed);
+    const permissions = ["denyOther", "denySession", "allow"];
+    expect(events()).toEqual([
+      "initialize",
+      ...checks,
+      "session/new",
+      ...checks,
+      "session/set_title",
+      "session/prompt",
+      ...permissions,
+      "initialize",
+      ...checks,
+      "session/load",
+      ...checks,
+      "session/set_title",
+      "session/prompt",
+      "denyReplay",
+      ...permissions,
+    ]);
+    expect(sessions).toEqual([completed.sessionId]);
+    expect(chunks).toEqual(["First", "Second"]);
+  });
+
+  it.each([
+    "codexNoStatus",
+    "codexNoExtension",
+    "codexApi",
+    "codexGateway",
+    "codexUnknown",
+    "codexInactive",
+    "codexMultiple",
+    "codexMeta",
+  ])("withholds the session and all account details for %s", async (mode) => {
+    const { send, events, chunks, sessions } = codexAccount(mode);
+    const result = await send();
+    expect(result.status).toBe("failed");
+    expect(JSON.stringify(result)).not.toMatch(/private|example.invalid|ChatGPT Plus/i);
+    expect(events().some((event) => event.startsWith("session/"))).toBe(false);
+    expect(sessions).toEqual([]);
+    expect(chunks).toEqual([]);
+  });
+
+  it("withholds binding and text if the account switches to API billing during session creation", async () => {
+    const { send, events, chunks, sessions } = codexAccount("codexSwap");
+    expect(await send()).toMatchObject({ status: "failed", reason: expect.stringContaining("ChatGPT") });
+    expect(events()).toEqual(["initialize", ...checks, "session/new", "authentication/status"]);
+    expect(sessions).toEqual([]);
+    expect(chunks).toEqual([]);
+  });
+
+  it("withholds the next prompt if the account signs out during reload", async () => {
+    const { send, events, chunks, sessions } = codexAccount("codexLogout");
+    expect(await send()).toEqual(completed);
+    expect(await send("Second")).toMatchObject({ status: "failed", sessionId: completed.sessionId });
+    expect(events().slice(-6)).toEqual(["initialize", ...checks, "session/load", ...checks]);
+    expect(sessions).toEqual([completed.sessionId]);
+    expect(chunks).toEqual(["First"]);
+  });
+
   it("sets a title once and excludes replayed calls and foreign sessions from permissions", async () => {
     const { send, events, chunks } = fixture("codex", undefined, "codex");
     expect(await send()).toEqual(completed);
@@ -108,6 +174,8 @@ describe("Codex ACP over stdio", () => {
 });
 
 describe("Claude ACP over stdio", () => {
+  const subscription = (mode: string) => accountFixture(mode, "claude-subscription");
+
   it("reloads only the bound session, suppressing replayed text, tools and unrelated updates", async () => {
     const sessions: string[] = [];
     const { send, events, chunks, backend, operations } = fixture("normal", async (id) => {
@@ -217,7 +285,7 @@ describe("Claude ACP over stdio", () => {
       try {
         renameSync(path, `${path}.old`);
         writeFileSync(path, "replacement");
-        const { send } = fixture("pinned", undefined, "claude-subscription", bindFd);
+        const { send } = fixture("pinned", undefined, "claude-subscription", { bindFd });
         expect(await send()).toEqual(completed);
       } finally {
         closeSync(bindFd);

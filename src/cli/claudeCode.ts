@@ -12,11 +12,11 @@ import type { EditorSandbox } from "../server/workArea/editorSandbox.ts";
 import { rootIdentity } from "../server/workArea/sandboxBackend.ts";
 import { check } from "../server/workArea/spaceSnapshot.ts";
 import { acpRuntime } from "./acpRuntime.ts";
+import { ACP_TUNNEL_PORT, openAcpTunnel } from "./acpTunnel.ts";
 import { checkClaudeProfile, openClaudeProfile } from "./claudeProfile.ts";
-import { CLAUDE_TUNNEL_PORT, openClaudeTunnel } from "./claudeTunnel.ts";
 
 function runtime(prefix: string, subscription: boolean) {
-  const port = subscription ? CLAUDE_TUNNEL_PORT : CLAUDE_GATEWAY_PORT;
+  const port = subscription ? ACP_TUNNEL_PORT : CLAUDE_GATEWAY_PORT;
   const url = `http://127.0.0.1:${port}`;
   const auth: Record<string, string> = subscription
     ? {
@@ -133,7 +133,7 @@ export async function createClaudeCodeHost(
       const done = new AbortController();
       const active = AbortSignal.any([signal, done.signal]);
       let gateway: ReturnType<typeof openGateway> | undefined;
-      let tunnel: Awaited<ReturnType<typeof openClaudeTunnel>> | undefined;
+      let tunnel: Awaited<ReturnType<typeof openAcpTunnel>> | undefined;
       let profile: FileHandle | undefined;
       let sockets: string | undefined;
       try {
@@ -147,7 +147,7 @@ export async function createClaudeCodeHost(
             const socket = join(sockets, "messages.sock");
             if (subscription) {
               profile = await tools.verifyProfile(auth.profile, root, active);
-              tunnel = await openClaudeTunnel(socket, active);
+              tunnel = await openAcpTunnel("claude", socket, active);
             } else {
               gateway = openGateway(socket, active, await key(), send);
               await gateway.ready;

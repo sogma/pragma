@@ -1,0 +1,45 @@
+import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { loadGlobalConfig, rememberSpace, saveGlobalConfig } from "../../src/config/loadConfig.ts";
+import type { ChatRequestBody, ChatResponse } from "../../src/protocol/api.ts";
+import { createSpaceApiRoutes } from "../../src/server/routes.ts";
+import { createEditorSandbox, type EditorSandbox } from "../../src/server/workArea/editorSandbox.ts";
+import { chat, expectedPragmaTools, file, verifyAcpReview } from "./acpReview.ts";
+import type { codexModel } from "./codexModel.ts";
+
+type Prompt = Pick<ChatRequestBody, "chat" | "scope" | "message" | "mode">;
+
+export async function verifyCodexReview(
+  root: string,
+  start: boolean,
+  model: ReturnType<typeof codexModel>,
+  run: (host: EditorSandbox, input: Prompt, signal: AbortSignal) => Promise<ChatResponse>,
+) {
+  const disk = join(root, file);
+  if (start) {
+    saveGlobalConfig(rememberSpace(loadGlobalConfig(), root));
+    writeFileSync(disk, "Mara");
+  }
+  const host = createEditorSandbox(root);
+  assert(host);
+  const turn = (message: string) =>
+    run(host, { chat, scope: "", message, mode: start ? "suggesting" : "viewing" }, AbortSignal.timeout(30_000));
+  const result = await turn(start ? "Use Pragma tools to replace Mara with Mira in Draft.md." : "VERIFY_AGAIN");
+  assert.equal(result.reply, start ? "Ready for review." : "Confirmed.");
+  const expected = expectedPragmaTools(start);
+  assert.equal(model.requests.length, start ? 4 : 3);
+  assert.equal(model.requests[0].tools.includes("tool_search"), true);
+  for (const request of model.requests.slice(1)) {
+    assert.deepEqual(request.tools.filter((t) => t.startsWith("mcp__")).sort(), expected);
+  }
+  assert.equal(model.results.length, start ? 2 : 1);
+  assert.match(model.results[0].output, start ? /Mara/ : /Mira by hand/);
+  if (start) assert.match(model.results[1].output, /Staged/);
+  const app = createSpaceApiRoutes(root, undefined, { editorSandbox: true, ownMachine: true });
+  await verifyAcpReview("codex", root, start, host, app, async () => {
+    const count = model.requests.length;
+    await assert.rejects(turn("Do not replay."), /reload/);
+    assert.equal(model.requests.length, count);
+  });
+}

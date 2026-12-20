@@ -5,15 +5,16 @@ import { connect, type Socket } from "node:net";
 import { dirname, isAbsolute } from "node:path";
 import type { Duplex } from "node:stream";
 
-export const CLAUDE_TUNNEL_PORT = 45678;
+export const ACP_TUNNEL_PORT = 45678;
 
-const destinations = new Map([
-  ["api.anthropic.com:443", "api.anthropic.com"],
-  ["platform.claude.com:443", "platform.claude.com"],
+type Cli = "claude" | "codex";
+const destinations = new Map<Cli, string[]>([
+  ["claude", ["api.anthropic.com", "platform.claude.com"]],
+  ["codex", ["chatgpt.com", "auth.openai.com"]],
 ]);
 
-function destination(req: IncomingMessage) {
-  const host = destinations.get(req.url ?? "");
+function destination(cli: Cli, req: IncomingMessage) {
+  const host = destinations.get(cli)?.find((name) => req.url === `${name}:443`);
   if (!host || req.method !== "CONNECT" || req.httpVersion !== "1.1" || req.headersDistinct.host?.[0] !== req.url)
     return;
   for (const [name, values] of Object.entries(req.headersDistinct)) {
@@ -35,7 +36,8 @@ function rejectHttp(_req: IncomingMessage, res: ServerResponse) {
 
 /** Only the CONNECT authority selects a destination. The CLI handles TLS,
  * certificate verification and authentication inside the opaque tunnel. */
-export async function openClaudeTunnel(
+export async function openAcpTunnel(
+  cli: Cli,
   socketPath: string,
   signal: AbortSignal,
   dial: (host: string, port: number) => Socket = (host, port) => connect({ host, port }),
@@ -43,7 +45,7 @@ export async function openClaudeTunnel(
   signal.throwIfAborted();
   const folder = lstatSync(dirname(socketPath));
   if (!isAbsolute(socketPath) || !folder.isDirectory() || folder.uid !== process.getuid?.() || folder.mode & 0o077)
-    throw new Error("The Claude tunnel requires a private socket directory.");
+    throw new Error("The ACP tunnel requires a private socket directory.");
 
   let closing: Promise<void> | undefined;
   const listener = createServer({ headersTimeout: 10_000, maxHeaderSize: 8192 }, rejectHttp);
@@ -58,7 +60,7 @@ export async function openClaudeTunnel(
   listener.on("clientError", (_error, client) => client.destroy());
   listener.on("connect", (req, client, head) => {
     client.on("error", () => client.destroy());
-    const host = destination(req);
+    const host = destination(cli, req);
     if (!host || head.length || signal.aborted || closing) return refuse(client, "403 Forbidden");
     let upstream: Socket;
     try {

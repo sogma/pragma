@@ -1,0 +1,27 @@
+cli_auth_credentials_store = "file"
+web_search = "disabled"
+
+[analytics]
+enabled = false
+
+[features]
+apps = false
+plugins = false
+remote_plugin = false
+skill_mcp_dependency_install = false
+image_generation = false
+hooks = false
+shell_snapshot = false
+view_image = false
+multi_agent_v2 = false
+shell_tool = false
+unified_exec = false
+
+[agents]
+enabled = false
+
+[feedback]
+enabled = false
+
+[otel]
+metrics_exporter = "none"

@@ -8,6 +8,7 @@ const codex = mode.startsWith("codex");
 const sessionId = "agent-session";
 let promptId: number | undefined;
 let loaded = false;
+let accountChecks = 0;
 let server: { url: string; headers: { name: string; value: string }[] };
 
 function send(body: object) {
@@ -73,7 +74,7 @@ for await (const line of createInterface({ input: process.stdin })) {
         agentCapabilities: {
           loadSession: mode !== "noLoad",
           mcpCapabilities: { http: mode !== "noHttp" },
-          auth: mode === "noStatus" ? undefined : { status: {} },
+          auth: mode === "noStatus" || mode === "codexNoStatus" ? undefined : { status: {} },
           sessionCapabilities: codex && mode !== "codexNoTitle" ? { title: {} } : undefined,
         },
       },
@@ -121,9 +122,32 @@ for await (const line of createInterface({ input: process.stdin })) {
       send({ id, result: {} });
     }
   } else if (method === "session/set_title") {
-    assert(codex && !loaded);
+    assert(codex && (!loaded || accountChecks === 2));
     assert.deepEqual(params, { sessionId, title: "Pragma" });
     send({ id, result: { title: params.title } });
+  } else if (method === "authentication/status") {
+    assert(codex);
+    assert.deepEqual(params, {});
+    accountChecks++;
+    if (mode === "codexNoExtension") {
+      send({ id, error: { code: -32601, message: "private account error" } });
+      continue;
+    }
+    const api = mode === "codexApi" || (mode === "codexSwap" && accountChecks > 1);
+    const type = api ? "api-key" : mode === "codexGateway" ? "gateway" : "chat-gpt";
+    send({ id, result: { type, email: "private@example.invalid" } });
+  } else if (method === "auth/status" && codex) {
+    assert.deepEqual(params, {});
+    const state =
+      mode === "codexUnknown" ? "unknown" : loaded && mode === "codexLogout" ? "unauthenticated" : "authenticated";
+    const account = {
+      label: "ChatGPT Plus",
+      email: "private@example.invalid",
+      active: mode !== "codexInactive",
+      ...(mode === "codexMeta" && { _meta: { source: "private" } }),
+    };
+    const accounts = mode === "codexMultiple" ? [account, account] : [account];
+    send({ id, result: { state, accounts } });
   } else if (method === "auth/status") {
     assert.deepEqual(params, {});
     const state = ["unknown", "unauthenticated"].includes(mode) ? mode : "authenticated";
