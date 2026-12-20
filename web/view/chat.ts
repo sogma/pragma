@@ -71,12 +71,15 @@ import {
 } from "../services/chatAttachments.ts";
 import { chatImageName, createChatImageCards } from "../services/chatImageCards.ts";
 import { CHAT_ROW_MENU, type ChatList, cameFrom, chatList, contextNames, scopeIconAt } from "../services/chatList.ts";
+import { createChatReviewPanel } from "../services/chatReviewPanel.ts";
+import type { ChatReviews } from "../services/chatReviews.ts";
 import { wireChatSuggestion } from "../services/chatSuggestion.ts";
 import { askedToReadRows, readPagesRow } from "../services/chatWebPages.ts";
 import type { CommandContext, CommandRegistry } from "../services/commands.ts";
 import type { DialogService } from "../services/dialog.ts";
 import type { FormatRegistry } from "../services/formats.ts";
 import type { ContextMenuService, MenuItem, MenuRegistry } from "../services/menus.ts";
+import type { SaveQueueState } from "../services/saveQueue.ts";
 import { assistantHidden, type Setting } from "../services/settings.ts";
 import type { StagePreview } from "../services/stagePreview.ts";
 import type { Tabs } from "../services/tabs.ts";
@@ -120,7 +123,8 @@ export interface ChatDeps {
   screen(): ChatScreen;
   /** Settles unsaved edits so the server reads the document as it looks on
    * screen, not as it was last written. */
-  flushPendingSave(): Promise<unknown>;
+  flushPendingSave(): Promise<SaveQueueState | undefined>;
+  reviews?: ChatReviews;
   /** Where an edit to a document on screen is drawn, to be decided there. */
   proposals: ProposalSurface;
   /** Refreshes the tree and opens the new entry there, exactly as the tree's
@@ -351,6 +355,7 @@ export function wireChat(deps: ChatDeps): Chat {
   const recentClock = createSinceClock(() => recent.isConnected && !recent.hidden);
 
   const imageCards = createChatImageCards({
+    reviews: deps.reviews,
     imageModel: deps.chatPick.imageModel,
     nameModel: deps.chatPick.nameImageModel,
     contextMenu: deps.contextMenu,
@@ -378,6 +383,21 @@ export function wireChat(deps: ChatDeps): Chat {
   let waiting: { thread: Thread; stop: () => void } | undefined;
   messages.replaceChildren(showing.transcript, recent);
   knownChats.setShowing(showing.chat);
+  if (deps.reviews) {
+    form.before(
+      createChatReviewPanel({
+        reviews: deps.reviews,
+        list: knownChats,
+        dialog: deps.dialog,
+        flushPendingSave: deps.flushPendingSave,
+        async openThread(id) {
+          bringUp();
+          const scope = opened.get(id)?.scope ?? chats?.find((chat) => chat.id === id)?.scope ?? "";
+          await openKept({ id, scope });
+        },
+      }),
+    );
+  }
   renderHeader();
   void readChats();
   void reopenLatest(showing);
@@ -1114,6 +1134,7 @@ export function wireChat(deps: ChatDeps): Chat {
       append(thread, createInlineError({ message, need: setupNeedOf(error) }));
     } finally {
       if (thread !== showing) knownChats.markUnread(thread.chat);
+      if (deps.reviews?.enabled()) deps.reviews.refresh();
       input.disabled = false;
       syncSendButton();
       syncNewChat();

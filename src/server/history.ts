@@ -1,9 +1,9 @@
 // Earlier versions of the space's files: the text a write replaced, kept as
 // host state beside config.json, never inside the space, so no copy or sync
-// of the space carries them. Every writer of an existing document goes
-// through the one write below, which keeps that text first.
+// of the space carries them. Ordinary writes keep the original first.
+// A Keep has its own durable copy of that text before any file changes.
 
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 import { findSpaceId, keepsHistory, loadGlobalConfig } from "../config/loadConfig.ts";
 import { AGENTS_FOLDER, SKILLS_FOLDER } from "../protocol/agentsAddress.ts";
@@ -21,6 +21,7 @@ import {
 import { contentFiles } from "./contentFiles.ts";
 import { historyStore } from "./historyStore.ts";
 import { revisionOf, withFileLock, writeFileAtomic } from "./spaceFiles.ts";
+import { byteSize, copyBytes, type FileBytes } from "./workArea/byteSource.ts";
 
 // A week, and fifty a file: enough to outlast a weekend away, short enough
 // to scan.
@@ -62,6 +63,37 @@ export async function writeDocument(
   await keepVersion(spaceRoot, filePath, content, change);
   noteKnown(spaceRoot, filePath, content);
   await writeFileAtomic(filePath, content);
+}
+
+/** An interrupted Keep can resume after the replacement landed. Its
+ * original text comes from the recorded base, never a fresh disk read.
+ * The same decision and path identify one History entry across retries. */
+export async function recordKeptChange(
+  spaceRoot: string,
+  filePath: string,
+  decisionId: string,
+  before: FileBytes | undefined,
+  after: FileBytes | undefined,
+): Promise<void> {
+  const spacePath = spacePathOf(spaceRoot, filePath);
+  if (!spacePath || !keepsVersionsAt(spacePath)) return;
+  const text = (data?: FileBytes) =>
+    data && byteSize(data) <= MAX_BYTES ? Buffer.from(copyBytes(data)).toString("utf8") : undefined;
+  const written = text(after);
+  if (written === undefined) forget(filePath);
+  else noteKnown(spaceRoot, filePath, written);
+  try {
+    const target = historyTarget(spaceRoot, filePath);
+    if (!target) return;
+    const content = text(before);
+    if (content === undefined || content === written) return;
+    const id = createHash("sha256")
+      .update(JSON.stringify([decisionId, spacePath]))
+      .digest("hex");
+    await keepText(target, content, { source: "copilot" }, id);
+  } catch {
+    // A History store failure cannot undo a completed file replacement.
+  }
 }
 
 /** Keeps what `filePath` holds now, before `change` writes `next` over it.
@@ -131,17 +163,23 @@ function historyLock(spaceId: string, spacePath: string): string {
 // A version starts its writer's change, which runs to the next version. A
 // text the same as the newest version's is never kept twice by one writer;
 // from another, it takes the newest's place, whose change came to nothing.
-async function keepText({ spaceId, spacePath }: Target, content: string, change: HistoryChange): Promise<void> {
+async function keepText(
+  { spaceId, spacePath }: Target,
+  content: string,
+  change: HistoryChange,
+  id?: string,
+): Promise<void> {
   if (Buffer.byteLength(content) > MAX_BYTES) return;
   const store = historyStore();
   await withFileLock(historyLock(spaceId, spacePath), async () => {
     const versions = await store.versions(spaceId, spacePath);
+    if (id && versions.some((version) => version.id === id)) return;
     const latest = versions[0];
     const now = Date.now();
     if (change.source === "edit" && latest?.source === "edit" && now - latest.time < EDIT_INTERVAL_MS) return;
     const repeated = latest !== undefined && (await store.read(spaceId, spacePath, latest.id)) === content;
     if (repeated && latest.source === change.source && latest.sourceRef === change.sourceRef) return;
-    const version: HistoryVersion = { id: randomUUID(), time: now, source: change.source };
+    const version: HistoryVersion = { id: id ?? randomUUID(), time: now, source: change.source };
     if (change.sourceRef !== undefined) version.sourceRef = change.sourceRef;
     await store.add(spaceId, spacePath, version, content);
     const dropped = versions.filter(

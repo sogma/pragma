@@ -473,7 +473,11 @@ export function mountSpaceRoutes(
 
     const view = editorSelection(c);
     const version = changes.version(spaceRoot);
-    const response: SpaceChangesResponse = { space: view?.stamp(version) ?? version, sandbox: view?.sandbox };
+    const response: SpaceChangesResponse = {
+      space: view?.stamp(version) ?? version,
+      sandbox: view?.sandbox,
+      reviews: view?.reviews(),
+    };
     const id = c.req.query("library");
     if (id !== undefined) {
       const library = readLibraries(spaceRoot).find((entry) => entry.id === id);

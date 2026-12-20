@@ -779,6 +779,7 @@ async function main(): Promise<void> {
 
   const chat = wireChat({
     chatPick,
+    reviews: spaceChanges.reviews,
     promptSuggestions: modelSettings.promptSuggestions,
     screen: () => chatScreen(workspace, tabs.activePath, editorArea.focusedSelection()),
     flushPendingSave,

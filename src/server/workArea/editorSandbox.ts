@@ -9,11 +9,12 @@ import { contentFiles } from "../contentFiles.ts";
 import { readLibraries } from "../libraries.ts";
 import { resolveRootedPath } from "../rootedFiles.ts";
 import { type ContentView, createContentView, withContentView } from "./contentView.ts";
-import { pendingFiles, rootIdentity } from "./sandboxBackend.ts";
-import { fileHash, readJournal } from "./sandboxJournal.ts";
+import { openSandboxBackend, pendingFiles, rootIdentity } from "./sandboxBackend.ts";
+import { fileHash, type Journal, readJournal } from "./sandboxJournal.ts";
 import { createSandboxStore } from "./sandboxStore.ts";
 import { DEFAULT_SANDBOX } from "./spaceFS.ts";
 import { address, check } from "./spaceSnapshot.ts";
+import { retained, threadReview, threadReviews } from "./threadReview.ts";
 import { overlaps, type Pending, savePending, type TreeState } from "./workingTree.ts";
 
 const selected = DEFAULT_SANDBOX;
@@ -77,9 +78,11 @@ function checkKept(tree: TreeState, path: string) {
   }
 }
 
-function readSelection(tree: TreeState, entries: Map<string, Pending>) {
+function readSelection(log: Journal, entries: Map<string, Pending>) {
+  const { tree } = log;
   return {
     sandbox: selected,
+    reviews: () => threadReviews(log),
     stamp: (physical: string) =>
       digest([tree.spaceId, selected, tree.versions.get(selected), tree.keptVersion, physical]),
     revision(path: string): string | null | undefined {
@@ -103,15 +106,16 @@ export function createEditorSandbox(spaceRoot: string) {
   const spaceId = findSpaceId(loadGlobalConfig(), spaceRoot);
   if (!spaceId) return;
   const rootId = rootIdentity(spaceRoot);
+  const verifyRoot = () => {
+    check(rootIdentity(spaceRoot) === rootId, "conflict", "The space root changed");
+    check(findSpaceId(loadGlobalConfig(), spaceRoot) === spaceId, "closed", "The space registration changed");
+  };
   const store = createSandboxStore(
     spaceId,
     spaceRoot,
     undefined,
     () => readLibraries(spaceRoot).map(({ path }) => path),
-    () => {
-      check(rootIdentity(spaceRoot) === rootId, "conflict", "The space root changed");
-      check(findSpaceId(loadGlobalConfig(), spaceRoot) === spaceId, "closed", "The space registration changed");
-    },
+    verifyRoot,
   );
   let cached: { stamp: string; view: ContentView } | undefined;
   const journal = () => {
@@ -129,9 +133,9 @@ export function createEditorSandbox(spaceRoot: string) {
       return next();
     if ((route === "file" || route.startsWith("file/")) && isLibraryPath(c.req.query("path") ?? "")) return next();
     const snapshot = await store.locked(async () => {
-      const { tree } = journal();
-      const entries = selection(tree);
-      const current = readSelection(tree, entries);
+      const log = journal();
+      const entries = selection(log.tree);
+      const current = readSelection(log, entries);
       requests.set(c, current);
       if (!entries.size) {
         cached = undefined;
@@ -216,7 +220,34 @@ export function createEditorSandbox(spaceRoot: string) {
       return { revision: token(state, path) };
     });
   }
-  return { read, save, writeKept };
+  return {
+    read,
+    save,
+    writeKept,
+    spaceId,
+    sandboxId: selected,
+    async backend(checkAccess: () => Promise<void>) {
+      return openSandboxBackend({
+        spaceRoot,
+        spaceId,
+        checkAccess: async () => {
+          verifyRoot();
+          await checkAccess();
+        },
+        protectedRoots: () => readLibraries(spaceRoot).map(({ path }) => path),
+      });
+    },
+    review(id: string) {
+      return store.locked(async () => threadReview(journal(), id, (entry) => store.read(selected, fileHash(entry))));
+    },
+    recovery(id: string, revision: string) {
+      return store.locked(async () => {
+        const entry = retained(journal(), id).find((file) => file.revision === revision);
+        check(entry, "unavailable", "No such recovery");
+        return contentFiles.stream(store.versionPath(selected, fileHash(entry)));
+      });
+    },
+  };
 }
 
 export type EditorSandbox = NonNullable<ReturnType<typeof createEditorSandbox>>;

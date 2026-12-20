@@ -8,6 +8,7 @@ import {
   chatImageSize,
   type FileResponse,
   fetchChat,
+  fetchChatReview,
   fetchChats,
   fetchSkills,
   postChat,
@@ -36,6 +37,7 @@ import { installTextMenu } from "../../../web/lib/textMenu.ts";
 import type { ImageModelPick } from "../../../web/services/chatImageCards.ts";
 import { saveChatImageCopy } from "../../../web/services/chatImageCopies.ts";
 import { CHAT_ROW_MENU, createChatList } from "../../../web/services/chatList.ts";
+import { createChatReviews } from "../../../web/services/chatReviews.ts";
 import { type ConfirmOptions, createDialogService } from "../../../web/services/dialog.ts";
 import { createFormats } from "../../../web/services/formats.ts";
 import type { MenuContribution, MenuItem } from "../../../web/services/menus.ts";
@@ -55,6 +57,7 @@ vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
   putFile: vi.fn(),
   fetchChats: vi.fn(async () => []),
   fetchChat: vi.fn(),
+  fetchChatReview: vi.fn(),
   fetchSkills: vi.fn(async () => ({ version: "1", trusted: true, skills: [] })),
   fetchLibraries: vi.fn(async () => ({ libraries: [] })),
   postChatRecord: vi.fn(async () => {}),
@@ -131,7 +134,7 @@ function setup(mode: ChatMode = "suggesting", overrides: Partial<ChatDeps> = {})
       nameImageModel,
     },
     screen: () => screen,
-    flushPendingSave: async () => {},
+    flushPendingSave: async () => undefined,
     proposals: { propose: () => undefined, decideProposal: () => false, showProposalLine: () => false },
     revealCreatedEntry: vi.fn(async () => {}),
     tabs: {
@@ -1974,6 +1977,33 @@ describe("an image card", () => {
     await saveChatImageCopy({ chat: chatSent(0) as string, name: "a fox at dusk 1.png" }, "art/b");
     expect(saved()).toHaveLength(2);
     expect(tiles()[0].querySelector(".chat-image-copies .chat-paths")?.classList.contains("is-list")).toBe(true);
+  });
+
+  it("labels a dropped image as pending only until its review closes", async () => {
+    const reviews = createChatReviews(vi.fn());
+    setup("editing", { reviews });
+    vi.mocked(postChat).mockResolvedValueOnce(proposal);
+    await sendTurn();
+    vi.mocked(postChatImage).mockResolvedValueOnce(made("a fox.png"));
+    cardButton("Generate")?.click();
+    await vi.waitFor(() => expect(tiles()).toHaveLength(1));
+    const id = chatSent(0) as string;
+    const path = "art/a fox.png";
+    vi.mocked(postSaveChatImage).mockResolvedValueOnce({ path, pending: true });
+    await saveChatImageCopy({ chat: id, name: "a fox.png" }, "art");
+    const copies = tiles()[0].querySelector(".chat-image-copies");
+    expect(copies?.textContent).toBe("Pending reviewart/a fox.png");
+    const summary = { id, setId: "set", version: 1, paths: [path], jobs: 0, recoveries: 0 };
+    vi.mocked(fetchChatReview).mockResolvedValueOnce({
+      ...summary,
+      changes: [{ path, kind: "create", actors: ["job"] }],
+      pendingJobs: [],
+      recovered: [],
+    });
+    reviews.update([summary]);
+    await vi.waitFor(() => expect(document.querySelector(".chat-review")?.textContent).toContain(path));
+    reviews.update([]);
+    expect(copies?.textContent).toBe("");
   });
 
   const withReferences: ChatResponse = {

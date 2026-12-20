@@ -4,14 +4,14 @@
 import { postSaveChatImage } from "../core/apiClient.ts";
 import type { ChatImageRef } from "../core/paths.ts";
 
-type Listener = (image: ChatImageRef, path: string) => void;
+type Listener = (image: ChatImageRef, path: string, pending?: boolean) => void;
 const listeners = new Set<Listener>();
 
 /** Saves a copy of `image` in `folder`, its own name stepped around a taken
  * one, answering with the copy's path. */
 export async function saveChatImageCopy(image: ChatImageRef, folder: string): Promise<string> {
-  const { path } = await postSaveChatImage({ id: image.chat, image: image.name, folder });
-  for (const listener of listeners) listener(image, path);
+  const { path, pending } = await postSaveChatImage({ id: image.chat, image: image.name, folder });
+  for (const listener of listeners) listener(image, path, pending);
   return path;
 }
 

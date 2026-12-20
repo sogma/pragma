@@ -12,7 +12,7 @@
 // tab area.
 import { isSpaceSkillAddress } from "../../src/protocol/agentsAddress.ts";
 import { basenameOf, isLibraryRoot, parseRootedPath } from "../../src/protocol/rootedPath.ts";
-import type { FileResponse, Tab } from "../core/apiClient.ts";
+import { type FileResponse, isCarriedTab, type Tab, tabPath } from "../core/apiClient.ts";
 import {
   type EntryIcon,
   fileTypeClass,
@@ -28,6 +28,7 @@ import { entryIconAt } from "../core/spaceTree.ts";
 import { dateTimeLabel, versionWhen } from "../lib/dateText.ts";
 import { must, setEntryIcon } from "../lib/dom.ts";
 import type { EditorPane, EditorPaneRegistry, PaneGroup, PaneTabKind } from "../services/editorPanes.ts";
+import { spaceChanges } from "../services/spaceChanges.ts";
 
 export interface EditorGroupTabCallbacks {
   onSwitch(index: number): void;
@@ -346,6 +347,15 @@ function drawPill(pill: HTMLButtonElement, tab: Tab, panelId: string): void {
   const label = must<HTMLElement>(":scope > .editor-tab-label", pill);
   const text = tabLabel(tab);
   if (label.textContent !== text) label.textContent = text;
+  const path = isCarriedTab(tab) ? undefined : tabPath(tab);
+  const mark = pill.querySelector<HTMLElement>(":scope > .chat-review-mark");
+  if (!path || !spaceChanges.reviews.owner(path)) mark?.remove();
+  else if (mark?.dataset.path !== path) {
+    mark?.remove();
+    const next = spaceChanges.reviews.mark(path);
+    next.dataset.path = path;
+    label.after(next);
+  }
 
   // Derived on every draw, so a library's permission flipping shows at once.
   // Before the sync mark, which is put in later, against the close button.
@@ -635,6 +645,11 @@ export function createEditorGroupView(options: EditorGroupOptions): EditorGroupV
     host.hidden = true;
   }
 
+  const stopReviews = spaceChanges.reviews.subscribe(() => {
+    drawnPills.forEach((pill, index) => {
+      drawPill(pill, drawnTabs[index], host.id);
+    });
+  });
   return {
     strip,
     handles: (kind) => panes.has(kind),
@@ -767,6 +782,7 @@ export function createEditorGroupView(options: EditorGroupOptions): EditorGroupV
       drawSyncMarks(false);
     },
     dispose() {
+      stopReviews();
       openToken++;
       unmount();
       for (const pane of instances.values()) pane.dispose();

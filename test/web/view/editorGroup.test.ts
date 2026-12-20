@@ -5,6 +5,7 @@ import { noteDocumentLock } from "../../../web/core/documentLocks.ts";
 import { setLibraryPermissions } from "../../../web/core/libraries.ts";
 import { refresh as refreshSpaceTree } from "../../../web/core/spaceTree.ts";
 import { createEditorPanes, type EditorPane, type PaneTabKind } from "../../../web/services/editorPanes.ts";
+import { spaceChanges } from "../../../web/services/spaceChanges.ts";
 import { createEditorGroupView, pillContent } from "../../../web/view/editorGroup.ts";
 import { fakePaneGroup } from "../support/paneGroup.ts";
 
@@ -94,6 +95,23 @@ const tableTab: Tab = { kind: "table", path: "a.table.html" };
 const flowTab: Tab = { kind: "flow", path: "b.flow.html" };
 
 describe("createEditorGroupView", () => {
+  it("updates a pending page's mark on an existing tab without changing the active tab", () => {
+    const { group, tabs } = setup();
+    const { reviews } = spaceChanges;
+    const open = vi.fn();
+    reviews.onOpen(open);
+    group.renderTabs([tableTab, flowTab], 1);
+    const [first, second] = group.pills();
+    reviews.update([{ id: "one", setId: "pending", version: 1, paths: ["a.table.html"], jobs: 0, recoveries: 0 }]);
+    first.querySelector<HTMLButtonElement>(".chat-review-mark")?.click();
+    expect(open).toHaveBeenCalledWith("one", "a.table.html");
+    expect(tabs.onSwitch).not.toHaveBeenCalled();
+    expect(second.querySelector(".chat-review-mark")).toBeNull();
+    reviews.update(undefined);
+    expect(first.querySelector(".chat-review-mark")).toBeNull();
+    group.dispose();
+  });
+
   it("handles exactly the registered kinds", () => {
     const { group } = setup();
     expect(group.handles("table")).toBe(true);

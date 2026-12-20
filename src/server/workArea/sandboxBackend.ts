@@ -1,14 +1,20 @@
 import { randomUUID } from "node:crypto";
 import { findSpaceId, loadGlobalConfig } from "../../config/loadConfig.ts";
-import { formatRootedPath, isLibraryId } from "../../protocol/rootedPath.ts";
+import { isNamed } from "../../protocol/entryName.ts";
+import { SITE_FILENAME } from "../../protocol/pragmaFiles.ts";
+import { basenameOf, dirnameOf, formatRootedPath, isLibraryId, isWithin } from "../../protocol/rootedPath.ts";
+import { isMarkdownFile } from "../../protocol/types.ts";
 import { contentFiles } from "../contentFiles.ts";
+import { recordKeptChange } from "../history.ts";
+import { resolveSiteForPath } from "../sites.ts";
 import { byteHash, type FileBytes } from "./byteSource.ts";
-import { applyStep, planSteps, preflightSteps, scanKept } from "./keptTree.ts";
+import { withoutContentView } from "./contentView.ts";
+import { applyStep, type KeepStep, planSteps, preflightSteps, scanKept } from "./keptTree.ts";
 import { fileHash, type Intent, type Journal, type JournalEvent, readJournal } from "./sandboxJournal.ts";
 import { assertSandboxId, assertSandboxPath, createSandboxStore, validateSandboxFiles } from "./sandboxStore.ts";
 import { type PendingSet, type SpaceEntry, type SpaceFS, WorkAreaError } from "./spaceFS.ts";
 import { address, check } from "./spaceSnapshot.ts";
-import type { Content, Operation, StagingBackend } from "./stagingBackend.ts";
+import type { Content, Operation, Review, StagingBackend } from "./stagingBackend.ts";
 import { createWorkingTree, emptySet, type TreeState } from "./workingTree.ts";
 
 interface SandboxOptions {
@@ -17,12 +23,15 @@ interface SandboxOptions {
   hostDir?: string;
   sandboxIds?: readonly string[];
   libraries?: Readonly<Record<string, string>>;
+  protectedRoots?(): readonly string[];
+  checkAccess?(): Promise<void>;
   onBoundary?(name: string): void;
 }
 
 export interface SandboxBackend extends StagingBackend {
   refresh(): Promise<void>;
   recoveries(): readonly SpaceEntry[];
+  pendingReview(threadId: string): Review | undefined;
 }
 
 type Store = ReturnType<typeof createSandboxStore>;
@@ -55,6 +64,26 @@ function contents(view: SpaceFS, tree: TreeState) {
 function eachFile(operation: Operation, visit: (entry: SpaceEntry) => void) {
   for (const change of operation.changes) {
     for (const file of [change.base, change.before, change.after]) if (file?.kind === "file") visit(file);
+  }
+}
+
+// A site save stamps dates into the final bytes and changes the publish
+// queue. Recheck at Keep since a site can appear during review.
+function checkSitePage(spaceRoot: string, path: string, sites: readonly string[] = []) {
+  if (!isMarkdownFile(path)) return;
+  check(
+    !sites.some((site) => isWithin(site, path)) && !resolveSiteForPath(spaceRoot, path),
+    "denied",
+    "Site documents require publishing support",
+  );
+}
+
+function checkPublishing(spaceRoot: string, steps: readonly KeepStep[]) {
+  const sites = steps
+    .filter(({ path, after }) => after && after !== "directory" && isNamed(basenameOf(path), SITE_FILENAME))
+    .map(({ path }) => dirnameOf(path));
+  for (const { path, before, after } of steps) {
+    if (before !== "directory" && after !== "directory") checkSitePage(spaceRoot, path, sites);
   }
 }
 
@@ -138,7 +167,7 @@ export async function openSandboxBackend(options: SandboxOptions): Promise<Sandb
     spaceId,
     spaceRoot,
     hostDir,
-    libraries.map(([, root]) => root),
+    () => [...libraries.map(([, root]) => root), ...(options.protectedRoots?.() ?? [])],
     verifyRoot,
   );
   let current: Loaded;
@@ -154,14 +183,28 @@ export async function openSandboxBackend(options: SandboxOptions): Promise<Sandb
     store.append(journal.record(set, previous, event));
   }
 
-  function finish(journal: Journal, intent: Intent) {
+  async function finish(journal: Journal, intent: Intent) {
     const { set, previous, decisionId, steps } = intent;
     verifyRoot();
     if (intent.completed) verifyProgress(scanKept(spaceRoot, true), intent);
     for (let index = intent.completed; index < steps.length; index++) {
       verifyRoot();
-      applyStep(spaceRoot, steps[index], (hash) => store.source(set.sandboxId, hash));
+      const step = steps[index];
+      applyStep(spaceRoot, step, (hash) => store.source(set.sandboxId, hash));
       onBoundary?.("applied");
+      if (!hostDir && step.before !== "directory" && step.after !== "directory") {
+        const change = journal.tree.pending.get(set.threadId)?.changes.get(step.path);
+        check(change, "storage", "Missing Keep entry");
+        const data = (file?: SpaceEntry) => (file?.kind === "file" ? fileData(journal.tree, file) : undefined);
+        await recordKeptChange(
+          spaceRoot,
+          contentFiles.path(spaceRoot, step.path),
+          decisionId,
+          data(change.base),
+          data(change.after),
+        );
+        onBoundary?.("history");
+      }
       append(journal, set, previous, { kind: "progress", decisionId, index });
       intent.completed++;
       onBoundary?.("progress");
@@ -183,10 +226,10 @@ export async function openSandboxBackend(options: SandboxOptions): Promise<Sandb
     return journal;
   }
 
-  function load(rebuild: boolean): Loaded {
+  async function load(rebuild: boolean): Promise<Loaded> {
     let journal = replay();
     if (journal.intent) {
-      finish(journal, journal.intent);
+      await finish(journal, journal.intent);
       journal = replay();
       rebuild = true;
     }
@@ -216,23 +259,34 @@ export async function openSandboxBackend(options: SandboxOptions): Promise<Sandb
     return { journal, kept, initial, backend };
   }
 
+  // A surrounding editor request may have a working view. Authorization,
+  // kept scans and recovery always start from the actual registered roots.
+  function locked<T>(run: () => Promise<T>) {
+    return withoutContentView(() =>
+      store.locked(async () => {
+        await options.checkAccess?.();
+        return run();
+      }),
+    );
+  }
+
   async function refresh() {
-    await store.locked(async () => {
-      current = load(true);
+    await locked(async () => {
+      current = await load(true);
     });
   }
 
   // Mutate a private candidate. Readers and the permission recheck see only
   // the last committed tree, even while the writer is waiting for its lock.
   function write<T>(run: (draft: StagingBackend, tree: TreeState, journal: Journal, kept: Kept) => Promise<T>) {
-    return store.locked(async () => {
-      current = load(false);
+    return locked(async () => {
+      current = await load(false);
       const { journal, kept } = current;
       const { bytes, ...state } = journal.tree;
       const tree: TreeState = { ...structuredClone(state), bytes: new Map(bytes) };
       const draft = createWorkingTree(current.initial, tree);
       const result = await run(draft, tree, journal, kept);
-      current = load(true);
+      current = await load(true);
       return result;
     });
   }
@@ -280,7 +334,10 @@ export async function openSandboxBackend(options: SandboxOptions): Promise<Sandb
       const op = state.operations[prior.operations.length];
       let event: JournalEvent;
       if (op) {
-        for (const { path } of op.changes) assertSandboxPath(path);
+        for (const { path, after } of op.changes) {
+          assertSandboxPath(path);
+          if (!hostDir && op.actor === "agent" && after?.kind === "file") checkSitePage(spaceRoot, path);
+        }
         validateSandboxFiles(pendingFiles(tree, set.sandboxId));
         eachFile(op, (file) => {
           const installed = store.install(set.sandboxId, fileData(tree, file));
@@ -310,6 +367,10 @@ export async function openSandboxBackend(options: SandboxOptions): Promise<Sandb
   return {
     refresh,
     recoveries: () => structuredClone(current.journal.recovery.map(({ file }) => file)),
+    pendingReview(threadId) {
+      const state = current.journal.tree.pending.get(threadId);
+      return state?.version ? current.backend.review(state.set) : undefined;
+    },
     thread: (...args) => current.backend.thread(...args),
     begin: (thread) => current.backend.begin(thread),
     kept: () => current.backend.kept(),
@@ -350,9 +411,10 @@ export async function openSandboxBackend(options: SandboxOptions): Promise<Sandb
         if (action === "keep") {
           const steps = planSteps(kept, contents(draft.kept(), tree));
           preflightSteps(spaceRoot, steps);
+          if (!hostDir) checkPublishing(spaceRoot, steps);
           append(journal, set, version, { kind: "intent", decisionId, steps });
           onBoundary?.("intent");
-          finish(journal, { set, previous: version, decisionId, steps, completed: 0 });
+          await finish(journal, { set, previous: version, decisionId, steps, completed: 0 });
         } else {
           append(journal, set, version, { kind: "discarded", decisionId, recovery: result.recovery });
           onBoundary?.("decided");

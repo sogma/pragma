@@ -6,11 +6,13 @@
 import { fetchSpaceChanges } from "../core/apiClient.ts";
 import * as spaceTree from "../core/spaceTree.ts";
 import { Emitter } from "../lib/emitter.ts";
+import { type ChatReviews, createChatReviews } from "./chatReviews.ts";
 
 const ASK_EVERY_MS = 3000;
 
 export interface SpaceChanges {
   readonly sandbox: Pick<Emitter<string | undefined>, "subscribe">;
+  readonly reviews: ChatReviews;
   /** Calls `onChanged` whenever the space's version moves past the one its
    * tree was last read at. Returns the way to stop following. */
   followSpace(onChanged: () => void): () => void;
@@ -58,6 +60,7 @@ function tell(follower: Follower, version: string | undefined): void {
 
 export function createSpaceChanges(deps: SpaceChangesDeps): SpaceChanges {
   const sandbox = new Emitter<string | undefined>(undefined);
+  const reviews = createChatReviews(() => void ask());
   const space = new Set<Follower>();
   const libraries = new Map<string, Set<Follower>>();
   const files = new Set<FileFollower>();
@@ -83,6 +86,7 @@ export function createSpaceChanges(deps: SpaceChangesDeps): SpaceChanges {
     try {
       const versions = await deps.fetch(library, [...new Set([...asked.values()].flat())], skills.size > 0);
       if (versions.sandbox !== sandbox.get()) sandbox.set(versions.sandbox);
+      reviews.update(versions.reviews);
       for (const follower of space) tell(follower, versions.space);
       for (const follower of skills) tell(follower, versions.skills);
       if (library !== undefined) for (const follower of libraries.get(library) ?? []) tell(follower, versions.library);
@@ -133,6 +137,7 @@ export function createSpaceChanges(deps: SpaceChangesDeps): SpaceChanges {
 
   return {
     sandbox,
+    reviews,
     followSpace: (onChanged) => follow(space, { readAt: deps.treeChanges, onChanged }, () => undefined),
     retrySpace(onChanged) {
       for (const follower of space) if (follower.onChanged === onChanged) follower.told = undefined;

@@ -123,6 +123,8 @@ import { createSpaceReader, toolSet } from "./spaceReader.ts";
 import { readStructure } from "./structure.ts";
 import { fileVersion, type ThumbnailFacts, type ThumbnailStore, thumbnailMediaType } from "./thumbnailStore.ts";
 import { buildTree, filterPrivateNodes, isPrivateFile, rootScopesOnDisk, scopesOnDisk, spaceListing } from "./tree.ts";
+import type { AssistantTurn } from "./workArea/assistantTurn.ts";
+import { withoutContentView } from "./workArea/contentView.ts";
 
 /** The link the copilot copies to name an entry, a folder ending in `/`;
  * undefined for a path no root of the space holds. */
@@ -1074,6 +1076,7 @@ export interface TurnCounts {
 }
 
 export interface ChatTurn {
+  sandbox?: AssistantTurn;
   effort?: EffortLevel;
   mode?: ChatMode;
   scope?: string;
@@ -1115,7 +1118,7 @@ export async function runChat(
   if (turn.effort !== undefined && !model.effortLevels.includes(turn.effort)) {
     throw new EffortLevelError(model.wireModel, turn.effort);
   }
-  const servers = resolveMcpServers(loadGlobalConfig()).filter((server) => server.copilot);
+  const servers = turn.sandbox ? [] : resolveMcpServers(loadGlobalConfig()).filter((server) => server.copilot);
   // A refused key or lapsed sign-in is named here, where the provider is known.
   const response = await runChatOn(model.languageModel, spaceRoot, context, history, message, {
     ...turn,
@@ -1162,6 +1165,7 @@ export async function runChatOn(
   message: string,
   {
     external = { servers: [] },
+    sandbox,
     effort,
     mode = "suggesting",
     scope = "",
@@ -1193,6 +1197,32 @@ export async function runChatOn(
     maxTokensFloor?: number;
   } = {},
 ): Promise<ChatResponse> {
+  let imagesForNextStep: Array<{ caption: string; mediaType: string; data: Uint8Array; low?: boolean }> = [];
+  const outputTokens = Math.max(reasons ? REASONING_OUTPUT_TOKENS : OUTPUT_TOKENS, maxTokensFloor);
+
+  if (sandbox) {
+    const opened = shown.view === "document" || shown.view === "table" ? addressOf(spaceRoot, shown) : undefined;
+    return sandbox.run({ message, mode, opened }, async (instructions, tools, signal, readable) => {
+      const [rules, scoped] = await withoutContentView(() =>
+        Promise.all([
+          readSpaceRulesFile(spaceRoot),
+          rulesAround(
+            spaceRoot,
+            [scope, ...allowances].filter((folder) => readable.some((root) => isWithinAddress(root, folder))),
+          ),
+        ]),
+      );
+      const prompt = [
+        instructions,
+        rules && `Space instructions\n${rules}`,
+        ...scoped.map((rule) => `Instructions for ${JSON.stringify(rule.folder)}\n${rule.content}`),
+      ]
+        .filter(Boolean)
+        .join("\n\n");
+      return streamReply(prompt, tools, [...history, { role: "user", content: message }], signal);
+    });
+  }
+
   // Viewing hands the model no tool that changes a file; Editing words the
   // same tools as changes already made, since the client applies them as the
   // reply arrives.
@@ -1477,7 +1507,6 @@ export async function runChatOn(
   const pictureNamed = (address: string) => `${isSpaceCanvas(address) ? "canvas" : "image"} \`${address}\``;
   const lookedAt: string[] = [];
   let lookedAtGallery: ChatResponse["lookedAtGallery"];
-  let imagesForNextStep: Array<{ caption: string; mediaType: string; data: Uint8Array; low?: boolean }> = [];
   const imageTools: ToolSet = {};
   if (onScreenImages.length > 0 || gallery) {
     imageTools.look_at_image = tool({
@@ -2504,25 +2533,11 @@ export async function runChatOn(
 
   const systemNamed = namedReads.length > 0 ? `\n\n${namedSkillsSection(namedReads)}` : "";
   const instructions = `${systemForView}${systemLinks}${systemCreation}${systemMode}${systemSpec}${systemWeb}${systemExternal}\n\n${spaceContext}${systemNamed}`;
-  const outputTokens = Math.max(reasons ? REASONING_OUTPUT_TOKENS : OUTPUT_TOKENS, maxTokensFloor);
-  const systemLastStep =
-    " This is the turn's last step, so no tool can run now. Answer the user: say what you did " +
-    "this turn and what's left to do.";
-
-  // The tool loop: the SDK re-prompts with each step's tool results until
-  // the model answers in text. Scoping is structural (only the tools handed
-  // in here can run), and the final step's text is the reply the user sees.
   const result = await (async () => {
     try {
-      // Streamed though only drained: the server's fetch gives up on a
-      // response that sends nothing for five minutes, and the SDK reruns the
-      // whole call, so a long call at a high effort level fails unstreamed.
-      const turn = streamText({
-        model: languageModel,
-        maxOutputTokens: outputTokens,
-        reasoning: effort,
+      return await streamReply(
         instructions,
-        tools: {
+        {
           ...documentTools,
           ...imageTools,
           ...toolSet([...readerTools, generationsTool(spaceRoot, reader, { chats: true, answer: CHAT_ANSWER_LIMIT })]),
@@ -2536,49 +2551,8 @@ export async function runChatOn(
           }),
           ...mcp.tools,
         },
-        stopWhen: isStepCount(MAX_CHAT_STEPS),
         messages,
-        // An override carries forward, so each image is added once.
-        prepareStep: ({ messages: stepMessages, stepNumber }) => {
-          const lastStep =
-            stepNumber === MAX_CHAT_STEPS - 1
-              ? { toolChoice: "none" as const, instructions: `${instructions}${systemLastStep}` }
-              : undefined;
-          if (imagesForNextStep.length === 0) return lastStep;
-          const images = imagesForNextStep;
-          imagesForNextStep = [];
-          const content = images.flatMap((image) => [
-            { type: "text" as const, text: image.caption },
-            {
-              type: "file" as const,
-              mediaType: image.mediaType,
-              data: image.data,
-              ...(image.low && { providerOptions: LOW_DETAIL }),
-            },
-          ]);
-          return { ...lastStep, messages: [...stepMessages, { role: "user", content }] };
-        },
-        // A call that fails once its stream has begun runs again, as many
-        // times as one that fails before it would.
-        streamRetries: 2,
-        // Each attempt's error, which would go to the console; the one that
-        // fails the turn is thrown below.
-        onError: () => {},
-      });
-      // The stream's first error fails the turn, as a thrown one would: the
-      // SDK otherwise hands back a generic no-output error, or none at all
-      // once an earlier step has finished. The stream carries only an error
-      // the retries didn't get past.
-      let failure: { error: unknown } | undefined;
-      try {
-        for await (const part of turn.fullStream) {
-          if (part.type === "error") failure ??= { error: part.error };
-        }
-      } catch (error) {
-        failure ??= { error };
-      }
-      if (failure) throw failure.error;
-      return { text: await turn.text, steps: await turn.steps };
+      );
     } catch (error) {
       const images = [...lookedAt, ...lookedAtChatImages];
       if ((images.length > 0 || lookedAtGallery) && refusedRequest(error)) {
@@ -2597,27 +2571,9 @@ export async function runChatOn(
     }
   })();
 
-  // A turn that ends without a reply says why, rather than landing as an
-  // empty message.
-  const reply = result.text.trim() === "" ? "" : result.text;
-  const finalStep = result.steps.at(-1);
-  counted?.({
-    steps: result.steps.length,
-    input: result.steps.reduce((sum, step) => sum + (step.usage.inputTokens ?? 0), 0),
-    output: result.steps.reduce((sum, step) => sum + (step.usage.outputTokens ?? 0), 0),
-    ...(finalStep?.finishReason ? { finish: finalStep.finishReason } : {}),
-  });
-  const unanswered: ChatUnanswered | undefined = reply
-    ? undefined
-    : finalStep?.finishReason === "length"
-      ? cutShort(finalStep, outputTokens, reasons)
-      : result.steps.length >= MAX_CHAT_STEPS
-        ? { reason: "stepLimit", steps: MAX_CHAT_STEPS }
-        : { reason: "empty" };
-
   const proposed = staged.ordered();
   return {
-    reply,
+    ...result,
     changes: proposed.length > 0 ? proposed : undefined,
     proposedImage,
     lookedAt: lookedAt.length > 0 ? lookedAt : undefined,
@@ -2626,8 +2582,90 @@ export async function runChatOn(
     usedSkills: usedSkills.length > 0 ? usedSkills : undefined,
     readPages: web?.readPages.length ? web.readPages : undefined,
     askedToRead: web?.askedToRead.length ? web.askedToRead : undefined,
-    unanswered,
   };
+
+  async function streamReply(
+    instructions: string,
+    tools: ToolSet,
+    messages: ModelMessage[],
+    signal?: AbortSignal,
+  ): Promise<ChatResponse> {
+    const systemLastStep =
+      " This is the turn's last step, so no tool can run now. Answer the user: say what you did " +
+      "this turn and what's left to do.";
+
+    // A long unstreamed response can hit the host's idle timeout and cause
+    // the SDK to repeat a call. Drain the stream even for a single reply.
+    const turn = streamText({
+      model: languageModel,
+      maxOutputTokens: outputTokens,
+      reasoning: effort,
+      instructions,
+      tools,
+      abortSignal: signal,
+      stopWhen: isStepCount(MAX_CHAT_STEPS),
+      messages,
+      // An override carries forward, so each image is added once.
+      prepareStep: ({ messages: stepMessages, stepNumber }) => {
+        const lastStep =
+          stepNumber === MAX_CHAT_STEPS - 1
+            ? { toolChoice: "none" as const, instructions: `${instructions}${systemLastStep}` }
+            : undefined;
+        if (imagesForNextStep.length === 0) return lastStep;
+        const images = imagesForNextStep;
+        imagesForNextStep = [];
+        const content = images.flatMap((image) => [
+          { type: "text" as const, text: image.caption },
+          {
+            type: "file" as const,
+            mediaType: image.mediaType,
+            data: image.data,
+            ...(image.low && { providerOptions: LOW_DETAIL }),
+          },
+        ]);
+        return { ...lastStep, messages: [...stepMessages, { role: "user", content }] };
+      },
+      // A managed tool might have committed before the stream failed.
+      streamRetries: sandbox ? 0 : 2,
+      // Each attempt's error, which would go to the console; the one that
+      // fails the turn is thrown below.
+      onError: () => {},
+    });
+    // The stream's first error fails the turn, as a thrown one would: the
+    // SDK otherwise hands back a generic no-output error, or none at all
+    // once an earlier step has finished. The stream carries only an error
+    // the retries didn't get past.
+    let failure: { error: unknown } | undefined;
+    try {
+      for await (const part of turn.fullStream) {
+        if (part.type === "error") failure ??= { error: part.error };
+      }
+    } catch (error) {
+      failure ??= { error };
+    }
+    if (failure) throw failure.error;
+    signal?.throwIfAborted();
+    const result = { text: await turn.text, steps: await turn.steps };
+    // A turn that ends without a reply says why, rather than landing as an
+    // empty message.
+    const reply = result.text.trim() === "" ? "" : result.text;
+    const finalStep = result.steps.at(-1);
+    counted?.({
+      steps: result.steps.length,
+      input: result.steps.reduce((sum, step) => sum + (step.usage.inputTokens ?? 0), 0),
+      output: result.steps.reduce((sum, step) => sum + (step.usage.outputTokens ?? 0), 0),
+      ...(finalStep?.finishReason ? { finish: finalStep.finishReason } : {}),
+    });
+    const unanswered: ChatUnanswered | undefined = reply
+      ? undefined
+      : finalStep?.finishReason === "length"
+        ? cutShort(finalStep, outputTokens, reasons)
+        : result.steps.length >= MAX_CHAT_STEPS
+          ? { reason: "stepLimit", steps: MAX_CHAT_STEPS }
+          : { reason: "empty" };
+
+    return { reply, unanswered };
+  }
 }
 
 // The longest side of the copy a picture's regions are drawn on: about as

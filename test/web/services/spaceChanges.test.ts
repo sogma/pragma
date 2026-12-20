@@ -30,6 +30,34 @@ afterEach(() => {
 });
 
 describe("following the space", () => {
+  it("follows pending paths and recoveries without a tree change, retaining the last review while offline", async () => {
+    const { reviews, followSpace } = changes();
+    const changed = vi.fn();
+    reviews.subscribe(changed);
+    const pending = { id: "a", setId: "set", version: 1, paths: ["a.md"], jobs: 0, recoveries: 0 };
+    answer.reviews = [pending];
+    const stop = followSpace(vi.fn());
+    await tick(0);
+    expect(reviews.owner("a.md")).toBe("a");
+    answer.reviews = [{ ...pending }];
+    await tick();
+    fetch.mockRejectedValueOnce(new Error("offline"));
+    await tick();
+    expect(changed).toHaveBeenCalledTimes(2);
+    expect(reviews.thread("a")).toEqual(pending);
+
+    answer.reviews = [{ ...pending, setId: undefined, paths: [], recoveries: 1 }];
+    reviews.refresh();
+    await tick(0);
+    expect(reviews.owner("a.md")).toBeUndefined();
+    expect(reviews.thread("a")?.recoveries).toBe(1);
+    answer.reviews = undefined;
+    await tick();
+    expect(reviews.enabled()).toBe(false);
+    expect(reviews.thread("a")).toBeUndefined();
+    stop();
+  });
+
   it("uses the same poll for the sandbox and clears it on return to the kept view", async () => {
     const following = changes();
     const render = vi.fn();

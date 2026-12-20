@@ -83,6 +83,33 @@ describe.each(
     { ...area, name: "private MCP", adapter: privateMcp },
   ]),
 )("$storage $name editor commands", ({ adapter, create }) => {
+  it("lists and creates visible documents without treating a concurrent read as an edit base", async () => {
+    const { backend, thread, set, turn } = await fixture(create);
+    const path = "Notes/New.md";
+    const host = createAgentHost(
+      backend,
+      thread,
+      adapter(async ({ invoke }) => {
+        const [prior, blind] = await Promise.all([invoke(read()), invoke(edit())]);
+        expect(prior).toMatchObject({ kind: "read" });
+        expect(blind).toEqual({ kind: "refused", code: "invalid" });
+        expect(await invoke({ name: "propose_create_document", arguments: { path, content: "new" } })).toMatchObject({
+          kind: "staged",
+          receipt: { paths: [path] },
+        });
+        expect(await invoke({ name: "list_space_files", arguments: { path: "Notes" } })).toEqual({
+          kind: "list",
+          paths: ["Notes/Draft.md", path, plan],
+          more: false,
+        });
+        expect(await invoke(edit(path))).toEqual({ kind: "refused", code: "invalid" });
+        expect(await invoke(read(path))).toEqual({ kind: "read", path, content: "new" });
+      }),
+    );
+    await host.prompt(turn);
+    expect(backend.review(set).operations).toHaveLength(1);
+  });
+
   it("reads the working predecessor and credits one replacement to the bound call", async () => {
     const { backend, thread, set, turn, seed } = await fixture(create);
     await seed();

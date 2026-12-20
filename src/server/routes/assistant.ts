@@ -86,6 +86,9 @@ import { type CallFacts, recordCall, spaceIdOf } from "../generationLog.ts";
 import { readLibraries } from "../libraries.ts";
 import { distillerOn } from "../readWebpage.ts";
 import { PathAccessError, resolveRootedPath, resolveWithinSpace } from "../rootedFiles.ts";
+import { createAssistantTurn } from "../workArea/assistantTurn.ts";
+import { openChatSandbox, stageChatImage } from "../workArea/chatSandbox.ts";
+import { mountChatReviewRoutes } from "./chatReview.ts";
 import type { Incoming, RouteContext } from "./shared.ts";
 
 // The range the user has selected, when the editor sent one.
@@ -308,8 +311,9 @@ async function loggedTurn(
 
 export function mountAssistantRoutes(
   app: Hono,
-  { spaceRoot, contextSources, thumbnails, canvasPictures }: RouteContext,
+  { spaceRoot, contextSources, thumbnails, canvasPictures, editorSandbox }: RouteContext,
 ): void {
+  if (editorSandbox) mountChatReviewRoutes(app, spaceRoot, editorSandbox);
   app.all("/api/chat", async (c) => {
     if (c.req.method !== "POST") return c.body(null, 405);
 
@@ -331,6 +335,8 @@ export function mountAssistantRoutes(
       if (body.attached !== undefined && !isChatAttachments(body.attached)) {
         return c.text("Each thing a turn carries is a path or a file the chat keeps.", 400);
       }
+      if (editorSandbox && body.attached?.length)
+        return c.text("A sandbox turn can read space documents by path. Remove the attachments to continue.", 400);
       const attached = await attachedEntries(spaceRoot, body.chat, body.attached ?? [], c.req.raw.signal);
       if (typeof attached === "string") return c.text(attached, 400);
       const selected = parseSelectedFile(spaceRoot, (name) => c.req.query(name));
@@ -344,9 +350,13 @@ export function mountAssistantRoutes(
       const result = await runChatTurn(
         spaceRoot,
         { ...body, attached },
-        ({ history, images, addedPictures, fileText, pages, scope, allowed }) => {
+        async ({ history, images, addedPictures, fileText, pages, scope, allowed }) => {
+          const managed = editorSandbox ? await openChatSandbox(spaceRoot, editorSandbox, body.chat) : undefined;
           let counts: TurnCounts | undefined;
           const turn = runChat(spaceRoot, context, history, body.message, model, {
+            ...(managed && {
+              sandbox: createAssistantTurn(managed.backend, managed.thread, c.req.raw.signal, managed.grants),
+            }),
             effort,
             mode: body.mode,
             scope,
@@ -369,7 +379,7 @@ export function mountAssistantRoutes(
             ? turn
             : loggedTurn(spaceRoot, turn, () => counts, { chat: body.chat, scope, model, effort });
         },
-        { title: titleWith(model), linkTo, suggestionModel: model },
+        { title: titleWith(model), linkTo, suggestionModel: model, sandboxId: editorSandbox?.sandboxId },
       );
       return c.json<ChatResponse>(result);
     } catch (error) {
@@ -410,6 +420,7 @@ export function mountAssistantRoutes(
           ...(references?.length && { references }),
         },
         c.req.raw.signal,
+        { sandboxId: editorSandbox?.sandboxId },
       );
       return c.json<ChatImageResponse>(made);
     } catch (error) {
@@ -466,6 +477,10 @@ export function mountAssistantRoutes(
       return c.text("A copy names its chat, its file and the folder it goes to.", 400);
     }
     try {
+      if (editorSandbox) {
+        const path = await stageChatImage(spaceRoot, editorSandbox, { id, image, folder });
+        return c.json<ChatImageSaveResponse>({ path, pending: true });
+      }
       const saved = await saveChatImage(spaceRoot, { id, image, folder });
       return saved === undefined ? c.text("No such image", 404) : c.json<ChatImageSaveResponse>({ path: saved });
     } catch (error) {

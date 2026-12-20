@@ -33,6 +33,7 @@ import {
   chatClosedAt,
   chatEntries,
   chatImageNames,
+  chatSandboxId,
   chatScope,
   chatTextFileNames,
   clipTitle,
@@ -51,6 +52,7 @@ import type { ChatPages } from "./readWebpage.ts";
 import { formatWithinRoot, PathAccessError, resolveHeldPath, resolveRootedPath } from "./rootedFiles.ts";
 import { uniqueEntryName, writeFileAtomic } from "./spaceFiles.ts";
 import { scopesOnDisk } from "./tree.ts";
+import { scopeFolder } from "./workArea/chatSandbox.ts";
 import { readJournal } from "./workArea/sandboxJournal.ts";
 import { withSandboxRecords } from "./workArea/sandboxStore.ts";
 import { WorkAreaError } from "./workArea/spaceFS.ts";
@@ -252,6 +254,11 @@ export interface ChatTurnLog {
   allowed: string[];
 }
 
+export function requireChatView(events: readonly ChatEvent[], sandboxId?: string) {
+  if (chatSandboxId(events) !== sandboxId)
+    throw new WorkAreaError("conflict", "This thread belongs to another workspace view. Start a new thread here.");
+}
+
 /** Runs one turn of a chat, starting the chat with it when there is none:
  * the message is kept before the model sees it, then the reply or why the
  * turn failed. The first reply worth the name has the model title the chat,
@@ -265,7 +272,9 @@ export async function runChatTurn(
     title,
     linkTo,
     suggestionModel,
+    sandboxId,
   }: {
+    sandboxId?: string;
     title: ChatTitler;
     linkTo?: (rootedPath: string) => string | undefined;
     suggestionModel?: string;
@@ -279,12 +288,16 @@ export async function runChatTurn(
   try {
     const store = chatStore();
     const events = (await store.read(spaceId, chat)) ?? [];
-    const started: ChatEvent[] = events.length === 0 ? [{ type: "created", at: Date.now(), scope }] : [];
+    if (events.length) requireChatView(events, sandboxId);
+    if (!events.length && sandboxId) scope = scopeFolder(spaceRoot, scope);
+    const started: ChatEvent[] =
+      events.length === 0 ? [{ type: "created", at: Date.now(), scope, ...(sandboxId && { sandboxId }) }] : [];
     // A turn in a chat whose folder no longer opens a scope moves it to the
     // scope it shows in, for good: its copilot may change only what its
     // scope holds, and a gone folder holds nothing.
     const kept = chatScope(events);
-    const home = events.length === 0 ? kept : homeOf(kept, scopesNow(spaceRoot));
+    // A missing sandbox scope must not widen a tool grant to its parent.
+    const home = events.length === 0 || sandboxId ? kept : homeOf(kept, scopesNow(spaceRoot));
     if (home !== kept) started.push({ type: "moved", at: Date.now(), scope: home });
     // Whoever sends in a closed chat, the page or the phone, wants it back.
     if (chatClosedAt(events) !== undefined) started.push({ type: "reopened", at: Date.now() });
@@ -492,6 +505,7 @@ export async function saveChatImage(
   const store = chatStore();
   const kept = await store.readFile(spaceId, chat, image);
   if (!kept) return undefined;
+  requireChatView((await store.read(spaceId, chat)) ?? []);
   const parent = resolveRootedPath(spaceRoot, folder, "write");
   if (!(await contentFiles.stat(parent.filePath).catch(() => undefined))?.isDirectory()) {
     throw new ChatImageSaveError("No such folder");
@@ -540,6 +554,8 @@ export async function deleteChat(spaceRoot: string, chat: string): Promise<void>
   await withSandboxRecords(spaceId, async (records) => {
     if (spaceIdOf(spaceRoot) !== spaceId) return;
     const { tree, recovery } = readJournal(spaceId, undefined, [], records);
+    if (answering.has(`${spaceId}/${chat}`) && chatSandboxId((await chatStore().read(spaceId, chat)) ?? []))
+      throw new WorkAreaError("busy", "This thread is still answering.");
     if (tree.pending.has(chat)) throw new WorkAreaError("conflict", "Cannot delete a thread with pending work.");
     if (recovery.some((entry) => entry.threadId === chat)) {
       throw new WorkAreaError("conflict", "Cannot delete a thread with recovery copies.");
@@ -577,7 +593,13 @@ export async function allowInChat(
     if (!there(named)) throw new PathAccessError(404, "No such folder");
   }
   const event: ChatEvent = { type: allow ? "allowed" : "disallowed", at: Date.now(), folder: named };
-  await store.append(spaceId, chat, [event]);
+  const append = () => store.append(spaceId, chat, [event]);
+  if (chatSandboxId(events)) {
+    await withSandboxRecords(spaceId, async () => {
+      if (!(await store.read(spaceId, chat))) throw new WorkAreaError("closed", "Thread removed");
+      await append();
+    });
+  } else await append();
   return marked(chatAllowances([...events, event]), there);
 }
 

@@ -177,6 +177,7 @@ export interface SpaceChangesResponse {
   space: string;
   /** The host-selected sandbox ID, absent in the kept view. */
   sandbox?: string;
+  reviews?: ChatReviewSummary[];
   library?: string;
   files?: Record<string, string | null>;
   skills?: string;
@@ -2154,6 +2155,39 @@ export interface ChatLogResponse {
   entries: ChatEntry[];
 }
 
+/** A thread can retain recoverable manual edits after its pending set closes. */
+export interface ChatReviewSummary {
+  id: string;
+  setId?: string;
+  version: number;
+  paths: string[];
+  jobs: number;
+  recoveries: number;
+}
+
+export interface ChatReviewChange {
+  path: string;
+  kind: "create" | "edit" | "delete" | "folder";
+  actors: ("agent" | "user" | "job")[];
+  before?: string;
+  after?: string;
+}
+
+export interface ChatReviewResponse extends ChatReviewSummary {
+  changes: ChatReviewChange[];
+  pendingJobs: string[];
+  recovered: { path: string; revision: string; text?: string }[];
+}
+
+/** The host resolves the sandbox and the full set from the thread.
+ * A decision cannot supply a subset of paths or bypass a later edit. */
+export interface ChatReviewRequestBody {
+  id: string;
+  setId: string;
+  version: number;
+  action: "keep" | "discard";
+}
+
 /** /api/chats/record: a card's words as they stand now, its earlier words
  * replaced in place, and what the copilot is told of the user's decision. */
 export interface ChatRecordRequestBody {
@@ -2236,6 +2270,7 @@ export interface ChatImageSaveRequestBody {
 
 export interface ChatImageSaveResponse {
   path: string;
+  pending?: true;
 }
 
 // ---- /api/git/*

@@ -11,7 +11,7 @@ import { SetupError } from "../protocol/setupNeed.ts";
 import { imageJobSettings } from "../protocol/videoGeneration.ts";
 import { chatScope } from "./chatLog.ts";
 import { chatStore } from "./chatStore.ts";
-import { chatImageStem, keepChatImage, readChatPicture, registeredSpaceId } from "./chats.ts";
+import { chatImageStem, keepChatImage, readChatPicture, registeredSpaceId, requireChatView } from "./chats.ts";
 import { type CallFacts, recordCall } from "./generationLog.ts";
 import { type JobOutcome, type JobRunner, jobRunner } from "./jobRunner.ts";
 import { type JobRecord, type JobStore, jobStore, jobSummary } from "./jobs.ts";
@@ -83,12 +83,19 @@ export async function makeChatImage(
   spaceRoot: string,
   { id: chat, card, prompt: asked, model: ref, aspectRatio, resolution, references: given = [] }: ChatImageRequestBody,
   signal?: AbortSignal,
-  { resolve = resolveImageModel, runner = jobRunner(), jobs = jobStore() }: ChatImageSeams = {},
+  {
+    resolve = resolveImageModel,
+    runner = jobRunner(),
+    jobs = jobStore(),
+    sandboxId,
+  }: ChatImageSeams & { sandboxId?: string } = {},
 ): Promise<ChatImageResponse> {
   const spaceId = registeredSpaceId(spaceRoot);
   // Asked before anything is paid for.
   const events = await chatStore().read(spaceId, chat);
   if (events === undefined) throw new ChatImageError("No such chat", 404);
+  requireChatView(events, sandboxId);
+  if (sandboxId && given.length) throw new ChatImageError("A sandbox image uses its confirmed prompt only.", 400);
   if (resolution !== undefined && !isImageResolution(resolution)) {
     throw new ChatImageError(`Resolution "${resolution}" isn't a size name, such as 2k`, 400);
   }

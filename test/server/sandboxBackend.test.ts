@@ -1,13 +1,24 @@
 import { fork } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { appendFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { assert, describe, expect, it, onTestFinished } from "vitest";
 import { withHostStateLock } from "../../src/config/hostStateFile.ts";
+import {
+  findSpaceId,
+  globalHistoryDir,
+  globalSpaceStorageDir,
+  loadGlobalConfig,
+  saveGlobalConfig,
+} from "../../src/config/loadConfig.ts";
+import { contentFiles } from "../../src/server/contentFiles.ts";
+import { historyVersion, historyVersions, noteKnown, noticeRevision } from "../../src/server/history.ts";
+import { revisionOf } from "../../src/server/spaceFiles.ts";
+import { createContentView, withContentView } from "../../src/server/workArea/contentView.ts";
 import { openSandboxBackend } from "../../src/server/workArea/sandboxBackend.ts";
 import { type PendingSet, type SpaceFS, WorkAreaError } from "../../src/server/workArea/spaceFS.ts";
-import { isolateConfig, tempDir } from "../support/isolation.ts";
+import { isolateConfig, tempDir, tempSpace } from "../support/isolation.ts";
 import type { SandboxTask } from "../support/sandboxWorker.ts";
 
 const allow = () => undefined;
@@ -37,7 +48,7 @@ function replace(files: SpaceFS, path: string, content: string) {
   return { kind: "replace", path, expected: revision(files, path), content } as const;
 }
 
-function worker(options: ReturnType<typeof fixture>, task: SandboxTask) {
+function worker(options: Parameters<typeof openSandboxBackend>[0], task: SandboxTask) {
   const script = new URL("../support/sandboxWorker.ts", import.meta.url);
   const child = fork(script, [JSON.stringify(options), JSON.stringify(task)], { execArgv: [] });
   const exited = once(child, "exit").then(([code]) => code as number | null);
@@ -59,6 +70,168 @@ async function race(options: ReturnType<typeof fixture>, first: PendingSet, seco
   for (const { child } of writers) child.send("start");
   return Promise.all(writers.map(({ exited }) => exited));
 }
+
+describe("registered space decisions", () => {
+  function registered() {
+    isolateConfig();
+    const spaceRoot = tempSpace();
+    const spaceId = findSpaceId(loadGlobalConfig(), spaceRoot);
+    assert(spaceId);
+    writeFileSync(path.join(spaceRoot, "A.md"), "original");
+    return { spaceRoot, spaceId };
+  }
+
+  it.each(["applied", "history"])("keeps one original after a writer exits at %s", async (boundary) => {
+    const options = registered();
+    const { spaceRoot } = options;
+    const area = await openSandboxBackend(options);
+    const set = area.begin(area.thread("A"));
+    expect(area.pendingReview("A")).toBeUndefined();
+    await area.stage(call(set), [replace(area.working(), "A.md", "draft")], allow);
+    await area.save(set.sandboxId, "A.md", revision(area.working(), "A.md"), "manual");
+    const review = area.pendingReview("A");
+    assert(review);
+    expect(await historyVersions(spaceRoot, "A.md")).toEqual([]);
+    const child = worker(options, { action: "keep", review, boundary, step: 1 });
+    expect(await child.exited).toBe(0);
+    expect(readFileSync(path.join(spaceRoot, "A.md"), "utf8")).toBe("manual");
+    const saved = await historyVersions(spaceRoot, "A.md");
+    expect(saved).toHaveLength(boundary === "history" ? 1 : 0);
+    const resumed = await openSandboxBackend(options);
+    expect(resumed.pendingReview("A")).toBeUndefined();
+    const versions = await historyVersions(spaceRoot, "A.md");
+    expect(versions).toMatchObject([{ source: "copilot" }]);
+    if (saved.length) expect(versions).toEqual(saved);
+    expect(await historyVersion(spaceRoot, "A.md", versions[0].id)).toEqual({ content: "original" });
+  });
+
+  it("respects History settings, size limits and the editor's known kept revision", async () => {
+    const options = registered();
+    const { spaceRoot } = options;
+    const file = path.join(spaceRoot, "A.md");
+    noteKnown(spaceRoot, file, "original");
+    writeFileSync(path.join(spaceRoot, "Large.md"), "x".repeat(1024 * 1024 + 1));
+    const area = await openSandboxBackend(options);
+    const set = area.begin(area.thread("A"));
+    await area.stage(
+      call(set),
+      [
+        replace(area.working(), "A.md", "kept"),
+        replace(area.working(), "Large.md", "small"),
+        { kind: "create", path: "New.md", content: "new" },
+      ],
+      allow,
+    );
+    await area.decide(area.review(set), "keep", allow);
+    noticeRevision(spaceRoot, file, revisionOf("kept"));
+    expect(await historyVersions(spaceRoot, "Large.md")).toEqual([]);
+    expect(await historyVersions(spaceRoot, "New.md")).toEqual([]);
+    expect(await historyVersions(spaceRoot, "A.md")).toMatchObject([{ source: "copilot" }]);
+    const again = area.begin(area.thread("A"));
+    await area.stage(call(again), [replace(area.working(), "A.md", "last")], allow);
+    saveGlobalConfig({ ...loadGlobalConfig(), keepHistory: false });
+    await area.decide(area.review(again), "keep", allow);
+    expect(area.kept().readText("A.md")).toBe("last");
+    expect(await historyVersions(spaceRoot, "A.md")).toHaveLength(1);
+  });
+
+  it("completes the decision when the History store is unavailable", async () => {
+    const options = registered();
+    const area = await openSandboxBackend(options);
+    const set = area.begin(area.thread("A"));
+    await area.stage(call(set), [replace(area.working(), "A.md", "kept")], allow);
+    writeFileSync(globalHistoryDir(options.spaceId), "not a directory");
+    await area.decide(area.review(set), "keep", allow);
+    const reopened = await openSandboxBackend(options);
+    expect(reopened.pendingReview("A")).toBeUndefined();
+    expect(reopened.kept().readText("A.md")).toBe("kept");
+    expect(await historyVersions(options.spaceRoot, "A.md")).toEqual([]);
+  });
+
+  it("keeps authorization and History independent of the calling editor's pending view", async () => {
+    const options = registered();
+    const { spaceRoot } = options;
+    const file = path.join(spaceRoot, "A.md");
+    const version = path.join(tempDir(), "version");
+    writeFileSync(version, "other pending");
+    const view = createContentView(spaceRoot, new Map([["A.md", version]]));
+    await withContentView(view, async () => {
+      const area = await openSandboxBackend({
+        ...options,
+        async checkAccess() {
+          expect(await contentFiles.readText(file)).toBe("original");
+        },
+      });
+      expect(area.kept().readText("A.md")).toBe("original");
+      const set = area.begin(area.thread("A"));
+      await area.stage(call(set), [replace(area.working(), "A.md", "kept")], allow);
+      await area.decide(area.review(set), "keep", allow);
+      expect(await contentFiles.readText(file)).toBe("other pending");
+      const [version] = await historyVersions(spaceRoot, "A.md");
+      expect(await historyVersion(spaceRoot, "A.md", version.id)).toEqual({ content: "original" });
+    });
+  });
+
+  it("rechecks protected library roots without opening them to the agent", async () => {
+    const options = registered();
+    let library = tempDir();
+    const area = await openSandboxBackend({ ...options, protectedRoots: () => [library] });
+    writeFileSync(path.join(library, "Private.md"), "private");
+    await area.refresh();
+    expect(
+      area
+        .kept()
+        .list("")
+        .map((file) => file.path),
+    ).toEqual(["A.md"]);
+    library = globalSpaceStorageDir(options.spaceId);
+    await expect(area.refresh()).rejects.toMatchObject({ code: "storage" });
+  });
+
+  it("rejects site pages at staging and rechecks a newly added site before Keep", async () => {
+    const options = registered();
+    const site = path.join(options.spaceRoot, "Site");
+    mkdirSync(site);
+    const area = await openSandboxBackend(options);
+    const set = area.begin(area.thread("A"));
+    await area.stage(
+      call(set),
+      [replace(area.working(), "A.md", "draft"), { kind: "create", path: "Site/New.md", content: "new" }],
+      allow,
+    );
+    const review = area.review(set);
+    writeFileSync(path.join(site, "_site.json"), JSON.stringify({ id: "site", name: "Site", slug: "site" }));
+    await expect(
+      area.stage(call(set, "next"), [{ kind: "create", path: "Site/Next.md", content: "next" }], allow),
+    ).rejects.toMatchObject({ code: "denied" });
+    expect(area.review(set)).toEqual(review);
+    await expect(area.decide(review, "keep", allow)).rejects.toMatchObject({ code: "denied" });
+    const reopened = await openSandboxBackend(options);
+    expect(reopened.pendingReview("A")).toEqual(review);
+    expect(reopened.kept().readText("A.md")).toBe("original");
+    expect(await historyVersions(options.spaceRoot, "A.md")).toEqual([]);
+    expect(existsSync(path.join(site, "_queue.json"))).toBe(false);
+    await reopened.decide(review, "discard", allow);
+  });
+
+  it("awaits fresh access on opening, refreshing and mutating", async () => {
+    const options = registered();
+    let allowed = false;
+    const checkAccess = async () => {
+      await Promise.resolve();
+      if (!allowed) throw new WorkAreaError("denied", "Revoked");
+    };
+    await expect(openSandboxBackend({ ...options, checkAccess })).rejects.toMatchObject({ code: "denied" });
+    allowed = true;
+    const area = await openSandboxBackend({ ...options, checkAccess });
+    const set = area.begin(area.thread("A"));
+    const edits = [replace(area.working(), "A.md", "draft")];
+    allowed = false;
+    await expect(area.refresh()).rejects.toMatchObject({ code: "denied" });
+    await expect(area.stage(call(set), edits, allow)).rejects.toMatchObject({ code: "denied" });
+    expect((await openSandboxBackend(options)).pendingReview("A")).toBeUndefined();
+  });
+});
 
 describe("the shared sandbox log", () => {
   it("rechecks access and recognizes exactly one request after restart", async () => {

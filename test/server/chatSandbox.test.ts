@@ -1,0 +1,280 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import type { Tool, ToolSet } from "ai";
+import { afterEach, assert, beforeEach, describe, expect, it, vi } from "vitest";
+import { findSpaceId, loadGlobalConfig } from "../../src/config/loadConfig.ts";
+import type { ChatReviewResponse, SpaceChangesResponse, TextFileResponse } from "../../src/protocol/api.ts";
+import * as chat from "../../src/server/chatHandler.ts";
+import { chatStore } from "../../src/server/chatStore.ts";
+import { keepChatImage, runChatTurn } from "../../src/server/chats.ts";
+import { historyVersions } from "../../src/server/history.ts";
+import { createSpaceApiRoutes, type SpaceApp } from "../../src/server/routes.ts";
+import { openSandboxBackend } from "../../src/server/workArea/sandboxBackend.ts";
+import { isolateConfig, tempSpace } from "../support/isolation.ts";
+
+const A = "a".repeat(32);
+const B = "b".repeat(32);
+const note = "Notes/Cast.md";
+const title = async () => undefined;
+beforeEach(() => {
+  isolateConfig();
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+function fixture() {
+  const root = tempSpace();
+  const spaceId = findSpaceId(loadGlobalConfig(), root);
+  assert(spaceId);
+  for (const dir of ["Notes", "Other"]) {
+    mkdirSync(path.join(root, dir));
+    writeFileSync(path.join(root, dir, "AGENTS.md"), "---\npragma:\n---\n");
+  }
+  writeFileSync(path.join(root, note), "Mara");
+  const mount = (editorSandbox = true, ownMachine = true) =>
+    createSpaceApiRoutes(root, undefined, { editorSandbox, ownMachine, changes: { version: () => "stable" } });
+  const start = (id = A, scope = "Notes") =>
+    runChatTurn(root, { chat: id, scope, message: "Revise" }, async () => ({ reply: "Ready" }), {
+      title,
+      sandboxId: "default",
+    });
+  return { root, spaceId, mount, app: mount(), start };
+}
+
+function post(app: SpaceApp, route: string, body: unknown, method = "POST") {
+  return app.request(`/api/${route}`, {
+    method,
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+async function get<T>(app: SpaceApp, route: string): Promise<T> {
+  const response = await app.request(`/api/${route}`);
+  expect(response.status, route).toBe(200);
+  return response.json();
+}
+const details = (app: SpaceApp, id = A) => get<ChatReviewResponse>(app, `chats/review?id=${id}`);
+const ask = (app: SpaceApp, id = A, scope = "Notes") => post(app, "chat", { chat: id, scope, message: "Rename Mara" });
+const decide = (app: SpaceApp, { id, setId, version }: ChatReviewResponse, action: "keep" | "discard") =>
+  post(app, "chats/review", { id, setId, version, action });
+const read = (app: SpaceApp, name = note) => get<TextFileResponse>(app, `file?path=${encodeURIComponent(name)}`);
+
+function model(run: (tools: ToolSet) => Promise<void>) {
+  return vi.spyOn(chat, "runChat").mockImplementation(async (_root, _shown, _history, message, _model, options) => {
+    assert(options?.sandbox);
+    return options.sandbox.run({ message, mode: options.mode ?? "suggesting" }, async (_instructions, tools) => {
+      await run(tools);
+      return { reply: "Changes ready for review." };
+    });
+  });
+}
+async function invoke(tools: ToolSet, name: string, args: Record<string, string>) {
+  const execute = tools[name]?.execute as Tool<Record<string, string>, string>["execute"];
+  assert(execute);
+  return execute(args, { toolCallId: "provider", messages: [], context: undefined });
+}
+async function edit(tools: ToolSet, name = note, text = "Mira") {
+  const seen = await invoke(tools, "read_space_file", { path: name });
+  expect(seen).toContain("content");
+  expect(await invoke(tools, "propose_edit_file", { path: name, newContent: text })).toContain("Staged");
+}
+
+describe("the built-in thread sandbox", () => {
+  it("stages tool calls from successive turns, keeps just one thread after restart and rejects a stale window", async () => {
+    const { root, app, mount } = fixture();
+    const create = "Notes/Scene.fountain";
+    const other = "Other/B.md";
+    let turn = 0;
+    model(async (tools) => {
+      if (++turn === 1) await edit(tools);
+      else {
+        const target = turn === 2 ? create : other;
+        expect(await invoke(tools, "propose_create_document", { path: target, content: "Mira" })).toContain("Staged");
+      }
+    });
+    const result = await ask(app);
+    expect(await result.json()).toEqual({ reply: "Changes ready for review." });
+    const stale = await details(app);
+    expect(stale.changes).toEqual([{ kind: "edit", path: note, actors: ["agent"], before: "Mara", after: "Mira" }]);
+    expect((await ask(app, A, "")).status).toBe(200);
+    expect((await ask(app, B, "Other")).status).toBe(200);
+    const poll = await get<SpaceChangesResponse>(app, "space/changes");
+    expect(poll.reviews).toMatchObject([
+      { id: A, paths: [note, create] },
+      { id: B, paths: [other] },
+    ]);
+    expect(readFileSync(path.join(root, note), "utf8")).toBe("Mara");
+    expect(existsSync(path.join(root, create))).toBe(false);
+    expect((await decide(app, stale, "keep")).status).toBe(409);
+    const restarted = mount();
+    const review = await details(restarted);
+    expect(review.setId).toBe(stale.setId);
+    expect(review.version).toBeGreaterThan(stale.version);
+    expect((await decide(restarted, review, "keep")).status).toBe(204);
+    expect(readFileSync(path.join(root, note), "utf8")).toBe("Mira");
+    expect(readFileSync(path.join(root, create), "utf8")).toBe("Mira");
+    expect((await historyVersions(root, note))[0].source).toBe("copilot");
+    expect((await details(restarted)).paths).toEqual([]);
+    expect((await decide(app, review, "discard")).status).toBe(409);
+    expect((await read(app, other)).content).toBe("Mira");
+    expect(existsSync(path.join(root, other))).toBe(false);
+  });
+
+  it("retains manual versions on Discard and restricts each download to its original thread", async () => {
+    const { app, mount, root, start } = fixture();
+    await start(B);
+    model(async (tools) => edit(tools));
+    expect((await ask(app)).status).toBe(200);
+    const earlier = await details(app);
+    const { revision } = await read(app);
+    const saved = await post(app, `file?path=${note}`, { content: "My Mira", baseRevision: revision }, "PUT");
+    expect(saved.status).toBe(200);
+    expect((await decide(app, earlier, "discard")).status).toBe(409);
+    const latest = await details(app);
+    expect(latest.changes[0]).toMatchObject({ actors: ["agent", "user"], after: "My Mira" });
+    writeFileSync(path.join(root, note), "Outside edit");
+    expect((await decide(app, latest, "keep")).status).toBe(409);
+    expect((await decide(app, latest, "discard")).status).toBe(204);
+    const reopened = mount();
+    expect((await read(reopened)).content).toBe("Outside edit");
+    const recovered = await details(reopened);
+    expect(recovered).toMatchObject({ recoveries: 1, paths: [], recovered: [{ text: "My Mira", path: note }] });
+    const copy = (id: string) =>
+      reopened.request(`/api/chats/recovery?id=${id}&revision=${recovered.recovered[0].revision}`);
+    expect((await copy(B)).status).toBe(404);
+    const response = await copy(A);
+    expect(response.headers.get("content-disposition")).toContain("attachment");
+    expect(await response.text()).toBe("My Mira");
+    expect((await post(reopened, "chats/delete", { id: A })).status).toBe(409);
+  });
+
+  it("takes scope and grants from the bound thread and checks withdrawal again at Keep", async () => {
+    const { app, start } = fixture();
+    await start();
+    const allow = (allow: boolean) => post(app, "chats/allow", { id: A, folder: "Other", allow });
+    const create = (tools: ToolSet) =>
+      invoke(tools, "propose_create_document", { path: "Other/Copy.md", content: "Draft" });
+    let step = 0;
+    const turn = model(async (tools) => {
+      if (++step === 1) {
+        expect(await create(tools)).not.toContain("Staged");
+      } else if (step === 2) {
+        expect((await allow(false)).status).toBe(200);
+        expect(await create(tools)).not.toContain("Staged");
+      } else expect(await create(tools)).toContain("Staged");
+    });
+    expect((await ask(app, A, "")).status).toBe(200);
+    expect((await allow(true)).status).toBe(200);
+    expect((await ask(app)).status).toBe(200);
+    expect((await details(app)).paths).toEqual([]);
+    expect((await allow(true)).status).toBe(200);
+    expect((await ask(app)).status).toBe(200);
+    expect(turn).toHaveBeenCalledTimes(3);
+    const review = await details(app);
+    expect(review.paths).toEqual(["Other/Copy.md"]);
+    expect((await allow(false)).status).toBe(200);
+    expect((await decide(app, review, "keep")).status).toBe(403);
+    expect((await decide(app, review, "discard")).status).toBe(204);
+  });
+
+  it("offers decisions only to a local sandbox host and never accepts path subsets or guessed bindings", async () => {
+    const { app, mount, root, start } = fixture();
+    const ordinary = mount(false);
+    await runChatTurn(root, { chat: B, scope: "", message: "Original" }, async () => ({ reply: "Hello" }), { title });
+    await start();
+    for (const other of [ordinary, mount(true, false)]) {
+      expect((await other.request(`/api/chats/review?id=${A}`)).status).toBe(404);
+      expect((await post(other, "chats/review", {})).status).toBe(404);
+      expect(await get(other, "space/changes")).toEqual({ space: "stable" });
+    }
+    expect((await ask(app, B)).status).toBe(409);
+    expect((await ask(ordinary, A)).status).toBe(409);
+    expect((await app.request(`/api/chats/review?id=${B}`)).status).toBe(404);
+    const decision = { id: A, setId: "guessed", version: 1, action: "keep" };
+    expect((await post(app, "chats/review", decision)).status).toBe(409);
+    for (const body of [
+      { ...decision, paths: [note] },
+      { ...decision, sandboxId: "alternate" },
+      { ...decision, action: "merge" },
+      { ...decision, version: 0 },
+    ])
+      expect((await post(app, "chats/review", body)).status).toBe(400);
+  });
+
+  it("rejects attachments and image references before sending anything to a provider", async () => {
+    const { app, start, mount } = fixture();
+    await start();
+    const turn = model(async () => {});
+    const attached = await post(app, "chat", { chat: A, scope: "Notes", message: "Read", attached: [{ path: note }] });
+    expect(attached.status).toBe(400);
+    expect(await attached.text()).toContain("Remove the attachments");
+    expect(turn).not.toHaveBeenCalled();
+    const request = { id: A, card: "image", prompt: "Frame", references: [{ pin: 1, path: "Other/Portrait.png" }] };
+    const image = await post(app, "chats/images", request);
+    expect(image.status).toBe(400);
+    expect(await image.text()).toContain("confirmed prompt only");
+    expect((await post(mount(false), "chats/images", request)).status).toBe(409);
+  });
+
+  it("rejects an old set ID even with the new set's version and identical edits", async () => {
+    const { app, root } = fixture();
+    model(async (tools) => edit(tools));
+    expect((await ask(app)).status).toBe(200);
+    const first = await details(app);
+    expect((await decide(app, first, "discard")).status).toBe(204);
+    expect((await ask(app)).status).toBe(200);
+    const second = await details(app);
+    expect(second.changes).toEqual(first.changes);
+    expect(second.setId).not.toBe(first.setId);
+    expect((await decide(app, { ...first, version: second.version }, "keep")).status).toBe(409);
+    expect(await details(app)).toEqual(second);
+    expect(readFileSync(path.join(root, note), "utf8")).toBe("Mara");
+  });
+
+  it("attributes confirmed image exports to the job, retries once per set and keeps generated bytes out of the space until review", async () => {
+    const { app, root, start, spaceId, mount } = fixture();
+    await start();
+    const image = await keepChatImage(
+      spaceId,
+      A,
+      { card: "image", model: "test", prompt: "Frame" },
+      { mediaType: "image/png", data: new Uint8Array([1, 2, 3]) },
+    );
+    assert(image);
+    const direct = await post(mount(false), "chats/images/save", { id: A, image: image.name, folder: "Notes" });
+    expect(direct.status).toBe(409);
+    expect(existsSync(path.join(root, "Notes", image.name))).toBe(false);
+    const save = (folder: string) => post(app, "chats/images/save", { id: A, image: image.name, folder });
+    expect((await save("Other")).status).toBe(403);
+    const first = await save("Notes");
+    expect(first.status).toBe(200);
+    const output = await first.json();
+    expect(output).toEqual({ path: `Notes/${image.name}`, pending: true });
+    expect(await (await save("Notes")).json()).toEqual(output);
+    const review = await details(app);
+    expect(review.jobs).toBe(0);
+    expect(review.changes).toEqual([{ kind: "create", path: output.path, actors: ["job"] }]);
+    expect(existsSync(path.join(root, output.path))).toBe(false);
+    expect((await decide(app, review, "keep")).status).toBe(204);
+    expect([...readFileSync(path.join(root, output.path))]).toEqual([1, 2, 3]);
+  });
+
+  it("blocks Keep with pending output and rejects a late job after Discard", async () => {
+    const { root, spaceId, app, start } = fixture();
+    await start();
+    const backend = await openSandboxBackend({ spaceRoot: root, spaceId });
+    const set = backend.begin(backend.thread(A));
+    const job = { set, turnId: "turn", callId: "call", jobId: "job", inputs: "approved", path: "Notes/Output.png" };
+    await backend.reserveJob(job, () => undefined);
+    const review = await details(app);
+    expect(review.pendingJobs).toEqual([job.path]);
+    expect((await decide(app, review, "keep")).status).toBe(409);
+    expect((await decide(app, review, "discard")).status).toBe(204);
+    await expect(backend.settleJob(job, new Uint8Array([1]), () => undefined)).rejects.toMatchObject({
+      code: "closed",
+    });
+    expect(existsSync(path.join(root, job.path))).toBe(false);
+    expect((await chatStore().read(spaceId, A))?.[0]).toMatchObject({ sandboxId: "default" });
+  });
+});

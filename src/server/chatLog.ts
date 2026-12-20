@@ -33,7 +33,7 @@ import { isReadPages, pagesHandedBack } from "./readPages.ts";
  * besides its own; a move of that folder takes back the old path and allows
  * the new one. */
 export type ChatEvent =
-  | { type: "created"; at: number; scope: string }
+  | { type: "created"; at: number; scope: string; sandboxId?: string }
   | { type: "moved"; at: number; scope: string }
   | { type: "allowed" | "disallowed"; at: number; folder: string }
   | { type: "titled"; at: number; title: string; by?: "model" }
@@ -178,6 +178,11 @@ export function parseChatEvent(line: string): ChatEvent | undefined {
   const { at } = value;
   switch (value.type) {
     case "created":
+      if (typeof value.scope !== "string") return;
+      if (value.sandboxId === undefined) return { type: "created", at, scope: value.scope };
+      return typeof value.sandboxId === "string"
+        ? { type: "created", at, scope: value.scope, sandboxId: value.sandboxId }
+        : undefined;
     case "moved":
       return typeof value.scope === "string" ? { type: value.type, at, scope: value.scope } : undefined;
     case "allowed":
@@ -298,6 +303,10 @@ export function chatClosedAt(events: readonly ChatEvent[]): number | undefined {
     else if (event.type === "reopened") closed = undefined;
   }
   return closed;
+}
+
+export function chatSandboxId(events: readonly ChatEvent[]): string | undefined {
+  return events.find((event) => event.type === "created")?.sandboxId;
 }
 
 export function chatScope(events: readonly ChatEvent[]): string {

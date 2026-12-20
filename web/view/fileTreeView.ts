@@ -30,6 +30,7 @@ import { attachEditInputHandlers, createPlaceholder, type PendingCreate } from "
 import { type OpenPlace, openPlaceOf } from "../lib/openPlace.ts";
 import { describeSort } from "../services/folderSorts.ts";
 import { currentPlatform } from "../services/keybindings.ts";
+import { spaceChanges } from "../services/spaceChanges.ts";
 import type { ActiveRowMarker } from "./treeRows.ts";
 
 export type { DropZone } from "../lib/dropZone.ts";
@@ -441,9 +442,10 @@ export function createTreeView(listPath: string | (() => string), options: TreeV
     const own = node.type === "directory" ? ownSortOf(node) : undefined;
     const icon = entryIcon(node);
     const opens = node.type === "directory" && context.onOpenDirectory !== undefined;
+    const pending = spaceChanges.reviews.owner(rootedPath);
     const drawn = editing
       ? `editing ${showFullName}`
-      : JSON.stringify([own, icon, tooltip, context.showExtensions, opens]);
+      : JSON.stringify([own, icon, tooltip, context.showExtensions, opens, pending]);
     if (row.drawn === drawn) return;
     row.drawn = drawn;
 
@@ -488,6 +490,7 @@ export function createTreeView(listPath: string | (() => string), options: TreeV
       name.textContent = displayName(node, context.showExtensions);
       name.dataset.tooltipOverflow = "";
       parts.push(name);
+      if (pending) parts.push(spaceChanges.reviews.mark(rootedPath));
       // A file's type, at the row's end while the pointer is on it; no tree
       // icon carries a tooltip. One of Pragma's files names the job it does.
       // A folder's row has its Open button there. A note, the everyday file,
@@ -1258,6 +1261,7 @@ export function createTreeView(listPath: string | (() => string), options: TreeV
     ctx.onDrop(event, handed(row), zone);
   });
 
+  const stopReviews = spaceChanges.reviews.subscribe(paint);
   return {
     element,
     render(nodes, next) {
@@ -1295,6 +1299,7 @@ export function createTreeView(listPath: string | (() => string), options: TreeV
       return row && element.contains(document.activeElement) ? handed(row) : undefined;
     },
     dispose() {
+      stopReviews();
       disposed = true;
       stopTransition();
       scrollerListeners.dispose();

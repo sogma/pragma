@@ -34,6 +34,7 @@ import type { CommandRegistry } from "../../services/commands.ts";
 import type { ContextMenuService } from "../../services/menus.ts";
 import { closedThreadsHeight, closedThreadsOpen } from "../../services/settings.ts";
 import type { RailStatus, SidebarView } from "../../services/sidebarViews.ts";
+import { spaceChanges } from "../../services/spaceChanges.ts";
 import type { Chat } from "../chat.ts";
 
 export const THREADS_VIEW_ID = "threads";
@@ -283,6 +284,14 @@ export function createThreadsView(deps: ThreadsViewDeps): SidebarView {
       button.append(icon);
     }
     button.append(el("span", "threads-row-title", row.title));
+    const review = spaceChanges.reviews.thread(row.id);
+    if (review) {
+      const mark = el("span", "chat-review-mark");
+      mark.setAttribute("role", "img");
+      mark.setAttribute("aria-label", review.setId ? "Pending changes" : "Recovered edits");
+      mark.dataset.tooltip = review.setId ? "Pending changes" : "Recovered edits";
+      button.append(mark);
+    }
     if (row.summary?.formerScope !== undefined) {
       button.append(el("span", "threads-row-from", cameFrom(row.summary.formerScope)));
     }
@@ -379,6 +388,7 @@ export function createThreadsView(deps: ThreadsViewDeps): SidebarView {
     render();
   });
   known.subscribe(render);
+  spaceChanges.reviews.subscribe(render);
 
   // The view brought up on a context: its group unfolded, scrolled into view
   // whole, since its header sticks, and the header flashed; the search is

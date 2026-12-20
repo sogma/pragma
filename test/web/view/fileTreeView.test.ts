@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SpaceTreeNode } from "../../../web/core/apiClient.ts";
 import { DRAGGED_ENTRY_TYPE, SELECTION_DRAG_TYPE, TRASH_DRAG_TYPE } from "../../../web/core/paths.ts";
+import { spaceChanges } from "../../../web/services/spaceChanges.ts";
 import { createTreeView, type TreeRenderContext, type TreeView } from "../../../web/view/fileTreeView.ts";
 import { createActiveRowMarker } from "../../../web/view/treeRows.ts";
 
@@ -58,6 +59,22 @@ const NESTED: SpaceTreeNode = {
 };
 
 describe("createTreeView — basic structure", () => {
+  it("refreshes an unchanged row's pending mark and opens its review without opening the file", () => {
+    const tree = createTreeView("");
+    const ctx = baseCtx();
+    tree.render([FILE], ctx);
+    const { reviews } = spaceChanges;
+    const open = vi.fn();
+    reviews.onOpen(open);
+    reviews.update([{ id: "one", setId: "pending", version: 1, paths: [FILE.path], jobs: 0, recoveries: 0 }]);
+    tree.element.querySelector<HTMLButtonElement>(".chat-review-mark")?.click();
+    expect(open).toHaveBeenCalledWith("one", FILE.path);
+    expect(ctx.onOpen).not.toHaveBeenCalled();
+    reviews.update(undefined);
+    expect(tree.element.querySelector(".chat-review-mark")).toBeNull();
+    tree.dispose();
+  });
+
   it("renders one flat row per listed entry, with the right type class", () => {
     const list = drawTree([FILE, DIR], "", baseCtx());
     const items = list.querySelectorAll(":scope > li.tree-row");

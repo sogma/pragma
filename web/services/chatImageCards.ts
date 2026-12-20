@@ -37,6 +37,7 @@ import { createPathLabel } from "../lib/pathLabel.ts";
 import { wireChoicePicker } from "../lib/picker.ts";
 import { startJuggle } from "../lib/typingJuggle.ts";
 import { onChatImageCopied } from "./chatImageCopies.ts";
+import type { ChatReviews } from "./chatReviews.ts";
 import type { ContextMenuService } from "./menus.ts";
 
 /** A card's image model picker, which the composer's pickers make, so every
@@ -57,6 +58,7 @@ export interface ImageModelPick {
 }
 
 export interface ChatImageCardsDeps {
+  reviews?: ChatReviews;
   imageModel(): ImageModelPick;
   /** Writes a made image's model, by its ref, into `el`. */
   nameModel(el: HTMLElement, ref: string): void;
@@ -157,7 +159,7 @@ export function createChatImageCards(deps: ChatImageCardsDeps): ChatImageCards {
   const copyLists = new Map<string, Set<WeakRef<HTMLElement>>>();
   const savedPaths = new WeakMap<HTMLElement, string[]>();
   const keyOf = (image: ChatImageRef) => `${image.chat}/${image.name}`;
-  onChatImageCopied((image, path) => {
+  onChatImageCopied((image, path, pending) => {
     const lists = copyLists.get(keyOf(image));
     for (const held of lists ?? []) {
       const list = held.deref();
@@ -165,9 +167,26 @@ export function createChatImageCards(deps: ChatImageCardsDeps): ChatImageCards {
         lists?.delete(held);
         continue;
       }
-      const paths = [...(savedPaths.get(list) ?? []), path];
-      savedPaths.set(list, paths);
-      list.replaceChildren(savedRow(paths));
+      if (pending) {
+        const row = labeledPaths("Pending review", [createPathLabel(path, pathNames, { compact: true })]);
+        list.append(row);
+        const reviews = deps.reviews;
+        if (reviews) {
+          let seen = false;
+          const stop = reviews.subscribe(() => {
+            if (reviews.owner(path) === image.chat) seen = true;
+            else if (seen) {
+              row.remove();
+              stop();
+            }
+          });
+          reviews.refresh();
+        }
+      } else {
+        const paths = [...(savedPaths.get(list) ?? []), path];
+        savedPaths.set(list, paths);
+        list.replaceChildren(savedRow(paths));
+      }
       list.scrollIntoView({ block: "nearest" });
     }
   });

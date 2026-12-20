@@ -5,6 +5,7 @@ import { basenameOf } from "../../../../src/protocol/rootedPath.ts";
 import { CHAT_ROW_MENU, createChatList } from "../../../../web/services/chatList.ts";
 import { type CommandContext, createCommands } from "../../../../web/services/commands.ts";
 import type { RailStatus } from "../../../../web/services/sidebarViews.ts";
+import { spaceChanges } from "../../../../web/services/spaceChanges.ts";
 import { createThreadsView } from "../../../../web/view/sidebar/threads.ts";
 import { listSpace, unlistSpace } from "../../support/spaceListing.ts";
 
@@ -65,6 +66,20 @@ function type(text: string): void {
 }
 
 describe("the Threads view", () => {
+  it("marks both pending work and recovery-only threads, independent of unread replies", () => {
+    const { list } = shown([summary("a", "Pending", ""), summary("b", "Recovered", "")]);
+    list.markUnread("a");
+    spaceChanges.reviews.update([
+      { id: "a", setId: "set", version: 1, paths: ["a.md"], jobs: 0, recoveries: 0 },
+      { id: "b", version: 0, paths: [], jobs: 0, recoveries: 1 },
+    ]);
+    expect(opener("Pending").querySelector('[aria-label="Pending changes"]')).toBeTruthy();
+    expect(opener("Pending").querySelector('[aria-label="Unread reply"]')).toBeTruthy();
+    expect(opener("Recovered").querySelector('[aria-label="Recovered edits"]')).toBeTruthy();
+    spaceChanges.reviews.update(undefined);
+    expect(document.querySelector(".chat-review-mark")).toBeNull();
+  });
+
   it("lists each context's threads newest first under its name, the context with the latest thread first", () => {
     shown([
       summary("a1", "Tighten the cold open", "projects/a", 1),

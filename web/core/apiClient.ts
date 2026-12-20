@@ -43,6 +43,8 @@ import type {
   ChatRenameRequestBody,
   ChatRequestBody,
   ChatResponse,
+  ChatReviewRequestBody,
+  ChatReviewResponse,
   ChatSettings,
   ChatSuggestionRequestBody,
   ChatSuggestionResponse,
@@ -2044,6 +2046,18 @@ export async function fetchChat(id: string): Promise<ChatLogResponse> {
   return request<ChatLogResponse>(`/api/chats/open?id=${encodeURIComponent(id)}`, {
     fallback: "Failed to open the thread",
   });
+}
+
+export function fetchChatReview(id: string): Promise<ChatReviewResponse> {
+  return request(`/api/chats/review?id=${encodeURIComponent(id)}`, { fallback: "Couldn't load the thread's changes" });
+}
+
+export function postChatReview(body: ChatReviewRequestBody): Promise<void> {
+  return requestVoid("/api/chats/review", { method: "POST", body, fallback: "Couldn't decide the thread's changes" });
+}
+
+export function chatRecoveryUrl(id: string, revision: string): string {
+  return `/api/chats/recovery?${new URLSearchParams({ id, revision })}`;
 }
 
 /** Settles once the model has named the chat after its first reply, true for
