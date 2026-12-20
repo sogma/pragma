@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { type ChatImageSaveRequestBody, type ChatReviewRequestBody, isClaudeAgent } from "../../protocol/api.ts";
+import type { ChatImageSaveRequestBody, ChatReviewRequestBody } from "../../protocol/api.ts";
 import { isCopilotRulesFile } from "../../protocol/copilotRules.ts";
 import { copyName, entryNameKey } from "../../protocol/entryName.ts";
 import { basenameOf, isLibraryPath, isWithinAddress } from "../../protocol/rootedPath.ts";
@@ -86,7 +86,7 @@ export async function decideChat(
 ) {
   async function needsLease() {
     const events = await boundChat(host, id);
-    return isClaudeAgent(events.find((event) => event.type === "created")?.agent);
+    return events.find((event) => event.type === "created")?.agent !== undefined;
   }
   async function decide() {
     const { backend, authorize } = await openChatSandbox(root, host, id, action === "discard");

@@ -63,11 +63,14 @@ describe("sandbox storage", () => {
     const other = "b".repeat(32);
     const libraries: string[] = [];
     const store = createSandboxStore(id, space, undefined, libraries);
-    const home = (thread: string) => store.locked(async () => store.agentHome(thread));
+    const home = (thread: string) => store.locked(async () => store.agentHome(thread, "claude"));
     await expect(home("../escape")).rejects.toMatchObject({ code: "invalid" });
     const location = await home(chat);
     writeFileSync(path.join(location, "session"), "private");
     expect(await home(chat)).toBe(location);
+    const codex = await store.locked(async () => store.agentHome(chat, "codex"));
+    expect(codex).not.toBe(location);
+    expect(readdirSync(codex)).toEqual([]);
     expect(readdirSync(await home(other))).toEqual([]);
     expect(readdirSync(space)).toEqual([]);
     for (const library of [path.dirname(location), path.join(location, "missing")]) {

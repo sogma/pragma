@@ -1,11 +1,11 @@
 import { once } from "node:events";
-import { runClaudeTurn } from "../../src/server/workArea/claudeTurn.ts";
+import { runAcpTurn } from "../../src/server/workArea/acpTurn.ts";
 import { createEditorSandbox } from "../../src/server/workArea/editorSandbox.ts";
 
 const [root, chat] = process.argv.slice(2);
 const host = createEditorSandbox(root);
 if (!host) throw new Error("Missing editor sandbox");
-await runClaudeTurn(
+await runAcpTurn(
   root,
   host,
   async () => {
@@ -16,4 +16,5 @@ await runClaudeTurn(
   },
   { chat, scope: "", message: "First" },
   new AbortController().signal,
+  "claude-code",
 );

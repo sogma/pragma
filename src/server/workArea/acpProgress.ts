@@ -6,7 +6,7 @@ import type { EditorSandbox } from "./editorSandbox.ts";
 type View = Pick<EditorSandbox, "spaceId" | "sandboxId">;
 const active = new Set<View & { root: string; progress: ChatTurnProgress }>();
 
-export function claudeTurns(root: string, { spaceId, sandboxId }: View): ChatTurnProgress[] {
+export function acpTurns(root: string, { spaceId, sandboxId }: View): ChatTurnProgress[] {
   const turns: ChatTurnProgress[] = [];
   for (const entry of active) {
     if (entry.root === root && entry.spaceId === spaceId && entry.sandboxId === sandboxId)
@@ -15,9 +15,9 @@ export function claudeTurns(root: string, { spaceId, sandboxId }: View): ChatTur
   return turns;
 }
 
-export type ClaudeActivity = ReturnType<typeof startClaudeActivity>;
+export type AcpActivity = ReturnType<typeof startAcpActivity>;
 
-export function startClaudeActivity(root: string, { spaceId, sandboxId }: View, chat: string, signal: AbortSignal) {
+export function startAcpActivity(root: string, { spaceId, sandboxId }: View, chat: string, signal: AbortSignal) {
   const progress: ChatTurnProgress = { chat, turn: randomUUID(), phase: "starting", listed: 0, read: 0, staged: 0 };
   const entry = { root, spaceId, sandboxId, progress };
   active.add(entry);

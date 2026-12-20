@@ -1,7 +1,7 @@
 import { closeSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { type AcpLaunch, createClaudeAcpAdapter } from "../../src/server/workArea/acpAdapter.ts";
+import { type AcpAgent, createAcpAdapter } from "../../src/server/workArea/acpAdapter.ts";
 import { createAgentHost } from "../../src/server/workArea/agentHost.ts";
 import { createWorkingTree, emptyTree } from "../../src/server/workArea/workingTree.ts";
 
@@ -10,13 +10,15 @@ import { tempDir } from "../support/isolation.ts";
 function fixture(
   mode: string,
   remember?: (id: string) => Promise<void>,
-  options: Pick<AcpLaunch, "subscription" | "bindFd"> = {},
+  agent: AcpAgent = "claude-code",
+  bindFd?: number,
 ) {
   const cwd = tempDir("pragma-acp-");
   const sessionCwd = join(cwd, "isolated");
-  const adapter = createClaudeAcpAdapter(
+  const adapter = createAcpAdapter(
+    agent,
     {
-      ...options,
+      bindFd,
       executable: mode === "missing" ? join(cwd, "missing") : process.execPath,
       args: [join(import.meta.dirname, "../support/acpStandIn.ts"), mode, sessionCwd],
       env: {},
@@ -54,13 +56,56 @@ function subscription(mode: string) {
     async (id) => {
       sessions.push(id);
     },
-    { subscription: true },
+    "claude-subscription",
   );
   return { ...test, sessions };
 }
 
 const first = ["initialize", "session/new", "session/prompt"];
 const completed = { status: "completed", sessionId: "agent-session" };
+
+describe("Codex ACP over stdio", () => {
+  it("sets a title once and excludes replayed calls and foreign sessions from permissions", async () => {
+    const { send, events, chunks } = fixture("codex", undefined, "codex");
+    expect(await send()).toEqual(completed);
+    expect(await send("Second")).toEqual(completed);
+    const permissions = ["denyOther", "denySession", "allow"];
+    expect(events()).toEqual([
+      "initialize",
+      "session/new",
+      "session/set_title",
+      "session/prompt",
+      ...permissions,
+      "initialize",
+      "session/load",
+      "session/prompt",
+      "denyReplay",
+      ...permissions,
+    ]);
+    expect(chunks).toEqual(["First", "Second"]);
+  });
+
+  it.each(["codexNoTitle", "codexUnsafe"])("stops before binding or prompting for %s", async (mode) => {
+    const sessions: string[] = [];
+    const { send, events } = fixture(
+      mode,
+      async (id) => {
+        sessions.push(id);
+      },
+      "codex",
+    );
+    expect(await send()).toMatchObject({ status: "failed" });
+    expect(sessions).toEqual([]);
+    expect(events()).not.toContain("session/prompt");
+  });
+
+  it("requires a read-only native sandbox again on reload", async () => {
+    const { send, events } = fixture("codexChanged", undefined, "codex");
+    expect(await send()).toEqual(completed);
+    expect(await send("Second")).toMatchObject({ status: "failed", reason: expect.stringContaining("read-only") });
+    expect(events().slice(-2)).toEqual(["initialize", "session/load"]);
+  });
+});
 
 describe("Claude ACP over stdio", () => {
   it("reloads only the bound session, suppressing replayed text, tools and unrelated updates", async () => {
@@ -172,7 +217,7 @@ describe("Claude ACP over stdio", () => {
       try {
         renameSync(path, `${path}.old`);
         writeFileSync(path, "replacement");
-        const { send } = fixture("pinned", undefined, { subscription: true, bindFd });
+        const { send } = fixture("pinned", undefined, "claude-subscription", bindFd);
         expect(await send()).toEqual(completed);
       } finally {
         closeSync(bindFd);

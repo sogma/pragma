@@ -4,16 +4,16 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { assert, describe, expect, it, onTestFinished, vi } from "vitest";
 import { globalSpaceStorageDir } from "../../src/config/loadConfig.ts";
-import type { ChatRequestBody } from "../../src/protocol/api.ts";
 import { chatStore } from "../../src/server/chatStore.ts";
 import { deleteChat, listChats, openChat, runChatTurn } from "../../src/server/chats.ts";
 import { forgetSpaceStorage } from "../../src/server/spaceStorage.ts";
+import type { AcpAgent } from "../../src/server/workArea/acpAdapter.ts";
+import { runAcpTurn } from "../../src/server/workArea/acpTurn.ts";
 import { decideChat } from "../../src/server/workArea/chatSandbox.ts";
-import { runClaudeTurn } from "../../src/server/workArea/claudeTurn.ts";
 import { createEditorSandbox } from "../../src/server/workArea/editorSandbox.ts";
 import { isolateConfig, tempDir, tempSpace } from "../support/isolation.ts";
 
-function fixture(agent?: ChatRequestBody["agent"]) {
+function fixture(agent: AcpAgent = "claude-code") {
   isolateConfig();
   const root = tempSpace();
   const cwd = tempDir();
@@ -25,7 +25,7 @@ function fixture(agent?: ChatRequestBody["agent"]) {
     return sandbox;
   };
   const send = (mode: string, message = "First") =>
-    runClaudeTurn(
+    runAcpTurn(
       root,
       host(),
       {
@@ -114,7 +114,7 @@ describe("a Claude Code thread", () => {
     const { root, chat, host, log } = fixture();
     const stop = new AbortController();
     const launch = vi.fn();
-    const pending = runClaudeTurn(root, host(), launch, { chat, scope: "", message: "First" }, stop.signal);
+    const pending = runAcpTurn(root, host(), launch, { chat, scope: "", message: "First" }, stop.signal, "claude-code");
     stop.abort();
     await expect(pending).rejects.toMatchObject({ name: "AbortError" });
     expect(launch).not.toHaveBeenCalled();
@@ -187,7 +187,9 @@ describe("a Claude Code thread", () => {
     const before = await log();
     const launch = vi.fn();
     const next = { chat, scope: "", message: "Second" };
-    await expect(runClaudeTurn(root, host(), launch, next, new AbortController().signal)).rejects.toMatchObject({
+    await expect(
+      runAcpTurn(root, host(), launch, next, new AbortController().signal, "claude-code"),
+    ).rejects.toMatchObject({
       code: "conflict",
     });
     expect(launch).not.toHaveBeenCalled();

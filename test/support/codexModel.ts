@@ -1,0 +1,150 @@
+import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { chmodSync } from "node:fs";
+import { createServer, type ServerResponse } from "node:http";
+
+const READ = "mcp__pragma__read_space_file";
+const EDIT = "mcp__pragma__propose_edit_file";
+
+type Tool = { name: string; namespace?: string };
+type Offered = { type: string; name?: string; tools?: Tool[] };
+type Call = Tool & { type: "function_call"; call_id: string; arguments: string };
+type Search = { type: "tool_search_call"; execution: "client"; call_id: string; arguments: { query: string } };
+type Reply = Call | Search | string;
+type Result = { name: string; call_id: string; output: string };
+type Seen = { model: string; tools: string[]; reply: Reply };
+
+interface Prompt {
+  model: string;
+  stream: boolean;
+  tools?: Offered[];
+  input: (
+    | { type?: "message"; role: string; content: string | { text?: string }[] }
+    | { type: "tool_search_output"; call_id: string; tools: Offered[] }
+    | { type: "function_call_output"; call_id: string; output: unknown }
+  )[];
+}
+
+function respond(res: ServerResponse, model: string, reply: Reply) {
+  res.writeHead(200, { "content-type": "text/event-stream" });
+  let sequence_number = 0;
+  function emit(type: string, fields: object) {
+    res.write(`event: ${type}\ndata: ${JSON.stringify({ type, sequence_number: sequence_number++, ...fields })}\n\n`);
+  }
+  const response = { id: `resp_${randomUUID()}`, object: "response", created_at: Math.floor(Date.now() / 1000), model };
+  emit("response.created", { response: { ...response, status: "in_progress", output: [] } });
+  const output_index = 0;
+  let item: object;
+  if (typeof reply === "string") {
+    const id = `msg_${randomUUID()}`;
+    const message = { id, type: "message", role: "assistant", phase: "final_answer" };
+    const at = { item_id: id, output_index, content_index: 0 };
+    const part = { type: "output_text", text: reply, annotations: [] };
+    emit("response.output_item.added", { output_index, item: { ...message, status: "in_progress", content: [] } });
+    emit("response.content_part.added", { ...at, part: { ...part, text: "" } });
+    emit("response.output_text.delta", { ...at, delta: reply });
+    emit("response.output_text.done", { ...at, text: reply });
+    emit("response.content_part.done", { ...at, part });
+    item = { ...message, content: [part], status: "completed" };
+  } else if (reply.type === "tool_search_call") {
+    item = { id: `ts_${randomUUID()}`, ...reply, status: "completed" };
+    emit("response.output_item.added", { output_index, item: { ...item, status: "in_progress" } });
+  } else {
+    const id = `fc_${randomUUID()}`;
+    const call = { id, ...reply };
+    emit("response.output_item.added", { output_index, item: { ...call, status: "in_progress", arguments: "" } });
+    emit("response.function_call_arguments.delta", { item_id: id, output_index, delta: reply.arguments });
+    emit("response.function_call_arguments.done", { item_id: id, output_index, arguments: reply.arguments });
+    item = { ...call, status: "completed" };
+  }
+  emit("response.output_item.done", { output_index, item });
+  const usage = { input_tokens: 32, output_tokens: 12, total_tokens: 44 };
+  emit("response.completed", { response: { ...response, status: "completed", output: [item], usage } });
+  res.end();
+}
+
+/** Script only the model. A reloaded thread can replay old tool outputs,
+ * so only calls issued by this fixture can advance the exercise. */
+export async function mockCodex(socketPath: string) {
+  const requests: Seen[] = [];
+  const results: Result[] = [];
+  const calls = new Map<string, string>();
+  let searchId: string | undefined;
+  let discovered: Offered[] | undefined;
+  let verify = false;
+
+  function answer(tools: Map<string, Tool>, search: boolean): Reply {
+    if (search && !searchId) {
+      searchId = `search_${randomUUID()}`;
+      return { type: "tool_search_call", execution: "client", call_id: searchId, arguments: { query: "pragma" } };
+    }
+    if (searchId && !discovered) return "Missing Pragma search result.";
+    if (verify && results.some((r) => r.name === READ)) return "Confirmed.";
+    if (results.some((r) => r.name === EDIT)) return "Ready for review.";
+    const name = results.length ? EDIT : READ;
+    const tool = tools.get(name);
+    if (!tool) return "Missing Pragma tool.";
+    const call_id = `call_${randomUUID()}`;
+    calls.set(call_id, name);
+    const input = { path: "Draft.md", ...(name === EDIT && { newContent: "Mira" }) };
+    return { type: "function_call", ...tool, call_id, arguments: JSON.stringify(input) };
+  }
+
+  const server = createServer(async (req, res) => {
+    if (req.method !== "POST" || req.url !== "/v1/responses") return res.writeHead(404).end();
+    if (req.headers.authorization !== "Bearer pragma-test") return res.writeHead(401).end();
+    try {
+      let raw = "";
+      req.setEncoding("utf8");
+      for await (const chunk of req) raw += chunk;
+      const { model, stream, tools = [], input }: Prompt = JSON.parse(raw);
+      if (!stream) return res.writeHead(400).end();
+      for (const item of input) {
+        if ("role" in item && item.role === "user" && /\bVERIFY_AGAIN\b/.test(JSON.stringify(item.content))) {
+          verify = true;
+        }
+        if (item.type === "tool_search_output" && searchId && item.call_id === searchId) discovered ??= item.tools;
+        if (item.type !== "function_call_output") continue;
+        const { call_id, output } = item;
+        const name = calls.get(call_id);
+        if (!name) continue;
+        calls.delete(call_id);
+        results.push({ name, call_id, output: typeof output === "string" ? output : JSON.stringify(output) });
+      }
+      const offered = new Map<string, Tool>();
+      const names: string[] = [];
+      for (const tool of [...tools, ...(discovered ?? [])]) {
+        if (tool.type === "namespace" && tool.name) {
+          for (const { name } of tool.tools ?? []) {
+            const qualified = `${tool.name.replace(/__$/, "")}__${name}`;
+            offered.set(qualified, { name, namespace: tool.name });
+            names.push(qualified);
+          }
+        } else {
+          names.push(tool.name ?? tool.type);
+          if (tool.type === "function" && tool.name) offered.set(tool.name, { name: tool.name });
+        }
+      }
+      const search = tools.some((tool) => tool.type === "tool_search");
+      const reply = answer(offered, search);
+      requests.push({ model, tools: names, reply });
+      respond(res, model, reply);
+    } catch {
+      res.writeHead(400).end("Invalid fixture request");
+    }
+  });
+  server.listen(socketPath);
+  await once(server, "listening");
+  chmodSync(socketPath, 0o600);
+  return {
+    requests,
+    results,
+    async close() {
+      if (!server.listening) return;
+      const closed = once(server, "close");
+      server.close();
+      server.closeAllConnections();
+      await closed;
+    },
+  };
+}

@@ -560,11 +560,15 @@ export function createSandboxStore(
   return {
     locked,
     withAgentTurn,
-    agentHome(chat: string) {
+    agentHome(chat: string, cli: "claude" | "codex") {
       lockedRecords();
       check(isChatId(chat), "invalid", "Invalid thread ID");
       return storage(() => {
-        const folder = path.join(normalizedHost(globalChatSessionsDir(spaceId)), chat, ".claude-home");
+        const folder = path.join(
+          normalizedHost(globalChatSessionsDir(spaceId)),
+          chat,
+          cli === "codex" ? ".codex-home" : ".claude-home",
+        );
         check(contains(host, folder), "storage", "The thread storage moved");
         assertLocation(folder);
         return directory(folder, true);

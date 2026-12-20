@@ -9,7 +9,7 @@ import { createProductionServer } from "../../src/server/productionServer.ts";
 import type { ClaudeCodeHost } from "../../src/server/routes/shared.ts";
 import { createSpaceApiRoutes, type SpaceApp, spaceRoutes } from "../../src/server/routes.ts";
 import { createServedSpace } from "../../src/server/servedSpace.ts";
-import { runClaudeTurn } from "../../src/server/workArea/claudeTurn.ts";
+import { runAcpTurn } from "../../src/server/workArea/acpTurn.ts";
 import { isolateConfig, tempDir, tempSpace } from "../support/isolation.ts";
 
 const chat = "a".repeat(32);
@@ -166,6 +166,7 @@ describe("Claude Code editor routes", () => {
     const builtin = vi.spyOn(assistant, "runChat");
     for (const extra of [
       { agent: "unknown" },
+      { agent: "codex" },
       { agent: null },
       { chat: "wrong" },
       { mode: undefined },
@@ -208,7 +209,7 @@ describe("Claude Code editor routes", () => {
     const cwd = tempDir();
     const claudeCode = host();
     claudeCode.run.mockImplementation((root, sandbox, input, signal) =>
-      runClaudeTurn(
+      runAcpTurn(
         root,
         sandbox,
         {
@@ -221,6 +222,7 @@ describe("Claude Code editor routes", () => {
         },
         input,
         signal,
+        "claude-code",
       ),
     );
     const app = createSpaceApiRoutes(root, undefined, { ...local, claudeCode });

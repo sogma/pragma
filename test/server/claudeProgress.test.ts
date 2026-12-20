@@ -6,8 +6,8 @@ import { chatStore } from "../../src/server/chatStore.ts";
 import { registeredSpaceId } from "../../src/server/chats.ts";
 import type { ClaudeCodeHost } from "../../src/server/routes/shared.ts";
 import { createSpaceApiRoutes, type SpaceApp } from "../../src/server/routes.ts";
-import { claudeTurns, startClaudeActivity } from "../../src/server/workArea/claudeProgress.ts";
-import { runClaudeTurn } from "../../src/server/workArea/claudeTurn.ts";
+import { acpTurns, startAcpActivity } from "../../src/server/workArea/acpProgress.ts";
+import { runAcpTurn } from "../../src/server/workArea/acpTurn.ts";
 import { isolateConfig, tempDir, tempSpace } from "../support/isolation.ts";
 
 const chat = "a".repeat(32);
@@ -30,7 +30,7 @@ function fixture(mode: string) {
   const claudeCode: ClaudeCodeHost = {
     available,
     run(root, host, input, signal) {
-      return runClaudeTurn(
+      return runAcpTurn(
         root,
         host,
         async () => {
@@ -46,6 +46,7 @@ function fixture(mode: string) {
         },
         input,
         signal,
+        "claude-code",
       );
     },
   };
@@ -156,17 +157,17 @@ describe("local Claude activity in space changes", () => {
 
   it("keeps snapshots independent across root, space, sandbox and repeated receipts", () => {
     const view = { spaceId: "space", sandboxId: "default" };
-    const activity = startClaudeActivity("root", view, chat, new AbortController().signal);
+    const activity = startAcpActivity("root", view, chat, new AbortController().signal);
     try {
       const receipt = { operationId: "op", version: 1, paths: ["Draft.md"] };
-      const captured = claudeTurns("root", view);
+      const captured = acpTurns("root", view);
       activity.working();
       for (const callId of ["one", "two"]) activity.tool({ kind: "staged", receipt, callId });
       expect(captured).toEqual([initial]);
-      expect(claudeTurns("other", view)).toEqual([]);
-      expect(claudeTurns("root", { ...view, spaceId: "other" })).toEqual([]);
-      expect(claudeTurns("root", { ...view, sandboxId: "other" })).toEqual([]);
-      expect(claudeTurns("root", view)).toEqual([{ ...initial, phase: "working", staged: 1 }]);
+      expect(acpTurns("other", view)).toEqual([]);
+      expect(acpTurns("root", { ...view, spaceId: "other" })).toEqual([]);
+      expect(acpTurns("root", { ...view, sandboxId: "other" })).toEqual([]);
+      expect(acpTurns("root", view)).toEqual([{ ...initial, phase: "working", staged: 1 }]);
     } finally {
       activity.finish();
     }

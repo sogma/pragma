@@ -4,6 +4,7 @@ import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 
 const mode = process.argv[2];
+const codex = mode.startsWith("codex");
 const sessionId = "agent-session";
 let promptId: number | undefined;
 let loaded = false;
@@ -35,6 +36,29 @@ async function tool(name: string, args: Record<string, string>) {
 
 const stage = (path: string) => tool("propose_create_document", { path, content: "draft" });
 
+function announce(toolCallId: string, session = sessionId) {
+  const update = {
+    sessionUpdate: "tool_call",
+    toolCallId,
+    title: "pragma: read_space_file",
+    kind: "execute",
+    status: "in_progress",
+    rawInput: { server: "pragma", tool: "read_space_file", arguments: { path: "Draft.md" } },
+    _meta: { is_mcp_tool_call: true },
+  };
+  send({ method: "session/update", params: { sessionId: session, update } });
+}
+
+function permission(id: string, toolCallId: string, session = sessionId) {
+  const params = {
+    sessionId: session,
+    toolCall: { toolCallId, kind: "execute", status: "pending" },
+    options: [{ optionId: "allow_once", name: "Allow", kind: "allow_once" }],
+    _meta: { is_mcp_tool_approval: true },
+  };
+  send({ id, method: "session/request_permission", params });
+}
+
 for await (const line of createInterface({ input: process.stdin })) {
   const { id, method, params, result } = JSON.parse(line);
   appendFileSync("events", `${method ?? id}\n`);
@@ -50,6 +74,7 @@ for await (const line of createInterface({ input: process.stdin })) {
           loadSession: mode !== "noLoad",
           mcpCapabilities: { http: mode !== "noHttp" },
           auth: mode === "noStatus" ? undefined : { status: {} },
+          sessionCapabilities: codex && mode !== "codexNoTitle" ? { title: {} } : undefined,
         },
       },
     });
@@ -57,6 +82,20 @@ for await (const line of createInterface({ input: process.stdin })) {
     assert.equal(params.cwd, process.argv[3]);
     assert.equal(params.mcpServers.length, 1);
     server = params.mcpServers[0];
+    if (codex) {
+      assert.equal(params._meta, undefined);
+      loaded = method === "session/load";
+      if (loaded) {
+        assert.equal(params.sessionId, sessionId);
+        announce("replayed");
+        update("replay");
+      }
+      const unsafe = mode === "codexUnsafe" || (mode === "codexChanged" && loaded);
+      const currentModeId = unsafe ? "workspace-write" : "read-only";
+      const modes = { currentModeId, availableModes: [{ id: currentModeId, name: currentModeId }] };
+      send({ id, result: { ...(!loaded && { sessionId }), modes } });
+      continue;
+    }
     const options = params._meta.claudeCode.options;
     assert.deepEqual(options.tools, []);
     assert.deepEqual(options.settingSources, []);
@@ -81,6 +120,10 @@ for await (const line of createInterface({ input: process.stdin })) {
       assert.equal(await stage("Replay.md"), false);
       send({ id, result: {} });
     }
+  } else if (method === "session/set_title") {
+    assert(codex && !loaded);
+    assert.deepEqual(params, { sessionId, title: "Pragma" });
+    send({ id, result: { title: params.title } });
   } else if (method === "auth/status") {
     assert.deepEqual(params, {});
     const state = ["unknown", "unauthenticated"].includes(mode) ? mode : "authenticated";
@@ -112,6 +155,16 @@ for await (const line of createInterface({ input: process.stdin })) {
       while (!existsSync("reply")) await delay(10);
     }
     update(text);
+    if (codex) {
+      if (loaded) permission("denyReplay", "replayed");
+      announce("other", "another-session");
+      permission("denyOther", "other");
+      announce("wrong-session");
+      permission("denySession", "wrong-session", "another-session");
+      announce("actual");
+      permission("allow", "actual");
+      continue;
+    }
     if (mode === "stall" || mode === "cancel") continue;
     if (mode === "exit") {
       await stage("Draft.md");
@@ -131,6 +184,11 @@ for await (const line of createInterface({ input: process.stdin })) {
     }
     if (mode === "normal") assert.equal(await stage(`${text}.md`), true);
     send({ id, result: { stopReason: "end_turn" } });
+  } else if (codex && id === "allow") {
+    assert.deepEqual(result, { outcome: { outcome: "selected", optionId: "allow_once" } });
+    send({ id: promptId, result: { stopReason: "end_turn" } });
+  } else if (codex && id.startsWith("deny")) {
+    assert.deepEqual(result, { outcome: { outcome: "cancelled" } });
   } else if (id === "permission") {
     assert.deepEqual(result, { outcome: { outcome: "cancelled" } });
     send({ id: promptId, result: { stopReason: "end_turn" } });

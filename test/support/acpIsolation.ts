@@ -8,8 +8,8 @@ const net = readlinkSync("/proc/self/ns/net");
 
 // Isolate the host too. A transport mistake in the real launcher must
 // never give this exercise a route to a provider.
-function exercise(prefix: string) {
-  const base = mkdtempSync(join(tmpdir(), "pragma-claude-"));
+function exercise(prefix: string, cli: "claude" | "codex") {
+  const base = mkdtempSync(join(tmpdir(), "pragma-acp-"));
   try {
     mkdirSync(join(base, "space"));
     mkdirSync(join(base, "home"));
@@ -43,7 +43,7 @@ function exercise(prefix: string) {
             PATH: process.env.PATH,
             HOME: join(base, "home"),
             PRAGMA_CONFIG_DIR: join(base, "config"),
-            ANTHROPIC_API_KEY: "host-only-test-key",
+            [cli === "claude" ? "ANTHROPIC_API_KEY" : "OPENAI_API_KEY"]: "host-only-test-key",
           },
         },
       );
@@ -53,13 +53,18 @@ function exercise(prefix: string) {
   }
 }
 
-export async function isolatedClaudeTest(run: (space: string, start: boolean, prefix: string) => Promise<void>) {
+export async function isolatedAcpTest(
+  cli: "claude" | "codex",
+  run: (space: string, start: boolean, prefix: string, sockets: string) => Promise<void>,
+) {
   const [, , prefix, phase, base, parentNet] = process.argv;
-  assert(prefix, "Pass a dedicated npm prefix containing @agentclientprotocol/claude-agent-acp.");
-  if (!phase) return exercise(prefix);
+  assert(prefix, `Pass a dedicated npm prefix containing the ${cli} ACP adapter.`);
+  if (!phase) return exercise(prefix, cli);
   assert(phase === "stage" || phase === "resume");
   assert.notEqual(net, parentNet);
   assert.deepEqual(Object.keys(networkInterfaces()), ["lo"]);
   assert.equal(process.env.PRAGMA_CONFIG_DIR, join(base, "config"));
-  await run(join(base, "space"), phase === "stage", prefix);
+  const sockets = join(base, phase);
+  mkdirSync(sockets, { mode: 0o700 });
+  await run(join(base, "space"), phase === "stage", prefix, sockets);
 }

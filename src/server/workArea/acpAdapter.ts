@@ -9,10 +9,14 @@ import {
   PROTOCOL_VERSION,
   RequestError,
 } from "@agentclientprotocol/sdk";
+import type { ChatRequestBody } from "../../protocol/api.ts";
 import { pragmaVersion } from "../version.ts";
+import type { AcpActivity } from "./acpProgress.ts";
 import { type AgentAdapter, type AgentOutcome, type AgentRequest, agentInputs } from "./agentHost.ts";
-import type { ClaudeActivity } from "./claudeProgress.ts";
+import { createCodexPermissions } from "./codexPermissions.ts";
 import { openPrivateMcp } from "./privateMcp.ts";
+
+export type AcpAgent = NonNullable<ChatRequestBody["agent"]> | "codex";
 
 /** Only the host supplies the isolated launcher. The child sees its own
  * working directory. Neither a different cwd nor an ACP permission response
@@ -26,9 +30,8 @@ export interface AcpLaunch {
   scope?: string;
   timeoutMs?: number;
   mcpSocket?: string;
-  subscription?: true;
   bindFd?: number;
-  activity?: Pick<ClaudeActivity, "working" | "stopping" | "tool">;
+  activity?: Pick<AcpActivity, "working" | "stopping" | "tool">;
   prompting?(active: boolean): void;
 }
 
@@ -64,13 +67,18 @@ function claudeOptions(writable: boolean) {
 
 // Reconnect with a fresh process and credential. Loading a session can
 // replay messages, so only the active prompt can emit text or run a tool.
-export function createClaudeAcpAdapter(launch: AcpLaunch, remember?: (id: string) => Promise<void>): AgentAdapter {
+export function createAcpAdapter(
+  kind: AcpAgent,
+  launch: AcpLaunch,
+  remember?: (id: string) => Promise<void>,
+): AgentAdapter {
   if (![launch.executable, launch.cwd, launch.sessionCwd].every(isAbsolute))
     throw new Error("ACP requires absolute launcher and working paths.");
-  return { run: (turn) => run(launch, turn, remember) };
+  return { run: (turn) => run(kind, launch, turn, remember) };
 }
 
 async function run(
+  kind: AcpAgent,
   launch: AcpLaunch,
   turn: AgentRequest,
   remember?: (id: string) => Promise<void>,
@@ -110,11 +118,17 @@ async function run(
       child.kill("SIGKILL");
       return failed("The agent connection failed.");
     }
+    const permissions = kind === "codex" ? createCodexPermissions(turn.writable) : undefined;
+    const live = (id: string) => prompting && id === sessionId && !signal.aborted;
     const app = new ClientApp()
-      .onRequest("session/request_permission", () => ({ outcome: { outcome: "cancelled" } }))
+      .onRequest("session/request_permission", ({ params }) => {
+        if (permissions && live(params.sessionId)) return permissions.request(params);
+        return { outcome: { outcome: "cancelled" } };
+      })
       .onNotification("session/update", ({ params }) => {
-        if (!prompting || params.sessionId !== sessionId || signal.aborted) return;
+        if (!live(params.sessionId)) return;
         const { update } = params;
+        permissions?.observe(update);
         if (update.sessionUpdate === "agent_message_chunk" && update.content.type === "text")
           turn.progress(update.content.text);
       });
@@ -153,34 +167,40 @@ async function run(
       });
       if (init.protocolVersion !== PROTOCOL_VERSION || !init.agentCapabilities?.mcpCapabilities?.http)
         return failed("The agent requires ACP v1 and HTTP MCP support.");
-      if (launch.subscription && !init.agentCapabilities.auth?.status)
+      if (kind === "claude-subscription" && !init.agentCapabilities.auth?.status)
         return failed("The agent cannot confirm a Claude subscription.");
+      if (kind === "codex" && !init.agentCapabilities.sessionCapabilities?.title)
+        return failed("The agent cannot disable automatic titles.");
       const setup: NewSessionRequest = {
         cwd: launch.sessionCwd,
         mcpServers: [tools.server],
-        _meta: claudeOptions(turn.writable),
+        ...(kind !== "codex" && { _meta: claudeOptions(turn.writable) }),
       };
-      let opened: string;
-      if (sessionId !== undefined) {
-        if (!init.agentCapabilities.loadSession) return failed("The agent cannot reload this session.");
-        loading = true;
-        await agent.request("session/load", { ...setup, sessionId });
-        loading = false;
-        opened = sessionId;
-      } else {
-        const created = await agent.request("session/new", setup);
-        if (!created.sessionId) return failed("The agent returned no session.");
-        opened = created.sessionId;
-      }
-      if (launch.subscription) {
-        signal.throwIfAborted();
+      if (sessionId !== undefined && !init.agentCapabilities.loadSession)
+        return failed("The agent cannot reload this session.");
+      loading = sessionId !== undefined;
+      const opened =
+        sessionId === undefined
+          ? await agent.request("session/new", setup)
+          : await agent.request("session/load", { ...setup, sessionId });
+      loading = false;
+      signal.throwIfAborted();
+      if (kind === "codex" && opened.modes?.currentModeId !== "read-only")
+        return failed("Codex must run in read-only mode.");
+      if (kind === "claude-subscription") {
         if (!hasSubscription(await agent.request("auth/status", {})))
           return failed("The agent did not confirm an active Claude subscription.");
       }
       if (sessionId === undefined) {
+        if (!("sessionId" in opened) || typeof opened.sessionId !== "string" || !opened.sessionId)
+          return failed("The agent returned no session.");
+        // Pragma titles the thread. Letting Codex infer one would start an
+        // extra model request outside the user's prompt.
+        if (kind === "codex")
+          await agent.request("session/set_title", { sessionId: opened.sessionId, title: "Pragma" });
         signal.throwIfAborted();
-        await remember?.(opened);
-        sessionId = opened;
+        await remember?.(opened.sessionId);
+        sessionId = opened.sessionId;
       }
       signal.throwIfAborted();
       prompting = true;

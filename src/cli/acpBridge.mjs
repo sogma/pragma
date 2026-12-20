@@ -4,8 +4,8 @@ import { once } from "node:events";
 import { connect, createServer } from "node:net";
 
 for (const [name, port] of [
-  ["messages", new URL(process.env.HTTPS_PROXY ?? process.env.ANTHROPIC_BASE_URL).port],
-  ["mcp", process.env.PRAGMA_MCP_PORT],
+  ["messages", process.env.PRAGMA_MODEL_PORT],
+  ["mcp", process.env.PRIVATE_MCP_PORT],
 ]) {
   const listener = createServer((client) => {
     const host = connect(`/run/pragma/${name}.sock`);

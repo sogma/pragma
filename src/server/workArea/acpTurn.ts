@@ -2,10 +2,10 @@ import { randomUUID } from "node:crypto";
 import { type ChatRequestBody, isChatId } from "../../protocol/api.ts";
 import { chatStore } from "../chatStore.ts";
 import { registeredSpaceId, requireChatView, runChatTurn } from "../chats.ts";
-import { type AcpLaunch, createClaudeAcpAdapter } from "./acpAdapter.ts";
+import { type AcpAgent, type AcpLaunch, createAcpAdapter } from "./acpAdapter.ts";
+import { type AcpActivity, startAcpActivity } from "./acpProgress.ts";
 import { createAgentHost } from "./agentHost.ts";
 import { boundChat, openChatSandbox } from "./chatSandbox.ts";
-import { type ClaudeActivity, startClaudeActivity } from "./claudeProgress.ts";
 import type { EditorSandbox } from "./editorSandbox.ts";
 import { withSandboxRecords } from "./sandboxStore.ts";
 import { check } from "./spaceSnapshot.ts";
@@ -13,13 +13,13 @@ import { check } from "./spaceSnapshot.ts";
 /** The host owns the launch and binds a session before sending the first
  * prompt. Losing the connection must never start another conversation
  * implicitly or send a second copy of the user's message. */
-export async function runClaudeTurn(
+export async function runAcpTurn(
   root: string,
   host: EditorSandbox,
   launch: AcpLaunch | (() => Promise<AcpLaunch>),
   { chat, scope, message, mode }: Pick<ChatRequestBody, "chat" | "scope" | "message" | "mode">,
   signal: AbortSignal,
-  agent: NonNullable<ChatRequestBody["agent"]> = "claude-code",
+  agent: AcpAgent,
 ) {
   check(isChatId(chat) && registeredSpaceId(root) === host.spaceId, "invalid", "No such thread or space.");
   signal.throwIfAborted();
@@ -37,25 +37,21 @@ export async function runClaudeTurn(
   };
   return host.withAgentTurn(chat, async () => {
     signal.throwIfAborted();
-    let activity: ClaudeActivity | undefined;
+    let activity: AcpActivity | undefined;
     try {
       return await runChatTurn(
         root,
         { chat, scope, message },
         async (log) => {
-          activity = startClaudeActivity(root, host, chat, signal);
+          activity = startAcpActivity(root, host, chat, signal);
           const active = await openChatSandbox(root, host, chat);
           const ready = typeof launch === "function" ? await launch() : launch;
-          const subscription = agent === "claude-subscription" ? true : undefined;
-          const adapter = createClaudeAcpAdapter(
-            { ...ready, subscription, scope: log.scope, activity },
-            async (sessionId) => {
-              await withSandboxRecords(spaceId, async () => {
-                check(!(await session()), "conflict", "This thread already has a session.");
-                await chatStore().append(spaceId, chat, [{ type: "agentSession", at: Date.now(), sessionId }]);
-              });
-            },
-          );
+          const adapter = createAcpAdapter(agent, { ...ready, scope: log.scope, activity }, async (sessionId) => {
+            await withSandboxRecords(spaceId, async () => {
+              check(!(await session()), "conflict", "This thread already has a session.");
+              await chatStore().append(spaceId, chat, [{ type: "agentSession", at: Date.now(), sessionId }]);
+            });
+          });
           const runner = createAgentHost(active.backend, active.thread, adapter, await session());
           let reply = "";
           const outcome = await runner.prompt({
