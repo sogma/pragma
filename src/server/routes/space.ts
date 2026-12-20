@@ -177,7 +177,7 @@ async function fileRevisions(
 
 export function mountSpaceRoutes(
   app: Hono,
-  { spaceRoot, spaceSwitcher, ownMachine, thumbnails, waveforms, changes, editorSandbox }: RouteContext,
+  { spaceRoot, spaceSwitcher, ownMachine, thumbnails, waveforms, changes, editorSandbox, claudeCode }: RouteContext,
 ): void {
   // A target serving other devices serves one space (docs/architecture.md's
   // Runtime and hosting section), so the rest of the registry is unknown to
@@ -477,6 +477,7 @@ export function mountSpaceRoutes(
       space: view?.stamp(version) ?? version,
       sandbox: view?.sandbox,
       reviews: view?.reviews(),
+      claudeCode: editorSandbox && claudeCode?.available(spaceRoot, editorSandbox) ? true : undefined,
     };
     const id = c.req.query("library");
     if (id !== undefined) {

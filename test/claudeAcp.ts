@@ -1,38 +1,77 @@
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { createClaudeCodeHost } from "../src/cli/claudeCode.ts";
 import { loadGlobalConfig, rememberSpace, saveGlobalConfig } from "../src/config/loadConfig.ts";
 import { chatStore } from "../src/server/chatStore.ts";
 import { createSpaceApiRoutes } from "../src/server/routes.ts";
-import { runClaudeTurn } from "../src/server/workArea/claudeTurn.ts";
 import { createEditorSandbox } from "../src/server/workArea/editorSandbox.ts";
 import { isolatedClaudeTest } from "./support/claudeIsolation.ts";
 import { mockAnthropic } from "./support/claudeModel.ts";
 
 const chat = "a".repeat(32);
 const file = "Draft.md";
-await isolatedClaudeTest(async (root, start, launch) => {
+await isolatedClaudeTest(async (root, start, prefix) => {
   const disk = join(root, file);
   if (start) {
-    saveGlobalConfig(rememberSpace(loadGlobalConfig(), root));
+    saveGlobalConfig(
+      rememberSpace({ ...loadGlobalConfig(), modelProviders: [{ id: "test", kind: "anthropic" }] }, root),
+    );
     writeFileSync(disk, "Mara");
   }
   const host = createEditorSandbox(root);
   assert(host);
   const model = await mockAnthropic();
   try {
-    const { reply } = await runClaudeTurn(
-      root,
-      host,
-      launch(model.url),
-      {
-        chat,
-        scope: "",
-        message: start ? "Replace Mara with Mira in Draft.md through the Pragma tools." : "VERIFY_AGAIN",
-        mode: start ? "suggesting" : "viewing",
-      },
-      new AbortController().signal,
+    let probes = 0;
+    const send: typeof fetch = async (url, init) => {
+      const endpoint = new URL(String(url));
+      assert.equal(endpoint.origin, "https://api.anthropic.com");
+      assert.equal(init?.redirect, "error");
+      assert.equal(new Headers(init.headers).get("x-api-key"), "host-only-test-key");
+      if (init.method === "GET") {
+        assert.equal(endpoint.pathname + endpoint.search, "/v1/models?limit=1");
+        probes++;
+        return Response.json({ data: [] });
+      }
+      assert.equal(init.method, "POST");
+      assert.equal(String(init.body).includes("host-only-test-key"), false);
+      return fetch(model.url + endpoint.pathname, init);
+    };
+    const config = loadGlobalConfig();
+    saveGlobalConfig({
+      ...config,
+      modelProviders: [{ id: "test", kind: "anthropic", baseURL: "https://elsewhere.invalid" }],
+    });
+    await assert.rejects(createClaudeCodeHost(root, prefix, "test", send), /direct Anthropic/);
+    assert.equal(probes, 0);
+    saveGlobalConfig(config);
+    const claudeCode = await createClaudeCodeHost(root, prefix, "test", send);
+    assert.equal(probes, 1);
+    assert.equal(claudeCode.available(root, host), true);
+    assert.equal(claudeCode.available(join(root, "other"), host), false);
+    saveGlobalConfig({ ...config, modelProviders: [] });
+    assert.equal(claudeCode.available(root, host), false);
+    saveGlobalConfig(config);
+    const app = createSpaceApiRoutes(root, undefined, { editorSandbox: true, ownMachine: true, claudeCode });
+    const headers = { "content-type": "application/json" };
+    const turn = (message: string) =>
+      app.request("/api/chat", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          agent: "claude-code",
+          chat,
+          scope: "",
+          message,
+          mode: start ? "suggesting" : "viewing",
+        }),
+      });
+    const response = await turn(
+      start ? "Replace Mara with Mira in Draft.md through the Pragma tools." : "VERIFY_AGAIN",
     );
+    assert.equal(response.status, 200);
+    const { reply } = await response.json();
     assert.equal(reply, start ? "Ready for review." : "Confirmed.");
     const expected = ["list_space_files", "read_space_file"];
     if (start) expected.push("propose_create_document", "propose_edit_file");
@@ -54,8 +93,6 @@ await isolatedClaudeTest(async (root, start, launch) => {
       },
     ]);
     assert.equal(readFileSync(disk, "utf8"), "Mara");
-    const app = createSpaceApiRoutes(root, undefined, { editorSandbox: true, ownMachine: true });
-    const headers = { "content-type": "application/json" };
     if (start) {
       const response = await app.request(`/api/file?path=${file}`);
       const { revision } = await response.json();
@@ -69,16 +106,11 @@ await isolatedClaudeTest(async (root, start, launch) => {
       console.log("Claude Code staged an edit and the editor saved a manual revision.");
     } else {
       const received = model.requests.length;
-      await assert.rejects(
-        runClaudeTurn(
-          root,
-          host,
-          launch(model.url, true),
-          { chat, scope: "", message: "Do not replay." },
-          new AbortController().signal,
-        ),
-        /reload/,
-      );
+      const home = await host.agentHome(chat);
+      renameSync(home, `${home}.offline`);
+      const missing = await turn("Do not replay.");
+      assert.equal(missing.status, 409);
+      assert.match(await missing.text(), /reload/);
       assert.equal(model.requests.length, received);
       assert.deepEqual(await host.review(chat), review);
       console.log("A missing Claude session stopped before the prompt and preserved the review.");

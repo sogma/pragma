@@ -17,7 +17,7 @@ const agent = "claude-code";
 export async function runClaudeTurn(
   root: string,
   host: EditorSandbox,
-  launch: AcpLaunch,
+  launch: AcpLaunch | (() => Promise<AcpLaunch>),
   { chat, scope, message, mode }: Pick<ChatRequestBody, "chat" | "scope" | "message" | "mode">,
   signal: AbortSignal,
 ) {
@@ -35,35 +35,39 @@ export async function runClaudeTurn(
     );
     return saved[0]?.sessionId;
   };
-  return runChatTurn(
-    root,
-    { chat, scope, message },
-    async () => {
-      const active = await openChatSandbox(root, host, chat);
-      const adapter = createClaudeAcpAdapter(launch, async (sessionId) => {
-        await withSandboxRecords(spaceId, async () => {
-          check(!(await session()), "conflict", "This thread already has a session.");
-          await chatStore().append(spaceId, chat, [{ type: "agentSession", at: Date.now(), sessionId }]);
+  return host.withAgentTurn(chat, () => {
+    signal.throwIfAborted();
+    return runChatTurn(
+      root,
+      { chat, scope, message },
+      async (log) => {
+        const active = await openChatSandbox(root, host, chat);
+        const ready = typeof launch === "function" ? await launch() : launch;
+        const adapter = createClaudeAcpAdapter({ ...ready, scope: log.scope }, async (sessionId) => {
+          await withSandboxRecords(spaceId, async () => {
+            check(!(await session()), "conflict", "This thread already has a session.");
+            await chatStore().append(spaceId, chat, [{ type: "agentSession", at: Date.now(), sessionId }]);
+          });
         });
-      });
-      const runner = createAgentHost(active.backend, active.thread, adapter, await session());
-      let reply = "";
-      const outcome = await runner.prompt({
-        turnId: randomUUID(),
-        prompt: message,
-        signal,
-        grants() {
-          const current = active.grants();
-          return current && mode === "viewing" ? { read: current.read } : current;
-        },
-        progress(text) {
-          reply += text;
-        },
-      });
-      check(outcome.status !== "cancelled", "closed", "The agent turn was cancelled.");
-      check(outcome.status === "completed", "unavailable", outcome.reason ?? "The agent could not finish the turn.");
-      return { reply };
-    },
-    { title: async () => undefined, sandboxId, agent },
-  );
+        const runner = createAgentHost(active.backend, active.thread, adapter, await session());
+        let reply = "";
+        const outcome = await runner.prompt({
+          turnId: randomUUID(),
+          prompt: message,
+          signal,
+          grants() {
+            const current = active.grants();
+            return current && mode === "viewing" ? { read: current.read } : current;
+          },
+          progress(text) {
+            reply += text;
+          },
+        });
+        check(outcome.status !== "cancelled", "closed", "The agent turn was cancelled.");
+        check(outcome.status === "completed", "conflict", outcome.reason ?? "The agent could not finish the turn.");
+        return { reply };
+      },
+      { title: async () => undefined, sandboxId, agent },
+    );
+  });
 }

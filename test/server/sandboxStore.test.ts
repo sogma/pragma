@@ -6,15 +6,18 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
+  renameSync,
   symlinkSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
 import { assert, describe, expect, it } from "vitest";
-import { globalSpaceStorageDir } from "../../src/config/loadConfig.ts";
+import { globalChatSessionsDir, globalSpaceStorageDir } from "../../src/config/loadConfig.ts";
 import type { ByteSource } from "../../src/server/workArea/byteSource.ts";
 import {
+  assertAgentRuntime,
   assertSandboxId,
   assertSandboxPath,
   createSandboxStore,
@@ -36,6 +39,48 @@ const bytes = new Uint8Array([0, 255, 32, 97]);
 const idle = async () => undefined;
 
 describe("sandbox storage", () => {
+  it("rejects agent mounts that expose kept folders, host storage or a replaced install", () => {
+    const config = realpathSync.native(isolateConfig());
+    const space = realpathSync.native(tempDir());
+    const modules = path.join(realpathSync.native(tempDir()), "node_modules");
+    mkdirSync(modules);
+    const runtime = [modules];
+    assertAgentRuntime(runtime, [space, path.join(space, "disconnected")]);
+    expect(() => assertAgentRuntime([config], [space])).toThrow("outside");
+    expect(() => assertAgentRuntime([path.dirname(config)], [space])).toThrow("outside");
+    expect(() => assertAgentRuntime(runtime, [space, path.dirname(modules)])).toThrow("outside");
+    expect(() => assertAgentRuntime(runtime, [space, path.join(modules, "library")])).toThrow("outside");
+    renameSync(modules, `${modules}-old`);
+    symlinkSync(space, modules, "junction");
+    expect(() => assertAgentRuntime(runtime, [space])).toThrow("moved");
+  });
+
+  it("keeps each agent home private to one thread outside the space and library roots", async () => {
+    isolateConfig();
+    const space = tempDir();
+    const id = "spc_1234abcd";
+    const chat = "a".repeat(32);
+    const other = "b".repeat(32);
+    const libraries: string[] = [];
+    const store = createSandboxStore(id, space, undefined, libraries);
+    const home = (thread: string) => store.locked(async () => store.agentHome(thread));
+    await expect(home("../escape")).rejects.toMatchObject({ code: "invalid" });
+    const location = await home(chat);
+    writeFileSync(path.join(location, "session"), "private");
+    expect(await home(chat)).toBe(location);
+    expect(readdirSync(await home(other))).toEqual([]);
+    expect(readdirSync(space)).toEqual([]);
+    for (const library of [path.dirname(location), path.join(location, "missing")]) {
+      libraries[0] = library;
+      await expect(home(chat)).rejects.toMatchObject({ code: "storage" });
+    }
+    libraries.length = 0;
+    const redirected = "c".repeat(32);
+    symlinkSync(space, path.join(globalChatSessionsDir(id), redirected), "junction");
+    await expect(home(redirected)).rejects.toMatchObject({ code: "storage" });
+    expect(readdirSync(space)).toEqual([]);
+  });
+
   it("uses the registered host directory and leaves the kept space alone", async () => {
     isolateConfig();
     const space = tempDir();

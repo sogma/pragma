@@ -227,6 +227,7 @@ export function wireComposerAttachments(
   showing: () => string,
   open: AttachmentOpen,
   anchor?: () => SuggestionAnchor,
+  enabled: () => boolean = () => true,
 ): ComposerAttachments {
   const held: Held[] = [];
   let nextId = 0;
@@ -307,6 +308,7 @@ export function wireComposerAttachments(
   attachMentionSuggestions(
     input,
     (): MentionOffer[] => {
+      if (!enabled()) return [];
       const byId = mentionsById();
       return held.flatMap((thing) => {
         const image = byId.get(thing.id);
@@ -438,6 +440,7 @@ export function wireComposerAttachments(
     if (!takes(event)) return;
     // Kept from the prompt too, which would take a path as text.
     event.preventDefault();
+    if (!enabled()) return say("Claude Code accepts text only.");
     say("");
     const files = desktopFiles(event);
     if (files.length > 0) return addFiles(files);
@@ -466,6 +469,7 @@ export function wireComposerAttachments(
     const files = Array.from(event.clipboardData?.files ?? []);
     if (files.length === 0 || event.clipboardData?.types.includes("text/plain")) return;
     event.preventDefault();
+    if (!enabled()) return say("Claude Code accepts text only.");
     say("");
     addFiles(files.map((file) => (file.name ? file : new File([file], pastedName(file), { type: file.type }))));
   });

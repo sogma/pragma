@@ -30,6 +30,22 @@ afterEach(() => {
 });
 
 describe("following the space", () => {
+  it("updates Claude Code availability independently of the tree stamp", async () => {
+    const { claudeCode, followSpace } = changes();
+    const update = vi.fn();
+    claudeCode.subscribe(update);
+    const stop = followSpace(vi.fn());
+    await tick(0);
+    answer.claudeCode = true;
+    await tick();
+    fetch.mockRejectedValueOnce(new Error("offline"));
+    await tick();
+    expect(claudeCode.get()).toBe(true);
+    delete answer.claudeCode;
+    await tick();
+    expect(update.mock.calls).toEqual([[false], [true], [false]]);
+    stop();
+  });
   it("follows pending paths and recoveries without a tree change, retaining the last review while offline", async () => {
     const { reviews, followSpace } = changes();
     const changed = vi.fn();

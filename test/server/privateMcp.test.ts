@@ -71,15 +71,18 @@ describe.each(workAreas)("private MCP on $storage", ({ create }) => {
     let allowed = true;
     const host = createAgentHost(backend, thread, {
       async run({ invoke, signal }) {
-        const connection = await open(invoke, true, signal);
+        const connection = await openPrivateMcp({ invoke, signal, scope: "Notes" }, true);
+        onTestFinished(connection.close);
         const client = await connect(connection);
         const listing = await client.listTools();
+        expect(listing.tools[0].description).toContain('"Notes"');
         expect(listing.tools.map((tool) => tool.name)).toEqual([
           "list_space_files",
           "read_space_file",
           "propose_create_document",
           "propose_edit_file",
         ]);
+        expect((await call(client, { name: "list_space_files", arguments: { path: "" } })).error).toBe(true);
         const listed = await call(client, { name: "list_space_files", arguments: { path: "Notes" } });
         expect(JSON.parse(listed.text)).toEqual({ paths: [plan], truncated: false });
         const secret = await call(client, { name: "read_space_file", arguments: { path: "Notes/Secret.md" } });

@@ -194,6 +194,35 @@
   cursor: default;
 }
 
+.chat-agent-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.chat-agent-button {
+  gap: 4px;
+  padding: 3px 5px;
+  margin-inline-start: -4px;
+}
+
+.chat-agent-button:disabled {
+  color: var(--text-secondary);
+  cursor: default;
+}
+
+.chat-agent-button:disabled .picker-chevron {
+  display: none;
+}
+
+.chat-stop .chat-send-icon {
+  width: 10px;
+  height: 10px;
+  border-radius: calc(var(--control-radius) / 2);
+  mask: none;
+}
+
 /* The chips share the toolbar's left and the send button its right. The
    model's name gives way at a narrow width; the mode chip keeps its size. */
 .chat-composer-chips {

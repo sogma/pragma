@@ -600,4 +600,15 @@ describe("wireModelPickers", () => {
     expect(chatPick.request().mode).toBe("editing");
     expect(document.activeElement?.id).toBe("chat-input");
   });
+
+  it("distinguishes viewing from Claude's two modes that stage changes", () => {
+    const { opened, chatPick } = wire("", "", "", "viewing");
+    const composer = document.querySelector<HTMLFormElement>("#chat-form") as HTMLFormElement;
+    composer.dataset.chatAgent = "claude-code";
+    composer.querySelector<HTMLButtonElement>("#chat-mode-button")?.click();
+    expect(chatPick.mode()).toBe("viewing");
+    const items = opened[0].items ?? [];
+    expect(items[0].description).toContain("without making changes");
+    expect(items.slice(1).every((item) => item.description?.includes("review"))).toBe(true);
+  });
 });

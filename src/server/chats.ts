@@ -557,18 +557,22 @@ export async function closeChat(spaceRoot: string, chat: string, closed: boolean
 export async function deleteChat(spaceRoot: string, chat: string): Promise<void> {
   const spaceId = spaceIdOf(spaceRoot);
   if (spaceId === undefined) return;
-  await withSandboxRecords(spaceId, async (records) => {
-    if (spaceIdOf(spaceRoot) !== spaceId) return;
-    const { tree, recovery } = readJournal(spaceId, undefined, [], records);
-    if (answering.has(`${spaceId}/${chat}`) && chatSandboxId((await chatStore().read(spaceId, chat)) ?? []))
-      throw new WorkAreaError("busy", "This thread is still answering.");
-    if (tree.pending.has(chat)) throw new WorkAreaError("conflict", "Cannot delete a thread with pending work.");
-    if (recovery.some((entry) => entry.threadId === chat)) {
-      throw new WorkAreaError("conflict", "Cannot delete a thread with recovery copies.");
-    }
-    predictions.get(`${spaceId}/${chat}`)?.controller.abort();
-    await chatStore().remove(spaceId, chat);
-  });
+  await withSandboxRecords(
+    spaceId,
+    async (records) => {
+      if (spaceIdOf(spaceRoot) !== spaceId) return;
+      const { tree, recovery } = readJournal(spaceId, undefined, [], records);
+      if (answering.has(`${spaceId}/${chat}`) && chatSandboxId((await chatStore().read(spaceId, chat)) ?? []))
+        throw new WorkAreaError("busy", "This thread is still answering.");
+      if (tree.pending.has(chat)) throw new WorkAreaError("conflict", "Cannot delete a thread with pending work.");
+      if (recovery.some((entry) => entry.threadId === chat)) {
+        throw new WorkAreaError("conflict", "Cannot delete a thread with recovery copies.");
+      }
+      predictions.get(`${spaceId}/${chat}`)?.controller.abort();
+      await chatStore().remove(spaceId, chat);
+    },
+    { chat },
+  );
 }
 
 /** Lets a chat change a folder besides its own, in the space or a library

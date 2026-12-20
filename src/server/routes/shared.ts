@@ -1,7 +1,7 @@
 // What every route family shares: the context a mount is built for, and
 // the error shapes.
 import type { Context } from "hono";
-import type { ErrorBody } from "../../protocol/api.ts";
+import type { ChatRequestBody, ChatResponse, ErrorBody } from "../../protocol/api.ts";
 import { setupNeedOf } from "../../protocol/setupNeed.ts";
 import type { AgentEndpoint } from "../apiServer.ts";
 import type { CanvasPictureStore } from "../canvasPictureStore.ts";
@@ -23,9 +23,20 @@ export interface SpaceSwitcher {
   switchTo(newSpaceRoot: string): void;
 }
 
+export interface ClaudeCodeHost {
+  available(root: string, host: EditorSandbox): boolean;
+  run(
+    root: string,
+    host: EditorSandbox,
+    input: Pick<ChatRequestBody, "chat" | "scope" | "message" | "mode">,
+    signal: AbortSignal,
+  ): Promise<ChatResponse>;
+}
+
 export interface RouteContext {
   spaceRoot: string;
   editorSandbox?: EditorSandbox;
+  claudeCode?: ClaudeCodeHost;
   spaceSwitcher?: SpaceSwitcher;
   /** The agent endpoint, when this host runs one. A route may read its port and
    * ask it to re-read config; it can never open a listener itself, and a host
@@ -54,6 +65,7 @@ export interface RouteContext {
 // modules Pragma ships.
 export interface RouteOptions {
   editorSandbox?: boolean;
+  claudeCode?: ClaudeCodeHost;
   agentEndpoint?: AgentEndpoint;
   ownMachine: boolean;
   thumbnails?: ThumbnailStore;

@@ -10,13 +10,14 @@ import { describeUnsaved, type SaveQueueState } from "./saveQueue.ts";
 
 interface ReviewDeps {
   reviews: ChatReviews;
+  agentName(): string;
   list: ChatList;
   dialog: Pick<DialogService, "confirm">;
   flushPendingSave(): Promise<SaveQueueState | undefined>;
   openThread(id: string): Promise<void>;
 }
 
-const actorNames = { agent: "Copilot", user: "You", job: "Background job" };
+const actorNames = { user: "You", job: "Background job" };
 const kinds = { create: "Added", edit: "Edited", delete: "Deleted", folder: "New folder" };
 
 function preview({ kind, before, after }: ChatReviewChange): HTMLElement {
@@ -38,10 +39,10 @@ function preview({ kind, before, after }: ChatReviewChange): HTMLElement {
   return block;
 }
 
-function changeRow(change: ChatReviewChange): HTMLDetailsElement {
+function changeRow(change: ChatReviewChange, agent: string): HTMLDetailsElement {
   const row = el("details", "chat-review-row");
   const name = el("summary", "", change.path);
-  const actors = change.actors.map((actor) => actorNames[actor]);
+  const actors = change.actors.map((actor) => (actor === "agent" ? agent : actorNames[actor]));
   name.append(el("span", "caption", [kinds[change.kind], ...actors].join(" · ")));
   row.append(name);
   row.addEventListener("toggle", () => {
@@ -80,6 +81,7 @@ function label(review: ChatReviewSummary) {
  * takes the old controls away, even while confirmation or a save is pending. */
 export function createChatReviewPanel({
   reviews,
+  agentName,
   list,
   dialog,
   flushPendingSave,
@@ -134,7 +136,7 @@ export function createChatReviewPanel({
         }
         body.replaceChildren();
         for (const change of detail.changes) {
-          const row = changeRow(change);
+          const row = changeRow(change, agentName());
           rows.set(change.path, row);
           body.append(row);
         }

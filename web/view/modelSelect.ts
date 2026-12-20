@@ -47,6 +47,7 @@ export interface ModelPickerDeps {
 /** What a chat turn names: chat's model, blank to run on the default, the
  * effort that model runs at, and what the copilot may change. */
 export interface ChatPick {
+  mode(): ChatMode;
   request(): Pick<ChatRequestBody, "model" | "effort" | "mode">;
   /** Names the model and effort `scope`'s chat runs on from now on. */
   follow(scope: string): void;
@@ -277,7 +278,12 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
     deps.contextMenu.open({
       items: (Object.keys(CHAT_MODE_TEXT) as ChatMode[]).map((mode) => ({
         label: CHAT_MODE_TEXT[mode].label,
-        description: CHAT_MODE_TEXT[mode].description,
+        description:
+          deps.chatComposer.dataset.chatAgent === "claude-code"
+            ? mode === "viewing"
+              ? "Reads files and answers without making changes."
+              : "Changes wait for whole-thread review."
+            : CHAT_MODE_TEXT[mode].description,
         icon: true,
         data: { chatMode: mode },
         checked: () => settings.chatMode.get() === mode,
@@ -293,6 +299,7 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
   });
 
   return {
+    mode: () => settings.chatMode.get(),
     request: () => ({
       model: scoped.model.get(),
       effort: chatEffortLevel(),

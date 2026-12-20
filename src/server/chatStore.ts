@@ -11,6 +11,7 @@ import { entryNameKey, illegalEntryNameReason } from "../protocol/entryName.ts";
 import { extensionForMediaType, RASTER_IMAGE_EXTENSIONS, rasterImageMediaTypeForPath } from "../protocol/types.ts";
 import { type ChatEvent, formatChatEvents, parseChatLog, summarizeChat } from "./chatLog.ts";
 import { writeFileAtomic } from "./spaceFiles.ts";
+import { WorkAreaError } from "./workArea/spaceFS.ts";
 
 /** A file a chat keeps: its bytes, and their media type. */
 export interface ChatImageData {
@@ -169,6 +170,14 @@ export function createFileChatStore(dirOf: (spaceId: string) => string = globalC
       const file = fileOf(spaceId, chatId);
       if (events.length === 0) return;
       await withHostStateLock(dirOf(spaceId), async () => {
+        // A built-in and an external turn can both see a fresh ID before
+        // either writes. Only the first append may bind it to an agent.
+        const created = events.find((event) => event.type === "created");
+        if (created) {
+          const prior = (await readEvents(file))?.find((event) => event.type === "created");
+          if (prior && (created.agent || prior.agent))
+            throw new WorkAreaError("conflict", "This thread has already started. Reopen it before sending.");
+        }
         await mkdir(path.dirname(file), { recursive: true });
         const lines = formatChatEvents(events);
         await appendFile(file, (await endsLine(file)) ? lines : `\n${lines}`, "utf8");

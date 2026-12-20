@@ -17,6 +17,7 @@ import {
   postChatImage,
   postChatRecord,
   postChatSuggestion,
+  postClaudeChat,
   postCloseChat,
   postCreateEntry,
   postDeleteChat,
@@ -52,6 +53,7 @@ Element.prototype.scrollIntoView ??= () => {};
 vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   postChat: vi.fn(async () => ({ reply: "Noted." })),
+  postClaudeChat: vi.fn(),
   postChatSuggestion: vi.fn(),
   postCreateEntry: vi.fn(),
   putFile: vi.fn(),
@@ -128,6 +130,7 @@ function setup(mode: ChatMode = "suggesting", overrides: Partial<ChatDeps> = {})
   const deps: ChatDeps = {
     promptSuggestions: new Emitter(true),
     chatPick: {
+      mode: () => mode,
       request: () => ({ model: "", effort: "high", mode }),
       follow: () => {},
       imageModel: () => imagePicker(),
@@ -189,6 +192,7 @@ function setup(mode: ChatMode = "suggesting", overrides: Partial<ChatDeps> = {})
 beforeEach(() => {
   menus = new Map();
   vi.mocked(postChat).mockClear();
+  vi.mocked(postClaudeChat).mockReset().mockResolvedValue({ reply: "Ready for review." });
   vi.mocked(postChatSuggestion).mockReset().mockResolvedValue(undefined);
   vi.mocked(postCreateEntry).mockReset();
   vi.mocked(putFile).mockReset();
@@ -219,6 +223,135 @@ function press(init: KeyboardEventInit): KeyboardEvent {
   input().dispatchEvent(event);
   return event;
 }
+
+const agentButton = () => document.querySelector(".chat-agent-button") as HTMLButtonElement;
+const modelButton = () => document.querySelector("#chat-model-button") as HTMLButtonElement;
+
+function pickAgent(deps: ChatDeps, label = "Claude Code"): void {
+  agentButton().click();
+  const items = vi.mocked(deps.contextMenu.open).mock.lastCall?.[0].items as MenuItem[];
+  items.find((item) => item.label === label)?.run?.({} as never, undefined);
+}
+
+describe("a thread's agent", () => {
+  it.each(["Built-in", "Claude Code", "typing"])(
+    "ignores a late load of the last Claude thread after %s",
+    async (action) => {
+      const latest: ChatSummary = { ...kept("a", "Old scene"), agent: "claude-code" };
+      const pending = Promise.withResolvers<ChatLogResponse>();
+      vi.mocked(fetchChats).mockResolvedValue([latest]);
+      vi.mocked(fetchChat).mockReturnValueOnce(pending.promise);
+      const deps = setup("suggesting", { claudeCode: new Emitter(true) });
+      await vi.waitFor(() => expect(fetchChat).toHaveBeenCalledWith(latest.id));
+      if (action === "typing") type("My unsent draft");
+      else pickAgent(deps, action);
+      pending.resolve({ chat: latest, entries: [{ kind: "asked", text: "Old question" }] });
+      await pending.promise;
+      await Promise.resolve();
+      expect(transcript()).toEqual([]);
+      expect(agentButton().disabled).toBe(false);
+      expect(agentButton().getAttribute("aria-label")).toBe(
+        action === "Claude Code" ? "Thread agent: Claude Code" : "Thread agent: Built-in",
+      );
+      expect(input().value).toBe(action === "typing" ? "My unsent draft" : "");
+      expect(deps.list?.get().showing).not.toBe(latest.id);
+    },
+  );
+
+  it("offers a choice only on opted-in hosts and binds the built-in agent on the first turn", async () => {
+    const claudeCode = new Emitter(false);
+    setup("suggesting", { claudeCode });
+    expect(agentButton().parentElement?.hidden).toBe(true);
+    claudeCode.set(true);
+    expect(agentButton().parentElement?.hidden).toBe(false);
+    expect(agentButton().getAttribute("aria-label")).toBe("Thread agent: Built-in");
+    expect(agentButton().disabled).toBe(false);
+    await sendTurn();
+    expect(agentButton().disabled).toBe(true);
+    expect(postChat).toHaveBeenCalledOnce();
+    expect(postClaudeChat).not.toHaveBeenCalled();
+    newChatButton().click();
+    expect(agentButton().disabled).toBe(false);
+  });
+
+  it.each(["viewing", "suggesting", "editing"] as const)(
+    "keeps Claude Code on the thread in %s mode without invoking built-in features",
+    async (mode) => {
+      const deps = setup(mode, { claudeCode: new Emitter(true) });
+      const pick = vi.spyOn(deps.chatPick, "request");
+      pickAgent(deps);
+      expect(modelButton().hidden).toBe(true);
+      expect(agentButton().getAttribute("aria-label")).toBe("Thread agent: Claude Code");
+      vi.mocked(postClaudeChat).mockResolvedValueOnce({ reply: "Done", suggestionId: "ignored" });
+      await sendTurn();
+      const [turn] = vi.mocked(postClaudeChat).mock.calls[0];
+      expect(turn).toEqual({ chat: expect.any(String), scope: "", message: "go", mode });
+      expect(agentButton().disabled).toBe(true);
+      await sendTurn();
+      expect(vi.mocked(postClaudeChat).mock.calls[1][0].chat).toBe(turn.chat);
+      expect(pick).not.toHaveBeenCalled();
+      expect(postChat).not.toHaveBeenCalled();
+      expect(postChatSuggestion).not.toHaveBeenCalled();
+      expect(waitChatNamed).not.toHaveBeenCalled();
+      newChatButton().click();
+      expect(modelButton().hidden).toBe(false);
+      expect(agentButton().getAttribute("aria-label")).toBe("Thread agent: Built-in");
+    },
+  );
+
+  it("shows a restored Claude thread and its review while unavailable without falling back", async () => {
+    const claudeCode = new Emitter(false);
+    const reviews = createChatReviews(vi.fn());
+    const restored: ChatSummary = { ...kept("a", "Scene"), agent: "claude-code" };
+    vi.mocked(fetchChat).mockResolvedValue({ chat: restored, entries: [{ kind: "asked", text: "Read the scene" }] });
+    const summary = { id: restored.id, setId: "set", version: 1, paths: ["Scene.md"], jobs: 0, recoveries: 0 };
+    reviews.update([summary]);
+    vi.mocked(fetchChatReview).mockResolvedValueOnce({
+      ...summary,
+      changes: [{ path: "Scene.md", kind: "edit", actors: ["agent"] }],
+      pendingJobs: [],
+      recovered: [],
+    });
+    setup("viewing", { claudeCode, reviews });
+    await chat.open(restored);
+    await vi.waitFor(() => expect(document.querySelector(".chat-review")?.textContent).toContain("Scene.md"));
+    expect(document.querySelector(".chat-review")?.textContent).toContain("Edited · Claude Code");
+    expect(transcript()).toEqual(["Read the scene"]);
+    expect(document.querySelector<HTMLElement>(".chat-agent-unavailable")?.hidden).toBe(false);
+    expect(input().form?.hidden).toBe(true);
+    type("hello");
+    press({});
+    expect(postChat).not.toHaveBeenCalled();
+    expect(postClaudeChat).not.toHaveBeenCalled();
+    claudeCode.set(true);
+    expect(agentButton().disabled).toBe(true);
+    expect(modelButton().hidden).toBe(true);
+    await sendTurn();
+    expect(vi.mocked(postClaudeChat).mock.calls[0][0].chat).toBe(restored.id);
+  });
+
+  it("stops the active Claude turn without losing its binding", async () => {
+    const deps = setup("editing", { claudeCode: new Emitter(true) });
+    pickAgent(deps);
+    vi.mocked(postClaudeChat).mockImplementationOnce(
+      (_, signal) =>
+        new Promise((_resolve, reject) => {
+          signal.addEventListener("abort", () => reject(signal.reason));
+        }),
+    );
+    type("please edit");
+    press({});
+    await vi.waitFor(() => expect(postClaudeChat).toHaveBeenCalledOnce());
+    expect(sendButton().getAttribute("aria-label")).toBe("Stop Claude Code");
+    sendButton().click();
+    await vi.waitFor(() => expect(input().disabled).toBe(false));
+    expect(vi.mocked(postClaudeChat).mock.calls[0][1].aborted).toBe(true);
+    expect(document.querySelector("#chat-messages")?.textContent).toContain("Claude Code stopped.");
+    expect(sendButton().getAttribute("aria-label")).toBe("Send");
+    expect(agentButton().disabled).toBe(true);
+    expect(postChat).not.toHaveBeenCalled();
+  });
+});
 
 describe("the chat composer", () => {
   it("offers Send only while there is text to send", () => {
@@ -378,6 +511,24 @@ describe("what a turn carries", () => {
     form().dispatchEvent(fakeDrag("drop", { data, files }).event);
     return over.defaultPrevented;
   }
+
+  it("blocks held attachments before sending to Claude and rejects new drops and skill suggestions", async () => {
+    const deps = setup("suggesting", { claudeCode: new Emitter(true) });
+    dropOnComposer({ path: "cast/ada.md" });
+    pickAgent(deps);
+    await sendTurn();
+    expect(note().textContent).toContain("Remove attachments");
+    expect(input().value).toBe("go");
+    expect(postClaudeChat).not.toHaveBeenCalled();
+    document.querySelector<HTMLButtonElement>(".chat-attached-remove")?.click();
+    dropOnComposer({ path: "cast/mira.md" });
+    expect(chips()).toEqual([]);
+    expect(note().textContent).toContain("text only");
+    vi.mocked(fetchSkills).mockClear();
+    type("/");
+    expect(fetchSkills).not.toHaveBeenCalled();
+    expect(postChatFile).not.toHaveBeenCalled();
+  });
 
   it("withdraws a prompt suggestion when a file is attached", async () => {
     vi.mocked(postChat).mockResolvedValueOnce({ reply: "Done.", suggestionId: "reply" });
@@ -740,6 +891,32 @@ describe("what a turn carries", () => {
 describe("a library's chat", () => {
   const footage = { id: "footage", label: "Footage", access: "read-only", path: "/f", missing: false } as const;
 
+  it.each(["lib:footage", "lib:footage/day1"])(
+    "keeps Claude unavailable for %s even with a library grant",
+    async (scope) => {
+      const deps = setup("suggesting", { claudeCode: new Emitter(true) });
+      setLibraryPermissions([{ ...footage, copilot: "read-only" }]);
+      look(scope, scope);
+      expect(agentButton().parentElement?.hidden).toBe(true);
+      expect(agentButton().disabled).toBe(true);
+      expect(input().form?.hidden).toBe(false);
+      expect(modelButton().hidden).toBe(false);
+      agentButton().click();
+      expect(deps.contextMenu.open).not.toHaveBeenCalled();
+      const restored: ChatSummary = { ...kept("a", "Scene", scope), agent: "claude-code" };
+      vi.mocked(fetchChat).mockResolvedValue({ chat: restored, entries: [] });
+      await chat.open(restored);
+      expect(document.querySelector(".chat-agent-unavailable")?.textContent).toContain("in a library");
+      expect(input().form?.hidden).toBe(true);
+      type("keep my draft");
+      press({});
+      expect(input().value).toBe("keep my draft");
+      expect(postClaudeChat).not.toHaveBeenCalled();
+      expect(postChat).not.toHaveBeenCalled();
+      setLibraryPermissions([]);
+    },
+  );
+
   it("gives way to a line and the library's Properties while its copilot can't see the library", async () => {
     const run = vi.fn(async () => true);
     setup("suggesting", { commands: { run } });
@@ -1097,6 +1274,7 @@ describe("a chat per scope", () => {
     const follow = vi.fn();
     setup("suggesting", {
       chatPick: {
+        mode: () => "suggesting",
         request: () => ({ model: "", effort: "high", mode: "suggesting" }),
         follow,
         imageModel: imagePicker,
@@ -1817,6 +1995,7 @@ describe("an image card", () => {
   it("offers the copilot's prompt to change, and generates on the pick at the ratio proposed", async () => {
     setup("suggesting", {
       chatPick: {
+        mode: () => "suggesting",
         request: () => ({ model: "", effort: "high", mode: "suggesting" }),
         follow: () => {},
         imageModel: () => imagePicker("gemini/nano"),
@@ -1871,6 +2050,7 @@ describe("an image card", () => {
 
     setup("suggesting", {
       chatPick: {
+        mode: () => "suggesting",
         request: () => ({ model: "", effort: "high", mode: "suggesting" }),
         follow: () => {},
         imageModel: () => imagePicker("", true),
@@ -2115,6 +2295,7 @@ describe("an image card", () => {
     const picker = imagePicker("gemini/nano", false, { model: "Nano Banana", images: 1 });
     setup("suggesting", {
       chatPick: {
+        mode: () => "suggesting",
         request: () => ({ model: "", effort: "high", mode: "suggesting" }),
         follow: () => {},
         imageModel: () => picker,
@@ -2138,6 +2319,7 @@ describe("an image card", () => {
     const picker = imagePicker("higgsfield/flux_2", false, { model: "FLUX.2", images: 1, resolutions: ["1k", "2k"] });
     const deps = setup("suggesting", {
       chatPick: {
+        mode: () => "suggesting",
         request: () => ({ model: "", effort: "high", mode: "suggesting" }),
         follow: () => {},
         imageModel: () => picker,

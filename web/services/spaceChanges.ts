@@ -12,6 +12,7 @@ const ASK_EVERY_MS = 3000;
 
 export interface SpaceChanges {
   readonly sandbox: Pick<Emitter<string | undefined>, "subscribe">;
+  readonly claudeCode: Pick<Emitter<boolean>, "get" | "subscribe">;
   readonly reviews: ChatReviews;
   /** Calls `onChanged` whenever the space's version moves past the one its
    * tree was last read at. Returns the way to stop following. */
@@ -60,6 +61,7 @@ function tell(follower: Follower, version: string | undefined): void {
 
 export function createSpaceChanges(deps: SpaceChangesDeps): SpaceChanges {
   const sandbox = new Emitter<string | undefined>(undefined);
+  const claudeCode = new Emitter(false);
   const reviews = createChatReviews(() => void ask());
   const space = new Set<Follower>();
   const libraries = new Map<string, Set<Follower>>();
@@ -86,6 +88,7 @@ export function createSpaceChanges(deps: SpaceChangesDeps): SpaceChanges {
     try {
       const versions = await deps.fetch(library, [...new Set([...asked.values()].flat())], skills.size > 0);
       if (versions.sandbox !== sandbox.get()) sandbox.set(versions.sandbox);
+      if (!!versions.claudeCode !== claudeCode.get()) claudeCode.set(!!versions.claudeCode);
       reviews.update(versions.reviews);
       for (const follower of space) tell(follower, versions.space);
       for (const follower of skills) tell(follower, versions.skills);
@@ -137,6 +140,7 @@ export function createSpaceChanges(deps: SpaceChangesDeps): SpaceChanges {
 
   return {
     sandbox,
+    claudeCode,
     reviews,
     followSpace: (onChanged) => follow(space, { readAt: deps.treeChanges, onChanged }, () => undefined),
     retrySpace(onChanged) {

@@ -17,9 +17,15 @@ import {
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
-import { LockBusyError } from "../../config/fileLock.ts";
+import { LockBusyError, withFileLock } from "../../config/fileLock.ts";
 import { withHostStateLock } from "../../config/hostStateFile.ts";
-import { globalSpaceStorageDir } from "../../config/loadConfig.ts";
+import {
+  globalCacheDir,
+  globalChatSessionsDir,
+  globalConfigDir,
+  globalSpaceStorageDir,
+} from "../../config/loadConfig.ts";
+import { isChatId } from "../../protocol/api.ts";
 import { entryNameKey, newEntryNameProblem } from "../../protocol/entryName.ts";
 import { type ByteSource, byteHash, byteSize, copyBytes, type FileBytes, visitBytes } from "./byteSource.ts";
 import { WorkAreaError } from "./spaceFS.ts";
@@ -157,6 +163,30 @@ function normalizedHost(hostDir: string) {
     : absolute;
 }
 
+// A disconnected drive still reserves its location. Re-resolve aliases on
+// every check so a remount cannot expose host storage.
+function reservedLocation(folder: string) {
+  return lstatSync(folder, { throwIfNoEntry: false }) ? realpathSync.native(folder) : normalizedHost(folder);
+}
+
+export function assertAgentRuntime(sources: readonly string[], roots: readonly string[]) {
+  storage(() => {
+    check(
+      sources.every((src) => realpathSync.native(src) === src),
+      "denied",
+      "The agent runtime moved.",
+    );
+    for (const folder of [globalConfigDir(), globalCacheDir(), ...roots]) {
+      const kept = reservedLocation(folder);
+      check(
+        sources.every((src) => !contains(kept, src) && !contains(src, kept)),
+        "denied",
+        "Install the agent runtime outside the space, its libraries and Pragma storage.",
+      );
+    }
+  });
+}
+
 function lockHost<T>(host: string, run: () => Promise<T>) {
   storage(() => {
     const parent = directory(path.dirname(host), true);
@@ -165,12 +195,39 @@ function lockHost<T>(host: string, run: () => Promise<T>) {
   return withHostStateLock(host, run);
 }
 
+// A turn can need the space lock for its next tool. Never wait for a
+// running turn while inspecting its lease under that same space lock.
+async function lockTurn(file: string, hold: () => Promise<void>) {
+  try {
+    await withFileLock(file, hold, { waitMs: 0 });
+  } catch (error) {
+    if (error instanceof LockBusyError) throw new WorkAreaError("busy", "This thread is still answering.");
+    throw new WorkAreaError("storage", "Unable to lock the agent thread.");
+  }
+}
+
+async function checkTurns(root: string, chat?: string) {
+  const folder = path.join(root, ".turns");
+  if (!storage(() => lstatSync(folder, { throwIfNoEntry: false }))) return;
+  const names = storage(() => {
+    directory(folder);
+    return chat === undefined ? readdirSync(folder) : [chat];
+  });
+  for (const name of names) {
+    check(isChatId(name), "storage", "Invalid agent thread lock");
+    const file = path.join(folder, name);
+    if (!storage(() => regular(file))) continue;
+    await lockTurn(file, async () => {});
+    if (chat !== undefined) storage(() => unlinkSync(file));
+  }
+}
+
 // Removing a space can happen while its content drive is offline. Inspect
 // host records without mounting the space or replaying an unfinished Keep.
 export function withSandboxRecords<T>(
   spaceId: string,
   consume: (records: unknown[]) => Promise<T>,
-  removingSpace = false,
+  removing: boolean | { chat: string } = false,
 ) {
   const host = normalizedHost(globalSpaceStorageDir(spaceId));
   return lockHost(host, async () => {
@@ -181,7 +238,7 @@ export function withSandboxRecords<T>(
       if (!lstatSync(root, { throwIfNoEntry: false })) return [];
       directory(root);
       const log = loadLog(path.join(root, "changes.jsonl"), false);
-      if (removingSpace) {
+      if (removing === true) {
         for (const entry of readdirSync(root, { withFileTypes: true })) {
           if (entry.name === "changes.jsonl") continue;
           check(entry.isDirectory(), "conflict", "Sandbox data needs recovery before removing this space");
@@ -195,6 +252,7 @@ export function withSandboxRecords<T>(
       }
       return log;
     });
+    if (removing) await checkTurns(path.join(host, "sandboxes"), removing === true ? undefined : removing.chat);
     return consume(records);
   });
 }
@@ -235,17 +293,12 @@ export function createSandboxStore(
   const log = path.join(root, "changes.jsonl");
   let records: unknown[] | undefined;
 
-  function assertLocation() {
+  function assertLocation(protectedRoot = root) {
     const libraries = typeof libraryRoots === "function" ? libraryRoots() : libraryRoots;
     for (const kept of [spaceRoot, ...libraries]) {
-      // An unplugged library still reserves its location. Resolve aliases
-      // again on every lock so a remount cannot expose host storage.
-      const folder =
-        kept !== spaceRoot && !lstatSync(kept, { throwIfNoEntry: false })
-          ? normalizedHost(kept)
-          : realpathSync.native(kept);
+      const folder = kept === spaceRoot ? realpathSync.native(kept) : reservedLocation(kept);
       check(
-        !contains(folder, host) && !contains(root, folder),
+        !contains(folder, host) && !contains(protectedRoot, folder) && !contains(folder, protectedRoot),
         "storage",
         "Sandbox storage must be outside kept roots",
       );
@@ -276,6 +329,34 @@ export function createSandboxStore(
       if (entered || error instanceof WorkAreaError) throw error;
       if (error instanceof LockBusyError) throw new WorkAreaError("busy", "The space lock is busy");
       throw new WorkAreaError("storage", "Unable to open sandbox storage");
+    }
+  }
+
+  // Take the lease before the first log read. Removal checks it under
+  // the same space lock, which we release before running a prompt so
+  // unrelated threads, tools and permission changes can still proceed.
+  async function withAgentTurn<T>(chat: string, run: () => Promise<T>): Promise<T> {
+    check(isChatId(chat), "invalid", "Invalid thread ID");
+    const release = Promise.withResolvers<void>();
+    const { done } = await locked(async () => {
+      const file = storage(() => {
+        const file = path.join(directory(path.join(root, ".turns"), true), chat);
+        regular(file);
+        return file;
+      });
+      const started = Promise.withResolvers<void>();
+      const done = lockTurn(file, () => {
+        started.resolve();
+        return release.promise;
+      });
+      await Promise.race([started.promise, done]);
+      return { done };
+    });
+    try {
+      return await run();
+    } finally {
+      release.resolve();
+      await done;
     }
   }
 
@@ -464,6 +545,17 @@ export function createSandboxStore(
 
   return {
     locked,
+    withAgentTurn,
+    agentHome(chat: string) {
+      lockedRecords();
+      check(isChatId(chat), "invalid", "Invalid thread ID");
+      return storage(() => {
+        const folder = path.join(normalizedHost(globalChatSessionsDir(spaceId)), chat, ".claude-home");
+        check(contains(host, folder), "storage", "The thread storage moved");
+        assertLocation(folder);
+        return directory(folder, true);
+      });
+    },
     readLog: () => lockedRecords().slice(),
     append,
     prepare,

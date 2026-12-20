@@ -10,6 +10,7 @@ import {
   fetchSpacePaths,
   fetchTree,
   postChat,
+  postClaudeChat,
   postCreateEntry,
   postDiscoverProviderModels,
   postResetSpaceGrants,
@@ -332,6 +333,23 @@ describe("postChat", () => {
     await postChat({ view: "folder", path: "projects/x" }, turn("hello"));
     const [url] = fetchMock.mock.calls[0] as [string];
     expect(url).toBe("/api/chat?folderPath=projects%2Fx");
+  });
+
+  it("sends only the Claude turn's explicit fields and cancellation signal", async () => {
+    const { signal } = new AbortController();
+    const message = {
+      ...turn("Read the draft"),
+      mode: "viewing" as const,
+      attached: [],
+      effort: "high",
+      model: "default",
+    };
+    fetchMock.mockResolvedValue(jsonResponse({ reply: "Done." }));
+    await postClaudeChat(message, signal);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe("/api/chat");
+    expect(init.signal).toBe(signal);
+    expect(JSON.parse(init.body)).toEqual({ ...turn("Read the draft"), mode: "viewing", agent: "claude-code" });
   });
 
   it("sends a document's selection as its line:column range", async () => {

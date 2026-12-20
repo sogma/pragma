@@ -21,7 +21,10 @@ export interface AcpLaunch {
   env: Record<string, string>;
   cwd: string;
   sessionCwd: string;
+  scope?: string;
   timeoutMs?: number;
+  mcpSocket?: string;
+  prompting?(active: boolean): void;
 }
 
 function claudeOptions(writable: boolean) {
@@ -62,6 +65,7 @@ async function run(
   const tools = await openPrivateMcp(
     {
       signal,
+      scope: launch.scope,
       invoke(command) {
         return prompting && !signal.aborted
           ? turn.invoke(command)
@@ -69,6 +73,7 @@ async function run(
       },
     },
     turn.writable,
+    launch.mcpSocket,
   );
   try {
     signal.throwIfAborted();
@@ -91,6 +96,7 @@ async function run(
     const connection = app.connect(ndJsonStream(Writable.toWeb(child.stdin), input));
     const { agent } = connection;
     const stop = () => {
+      launch.prompting?.(false);
       turn.revoke();
       connection.close();
       if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
@@ -104,6 +110,7 @@ async function run(
     connection.signal.addEventListener("abort", turn.revoke, { once: true });
     let grace: NodeJS.Timeout | undefined;
     const cancel = () => {
+      launch.prompting?.(false);
       turn.revoke();
       if (!prompting || !sessionId) return stop();
       void agent.notify("session/cancel", { sessionId }).catch(stop);
@@ -138,6 +145,7 @@ async function run(
       }
       signal.throwIfAborted();
       prompting = true;
+      launch.prompting?.(true);
       const result = await agent.request("session/prompt", {
         sessionId,
         prompt: [{ type: "text", text: turn.prompt }],

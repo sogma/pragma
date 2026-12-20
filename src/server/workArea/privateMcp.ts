@@ -9,8 +9,9 @@ import { readRequestBody } from "../requestBody.ts";
 import { pragmaVersion } from "../version.ts";
 import { type AgentCommand, type AgentRequest, agentInputs, type CommandResult } from "./agentHost.ts";
 
-type Turn = Pick<AgentRequest, "invoke" | "signal">;
+type Turn = Pick<AgentRequest, "invoke" | "signal"> & { scope?: string };
 const loopback = "127.0.0.1";
+export const PRIVATE_MCP_PORT = 45679;
 const route = "/mcp";
 const text = (value: string) => ({ content: [{ type: "text" as const, text: value }] });
 const refuse = (value: string) => ({ ...text(value), isError: true });
@@ -65,7 +66,10 @@ function tools(turn: Turn, writable: boolean, closed: () => boolean) {
   mcp.registerTool(
     "list_space_files",
     {
-      description: 'List documents and folders in a working folder. Pass "" for the root.',
+      description:
+        turn.scope && relative(turn.scope)
+          ? `List documents and folders by space-relative path. The thread starts in ${JSON.stringify(turn.scope)}.`
+          : 'List documents and folders in a working folder. Pass "" for the root.',
       inputSchema: agentInputs.list_space_files,
     },
     (args, { signal }) => run({ name: "list_space_files", arguments: args }, signal),
@@ -99,13 +103,13 @@ function tools(turn: Turn, writable: boolean, closed: () => boolean) {
   return mcp;
 }
 
-function check(req: IncomingMessage, authorization: Buffer) {
+function check(req: IncomingMessage, authorization: Buffer, port: number | undefined) {
   const headers = req.headersDistinct;
   if (
     headers.origin ||
     headers["sec-fetch-site"] ||
     headers.host?.length !== 1 ||
-    headers.host[0] !== `${loopback}:${req.socket.localPort}`
+    headers.host[0] !== `${loopback}:${port}`
   )
     return 403;
   if (req.url !== route) return 404;
@@ -116,14 +120,14 @@ function check(req: IncomingMessage, authorization: Buffer) {
 
 /** Each turn owns a listener and a bearer credential. The caller revokes its
  * host grants on shutdown so even a call already waiting for a lock stops. */
-export async function openPrivateMcp(request: Turn, writable: boolean) {
+export async function openPrivateMcp(request: Turn, writable: boolean, socket?: string) {
   request.signal.throwIfAborted();
   const value = `Bearer ${randomBytes(32).toString("base64url")}`;
   const authorization = Buffer.from(value);
   let closing: Promise<void> | undefined;
   const listener = createServer({ headersTimeout: 10_000, requestTimeout: 30_000 }, serve);
   async function serve(req: IncomingMessage, res: ServerResponse) {
-    const denied = check(req, authorization);
+    const denied = check(req, authorization, socket ? PRIVATE_MCP_PORT : req.socket.localPort);
     if (denied) {
       if (denied === 405) res.setHeader("allow", "POST");
       res.writeHead(denied).end();
@@ -165,10 +169,11 @@ export async function openPrivateMcp(request: Turn, writable: boolean) {
     });
     return closing;
   }
-  listener.listen(0, loopback);
+  if (socket) listener.listen(socket);
+  else listener.listen(0, loopback);
   await once(listener, "listening");
   const binding = listener.address();
-  if (!binding || typeof binding === "string" || request.signal.aborted) {
+  if (!binding || request.signal.aborted) {
     await close();
     request.signal.throwIfAborted();
     throw new Error("The private tool connection could not start.");
@@ -178,7 +183,7 @@ export async function openPrivateMcp(request: Turn, writable: boolean) {
     server: {
       type: "http" as const,
       name: "pragma",
-      url: `http://${loopback}:${binding.port}${route}`,
+      url: `http://${loopback}:${typeof binding === "string" ? PRIVATE_MCP_PORT : binding.port}${route}`,
       headers: [{ name: "Authorization", value }],
     },
     close,

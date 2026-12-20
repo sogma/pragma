@@ -16,6 +16,7 @@ import { isReadableSkill, isShadowedUserSkill, skillNameProblem } from "../../sr
 import { createSuggestionList, type SuggestionAnchor, type SuggestionRow } from "./suggestionList.ts";
 
 export interface SkillSource {
+  enabled?(): boolean;
   /** The space's skills and its trust; a read that fails offers nothing. */
   read(): Promise<SkillsResponse>;
   /** Asks whether to trust the space. Never rejects: what went wrong is the
@@ -79,6 +80,10 @@ export function attachSkillSuggestions(
   });
 
   function refresh(): void {
+    if (source.enabled?.() === false) {
+      close();
+      return;
+    }
     const caret = field.selectionStart ?? field.value.length;
     const next = field.selectionEnd === caret ? openName(field.value.slice(0, caret)) : undefined;
     const fresh = next !== undefined && next.start !== open?.start;
@@ -97,7 +102,7 @@ export function attachSkillSuggestions(
   }
 
   function draw(): void {
-    if (!open) {
+    if (!open || source.enabled?.() === false) {
       list.close();
       return;
     }

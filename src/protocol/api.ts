@@ -177,6 +177,7 @@ export interface SpaceChangesResponse {
   space: string;
   /** The host-selected sandbox ID, absent in the kept view. */
   sandbox?: string;
+  claudeCode?: true;
   reviews?: ChatReviewSummary[];
   library?: string;
   files?: Record<string, string | null>;
@@ -2018,6 +2019,7 @@ export function isChatId(value: unknown): value is string {
  * `allowed` lists the folders the user let it change besides, oldest first. */
 export interface ChatSummary {
   id: string;
+  agent?: "claude-code";
   scope: string;
   title: string;
   created: number;
@@ -3225,6 +3227,7 @@ export function besideParam(name: string): string {
 }
 
 export interface ChatRequestBody {
+  agent?: "claude-code";
   // The chat the turn belongs to, started by its first turn in `scope`, the
   // folder whose chat it is ("" for the space's own). The host keeps the
   // conversation, so a turn sends only its own message.

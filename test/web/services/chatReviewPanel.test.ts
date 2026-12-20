@@ -25,7 +25,14 @@ function setup() {
   const openThread = vi.fn(async (id: string) => list.setShowing(id));
   const flushPendingSave = vi.fn<() => Promise<SaveQueueState | undefined>>().mockResolvedValue(undefined);
   const confirm = vi.fn(async () => true);
-  const panel = createChatReviewPanel({ list, reviews, openThread, dialog: { confirm }, flushPendingSave });
+  const panel = createChatReviewPanel({
+    list,
+    reviews,
+    agentName: () => "Copilot",
+    openThread,
+    dialog: { confirm },
+    flushPendingSave,
+  });
   document.body.replaceChildren(panel);
   const button = (name: string) => [...panel.querySelectorAll("button")].find((item) => item.textContent === name);
   return { reviews, list, openThread, flushPendingSave, panel, button, refresh, confirm };

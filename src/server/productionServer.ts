@@ -3,12 +3,14 @@ import type { AgentEndpoint } from "./apiServer.ts";
 import { type AuthCheck, alwaysAuthorized } from "./auth.ts";
 import { hasLoopbackHost } from "./loopback.ts";
 import { hasExternalHost } from "./remoteAccess.ts";
+import type { ClaudeCodeHost } from "./routes/shared.ts";
 import { dispatchApiRequest, isCrossOriginRequest, refuseCrossOrigin, spaceRoutes } from "./routes.ts";
 import type { ServedSpace } from "./servedSpace.ts";
 import { serveStaticFile } from "./staticFiles.ts";
 
 export interface ProductionServerOptions {
   editorSandbox?: boolean;
+  claudeCode?: ClaudeCodeHost;
   port: number;
   served: ServedSpace;
   staticRoot: string;
@@ -42,7 +44,12 @@ export function createProductionServer(options: ProductionServerOptions): Produc
   // Off unless the target says otherwise: only one on the user's own
   // machine opts in. See RouteContext.ownMachine.
   const ownMachine = options.ownMachine ?? false;
-  const routes = spaceRoutes(served, { agentEndpoint, ownMachine, editorSandbox: options.editorSandbox });
+  const routes = spaceRoutes(served, {
+    agentEndpoint,
+    ownMachine,
+    editorSandbox: options.editorSandbox,
+    claudeCode: externalUrl ? undefined : options.claudeCode,
+  });
 
   const server = createServer((req, res) => {
     // Any Host but a loopback name or the external URL's is refused, before

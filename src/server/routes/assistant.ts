@@ -88,6 +88,7 @@ import { distillerOn } from "../readWebpage.ts";
 import { PathAccessError, resolveRootedPath, resolveWithinSpace } from "../rootedFiles.ts";
 import { createAssistantTurn } from "../workArea/assistantTurn.ts";
 import { openChatSandbox, stageChatImage } from "../workArea/chatSandbox.ts";
+import { address } from "../workArea/spaceSnapshot.ts";
 import { mountChatReviewRoutes } from "./chatReview.ts";
 import type { Incoming, RouteContext } from "./shared.ts";
 
@@ -309,22 +310,52 @@ async function loggedTurn(
   return response;
 }
 
-export function mountAssistantRoutes(
-  app: Hono,
-  { spaceRoot, contextSources, thumbnails, canvasPictures, editorSandbox }: RouteContext,
-): void {
+// A host launch accepts no model, attachment or editor context from the
+// built-in turn. A stale picker must not silently choose a different agent.
+async function claudeTurn(c: Context, body: ChatRequestBody, { spaceRoot, editorSandbox, claudeCode }: RouteContext) {
+  if (body.agent !== "claude-code") return c.text("Unknown agent.", 400);
+  const url = new URL(c.req.url);
+  const origin = c.req.header("origin");
+  const site = c.req.header("sec-fetch-site");
+  if ((origin !== undefined && origin !== url.origin) || site === "cross-site" || site === "same-site")
+    return c.text("Cross-origin request blocked", 403);
+  if (c.req.header("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json")
+    return c.text("A Claude Code turn requires JSON.", 415);
+  const { chat, scope, message, mode } = body;
+  if (
+    url.search ||
+    Object.keys(body).some((key) => !["agent", "chat", "scope", "message", "mode"].includes(key)) ||
+    !mode ||
+    !CHAT_MODES.includes(mode) ||
+    !message.trim() ||
+    !message.isWellFormed() ||
+    message.includes("\0") ||
+    hasPathScheme(scope) ||
+    !scope.isWellFormed() ||
+    address(scope) !== scope
+  )
+    return c.text("A Claude Code turn takes a thread, a space folder, a mode and a text message.", 400);
+  if (!editorSandbox || !claudeCode?.available(spaceRoot, editorSandbox))
+    return c.text("Claude Code is unavailable in this space.", 403);
+  const result = await claudeCode.run(spaceRoot, editorSandbox, { chat, scope, message, mode }, c.req.raw.signal);
+  return c.json<ChatResponse>(result);
+}
+
+export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
+  const { spaceRoot, contextSources, thumbnails, canvasPictures, editorSandbox } = routes;
   if (editorSandbox) mountChatReviewRoutes(app, spaceRoot, editorSandbox);
   app.all("/api/chat", async (c) => {
     if (c.req.method !== "POST") return c.body(null, 405);
 
     try {
-      const context = parseEditorContext(spaceRoot, (name) => c.req.query(name));
-      const beside = parseEditorContext(spaceRoot, (name) => c.req.query(besideParam(name)));
-      const body = (await c.req.json()) as ChatRequestBody;
-      if (!isChatId(body.chat)) return c.text("A turn names its chat by id.", 400);
+      const body = await c.req.json<ChatRequestBody>().catch(() => undefined);
+      if (!body || !isChatId(body.chat)) return c.text("A turn names its chat by id.", 400);
       if (typeof body.scope !== "string" || typeof body.message !== "string") {
         return c.text("A turn names its scope and its message.", 400);
       }
+      if (body.agent !== undefined || c.req.query("agent") !== undefined) return await claudeTurn(c, body, routes);
+      const context = parseEditorContext(spaceRoot, (name) => c.req.query(name));
+      const beside = parseEditorContext(spaceRoot, (name) => c.req.query(besideParam(name)));
       // Same precedence as every generation call: the chat panel's own pick,
       // else the default and its effort. With neither, the turn is refused,
       // never guessed.

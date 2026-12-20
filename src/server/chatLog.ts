@@ -371,8 +371,10 @@ export function summarizeChat(id: string, events: readonly ChatEvent[]): ChatSum
   if (asked === undefined || created === undefined) return undefined;
   const allowed = chatAllowances(events).map((folder) => ({ folder }));
   const closed = chatClosedAt(events);
+  const agent = events.find((event) => event.type === "created")?.agent;
   return {
     id,
+    ...(agent === "claude-code" && { agent }),
     scope: chatScope(events),
     title: given ?? modelTitle ?? firstLine(asked),
     created,
