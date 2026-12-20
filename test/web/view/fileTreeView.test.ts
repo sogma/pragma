@@ -194,14 +194,18 @@ describe("createTreeView — basic structure", () => {
     expect([...icons].map((icon) => icon.dataset.entryIcon)).toEqual(["folder", "site", "markdown"]);
   });
 
-  it("writes a file's type after its name, none for a plain file or a folder, and no tooltip on an icon", () => {
+  it("writes a file's type after its name, none for a note, a README, a plain file or a folder, and no tooltip on an icon", () => {
     const flow: SpaceTreeNode = { name: "plot.flow.html", path: "plot.flow.html", type: "file" };
+    const agents: SpaceTreeNode = { name: "AGENTS.md", path: "AGENTS.md", type: "file" };
+    const readme: SpaceTreeNode = { name: "README.md", path: "README.md", type: "file" };
     const plain: SpaceTreeNode = { name: "todo.txt", path: "todo.txt", type: "file" };
-    const list = drawTree([flow, FILE, plain, DIR], "", baseCtx({ isCollapsed: () => true }));
+    const list = drawTree([flow, agents, FILE, readme, plain, DIR], "", baseCtx({ isCollapsed: () => true }));
     const labels = [...list.querySelectorAll(":scope > li > .node-label")];
     const types = labels.map((label) => label.querySelector(".node-name + .node-type")?.textContent);
-    expect(types).toEqual(["Flow", "Note", undefined, undefined]);
+    expect(types).toEqual(["Flow", "Agent instructions", undefined, undefined, undefined, undefined]);
     expect(labels.map((label) => label.querySelector<HTMLElement>(".node-icon")?.dataset.tooltip)).toEqual([
+      undefined,
+      undefined,
       undefined,
       undefined,
       undefined,
@@ -669,11 +673,12 @@ describe("createTreeView — rows kept across renders", () => {
     tree.render([readme], baseCtx());
     const row = tree.element.querySelector(":scope > li");
     expect(row?.classList.contains("scope")).toBe(false);
+    expect(row?.querySelector(".node-type")).toBeNull();
 
     tree.render([{ ...readme, opensScope: true }], baseCtx());
     expect(tree.element.querySelector(":scope > li")).toBe(row);
     expect(row?.classList.contains("scope")).toBe(true);
-    expect(row?.querySelector(".node-type")?.textContent).toBe("Pragma scope");
+    expect(row?.querySelector(".node-type")).toBeNull();
   });
 
   it("names the job one of Pragma's files does after its name", () => {

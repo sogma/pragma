@@ -490,9 +490,12 @@ export function createTreeView(listPath: string | (() => string), options: TreeV
       parts.push(name);
       // A file's type, at the row's end while the pointer is on it; no tree
       // icon carries a tooltip. One of Pragma's files names the job it does.
-      // A folder's row has its Open button there.
+      // A folder's row has its Open button there. A note, the everyday file,
+      // writes none, nor a README, whose name says it, nor a file opening a
+      // scope, whose icon wears Pragma's mark.
       const typeLabel = node.pragmaFile ? pragmaFileLabel(node.pragmaFile) : fileTypeLabel(typeClass);
-      if (node.type === "file" && typeLabel) {
+      const unlabeled = typeClass === "markdown" || typeClass === "readme" || typeClass === "scope";
+      if (node.type === "file" && typeLabel && !unlabeled) {
         const type = document.createElement("span");
         type.className = "node-type";
         type.textContent = typeLabel;
