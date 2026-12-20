@@ -698,7 +698,7 @@ describe("createTreeView — rows kept across renders", () => {
     tree.render([{ ...folder, children: [{ ...readme, opensScope: true }] }], baseCtx());
     expect(tree.element.querySelector(":scope > li.directory")).toBe(row);
     expect(icon()?.hasAttribute("data-scope")).toBe(true);
-    expect(icon()?.dataset.tooltip).toBe("Pragma scope");
+    expect(icon()?.dataset.tooltip).toBeUndefined();
   });
 
   it("replaces a row whose entry changed kind under the same path", () => {
