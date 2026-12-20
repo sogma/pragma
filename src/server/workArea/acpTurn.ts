@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { type ChatRequestBody, isChatId } from "../../protocol/api.ts";
 import { chatStore } from "../chatStore.ts";
 import { registeredSpaceId, requireChatView, runChatTurn } from "../chats.ts";
@@ -9,6 +9,16 @@ import { boundChat, openChatSandbox } from "./chatSandbox.ts";
 import type { EditorSandbox } from "./editorSandbox.ts";
 import { withSandboxRecords } from "./sandboxStore.ts";
 import { check } from "./spaceSnapshot.ts";
+
+// Scope the private binding to one chat so the log doesn't contain
+// an account identifier shared across threads.
+function codexBinding(id: string, spaceId: string, sandboxId: string, chat: string) {
+  check(typeof id === "string" && /^[0-9a-f]{64}$/.test(id), "denied", "Cannot identify the Codex account.");
+  const key = createHash("sha256")
+    .update(JSON.stringify([id, spaceId, sandboxId, chat]))
+    .digest("hex");
+  return `codex-account:${key}`;
+}
 
 /** The host owns the launch and binds a session before sending the first
  * prompt. Losing the connection must never start another conversation
@@ -24,9 +34,9 @@ export async function runAcpTurn(
   check(isChatId(chat) && registeredSpaceId(root) === host.spaceId, "invalid", "No such thread or space.");
   signal.throwIfAborted();
   const { spaceId, sandboxId } = host;
-  const session = async () => {
+  const session = async (binding: string) => {
     const events = await boundChat(host, chat);
-    requireChatView(events, sandboxId, agent);
+    requireChatView(events, sandboxId, binding);
     const saved = events.filter((event) => event.type === "agentSession");
     check(
       saved.length === 1 || (!saved.length && !events.some((event) => event.type === "answered")),
@@ -37,6 +47,12 @@ export async function runAcpTurn(
   };
   return host.withAgentTurn(chat, async () => {
     signal.throwIfAborted();
+    // Resolve the Codex identity before recording the message. Other
+    // launchers can wait until the thread has accepted the turn.
+    const prepared = agent === "codex" && typeof launch === "function" ? await launch() : launch;
+    const account = typeof prepared === "function" ? undefined : prepared.codexAccount;
+    const binding = account ? codexBinding(account.id, spaceId, sandboxId, chat) : agent;
+    signal.throwIfAborted();
     let activity: AcpActivity | undefined;
     try {
       return await runChatTurn(
@@ -45,14 +61,15 @@ export async function runAcpTurn(
         async (log) => {
           activity = startAcpActivity(root, host, chat, signal);
           const active = await openChatSandbox(root, host, chat);
-          const ready = typeof launch === "function" ? await launch() : launch;
+          const ready = typeof prepared === "function" ? await prepared() : prepared;
+          check(!ready.codexAccount || agent === "codex", "denied", "Unexpected Codex account.");
           const adapter = createAcpAdapter(agent, { ...ready, scope: log.scope, activity }, async (sessionId) => {
             await withSandboxRecords(spaceId, async () => {
-              check(!(await session()), "conflict", "This thread already has a session.");
+              check(!(await session(binding)), "conflict", "This thread already has a session.");
               await chatStore().append(spaceId, chat, [{ type: "agentSession", at: Date.now(), sessionId }]);
             });
           });
-          const runner = createAgentHost(active.backend, active.thread, adapter, await session());
+          const runner = createAgentHost(active.backend, active.thread, adapter, await session(binding));
           let reply = "";
           const outcome = await runner.prompt({
             turnId: randomUUID(),
@@ -71,7 +88,7 @@ export async function runAcpTurn(
           check(outcome.status === "completed", "conflict", outcome.reason ?? "The agent could not finish the turn.");
           return { reply };
         },
-        { title: async () => undefined, sandboxId, agent },
+        { title: async () => undefined, sandboxId, agent: binding },
       );
     } finally {
       activity?.finish();

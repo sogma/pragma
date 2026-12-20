@@ -9,12 +9,14 @@ import { chat, expectedPragmaTools, file, verifyAcpReview } from "./acpReview.ts
 import type { codexModel } from "./codexModel.ts";
 
 type Prompt = Pick<ChatRequestBody, "chat" | "scope" | "message" | "mode">;
+export type CodexTestTurn = (host: EditorSandbox, input: Prompt, signal: AbortSignal) => Promise<ChatResponse>;
 
 export async function verifyCodexReview(
+  agent: "codex" | "codex-account",
   root: string,
   start: boolean,
   model: ReturnType<typeof codexModel>,
-  run: (host: EditorSandbox, input: Prompt, signal: AbortSignal) => Promise<ChatResponse>,
+  run: CodexTestTurn,
 ) {
   const disk = join(root, file);
   if (start) {
@@ -37,7 +39,7 @@ export async function verifyCodexReview(
   assert.match(model.results[0].output, start ? /Mara/ : /Mira by hand/);
   if (start) assert.match(model.results[1].output, /Staged/);
   const app = createSpaceApiRoutes(root, undefined, { editorSandbox: true, ownMachine: true });
-  await verifyAcpReview("codex", root, start, host, app, async () => {
+  await verifyAcpReview(agent, root, start, host, app, async () => {
     const count = model.requests.length;
     await assert.rejects(turn("Do not replay."), /reload/);
     assert.equal(model.requests.length, count);

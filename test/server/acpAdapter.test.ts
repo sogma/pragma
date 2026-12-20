@@ -49,7 +49,7 @@ function fixture(
   return { send, events, chunks, backend, operations: () => backend.review(set).operations };
 }
 
-function accountFixture(mode: string, agent: "claude-subscription" | "codex") {
+function accountFixture(mode: string, agent: "claude-subscription" | "codex", matches = async () => true) {
   const sessions: string[] = [];
   const test = fixture(
     mode,
@@ -57,7 +57,7 @@ function accountFixture(mode: string, agent: "claude-subscription" | "codex") {
       sessions.push(id);
     },
     agent,
-    agent === "codex" ? { codexAccount: true } : {},
+    agent === "codex" ? { codexAccount: { id: "a".repeat(64), matches } } : {},
   );
   return { ...test, sessions };
 }
@@ -129,6 +129,20 @@ describe("Codex ACP over stdio", () => {
     expect(events().slice(-6)).toEqual(["initialize", ...checks, "session/load", ...checks]);
     expect(sessions).toEqual([completed.sessionId]);
     expect(chunks).toEqual(["First"]);
+  });
+
+  it.each([1, 2, 3, 4])("stops if the selected Codex identity changes at check %i", async (changedAt) => {
+    let checks = 0;
+    const { send, events, chunks, sessions } = accountFixture("codex", "codex", async () => ++checks !== changedAt);
+    const resume = changedAt > 2;
+    if (resume) expect(await send()).toEqual(completed);
+    expect(await send("Not sent")).toMatchObject({ status: "failed" });
+    const calls = events();
+    expect(calls.filter((call) => call === "session/prompt")).toHaveLength(resume ? 1 : 0);
+    expect(calls.includes("session/new")).toBe(changedAt !== 1);
+    expect(calls.includes("session/load")).toBe(changedAt === 4);
+    expect(chunks).toEqual(resume ? ["First"] : []);
+    expect(sessions).toEqual(resume ? [completed.sessionId] : []);
   });
 
   it("sets a title once and excludes replayed calls and foreign sessions from permissions", async () => {

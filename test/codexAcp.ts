@@ -43,7 +43,7 @@ await isolatedAcpTest("codex", async (root, start, prefix, sockets) => {
   runtime.preflight(root);
   const model = await mockCodex(join(sockets, "messages.sock"));
   try {
-    await verifyCodexReview(root, start, model, (host, input, signal) =>
+    await verifyCodexReview("codex", root, start, model, (host, input, signal) =>
       runAcpTurn(
         root,
         host,

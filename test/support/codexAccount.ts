@@ -38,16 +38,16 @@ function certificates(dir: string) {
   );
 }
 
-function tokens(expired: boolean) {
+function tokens(expired: boolean, user = "offline", workspace = "fixture") {
   const exp = Math.floor(Date.now() / 1000) + (expired ? -600 : 3600);
-  const auth = { chatgpt_plan_type: "plus", chatgpt_account_id: "fixture", chatgpt_user_id: "offline" };
-  const claims = { sub: "offline", email: "test@example.invalid", exp, "https://api.openai.com/auth": auth };
+  const auth = { chatgpt_plan_type: "plus", chatgpt_account_id: workspace, chatgpt_user_id: user };
+  const claims = { sub: user, email: "test@example.invalid", exp, "https://api.openai.com/auth": auth };
   const payload = Buffer.from(JSON.stringify(claims)).toString("base64url");
   return {
     id_token: `test.${payload}.invalid`,
     access_token: `access.${payload}.invalid`,
     refresh_token: expired ? "fixture-expired" : "fixture-rotated",
-    account_id: "fixture",
+    account_id: workspace,
   };
 }
 
@@ -73,6 +73,7 @@ export async function mockCodexAccount(base: string, start: boolean) {
   const fresh = start ? tokens(false) : stored();
   assert(fresh.refresh_token === "fixture-rotated" && fresh.account_id === "fixture", "Missing refreshed test login");
   const model = codexModel();
+  let connections = 0;
   let refreshes = 0;
   let checks = 0;
   let failure: string | undefined;
@@ -139,7 +140,21 @@ export async function mockCodexAccount(base: string, start: boolean) {
     model,
     dial(host: string, port: number) {
       assert(port === 443 && (host === "chatgpt.com" || host === "auth.openai.com"), "Unexpected test destination");
+      connections++;
       return connect(address.port, "127.0.0.1");
+    },
+    async checkSwitches(attempt: () => Promise<void>) {
+      const original = readFileSync(file);
+      const before = connections;
+      try {
+        for (const changed of [tokens(false, "other"), tokens(false, "offline", "other")]) {
+          writeFileSync(file, JSON.stringify({ ...JSON.parse(original.toString()), tokens: changed }));
+          await attempt();
+          assert.equal(connections, before, "A changed login reached the network tunnel");
+        }
+      } finally {
+        writeFileSync(file, original);
+      }
     },
     verify() {
       if (failure) throw new Error(failure);

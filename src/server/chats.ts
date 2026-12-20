@@ -258,7 +258,10 @@ export function requireChatView(events: readonly ChatEvent[], sandboxId?: string
   if (chatSandboxId(events) !== sandboxId)
     throw new WorkAreaError("conflict", "This thread belongs to another workspace view. Start a new thread here.");
   if (events.find((event) => event.type === "created")?.agent !== agent)
-    throw new WorkAreaError("conflict", "This thread belongs to another agent. Start a new thread here.");
+    throw new WorkAreaError(
+      "conflict",
+      "This thread belongs to another agent or account. Use the original one or start a new thread.",
+    );
 }
 
 /** Runs one turn of a chat, starting the chat with it when there is none:

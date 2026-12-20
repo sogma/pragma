@@ -2,6 +2,7 @@ import { join } from "node:path";
 import type { AcpLaunch } from "../server/workArea/acpAdapter.ts";
 import { acpRuntime } from "./acpRuntime.ts";
 import { ACP_TUNNEL_PORT } from "./acpTunnel.ts";
+import { codexIdentity } from "./codexIdentity.ts";
 import { checkCodexLogin, withCodexProfile } from "./codexProfile.ts";
 
 type Launch = (sessions: string, sockets: string) => AcpLaunch;
@@ -30,20 +31,30 @@ export function codexAccountRuntime(prefix: string) {
   // Refresh replaces the target beside the old file. Only that directory
   // is shared across turns. The thread keeps its own transcripts and the
   // rest of the CLI home disappears with the process.
-  const login = ["--bind-fd", "3", "/login", "--symlink", "/login/auth.json", `${home}/auth.json`];
+  const login = (mount: "--ro-bind-fd" | "--bind-fd") => [
+    mount,
+    "3",
+    "/login",
+    "--symlink",
+    "/login/auth.json",
+    `${home}/auth.json`,
+  ];
   return {
     preflight: tools.preflight,
     withLogin<T>(root: string, profile: string, signal: AbortSignal, run: (launch: Launch) => Promise<T>) {
       const roots = [...tools.verify(root), ...tools.sources];
       return withCodexProfile(profile, roots, signal, async (fd) => {
-        await checkCodexLogin(tools.executable, [...tools.args, ...login], fd, signal);
+        const args = [...tools.args, ...login("--ro-bind-fd")];
+        await checkCodexLogin(tools.executable, args, fd, signal);
+        const identify = (active: AbortSignal) => codexIdentity(tools.executable, args, fd, active);
+        const id = await identify(signal);
         return run((sessions, sockets) => {
           signal.throwIfAborted();
           tools.verify(root);
           return {
-            ...tools.launch(sessions, sockets, [...login, "--bind", sessions, `${home}/sessions`]),
+            ...tools.launch(sessions, sockets, [...login("--bind-fd"), "--bind", sessions, `${home}/sessions`]),
             bindFd: fd,
-            codexAccount: true,
+            codexAccount: { id, matches: async (active) => (await identify(active)) === id },
           };
         });
       });

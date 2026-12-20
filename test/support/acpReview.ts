@@ -17,7 +17,7 @@ export function expectedPragmaTools(writable: boolean) {
 // Both agents must leave the editor in the same state. The second process
 // checks the user's revision, then loses the agent session before Keep.
 export async function verifyAcpReview(
-  cli: "claude" | "codex",
+  cli: "claude" | "codex" | "codex-account",
   root: string,
   start: boolean,
   host: EditorSandbox,
@@ -26,7 +26,9 @@ export async function verifyAcpReview(
 ) {
   const disk = join(root, file);
   const events = await chatStore().read(host.spaceId, chat);
-  assert.equal(events?.find((event) => event.type === "created")?.agent, cli === "claude" ? "claude-code" : "codex");
+  const agent = events?.find((event) => event.type === "created")?.agent;
+  if (cli === "codex-account") assert.match(agent ?? "", /^codex-account:[0-9a-f]{64}$/);
+  else assert.equal(agent, cli === "claude" ? "claude-code" : "codex");
   assert.equal(events?.filter((event) => event.type === "agentSession").length, 1);
   const review = await host.review(chat);
   assert.deepEqual(review.changes, [
@@ -53,7 +55,7 @@ export async function verifyAcpReview(
     console.log("The agent staged an edit and the editor saved a manual revision.");
     return;
   }
-  const home = await host.agentHome(chat, cli);
+  const home = await host.agentHome(chat, cli === "claude" ? "claude" : "codex");
   renameSync(home, `${home}.offline`);
   await missingSession();
   assert.deepEqual(await host.review(chat), review);

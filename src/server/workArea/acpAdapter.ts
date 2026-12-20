@@ -32,7 +32,10 @@ export interface AcpLaunch {
   timeoutMs?: number;
   mcpSocket?: string;
   bindFd?: number;
-  codexAccount?: true;
+  codexAccount?: {
+    id: string;
+    matches(signal: AbortSignal): Promise<boolean>;
+  };
   activity?: Pick<AcpActivity, "working" | "stopping" | "tool">;
   prompting?(active: boolean): void;
 }
@@ -191,10 +194,15 @@ async function run(
       };
       if (sessionId !== undefined && !init.agentCapabilities.loadSession)
         return failed("The agent cannot reload this session.");
-      const checkAccount = kind === "codex" && launch.codexAccount;
+      const account = kind === "codex" ? launch.codexAccount : undefined;
       const unverified = "Codex did not confirm an active ChatGPT login.";
-      if (checkAccount && (!init.agentCapabilities.auth?.status || !(await hasCodexAccount(agent))))
-        return failed(unverified);
+      async function confirmed() {
+        if (!account) return true;
+        return (
+          !!init.agentCapabilities?.auth?.status && (await hasCodexAccount(agent)) && (await account.matches(signal))
+        );
+      }
+      if (!(await confirmed())) return failed(unverified);
       signal.throwIfAborted();
       loading = sessionId !== undefined;
       const opened =
@@ -205,7 +213,7 @@ async function run(
       signal.throwIfAborted();
       if (kind === "codex" && opened.modes?.currentModeId !== "read-only")
         return failed("Codex must run in read-only mode.");
-      if (checkAccount && !(await hasCodexAccount(agent))) return failed(unverified);
+      if (!(await confirmed())) return failed(unverified);
       if (kind === "claude-subscription") {
         if (!hasSubscription(await agent.request("auth/status", {})))
           return failed("The agent did not confirm an active Claude subscription.");
@@ -214,7 +222,7 @@ async function run(
       if (typeof id !== "string" || !id) return failed("The agent returned no session.");
       // Only transcripts persist in an account session. Restore the title
       // after reload too, or Codex makes a second model request to infer it.
-      if (kind === "codex" && (sessionId === undefined || checkAccount))
+      if (kind === "codex" && (sessionId === undefined || account))
         await agent.request("session/set_title", { sessionId: id, title: "Pragma" });
       if (sessionId === undefined) {
         signal.throwIfAborted();
