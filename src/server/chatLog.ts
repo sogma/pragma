@@ -33,7 +33,8 @@ import { isReadPages, pagesHandedBack } from "./readPages.ts";
  * besides its own; a move of that folder takes back the old path and allows
  * the new one. */
 export type ChatEvent =
-  | { type: "created"; at: number; scope: string; sandboxId?: string }
+  | { type: "created"; at: number; scope: string; sandboxId?: string; agent?: string }
+  | { type: "agentSession"; at: number; sessionId: string }
   | { type: "moved"; at: number; scope: string }
   | { type: "allowed" | "disallowed"; at: number; folder: string }
   | { type: "titled"; at: number; title: string; by?: "model" }
@@ -179,10 +180,17 @@ export function parseChatEvent(line: string): ChatEvent | undefined {
   switch (value.type) {
     case "created":
       if (typeof value.scope !== "string") return;
+      if (value.agent !== undefined) {
+        if (typeof value.agent !== "string" || !value.agent || typeof value.sandboxId !== "string") return;
+        return { type: "created", at, scope: value.scope, sandboxId: value.sandboxId, agent: value.agent };
+      }
       if (value.sandboxId === undefined) return { type: "created", at, scope: value.scope };
       return typeof value.sandboxId === "string"
         ? { type: "created", at, scope: value.scope, sandboxId: value.sandboxId }
         : undefined;
+    case "agentSession":
+      if (typeof value.sessionId !== "string" || !value.sessionId) return;
+      return { type: "agentSession", at, sessionId: value.sessionId };
     case "moved":
       return typeof value.scope === "string" ? { type: value.type, at, scope: value.scope } : undefined;
     case "allowed":
@@ -341,6 +349,7 @@ export function summarizeChat(id: string, events: readonly ChatEvent[]): ChatSum
     switch (event.type) {
       // Closing is no activity: a reopened chat goes back where it was.
       case "created":
+      case "agentSession":
       case "moved":
       case "allowed":
       case "disallowed":

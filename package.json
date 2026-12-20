@@ -43,6 +43,7 @@
     "postversion": "git push --follow-tags",
     "test": "npm run test:unit && npm run test:e2e",
     "test:unit": "vitest run",
+    "test:acp:claude": "node test/claudeAcp.ts",
     "test:unit:watch": "vitest",
     "test:e2e": "playwright test",
     "lint": "biome check . --max-diagnostics=none",
@@ -51,6 +52,7 @@
   },
   "license": "GPL-3.0-or-later",
   "dependencies": {
+    "@agentclientprotocol/sdk": "^2.15.0",
     "@ai-sdk/anthropic": "^4.0.116",
     "@ai-sdk/gateway": "^4.0.142",
     "@ai-sdk/google": "^4.0.134",

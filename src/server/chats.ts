@@ -254,9 +254,11 @@ export interface ChatTurnLog {
   allowed: string[];
 }
 
-export function requireChatView(events: readonly ChatEvent[], sandboxId?: string) {
+export function requireChatView(events: readonly ChatEvent[], sandboxId?: string, agent?: string) {
   if (chatSandboxId(events) !== sandboxId)
     throw new WorkAreaError("conflict", "This thread belongs to another workspace view. Start a new thread here.");
+  if (events.find((event) => event.type === "created")?.agent !== agent)
+    throw new WorkAreaError("conflict", "This thread belongs to another agent. Start a new thread here.");
 }
 
 /** Runs one turn of a chat, starting the chat with it when there is none:
@@ -273,8 +275,10 @@ export async function runChatTurn(
     linkTo,
     suggestionModel,
     sandboxId,
+    agent,
   }: {
     sandboxId?: string;
+    agent?: string;
     title: ChatTitler;
     linkTo?: (rootedPath: string) => string | undefined;
     suggestionModel?: string;
@@ -288,10 +292,12 @@ export async function runChatTurn(
   try {
     const store = chatStore();
     const events = (await store.read(spaceId, chat)) ?? [];
-    if (events.length) requireChatView(events, sandboxId);
+    if (events.length) requireChatView(events, sandboxId, agent);
     if (!events.length && sandboxId) scope = scopeFolder(spaceRoot, scope);
     const started: ChatEvent[] =
-      events.length === 0 ? [{ type: "created", at: Date.now(), scope, ...(sandboxId && { sandboxId }) }] : [];
+      events.length === 0
+        ? [{ type: "created", at: Date.now(), scope, ...(sandboxId && { sandboxId }), ...(agent && { agent }) }]
+        : [];
     // A turn in a chat whose folder no longer opens a scope moves it to the
     // scope it shows in, for good: its copilot may change only what its
     // scope holds, and a gone folder holds nothing.

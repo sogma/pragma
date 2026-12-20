@@ -1,0 +1,166 @@
+import { spawn } from "node:child_process";
+import { isAbsolute } from "node:path";
+import { Readable, Writable } from "node:stream";
+import {
+  ClientApp,
+  type NewSessionRequest,
+  ndJsonStream,
+  PROTOCOL_VERSION,
+  RequestError,
+} from "@agentclientprotocol/sdk";
+import { pragmaVersion } from "../version.ts";
+import { type AgentAdapter, type AgentOutcome, type AgentRequest, agentInputs } from "./agentHost.ts";
+import { openPrivateMcp } from "./privateMcp.ts";
+
+/** Only the host supplies the isolated launcher. The child sees its own
+ * working directory. Neither a different cwd nor an ACP permission response
+ * can restrict a native process's access to the real space. */
+export interface AcpLaunch {
+  executable: string;
+  args: readonly string[];
+  env: Record<string, string>;
+  cwd: string;
+  sessionCwd: string;
+  timeoutMs?: number;
+}
+
+function claudeOptions(writable: boolean) {
+  const names = Object.keys(agentInputs).filter((key) => writable || !key.startsWith("propose_"));
+  return {
+    claudeCode: {
+      options: {
+        tools: [],
+        allowedTools: names.map((name) => `mcp__pragma__${name}`),
+        settingSources: [],
+        strictMcpConfig: true,
+        promptSuggestions: false,
+      },
+    },
+  };
+}
+
+// Reconnect with a fresh process and credential. Loading a session can
+// replay messages, so only the active prompt can emit text or run a tool.
+export function createClaudeAcpAdapter(launch: AcpLaunch, remember?: (id: string) => Promise<void>): AgentAdapter {
+  if (![launch.executable, launch.cwd, launch.sessionCwd].every(isAbsolute))
+    throw new Error("ACP requires absolute launcher and working paths.");
+  return { run: (turn) => run(launch, turn, remember) };
+}
+
+async function run(
+  launch: AcpLaunch,
+  turn: AgentRequest,
+  remember?: (id: string) => Promise<void>,
+): Promise<AgentOutcome> {
+  let sessionId = turn.sessionId;
+  let prompting = false;
+  let loading = false;
+  const failed = (reason: string): AgentOutcome => ({ status: "failed", sessionId, reason });
+  const timeout = AbortSignal.timeout(launch.timeoutMs ?? 120_000);
+  const signal = AbortSignal.any([turn.signal, timeout]);
+  if (turn.signal.aborted) return { status: "cancelled", sessionId };
+  const tools = await openPrivateMcp(
+    {
+      signal,
+      invoke(command) {
+        return prompting && !signal.aborted
+          ? turn.invoke(command)
+          : Promise.resolve({ kind: "refused", code: "closed" });
+      },
+    },
+    turn.writable,
+  );
+  try {
+    signal.throwIfAborted();
+    const child = spawn(launch.executable, launch.args, {
+      cwd: launch.cwd,
+      env: launch.env,
+      shell: false,
+      stdio: ["pipe", "pipe", "ignore"],
+      windowsHide: true,
+    });
+    const app = new ClientApp()
+      .onRequest("session/request_permission", () => ({ outcome: { outcome: "cancelled" } }))
+      .onNotification("session/update", ({ params }) => {
+        if (!prompting || params.sessionId !== sessionId || signal.aborted) return;
+        const { update } = params;
+        if (update.sessionUpdate === "agent_message_chunk" && update.content.type === "text")
+          turn.progress(update.content.text);
+      });
+    const input = Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>;
+    const connection = app.connect(ndJsonStream(Writable.toWeb(child.stdin), input));
+    const { agent } = connection;
+    const stop = () => {
+      turn.revoke();
+      connection.close();
+      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    };
+    const exited = new Promise<void>((resolve) => {
+      child.once("close", () => resolve());
+    });
+    child.once("error", stop);
+    child.once("exit", stop);
+    child.stdin.on("error", stop);
+    connection.signal.addEventListener("abort", turn.revoke, { once: true });
+    let grace: NodeJS.Timeout | undefined;
+    const cancel = () => {
+      turn.revoke();
+      if (!prompting || !sessionId) return stop();
+      void agent.notify("session/cancel", { sessionId }).catch(stop);
+      grace = setTimeout(stop, 500);
+    };
+    signal.addEventListener("abort", cancel, { once: true });
+    try {
+      signal.throwIfAborted();
+      const init = await agent.request("initialize", {
+        protocolVersion: PROTOCOL_VERSION,
+        clientCapabilities: {},
+        clientInfo: { name: "pragma", version: pragmaVersion },
+      });
+      if (init.protocolVersion !== PROTOCOL_VERSION || !init.agentCapabilities?.mcpCapabilities?.http)
+        return failed("The agent requires ACP v1 and HTTP MCP support.");
+      const setup: NewSessionRequest = {
+        cwd: launch.sessionCwd,
+        mcpServers: [tools.server],
+        _meta: claudeOptions(turn.writable),
+      };
+      if (sessionId !== undefined) {
+        if (!init.agentCapabilities.loadSession) return failed("The agent cannot reload this session.");
+        loading = true;
+        await agent.request("session/load", { ...setup, sessionId });
+        loading = false;
+      } else {
+        const created = await agent.request("session/new", setup);
+        if (!created.sessionId) return failed("The agent returned no session.");
+        signal.throwIfAborted();
+        await remember?.(created.sessionId);
+        sessionId = created.sessionId;
+      }
+      signal.throwIfAborted();
+      prompting = true;
+      const result = await agent.request("session/prompt", {
+        sessionId,
+        prompt: [{ type: "text", text: turn.prompt }],
+      });
+      signal.throwIfAborted();
+      if (result.stopReason === "cancelled") return { status: "cancelled", sessionId };
+      if (result.stopReason !== "end_turn") return failed("The agent stopped before completing the turn.");
+      return { status: "completed", sessionId };
+    } finally {
+      prompting = false;
+      clearTimeout(grace);
+      signal.removeEventListener("abort", cancel);
+      stop();
+      await exited;
+    }
+  } catch (error) {
+    if (turn.signal.aborted) return { status: "cancelled", sessionId };
+    if (timeout.aborted) return failed("The agent timed out. Review any pending edits.");
+    if (error instanceof RequestError && error.code === -32000) return failed("The agent requires authentication.");
+    if (loading) return failed("Could not reload the agent session.");
+    return failed("The agent connection failed. Review any pending edits.");
+  } finally {
+    turn.revoke();
+    await tools.close();
+  }
+}

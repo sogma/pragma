@@ -49,6 +49,8 @@ export interface AgentRequest {
   readonly prompt: string;
   readonly sessionId?: string;
   readonly signal: AbortSignal;
+  readonly writable: boolean;
+  revoke(): void;
   progress(text: string): void;
   invoke(command: AgentCommand): Promise<CommandResult>;
 }
@@ -56,6 +58,7 @@ export interface AgentRequest {
 export interface AgentOutcome {
   readonly status: "completed" | "cancelled" | "failed";
   readonly sessionId?: string;
+  readonly reason?: string;
 }
 
 export interface AgentAdapter {
@@ -317,8 +320,12 @@ function editorTools(
 
 /** Bind one provider session to one Pragma thread. Each turn gets fresh
  * authority and full reads, even when the provider resumes a conversation. */
-export function createAgentHost(backend: StagingBackend, thread: WorkThread, adapter: AgentAdapter): AgentHost {
-  let sessionId: string | undefined;
+export function createAgentHost(
+  backend: StagingBackend,
+  thread: WorkThread,
+  adapter: AgentAdapter,
+  sessionId?: string,
+): AgentHost {
   let running = false;
   return {
     async prompt({ turnId, prompt, signal, grants, progress }) {
@@ -332,7 +339,8 @@ export function createAgentHost(backend: StagingBackend, thread: WorkThread, ada
         if (!current) active = false;
         return current;
       };
-      if (!access()) throw new WorkAreaError("denied", "Tool access revoked");
+      const initial = access();
+      if (!initial) throw new WorkAreaError("denied", "Tool access revoked");
       const set = backend.begin(thread);
       running = true;
       try {
@@ -340,6 +348,10 @@ export function createAgentHost(backend: StagingBackend, thread: WorkThread, ada
           prompt,
           sessionId,
           signal,
+          writable: !!initial.edit?.length,
+          revoke() {
+            active = false;
+          },
           progress(text) {
             if (live()) progress?.(text);
           },

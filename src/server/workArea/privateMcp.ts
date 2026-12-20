@@ -1,0 +1,186 @@
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import { once } from "node:events";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { illegalEntryNameReason } from "../../protocol/entryName.ts";
+import { parseRootedPath } from "../../protocol/rootedPath.ts";
+import { readRequestBody } from "../requestBody.ts";
+import { pragmaVersion } from "../version.ts";
+import { type AgentCommand, type AgentRequest, agentInputs, type CommandResult } from "./agentHost.ts";
+
+type Turn = Pick<AgentRequest, "invoke" | "signal">;
+const loopback = "127.0.0.1";
+const route = "/mcp";
+const text = (value: string) => ({ content: [{ type: "text" as const, text: value }] });
+const refuse = (value: string) => ({ ...text(value), isError: true });
+const failed = () => refuse("The editor could not complete the request. Check the thread before retrying.");
+
+function relative(name: string): boolean {
+  try {
+    const { root, path } = parseRootedPath(name);
+    return root === "space" && (name === path || name === `${path}/`) && !path.split("/").some(illegalEntryNameReason);
+  } catch {
+    return false;
+  }
+}
+
+// A receipt carries the host's operation and call IDs. The model only needs
+// the logical paths and whether the change is waiting for review.
+function answer(result: CommandResult) {
+  switch (result.kind) {
+    case "list":
+      return result.paths.every(relative)
+        ? text(JSON.stringify({ paths: result.paths, truncated: result.more }))
+        : failed();
+    case "read":
+      return relative(result.path) ? text(JSON.stringify({ path: result.path, content: result.content })) : failed();
+    case "staged":
+      return result.receipt.paths.every(relative)
+        ? text(`Staged ${JSON.stringify(result.receipt.paths)} for thread review. The kept files are unchanged.`)
+        : failed();
+    case "approval":
+      return refuse("This action needs user approval.");
+    case "refused":
+      if (result.code === "conflict") return refuse("The document changed. Read it again before editing.");
+      if (result.code === "unavailable") return refuse("The requested entry is unavailable.");
+      if (result.code === "invalid") return refuse("Check the document format and read the whole file before editing.");
+      if (result.code === "storage") return failed();
+      return refuse("The editor does not allow this action.");
+  }
+}
+
+function tools(turn: Turn, writable: boolean, closed: () => boolean) {
+  const mcp = new McpServer({ name: "pragma", version: pragmaVersion });
+  async function run(command: AgentCommand, signal: AbortSignal) {
+    const active = () => !closed() && !turn.signal.aborted && !signal.aborted;
+    if (!active() || !relative(command.arguments.path)) return refuse("This request is unavailable.");
+    try {
+      const result = await turn.invoke(command);
+      return active() ? answer(result) : failed();
+    } catch {
+      return failed();
+    }
+  }
+  mcp.registerTool(
+    "list_space_files",
+    {
+      description: 'List documents and folders in a working folder. Pass "" for the root.',
+      inputSchema: agentInputs.list_space_files,
+    },
+    (args, { signal }) => run({ name: "list_space_files", arguments: args }, signal),
+  );
+  mcp.registerTool(
+    "read_space_file",
+    {
+      description: "Read an entire working document by its exact space-relative path.",
+      inputSchema: agentInputs.read_space_file,
+    },
+    (args, { signal }) => run({ name: "read_space_file", arguments: args }, signal),
+  );
+  if (writable) {
+    mcp.registerTool(
+      "propose_create_document",
+      {
+        description: "Stage a complete new document at an unused space-relative path for thread review.",
+        inputSchema: agentInputs.propose_create_document,
+      },
+      (args, { signal }) => run({ name: "propose_create_document", arguments: args }, signal),
+    );
+    mcp.registerTool(
+      "propose_edit_file",
+      {
+        description: "Stage a complete replacement for thread review. Read the whole document in this turn first.",
+        inputSchema: agentInputs.propose_edit_file,
+      },
+      (args, { signal }) => run({ name: "propose_edit_file", arguments: args }, signal),
+    );
+  }
+  return mcp;
+}
+
+function check(req: IncomingMessage, authorization: Buffer) {
+  const headers = req.headersDistinct;
+  if (
+    headers.origin ||
+    headers["sec-fetch-site"] ||
+    headers.host?.length !== 1 ||
+    headers.host[0] !== `${loopback}:${req.socket.localPort}`
+  )
+    return 403;
+  if (req.url !== route) return 404;
+  const token = Buffer.from(headers.authorization?.length === 1 ? headers.authorization[0] : "");
+  if (token.length !== authorization.length || !timingSafeEqual(token, authorization)) return 401;
+  if (req.method !== "POST") return 405;
+}
+
+/** Each turn owns a listener and a bearer credential. The caller revokes its
+ * host grants on shutdown so even a call already waiting for a lock stops. */
+export async function openPrivateMcp(request: Turn, writable: boolean) {
+  request.signal.throwIfAborted();
+  const value = `Bearer ${randomBytes(32).toString("base64url")}`;
+  const authorization = Buffer.from(value);
+  let closing: Promise<void> | undefined;
+  const listener = createServer({ headersTimeout: 10_000, requestTimeout: 30_000 }, serve);
+  async function serve(req: IncomingMessage, res: ServerResponse) {
+    const denied = check(req, authorization);
+    if (denied) {
+      if (denied === 405) res.setHeader("allow", "POST");
+      res.writeHead(denied).end();
+      return;
+    }
+    try {
+      const bytes = await readRequestBody(req, 4 * 1024 * 1024);
+      if (!bytes) return res.writeHead(413).end();
+      if (closing || request.signal.aborted || res.destroyed) return res.destroy();
+      const body = JSON.parse(bytes.toString("utf8"));
+      // The SDK strips unknown call parameters. Refuse supplied identity
+      // fields before parsing instead of silently accepting a forged binding.
+      if (
+        Array.isArray(body) ||
+        (body?.method === "tools/call" &&
+          (Object.keys(body).some((key) => !["jsonrpc", "id", "method", "params"].includes(key)) ||
+            Object.keys(body.params ?? {}).some((key) => !["name", "arguments", "_meta"].includes(key)) ||
+            Object.hasOwn(body.params?.arguments ?? {}, "__proto__")))
+      ) {
+        return res.writeHead(400).end();
+      }
+      const mcp = tools(request, writable, () => !!closing || res.destroyed);
+      const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+      res.once("close", () => {
+        void mcp.close();
+      });
+      await mcp.connect(transport);
+      await transport.handleRequest(req, res, body);
+    } catch (error) {
+      if (res.headersSent) res.destroy();
+      else res.writeHead(error instanceof SyntaxError ? 400 : 500).end();
+    }
+  }
+  function close(): Promise<void> {
+    request.signal.removeEventListener("abort", close);
+    closing ??= new Promise<void>((resolve) => {
+      listener.close(() => resolve());
+      listener.closeAllConnections();
+    });
+    return closing;
+  }
+  listener.listen(0, loopback);
+  await once(listener, "listening");
+  const binding = listener.address();
+  if (!binding || typeof binding === "string" || request.signal.aborted) {
+    await close();
+    request.signal.throwIfAborted();
+    throw new Error("The private tool connection could not start.");
+  }
+  request.signal.addEventListener("abort", close, { once: true });
+  return {
+    server: {
+      type: "http" as const,
+      name: "pragma",
+      url: `http://${loopback}:${binding.port}${route}`,
+      headers: [{ name: "Authorization", value }],
+    },
+    close,
+  };
+}
