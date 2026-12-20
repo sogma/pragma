@@ -1,17 +1,22 @@
-import { readFileSync } from "node:fs";
+import { closeSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { createClaudeAcpAdapter } from "../../src/server/workArea/acpAdapter.ts";
+import { type AcpLaunch, createClaudeAcpAdapter } from "../../src/server/workArea/acpAdapter.ts";
 import { createAgentHost } from "../../src/server/workArea/agentHost.ts";
 import { createWorkingTree, emptyTree } from "../../src/server/workArea/workingTree.ts";
 
 import { tempDir } from "../support/isolation.ts";
 
-function fixture(mode: string, remember?: (id: string) => Promise<void>) {
+function fixture(
+  mode: string,
+  remember?: (id: string) => Promise<void>,
+  options: Pick<AcpLaunch, "subscription" | "bindFd"> = {},
+) {
   const cwd = tempDir("pragma-acp-");
   const sessionCwd = join(cwd, "isolated");
   const adapter = createClaudeAcpAdapter(
     {
+      ...options,
       executable: mode === "missing" ? join(cwd, "missing") : process.execPath,
       args: [join(import.meta.dirname, "../support/acpStandIn.ts"), mode, sessionCwd],
       env: {},
@@ -40,6 +45,18 @@ function fixture(mode: string, remember?: (id: string) => Promise<void>) {
     });
   const events = () => readFileSync(join(cwd, "events"), "utf8").trim().split("\n");
   return { send, events, chunks, backend, operations: () => backend.review(set).operations };
+}
+
+function subscription(mode: string) {
+  const sessions: string[] = [];
+  const test = fixture(
+    mode,
+    async (id) => {
+      sessions.push(id);
+    },
+    { subscription: true },
+  );
+  return { ...test, sessions };
 }
 
 const first = ["initialize", "session/new", "session/prompt"];
@@ -104,6 +121,64 @@ describe("Claude ACP over stdio", () => {
     expect(result.reason).not.toContain("secret");
     expect(events()).toEqual(["initialize", "session/new"]);
   });
+
+  it("checks the subscription after both new and load without surfacing account details", async () => {
+    const { send, events, chunks, sessions } = subscription("signedIn");
+    expect(await send()).toEqual(completed);
+    expect(await send("Second")).toEqual(completed);
+    expect(events()).toEqual([
+      "initialize",
+      "session/new",
+      "auth/status",
+      "session/prompt",
+      "initialize",
+      "session/load",
+      "auth/status",
+      "session/prompt",
+    ]);
+    expect(sessions).toEqual([completed.sessionId]);
+    expect(chunks).toEqual(["First", "Second"]);
+  });
+
+  it.each(["noStatus", "unknown", "unauthenticated", "api", "inactive", "multiple", "noPlan", "blank"])(
+    "withholds the prompt and session binding for unverified subscription %s",
+    async (mode) => {
+      const { send, events, chunks, sessions } = subscription(mode);
+      const result = await send();
+      expect(result).toMatchObject({ status: "failed", reason: expect.stringContaining("subscription") });
+      expect(JSON.stringify(result)).not.toMatch(/private/i);
+      expect(result.sessionId).toBeUndefined();
+      expect(events()).toEqual(mode === "noStatus" ? ["initialize"] : ["initialize", "session/new", "auth/status"]);
+      expect(sessions).toEqual([]);
+      expect(chunks).toEqual([]);
+    },
+  );
+
+  it("blocks a session that changes to API billing on reload", async () => {
+    const { send, events, chunks, sessions } = subscription("changed");
+    expect(await send()).toEqual(completed);
+    expect(await send("Second")).toMatchObject({ status: "failed", sessionId: completed.sessionId });
+    expect(events().slice(4)).toEqual(["initialize", "session/load", "auth/status"]);
+    expect(sessions).toEqual([completed.sessionId]);
+    expect(chunks).toEqual(["First"]);
+  });
+
+  it.skipIf(process.platform !== "linux")(
+    "passes a pinned file as descriptor 3 even if its name is replaced",
+    async () => {
+      const path = join(tempDir("pragma-pin-"), "identity");
+      writeFileSync(path, "original");
+      const bindFd = openSync(path, "r");
+      try {
+        renameSync(path, `${path}.old`);
+        writeFileSync(path, "replacement");
+        const { send } = fixture("pinned", undefined, { subscription: true, bindFd });
+        expect(await send()).toEqual(completed);
+      } finally {
+        closeSync(bindFd);
+      }
+    },
+  );
 
   it("cancels an active prompt and drops late updates", async () => {
     const { send, events, chunks } = fixture("cancel");

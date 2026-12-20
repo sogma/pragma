@@ -3,16 +3,18 @@
 // another program, another device, an agent. It asks on a short interval
 // while the page is in view, and at once when it comes back, rather than
 // holding a connection open: an ask is one small read, through any proxy.
-import { fetchSpaceChanges } from "../core/apiClient.ts";
+import { type ChatSummary, fetchSpaceChanges } from "../core/apiClient.ts";
 import * as spaceTree from "../core/spaceTree.ts";
 import { Emitter } from "../lib/emitter.ts";
 import { type ChatReviews, createChatReviews } from "./chatReviews.ts";
+import { type ChatTurns, createChatTurns } from "./chatTurns.ts";
 
 const ASK_EVERY_MS = 3000;
 
 export interface SpaceChanges {
   readonly sandbox: Pick<Emitter<string | undefined>, "subscribe">;
-  readonly claudeCode: Pick<Emitter<boolean>, "get" | "subscribe">;
+  readonly claudeAgent: Pick<Emitter<ChatSummary["agent"]>, "get" | "subscribe">;
+  readonly turns: ChatTurns;
   readonly reviews: ChatReviews;
   /** Calls `onChanged` whenever the space's version moves past the one its
    * tree was last read at. Returns the way to stop following. */
@@ -61,7 +63,8 @@ function tell(follower: Follower, version: string | undefined): void {
 
 export function createSpaceChanges(deps: SpaceChangesDeps): SpaceChanges {
   const sandbox = new Emitter<string | undefined>(undefined);
-  const claudeCode = new Emitter(false);
+  const claudeAgent = new Emitter<ChatSummary["agent"]>(undefined);
+  const turns = createChatTurns();
   const reviews = createChatReviews(() => void ask());
   const space = new Set<Follower>();
   const libraries = new Map<string, Set<Follower>>();
@@ -85,10 +88,15 @@ export function createSpaceChanges(deps: SpaceChangesDeps): SpaceChanges {
     // The panel opens one library at a time, and an ask names one.
     const [library] = libraries.keys();
     const asked = new Map([...files].map((follower) => [follower, follower.paths()] as const));
+    const updateTurns = turns.beginPoll();
     try {
       const versions = await deps.fetch(library, [...new Set([...asked.values()].flat())], skills.size > 0);
       if (versions.sandbox !== sandbox.get()) sandbox.set(versions.sandbox);
-      if (!!versions.claudeCode !== claudeCode.get()) claudeCode.set(!!versions.claudeCode);
+      let agent: ChatSummary["agent"];
+      if (versions.claudeCode && !versions.claudeSubscription) agent = "claude-code";
+      if (versions.claudeSubscription && !versions.claudeCode) agent = "claude-subscription";
+      if (agent !== claudeAgent.get()) claudeAgent.set(agent);
+      updateTurns(versions.turns);
       reviews.update(versions.reviews);
       for (const follower of space) tell(follower, versions.space);
       for (const follower of skills) tell(follower, versions.skills);
@@ -140,7 +148,8 @@ export function createSpaceChanges(deps: SpaceChangesDeps): SpaceChanges {
 
   return {
     sandbox,
-    claudeCode,
+    claudeAgent,
+    turns,
     reviews,
     followSpace: (onChanged) => follow(space, { readAt: deps.treeChanges, onChanged }, () => undefined),
     retrySpace(onChanged) {

@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { readFileSync, renameSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { createClaudeCodeHost } from "../src/cli/claudeCode.ts";
 import { loadGlobalConfig, rememberSpace, saveGlobalConfig } from "../src/config/loadConfig.ts";
+import type { ChatTurnProgress, SpaceChangesResponse } from "../src/protocol/api.ts";
 import { chatStore } from "../src/server/chatStore.ts";
 import { createSpaceApiRoutes } from "../src/server/routes.ts";
 import { createEditorSandbox } from "../src/server/workArea/editorSandbox.ts";
@@ -24,6 +25,7 @@ await isolatedClaudeTest(async (root, start, prefix) => {
   const model = await mockAnthropic();
   try {
     let probes = 0;
+    const snapshots: ChatTurnProgress[][] = [];
     const send: typeof fetch = async (url, init) => {
       const endpoint = new URL(String(url));
       assert.equal(endpoint.origin, "https://api.anthropic.com");
@@ -36,9 +38,39 @@ await isolatedClaudeTest(async (root, start, prefix) => {
       }
       assert.equal(init.method, "POST");
       assert.equal(String(init.body).includes("host-only-test-key"), false);
+      if (endpoint.pathname === "/v1/messages") snapshots.push(await turns());
       return fetch(model.url + endpoint.pathname, init);
     };
     const config = loadGlobalConfig();
+    if (start) {
+      const profile = join(dirname(root), "profile");
+      const login = join(profile, ".credentials.json");
+      mkdirSync(profile, { mode: 0o700 });
+      const claudeAiOauth = {
+        accessToken: "offline-only",
+        refreshToken: "offline-only",
+        expiresAt: Date.now() + 3_600_000,
+        scopes: ["user:profile", "user:inference"],
+        subscriptionType: "max",
+      };
+      writeFileSync(login, JSON.stringify({ claudeAiOauth }), { mode: 0o600 });
+      const account = await createClaudeCodeHost(root, prefix, { profile }, send);
+      assert.equal(account.subscription, true);
+      assert.equal(account.available(root, host), true);
+      renameSync(login, `${login}.offline`);
+      await assert.rejects(
+        account.run(
+          root,
+          host,
+          { chat: "b".repeat(32), scope: "", message: "Stop before sending." },
+          new AbortController().signal,
+        ),
+        /Sign in/,
+      );
+      assert.equal(probes, 0);
+      assert.equal(model.requests.length, 0);
+      console.log("Claude recognized a synthetic subscription. Removing it stopped the turn without API fallback.");
+    }
     saveGlobalConfig({
       ...config,
       modelProviders: [{ id: "test", kind: "anthropic", baseURL: "https://elsewhere.invalid" }],
@@ -54,6 +86,12 @@ await isolatedClaudeTest(async (root, start, prefix) => {
     assert.equal(claudeCode.available(root, host), false);
     saveGlobalConfig(config);
     const app = createSpaceApiRoutes(root, undefined, { editorSandbox: true, ownMachine: true, claudeCode });
+    async function turns() {
+      const response = await app.request("/api/space/changes");
+      const body: SpaceChangesResponse = await response.json();
+      assert(body.turns);
+      return body.turns;
+    }
     const headers = { "content-type": "application/json" };
     const turn = (message: string) =>
       app.request("/api/chat", {
@@ -73,6 +111,12 @@ await isolatedClaudeTest(async (root, start, prefix) => {
     assert.equal(response.status, 200);
     const { reply } = await response.json();
     assert.equal(reply, start ? "Ready for review." : "Confirmed.");
+    const turnId = snapshots[0][0].turn;
+    const progress = { chat, turn: turnId, phase: "working", listed: 0, read: 0, staged: 0 };
+    const steps = [[progress], [{ ...progress, read: 1 }]];
+    if (start) steps.push([{ ...progress, read: 1, staged: 1 }]);
+    assert.deepEqual(snapshots, steps);
+    assert.deepEqual(await turns(), []);
     const expected = ["list_space_files", "read_space_file"];
     if (start) expected.push("propose_create_document", "propose_edit_file");
     assert(model.requests.length);
@@ -112,6 +156,7 @@ await isolatedClaudeTest(async (root, start, prefix) => {
       assert.equal(missing.status, 409);
       assert.match(await missing.text(), /reload/);
       assert.equal(model.requests.length, received);
+      assert.deepEqual(await turns(), []);
       assert.deepEqual(await host.review(chat), review);
       console.log("A missing Claude session stopped before the prompt and preserved the review.");
       const keep = await app.request("/api/chats/review", {

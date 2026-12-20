@@ -12,6 +12,7 @@ function exercise(prefix: string) {
   const base = mkdtempSync(join(tmpdir(), "pragma-claude-"));
   try {
     mkdirSync(join(base, "space"));
+    mkdirSync(join(base, "home"));
     for (const phase of ["stage", "resume"]) {
       execFileSync(
         "unshare",
@@ -40,6 +41,7 @@ function exercise(prefix: string) {
           stdio: "inherit",
           env: {
             PATH: process.env.PATH,
+            HOME: join(base, "home"),
             PRAGMA_CONFIG_DIR: join(base, "config"),
             ANTHROPIC_API_KEY: "host-only-test-key",
           },

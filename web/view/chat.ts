@@ -17,6 +17,7 @@ import type {
   ChatResponse,
   ChatSentence,
   ChatSummary,
+  ChatTurnProgress,
   CreateEntryResponse,
   LibraryRow,
   ProposedImage,
@@ -26,6 +27,7 @@ import { unansweredReason } from "../../src/protocol/chatUnanswered.ts";
 import { isLibraryPath, isLibraryRoot, type PathRoot, parseRootedPath } from "../../src/protocol/rootedPath.ts";
 import { setupNeedOf } from "../../src/protocol/setupNeed.ts";
 import {
+  ApiError,
   type ChatMessage,
   type FileResponse,
   fetchChat,
@@ -75,6 +77,7 @@ import { CHAT_ROW_MENU, type ChatList, cameFrom, chatList, contextNames, scopeIc
 import { createChatReviewPanel } from "../services/chatReviewPanel.ts";
 import type { ChatReviews } from "../services/chatReviews.ts";
 import { wireChatSuggestion } from "../services/chatSuggestion.ts";
+import { describeTurn } from "../services/chatTurns.ts";
 import { askedToReadRows, readPagesRow } from "../services/chatWebPages.ts";
 import type { CommandContext, CommandRegistry } from "../services/commands.ts";
 import type { DialogService } from "../services/dialog.ts";
@@ -119,7 +122,8 @@ export interface ChatDeps {
   /** The model, effort and mode the composer's chips name for the next turn,
    * the scope whose model they name, and the picker of an image card's model. */
   chatPick: ChatPick;
-  claudeCode?: SpaceChanges["claudeCode"];
+  claudeAgent?: SpaceChanges["claudeAgent"];
+  turns?: SpaceChanges["turns"];
   promptSuggestions: Setting<boolean>;
   /** What the user sees: what the next turn is about, and which scope's
    * chat shows. */
@@ -190,6 +194,8 @@ interface Thread {
   readonly chat: string;
   agent?: ChatSummary["agent"];
   bound: boolean;
+  // The other window's completed turn whose log this thread is reading.
+  catchingUp?: string;
   // Kept whole while another chat shows, so its cards' buttons still work.
   readonly transcript: HTMLDivElement;
   scrollTop: number;
@@ -307,17 +313,26 @@ export function wireChat(deps: ChatDeps): Chat {
   form.prepend(choice);
   const unavailable = el("div", "chat-unseen chat-agent-unavailable");
   form.before(unavailable);
-  const canUseClaude = (thread: Thread) => deps.claudeCode?.get() === true && !isLibraryPath(thread.scope);
+  const billing = (value: NonNullable<ChatSummary["agent"]>) =>
+    value === "claude-subscription" ? "Claude account" : "API billing";
+  function offeredClaude(thread: Thread): ChatSummary["agent"] {
+    const offered = deps.claudeAgent?.get();
+    if (isLibraryPath(thread.scope) || (thread.agent && thread.agent !== offered)) return undefined;
+    return offered;
+  }
   agent.addEventListener("click", () => {
     const draft = showing;
+    const offered = offeredClaude(draft);
+    if (!offered) return;
     togglePickerMenu(deps.contextMenu, agent, {
       ariaLabel: "Thread agent",
       items: () =>
-        ([undefined, "claude-code"] as const).map((value) => ({
+        [undefined, offered].map((value) => ({
           label: value ? "Claude Code" : "Built-in",
+          detail: value && billing(value),
           checked: () => draft.agent === value,
           run: () => {
-            if (showing !== draft || draft.bound || input.disabled || !canUseClaude(draft)) return;
+            if (showing !== draft || draft.bound || input.disabled || offeredClaude(draft) !== offered) return;
             draft.reopens = false;
             draft.agent = value;
             suggestion.dismiss();
@@ -341,21 +356,21 @@ export function wireChat(deps: ChatDeps): Chat {
   }
   function syncComposer(): void {
     const row = unseenLibrary();
-    const enabled = canUseClaude(showing);
-    const claude = showing.agent === "claude-code";
+    const enabled = !!offeredClaude(showing);
+    const claude = showing.agent;
     choice.hidden = !enabled;
-    model.hidden = claude;
-    if (claude) form.dataset.chatAgent = "claude-code";
+    model.hidden = !!claude;
+    if (claude) form.dataset.chatAgent = claude;
     else delete form.dataset.chatAgent;
     const label = claude ? "Claude Code" : "Built-in";
     setPickerName(agent, label);
     agent.setAttribute("aria-label", `Thread agent: ${label}`);
     agent.disabled = !enabled || showing.bound || input.disabled;
-    hint.textContent = claude ? "Text only · API billing" : showing.bound ? "" : "Choose before sending";
+    hint.textContent = claude ? `Text only · ${billing(claude)}` : showing.bound ? "" : "Choose before sending";
     unavailable.hidden = !claude || enabled || waiting?.thread === showing;
-    if (!unavailable.hidden) {
+    if (claude && !unavailable.hidden) {
       const where = isLibraryPath(showing.scope) ? "in a library" : "on this host";
-      unavailable.textContent = `Claude Code is unavailable ${where}. Start a new thread to use the built-in agent.`;
+      unavailable.textContent = `Claude Code (${billing(claude)}) is unavailable ${where}. Start a new thread to choose another agent.`;
     }
     unseen.hidden = row === undefined;
     form.hidden = row !== undefined || !unavailable.hidden;
@@ -438,7 +453,8 @@ export function wireChat(deps: ChatDeps): Chat {
     form.before(
       createChatReviewPanel({
         reviews: deps.reviews,
-        agentName: () => (showing.agent === "claude-code" ? "Claude Code" : "Copilot"),
+        turns: deps.turns,
+        agentName: () => (showing.agent ? "Claude Code" : "Copilot"),
         list: knownChats,
         dialog: deps.dialog,
         flushPendingSave: deps.flushPendingSave,
@@ -450,8 +466,25 @@ export function wireChat(deps: ChatDeps): Chat {
       }),
     );
   }
+  const progress = el("div", "caption chat-turn-progress");
+  progress.setAttribute("role", "status");
+  progress.hidden = true;
+  form.before(progress);
+  let previousTurns: ReadonlyMap<string, ChatTurnProgress> = new Map();
+  deps.turns?.subscribe((turns) => {
+    for (const [id, previous] of previousTurns) {
+      if (turns.has(id) || waiting?.thread.chat === id) continue;
+      const thread = opened.get(id);
+      if (thread?.agent) void catchUp(thread, previous.turn);
+    }
+    previousTurns = turns;
+    syncTyping();
+  });
   renderHeader();
-  deps.claudeCode?.subscribe(syncComposer);
+  deps.claudeAgent?.subscribe(() => {
+    if (deps.contextMenu.isOpen(agent)) deps.contextMenu.close();
+    syncComposer();
+  });
   onLibraryRows(syncComposer);
   void ensureLibraryPermissions();
   void readChats();
@@ -462,6 +495,34 @@ export function wireChat(deps: ChatDeps): Chat {
     threads.set(scope, thread);
     opened.set(thread.chat, thread);
     return thread;
+  }
+
+  // The other window owns the request. Refresh only the persisted messages,
+  // leaving this window's draft, focus and thread selection in place.
+  async function catchUp(thread: Thread, turn: string) {
+    thread.catchingUp = turn;
+    const current = () =>
+      thread.catchingUp === turn && !deps.turns?.get(thread.chat) && opened.get(thread.chat) === thread;
+    const log = await fetchChat(thread.chat).catch(() => undefined);
+    if (!current()) return;
+    if (!log || log.chat.id !== thread.chat || log.chat.agent !== thread.agent) {
+      const error = createInlineError({ message: "Couldn’t load the latest reply from Claude Code." });
+      const retry = el("button", "btn", "Retry");
+      retry.type = "button";
+      retry.addEventListener("click", () => {
+        error.remove();
+        if (current()) void catchUp(thread, turn);
+      });
+      error.append(retry);
+      append(thread, error);
+      return;
+    }
+    thread.catchingUp = undefined;
+    const atEnd = messages.scrollHeight - messages.clientHeight - messages.scrollTop <= 1;
+    thread.transcript.replaceChildren(...log.entries.flatMap((entry) => entryElements(log.chat, entry)));
+    if (thread !== showing) knownChats.markUnread(thread.chat);
+    else if (atEnd) glideToEnd();
+    void readChats();
   }
 
   function show(thread: Thread): void {
@@ -761,8 +822,17 @@ export function wireChat(deps: ChatDeps): Chat {
     },
   ]);
 
+  function currentTurn() {
+    return showing.agent ? deps.turns?.get(showing.chat) : undefined;
+  }
+
   function syncTyping(): void {
-    typing.hidden = waiting?.thread !== showing;
+    const stopped = waiting?.thread === showing && waiting.controller?.signal.aborted;
+    const turn = stopped ? undefined : currentTurn();
+    const text = turn ? describeTurn(turn) : "";
+    if (progress.textContent !== text) progress.textContent = text;
+    progress.hidden = !turn;
+    typing.hidden = waiting?.thread !== showing || !!turn || !!stopped;
     syncSendButton();
   }
 
@@ -1122,12 +1192,14 @@ export function wireChat(deps: ChatDeps): Chat {
   // where its text will start, so waiting reads as "the assistant is about
   // to answer" rather than a stalled UI.
   function startWaiting(thread: Thread, controller?: AbortController): void {
+    thread.catchingUp = undefined;
     waiting = { thread, stop: startJuggle(typing), controller };
     knownChats.setWorking({ chat: thread.chat, scope: thread.scope });
     syncTyping();
   }
 
-  function stopWaiting(): void {
+  function stopWaiting({ busyElsewhere = false } = {}): void {
+    if (waiting?.controller && !busyElsewhere) deps.turns?.finish(waiting.thread.chat);
     waiting?.stop();
     waiting = undefined;
     knownChats.setWorking(undefined);
@@ -1135,16 +1207,16 @@ export function wireChat(deps: ChatDeps): Chat {
   }
 
   async function send(): Promise<void> {
-    const text = input.value.trim();
-    if (!text || input.disabled || form.hidden) return;
+    const draft = input.value;
+    const text = draft.trim();
+    if (!text || input.disabled || form.hidden || currentTurn()) return;
 
     suggestion.dismiss();
     const thread = showing;
-    if (thread.agent === "claude-code" && !canUseClaude(thread)) return;
-    const turn =
-      thread.agent === "claude-code"
-        ? { controller: new AbortController(), mode: deps.chatPick.mode() }
-        : { screen: deps.screen() };
+    if (thread.agent && !offeredClaude(thread)) return;
+    const turn = thread.agent
+      ? { agent: thread.agent, controller: new AbortController(), mode: deps.chatPick.mode() }
+      : { screen: deps.screen() };
     if (turn.controller && !attachments.empty()) {
       attachments.say("Remove attachments before sending a text prompt to Claude Code.");
       return;
@@ -1173,7 +1245,8 @@ export function wireChat(deps: ChatDeps): Chat {
     thread.reopens = false;
     thread.held = true;
     thread.bound = true;
-    append(thread, userMessage(thread.chat, text, attached));
+    const question = userMessage(thread.chat, text, attached);
+    append(thread, question);
 
     // The dots go as soon as either branch below has something real to show
     // in their place, rather than in `finally`, which would leave them
@@ -1186,8 +1259,16 @@ export function wireChat(deps: ChatDeps): Chat {
       await thread.kept;
       if (turn.controller) {
         turn.controller.signal.throwIfAborted();
+        if (offeredClaude(thread) !== turn.agent) {
+          stopWaiting();
+          if (showing === thread && !input.value) {
+            question.remove();
+            input.value = draft;
+          } else append(thread, noteCard(["Claude Code became unavailable before sending."]));
+          return;
+        }
         const response = await postClaudeChat(
-          { chat: thread.chat, scope: thread.scope, message: text, mode: turn.mode },
+          { chat: thread.chat, scope: thread.scope, message: text, mode: turn.mode, agent: turn.agent },
           turn.controller.signal,
         );
         stopWaiting();
@@ -1211,7 +1292,15 @@ export function wireChat(deps: ChatDeps): Chat {
       if (proposedImage) appendImageCard(thread, proposedImage);
       suggestionId = response.suggestionId;
     } catch (error) {
-      stopWaiting();
+      // A send can race the first poll that sees another window's turn.
+      // Leave that turn active and return the unsent text to this draft.
+      const busyElsewhere =
+        !!turn.controller && error instanceof ApiError && error.status === 409 && error.body?.threadBusy === true;
+      stopWaiting({ busyElsewhere });
+      if (busyElsewhere && showing === thread && !input.value) {
+        question.remove();
+        input.value = draft;
+      }
       if (turn.controller?.signal.aborted) {
         append(thread, noteCard(["Claude Code stopped."]));
         return;
@@ -1241,14 +1330,14 @@ export function wireChat(deps: ChatDeps): Chat {
     const stop = waiting?.thread === showing ? waiting.controller : undefined;
     sendButton.classList.toggle("chat-stop", !!stop);
     sendButton.setAttribute("aria-label", stop ? "Stop Claude Code" : "Send");
-    sendButton.disabled = stop ? stop.signal.aborted : input.disabled || input.value.trim() === "";
+    sendButton.disabled = stop ? stop.signal.aborted : input.disabled || !!currentTurn() || input.value.trim() === "";
   }
 
   sendButton.addEventListener("click", (event) => {
     if (waiting?.thread !== showing || !waiting.controller) return;
     event.preventDefault();
     waiting.controller.abort();
-    syncSendButton();
+    syncTyping();
   });
   form.addEventListener("submit", (event) => {
     event.preventDefault();

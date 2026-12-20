@@ -30,20 +30,49 @@ afterEach(() => {
 });
 
 describe("following the space", () => {
-  it("updates Claude Code availability independently of the tree stamp", async () => {
-    const { claudeCode, followSpace } = changes();
+  it("follows turns independently of the tree, and a failed poll never signals completion", async () => {
+    const { turns, followSpace } = changes();
+    const active = { chat: "thread", turn: "first", phase: "starting" as const, listed: 0, read: 0, staged: 0 };
+    answer.turns = [active];
+    const stop = followSpace(vi.fn());
+    await tick(0);
+    expect(turns.get("thread")).toEqual(active);
+    fetch.mockRejectedValueOnce(new Error("offline"));
+    await tick();
+    expect(turns.get("thread")).toEqual(active);
+    answer.turns = [];
+    await tick();
+    expect(turns.get("thread")).toBeUndefined();
+    answer.turns = [{ ...active, turn: "second" }];
+    await tick();
+    expect(turns.get("thread")?.turn).toBe("second");
+    delete answer.turns;
+    await tick();
+    expect(turns.get("thread")).toBeUndefined();
+    stop();
+  });
+  it("offers only the unambiguous Claude billing mode independently of the tree stamp", async () => {
+    const { claudeAgent, followSpace } = changes();
     const update = vi.fn();
-    claudeCode.subscribe(update);
+    claudeAgent.subscribe(update);
     const stop = followSpace(vi.fn());
     await tick(0);
     answer.claudeCode = true;
     await tick();
     fetch.mockRejectedValueOnce(new Error("offline"));
     await tick();
-    expect(claudeCode.get()).toBe(true);
+    expect(claudeAgent.get()).toBe("claude-code");
     delete answer.claudeCode;
+    answer.claudeSubscription = true;
     await tick();
-    expect(update.mock.calls).toEqual([[false], [true], [false]]);
+    expect(claudeAgent.get()).toBe("claude-subscription");
+    answer.claudeCode = true;
+    await tick();
+    expect(claudeAgent.get()).toBeUndefined();
+    delete answer.claudeCode;
+    delete answer.claudeSubscription;
+    await tick();
+    expect(update.mock.calls).toEqual([[undefined], ["claude-code"], ["claude-subscription"], [undefined]]);
     stop();
   });
   it("follows pending paths and recoveries without a tree change, retaining the last review while offline", async () => {

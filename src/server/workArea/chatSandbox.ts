@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import type { ChatImageSaveRequestBody, ChatReviewRequestBody } from "../../protocol/api.ts";
+import { type ChatImageSaveRequestBody, type ChatReviewRequestBody, isClaudeAgent } from "../../protocol/api.ts";
 import { isCopilotRulesFile } from "../../protocol/copilotRules.ts";
 import { copyName, entryNameKey } from "../../protocol/entryName.ts";
 import { basenameOf, isLibraryPath, isWithinAddress } from "../../protocol/rootedPath.ts";
@@ -84,14 +84,21 @@ export async function decideChat(
   host: EditorSandbox,
   { id, setId, version, action }: ChatReviewRequestBody,
 ) {
-  const { backend, authorize } = await openChatSandbox(root, host, id, action === "discard");
-  const review = backend.pendingReview(id);
-  check(
-    review && review.set.setId === setId && review.version === version,
-    "conflict",
-    "This thread changed. Review its latest edits.",
-  );
-  return backend.decide(review, action, () => validateChanges(review, authorize));
+  async function needsLease() {
+    const events = await boundChat(host, id);
+    return isClaudeAgent(events.find((event) => event.type === "created")?.agent);
+  }
+  async function decide() {
+    const { backend, authorize } = await openChatSandbox(root, host, id, action === "discard");
+    const review = backend.pendingReview(id);
+    check(
+      review && review.set.setId === setId && review.version === version,
+      "conflict",
+      "This thread changed. Review its latest edits.",
+    );
+    return backend.decide(review, action, () => validateChanges(review, authorize));
+  }
+  return host.withAgentTurn(id, decide, needsLease);
 }
 
 // The paid generation stays in chat storage. Saving a copy is a separate,

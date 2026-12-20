@@ -195,13 +195,19 @@ function lockHost<T>(host: string, run: () => Promise<T>) {
   return withHostStateLock(host, run);
 }
 
+export class AgentTurnBusyError extends WorkAreaError {
+  constructor() {
+    super("busy", "This thread is still answering.");
+  }
+}
+
 // A turn can need the space lock for its next tool. Never wait for a
 // running turn while inspecting its lease under that same space lock.
 async function lockTurn(file: string, hold: () => Promise<void>) {
   try {
     await withFileLock(file, hold, { waitMs: 0 });
   } catch (error) {
-    if (error instanceof LockBusyError) throw new WorkAreaError("busy", "This thread is still answering.");
+    if (error instanceof LockBusyError) throw new AgentTurnBusyError();
     throw new WorkAreaError("storage", "Unable to lock the agent thread.");
   }
 }
@@ -335,10 +341,17 @@ export function createSandboxStore(
   // Take the lease before the first log read. Removal checks it under
   // the same space lock, which we release before running a prompt so
   // unrelated threads, tools and permission changes can still proceed.
-  async function withAgentTurn<T>(chat: string, run: () => Promise<T>): Promise<T> {
+  async function withAgentTurn<T>(
+    chat: string,
+    run: () => Promise<T>,
+    needsLease?: () => Promise<boolean>,
+  ): Promise<T> {
     check(isChatId(chat), "invalid", "Invalid thread ID");
     const release = Promise.withResolvers<void>();
-    const { done } = await locked(async () => {
+    const lease = await locked(async () => {
+      // A review must check its binding under the removal lock so it
+      // cannot recreate a lease for a thread that was just deleted.
+      if (needsLease && !(await needsLease())) return;
       const file = storage(() => {
         const file = path.join(directory(path.join(root, ".turns"), true), chat);
         regular(file);
@@ -352,11 +365,12 @@ export function createSandboxStore(
       await Promise.race([started.promise, done]);
       return { done };
     });
+    if (!lease) return run();
     try {
       return await run();
     } finally {
       release.resolve();
-      await done;
+      await lease.done;
     }
   }
 

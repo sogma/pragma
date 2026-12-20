@@ -24,6 +24,7 @@ export interface SpaceSwitcher {
 }
 
 export interface ClaudeCodeHost {
+  subscription?: true;
   available(root: string, host: EditorSandbox): boolean;
   run(
     root: string,

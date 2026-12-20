@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { isAbsolute } from "node:path";
 import { Readable, Writable } from "node:stream";
 import {
+  type AuthStatusResponse,
   ClientApp,
   type NewSessionRequest,
   ndJsonStream,
@@ -10,6 +11,7 @@ import {
 } from "@agentclientprotocol/sdk";
 import { pragmaVersion } from "../version.ts";
 import { type AgentAdapter, type AgentOutcome, type AgentRequest, agentInputs } from "./agentHost.ts";
+import type { ClaudeActivity } from "./claudeProgress.ts";
 import { openPrivateMcp } from "./privateMcp.ts";
 
 /** Only the host supplies the isolated launcher. The child sees its own
@@ -24,7 +26,25 @@ export interface AcpLaunch {
   scope?: string;
   timeoutMs?: number;
   mcpSocket?: string;
+  subscription?: true;
+  bindFd?: number;
+  activity?: Pick<ClaudeActivity, "working" | "stopping" | "tool">;
   prompting?(active: boolean): void;
+}
+
+function hasSubscription(status: AuthStatusResponse) {
+  const active = status.accounts?.filter((account) => account.active === true);
+  if (status.state !== "authenticated" || active?.length !== 1) return false;
+  const source = active[0]._meta?.claudeCode;
+  return (
+    source !== null &&
+    typeof source === "object" &&
+    "kind" in source &&
+    source.kind === "account" &&
+    "plan" in source &&
+    typeof source.plan === "string" &&
+    source.plan.trim().length > 0
+  );
 }
 
 function claudeOptions(writable: boolean) {
@@ -66,10 +86,11 @@ async function run(
     {
       signal,
       scope: launch.scope,
-      invoke(command) {
-        return prompting && !signal.aborted
-          ? turn.invoke(command)
-          : Promise.resolve({ kind: "refused", code: "closed" });
+      async invoke(command) {
+        if (!prompting || signal.aborted) return { kind: "refused", code: "closed" };
+        const result = await turn.invoke(command);
+        if (prompting && !signal.aborted) launch.activity?.tool(result);
+        return result;
       },
     },
     turn.writable,
@@ -81,9 +102,14 @@ async function run(
       cwd: launch.cwd,
       env: launch.env,
       shell: false,
-      stdio: ["pipe", "pipe", "ignore"],
+      stdio: ["pipe", "pipe", "ignore", ...(launch.bindFd === undefined ? [] : [launch.bindFd])],
       windowsHide: true,
     });
+    if (!child.stdin || !child.stdout) {
+      child.once("error", turn.revoke);
+      child.kill("SIGKILL");
+      return failed("The agent connection failed.");
+    }
     const app = new ClientApp()
       .onRequest("session/request_permission", () => ({ outcome: { outcome: "cancelled" } }))
       .onNotification("session/update", ({ params }) => {
@@ -110,6 +136,7 @@ async function run(
     connection.signal.addEventListener("abort", turn.revoke, { once: true });
     let grace: NodeJS.Timeout | undefined;
     const cancel = () => {
+      launch.activity?.stopping();
       launch.prompting?.(false);
       turn.revoke();
       if (!prompting || !sessionId) return stop();
@@ -126,32 +153,48 @@ async function run(
       });
       if (init.protocolVersion !== PROTOCOL_VERSION || !init.agentCapabilities?.mcpCapabilities?.http)
         return failed("The agent requires ACP v1 and HTTP MCP support.");
+      if (launch.subscription && !init.agentCapabilities.auth?.status)
+        return failed("The agent cannot confirm a Claude subscription.");
       const setup: NewSessionRequest = {
         cwd: launch.sessionCwd,
         mcpServers: [tools.server],
         _meta: claudeOptions(turn.writable),
       };
+      let opened: string;
       if (sessionId !== undefined) {
         if (!init.agentCapabilities.loadSession) return failed("The agent cannot reload this session.");
         loading = true;
         await agent.request("session/load", { ...setup, sessionId });
         loading = false;
+        opened = sessionId;
       } else {
         const created = await agent.request("session/new", setup);
         if (!created.sessionId) return failed("The agent returned no session.");
+        opened = created.sessionId;
+      }
+      if (launch.subscription) {
         signal.throwIfAborted();
-        await remember?.(created.sessionId);
-        sessionId = created.sessionId;
+        if (!hasSubscription(await agent.request("auth/status", {})))
+          return failed("The agent did not confirm an active Claude subscription.");
+      }
+      if (sessionId === undefined) {
+        signal.throwIfAborted();
+        await remember?.(opened);
+        sessionId = opened;
       }
       signal.throwIfAborted();
       prompting = true;
       launch.prompting?.(true);
+      launch.activity?.working();
       const result = await agent.request("session/prompt", {
         sessionId,
         prompt: [{ type: "text", text: turn.prompt }],
       });
       signal.throwIfAborted();
-      if (result.stopReason === "cancelled") return { status: "cancelled", sessionId };
+      if (result.stopReason === "cancelled") {
+        launch.activity?.stopping();
+        return { status: "cancelled", sessionId };
+      }
       if (result.stopReason !== "end_turn") return failed("The agent stopped before completing the turn.");
       return { status: "completed", sessionId };
     } finally {

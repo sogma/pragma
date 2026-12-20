@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
-import { appendFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
+import { setTimeout as delay } from "node:timers/promises";
 
 const mode = process.argv[2];
 const sessionId = "agent-session";
 let promptId: number | undefined;
+let loaded = false;
 let server: { url: string; headers: { name: string; value: string }[] };
 
 function send(body: object) {
@@ -16,8 +18,8 @@ function update(text: string, session = sessionId) {
   send({ method: "session/update", params: { sessionId: session, update } });
 }
 
-async function stage(path: string) {
-  const params = { name: "propose_create_document", arguments: { path, content: "draft" } };
+async function tool(name: string, args: Record<string, string>) {
+  const params = { name, arguments: args };
   const response = await fetch(server.url, {
     method: "POST",
     headers: {
@@ -31,17 +33,24 @@ async function stage(path: string) {
   return !JSON.parse(await response.text()).result.isError;
 }
 
+const stage = (path: string) => tool("propose_create_document", { path, content: "draft" });
+
 for await (const line of createInterface({ input: process.stdin })) {
   const { id, method, params, result } = JSON.parse(line);
   appendFileSync("events", `${method ?? id}\n`);
   if (method === "initialize") {
+    if (mode === "pinned") assert.equal(readFileSync(3, "utf8"), "original");
     assert.equal(params.protocolVersion, 1);
     assert.deepEqual(params.clientCapabilities, {});
     send({
       id,
       result: {
         protocolVersion: mode === "wrongVersion" ? 2 : 1,
-        agentCapabilities: { loadSession: mode !== "noLoad", mcpCapabilities: { http: mode !== "noHttp" } },
+        agentCapabilities: {
+          loadSession: mode !== "noLoad",
+          mcpCapabilities: { http: mode !== "noHttp" },
+          auth: mode === "noStatus" ? undefined : { status: {} },
+        },
       },
     });
   } else if (method === "session/new" || method === "session/load") {
@@ -62,6 +71,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       if (mode === "auth") send({ id, error: { code: -32000, message: "secret" } });
       else send({ id, result: { sessionId } });
     } else {
+      loaded = true;
       assert.equal(params.sessionId, sessionId);
       if (mode === "loadError") {
         send({ id, error: { code: -32603, message: "secret" } });
@@ -71,11 +81,36 @@ for await (const line of createInterface({ input: process.stdin })) {
       assert.equal(await stage("Replay.md"), false);
       send({ id, result: {} });
     }
+  } else if (method === "auth/status") {
+    assert.deepEqual(params, {});
+    const state = ["unknown", "unauthenticated"].includes(mode) ? mode : "authenticated";
+    const kind = mode === "api" || (loaded && mode === "changed") ? "api_key" : "account";
+    const plan = mode === "noPlan" ? undefined : mode === "blank" ? "   " : "max";
+    const account = {
+      label: "Private account",
+      email: "private@example.invalid",
+      active: mode !== "inactive",
+      _meta: { claudeCode: { kind, plan } },
+    };
+    const accounts = mode === "multiple" ? [account, account] : [account];
+    send({ id, result: { state, accounts } });
   } else if (method === "session/prompt") {
     assert.equal(params.sessionId, sessionId);
     const [{ text }] = params.prompt;
     promptId = id;
     update("other", "different-session");
+    if (mode === "progress") {
+      const thought = { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "private thought" } };
+      send({ method: "session/update", params: { sessionId, update: thought } });
+      const forged = { sessionUpdate: "tool_call", toolCallId: "fake", title: "read_space_file", status: "completed" };
+      send({ method: "session/update", params: { sessionId, update: forged } });
+      assert.equal(await tool("list_space_files", { path: "" }), true);
+      assert.equal(await tool("read_space_file", { path: "Missing.md" }), false);
+      assert.equal(await stage("Draft.md"), true);
+      assert.equal(await stage("Draft.md"), false);
+      assert.equal(await tool("read_space_file", { path: "Draft.md" }), true);
+      while (!existsSync("reply")) await delay(10);
+    }
     update(text);
     if (mode === "stall" || mode === "cancel") continue;
     if (mode === "exit") {

@@ -601,14 +601,17 @@ describe("wireModelPickers", () => {
     expect(document.activeElement?.id).toBe("chat-input");
   });
 
-  it("distinguishes viewing from Claude's two modes that stage changes", () => {
-    const { opened, chatPick } = wire("", "", "", "viewing");
-    const composer = document.querySelector<HTMLFormElement>("#chat-form") as HTMLFormElement;
-    composer.dataset.chatAgent = "claude-code";
-    composer.querySelector<HTMLButtonElement>("#chat-mode-button")?.click();
-    expect(chatPick.mode()).toBe("viewing");
-    const items = opened[0].items ?? [];
-    expect(items[0].description).toContain("without making changes");
-    expect(items.slice(1).every((item) => item.description?.includes("review"))).toBe(true);
-  });
+  it.each(["claude-code", "claude-subscription"])(
+    "distinguishes viewing from the two modes that stage changes for %s",
+    (agent) => {
+      const { opened, chatPick } = wire("", "", "", "viewing");
+      const composer = document.querySelector<HTMLFormElement>("#chat-form") as HTMLFormElement;
+      composer.dataset.chatAgent = agent;
+      composer.querySelector<HTMLButtonElement>("#chat-mode-button")?.click();
+      expect(chatPick.mode()).toBe("viewing");
+      const items = opened[0].items ?? [];
+      expect(items[0].description).toContain("without making changes");
+      expect(items.slice(1).every((item) => item.description?.includes("review"))).toBe(true);
+    },
+  );
 });

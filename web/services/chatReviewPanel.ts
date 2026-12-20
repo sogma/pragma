@@ -5,11 +5,13 @@ import { createInlineError } from "../lib/inlineError.ts";
 import { diffLines } from "../lineDiff.ts";
 import type { ChatList } from "./chatList.ts";
 import { type ChatReviews, sameReview } from "./chatReviews.ts";
+import type { ChatTurns } from "./chatTurns.ts";
 import type { DialogService } from "./dialog.ts";
 import { describeUnsaved, type SaveQueueState } from "./saveQueue.ts";
 
 interface ReviewDeps {
   reviews: ChatReviews;
+  turns?: ChatTurns;
   agentName(): string;
   list: ChatList;
   dialog: Pick<DialogService, "confirm">;
@@ -81,6 +83,7 @@ function label(review: ChatReviewSummary) {
  * takes the old controls away, even while confirmation or a save is pending. */
 export function createChatReviewPanel({
   reviews,
+  turns,
   agentName,
   list,
   dialog,
@@ -177,14 +180,15 @@ export function createChatReviewPanel({
     bar.append(el("span", "caption", "Entire thread"), discard, keep);
     body.append(notice, bar);
     let busy = false;
+    const working = () => list.get().working?.chat === id || !!turns?.get(id);
     const sync = () => {
-      discard.disabled = busy || list.get().working?.chat === id;
+      discard.disabled = busy || working();
       keep.disabled = discard.disabled || jobs > 0;
     };
     syncActions = sync;
     sync();
     async function decide(action: "keep" | "discard") {
-      if (busy || !panel.contains(keep)) return;
+      if (busy || working() || !panel.contains(keep)) return;
       busy = true;
       sync();
       notice.replaceChildren();
@@ -200,10 +204,10 @@ export function createChatReviewPanel({
           }))
         )
           return;
-        if (!panel.contains(bar)) return;
+        if (!panel.contains(bar) || working()) return;
         const dirty = await flushPendingSave();
         if (dirty) throw new Error(describeUnsaved(dirty, "deciding these changes"));
-        if (!panel.contains(bar) || list.get().working?.chat === id) return;
+        if (!panel.contains(bar) || working()) return;
         await postChatReview({ id, setId, version, action });
         bar.replaceChildren(el("span", "caption", action === "keep" ? "Changes kept" : "Changes discarded"));
         reviews.refresh();
@@ -223,6 +227,7 @@ export function createChatReviewPanel({
 
   list.subscribe(refresh);
   reviews.subscribe(refresh);
+  turns?.subscribe(refresh);
   reviews.onOpen(async (id, path) => {
     await openThread(id);
     if (showing?.id === id) reveal?.(path);

@@ -2040,12 +2040,18 @@ export async function postChat(
 /** The external agent gets only the typed prompt. Its file access goes
  * through the tools the host grants to this thread. */
 export function postClaudeChat(
-  { chat, scope, message, mode }: Required<Pick<ChatRequestBody, "chat" | "scope" | "message" | "mode">>,
+  {
+    chat,
+    scope,
+    message,
+    mode,
+    agent,
+  }: Required<Pick<ChatRequestBody, "chat" | "scope" | "message" | "mode" | "agent">>,
   signal: AbortSignal,
 ): Promise<ChatResponse> {
   return request("/api/chat", {
     method: "POST",
-    body: { chat, scope, message, mode, agent: "claude-code" } satisfies ChatRequestBody,
+    body: { chat, scope, message, mode, agent } satisfies ChatRequestBody,
     signal,
     fallback: "Claude Code failed",
   });

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -53,6 +54,9 @@ function respond(res: ServerResponse, { model, stream }: Prompt, id: string, blo
 /** Only the model is scripted. The agent must return each tool result over
  * the loopback Messages API before the next step is offered. */
 export async function mockAnthropic() {
+  // A reloaded transcript already contains calls from another simulator
+  // process. Reusing their IDs can suppress a fresh tool result.
+  const run = randomUUID().replaceAll("-", "");
   const requests: Seen[] = [];
   const calls: Call[] = [];
   const results: (Result & { name: string })[] = [];
@@ -64,7 +68,7 @@ export async function mockAnthropic() {
     const edit = done.has(READ);
     const call: Call = {
       type: "tool_use",
-      id: `toolu_pragma_${calls.length + 1}`,
+      id: `toolu_${run}_${calls.length + 1}`,
       name: edit ? EDIT : READ,
       input: { path: "Draft.md", ...(edit && { newContent: "Mira" }) },
     };
@@ -85,7 +89,7 @@ export async function mockAnthropic() {
       const prompt: Prompt = JSON.parse(raw);
       const { model, stream = false, tools = [], messages } = prompt;
       const names = tools.map((tool) => tool.name);
-      const id = `msg_pragma_${++serial}`;
+      const id = `msg_${run}_${++serial}`;
       if (!names.includes(READ)) return respond(res, prompt, id, { type: "text", text: "Draft revision" });
 
       // A resumed session replays the first read. Only results after the

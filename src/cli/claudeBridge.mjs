@@ -4,7 +4,7 @@ import { once } from "node:events";
 import { connect, createServer } from "node:net";
 
 for (const [name, port] of [
-  ["messages", new URL(process.env.ANTHROPIC_BASE_URL).port],
+  ["messages", new URL(process.env.HTTPS_PROXY ?? process.env.ANTHROPIC_BASE_URL).port],
   ["mcp", process.env.PRAGMA_MCP_PORT],
 ]) {
   const listener = createServer((client) => {

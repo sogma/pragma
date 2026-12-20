@@ -14,7 +14,7 @@ import type {
   ChatSummary,
   ChatUnanswered,
 } from "../protocol/api.ts";
-import { isChatCardRows, isChatSentence } from "../protocol/api.ts";
+import { isChatCardRows, isChatSentence, isClaudeAgent } from "../protocol/api.ts";
 import { CHAT_ATTACHMENTS_MAX, isChatPdf, isChatTextFile } from "../protocol/chatFiles.ts";
 import { unansweredReason } from "../protocol/chatUnanswered.ts";
 import { IMAGE_REFERENCES_MAX } from "../protocol/flowNodes.ts";
@@ -374,7 +374,7 @@ export function summarizeChat(id: string, events: readonly ChatEvent[]): ChatSum
   const agent = events.find((event) => event.type === "created")?.agent;
   return {
     id,
-    ...(agent === "claude-code" && { agent }),
+    ...(isClaudeAgent(agent) && { agent }),
     scope: chatScope(events),
     title: given ?? modelTitle ?? firstLine(asked),
     created,

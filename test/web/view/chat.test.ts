@@ -5,6 +5,7 @@ import { parseRootedPath } from "../../../src/protocol/rootedPath.ts";
 import { SetupError } from "../../../src/protocol/setupNeed.ts";
 import { wikilinkFromRoot } from "../../../src/protocol/wikilink.ts";
 import {
+  ApiError,
   chatImageSize,
   type FileResponse,
   fetchChat,
@@ -39,6 +40,7 @@ import type { ImageModelPick } from "../../../web/services/chatImageCards.ts";
 import { saveChatImageCopy } from "../../../web/services/chatImageCopies.ts";
 import { CHAT_ROW_MENU, createChatList } from "../../../web/services/chatList.ts";
 import { createChatReviews } from "../../../web/services/chatReviews.ts";
+import { createChatTurns } from "../../../web/services/chatTurns.ts";
 import { type ConfirmOptions, createDialogService } from "../../../web/services/dialog.ts";
 import { createFormats } from "../../../web/services/formats.ts";
 import type { MenuContribution, MenuItem } from "../../../web/services/menus.ts";
@@ -224,7 +226,17 @@ function press(init: KeyboardEventInit): KeyboardEvent {
   return event;
 }
 
+const availableClaude = (agent: ChatSummary["agent"] = "claude-code") => new Emitter<ChatSummary["agent"]>(agent);
 const agentButton = () => document.querySelector(".chat-agent-button") as HTMLButtonElement;
+const turnProgress = () => document.querySelector(".chat-turn-progress") as HTMLElement;
+const working = (chat: string, turn = "first") => ({
+  chat,
+  turn,
+  phase: "working" as const,
+  listed: 1,
+  read: 2,
+  staged: 1,
+});
 const modelButton = () => document.querySelector("#chat-model-button") as HTMLButtonElement;
 
 function pickAgent(deps: ChatDeps, label = "Claude Code"): void {
@@ -241,7 +253,7 @@ describe("a thread's agent", () => {
       const pending = Promise.withResolvers<ChatLogResponse>();
       vi.mocked(fetchChats).mockResolvedValue([latest]);
       vi.mocked(fetchChat).mockReturnValueOnce(pending.promise);
-      const deps = setup("suggesting", { claudeCode: new Emitter(true) });
+      const deps = setup("suggesting", { claudeAgent: availableClaude() });
       await vi.waitFor(() => expect(fetchChat).toHaveBeenCalledWith(latest.id));
       if (action === "typing") type("My unsent draft");
       else pickAgent(deps, action);
@@ -259,10 +271,10 @@ describe("a thread's agent", () => {
   );
 
   it("offers a choice only on opted-in hosts and binds the built-in agent on the first turn", async () => {
-    const claudeCode = new Emitter(false);
-    setup("suggesting", { claudeCode });
+    const claudeAgent = new Emitter<ChatSummary["agent"]>(undefined);
+    setup("suggesting", { claudeAgent });
     expect(agentButton().parentElement?.hidden).toBe(true);
-    claudeCode.set(true);
+    claudeAgent.set("claude-code");
     expect(agentButton().parentElement?.hidden).toBe(false);
     expect(agentButton().getAttribute("aria-label")).toBe("Thread agent: Built-in");
     expect(agentButton().disabled).toBe(false);
@@ -277,7 +289,7 @@ describe("a thread's agent", () => {
   it.each(["viewing", "suggesting", "editing"] as const)(
     "keeps Claude Code on the thread in %s mode without invoking built-in features",
     async (mode) => {
-      const deps = setup(mode, { claudeCode: new Emitter(true) });
+      const deps = setup(mode, { claudeAgent: availableClaude() });
       const pick = vi.spyOn(deps.chatPick, "request");
       pickAgent(deps);
       expect(modelButton().hidden).toBe(true);
@@ -285,7 +297,7 @@ describe("a thread's agent", () => {
       vi.mocked(postClaudeChat).mockResolvedValueOnce({ reply: "Done", suggestionId: "ignored" });
       await sendTurn();
       const [turn] = vi.mocked(postClaudeChat).mock.calls[0];
-      expect(turn).toEqual({ chat: expect.any(String), scope: "", message: "go", mode });
+      expect(turn).toEqual({ chat: expect.any(String), scope: "", message: "go", mode, agent: "claude-code" });
       expect(agentButton().disabled).toBe(true);
       await sendTurn();
       expect(vi.mocked(postClaudeChat).mock.calls[1][0].chat).toBe(turn.chat);
@@ -299,39 +311,100 @@ describe("a thread's agent", () => {
     },
   );
 
-  it("shows a restored Claude thread and its review while unavailable without falling back", async () => {
-    const claudeCode = new Emitter(false);
-    const reviews = createChatReviews(vi.fn());
-    const restored: ChatSummary = { ...kept("a", "Scene"), agent: "claude-code" };
-    vi.mocked(fetchChat).mockResolvedValue({ chat: restored, entries: [{ kind: "asked", text: "Read the scene" }] });
-    const summary = { id: restored.id, setId: "set", version: 1, paths: ["Scene.md"], jobs: 0, recoveries: 0 };
-    reviews.update([summary]);
-    vi.mocked(fetchChatReview).mockResolvedValueOnce({
-      ...summary,
-      changes: [{ path: "Scene.md", kind: "edit", actors: ["agent"] }],
-      pendingJobs: [],
-      recovered: [],
-    });
-    setup("viewing", { claudeCode, reviews });
-    await chat.open(restored);
-    await vi.waitFor(() => expect(document.querySelector(".chat-review")?.textContent).toContain("Scene.md"));
-    expect(document.querySelector(".chat-review")?.textContent).toContain("Edited · Claude Code");
-    expect(transcript()).toEqual(["Read the scene"]);
-    expect(document.querySelector<HTMLElement>(".chat-agent-unavailable")?.hidden).toBe(false);
-    expect(input().form?.hidden).toBe(true);
-    type("hello");
-    press({});
-    expect(postChat).not.toHaveBeenCalled();
-    expect(postClaudeChat).not.toHaveBeenCalled();
-    claudeCode.set(true);
-    expect(agentButton().disabled).toBe(true);
-    expect(modelButton().hidden).toBe(true);
+  it("requires a fresh choice after a billing change and keeps account turns on that agent", async () => {
+    const claudeAgent = availableClaude();
+    const deps = setup("suggesting", { claudeAgent });
+    agentButton().click();
+    const choices = () => vi.mocked(deps.contextMenu.open).mock.lastCall?.[0].items as MenuItem[];
+    const stale = choices().find((item) => item.label === "Claude Code");
+    expect(stale?.detail).toBe("API billing");
+    claudeAgent.set("claude-subscription");
+    stale?.run?.({} as never, undefined);
+    expect(agentButton().getAttribute("aria-label")).toBe("Thread agent: Built-in");
+    pickAgent(deps);
+    expect(choices().find((item) => item.label === "Claude Code")?.detail).toBe("Claude account");
+    expect(document.querySelector(".chat-agent-bar .caption")?.textContent).toBe("Text only · Claude account");
+    expect(input().form?.dataset.chatAgent).toBe("claude-subscription");
     await sendTurn();
-    expect(vi.mocked(postClaudeChat).mock.calls[0][0].chat).toBe(restored.id);
+    await sendTurn();
+    const turns = vi.mocked(postClaudeChat).mock.calls.map(([turn]) => turn);
+    expect(turns[0]).toEqual({
+      chat: expect.any(String),
+      scope: "",
+      message: "go",
+      mode: "suggesting",
+      agent: "claude-subscription",
+    });
+    expect(turns[1]).toEqual(turns[0]);
+    expect(postChat).not.toHaveBeenCalled();
   });
 
+  it("keeps the unsent draft when billing changes during a pending save", async () => {
+    const claudeAgent = availableClaude();
+    const save = Promise.withResolvers<undefined>();
+    const deps = setup("viewing", { claudeAgent, flushPendingSave: () => save.promise });
+    pickAgent(deps);
+    type("  my draft  ");
+    press({});
+    expect(input().disabled).toBe(true);
+    claudeAgent.set("claude-subscription");
+    save.resolve(undefined);
+    await vi.waitFor(() => expect(input().disabled).toBe(false));
+    expect(input().form?.hidden).toBe(true);
+    expect(document.querySelector(".chat-agent-unavailable")?.textContent).toContain("API billing");
+    expect(transcript()).toEqual([]);
+    expect(postClaudeChat).not.toHaveBeenCalled();
+    expect(postChat).not.toHaveBeenCalled();
+    newChatButton().click();
+    expect(input().value).toBe("  my draft  ");
+    expect(input().form?.hidden).toBe(false);
+    expect(agentButton().getAttribute("aria-label")).toBe("Thread agent: Built-in");
+  });
+
+  it.each([
+    ["claude-code", "claude-subscription", "API billing"],
+    ["claude-subscription", "claude-code", "Claude account"],
+  ] as const)(
+    "keeps restored %s threads reviewable but unavailable with different billing",
+    async (agent, other, label) => {
+      const claudeAgent = availableClaude(other);
+      const reviews = createChatReviews(vi.fn());
+      const restored: ChatSummary = { ...kept("a", "Scene"), agent };
+      vi.mocked(fetchChat).mockResolvedValue({ chat: restored, entries: [{ kind: "asked", text: "Read the scene" }] });
+      const summary = { id: restored.id, setId: "set", version: 1, paths: ["Scene.md"], jobs: 0, recoveries: 0 };
+      reviews.update([summary]);
+      vi.mocked(fetchChatReview).mockResolvedValueOnce({
+        ...summary,
+        changes: [{ path: "Scene.md", kind: "edit", actors: ["agent"] }],
+        pendingJobs: [],
+        recovered: [],
+      });
+      setup("viewing", { claudeAgent, reviews });
+      await chat.open(restored);
+      await vi.waitFor(() => expect(document.querySelector(".chat-review")?.textContent).toContain("Scene.md"));
+      expect(document.querySelector(".chat-review")?.textContent).toContain("Edited · Claude Code");
+      expect(transcript()).toEqual(["Read the scene"]);
+      expect(document.querySelector<HTMLElement>(".chat-agent-unavailable")?.hidden).toBe(false);
+      expect(document.querySelector(".chat-agent-unavailable")?.textContent).toContain(label);
+      expect(input().form?.hidden).toBe(true);
+      claudeAgent.set(undefined);
+      expect(input().form?.hidden).toBe(true);
+      type("hello");
+      press({});
+      expect(postChat).not.toHaveBeenCalled();
+      expect(postClaudeChat).not.toHaveBeenCalled();
+      claudeAgent.set(agent);
+      expect(document.querySelector(".chat-agent-bar .caption")?.textContent).toBe(`Text only · ${label}`);
+      expect(agentButton().disabled).toBe(true);
+      expect(modelButton().hidden).toBe(true);
+      await sendTurn();
+      expect(vi.mocked(postClaudeChat).mock.calls[0][0]).toMatchObject({ chat: restored.id, agent });
+    },
+  );
+
   it("stops the active Claude turn without losing its binding", async () => {
-    const deps = setup("editing", { claudeCode: new Emitter(true) });
+    const turns = createChatTurns();
+    const deps = setup("editing", { claudeAgent: availableClaude(), turns });
     pickAgent(deps);
     vi.mocked(postClaudeChat).mockImplementationOnce(
       (_, signal) =>
@@ -342,14 +415,173 @@ describe("a thread's agent", () => {
     type("please edit");
     press({});
     await vi.waitFor(() => expect(postClaudeChat).toHaveBeenCalledOnce());
+    const progress = working(vi.mocked(postClaudeChat).mock.calls[0][0].chat);
+    turns.beginPoll()([progress]);
+    expect(turnProgress().textContent).toContain("Claude Code is working");
     expect(sendButton().getAttribute("aria-label")).toBe("Stop Claude Code");
     sendButton().click();
+    expect(turnProgress().hidden).toBe(true);
     await vi.waitFor(() => expect(input().disabled).toBe(false));
     expect(vi.mocked(postClaudeChat).mock.calls[0][1].aborted).toBe(true);
     expect(document.querySelector("#chat-messages")?.textContent).toContain("Claude Code stopped.");
     expect(sendButton().getAttribute("aria-label")).toBe("Send");
+    turns.beginPoll()([{ ...progress, phase: "stopping" }]);
+    expect(turnProgress().hidden).toBe(true);
     expect(agentButton().disabled).toBe(true);
     expect(postChat).not.toHaveBeenCalled();
+  });
+});
+
+describe("Claude Code turn progress", () => {
+  it("keeps the draft and the other window's progress when a send races the first poll", async () => {
+    const turns = createChatTurns();
+    const thread: ChatSummary = { ...kept("a", "Scene"), agent: "claude-code" };
+    setup("suggesting", { claudeAgent: availableClaude(), turns });
+    vi.mocked(fetchChat).mockResolvedValueOnce({ chat: thread, entries: [] });
+    await chat.open(thread);
+    vi.mocked(postClaudeChat).mockImplementationOnce(async () => {
+      turns.beginPoll()([working(thread.id)]);
+      throw new ApiError("A turn is already running.", 409, { threadBusy: true });
+    });
+    await say("  follow up  ");
+    expect(input().value).toBe("  follow up  ");
+    expect(transcript()).toEqual([]);
+    expect(sendButton().disabled).toBe(true);
+    expect(sendButton().getAttribute("aria-label")).toBe("Send");
+    expect(turnProgress().hidden).toBe(false);
+    press({});
+    expect(postClaudeChat).toHaveBeenCalledOnce();
+  });
+
+  it("keeps a failed prompt in the transcript when a conflict can follow model use", async () => {
+    const deps = setup("suggesting", { claudeAgent: availableClaude(), turns: createChatTurns() });
+    pickAgent(deps);
+    vi.mocked(postClaudeChat).mockRejectedValueOnce(new ApiError("The agent timed out.", 409));
+    await say("edit once");
+    expect(input().value).toBe("");
+    expect(transcript()).toEqual(["edit once"]);
+    expect(postClaudeChat).toHaveBeenCalledOnce();
+  });
+
+  it("shows the host's counts for the local request, then ignores a late poll without reloading its own answer", async () => {
+    const turns = createChatTurns();
+    const deps = setup("suggesting", { claudeAgent: availableClaude(), turns });
+    pickAgent(deps);
+    const reply = Promise.withResolvers<ChatResponse>();
+    vi.mocked(postClaudeChat).mockReturnValueOnce(reply.promise);
+    type("look around");
+    press({});
+    await vi.waitFor(() => expect(postClaudeChat).toHaveBeenCalledOnce());
+    const chatId = vi.mocked(postClaudeChat).mock.calls[0][0].chat;
+    const current = working(chatId);
+    turns.beginPoll()([working("another")]);
+    expect(turnProgress().hidden).toBe(true);
+    turns.beginPoll()([{ ...current, phase: "starting", listed: 0, read: 0, staged: 0 }]);
+    expect(turnProgress().textContent).toBe("Starting Claude Code");
+    turns.beginPoll()([current]);
+    expect(turnProgress().textContent).toBe("Claude Code is working · 1 listing · 2 reads · 1 staged change");
+    turns.beginPoll()([{ ...current, phase: "replying" }]);
+    expect(turnProgress().textContent).toContain("Claude Code is replying");
+    expect(sendButton().getAttribute("aria-label")).toBe("Stop Claude Code");
+    const late = turns.beginPoll();
+    reply.resolve({ reply: "Finished." });
+    await vi.waitFor(() => expect(input().disabled).toBe(false));
+    late([current]);
+    expect(turnProgress().hidden).toBe(true);
+    expect(transcript()).toEqual(["look around", "Finished."]);
+    expect(fetchChat).not.toHaveBeenCalled();
+  });
+
+  it("protects a busy thread in another window, then loads its final log without stealing a draft", async () => {
+    const turns = createChatTurns();
+    const reviews = createChatReviews(vi.fn());
+    const thread: ChatSummary = { ...kept("a", "Scene"), agent: "claude-subscription" };
+    const question = { kind: "asked" as const, text: "Draft the opening" };
+    const summary = { id: thread.id, setId: "set", version: 2, paths: ["Scene.md"], jobs: 0, recoveries: 0 };
+    reviews.update([summary]);
+    vi.mocked(fetchChatReview).mockResolvedValueOnce({ ...summary, changes: [], pendingJobs: [], recovered: [] });
+    vi.mocked(fetchChat).mockResolvedValueOnce({ chat: thread, entries: [question] });
+    turns.beginPoll()([working(thread.id)]);
+    setup("viewing", { claudeAgent: availableClaude(thread.agent), turns, reviews });
+    await chat.open(thread);
+    const controls = () => [...document.querySelectorAll<HTMLButtonElement>(".chat-review-actions button")];
+    await vi.waitFor(() => expect(controls()).toHaveLength(2));
+    expect(controls().every((button) => button.disabled)).toBe(true);
+    expect(turnProgress().hidden).toBe(false);
+    input().focus();
+    type("my follow-up");
+    input().setSelectionRange(1, 3);
+    expect(input().disabled).toBe(false);
+    expect(sendButton().disabled).toBe(true);
+    expect(sendButton().getAttribute("aria-label")).toBe("Send");
+    press({});
+    expect(postClaudeChat).not.toHaveBeenCalled();
+    expect(input().value).toBe("my follow-up");
+    turns.beginPoll()([{ ...working(thread.id), phase: "stopping" }]);
+    expect(turnProgress().textContent).toContain("Stopping Claude Code");
+    const final = Promise.withResolvers<ChatLogResponse>();
+    vi.mocked(fetchChat).mockReturnValueOnce(final.promise);
+    turns.beginPoll()([]);
+    turns.beginPoll()([]);
+    type("my follow-up, revised");
+    input().setSelectionRange(2, 7);
+    final.resolve({
+      chat: thread,
+      entries: [question, { kind: "answered", reply: "Opening ready." }],
+    });
+    await vi.waitFor(() => expect(transcript()).toEqual(["Draft the opening", "Opening ready."]));
+    expect(fetchChat).toHaveBeenCalledTimes(2);
+    expect(turnProgress().hidden).toBe(true);
+    expect(controls().every((button) => !button.disabled)).toBe(true);
+    expect(sendButton().disabled).toBe(false);
+    expect(document.activeElement).toBe(input());
+    expect([input().value, input().selectionStart, input().selectionEnd]).toEqual(["my follow-up, revised", 2, 7]);
+    expect(postChat).not.toHaveBeenCalled();
+    expect(postClaudeChat).not.toHaveBeenCalled();
+  });
+
+  it("retries a failed final log read without resending or clearing a draft", async () => {
+    const turns = createChatTurns();
+    const thread: ChatSummary = { ...kept("e", "Scene"), agent: "claude-code" };
+    setup("viewing", { claudeAgent: availableClaude(), turns });
+    vi.mocked(fetchChat)
+      .mockResolvedValueOnce({ chat: thread, entries: [] })
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce({ chat: thread, entries: [{ kind: "answered", reply: "Done." }] });
+    await chat.open(thread);
+    turns.beginPoll()([working(thread.id)]);
+    type("next question");
+    turns.beginPoll()([]);
+    await vi.waitFor(() =>
+      expect(document.querySelector("#chat-messages [role=alert]")?.textContent).toContain("latest reply"),
+    );
+    document.querySelector<HTMLButtonElement>("#chat-messages [role=alert] button")?.click();
+    await vi.waitFor(() => expect(transcript()).toEqual(["Done."]));
+    expect(input().value).toBe("next question");
+    expect(postClaudeChat).not.toHaveBeenCalled();
+  });
+
+  it("keeps a late observer refresh from replacing a newer local turn or another thread", async () => {
+    const turns = createChatTurns();
+    const owner: ChatSummary = { ...kept("x", "Owner"), agent: "claude-code" };
+    setup("viewing", { claudeAgent: availableClaude(), turns });
+    vi.mocked(fetchChat).mockResolvedValueOnce({ chat: owner, entries: [] });
+    await chat.open(owner);
+    turns.beginPoll()([working(owner.id)]);
+    chat.start();
+    type("different draft");
+    expect(turnProgress().hidden).toBe(true);
+    expect(sendButton().disabled).toBe(false);
+    const late = Promise.withResolvers<ChatLogResponse>();
+    vi.mocked(fetchChat).mockReturnValueOnce(late.promise);
+    turns.beginPoll()([]);
+    expect(input().value).toBe("different draft");
+    await chat.open(owner);
+    await sendTurn();
+    late.resolve({ chat: owner, entries: [{ kind: "answered", reply: "Old answer" }] });
+    await late.promise;
+    await Promise.resolve();
+    expect(transcript()).toEqual(["go", "Ready for review."]);
   });
 });
 
@@ -513,7 +745,7 @@ describe("what a turn carries", () => {
   }
 
   it("blocks held attachments before sending to Claude and rejects new drops and skill suggestions", async () => {
-    const deps = setup("suggesting", { claudeCode: new Emitter(true) });
+    const deps = setup("suggesting", { claudeAgent: availableClaude() });
     dropOnComposer({ path: "cast/ada.md" });
     pickAgent(deps);
     await sendTurn();
@@ -894,7 +1126,7 @@ describe("a library's chat", () => {
   it.each(["lib:footage", "lib:footage/day1"])(
     "keeps Claude unavailable for %s even with a library grant",
     async (scope) => {
-      const deps = setup("suggesting", { claudeCode: new Emitter(true) });
+      const deps = setup("suggesting", { claudeAgent: availableClaude() });
       setLibraryPermissions([{ ...footage, copilot: "read-only" }]);
       look(scope, scope);
       expect(agentButton().parentElement?.hidden).toBe(true);

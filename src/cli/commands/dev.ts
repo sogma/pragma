@@ -12,6 +12,7 @@ interface DevOptions {
   port: string;
   claudeCode?: string;
   claudeProvider?: string;
+  claudeProfile?: string;
 }
 
 export function registerDevCommand(program: Command): void {
@@ -21,17 +22,21 @@ export function registerDevCommand(program: Command): void {
     .option("--port <port>", "port to listen on; each port keeps its own browser settings", String(EDITOR_PORT))
     .option("--claude-code <adapter-prefix>", "enable the editor sandbox and Claude Code using this adapter install")
     .option("--claude-provider <id>", "choose the Anthropic provider for --claude-code (API billing applies)")
+    .option("--claude-profile <dir>", "use a dedicated Claude CLI subscription login with --claude-code")
     .action(async (spacePathArg: string | undefined, options: DevOptions) => {
       if (!isSourceCheckout()) {
         console.error("pragma dev runs only from a clone of Pragma's source. To open a space, run pragma start.");
         process.exitCode = 1;
         return;
       }
+      const { claudeCode: prefix, claudeProvider: provider, claudeProfile: profile } = options;
       if (
-        (options.claudeCode !== undefined || options.claudeProvider !== undefined) &&
-        (!options.claudeCode?.trim() || !options.claudeProvider?.trim())
+        (prefix !== undefined || provider !== undefined || profile !== undefined) &&
+        (!prefix?.trim() || !(provider ?? profile)?.trim() || (provider !== undefined && profile !== undefined))
       ) {
-        console.error("Use --claude-code <adapter-prefix> and --claude-provider <id> together.");
+        console.error(
+          "Use --claude-code <adapter-prefix> with exactly one of --claude-provider <id> or --claude-profile <dir>.",
+        );
         process.exitCode = 1;
         return;
       }
@@ -41,10 +46,11 @@ export function registerDevCommand(program: Command): void {
       await moveLibraries();
       const served = createServedSpace(target);
       let claudeCode: ClaudeCodeHost | undefined;
-      if (options.claudeCode && options.claudeProvider) {
+      const auth = profile === undefined ? provider : { profile };
+      if (prefix && auth) {
         try {
           const { createClaudeCodeHost } = await import("../claudeCode.ts");
-          claudeCode = await createClaudeCodeHost(served.root(), options.claudeCode, options.claudeProvider);
+          claudeCode = await createClaudeCodeHost(served.root(), prefix, auth);
         } catch (error) {
           console.error(error instanceof Error ? error.message : "Could not start Claude Code.");
           process.exitCode = 1;

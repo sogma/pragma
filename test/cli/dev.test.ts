@@ -46,6 +46,7 @@ describe("pragma dev", () => {
     const help = commands.find((command) => command.name() === "dev")?.helpInformation();
     expect(help).toContain("sandbox");
     expect(help).toMatch(/API\s+billing/);
+    expect(help).toContain("--claude-profile");
     expect(commands.find((command) => command.name() === "start")?.helpInformation()).not.toContain("--claude");
   });
 
@@ -63,6 +64,10 @@ describe("pragma dev", () => {
     ["--claude-provider", "personal"],
     ["--claude-code", "  ", "--claude-provider", "personal"],
     ["--claude-code", "adapter", "--claude-provider", ""],
+    ["--claude-profile", "profile"],
+    ["--claude-code", "adapter", "--claude-profile", " "],
+    [...flags, "--claude-profile", "profile"],
+    [...flags, "--claude-profile", ""],
   ])("requires a complete pair before opening a space (%s %s)", async (...args) => {
     await dev(tempDir(), ...args);
     expect(process.exitCode).toBe(1);
@@ -83,6 +88,27 @@ describe("pragma dev", () => {
       editorSandbox: true,
       claudeCode,
     });
+  });
+
+  it("uses only the selected Claude profile even when an API key is available", async () => {
+    const space = tempDir();
+    const profile = tempDir();
+    await dev(space, "--claude-code", "adapter", "--claude-profile", profile);
+    expect(createClaudeCodeHost).toHaveBeenCalledExactlyOnceWith(space, "adapter", { profile });
+    expect(createClaudeCodeHost).toHaveBeenCalledBefore(vi.mocked(host.openAgentEndpoint));
+    expect(createEditorServer).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ editorSandbox: true, claudeCode }),
+    );
+  });
+
+  it("stops before listening if the CLI login cannot be verified", async () => {
+    vi.mocked(createClaudeCodeHost).mockRejectedValueOnce(new Error("Sign in to Claude"));
+    await dev(tempDir(), "--claude-code", "adapter", "--claude-profile", tempDir());
+    expect(createClaudeCodeHost).toHaveBeenCalledOnce();
+    expect(process.exitCode).toBe(1);
+    expect(host.openAgentEndpoint).not.toHaveBeenCalled();
+    expect(createEditorServer).not.toHaveBeenCalled();
   });
 
   it("opens neither listener if the host rejects the configuration", async () => {

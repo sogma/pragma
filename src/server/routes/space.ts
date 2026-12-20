@@ -122,6 +122,7 @@ import { forgetSpaceStorage } from "../spaceStorage.ts";
 import { fileVersion } from "../thumbnailStore.ts";
 import { buildTree, listRootPaths, spaceListing } from "../tree.ts";
 import { userSkillsFolder } from "../userSkills.ts";
+import { claudeTurns } from "../workArea/claudeProgress.ts";
 import { withoutContentView } from "../workArea/contentView.ts";
 import { editorSelection, writeKeptEntries } from "../workArea/editorSandbox.ts";
 import { WorkAreaError } from "../workArea/spaceFS.ts";
@@ -477,7 +478,6 @@ export function mountSpaceRoutes(
       space: view?.stamp(version) ?? version,
       sandbox: view?.sandbox,
       reviews: view?.reviews(),
-      claudeCode: editorSandbox && claudeCode?.available(spaceRoot, editorSandbox) ? true : undefined,
     };
     const id = c.req.query("library");
     if (id !== undefined) {
@@ -488,6 +488,11 @@ export function mountSpaceRoutes(
     const files = c.req.queries("file");
     if (files) response.files = await fileRevisions(spaceRoot, files, view);
     if (c.req.query("skills") !== undefined) response.skills = await skillsShownVersion(spaceRoot);
+    if (editorSandbox && claudeCode?.available(spaceRoot, editorSandbox)) {
+      if (claudeCode.subscription) response.claudeSubscription = true;
+      else response.claudeCode = true;
+      response.turns = claudeTurns(spaceRoot, editorSandbox);
+    }
     return c.json(response);
   });
 

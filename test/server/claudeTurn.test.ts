@@ -4,14 +4,16 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { assert, describe, expect, it, onTestFinished, vi } from "vitest";
 import { globalSpaceStorageDir } from "../../src/config/loadConfig.ts";
+import type { ChatRequestBody } from "../../src/protocol/api.ts";
 import { chatStore } from "../../src/server/chatStore.ts";
-import { deleteChat, openChat, runChatTurn } from "../../src/server/chats.ts";
+import { deleteChat, listChats, openChat, runChatTurn } from "../../src/server/chats.ts";
 import { forgetSpaceStorage } from "../../src/server/spaceStorage.ts";
+import { decideChat } from "../../src/server/workArea/chatSandbox.ts";
 import { runClaudeTurn } from "../../src/server/workArea/claudeTurn.ts";
 import { createEditorSandbox } from "../../src/server/workArea/editorSandbox.ts";
 import { isolateConfig, tempDir, tempSpace } from "../support/isolation.ts";
 
-function fixture() {
+function fixture(agent?: ChatRequestBody["agent"]) {
   isolateConfig();
   const root = tempSpace();
   const cwd = tempDir();
@@ -36,6 +38,7 @@ function fixture() {
       },
       { ...body, message, mode: mode === "readonly" ? "viewing" : "suggesting" },
       new AbortController().signal,
+      agent,
     );
   const run = vi.fn(async () => ({ reply: "Built in" }));
   const builtin = () => runChatTurn(root, body, run, { sandboxId: host().sandboxId, title: async () => undefined });
@@ -43,19 +46,24 @@ function fixture() {
   return { root, cwd, host, chat, send, builtin, run, log };
 }
 
+async function holdTurn(root: string, chat: string) {
+  const child = fork(new URL("../support/claudeTurnHolder.ts", import.meta.url), [root, chat], { execArgv: [] });
+  const exited = once(child, "exit");
+  const stop = async () => {
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    await exited;
+  };
+  onTestFinished(stop);
+  const [event] = await Promise.race([once(child, "message"), exited]);
+  expect(event).toBe("launching");
+  return stop;
+}
+
 describe("a Claude Code thread", () => {
   it("rejects competing turns and removal in a second process and releases the lease on process death", async () => {
     const { root, chat, host, send, log } = fixture();
     const { spaceId } = host();
-    const child = fork(new URL("../support/claudeTurnHolder.ts", import.meta.url), [root, chat], { execArgv: [] });
-    const exited = once(child, "exit");
-    const stop = async () => {
-      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
-      await exited;
-    };
-    onTestFinished(stop);
-    const [event] = await Promise.race([once(child, "message"), exited]);
-    expect(event).toBe("launching");
+    const stop = await holdTurn(root, chat);
     const before = await log();
     expect(before?.map((event) => event.type)).toEqual(["created", "asked"]);
     await expect(send("normal", "Second")).rejects.toMatchObject({ code: "busy" });
@@ -67,6 +75,29 @@ describe("a Claude Code thread", () => {
     expect(await send("readonly", "Retry")).toEqual({ reply: "Retry" });
     await deleteChat(root, chat);
     expect(await log()).toBeUndefined();
+  });
+
+  it("leaves edits reviewable but refuses Keep and Discard during local and remote turns", async () => {
+    const { root, chat, host, send } = fixture();
+    await send("normal");
+    const editor = host();
+    const review = await editor.review(chat);
+    const { id, setId, version } = review;
+    assert(setId);
+    const decide = (action: "keep" | "discard") => decideChat(root, editor, { id, setId, version, action });
+    const whileAnswering = async () => {
+      await expect(decide("keep")).rejects.toMatchObject({ code: "busy" });
+      await expect(decide("discard")).rejects.toMatchObject({ code: "busy" });
+      expect(await editor.review(chat)).toEqual(review);
+      expect(existsSync(join(root, "First.md"))).toBe(false);
+    };
+    await editor.withAgentTurn(chat, whileAnswering);
+    const stop = await holdTurn(root, chat);
+    await whileAnswering();
+    await stop();
+    await decide("keep");
+    expect(readFileSync(join(root, "First.md"), "utf8")).toBe("draft");
+    expect((await editor.review(chat)).paths).toEqual([]);
   });
 
   it("protects a first turn before its chat file exists without blocking the space", async () => {
@@ -108,12 +139,15 @@ describe("a Claude Code thread", () => {
     },
   );
 
-  it("does not create an agent lease for ordinary chats or their deletion", async () => {
+  it("does not create an agent lease for ordinary chats or decisions on deleted threads", async () => {
     const { root, chat, host, builtin } = fixture();
     const leases = join(globalSpaceStorageDir(host().spaceId), "sandboxes", ".turns");
+    const decide = () => decideChat(root, host(), { id: chat, setId: "missing", version: 1, action: "discard" });
     await builtin();
+    await expect(decide()).rejects.toMatchObject({ code: "conflict" });
     expect(existsSync(leases)).toBe(false);
     await deleteChat(root, chat);
+    await expect(decide()).rejects.toMatchObject({ code: "unavailable" });
     expect(existsSync(leases)).toBe(false);
   });
 
@@ -135,6 +169,40 @@ describe("a Claude Code thread", () => {
       "session/load",
       "session/prompt",
     ]);
+  });
+
+  it("requires subscription confirmation for the bound agent before recording a session", async () => {
+    const { send, log, cwd } = fixture("claude-subscription");
+    await expect(send("api")).rejects.toThrow(/subscription/);
+    expect((await log())?.some((event) => event.type === "agentSession")).toBe(false);
+    expect(readFileSync(join(cwd, "events"), "utf8")).not.toContain("session/prompt");
+  });
+
+  it("restores a subscription session only on its own agent and protects its pending review", async () => {
+    const agent = "claude-subscription";
+    const { root, chat, host, send, log } = fixture(agent);
+    await send("normal");
+    expect(await listChats(root)).toMatchObject([{ id: chat, agent }]);
+    expect((await openChat(root, chat))?.chat.agent).toBe(agent);
+    const before = await log();
+    const launch = vi.fn();
+    const next = { chat, scope: "", message: "Second" };
+    await expect(runClaudeTurn(root, host(), launch, next, new AbortController().signal)).rejects.toMatchObject({
+      code: "conflict",
+    });
+    expect(launch).not.toHaveBeenCalled();
+    expect(await log()).toEqual(before);
+    expect(await send("normal", next.message)).toEqual({ reply: "Second" });
+    expect((await log())?.filter((item) => item.type === "agentSession")).toHaveLength(1);
+    const { id, setId, version, paths } = await host().review(chat);
+    assert(setId);
+    expect(paths).toEqual(["First.md", "Second.md"]);
+    const discard = () => decideChat(root, host(), { id, setId, version, action: "discard" });
+    await host().withAgentTurn(chat, async () => {
+      await expect(discard()).rejects.toMatchObject({ code: "busy" });
+    });
+    await discard();
+    expect((await host().review(chat)).paths).toEqual([]);
   });
 
   it("keeps the review and binding after an agent exit and an unavailable session", async () => {

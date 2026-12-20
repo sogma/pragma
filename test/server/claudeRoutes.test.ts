@@ -89,6 +89,33 @@ describe("Claude Code editor routes", () => {
     );
   });
 
+  it.each([true, false])(
+    "refuses a different billing mode before dispatch (subscription: %s)",
+    async (subscription) => {
+      const root = tempSpace();
+      const claudeCode = { ...host(), ...(subscription && { subscription: true as const }) };
+      const app = createSpaceApiRoutes(root, undefined, { ...local, claudeCode });
+      const selected = subscription ? "claude-subscription" : "claude-code";
+      const other = subscription ? "claude-code" : "claude-subscription";
+      const builtin = vi.spyOn(assistant, "runChat");
+      expect((await post(app, { ...input, agent: other })).status).toBe(403);
+      expect(claudeCode.available).not.toHaveBeenCalled();
+      const changes = await get(app);
+      expect(changes).toHaveProperty(subscription ? "claudeSubscription" : "claudeCode", true);
+      expect(changes).not.toHaveProperty(subscription ? "claudeCode" : "claudeSubscription");
+      expect(await chats.listChats(root)).toEqual([]);
+      await chatStore().append(chats.registeredSpaceId(root), chat, [
+        { type: "created", at: 1, scope: "", agent: other, sandboxId: "default" },
+        { type: "asked", at: 2, text: "Earlier" },
+      ]);
+      expect((await post(app, { ...input, agent: selected })).status).toBe(409);
+      expect(claudeCode.run).not.toHaveBeenCalled();
+      expect(builtin).not.toHaveBeenCalled();
+      expect((await post(app, { ...input, chat: "b".repeat(32), agent: selected })).status).toBe(200);
+      expect(claudeCode.run).toHaveBeenCalledOnce();
+    },
+  );
+
   it("forwards disconnects on the local listener and withholds the launcher on remote targets", async () => {
     const claudeCode = host();
     const served = createServedSpace(tempSpace());

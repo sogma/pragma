@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { once } from "node:events";
 import { realpathSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { type FileHandle, mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { join, resolve } from "node:path";
 import { providerKey } from "../config/credentials.ts";
@@ -16,6 +16,8 @@ import { PRIVATE_MCP_PORT } from "../server/workArea/privateMcp.ts";
 import { rootIdentity } from "../server/workArea/sandboxBackend.ts";
 import { assertAgentRuntime } from "../server/workArea/sandboxStore.ts";
 import { check } from "../server/workArea/spaceSnapshot.ts";
+import { checkClaudeProfile, openClaudeProfile } from "./claudeProfile.ts";
+import { CLAUDE_TUNNEL_PORT, openClaudeTunnel } from "./claudeTunnel.ts";
 
 function command(name: string) {
   try {
@@ -25,7 +27,7 @@ function command(name: string) {
   }
 }
 
-function runtime(prefix: string) {
+function runtime(prefix: string, subscription: boolean) {
   check(
     process.platform === "linux" && process.arch === "x64",
     "denied",
@@ -48,6 +50,16 @@ function runtime(prefix: string) {
     [modules, "/node_modules"],
     [join(import.meta.dirname, "claudeBridge.mjs"), "/bridge.mjs"],
   ].map(([src, dest]) => [realpathSync(src), dest]);
+  const auth = subscription
+    ? {
+        HTTPS_PROXY: `http://127.0.0.1:${CLAUDE_TUNNEL_PORT}`,
+        NO_PROXY: "127.0.0.1,localhost,::1",
+        ENABLE_CLAUDEAI_MCP_SERVERS: "false",
+      }
+    : {
+        ANTHROPIC_API_KEY: "pragma-local",
+        ANTHROPIC_BASE_URL: `http://127.0.0.1:${CLAUDE_GATEWAY_PORT}`,
+      };
   const args = [
     "--unshare-all",
     "--unshare-user",
@@ -70,8 +82,7 @@ function runtime(prefix: string) {
       PATH: "/bin",
       HOME: "/home/agent",
       CLAUDE_CODE_EXECUTABLE: "/bin/claude",
-      ANTHROPIC_API_KEY: "pragma-local",
-      ANTHROPIC_BASE_URL: `http://127.0.0.1:${CLAUDE_GATEWAY_PORT}`,
+      ...auth,
       PRAGMA_MCP_PORT: String(PRIVATE_MCP_PORT),
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
       DISABLE_AUTOUPDATER: "1",
@@ -80,8 +91,12 @@ function runtime(prefix: string) {
     }).flatMap(([k, v]) => ["--setenv", k, v]),
   ];
   const sources = [executable, ...mounts.map(([src]) => src)];
+  const config = "/home/agent/.claude";
+  const login = ["--dir", config, "--bind-fd", "3", `${config}/.credentials.json`];
   function verify(root: string) {
-    assertAgentRuntime(sources, [root, ...readLibraries(root).map((item) => item.path)]);
+    const roots = [root, ...readLibraries(root).map((item) => item.path)];
+    assertAgentRuntime(sources, roots);
+    return roots;
   }
   return {
     verify,
@@ -106,8 +121,24 @@ function runtime(prefix: string) {
         throw new Error("Cannot start isolated Claude Code. Check the native CLI, Bubblewrap and user namespaces.");
       }
     },
-    launch(home: string, sockets: string, prompting: (active: boolean) => void): AcpLaunch {
+    async verifyProfile(profile: string, root: string, signal: AbortSignal) {
+      const handle = await openClaudeProfile(profile, [...verify(root), ...sources]);
+      try {
+        await checkClaudeProfile(executable, [...args, ...login], handle.fd, signal);
+        return handle;
+      } catch (error) {
+        await handle.close();
+        throw error;
+      }
+    },
+    launch(
+      home: string,
+      sockets: string,
+      profile: FileHandle | undefined,
+      prompting: (active: boolean) => void,
+    ): AcpLaunch {
       return {
+        bindFd: profile?.fd,
         executable,
         env: {},
         cwd: sockets,
@@ -116,9 +147,7 @@ function runtime(prefix: string) {
         prompting,
         args: [
           ...args,
-          "--bind",
-          home,
-          "/home/agent",
+          ...(profile ? [...login, "--bind", home, `${config}/projects`] : ["--bind", home, "/home/agent"]),
           "--ro-bind",
           sockets,
           "/run/pragma",
@@ -132,22 +161,38 @@ function runtime(prefix: string) {
   };
 }
 
-// Only the explicitly chosen, direct Anthropic provider can authorize a
-// turn. Never read the user's Claude login or pass a real key to the child.
+function openGateway(socket: string, signal: AbortSignal, secret: string, send: typeof fetch) {
+  let prompting = false;
+  const server = createServer(claudeGateway(() => (prompting ? secret : undefined), signal, send));
+  server.listen(socket);
+  return {
+    ready: once(server, "listening"),
+    prompting(enabled: boolean) {
+      prompting = enabled;
+    },
+    close() {
+      prompting = false;
+      server.close();
+      server.closeAllConnections();
+    },
+  };
+}
+
 export async function createClaudeCodeHost(
   spaceRoot: string,
   adapterPrefix: string,
-  providerId: string,
+  auth: string | { profile: string },
   send: typeof fetch = fetch,
 ): Promise<ClaudeCodeHost> {
-  const tools = runtime(adapterPrefix);
+  const subscription = typeof auth !== "string";
+  const tools = runtime(adapterPrefix, subscription);
   const original = rootIdentity(spaceRoot);
   const spaceId = findSpaceId(loadGlobalConfig(), spaceRoot);
   check(spaceId, "denied", "Claude Code needs a registered space.");
   const provider = () => {
     const config = loadGlobalConfig();
     if (findSpaceId(config, spaceRoot) !== spaceId) return;
-    return resolveProviders(config).find((p) => p.id === providerId && providerVendor(p) === "anthropic");
+    return resolveProviders(config).find((p) => p.id === auth && providerVendor(p) === "anthropic");
   };
   const key = async () => {
     const selected = provider();
@@ -157,24 +202,35 @@ export async function createClaudeCodeHost(
     return result.key;
   };
   tools.preflight(spaceRoot);
-  await checkClaudeKey(await key(), AbortSignal.timeout(15_000), send);
+  if (subscription) {
+    const login = await tools.verifyProfile(auth.profile, spaceRoot, AbortSignal.timeout(10_000));
+    await login.close();
+  } else {
+    await checkClaudeKey(await key(), AbortSignal.timeout(15_000), send);
+  }
 
   function available(root: string, host: EditorSandbox) {
     try {
-      return root === spaceRoot && host.spaceId === spaceId && rootIdentity(root) === original && !!provider();
+      return (
+        root === spaceRoot &&
+        host.spaceId === spaceId &&
+        rootIdentity(root) === original &&
+        (subscription ? findSpaceId(loadGlobalConfig(), root) === spaceId : !!provider())
+      );
     } catch {
       return false;
     }
   }
   return {
+    ...(subscription && { subscription: true }),
     available,
     async run(root, host, input, signal) {
       check(available(root, host), "denied", "Claude Code is unavailable in this space.");
       const done = new AbortController();
       const active = AbortSignal.any([signal, done.signal]);
-      let secret: string | undefined;
-      let prompting = false;
-      const gateway = createServer(claudeGateway(() => (prompting ? secret : undefined), active, send));
+      let gateway: ReturnType<typeof openGateway> | undefined;
+      let tunnel: Awaited<ReturnType<typeof openClaudeTunnel>> | undefined;
+      let profile: FileHandle | undefined;
       let sockets: string | undefined;
       try {
         return await runClaudeTurn(
@@ -183,24 +239,27 @@ export async function createClaudeCodeHost(
           async () => {
             active.throwIfAborted();
             const home = await host.agentHome(input.chat);
-            secret = await key();
             sockets = await mkdtemp("/tmp/pragma-claude-");
-            gateway.listen(join(sockets, "messages.sock"));
-            await once(gateway, "listening");
+            const socket = join(sockets, "messages.sock");
+            if (subscription) {
+              profile = await tools.verifyProfile(auth.profile, root, active);
+              tunnel = await openClaudeTunnel(socket, active);
+            } else {
+              gateway = openGateway(socket, active, await key(), send);
+              await gateway.ready;
+            }
             active.throwIfAborted();
             tools.verify(root);
-            return tools.launch(home, sockets, (enabled) => {
-              prompting = enabled;
-            });
+            return tools.launch(home, sockets, profile, (enabled) => gateway?.prompting(enabled));
           },
           input,
           active,
+          subscription ? "claude-subscription" : "claude-code",
         );
       } finally {
-        secret = undefined;
         done.abort();
-        gateway.close();
-        gateway.closeAllConnections();
+        gateway?.close();
+        await Promise.all([tunnel?.close(), profile?.close()]);
         if (sockets) await rm(sockets, { recursive: true, force: true });
       }
     },

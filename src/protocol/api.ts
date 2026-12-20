@@ -163,6 +163,18 @@ export interface SpaceListResponse {
   recent: SpaceRef[];
 }
 
+/** Counts successful tool calls in one active turn. The host supplies a
+ * fresh turn ID so observers can distinguish consecutive prompts without
+ * exposing the agent session, messages or tool arguments. */
+export interface ChatTurnProgress {
+  chat: string;
+  turn: string;
+  phase: "starting" | "working" | "replying" | "stopping";
+  listed: number;
+  read: number;
+  staged: number;
+}
+
 // GET /api/space/changes: each tree's version. Equal versions mean nothing
 // the tree lists changed in between. `library` answers only when one is
 // named. A tree read, the space's or a library's, sends its version in an
@@ -177,7 +189,10 @@ export interface SpaceChangesResponse {
   space: string;
   /** The host-selected sandbox ID, absent in the kept view. */
   sandbox?: string;
+  /** API billing and a CLI subscription are mutually exclusive. A thread keeps its original mode. */
   claudeCode?: true;
+  claudeSubscription?: true;
+  turns?: ChatTurnProgress[];
   reviews?: ChatReviewSummary[];
   library?: string;
   files?: Record<string, string | null>;
@@ -2010,6 +2025,10 @@ export function isChatId(value: unknown): value is string {
   return typeof value === "string" && /^[0-9a-f]{32}$/.test(value);
 }
 
+export function isClaudeAgent(value: unknown): value is NonNullable<ChatSummary["agent"]> {
+  return value === "claude-code" || value === "claude-subscription";
+}
+
 /** A chat as the Threads list shows it. `scope` is the folder whose chat it is,
  * "" for the space's own; `title` is the one given, else the first message's
  * first line. Times are milliseconds since the epoch. `formerScope` is set
@@ -2019,7 +2038,7 @@ export function isChatId(value: unknown): value is string {
  * `allowed` lists the folders the user let it change besides, oldest first. */
 export interface ChatSummary {
   id: string;
-  agent?: "claude-code";
+  agent?: "claude-code" | "claude-subscription";
   scope: string;
   title: string;
   created: number;
@@ -3227,7 +3246,7 @@ export function besideParam(name: string): string {
 }
 
 export interface ChatRequestBody {
-  agent?: "claude-code";
+  agent?: ChatSummary["agent"];
   // The chat the turn belongs to, started by its first turn in `scope`, the
   // folder whose chat it is ("" for the space's own). The host keeps the
   // conversation, so a turn sends only its own message.
