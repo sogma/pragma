@@ -21,8 +21,10 @@
   --media-guide-level-mark: #fff;
   /* A previewed picture's mat and its bands, one near-black for both themes, so a picture looks the same in either. */
   --preview-mat-bg: #151515;
-  /* A selected canvas layer's outline and handles, on the picture too: one blue line and a light fill that read over any picture. The ink is the one readableTextColor picks on the blue, for the layer's name. */
+  /* A selected canvas layer's outline and handles, on the picture too: one blue line and a light fill that read over any picture. */
   --canvas-handle-line: #558ef0;
   --canvas-handle-bg: #f4f4f4;
-  --canvas-handle-ink: #f5f5f5;
+  /* The selected layer's name when it has no label color: a dark grey that reads as none, apart from the color picker's lighter Gray, and the ink readableTextColor picks on it. */
+  --canvas-name-bg: #3c3c3c;
+  --canvas-name-ink: #f5f5f5;
 }

@@ -3732,7 +3732,7 @@ describe("a layer's label color", () => {
     return name;
   };
 
-  it("names the selected layer over the canvas in its label color, else in the outline's blue", async () => {
+  it("names the selected layer over the canvas in its label color, else in grey", async () => {
     const setUp = await opened([
       { ...OVER, width: 200, labelColor: "#0db14c" },
       { ...BENEATH, width: 200 },
