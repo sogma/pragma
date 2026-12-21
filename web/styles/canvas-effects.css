@@ -216,6 +216,6 @@
   mask-image: var(--icon-eye-off);
 }
 
-.canvas-layer-part:is(.concealed, .muted) :is(.canvas-layer-part-name, .canvas-layer-part-glyph, .canvas-layer-detail) {
+.canvas-layer-part.concealed :is(.canvas-layer-part-name, .canvas-layer-part-glyph, .canvas-layer-detail) {
   opacity: 0.45;
 }

@@ -2881,7 +2881,6 @@ export function createCanvasPane(
     row.dataset.path = pathKey(at);
     row.dataset.part = partKey(part);
     row.style.setProperty("--indent", `${depth * INDENT}px`);
-    row.classList.toggle("muted", layer.hidden === true);
     if (layer.kind === "adjustment") return row;
     const glyph = el("span", "canvas-layer-part-glyph");
     let name: string;
@@ -2914,9 +2913,16 @@ export function createCanvasPane(
         changeLayer(at, { adjustments });
       };
     }
-    row.classList.toggle("concealed", hidden);
+    // The eye follows the layer, but toggling it edits only the part's
+    // own visibility for when the layer is shown again.
+    row.classList.toggle("concealed", hidden || layer.hidden === true);
     const spoken = name === "LUT" ? name : name.toLowerCase();
-    const eye = iconButton("canvas-layer-eye", `${hidden ? "Show" : "Hide"} the ${spoken}`, "Toggle visibility");
+    const action = `${hidden ? "Show" : "Hide"} the ${spoken}`;
+    const eye = iconButton(
+      "canvas-layer-eye",
+      action,
+      layer.hidden ? `${action} when the layer is visible` : "Toggle visibility",
+    );
     eye.append(el("span", "canvas-layer-eye-glyph"));
     eye.disabled = !canEditLayer(at);
     eye.addEventListener("click", toggle);

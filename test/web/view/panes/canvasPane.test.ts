@@ -4597,6 +4597,39 @@ describe("a layer's own adjustments", () => {
     expect(listed(pane)).toEqual([]);
   });
 
+  it("crosses every adjustment and effect eye with its layer while preserving individual visibility", async () => {
+    const top: CanvasImageLayer = {
+      ...TOP,
+      adjustments: [
+        { filter: "invert", amount: 100 },
+        { filter: "grayscale", amount: 50, hidden: true },
+      ],
+      stroke: { width: 3, color: "#000000", position: "outside", hidden: true },
+      shadow: SHADOW,
+    };
+    const { open, pane, saved } = setup(newCanvasHtml({ width: 4, height: 4, layers: [top, UNDER] }, PATH), BOTH);
+    await open();
+    const crossed = () =>
+      parts(pane)
+        .filter((row) => row.classList.contains("concealed"))
+        .map((row) => row.querySelector(".canvas-layer-part-name")?.textContent);
+    expect(crossed()).toEqual(["Grayscale", "Stroke"]);
+    control(pane, "Hide Top").click();
+    expect(crossed()).toEqual(["Invert", "Grayscale", "Stroke", "Shadow"]);
+    expect(saved()).toContain('data-adjust="invert(100%); grayscale(50%) hidden"');
+    expect(saved()).toContain('data-shadow="90 4 6 #000000 0.5"');
+    control(pane, "Show Top").click();
+    expect(crossed()).toEqual(["Grayscale", "Stroke"]);
+
+    control(pane, "Hide Top").click();
+    const stroke = control(pane, "Show the stroke");
+    expect(stroke.dataset.tooltip).toBe("Show the stroke when the layer is visible");
+    stroke.click();
+    expect(crossed()).toEqual(["Invert", "Grayscale", "Stroke", "Shadow"]);
+    control(pane, "Show Top").click();
+    expect(crossed()).toEqual(["Grayscale"]);
+  });
+
   it("hides one from its eye, still listed, and removes it from the trash or with Delete", async () => {
     const top = {
       ...TOP,
