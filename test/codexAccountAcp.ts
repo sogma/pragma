@@ -4,25 +4,101 @@ import { closeSync, mkdirSync, openSync, readFileSync, writeFileSync } from "nod
 import { dirname, join } from "node:path";
 import { openAcpTunnel } from "../src/cli/acpTunnel.ts";
 import { codexAccountRuntime, runDeviceLogin } from "../src/cli/codexAccount.ts";
+import { createCodexHost } from "../src/cli/codexHost.ts";
 import { runCodexTrial } from "../src/cli/codexTrial.ts";
-import { loadGlobalConfig } from "../src/config/loadConfig.ts";
+import { loadGlobalConfig, rememberSpace, saveGlobalConfig } from "../src/config/loadConfig.ts";
+import type { SpaceChangesResponse } from "../src/protocol/api.ts";
 import { chatStore } from "../src/server/chatStore.ts";
+import { createSpaceApiRoutes } from "../src/server/routes.ts";
 import type { AcpLaunch } from "../src/server/workArea/acpAdapter.ts";
 import { runAcpTurn } from "../src/server/workArea/acpTurn.ts";
 import { createEditorSandbox } from "../src/server/workArea/editorSandbox.ts";
 import { checkTrialConsent, isolatedAcpTest } from "./support/acpIsolation.ts";
-import { chat } from "./support/acpReview.ts";
+import { chat, expectedPragmaTools, file, verifyAcpReview } from "./support/acpReview.ts";
 import { mockCodexAccount } from "./support/codexAccount.ts";
 import { type CodexTestTurn, verifyCodexReview } from "./support/codexReview.ts";
 
-// The review fixture exercises direct tool discovery. The separate
-// one-turn trial exercises the account default with no model override.
+// Direct discovery needs a model override. The editor and standalone
+// trial both exercise the account default.
 function directTools(launch: AcpLaunch) {
   const args = [...launch.args];
   const index = args.lastIndexOf("/bin/node");
   assert(index > 0);
   args.splice(index, 0, "--setenv", "CODEX_CONFIG", JSON.stringify({ model: "gpt-5.5" }));
   return { ...launch, args };
+}
+
+async function editor(
+  root: string,
+  prefix: string,
+  start: boolean,
+  account: Awaited<ReturnType<typeof mockCodexAccount>>,
+) {
+  if (start) {
+    saveGlobalConfig(rememberSpace(loadGlobalConfig(), root));
+    writeFileSync(join(root, file), "Mara");
+  }
+  const host = createEditorSandbox(root);
+  assert(host);
+  let stop: AbortController | undefined;
+  const codex = await createCodexHost(root, prefix, account.profile, {
+    certificates: [readFileSync(account.ca, "utf8")],
+    dial(host, port) {
+      const socket = account.dial(host, port);
+      stop?.abort();
+      return socket;
+    },
+  });
+  const app = createSpaceApiRoutes(root, undefined, { ownMachine: true, editorSandbox: true, codex });
+  async function changes(): Promise<SpaceChangesResponse> {
+    const response = await app.request("/api/space/changes");
+    assert.equal(response.status, 200);
+    return response.json();
+  }
+  const turn = (message: string, id = chat) =>
+    app.request("/api/chat", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ agent: "codex", chat: id, scope: "", message, mode: start ? "suggesting" : "viewing" }),
+      signal: AbortSignal.any([AbortSignal.timeout(30_000), ...(stop ? [stop.signal] : [])]),
+    });
+  assert.equal((await changes()).codex, true);
+  if (!start) {
+    const events = await chatStore().read(host.spaceId, chat);
+    await account.checkSwitches(async () => {
+      assert.equal((await turn("Do not resume.")).status, 409);
+      assert.deepEqual(await chatStore().read(host.spaceId, chat), events);
+    });
+  }
+  const response = await turn(start ? "Replace Mara with Mira in Draft.md through Pragma tools." : "VERIFY_AGAIN");
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { reply: start ? "Ready for review." : "Confirmed." });
+  const opened = await (await app.request(`/api/chats/open?id=${chat}`)).json();
+  const listed = await (await app.request("/api/chats")).json();
+  assert.equal(opened.chat.agent, "codex");
+  assert.deepEqual(listed.chats, [opened.chat]);
+  assert.doesNotMatch(JSON.stringify(opened), /codex-account:|sessionId|sandboxId/);
+  const { requests, results } = account.model;
+  assert.equal(requests.length, start ? 3 : 2);
+  assert(requests.every((request) => request.model !== "gpt-5.5"));
+  assert(requests[0].tools.includes("functions__exec"));
+  assert.equal(results.length, start ? 2 : 1);
+  assert.match(results[0].output, start ? /Mara/ : /Mira by hand/);
+  if (start) assert.match(results[1].output, /Staged/);
+  else assert(results[0].output.includes(`tools=[${expectedPragmaTools(false).join(",")}]`));
+  await verifyAcpReview("codex-account", root, start, host, app, async () => {
+    const missing = await turn("Do not replay.");
+    assert.equal(missing.status, 409);
+    assert.match(await missing.text(), /reload/);
+    assert.equal(requests.length, 2);
+  });
+  if (!start) {
+    stop = new AbortController();
+    const cancelled = await turn("Stop before the prompt.", "b".repeat(32));
+    assert(stop.signal.aborted && !cancelled.ok);
+    assert.equal(requests.length, 2);
+  }
+  assert.deepEqual((await changes()).turns, []);
 }
 
 async function trial(base: string, prefix: string, websocket: boolean) {
@@ -71,7 +147,7 @@ await isolatedAcpTest(
   "codex",
   async (root, start, prefix, sockets, transport) => {
     const base = dirname(root);
-    const websocket = transport === "WebSocket";
+    const websocket = transport !== "HTTP fallback";
     const account = await mockCodexAccount(base, start, websocket);
     try {
       const runtime = codexAccountRuntime(prefix, account.ca);
@@ -120,6 +196,11 @@ await isolatedAcpTest(
         "Codex confirmed one ChatGPT login and workspace locally. No prompt was sent.",
       );
       assert.equal(checked.stderr.length, 0, "Profile check emitted unexpected diagnostics");
+      if (transport === "Editor") {
+        await editor(root, prefix, start, account);
+        account.verify();
+        return;
+      }
       const run: CodexTestTurn = (host, input, signal) =>
         runtime.withLogin(root, account.profile, signal, async (launch) => {
           const tunnel = await openAcpTunnel("codex", join(sockets, "messages.sock"), signal, account.dial);
@@ -161,5 +242,5 @@ await isolatedAcpTest(
     }
     if (start) await trial(base, prefix, websocket);
   },
-  ["WebSocket", "HTTP fallback"],
+  ["WebSocket", "HTTP fallback", "Editor"],
 );

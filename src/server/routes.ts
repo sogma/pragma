@@ -94,6 +94,7 @@ export function createSpaceApiRoutes(
     spaceRoot,
     editorSandbox,
     claudeCode: editorSandbox ? options.claudeCode : undefined,
+    codex: editorSandbox ? options.codex : undefined,
     spaceSwitcher,
     agentEndpoint: options.agentEndpoint,
     ownMachine: options.ownMachine,

@@ -9,13 +9,13 @@ interface Runtime {
   preflight(root: string): void;
 }
 
-// Standalone setup has no active space. Check all registered roots before
-// even the version probe, which mounts the adapter's entire node_modules.
-export async function withAcpSetup<T extends Runtime>(
+// Check all registered roots before even the version probe, which mounts
+// the adapter's entire node_modules, including during standalone setup.
+export async function withAcpSetup<T extends Runtime, R>(
   profile: string,
   personal: string[],
   create: (ca: string) => T,
-  run: (runtime: T, root: string, sockets: string) => Promise<void>,
+  run: (runtime: T, root: string, sockets: string) => Promise<R>,
   certificates: readonly string[] = rootCertificates,
 ) {
   const config = loadGlobalConfig();
@@ -44,7 +44,7 @@ export async function withAcpSetup<T extends Runtime>(
     const runtime = create(ca);
     assertAgentRuntime(runtime.sources, [...excluded, login]);
     runtime.preflight(root);
-    await run(runtime, root, sockets);
+    return await run(runtime, root, sockets);
   } finally {
     await rm(base, { recursive: true, force: true });
   }

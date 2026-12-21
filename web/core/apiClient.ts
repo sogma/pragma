@@ -261,6 +261,7 @@ import type { SizeEntry } from "../../src/protocol/sizePresets.ts";
 import type { TemplateEntry } from "../../src/protocol/templates.ts";
 import type { DocumentType, TableShape } from "../../src/protocol/types.ts";
 import type { ChangeView } from "./changeView.ts";
+import { agentName } from "./chatAgents.ts";
 import { noteDocumentLock } from "./documentLocks.ts";
 import { notifyWritten } from "./written.ts";
 
@@ -2039,7 +2040,7 @@ export async function postChat(
 
 /** The external agent gets only the typed prompt. Its file access goes
  * through the tools the host grants to this thread. */
-export function postClaudeChat(
+export function postAgentChat(
   {
     chat,
     scope,
@@ -2053,7 +2054,7 @@ export function postClaudeChat(
     method: "POST",
     body: { chat, scope, message, mode, agent } satisfies ChatRequestBody,
     signal,
-    fallback: "Claude Code failed",
+    fallback: `${agentName(agent)} failed`,
   });
 }
 

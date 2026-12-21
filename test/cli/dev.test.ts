@@ -1,5 +1,8 @@
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createClaudeCodeHost } from "../../src/cli/claudeCode.ts";
+import { createCodexHost } from "../../src/cli/codexHost.ts";
 import * as host from "../../src/cli/hostSpace.ts";
 import { createProgram } from "../../src/cli/index.ts";
 import { setCredentialHost } from "../../src/config/credentials.ts";
@@ -9,13 +12,16 @@ import * as tasks from "../../src/server/scheduledTasks.ts";
 import { isolateConfig, tempDir } from "../support/isolation.ts";
 
 vi.mock("../../src/cli/claudeCode.ts", () => ({ createClaudeCodeHost: vi.fn() }));
+vi.mock("../../src/cli/codexHost.ts", () => ({ createCodexHost: vi.fn() }));
 vi.mock("../../src/server/createServer.ts", () => ({
   createEditorServer: vi.fn(async () => ({ listen: vi.fn(), printUrls: vi.fn() })),
 }));
 
 const endpoint = { apply: vi.fn(), port: vi.fn(), close: vi.fn(), dropToken: vi.fn() };
 const claudeCode = { available: vi.fn(), run: vi.fn() };
+const codex = { available: vi.fn(), run: vi.fn() };
 const flags = ["--claude-code", "adapter", "--claude-provider", "personal"];
+const codexFlags = ["--codex", "codex-adapter", "--codex-profile", "chatgpt"];
 
 async function dev(...args: string[]) {
   await createProgram()
@@ -27,6 +33,7 @@ beforeEach(() => {
   isolateConfig();
   vi.clearAllMocks();
   vi.mocked(createClaudeCodeHost).mockResolvedValue(claudeCode);
+  vi.mocked(createCodexHost).mockResolvedValue(codex);
   vi.spyOn(console, "error").mockImplementation(() => {});
   vi.spyOn(host, "openHostSpace");
   vi.spyOn(host, "openAgentEndpoint").mockResolvedValue(endpoint);
@@ -47,16 +54,105 @@ describe("pragma dev", () => {
     expect(help).toContain("sandbox");
     expect(help).toMatch(/API\s+billing/);
     expect(help).toContain("--claude-profile");
-    expect(commands.find((command) => command.name() === "start")?.helpInformation()).not.toContain("--claude");
+    expect(help).toContain("--codex-profile");
+    expect(help).toContain("quota");
+    expect(commands.find((command) => command.name() === "start")?.helpInformation()).not.toMatch(/--claude|--codex/);
   });
 
   it("starts the ordinary editor without an agent or sandbox by default", async () => {
     await dev(tempDir());
     expect(createClaudeCodeHost).not.toHaveBeenCalled();
+    expect(createCodexHost).not.toHaveBeenCalled();
     expect(createEditorServer).toHaveBeenCalledWith(expect.anything(), {
       port: host.EDITOR_PORT,
       agentEndpoint: endpoint,
     });
+  });
+
+  it.each([
+    ["--codex", "adapter"],
+    ["--codex-profile", "account"],
+    ["--codex", " ", "--codex-profile", "account"],
+    ["--codex", "adapter", "--codex-profile", ""],
+    [...flags, "--codex", "adapter"],
+  ])("requires both Codex options before opening a space (%s %s)", async (...args) => {
+    await dev(tempDir(), ...args);
+    expect(process.exitCode).toBe(1);
+    expect(console.error).toHaveBeenCalledWith(expect.stringMatching(/--codex .*--codex-profile/));
+    expect(host.openHostSpace).not.toHaveBeenCalled();
+    expect(createClaudeCodeHost).not.toHaveBeenCalled();
+    expect(createCodexHost).not.toHaveBeenCalled();
+    expect(host.openAgentEndpoint).not.toHaveBeenCalled();
+  });
+
+  it("verifies the dedicated Codex login before listening and enables only the selected agent", async () => {
+    const space = tempDir();
+    await dev(space, ...codexFlags);
+    expect(createCodexHost).toHaveBeenCalledExactlyOnceWith(space, "codex-adapter", "chatgpt");
+    expect(createCodexHost).toHaveBeenCalledBefore(vi.mocked(host.openAgentEndpoint));
+    expect(createClaudeCodeHost).not.toHaveBeenCalled();
+    expect(createEditorServer).toHaveBeenCalledWith(expect.anything(), {
+      port: host.EDITOR_PORT,
+      agentEndpoint: endpoint,
+      editorSandbox: true,
+      codex,
+    });
+  });
+
+  it("keeps the Codex and Claude login choices independent on a shared sandbox", async () => {
+    const space = tempDir();
+    const chatgpt = tempDir();
+    const profile = tempDir();
+    await dev(
+      space,
+      "--codex",
+      "codex-adapter",
+      "--codex-profile",
+      chatgpt,
+      "--claude-code",
+      "adapter",
+      "--claude-profile",
+      profile,
+    );
+    expect(createCodexHost).toHaveBeenCalledExactlyOnceWith(space, "codex-adapter", chatgpt);
+    expect(createClaudeCodeHost).toHaveBeenCalledExactlyOnceWith(space, "adapter", { profile });
+    expect(createEditorServer).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ editorSandbox: true, claudeCode, codex }),
+    );
+  });
+
+  it.each(["Codex", "Claude"])("rejects a %s login inside the other adapter before either probe", async (agent) => {
+    const codex = tempDir();
+    const claude = tempDir();
+    const nested = join(agent === "Codex" ? claude : codex, "node_modules", "profile");
+    mkdirSync(nested, { recursive: true, mode: 0o700 });
+    const chatgpt = agent === "Codex" ? nested : tempDir();
+    const profile = agent === "Claude" ? nested : tempDir();
+    await dev(
+      tempDir(),
+      "--codex",
+      codex,
+      "--codex-profile",
+      chatgpt,
+      "--claude-code",
+      claude,
+      "--claude-profile",
+      profile,
+    );
+    expect(process.exitCode).toBe(1);
+    expect(createCodexHost).not.toHaveBeenCalled();
+    expect(createClaudeCodeHost).not.toHaveBeenCalled();
+    expect(host.openAgentEndpoint).not.toHaveBeenCalled();
+  });
+
+  it("opens neither listener if Codex rejects the selected login", async () => {
+    vi.mocked(createCodexHost).mockRejectedValueOnce(new Error("Sign in to Codex"));
+    await dev(tempDir(), ...flags, "--codex", "adapter", "--codex-profile", tempDir());
+    expect(process.exitCode).toBe(1);
+    expect(console.error).toHaveBeenCalledWith("Sign in to Codex");
+    expect(host.openAgentEndpoint).not.toHaveBeenCalled();
+    expect(createEditorServer).not.toHaveBeenCalled();
   });
 
   it.each([

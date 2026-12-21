@@ -16,6 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { withCodexSetup } from "../../src/cli/codexAccount.ts";
 import { checkCodexLogin, enrollCodexProfile, withCodexProfile } from "../../src/cli/codexProfile.ts";
 import { saveGlobalConfig } from "../../src/config/loadConfig.ts";
+import { AgentTurnBusyError } from "../../src/server/workArea/sandboxStore.ts";
 import { isolateConfig, tempDir } from "../support/isolation.ts";
 
 const active = new AbortController().signal;
@@ -224,6 +225,8 @@ describe.skipIf(process.platform !== "linux")("dedicated Codex profile", () => {
       });
       const busy = probe(profile);
       await expect(busy).rejects.toMatchObject({ code: "busy" });
+      await expect(busy).rejects.toBeInstanceOf(AgentTurnBusyError);
+      await expect(busy).rejects.toThrow("Another turn is using this Codex login.");
       await expect(busy).rejects.not.toThrow(config);
       expect(await probe(fixture().profile)).toBe("ok");
       renameSync(profile, `${profile}-moved`);

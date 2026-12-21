@@ -13,7 +13,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { assertAgentRuntime } from "../server/workArea/sandboxStore.ts";
+import { AgentTurnBusyError, assertAgentRuntime } from "../server/workArea/sandboxStore.ts";
 import { WorkAreaError } from "../server/workArea/spaceFS.ts";
 import { check } from "../server/workArea/spaceSnapshot.ts";
 
@@ -78,7 +78,7 @@ function pin(profile: string, roots: string[], empty = false) {
       env: {},
       timeout: 2000,
     });
-    check(result.status !== 73, "busy", "Another turn is using this Codex login.");
+    if (result.status === 73) throw new AgentTurnBusyError("Another turn is using this Codex login.");
     check(result.status === 0, "denied", "Cannot lock the dedicated Codex login. Check /usr/bin/flock.");
     verify(fd, dir, empty);
     return fd;

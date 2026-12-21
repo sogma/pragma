@@ -317,6 +317,14 @@ export function chatSandboxId(events: readonly ChatEvent[]): string | undefined 
   return events.find((event) => event.type === "created")?.sandboxId;
 }
 
+// Only account-bound Codex sessions are editor threads. Keep the
+// per-thread digest and adapter session out of the public record.
+export function chatAgent(events: readonly ChatEvent[]): ChatSummary["agent"] {
+  const binding = events.find((event) => event.type === "created")?.agent;
+  if (binding && /^codex-account:[0-9a-f]{64}$/.test(binding)) return "codex";
+  return isClaudeAgent(binding) ? binding : undefined;
+}
+
 export function chatScope(events: readonly ChatEvent[]): string {
   let scope = "";
   for (const event of events) if (event.type === "created" || event.type === "moved") scope = event.scope;
@@ -371,10 +379,10 @@ export function summarizeChat(id: string, events: readonly ChatEvent[]): ChatSum
   if (asked === undefined || created === undefined) return undefined;
   const allowed = chatAllowances(events).map((folder) => ({ folder }));
   const closed = chatClosedAt(events);
-  const agent = events.find((event) => event.type === "created")?.agent;
+  const agent = chatAgent(events);
   return {
     id,
-    ...(isClaudeAgent(agent) && { agent }),
+    ...(agent && { agent }),
     scope: chatScope(events),
     title: given ?? modelTitle ?? firstLine(asked),
     created,

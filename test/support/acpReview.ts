@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
+import type { ChatReviewResponse } from "../../src/protocol/api.ts";
 import { chatStore } from "../../src/server/chatStore.ts";
 import type { SpaceApp } from "../../src/server/routes.ts";
 import type { EditorSandbox } from "../../src/server/workArea/editorSandbox.ts";
@@ -30,7 +31,9 @@ export async function verifyAcpReview(
   if (cli === "codex-account") assert.match(agent ?? "", /^codex-account:[0-9a-f]{64}$/);
   else assert.equal(agent, cli === "claude" ? "claude-code" : "codex");
   assert.equal(events?.filter((event) => event.type === "agentSession").length, 1);
-  const review = await host.review(chat);
+  const response = await app.request(`/api/chats/review?id=${chat}`);
+  assert.equal(response.status, 200);
+  const review: ChatReviewResponse = await response.json();
   assert.deepEqual(review.changes, [
     {
       path: file,

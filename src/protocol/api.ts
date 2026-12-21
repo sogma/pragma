@@ -189,9 +189,10 @@ export interface SpaceChangesResponse {
   space: string;
   /** The host-selected sandbox ID, absent in the kept view. */
   sandbox?: string;
-  /** API billing and a CLI subscription are mutually exclusive. A thread keeps its original mode. */
+  /** A host offers at most one Claude billing mode. A thread keeps its original mode. */
   claudeCode?: true;
   claudeSubscription?: true;
+  codex?: true;
   turns?: ChatTurnProgress[];
   reviews?: ChatReviewSummary[];
   library?: string;
@@ -2025,8 +2026,12 @@ export function isChatId(value: unknown): value is string {
   return typeof value === "string" && /^[0-9a-f]{32}$/.test(value);
 }
 
-export function isClaudeAgent(value: unknown): value is NonNullable<ChatSummary["agent"]> {
+export function isClaudeAgent(value: unknown): value is "claude-code" | "claude-subscription" {
   return value === "claude-code" || value === "claude-subscription";
+}
+
+export function isChatAgent(value: unknown): value is NonNullable<ChatSummary["agent"]> {
+  return isClaudeAgent(value) || value === "codex";
 }
 
 /** A chat as the Threads list shows it. `scope` is the folder whose chat it is,
@@ -2038,7 +2043,7 @@ export function isClaudeAgent(value: unknown): value is NonNullable<ChatSummary[
  * `allowed` lists the folders the user let it change besides, oldest first. */
 export interface ChatSummary {
   id: string;
-  agent?: "claude-code" | "claude-subscription";
+  agent?: "claude-code" | "claude-subscription" | "codex";
   scope: string;
   title: string;
   created: number;

@@ -51,28 +51,35 @@ describe("following the space", () => {
     expect(turns.get("thread")).toBeUndefined();
     stop();
   });
-  it("offers only the unambiguous Claude billing mode independently of the tree stamp", async () => {
-    const { claudeAgent, followSpace } = changes();
+  it("offers Codex independently of Claude billing and keeps the same choices between unchanged polls", async () => {
+    const { chatAgents, followSpace } = changes();
     const update = vi.fn();
-    claudeAgent.subscribe(update);
+    chatAgents.subscribe(update);
     const stop = followSpace(vi.fn());
     await tick(0);
     answer.claudeCode = true;
+    answer.codex = true;
+    await tick();
+    const choices = chatAgents.get();
+    expect(choices).toEqual(["claude-code", "codex"]);
     await tick();
     fetch.mockRejectedValueOnce(new Error("offline"));
     await tick();
-    expect(claudeAgent.get()).toBe("claude-code");
+    expect(chatAgents.get()).toBe(choices);
     delete answer.claudeCode;
     answer.claudeSubscription = true;
     await tick();
-    expect(claudeAgent.get()).toBe("claude-subscription");
+    expect(chatAgents.get()).toEqual(["claude-subscription", "codex"]);
     answer.claudeCode = true;
     await tick();
-    expect(claudeAgent.get()).toBeUndefined();
+    expect(chatAgents.get()).toEqual(["codex"]);
+    delete answer.codex;
+    await tick();
+    expect(chatAgents.get()).toEqual([]);
     delete answer.claudeCode;
     delete answer.claudeSubscription;
     await tick();
-    expect(update.mock.calls).toEqual([[undefined], ["claude-code"], ["claude-subscription"], [undefined]]);
+    expect(update).toHaveBeenCalledTimes(5);
     stop();
   });
   it("follows pending paths and recoveries without a tree change, retaining the last review while offline", async () => {

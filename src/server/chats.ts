@@ -29,6 +29,7 @@ import { rasterImageMediaTypeForPath } from "../protocol/types.ts";
 import {
   type ChatEvent,
   chatAddedPictures,
+  chatAgent,
   chatAllowances,
   chatClosedAt,
   chatEntries,
@@ -254,14 +255,28 @@ export interface ChatTurnLog {
   allowed: string[];
 }
 
-export function requireChatView(events: readonly ChatEvent[], sandboxId?: string, agent?: string) {
+function checkChatView(events: readonly ChatEvent[], sandboxId: string | undefined, matchesAgent: boolean) {
   if (chatSandboxId(events) !== sandboxId)
     throw new WorkAreaError("conflict", "This thread belongs to another workspace view. Start a new thread here.");
-  if (events.find((event) => event.type === "created")?.agent !== agent)
+  if (!matchesAgent)
     throw new WorkAreaError(
       "conflict",
       "This thread belongs to another agent or account. Use the original one or start a new thread.",
     );
+}
+
+// Reject a stale picker before touching the profile. The turn still
+// checks the exact private account binding before recording a message.
+export function requireChatAgent(
+  events: readonly ChatEvent[],
+  sandboxId: string,
+  agent: NonNullable<ChatSummary["agent"]>,
+) {
+  checkChatView(events, sandboxId, chatAgent(events) === agent);
+}
+
+export function requireChatView(events: readonly ChatEvent[], sandboxId?: string, agent?: string) {
+  checkChatView(events, sandboxId, events.find((event) => event.type === "created")?.agent === agent);
 }
 
 /** Runs one turn of a chat, starting the chat with it when there is none:

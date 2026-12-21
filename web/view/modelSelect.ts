@@ -6,7 +6,7 @@
 //
 // Chat's model and effort are the showing scope's; its mode is the install's.
 
-import { type ChatMode, effortFor, isClaudeAgent } from "../../src/protocol/api.ts";
+import { type ChatMode, effortFor, isChatAgent } from "../../src/protocol/api.ts";
 import type { ChatRequestBody } from "../core/apiClient.ts";
 import { must } from "../lib/dom.ts";
 import { effortSlider } from "../lib/effort.ts";
@@ -278,7 +278,7 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
     deps.contextMenu.open({
       items: (Object.keys(CHAT_MODE_TEXT) as ChatMode[]).map((mode) => ({
         label: CHAT_MODE_TEXT[mode].label,
-        description: isClaudeAgent(deps.chatComposer.dataset.chatAgent)
+        description: isChatAgent(deps.chatComposer.dataset.chatAgent)
           ? mode === "viewing"
             ? "Reads files and answers without making changes."
             : "Changes wait for whole-thread review."

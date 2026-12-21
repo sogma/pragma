@@ -196,8 +196,8 @@ function lockHost<T>(host: string, run: () => Promise<T>) {
 }
 
 export class AgentTurnBusyError extends WorkAreaError {
-  constructor() {
-    super("busy", "This thread is still answering.");
+  constructor(message = "This thread is still answering.") {
+    super("busy", message);
   }
 }
 

@@ -59,12 +59,13 @@ describe("a Codex account thread", () => {
       bindings.add(binding);
       const opened = await openChat(root, id);
       expect(opened?.chat.id).toBe(id);
-      expect(opened?.chat.agent).toBeUndefined();
+      expect(opened?.chat.agent).toBe("codex");
       expect(JSON.stringify(opened)).not.toMatch(privateData);
     }
     expect(bindings.size).toBe(2);
     const summaries = await listChats(root);
     expect(summaries).toHaveLength(2);
+    expect(summaries.map((summary) => summary.agent)).toEqual(["codex", "codex"]);
     expect(JSON.stringify(summaries)).not.toMatch(privateData);
   });
 

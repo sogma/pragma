@@ -779,7 +779,7 @@ async function main(): Promise<void> {
 
   const chat = wireChat({
     chatPick,
-    claudeAgent: spaceChanges.claudeAgent,
+    chatAgents: spaceChanges.chatAgents,
     turns: spaceChanges.turns,
     reviews: spaceChanges.reviews,
     promptSuggestions: modelSettings.promptSuggestions,

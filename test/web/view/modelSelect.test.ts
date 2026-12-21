@@ -601,7 +601,7 @@ describe("wireModelPickers", () => {
     expect(document.activeElement?.id).toBe("chat-input");
   });
 
-  it.each(["claude-code", "claude-subscription"])(
+  it.each(["claude-code", "claude-subscription", "codex"])(
     "distinguishes viewing from the two modes that stage changes for %s",
     (agent) => {
       const { opened, chatPick } = wire("", "", "", "viewing");

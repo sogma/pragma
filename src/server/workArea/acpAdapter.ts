@@ -17,7 +17,7 @@ import { type AgentAdapter, type AgentOutcome, type AgentRequest, agentInputs } 
 import { createCodexPermissions } from "./codexPermissions.ts";
 import { openPrivateMcp } from "./privateMcp.ts";
 
-export type AcpAgent = NonNullable<ChatRequestBody["agent"]> | "codex";
+export type AcpAgent = NonNullable<ChatRequestBody["agent"]>;
 
 /** Only the host supplies the isolated launcher. The child sees its own
  * working directory. Neither a different cwd nor an ACP permission response

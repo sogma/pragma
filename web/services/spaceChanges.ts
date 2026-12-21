@@ -3,7 +3,8 @@
 // another program, another device, an agent. It asks on a short interval
 // while the page is in view, and at once when it comes back, rather than
 // holding a connection open: an ask is one small read, through any proxy.
-import { type ChatSummary, fetchSpaceChanges } from "../core/apiClient.ts";
+import { fetchSpaceChanges } from "../core/apiClient.ts";
+import type { ChatAgent } from "../core/chatAgents.ts";
 import * as spaceTree from "../core/spaceTree.ts";
 import { Emitter } from "../lib/emitter.ts";
 import { type ChatReviews, createChatReviews } from "./chatReviews.ts";
@@ -13,7 +14,7 @@ const ASK_EVERY_MS = 3000;
 
 export interface SpaceChanges {
   readonly sandbox: Pick<Emitter<string | undefined>, "subscribe">;
-  readonly claudeAgent: Pick<Emitter<ChatSummary["agent"]>, "get" | "subscribe">;
+  readonly chatAgents: Pick<Emitter<readonly ChatAgent[]>, "get" | "subscribe">;
   readonly turns: ChatTurns;
   readonly reviews: ChatReviews;
   /** Calls `onChanged` whenever the space's version moves past the one its
@@ -63,7 +64,7 @@ function tell(follower: Follower, version: string | undefined): void {
 
 export function createSpaceChanges(deps: SpaceChangesDeps): SpaceChanges {
   const sandbox = new Emitter<string | undefined>(undefined);
-  const claudeAgent = new Emitter<ChatSummary["agent"]>(undefined);
+  const chatAgents = new Emitter<readonly ChatAgent[]>([]);
   const turns = createChatTurns();
   const reviews = createChatReviews(() => void ask());
   const space = new Set<Follower>();
@@ -92,10 +93,12 @@ export function createSpaceChanges(deps: SpaceChangesDeps): SpaceChanges {
     try {
       const versions = await deps.fetch(library, [...new Set([...asked.values()].flat())], skills.size > 0);
       if (versions.sandbox !== sandbox.get()) sandbox.set(versions.sandbox);
-      let agent: ChatSummary["agent"];
-      if (versions.claudeCode && !versions.claudeSubscription) agent = "claude-code";
-      if (versions.claudeSubscription && !versions.claudeCode) agent = "claude-subscription";
-      if (agent !== claudeAgent.get()) claudeAgent.set(agent);
+      const agents: ChatAgent[] = [];
+      if (versions.claudeCode && !versions.claudeSubscription) agents.push("claude-code");
+      if (versions.claudeSubscription && !versions.claudeCode) agents.push("claude-subscription");
+      if (versions.codex) agents.push("codex");
+      const previous = chatAgents.get();
+      if (agents.length !== previous.length || agents.some((agent, i) => agent !== previous[i])) chatAgents.set(agents);
       updateTurns(versions.turns);
       reviews.update(versions.reviews);
       for (const follower of space) tell(follower, versions.space);
@@ -148,7 +151,7 @@ export function createSpaceChanges(deps: SpaceChangesDeps): SpaceChanges {
 
   return {
     sandbox,
-    claudeAgent,
+    chatAgents,
     turns,
     reviews,
     followSpace: (onChanged) => follow(space, { readAt: deps.treeChanges, onChanged }, () => undefined),

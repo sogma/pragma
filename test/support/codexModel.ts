@@ -104,7 +104,10 @@ export function codexModel() {
     const call_id = `call_${randomUUID()}`;
     calls.set(call_id, name);
     if (exec) {
-      const inputCode = `text((await tools.${name}(${JSON.stringify(input)})).content[0].text)`;
+      const inspect = verify
+        ? 'text("tools=[" + Object.keys(tools).filter(k => k.startsWith("mcp__")).sort().join(",") + "]");'
+        : "";
+      const inputCode = `${inspect}text((await tools.${name}(${JSON.stringify(input)})).content[0].text)`;
       return { type: "custom_tool_call", ...exec, call_id, input: inputCode };
     }
     return { type: "function_call", ...tool, call_id, arguments: JSON.stringify(input) };

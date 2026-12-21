@@ -3,7 +3,7 @@ import type { AgentEndpoint } from "./apiServer.ts";
 import { type AuthCheck, alwaysAuthorized } from "./auth.ts";
 import { hasLoopbackHost } from "./loopback.ts";
 import { hasExternalHost } from "./remoteAccess.ts";
-import type { ClaudeCodeHost } from "./routes/shared.ts";
+import type { AcpHost, ClaudeCodeHost } from "./routes/shared.ts";
 import { dispatchApiRequest, isCrossOriginRequest, refuseCrossOrigin, spaceRoutes } from "./routes.ts";
 import type { ServedSpace } from "./servedSpace.ts";
 import { serveStaticFile } from "./staticFiles.ts";
@@ -11,6 +11,7 @@ import { serveStaticFile } from "./staticFiles.ts";
 export interface ProductionServerOptions {
   editorSandbox?: boolean;
   claudeCode?: ClaudeCodeHost;
+  codex?: AcpHost;
   port: number;
   served: ServedSpace;
   staticRoot: string;
@@ -49,6 +50,7 @@ export function createProductionServer(options: ProductionServerOptions): Produc
     ownMachine,
     editorSandbox: options.editorSandbox,
     claudeCode: externalUrl ? undefined : options.claudeCode,
+    codex: externalUrl ? undefined : options.codex,
   });
 
   const server = createServer((req, res) => {

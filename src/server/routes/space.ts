@@ -178,7 +178,17 @@ async function fileRevisions(
 
 export function mountSpaceRoutes(
   app: Hono,
-  { spaceRoot, spaceSwitcher, ownMachine, thumbnails, waveforms, changes, editorSandbox, claudeCode }: RouteContext,
+  {
+    spaceRoot,
+    spaceSwitcher,
+    ownMachine,
+    thumbnails,
+    waveforms,
+    changes,
+    editorSandbox,
+    claudeCode,
+    codex,
+  }: RouteContext,
 ): void {
   // A target serving other devices serves one space (docs/architecture.md's
   // Runtime and hosting section), so the rest of the registry is unknown to
@@ -491,8 +501,10 @@ export function mountSpaceRoutes(
     if (editorSandbox && claudeCode?.available(spaceRoot, editorSandbox)) {
       if (claudeCode.subscription) response.claudeSubscription = true;
       else response.claudeCode = true;
-      response.turns = acpTurns(spaceRoot, editorSandbox);
     }
+    if (editorSandbox && codex?.available(spaceRoot, editorSandbox)) response.codex = true;
+    if (editorSandbox && (response.claudeCode || response.claudeSubscription || response.codex))
+      response.turns = acpTurns(spaceRoot, editorSandbox);
     return c.json(response);
   });
 

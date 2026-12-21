@@ -25,10 +25,10 @@ import {
   type ChatSuggestionResponse,
   type EffortLevel,
   type ErrorBody,
+  isChatAgent,
   isChatCardRows,
   isChatId,
   isChatSentence,
-  isClaudeAgent,
   type SelectedRange,
 } from "../../protocol/api.ts";
 import { IMAGE_ASPECT_RATIOS } from "../../protocol/aspectRatio.ts";
@@ -78,7 +78,7 @@ import {
   readChatImage,
   recordInChat,
   renameChat,
-  requireChatView,
+  requireChatAgent,
   runChatTurn,
   saveChatImage,
   titleWith,
@@ -315,15 +315,20 @@ async function loggedTurn(
 
 // A host launch accepts no model, attachment or editor context from the
 // built-in turn. A stale picker must not silently choose a different agent.
-async function claudeTurn(c: Context, body: ChatRequestBody, { spaceRoot, editorSandbox, claudeCode }: RouteContext) {
-  if (!isClaudeAgent(body.agent)) return c.text("Unknown agent.", 400);
+async function acpTurn(
+  c: Context,
+  body: ChatRequestBody,
+  { spaceRoot, editorSandbox, claudeCode, codex }: RouteContext,
+) {
+  if (!isChatAgent(body.agent)) return c.text("Unknown agent.", 400);
+  const label = body.agent === "codex" ? "Codex" : "Claude Code";
   const url = new URL(c.req.url);
   const origin = c.req.header("origin");
   const site = c.req.header("sec-fetch-site");
   if ((origin !== undefined && origin !== url.origin) || site === "cross-site" || site === "same-site")
     return c.text("Cross-origin request blocked", 403);
   if (c.req.header("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json")
-    return c.text("A Claude Code turn requires JSON.", 415);
+    return c.text(`A ${label} turn requires JSON.`, 415);
   const { chat, scope, message, mode } = body;
   if (
     url.search ||
@@ -337,18 +342,15 @@ async function claudeTurn(c: Context, body: ChatRequestBody, { spaceRoot, editor
     !scope.isWellFormed() ||
     address(scope) !== scope
   )
-    return c.text("A Claude Code turn takes a thread, a space folder, a mode and a text message.", 400);
-  if (
-    !editorSandbox ||
-    !claudeCode ||
-    body.agent !== (claudeCode.subscription ? "claude-subscription" : "claude-code") ||
-    !claudeCode.available(spaceRoot, editorSandbox)
-  )
-    return c.text("Claude Code is unavailable in this space.", 403);
+    return c.text(`A ${label} turn takes a thread, a space folder, a mode and a text message.`, 400);
+  const claudeAgent = claudeCode?.subscription ? "claude-subscription" : "claude-code";
+  const host = body.agent === "codex" ? codex : body.agent === claudeAgent ? claudeCode : undefined;
+  if (!editorSandbox || !host?.available(spaceRoot, editorSandbox))
+    return c.text(`${label} is unavailable in this space.`, 403);
   const events = await chatStore().read(editorSandbox.spaceId, chat);
-  if (events?.length) requireChatView(events, editorSandbox.sandboxId, body.agent);
+  if (events?.length) requireChatAgent(events, editorSandbox.sandboxId, body.agent);
   try {
-    const result = await claudeCode.run(spaceRoot, editorSandbox, { chat, scope, message, mode }, c.req.raw.signal);
+    const result = await host.run(spaceRoot, editorSandbox, { chat, scope, message, mode }, c.req.raw.signal);
     return c.json<ChatResponse>(result);
   } catch (error) {
     // Other conflicts can follow a paid prompt. Only a rejected start
@@ -371,7 +373,7 @@ export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
       if (typeof body.scope !== "string" || typeof body.message !== "string") {
         return c.text("A turn names its scope and its message.", 400);
       }
-      if (body.agent !== undefined || c.req.query("agent") !== undefined) return await claudeTurn(c, body, routes);
+      if (body.agent !== undefined || c.req.query("agent") !== undefined) return await acpTurn(c, body, routes);
       const context = parseEditorContext(spaceRoot, (name) => c.req.query(name));
       const beside = parseEditorContext(spaceRoot, (name) => c.req.query(besideParam(name)));
       // Same precedence as every generation call: the chat panel's own pick,

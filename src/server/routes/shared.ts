@@ -23,8 +23,7 @@ export interface SpaceSwitcher {
   switchTo(newSpaceRoot: string): void;
 }
 
-export interface ClaudeCodeHost {
-  subscription?: true;
+export interface AcpHost {
   available(root: string, host: EditorSandbox): boolean;
   run(
     root: string,
@@ -34,10 +33,15 @@ export interface ClaudeCodeHost {
   ): Promise<ChatResponse>;
 }
 
+export interface ClaudeCodeHost extends AcpHost {
+  subscription?: true;
+}
+
 export interface RouteContext {
   spaceRoot: string;
   editorSandbox?: EditorSandbox;
   claudeCode?: ClaudeCodeHost;
+  codex?: AcpHost;
   spaceSwitcher?: SpaceSwitcher;
   /** The agent endpoint, when this host runs one. A route may read its port and
    * ask it to re-read config; it can never open a listener itself, and a host
@@ -67,6 +71,7 @@ export interface RouteContext {
 export interface RouteOptions {
   editorSandbox?: boolean;
   claudeCode?: ClaudeCodeHost;
+  codex?: AcpHost;
   agentEndpoint?: AgentEndpoint;
   ownMachine: boolean;
   thumbnails?: ThumbnailStore;

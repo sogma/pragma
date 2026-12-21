@@ -9,8 +9,8 @@ import {
   fetchSiteSettings,
   fetchSpacePaths,
   fetchTree,
+  postAgentChat,
   postChat,
-  postClaudeChat,
   postCreateEntry,
   postDiscoverProviderModels,
   postResetSpaceGrants,
@@ -335,7 +335,7 @@ describe("postChat", () => {
     expect(url).toBe("/api/chat?folderPath=projects%2Fx");
   });
 
-  it.each(["claude-code", "claude-subscription"] as const)(
+  it.each(["claude-code", "claude-subscription", "codex"] as const)(
     "sends only the %s turn's explicit fields and cancellation signal",
     async (agent) => {
       const { signal } = new AbortController();
@@ -348,7 +348,7 @@ describe("postChat", () => {
         model: "default",
       };
       fetchMock.mockResolvedValue(jsonResponse({ reply: "Done." }));
-      await postClaudeChat(message, signal);
+      await postAgentChat(message, signal);
       const [url, init] = fetchMock.mock.calls[0];
       expect(url).toBe("/api/chat");
       expect(init.signal).toBe(signal);
