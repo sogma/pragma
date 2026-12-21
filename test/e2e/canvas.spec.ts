@@ -394,6 +394,14 @@ test("keeps same-named desktop drops separate and refreshes an owned image chang
     POINTS.map(() => RED),
     "the updated PNG",
   );
+  const rows = await controlsTab(page);
+  const linked = page.getByRole("tabpanel", { name: "Controls" }).locator(".canvas-linked");
+  await expect(rows.locator(".canvas-layer-link")).toHaveCount(2);
+  await rows.nth(2).click();
+  await expect(linked).toBeVisible();
+  await rows.first().click();
+  await expect(rows.first().locator(".canvas-layer-link")).toHaveCount(0);
+  await expect(linked).toHaveCount(0);
 });
 
 test("leaves self-contained when downloaded, drawing from a folder that holds nothing else", async ({

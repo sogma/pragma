@@ -4834,7 +4834,35 @@ describe("layer thumbnails", () => {
     ]);
   });
 
-  it("badges an image layer's thumbnail as linked, found or missing, and no other kind's", async () => {
+  it("shows the badge and Linked field only for outside images and follows ownership changes", async () => {
+    const src = "poster.canvas/sun.png";
+    const sun = layer({ name: "Sun", src });
+    const content = newCanvasHtml({ width: 4, height: 4, layers: [sun, UNDER] }, PATH);
+    const image = { path: src, version: "s1" };
+    const { open, pane, info, replaceImages, deps } = setup(content, { ...BOTH, [src]: { ...image, owned: true } });
+    await open();
+    const badges = () =>
+      [...(pane.controls?.querySelectorAll(".canvas-layer-row") ?? [])].map(
+        (row) => !!row.querySelector(".canvas-layer-link"),
+      );
+    const details = () => pane.controls?.querySelector(".canvas-layer-settings-body");
+    pressRow(pane, 0);
+    expect(badges()).toEqual([false, true]);
+    expect(details()?.textContent).toContain("Rotation");
+    expect(details()?.textContent).not.toContain("Linked");
+    expect(info()).toContainEqual(["Linked", "1 file"]);
+    pressRow(pane, 1);
+    details()?.querySelector<HTMLButtonElement>(".canvas-linked")?.click();
+    expect(deps.openPath).toHaveBeenCalledWith("art/under.png");
+    pressRow(pane, 0);
+    replaceImages({ ...BOTH, [src]: image });
+    pane.spaceChanged?.();
+    await vi.waitFor(() => expect(badges()).toEqual([true, true]));
+    expect(details()?.textContent).toContain("Linked");
+    expect(info()).toContainEqual(["Linked", "2 files"]);
+  });
+
+  it("badges linked images including missing ones and leaves other layer kinds unbadged", async () => {
     const title: CanvasTextLayer = {
       kind: "text",
       name: "Title",

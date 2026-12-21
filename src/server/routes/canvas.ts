@@ -72,13 +72,12 @@ export function mountCanvasRoutes(app: Hono, { spaceRoot, canvasPictures }: Rout
   // Where each layer path `src` lands, read from the canvas at `path`, the
   // canvas's own unsaved layers among them: what an open canvas asks again
   // when the space changes, so a replaced image draws anew.
-  app.get("/api/canvas/images", (c) => {
+  app.get("/api/canvas/images", async (c) => {
     const target = c.req.query("path");
     if (!target) return c.text("Missing path query parameter", 400);
     const resolved = resolveRootedPath(spaceRoot, target, "read");
     if (!isCanvasFile(resolved.filePath)) return c.text("Not a canvas", 400);
-    const canvasPath = formatWithinRoot(resolved, resolved.filePath);
-    return c.json<CanvasImagesResponse>(layerFiles(spaceRoot, canvasPath, c.req.queries("src") ?? []));
+    return c.json<CanvasImagesResponse>(await layerFiles(spaceRoot, resolved, c.req.queries("src") ?? []));
   });
 
   // The installed font families a text layer can be set in: those the

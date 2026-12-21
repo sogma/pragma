@@ -38,6 +38,7 @@ import {
   type ParsedCanvas,
   parseCanvasFile,
 } from "../protocol/canvasFile.ts";
+import { entryNameKey } from "../protocol/entryName.ts";
 import { type Lut, readLutFile } from "../protocol/lutFile.ts";
 import { formatDeclaredPath, formatRootedPath, parseRootedPath } from "../protocol/rootedPath.ts";
 import { scopeOf } from "../protocol/scopes.ts";
@@ -50,10 +51,11 @@ import {
   isLutFile,
   type MetadataEntry,
 } from "../protocol/types.ts";
+import { canvasCompanion, companionDir } from "./canvasCompanion.ts";
 import type { CanvasPictureStore } from "./canvasPictureStore.ts";
 import { contentFiles } from "./contentFiles.ts";
 import { imageProcessor, type StackText } from "./imageProcessor.ts";
-import { resolveHeldPath } from "./rootedFiles.ts";
+import { formatWithinRoot, type ResolvedRootedPath, resolveHeldPath } from "./rootedFiles.ts";
 import { readSpaceFile } from "./spaceFiles.ts";
 import { type InstalledFont, systemFonts } from "./systemFonts.ts";
 import { fileVersion } from "./thumbnailStore.ts";
@@ -289,11 +291,21 @@ export function findLayerImages(
   return found;
 }
 
-/** Where each of `paths` lands, read from the canvas at the rooted path
- * `canvasPath`, as its editor is told: an image, a font file, a LUT file, or
- * absent for one naming none. */
-export function layerFiles(spaceRoot: string, canvasPath: string, paths: readonly string[]): CanvasImagesResponse {
+/** A live layer can name another canvas's asset or an unverified folder.
+ * Only the saved owner can establish which images belong to this canvas. */
+export async function layerFiles(
+  spaceRoot: string,
+  canvas: ResolvedRootedPath,
+  paths: readonly string[],
+  content?: string,
+): Promise<CanvasImagesResponse> {
+  const canvasPath = formatRootedPath(canvas.rooted);
   const images = findLayerImages(spaceRoot, canvasPath, paths);
+  const dir = entryNameKey(companionDir(canvas.filePath));
+  const pair = Object.values(images).some((image) => entryNameKey(path.dirname(image.filePath)) === dir)
+    ? await canvasCompanion(canvas.filePath, content).catch(() => undefined)
+    : undefined;
+  const owned = new Set(pair?.files.map((name) => formatWithinRoot(canvas, contentFiles.path(pair.dir, name))));
   const fonts = findLayerFonts(spaceRoot, canvasPath, paths);
   const luts: Record<string, CanvasLayerLut> = {};
   for (const lut of new Set(paths)) {
@@ -301,7 +313,13 @@ export function layerFiles(spaceRoot: string, canvasPath: string, paths: readonl
     if (file) luts[lut] = layerLut(file);
   }
   return {
-    images: Object.fromEntries(Object.entries(images).map(([src, image]) => [src, layerImage(image)])),
+    images: Object.fromEntries(
+      Object.entries(images).map(([src, image]) => {
+        const details = layerImage(image);
+        if (owned.has(image.path)) details.owned = true;
+        return [src, details];
+      }),
+    ),
     fonts: Object.fromEntries(Object.entries(fonts).map(([font, file]) => [font, layerFont(file)])),
     luts,
   };

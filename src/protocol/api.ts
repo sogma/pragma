@@ -1156,6 +1156,8 @@ export interface CanvasLayerFont {
 export interface CanvasLayerImage {
   path: string;
   version: string;
+  /** The canvas reading the image owns this file in its verified companion. */
+  owned?: true;
   /** A vector image's own size, which a browser can't be trusted to give for
    * an SVG that sets none. */
   size?: { width: number; height: number };

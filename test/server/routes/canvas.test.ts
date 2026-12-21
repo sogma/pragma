@@ -4,6 +4,7 @@ import sharp from "sharp";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type {
   CanvasFileResponse,
+  CanvasImagesResponse,
   CanvasTextOutlinesResponse,
   CanvasTextSetting,
   FolderListingResponse,
@@ -117,6 +118,29 @@ describe("browsing a canvas's assets", () => {
     await put(asset, await solid("#0000ff", 5, 5));
     expect(await listedVersion("projects", owner)).not.toBe(version);
     expect(await topLeft(await pictureOf(file))).toEqual([0, 0, 255, 255]);
+  });
+
+  it("marks a resolved image as owned only for its verified canvas on open and refresh", async () => {
+    const src = "poster.canvas/sun.png";
+    const other = "projects/other.canvas.html";
+    await put(other, await readFile(path.join(space, file)));
+    const image = async (url: string) => {
+      const response = await app.request(url);
+      expect(response.status).toBe(200);
+      return ((await response.json()) as CanvasImagesResponse).images[src];
+    };
+    const open = (path: string) => image(`/api/file?path=${path}`);
+    const refresh = (path: string) => image(`/api/canvas/images?path=${path}&src=${src}`);
+    const linked = await open(file);
+    expect(linked.path).toBe(asset);
+    expect(linked.owned).toBeUndefined();
+    await put(manifest, JSON.stringify({ owner }));
+    expect(await open(file)).toEqual({ ...linked, owned: true });
+    expect(await refresh(file)).toEqual({ ...linked, owned: true });
+    expect(await open(other)).toEqual(linked);
+    expect(await refresh(other)).toEqual(linked);
+    await put(`${folder}/keep.md`, "Unrelated");
+    expect(await refresh(file)).toEqual(linked);
   });
 
   it("keeps unverified folders visible, even with a direct link from a matching canvas", async () => {

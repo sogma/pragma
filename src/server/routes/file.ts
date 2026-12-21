@@ -808,7 +808,7 @@ export function mountFileRoutes(
       // are now.
       if (isCanvasFile(filePath)) {
         const canvas = parseCanvasFile(text);
-        const { images, fonts, luts } = layerFiles(spaceRoot, rootedHere, canvas ? canvasPaths(canvas) : []);
+        const { images, fonts, luts } = await layerFiles(spaceRoot, resolved, canvas ? canvasPaths(canvas) : [], text);
         return c.json<CanvasFileResponse>({
           kind: "canvas",
           path: relativePath,

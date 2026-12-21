@@ -3051,11 +3051,8 @@ export function createCanvasPane(
     return button;
   }
 
-  // A layer's thumbnail: the canvas in miniature, in its shape, an image
-  // drawn on it at its place and size; a text layer's and an adjustment's
-  // mark on it; a group's folder and a missing image's warning bare. An
-  // image layer links its file, so its thumbnail wears the link badge,
-  // found or missing.
+  // The badge marks an external dependency. A missing image keeps its
+  // badge so its broken link stays visible beside the warning.
   function thumbOf(layer: CanvasLayer): HTMLElement {
     const miniature = () => el("span", "canvas-layer-thumb-canvas");
     if (layer.kind === "adjustment") {
@@ -3089,12 +3086,15 @@ export function createCanvasPane(
     }
     const image = imageOf(layer);
     const thumb = el("span", image ? "canvas-layer-thumb" : "canvas-layer-thumb missing");
-    const link = el("span", "canvas-layer-link");
-    link.append(el("span", "canvas-layer-link-glyph"));
+    const canvas = miniature();
+    thumb.append(canvas);
+    if (!image?.owned) {
+      const link = el("span", "canvas-layer-link");
+      link.append(el("span", "canvas-layer-link-glyph"));
+      thumb.append(link);
+    }
     if (!image) {
-      const canvas = miniature();
       canvas.append(el("span", "canvas-layer-missing-glyph"));
-      thumb.append(canvas, link);
       return thumb;
     }
     const picture = el("img");
@@ -3117,9 +3117,7 @@ export function createCanvasPane(
     if (drawn) place(drawn);
     else picture.addEventListener("load", () => place({ width: picture.naturalWidth, height: picture.naturalHeight }));
     if (layer.rotation) picture.style.transform = `rotate(${layer.rotation}deg)`;
-    const canvas = miniature();
     canvas.append(picture);
-    thumb.append(canvas, link);
     return thumb;
   }
 
@@ -4515,18 +4513,22 @@ export function createCanvasPane(
       settingsBody.replaceChildren(warning, button, fitting);
       return;
     }
-    const linked = el("button", "canvas-linked");
-    linked.type = "button";
-    linked.append(createPathLabel(image.path, pathNames, { type: "file" }));
-    linked.addEventListener("click", () => deps.openPath(image.path));
     const rotation = rotationSetting(at);
     rotation.show(layer);
     settingsBody.replaceChildren(
       ...placeFields(at, layer),
       field("Rotation", rotation.element),
-      field("Linked", linked),
+      ...(image.owned ? [] : [linkedImageField(image.path)]),
       fitting,
     );
+  }
+
+  function linkedImageField(file: string): HTMLElement {
+    const linked = el("button", "canvas-linked");
+    linked.type = "button";
+    linked.append(createPathLabel(file, pathNames, { type: "file" }));
+    linked.addEventListener("click", () => deps.openPath(file));
+    return field("Linked", linked);
   }
 
   function drawLook(target: LookTarget, look: AdjustmentLook): void {
@@ -4722,7 +4724,7 @@ export function createCanvasPane(
     appendMetaRow(info.body, "Layers", undrawn ? `${drawn}, ${undrawn} Pragma can't draw` : drawn);
     const fontFiles = nodes.flatMap(({ layer }) => (layer.kind === "text" && layer.font ? [layer.font] : []));
     const files = new Set([
-      ...imageNodes().map(({ layer }) => layer.src),
+      ...imageNodes().flatMap(({ layer }) => (imageOf(layer)?.owned ? [] : [layer.src])),
       ...fontFiles.map((font) => `font:${font}`),
       ...lutPaths().map((lut) => `lut:${lut}`),
     ]);
@@ -4898,7 +4900,7 @@ export function createCanvasPane(
     const same = (a: CanvasLayerFont | undefined, b: CanvasLayerFont | undefined) =>
       a?.path === b?.path && a?.version === b?.version;
     if (
-      srcs.every((src) => same(images[src], found.images[src])) &&
+      srcs.every((src) => same(images[src], found.images[src]) && images[src]?.owned === found.images[src]?.owned) &&
       fontSrcs.every((src) => same(fonts[src], found.fonts[src])) &&
       lutSrcs.every((src) => same(luts[src], found.luts[src]))
     ) {
