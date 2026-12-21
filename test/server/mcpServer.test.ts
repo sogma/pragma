@@ -100,6 +100,7 @@ describe("the space's MCP surface", () => {
       "read_pragma_spec",
       "read_space_file",
       "search_space_files",
+      "search_space_passages",
     ]);
   });
 
@@ -135,6 +136,19 @@ describe("the space's MCP surface", () => {
   it("searches only what it lists", async () => {
     expect(await callText("search_space_files", { query: "banana" })).toContain("hello.md:3:");
     expect(await callText("search_space_files", { query: "durian" })).toBe('Nothing in the space matches "durian".');
+  });
+
+  it("finds a passage by shared words and limits it to the requested folder", async () => {
+    mkdirSync(path.join(space, "lab"));
+    writeFileSync(path.join(space, "lab", "log.md"), "# Log\n\n## Harvest\n\nBanana crop.");
+    writeFileSync(path.join(space, "lab", "secret.md"), "---\nvisibility: private\n---\nBanana crop failure.");
+    const found = await callText("search_space_passages", { query: "crop banana", folder: "lab" });
+    expect(found).toContain("lab/log.md");
+    expect(found).toContain("Harvest");
+    expect(found).toContain("Banana crop.");
+    expect(found).not.toContain("hello.md");
+    expect(found).not.toContain("secret.md");
+    expect(found).not.toContain("failure");
   });
 
   it("reads a visible document", async () => {

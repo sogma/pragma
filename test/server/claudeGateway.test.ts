@@ -10,7 +10,10 @@ const messages = [
   { role: "user", content: "please read a note" },
   { role: "system", content: [{ type: "text", text: "use the supplied tools" }] },
 ];
-const tools = [{ name: "mcp__pragma__read_space_file", input_schema: { type: "object" } }];
+const tools = [
+  { name: "mcp__pragma__read_space_file", input_schema: { type: "object" } },
+  { name: "mcp__pragma__search_space_passages", input_schema: { type: "object" } },
+];
 const body = { model, messages, tools, max_tokens: 200 };
 
 async function fixture(send: typeof fetch, key: () => string | undefined = () => secret) {

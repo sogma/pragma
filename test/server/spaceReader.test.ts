@@ -1,4 +1,4 @@
-import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import { newCanvasHtml } from "../../src/protocol/canvasFile.ts";
@@ -109,6 +109,45 @@ describe("a search", () => {
     const files = reader();
     expect(await files.search("attendees")).toBe("meetings/monday.md:1: Attendees: Lina");
     expect(await files.search("attendees", "presets/templates")).toBe("presets/templates/Meeting.md:1: Attendees:");
+  });
+});
+
+describe("passage search", () => {
+  it("derives scores and possible references only from notes the search may use", async () => {
+    for (let i = 0; i < 7; i++) write(`lab/${i}.md`, "copper");
+    write("lab/index.md", "Set aside the copper design. [Original](0.md)");
+    const files = reader({ scope: "lab", withheld: "lab/source.md" });
+    const initial = await files.passagesOf("copper");
+    expect(initial?.references).toMatchObject([{ path: "lab/index.md", linksTo: "lab/0.md" }]);
+    write("lab/source.md", "copper");
+    if (!existsSync(path.join(space, "lab/0.MD"))) write("lab/0.MD", `${PRIVATE}copper`);
+    write("lab/.drafts/test.md", "copper");
+    write("lab/private.md", `${PRIVATE}copper\n[Original](0.md)`);
+    write("lab/malformed.md", "---\nbad: [\n---\ncopper");
+    write("lab/notes.fountain", "copper");
+    write("lab/binary.md", "copper\0");
+    write("_presets.json", '{ "templates": ["lab/templates/"] }');
+    write("lab/templates/proposal.md", "copper");
+    writeFileSync(path.join(outside, "other.md"), "copper");
+    symlinkSync(outside, path.join(space, "lab", "external"));
+    expect(await files.passagesOf("copper")).toEqual(initial);
+    expect(await files.passagesOf("copper", "external")).toBeUndefined();
+    expect(await files.passagesOf("copper", "/cast")).toBeUndefined();
+    expect(await files.passagesOf("copper", "templates")).toEqual({
+      folder: "lab/templates",
+      matches: [],
+      references: [],
+    });
+  });
+
+  it("keeps the section readable when its heading includes a fragment and spends only the available budget", async () => {
+    write("cast/notes.md", "# Notes\n\n## C# examples\nCompass needle.\n");
+    const files = reader({ limits: { matches: 1, total: 140 } });
+    const tool = files.tools.find((each) => each.name === "search_space_passages");
+    const result = await tool?.run({ query: "compass", folder: "CAST" });
+    expect(result).toContain('cast/notes.md:3 › C# examples (section "c-examples")');
+    expect(await reader().read("cast/notes.md", "c-examples")).toContain("Compass needle");
+    expect(await tool?.run({ query: "compass" })).toBe("The context is full.");
   });
 });
 

@@ -107,6 +107,32 @@ describe("searching the scope", () => {
     expect(look.trace.searches).toEqual(["lina"]);
   });
 
+  it("ranks only eligible notes in the scope and collects a result only after an explicit read", async () => {
+    const source = "projects/story/notes/request.md";
+    write(source, "# Lina's return\n\nLina goes home alone.\n");
+    const look = await lookFrom(source);
+    const query = "home for Lina";
+    const found = await call(look, "search_space_passages", { query });
+    expect(found).toContain("/projects/story/notes/arc.md:5");
+    expect(found).toContain("Lina goes home.");
+    expect(found).toContain("Only files you read go with your reply");
+    expect(found).not.toMatch(/request\.md|alone|secret|Rory|other|top\.md/);
+    expect(look.trace.searches).toEqual([query]);
+    expect(look.trace.files).toEqual([]);
+    expect(await look.found()).toEqual([]);
+
+    const path = "/projects/story/notes/arc.md";
+    await call(look, "read_space_file", { path });
+    expect(await look.found()).toEqual([{ path, content: expect.stringContaining("Lina goes home.") }]);
+  });
+
+  it("cannot widen a passage search by requesting a different project", async () => {
+    const look = await lookFrom(TENT);
+    expect(await call(look, "search_space_passages", { query: "Lina", folder: "/other" })).toBe(
+      "There's no folder at /other in /projects/story/.",
+    );
+  });
+
   it("says when nothing matches", async () => {
     expect(await call(await lookFrom(TENT), "search_space_files", { query: "zeppelin" })).toBe(
       'Nothing in /projects/story/ matches "zeppelin".',
@@ -344,12 +370,14 @@ describe("when the looking ends", () => {
   it("tells it where it may look, and starts it with the scope's files, never a private one", async () => {
     const look = await lookFrom(TENT);
     expect(look.tools.guidance).toContain("look further in /projects/story/");
+    expect(look.tools.guidance).toContain("search_space_passages");
     expect(look.tools.guidance).toContain("The files in /projects/story/:\n");
     expect(look.tools.guidance).toContain("\n/projects/story/screenplay/01 Opening.fountain\n");
     expect(look.tools.guidance).not.toMatch(/secret|Rory|other|top\.md/);
     expect(Object.keys(look.tools.set)).toEqual([
       "list_space_files",
       "search_space_files",
+      "search_space_passages",
       "read_space_file",
       "list_space_file_links",
       "ready",

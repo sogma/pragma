@@ -79,12 +79,22 @@ describe.each(workAreas)("private MCP on $storage", ({ create }) => {
         expect(listing.tools.map((tool) => tool.name)).toEqual([
           "list_space_files",
           "read_space_file",
+          "search_space_passages",
           "propose_create_document",
           "propose_edit_file",
         ]);
         expect((await call(client, { name: "list_space_files", arguments: { path: "" } })).error).toBe(true);
         const listed = await call(client, { name: "list_space_files", arguments: { path: "Notes" } });
         expect(JSON.parse(listed.text)).toEqual({ paths: [plan], truncated: false });
+        const found = await call(client, {
+          name: "search_space_passages",
+          arguments: { query: "draft secret outside" },
+        });
+        expect(JSON.parse(found.text)).toMatchObject({
+          folders: ["Notes"],
+          matches: [{ path: plan, line: 1, passage: "draft" }],
+          references: [],
+        });
         const secret = await call(client, { name: "read_space_file", arguments: { path: "Notes/Secret.md" } });
         expect(secret.error).toBe(true);
         expect(await call(client, { name: "read_space_file", arguments: { path: "Notes/Missing.md" } })).toEqual(
@@ -159,13 +169,20 @@ describe("per-turn MCP transport", () => {
   it("omits writes when read-only and rejects unknown tools and forged arguments before dispatch", async () => {
     const invoke = vi.fn<AgentRequest["invoke"]>();
     const readonly = await connect(await open(invoke, false));
-    expect((await readonly.listTools()).tools.map((t) => t.name)).toEqual(["list_space_files", "read_space_file"]);
+    expect((await readonly.listTools()).tools.map((t) => t.name)).toEqual([
+      "list_space_files",
+      "read_space_file",
+      "search_space_passages",
+    ]);
     expect((await call(readonly, edit)).error).toBe(true);
     const connection = await open(invoke);
     const client = await connect(connection);
     for (const command of [
       { name: "keep", arguments: {} },
       { name: "run_flow", arguments: { path: "Unsafe.flow.html" } },
+      { name: "search_space_passages", arguments: { query: " " } },
+      { name: "search_space_passages", arguments: { query: "draft", folder: "lib:test/" } },
+      { name: "search_space_passages", arguments: { query: "draft", scope: "" } },
       { ...read, arguments: { path: plan, scope: "", threadId: "spoofed" } },
       { ...edit, arguments: { ...edit.arguments, actor: "user" } },
       { ...edit, arguments: { path: plan, newContent: 42 } },

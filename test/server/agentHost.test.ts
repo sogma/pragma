@@ -14,6 +14,10 @@ const plan = "Notes/Plan.md";
 const library = "lib:reference/Notes/Plan.md";
 const hidden = "---\nvisibility: private\n---\nSecret";
 const read = (path = plan): AgentCommand => ({ name: "read_space_file", arguments: { path } });
+const search = (query: string, folder?: string): AgentCommand => ({
+  name: "search_space_passages",
+  arguments: { query, folder },
+});
 const edit = (path = plan): AgentCommand => ({ name: "propose_edit_file", arguments: { path, newContent: "revised" } });
 
 type Script = (request: AgentRequest) => Promise<void>;
@@ -144,6 +148,70 @@ describe.each(
     expect(backend.kept().readText(plan)).toBe("kept");
   });
 
+  it("ranks granted folders together once, omitting presets, libraries and instructions", async () => {
+    const backend = await create({
+      [plan]: "Ocean",
+      [library]: "Ocean",
+      "_presets.json": JSON.stringify({ templates: ["Notes/Templates/"] }),
+      "Notes/Templates/Page.md": "Ocean",
+      "Notes/AGENTS.md": "Ocean",
+      "Notes/Sub/Wave.md": "Ocean waves",
+      "Notes/Scene.fountain": "Ocean",
+      "Other/Sea.md": "Ocean",
+    });
+    const thread = backend.thread("A");
+    let grants = ["Notes", "Notes/Sub", "Other", "lib:reference"];
+    const host = createAgentHost(
+      backend,
+      thread,
+      adapter(async ({ invoke }) => {
+        const initial = await invoke(search("ocean"));
+        expect(initial).toMatchObject({
+          kind: "passages",
+          data: { matches: [{ path: plan }, { path: "Other/Sea.md" }, { path: "Notes/Sub/Wave.md" }] },
+        });
+        expect(await invoke(edit())).toEqual({ kind: "refused", code: "invalid" });
+        expect(await invoke(search("ocean", "Notes/Sub/"))).toMatchObject({
+          data: { folders: ["Notes/Sub"], matches: [{ path: "Notes/Sub/Wave.md" }] },
+        });
+        grants = ["Notes"];
+        const missing = { kind: "refused", code: "unavailable" };
+        for (const folder of ["", "Other", "Notes/Missing", "lib:reference"]) {
+          expect(await invoke(search("ocean", folder))).toEqual(missing);
+        }
+        expect(await invoke(search("ocean"))).toMatchObject({
+          data: { folders: ["Notes"], matches: [{ path: plan }, { path: "Notes/Sub/Wave.md" }] },
+        });
+      }),
+    );
+    await host.prompt({
+      turnId: "turn",
+      prompt: "Find the ocean",
+      signal: new AbortController().signal,
+      grants: () => ({ read: grants, edit: ["Notes"] }),
+    });
+  });
+
+  it("withholds a long search when the turn is revoked during the scan", async () => {
+    const notes = Object.fromEntries(Array.from({ length: 128 }, (_, i) => [`Notes/${i}.md`, "ocean"]));
+    const backend = await create(notes);
+    const host = createAgentHost(
+      backend,
+      backend.thread("A"),
+      adapter(async ({ invoke, revoke }) => {
+        const result = invoke(search("ocean"));
+        setImmediate(revoke);
+        expect(await result).toEqual({ kind: "refused", code: "denied" });
+      }),
+    );
+    await host.prompt({
+      turnId: "turn",
+      prompt: "Find the ocean",
+      signal: new AbortController().signal,
+      grants: () => ({ read: ["Notes"] }),
+    });
+  });
+
   it("preserves a user save between the full read and the edit", async () => {
     const { backend, thread, set, turn, seed } = await fixture(create);
     await seed();
@@ -168,6 +236,8 @@ describe.each(
       backend,
       backend.thread("B"),
       adapter(async ({ invoke }) => {
+        expect(await invoke(search("working"))).toMatchObject({ data: { matches: [{ path: plan }] } });
+        expect(await invoke(search("kept"))).toMatchObject({ data: { matches: [] } });
         expect(await invoke(read())).toMatchObject({ content: "working" });
         expect(await invoke(edit())).toEqual({ kind: "refused", code: "owned" });
       }),
@@ -185,6 +255,7 @@ describe.each(
       backend,
       thread,
       adapter(async ({ invoke }) => {
+        expect(await invoke(search("secret pending public"))).toMatchObject({ data: { matches: [], references: [] } });
         const missing = await invoke(read("Notes/Missing.md"));
         expect(missing).toEqual({ kind: "refused", code: "unavailable" });
         for (const path of ["Notes/Private.md", "Notes/Draft.md", "Notes/Broken.md", ".pragma/settings.json"]) {
@@ -229,6 +300,7 @@ describe.each(
       adapter(async ({ invoke }) => {
         expect(await invoke(read("Notes/Other.md"))).toMatchObject({ content: "outside" });
         access.current = { read: ["Notes"], edit: ["Notes"] };
+        expect(await invoke(search("outside"))).toMatchObject({ data: { matches: [], references: [] } });
         for (const path of ["Notes/Second.txt", "Notes/Draft.txt", "Notes/Other.md"]) {
           expect(backend.working().stat(path)?.kind).toBe("file");
           expect(await invoke(read(path))).toEqual({ kind: "refused", code: "unavailable" });

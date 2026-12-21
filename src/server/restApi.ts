@@ -8,6 +8,7 @@
 // last. See docs/agent-api.md.
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
+import { z } from "zod";
 import { keepsGenerationLog, loadGlobalConfig } from "../config/loadConfig.ts";
 import { FlowInputError } from "../protocol/flowInputs.ts";
 import { findSection, outlineOf, sectionText } from "../protocol/markdownSections.ts";
@@ -26,6 +27,7 @@ import { inspectFlow } from "./flowInspection.ts";
 import { FlowAlreadyRunningError, FlowUnreadableError, runFlowHeadless, UnattendedRunRefusedError } from "./flowRun.ts";
 import { spaceIdOf } from "./generationLog.ts";
 import { readGenerations } from "./generationsTool.ts";
+import { passageInput } from "./passageSearch.ts";
 import { loadProtocolSpec, sectionAnchors } from "./protocolSpec.ts";
 import { runnableFlows } from "./runnableFlows.ts";
 import { searchFiles } from "./scopedReads.ts";
@@ -38,6 +40,7 @@ function send(res: ServerResponse, status: number, body: unknown): void {
 
 // What one search gives, as the MCP tool's.
 const SEARCH_MATCHES = 50;
+const passageRequest = z.strictObject(passageInput);
 
 const notFound = (res: ServerResponse, path: string) => send(res, 404, { error: `No such file: ${path}` });
 
@@ -65,17 +68,20 @@ function decodeSpacePath(segments: string[]): string | undefined {
 
 const RUN_BODY = 'The body must be JSON: { "inputs": { "<nodeId>.<field>": value } }.';
 
-/** A run's inputs from its JSON body, `{ "inputs": { … } }`. An empty body is
- * no inputs; anything else malformed is undefined, and refused. */
-function parseRunInputs(bytes: Buffer): Record<string, unknown> | undefined {
+function parseBody(bytes: Buffer): unknown {
   const raw = bytes.toString("utf8").trim();
   if (!raw) return {};
-  let body: unknown;
   try {
-    body = JSON.parse(raw);
+    return JSON.parse(raw);
   } catch {
     return undefined;
   }
+}
+
+/** A run's inputs from its JSON body, `{ "inputs": { … } }`. An empty body is
+ * no inputs; anything else malformed is undefined, and refused. */
+function parseRunInputs(bytes: Buffer): Record<string, unknown> | undefined {
+  const body = parseBody(bytes);
   const isObject = (value: unknown): value is Record<string, unknown> =>
     typeof value === "object" && value !== null && !Array.isArray(value);
   if (!isObject(body)) return undefined;
@@ -118,6 +124,19 @@ export async function handleRestRequest(
     }
     const at = { dir: spaceRoot, root: "space" as const };
     send(res, 200, { matches: await searchFiles(spaceRoot, { at, folder: "", query, limit: SEARCH_MATCHES }) });
+    return true;
+  }
+
+  if (segments[0] === "search" && segments[1] === "passages" && segments.length === 2 && method === "POST") {
+    const request = passageRequest.safeParse(parseBody(body));
+    if (!request.success) {
+      send(res, 400, { error: "Pass a nonempty query string and an optional folder string in a JSON object." });
+      return true;
+    }
+    const { query, folder } = request.data;
+    const results = await agentReader(spaceRoot).passagesOf(query, folder);
+    if (!results) send(res, 404, { error: `No such folder: ${folder}` });
+    else send(res, 200, results);
     return true;
   }
 

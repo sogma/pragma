@@ -6,7 +6,7 @@ import { isCopilotRulesFile } from "../../protocol/copilotRules.ts";
 import { dirnameOf, isLibraryPath } from "../../protocol/rootedPath.ts";
 import { serializeTableFile } from "../../protocol/tableHtml.ts";
 import { emptyTable } from "../../protocol/types.ts";
-import { type AgentCommand, type AgentGrants, agentInputs, createAgentHost } from "./agentHost.ts";
+import { type AgentCommand, type AgentGrants, agentInputs, createAgentHost, workingPassages } from "./agentHost.ts";
 import type { SandboxBackend } from "./sandboxBackend.ts";
 import { WorkAreaError, type WorkThread } from "./spaceFS.ts";
 
@@ -53,6 +53,8 @@ export function createAssistantTurn(
                 return JSON.stringify({ paths: result.paths, truncated: result.more });
               case "read":
                 return JSON.stringify({ path: result.path, content: result.content });
+              case "passages":
+                return JSON.stringify(result.data);
               case "approval":
                 return "Nothing staged. This action needs user approval.";
               case "refused":
@@ -80,6 +82,10 @@ export function createAssistantTurn(
               description: "Read one entire working document by its exact path.",
               inputSchema: agentInputs.read_space_file,
               execute: (input) => call({ name: "read_space_file", arguments: input }),
+            }),
+            search_space_passages: tool({
+              ...workingPassages,
+              execute: (input) => call({ name: "search_space_passages", arguments: input }),
             }),
           };
           const canEdit = !!folders.edit?.length;

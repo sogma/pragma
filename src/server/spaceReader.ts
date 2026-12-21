@@ -24,9 +24,10 @@ import { contentFiles } from "./contentFiles.ts";
 import { entryDescription } from "./descriptions.ts";
 import { documentIndex } from "./documentIndex.ts";
 import { aliasedOnWindows, hiddenBelow, linkBelow, pathOnDisk } from "./entryOnDisk.ts";
+import { PASSAGE_DESCRIPTION, type Passage, type PassageResults, passageInput } from "./passageSearch.ts";
 import { presetPaths } from "./presets.ts";
-import { namedEntryPath, PathAccessError } from "./rootedFiles.ts";
-import { libraryTree, readInScope, type SearchMatch, scopeTree, searchFiles } from "./scopedReads.ts";
+import { namedEntryPath, PathAccessError, pathIndexOnDisk } from "./rootedFiles.ts";
+import { libraryTree, readInScope, type SearchMatch, scopeTree, searchFiles, searchPassages } from "./scopedReads.ts";
 import { readLibraryFile } from "./spaceFiles.ts";
 import { isPrivateFile, isSpaceListedFile, listRootPaths, spaceListing } from "./tree.ts";
 
@@ -114,6 +115,7 @@ export interface FileLinks {
 export interface SpaceReader {
   list(folder?: string): Promise<string>;
   search(query: string, folder?: string): Promise<string>;
+  passagesOf(query: string, folder?: string): Promise<(PassageResults & { folder: string }) | undefined>;
   read(written: string, section?: string): Promise<string>;
   links(written: string): Promise<string>;
   /** The same links as data; undefined for a file the reads may not show. */
@@ -213,7 +215,7 @@ export function createSpaceReader(options: SpaceReaderOptions): SpaceReader {
       const entry = await contentFiles.lstat(file).catch(() => undefined);
       if (entry?.isFile()) return relative;
     }
-    const { paths } = await indexed();
+    const paths = want === "directory" && !index ? pathIndexOnDisk(spaceRoot) : (await indexed()).paths;
     const atRoot = findEntry(paths, relative, want)?.path;
     if (!scope || written.trim().startsWith("/")) return atRoot;
     return findEntry(paths, `${scope}/${relative}`, want)?.path ?? atRoot;
@@ -305,13 +307,13 @@ export function createSpaceReader(options: SpaceReaderOptions): SpaceReader {
   // An answer's lines, up to its share and what the total has left, with
   // `rest` said once a line doesn't fit. An answer with no room fills the
   // total, which ends the reads.
-  function spendLines(lines: readonly string[], rest: string): string {
+  function spendLines(lines: readonly string[], rest?: string): string {
     const share = Math.min(limits.answer ?? Number.POSITIVE_INFINITY, room);
     let text = "";
     for (const line of lines) {
       const next = text ? `${text}\n${line}` : line;
       if (next.length > share) {
-        if (text) text = `${text}\n${rest}`;
+        if (text && rest) text = `${text}\n${rest}`;
         break;
       }
       text = next;
@@ -441,6 +443,36 @@ export function createSpaceReader(options: SpaceReaderOptions): SpaceReader {
     if (matches.length === 0) return `Nothing in ${dir === scope ? where : show(dir, true)} matches "${wanted}".`;
     const lines = matches.slice(0, limits.matches).map((match) => shownMatch(match, show, linkNote));
     return spendMatches(lines, matches.length > limits.matches);
+  }
+
+  async function passagesOf(query: string, folder?: string) {
+    if (folder && libraryPathOf(folder) !== undefined) return undefined;
+    const dir = folder?.trim() ? await find(folder, "directory") : scope;
+    if (dir === undefined || !isWithin(scope, dir) || isHiddenPath(dir)) return undefined;
+    const results = await searchPassages(spaceRoot, dir, query, limits, options.withheld);
+    return { folder: dir, ...results };
+  }
+
+  async function passages(query: string, folder?: string): Promise<string> {
+    if (full) return FULL;
+    const wanted = query.trim();
+    if (!wanted) return "Search for some text.";
+    trace.searches.push(wanted);
+    const found = await passagesOf(wanted, folder);
+    if (!found) return noFolder(folder ?? scope);
+    const location = found.folder ? linked(found.folder, true) : where;
+    const format = (hit: Passage) => {
+      const file = `${show(hit.path)}:${hit.line}${linkNote(hit.path)}`;
+      const heading = hit.heading ? ` › ${hit.heading}` : "";
+      const anchor = hit.anchor ? ` (section "${hit.anchor}")` : "";
+      const target = hit.linksTo ? ` (possible reference to ${linked(hit.linksTo)})` : "";
+      return `${file}${heading}${anchor}${target}${hit.passage ? `: ${hit.passage}` : ""}`;
+    };
+    const lines = found.matches.map(format);
+    lines[0] = lines.length ? `Ranked passages in ${location}:\n${lines[0]}` : `No matching passages in ${location}.`;
+    if (found.references.length) lines.push(`Possible references:\n${found.references.map(format).join("\n")}`);
+    if (options.afterSearch) lines.push(options.afterSearch);
+    return spendLines(lines);
   }
 
   const readAlready = (key: string, start: number, end: number) =>
@@ -687,6 +719,13 @@ export function createSpaceReader(options: SpaceReaderOptions): SpaceReader {
       run: ({ query, folder }) => search(String(query), folder as string | undefined),
     },
     {
+      name: "search_space_passages",
+      title: "Search note passages",
+      description: `${PASSAGE_DESCRIPTION} Searches ${where}, excluding presets and libraries.`,
+      input: passageInput,
+      run: ({ query, folder }) => passages(String(query), folder as string | undefined),
+    },
+    {
       name: "read_space_file",
       title: "Read a space file",
       description:
@@ -718,6 +757,7 @@ export function createSpaceReader(options: SpaceReaderOptions): SpaceReader {
   return {
     list,
     search,
+    passagesOf,
     read: readFile,
     links,
     linksOf,

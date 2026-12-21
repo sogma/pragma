@@ -109,6 +109,64 @@ describe("the REST surface", () => {
     expect((await call("/search")).status).toBe(400);
   });
 
+  it("ranks one passage per note in the requested folder for a read-only token", async () => {
+    mkdirSync(path.join(space, "lab"));
+    writeFileSync(path.join(space, "lab", "log.md"), "# Log\n\n## Trial\n\nRejected.\n\n## Trial\n\nBanana harvest.");
+    const query = "harvest banana";
+    const { status, body } = await call("/search/passages", {
+      method: "POST",
+      body: JSON.stringify({ query, folder: "lab" }),
+    });
+    expect(status).toBe(200);
+    expect(body).toEqual({
+      folder: "lab",
+      matches: [
+        {
+          path: "lab/log.md",
+          line: 7,
+          heading: "Trial",
+          anchor: "trial-1",
+          passage: expect.stringContaining("Banana harvest."),
+          score: expect.any(Number),
+        },
+      ],
+      references: [],
+    });
+    expect((await call("/files/lab/log.md?section=trial-1")).body.content).toBe("## Trial\n\nBanana harvest.");
+  });
+
+  it("keeps private, malformed and preset notes out of passage search", async () => {
+    mkdirSync(path.join(space, "templates"));
+    writeFileSync(path.join(space, "_presets.json"), JSON.stringify({ templates: ["templates/"] }));
+    writeFileSync(path.join(space, "templates", "fruit.md"), "Tangerine");
+    const body = JSON.stringify({ query: "durian kumquat tangerine" });
+    expect(await call("/search/passages", { method: "POST", body })).toEqual({
+      status: 200,
+      body: { folder: "", matches: [], references: [] },
+    });
+  });
+
+  it("keeps possible references separate and ignores private notes when scoring", async () => {
+    const search = () => call("/search/passages", { method: "POST", body: JSON.stringify({ query: "orchard" }) });
+    for (let i = 0; i < 7; i++) writeFileSync(path.join(space, `${i}.md`), "Orchard");
+    writeFileSync(path.join(space, "log.md"), "The orchard plan was rejected. See [original](0.md).");
+    const { body } = await search();
+    expect(body.matches).toHaveLength(7);
+    expect(body.references).toMatchObject([{ path: "log.md", linksTo: "0.md" }]);
+    writeFileSync(path.join(space, "private.md"), "---\nvisibility: private\n---\nOrchard\n[original](0.md)");
+    expect((await search()).body).toEqual(body);
+  });
+
+  it("refuses malformed passage searches and unavailable folders", async () => {
+    const post = (body: string) => call("/search/passages", { method: "POST", body });
+    for (const body of ["{", "[]", "{}", '{"query":" "}', '{"query":1}', '{"query":"banana","folder":false}']) {
+      expect((await post(body)).status).toBe(400);
+    }
+    for (const folder of [".pragma", "../outside", "secret.md", "missing", "lib:books/"]) {
+      expect((await post(JSON.stringify({ query: "banana", folder }))).status).toBe(404);
+    }
+  });
+
   it("keeps the documents carrying a tag: term's tag", async () => {
     writeFileSync(path.join(space, "moth.md"), "---\ntags: [moth]\n---\nA #moth lamp\n");
     expect((await call("/search?q=tag%3Amoth")).body.matches).toEqual([

@@ -154,6 +154,7 @@ describe("runChatOn", () => {
       "edit_current_document",
       "list_space_files",
       "search_space_files",
+      "search_space_passages",
       "read_space_file",
       "list_space_file_links",
       "read_generations",
@@ -261,6 +262,29 @@ describe("runChatOn", () => {
       "drafts/cellar.md:1 (link [[drafts/cellar]]): The cellar.",
       "story/act.fountain:1 (link [[/story/act.fountain|act]]): INT. CELLAR - NIGHT",
     ]);
+  });
+
+  it("finds a related passage in one folder without treating the excerpt as a whole file read", async () => {
+    await mkdir(path.join(spaceRoot, "story"));
+    await writeFile(path.join(spaceRoot, "story", "notes.md"), "# Notes\n\n## Ending\nLina goes home.\n");
+    await writeFile(path.join(spaceRoot, "other.md"), "Lina stays home.\n");
+    const model = scripted([
+      { toolCall: { name: "search_space_passages", input: { query: "home for Lina", folder: "story" } } },
+      { toolCall: { name: "propose_edit_file", input: { path: "story/notes.md", newContent: "New ending.\n" } } },
+      { text: "Found the ending." },
+    ]);
+
+    const result = await runChatOn(model, spaceRoot, { view: "none" }, [], "Find Lina's ending.");
+
+    expect(String(model.doStreamCalls[0].prompt[0].content)).toContain("search_space_passages");
+    const passage = toolOutput(model, 1);
+    expect(passage).toContain("story/notes.md:3");
+    expect(passage).toContain("(link [[story/notes]])");
+    expect(passage).toContain("Ending");
+    expect(passage).toContain("Lina goes home.");
+    expect(passage).not.toContain("other.md");
+    expect(toolOutput(model, 2)).toContain("read `story/notes.md` whole first");
+    expect(result.changes).toBeUndefined();
   });
 
   it("adds each module's context section after the project README", async () => {

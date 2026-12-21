@@ -101,7 +101,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     assert.deepEqual(options.tools, []);
     assert.deepEqual(options.settingSources, []);
     assert.equal(options.strictMcpConfig, true);
-    const names = ["list_space_files", "read_space_file"];
+    const names = ["list_space_files", "read_space_file", "search_space_passages"];
     if (mode !== "readonly") names.push("propose_create_document", "propose_edit_file");
     assert.deepEqual(
       options.allowedTools,

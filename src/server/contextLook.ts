@@ -139,13 +139,12 @@ export async function lookFurther(
 
   const guidance =
     `Before you reply you may look further in ${where}, the part of the user's space this request ` +
-    "comes from. You can list a folder with each file's description, search the files' text, read a file " +
-    "or, for a long note, the sections of it you need, and see what a file links to and what links to it. " +
-    "Look when the instruction depends on something " +
-    "there you weren't given, such as facts, style or earlier events it sets out. If you need nothing " +
-    "more, reply now. If you look, read each file you will draw on, then call ready instead of replying: " +
-    "you are then asked for your reply with the files you read in front of you, and only those, since a " +
-    "search shows lines, not files." +
+    "comes from. You can list a folder with each file's description and follow links in either direction. " +
+    "Use search_space_files for exact wording and search_space_passages to rank notes by words they " +
+    "share with a question or passage. Look when the instruction depends on something there you weren't " +
+    "given, such as facts, style or earlier events. If you need nothing more, reply now. If you look, " +
+    "read each file or section you will draw on, then call ready instead of replying. The final prompt " +
+    "includes those reads and omits search results." +
     `\n\nThe files in ${where}:\n${listed.join("\n") || "(none)"}`;
 
   const warn = (text: string) => reader.trace.messages.push({ level: "warn", text });

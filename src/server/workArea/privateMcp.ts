@@ -7,7 +7,7 @@ import { illegalEntryNameReason } from "../../protocol/entryName.ts";
 import { parseRootedPath } from "../../protocol/rootedPath.ts";
 import { readRequestBody } from "../requestBody.ts";
 import { pragmaVersion } from "../version.ts";
-import { type AgentCommand, type AgentRequest, agentInputs, type CommandResult } from "./agentHost.ts";
+import { type AgentCommand, type AgentRequest, agentInputs, type CommandResult, workingPassages } from "./agentHost.ts";
 
 type Turn = Pick<AgentRequest, "invoke" | "signal"> & { scope?: string };
 const loopback = "127.0.0.1";
@@ -36,6 +36,13 @@ function answer(result: CommandResult) {
         : failed();
     case "read":
       return relative(result.path) ? text(JSON.stringify({ path: result.path, content: result.content })) : failed();
+    case "passages": {
+      const { folders, matches, references } = result.data;
+      const visible = [...matches, ...references].every(
+        (hit) => relative(hit.path) && (hit.linksTo === undefined || relative(hit.linksTo)),
+      );
+      return visible && folders.every(relative) ? text(JSON.stringify(result.data)) : failed();
+    }
     case "staged":
       return result.receipt.paths.every(relative)
         ? text(`Staged ${JSON.stringify(result.receipt.paths)} for thread review. The kept files are unchanged.`)
@@ -55,7 +62,8 @@ function tools(turn: Turn, writable: boolean, closed: () => boolean) {
   const mcp = new McpServer({ name: "pragma", version: pragmaVersion });
   async function run(command: AgentCommand, signal: AbortSignal) {
     const active = () => !closed() && !turn.signal.aborted && !signal.aborted;
-    if (!active() || !relative(command.arguments.path)) return refuse("This request is unavailable.");
+    const path = command.name === "search_space_passages" ? (command.arguments.folder ?? "") : command.arguments.path;
+    if (!active() || !relative(path)) return refuse("This request is unavailable.");
     try {
       const result = await turn.invoke(command);
       return active() ? answer(result) : failed();
@@ -81,6 +89,9 @@ function tools(turn: Turn, writable: boolean, closed: () => boolean) {
       inputSchema: agentInputs.read_space_file,
     },
     (args, { signal }) => run({ name: "read_space_file", arguments: args }, signal),
+  );
+  mcp.registerTool("search_space_passages", workingPassages, (args, { signal }) =>
+    run({ name: "search_space_passages", arguments: args }, signal),
   );
   if (writable) {
     mcp.registerTool(

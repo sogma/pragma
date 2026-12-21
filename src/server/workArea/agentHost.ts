@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
+import { setImmediate } from "node:timers/promises";
 import { z } from "zod";
 import { isCopilotRulesFile } from "../../protocol/copilotRules.ts";
 import { illegalEntryNameReason } from "../../protocol/entryName.ts";
+import { isPresetPath, PRESETS_FILENAME, presetFolders } from "../../protocol/presets.ts";
 import { isPrivateContent } from "../../protocol/privacy.ts";
 import {
   formatRootedPath,
@@ -20,6 +22,7 @@ import {
   isTableFile,
   unusedRowId,
 } from "../../protocol/types.ts";
+import { createPassageSearch, PASSAGE_DESCRIPTION, type PassageResults, passageInput } from "../passageSearch.ts";
 import { type PendingSet, type SpaceFS, WorkAreaError, type WorkAreaFailure, type WorkThread } from "./spaceFS.ts";
 import type { Receipt, StagingBackend } from "./stagingBackend.ts";
 
@@ -27,12 +30,18 @@ const path = z.string().min(1);
 export const agentInputs = {
   list_space_files: z.strictObject({ path: z.string() }),
   read_space_file: z.strictObject({ path }),
+  search_space_passages: z.strictObject(passageInput),
   propose_create_document: z.strictObject({ path, content: z.string() }),
   propose_edit_file: z.strictObject({ path, newContent: z.string() }),
+};
+export const workingPassages = {
+  description: `${PASSAGE_DESCRIPTION} Searches the thread's readable working folders, excluding presets, instructions and libraries.`,
+  inputSchema: agentInputs.search_space_passages,
 };
 const command = z.discriminatedUnion("name", [
   z.strictObject({ name: z.literal("list_space_files"), arguments: agentInputs.list_space_files }),
   z.strictObject({ name: z.literal("read_space_file"), arguments: agentInputs.read_space_file }),
+  z.strictObject({ name: z.literal("search_space_passages"), arguments: agentInputs.search_space_passages }),
   z.strictObject({ name: z.literal("propose_create_document"), arguments: agentInputs.propose_create_document }),
   z.strictObject({ name: z.literal("propose_edit_file"), arguments: agentInputs.propose_edit_file }),
 ]);
@@ -41,6 +50,7 @@ export type AgentCommand = z.infer<typeof command>;
 export type CommandResult =
   | { kind: "list"; paths: string[]; more: boolean }
   | { kind: "read"; path: string; content: string }
+  | { kind: "passages"; data: PassageResults & { folders: string[] } }
   | { kind: "staged"; callId: string; receipt: Receipt }
   | { kind: "approval"; path: string }
   | { kind: "refused"; code: Exclude<WorkAreaFailure, "approval"> };
@@ -128,25 +138,80 @@ function visibleFile(view: SpaceFS, kept: SpaceFS, target: string, access: Agent
   return { content, revision: file.revision, paths };
 }
 
+function listedFile(view: SpaceFS, kept: SpaceFS, path: string, access: AgentGrants) {
+  if (!supportedDocument(path) || isCopilotRulesFile(path)) return;
+  try {
+    return visibleFile(view, kept, path, access);
+  } catch (error) {
+    if (error instanceof WorkAreaError && error.code === "unavailable") return;
+    throw error;
+  }
+}
+
 function listing(view: SpaceFS, kept: SpaceFS, target: string, access: AgentGrants): CommandResult {
   if (!within(access.read, target)) throw new WorkAreaError("unavailable", "No such folder");
   const paths: string[] = [];
   let size = 0;
   for (const entry of view.list(target)) {
-    if (entry.kind === "file") {
-      if (!supportedDocument(entry.path) || isCopilotRulesFile(entry.path)) continue;
-      try {
-        visibleFile(view, kept, entry.path, access);
-      } catch (error) {
-        if (error instanceof WorkAreaError && error.code === "unavailable") continue;
-        throw error;
-      }
-    }
+    if (entry.kind === "file" && !listedFile(view, kept, entry.path, access)) continue;
     size += entry.path.length + 1;
     if (size > 20_000) return { kind: "list", paths, more: true };
     paths.push(entry.path + (entry.kind === "directory" ? "/" : ""));
   }
   return { kind: "list", paths, more: false };
+}
+
+// Only the kept declaration controls discovery. A pending edit must not
+// hide a folder or turn its templates into ordinary notes.
+function presets(kept: SpaceFS) {
+  const file = kept.stat(PRESETS_FILENAME, "as-spelled");
+  if (file?.kind !== "file") return [];
+  const raw = kept.readText(file.path);
+  try {
+    return presetFolders(JSON.parse(raw));
+  } catch {
+    return [];
+  }
+}
+
+async function passages(
+  view: SpaceFS,
+  kept: SpaceFS,
+  access: AgentGrants,
+  grants: () => AgentGrants | undefined,
+  query: string,
+  folder?: string,
+): Promise<CommandResult> {
+  if (folder !== undefined && (isLibraryPath(folder) || !within(access.read, folder))) {
+    throw new WorkAreaError("unavailable", "No such folder");
+  }
+  const folders = folder === undefined ? access.read.filter((path) => !isLibraryPath(path)) : [folder];
+  const excluded = presets(kept);
+  const search = createPassageSearch(query);
+  let batch = 0;
+  // Overlapping grants must not change how common a word is.
+  const pending = new Set(folders);
+  for (const dir of pending) {
+    if (isPresetPath(excluded, dir)) continue;
+    for (const entry of view.list(dir)) {
+      // Snapshot reads are synchronous. Let the editor and cancellation
+      // through without switching snapshots halfway through a ranking.
+      if (++batch % 64 === 0) {
+        await setImmediate();
+        const live = grants();
+        if (!live || !access.read.every((path) => within(live.read, path))) {
+          throw new WorkAreaError("denied", "Tool access revoked");
+        }
+      }
+      if (entry.kind === "directory") {
+        pending.add(entry.path);
+      } else if (isMarkdownFile(entry.path)) {
+        const file = listedFile(view, kept, entry.path, access);
+        if (file && !file.paths.some((path) => isPresetPath(excluded, path))) search.add(entry.path, file.content);
+      }
+    }
+  }
+  return { kind: "passages", data: { folders, ...search.results() } };
 }
 
 function allowEdit(access: AgentGrants, paths: readonly string[]) {
@@ -256,11 +321,23 @@ function editorTools(
     const parsed = command.safeParse(input);
     if (!parsed.success) return { kind: "refused", code: "invalid" };
     const request = parsed.data;
-    let target = request.arguments.path;
+    let target = "";
     try {
-      target = address(target, request.name === "list_space_files");
       if (!grants()) throw new WorkAreaError("denied", "Tool access revoked");
       await backend.refresh?.();
+      if (request.name === "search_space_passages") {
+        const { access, view, kept } = current();
+        const { query, folder } = request.arguments;
+        return await passages(
+          view,
+          kept,
+          access,
+          grants,
+          query,
+          folder === undefined ? undefined : address(folder, true),
+        );
+      }
+      target = address(request.arguments.path, request.name === "list_space_files");
       if (request.name === "list_space_files") {
         const { access, view, kept } = current();
         return listing(view, kept, target, access);

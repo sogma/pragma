@@ -2493,6 +2493,11 @@ export async function runChatOn(
               "may accept it, and may let this chat change that scope from now on.") +
           (changesSkills ? " Any chat may propose a new skill, or a change to one of yours." : ""));
 
+  const systemSearch =
+    " Use search_space_files for exact wording. To find earlier decisions, give search_space_passages " +
+    "the question or passage and, when useful, the project folder. Check the relevant notes before " +
+    "concluding an idea is new.";
+
   // Names no link syntax: the links given are the format's only source.
   const systemLinks =
     " When your reply names a file or folder in the space, write its link so the user can open it " +
@@ -2532,7 +2537,7 @@ export async function runChatOn(
     : "";
 
   const systemNamed = namedReads.length > 0 ? `\n\n${namedSkillsSection(namedReads)}` : "";
-  const instructions = `${systemForView}${systemLinks}${systemCreation}${systemMode}${systemSpec}${systemWeb}${systemExternal}\n\n${spaceContext}${systemNamed}`;
+  const instructions = `${systemForView}${systemSearch}${systemLinks}${systemCreation}${systemMode}${systemSpec}${systemWeb}${systemExternal}\n\n${spaceContext}${systemNamed}`;
   const result = await (async () => {
     try {
       return await streamReply(

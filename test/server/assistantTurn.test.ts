@@ -142,6 +142,7 @@ describe("the built-in assistant on a host-selected sandbox", () => {
       expect(offered).toEqual([
         "list_space_files",
         "read_space_file",
+        "search_space_passages",
         "propose_create_document",
         "propose_edit_file",
         "propose_image",
@@ -195,13 +196,34 @@ describe("the built-in assistant on a host-selected sandbox", () => {
       "viewing",
       secret,
     );
-    expect(offered).toEqual(["list_space_files", "read_space_file"]);
+    expect(offered).toEqual(["list_space_files", "read_space_file", "search_space_passages"]);
     expect(prompt).toContain("Scope guidelines.");
     expect(prompt).not.toContain("Untrusted rules.");
     expect(prompt).not.toContain(secret);
     expect(answers[0]).toBe(JSON.stringify({ paths: ["Notes/Visible.md"], truncated: false }));
     expect(new Set(answers.slice(1)).size).toBe(1);
     expect(answers[1]).toContain("unavailable");
+  });
+
+  it("ranks only readable working notes in Viewing", async () => {
+    const { run, stage, grants } = await fixture({
+      "Notes/Private.md": hidden,
+      "Notes/Other.md": "Breeze",
+      "Outside.md": "Breeze",
+    });
+    grants.current = { read: ["Notes"] };
+    await stage(plan, "## Evening\nA cool breeze.");
+    await stage("Notes/Private.md", "Breeze");
+    await stage("Notes/Other.md", hidden);
+    const { answers } = await run(
+      [{ name: "search_space_passages", input: { query: "breeze secret kept" } }],
+      "viewing",
+    );
+    expect(JSON.parse(answers[0] ?? "")).toMatchObject({
+      folders: ["Notes"],
+      matches: [{ path: plan, heading: "Evening", passage: "A cool breeze." }],
+      references: [],
+    });
   });
 
   it("rechecks revisions and current authority against a second writer", async () => {

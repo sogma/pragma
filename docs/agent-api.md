@@ -58,6 +58,7 @@ MCP is for agent harnesses. A caller that is not one — a script, a workflow to
 | `GET /files/<path>` | One file's text; `?section=` for one section of a note, by its heading |
 | `GET /links/<path>` | What a note or screenplay links to, and the notes that link to it |
 | `GET /search?q=…` | Lines matching a string |
+| `POST /search/passages` | Ranked passages from Markdown notes, given a JSON body such as `{"query":"how the clock works","folder":"research"}` |
 | `GET /runnable` | The flows this token could run, with their inputs and outputs |
 | `GET /generations` | The generation log's recent Flow runs, newest first; `?flow=`, `?node=`, `?failed=true`, `?limit=` (5 unless given, at most 50) |
 | `GET /spec` | The sections of Pragma's spec, and its node categories |
@@ -69,7 +70,7 @@ MCP is for agent harnesses. A caller that is not one — a script, a workflow to
 curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:4319/files/README.md
 ```
 
-One namespace: a flow *is* a file, so it runs at its own path rather than through a parallel `/flows/`. **Running is not reading** — a flow can spend model budget and, with Write Note, Add to Note or Add Row nodes, change the space — so `/run` refuses a read-only token, while every `GET` and `/inspect` serve one. A document that exists but cannot be run is refused with a 400 naming that, rather than a 404 pretending it is absent.
+A Flow runs at its own file path. **Running a Flow** can spend model budget and change the space, so `/run` refuses a read-only token. A read-only token can use every `GET`, `/search/passages` and `/inspect`. If an existing document cannot run, the endpoint returns a 400 naming the problem.
 
 A flow also has to be **allowed to run unattended** — Allow in that flow's Permissions, in the editor — or `/run` refuses it with a 403. That leave is per flow, lasts the number of days picked when allowing it or until revoked, and is withdrawn by any change to what the flow does. After its last day `/run` refuses the flow the same way, naming that day. A run stops after five minutes, or as soon as its caller disconnects or cancels; nodes still running then fail naming why. A flow runs once at a time: a second run while one is going is a 409.
 
@@ -92,6 +93,7 @@ The MCP encoding of the same surface. Every tool reads except `run_flow`, which 
 | `describe_space` | The space's name, how many files are visible, whether this token may write, and each context's property types |
 | `list_space_files` | Every visible file, as space-relative paths, or one folder's |
 | `search_space_files` | Lines matching a string, across visible documents |
+| `search_space_passages` | The best matching section per Markdown note, ranked by shared words, and possible references |
 | `read_space_file` | One file's text, by space-relative path, or one section of a note by its heading |
 | `list_space_file_links` | What a note or screenplay links to, and the notes that link to it |
 | `list_runnable_flows` | The flows allowed to run unattended, with their inputs and outputs |
@@ -102,7 +104,11 @@ The MCP encoding of the same surface. Every tool reads except `run_flow`, which 
 
 **Visible** is narrower than "inside the space", and the same in every tool. A dot-prefixed folder never appears — so `.trash/` and `.git/` are not listed — and a document with `visibility: private` in its frontmatter, or frontmatter that doesn't parse, is excluded from listing, search, and reading alike. What a tool will not list it will not read: naming such a path directly answers the same "no such document" as naming one that does not exist.
 
-Raster images, video, PDFs and LUTs are listed but not readable as text, and a search returns a bounded number of matches. A `tag:name` term in a search keeps the documents carrying that tag or one nested under it; a query of tags alone returns where each document writes them, a tag among its properties as `{ "path", "tag" }` in place of a line. Files in a folder the space lists as presets, such as templates, are listed and read but never searched. A note's section is named by its heading or that heading's anchor and comes with its subsections; a link is counted only between visible files.
+Raster images, video, PDFs and LUTs are listed but not readable as text, and a search returns a bounded number of matches. A `tag:name` term in an exact search keeps the documents carrying that tag or one nested under it. A query of tags alone returns where each document writes them, a tag among its properties as `{ "path", "tag" }` in place of a line. Files in a folder the space lists as presets, such as templates, are listed and read but never searched. A note's section is named by its heading or that heading's anchor and comes with its subsections. A link is counted only between visible files.
+
+**Passage search** takes a nonempty `query` and an optional space-relative `folder`. It searches the whole space by default. Only eligible Markdown notes under the searched folder contribute to BM25 scores and possible references. Results include up to seven notes ranked by their best section and up to two more matching notes that appear to link to them. A paraphrase with no shared words can be missed.
+
+REST returns the searched `folder` (empty for the whole space), `matches` and `references`. Each result gives the note's `path`, the section's starting `line` counting from one, an excerpt in `passage`, its `score` and, when available, the `heading` and `anchor`. A reference also gives the matched note's path in `linksTo`. The link can be elsewhere in the referring note. A malformed request returns 400 and an unavailable folder returns 404.
 
 **The generation log** is what the space's Flows sent to their models and got back over the last 7 days, kept on this machine and never in the space: each run's start and end, each call's prompt, values, settings, files sent, reply or files made, errors, cost and time, and the files the run read. A Flow's runs are listed only where the Flow is visible, and a run that read a file this token can't see, or a call that sent one, comes without its prompts and replies. Keys and tokens in a provider's error are taken out before a line is kept. The copilot's own calls are not served here. The log is turned off with Log generations in Settings → AI Models: while it is off nothing is kept, the tool says so, `GET /generations` answers `keeping: false`, and nothing kept before is served.
 

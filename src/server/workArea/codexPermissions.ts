@@ -12,7 +12,13 @@ const call = z.strictObject({
   _meta: z.strictObject({ is_mcp_tool_call: z.literal(true) }),
   rawInput: z.strictObject({
     server: z.literal("pragma"),
-    tool: z.enum(["list_space_files", "read_space_file", "propose_create_document", "propose_edit_file"]),
+    tool: z.enum([
+      "list_space_files",
+      "read_space_file",
+      "search_space_passages",
+      "propose_create_document",
+      "propose_edit_file",
+    ]),
     arguments: z.unknown(),
   }),
 });
@@ -30,7 +36,7 @@ function offered(update: SessionUpdate, writable: boolean) {
   const { tool } = rawInput;
   return (
     title === `pragma: ${tool}` &&
-    (writable || tool === "list_space_files" || tool === "read_space_file") &&
+    (writable || tool === "list_space_files" || tool === "read_space_file" || tool === "search_space_passages") &&
     agentInputs[tool].safeParse(rawInput.arguments).success
   );
 }
