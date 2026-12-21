@@ -1,6 +1,4 @@
 // @vitest-environment jsdom
-import { readFileSync } from "node:fs";
-import { URL as NodeURL } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import {
   fetchMcpServers,
@@ -10,6 +8,7 @@ import {
 } from "../../../web/core/apiClient.ts";
 import { must } from "../../../web/lib/dom.ts";
 import { labelFromUrl, wireMcpServersPanel } from "../../../web/view/mcpServersPanel.ts";
+import { settingsMarkup } from "../support/settingsMarkup.ts";
 
 vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -17,9 +16,6 @@ vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
   fetchProviders: vi.fn(async () => ({ providers: [] })),
   postConnectMcpServer: vi.fn(),
 }));
-
-// Node's URL: under jsdom the global one is jsdom's, which Node's fs refuses.
-const html = readFileSync(new NodeURL("../../../web/index.html", import.meta.url), "utf8");
 
 describe("labelFromUrl", () => {
   it("names a server after its domain, past an endpoint label", () => {
@@ -43,11 +39,11 @@ describe("labelFromUrl", () => {
   });
 });
 
-describe("Settings → MCP Servers' list", () => {
+describe("Settings → Tools & Skills, MCP server list", () => {
   it("says why the list couldn't load", async () => {
     vi.mocked(fetchMcpServers).mockRejectedValue(new Error("config.json: mcpServers[0] has no url"));
-    document.body.innerHTML = must("#settings-body", new DOMParser().parseFromString(html, "text/html")).outerHTML;
-    wireMcpServersPanel(must<HTMLElement>("#settings-body"), {
+    document.body.replaceChildren(settingsMarkup().panel);
+    await wireMcpServersPanel(must<HTMLElement>("#settings-body"), {
       openSettingsSubpage: vi.fn(),
       closeSettingsSubpage: vi.fn(),
       onServersChanged: vi.fn(),
@@ -57,12 +53,12 @@ describe("Settings → MCP Servers' list", () => {
     })();
 
     const note = must<HTMLElement>("#mcp-storage-note");
-    await vi.waitFor(() => expect(note.hidden).toBe(false));
+    expect(note.hidden).toBe(false);
     expect(note.textContent).toBe("config.json: mcpServers[0] has no url");
   });
 });
 
-describe("Settings → MCP Servers' form", () => {
+describe("Settings → Tools & Skills, MCP server form", () => {
   const server: McpServerRow = {
     id: "higgsfield",
     label: "Higgsfield",
@@ -80,8 +76,8 @@ describe("Settings → MCP Servers' form", () => {
       store: { kind: "plain-files", encrypted: false, available: true },
       signInAllowed: true,
     });
-    document.body.innerHTML = must("#settings-body", new DOMParser().parseFromString(html, "text/html")).outerHTML;
-    wireMcpServersPanel(must<HTMLElement>("#settings-body"), {
+    document.body.replaceChildren(settingsMarkup().panel);
+    await wireMcpServersPanel(must<HTMLElement>("#settings-body"), {
       openSettingsSubpage: vi.fn(),
       closeSettingsSubpage: vi.fn(),
       onServersChanged: vi.fn(),
@@ -89,9 +85,9 @@ describe("Settings → MCP Servers' form", () => {
         throw new Error("no dialog here");
       },
     })();
-    const row = () => document.querySelector<HTMLElement>("#mcp-server-list > .settings-open-row");
-    await vi.waitFor(() => expect(row()).not.toBeNull());
-    row()?.click();
+    const row = must<HTMLElement>("#mcp-server-list > .settings-open-row");
+    expect(row.textContent).toContain("Built-in assistant");
+    row.click();
   }
 
   it("notes connecting under the URL, and says what came of it at the top of the form", async () => {

@@ -238,7 +238,7 @@ describe("contextMenu", () => {
       at: { x: 0, y: 0 },
       items: [
         { label: "TEXT", className: "pin-type-label text" },
-        { label: "Load Row", icon: true, data: { nodeType: "loadRow" }, run },
+        { label: "Load Row", icon: true, data: { nodeType: "loadRow" }, run, pill: "Table" },
         { label: "Version", detail: "1.0" },
         { label: "Colored", style: { color: "rgb(1, 2, 3)" } },
         { label: "Go Back", shortcut: "Ctrl + Alt + ←" },
@@ -250,6 +250,7 @@ describe("contextMenu", () => {
     expect(rows[1].tagName).toBe("BUTTON");
     expect(rows[1].dataset.nodeType).toBe("loadRow");
     expect(rows[1].firstElementChild?.className).toBe("context-menu-icon");
+    expect(rows[1].querySelector(".context-menu-name + .pill")?.textContent).toBe("Table");
     expect(rows[2].querySelector(".context-menu-detail")?.textContent).toBe("1.0");
     expect(rows[3].style.color).toBe("rgb(1, 2, 3)");
     // A shortcut's arrow key is drawn as an icon, named for a screen reader.

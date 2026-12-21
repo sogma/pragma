@@ -1,12 +1,17 @@
-import type { ChatSummary } from "../../src/protocol/api.ts";
+import type { ChatSummary, ProviderConnection } from "../../src/protocol/api.ts";
 
 export type ChatAgent = NonNullable<ChatSummary["agent"]>;
 
 export const CHAT_AGENTS = {
-  "claude-code": { name: "Claude Code", billing: "API billing" },
-  "claude-subscription": { name: "Claude Code", billing: "Claude account" },
-  codex: { name: "Codex", billing: "ChatGPT account" },
-} satisfies Record<ChatAgent, { name: string; billing: string }>;
+  "claude-code": { name: "Claude Code", vendor: "anthropic", billing: "API billing", connection: "api" },
+  "claude-subscription": {
+    name: "Claude Code",
+    vendor: "anthropic",
+    billing: "Claude account",
+    connection: "subscription",
+  },
+  codex: { name: "Codex", vendor: "chatgpt", billing: "ChatGPT account", connection: "subscription" },
+} satisfies Record<ChatAgent, { name: string; vendor: string; billing: string; connection: ProviderConnection }>;
 
 export function agentName(agent: ChatSummary["agent"]): string {
   return agent ? CHAT_AGENTS[agent].name : "Copilot";

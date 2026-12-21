@@ -13,7 +13,7 @@ import {
 import type { ChatRequestBody } from "../../protocol/api.ts";
 import { pragmaVersion } from "../version.ts";
 import type { AcpActivity } from "./acpProgress.ts";
-import { type AgentAdapter, type AgentOutcome, type AgentRequest, agentInputs } from "./agentHost.ts";
+import type { AgentAdapter, AgentOutcome, AgentRequest } from "./agentHost.ts";
 import { createCodexPermissions } from "./codexPermissions.ts";
 import { openPrivateMcp } from "./privateMcp.ts";
 
@@ -65,8 +65,7 @@ function hasSubscription(status: AuthStatusResponse) {
   );
 }
 
-function claudeOptions(writable: boolean) {
-  const names = Object.keys(agentInputs).filter((key) => writable || !key.startsWith("propose_"));
+function claudeOptions(names: string[]) {
   return {
     claudeCode: {
       options: {
@@ -109,8 +108,8 @@ async function run(
     {
       signal,
       scope: launch.scope,
+      prompting: () => prompting,
       async invoke(command) {
-        if (!prompting || signal.aborted) return { kind: "refused", code: "closed" };
         const result = await turn.invoke(command);
         if (prompting && !signal.aborted) launch.activity?.tool(result);
         return result;
@@ -133,7 +132,7 @@ async function run(
       child.kill("SIGKILL");
       return failed("The agent connection failed.");
     }
-    const permissions = kind === "codex" ? createCodexPermissions(turn.writable) : undefined;
+    const permissions = kind === "codex" ? createCodexPermissions(tools.inputs) : undefined;
     const live = (id: string) => prompting && id === sessionId && !signal.aborted;
     const app = new ClientApp()
       .onRequest("session/request_permission", ({ params }) => {
@@ -189,7 +188,7 @@ async function run(
       const setup: NewSessionRequest = {
         cwd: launch.sessionCwd,
         mcpServers: [tools.server],
-        ...(kind !== "codex" && { _meta: claudeOptions(turn.writable) }),
+        ...(kind !== "codex" && { _meta: claudeOptions(Object.keys(tools.inputs)) }),
       };
       if (sessionId !== undefined && !init.agentCapabilities.loadSession)
         return failed("The agent cannot reload this session.");

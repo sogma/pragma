@@ -3,15 +3,15 @@ import type { ChatImageSaveRequestBody, ChatReviewRequestBody } from "../../prot
 import { isCopilotRulesFile } from "../../protocol/copilotRules.ts";
 import { copyName, entryNameKey } from "../../protocol/entryName.ts";
 import { basenameOf, isLibraryPath, isWithinAddress } from "../../protocol/rootedPath.ts";
-import { fileKindForPath, rasterImageMediaTypeForPath, splitDocumentName } from "../../protocol/types.ts";
+import { isFlowFile, rasterImageMediaTypeForPath, splitDocumentName } from "../../protocol/types.ts";
 import { type ChatEvent, chatAllowances, chatScope } from "../chatLog.ts";
 import { chatStore, isChatImageName, readChatInView } from "../chatStore.ts";
 import { contentFiles } from "../contentFiles.ts";
 import { resolveRootedPath } from "../rootedFiles.ts";
-import type { AgentGrants } from "./agentHost.ts";
+import { type AgentGrants, prepareFlow, supportedDocument } from "./agentHost.ts";
 import type { EditorSandbox } from "./editorSandbox.ts";
 import { check } from "./spaceSnapshot.ts";
-import type { Review } from "./stagingBackend.ts";
+import type { Review, StagingBackend } from "./stagingBackend.ts";
 
 export async function boundChat(host: EditorSandbox, id: string): Promise<ChatEvent[]> {
   const events = await readChatInView(host.spaceId, id, host.sandboxId);
@@ -70,13 +70,33 @@ function validateChanges(review: Review, authorize: (path: string) => void): und
   for (const operation of review.operations) {
     for (const { path, after, from } of operation.changes) {
       authorize(path);
-      const permitted =
-        operation.actor === "job"
-          ? !!rasterImageMediaTypeForPath(path)
-          : ["note", "screenplay", "table"].includes(fileKindForPath(path) ?? "");
+      const permitted = operation.actor === "job" ? !!rasterImageMediaTypeForPath(path) : supportedDocument(path);
       check(permitted && !from && after?.kind === "file", "denied", "This change requires a different review.");
     }
   }
+}
+
+// Rebuild pins from the review's own files. Another thread can supply
+// a dependency in the shared working view that this Keep cannot publish.
+async function reviewFlows(backend: StagingBackend, review: Review, access?: AgentGrants) {
+  const paths = new Set(review.operations.flatMap((op) => op.changes.map((change) => change.path)).filter(isFlowFile));
+  if (!paths.size) return [];
+  check(access, "denied", "The thread no longer has access.");
+  const view = backend.reviewView(review.set);
+  const kept = backend.kept();
+  const flows = [];
+  for (const path of paths) {
+    const content = view.readText(path);
+    const before = kept.stat(path) ? kept.readText(path) : undefined;
+    const flow = await prepareFlow(view, kept, access, path, content, before);
+    check(
+      !flow.problems.length && flow.content === content,
+      "conflict",
+      "The Flow or its dependencies changed. Review it again.",
+    );
+    flows.push(flow);
+  }
+  return flows;
 }
 
 export async function decideChat(
@@ -89,14 +109,19 @@ export async function decideChat(
     return events.find((event) => event.type === "created")?.agent !== undefined;
   }
   async function decide() {
-    const { backend, authorize } = await openChatSandbox(root, host, id, action === "discard");
+    const { backend, authorize, grants } = await openChatSandbox(root, host, id, action === "discard");
     const review = backend.pendingReview(id);
     check(
       review && review.set.setId === setId && review.version === version,
       "conflict",
       "This thread changed. Review its latest edits.",
     );
-    return backend.decide(review, action, () => validateChanges(review, authorize));
+    if (action === "keep") validateChanges(review, authorize);
+    const flows = action === "keep" ? await reviewFlows(backend, review, grants()) : [];
+    return backend.decide(review, action, (result) => {
+      validateChanges(review, authorize);
+      for (const flow of flows) flow.verify(result, grants());
+    });
   }
   return host.withAgentTurn(id, decide, needsLease);
 }

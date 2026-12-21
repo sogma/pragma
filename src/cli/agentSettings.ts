@@ -43,11 +43,14 @@ export function localAgents(flags?: { claudeCode?: ClaudeCodeHost; codex?: AcpHo
     let attempt: Attempt | undefined;
 
     function status(name: SetupAgent): AgentStatus {
-      if (fixed)
+      if (fixed) {
+        const host = name === "claude" ? flags?.claudeCode : flags?.codex;
         return {
           state: "managed",
+          ...(host && { connection: name === "claude" && !flags?.claudeCode?.subscription ? "api" : "subscription" }),
           detail: "This session uses command-line settings. Open Pragma without agent flags to manage sign-in.",
         };
+      }
       if (attempt && active(attempt) && attempt.agent === name) return { state: "busy" };
       return agents[name].status();
     }

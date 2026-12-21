@@ -22,7 +22,7 @@ export interface McpServersPanelDeps {
   // (openSettingsSubpage in main.ts) — this panel only ever opens
   // "mcp-server".
   openSettingsSubpage: (id: string) => void;
-  // Back from the form to the MCP Servers category, which re-runs its loader.
+  // Back from the form to the Tools & Skills category, which re-runs its loader.
   closeSettingsSubpage: () => void;
   // After every saved change: a server on for Flows lists image models.
   onServersChanged(): void;
@@ -55,14 +55,9 @@ export function labelFromUrl(raw: string): string {
   return name.charAt(0).toUpperCase() + name.slice(1);
 }
 
-// Settings → MCP Servers, over /api/mcp-servers. Like the provider list
-// (providersPanel.ts), a token rests server-side in the credential store and
-// never comes back, only `keySource` (docs/architecture.md's Copilot as an
-// MCP client section).
-//
-// `root` is the whole `#settings-body`: queries span both the list
-// `<section>` and the sibling form subpage.
-export function wireMcpServersPanel(root: HTMLElement, deps: McpServersPanelDeps): () => void {
+// The credential store keeps MCP tokens on the server. Only the source
+// of a saved token comes back to the form.
+export function wireMcpServersPanel(root: HTMLElement, deps: McpServersPanelDeps): () => Promise<void> {
   const note = must<HTMLParagraphElement>("#mcp-storage-note", root);
   const listNote = must<HTMLParagraphElement>("#mcp-list-note", root);
   const list = must<HTMLDivElement>("#mcp-server-list", root);
@@ -420,7 +415,9 @@ export function wireMcpServersPanel(root: HTMLElement, deps: McpServersPanelDeps
           const name = document.createElement("span");
           name.className = "settings-row-name";
           name.textContent = row.label;
-          const uses = [row.flowsAvailable && row.flows ? "Flows" : "", row.copilot ? "Copilot" : ""].filter(Boolean);
+          const uses = [row.flowsAvailable && row.flows ? "Flows" : "", row.copilot ? "Built-in assistant" : ""].filter(
+            Boolean,
+          );
           if (uses.length > 0) {
             const tag = document.createElement("span");
             tag.className = "settings-row-uses";
@@ -475,6 +472,6 @@ export function wireMcpServersPanel(root: HTMLElement, deps: McpServersPanelDeps
 
   return () => {
     listNote.hidden = true;
-    void load();
+    return load();
   };
 }

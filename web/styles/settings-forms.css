@@ -13,7 +13,7 @@
 
 /* A picker over a list that changes, of models or of fonts, keeps one width
    of its own, so picking a longer name never shifts it and the default
-   models' two line up. A fixed list's picker is as wide as its longest. */
+   models line up. A fixed list's picker is as wide as its longest. */
 .settings-wide-picker {
   width: 240px;
 }
@@ -32,8 +32,19 @@
   color: var(--text-muted);
 }
 
-/* Block, since an open row's name and sub line are spans inside a button. */
-.providers-row-name,
+.providers-row-heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.providers-row-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+}
+
 .settings-row-name {
   display: block;
   color: var(--text-primary);
@@ -57,10 +68,12 @@
   user-select: text;
 }
 
-#agents-list .field-row-control {
-  flex-shrink: 1;
-  flex-wrap: wrap;
-  justify-content: flex-end;
+#agent-details {
+  padding: 6px calc(var(--card-inset) - 8px);
+}
+
+[data-settings-subpage="agent"] .btn {
+  flex: none;
 }
 
 #spellcheck-language-list .settings-row-sub {

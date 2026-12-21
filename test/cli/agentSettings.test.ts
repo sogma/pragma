@@ -120,6 +120,25 @@ function fixture() {
 afterEach(() => vi.restoreAllMocks());
 
 describe("local agent setup", () => {
+  it("reports the connection only for agents selected at startup", async () => {
+    isolateConfig();
+    const root = tempSpace();
+    const host = { available: vi.fn(), run: vi.fn() };
+    const status = async (flags: Parameters<typeof localAgents>[0]) => {
+      const setup = localAgents(flags)(root, vi.fn());
+      assert(setup);
+      onTestFinished(setup.close);
+      return (await setup.settings()).agents;
+    };
+    const api = await status({ claudeCode: host });
+    expect(api.claude).toMatchObject({ state: "managed", connection: "api" });
+    expect(api.codex).not.toHaveProperty("connection");
+    const both = await status({ claudeCode: { ...host, subscription: true }, codex: host });
+    expect(both.claude.connection).toBe("subscription");
+    expect(both.codex.connection).toBe("subscription");
+    expect(host.run).not.toHaveBeenCalled();
+  });
+
   it("never launches or prepares an agent on discovery or with another approval", async () => {
     const f = fixture();
     const { agents } = await f.settings();
@@ -323,7 +342,9 @@ describe("local agent setup", () => {
     const stored = await chatStore().read(f.space, chat);
     expect(JSON.stringify(stored)).not.toContain(account);
     f.verify.mockResolvedValue("2".repeat(64));
-    expect((await f.send("claude-subscription")).status).toBe(403);
+    const refused = await f.send("claude-subscription");
+    expect(refused.status).toBe(403);
+    expect(await refused.text()).toContain("Reconnect in Settings → AI Models.");
     expect((await f.settings()).agents.claude.state).toBe("expired");
     await (await f.connect()).finish();
     expect((await f.send("claude-subscription")).status).toBe(409);

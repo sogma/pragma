@@ -57,6 +57,17 @@
   visibility: visible;
 }
 
+.picker-choice:has(> .label-pill) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.picker-choice-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* The menu scrolls inside a capped height, so a list of dozens of models
    or hundreds of fonts never runs it off the window. The search box stays
    above the scroll. */

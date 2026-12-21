@@ -84,7 +84,6 @@ import { createSpaceManager } from "./view/manageSpaces.ts";
 import { wireMenuBar } from "./view/menuBar.ts";
 import { createMetadataProperties } from "./view/metadataProperties.ts";
 import { wireModelPickers } from "./view/modelSelect.ts";
-import { createModelSettings } from "./view/modelSettings.ts";
 import { appletPane } from "./view/panes/appletPane.ts";
 import { canvasPane } from "./view/panes/canvasPane.ts";
 import { classPane } from "./view/panes/classPane.ts";
@@ -206,7 +205,6 @@ async function main(): Promise<void> {
 
   const publishers = createPublishers({ fetch: fetchPublishers });
   const files = createFilesSettings({ alert: (message) => window.alert(message), bindToggle, dialog: () => dialog });
-  const modelSettings = createModelSettings(settingsBody, () => dialog);
 
   // Commands, keybindings, and menus (docs/architecture.md's Module boundaries
   // section): every menu below is a definition the context-menu view
@@ -414,7 +412,9 @@ async function main(): Promise<void> {
   wireZoom({ zoom: settings.zoom, bridge: window.pragmaElectron, commands, keybindings, menus, contextMenu });
 
   const modelLists = createModelLists({ modelConsole });
+  const openConnections = () => settingsView.openConnections();
   const chatPick = wireModelPickers({
+    openConnections,
     settingsModels: must<HTMLElement>('.settings-category[data-settings-category="models"]'),
     chatComposer: must<HTMLFormElement>("#chat-form"),
     settings,
@@ -480,7 +480,6 @@ async function main(): Promise<void> {
     closeSettingsSubpage: () => settingsView.closeSubpage(),
     dialog: () => dialog,
     contextMenu,
-    openModels: () => settingsView.open("models"),
     flushPendingSave,
     refreshAgents: () => spaceChanges.reviews.refresh(),
     refreshModels: () => void modelLists.refresh(),
@@ -506,10 +505,7 @@ async function main(): Promise<void> {
       onShowCategory: {
         files: () => Promise.all([files.refresh(), services.sharing()]).then(() => {}),
         shortcuts: refreshShortcutsPanel,
-        models: () => Promise.all([services.providers(), modelSettings.refresh()]).then(() => {}),
-        agents: services.agents,
-        publishing: services.publishers,
-        "mcp-servers": services.mcpServers,
+        ...services.onShowCategory,
         api: () => refreshApiPanel(),
       },
     },
@@ -676,6 +672,7 @@ async function main(): Promise<void> {
   editorPanes.register(
     flowPane({
       ...dataPaneDeps,
+      reviews: spaceChanges.reviews,
       modelLists,
       saveNow: saveQueue.saveNow,
       documentWritten: (path) => void tabs.reloadPath(path),
@@ -775,10 +772,10 @@ async function main(): Promise<void> {
     onViewChange: spaceChanges.onViewChange,
     chatAgents: spaceChanges.chatAgents,
     agentSetup: spaceChanges.agentSetup,
-    openAgentSettings: () => settingsView.open("agents"),
+    openConnections,
     turns: spaceChanges.turns,
     reviews: spaceChanges.reviews,
-    promptSuggestions: modelSettings.promptSuggestions,
+    promptSuggestions: services.promptSuggestions,
     screen: () => chatScreen(workspace, tabs.activePath, editorArea.focusedSelection()),
     flushPendingSave,
     proposals: editorArea,

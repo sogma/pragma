@@ -47,8 +47,8 @@ const claudeLevels: EffortLevel[] = ["low", "medium", "high", "xhigh"];
 
 const list: ModelList = {
   providers: [
-    { id: "anthropic", label: "Anthropic", vendor: "anthropic" },
-    { id: "lmstudio", label: "LM Studio" },
+    { id: "anthropic", label: "Anthropic", vendor: "anthropic", connection: "api" },
+    { id: "lmstudio", label: "LM Studio", connection: "local" },
     { id: "gemini", label: "Gemini", vendor: "google" },
   ],
   models: [
@@ -190,7 +190,9 @@ describe("wireModelPickers", () => {
     const videoButton = button("#setting-default-video-model");
     const defaultsError = document.querySelector<HTMLElement>("#setting-default-models-error") as HTMLElement;
     const modelLists = createModelLists({ modelConsole: { logEntry: vi.fn() } });
+    const openConnections = vi.fn();
     const chatPick = wireModelPickers({
+      openConnections,
       settingsModels: document.querySelector<HTMLElement>(".settings-category") as HTMLElement,
       chatComposer: document.querySelector<HTMLElement>("#chat-form") as HTMLElement,
       settings,
@@ -211,6 +213,7 @@ describe("wireModelPickers", () => {
       settings,
       opened,
       chatPick,
+      openConnections,
       // Picks `label` in chat's model menu, as a click on the chip opens it.
       pickChat(label: string) {
         chip.click();
@@ -240,7 +243,7 @@ describe("wireModelPickers", () => {
     chatPick.follow("");
     expect(name(chip)).toBe("claude-sonnet-5");
     await modelLists.setDefault("text", "");
-    expect(name(chip)).toBe("No model");
+    expect(name(chip)).toBe("Choose model");
     expect(chip.hasAttribute("data-vendor")).toBe(false);
     expect(chip.hasAttribute("data-tooltip")).toBe(false);
   });
@@ -270,12 +273,70 @@ describe("wireModelPickers", () => {
     expect(opened[0].align).not.toBe("end");
     expect(opened[0].items?.[0]).toMatchObject({ label: "Default", detail: "claude-sonnet-5" });
     expect(opened[0].items?.some((item) => item.label === "None")).toBe(false);
-    expect(opened[0].items?.at(-1)).toMatchObject({ command: "settings.open", arg: "models" });
+    expect(opened[0].items?.at(-1)?.label).toBe("Manage AI Models…");
 
     pickRow(opened[0].items, "claude-opus-5");
     expect(name(chip)).toBe("claude-opus-5");
     expect(chat("").model.get()).toBe("anthropic/claude-opus-5");
     expect(document.activeElement?.id).toBe("chat-input");
+  });
+
+  it("offers account defaults without any configured providers and keeps them out of the global defaults", async () => {
+    vi.mocked(fetchModels).mockResolvedValue({ models: [], providers: [], defaultModel: null, defaultEffort: null });
+    const { chatPick, modelLists, chip, name, defaultButton, opened, openConnections } = wire("", "");
+    const choose = vi.fn();
+    chatPick.follow("", { available: ["claude-subscription", "codex"], choose });
+    await modelLists.refresh();
+    expect(name(chip)).toBe("Choose model");
+    expect(chatPick.needsPick()).toBe(true);
+    chip.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    expect(opened[0].items?.map((row) => row.label)).toEqual(["Claude Code", "Codex", "Manage AI Models…"]);
+    expect(opened[0].search?.filter("ChatGPT").map((row) => row.label)).toEqual(["Codex"]);
+    expect(opened[0].search?.filter("ACP").map((row) => row.label)).toEqual(["Claude Code", "Codex"]);
+    expect(opened[0].search?.filter("Claude account").map((row) => row.label)).toEqual(["Claude Code"]);
+    expect(opened[0].search?.filter("subscription").map((row) => row.label)).toEqual(["Claude Code", "Codex"]);
+    pickRow(opened[0].items, "Claude Code");
+    expect(choose).toHaveBeenCalledWith("claude-subscription");
+    pickRow(opened[0].items, "Manage AI Models…");
+    expect(openConnections).toHaveBeenCalledOnce();
+    defaultButton.click();
+    expect(opened[1].items?.map((row) => row.label)).toEqual(["Manage AI Models…"]);
+    expect(postDefaultModel).not.toHaveBeenCalled();
+    chatPick.follow("", { agent: "claude-subscription", available: ["claude-subscription"], choose });
+    expect(chatPick.needsPick()).toBe(false);
+  });
+
+  it("shows one selection across account and provider choices and leaves the scope model and effort alone", async () => {
+    const { chatPick, modelLists, chip, name, effort, opened } = wire("anthropic/claude-opus-5", "", "high");
+    const available = ["claude-subscription", "codex"] as const;
+    const choose = vi.fn();
+    await modelLists.refresh();
+    expect(effort(chip)?.hidden).toBe(false);
+    chatPick.follow("", { agent: "codex", available, choose });
+    await modelLists.refresh();
+    expect(name(chip)).toBe("Codex");
+    expect(chip.dataset.vendor).toBe("chatgpt");
+    expect(chip.dataset.tooltip).toContain("ChatGPT account");
+    expect(effort(chip)?.hidden).toBe(true);
+    chip.click();
+    expect(opened[0].slider).toBeUndefined();
+    const checked = opened[0].items?.filter((row) => row.checked?.(context, undefined));
+    expect(checked?.map((row) => row.label)).toEqual(["Codex"]);
+    expect(opened[0].search?.filter("acp")).toMatchObject([
+      { label: "Claude Code", pill: "ACP", detail: "Claude account" },
+      { label: "Codex", pill: "ACP", detail: "ChatGPT account" },
+    ]);
+    expect(opened[0].search?.filter("claude").map((row) => row.label)).toEqual([
+      "Claude Code",
+      "Anthropic",
+      "claude-sonnet-5",
+      "claude-opus-5",
+    ]);
+    chatPick.follow("", { available, choose });
+    expect(name(chip)).toBe("claude-opus-5");
+    expect(effort(chip)?.hidden).toBe(false);
+    expect(chat("").model.get()).toBe("anthropic/claude-opus-5");
+    expect(chat("").effort.get()).toBe("high");
   });
 
   it("saves the Settings text default to the server, None included, and chat follows it", async () => {
@@ -290,6 +351,7 @@ describe("wireModelPickers", () => {
     expect(opened[0].empty).toBeUndefined();
     const items = opened[0].items ?? [];
     expect(items.slice(0, 2).map((item) => item.label)).toEqual(["None", "Anthropic"]);
+    expect(items[1].pill).toBe("API");
     expect(items[0].checked?.(context, undefined)).toBe(true);
     expect(items.some((item) => item.detail !== undefined || item.command === "settings.open")).toBe(false);
 
@@ -305,16 +367,18 @@ describe("wireModelPickers", () => {
     pickRow(opened[1].items, "None");
     await vi.waitFor(() => expect(name(defaultButton)).toBe("None"));
     expect(postDefaultModel).toHaveBeenLastCalledWith("");
-    expect(name(chip)).toBe("No model");
+    expect(name(chip)).toBe("Choose model");
   });
 
-  it("says there are no models yet when there is nothing to pick", async () => {
+  it("sends an empty text default to AI Models", async () => {
     vi.mocked(fetchModels).mockResolvedValue({ models: [], providers: [], defaultModel: null, defaultEffort: null });
-    const { defaultButton, modelLists, opened } = wire("", "");
+    const { defaultButton, modelLists, opened, openConnections } = wire("", "");
     await modelLists.refresh();
     defaultButton.click();
-    expect(opened[0].items).toEqual([]);
-    expect(opened[0].empty).toBe("No models yet: add a provider below.");
+    expect(opened[0].items?.[0].description).toBe("Add a provider to choose a text model.");
+    pickRow(opened[0].items, "Manage AI Models…");
+    expect(openConnections).toHaveBeenCalledOnce();
+    expect(postDefaultModel).not.toHaveBeenCalled();
   });
 
   it("names the Settings image default with its mark once the image list, which carries it, arrives", async () => {
@@ -369,8 +433,9 @@ describe("wireModelPickers", () => {
     const { imageButton, modelLists, opened } = wire("", "");
     await modelLists.refresh();
     imageButton.click();
-    expect(opened[0].items).toEqual([]);
-    expect(opened[0].empty).toBe("No image models yet: add a provider below, or an MCP server that makes images.");
+    expect(opened[0].items?.[0].description).toBe(
+      "Add an image provider here or connect an image server in Tools & Skills.",
+    );
   });
 
   it("saves a video default picked from its menu, and says there are none yet when there is nothing to pick", async () => {
@@ -385,7 +450,9 @@ describe("wireModelPickers", () => {
     vi.mocked(fetchVideoModels).mockResolvedValue({ models: [], providers: [], defaultModel: null, failures: [] });
     await modelLists.refresh();
     videoButton.click();
-    expect(opened[1].empty).toBe("No video models yet: add an MCP server that makes videos.");
+    expect(opened[1].items?.[0].description).toBe(
+      "Add a video provider here or connect a video server in Tools & Skills.",
+    );
   });
 
   // A default no provider lists any more can still be cleared, with no
@@ -400,7 +467,11 @@ describe("wireModelPickers", () => {
     const { imageButton, modelLists, opened } = wire("", "");
     await modelLists.refresh();
     imageButton.click();
-    expect(opened[0].items?.map((item) => item.label)).toEqual(["None", "gone/old (not configured)"]);
+    expect(opened[0].items?.map((item) => item.label)).toEqual([
+      "None",
+      "gone/old (not configured)",
+      "Manage AI Models…",
+    ]);
   });
 
   it("names the effort after the model, only once it isn't the default, at the level a turn would send", async () => {
@@ -568,9 +639,7 @@ describe("wireModelPickers", () => {
     // Generate goes on, and the server says what to set up.
     expect(pick.needsPick()).toBe(false);
     pick.button.click();
-    expect(opened[0].empty).toBe(
-      "No image models yet: add a provider in Settings, or an MCP server that makes images.",
-    );
+    expect(opened[0].empty).toBe("Add a provider in AI Models or connect an image server in Tools & Skills.");
   });
 
   it("names the copilot's mode on its chip, offers each with what it does, and sends the pick", async () => {
@@ -601,12 +670,24 @@ describe("wireModelPickers", () => {
     expect(document.activeElement?.id).toBe("chat-input");
   });
 
-  it.each(["claude-code", "claude-subscription", "codex"])(
+  it("explains the review step for built-in sandbox edits", () => {
+    const { opened, chatPick } = wire("", "", "", "viewing");
+    let enabled = false;
+    chatPick.follow("", { sandbox: () => enabled, available: [], choose: vi.fn() });
+    enabled = true;
+    document.querySelector<HTMLButtonElement>("#chat-mode-button")?.click();
+    const items = opened[0].items ?? [];
+    expect(items[0].description).toContain("without making changes");
+    expect(items[1].description).toContain("review");
+    expect(items[2].description).toContain("review");
+  });
+
+  it.each(["claude-code", "claude-subscription", "codex"] as const)(
     "distinguishes viewing from the two modes that stage changes for %s",
     (agent) => {
       const { opened, chatPick } = wire("", "", "", "viewing");
       const composer = document.querySelector<HTMLFormElement>("#chat-form") as HTMLFormElement;
-      composer.dataset.chatAgent = agent;
+      chatPick.follow("", { agent, available: [agent], choose: vi.fn() });
       composer.querySelector<HTMLButtonElement>("#chat-mode-button")?.click();
       expect(chatPick.mode()).toBe("viewing");
       const items = opened[0].items ?? [];

@@ -10,7 +10,7 @@ export const chat = "a".repeat(32);
 export const file = "Draft.md";
 
 export function expectedPragmaTools(writable: boolean) {
-  const tools = ["list_space_files", "read_space_file", "search_space_passages"];
+  const tools = ["list_space_files", "read_space_file", "search_space_passages", "read_pragma_spec"];
   if (writable) tools.push("propose_create_document", "propose_edit_file");
   return tools.map((key) => `mcp__pragma__${key}`).sort();
 }

@@ -298,10 +298,12 @@
                   <span class="model-picker-effort" hidden></span>
                   <span class="picker-chevron" aria-hidden="true"></span>
                 </button>
-                <span id="chat-mode-scope" class="caption">Pragma tools</span>
                 <button id="chat-mode-button" type="button" class="flat-button chat-mode-chip" aria-haspopup="true" aria-expanded="false">
                   <span class="chat-mode-icon" aria-hidden="true"></span>
-                  <span id="chat-mode-name" class="chat-mode-name">Suggesting</span>
+                  <span class="chat-mode-label">
+                    <span id="chat-mode-scope" class="caption">Pragma tools</span>
+                    <span id="chat-mode-name" class="chat-mode-name">Suggesting</span>
+                  </span>
                   <span class="picker-chevron" aria-hidden="true"></span>
                 </button>
               </div>
@@ -324,8 +326,7 @@
               <button type="button" class="settings-nav-item" data-settings-category="files">Files</button>
               <button type="button" class="settings-nav-item" data-settings-category="shortcuts">Shortcuts</button>
               <button type="button" class="settings-nav-item" data-settings-category="models">AI Models</button>
-              <button type="button" class="settings-nav-item" data-settings-category="agents">Agents</button>
-              <button type="button" class="settings-nav-item" data-settings-category="mcp-servers">MCP Servers</button>
+              <button type="button" class="settings-nav-item" data-settings-category="tools">Tools &amp; Skills</button>
               <button type="button" class="settings-nav-item" data-settings-category="publishing">Publishing</button>
               <button type="button" class="settings-nav-item" data-settings-category="api">API Access</button>
               <button type="button" class="settings-nav-item" data-settings-category="advanced">Advanced</button>
@@ -703,8 +704,9 @@
                   <div id="shortcuts-list" class="settings-card"></div>
                 </div>
               </section>
-              <section class="settings-category" data-settings-category="models" hidden>
+              <section class="settings-category settings-ai" data-settings-category="models" hidden>
                 <div class="settings-group">
+                  <h3 class="section-label settings-group-title">Default models</h3>
                   <div class="settings-card">
                     <div class="field-row">
                       <div class="field-row-text">
@@ -738,26 +740,29 @@
                       </button>
                     </div>
                   </div>
+                  <p class="settings-group-note">These defaults apply to built-in chat and Flows across all spaces. Choose Claude Code or Codex in the model menu when you start a new thread.</p>
                   <p id="setting-default-models-error" class="inline-error settings-group-note" hidden></p>
                 </div>
                 <div class="settings-group">
-                  <h3 class="section-label settings-group-title">Model Providers</h3>
+                  <h3 id="model-connections" class="section-label settings-group-title" tabindex="-1">AI Models</h3>
                   <div class="settings-card">
+                    <div id="agents-list" class="settings-card-list"></div>
                     <div id="providers-list" class="settings-card-list"></div>
                     <button id="providers-add" type="button" class="list-item settings-add-row">
                       <span class="settings-add-row-icon" aria-hidden="true"></span>
                       Add provider
                     </button>
                   </div>
+                  <p id="agents-list-status" class="settings-group-note" role="status" hidden></p>
                   <p id="providers-storage-note" class="settings-group-note" hidden></p>
                 </div>
                 <div class="settings-group">
-                  <h3 class="section-label settings-group-title">Chat</h3>
+                  <h3 class="section-label settings-group-title">Preferences</h3>
                   <div class="settings-card">
                     <div class="field-row">
                       <div class="field-row-text">
                         <div class="field-row-title">Suggest next prompt</div>
-                        <div id="prompt-suggestions-description" class="field-row-description">After a reply, the copilot can make one extra model request, which may cost money.</div>
+                        <div id="prompt-suggestions-description" class="field-row-description">In built-in chat, suggest a follow-up after each reply. The extra model request may cost more.</div>
                       </div>
                       <button
                         id="setting-prompt-suggestions"
@@ -771,35 +776,10 @@
                         <span class="toggle-knob"></span>
                       </button>
                     </div>
-                  </div>
-                </div>
-                <div class="settings-group">
-                  <h3 class="section-label settings-group-title">Skills</h3>
-                  <div class="settings-card">
-                    <div class="field-row">
-                      <div class="field-row-text">
-                        <div class="field-row-title">Enable user skills</div>
-                        <div class="field-row-description">The copilot can use the skills in ~/.agents/skills/ in every space. Pragma only reads them.</div>
-                      </div>
-                      <button
-                        id="setting-user-skills"
-                        type="button"
-                        class="toggle-switch"
-                        role="switch"
-                        aria-checked="false"
-                        aria-label="Enable user skills"
-                      >
-                        <span class="toggle-knob"></span>
-                      </button>
-                    </div>
-                  </div>
-                </div>
-                <div class="settings-group">
-                  <div class="settings-card">
                     <div class="field-row">
                       <div class="field-row-text">
                         <div class="field-row-title">Log generations</div>
-                        <div class="field-row-description">Keep a 7-day log of model requests and responses, outside your space. This helps the copilot improve your Flows.</div>
+                        <div id="generation-log-description" class="field-row-description">Keep Flow requests and responses for 7 days in all spaces. Pragma stores the logs outside each space.</div>
                       </div>
                       <button
                         id="setting-keep-generation-log"
@@ -808,13 +788,14 @@
                         role="switch"
                         aria-checked="true"
                         aria-label="Log generations"
+                        aria-describedby="generation-log-description"
                       >
                         <span class="toggle-knob"></span>
                       </button>
                     </div>
                     <div class="field-row">
                       <div class="field-row-text">
-                        <div class="field-row-title">Clear log</div>
+                        <div class="field-row-title">Clear generation log</div>
                         <div class="field-row-description">Delete the generation log for this space.</div>
                       </div>
                       <button id="setting-clear-generation-log" type="button" class="btn">Clear</button>
@@ -822,32 +803,10 @@
                   </div>
                 </div>
               </section>
-              <section class="settings-category" data-settings-category="agents" hidden>
-                <p class="settings-intro">External agents run on this computer. Connect only apps you trust, then choose an agent in a new Assistant thread.</p>
+              <section class="settings-category settings-ai" data-settings-category="tools" hidden>
+                <p class="settings-intro">Connect MCP servers to give the built-in assistant and Flows access to external tools across all spaces.</p>
                 <div class="settings-group">
-                  <div class="settings-group-head">
-                    <h3 class="section-label settings-group-title">Agents for this space</h3>
-                    <button id="agents-refresh" type="button" class="btn">Check again</button>
-                  </div>
-                  <div class="settings-card">
-                    <div class="field-row">
-                      <div class="providers-row-lead">
-                        <img src="/images/mark.svg" width="18" height="18" alt="" />
-                        <div class="field-row-text">
-                          <div class="field-row-title">Built-in</div>
-                          <div class="field-row-description">Uses your configured models and providers.</div>
-                        </div>
-                      </div>
-                      <button id="agents-models" type="button" class="btn">AI Models</button>
-                    </div>
-                    <div id="agents-list" class="settings-card-list"></div>
-                  </div>
-                  <p id="agents-status" class="settings-group-note" role="status" hidden></p>
-                </div>
-              </section>
-              <section class="settings-category" data-settings-category="mcp-servers" hidden>
-                <p class="settings-intro">Servers whose tools the copilot and Flows can use.</p>
-                <div class="settings-group">
+                  <h3 class="section-label settings-group-title">MCP servers</h3>
                   <div class="settings-card">
                     <div id="mcp-server-list" class="settings-card-list"></div>
                     <button id="mcp-add-server" type="button" class="list-item settings-add-row">
@@ -857,6 +816,28 @@
                   </div>
                   <p id="mcp-storage-note" class="settings-group-note" hidden></p>
                   <p id="mcp-list-note" class="settings-group-note" hidden></p>
+                </div>
+                <div class="settings-group">
+                  <h3 class="section-label settings-group-title">Skills</h3>
+                  <div class="settings-card">
+                    <div class="field-row">
+                      <div class="field-row-text">
+                        <div class="field-row-title">Enable user skills</div>
+                        <div id="user-skills-description" class="field-row-description">Let the built-in assistant read skills from <code>~/.agents/skills/</code> in all spaces.</div>
+                      </div>
+                      <button
+                        id="setting-user-skills"
+                        type="button"
+                        class="toggle-switch"
+                        role="switch"
+                        aria-checked="false"
+                        aria-label="Enable user skills"
+                        aria-describedby="user-skills-description"
+                      >
+                        <span class="toggle-knob"></span>
+                      </button>
+                    </div>
+                  </div>
                 </div>
               </section>
               <section class="settings-category" data-settings-category="publishing" hidden>
@@ -943,11 +924,11 @@
                   </div>
                 </div>
               </section>
-              <section class="settings-subpage" data-settings-subpage="mcp-server" data-settings-parent="mcp-servers" hidden>
+              <section class="settings-subpage settings-ai" data-settings-subpage="mcp-server" data-settings-parent="tools" hidden>
                 <div class="settings-subpage-head">
-                  <button type="button" class="flat-button section-label settings-subpage-back" aria-label="Back to MCP Servers">
+                  <button type="button" class="flat-button section-label settings-subpage-back" aria-label="Back to Tools &amp; Skills">
                     <span class="settings-subpage-back-icon" aria-hidden="true"></span>
-                    MCP Servers
+                    Tools &amp; Skills
                   </button>
                   <h3 id="mcp-form-title" class="settings-subpage-title">Add MCP server</h3>
                 </div>
@@ -987,8 +968,8 @@
                       </div>
                       <div class="field-row">
                         <div class="field-row-text">
-                          <label for="mcp-form-copilot" class="field-row-title">Enable in Copilot</label>
-                          <div class="field-row-description">Allow the copilot to use these tools.</div>
+                          <label for="mcp-form-copilot" class="field-row-title">Enable in Assistant</label>
+                          <div class="field-row-description">Let the built-in assistant use these tools.</div>
                         </div>
                         <button id="mcp-form-copilot" type="button" class="toggle-switch" role="switch" aria-checked="false">
                           <span class="toggle-knob"></span>
@@ -1092,11 +1073,63 @@
                   </div>
                 </div>
               </section>
-              <section class="settings-subpage" data-settings-subpage="provider" data-settings-parent="models" hidden>
+              <section class="settings-subpage settings-ai" data-settings-subpage="agent" data-settings-parent="models" hidden>
                 <div class="settings-subpage-head">
-                  <button type="button" class="flat-button section-label settings-subpage-back" aria-label="Back to Model Providers">
+                  <button type="button" class="flat-button section-label settings-subpage-back" aria-label="Back to AI Models">
                     <span class="settings-subpage-back-icon" aria-hidden="true"></span>
-                    Model Providers
+                    AI Models
+                  </button>
+                  <h3 id="agent-title" class="settings-subpage-title">AI Models</h3>
+                </div>
+                <div id="agents-status" role="status" hidden></div>
+                <div class="settings-group">
+                  <div class="settings-card">
+                    <div class="field-row">
+                      <div class="field-row-text">
+                        <div class="field-row-title">Installation</div>
+                        <div id="agent-installation" class="field-row-description"></div>
+                      </div>
+                      <button id="agents-refresh" type="button" class="btn">Check again</button>
+                    </div>
+                    <div id="agent-account" class="field-row">
+                      <div class="field-row-text">
+                        <div class="field-row-title">Sign-in and billing</div>
+                        <div id="agent-billing" class="field-row-description"></div>
+                      </div>
+                      <button id="agents-connect" type="button" class="btn primary" hidden></button>
+                    </div>
+                  </div>
+                  <p id="agent-usage" class="settings-group-note"></p>
+                </div>
+                <div class="settings-group" id="agent-permissions">
+                  <h4 class="section-label settings-group-title">Permissions</h4>
+                  <div class="settings-card">
+                    <div class="field-row">
+                      <div class="field-row-text">
+                        <div class="field-row-title">Computer access</div>
+                        <div id="agent-access" class="field-row-description"></div>
+                      </div>
+                    </div>
+                    <div class="field-row">
+                      <div class="field-row-text">
+                        <div id="agents-sandbox" class="field-row-title"></div>
+                        <div id="agent-review" class="field-row-description"></div>
+                      </div>
+                    </div>
+                    <div id="agent-details"></div>
+                  </div>
+                </div>
+                <div class="settings-group">
+                  <div class="settings-card">
+                    <button id="agents-disconnect" type="button" class="list-item settings-danger-row" hidden>Disconnect</button>
+                  </div>
+                </div>
+              </section>
+              <section class="settings-subpage settings-ai" data-settings-subpage="provider" data-settings-parent="models" hidden>
+                <div class="settings-subpage-head">
+                  <button type="button" class="flat-button section-label settings-subpage-back" aria-label="Back to AI Models">
+                    <span class="settings-subpage-back-icon" aria-hidden="true"></span>
+                    AI Models
                   </button>
                   <h3 id="providers-form-title" class="settings-subpage-title">Add provider</h3>
                 </div>

@@ -258,6 +258,22 @@ select.dialog-input {
   user-select: all;
 }
 
+.agent-technical-details > summary {
+  cursor: pointer;
+  padding: 6px 8px;
+  border-radius: var(--control-radius);
+  outline-offset: -2px;
+}
+
+.agent-technical-details > summary:hover {
+  background: var(--bg-hover);
+}
+
+.agent-technical-details > .dialog-details {
+  margin: 6px 8px;
+  font-size: var(--control-font-size);
+}
+
 .agent-device-code {
   text-align: center;
   letter-spacing: 0.12em;

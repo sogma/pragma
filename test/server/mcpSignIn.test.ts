@@ -140,7 +140,7 @@ describe("MCP sign-in", () => {
 
     const refused = signIns.accessToken(target);
     await expect(refused).rejects.toBeInstanceOf(SignInRequiredError);
-    await expect(refused).rejects.toThrow("Sign in to Stand-in again in Settings → MCP Servers");
+    await expect(refused).rejects.toThrow("Sign in to Stand-in again in Settings → Tools & Skills");
     expect(await signIns.status(target)).toEqual({ state: "signed-out", message: "The sign-in expired." });
     expect(await signIns.accessToken(target)).toBeUndefined();
   });

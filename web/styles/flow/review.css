@@ -10,6 +10,10 @@
   display: none;
 }
 
+.editor-toolbar-box:has(.editor-flow-toolbar[hidden]) {
+  display: none;
+}
+
 /* Above the card, out of its layout: a mark inside it would move the pins
    from where the canvas measured them. */
 .flow-review-tags {

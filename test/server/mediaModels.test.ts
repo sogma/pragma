@@ -161,8 +161,8 @@ describe("listImageModels", () => {
       ],
       // A provider with no image models heads nothing here.
       providers: [
-        { id: "openai", label: "OpenAI", vendor: "openai" },
-        { id: "gemini", label: "Gemini", vendor: "google" },
+        { id: "openai", label: "OpenAI", vendor: "openai", connection: "api" },
+        { id: "gemini", label: "Gemini", vendor: "google", connection: "api" },
       ],
       failures: [],
     });
@@ -209,6 +209,11 @@ describe("resolveVideoModel", () => {
 describe("listVideoModels", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it("leaves a server's upstream model connection unspecified", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("Offline")));
+    expect((await listVideoModels(config())).providers).toEqual([{ id: "higgsfield", label: "Higgsfield" }]);
   });
 
   it("lists no provider that lists no video models, or whose kind makes none", async () => {
@@ -265,7 +270,7 @@ describe("listVideoModels", () => {
         },
         { id: "vercel/maker/gone", label: "maker/gone (Vercel AI Gateway)", provider: "vercel", model: "maker/gone" },
       ],
-      providers: [{ id: "vercel", label: "Vercel AI Gateway" }],
+      providers: [{ id: "vercel", label: "Vercel AI Gateway", connection: "api" }],
       failures: [],
     });
   });

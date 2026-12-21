@@ -1,4 +1,4 @@
-import { CHATGPT_USAGE_URL } from "../../src/protocol/api.ts";
+import { CHATGPT_USAGE_URL, providerConnection } from "../../src/protocol/api.ts";
 import {
   type DiscoverModelsResponse,
   fetchMcpServers,
@@ -19,6 +19,7 @@ import { defaultModels, PROVIDER_PRESETS as PRESETS, PROVIDER_PRESET_IDS } from 
 import { buildOpenRow, countText, el, must, replaceRows } from "../lib/dom.ts";
 import { markExternalLink, openExternalLink } from "../lib/externalLinks.ts";
 import { type PickerChoice, wireChoicePicker } from "../lib/picker.ts";
+import { providerLabel, providerLead } from "../lib/providerLabel.ts";
 import { createSettingsMessage } from "../lib/settingsMessage.ts";
 import { uniqueSlug } from "../lib/slug.ts";
 import type { DialogService } from "../services/dialog.ts";
@@ -29,7 +30,7 @@ export interface ProvidersPanelDeps {
   // (openSettingsSubpage in main.ts) — this panel only ever opens
   // "provider".
   openSettingsSubpage: (id: string) => void;
-  // Back to the AI Models category, whose show hook reloads the list.
+  // Back to AI Models, which reloads the list.
   closeSettingsSubpage: () => void;
   // Called after every save/delete that could change which models are
   // available, so the model pickers stay current.
@@ -43,26 +44,21 @@ export interface ProvidersPanelDeps {
 
 // The Provider picker's choices, by the preset id each saves as.
 const PRESET_CHOICES: PickerChoice[] = [
-  { value: "chatgpt", label: "ChatGPT plan" },
-  { value: "openai", label: "OpenAI" },
-  { value: "anthropic", label: "Anthropic" },
-  { value: "gemini", label: "Gemini" },
-  { value: "lmstudio", label: "LM Studio (local)" },
-  { value: "ollama", label: "Ollama (local)" },
-  { value: "openrouter", label: "OpenRouter" },
-  { value: "vercel", label: "Vercel AI Gateway" },
-  { value: "custom", label: "Custom" },
-];
+  "chatgpt",
+  "openai",
+  "anthropic",
+  "gemini",
+  "lmstudio",
+  "ollama",
+  "openrouter",
+  "vercel",
+  "custom",
+].map((value) => {
+  if (value === "custom") return { value, label: "Custom" };
+  const preset = PRESETS[value];
+  return { value, ...providerLabel(preset.label, providerConnection(preset)) };
+});
 
-// Settings → AI Models' provider list, shown on every target (start, dev,
-// Electron), over /api/providers. The key is stored server-side in the
-// credential store (a plain file or the OS keychain); this UI never
-// receives a key back, only `keySource` (docs/architecture.md's Model
-// providers and configuration section).
-//
-// `root` is the whole `#settings-body`: queries span the list `<section>` and
-// the sibling provider-form subpage. The returned refresh runs on every show
-// of the category, so the list reflects saves.
 // What a Set that worked says over the model lists: how many models the
 // provider offers, and that the selected ones are what model menus list.
 function setConfirmation(label: string, found: DiscoverModelsResponse, keyed: boolean, selected: number): string {
@@ -78,6 +74,22 @@ function setConfirmation(label: string, found: DiscoverModelsResponse, keyed: bo
   return selected > 0
     ? `${lead}. ${label} offers ${offered}, and Pragma lists the selected ones wherever you choose a model.`
     : `${lead}. ${label} offers ${offered}: select the ones Pragma should list wherever you choose a model.`;
+}
+
+// The list shows how a provider connects. Personal account details stay
+// in the form and API keys stay on the server.
+function connectionStatus(row: ProviderRow): string | undefined {
+  if (row.signIn) {
+    if (row.signIn.state === "pending") return "Signing in…";
+    if (row.signIn.state === "signed-out") return "Not signed in";
+    return row.signIn.planUsage ? "Connected" : "Plan access needed";
+  }
+  if (row.keySource === "unreadable") return "API key unavailable";
+  if (row.keySource === "stored") return "Key saved";
+  if (row.keySource === "env") return "Key from environment";
+  const preset = PRESETS[row.id];
+  if (row.baseURL && preset?.baseURL !== row.baseURL) return "Custom endpoint";
+  if (!preset?.keyless) return "API key needed";
 }
 
 export function wireProvidersPanel(root: HTMLElement, deps: ProvidersPanelDeps): () => Promise<void> {
@@ -626,10 +638,8 @@ export function wireProvidersPanel(root: HTMLElement, deps: ProvidersPanelDeps):
   }
 
   async function load(): Promise<void> {
-    // Runs on every show of the AI Models category (including Back out of the
-    // provider subpage), so the list always reflects the latest saves.
-    // Nothing in the form is unsaved — Set and each pill persist as you
-    // go.
+    // Set and each model choice persist immediately, so returning from the
+    // form can reload the list without losing an edit.
     try {
       const [data, servers] = await Promise.all([fetchProviders(), fetchMcpServers().catch(() => undefined)]);
       knownProviderIds = data.providers.map((p) => p.id);
@@ -644,30 +654,16 @@ export function wireProvidersPanel(root: HTMLElement, deps: ProvidersPanelDeps):
       replaceRows(
         list,
         data.providers.map((row) => {
-          const lead = document.createElement("span");
-          lead.className = "providers-row-lead";
-          const mark = document.createElement("span");
-          mark.className = "provider-mark";
-          mark.dataset.vendor = row.vendor ?? "";
-          mark.setAttribute("aria-hidden", "true");
-          const meta = document.createElement("span");
-          meta.className = "providers-row-meta";
-          const name = document.createElement("span");
-          name.className = "providers-row-name";
-          name.textContent = row.label;
-          const sub = document.createElement("span");
-          sub.className = "providers-row-sub";
-          // What the provider contributes, and nothing of its connection:
-          // the key's state and the endpoint are its subpage's to show.
           const count = (n: number, noun: string): string[] => (n ? [countText(n, noun)] : []);
           const offered = [
             ...count(row.textModels.length, "text model"),
             ...count(row.imageModels.length, "image model"),
             ...count(row.videoModels.length, "video model"),
           ];
-          sub.textContent = offered.join(" · ") || "no models";
-          meta.append(name, sub);
-          lead.append(mark, meta);
+          const status = connectionStatus(row);
+          const summary = offered.join(" · ") || (status ? "no models" : "No models");
+          const sub = el("span", "providers-row-sub", status ? `${status} · ${summary}` : summary);
+          const lead = providerLead(row.label, row.vendor, providerConnection(row), sub);
           return buildOpenRow(row.id, [lead], () => openForm(row));
         }),
       );

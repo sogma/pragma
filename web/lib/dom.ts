@@ -36,6 +36,10 @@ export function el<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
+export function labelPill(text: string) {
+  return el("span", "pill label-pill", text);
+}
+
 /** The nearest ancestor that scrolls. */
 export function scrollParent(from: HTMLElement): HTMLElement | undefined {
   for (let up = from.parentElement; up; up = up.parentElement) {

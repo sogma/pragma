@@ -29,10 +29,9 @@ import { connectMcpServer, isUnauthorized, mcpServerSignIn } from "../mcpTools.t
 import { offersFlows } from "../mediaModels.ts";
 import type { RouteContext } from "./shared.ts";
 
-// Settings → MCP Servers' list. Same shape as the provider routes:
-// never a token value back, only whether one is stored. The token and a
-// sign-in rest in the credential store, apart. Starting a sign-in needs the
-// host to be the user's own machine (RouteContext.ownMachine).
+// The MCP server list in Settings → Tools & Skills shows whether a token
+// is stored and never returns the token itself. The credential store keeps
+// tokens and sign-ins separate. Only a local host can start a sign-in.
 export function mountMcpServerRoutes(app: Hono, { ownMachine }: RouteContext): void {
   // The raw entry, not the resolved one: resolving validates every entry, and
   // one broken entry must not stop another from signing out or being deleted.

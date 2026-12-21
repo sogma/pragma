@@ -357,3 +357,38 @@
   background: var(--color-danger-fill);
   color: var(--text-on-danger);
 }
+
+.settings-ai {
+  container: ai-settings / inline-size;
+}
+
+#model-connections {
+  scroll-margin-top: 16px;
+}
+
+@container ai-settings (width < 400px) {
+  .field-row:has(> .settings-wide-picker),
+  [data-settings-subpage="agent"] .field-row,
+  .settings-list-row,
+  .settings-field {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .settings-wide-picker {
+    max-width: 100%;
+  }
+
+  .settings-field > label,
+  .settings-sign-in-account {
+    flex-basis: 100%;
+  }
+
+  .settings-subpage-head {
+    grid-template-columns: 100%;
+  }
+
+  .settings-subpage-title {
+    text-align: start;
+  }
+}

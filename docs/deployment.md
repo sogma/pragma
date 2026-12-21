@@ -131,7 +131,7 @@ Or **leave a provider's key blank** and export `ANTHROPIC_API_KEY` / `OPENAI_API
 
 ### MCP servers
 
-The copilot's MCP servers (Settings → MCP Servers, `architecture.md`'s Copilot as an MCP client section) are HTTP endpoints, as on every target.
+The copilot's MCP servers (Settings → Tools & Skills, `architecture.md`'s Copilot as an MCP client section) are HTTP endpoints, as on every target.
 
 ### Publishing
 

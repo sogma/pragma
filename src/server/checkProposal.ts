@@ -83,6 +83,13 @@ interface Lookup {
   needs: Set<string>;
 }
 
+// A restricted view resolves every dependency itself. A miss must never
+// fall through to a physical file or an Applet's executable imports.
+export interface FlowReferences {
+  at(address: string, access: Access): "folder" | { text: string } | undefined;
+}
+type FlowLookup = Lookup | FlowReferences;
+
 /** `before` is the file a proposal replaces, when it replaces one. An edit
  * answers only for the problems it adds: what the file already had is the
  * user's to fix, and no reason to refuse the change they asked for. */
@@ -125,8 +132,12 @@ async function checkKind(lookup: Lookup, relativePath: string, content: string, 
 // A Flow is written as its editor writes one, filled in or not: a model's own
 // layout would show an edit of one setting as a rewrite of the whole graph,
 // and the editor's next save would rewrite it again.
-async function checkFlow(lookup: Lookup, relativePath: string, content: string): Promise<Checked> {
-  const file = parseFlowFile(content);
+async function checkFlow(
+  lookup: FlowLookup,
+  relativePath: string,
+  content: string,
+  file = parseFlowFile(content),
+): Promise<Checked> {
   if (!file) {
     return {
       content,
@@ -139,7 +150,8 @@ async function checkFlow(lookup: Lookup, relativePath: string, content: string):
   const graph = structuredClone(file.graph);
   const problems: string[] = [];
   for (const node of graph.nodes) {
-    if (node.type === APPLET_NODE_TYPE) problems.push(...(await fillAppletNode(lookup, flowDir, node)));
+    if (node.type === APPLET_NODE_TYPE && "spaceRoot" in lookup)
+      problems.push(...(await fillAppletNode(lookup, flowDir, node)));
     if (node.type === MAKE_OBJECT_NODE_TYPE) problems.push(...(await fillMakeObjectNode(lookup, flowDir, node)));
     if (Object.hasOwn(WRITES_TO, node.type)) problems.push(...(await fillRowWriter(lookup, flowDir, node, graph)));
     fillSlots(node, graph);
@@ -156,6 +168,37 @@ async function checkFlow(lookup: Lookup, relativePath: string, content: string):
     content: serializeFlowFile({ version, name, metadata, graph }),
     problems: [...said(problems), ...found],
   };
+}
+
+export async function checkFlowInView(files: FlowReferences, target: string, content: string, before?: string) {
+  const prior = before === undefined ? undefined : parseFlowFile(before);
+  const file = parseFlowFile(content);
+  const refuse = (reason: string) => ({ content, problems: [reason] });
+  if (file?.version !== "1.0" || (before !== undefined && prior?.version !== file.version))
+    return refuse("Expected a readable version 1.0 Flow.");
+  if (
+    prior &&
+    (prior.name !== file.name || JSON.stringify(prior.metadata ?? []) !== JSON.stringify(file.metadata ?? []))
+  )
+    return refuse("Preserve the Flow's name and metadata.");
+  const graph = parse(content).querySelector('script[data-role="graph"]')?.textContent;
+  if (!graph?.trim()) return refuse("Include the complete Flow graph.");
+  const raw = JSON.parse(graph);
+  if (
+    !Array.isArray(raw?.nodes) ||
+    !Array.isArray(raw?.edges) ||
+    raw.nodes.length !== file.graph.nodes.length ||
+    raw.edges.length !== file.graph.edges.length
+  )
+    return refuse("Include every node and wire with its required fields.");
+  for (const node of file.graph.nodes) {
+    if (node.type !== APPLET_NODE_TYPE) continue;
+    const source = prior?.graph.nodes.find((item) => item.type === node.type && item.id === node.id);
+    if (!source || JSON.stringify(source.config) !== JSON.stringify(node.config))
+      return refuse("Add or reconfigure Applets in the Flow editor.");
+  }
+  const checked = await checkFlow(files, target, content, file);
+  return { content: checked.content, problems: lines(checked.problems) };
 }
 
 interface FoundEntry extends ResolvedRootedPath {
@@ -249,7 +292,7 @@ async function fillAppletNode(lookup: Lookup, flowDir: string, node: FlowNodeIns
 }
 
 // A Make Object node's columns, from its Table as it is.
-async function fillMakeObjectNode(lookup: Lookup, flowDir: string, node: FlowNodeInstance): Promise<string[]> {
+async function fillMakeObjectNode(lookup: FlowLookup, flowDir: string, node: FlowNodeInstance): Promise<string[]> {
   const name = nodeName(node, FLOW_NODE_REGISTRY[MAKE_OBJECT_NODE_TYPE]);
   const { tablePath } = columnPinsConfig(node.config);
   if (!tablePath) return [`${name}: it names no Table; "tablePath" is the Table whose columns it takes.`];
@@ -266,7 +309,7 @@ const WRITES_TO: Record<string, string> = { [ADD_ROW_NODE_TYPE]: "adds to", [UPD
 // one dragged in or one a wire names. The one dragged in gives its column
 // pins.
 async function fillRowWriter(
-  lookup: Lookup,
+  lookup: FlowLookup,
   flowDir: string,
   node: FlowNodeInstance,
   graph: FlowGraph,
@@ -288,14 +331,33 @@ async function fillRowWriter(
   return [];
 }
 
-async function readTable(lookup: Lookup, flowDir: string, tablePath: string, use: Access): Promise<TableFile | string> {
-  const found = await findEntry(lookup, flowDir, tablePath, use);
+async function flowEntry(lookup: FlowLookup, flowDir: string, declared: string, access: Access, folderOnly = false) {
+  if ("spaceRoot" in lookup) return findEntry(lookup, flowDir, declared, access, folderOnly);
+  try {
+    const address = formatRootedPath(resolveDeclaredPath(flowDir, declared));
+    const entry = lookup.at(folderOnly ? dirnameOf(address) : address, access);
+    if (entry === "folder") return { isDirectory: true, filePath: address, text: "" };
+    if (!folderOnly && entry) return { isDirectory: false, filePath: address, text: entry.text };
+  } catch {
+    // Invalid and inaccessible references disclose the same information.
+  }
+  return `"${declared}" is unavailable in this thread.`;
+}
+
+async function readTable(
+  lookup: FlowLookup,
+  flowDir: string,
+  tablePath: string,
+  use: Access,
+): Promise<TableFile | string> {
+  const found = await flowEntry(lookup, flowDir, tablePath, use);
   if (typeof found === "string") return found;
-  const table =
-    !found.isDirectory && isTableFile(found.filePath)
-      ? parseTableFile(found.text ?? (await contentFiles.readText(found.filePath)))
-      : undefined;
-  return table ?? `"${tablePath}" isn't a Table Pragma can read.`;
+  if (!found.isDirectory && isTableFile(found.filePath)) {
+    const text = "rooted" in found ? (found.text ?? (await contentFiles.readText(found.filePath))) : found.text;
+    const table = parseTableFile(text);
+    if (table) return table;
+  }
+  return `"${tablePath}" isn't a Table Pragma can read.`;
 }
 
 function fillSlots(node: FlowNodeInstance, graph: FlowGraph): void {
@@ -307,7 +369,7 @@ function fillSlots(node: FlowNodeInstance, graph: FlowGraph): void {
 
 // A path a node's capability names has to lead somewhere when it first runs.
 // A file a node writes may be new, but not the folder it goes in.
-async function pathProblems(lookup: Lookup, flowDir: string, graph: FlowGraph): Promise<string[]> {
+async function pathProblems(lookup: FlowLookup, flowDir: string, graph: FlowGraph): Promise<string[]> {
   const problems: string[] = [];
   for (const node of graph.nodes) {
     const definition = FLOW_NODE_REGISTRY[node.type];
@@ -317,7 +379,7 @@ async function pathProblems(lookup: Lookup, flowDir: string, graph: FlowGraph): 
       if (!("path" in capability)) continue;
       const generates = capability.type === "generateImage" || capability.type === "generateVideo";
       const writes = capability.type === "writeDocument" || generates;
-      const found = await findEntry(
+      const found = await flowEntry(
         lookup,
         flowDir,
         capability.path,

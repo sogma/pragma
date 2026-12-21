@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { linkSync, mkdirSync, renameSync, rmdirSync, type Stats, unlinkSync } from "node:fs";
 import { resolve } from "node:path";
-import { entryNameKey, isHiddenName, isNamed, newEntryNameProblem } from "../../protocol/entryName.ts";
+import { entryNameKey, isNamed, newEntryNameProblem } from "../../protocol/entryName.ts";
 import { basenameOf, dirnameOf } from "../../protocol/rootedPath.ts";
 import { contentFiles, writeExclusiveSync } from "../contentFiles.ts";
 import { type ByteSource, byteHash, byteSize, type FileBytes, visitBytes } from "./byteSource.ts";
@@ -123,8 +123,9 @@ export function scanKept(root: string, stream = false): Map<string, FileBytes | 
     const entries = new Map<string, FileBytes | null>();
     function visit(dir: string, prefix: string) {
       for (const name of contentFiles.namesSync(dir).sort()) {
-        if (isHiddenName(name)) continue;
-        check(!newEntryNameProblem(name), "invalid", "Unsupported kept name");
+        // Omit entries the sandbox can't address. Repairing their names
+        // would let a staged edit target a different file on disk.
+        if (newEntryNameProblem(name)) continue;
         const path = prefix + name;
         const file = contentFiles.path(dir, name);
         const info = inspect(file);
@@ -216,8 +217,8 @@ function validateStep({ before, after }: KeepStep) {
   );
 }
 
-// A late child must block a folder removal before the first visible child
-// has been deleted. Include hidden entries in that check only.
+// A late child or one omitted from the snapshot must block a folder
+// removal before the first visible child has been deleted.
 export function preflightSteps(root: string, steps: readonly KeepStep[]): void {
   onDisk(() => {
     const removed = new Set<string>();

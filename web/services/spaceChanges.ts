@@ -3,6 +3,7 @@
 // another program, another device, an agent. It asks on a short interval
 // while the page is in view, and at once when it comes back, rather than
 // holding a connection open: an ask is one small read, through any proxy.
+import { isFlowFile } from "../../src/protocol/types.ts";
 import { fetchSpaceChanges } from "../core/apiClient.ts";
 import type { ChatAgent } from "../core/chatAgents.ts";
 import * as spaceTree from "../core/spaceTree.ts";
@@ -121,6 +122,9 @@ export function createSpaceChanges(deps: SpaceChangesDeps): SpaceChanges {
         if (!files.has(follower)) continue;
         const revisions = new Map<string, string | null>();
         for (const path of paths) {
+          // The pane holds a pending Flow for review. Opening its executable
+          // graph is refused until the user decides the thread.
+          if (isFlowFile(path) && reviews.owner(path)) continue;
           const revision = versions.files?.[path];
           if (revision !== undefined) revisions.set(path, revision);
         }

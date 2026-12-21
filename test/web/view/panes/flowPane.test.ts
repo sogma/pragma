@@ -2,9 +2,13 @@
 import { describe, expect, it, vi } from "vitest";
 import { serializeFlowFile } from "../../../../src/protocol/flowHtml.ts";
 import type { FlowNodeInstance } from "../../../../src/protocol/types.ts";
-import type { FlowFileResponse, Tab } from "../../../../web/core/apiClient.ts";
+import { ApiError, type FlowFileResponse, type Tab } from "../../../../web/core/apiClient.ts";
 import type { FlowViewDeps } from "../../../../web/flow/xyflowAdapter.ts";
+import { createChatReviews } from "../../../../web/services/chatReviews.ts";
 import { createDialogService } from "../../../../web/services/dialog.ts";
+import { createOutsideEdits } from "../../../../web/services/outsideEdits.ts";
+import { createSaveQueue } from "../../../../web/services/saveQueue.ts";
+import { createSpaceChanges } from "../../../../web/services/spaceChanges.ts";
 import { MEDIA_MENU } from "../../../../web/services/videoMenu.ts";
 import { createFlowPane } from "../../../../web/view/panes/flowPane.ts";
 import { emptyModelLists } from "../../support/emptyModelLists.ts";
@@ -75,6 +79,7 @@ function file(overrides: Partial<FlowFileResponse> = {}): FlowFileResponse {
 function setup(reportProblems = vi.fn(), hooks: Record<string, unknown> = {}) {
   return createFlowPane({
     loadFile: vi.fn(),
+    reviews: createChatReviews(vi.fn()),
     noteRevision: vi.fn(),
     pendingContent: () => undefined,
     reportProblems,
@@ -84,6 +89,7 @@ function setup(reportProblems = vi.fn(), hooks: Record<string, unknown> = {}) {
     contextMenu: { open: vi.fn(), close: vi.fn(), isOpen: () => false },
     dialog: createDialogService(),
     openPath: vi.fn(),
+    onRendered: vi.fn(),
     onViewChange: vi.fn(),
     besideDocument: () => undefined,
     onBesideChange: () => () => {},
@@ -102,6 +108,72 @@ function descriptionField(pane: { properties?: HTMLElement }): HTMLTextAreaEleme
 }
 
 describe("flowPane", () => {
+  it.each(["Keep", "Discard"])("takes a pending graph off the canvas until %s", async (decision) => {
+    const queue = createSaveQueue({ putFile: vi.fn() });
+    const revision = decision === "Keep" ? "rev-2" : "rev-1";
+    const pending = { id: "chat", setId: "set", version: 1, paths: [tab.path], jobs: 0, recoveries: 0 };
+    let waiting = true;
+    const changes = createSpaceChanges({
+      treeChanges: () => "stable",
+      fetch: async () => ({
+        space: "stable",
+        reviews: waiting ? [pending] : [],
+        files: { [tab.path]: waiting ? "draft" : revision },
+      }),
+    });
+    const loadFile = vi.fn(async () => file({ revision }));
+    const pane = setup(vi.fn(), {
+      reviews: changes.reviews,
+      noteRevision: queue.noteRevision,
+      pendingContent: queue.pendingContent,
+      loadFile,
+    });
+    const reloadPath = vi.fn(async () => pane.setInput(tab, current));
+    const stop = changes.followFiles(
+      createOutsideEdits({ queue, tabs: { openCopies: () => [tab.path], reloadPath, dropGone: vi.fn() } }),
+    );
+    try {
+      await pane.setInput(tab, current, file({ metadata: [DESCRIPTION] }));
+      const graph = pane.element.querySelector<HTMLElement>(".flow-pane");
+      changes.reviews.refresh();
+      await vi.waitFor(() => expect(graph?.inert).toBe(true));
+      expect(pane.toolbar?.hidden).toBe(true);
+      expect(pane.flowView.clear).toHaveBeenCalledOnce();
+      expect(descriptionField(pane)).toBeNull();
+      expect(pane.element.querySelector(".flow-locked-notice")?.textContent).toContain("Keep or discard");
+      await pane.setInput(tab, current, file({ revision: "stale" }));
+      changes.reviews.refresh();
+      await Promise.resolve();
+      expect(loadFile).not.toHaveBeenCalled();
+      expect(reloadPath).not.toHaveBeenCalled();
+      expect(canvas.render).toHaveBeenCalledOnce();
+      waiting = false;
+      changes.reviews.refresh();
+      await vi.waitFor(() => expect(graph?.inert).toBe(false));
+      expect(pane.toolbar?.hidden).toBe(false);
+      expect(reloadPath).toHaveBeenCalledExactlyOnceWith(tab.path);
+      expect(canvas.render).toHaveBeenLastCalledWith(file({ revision }), expect.anything());
+      expect(queue.settledRevision(tab.path)).toBe(revision);
+    } finally {
+      stop();
+      pane.dispose();
+    }
+  });
+
+  it("holds a restored Flow refused before the first review poll without adopting a base over queued edits", async () => {
+    const noteRevision = vi.fn();
+    const pane = setup(vi.fn(), {
+      loadFile: vi.fn().mockRejectedValue(new ApiError("Review first", 409)),
+      pendingContent: () => "queued",
+      noteRevision,
+    });
+    await pane.setInput(tab, current);
+    expect(pane.element.querySelector<HTMLElement>(".flow-pane")?.inert).toBe(true);
+    expect(canvas.render).not.toHaveBeenCalled();
+    expect(noteRevision).not.toHaveBeenCalled();
+    pane.dispose();
+  });
+
   it("counts a generation's notes as notices on the Flow that ran it, and logs one with none plainly", async () => {
     const logEntry = vi.fn();
     const notices = { begin: vi.fn(), add: vi.fn() };

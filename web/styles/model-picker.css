@@ -22,6 +22,7 @@
 
 .context-menu.model-menu {
   min-width: 220px;
+  max-width: min(480px, calc(100vw - 8px));
 }
 
 /* A provider heading wears its mark; each model under it keeps the mark's
@@ -36,7 +37,7 @@
   mask-image: var(--provider-mark);
 }
 
-.model-menu button .context-menu-icon {
+.model-menu button:not([data-vendor]) .context-menu-icon {
   visibility: hidden;
 }
 

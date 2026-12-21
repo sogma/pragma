@@ -3,13 +3,21 @@ import { once } from "node:events";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { z } from "zod";
 import { illegalEntryNameReason } from "../../protocol/entryName.ts";
 import { parseRootedPath } from "../../protocol/rootedPath.ts";
+import {
+  loadProtocolSpec,
+  noSuchSection,
+  type ProtocolSpec,
+  specSectionInput,
+  specToolDescription,
+} from "../protocolSpec.ts";
 import { readRequestBody } from "../requestBody.ts";
 import { pragmaVersion } from "../version.ts";
 import { type AgentCommand, type AgentRequest, agentInputs, type CommandResult, workingPassages } from "./agentHost.ts";
 
-type Turn = Pick<AgentRequest, "invoke" | "signal"> & { scope?: string };
+type Turn = Pick<AgentRequest, "invoke" | "signal"> & { scope?: string; prompting?(): boolean };
 const loopback = "127.0.0.1";
 export const PRIVATE_MCP_PORT = 45679;
 const route = "/mcp";
@@ -50,6 +58,7 @@ function answer(result: CommandResult) {
     case "approval":
       return refuse("This action needs user approval.");
     case "refused":
+      if (result.problems?.length) return refuse(result.problems.join("\n"));
       if (result.code === "conflict") return refuse("The document changed. Read it again before editing.");
       if (result.code === "unavailable") return refuse("The requested entry is unavailable.");
       if (result.code === "invalid") return refuse("Check the document format and read the whole file before editing.");
@@ -58,15 +67,36 @@ function answer(result: CommandResult) {
   }
 }
 
-function tools(turn: Turn, writable: boolean, closed: () => boolean) {
+const specInput = z.strictObject({ section: specSectionInput });
+
+// Use the same offers for MCP registration and both adapters' permissions.
+export function privateToolInputs(writable: boolean, hasSpec: boolean) {
+  const { list_space_files, read_space_file, search_space_passages, propose_create_document, propose_edit_file } =
+    agentInputs;
+  return {
+    list_space_files,
+    read_space_file,
+    search_space_passages,
+    ...(hasSpec && { read_pragma_spec: specInput }),
+    ...(writable && { propose_create_document, propose_edit_file }),
+  };
+}
+
+function tools(
+  turn: Turn,
+  inputs: ReturnType<typeof privateToolInputs>,
+  spec: ProtocolSpec | undefined,
+  closed: () => boolean,
+) {
   const mcp = new McpServer({ name: "pragma", version: pragmaVersion });
+  const active = (signal: AbortSignal) =>
+    !closed() && !turn.signal.aborted && !signal.aborted && turn.prompting?.() !== false;
   async function run(command: AgentCommand, signal: AbortSignal) {
-    const active = () => !closed() && !turn.signal.aborted && !signal.aborted;
     const path = command.name === "search_space_passages" ? (command.arguments.folder ?? "") : command.arguments.path;
-    if (!active() || !relative(path)) return refuse("This request is unavailable.");
+    if (!active(signal) || !relative(path)) return refuse("This request is unavailable.");
     try {
       const result = await turn.invoke(command);
-      return active() ? answer(result) : failed();
+      return active(signal) ? answer(result) : failed();
     } catch {
       return failed();
     }
@@ -78,7 +108,7 @@ function tools(turn: Turn, writable: boolean, closed: () => boolean) {
         turn.scope && relative(turn.scope)
           ? `List documents and folders by space-relative path. The thread starts in ${JSON.stringify(turn.scope)}.`
           : 'List documents and folders in a working folder. Pass "" for the root.',
-      inputSchema: agentInputs.list_space_files,
+      inputSchema: inputs.list_space_files,
     },
     (args, { signal }) => run({ name: "list_space_files", arguments: args }, signal),
   );
@@ -86,27 +116,39 @@ function tools(turn: Turn, writable: boolean, closed: () => boolean) {
     "read_space_file",
     {
       description: "Read an entire working document by its exact space-relative path.",
-      inputSchema: agentInputs.read_space_file,
+      inputSchema: inputs.read_space_file,
     },
     (args, { signal }) => run({ name: "read_space_file", arguments: args }, signal),
   );
   mcp.registerTool("search_space_passages", workingPassages, (args, { signal }) =>
     run({ name: "search_space_passages", arguments: args }, signal),
   );
-  if (writable) {
+  if (spec && inputs.read_pragma_spec) {
+    mcp.registerTool(
+      "read_pragma_spec",
+      { description: specToolDescription(spec), inputSchema: inputs.read_pragma_spec },
+      ({ section }, { signal }) => {
+        if (!active(signal)) return refuse("This request is unavailable.");
+        const content = spec.read(section);
+        return content === undefined ? refuse(noSuchSection(spec, section)) : text(content);
+      },
+    );
+  }
+  if (inputs.propose_create_document && inputs.propose_edit_file) {
     mcp.registerTool(
       "propose_create_document",
       {
         description: "Stage a complete new document at an unused space-relative path for thread review.",
-        inputSchema: agentInputs.propose_create_document,
+        inputSchema: inputs.propose_create_document,
       },
       (args, { signal }) => run({ name: "propose_create_document", arguments: args }, signal),
     );
     mcp.registerTool(
       "propose_edit_file",
       {
-        description: "Stage a complete replacement for thread review. Read the whole document in this turn first.",
-        inputSchema: agentInputs.propose_edit_file,
+        description:
+          "Stage a complete replacement for thread review. Read the whole document in this turn first. When editing a Flow (.flow.html), preserve its title, metadata and version. Only the user can Keep or run it.",
+        inputSchema: inputs.propose_edit_file,
       },
       (args, { signal }) => run({ name: "propose_edit_file", arguments: args }, signal),
     );
@@ -133,6 +175,9 @@ function check(req: IncomingMessage, authorization: Buffer, port: number | undef
  * host grants on shutdown so even a call already waiting for a lock stops. */
 export async function openPrivateMcp(request: Turn, writable: boolean, socket?: string) {
   request.signal.throwIfAborted();
+  const spec = await loadProtocolSpec();
+  request.signal.throwIfAborted();
+  const inputs = privateToolInputs(writable, !!spec);
   const value = `Bearer ${randomBytes(32).toString("base64url")}`;
   const authorization = Buffer.from(value);
   let closing: Promise<void> | undefined;
@@ -160,7 +205,7 @@ export async function openPrivateMcp(request: Turn, writable: boolean, socket?: 
       ) {
         return res.writeHead(400).end();
       }
-      const mcp = tools(request, writable, () => !!closing || res.destroyed);
+      const mcp = tools(request, inputs, spec, () => !!closing || res.destroyed);
       const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
       res.once("close", () => {
         void mcp.close();
@@ -191,6 +236,7 @@ export async function openPrivateMcp(request: Turn, writable: boolean, socket?: 
   }
   request.signal.addEventListener("abort", close, { once: true });
   return {
+    inputs,
     server: {
       type: "http" as const,
       name: "pragma",

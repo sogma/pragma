@@ -79,7 +79,7 @@ describe("connectMcpServer with a sign-in", () => {
     await storeSignIn({ stale: false });
 
     await expect(connectMcpServer({ ...server, url: `${server.url}?moved=1` })).rejects.toThrow(
-      "Stand-in needs you to sign in, or a token",
+      "Stand-in needs you to sign in or provide a token in Settings → Tools & Skills.",
     );
     expect(standIn.refreshCount).toBe(0);
   });

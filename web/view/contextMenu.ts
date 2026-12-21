@@ -9,7 +9,7 @@
 import { fetchSpaceInfo, getSystemPath } from "../core/apiClient.ts";
 import { installCopyPath } from "../lib/copyPath.ts";
 import { DisposableStore, listen } from "../lib/disposable.ts";
-import { buildSpinner, el, keyLabel, setEntryIcon } from "../lib/dom.ts";
+import { buildSpinner, el, keyLabel, labelPill, setEntryIcon } from "../lib/dom.ts";
 import { installPathChipMenu } from "../lib/fileChip.ts";
 import { topPlace } from "../lib/flyout.ts";
 import { type OpenPlace, openPlaceOf } from "../lib/openPlace.ts";
@@ -193,6 +193,7 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
       row.classList.add("has-description");
       row.append(text);
     }
+    if (item.pill) row.append(labelPill(item.pill));
     if (item.direction) row.append(el("span", `context-menu-direction is-${item.direction}`));
     if (item.mark !== undefined) {
       const mark = el("span", "context-menu-mark");

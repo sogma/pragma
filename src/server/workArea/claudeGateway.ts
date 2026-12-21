@@ -115,6 +115,7 @@ const toolNames = new Set([
   "mcp__pragma__list_space_files",
   "mcp__pragma__read_space_file",
   "mcp__pragma__search_space_passages",
+  "mcp__pragma__read_pragma_spec",
   "mcp__pragma__propose_edit_file",
   "mcp__pragma__propose_create_document",
 ]);

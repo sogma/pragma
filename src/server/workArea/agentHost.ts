@@ -18,11 +18,14 @@ import { serializeTableFile } from "../../protocol/tableHtml.ts";
 import {
   emptyTable,
   holdsPath,
+  isFlowFile,
   isFountainFile,
   isMarkdownFile,
   isTableFile,
+  mediaTypeForPath,
   unusedRowId,
 } from "../../protocol/types.ts";
+import { checkFlowInView } from "../checkProposal.ts";
 import { createPassageSearch, PASSAGE_DESCRIPTION, passageInput } from "../passageSearch.ts";
 import { type PendingSet, type SpaceFS, WorkAreaError, type WorkAreaFailure, type WorkThread } from "./spaceFS.ts";
 import type { Receipt, StagingBackend } from "./stagingBackend.ts";
@@ -54,7 +57,7 @@ export type CommandResult =
   | { kind: "passages"; data: PassageResults & { folders: string[] } }
   | { kind: "staged"; callId: string; receipt: Receipt }
   | { kind: "approval"; path: string }
-  | { kind: "refused"; code: Exclude<WorkAreaFailure, "approval"> };
+  | { kind: "refused"; code: Exclude<WorkAreaFailure, "approval">; problems?: string[] };
 
 export interface AgentRequest {
   readonly prompt: string;
@@ -110,8 +113,8 @@ function within(folders: readonly string[], path: string): boolean {
   return folders.some((folder) => isWithinAddress(folder, path));
 }
 
-function supportedDocument(path: string) {
-  return isMarkdownFile(path) || isFountainFile(path) || isTableFile(path);
+export function supportedDocument(path: string) {
+  return isMarkdownFile(path) || isFountainFile(path) || isTableFile(path) || isFlowFile(path);
 }
 
 function visibleFile(view: SpaceFS, kept: SpaceFS, target: string, access: AgentGrants) {
@@ -145,6 +148,16 @@ function listedFile(view: SpaceFS, kept: SpaceFS, path: string, access: AgentGra
     return visibleFile(view, kept, path, access);
   } catch (error) {
     if (error instanceof WorkAreaError && error.code === "unavailable") return;
+    throw error;
+  }
+}
+
+export function openedDocument(view: SpaceFS, kept: SpaceFS, target: string, access: AgentGrants) {
+  try {
+    if (address(target) !== target || isLibraryPath(target)) return;
+    return listedFile(view, kept, target, access)?.content;
+  } catch (error) {
+    if (error instanceof WorkAreaError && (error.code === "invalid" || error.code === "unavailable")) return;
     throw error;
   }
 }
@@ -288,6 +301,51 @@ function checkedText(target: string, content: string, before?: string) {
   return isTableFile(target) ? tableContent(content, before) : content;
 }
 
+// Validation can yield before the stage or Keep lock is acquired. Pin the
+// referenced files and permissions, including the Table behind derived pins.
+export async function prepareFlow(
+  view: SpaceFS,
+  kept: SpaceFS,
+  access: AgentGrants,
+  target: string,
+  content: string,
+  before?: string,
+) {
+  const dependencies = new Map<string, { revision?: string; write: boolean }>();
+  const checked = await checkFlowInView(
+    {
+      at(path, use) {
+        if (isLibraryPath(path) || !within(access.read, path) || isCopilotRulesFile(path)) return;
+        const write = use === "write" || !!dependencies.get(path)?.write;
+        if (write && !within(access.edit ?? [], path)) return;
+        const entry = view.stat(path);
+        if (!entry || entry.sources?.length) return;
+        const revision = entry.kind === "file" ? entry.revision : undefined;
+        dependencies.set(path, { revision, write });
+        if (entry.kind === "directory") return "folder";
+        if (mediaTypeForPath(path)) return { text: "" };
+        return { text: visibleFile(view, kept, path, access).content };
+      },
+    },
+    target,
+    content,
+    before,
+  );
+  return {
+    ...checked,
+    needs: [...dependencies].filter(([, entry]) => entry.revision).map(([path]) => path),
+    verify(current: SpaceFS, grants?: AgentGrants) {
+      for (const [path, { revision, write }] of dependencies) {
+        if (!grants || !within(grants.read, path) || (write && !within(grants.edit ?? [], path)))
+          throw new WorkAreaError("denied", "Access to a Flow dependency changed.");
+        const entry = current.stat(path);
+        if (!entry || entry.sources?.length || (revision ? entry.revision !== revision : entry.kind !== "directory"))
+          throw new WorkAreaError("conflict", "A Flow dependency changed. Review the Flow again.");
+      }
+    },
+  };
+}
+
 function editorTools(
   backend: StagingBackend & { refresh?(): Promise<void> },
   set: PendingSet,
@@ -349,29 +407,32 @@ function editorTools(
         reads.set(target, file.revision);
         return { kind: "read", path: target, content: file.content };
       }
-      const callId = randomUUID();
-      if (request.name === "propose_create_document") {
-        creation(target);
-        const content = checkedText(target, request.arguments.content);
-        const receipt = await backend.stage(
-          { set, turnId, callId },
-          [{ kind: "create", path: target, content }],
-          () => {
-            creation(target);
-          },
-        );
-        return { kind: "staged", callId, receipt };
+      const file = request.name === "propose_edit_file" ? replacement(target) : undefined;
+      if (file) {
+        const expected = priorReads.get(target);
+        if (expected === undefined) return { kind: "refused", code: "invalid" };
+        if (expected !== file.revision) return { kind: "refused", code: "conflict" };
+      } else creation(target);
+      const input = request.name === "propose_edit_file" ? request.arguments.newContent : request.arguments.content;
+      const text = checkedText(target, input, file?.content);
+      let flow: Awaited<ReturnType<typeof prepareFlow>> | undefined;
+      if (isFlowFile(target)) {
+        const { view, kept, access } = current();
+        flow = await prepareFlow(view, kept, access, target, text, file?.content);
+        if (flow.problems.length) return { kind: "refused", code: "invalid", problems: flow.problems };
       }
-      const file = replacement(target);
-      const expected = priorReads.get(target);
-      if (expected === undefined) return { kind: "refused", code: "invalid" };
-      if (expected !== file.revision) return { kind: "refused", code: "conflict" };
-      const content = checkedText(target, request.arguments.newContent, file.content);
+      const change = { path: target, content: flow?.content ?? text, needs: flow?.needs };
+      const callId = randomUUID();
       const receipt = await backend.stage(
         { set, turnId, callId },
-        [{ kind: "replace", path: target, expected, content }],
+        [file ? { kind: "replace", expected: file.revision, ...change } : { kind: "create", ...change }],
         () => {
-          replacement(target);
+          if (file) replacement(target);
+          else creation(target);
+          if (flow) {
+            const { view, access } = current();
+            flow.verify(view, access);
+          }
         },
       );
       return { kind: "staged", callId, receipt };

@@ -87,12 +87,11 @@
   flex-direction: column;
   gap: 2px;
   padding: 12px;
+  overflow-y: auto;
   border-inline-end: 1px solid var(--border-muted);
   background: var(--bg-secondary);
 }
 
-/* An active item turns bold, so a label that fits at regular weight can
-   wrap once selected. */
 .settings-nav-item {
   padding: 6px 10px;
   white-space: nowrap;

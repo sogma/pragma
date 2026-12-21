@@ -45,6 +45,7 @@ export interface SettingsPanel {
    * missing-API-key message) names one. Kept in memory only, so a reload
    * starts at "general", the nav's default-active item. */
   open(category?: string): void;
+  openConnections(): void;
   close(): void;
   openSubpage(id: string): void;
   closeSubpage(): void;
@@ -176,8 +177,18 @@ export function createSettingsPanel(elements: SettingsPanelElements, deps: Setti
         elements.panel.hidden = true;
         elements.railButton.classList.remove("active");
       });
+    } else if (category !== activeCategory) {
+      nav.item(category)?.focus();
     }
     return show(category);
+  }
+
+  function openConnections(): void {
+    if (!handle || activeCategory !== "models" || activeSubpage) void open("models");
+    const heading = must<HTMLElement>("#model-connections", elements.panel);
+    heading.focus({ preventScroll: true });
+    heading.scrollIntoView({ block: "start" });
+    flash(heading);
   }
 
   // A need's place: its page, then the row that meets it opened as a click
@@ -208,5 +219,5 @@ export function createSettingsPanel(elements: SettingsPanelElements, deps: Setti
   deps.menus.register(COMMAND_PALETTE, [{ command: "settings.open" }]);
   provideSettingLinks((need) => void openSetting(need));
 
-  return { open, close: () => handle?.close(), openSubpage, closeSubpage };
+  return { open, openConnections, close: () => handle?.close(), openSubpage, closeSubpage };
 }

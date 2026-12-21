@@ -46,7 +46,7 @@ export interface SignInTarget {
 
 export class SignInRequiredError extends Error {
   constructor(label: string, reason?: string) {
-    super(`${reason ? `${reason} ` : ""}${signInAgain(label, "MCP Servers")}`);
+    super(`${reason ? `${reason} ` : ""}${signInAgain(label, "Tools & Skills")}`);
     this.name = "SignInRequiredError";
   }
 }

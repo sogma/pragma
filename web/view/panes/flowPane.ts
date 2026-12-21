@@ -6,7 +6,7 @@
 import { spendEntry } from "../../../src/protocol/flowExecutors.ts";
 import { basenameOf } from "../../../src/protocol/rootedPath.ts";
 import type { FlowGraph } from "../../../src/protocol/types.ts";
-import { type FileResponse, type FlowFileResponse, postFlowAppMode, type Tab } from "../../core/apiClient.ts";
+import { ApiError, type FileResponse, type FlowFileResponse, postFlowAppMode, type Tab } from "../../core/apiClient.ts";
 import { readFlowHtml } from "../../core/htmlFiles.ts";
 import { scopeOfTab } from "../../core/tabContext.ts";
 import {
@@ -31,6 +31,7 @@ import { createFlowView, type FlowView, type FlowViewDeps } from "../../flow/xyf
 import { flash } from "../../lib/flash.ts";
 import { bindFrameStats } from "../../lib/frameStats.ts";
 import type { OpenPlace } from "../../lib/openPlace.ts";
+import type { ChatReviews } from "../../services/chatReviews.ts";
 import type { EditorPane, EditorPaneDescriptor } from "../../services/editorPanes.ts";
 import type { FileNotices } from "../../services/fileNotices.ts";
 import type { FormatRegistry } from "../../services/formats.ts";
@@ -68,6 +69,7 @@ export interface FlowPaneDeps
   // What a change from outside the pane did, on the group's status bar.
   announce: (text: string) => void;
   loadFile: (path: string) => Promise<FileResponse>;
+  reviews: Pick<ChatReviews, "owner" | "subscribe">;
   // The base the pane's next save names (see services/saveQueue.ts).
   noteRevision: (path: string, revision: string) => void;
   /** What is queued or held for `path` and not yet on disk. */
@@ -211,6 +213,7 @@ function createResultPreview(host: HTMLElement, deps: ResultPreviewDeps) {
 export function createFlowPane(deps: FlowPaneDeps): FlowPane {
   const {
     loadFile,
+    reviews,
     reportProblems,
     metadataProperties,
     logEntry,
@@ -349,6 +352,39 @@ export function createFlowPane(deps: FlowPaneDeps): FlowPane {
   toolbar.append(proposals.controls, tryOn.element);
   const properties = metadataProperties();
 
+  function clearInput() {
+    shownTab = undefined;
+    results.close(false);
+    flowView.clear();
+    showTryOn(undefined);
+    proposals.shownChanged();
+    properties.clear();
+    jobs.clear();
+  }
+
+  function reviewing(pending: boolean) {
+    elements.pane.inert = pending;
+    elements.canvasToolbar.hidden = pending;
+    elements.hud.hidden = pending;
+    toolbar.hidden = pending;
+  }
+
+  function holdForReview(path: string) {
+    shown = undefined;
+    clearInput();
+    reviewing(true);
+    elements.lockNotice.textContent = "Keep or discard the Assistant’s changes before editing or running this Flow.";
+    elements.lockNotice.hidden = false;
+    deps.onRendered();
+    // No graph is mounted. A distinct revision makes the next settled
+    // poll reopen the kept copy even when Discard leaves its bytes unchanged.
+    if (deps.pendingContent(path) === undefined) deps.noteRevision(path, "pending-review");
+  }
+
+  const stopReviews = reviews.subscribe(() => {
+    if (shownTab && reviews.owner(shownTab.path)) holdForReview(shownTab.path);
+  });
+
   // An edit still queued, or held by a failed save or a conflict, is newer
   // than the disk: opening on the disk's copy and taking its revision would
   // build the next save on it and overwrite that edit. Grants and property
@@ -382,11 +418,23 @@ export function createFlowPane(deps: FlowPaneDeps): FlowPane {
     showProposalLine: proposals.showLine,
     async setInput(tab, ctx, prefetched) {
       if (tab.kind !== "flow") throw new Error(`the flow pane can't show a "${tab.kind}" tab`);
-      const loaded = prefetched ?? (await loadFile(tab.path));
       if (!ctx.isCurrent()) return;
+      if (reviews.owner(tab.path)) return holdForReview(tab.path);
+      let loaded: FileResponse;
+      try {
+        loaded = prefetched ?? (await loadFile(tab.path));
+      } catch (error) {
+        // A restored tab can reach the server before the first review poll.
+        if (!(error instanceof ApiError && error.status === 409)) throw error;
+        if (ctx.isCurrent()) holdForReview(tab.path);
+        return;
+      }
+      if (!ctx.isCurrent()) return;
+      if (reviews.owner(tab.path)) return holdForReview(tab.path);
       context = scopeOfTab(tab) ?? "";
       if (loaded.kind !== "flow") throw new Error(`${tab.path} is not a flow`);
       const file = withQueued(loaded);
+      reviewing(false);
       // Before the cards are built, not after: one may save while it's built,
       // and that report would list the last Flow's missing files under this one.
       problems.opened(file.path, file.graph);
@@ -403,15 +451,7 @@ export function createFlowPane(deps: FlowPaneDeps): FlowPane {
         types: { fields: file.propertyTypes, context: file.context, typedIn: file.typedIn },
       });
     },
-    clearInput: () => {
-      shownTab = undefined;
-      results.close(false);
-      flowView.clear();
-      showTryOn(undefined);
-      proposals.shownChanged();
-      properties.clear();
-      jobs.clear();
-    },
+    clearInput,
     defaultView: {
       tooltip: "Saves this position, zoom and App mode into the Flow, for every device and app.",
       differs: () => flowView.defaultViewDiffers(),
@@ -434,6 +474,7 @@ export function createFlowPane(deps: FlowPaneDeps): FlowPane {
     dismissTransient: () => (results.isOpen() ? results.close() : flowView.dismissTransient()),
     selectedFile: () => previewedFile(results.shownPath()),
     dispose() {
+      stopReviews();
       jobs.dispose();
       tryOn.dispose();
       results.dispose();

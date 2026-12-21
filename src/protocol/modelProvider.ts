@@ -22,7 +22,15 @@ import {
   signsIn,
   VENDOR_BASE_URLS,
 } from "../config/loadConfig.ts";
-import { type DiscoverModelsResponse, EFFORT_LEVELS, type EffortLevel, effortFor, isEffortLevel } from "./api.ts";
+import {
+  type DiscoverModelsResponse,
+  EFFORT_LEVELS,
+  type EffortLevel,
+  effortFor,
+  isEffortLevel,
+  type ModelProviderSummary,
+  providerConnection,
+} from "./api.ts";
 import { CHATGPT_RESOURCE, needsSignIn } from "./chatgptAuth.ts";
 import { chatGptPlanFetch, listChatGptModels } from "./chatgptPlan.ts";
 import { type ProviderImageModel, withListedAspectRatios, withOptions } from "./imageGeneration.ts";
@@ -100,6 +108,16 @@ export interface ModelProvider {
  * adds. Every model call passes an instance built here, from a ResolvedProvider.
  */
 export type ProviderLanguageModel = Exclude<LanguageModel, string>;
+
+export function modelProviderSummary(provider: ResolvedProvider): ModelProviderSummary {
+  const vendor = providerVendor(provider);
+  return {
+    id: provider.id,
+    label: provider.label,
+    ...(vendor && { vendor }),
+    connection: providerConnection(provider),
+  };
+}
 
 /** Thrown by a ModelProvider when a completion returns no usable text, its
  * message saying why where that is known. */

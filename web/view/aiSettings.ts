@@ -1,8 +1,3 @@
-// Settings → AI Models: the server's switches on the page, the same for every
-// browser on the host. User skills come from `~/.agents/skills/`, and the
-// Skills section hears that switch through the skills' version, which the
-// setting is part of. The generation log's switch covers every space; its
-// Clear deletes this space's log.
 import {
   fetchChatSettings,
   fetchGenerationLogSettings,
@@ -16,20 +11,13 @@ import { must } from "../lib/dom.ts";
 import { bindToggle } from "../lib/toggleRow.ts";
 import type { DialogService } from "../services/dialog.ts";
 import { createServerSetting } from "../services/serverSetting.ts";
-import type { Setting } from "../services/settings.ts";
-
-export interface ModelSettings {
-  promptSuggestions: Setting<boolean>;
-  /** Reads the settings again, as the page shows. */
-  refresh(): Promise<void>;
-}
 
 const failed = (fallback: string) => (error: unknown) =>
   window.alert(error instanceof Error ? error.message : fallback);
 
-/** Wires the page's switches and its Clear inside `page`. `dialog` asks
- * before Clear: a getter, since the dialog service is made after this page. */
-export function createModelSettings(page: HTMLElement, dialog: () => Pick<DialogService, "confirm">): ModelSettings {
+// The switches apply across spaces. Clearing the generation log affects
+// only the open space.
+export function createAiSettings(root: HTMLElement, dialog: () => Pick<DialogService, "confirm">) {
   const promptSuggestions = createServerSetting({
     initial: true,
     fetch: async () => (await fetchChatSettings()).promptSuggestions,
@@ -50,10 +38,10 @@ export function createModelSettings(page: HTMLElement, dialog: () => Pick<Dialog
     save: postGenerationLogSettings,
     onSaveFailed: failed("Couldn't save the generation log setting"),
   });
-  bindToggle(must<HTMLButtonElement>("#setting-prompt-suggestions", page), promptSuggestions);
-  bindToggle(must<HTMLButtonElement>("#setting-user-skills", page), userSkills);
-  bindToggle(must<HTMLButtonElement>("#setting-keep-generation-log", page), keepGenerationLog);
-  must<HTMLButtonElement>("#setting-clear-generation-log", page).addEventListener("click", async () => {
+  bindToggle(must<HTMLButtonElement>("#setting-prompt-suggestions", root), promptSuggestions);
+  bindToggle(must<HTMLButtonElement>("#setting-user-skills", root), userSkills);
+  bindToggle(must<HTMLButtonElement>("#setting-keep-generation-log", root), keepGenerationLog);
+  must<HTMLButtonElement>("#setting-clear-generation-log", root).addEventListener("click", async () => {
     const confirmed = await dialog().confirm({
       title: "Clear log",
       message: "Everything the generation log keeps for this space is deleted. Your files stay as they are.",
@@ -62,9 +50,5 @@ export function createModelSettings(page: HTMLElement, dialog: () => Pick<Dialog
     });
     if (confirmed) await postClearGenerationLog().catch(failed("Couldn't clear the generation log"));
   });
-  return {
-    promptSuggestions,
-    refresh: () =>
-      Promise.all([promptSuggestions.refresh(), userSkills.refresh(), keepGenerationLog.refresh()]).then(() => {}),
-  };
+  return { promptSuggestions, userSkills, keepGenerationLog };
 }

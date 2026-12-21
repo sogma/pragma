@@ -12,7 +12,7 @@ import { agentAccount, loginAgent } from "./agentLogin.ts";
 import { ensureAgentSdk, installedAgentSdk } from "./agentSdk.ts";
 import { nativeAgent } from "./nativeAgent.ts";
 
-const reconnect = "The agent or account changed. Reconnect in Settings → Agents.";
+const reconnect = "The agent or account changed. Reconnect in Settings → AI Models.";
 const stale = "The agent changed. Check again before connecting.";
 
 interface Trust {

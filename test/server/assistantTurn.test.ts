@@ -1,57 +1,19 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { convertArrayToReadableStream, MockLanguageModelV4 } from "ai/test";
 import { assert, describe, expect, it, vi } from "vitest";
 import { findSpaceId, loadGlobalConfig } from "../../src/config/loadConfig.ts";
 import type { ChatMode } from "../../src/protocol/api.ts";
+import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
 import { parseTableFile } from "../../src/protocol/tableFile.ts";
 import { serializeTableFile } from "../../src/protocol/tableHtml.ts";
-import type { TableFile } from "../../src/protocol/types.ts";
-import { runChatOn } from "../../src/server/chatHandler.ts";
+import type { MetadataEntry, TableFile } from "../../src/protocol/types.ts";
+import { type EditorContext, runChatOn } from "../../src/server/chatHandler.ts";
 import type { AgentGrants } from "../../src/server/workArea/agentHost.ts";
 import { createAssistantTurn } from "../../src/server/workArea/assistantTurn.ts";
 import { openSandboxBackend } from "../../src/server/workArea/sandboxBackend.ts";
 import { isolateConfig, tempSpace } from "../support/isolation.ts";
 
-interface Call {
-  name: string;
-  input: object;
-  before?(): void | Promise<void>;
-}
-
-function script(calls: Call[]) {
-  let step = 0;
-  return new MockLanguageModelV4({
-    async doStream() {
-      const call = calls[step++];
-      const id = `provider-${step}`;
-      await call?.before?.();
-      if (call?.name === "stream failure") {
-        return { stream: convertArrayToReadableStream([{ type: "error", error: new Error("provider failure") }]) };
-      }
-      return {
-        stream: convertArrayToReadableStream([
-          { type: "stream-start", warnings: [] },
-          ...(call
-            ? [{ type: "tool-call" as const, toolCallId: id, toolName: call.name, input: JSON.stringify(call.input) }]
-            : [
-                { type: "text-start" as const, id },
-                { type: "text-delta" as const, id, delta: "Ready for review." },
-                { type: "text-end" as const, id },
-              ]),
-          {
-            type: "finish",
-            finishReason: { unified: call ? "tool-calls" : "stop", raw: undefined },
-            usage: {
-              inputTokens: { total: 1, noCache: 1, cacheRead: undefined, cacheWrite: undefined },
-              outputTokens: { total: 1, text: 1, reasoning: undefined },
-            },
-          },
-        ]),
-      };
-    },
-  });
-}
+import { type AssistantCall, scriptedAssistant } from "../support/scriptedAssistant.ts";
 
 const plan = "Notes/Plan.md";
 const scriptPath = "Notes/Scene.fountain";
@@ -59,6 +21,22 @@ const hidden = "---\nvisibility: private\n---\nsecret contents";
 const read = (path: string) => ({ name: "read_space_file", input: { path } });
 const create = (path: string, content: string) => ({ name: "propose_create_document", input: { path, content } });
 const edit = (path: string, newContent: string) => ({ name: "propose_edit_file", input: { path, newContent } });
+const spec = (section: string) => ({ name: "read_pragma_spec", input: { section } });
+
+function flow(text: string, name = "Scene", metadata?: MetadataEntry[]) {
+  return serializeFlowFile({
+    version: "1.0",
+    name,
+    metadata,
+    graph: {
+      nodes: [
+        { id: "p", type: "prompt", position: { x: 0, y: 0 }, config: { text } },
+        { id: "show", type: "showText", position: { x: 400, y: 0 }, config: {} },
+      ],
+      edges: [{ id: "wire", source: "p", sourcePort: "text", target: "show", targetPort: "text" }],
+    },
+  });
+}
 
 async function fixture(files: Record<string, string> = {}) {
   isolateConfig();
@@ -82,12 +60,16 @@ async function fixture(files: Record<string, string> = {}) {
   const sandbox = createAssistantTurn(backend, thread, controller.signal, () => grants.current);
   const connect = vi.fn(async () => ({ tools: {}, close: async () => undefined }));
   const counted = vi.fn();
-  async function run(calls: Call[], mode: ChatMode = "suggesting", opened = plan) {
-    const model = script(calls);
+  async function run(
+    calls: AssistantCall[],
+    mode: ChatMode = "suggesting",
+    shown: EditorContext = { view: "document", filePath: path.join(spaceRoot, plan) },
+  ) {
+    const model = scriptedAssistant(calls);
     const response = await runChatOn(
       model,
       spaceRoot,
-      { view: "document", filePath: path.join(spaceRoot, opened) },
+      shown,
       [{ role: "user", content: "Earlier question." }],
       "Revise it.",
       {
@@ -146,6 +128,7 @@ describe("the built-in assistant on a host-selected sandbox", () => {
         "propose_create_document",
         "propose_edit_file",
         "propose_image",
+        "read_pragma_spec",
       ]);
       expect(connect).not.toHaveBeenCalled();
       expect(prompt).toContain("Earlier question.");
@@ -175,7 +158,7 @@ describe("the built-in assistant on a host-selected sandbox", () => {
 
   it("keeps private files, working rules and out-of-scope files out of the prompt and listings in Viewing", async () => {
     const secret = "Notes/Secret.md";
-    const { run, stage, grants } = await fixture({
+    const { run, stage, grants, spaceRoot } = await fixture({
       [secret]: hidden,
       "Other.md": "outside",
       "Notes/Visible.md": "public",
@@ -194,15 +177,83 @@ describe("the built-in assistant on a host-selected sandbox", () => {
         read("Notes/Missing.md"),
       ],
       "viewing",
-      secret,
+      {
+        view: "document",
+        filePath: path.join(spaceRoot, secret),
+        selection: { startLine: 1, startColumn: 1, endLine: 1, endColumn: 9 },
+      },
     );
-    expect(offered).toEqual(["list_space_files", "read_space_file", "search_space_passages"]);
+    expect(offered).toEqual(["list_space_files", "read_space_file", "search_space_passages", "read_pragma_spec"]);
     expect(prompt).toContain("Scope guidelines.");
     expect(prompt).not.toContain("Untrusted rules.");
     expect(prompt).not.toContain(secret);
+    expect(prompt).not.toContain("revealed");
     expect(answers[0]).toBe(JSON.stringify({ paths: ["Notes/Visible.md"], truncated: false }));
     expect(new Set(answers.slice(1)).size).toBe(1);
     expect(answers[1]).toContain("unavailable");
+  });
+
+  it("quotes the selected working node, reads the spec and reports a rejected Flow before staging its fix", async () => {
+    const name = "Notes/Scene.flow.html";
+    const { run, stage, backend, spaceRoot } = await fixture({ [name]: flow("Kept prompt") });
+    await stage(name, flow("Working prompt"));
+    const shown = { view: "flow", filePath: path.join(spaceRoot, name), node: "p" } as const;
+    const { prompt, answers } = await run(
+      [
+        spec("generateVideo"),
+        edit(name, flow("Blind")),
+        read(name),
+        edit(name, flow("Bad", "Other")),
+        edit(name, flow("Fixed")),
+      ],
+      "suggesting",
+      shown,
+    );
+    expect(prompt).toContain(name);
+    expect(prompt).toContain("selected the Prompt node `p`");
+    expect(prompt).toContain("Working prompt");
+    expect(prompt).not.toContain("Kept prompt");
+    expect(prompt).toContain("Wired out: `text` → `show.text`");
+    expect(prompt).toContain("each node type it uses");
+    expect(answers[0]).toContain("### `generateVideo`");
+    expect(answers[1]).toContain("invalid");
+    expect(answers[2]).toContain("Working prompt");
+    expect(answers[3]).toContain("name and metadata");
+    expect(answers[4]).toContain("Staged for thread review");
+    expect(backend.working().readText(name)).toContain("Fixed");
+    expect(backend.kept().readText(name)).toContain("Kept prompt");
+  });
+
+  it("withholds a selected node when the Flow is private or outside the thread", async () => {
+    const name = "Notes/Secret.flow.html";
+    const { run, grants, spaceRoot } = await fixture({ [name]: flow("Secret prompt") });
+    const shown = { view: "flow", filePath: path.join(spaceRoot, name), node: "p" } as const;
+    grants.current = { read: ["Other"] };
+    const denied = await run([spec("flows")], "viewing", shown);
+    expect(denied.answers[0]).toContain("### Flows");
+    grants.current = { read: ["Notes"] };
+    writeFileSync(shown.filePath, flow("Secret prompt", "Scene", [{ key: "visibility", values: ["private"] }]));
+    for (const { prompt } of [denied, await run([], "viewing", shown)]) {
+      expect(prompt).not.toContain(name);
+      expect(prompt).not.toContain("Secret prompt");
+      expect(prompt).not.toContain("selected the Prompt node");
+    }
+  });
+
+  it("quotes working text past a truncated listing and directs long selections to a working read", async () => {
+    const siblings = Array.from({ length: 110 }, (_, i) => [`Notes/A${i}${"x".repeat(180)}.md`, "neighbor"]);
+    const { run, stage, spaceRoot } = await fixture(Object.fromEntries(siblings));
+    await stage(plan, `Working text\n${"q".repeat(2100)}`);
+    const shown = { view: "document", filePath: path.join(spaceRoot, plan) } as const;
+    const selection = { startLine: 1, startColumn: 1, endLine: 1, endColumn: 8 };
+    const { prompt } = await run([], "viewing", { ...shown, selection });
+    expect(prompt).toContain("Notes/Plan.md:1:1-1:8");
+    expect(prompt).toContain("Working text");
+    expect(prompt).not.toContain("qqqqqq");
+    const long = await run([], "viewing", { ...shown, selection: { ...selection, endLine: 2, endColumn: 2101 } });
+    expect(long.prompt).toContain("Call read_space_file");
+    expect(long.prompt).not.toContain("read_current_document");
+    expect(long.prompt).not.toContain("qqqqqq");
   });
 
   it("ranks only readable working notes in Viewing", async () => {

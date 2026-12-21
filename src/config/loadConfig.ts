@@ -50,8 +50,8 @@ export interface PragmaGlobalConfig {
   keepGenerationLog?: boolean;
   promptSuggestions?: boolean;
   // Model providers — hosted APIs and local LLMs (LM Studio, Ollama). None is
-  // built in. Hand-edited on the CLI targets, or through Settings →
-  // Models. See README.md's Configuration section.
+  // built in. Configure them in Settings → AI Models or edit the configuration
+  // directly. See README.md's Configuration section.
   //
   // Named `modelProviders` (not just `providers`) so it stays unambiguous if
   // pragma ever grows other kinds of providers (storage, sync, auth, ...).
@@ -82,9 +82,9 @@ export interface PragmaGlobalConfig {
   // Whether the space lists every file, not only those Pragma opens
   // (Settings → Files, "Show all file types"). Absent is off.
   showAllFileTypes?: boolean;
-  // Whether the copilot uses the user's own skills, from `~/.agents/skills/`
-  // (Settings → AI Models, "Enable user skills"). Absent is off: other tools
-  // fill that folder, and none of theirs steers the copilot unasked.
+  // Settings → Tools & Skills controls access to `~/.agents/skills/`.
+  // Other tools populate that folder, so the copilot reads it only
+  // when the user opts in.
   userSkills?: boolean;
   // The agent-facing API and MCP endpoint — off unless switched on, and a
   // separate listener from the one serving the app (docs/agent-api.md,

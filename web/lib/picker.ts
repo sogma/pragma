@@ -7,7 +7,7 @@ import type { ContextMenuService, MenuItem, MenuPreview, MenuSlider } from "../s
 /** What a picker asks of the menu service: to open, close and say whether it is open. */
 export type PickerMenus = Pick<ContextMenuService, "open" | "isOpen" | "close">;
 
-import { must } from "./dom.ts";
+import { el, labelPill, must } from "./dom.ts";
 
 /** What a picker's menu holds, and what it says about itself. */
 export interface PickerMenu {
@@ -69,6 +69,10 @@ function makePicker(button: HTMLButtonElement): void {
   const chevron = span("picker-chevron");
   chevron.setAttribute("aria-hidden", "true");
   button.replaceChildren(span("picker-name"), chevron);
+  wirePickerKeys(button);
+}
+
+export function wirePickerKeys(button: HTMLButtonElement): void {
   // ↓ and ↑ open a closed picker's menu, on the value picked, as they open a
   // select's list. They open it through the button's own click, so a picker
   // opens one way whichever menu it shows.
@@ -98,6 +102,7 @@ export function setPickerName(button: HTMLElement, name: string): void {
 export interface PickerChoice {
   value: string;
   label: string;
+  pill?: string;
   // A muted hint after the label in the menu: why a choice won't do now.
   detail?: string;
   // Shown but not pickable while this holds, asked each time the menu opens.
@@ -143,7 +148,8 @@ export function wireChoicePicker(
   name.classList.add("picker-choices");
   const labels = choices.map((choice) => {
     const label = span("picker-choice");
-    label.textContent = choice.label;
+    if (choice.pill) label.append(el("span", "picker-choice-name", choice.label), labelPill(choice.pill));
+    else label.textContent = choice.label;
     return label;
   });
   name.replaceChildren(...labels);
@@ -153,12 +159,15 @@ export function wireChoicePicker(
     value = next;
     const index = choices.findIndex((choice) => choice.value === next);
     for (const [at, label] of labels.entries()) label.classList.toggle("current", at === index);
-    button.setAttribute("aria-label", `${options.role}: ${choices[index]?.label ?? next}`);
+    const choice = choices[index];
+    const name = choice?.pill ? `${choice.label}, ${choice.pill}` : (choice?.label ?? next);
+    button.setAttribute("aria-label", `${options.role}: ${name}`);
   };
   const items = () =>
     choices.map(
       (choice): MenuItem => ({
         label: choice.label,
+        ...(choice.pill ? { pill: choice.pill } : {}),
         ...(choice.detail ? { detail: choice.detail } : {}),
         ...(choice.disabled ? { disabled: () => choice.disabled?.() === true } : {}),
         ...(choice.group ? { group: choice.group } : {}),

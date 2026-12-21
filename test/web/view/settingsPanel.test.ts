@@ -11,46 +11,33 @@ import { createMenus } from "../../../web/services/menus.ts";
 import type { ModelLists } from "../../../web/services/modelLists.ts";
 import { createSettingsPanel } from "../../../web/view/settingsPanel.ts";
 import { emptyModelLists } from "../support/emptyModelLists.ts";
+import { settingsMarkup } from "../support/settingsMarkup.ts";
 
-// Settings as web/index.html has it, trimmed to one list category and its
-// subpage. The list rebuilds on every show of the category, as the server-held
-// lists do; jsdom has no animate(), so pages switch at once.
-function settingsWithList(items: string[]) {
-  document.body.innerHTML = `
-    <button id="rail"></button>
-    <div id="settings-panel" hidden>
-      <nav class="settings-nav">
-        <button class="settings-nav-item" data-settings-category="general">General</button>
-        <button class="settings-nav-item" data-settings-category="models">Models</button>
-      </nav>
-      <div class="settings-body settings-pages">
-        <section class="settings-category" data-settings-category="general"></section>
-        <section class="settings-category" data-settings-category="models" hidden><div id="list"></div></section>
-        <section class="settings-subpage" data-settings-subpage="provider" data-settings-parent="models" hidden>
-          <button class="settings-subpage-back" aria-label="Back"></button>
-        </section>
-      </div>
-    </div>`;
+function mountSettings() {
+  const elements = settingsMarkup();
+  document.body.replaceChildren(elements.railButton, elements.panel);
+  return elements;
+}
+
+function settingsWithList(items: string[], subpage: "agent" | "provider" = "provider") {
+  const elements = mountSettings();
   const commands = createCommands();
   const keybindings = createKeybindings(commands);
   const dialog = createDialogService(document.body, { commands, keybindings });
-  const list = must<HTMLElement>("#list");
+  const list = must<HTMLElement>(subpage === "agent" ? "#agents-list" : "#providers-list");
   const render = () =>
     replaceRows(
       list,
-      items.map((item) => buildOpenRow(item, [], () => settings.openSubpage("provider"))),
+      items.map((item) => buildOpenRow(item, [], () => settings.openSubpage(subpage))),
     );
-  const settings = createSettingsPanel(
-    { panel: must("#settings-panel"), railButton: must("#rail") },
-    {
-      dialog: () => dialog,
-      onShowCategory: { models: render },
-      commands,
-      keybindings,
-      menus: createMenus(commands),
-      modelLists: emptyModelLists(),
-    },
-  );
+  const settings = createSettingsPanel(elements, {
+    dialog: () => dialog,
+    onShowCategory: { models: render },
+    commands,
+    keybindings,
+    menus: createMenus(commands),
+    modelLists: emptyModelLists(),
+  });
   settings.open("models");
   const row = (item: string) => must<HTMLButtonElement>(`[data-settings-item="${item}"]`, list);
   const section = (selector: string) => must<HTMLElement>(selector);
@@ -66,16 +53,80 @@ describe("Settings' categories", () => {
     expect(navItem("models").classList.contains("active")).toBe(true);
   });
 
-  it("↑ moves focus to the category above without showing it, and a click shows it", () => {
-    const { navItem, section } = settingsWithList(["anthropic"]);
-    navItem("models").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true }));
-    expect(document.activeElement).toBe(navItem("general"));
-    expect(section('.settings-category[data-settings-category="models"]').hidden).toBe(false);
-
-    navItem("general").click();
-    expect(section('.settings-category[data-settings-category="general"]').hidden).toBe(false);
-    expect(navItem("general").classList.contains("active")).toBe(true);
+  it("keeps AI Models and Tools & Skills in the flat list and arrow keys move focus without selecting", () => {
+    const { navItem, section } = settingsWithList([]);
+    const nav = section("#settings-nav");
+    expect(navItem("models").parentElement).toBe(nav);
+    expect(navItem("models").textContent).toBe("AI Models");
+    expect(navItem("tools").parentElement).toBe(nav);
+    expect(navItem("tools").textContent).toBe("Tools & Skills");
+    navItem("shortcuts").focus();
+    for (const name of ["models", "tools", "publishing"]) {
+      document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+      expect(document.activeElement).toBe(navItem(name));
+      expect(navItem("models").classList.contains("active")).toBe(true);
+    }
+    navItem("publishing").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
+    expect(document.activeElement).toBe(navItem("tools"));
+    navItem("tools").click();
+    expect(section('.settings-category[data-settings-category="tools"]').hidden).toBe(false);
+    expect(navItem("tools").classList.contains("active")).toBe(true);
     expect(navItem("models").classList.contains("active")).toBe(false);
+  });
+
+  it("opens the AI Models list from another page or an empty model picker", () => {
+    const { navItem, section, settings } = settingsWithList([]);
+    const heading = section("#model-connections");
+    heading.scrollIntoView = vi.fn();
+    settings.open("tools");
+    settings.openConnections();
+    expect(navItem("models").classList.contains("active")).toBe(true);
+    expect(document.activeElement).toBe(heading);
+    expect(heading.scrollIntoView).toHaveBeenCalledWith({ block: "start" });
+    section("#setting-default-model").focus();
+    settings.openConnections();
+    expect(document.activeElement).toBe(heading);
+  });
+
+  it("puts the AI Models list between defaults and preferences, with app controls on the detail page", () => {
+    const { section } = settingsWithList([]);
+    const models = section('.settings-category[data-settings-category="models"]');
+    const groups = Array.from(models.querySelectorAll(".settings-group"));
+    expect(groups.map((group) => group.querySelector(".settings-group-title")?.textContent)).toEqual([
+      "Default models",
+      "AI Models",
+      "Preferences",
+    ]);
+    const controls = [
+      ["#setting-default-model", "#setting-default-image-model", "#setting-default-video-model"],
+      ["#agents-list", "#providers-list", "#providers-add"],
+      ["#setting-prompt-suggestions", "#setting-keep-generation-log", "#setting-clear-generation-log"],
+    ];
+    controls.forEach((selectors, index) => {
+      for (const selector of selectors) expect(section(selector).closest(".settings-group")).toBe(groups[index]);
+    });
+    const agent = section('.settings-subpage[data-settings-subpage="agent"][data-settings-parent="models"]');
+    expect(agent.querySelector(".settings-subpage-head + [role=status]")).toBe(section("#agents-status"));
+    expect(agent.contains(section("#agents-refresh"))).toBe(true);
+    expect(agent.contains(section("#agents-sandbox"))).toBe(true);
+    const tools = section('.settings-category[data-settings-category="tools"]');
+    expect(tools.contains(section("#mcp-server-list"))).toBe(true);
+    expect(tools.contains(section("#setting-user-skills"))).toBe(true);
+  });
+
+  it.each([
+    ["provider", "models", "#providers-add"],
+    ["mcp-server", "tools", "#mcp-add-server"],
+  ])("returns from %s to the right AI page", (id, name, add) => {
+    const { settings, section, navItem } = settingsWithList([]);
+    settings.open(name);
+    section(add).focus();
+    settings.openSubpage(id);
+    const back = section(`[data-settings-subpage="${id}"] .settings-subpage-back`);
+    expect(back.getAttribute("aria-label")).toBe(`Back to ${navItem(name).textContent}`);
+    back.click();
+    expect(document.activeElement).toBe(section(add));
+    expect(section(`.settings-category[data-settings-category="${name}"]`).hidden).toBe(false);
   });
 });
 
@@ -100,23 +151,29 @@ describe("Settings' drill-down", () => {
     row("openai").click();
     expect(section('.settings-category[data-settings-category="models"]').hidden).toBe(true);
     expect(section('[data-settings-subpage="provider"]').hidden).toBe(false);
-    expect(document.activeElement).toBe(section(".settings-subpage-back"));
+    expect(document.activeElement).toBe(section('[data-settings-subpage="provider"] .settings-subpage-back'));
 
-    section(".settings-subpage-back").click();
+    section('[data-settings-subpage="provider"] .settings-subpage-back').click();
     expect(section('.settings-category[data-settings-category="models"]').hidden).toBe(false);
     expect(section('[data-settings-subpage="provider"]').hidden).toBe(true);
     expect((document.activeElement as HTMLElement).dataset.settingsItem).toBe("openai");
   });
 
-  it("finds the row by its item when the list was rebuilt while the subpage was open", () => {
-    const { settings, row, render } = settingsWithList(["anthropic", "openai"]);
-    row("openai").focus();
-    row("openai").click();
-    const opener = row("openai");
+  it.each([
+    ["agent", "claude", "codex"],
+    ["provider", "anthropic", "openai"],
+  ] as const)("returns focus to the same %s when the list was rebuilt during setup", (subpage, first, item) => {
+    const { row, render, section } = settingsWithList([first, item], subpage);
+    const opener = row(item);
+    opener.focus();
+    opener.click();
+    const back = section(`[data-settings-subpage="${subpage}"] .settings-subpage-back`);
+    expect(back.getAttribute("aria-label")).toBe("Back to AI Models");
+    expect(document.activeElement).toBe(back);
     render();
-    settings.closeSubpage();
+    back.click();
     expect(document.activeElement).not.toBe(opener);
-    expect((document.activeElement as HTMLElement).dataset.settingsItem).toBe("openai");
+    expect(document.activeElement).toBe(row(item));
   });
 
   it("moves focus to the row now in its place once the item is removed", () => {
@@ -159,40 +216,8 @@ describe("Settings' drill-down", () => {
   });
 });
 
-// Settings' pages a need can be met on, as web/index.html has them, each
-// list loading after its page shows, as the server-held lists do. Each
-// default's picker offers one model, unless `noModels` names its kind.
 function settingsForNeeds(noModels: ModelKind[] = []) {
-  document.body.innerHTML = `
-    <button id="rail"></button>
-    <div id="settings-panel" hidden>
-      <nav class="settings-nav">
-        <button class="settings-nav-item" data-settings-category="general">General</button>
-        <button class="settings-nav-item" data-settings-category="models">AI Models</button>
-        <button class="settings-nav-item" data-settings-category="publishing">Publishing</button>
-        <button class="settings-nav-item" data-settings-category="files">Files</button>
-      </nav>
-      <div class="settings-body settings-pages">
-        <section class="settings-category" data-settings-category="general"></section>
-        <section class="settings-category" data-settings-category="models" hidden>
-          <div class="field-row"><button id="setting-default-model"></button></div>
-          <div class="field-row"><button id="setting-default-image-model"></button></div>
-          <div class="field-row"><button id="setting-default-video-model"></button></div>
-          <div id="providers-list"></div>
-          <button id="providers-add"></button>
-        </section>
-        <section class="settings-category" data-settings-category="publishing" hidden>
-          <div id="publishers-list"></div>
-          <button id="publishers-add"></button>
-        </section>
-        <section class="settings-category" data-settings-category="files" hidden>
-          <div id="sharing-list"></div>
-        </section>
-        <section class="settings-subpage" data-settings-subpage="provider" data-settings-parent="models" hidden></section>
-        <section class="settings-subpage" data-settings-subpage="publisher" data-settings-parent="publishing" hidden></section>
-        <section class="settings-subpage" data-settings-subpage="sharing" data-settings-parent="files" hidden></section>
-      </div>
-    </div>`;
+  const elements = mountSettings();
   const commands = createCommands();
   const keybindings = createKeybindings(commands);
   const dialog = createDialogService(document.body, { commands, keybindings });
@@ -213,21 +238,18 @@ function settingsForNeeds(noModels: ModelKind[] = []) {
     defaultModel: null,
     failures: [],
   });
-  const settings = createSettingsPanel(
-    { panel: must("#settings-panel"), railButton: must("#rail") },
-    {
-      dialog: () => dialog,
-      onShowCategory: {
-        models: load("#providers-list", ["anthropic"], "provider"),
-        publishing: load("#publishers-list", ["sogma"], "publisher"),
-        files: load("#sharing-list", ["sharing"], "sharing"),
-      },
-      commands,
-      keybindings,
-      menus: createMenus(commands),
-      modelLists: { get: listOf as ModelLists["get"] },
+  const settings = createSettingsPanel(elements, {
+    dialog: () => dialog,
+    onShowCategory: {
+      models: load("#providers-list", ["anthropic"], "provider"),
+      publishing: load("#publishers-list", ["sogma"], "publisher"),
+      files: load("#sharing-list", ["sharing"], "sharing"),
     },
-  );
+    commands,
+    keybindings,
+    menus: createMenus(commands),
+    modelLists: { get: listOf as ModelLists["get"] },
+  });
   const press = async (need: SetupNeed) => {
     settingLinks(need)[0].click();
     await vi.waitFor(() => expect(must<HTMLElement>("#settings-panel").hidden).toBe(false));

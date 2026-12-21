@@ -1,9 +1,8 @@
 import { randomBytes } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { convertArrayToReadableStream, MockLanguageModelV4 } from "ai/test";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { ChatLogResponse, ChatResponse } from "../../../src/protocol/api.ts";
+import type { ChatLogResponse, ChatResponse, ChatReviewResponse } from "../../../src/protocol/api.ts";
 import { serializeFlowFile } from "../../../src/protocol/flowHtml.ts";
 import { suggestNextPrompt } from "../../../src/server/chatSuggestion.ts";
 import { type ImageProcessor, installImageProcessor } from "../../../src/server/imageProcessor.ts";
@@ -11,6 +10,7 @@ import { createSpaceApiRoutes } from "../../../src/server/routes.ts";
 import { createSharpImageProcessor } from "../../../src/server/sharpImageProcessor.ts";
 import { isolateConfig, tempDir, tempSpace } from "../../support/isolation.ts";
 import { giveSpaceLibraries } from "../../support/libraries.ts";
+import { scriptedAssistant } from "../../support/scriptedAssistant.ts";
 
 // Every model resolves to the one a test sets, so a turn runs with no
 // provider configured.
@@ -45,26 +45,90 @@ beforeEach(() => {
 // A turn names its chat; each starts one of its own.
 const newChat = () => randomBytes(16).toString("hex");
 
-function answering(text: string): MockLanguageModelV4 {
-  return new MockLanguageModelV4({
-    doStream: async () => ({
-      stream: convertArrayToReadableStream([
-        { type: "stream-start" as const, warnings: [] },
-        { type: "text-start" as const, id: "text" },
-        { type: "text-delta" as const, id: "text", delta: text },
-        { type: "text-end" as const, id: "text" },
-        {
-          type: "finish" as const,
-          finishReason: { unified: "stop" as const, raw: undefined },
-          usage: {
-            inputTokens: { total: 1, noCache: 1, cacheRead: undefined, cacheWrite: undefined },
-            outputTokens: { total: 1, text: 1, reasoning: undefined },
-          },
-        },
-      ]),
+const answering = (text: string) => scriptedAssistant([], text);
+
+it.each([false, true])("proposes a video for each selected Table row with editor sandbox %s", async (editorSandbox) => {
+  const app = createSpaceApiRoutes(spaceRoot, undefined, { ownMachine: true, editorSandbox });
+  const chat = newChat();
+  const name = "Scenes.flow.html";
+  const file = path.join(spaceRoot, name);
+  const node = (type: string, column: number, config = {}) => ({
+    id: type,
+    type,
+    position: { x: 400 * column, y: 0 },
+    config,
+  });
+  const wire = (source: string, sourcePort: string, target: string, targetPort: string) => ({
+    id: `${source}-${target}`,
+    source,
+    sourcePort,
+    target,
+    targetPort,
+  });
+  const button = node("button", 0, { requireSelection: "true" });
+  const before = serializeFlowFile({ version: "1.0", graph: { nodes: [button], edges: [] } });
+  const newContent = serializeFlowFile({
+    version: "1.0",
+    graph: {
+      nodes: [
+        button,
+        node("forEach", 1),
+        node("getField", 2, { field1Key: "description" }),
+        node("prompt", 3),
+        node("generateVideo", 4, { outputFolderPath: "Renders" }),
+        node("forEachEnd", 5, { forEach: "forEach" }),
+      ],
+      edges: [
+        wire("button", "selected_rows", "forEach", "list"),
+        wire("forEach", "item", "getField", "object"),
+        wire("getField", "field_1", "prompt", "text"),
+        wire("prompt", "prompt", "generateVideo", "prompt"),
+        wire("generateVideo", "path", "forEachEnd", "value_1"),
+      ],
+    },
+  });
+  mkdirSync(path.join(spaceRoot, "Renders"));
+  writeFileSync(file, before);
+  const model = scriptedAssistant([
+    { name: "read_pragma_spec", input: { section: "generateVideo" } },
+    { name: "read_space_file", input: { path: name } },
+    { name: "propose_edit_file", input: { path: name, newContent } },
+  ]);
+  resolvedTo.model = model;
+  const response = await app.request(`/api/chat?flowPath=${name}&node=button`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      chat,
+      scope: "",
+      model: "mock/model",
+      mode: "suggesting",
+      message: "Add a video for each selected row",
     }),
   });
-}
+  expect(response.status).toBe(200);
+  expect(JSON.stringify(model.doStreamCalls[0].prompt)).toContain("selected the Button node");
+  expect(JSON.stringify(model.doStreamCalls[1].prompt)).toContain("outputFolderPath");
+  expect(readFileSync(file, "utf8")).toBe(before);
+  const result = (await response.json()) as ChatResponse;
+  if (!editorSandbox) {
+    expect(result.changes).toMatchObject([{ path: name, before, newContent }]);
+    return;
+  }
+  expect(result.changes).toBeUndefined();
+  const remounted = createSpaceApiRoutes(spaceRoot, undefined, { ownMachine: true, editorSandbox });
+  const review = (await (await remounted.request(`/api/chats/review?id=${chat}`)).json()) as ChatReviewResponse;
+  expect(review.changes).toMatchObject([{ path: name, before, after: newContent }]);
+  expect((await remounted.request(`/api/file?path=${name}`)).status).toBe(409);
+  const kept = await remounted.request("/api/chats/review", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ id: chat, setId: review.setId, version: review.version, action: "keep" }),
+  });
+  expect(kept.status).toBe(204);
+  expect(readFileSync(file, "utf8")).toBe(newContent);
+  expect((await remounted.request(`/api/file?path=${name}`)).status).toBe(200);
+});
 
 describe("next prompt suggestions", () => {
   function conversation() {

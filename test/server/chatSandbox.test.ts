@@ -4,9 +4,13 @@ import type { Tool, ToolSet } from "ai";
 import { afterEach, assert, beforeEach, describe, expect, it, vi } from "vitest";
 import { findSpaceId, loadGlobalConfig } from "../../src/config/loadConfig.ts";
 import type { ChatReviewResponse, SpaceChangesResponse, TextFileResponse } from "../../src/protocol/api.ts";
+import { parseFlowFile } from "../../src/protocol/flowFile.ts";
+import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
+import { serializeTableFile } from "../../src/protocol/tableHtml.ts";
 import * as chat from "../../src/server/chatHandler.ts";
 import { chatStore } from "../../src/server/chatStore.ts";
 import { keepChatImage, runChatTurn } from "../../src/server/chats.ts";
+import { contentFiles } from "../../src/server/contentFiles.ts";
 import { historyVersions } from "../../src/server/history.ts";
 import { createSpaceApiRoutes, type SpaceApp } from "../../src/server/routes.ts";
 import { openSandboxBackend } from "../../src/server/workArea/sandboxBackend.ts";
@@ -83,7 +87,78 @@ async function edit(tools: ToolSet, name = note, text = "Mira") {
   expect(await invoke(tools, "propose_edit_file", { path: name, newContent: text })).toContain("Staged");
 }
 
+const flowPath = "Notes/Story.flow.html";
+const tablePath = "Notes/Cast.table.html";
+const table = (id: string) =>
+  serializeTableFile({
+    version: "1.0",
+    columns: [{ id, type: "text", label: id }],
+    rows: [],
+  });
+const flow = (type: string, config: Record<string, unknown>) =>
+  serializeFlowFile({
+    version: "1.0",
+    name: "Story",
+    graph: { nodes: [{ id: "one", type, config, position: { x: 0, y: 0 } }], edges: [] },
+  });
+
 describe("the built-in thread sandbox", () => {
+  it("derives Flow pins from a staged Table and keeps both files in one review", async () => {
+    const { app, root, mount } = fixture();
+    model(async (tools) => {
+      const create = (path: string, content: string) => invoke(tools, "propose_create_document", { path, content });
+      expect(await create(tablePath, table("name"))).toContain("Staged");
+      expect(await create(flowPath, flow("makeObject", { tablePath: "Cast.table.html" }))).toContain("Staged");
+    });
+    expect((await ask(app)).status).toBe(200);
+    const review = await details(app);
+    expect(review.paths).toEqual([tablePath, flowPath]);
+    const proposed = review.changes[1].after;
+    assert(proposed);
+    expect(parseFlowFile(proposed)?.graph.nodes[0].config.columns).toMatchObject([{ id: "name" }]);
+    expect(existsSync(path.join(root, flowPath))).toBe(false);
+    expect((await decide(mount(), review, "keep")).status).toBe(204);
+    expect(readFileSync(path.join(root, flowPath), "utf8")).toBe(proposed);
+  });
+
+  it("refuses invalid graphs and dependencies outside the thread without consulting the disk as a fallback", async () => {
+    const { app, root } = fixture();
+    writeFileSync(path.join(root, "Other/Cast.table.html"), table("secretField"));
+    writeFileSync(path.join(root, "Notes/Private.md"), "---\nvisibility: private\n---\nsecret");
+    model(async (tools) => {
+      for (const content of [
+        '<html data-format="flow"></html>',
+        flow("prompt", {}).replace('"id": "one"', '"id": ""'),
+        flow("notAType", {}),
+        flow("applet", { appletPath: "app.applet.html" }),
+        flow("makeObject", { tablePath: "../Other/Cast.table.html" }),
+        flow("loadNote", { notePath: "Private.md" }),
+        flow("generateVideo", { outputFolderPath: "../Other" }),
+        flow("generateVideo", { outputFolderPath: "Cast.md" }),
+      ]) {
+        const result = await invoke(tools, "propose_create_document", { path: flowPath, content });
+        expect(result).toContain("invalid");
+        expect(result).not.toContain("secretField");
+      }
+    });
+    expect((await ask(app)).status).toBe(200);
+    expect((await details(app)).paths).toEqual([]);
+  });
+
+  it("blocks Keep when a referenced Table's columns change, leaving Discard available", async () => {
+    const { app, root } = fixture();
+    const source = flow("prompt", { text: "before" });
+    writeFileSync(path.join(root, flowPath), source);
+    writeFileSync(path.join(root, tablePath), table("name"));
+    model((tools) => edit(tools, flowPath, flow("makeObject", { tablePath: "Cast.table.html" })));
+    expect((await ask(app)).status).toBe(200);
+    const review = await details(app);
+    writeFileSync(path.join(root, tablePath), table("different"));
+    expect((await decide(app, review, "keep")).status).toBe(409);
+    expect((await decide(app, review, "discard")).status).toBe(204);
+    expect(readFileSync(path.join(root, flowPath), "utf8")).toBe(source);
+  });
+
   it("uses one index for distinct views and refuses stale thread actions in either direction", async () => {
     const { root, spaceId, app, start, mount } = fixture();
     const ordinary = mount(false);
@@ -132,6 +207,26 @@ describe("the built-in thread sandbox", () => {
     expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
     expect(results.find((result) => result.status === "rejected")).toMatchObject({ reason: { code: "conflict" } });
     expect(await chatStore().read(spaceId, A)).toHaveLength(1);
+  });
+
+  it("can discard, ask again and keep after a download outside the thread adds a Windows sidecar", async () => {
+    const { root, app } = fixture();
+    model(async (tools) => edit(tools));
+    expect((await ask(app)).status).toBe(200);
+    const pending = await details(app);
+
+    // Windows treats the colon as a stream separator. Simulate the directory
+    // listing from a checkout where the sidecar is a separate file.
+    const other = path.join(root, "Other");
+    const names = contentFiles.namesSync;
+    vi.spyOn(contentFiles, "namesSync").mockImplementation((dir) =>
+      dir === other ? [...names(dir), "Slide.png:Zone.Identifier"] : names(dir),
+    );
+    expect((await decide(app, pending, "discard")).status).toBe(204);
+    expect((await read(app)).content).toBe("Mara");
+    expect((await ask(app)).status).toBe(200);
+    expect((await decide(app, await details(app), "keep")).status).toBe(204);
+    expect(readFileSync(path.join(root, note), "utf8")).toBe("Mira");
   });
 
   it("passes the same multi-file review as external agents across a remount", async () => {

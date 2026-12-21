@@ -606,9 +606,12 @@ describe("the disk version behind a snapshot", () => {
     expect(readFileSync(path.join(options.spaceRoot, "A.md"), "utf8")).toBe("original");
   });
 
-  it("leaves a hidden child and all visible siblings intact when removing their parent would fail", async () => {
-    const options = fixture({ "Notes/A.md": "original", "Notes/.secrets": "hidden" });
+  const omitted = ["Notes/.secrets"];
+  if (process.platform !== "win32") omitted.push("Notes/A.md:Zone.Identifier", "Notes/Who?/B.md", "Notes/X\\Y.md");
+  it.each(omitted)("protects %s and its visible siblings from parent deletion", async (child) => {
+    const options = fixture({ "Notes/A.md": "original", [child]: "hidden" });
     const area = await openSandboxBackend(options);
+    expect(area.working().list("Notes")).toMatchObject([{ path: "Notes/A.md" }]);
     const set = area.begin(area.thread("A"));
     await area.stage(
       call(set),
@@ -618,7 +621,7 @@ describe("the disk version behind a snapshot", () => {
     await expect(area.decide(area.review(set), "keep", allow)).rejects.toMatchObject({ code: "conflict" });
     const reopened = await openSandboxBackend(options);
     expect(reopened.kept().readText("Notes/A.md")).toBe("original");
-    expect(readFileSync(path.join(options.spaceRoot, "Notes/.secrets"), "utf8")).toBe("hidden");
+    expect(readFileSync(path.join(options.spaceRoot, child), "utf8")).toBe("hidden");
     await reopened.decide(reopened.review(set), "discard", allow);
   });
 });

@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AgentSettings, AgentSetupResult } from "../../../src/protocol/agentSetup.ts";
+import type { AgentSettings, AgentSetupResult, SetupAgent } from "../../../src/protocol/agentSetup.ts";
 import { ApiError, fetchAgentSettings, postAgentSetup } from "../../../web/core/apiClient.ts";
+import { must } from "../../../web/lib/dom.ts";
 import { createDialogService } from "../../../web/services/dialog.ts";
 import { wireAgentsPanel } from "../../../web/view/agentsPanel.ts";
+import { settingsMarkup } from "../support/settingsMarkup.ts";
 
 vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -28,11 +30,10 @@ beforeEach(() => {
   vi.stubGlobal("open", open.mockReset());
   settings.mockReset().mockResolvedValue(available);
   setup.mockReset().mockResolvedValue({ phase: "done" });
-  document.body.innerHTML = `
-    <button id="agents-refresh"></button>
-    <button id="agents-models"></button>
-    <div id="agents-list"></div>
-    <p id="agents-status" hidden></p>`;
+  const { panel } = settingsMarkup();
+  const models = must<HTMLElement>('.settings-category[data-settings-category="models"]', panel);
+  models.hidden = false;
+  document.body.replaceChildren(models, must('[data-settings-subpage="agent"]', panel));
 });
 
 afterEach(() => {
@@ -41,80 +42,205 @@ afterEach(() => {
 });
 
 const find = (selector: string) => document.querySelector(selector) as HTMLButtonElement;
-const agent = (name: string) => find(`[data-agent="${name}"] button`);
+const row = (name: SetupAgent) => find(`#agents-list [data-agent="${name}"]`);
+const start = () => find("#agents-connect");
+const revoke = () => find("#agents-disconnect");
 const proceed = () => find(".dialog-primary");
 const tick = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
 
-async function panel() {
+async function panel(initial?: SetupAgent) {
   const dialog = createDialogService();
   const deps = {
+    openSettingsSubpage: vi.fn((id: string) => {
+      find(".settings-category").hidden = true;
+      find(`[data-settings-subpage="${id}"]`).hidden = false;
+    }),
     dialog: () => dialog,
-    openModels: vi.fn(),
     refreshAgents: vi.fn(),
     flushPendingSave: vi.fn().mockResolvedValue(undefined),
   };
   const load = wireAgentsPanel(document.body, deps);
   await load();
-  return { dialog, deps };
+  if (initial) row(initial).click();
+  return { dialog, deps, load };
 }
 
-describe("Settings → Agents", () => {
-  it("explains availability, opens model settings and offers another check on the local host", async () => {
+describe("Settings → AI Models, local apps", () => {
+  it("keeps the ACP pill for managed agents and shows only known billing", async () => {
+    settings.mockResolvedValueOnce({
+      ...available,
+      agents: {
+        claude: { state: "managed", connection: "api", detail: "Configured on the command line." },
+        codex: { state: "managed" },
+      },
+    });
+    await panel();
+    expect(find('[data-agent="claude"] .pill').textContent).toBe("ACP");
+    expect(row("claude").textContent).toContain("Managed at startup · API billing");
+    row("claude").click();
+    expect(find("#agent-installation").textContent).toContain("Configured on the command line.");
+    expect(find("#agent-billing").textContent).toContain("API billing");
+    expect(start().hidden).toBe(true);
+    expect(revoke().hidden).toBe(true);
+    expect(find('[data-agent="codex"] .pill').textContent).toBe("ACP");
+    expect(find('[data-agent="codex"] .providers-row-sub').textContent).toBe("Managed at startup");
+  });
+
+  it("explains availability and offers another check on the local host", async () => {
     settings.mockRejectedValueOnce(new ApiError("Not found", 404)).mockResolvedValueOnce({
       ...available,
       agents: { claude: { state: "managed" }, codex: { state: "missing", detail: "Install Codex." } },
     });
-    const { deps } = await panel();
-    expect(find("#agents-status").textContent).toContain("local");
-    find("#agents-models").click();
-    expect(deps.openModels).toHaveBeenCalledOnce();
-    find("#agents-refresh").click();
-    await tick();
+    const { load } = await panel();
+    expect(find("#agents-list-status").textContent).toContain("local");
+    expect(find("#agents-list button")).toBeNull();
+    await load();
+    expect(find("#agents-list-status").hidden).toBe(true);
+    expect(row("codex").textContent).toContain("Not installed");
+    row("codex").click();
+    expect(find("#agents-sandbox").textContent).toContain("sandbox is off");
     expect(find("#agents-list").textContent).toContain("Managed at startup");
-    expect(find("#agents-list").textContent).toContain("Install Codex.");
+    expect(find("#agent-installation").textContent).toContain("Install Codex.");
     const guide = find('[aria-label="Codex installation guide"]');
     expect(guide.getAttribute("href")).toBe("https://developers.openai.com/codex/cli/");
     expect(guide.getAttribute("rel")).toBe("noopener noreferrer");
-    expect(find("#agents-list button")).toBeNull();
+    expect(start().hidden).toBe(true);
+    find("#agents-refresh").click();
+    await tick();
+    expect(find('[aria-label="Codex installation guide"]')).toBeNull();
+    expect(start().hidden).toBe(false);
+    expect(start().ariaLabel).toBe("Connect Codex");
     expect(setup).not.toHaveBeenCalled();
   });
 
-  it("explains the native launch, review limits, sign-in and billing before allowing trust", async () => {
-    const { dialog, deps } = await panel();
-    expect(agent("claude").getAttribute("aria-label")).toBe("Connect Claude Code");
-    agent("claude").focus();
-    agent("claude").click();
-    const modal = find('[role="dialog"]');
-    expect(document.activeElement?.textContent).toBe("Cancel");
-    expect(proceed().textContent).toBe("Trust and connect");
-    expect(modal.textContent).toContain("Trust Claude Code in this space?");
-    expect(modal.textContent).toContain(available.agents.claude.executable);
-    expect(modal.textContent).toContain("ask again if the program changes");
-    expect(modal.textContent).toContain("download a helper");
-    expect(modal.textContent).toContain("run commands");
-    expect(modal.textContent).toContain("outside this space");
-    expect(modal.textContent).toContain("Discard cannot undo direct changes");
-    expect(modal.textContent).toContain("same sign-in");
-    expect(modal.textContent).toContain("doesn’t store your credentials");
-    expect(modal.textContent).toContain("Anthropic");
-    expect(modal.textContent).toContain("Claude account");
-    expect(modal.textContent).toContain("spending cap");
-    expect(modal.innerHTML).not.toContain(available.agents.claude.approval);
-    dialog.escape();
+  it("retries a failed app list without putting setup controls on the main page", async () => {
+    settings.mockRejectedValueOnce(new Error("offline"));
+    await panel();
+    const retry = find("#agents-list-status button");
+    retry.focus();
+    retry.click();
     await tick();
-    expect(find('[role="dialog"]')).toBeNull();
-    expect(document.activeElement).toBe(agent("claude"));
-    expect(deps.flushPendingSave).not.toHaveBeenCalled();
+    expect(find("#agents-list-status").hidden).toBe(true);
+    expect(document.activeElement).toBe(row("claude"));
+    expect(find("#agents-list").querySelectorAll("button")).toHaveLength(2);
     expect(setup).not.toHaveBeenCalled();
   });
+
+  it("keeps focus on Check again and removes stale actions until the status is known", async () => {
+    await panel("codex");
+    const check = find("#agents-refresh");
+    const result = Promise.withResolvers<AgentSettings>();
+    settings.mockReturnValueOnce(result.promise);
+    check.focus();
+    check.click();
+    check.click();
+    expect(settings).toHaveBeenCalledTimes(2);
+    expect(check.getAttribute("aria-disabled")).toBe("true");
+    expect(check.disabled).toBe(false);
+    result.reject(new Error("offline"));
+    await tick();
+    expect(find("#agents-status").hidden).toBe(false);
+    expect(start().hidden).toBe(true);
+    expect(revoke().hidden).toBe(true);
+    expect(document.activeElement).toBe(check);
+    check.click();
+    await tick();
+    expect(check.hasAttribute("aria-disabled")).toBe(false);
+    expect(document.activeElement).toBe(check);
+    expect(start().hidden).toBe(false);
+    expect(start().ariaLabel).toBe("Connect Codex");
+    expect(find("#agents-status").hidden).toBe(true);
+    expect(setup).not.toHaveBeenCalled();
+  });
+
+  it("keeps a late check on the list after going back and loads the other app's settings", async () => {
+    const { load } = await panel("claude");
+    const result = Promise.withResolvers<AgentSettings>();
+    settings.mockReturnValueOnce(result.promise);
+    find("#agents-refresh").click();
+    find(".settings-subpage").hidden = true;
+    find(".settings-category").hidden = false;
+    row("claude").focus();
+    await load();
+    result.resolve({ ...available, agents: { ...available.agents, claude: { state: "connected" } } });
+    await tick();
+    expect(document.activeElement).toBe(row("claude"));
+    expect(row("claude").textContent).toContain("Connected in this space");
+    row("codex").click();
+    expect(find("#agent-title").textContent).toBe("Codex");
+    expect(find("#agent-billing").textContent).toContain("ChatGPT account");
+    expect(start().ariaLabel).toBe("Connect Codex");
+    expect(revoke().hidden).toBe(true);
+  });
+
+  it.each([
+    ["claude", "Claude Code", "Claude account", "Anthropic"],
+    ["codex", "Codex", "ChatGPT account", "OpenAI"],
+  ] as const)(
+    "keeps %s access and billing visible with technical details collapsed",
+    async (key, name, account, provider) => {
+      const { dialog, deps } = await panel(key);
+      expect(find(`[data-agent="${key}"]`).textContent).toContain(account);
+      expect(find(`[data-agent="${key}"] .pill`).textContent).toBe("ACP");
+      expect(deps.openSettingsSubpage).toHaveBeenCalledWith("agent");
+      expect(row(key).matches("button.settings-open-row")).toBe(true);
+      expect(row(key).querySelector(".settings-open-row-chevron")).not.toBeNull();
+      expect(row(key).querySelector("button, a")).toBeNull();
+      expect(find("#agent-title").textContent).toBe(name);
+      expect(find("#agent-installation").textContent).toBe("Installed");
+      expect(find("#agent-billing").textContent).toContain(account);
+      expect(find("#agent-usage").textContent).toContain(provider);
+      expect(find("#agent-access").textContent).toContain("outside this space");
+      expect(find("#agent-details details").textContent).toContain(available.agents[key].executable);
+      expect(find("#agent-details details").textContent).toContain("Agent Client Protocol");
+      expect(find("#agent-details details").hasAttribute("open")).toBe(false);
+      expect(setup).not.toHaveBeenCalled();
+      expect(start().getAttribute("aria-label")).toBe(`Connect ${name}`);
+      start().focus();
+      start().click();
+      const modal = find('[role="dialog"]');
+      expect(document.activeElement?.textContent).toBe("Cancel");
+      expect(proceed().textContent).toBe("Trust and connect");
+      expect(modal.textContent).toContain(`Connect ${name}?`);
+      const warning = find(".dialog-body > .inline-warning").textContent;
+      expect(warning).toContain("run commands on your computer");
+      expect(warning).toContain("read or change files outside this space");
+      expect(warning).toContain("Only edits made through Pragma’s tools wait for review");
+      const billing = find(".dialog-body > .dialog-message").textContent;
+      expect(billing).toContain(account);
+      expect(billing).toContain(`${provider} may receive prompts and file contents`);
+      expect(billing).toContain("cost extra");
+      expect(billing).toContain("no spending cap");
+      const details = modal.querySelector("details");
+      expect(details?.open).toBe(false);
+      expect(find('[role="dialog"] summary').textContent).toBe("Technical details");
+      find('[role="dialog"] summary').click();
+      expect(details?.open).toBe(true);
+      expect(details?.textContent).toContain(available.agents[key].executable);
+      expect(details?.textContent).toContain("asks again if the program or its launch settings change");
+      expect(details?.textContent).toContain("doesn’t store your credentials");
+      expect(details?.textContent).toContain("other network requests");
+      expect(details?.textContent?.includes("Claude Agent SDK")).toBe(key === "claude");
+      expect(modal.innerHTML).not.toContain(available.agents[key].approval);
+      dialog.escape();
+      await tick();
+      expect(find('[role="dialog"]')).toBeNull();
+      expect(document.activeElement).toBe(start());
+      start().click();
+      expect(document.querySelector<HTMLDetailsElement>('[role="dialog"] details')?.open).toBe(false);
+      dialog.escape();
+      await tick();
+      expect(deps.flushPendingSave).not.toHaveBeenCalled();
+      expect(setup).not.toHaveBeenCalled();
+    },
+  );
 
   it("warns before the first connection and checks pending saves before starting", async () => {
-    const { deps } = await panel();
-    agent("claude").click();
-    const modal = find('[role="dialog"]');
-    expect(modal.textContent).toContain("sandbox");
-    expect(modal.textContent).toContain("stay on disk");
-    expect(modal.textContent).toContain("disappear from the thread list");
+    const { deps } = await panel("claude");
+    start().click();
+    const sandbox = find(".dialog-body > .dialog-message + .dialog-message").textContent;
+    expect(sandbox).toContain("permanently enables the review sandbox");
+    expect(sandbox).toContain("stay on disk but leave the thread list");
     expect(setup).not.toHaveBeenCalled();
     deps.flushPendingSave.mockResolvedValueOnce({ failedPaths: ["Note.md"], conflictPaths: [] });
     proceed().click();
@@ -132,28 +258,32 @@ describe("Settings → Agents", () => {
         codex: { ...available.agents.codex, state: "expired" },
       },
     });
-    const { dialog } = await panel();
-    expect(find("#agents-list").textContent).toContain("Install Claude Code first.");
-    expect(find('[aria-label="Reconnect Claude Code"]')).toBeNull();
+    const { dialog } = await panel("claude");
+    expect(find("#agent-installation").textContent).toContain("Install Claude Code first.");
+    expect(start().hidden).toBe(true);
+    expect(revoke().hidden).toBe(false);
     expect(find('[aria-label="Claude Code installation guide"]').getAttribute("href")).toBe(
       "https://code.claude.com/docs/en/quickstart",
     );
-    expect(agent("codex").textContent).toBe("Reconnect");
+    row("codex").click();
+    expect(start().textContent).toBe("Reconnect");
     find('[aria-label="Disconnect Codex"]').focus();
     find('[aria-label="Disconnect Codex"]').click();
     dialog.escape();
     await tick();
     expect(document.activeElement).toBe(find('[aria-label="Disconnect Codex"]'));
     expect(setup).not.toHaveBeenCalled();
+    row("claude").click();
     find('[aria-label="Disconnect Claude Code"]').click();
     proceed().click();
     await tick();
     expect(setup).toHaveBeenCalledWith({ action: "disconnect", space: "space", agent: "claude" });
+    expect(find("#agents-sandbox").textContent).toContain("sandbox is on");
   });
 
   it("submits only the approved launch and asks again after a program change", async () => {
-    await panel();
-    agent("codex").click();
+    await panel("codex");
+    start().click();
     expect(find('[role="dialog"]').textContent).toContain("OpenAI");
     expect(find('[role="dialog"]').textContent).toContain(available.agents.codex.executable);
     const executable = "C:\\Tools\\<new>\\codex.exe";
@@ -166,8 +296,8 @@ describe("Settings → Agents", () => {
     await tick();
     expect(setup).toHaveBeenCalledWith({ action: "connect", agent: "codex", space: "space", approval: "codex-launch" });
     expect(find("#agents-status").textContent).toContain("The agent changed");
-    expect(agent("codex").textContent).toBe("Reconnect");
-    agent("codex").click();
+    expect(start().textContent).toBe("Reconnect");
+    start().click();
     expect(find('[role="dialog"]').textContent).toContain(executable);
     expect(find('[role="dialog"] new')).toBeNull();
     expect(setup).toHaveBeenCalledOnce();
@@ -182,9 +312,9 @@ describe("Settings → Agents", () => {
   });
 
   it("retries a missed check without sending another connection request", async () => {
-    await panel();
+    await panel("claude");
     setup.mockResolvedValueOnce({ phase: "installing", id: "attempt" }).mockRejectedValueOnce(new Error("offline"));
-    agent("claude").click();
+    start().click();
     proceed().click();
     await tick(2400);
     expect(setup.mock.calls.map(([body]) => body.action)).toEqual(["connect", "poll", "poll"]);
@@ -192,9 +322,9 @@ describe("Settings → Agents", () => {
   });
 
   it("handles a browser opened by Claude itself, with no URL to show", async () => {
-    await panel();
+    await panel("claude");
     setup.mockResolvedValueOnce({ phase: "signing-in", id: "one" });
-    agent("claude").click();
+    start().click();
     proceed().click();
     await tick();
     expect(find('[role="dialog"]').textContent).toContain("Finish signing in with Claude Code in your browser.");
@@ -205,13 +335,14 @@ describe("Settings → Agents", () => {
   });
 
   it("guides Claude login, checks it and refreshes the available agents without a reload", async () => {
-    const { deps } = await panel();
+    const { deps } = await panel("claude");
     const url = "https://claude.com/cai/oauth/authorize?state=private";
     setup
       .mockResolvedValueOnce({ phase: "installing", id: "one" })
       .mockResolvedValueOnce({ phase: "signing-in", challenge: { url } })
       .mockResolvedValueOnce({ phase: "checking" });
-    agent("claude").click();
+    start().focus();
+    start().click();
     proceed().click();
     await tick();
     expect(setup).toHaveBeenCalledWith({
@@ -238,20 +369,26 @@ describe("Settings → Agents", () => {
     await tick(1200);
     expect(find('[role="dialog"]')).toBeNull();
     expect(deps.refreshAgents).toHaveBeenCalledOnce();
-    expect(agent("claude").textContent).toBe("Disconnect");
+    expect(document.activeElement).toBe(find("#agents-refresh"));
+    expect(revoke().hidden).toBe(false);
+    expect(start().hidden).toBe(true);
+    expect(revoke().textContent).toBe("Disconnect");
+    expect(find('[data-agent="claude"]').textContent).toContain("Connected in this space · Claude account");
     expect(find("#agents-status").textContent).toContain("Claude Code connected");
+    expect(find("#agents-status").textContent).toContain("model menu");
+    expect(find("#agents-sandbox").textContent).toContain("sandbox is on");
     expect(setup).toHaveBeenCalledTimes(4);
   });
 
   it("cancels the pending device login on Escape and ignores a late poll", async () => {
-    const { dialog } = await panel();
+    const { dialog } = await panel("codex");
     const code = "ABCD-1234";
     const url = "https://auth.openai.com/codex/device";
     const polling = Promise.withResolvers<AgentSetupResult>();
     setup
       .mockResolvedValueOnce({ phase: "signing-in", id: "two", challenge: { url, code } })
       .mockReturnValueOnce(polling.promise);
-    agent("codex").click();
+    start().click();
     proceed().click();
     await tick(1200);
     const display = find(".agent-device-code");
@@ -269,10 +406,10 @@ describe("Settings → Agents", () => {
   });
 
   it("honours cancellation even if the first response is late", async () => {
-    const { dialog } = await panel();
+    const { dialog } = await panel("claude");
     const installing = Promise.withResolvers<AgentSetupResult>();
     setup.mockReturnValueOnce(installing.promise);
-    agent("claude").click();
+    start().click();
     proceed().click();
     await tick();
     dialog.escape();
@@ -289,22 +426,25 @@ describe("Settings → Agents", () => {
       sandbox: true,
       agents: { claude: { ...available.agents.claude, state: "expired" }, codex: { state: "busy" } },
     });
-    await panel();
-    expect(agent("codex")).toBeNull();
-    expect(agent("claude").textContent).toBe("Reconnect");
+    await panel("codex");
+    expect(start().hidden).toBe(true);
+    expect(revoke().hidden).toBe(true);
+    expect(find("#agent-billing").textContent).toContain("Setup in progress");
+    row("claude").click();
+    expect(start().textContent).toBe("Reconnect");
     setup.mockResolvedValueOnce({
       phase: "signing-in",
       id: "bad",
       challenge: { url: "https://claude.ai.invalid/login" },
     });
-    agent("claude").click();
+    start().click();
     expect(find('[role="dialog"]').textContent).not.toContain("Existing threads");
     proceed().click();
     await tick();
     expect(open).not.toHaveBeenCalled();
     expect(setup).toHaveBeenLastCalledWith({ action: "cancel", space: "space", id: "bad" });
     expect(find("#agents-status").textContent).toContain("Unexpected sign-in page");
-    expect(agent("claude").textContent).toBe("Reconnect");
+    expect(start().textContent).toBe("Reconnect");
   });
 
   it("confirms disconnect and preserves the server’s explanation of a refused change", async () => {
@@ -313,8 +453,8 @@ describe("Settings → Agents", () => {
       sandbox: true,
       agents: { ...available.agents, codex: { state: "connected" } },
     });
-    await panel();
-    agent("codex").click();
+    await panel("codex");
+    revoke().click();
     const dialog = find('[role="dialog"]');
     expect(dialog.textContent).toContain("Revoke Pragma’s permission");
     expect(dialog.textContent).toContain("personal sign-in");
@@ -325,6 +465,6 @@ describe("Settings → Agents", () => {
     await tick();
     expect(setup).toHaveBeenCalledWith({ action: "disconnect", agent: "codex", space: "space" });
     expect(find("#agents-status").textContent).toBe("Wait for the active turn.");
-    expect(agent("codex").textContent).toBe("Disconnect");
+    expect(revoke().textContent).toBe("Disconnect");
   });
 });

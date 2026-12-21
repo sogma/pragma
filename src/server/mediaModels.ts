@@ -14,6 +14,7 @@ import {
   assertMakesVideos,
   imageModelFor,
   makesVideos,
+  modelProviderSummary,
   providerApiKey,
   videoModelFor,
 } from "../protocol/modelProvider.ts";
@@ -323,10 +324,7 @@ async function listMediaModels(kind: MediaKind, config: PragmaGlobalConfig): Pro
           )
         : (await Promise.all(providers.map((provider) => providerVideoModels(provider, failures)))).flat(),
     providers: [
-      ...providers.map((provider) => {
-        const vendor = providerVendor(provider);
-        return { id: provider.id, label: provider.label, ...(vendor && { vendor }) };
-      }),
+      ...providers.map(modelProviderSummary),
       ...servers.map(({ server }) => ({ id: server.id, label: server.label })),
     ],
     failures,

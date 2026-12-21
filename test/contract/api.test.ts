@@ -5940,7 +5940,7 @@ describe("API contract — model providers", () => {
       },
     ]);
     // Its own endpoint, so no vendor's mark.
-    expect(images.providers).toEqual([{ id: "local", label: "Local" }]);
+    expect(images.providers).toEqual([{ id: "local", label: "Local", connection: "local" }]);
   });
 
   it("saves Settings' default image model, refusing one no run could use, and clears it with None", async () => {
@@ -6067,6 +6067,13 @@ describe("API contract — model providers", () => {
       expect((await post("/api/providers", { ...plan, apiKey: "sk-typed" })).status).toBe(400);
       expect((await post("/api/providers", { ...plan, baseURL: "https://elsewhere.test/v1" })).status).toBe(204);
 
+      const models = await (await fetch(`${testServer.baseUrl}/api/models`)).json();
+      expect(models.providers).toContainEqual({
+        id: "chatgpt",
+        label: "ChatGPT plan",
+        vendor: "chatgpt",
+        connection: "subscription",
+      });
       const listed = await (await fetch(`${testServer.baseUrl}/api/providers`)).json();
       expect(listed.signInAllowed).toBe(false);
       expect(listed.providers.find((row: { id: string }) => row.id === "chatgpt")).toMatchObject({
@@ -6149,8 +6156,13 @@ describe("API contract — model providers", () => {
         provider: "lan",
         model: "gpt-oss",
       });
-      expect(body.providers).toContainEqual({ id: "anthropic", label: "Anthropic", vendor: "anthropic" });
-      expect(body.providers).toContainEqual({ id: "lan", label: "LAN" });
+      expect(body.providers).toContainEqual({
+        id: "anthropic",
+        label: "Anthropic",
+        vendor: "anthropic",
+        connection: "api",
+      });
+      expect(body.providers).toContainEqual({ id: "lan", label: "LAN", connection: "local" });
 
       // Settings' provider rows carry the same answer.
       const { providers } = await (await fetch(`${testServer.baseUrl}/api/providers`)).json();

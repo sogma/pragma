@@ -16,6 +16,7 @@ import {
 import type { ConfirmOptions, DialogService } from "../../../web/services/dialog.ts";
 import { type ProvidersPanelDeps, wireProvidersPanel } from "../../../web/view/providersPanel.ts";
 import { fakeContextMenu } from "../support/fakeContextMenu.ts";
+import { settingsMarkup } from "../support/settingsMarkup.ts";
 
 vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -39,7 +40,6 @@ const row = (fields: Partial<ProviderRow> & Pick<ProviderRow, "id" | "label" | "
   ...fields,
 });
 
-// Settings → AI Models as web/index.html has it, trimmed to what the panel reads.
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(fetchProviders).mockResolvedValue({
@@ -51,40 +51,19 @@ beforeEach(() => {
         vendor: "anthropic",
         textModels: ["claude-sonnet-5"],
       }),
-      row({ id: "lmstudio", label: "LM Studio", kind: "openai", baseURL: "http://localhost:1234/v1" }),
+      row({
+        id: "lmstudio",
+        label: "LM Studio",
+        kind: "openai",
+        baseURL: "http://localhost:1234/v1",
+        keySource: "none",
+      }),
       row({ id: "my-ollama", label: "My Ollama", kind: "openai", baseURL: "http://localhost:11434/v1" }),
     ],
     store: { kind: "plain-files", encrypted: false, available: true },
     signInAllowed: true,
   });
-  document.body.innerHTML = `
-    <div id="settings-body">
-      <p id="providers-storage-note"></p>
-      <div id="providers-list"></div>
-      <button id="providers-add"></button>
-      <h3 id="providers-form-title"></h3>
-      <form id="providers-form">
-        <p id="providers-form-message"></p>
-        <div class="settings-field" id="providers-form-preset-row"><button id="providers-form-preset"></button></div>
-        <input id="providers-form-name" /><p id="providers-form-name-hint"></p>
-        <input id="providers-form-baseurl" />
-        <div id="providers-form-key-row"><input id="providers-form-key" /><button id="providers-form-set"></button></div>
-        <div id="providers-form-sign-in-row" hidden>
-          <span id="providers-form-account"></span><button id="providers-form-continue" type="button"></button>
-          <button id="providers-form-allow-plan" type="button"></button><button id="providers-form-sign-out" type="button"></button>
-        </div>
-        <p id="providers-form-sign-in-status"></p>
-        <div id="providers-form-models"><input id="providers-form-model-search" /><div id="providers-form-models-list"></div></div>
-        <div id="providers-form-image-models">
-          <input id="providers-form-image-model-search" /><div id="providers-form-image-models-list"></div>
-        </div>
-        <div id="providers-form-video-models">
-          <input id="providers-form-video-model-search" /><div id="providers-form-video-models-list"></div>
-        </div>
-        <button id="providers-form-refresh" type="button"></button>
-      </form>
-      <button id="providers-form-remove" hidden></button>
-    </div>`;
+  document.body.replaceChildren(settingsMarkup().panel);
 });
 
 function wire(overrides: Partial<ProvidersPanelDeps> = {}) {
@@ -105,7 +84,7 @@ function wire(overrides: Partial<ProvidersPanelDeps> = {}) {
 const rows = () => [...document.querySelectorAll<HTMLElement>("#providers-list > .settings-open-row")];
 const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
-describe("Settings → AI Models' provider list", () => {
+describe("Settings → AI Models, provider list", () => {
   it("puts each provider's mark beside its name, its vendor's only where the server names one", async () => {
     wire();
     await vi.waitFor(() => expect(rows()).toHaveLength(3));
@@ -113,6 +92,34 @@ describe("Settings → AI Models' provider list", () => {
     expect(marks.map((mark) => mark?.dataset.vendor)).toEqual(["anthropic", "", ""]);
     expect(marks[0]?.getAttribute("aria-hidden")).toBe("true");
     expect(rows()[0].querySelector(".providers-row-name")?.textContent).toBe("Anthropic");
+    expect(rows().map((row) => row.querySelector(".pill")?.textContent)).toEqual(["API", "Local", "Local"]);
+    expect(rows()[0].querySelector(".providers-row-sub")?.textContent).toBe("Key saved · 1 text model");
+    expect(rows()[1].querySelector(".providers-row-sub")?.textContent).toBe("No models");
+    expect(rows()[2].querySelector(".providers-row-sub")?.textContent).toBe("Key saved · no models");
+  });
+
+  it("labels the connection before setup and keeps the pill on the selected provider", async () => {
+    const menu = fakeContextMenu();
+    wire({ contextMenu: menu });
+    await vi.waitFor(() => expect(rows()).toHaveLength(3));
+    byId("providers-add").click();
+    const picker = byId("providers-form-preset");
+    picker.click();
+    expect(menu.rows().map(({ label, pill }) => [label, pill])).toEqual([
+      ["ChatGPT", "Subscription"],
+      ["OpenAI", "API"],
+      ["Anthropic", "API"],
+      ["Gemini", "API"],
+      ["LM Studio", "Local"],
+      ["Ollama", "Local"],
+      ["OpenRouter", "API"],
+      ["Vercel AI Gateway", "API"],
+      ["Custom", undefined],
+    ]);
+    menu.pick("Anthropic");
+    expect(picker.getAttribute("aria-label")).toBe("Provider: Anthropic, API");
+    expect(picker.querySelector(".current .pill")?.textContent).toBe("API");
+    expect(byId("providers-form-key-row").hidden).toBe(false);
   });
 
   it("opens a provider's subpage from its whole row, named for it and offering Remove", async () => {
@@ -176,7 +183,7 @@ describe("Settings → AI Models' provider list", () => {
   });
 });
 
-describe("Settings → AI Models' Set", () => {
+describe("Settings → AI Models, Set", () => {
   const line = () => byId("providers-form-message");
   const store = { kind: "plain-files", encrypted: false, available: true } as const;
 
@@ -236,7 +243,7 @@ describe("Settings → AI Models' Set", () => {
     });
     wire();
     await vi.waitFor(() => expect(rows()).toHaveLength(2));
-    expect(rows()[0].querySelector(".providers-row-sub")?.textContent).toBe("1 video model");
+    expect(rows()[0].querySelector(".providers-row-sub")?.textContent).toBe("Key saved · 1 video model");
     await setOn(0);
     expect(byId("providers-form-video-models").hidden).toBe(false);
     const pills = [...byId("providers-form-video-models-list").querySelectorAll("button")].map((pill) => [
@@ -297,7 +304,7 @@ describe("Settings → AI Models' Set", () => {
   });
 });
 
-describe("Settings → AI Models' model search", () => {
+describe("Settings → AI Models, model search", () => {
   const search = () => byId<HTMLInputElement>("providers-form-model-search");
   const pills = () => [...byId("providers-form-models-list").querySelectorAll<HTMLButtonElement>("button")];
   const shown = () => pills().flatMap((pill) => (pill.hidden ? [] : [pill.textContent]));
@@ -405,7 +412,7 @@ describe("Settings → AI Models' model search", () => {
 });
 
 // A ChatGPT plan signs in where every other provider takes a key.
-describe("Settings → AI Models' ChatGPT plan", () => {
+describe("Settings → AI Models, ChatGPT plan", () => {
   function listChatGpt(signIn: ProviderSignInStatus, signInAllowed = true): void {
     vi.mocked(fetchProviders).mockResolvedValue({
       providers: [
@@ -423,7 +430,7 @@ describe("Settings → AI Models' ChatGPT plan", () => {
     await vi.waitFor(() => expect(rows()).toHaveLength(3));
     byId("providers-add").click();
     byId("providers-form-preset").click();
-    menu.pick("ChatGPT plan");
+    menu.pick("ChatGPT");
 
     expect(byId("providers-form-key-row").hidden).toBe(true);
     expect(byId("providers-form-sign-in-row").hidden).toBe(false);
@@ -466,6 +473,8 @@ describe("Settings → AI Models' ChatGPT plan", () => {
     listChatGpt({ state: "signed-in", email: "writer@example.com", planUsage: true });
     wire();
     await vi.waitFor(() => expect(rows()).toHaveLength(1));
+    expect(rows()[0].textContent).toContain("Connected");
+    expect(rows()[0].textContent).not.toContain("writer@example.com");
     rows()[0].click();
 
     expect(text("providers-form-account")).toBe("writer@example.com");
@@ -495,6 +504,9 @@ describe("Settings → AI Models' ChatGPT plan", () => {
     listChatGpt({ state: "signed-out", message: "The sign-in was cancelled." });
     wire();
     await vi.waitFor(() => expect(rows()).toHaveLength(1));
+    expect(rows()[0].querySelector(".providers-row-name")?.textContent).toBe("ChatGPT");
+    expect(rows()[0].querySelector(".pill")?.textContent).toBe("Subscription");
+    expect(rows()[0].querySelector(".providers-row-sub")?.textContent).toContain("Not signed in");
     rows()[0].click();
 
     expect(text("providers-form-message")).toBe("The sign-in was cancelled.");

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { setCredentialHost } from "../../src/config/credentials.ts";
 import { loadGlobalConfig, type ResolvedProvider, saveGlobalConfig } from "../../src/config/loadConfig.ts";
+import { providerConnection } from "../../src/protocol/api.ts";
 import { ChatGptPlanError, chatGptSignInAgain } from "../../src/protocol/chatgptAuth.ts";
 import { callImageModel } from "../../src/protocol/imageGeneration.ts";
 import {
@@ -45,6 +46,21 @@ function replying(text: string, finish: "stop" | "length" = "stop"): DoGenerate 
     warnings: [],
   });
 }
+
+describe("provider connections", () => {
+  it.each([
+    ["http://localhost:1234/v1", "local"],
+    ["https://127.0.0.1:11434/v1", "local"],
+    ["http://[::1]:1234/v1", "local"],
+    ["https://localhost.example.test/v1", "api"],
+    ["https://localhost@example.test/v1", "api"],
+    ["https://example.test/localhost", "api"],
+    ["ftp://localhost", "api"],
+    ["http://localhost:bad", "api"],
+  ])("classifies the endpoint %s as %s", (baseURL, expected) => {
+    expect(providerConnection({ kind: "openai", baseURL })).toBe(expected);
+  });
+});
 
 describe("createModelProvider", () => {
   it("returns the reply text and forwards system, prompt, and token budget", async () => {

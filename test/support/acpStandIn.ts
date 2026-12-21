@@ -101,7 +101,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     assert.deepEqual(options.tools, []);
     assert.deepEqual(options.settingSources, []);
     assert.equal(options.strictMcpConfig, true);
-    const names = ["list_space_files", "read_space_file", "search_space_passages"];
+    const names = ["list_space_files", "read_space_file", "search_space_passages", "read_pragma_spec"];
     if (mode !== "readonly") names.push("propose_create_document", "propose_edit_file");
     assert.deepEqual(
       options.allowedTools,
@@ -119,6 +119,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       }
       update("replay");
       assert.equal(await stage("Replay.md"), false);
+      assert.equal(await tool("read_pragma_spec", { section: "flows" }), false);
       send({ id, result: {} });
     }
   } else if (method === "session/set_title") {
@@ -200,6 +201,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       process.exit(1);
     }
     if (mode === "readonly") {
+      assert.equal(await tool("read_pragma_spec", { section: "generateVideo" }), true);
       send({
         id: "permission",
         method: "session/request_permission",

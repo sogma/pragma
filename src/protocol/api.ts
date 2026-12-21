@@ -1453,6 +1453,16 @@ export type GenerateObjectsResponse = ObjectsResult;
 // never on a key. `vercel` is Vercel's AI Gateway, one key for many makers'
 // models.
 export type ProviderKind = "anthropic" | "openai" | "google" | "vercel" | "chatgpt";
+export type ProviderConnection = "api" | "subscription" | "local";
+
+// A custom address may be a hosted gateway. Only a loopback endpoint
+// counts as local, regardless of the provider's name or key requirements.
+export function providerConnection(provider: { kind: ProviderKind; baseURL?: string }): ProviderConnection {
+  if (provider.kind === "chatgpt") return "subscription";
+  if (!provider.baseURL || !/^https?:\/\//i.test(provider.baseURL)) return "api";
+  const host = URL.parse(provider.baseURL)?.hostname;
+  return host === "localhost" || host === "127.0.0.1" || host === "[::1]" ? "local" : "api";
+}
 
 // A `chatgpt` provider's sign-in. `planUsage` is whether the user let
 // Pragma use their ChatGPT plan: signed in without it, no request is sent.
@@ -1590,6 +1600,8 @@ export interface ModelProviderSummary {
   id: string;
   label: string;
   vendor?: ProviderKind;
+  // A server can offer models without revealing how its upstream provider connects.
+  connection?: ProviderConnection;
 }
 
 // `defaultModel` is config.json's `defaultTextModel`, the model a call that

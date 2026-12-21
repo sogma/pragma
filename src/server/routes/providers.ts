@@ -27,10 +27,8 @@ import {
   EFFORT_LEVELS,
   type ImageModelsResponse,
   isEffortLevel,
-  type ModelProviderSummary,
   type ModelsResponse,
   type ProviderIdRequestBody,
-  type ProviderKind,
   type ProviderRow,
   type ProviderSignInRequestBody,
   type ProviderSignInStartResponse,
@@ -43,6 +41,7 @@ import {
 import {
   discoverModels,
   effortLevels,
+  modelProviderSummary,
   providerApiKey,
   resolveModel,
   verifyProviderKey,
@@ -50,11 +49,6 @@ import {
 import { chatGptSignIns, chatGptSignInTarget } from "../chatgptSignIn.ts";
 import { listImageModels, listVideoModels, resolveImageModel, resolveVideoModel } from "../mediaModels.ts";
 import type { RouteContext } from "./shared.ts";
-
-const vendorField = (provider: { kind: ProviderKind; baseURL?: string }) => {
-  const vendor = providerVendor(provider);
-  return vendor ? { vendor } : {};
-};
 
 // One of Settings → AI Models' defaults, kept in config.json so a run with
 // no one present uses it too. "" clears it: a call that names no model then
@@ -166,7 +160,7 @@ export function mountProviderRoutes(app: Hono, { ownMachine }: RouteContext): vo
             label: provider.label,
             kind: provider.kind,
             baseURL: provider.baseURL ?? "",
-            ...vendorField(provider),
+            vendor: providerVendor(provider),
             textModels: provider.textModels,
             imageModels: provider.imageModels,
             videoModels: provider.videoModels,
@@ -258,16 +252,9 @@ export function mountProviderRoutes(app: Hono, { ownMachine }: RouteContext): vo
         };
       }),
     );
-    const providers = resolved.map(
-      (provider): ModelProviderSummary => ({
-        id: provider.id,
-        label: provider.label,
-        ...vendorField(provider),
-      }),
-    );
     return c.json<ModelsResponse>({
       models,
-      providers,
+      providers: resolved.map(modelProviderSummary),
       defaultModel: config.defaultTextModel ?? null,
       defaultEffort: isEffortLevel(config.defaultTextEffort) ? config.defaultTextEffort : null,
     });

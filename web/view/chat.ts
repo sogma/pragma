@@ -58,7 +58,7 @@ import { createInlineError } from "../lib/inlineError.ts";
 import { labeledPaths } from "../lib/labeledPaths.ts";
 import { listenForOpens, type OpenPlace } from "../lib/openPlace.ts";
 import { createPathLabel } from "../lib/pathLabel.ts";
-import { createPickerButton, type PickerMenu, setPickerName, togglePickerMenu } from "../lib/picker.ts";
+import { type PickerMenu, togglePickerMenu } from "../lib/picker.ts";
 import { randomId } from "../lib/randomId.ts";
 import type { RegionEditing } from "../lib/regionLayer.ts";
 import { createSinceClock, type SinceTime } from "../lib/sinceClock.ts";
@@ -85,7 +85,7 @@ import type { CommandContext, CommandRegistry } from "../services/commands.ts";
 import type { DialogService } from "../services/dialog.ts";
 import type { FormatRegistry } from "../services/formats.ts";
 import type { ContextMenuService, MenuItem, MenuRegistry } from "../services/menus.ts";
-import type { SaveQueueState } from "../services/saveQueue.ts";
+import { describeUnsaved, type SaveQueueState } from "../services/saveQueue.ts";
 import { assistantHidden, type Setting } from "../services/settings.ts";
 import type { SpaceChanges } from "../services/spaceChanges.ts";
 import type { StagePreview } from "../services/stagePreview.ts";
@@ -127,7 +127,7 @@ export interface ChatDeps {
   onViewChange?: SpaceChanges["onViewChange"];
   chatAgents?: SpaceChanges["chatAgents"];
   agentSetup?: SpaceChanges["agentSetup"];
-  openAgentSettings?(): void;
+  openConnections?(): void;
   turns?: SpaceChanges["turns"];
   promptSuggestions: Setting<boolean>;
   /** What the user sees: what the next turn is about, and which scope's
@@ -282,6 +282,10 @@ export function wireChat(deps: ChatDeps): Chat {
     library: openLibraryProperties,
     menu: (at, target) => openChipMenu(deps.contextMenu, at, target),
   };
+  function textOnly() {
+    if (showing.agent) return agentName(showing.agent);
+    return deps.reviews?.enabled() ? "The review sandbox" : undefined;
+  }
   const attachments = wireComposerAttachments(
     form,
     input,
@@ -290,7 +294,7 @@ export function wireChat(deps: ChatDeps): Chat {
     () => showing.chat,
     openAttached,
     () => form.getBoundingClientRect(),
-    () => showing.agent && agentName(showing.agent),
+    textOnly,
   );
   const atEnd = (height = messages.clientHeight) => messages.scrollHeight - height - messages.scrollTop <= 1;
   function keepEnd(following: boolean) {
@@ -315,51 +319,54 @@ export function wireChat(deps: ChatDeps): Chat {
   form.before(unseen);
   const model = must<HTMLButtonElement>("#chat-model-button", form);
   const modeButton = must<HTMLButtonElement>("#chat-mode-button", form);
-  const agent = createPickerButton("flat-button chat-agent-button");
-  const hint = el("span", "caption");
-  const choice = el("div", "chat-agent-bar");
-  choice.append(agent, hint);
-  form.prepend(choice);
+  const hint = el("div", "caption chat-agent-hint");
+  form.prepend(hint);
   const unavailable = el("div", "chat-unseen chat-agent-unavailable");
   const reason = el("span");
-  unavailable.append(reason);
-  const manage = iconButton("chat-agent-settings", "Manage agents");
-  manage.addEventListener("click", () => deps.openAgentSettings?.());
+  const manage = iconButton("chat-agent-settings", "Manage AI Models");
+  manage.addEventListener("click", () => deps.openConnections?.());
+  unavailable.append(reason, manage);
   form.before(unavailable);
+
   function offeredAgents(thread: Thread) {
     const offered = deps.chatAgents?.get();
-    if (!offered || isLibraryPath(thread.scope) || (thread.agent && !offered.includes(thread.agent))) return;
-    if (!offered.length && (!deps.agentSetup?.get() || thread.bound)) return;
+    if (isLibraryPath(thread.scope) || (thread.agent && !offered?.includes(thread.agent))) return;
     return offered;
   }
-  agent.addEventListener("click", () => {
-    const draft = showing;
+
+  function followModels(draft: Thread): void {
     const offered = offeredAgents(draft);
-    if (!offered) return;
-    togglePickerMenu(deps.contextMenu, agent, {
-      ariaLabel: "Thread agent",
-      items: () => [
-        ...[undefined, ...offered].map((value) => ({
-          label: value ? agentName(value) : "Built-in",
-          detail: value && CHAT_AGENTS[value].billing,
-          checked: () => draft.agent === value,
-          run: () => {
-            if (showing !== draft || draft.bound || input.disabled || offeredAgents(draft) !== offered) return;
-            draft.reopens = false;
-            draft.agent = value;
-            suggestion.dismiss();
-            attachments.say("");
-            if (!value) deps.chatPick.follow(draft.scope);
-            renderHeader();
-            input.focus();
-          },
-        })),
-        ...(deps.agentSetup?.get() && deps.openAgentSettings
-          ? [{ label: "Manage agents…", group: "setup", run: deps.openAgentSettings }]
-          : []),
-      ],
+    const selected = draft.agent;
+    const current = () =>
+      showing === draft && !input.disabled && draft.agent === selected && offeredAgents(draft) === offered;
+    deps.chatPick.follow(draft.scope, {
+      available: offered ?? [],
+      agent: selected,
+      sandbox: deps.reviews?.enabled,
+      async choose(value, commit) {
+        if (!current() || (value && !offered?.includes(value))) return;
+        // An existing thread keeps its transcript and billing route. A
+        // provider choice must wait for the new thread too.
+        if (draft.bound && value !== selected) {
+          const target = value ? agentName(value) : "built-in chat";
+          const confirmed = await deps.dialog.confirm({
+            title: `Start a new thread with ${target}?`,
+            message: "Your current thread stays separate. Any unsent message moves to the new thread.",
+            confirmLabel: "Start new thread",
+          });
+          if (!confirmed || !current()) return;
+          start(draft.scope);
+        }
+        showing.reopens = false;
+        showing.agent = value;
+        suggestion.dismiss();
+        attachments.say("");
+        renderHeader();
+        commit?.();
+        input.focus();
+      },
     });
-  });
+  }
   function unseenLibrary(): LibraryRow | undefined {
     let root: PathRoot;
     try {
@@ -372,10 +379,9 @@ export function wireChat(deps: ChatDeps): Chat {
   }
   function syncComposer(): void {
     const row = unseenLibrary();
-    const enabled = !!offeredAgents(showing);
     const selected = showing.agent && CHAT_AGENTS[showing.agent];
-    choice.hidden = !enabled;
-    model.hidden = !!selected;
+    model.disabled = input.disabled;
+    followModels(showing);
     if (showing.agent) {
       form.dataset.chatAgent = showing.agent;
       modeButton.setAttribute("aria-labelledby", "chat-mode-scope chat-mode-name");
@@ -384,21 +390,14 @@ export function wireChat(deps: ChatDeps): Chat {
       modeButton.removeAttribute("aria-labelledby");
     }
     input.setAttribute("aria-label", selected ? `Message ${selected.name}` : "Message the copilot");
-    const label = selected?.name ?? "Built-in";
-    setPickerName(agent, label);
-    agent.setAttribute("aria-label", `Thread agent: ${label}`);
-    agent.disabled = !enabled || showing.bound || input.disabled;
-    hint.textContent = selected ? `Text only · ${selected.billing}` : showing.bound ? "" : "Choose before sending";
-    unavailable.hidden = !selected || enabled || waiting?.thread === showing;
+    hint.hidden = !selected;
+    hint.textContent = selected ? `Text only · ${selected.billing}` : "";
+    unavailable.hidden = !selected || !!offeredAgents(showing) || waiting?.thread === showing;
     if (selected && !unavailable.hidden) {
       const where = isLibraryPath(showing.scope) ? "in a library" : "on this host";
-      reason.textContent = `${selected.name} (${selected.billing}) is unavailable ${where}. Start a new thread to choose another agent.`;
+      reason.textContent = `${selected.name} (${selected.billing}) is unavailable ${where}. Start a new thread to choose another model.`;
     }
-    // A bound thread can't open the picker that leads to agent settings.
-    const bar = unavailable.hidden ? choice : unavailable;
-    if (selected && deps.agentSetup?.get() && deps.openAgentSettings && agent.disabled) {
-      if (manage.parentElement !== bar) bar.append(manage);
-    } else manage.remove();
+    manage.hidden = !deps.agentSetup?.get() || !deps.openConnections;
     unseen.hidden = row === undefined;
     form.hidden = row !== undefined || !unavailable.hidden;
     if (form.hidden) suggestion.dismiss();
@@ -552,7 +551,7 @@ export function wireChat(deps: ChatDeps): Chat {
     void readChats();
   });
   deps.chatAgents?.subscribe(() => {
-    if (deps.contextMenu.isOpen(agent)) deps.contextMenu.close();
+    if (deps.contextMenu.isOpen(model)) deps.contextMenu.close();
     syncComposer();
     syncTyping();
   });
@@ -637,7 +636,10 @@ export function wireChat(deps: ChatDeps): Chat {
   }
 
   function show(thread: Thread): void {
-    if (thread !== showing) suggestion.dismiss();
+    if (thread !== showing) {
+      suggestion.dismiss();
+      if (deps.contextMenu.isOpen(model)) deps.contextMenu.close();
+    }
     // A glide cut short by the switch leaves its chat where it was going.
     if (glide) messages.scrollTop = glide.to;
     stopGlide();
@@ -651,7 +653,6 @@ export function wireChat(deps: ChatDeps): Chat {
     knownChats.setShowing(thread.chat);
     messages.replaceChildren(thread.transcript, recent);
     messages.scrollTop = thread.scrollTop;
-    if (!thread.agent) deps.chatPick.follow(thread.scope);
     renderHeader();
     renderRecent();
     syncTyping();
@@ -1371,7 +1372,7 @@ export function wireChat(deps: ChatDeps): Chat {
   }
 
   function stopWaiting({ busyElsewhere = false } = {}): void {
-    if (waiting?.controller && !busyElsewhere) deps.turns?.finish(waiting.thread.chat);
+    if (waiting?.controller && waiting.draft === undefined && !busyElsewhere) deps.turns?.finish(waiting.thread.chat);
     waiting?.stop();
     waiting = undefined;
     knownChats.setWorking(undefined);
@@ -1382,59 +1383,78 @@ export function wireChat(deps: ChatDeps): Chat {
     const draft = input.value;
     const text = draft.trim();
     if (!text || input.disabled || form.hidden || threadBusy()) return;
+    if (deps.chatPick.needsPick()) {
+      model.click();
+      return;
+    }
 
     suggestion.dismiss();
     const thread = showing;
     const ticket = view;
     const wasBound = thread.bound;
     if (thread.agent && !offeredAgents(thread)) return;
+    // A different scope can take over the picker while a save or upload is pending.
     const turn = thread.agent
       ? { agent: thread.agent, controller: new AbortController(), mode: deps.chatPick.mode() }
-      : { screen: deps.screen() };
-    if (turn.controller && !attachments.empty()) {
-      attachments.say(`Remove attachments before sending a text prompt to ${agentName(turn.agent)}.`);
+      : { screen: deps.screen(), pick: deps.chatPick.request() };
+    const recipient = textOnly();
+    if (recipient && !attachments.empty()) {
+      attachments.say(`${recipient} accepts text only. Remove attachments before sending.`);
       return;
     }
     input.disabled = true;
-    agent.disabled = true;
+    model.disabled = true;
     syncSendButton();
-    // Files from outside the space go up first; one that doesn't leaves the
-    // message and its chips as they were. A turn carrying nothing waits for
-    // nothing, so its message shows at once.
+    function showQuestion(attached: ChatAttachment[]) {
+      input.value = "";
+      attachments.clear();
+      thread.reopens = false;
+      thread.held = true;
+      const question = userMessage(thread.chat, text, attached);
+      append(thread, question);
+      startWaiting(thread, draft, turn.controller);
+      return question;
+    }
+    // Plain text can appear immediately. Keep chips in the composer until
+    // both the upload and the save succeed so a retry can reuse them.
     let attached: ChatAttachment[] = [];
-    if (!attachments.empty()) {
-      try {
+    let question: HTMLElement | undefined;
+    try {
+      if (attachments.empty()) question = showQuestion(attached);
+      else {
         attached = await attachments.sendWith(thread.chat);
         if (ticket !== view) return;
-      } catch (error) {
-        if (ticket !== view) return;
-        attachments.say(error instanceof Error ? error.message : "Couldn't add the files.");
-        input.disabled = false;
-        syncComposer();
-        syncSendButton();
-        input.focus();
-        return;
       }
+      const dirty = await deps.flushPendingSave();
+      if (dirty) throw new Error(describeUnsaved(dirty, "sending this message"));
+      await thread.kept;
+      if (ticket !== view) return;
+    } catch (error) {
+      if (ticket !== view) return;
+      if (question) {
+        stopWaiting();
+        question.remove();
+        input.value = draft;
+        void readChats();
+      }
+      attachments.say(error instanceof Error ? error.message : "Couldn't send the message.");
+      input.disabled = false;
+      syncComposer();
+      syncSendButton();
+      syncNewChat();
+      input.focus();
+      return;
     }
-    input.value = "";
-    attachments.clear();
-    thread.reopens = false;
-    thread.held = true;
+    question ??= showQuestion(attached);
     thread.bound = true;
-    const question = userMessage(thread.chat, text, attached);
-    append(thread, question);
+    if (waiting) waiting.draft = undefined;
 
     // The dots go as soon as either branch below has something real to show
     // in their place, rather than in `finally`, which would leave them
     // juggling beside the real reply until the whole turn had settled.
-    startWaiting(thread, draft, turn.controller);
     let suggestionId: string | undefined;
 
     try {
-      await deps.flushPendingSave();
-      await thread.kept;
-      if (ticket !== view) return;
-      if (waiting) waiting.draft = undefined;
       if (turn.controller) {
         turn.controller.signal.throwIfAborted();
         if (!offeredAgents(thread)?.includes(turn.agent)) {
@@ -1455,7 +1475,7 @@ export function wireChat(deps: ChatDeps): Chat {
         for (const el of answerElements(response)) append(thread, el);
         return;
       }
-      const pick = deps.chatPick.request();
+      const { pick } = turn;
       const response = await postChat(
         turn.screen.focused,
         { chat: thread.chat, scope: thread.scope, message: text, ...(attached.length > 0 && { attached }) },
@@ -1535,7 +1555,7 @@ export function wireChat(deps: ChatDeps): Chat {
   attachSkillSuggestions(
     input,
     {
-      enabled: () => !showing.agent,
+      enabled: () => !textOnly(),
       read: fetchSkills,
       trust: () =>
         deps.spaceTrust.askForOpenSpace().catch((error: unknown) => {

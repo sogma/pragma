@@ -20,7 +20,7 @@ export interface ProviderPreset {
   discover: DiscoverMode;
 }
 
-// Settings → AI Models' Provider choices, keyed by the id each saves as.
+// Provider choices in AI Models, keyed by the id each saves as.
 export const PROVIDER_PRESETS: Record<string, ProviderPreset> = {
   anthropic: { kind: "anthropic", baseURL: "", label: "Anthropic", discover: "newest" },
   openai: { kind: "openai", baseURL: "", label: "OpenAI", discover: "newest" },

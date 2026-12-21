@@ -17,8 +17,8 @@ const context: CommandContext = { tab: { kind: "empty" }, pane: undefined };
 
 const list: ModelList = {
   providers: [
-    { id: "anthropic", label: "Anthropic", vendor: "anthropic" },
-    { id: "lmstudio", label: "LM Studio" },
+    { id: "anthropic", label: "Anthropic", vendor: "anthropic", connection: "api" },
+    { id: "lmstudio", label: "LM Studio", connection: "local" },
     { id: "idle", label: "Idle" },
   ],
   models: [
@@ -62,7 +62,9 @@ describe("modelMenuItems", () => {
     // A heading is a static row; only the entry on its vendor's own endpoint
     // names that vendor, so LM Studio gets the generic mark.
     expect(items[1].command === undefined && items[1].run === undefined).toBe(true);
-    expect(items[1]).toMatchObject({ icon: true, data: { vendor: "anthropic" } });
+    expect(items[1]).toMatchObject({ icon: true, data: { vendor: "anthropic" }, pill: "API" });
+    expect(items[4].pill).toBe("Local");
+    expect(items.filter((row) => row.pill)).toHaveLength(2);
     expect(items[4].data).toEqual({ vendor: "" });
     expect(items.filter((item) => item.checked?.(context, item.arg)).map((item) => item.label)).toEqual(["qwen/q"]);
     expect(items.at(-1)).toMatchObject({ command: "settings.open", arg: "models" });
@@ -76,6 +78,8 @@ describe("modelMenuItems", () => {
     const labels = (query: string) => modelMenuItems(list, chatMenu(""), query).map((item) => item.label);
     expect(labels("OPUS")).toEqual(["Anthropic", "claude-opus-5"]);
     expect(labels("lm studio")).toEqual(["LM Studio", "qwen/q"]);
+    expect(labels("local")).toEqual(["LM Studio", "qwen/q"]);
+    expect(labels("api")).toEqual(["Anthropic", "claude-sonnet-5", "claude-opus-5"]);
     expect(labels("default")).toEqual(["Default"]);
     expect(labels("nothing")).toEqual([]);
   });
@@ -103,6 +107,7 @@ describe("modelMenuItems", () => {
       failures: [{ server: "higgsfield", message: "Sign in to Higgsfield again." }],
     };
     const items = modelMenuItems(withFailure, { stored: "", pick: vi.fn() });
+    expect(items.at(-2)?.pill).toBeUndefined();
     expect(items.slice(-2)).toMatchObject([
       { label: "Higgsfield", data: { vendor: "" } },
       {

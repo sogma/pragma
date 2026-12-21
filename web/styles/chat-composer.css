@@ -187,23 +187,12 @@
 }
 
 .chat-composer-toolbar {
+  container: composer / inline-size;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   cursor: default;
-}
-
-.chat-agent-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 4px;
-}
-
-.chat-agent-bar .caption {
-  text-align: end;
-  text-wrap: balance;
 }
 
 .chat-turn-status {
@@ -220,23 +209,6 @@
   text-wrap: balance;
 }
 
-.chat-agent-button {
-  flex: none;
-  max-width: 50%;
-  gap: 4px;
-  padding: 3px 5px;
-  margin-inline-start: -4px;
-}
-
-.chat-agent-button:disabled {
-  color: var(--text-secondary);
-  cursor: default;
-}
-
-.chat-agent-button:disabled .picker-chevron {
-  display: none;
-}
-
 .chat-agent-settings {
   flex: none;
 }
@@ -247,6 +219,23 @@
   height: 16px;
   background: currentColor;
   mask: var(--icon-settings) center / contain no-repeat;
+}
+
+@container composer (width < 304px) {
+  .chat-mode-chip .chat-mode-icon {
+    display: none;
+  }
+}
+
+.chat-mode-label {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+[data-chat-agent] .chat-mode-chip {
+  height: auto;
+  padding-block: 2px;
 }
 
 #chat-form:not([data-chat-agent]) #chat-mode-scope {

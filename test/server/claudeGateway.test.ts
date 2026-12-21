@@ -13,6 +13,7 @@ const messages = [
 const tools = [
   { name: "mcp__pragma__read_space_file", input_schema: { type: "object" } },
   { name: "mcp__pragma__search_space_passages", input_schema: { type: "object" } },
+  { name: "mcp__pragma__read_pragma_spec", input_schema: { type: "object" } },
 ];
 const body = { model, messages, tools, max_tokens: 200 };
 

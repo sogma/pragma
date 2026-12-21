@@ -1,7 +1,19 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { must } from "../../../web/lib/dom.ts";
+import { createDialogService } from "../../../web/services/dialog.ts";
+import { fakeContextMenu } from "../support/fakeContextMenu.ts";
+import { settingsMarkup } from "../support/settingsMarkup.ts";
 
-vi.mock("../../../web/core/apiClient.ts", () => ({
+vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  fetchAgentSettings: vi.fn(async () => ({
+    space: "space",
+    sandbox: false,
+    agents: { claude: { state: "missing" }, codex: { state: "missing" } },
+  })),
+  fetchMcpServers: vi.fn(async () => ({ servers: [], store: { kind: "plain-files" } })),
+  fetchProviders: vi.fn(async () => ({ providers: [], store: { kind: "plain-files" } })),
   fetchChatSettings: vi.fn(async () => ({ promptSuggestions: true })),
   fetchGenerationLogSettings: vi.fn(async () => ({ keepGenerationLog: true })),
   fetchSkillSettings: vi.fn(async () => ({ userSkills: false })),
@@ -12,23 +24,21 @@ vi.mock("../../../web/core/apiClient.ts", () => ({
 }));
 
 const api = await import("../../../web/core/apiClient.ts");
-const { createModelSettings } = await import("../../../web/view/modelSettings.ts");
+const { wireServiceSettings } = await import("../../../web/serviceSettings.ts");
 
-// The page's controls, as Settings → AI Models holds them.
 function bound(confirmed: boolean) {
-  const root = document.createElement("div");
-  for (const id of [
-    "setting-prompt-suggestions",
-    "setting-user-skills",
-    "setting-keep-generation-log",
-    "setting-clear-generation-log",
-  ]) {
-    const button = document.createElement("button");
-    button.id = id;
-    root.append(button);
-  }
-  const confirm = vi.fn(async () => confirmed);
-  const settings = createModelSettings(root, () => ({ confirm }));
+  const root = must<HTMLElement>("#settings-body", settingsMarkup().panel);
+  const dialog = createDialogService();
+  const confirm = vi.spyOn(dialog, "confirm").mockResolvedValue(confirmed);
+  const settings = wireServiceSettings(root, {
+    dialog: () => dialog,
+    contextMenu: fakeContextMenu(),
+    openSettingsSubpage: vi.fn(),
+    closeSettingsSubpage: vi.fn(),
+    flushPendingSave: vi.fn(),
+    refreshAgents: vi.fn(),
+    refreshModels: vi.fn(),
+  });
   const click = (id: string) => root.querySelector<HTMLButtonElement>(`#${id}`)?.click();
   return { root, confirm, click, settings };
 }
@@ -53,8 +63,11 @@ describe("Settings → AI Models, Suggest next prompt", () => {
     expect(toggle()).toBe("true");
 
     vi.mocked(api.fetchChatSettings).mockResolvedValueOnce({ promptSuggestions: false });
-    await settings.refresh();
+    await settings.onShowCategory.models();
+    expect(api.fetchAgentSettings).toHaveBeenCalledOnce();
     expect(settings.promptSuggestions.get()).toBe(false);
+    expect(api.fetchSkillSettings).not.toHaveBeenCalled();
+    expect(api.fetchGenerationLogSettings).toHaveBeenCalledOnce();
     expect(toggle()).toBe("false");
   });
 });
@@ -64,7 +77,10 @@ describe("Settings → AI Models, Log generations", () => {
     vi.mocked(api.fetchGenerationLogSettings).mockResolvedValueOnce({ keepGenerationLog: false });
     const { root, click, settings } = bound(true);
     const toggle = () => root.querySelector("#setting-keep-generation-log")?.getAttribute("aria-checked");
-    await settings.refresh();
+    await settings.onShowCategory.models();
+    expect(api.fetchProviders).toHaveBeenCalledOnce();
+    expect(api.fetchAgentSettings).toHaveBeenCalledOnce();
+    expect(api.fetchSkillSettings).not.toHaveBeenCalled();
     expect(toggle()).toBe("false");
 
     click("setting-keep-generation-log");
@@ -82,5 +98,22 @@ describe("Settings → AI Models, Log generations", () => {
     confirmed.click("setting-clear-generation-log");
     await vi.waitFor(() => expect(api.postClearGenerationLog).toHaveBeenCalledOnce());
     expect(confirmed.confirm).toHaveBeenCalledWith(expect.objectContaining({ title: "Clear log", danger: true }));
+  });
+});
+
+describe("Settings → Tools & Skills, Enable user skills", () => {
+  it("loads the skills preference independently and saves changes", async () => {
+    vi.mocked(api.fetchSkillSettings).mockResolvedValueOnce({ userSkills: true });
+    const { root, click, settings } = bound(true);
+    const toggle = must<HTMLButtonElement>("#setting-user-skills", root);
+    await settings.onShowCategory.tools();
+    expect(api.fetchMcpServers).toHaveBeenCalledOnce();
+    expect(api.fetchAgentSettings).not.toHaveBeenCalled();
+    expect(api.fetchChatSettings).toHaveBeenCalledOnce();
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    expect(api.fetchGenerationLogSettings).not.toHaveBeenCalled();
+    click("setting-user-skills");
+    expect(api.postSkillSettings).toHaveBeenCalledWith(false);
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
   });
 });

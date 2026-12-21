@@ -57,7 +57,6 @@ import { parseTableFile } from "../protocol/tableFile.ts";
 import {
   audioMediaTypeForPath,
   type FlowEdgeInstance,
-  type FlowGraph,
   imageMediaTypeForPath,
   isAppletFile,
   isCanvasFile,
@@ -313,7 +312,7 @@ function addressOf(spaceRoot: string, view: Exclude<EditorContext, { view: "none
 
 // A file's text for the model, by its address, through the doorway of the
 // root it sits in, or a skill's own, which the space's refuses.
-function readAddressed(spaceRoot: string, address: string): Promise<string> {
+async function readAddressed(spaceRoot: string, address: string): Promise<string> {
   if (isSpaceSkillAddress(address)) return contentFiles.readText(skillFilePath(spaceRoot, address));
   return isLibraryPath(address) ? readRootedFile(spaceRoot, address) : readSpaceFile(spaceRoot, address);
 }
@@ -471,27 +470,20 @@ function sliceRange(content: string, range: SelectedRange): { text: string; line
  *
  * Undefined when the range no longer matches the file — it was measured in
  * the browser, against a save that has since landed. */
-async function describeSelection(
-  spaceRoot: string,
+function describeSelection(
+  content: string,
   relativePath: string,
   range: SelectedRange,
-): Promise<string | undefined> {
-  let selected: { text: string; lines: string[] } | undefined;
-  try {
-    selected = sliceRange(await readAddressed(spaceRoot, relativePath), range);
-  } catch {
-    return undefined;
-  }
+  read = `read_current_document with startLine ${range.startLine} and endLine ${range.endLine}`,
+): string | undefined {
+  const selected = sliceRange(content, range);
   if (!selected || selected.text.trim() === "") return undefined;
 
   const { text, lines } = selected;
   const reference = `\`${relativePath}:${formatSelectedRange(range)}\``;
   const hedge = "This may or may not be what they're asking about.";
   if (text.length > MAX_INLINE_SELECTION_CHARS) {
-    return (
-      `The user has ${reference} selected, too much to quote here. Call read_current_document with ` +
-      `startLine ${range.startLine} and endLine ${range.endLine} to read the lines it spans. ${hedge}`
-    );
+    return `The user has ${reference} selected, too much to quote here. Call ${read} to read the lines it spans. ${hedge}`;
   }
   const parts = [`The user has ${reference} selected:\n\n\`\`\`\n${text}\n\`\`\``];
   const [line] = lines;
@@ -528,17 +520,8 @@ function describeWires(edges: readonly FlowEdgeInstance[], nodeId: string): stri
  *
  * Undefined when the saved Flow has no such node: the save that added it
  * failed, or the file isn't a Flow that reads. */
-async function describeSelectedNode(
-  spaceRoot: string,
-  relativePath: string,
-  nodeId: string,
-): Promise<string | undefined> {
-  let graph: FlowGraph | undefined;
-  try {
-    graph = parseFlowFile(await readSpaceFile(spaceRoot, relativePath))?.graph;
-  } catch {
-    return undefined;
-  }
+function describeSelectedNode(content: string, nodeId: string): string | undefined {
+  const graph = parseFlowFile(content)?.graph;
   const node = graph?.nodes.find((each) => each.id === nodeId);
   if (!graph || !node) return undefined;
 
@@ -867,7 +850,8 @@ async function buildSpaceContext(
     // Through the same gate that withholds the document tools: a private
     // document's text must not reach the model, and a selection is its text.
     if (context.selection && !openDocumentIsPrivate) {
-      const selection = await describeSelection(spaceRoot, address, context.selection);
+      const content = await readAddressed(spaceRoot, address).catch(() => undefined);
+      const selection = content && describeSelection(content, address, context.selection);
       if (selection) sections.push(selection);
     }
     startDir = placed(address, path.dirname(context.filePath));
@@ -924,10 +908,11 @@ async function buildSpaceContext(
           "pane instead."
         : openPaneEdit(context.view, paneMode(context));
     // A private Flow's node is its content, which must not reach the model.
-    const node =
-      context.view === "flow" && context.node !== undefined && !openDocumentIsPrivate
-        ? await describeSelectedNode(spaceRoot, address, context.node)
-        : undefined;
+    let node: string | undefined;
+    if (context.view === "flow" && context.node !== undefined && !openDocumentIsPrivate) {
+      const content = await readSpaceFile(spaceRoot, address).catch(() => undefined);
+      if (content) node = describeSelectedNode(content, context.node);
+    }
     // Without this the model reads the Flow's file and guesses at why it
     // failed. A private Flow's runs and a library's (which never run) aren't
     // in the log the model reads, and none are with the log off.
@@ -1200,9 +1185,24 @@ export async function runChatOn(
   let imagesForNextStep: Array<{ caption: string; mediaType: string; data: Uint8Array; low?: boolean }> = [];
   const outputTokens = Math.max(reasons ? REASONING_OUTPUT_TOKENS : OUTPUT_TOKENS, maxTokensFloor);
 
+  const spec = await loadProtocolSpec();
+  const specTools: ToolSet = {};
+  if (spec) {
+    specTools.read_pragma_spec = tool({
+      description: specToolDescription(spec),
+      inputSchema: z.object({ section: specSectionInput }),
+      execute: async ({ section }) => spec.read(section) ?? noSuchSection(spec, section),
+    });
+  }
+  const systemSpec = spec
+    ? ` ${sandbox ? "Flows and Tables" : "Flows, Tables and Applets"} have exact file formats: read the kind's section with ` +
+      "read_pragma_spec, and for a Flow the section of each node type it uses, before proposing or " +
+      "describing a change to one, rather than inferring the format from an existing file."
+    : "";
+
   if (sandbox) {
-    const opened = shown.view === "document" || shown.view === "table" ? addressOf(spaceRoot, shown) : undefined;
-    return sandbox.run({ message, mode, opened }, async (instructions, tools, signal, readable) => {
+    const opened = shown.view === "document" || isPaneBackedView(shown) ? addressOf(spaceRoot, shown) : undefined;
+    return sandbox.run({ message, mode, opened }, async (instructions, tools, signal, readable, current) => {
       const [rules, scoped] = await withoutContentView(() =>
         Promise.all([
           readSpaceRulesFile(spaceRoot),
@@ -1212,14 +1212,24 @@ export async function runChatOn(
           ),
         ]),
       );
+      let selection: string | undefined;
+      if (current && shown.view === "document" && shown.selection) {
+        selection = describeSelection(current.content, current.path, shown.selection, "read_space_file");
+      }
+      if (current && shown.view === "flow" && shown.node) {
+        selection = describeSelectedNode(current.content, shown.node);
+      }
       const prompt = [
         instructions,
+        systemSpec.trim(),
+        current && `Open ${shown.view === "flow" ? "Flow" : "document"}: ${JSON.stringify(current.path)}.`,
+        selection,
         rules && `Space instructions\n${rules}`,
         ...scoped.map((rule) => `Instructions for ${JSON.stringify(rule.folder)}\n${rule.content}`),
       ]
         .filter(Boolean)
         .join("\n\n");
-      return streamReply(prompt, tools, [...history, { role: "user", content: message }], signal);
+      return streamReply(prompt, { ...tools, ...specTools }, [...history, { role: "user", content: message }], signal);
     });
   }
 
@@ -1789,16 +1799,6 @@ export async function runChatOn(
           },
         },
   );
-
-  const spec = await loadProtocolSpec();
-  const specTools: ToolSet = {};
-  if (spec) {
-    specTools.read_pragma_spec = tool({
-      description: specToolDescription(spec),
-      inputSchema: z.object({ section: specSectionInput }),
-      execute: async ({ section }) => spec.read(section) ?? noSuchSection(spec, section),
-    });
-  }
 
   // Never writes anything itself — it only records the proposal so the
   // caller can render an Accept/Reject card, and the write goes through the
@@ -2515,12 +2515,6 @@ export async function runChatOn(
         ? " The user has you in Editing mode: your changes land without a confirm step, so make " +
           "only the ones they asked for, and say what you changed."
         : "";
-
-  const systemSpec = spec
-    ? " Flows, Tables and Applets have exact file formats: read the kind's section with " +
-      "read_pragma_spec, and for a Flow the section of each node type it uses, before proposing or " +
-      "describing a change to one, rather than inferring the format from an existing file."
-    : "";
 
   // External (MCP) tools are connected per turn and closed after it, on
   // every path — see mcpTools.ts. A server that can't be reached is dropped

@@ -59,10 +59,14 @@ pragma start
 ### First steps
 
 1. **Open the example.** A new space with the example projects includes `projects/getting-started/`: a Table, a Class, an Applet, two Flows, and a sample scene. In the desktop app, create a space from **Manage Spaces…** in the space switcher.
-2. **Add a model.** Open Settings → AI Models, add a provider, and supply its key or sign in with Continue with ChatGPT. Then choose a model in the chat panel.
+2. **Set up a model for the examples.** Open Settings → AI Models and choose **Add provider**. Supply a key or sign in if prompted. Choose a **Default text model** at the top of the page.
 3. **Try a tool.** Open `sample-scene.md`, select a sentence, and click **Tighten** or **Expand** in the Tools tab. Accept or reject the proposed rewrite over your text.
 
 The [getting-started guide](templates/space/projects/getting-started/README.md), the README in that project, walks through the rest.
+
+**Chat with Claude Code or Codex.** Open Settings → AI Models and select the app. If it’s missing, follow the installation guide on the computer running Pragma, then choose **Check again**. Review the permissions, choose **Connect** and sign in if prompted. Start a new thread in the space and select the app from the model picker before sending your first message. The app uses its own account and model. Flows still use provider models.
+
+Only connect apps you trust. They can run commands and change files directly, bypassing review. The first connection permanently enables the space's review sandbox for edits made through Pragma's tools. Earlier threads stay on disk and leave the thread list.
 
 ## Command line
 
@@ -106,7 +110,7 @@ Settings manages the other fields on every host:
 - `modelProviders`: `{ id, kind, label?, baseURL?, textModels?, imageModels?, videoModels?, maxTokens? }`. `kind` is `anthropic`, `openai`, `google`, `vercel` (Vercel's AI Gateway) or `chatgpt`, which signs in instead of taking a key. A `baseURL` points an `openai` entry at any OpenAI-compatible endpoint, such as LM Studio, Ollama, OpenRouter or vLLM, and a local one may be keyless. `imageModels` and `videoModels` are the ones Generate Image and Generate Video offer. `maxTokens` sets a floor on each call's token budget, for verbose local reasoning models. None is built in, so an empty file offers no models.
 - `defaultTextModel`, `defaultImageModel`, `defaultVideoModel`: the model a call that names none runs on, a run with no browser included. `<providerId>/<model>` names a provider; a bare text-model id works when exactly one provider lists it, and an image or video model always names its provider. With none set, such a call fails.
 - `defaultTextEffort`: `low`, `medium`, `high` or `xhigh`, the effort a call on the default text model runs at when it picks none, moved to the nearest level that model takes. Absent is the model's own.
-- `promptSuggestions` enables **Suggest next prompt** in Settings → AI Models. It defaults to on. After a reply, one extra request to the chat model can suggest a follow-up using recent messages. Press Tab or Right Arrow to edit it, or Escape to dismiss it.
+- `promptSuggestions` enables **Suggest next prompt** in Settings → AI Models for the built-in assistant. It defaults to on. After a reply, one extra request to the chat model can suggest a follow-up using recent messages. Press Tab or Right Arrow to edit it, or Escape to dismiss it.
 - `mcpServers`: `{ id, label?, url, copilot?, flows? }`, each a Streamable HTTP endpoint reached with a bearer token, an OAuth sign-in or neither. `copilot` gives the copilot its tools; `flows` lets Pragma's own nodes use it, offered only for a server Pragma has an adapter for.
 - `sharing`: `{ kind: "s3", endpoint, bucket, region?, accessKeyId }`, an S3-compatible bucket (Settings → Files → Sharing) that frames and references go through for a provider that takes them only as links. Each file is reached by a link that expires after a day and deleted when its job ends. Its secret access key rests with the API keys.
 - `moveToTrash`: whether Delete moves files to the trash (Settings → Files). On when absent.

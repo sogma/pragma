@@ -2,6 +2,8 @@ import { type RequestOptions, request } from "node:http";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { assert, describe, expect, it, onTestFinished, vi } from "vitest";
+import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
+import * as protocol from "../../src/server/protocolSpec.ts";
 import { type AgentRequest, type CommandResult, createAgentHost } from "../../src/server/workArea/agentHost.ts";
 import { openPrivateMcp } from "../../src/server/workArea/privateMcp.ts";
 import { workAreas } from "../support/workAreaFixtures.ts";
@@ -60,6 +62,42 @@ function send(
 }
 
 describe.each(workAreas)("private MCP on $storage", ({ create }) => {
+  it("requires a Flow read even after looking up its spec, then returns validation feedback and stages a repair", async () => {
+    const path = "Scene.flow.html";
+    const flow = (text: string, name = "Scene") =>
+      serializeFlowFile({
+        version: "1.0",
+        name,
+        graph: { nodes: [{ id: "p", type: "prompt", position: { x: 0, y: 0 }, config: { text } }], edges: [] },
+      });
+    const backend = await create({ [path]: flow("Original") });
+    const thread = backend.thread("private-thread");
+    const host = createAgentHost(backend, thread, {
+      async run({ invoke, writable, signal }) {
+        const client = await connect(await open(invoke, writable, signal));
+        const replace = (newContent: string) =>
+          call(client, { name: "propose_edit_file", arguments: { path, newContent } });
+        expect((await call(client, { name: "read_pragma_spec", arguments: { section: "flows" } })).error).toBe(false);
+        expect((await replace(flow("Blind"))).error).toBe(true);
+        expect((await call(client, { name: "read_space_file", arguments: { path } })).text).toContain("Original");
+        expect(await replace(flow("Wrong", "Renamed"))).toMatchObject({
+          error: true,
+          text: expect.stringContaining("name and metadata"),
+        });
+        expect((await replace(flow("Revised"))).error).toBe(false);
+        return { status: "completed" };
+      },
+    });
+    await host.prompt({
+      turnId: "flow-turn",
+      prompt: "Revise the prompt",
+      signal: new AbortController().signal,
+      grants: () => ({ read: [""], edit: [""] }),
+    });
+    expect(backend.working().readText(path)).toContain("Revised");
+    expect(backend.kept().readText(path)).toBe(flow("Original"));
+  });
+
   it("invokes the bound host and returns only visible results and paths", async () => {
     const backend = await create({
       [plan]: "draft",
@@ -80,9 +118,11 @@ describe.each(workAreas)("private MCP on $storage", ({ create }) => {
           "list_space_files",
           "read_space_file",
           "search_space_passages",
+          "read_pragma_spec",
           "propose_create_document",
           "propose_edit_file",
         ]);
+        expect(listing.tools.find((tool) => tool.name === "propose_edit_file")?.description).toContain(".flow.html");
         expect((await call(client, { name: "list_space_files", arguments: { path: "" } })).error).toBe(true);
         const listed = await call(client, { name: "list_space_files", arguments: { path: "Notes" } });
         expect(JSON.parse(listed.text)).toEqual({ paths: [plan], truncated: false });
@@ -166,6 +206,36 @@ describe("per-turn MCP transport", () => {
     expect(invoke).not.toHaveBeenCalled();
   });
 
+  it("reads only installed spec sections during a prompt, without granting a document read", async () => {
+    const invoke = vi.fn<AgentRequest["invoke"]>();
+    let prompting = false;
+    const connection = await openPrivateMcp(
+      { signal: new AbortController().signal, invoke, prompting: () => prompting },
+      false,
+    );
+    onTestFinished(connection.close);
+    const client = await connect(connection);
+    const spec = (section: string) => call(client, { name: "read_pragma_spec", arguments: { section } });
+    expect((await spec("flows")).error).toBe(true);
+    prompting = true;
+    expect((await spec("generateVideo")).text).toMatch(/^### `generateVideo`/);
+    expect((await spec("flows")).error).toBe(false);
+    expect((await spec("../Notes/Plan.md")).error).toBe(true);
+    prompting = false;
+    expect((await spec("flows")).error).toBe(true);
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it("omits the spec from MCP and adapter permissions when the installed docs are missing", async () => {
+    const unavailable = vi.spyOn(protocol, "loadProtocolSpec").mockResolvedValueOnce(undefined);
+    onTestFinished(() => unavailable.mockRestore());
+    const connection = await open(vi.fn());
+    const client = await connect(connection);
+    const names = (await client.listTools()).tools.map((tool) => tool.name);
+    expect(names).toEqual(Object.keys(connection.inputs));
+    expect(names).not.toContain("read_pragma_spec");
+  });
+
   it("omits writes when read-only and rejects unknown tools and forged arguments before dispatch", async () => {
     const invoke = vi.fn<AgentRequest["invoke"]>();
     const readonly = await connect(await open(invoke, false));
@@ -173,6 +243,7 @@ describe("per-turn MCP transport", () => {
       "list_space_files",
       "read_space_file",
       "search_space_passages",
+      "read_pragma_spec",
     ]);
     expect((await call(readonly, edit)).error).toBe(true);
     const connection = await open(invoke);
@@ -180,6 +251,7 @@ describe("per-turn MCP transport", () => {
     for (const command of [
       { name: "keep", arguments: {} },
       { name: "run_flow", arguments: { path: "Unsafe.flow.html" } },
+      { name: "read_pragma_spec", arguments: { section: "flows", path: plan } },
       { name: "search_space_passages", arguments: { query: " " } },
       { name: "search_space_passages", arguments: { query: "draft", folder: "lib:test/" } },
       { name: "search_space_passages", arguments: { query: "draft", scope: "" } },

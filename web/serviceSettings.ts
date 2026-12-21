@@ -1,4 +1,5 @@
 import { type AgentsPanelDeps, wireAgentsPanel } from "./view/agentsPanel.ts";
+import { createAiSettings } from "./view/aiSettings.ts";
 import { wireMcpServersPanel } from "./view/mcpServersPanel.ts";
 import { wireProvidersPanel } from "./view/providersPanel.ts";
 import { type PublishersPanelDeps, wirePublishersPanel } from "./view/publishersPanel.ts";
@@ -8,15 +9,26 @@ interface ServiceSettingsDeps extends AgentsPanelDeps, PublishersPanelDeps {
   refreshModels(): void;
 }
 
-// The server-backed lists reload when their category opens. An MCP server
-// enabled for Flows also supplies image models, so its edits refresh the
-// same pickers as a provider change.
+function refreshPage(...loads: (() => Promise<void>)[]) {
+  return async () => {
+    await Promise.all(loads.map((load) => load()));
+  };
+}
+
+// An MCP server enabled for Flows can supply models, so its edits refresh
+// the same pickers as a provider change.
 export function wireServiceSettings(root: HTMLElement, deps: ServiceSettingsDeps) {
+  const { promptSuggestions, keepGenerationLog, userSkills } = createAiSettings(root, deps.dialog);
+  const agents = wireAgentsPanel(root, deps);
+  const providers = wireProvidersPanel(root, { ...deps, onProvidersChanged: deps.refreshModels });
+  const servers = wireMcpServersPanel(root, { ...deps, onServersChanged: deps.refreshModels });
   return {
-    agents: wireAgentsPanel(root, deps),
-    providers: wireProvidersPanel(root, { ...deps, onProvidersChanged: deps.refreshModels }),
-    publishers: wirePublishersPanel(root, deps),
+    promptSuggestions,
     sharing: wireSharingPanel(root, deps),
-    mcpServers: wireMcpServersPanel(root, { ...deps, onServersChanged: deps.refreshModels }),
+    onShowCategory: {
+      models: refreshPage(agents, providers, promptSuggestions.refresh, keepGenerationLog.refresh),
+      tools: refreshPage(servers, userSkills.refresh),
+      publishing: wirePublishersPanel(root, deps),
+    },
   };
 }

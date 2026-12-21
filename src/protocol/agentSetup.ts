@@ -2,6 +2,8 @@ export type SetupAgent = "claude" | "codex";
 
 export interface AgentStatus {
   state: "available" | "connected" | "missing" | "managed" | "busy" | "expired";
+  // Startup flags can select API billing for Claude Code or leave either agent disabled.
+  connection?: "api" | "subscription";
   detail?: string;
   executable?: string;
   approval?: string;

@@ -63,6 +63,8 @@ export interface MenuItem {
   glyph?: string | ((context: CommandContext, arg: unknown) => string | undefined);
   // Trailing muted text: a value, a hint.
   detail?: string;
+  // A short category beside the name, kept visible when the name is clipped.
+  pill?: string;
   // A second line under the label: what picking the row means.
   description?: string;
   // What picking the row means, or a heading's whole name, shown on hover
@@ -126,6 +128,7 @@ export interface ResolvedMenuItem {
   entryIcon?: EntryIcon;
   glyph?: string;
   detail?: string;
+  pill?: string;
   description?: string;
   tooltip?: string;
   clicks?: readonly string[];
@@ -351,6 +354,7 @@ export function createMenus(commands: CommandRegistry): MenuRegistry {
         entryIcon: item.entryIcon,
         glyph,
         detail: item.detail,
+        pill: item.pill,
         description: item.description,
         tooltip: item.tooltip,
         clicks: typeof item.clicks === "function" ? item.clicks(context, arg) : item.clicks,

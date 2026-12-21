@@ -1,13 +1,10 @@
-// The chat composer's model and mode pickers, an image card's model, and
-// Settings' default models, over the lists every model picker shares.
-// Chat's model menu leads with a row that follows the default; a default's own
-// menu leads with None instead. Chat's and the text default's also pin the
-// effort slider under the list, for a model that takes levels.
-//
-// Chat's model and effort are the showing scope's; its mode is the install's.
+// An external connection belongs to its thread and chooses its own model.
+// Leave the scope's provider model and effort intact when switching away.
+// The mode applies across the install.
 
-import { type ChatMode, effortFor, isChatAgent } from "../../src/protocol/api.ts";
+import { type ChatMode, effortFor } from "../../src/protocol/api.ts";
 import type { ChatRequestBody } from "../core/apiClient.ts";
+import { CHAT_AGENTS, type ChatAgent } from "../core/chatAgents.ts";
 import { must } from "../lib/dom.ts";
 import { effortSlider } from "../lib/effort.ts";
 import {
@@ -16,9 +13,12 @@ import {
   type ModelList,
   NONE_LABEL,
   providerAndModelOf,
+  renderModelLabel,
   renderModelPicker,
   toggleModelMenu,
 } from "../lib/modelPicker.ts";
+import { wirePickerKeys } from "../lib/picker.ts";
+import { providerLabel } from "../lib/providerLabel.ts";
 import type { ImageModelPick } from "../services/chatImageCards.ts";
 import { createScopeChatModels } from "../services/chatModels.ts";
 import type { ContextMenuService } from "../services/menus.ts";
@@ -33,8 +33,8 @@ export interface ComposerSettings {
 }
 
 export interface ModelPickerDeps {
-  // Settings → AI Models: its default pickers, and the line under them that says
-  // why a save failed.
+  openConnections(): void;
+  // The default pickers and their shared error message in AI Models.
   settingsModels: HTMLElement;
   // The chat composer: its model and mode chips, and the field typing resumes
   // in once a model is picked.
@@ -44,13 +44,22 @@ export interface ModelPickerDeps {
   modelLists: ModelLists;
 }
 
+interface ThreadModels {
+  agent?: ChatAgent;
+  sandbox?(): boolean;
+  available: readonly ChatAgent[];
+  // Only commit a provider pick once the thread can use it.
+  choose(agent: ChatAgent | undefined, commit?: () => void): void;
+}
+
 /** What a chat turn names: chat's model, blank to run on the default, the
  * effort that model runs at, and what the copilot may change. */
 export interface ChatPick {
   mode(): ChatMode;
+  needsPick(): boolean;
   request(): Pick<ChatRequestBody, "model" | "effort" | "mode">;
   /** Names the model and effort `scope`'s chat runs on from now on. */
-  follow(scope: string): void;
+  follow(scope: string, thread?: ThreadModels): void;
   /** A new picker for an image card's model. Every card's names the one
    * pick, the last made on any card, blank to follow the default. */
   imageModel(): ImageModelPick;
@@ -62,16 +71,20 @@ export interface ChatPick {
 // Settings' defaults: each one's button, what it is called, and what its menu
 // says with nothing to pick.
 const DEFAULTS: Record<ModelKind, { button: string; role: string; empty: string }> = {
-  text: { button: "#setting-default-model", role: "Default text model", empty: "No models yet: add a provider below." },
+  text: {
+    button: "#setting-default-model",
+    role: "Default text model",
+    empty: "Add a provider to choose a text model.",
+  },
   image: {
     button: "#setting-default-image-model",
     role: "Default image model",
-    empty: "No image models yet: add a provider below, or an MCP server that makes images.",
+    empty: "Add an image provider here or connect an image server in Tools & Skills.",
   },
   video: {
     button: "#setting-default-video-model",
     role: "Default video model",
-    empty: "No video models yet: add an MCP server that makes videos.",
+    empty: "Add a video provider here or connect a video server in Tools & Skills.",
   },
 };
 const KINDS: ModelKind[] = ["text", "image", "video"];
@@ -94,16 +107,12 @@ const CHAT_MODE_TEXT: Record<ChatMode, { label: string; description: string }> =
   },
 };
 
-/**
- * Wires the pickers to the shared lists, loading them if nothing has yet.
- * Until a list arrives, and after a fetch fails, each menu lists nothing
- * beyond its first row and a stored pick, no picker flags a stored model or
- * names a default, and no menu has an effort slider.
- */
 export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
   const { settings, modelLists } = deps;
   const scoped = createScopeChatModels();
   const chatModelButton = must<HTMLButtonElement>("#chat-model-button", deps.chatComposer);
+  wirePickerKeys(chatModelButton);
+  let thread: ThreadModels | undefined;
   const chatModeButton = must<HTMLButtonElement>("#chat-mode-button", deps.chatComposer);
   const chatInput = must<HTMLElement>("#chat-input", deps.chatComposer);
   const defaultButtons: Record<ModelKind, HTMLButtonElement> = {
@@ -149,7 +158,7 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
         defaultRow: { fallback: modelLists.defaultOf("image") },
         settingsRow: true,
         ...(list.models.length === 0 && {
-          empty: "No image models yet: add a provider in Settings, or an MCP server that makes images.",
+          empty: "Add a provider in AI Models or connect an image server in Tools & Skills.",
         }),
       };
       toggleModelMenu(deps.contextMenu, button, list, menu, { ariaLabel: "Image model" });
@@ -170,16 +179,28 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
     };
   }
 
-  // Chat sends its own pick, else the default, so that is the model its chip
-  // names, with the effort it runs at, the default's own where it picks none.
-  function renderPickers(): void {
+  function renderChatModel(): void {
+    if (thread?.agent) {
+      const { name, vendor, billing } = CHAT_AGENTS[thread.agent];
+      renderModelLabel(chatModelButton, {
+        role: "Chat model",
+        name,
+        vendor,
+        tooltip: `${name} · ${billing} · Default model`,
+      });
+      return;
+    }
     const stored = scoped.model.get();
     renderModelPicker(chatModelButton, stored || modelLists.defaultOf("text"), modelLists.get("text"), {
       role: "Chat model",
-      none: "No model",
+      none: thread?.available.length || listOf("text").models.length ? "Choose model" : "No model",
       follows: stored ? undefined : "text",
       effort: modelLists.effortOf(stored, scoped.effort.get()),
     });
+  }
+
+  function renderPickers(): void {
+    renderChatModel();
     for (const kind of KINDS) {
       renderModelPicker(defaultButtons[kind], modelLists.defaultOf(kind), modelLists.get(kind), {
         role: DEFAULTS[kind].role,
@@ -207,19 +228,41 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
     }
   }
 
+  const manage = { label: "Manage AI Models…", run: deps.openConnections };
   chatModelButton.addEventListener("click", () => {
-    const levels = chatLevels();
+    const current = thread;
+    const levels = current?.agent ? undefined : chatLevels();
+    const list = listOf("text");
+    const fallback = modelLists.defaultOf("text");
+    const connections = current?.available.map((value) => {
+      const { name, vendor, billing, connection } = CHAT_AGENTS[value];
+      return {
+        ...providerLabel(name, "acp"),
+        detail: billing,
+        tooltip: `Use the default model in ${name} through the Agent Client Protocol · ${connection === "subscription" ? "Subscription" : billing}`,
+        group: "connections",
+        icon: true,
+        data: { vendor },
+        checked: () => current.agent === value,
+        run: () => current.choose(value),
+      };
+    });
     const menu = {
-      stored: scoped.model.get(),
+      connections,
+      stored: current?.agent ? undefined : scoped.model.get(),
       pick: (ref: string) => {
-        scoped.model.set(ref);
-        chatInput.focus();
+        const commit = () => {
+          scoped.model.set(ref);
+          chatInput.focus();
+        };
+        if (current) current.choose(undefined, commit);
+        else commit();
       },
-      defaultRow: { fallback: modelLists.defaultOf("text") },
-      settingsRow: true,
+      defaultRow: fallback || scoped.model.get() ? { fallback } : undefined,
+      settingsRow: manage,
       slider: levels?.length ? effortSlider(levels, scoped.effort.get(), (pick) => scoped.effort.set(pick)) : undefined,
     };
-    toggleModelMenu(deps.contextMenu, chatModelButton, listOf("text"), menu, { ariaLabel: "Chat model" });
+    toggleModelMenu(deps.contextMenu, chatModelButton, list, menu, { ariaLabel: "Chat model" });
   });
 
   // The defaults are config.json's, not this browser's: a run with no one
@@ -236,6 +279,7 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
   }
   for (const kind of KINDS) {
     const button = defaultButtons[kind];
+    wirePickerKeys(button);
     // At the end of its row, so the menu's right edge meets the button's.
     button.addEventListener("click", () => {
       const list = listOf(kind);
@@ -249,16 +293,14 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
               void saveDefault(() => modelLists.setDefaultEffort(pick));
             })
           : undefined,
-        // Only with no models: under a query that matches nothing, the menu's
-        // own "No matches" is the truer line.
-        ...(list.models.length === 0 && { empty: DEFAULTS[kind].empty }),
+        ...(list.models.length === 0 && { settingsRow: { ...manage, description: DEFAULTS[kind].empty } }),
       };
       toggleModelMenu(deps.contextMenu, button, list, menu, { ariaLabel: DEFAULTS[kind].role, align: "end" });
     });
   }
 
-  scoped.model.subscribe(renderPickers);
-  scoped.effort.subscribe(renderPickers);
+  scoped.model.subscribe(renderChatModel);
+  scoped.effort.subscribe(renderChatModel);
   settings.chatImageModel.subscribe(renderPickers);
   modelLists.subscribe(renderPickers);
   modelLists.load("text");
@@ -270,20 +312,27 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
     must<HTMLElement>(".chat-mode-name", chatModeButton).textContent = CHAT_MODE_TEXT[mode].label;
     chatModeButton.setAttribute("aria-label", `Copilot mode: ${CHAT_MODE_TEXT[mode].label}`);
   });
+  function modeDescription(mode: ChatMode) {
+    if (thread?.agent)
+      return mode === "viewing"
+        ? "Pragma tools can only read. The agent’s own tools have separate permissions."
+        : "Pragma stages edits for review. The agent’s direct edits can take effect immediately.";
+    if (thread?.sandbox?.())
+      return mode === "viewing"
+        ? "Reads and answers without making changes."
+        : "In this space, both Suggesting and Editing leave changes for you to review and keep or discard.";
+    return CHAT_MODE_TEXT[mode].description;
+  }
   chatModeButton.addEventListener("click", () => {
     if (deps.contextMenu.isOpen(chatModeButton)) {
       deps.contextMenu.close();
       return;
     }
-    const external = isChatAgent(deps.chatComposer.dataset.chatAgent);
+    const external = !!thread?.agent;
     deps.contextMenu.open({
       items: (Object.keys(CHAT_MODE_TEXT) as ChatMode[]).map((mode) => ({
         label: CHAT_MODE_TEXT[mode].label,
-        description: external
-          ? mode === "viewing"
-            ? "Pragma tools can only read. The agent’s own tools have separate permissions."
-            : "Pragma stages edits for review. The agent’s direct edits can take effect immediately."
-          : CHAT_MODE_TEXT[mode].description,
+        description: modeDescription(mode),
         icon: true,
         data: { chatMode: mode },
         checked: () => settings.chatMode.get() === mode,
@@ -300,12 +349,19 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
 
   return {
     mode: () => settings.chatMode.get(),
+    // An absent list leaves the default unknown. Only a loaded list can
+    // tell us the server would reject the turn for lack of a model.
+    needsPick: () => !thread?.agent && !scoped.model.get() && modelLists.get("text")?.defaultModel === null,
     request: () => ({
       model: scoped.model.get(),
       effort: chatEffortLevel(),
       mode: settings.chatMode.get(),
     }),
-    follow: (scope) => scoped.show(scope),
+    follow(scope, next) {
+      thread = next;
+      if (!thread?.agent) scoped.show(scope);
+      renderChatModel();
+    },
     imageModel,
     nameImageModel,
   };

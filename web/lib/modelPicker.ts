@@ -5,6 +5,7 @@ import type { EffortLevel, GroupedModelOption, ModelProviderSummary } from "../c
 import type { ContextMenuService, MenuItem, MenuSlider } from "../services/menus.ts";
 import { EFFORT_LABEL, effortName } from "./effort.ts";
 import { createPickerButton, setPickerName, togglePickerMenu } from "./picker.ts";
+import { providerLabel } from "./providerLabel.ts";
 import { goToSettingsLabel } from "./settingLink.ts";
 
 export type ModelKind = "text" | "image" | "video";
@@ -32,16 +33,17 @@ export const NONE_LABEL = "None";
 
 // What one picker's menu holds beyond the list.
 export interface ModelMenu {
-  // The pick to check, and what picking a ref does.
-  stored: string;
+  // A blank ref follows the default. A connection owns its own checkmark.
+  stored: string | undefined;
   pick(ref: string): void;
+  connections?: (MenuItem & { label: string })[];
   // The row that picks "" to follow the default, `fallback`.
   defaultRow?: { fallback: string };
   // Settings' defaults: the row that picks none, after which every call must
   // name its own model.
   noneRow?: boolean;
-  // The way into Settings → AI Models, for a menu opened outside it.
-  settingsRow?: boolean;
+  // A shortcut to AI Models, or a specific setup action on this surface.
+  settingsRow?: boolean | MenuItem;
   // What the menu says with no rows at all.
   empty?: string;
   // Pinned under the list: the effort, for a model that takes levels.
@@ -64,12 +66,14 @@ export function modelMenuItems(list: ModelList, menu: ModelMenu, query = ""): Me
     ...extra,
   });
   const heading = (provider: ModelProviderSummary): MenuItem => ({
-    label: provider.label,
+    ...providerLabel(provider.label, provider.connection),
     icon: true,
     group: provider.id,
     data: { vendor: provider.vendor ?? "" },
   });
-  const items: MenuItem[] = [];
+  const items: MenuItem[] =
+    menu.connections?.filter((item) => matches(item.label, item.pill ?? "", item.detail ?? "", item.tooltip ?? "")) ??
+    [];
   if (menu.defaultRow && matches(DEFAULT_ROW)) {
     const { fallback } = menu.defaultRow;
     const detail = list.models.find((model) => model.id === fallback)?.model ?? (fallback || NONE_LABEL);
@@ -81,11 +85,12 @@ export function modelMenuItems(list: ModelList, menu: ModelMenu, query = ""): Me
     items.push(pick(NONE_LABEL, "", { group: "none" }));
   }
   for (const provider of list.providers) {
+    const title = heading(provider);
     const models = list.models.filter(
-      (model) => model.provider === provider.id && matches(model.model, provider.label),
+      (model) => model.provider === provider.id && matches(model.model, provider.label, title.pill ?? ""),
     );
     if (models.length === 0) continue;
-    items.push(heading(provider));
+    items.push(title);
     for (const model of models) items.push(pick(model.model, model.id, { icon: true, group: provider.id }));
   }
   // A server whose list couldn't be read says so under its heading, the
@@ -104,7 +109,11 @@ export function modelMenuItems(list: ModelList, menu: ModelMenu, query = ""): Me
     items.push(pick(`${menu.stored} (not configured)`, menu.stored, { group: "unlisted" }));
   }
   if (menu.settingsRow && !needle) {
-    items.push({ command: "settings.open", arg: "models", label: goToSettingsLabel("models"), group: "settings" });
+    const action =
+      menu.settingsRow === true
+        ? { command: "settings.open", arg: "models", label: goToSettingsLabel("models") }
+        : menu.settingsRow;
+    items.push({ ...action, group: "settings" });
   }
   return items;
 }
@@ -153,6 +162,22 @@ export function renderModelPicker(
   const provider = model && list?.providers.find((entry) => entry.id === model.provider);
   const unlisted = list !== undefined && ref !== "" && !model;
   const name = ref ? modelNameOf(ref, list) : list ? text.none : "";
+  const label = model?.label ?? (unlisted ? `${ref} (not configured)` : ref);
+  renderModelLabel(button, {
+    name,
+    role: text.role,
+    effort: text.effort,
+    vendor: provider || unlisted ? (provider?.vendor ?? "") : undefined,
+    tooltip: label && text.follows ? `${DEFAULT_NAMES[text.follows]}: ${label}` : label,
+    unlisted,
+  });
+}
+
+export function renderModelLabel(
+  button: HTMLButtonElement,
+  text: { name: string; role: string; vendor?: string; tooltip?: string; effort?: EffortLevel; unlisted?: boolean },
+): void {
+  const { name } = text;
   setPickerName(button, name);
   const effort = text.effort && effortName(text.effort);
   const effortSlot = button.querySelector<HTMLElement>(".model-picker-effort");
@@ -162,11 +187,10 @@ export function renderModelPicker(
   }
   const effortNote = effort ? `, ${EFFORT_LABEL} ${effort}` : "";
   button.setAttribute("aria-label", name ? `${text.role}: ${name}${effortNote}` : text.role);
-  button.classList.toggle("unconfigured", unlisted);
-  if (provider || unlisted) button.dataset.vendor = provider?.vendor ?? "";
+  button.classList.toggle("unconfigured", !!text.unlisted);
+  if (text.vendor !== undefined) button.dataset.vendor = text.vendor;
   else delete button.dataset.vendor;
-  const label = model?.label ?? (unlisted ? `${ref} (not configured)` : ref);
-  if (label) button.dataset.tooltip = text.follows ? `${DEFAULT_NAMES[text.follows]}: ${label}` : label;
+  if (text.tooltip) button.dataset.tooltip = text.tooltip;
   else delete button.dataset.tooltip;
 }
 

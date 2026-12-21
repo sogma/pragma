@@ -75,7 +75,7 @@ export async function withMcpBearer<T>(
 export class CredentialsNeededError extends Error {
   readonly code = 401;
   constructor(label: string) {
-    super(`${label} needs you to sign in, or a token: open it in Settings, MCP servers.${credentialHint("token")}`);
+    super(`${label} needs you to sign in or provide a token in Settings → Tools & Skills.${credentialHint("token")}`);
     this.name = "CredentialsNeededError";
   }
 }

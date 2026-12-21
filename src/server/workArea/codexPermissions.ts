@@ -1,6 +1,8 @@
 import type { RequestPermissionRequest, RequestPermissionResponse, SessionUpdate } from "@agentclientprotocol/sdk";
 import { z } from "zod";
-import { agentInputs } from "./agentHost.ts";
+import type { privateToolInputs } from "./privateMcp.ts";
+
+type Inputs = ReturnType<typeof privateToolInputs>;
 
 const id = z.string().regex(/\S/);
 const call = z.strictObject({
@@ -16,6 +18,7 @@ const call = z.strictObject({
       "list_space_files",
       "read_space_file",
       "search_space_passages",
+      "read_pragma_spec",
       "propose_create_document",
       "propose_edit_file",
     ]),
@@ -29,27 +32,23 @@ const approval = z.strictObject({
   options: z.array(z.strictObject({ optionId: id, kind: z.string(), name: z.string() })),
 });
 
-function offered(update: SessionUpdate, writable: boolean) {
+function offered(update: SessionUpdate, inputs: Inputs) {
   const parsed = call.safeParse(update);
   if (!parsed.success) return false;
   const { title, rawInput } = parsed.data;
   const { tool } = rawInput;
-  return (
-    title === `pragma: ${tool}` &&
-    (writable || tool === "list_space_files" || tool === "read_space_file" || tool === "search_space_passages") &&
-    agentInputs[tool].safeParse(rawInput.arguments).success
-  );
+  return title === `pragma: ${tool}` && inputs[tool]?.safeParse(rawInput.arguments).success === true;
 }
 
 // The adapter sends the tool identity only on the initial update. Consume
 // its ID even on a denial. The private MCP host still checks every action.
-export function createCodexPermissions(writable: boolean) {
+export function createCodexPermissions(inputs: Inputs) {
   const calls = new Map<string, boolean>();
   return {
     observe(update: SessionUpdate) {
       if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") return;
       const key = update.toolCallId;
-      calls.set(key, !calls.has(key) && offered(update, writable));
+      calls.set(key, !calls.has(key) && offered(update, inputs));
     },
     request(params: RequestPermissionRequest): RequestPermissionResponse {
       const key = params.toolCall.toolCallId;

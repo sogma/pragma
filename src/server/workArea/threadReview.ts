@@ -60,7 +60,7 @@ export function threadReview(log: Journal, id: string, read: (file: SpaceEntry) 
   let budget = 4 * 1024 * 1024;
   function text(entry?: SpaceEntry) {
     if (entry?.kind !== "file" || entry.size === undefined || entry.size > budget) return;
-    if (!["note", "screenplay", "table", "class", "canvas"].includes(fileKindForPath(entry.path) ?? "")) return;
+    if (!["note", "screenplay", "table", "flow", "class", "canvas"].includes(fileKindForPath(entry.path) ?? "")) return;
     budget -= entry.size;
     return new TextDecoder().decode(read(entry));
   }

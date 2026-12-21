@@ -252,6 +252,8 @@ describe("kept tree", () => {
       "/Plan.md",
       "lib:media/Plan.md",
       "Notes\\Plan.md",
+      "Plan.md:Zone.Identifier",
+      "Who?/Plan.md",
       ".pragma/host",
       "A/.config",
     ]) {
