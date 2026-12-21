@@ -33,11 +33,11 @@ List fields and custom settings in `configKeys`. Keep widget fallbacks in
   beside their pins. Add a port description only when the name leaves
   room for mistakes. Show it on the label and field, leaving the dot for
   values or the name of an unlabeled pin.
-- For custom UI follow `web/flow/loadClassCard.ts`. Reuse pickers and
-  steppers from `web/flow/controls.ts` and primitives like `.form-input`
-  and `.icon-button` from `web/styles/controls.css`. Mark interactive areas
-  `.nodrag` and give icon buttons accessible names. Persist edits through
-  the card and notify the canvas when layout changes so wires follow pins.
+- For custom UI follow the [UI controls skill](../ui-controls/SKILL.md).
+  Start with the Flow pickers and steppers in `web/flow/controls.ts`.
+  See `web/flow/loadClassCard.ts` for composing controls. Mark interactive
+  areas `.nodrag`, persist edits through the card and notify the canvas
+  when layout changes so wires follow pins.
 - Inherit spacing from `web/styles/flow/ports.css` and `web/styles/flow/config.css`.
   Use theme and port type colors. Map the type to an icon from
   `web/styles/icons.css` in `web/styles/flow/node-icons.css` so the add menu,
