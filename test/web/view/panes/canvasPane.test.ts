@@ -4756,6 +4756,13 @@ describe("the Tools column", () => {
     expect(deps.toolsColumn.get()).toBe(false);
   });
 
+  it("fades with the pane's other floating controls while the pointer is away", async () => {
+    const { open, pane, deps } = setup(newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH), BOTH);
+    await open();
+    deps.toolsColumn.set(true);
+    expect(column(pane).matches(".fades-when-away")).toBe(true);
+  });
+
   it("gives a press to the tool picked: no pan and no layer outline but Move's", async () => {
     const { open, pane, deps } = setup(newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH), BOTH);
     await open();

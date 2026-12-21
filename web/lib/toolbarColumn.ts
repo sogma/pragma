@@ -1,10 +1,11 @@
 // A column of glyph buttons in the editor toolbar box's look, which a pane
 // hangs under the box as its overlay: the Format column, a canvas's Tools. It
-// slides in past the group's right edge and back out the same way.
+// slides in past the group's right edge and back out the same way, and fades
+// with the box while the pointer is away from the group (awayFade.ts).
 
 export function createToolbarColumn(className: string, label: string): HTMLElement {
   const element = document.createElement("div");
-  element.className = `floating-toolbar toolbar-column ${className}`;
+  element.className = `floating-toolbar toolbar-column fades-when-away ${className}`;
   element.setAttribute("role", "toolbar");
   element.setAttribute("aria-label", label);
   element.setAttribute("aria-orientation", "vertical");
