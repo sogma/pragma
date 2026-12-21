@@ -7,10 +7,11 @@ import type { Duplex } from "node:stream";
 
 export const ACP_TUNNEL_PORT = 45678;
 
-type Cli = "claude" | "codex";
+type Cli = "claude" | "codex" | "codex-login";
 const destinations = new Map<Cli, string[]>([
   ["claude", ["api.anthropic.com", "platform.claude.com"]],
   ["codex", ["chatgpt.com", "auth.openai.com"]],
+  ["codex-login", ["auth.openai.com"]],
 ]);
 
 function destination(cli: Cli, req: IncomingMessage) {

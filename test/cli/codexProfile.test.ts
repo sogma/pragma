@@ -5,6 +5,7 @@ import {
   linkSync,
   mkdirSync,
   readdirSync,
+  readFileSync,
   renameSync,
   statSync,
   symlinkSync,
@@ -12,7 +13,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { checkCodexLogin, withCodexProfile } from "../../src/cli/codexProfile.ts";
+import { checkCodexLogin, enrollCodexProfile, withCodexProfile } from "../../src/cli/codexProfile.ts";
 import { isolateConfig, tempDir } from "../support/isolation.ts";
 
 const active = new AbortController().signal;
@@ -26,6 +27,14 @@ function fixture(profile = join(tempDir(), "dedicated")) {
   return { profile, file };
 }
 
+function signIn(fd: number) {
+  const home = `/proc/self/fd/${fd}`;
+  mkdirSync(join(home, "log"));
+  writeFileSync(join(home, "log/codex-login.log"), "private test log");
+  writeFileSync(join(home, "auth.lock"), "");
+  writeFileSync(join(home, "auth.json"), "new login", { mode: 0o600 });
+}
+
 describe.skipIf(process.platform !== "linux")("dedicated Codex profile", () => {
   let config: string;
   beforeEach(() => {
@@ -34,6 +43,130 @@ describe.skipIf(process.platform !== "linux")("dedicated Codex profile", () => {
     vi.stubEnv("CODEX_HOME", tempDir());
   });
   afterEach(() => vi.unstubAllEnvs());
+
+  it("gives sign-in an empty private home and publishes only its login", async () => {
+    const profile = tempDir();
+    const file = join(profile, "auth.json");
+    let home = -1;
+    let inode = -1;
+    await enrollCodexProfile(profile, [], active, async (fd) => {
+      home = fd;
+      expect(fstatSync(fd).ino).not.toBe(statSync(profile).ino);
+      expect(fstatSync(fd).mode & 0o777).toBe(0o700);
+      expect(readdirSync(`/proc/self/fd/${fd}`)).toEqual([]);
+      signIn(fd);
+      inode = statSync(`/proc/self/fd/${fd}/auth.json`).ino;
+    });
+    expect(() => fstatSync(home)).toThrow(/EBADF/);
+    expect(readdirSync(profile)).toEqual(["auth.json"]);
+    expect(statSync(file)).toMatchObject({ ino: inode, nlink: 1 });
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    expect(await probe(profile)).toBe("ok");
+  });
+
+  it("never starts sign-in against an existing login or replaces one created during sign-in", async () => {
+    const { profile, file } = fixture();
+    const run = vi.fn();
+    await expect(enrollCodexProfile(profile, [], active, run)).rejects.toMatchObject({ code: "denied" });
+    expect(run).not.toHaveBeenCalled();
+    expect(readFileSync(file, "utf8")).toBe("opaque test fixture");
+
+    const other = tempDir();
+    const race = enrollCodexProfile(other, [], active, async (fd) => {
+      signIn(fd);
+      writeFileSync(join(other, "auth.json"), "other login", { mode: 0o600, flag: "wx" });
+    });
+    await expect(race).rejects.toMatchObject({ code: "denied" });
+    expect(readdirSync(other)).toEqual(["auth.json"]);
+    expect(readFileSync(join(other, "auth.json"), "utf8")).toBe("other login");
+    expect(await probe(other)).toBe("ok");
+  });
+
+  it("locks out another sign-in and a turn until the login is ready", async () => {
+    const profile = tempDir();
+    const run = vi.fn();
+    await enrollCodexProfile(profile, [], active, async (fd) => {
+      signIn(fd);
+      await expect(enrollCodexProfile(profile, [], active, run)).rejects.toMatchObject({ code: "busy" });
+      await expect(probe(profile)).rejects.toMatchObject({ code: "busy" });
+    });
+    expect(run).not.toHaveBeenCalled();
+    expect(await probe(profile)).toBe("ok");
+  });
+
+  it("keeps the login out of a profile moved into a space during authorization", async () => {
+    const parent = tempDir();
+    const profile = join(parent, "empty");
+    const space = join(parent, "space");
+    const moved = join(space, "moved");
+    for (const path of [profile, space]) mkdirSync(path, { mode: 0o700 });
+    const result = enrollCodexProfile(profile, [space], active, async (fd) => {
+      signIn(fd);
+      renameSync(profile, moved);
+      mkdirSync(profile, { mode: 0o700 });
+    });
+    await expect(result).rejects.toMatchObject({ code: "denied" });
+    expect(readdirSync(moved)).toEqual([]);
+    expect(readdirSync(profile)).toEqual([]);
+  });
+
+  it("rejects personal, inherited, Pragma and space directories even when empty", async () => {
+    const personal = join(String(process.env.HOME), ".codex");
+    const root = tempDir();
+    const nested = join(root, "login");
+    for (const dir of [personal, nested]) mkdirSync(dir, { mode: 0o700 });
+    const run = vi.fn();
+    for (const path of [personal, String(process.env.CODEX_HOME), config, nested]) {
+      const result = enrollCodexProfile(path, [root], active, run);
+      await expect(result).rejects.toMatchObject({ code: "denied" });
+      await expect(result).rejects.not.toThrow(path);
+      expect(readdirSync(path)).toEqual([]);
+    }
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it.each(["symlink", "hard link", "shared", "missing"])("cleans up a rejected sign-in file (%s)", async (kind) => {
+    const profile = tempDir();
+    const { file } = fixture();
+    const result = enrollCodexProfile(profile, [], active, async (fd) => {
+      const path = `/proc/self/fd/${fd}/auth.json`;
+      if (kind === "symlink") symlinkSync(file, path);
+      if (kind === "hard link") linkSync(file, path);
+      if (kind === "shared") {
+        signIn(fd);
+        chmodSync(path, 0o644);
+      }
+    });
+    await expect(result).rejects.toMatchObject({ code: "denied" });
+    expect(readdirSync(profile)).toEqual([]);
+    expect(readFileSync(file, "utf8")).toBe("opaque test fixture");
+    expect(statSync(file).nlink).toBe(1);
+  });
+
+  it("removes incomplete credentials and logs on failure or cancellation and allows a retry", async () => {
+    const profile = tempDir();
+    const run = vi.fn();
+    await expect(enrollCodexProfile(profile, [], AbortSignal.abort(), run)).rejects.toMatchObject({
+      name: "AbortError",
+    });
+    expect(run).not.toHaveBeenCalled();
+    const failed = enrollCodexProfile(profile, [], active, async (fd) => {
+      signIn(fd);
+      throw new Error("private test output");
+    });
+    await expect(failed).rejects.toMatchObject({ code: "denied" });
+    await expect(failed).rejects.not.toThrow("private test output");
+    expect(readdirSync(profile)).toEqual([]);
+    const controller = new AbortController();
+    const cancelled = enrollCodexProfile(profile, [], controller.signal, async (fd) => {
+      signIn(fd);
+      controller.abort();
+    });
+    await expect(cancelled).rejects.toMatchObject({ name: "AbortError" });
+    expect(readdirSync(profile)).toEqual([]);
+    await enrollCodexProfile(profile, [], active, async (fd) => signIn(fd));
+    expect(await probe(profile)).toBe("ok");
+  });
 
   it("keeps the directory pinned while Codex replaces the login and accepts native lock sidecars", async () => {
     const { profile, file } = fixture();

@@ -7,6 +7,8 @@ import { connect } from "node:net";
 import { join, resolve } from "node:path";
 import { buffer, text } from "node:stream/consumers";
 import { zstdDecompressSync } from "node:zlib";
+import { WebSocketServer } from "ws";
+import { mockCodexDevice } from "./codexDevice.ts";
 import { codexModel } from "./codexModel.ts";
 
 function certificates(dir: string) {
@@ -53,17 +55,15 @@ function tokens(expired: boolean, user = "offline", workspace = "fixture") {
 
 /** The isolated CLI must rotate its own login and reuse it after restart.
  * The fixture never writes the replacement to the profile. */
-export async function mockCodexAccount(base: string, start: boolean) {
+export async function mockCodexAccount(base: string, start: boolean, websocket: boolean) {
   const dir = resolve(base, "test-tls");
   const profile = resolve(base, "login");
   const file = join(profile, "auth.json");
   const expired = tokens(true);
+  const device = start ? mockCodexDevice(expired) : undefined;
   if (start) {
     certificates(dir);
     mkdirSync(profile, { mode: 0o700 });
-    const last_refresh = new Date(Date.now() - 10 * 86_400_000).toISOString();
-    const auth = { auth_mode: "chatgpt", OPENAI_API_KEY: null, tokens: expired, last_refresh };
-    writeFileSync(file, JSON.stringify(auth), { mode: 0o600 });
   }
   function stored(): ReturnType<typeof tokens> {
     const stat = lstatSync(file);
@@ -73,6 +73,9 @@ export async function mockCodexAccount(base: string, start: boolean) {
   const fresh = start ? tokens(false) : stored();
   assert(fresh.refresh_token === "fixture-rotated" && fresh.account_id === "fixture", "Missing refreshed test login");
   const model = codexModel();
+  const wss = new WebSocketServer({ noServer: true, perMessageDeflate: true });
+  let generations = 0;
+  let upgrades = 0;
   let connections = 0;
   let refreshes = 0;
   let checks = 0;
@@ -89,6 +92,7 @@ export async function mockCodexAccount(base: string, start: boolean) {
     const host = req.headers.host?.replace(/:443$/, "");
     try {
       res.setHeader("content-type", "application/json");
+      if (host === "auth.openai.com" && req.method === "POST" && (await device?.handle(req, res, path))) return;
       if (host === "auth.openai.com" && req.method === "POST" && path === "/oauth/token") {
         refreshes++;
         const body = JSON.parse(await text(req));
@@ -126,9 +130,43 @@ export async function mockCodexAccount(base: string, start: boolean) {
       res.writeHead(400).end();
     }
   });
-  server.on("upgrade", (req, socket) => {
-    requestPath(req.url);
-    socket.end("HTTP/1.1 426 Upgrade Required\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+  server.on("upgrade", (req, socket, head) => {
+    const path = requestPath(req.url);
+    if (
+      req.headers.host?.replace(/:443$/, "") !== "chatgpt.com" ||
+      path !== "/backend-api/codex/responses" ||
+      req.headers.authorization !== `Bearer ${fresh.access_token}` ||
+      req.headers["chatgpt-account-id"] !== "fixture" ||
+      stored().access_token !== fresh.access_token
+    ) {
+      failure ??= "Unexpected Codex WebSocket destination or credential";
+      return socket.destroy();
+    }
+    upgrades++;
+    if (!websocket) {
+      return socket.end("HTTP/1.1 426 Upgrade Required\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+    }
+    wss.handleUpgrade(req, socket, head, (client) => {
+      const ids = new Set<string>();
+      client.on("error", () => client.terminate());
+      client.on("message", (data, binary) => {
+        try {
+          assert(!binary);
+          const request = JSON.parse(data.toString());
+          if (request.type === "response.processed") return;
+          if (request.previous_response_id) assert(ids.has(request.previous_response_id));
+          if (request.generate !== false) generations++;
+          model.websocket(request, (event) => {
+            const reply = JSON.parse(event);
+            if (reply.type === "response.completed") ids.add(reply.response.id);
+            client.send(event);
+          });
+        } catch {
+          failure ??= "Invalid Codex WebSocket exchange";
+          client.terminate();
+        }
+      });
+    });
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -138,6 +176,14 @@ export async function mockCodexAccount(base: string, start: boolean) {
     profile,
     ca: join(dir, "root.crt"),
     model,
+    verifyLogin() {
+      if (failure) throw new Error(failure);
+      assert(device);
+      device.verify();
+      assert(stored().refresh_token === expired.refresh_token, "Device sign-in did not save its login");
+      assert.deepEqual(readdirSync(profile), ["auth.json"]);
+      assert.equal(model.requests.length, 0);
+    },
     dial(host: string, port: number) {
       assert(port === 443 && (host === "chatgpt.com" || host === "auth.openai.com"), "Unexpected test destination");
       connections++;
@@ -160,6 +206,8 @@ export async function mockCodexAccount(base: string, start: boolean) {
       if (failure) throw new Error(failure);
       assert.equal(refreshes, start ? 1 : 0, "Unexpected number of credential refreshes");
       assert(checks > 0 && model.requests.length > 0, "Expected a test account check and model request");
+      assert(upgrades > 0, "Codex never requested a WebSocket upgrade");
+      assert.equal(generations, websocket ? model.requests.length : 0, "Unexpected model transport");
       const saved = stored();
       assert(
         saved.access_token === fresh.access_token && saved.refresh_token === fresh.refresh_token,
@@ -184,6 +232,8 @@ export async function mockCodexAccount(base: string, start: boolean) {
       }
     },
     async close() {
+      for (const client of wss.clients) client.terminate();
+      wss.close();
       if (!server.listening) return;
       const closed = once(server, "close");
       server.close();

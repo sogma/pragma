@@ -8,7 +8,7 @@ const net = readlinkSync("/proc/self/ns/net");
 
 // Isolate the host too. A transport mistake in the real launcher must
 // never give this exercise a route to a provider.
-function exercise(prefix: string, cli: "claude" | "codex") {
+function exercise(prefix: string, cli: "claude" | "codex", variant: string) {
   const base = mkdtempSync(join(tmpdir(), "pragma-acp-"));
   try {
     mkdirSync(join(base, "space"));
@@ -36,6 +36,7 @@ function exercise(prefix: string, cli: "claude" | "codex") {
           phase,
           base,
           net,
+          variant,
         ],
         {
           stdio: "inherit",
@@ -55,16 +56,21 @@ function exercise(prefix: string, cli: "claude" | "codex") {
 
 export async function isolatedAcpTest(
   cli: "claude" | "codex",
-  run: (space: string, start: boolean, prefix: string, sockets: string) => Promise<void>,
+  run: (space: string, start: boolean, prefix: string, sockets: string, variant: string) => Promise<void>,
+  variants = ["default"],
 ) {
-  const [, , prefix, phase, base, parentNet] = process.argv;
+  const [, , prefix, phase, base, parentNet, variant] = process.argv;
   assert(prefix, `Pass a dedicated npm prefix containing the ${cli} ACP adapter.`);
-  if (!phase) return exercise(prefix, cli);
+  if (!phase) {
+    for (const name of variants) exercise(prefix, cli, name);
+    return;
+  }
+  assert(variants.includes(variant));
   assert(phase === "stage" || phase === "resume");
   assert.notEqual(net, parentNet);
   assert.deepEqual(Object.keys(networkInterfaces()), ["lo"]);
   assert.equal(process.env.PRAGMA_CONFIG_DIR, join(base, "config"));
   const sockets = join(base, phase);
   mkdirSync(sockets, { mode: 0o700 });
-  await run(join(base, "space"), phase === "stage", prefix, sockets);
+  await run(join(base, "space"), phase === "stage", prefix, sockets, variant);
 }

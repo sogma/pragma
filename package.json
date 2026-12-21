@@ -46,6 +46,7 @@
     "test:acp:claude": "node test/claudeAcp.ts",
     "test:acp:codex": "node test/codexAcp.ts",
     "test:acp:codex:account": "node test/codexAccountAcp.ts",
+    "acp:codex:profile": "node scripts/codex-profile.mjs",
     "test:unit:watch": "vitest",
     "test:e2e": "playwright test",
     "lint": "biome check . --max-diagnostics=none",
@@ -103,6 +104,7 @@
     "@playwright/test": "^1.65.2",
     "@types/node": "^26.6.11",
     "@types/three": "^0.187.0",
+    "@types/ws": "^8.18.1",
     "@xyflow/system": "^1.0.1",
     "codemirror": "^6.0.2",
     "d3-force-3d": "^3.0.8",
@@ -114,7 +116,8 @@
     "three": "^0.187.0",
     "typescript": "^7.0.2",
     "vite": "^8.4.2",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "ws": "^8.23.1"
   },
   "allowScripts": {
     "electron-winstaller": false,

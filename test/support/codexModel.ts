@@ -16,7 +16,7 @@ type Seen = { model: string; tools: string[]; reply: Reply };
 
 interface Prompt {
   model: string;
-  stream: boolean;
+  stream?: boolean;
   tools?: Offered[];
   input: (
     | { type?: "message"; role: string; content: string | { text?: string }[] }
@@ -25,13 +25,16 @@ interface Prompt {
   )[];
 }
 
-function respond(res: ServerResponse, model: string, reply: Reply) {
-  res.writeHead(200, { "content-type": "text/event-stream" });
+function events(model: string, reply: Reply | undefined, send: (type: string, event: string) => void) {
   let sequence_number = 0;
   function emit(type: string, fields: object) {
-    res.write(`event: ${type}\ndata: ${JSON.stringify({ type, sequence_number: sequence_number++, ...fields })}\n\n`);
+    send(type, JSON.stringify({ type, sequence_number: sequence_number++, ...fields }));
   }
   const response = { id: `resp_${randomUUID()}`, object: "response", created_at: Math.floor(Date.now() / 1000), model };
+  if (reply === undefined) {
+    emit("response.completed", { response: { ...response, status: "completed", output: [] } });
+    return response.id;
+  }
   emit("response.created", { response: { ...response, status: "in_progress", output: [] } });
   const output_index = 0;
   let item: object;
@@ -60,7 +63,7 @@ function respond(res: ServerResponse, model: string, reply: Reply) {
   emit("response.output_item.done", { output_index, item });
   const usage = { input_tokens: 32, output_tokens: 12, total_tokens: 44 };
   emit("response.completed", { response: { ...response, status: "completed", output: [item], usage } });
-  res.end();
+  return response.id;
 }
 
 /** Script only the model. A reloaded thread can replay old tool outputs,
@@ -90,45 +93,66 @@ export function codexModel() {
     return { type: "function_call", ...tool, call_id, arguments: JSON.stringify(input) };
   }
 
-  function respondToPrompt(raw: string, res: ServerResponse) {
+  function generate({ model, tools = [], input }: Prompt) {
+    for (const item of input) {
+      if ("role" in item && item.role === "user" && /\bVERIFY_AGAIN\b/.test(JSON.stringify(item.content))) {
+        verify = true;
+      }
+      if (item.type === "tool_search_output" && searchId && item.call_id === searchId) discovered ??= item.tools;
+      if (item.type !== "function_call_output") continue;
+      const { call_id, output } = item;
+      const name = calls.get(call_id);
+      if (!name) continue;
+      calls.delete(call_id);
+      results.push({ name, call_id, output: typeof output === "string" ? output : JSON.stringify(output) });
+    }
+    const offered = new Map<string, Tool>();
+    const names: string[] = [];
+    for (const tool of [...tools, ...(discovered ?? [])]) {
+      if (tool.type === "namespace" && tool.name) {
+        for (const { name } of tool.tools ?? []) {
+          const qualified = `${tool.name.replace(/__$/, "")}__${name}`;
+          offered.set(qualified, { name, namespace: tool.name });
+          names.push(qualified);
+        }
+      } else {
+        names.push(tool.name ?? tool.type);
+        if (tool.type === "function" && tool.name) offered.set(tool.name, { name: tool.name });
+      }
+    }
+    const search = tools.some((tool) => tool.type === "tool_search");
+    const reply = answer(offered, search);
+    requests.push({ model, tools: names, reply });
+    return reply;
+  }
+
+  function respond(raw: string, res: ServerResponse) {
     try {
-      const { model, stream, tools = [], input }: Prompt = JSON.parse(raw);
-      if (!stream) return res.writeHead(400).end();
-      for (const item of input) {
-        if ("role" in item && item.role === "user" && /\bVERIFY_AGAIN\b/.test(JSON.stringify(item.content))) {
-          verify = true;
-        }
-        if (item.type === "tool_search_output" && searchId && item.call_id === searchId) discovered ??= item.tools;
-        if (item.type !== "function_call_output") continue;
-        const { call_id, output } = item;
-        const name = calls.get(call_id);
-        if (!name) continue;
-        calls.delete(call_id);
-        results.push({ name, call_id, output: typeof output === "string" ? output : JSON.stringify(output) });
-      }
-      const offered = new Map<string, Tool>();
-      const names: string[] = [];
-      for (const tool of [...tools, ...(discovered ?? [])]) {
-        if (tool.type === "namespace" && tool.name) {
-          for (const { name } of tool.tools ?? []) {
-            const qualified = `${tool.name.replace(/__$/, "")}__${name}`;
-            offered.set(qualified, { name, namespace: tool.name });
-            names.push(qualified);
-          }
-        } else {
-          names.push(tool.name ?? tool.type);
-          if (tool.type === "function" && tool.name) offered.set(tool.name, { name: tool.name });
-        }
-      }
-      const search = tools.some((tool) => tool.type === "tool_search");
-      const reply = answer(offered, search);
-      requests.push({ model, tools: names, reply });
-      respond(res, model, reply);
+      const prompt: Prompt = JSON.parse(raw);
+      if (!prompt.stream) return res.writeHead(400).end();
+      const reply = generate(prompt);
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      events(prompt.model, reply, (type, event) => res.write(`event: ${type}\ndata: ${event}\n\n`));
+      res.end();
     } catch {
       res.writeHead(400).end("Invalid fixture request");
     }
   }
-  return { requests, results, respond: respondToPrompt };
+
+  // A client can send the user message in a warmup, then generate with an
+  // empty delta. Only the generation may advance this script.
+  let previous: { id: string; input: Prompt["input"]; tools?: Offered[] } | undefined;
+  function websocket(payload: unknown, send: (event: string) => void) {
+    const frame = payload as Prompt & { type: string; generate?: boolean; previous_response_id?: string };
+    if (frame?.type !== "response.create") throw new Error("Expected a response.create frame");
+    const prior = previous?.id === frame.previous_response_id ? previous : undefined;
+    const input = [...(prior?.input ?? []), ...(frame.input ?? [])];
+    const tools = frame.tools ?? prior?.tools;
+    const reply = frame.generate === false ? undefined : generate({ model: frame.model, tools, input });
+    const id = events(frame.model, reply, (_type, event) => send(event));
+    previous = { id, input: reply === undefined ? input : [], tools };
+  }
+  return { requests, results, respond, websocket };
 }
 
 export async function mockCodex(socketPath: string) {

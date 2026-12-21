@@ -1,14 +1,39 @@
+import { spawn } from "node:child_process";
 import { join } from "node:path";
 import type { AcpLaunch } from "../server/workArea/acpAdapter.ts";
+import { check } from "../server/workArea/spaceSnapshot.ts";
 import { acpRuntime } from "./acpRuntime.ts";
 import { ACP_TUNNEL_PORT } from "./acpTunnel.ts";
 import { codexIdentity } from "./codexIdentity.ts";
-import { checkCodexLogin, withCodexProfile } from "./codexProfile.ts";
+import { checkCodexLogin, enrollCodexProfile, withCodexProfile } from "./codexProfile.ts";
 
 type Launch = (sessions: string, sockets: string) => AcpLaunch;
 
+export async function runDeviceLogin(launch: AcpLaunch, signal: AbortSignal, terminal: number) {
+  signal.throwIfAborted();
+  check(launch.bindFd !== undefined, "denied", "No private Codex login directory.");
+  const child = spawn(launch.executable, launch.args, {
+    cwd: launch.cwd,
+    env: {},
+    // Codex writes the code to stdout and other sign-in messages to
+    // stderr. Both must reach the same private terminal.
+    stdio: ["ignore", terminal, terminal, launch.bindFd],
+    signal,
+    timeout: 15 * 60_000,
+    killSignal: "SIGKILL",
+  });
+  let failed = false;
+  child.once("error", () => {
+    failed = true;
+  });
+  const code = await new Promise<number | null>((resolve) => child.once("close", resolve));
+  signal.throwIfAborted();
+  check(!failed && code === 0, "denied", "Codex device sign-in did not finish.");
+}
+
 export function codexAccountRuntime(prefix: string) {
   const home = "/home/agent";
+  const config = join(import.meta.dirname, "codex/config.toml");
   // Session options arrive after the app server starts. Its first request
   // must already use the restricted tool and telemetry configuration.
   const tools = acpRuntime(
@@ -24,8 +49,9 @@ export function codexAccountRuntime(prefix: string) {
     },
     ACP_TUNNEL_PORT,
     [
-      [join(import.meta.dirname, "codex/config.toml"), `${home}/config.toml`],
+      [config, `${home}/config.toml`],
       [join(import.meta.dirname, "codex/requirements.toml"), "/etc/codex/requirements.toml"],
+      [join(import.meta.dirname, "codex/device.mjs"), "/device.mjs"],
     ],
   );
   // Refresh replaces the target beside the old file. Only that directory
@@ -41,6 +67,30 @@ export function codexAccountRuntime(prefix: string) {
   ];
   return {
     preflight: tools.preflight,
+    enroll(
+      root: string,
+      profile: string,
+      sockets: string,
+      signal: AbortSignal,
+      run: (launch: AcpLaunch) => Promise<void>,
+    ) {
+      const roots = [...tools.verify(root), ...tools.sources];
+      return enrollCodexProfile(profile, roots, signal, async (fd) => {
+        const setup = "/setup";
+        const mounts = [
+          "--bind-fd",
+          "3",
+          setup,
+          "--ro-bind",
+          config,
+          `${setup}/config.toml`,
+          "--setenv",
+          "CODEX_HOME",
+          setup,
+        ];
+        await run({ ...tools.launch(setup, sockets, mounts, "/device.mjs"), bindFd: fd });
+      });
+    },
     withLogin<T>(root: string, profile: string, signal: AbortSignal, run: (launch: Launch) => Promise<T>) {
       const roots = [...tools.verify(root), ...tools.sources];
       return withCodexProfile(profile, roots, signal, async (fd) => {

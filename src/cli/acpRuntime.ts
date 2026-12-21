@@ -105,7 +105,12 @@ export function acpRuntime(
         throw new Error(`Cannot start isolated ${agent}. Check the native CLI, Bubblewrap and user namespaces.`);
       }
     },
-    launch(home: string, sockets: string, homeMounts = ["--bind", home, "/home/agent"]): AcpLaunch {
+    launch(
+      home: string,
+      sockets: string,
+      homeMounts = ["--bind", home, "/home/agent"],
+      script = `/node_modules/${entry}`,
+    ): AcpLaunch {
       return {
         executable,
         env: {},
@@ -121,7 +126,7 @@ export function acpRuntime(
           "/bin/node",
           "--import",
           "/bridge.mjs",
-          `/node_modules/${entry}`,
+          script,
         ],
       };
     },

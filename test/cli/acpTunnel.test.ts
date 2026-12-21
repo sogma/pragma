@@ -16,7 +16,7 @@ const endpoints = [
 const request = (target = "api.anthropic.com:443", host = target, extra = "") =>
   `CONNECT ${target} HTTP/1.1\r\nHost: ${host}\r\n${extra}\r\n`;
 
-async function fixture(cli: "claude" | "codex" = "claude", connector?: () => Socket) {
+async function fixture(cli: "claude" | "codex" | "codex-login" = "claude", connector?: () => Socket) {
   const folder = tempDir("pragma-tunnel-");
   const path = join(folder, "tunnel.sock");
   const upstream = join(folder, "echo.sock");
@@ -46,6 +46,19 @@ async function exchange(client: Socket, bytes: string | Buffer) {
 }
 
 describe.skipIf(process.platform === "win32")("private ACP CONNECT tunnel", () => {
+  it("only lets device sign-in reach the login service", async () => {
+    const { open, dial } = await fixture("codex-login");
+    for (const name of ["api.openai.com", "chatgpt.com", "api.anthropic.com"]) {
+      const denied = await open();
+      denied.write(request(`${name}:443`));
+      expect(await text(denied)).toContain("403 Forbidden");
+    }
+    const allowed = await open();
+    expect((await exchange(allowed, request("auth.openai.com:443"))).toString()).toContain("200 Connection");
+    expect(dial).toHaveBeenCalledExactlyOnceWith("auth.openai.com", 443);
+    allowed.destroy();
+  });
+
   it.each(endpoints)("%s pipes opaque bytes to %s on port 443", async (cli, host) => {
     const { open, dial, path } = await fixture(cli);
     expect(statSync(path).isSocket()).toBe(true);

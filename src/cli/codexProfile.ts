@@ -1,5 +1,16 @@
 import { spawn, spawnSync } from "node:child_process";
-import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, realpathSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  linkSync,
+  lstatSync,
+  mkdtempSync,
+  openSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { assertAgentRuntime } from "../server/workArea/sandboxStore.ts";
@@ -9,7 +20,12 @@ import { check } from "../server/workArea/spaceSnapshot.ts";
 const unsafe = "Use a dedicated private Codex login directory containing only auth.json and its locks.";
 const invalid = "Codex could not confirm a ChatGPT login. Sign in with ChatGPT using the dedicated profile.";
 
-function verify(fd: number, dir: string) {
+function checkLoginFile(file: string, uid: number) {
+  const stat = lstatSync(file, { throwIfNoEntry: false });
+  check(stat?.isFile() && stat.nlink === 1 && stat.uid === uid && (stat.mode & 0o7777) === 0o600, "denied", unsafe);
+}
+
+function privateFolder(fd: number, dir: string) {
   const pinned = `/proc/self/fd/${fd}`;
   const folder = fstatSync(fd);
   check(
@@ -17,27 +33,34 @@ function verify(fd: number, dir: string) {
     "denied",
     unsafe,
   );
+  return folder;
+}
+
+function verify(fd: number, dir: string, empty: boolean) {
+  const folder = privateFolder(fd, dir);
+  const pinned = `/proc/self/fd/${fd}`;
   const names = readdirSync(pinned);
+  if (empty) {
+    check(names.length === 0, "denied", "Codex sign-in requires a new, empty private directory.");
+    return;
+  }
   check(names.includes("auth.json"), "denied", invalid);
   for (const name of names) {
-    check(["auth.json", "auth.lock", "auth.json.lock"].includes(name), "denied", unsafe);
+    if (name === "auth.json") {
+      checkLoginFile(join(pinned, name), folder.uid);
+      continue;
+    }
+    check(["auth.lock", "auth.json.lock"].includes(name), "denied", unsafe);
     const file = lstatSync(join(pinned, name));
     const mode = file.mode & 0o7777;
-    check(
-      file.isFile() &&
-        file.nlink === 1 &&
-        file.uid === folder.uid &&
-        (name === "auth.json" ? mode === 0o600 : (mode & ~0o044) === 0o600),
-      "denied",
-      unsafe,
-    );
+    check(file.isFile() && file.nlink === 1 && file.uid === folder.uid && (mode & ~0o044) === 0o600, "denied", unsafe);
   }
 }
 
 // A Linux flock stays on the open directory description after the helper
 // exits. It survives auth.json replacement and covers other Pragma configs
 // without putting a lock file in the agent's login directory.
-function pin(profile: string, roots: string[]) {
+function pin(profile: string, roots: string[], empty = false) {
   let fd: number | undefined;
   try {
     const dir = resolve(profile);
@@ -53,12 +76,52 @@ function pin(profile: string, roots: string[]) {
     });
     check(result.status !== 73, "busy", "Another turn is using this Codex login.");
     check(result.status === 0, "denied", "Cannot lock the dedicated Codex login. Check /usr/bin/flock.");
-    verify(fd, dir);
+    verify(fd, dir, empty);
     return fd;
   } catch (error) {
     if (fd !== undefined) closeSync(fd);
     if (error instanceof WorkAreaError) throw error;
     throw new WorkAreaError("denied", unsafe);
+  }
+}
+
+// Initial sign-in can revoke a previous login and remove its symlink.
+// Give the CLI a fresh home and publish only the resulting file. A hard
+// link fails if a different process populated the profile during sign-in.
+export async function enrollCodexProfile(
+  profile: string,
+  roots: string[],
+  signal: AbortSignal,
+  run: (fd: number) => Promise<void>,
+) {
+  signal.throwIfAborted();
+  const fd = pin(profile, roots, true);
+  const pinned = `/proc/self/fd/${fd}`;
+  try {
+    const scratch = mkdtempSync(join(pinned, ".login-"));
+    try {
+      const home = openSync(scratch, constants.O_DIRECTORY | constants.O_NOFOLLOW | constants.O_RDONLY);
+      try {
+        await run(home);
+        signal.throwIfAborted();
+        const folder = privateFolder(fd, resolve(profile));
+        check(readdirSync(pinned).length === 1, "denied", unsafe);
+        const source = `/proc/self/fd/${home}/auth.json`;
+        checkLoginFile(source, folder.uid);
+        linkSync(source, join(pinned, "auth.json"));
+      } finally {
+        closeSync(home);
+      }
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+    verify(fd, resolve(profile), false);
+  } catch (error) {
+    signal.throwIfAborted();
+    if (error instanceof WorkAreaError) throw error;
+    throw new WorkAreaError("denied", "Could not create the dedicated Codex login.");
+  } finally {
+    closeSync(fd);
   }
 }
 
