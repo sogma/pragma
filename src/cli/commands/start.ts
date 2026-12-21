@@ -9,6 +9,7 @@ import { createProductionServer } from "../../server/productionServer.ts";
 import { parseExternalUrl } from "../../server/remoteAccess.ts";
 import { startScheduledTasks } from "../../server/scheduledTasks.ts";
 import { createServedSpace } from "../../server/servedSpace.ts";
+import { localAgents } from "../agentSettings.ts";
 import { EDITOR_PORT, moveLibraries, openAgentEndpoint, openHostSpace } from "../hostSpace.ts";
 
 interface StartOptions {
@@ -80,6 +81,7 @@ export function registerStartCommand(program: Command): void {
         // account; without it the only client is a browser on the user's
         // own machine (see RouteContext.ownMachine, routes/shared.ts).
         ownMachine: !remote,
+        agents: remote ? undefined : localAgents(),
         auth,
         externalUrl,
       });

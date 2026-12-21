@@ -77,6 +77,11 @@ await build({
 });
 
 for (const file of SHIPPED) cpSync(path.join(root, file), path.join(out, file), { recursive: true });
+// The isolated agent process reads the bridge and login files from disk
+// beside the bundled command, outside esbuild's module graph.
+for (const file of ["acpBridge.mjs", "codex"]) {
+  cpSync(path.join(root, "src", "cli", file), path.join(out, "dist", "cli", file), { recursive: true });
+}
 // The PDF library reads its character maps from disk, beside the bundled worker
 // (src/server/pdfjsPdfText.ts).
 cpSync(path.join(root, "node_modules", "pdfjs-dist", "cmaps"), path.join(out, "dist", "cli", "pdf-cmaps"), {

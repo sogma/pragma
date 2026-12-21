@@ -25,6 +25,8 @@ publish:
 asarUnpack:
   - "**/node_modules/sharp/**/*"
   - "**/node_modules/@img/**/*"
+  - src/cli/acpBridge.mjs
+  - src/cli/codex/**/*
 # The npm package lists the same run-time files in scripts/pack-npm.mjs: a
 # file the app reads goes in both lists.
 files:

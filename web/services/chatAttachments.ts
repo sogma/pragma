@@ -493,6 +493,7 @@ export function wireComposerAttachments(
           else if (thing.kind === "kept") attached.push({ file: thing.name, ...selected });
           else {
             const name = await postChatFile(chat, thing.file);
+            if (held[at] !== thing) throw new Error("Attachments changed during upload.");
             if (thing.url) URL.revokeObjectURL(thing.url);
             held[at] = { kind: "kept", id: thing.id, name, regions: thing.regions };
             attached.push({ file: name, ...selected });

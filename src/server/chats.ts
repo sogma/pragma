@@ -44,7 +44,7 @@ import {
   recentChatMessages,
   summarizeChat,
 } from "./chatLog.ts";
-import { type ChatImageData, chatStore, isChatImageName } from "./chatStore.ts";
+import { type ChatImageData, chatStore, isChatImageName, readChatInView } from "./chatStore.ts";
 import { type SuggestionInput, suggestNextPrompt } from "./chatSuggestion.ts";
 import { contentFiles } from "./contentFiles.ts";
 import { followMove, isAtOrUnder } from "./contextMemory.ts";
@@ -78,6 +78,8 @@ export class ChatBusyError extends Error {
     this.name = "ChatBusyError";
   }
 }
+
+const threadKey = (spaceId: string, chat: string, sandboxId?: string) => `${spaceId}/${sandboxId ?? ""}/${chat}`;
 
 // Two turns at once would interleave in the log, each answering a
 // conversation the other is changing.
@@ -121,8 +123,9 @@ export async function chatSuggestion(
   spaceRoot: string,
   { id, suggestionId }: ChatSuggestionRequestBody,
   signal: AbortSignal,
+  sandboxId?: string,
 ): Promise<string | undefined> {
-  const pending = predictions.get(`${registeredSpaceId(spaceRoot)}/${id}`);
+  const pending = predictions.get(threadKey(registeredSpaceId(spaceRoot), id, sandboxId));
   if (!pending || pending.id !== suggestionId) return undefined;
   pending.id = "";
   const { turn, controller } = pending;
@@ -141,12 +144,12 @@ export async function chatSuggestion(
   }
 }
 
-export async function listChats(spaceRoot: string): Promise<ChatSummary[]> {
+export async function listChats(spaceRoot: string, sandboxId?: string): Promise<ChatSummary[]> {
   const id = spaceIdOf(spaceRoot);
   if (id === undefined) return [];
   const scopes = scopesNow(spaceRoot);
   const there = folderThere(spaceRoot);
-  return (await chatStore().list(id)).map((chat) => placed(chat, scopes, there));
+  return (await chatStore().list(id, { sandboxId })).map((chat) => placed(chat, scopes, there));
 }
 
 // Only a later question or a free lease proves that a prompt with no
@@ -169,14 +172,12 @@ export async function openChat(
   sandbox?: EditorSandbox,
 ): Promise<ChatLogResponse | undefined> {
   const id = spaceIdOf(spaceRoot);
-  if (id === undefined) return;
-  const read = () => chatStore().read(id, chatId);
+  if (id === undefined || (sandbox && sandbox.spaceId !== id)) return;
+  const read = () => readChatInView(id, chatId, sandbox?.sandboxId);
   let events = await read();
   if (!events) return;
-  const selected = (log: ChatEvent[]) =>
-    sandbox?.spaceId === id && chatSandboxId(log) === sandbox.sandboxId && !!chatAgent(log);
   let busy = false;
-  if (sandbox && selected(events)) {
+  if (sandbox && chatAgent(events)) {
     const last = events.findLast(({ type }) => type === "asked" || type === "answered" || type === "failed");
     if (last?.type === "asked") {
       const current = await sandbox.inspectAgentTurn(chatId, async (held) => ({ held, events: await read() }));
@@ -188,7 +189,7 @@ export async function openChat(
   const chat = summarizeChat(chatId, events);
   if (!chat) return;
   const entries = chatEntries(events);
-  const agentBusy = selected(events) && markInterruptions(entries, busy);
+  const agentBusy = chat.agent && markInterruptions(entries, busy);
   return {
     chat: placed(chat, scopesNow(spaceRoot), folderThere(spaceRoot)),
     entries,
@@ -345,14 +346,14 @@ export async function runChatTurn(
   },
 ): Promise<ChatResponse> {
   const spaceId = registeredSpaceId(spaceRoot);
-  const key = `${spaceId}/${chat}`;
+  const key = threadKey(spaceId, chat, sandboxId);
   if (answering.has(key)) throw new ChatBusyError();
-  predictions.get(key)?.controller.abort();
   answering.add(key);
   try {
     const store = chatStore();
     const events = (await store.read(spaceId, chat)) ?? [];
     if (events.length) requireChatView(events, sandboxId, agent);
+    predictions.get(key)?.controller.abort();
     if (!events.length && sandboxId) scope = scopeFolder(spaceRoot, scope);
     const started: ChatEvent[] =
       events.length === 0
@@ -446,8 +447,8 @@ export async function runChatTurn(
 
 /** Settles once the model has named the chat, true for having waited; at
  * once, false, when it isn't naming it. */
-export async function chatNamed(spaceRoot: string, chat: string): Promise<boolean> {
-  const pending = naming.get(`${registeredSpaceId(spaceRoot)}/${chat}`);
+export async function chatNamed(spaceRoot: string, chat: string, sandboxId?: string): Promise<boolean> {
+  const pending = naming.get(threadKey(registeredSpaceId(spaceRoot), chat, sandboxId));
   await pending;
   return pending !== undefined;
 }
@@ -467,10 +468,10 @@ async function nameChat(spaceId: string, chat: string, named: Promise<string | u
 export async function recordInChat(
   spaceRoot: string,
   { id: chat, card, note }: ChatRecordRequestBody,
+  sandboxId?: string,
 ): Promise<boolean> {
   const spaceId = registeredSpaceId(spaceRoot);
-  const store = chatStore();
-  if ((await store.read(spaceId, chat)) === undefined) return false;
+  if (!(await readChatInView(spaceId, chat, sandboxId))) return false;
   const at = Date.now();
   const events: ChatEvent[] = [];
   if (card) {
@@ -478,7 +479,7 @@ export async function recordInChat(
     events.push({ type: "card", at, card: id, text, ...(failure && { failure: true }), ...(rows && { rows }) });
   }
   if (note) events.push({ type: "noted", at, note });
-  await store.append(spaceId, chat, events);
+  await chatStore().append(spaceId, chat, events);
   return true;
 }
 
@@ -537,16 +538,21 @@ export async function keepChatImage(
 }
 
 /** An image the chat keeps, or undefined when it keeps none of that name. */
-export async function readChatImage(spaceRoot: string, chat: string, name: string): Promise<ChatImageData | undefined> {
+export async function readChatImage(
+  spaceRoot: string,
+  chat: string,
+  name: string,
+  sandboxId?: string,
+): Promise<ChatImageData | undefined> {
   const spaceId = spaceIdOf(spaceRoot);
   if (spaceId === undefined || !isChatImageName(name)) return undefined;
-  return chatStore().readFile(spaceId, chat, name);
+  return chatStore().readFile(spaceId, chat, name, { sandboxId });
 }
 
 /** Keeps a file the user added with a chat, before the turn that carries
  * it, answering with the name it took. */
 export async function keepChatFile(spaceRoot: string, chat: string, name: string, data: Uint8Array): Promise<string> {
-  return chatStore().addFile(registeredSpaceId(spaceRoot), chat, name, data);
+  return chatStore().addFile(registeredSpaceId(spaceRoot), chat, name, data, { sandboxId: undefined });
 }
 
 /** A folder that isn't there to take a copy. */
@@ -592,44 +598,47 @@ export async function saveChatImage(
 }
 
 /** False when there is no such chat. */
-export async function renameChat(spaceRoot: string, chat: string, title: string): Promise<boolean> {
+export async function renameChat(spaceRoot: string, chat: string, title: string, sandboxId?: string): Promise<boolean> {
   const spaceId = registeredSpaceId(spaceRoot);
-  const store = chatStore();
-  if ((await store.read(spaceId, chat)) === undefined) return false;
-  await store.append(spaceId, chat, [{ type: "titled", at: Date.now(), title }]);
+  if (!(await readChatInView(spaceId, chat, sandboxId))) return false;
+  await chatStore().append(spaceId, chat, [{ type: "titled", at: Date.now(), title }]);
   return true;
 }
 
 /** Closes the chat or reopens it, writing only a change. False when there is
  * no such chat. */
-export async function closeChat(spaceRoot: string, chat: string, closed: boolean): Promise<boolean> {
+export async function closeChat(
+  spaceRoot: string,
+  chat: string,
+  closed: boolean,
+  sandboxId?: string,
+): Promise<boolean> {
   const spaceId = registeredSpaceId(spaceRoot);
-  if (closed) predictions.get(`${spaceId}/${chat}`)?.controller.abort();
-  const store = chatStore();
-  const events = await store.read(spaceId, chat);
+  const events = await readChatInView(spaceId, chat, sandboxId);
   if (events === undefined) return false;
+  if (closed) predictions.get(threadKey(spaceId, chat, sandboxId))?.controller.abort();
   if ((chatClosedAt(events) !== undefined) !== closed) {
-    await store.append(spaceId, chat, [{ type: closed ? "closed" : "reopened", at: Date.now() }]);
+    await chatStore().append(spaceId, chat, [{ type: closed ? "closed" : "reopened", at: Date.now() }]);
   }
   return true;
 }
 
-export async function deleteChat(spaceRoot: string, chat: string): Promise<void> {
+export async function deleteChat(spaceRoot: string, chat: string, sandboxId?: string): Promise<void> {
   const spaceId = spaceIdOf(spaceRoot);
   if (spaceId === undefined) return;
   await withSandboxRecords(
     spaceId,
     async (records) => {
       if (spaceIdOf(spaceRoot) !== spaceId) return;
+      const key = threadKey(spaceId, chat, sandboxId);
       const { tree, recovery } = readJournal(spaceId, undefined, [], records);
-      if (answering.has(`${spaceId}/${chat}`) && chatSandboxId((await chatStore().read(spaceId, chat)) ?? []))
-        throw new WorkAreaError("busy", "This thread is still answering.");
+      if (sandboxId && answering.has(key)) throw new WorkAreaError("busy", "This thread is still answering.");
       if (tree.pending.has(chat)) throw new WorkAreaError("conflict", "Cannot delete a thread with pending work.");
       if (recovery.some((entry) => entry.threadId === chat)) {
         throw new WorkAreaError("conflict", "Cannot delete a thread with recovery copies.");
       }
-      predictions.get(`${spaceId}/${chat}`)?.controller.abort();
-      await chatStore().remove(spaceId, chat);
+      predictions.get(key)?.controller.abort();
+      await chatStore().remove(spaceId, chat, { sandboxId });
     },
     { chat },
   );
@@ -640,10 +649,10 @@ export async function deleteChat(spaceRoot: string, chat: string): Promise<void>
 export async function allowInChat(
   spaceRoot: string,
   { id: chat, folder, allow }: ChatAllowRequestBody,
+  sandboxId?: string,
 ): Promise<ChatAllowance[] | undefined> {
   const spaceId = registeredSpaceId(spaceRoot);
-  const store = chatStore();
-  const events = await store.read(spaceId, chat);
+  const events = await readChatInView(spaceId, chat, sandboxId);
   if (events === undefined) return undefined;
   const there = folderThere(spaceRoot);
   // Kept as the disk spells it, so a take-back and a move find it again.
@@ -663,10 +672,10 @@ export async function allowInChat(
     if (!there(named)) throw new PathAccessError(404, "No such folder");
   }
   const event: ChatEvent = { type: allow ? "allowed" : "disallowed", at: Date.now(), folder: named };
-  const append = () => store.append(spaceId, chat, [event]);
-  if (chatSandboxId(events)) {
+  const append = () => chatStore().append(spaceId, chat, [event]);
+  if (sandboxId) {
     await withSandboxRecords(spaceId, async () => {
-      if (!(await store.read(spaceId, chat))) throw new WorkAreaError("closed", "Thread removed");
+      if (!(await readChatInView(spaceId, chat, sandboxId))) throw new WorkAreaError("closed", "Thread removed");
       await append();
     });
   } else await append();

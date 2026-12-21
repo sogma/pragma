@@ -180,6 +180,7 @@ export function mountSpaceRoutes(
   app: Hono,
   {
     spaceRoot,
+    agentSetup,
     spaceSwitcher,
     ownMachine,
     thumbnails,
@@ -486,6 +487,7 @@ export function mountSpaceRoutes(
     const version = changes.version(spaceRoot);
     const response: SpaceChangesResponse = {
       space: view?.stamp(version) ?? version,
+      ...(agentSetup && { agentSetup: true }),
       sandbox: view?.sandbox,
       reviews: view?.reviews(),
     };

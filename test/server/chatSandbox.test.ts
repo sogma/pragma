@@ -84,6 +84,56 @@ async function edit(tools: ToolSet, name = note, text = "Mira") {
 }
 
 describe("the built-in thread sandbox", () => {
+  it("uses one index for distinct views and refuses stale thread actions in either direction", async () => {
+    const { root, spaceId, app, start, mount } = fixture();
+    const ordinary = mount(false);
+    await start();
+    await runChatTurn(root, { chat: B, scope: "", message: "Original" }, async () => ({ reply: "Hello" }), { title });
+    await chatStore().append(spaceId, "c".repeat(32), [
+      { type: "created", scope: "", at: 1, sandboxId: "other", agent: "claude-code" },
+      { type: "asked", text: "Elsewhere", at: 2 },
+    ]);
+    for (const [view, own, other] of [
+      [app, A, B],
+      [ordinary, B, A],
+    ] as const) {
+      const before = await chatStore().read(spaceId, other);
+      const name = await chatStore().addImage(spaceId, other, "scene", {
+        mediaType: "image/png",
+        data: Buffer.from("picture"),
+      });
+      expect(await get(view, "chats")).toMatchObject({ chats: [{ id: own }] });
+      expect(await get(view, `chats/open?id=${own}`)).toMatchObject({ chat: { id: own } });
+      expect((await view.request(`/api/chats/open?id=${other}`)).status).toBe(404);
+      const image = `/api/chats/images?id=${other}&name=${encodeURIComponent(name)}`;
+      expect((await view.request(image)).status).toBe(404);
+      expect((await (view === app ? ordinary : app).request(image)).status).toBe(200);
+      const upload = await view.request(`/api/chats/files?id=${other}&name=extra.md`, { method: "POST", body: "file" });
+      expect(upload.ok).toBe(false);
+      expect(await chatStore().readFile(spaceId, other, "extra.md")).toBeUndefined();
+      for (const [what, body] of [
+        ["rename", { title: "Changed" }],
+        ["record", { note: "Changed" }],
+        ["allow", { folder: "Other", allow: true }],
+        ["close", { closed: true }],
+        ["delete", {}],
+      ] as const) {
+        expect((await post(view, `chats/${what}`, { id: other, ...body })).status, what).toBe(404);
+      }
+      expect(await chatStore().read(spaceId, other)).toEqual(before);
+    }
+  });
+
+  it("binds a fresh ID to only one view when two built-in turns race", async () => {
+    const { spaceId } = fixture();
+    const start = (sandboxId?: string) =>
+      chatStore().append(spaceId, A, [{ type: "created", at: 1, scope: "", sandboxId }]);
+    const results = await Promise.allSettled([start(), start("default")]);
+    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect(results.find((result) => result.status === "rejected")).toMatchObject({ reason: { code: "conflict" } });
+    expect(await chatStore().read(spaceId, A)).toHaveLength(1);
+  });
+
   it("passes the same multi-file review as external agents across a remount", async () => {
     const { root, app, mount } = fixture();
     const initial = model(async (tools) => edit(tools));

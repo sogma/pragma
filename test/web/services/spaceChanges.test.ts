@@ -130,6 +130,33 @@ describe("following the space", () => {
     stop();
   });
 
+  it.each([undefined, "default"])("only switches views after the first successful poll in %s", async (sandbox) => {
+    const following = changes();
+    const changed = vi.fn();
+    const unsubscribe = following.onViewChange(changed);
+    fetch.mockRejectedValueOnce(new Error("offline"));
+    answer.sandbox = sandbox;
+    const stop = following.followSpace(vi.fn());
+    await tick(0);
+    await tick();
+    answer.codex = true;
+    answer.reviews = [];
+    await tick();
+    expect(changed).not.toHaveBeenCalled();
+    answer.sandbox = "other";
+    await tick();
+    await tick();
+    expect(changed).toHaveBeenCalledOnce();
+    answer.sandbox = undefined;
+    await tick();
+    expect(changed).toHaveBeenCalledTimes(2);
+    unsubscribe();
+    answer.sandbox = "default";
+    await tick();
+    expect(changed).toHaveBeenCalledTimes(2);
+    stop();
+  });
+
   it("announces a change once, when the space moves past the version its tree was read at", async () => {
     const changed = vi.fn();
     const stop = changes().followSpace(changed);
@@ -203,6 +230,37 @@ describe("following the space", () => {
     document.dispatchEvent(new Event("visibilitychange"));
     await tick(0);
     expect(changed).toHaveBeenCalledTimes(1);
+    stop();
+    visibility.mockRestore();
+  });
+
+  it("resumes on the first fresh poll, ignoring a late pre-hide response and a failed return", async () => {
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    const { turns, followSpace, reviews } = changes();
+    const resumed = vi.fn();
+    turns.onResume(resumed);
+    const late = Promise.withResolvers<SpaceChangesResponse>();
+    fetch.mockReturnValueOnce(late.promise).mockRejectedValueOnce(new Error("offline"));
+    const stop = followSpace(vi.fn());
+    visibility.mockReturnValue("hidden");
+    document.dispatchEvent(new Event("visibilitychange"));
+    visibility.mockReturnValue("visible");
+    document.dispatchEvent(new Event("visibilitychange"));
+    await tick(0);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    late.resolve({
+      space: "1.0",
+      turns: [{ chat: "thread", turn: "past", phase: "starting", listed: 0, read: 0, staged: 0 }],
+      reviews: [],
+    });
+    await tick(0);
+    expect(resumed).not.toHaveBeenCalled();
+    expect(turns.busy("thread")).toBe(false);
+    expect(reviews.enabled()).toBe(false);
+    await tick();
+    expect(resumed).toHaveBeenCalledOnce();
+    await tick();
+    expect(resumed).toHaveBeenCalledOnce();
     stop();
     visibility.mockRestore();
   });

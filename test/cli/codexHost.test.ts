@@ -43,7 +43,15 @@ function fixture() {
     const ca = mounts?.find(([, dest]) => dest === "/roots.pem")?.[0];
     assert(ca && readFileSync(ca, "utf8") === "fixture");
     bundles.push(ca);
-    return { executable: process.execPath, args: [], sources: [ca], verify: () => [root], preflight: vi.fn(), launch };
+    return {
+      executable: process.execPath,
+      binary: process.execPath,
+      args: [],
+      sources: [ca],
+      verify: () => [root],
+      preflight: vi.fn(),
+      launch,
+    };
   });
   const transport = { certificates: ["fixture"], dial: vi.fn() };
   const start = () => createCodexHost(root, "adapter", profile, transport);

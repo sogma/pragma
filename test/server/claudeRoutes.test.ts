@@ -65,7 +65,7 @@ describe.each(agents)("$agent editor routes", ({ capability, agent }) => {
     }
     expect(launcher.available).not.toHaveBeenCalled();
     expect(launcher.run).not.toHaveBeenCalled();
-    expect(await chats.listChats(root)).toEqual([]);
+    expect(await chats.listChats(root, "default")).toEqual([]);
   });
 
   it("checks availability on a fresh mount and after a stale browser saw the capability", async () => {
@@ -182,7 +182,7 @@ describe.each(agents)("$agent editor routes", ({ capability, agent }) => {
     }
     expect(launcher.run).not.toHaveBeenCalled();
     expect(builtin).not.toHaveBeenCalled();
-    expect(await chats.listChats(root)).toEqual([]);
+    expect(await chats.listChats(root, "default")).toEqual([]);
   });
 
   it("runs a viewing turn without built-in setup and returns the public agent tag on list and open", async () => {
@@ -270,8 +270,8 @@ describe("Selecting a thread agent", () => {
         { type: "created", at: 1, scope: "", agent, sandboxId },
         { type: "asked", at: 2, text: "Earlier" },
       ]);
-      const opened = await get(app, `chats/open?id=${id}`);
-      expect(opened.chat.agent === "codex").toBe(agent === binding);
+      if (sandboxId === "other") expect((await app.request(`/api/chats/open?id=${id}`)).status).toBe(404);
+      else expect((await get(app, `chats/open?id=${id}`)).chat.agent).not.toBe("codex");
       expect((await post(app, { ...input, chat: id, agent: "codex" })).status).toBe(409);
     }
     expect(codex.run).not.toHaveBeenCalled();
@@ -292,7 +292,7 @@ describe("Selecting a thread agent", () => {
       const changes = await get(app);
       expect(changes).toHaveProperty(subscription ? "claudeSubscription" : "claudeCode", true);
       expect(changes).not.toHaveProperty(subscription ? "claudeCode" : "claudeSubscription");
-      expect(await chats.listChats(root)).toEqual([]);
+      expect(await chats.listChats(root, "default")).toEqual([]);
       await chatStore().append(chats.registeredSpaceId(root), chat, [
         { type: "created", at: 1, scope: "", agent: other, sandboxId: "default" },
         { type: "asked", at: 2, text: "Earlier" },

@@ -51,6 +51,7 @@ export interface ChatListState {
 
 export interface ChatList {
   get(): ChatListState;
+  reset(): void;
   subscribe(listener: (state: ChatListState) => void): () => void;
   /** A fresh read of the kept chats. A started chat it doesn't list stays
    * only while its reply is on the way: a turn that failed before the host
@@ -64,18 +65,20 @@ export interface ChatList {
 }
 
 export function createChatList(now: () => number = Date.now): ChatList {
-  const state = new Emitter<ChatListState>({
+  const empty: ChatListState = {
     chats: [],
     started: [],
     showing: "",
     working: undefined,
     unread: new Set(),
-  });
+  };
+  const state = new Emitter(empty);
   const update = (patch: Partial<ChatListState>) => state.set({ ...state.get(), ...patch });
   const kept = (chat: string) => state.get().chats.some((summary) => summary.id === chat);
 
   return {
     get: () => state.get(),
+    reset: () => state.set(empty),
     subscribe: (listener) => state.subscribe(listener),
     setChats(chats) {
       const ids = new Set(chats.map((summary) => summary.id));

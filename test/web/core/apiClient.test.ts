@@ -3,6 +3,7 @@ import { formatWrittenPaths, WRITTEN_HEADER } from "../../../src/protocol/api.ts
 import { setupNeedOf } from "../../../src/protocol/setupNeed.ts";
 import {
   ApiError,
+  fetchAgentSettings,
   fetchFile,
   fetchLibraryFolder,
   fetchLibraryTree,
@@ -10,6 +11,7 @@ import {
   fetchSpacePaths,
   fetchTree,
   postAgentChat,
+  postAgentSetup,
   postChat,
   postChatStop,
   postCreateEntry,
@@ -311,6 +313,27 @@ describe("site settings", () => {
     await expect(postSiteSettings("sites/blog", { edits: { "/analytics/ga_id": "nope" } })).rejects.toMatchObject({
       message: "Not a valid GA4 measurement id.",
       field: "/analytics/ga_id",
+    });
+  });
+});
+
+describe("agent setup", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("keeps the setup ID in the POST body and out of every URL", async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonResponse({}))
+      .mockResolvedValueOnce(jsonResponse({ phase: "checking" }));
+    vi.stubGlobal("fetch", fetchMock);
+    await fetchAgentSettings();
+    const poll = { action: "poll", space: "space", id: "attempt" } as const;
+    await expect(postAgentSetup(poll)).resolves.toEqual({ phase: "checking" });
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(["/api/agents", "/api/agents"]);
+    expect(fetchMock.mock.calls[1][1]).toMatchObject({
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(poll),
     });
   });
 });

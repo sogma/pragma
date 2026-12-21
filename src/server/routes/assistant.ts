@@ -376,6 +376,7 @@ async function acpTurn(c: Context, body: ChatRequestBody, routes: RouteContext) 
 
 export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
   const { spaceRoot, contextSources, thumbnails, canvasPictures, editorSandbox } = routes;
+  const sandboxId = editorSandbox?.sandboxId;
   if (editorSandbox) mountChatReviewRoutes(app, spaceRoot, editorSandbox);
   if (editorSandbox && (routes.claudeCode || routes.codex)) {
     app.post("/api/chats/stop", async (c) => {
@@ -458,7 +459,7 @@ export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
             ? turn
             : loggedTurn(spaceRoot, turn, () => counts, { chat: body.chat, scope, model, effort });
         },
-        { title: titleWith(model), linkTo, suggestionModel: model, sandboxId: editorSandbox?.sandboxId },
+        { title: titleWith(model), linkTo, suggestionModel: model, sandboxId },
       );
       return c.json<ChatResponse>(result);
     } catch (error) {
@@ -499,7 +500,7 @@ export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
           ...(references?.length && { references }),
         },
         c.req.raw.signal,
-        { sandboxId: editorSandbox?.sandboxId },
+        { sandboxId },
       );
       return c.json<ChatImageResponse>(made);
     } catch (error) {
@@ -516,6 +517,7 @@ export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
   // sniffed.
   app.post("/api/chats/files", async (c) => {
     const id = c.req.query("id");
+    if (editorSandbox) return c.text("Sandbox turns take space documents by path.", 400);
     const name = uploadedFileName(c.req.query("name") ?? "");
     if (!isChatId(id)) return c.text("A file names its chat.", 400);
     const pdf = isChatPdf(name);
@@ -540,7 +542,8 @@ export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
   app.get("/api/chats/images", async (c) => {
     const id = c.req.query("id");
     const name = c.req.query("name");
-    const image = isChatId(id) && isChatImageName(name) ? await readChatImage(spaceRoot, id, name) : undefined;
+    const image =
+      isChatId(id) && isChatImageName(name) ? await readChatImage(spaceRoot, id, name, sandboxId) : undefined;
     if (!image) return c.text("No such image", 404);
     return c.body(new Uint8Array(image.data), 200, {
       "content-type": image.mediaType,
@@ -570,7 +573,7 @@ export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
     }
   });
 
-  app.get("/api/chats", async (c) => c.json<ChatListResponse>({ chats: await listChats(spaceRoot) }));
+  app.get("/api/chats", async (c) => c.json<ChatListResponse>({ chats: await listChats(spaceRoot, sandboxId) }));
 
   app.get("/api/chats/open", async (c) => {
     const id = c.req.query("id");
@@ -583,7 +586,7 @@ export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
   app.get("/api/chats/named", async (c) => {
     const id = c.req.query("id");
     if (!isChatId(id)) return c.text("A chat is waited on by id.", 400);
-    return c.json<ChatNamedResponse>({ waited: await chatNamed(spaceRoot, id) });
+    return c.json<ChatNamedResponse>({ waited: await chatNamed(spaceRoot, id, sandboxId) });
   });
 
   app.post("/api/chats/suggest", async (c) => {
@@ -592,7 +595,7 @@ export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
       return c.text("A suggestion needs its chat and reply.", 400);
     }
     const { id, suggestionId } = body;
-    const suggestion = await chatSuggestion(spaceRoot, { id, suggestionId }, c.req.raw.signal);
+    const suggestion = await chatSuggestion(spaceRoot, { id, suggestionId }, c.req.raw.signal, sandboxId);
     return c.json<ChatSuggestionResponse>({ suggestion });
   });
 
@@ -608,14 +611,14 @@ export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
     if (!isChatId(body.id) || !cardOk || (note !== undefined && typeof note !== "string")) {
       return c.text("A record names its chat and holds a card or a note.", 400);
     }
-    return (await recordInChat(spaceRoot, body)) ? c.body(null, 204) : c.text("No such chat", 404);
+    return (await recordInChat(spaceRoot, body, sandboxId)) ? c.body(null, 204) : c.text("No such chat", 404);
   });
 
   app.post("/api/chats/rename", async (c) => {
     const body = (await c.req.json()) as ChatRenameRequestBody;
     const title = typeof body.title === "string" ? body.title.trim() : "";
     if (!isChatId(body.id) || !title) return c.text("A chat is renamed by id, to a title with words in it.", 400);
-    return (await renameChat(spaceRoot, body.id, title)) ? c.body(null, 204) : c.text("No such chat", 404);
+    return (await renameChat(spaceRoot, body.id, title, sandboxId)) ? c.body(null, 204) : c.text("No such chat", 404);
   });
 
   app.all("/api/chats/settings", async (c) => {
@@ -638,7 +641,7 @@ export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
       return c.text("An allowance names its chat, a folder and whether it's given.", 400);
     }
     try {
-      const allowed = await allowInChat(spaceRoot, { id: body.id, folder: body.folder, allow: body.allow });
+      const allowed = await allowInChat(spaceRoot, { id: body.id, folder: body.folder, allow: body.allow }, sandboxId);
       return allowed ? c.json<ChatAllowResponse>({ allowed }) : c.text("No such chat", 404);
     } catch (error) {
       if (error instanceof PathAccessError) return c.text(error.message, error.status);
@@ -651,13 +654,15 @@ export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
     if (!isChatId(body.id) || typeof body.closed !== "boolean") {
       return c.text("A chat is closed or reopened by id.", 400);
     }
-    return (await closeChat(spaceRoot, body.id, body.closed)) ? c.body(null, 204) : c.text("No such chat", 404);
+    return (await closeChat(spaceRoot, body.id, body.closed, sandboxId))
+      ? c.body(null, 204)
+      : c.text("No such chat", 404);
   });
 
   app.post("/api/chats/delete", async (c) => {
     const body = (await c.req.json()) as ChatDeleteRequestBody;
     if (!isChatId(body.id)) return c.text("A chat is deleted by id.", 400);
-    await deleteChat(spaceRoot, body.id);
+    await deleteChat(spaceRoot, body.id, sandboxId);
     return c.body(null, 204);
   });
 }

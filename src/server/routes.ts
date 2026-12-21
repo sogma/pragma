@@ -15,6 +15,7 @@ import { createLocalChangeFeeds } from "./changeFeeds.ts";
 import { shippedContextSources } from "./modules.ts";
 import { hasProxyHeaders } from "./remoteAccess.ts";
 import { mountActivityRoutes } from "./routes/activity.ts";
+import { type AgentSetup, type AgentSetupFactory, mountAgentSetup } from "./routes/agents.ts";
 import { mountApiTokenRoutes } from "./routes/api-tokens.ts";
 import { mountAssistantRoutes } from "./routes/assistant.ts";
 import { mountBookmarkRoutes } from "./routes/bookmarks.ts";
@@ -92,6 +93,7 @@ export function createSpaceApiRoutes(
   if (editorSandbox) app.use(editorSandbox.read);
   const context: RouteContext = {
     spaceRoot,
+    agentSetup: options.ownMachine && options.agentSetup,
     editorSandbox,
     claudeCode: editorSandbox ? options.claudeCode : undefined,
     codex: editorSandbox ? options.codex : undefined,
@@ -111,12 +113,23 @@ export function createSpaceApiRoutes(
 /** The space API for whichever space `served` serves, rebuilt on each
  * switch. Read it per request, never hold it, so the request after a switch
  * reaches the new space. */
-export function spaceRoutes(served: ServedSpace, options: RouteOptions): () => SpaceApp {
-  let app = createSpaceApiRoutes(served.root(), served, options);
-  served.onSwitch((root) => {
-    app = createSpaceApiRoutes(root, served, options);
-  });
-  return () => app;
+export function spaceRoutes(served: ServedSpace, options: RouteOptions, agents?: AgentSetupFactory) {
+  let app: SpaceApp;
+  let setup: AgentSetup | undefined;
+  function open(root: string) {
+    setup?.close();
+    const owner = options.ownMachine ? agents?.(root, rebuild) : undefined;
+    function rebuild() {
+      if (owner !== setup) return;
+      app = createSpaceApiRoutes(root, served, { ...options, ...setup?.hosts(), agentSetup: !!setup });
+      if (setup) mountAgentSetup(app, setup);
+    }
+    setup = owner;
+    rebuild();
+  }
+  open(served.root());
+  served.onSwitch(open);
+  return Object.assign(() => app, { close: () => setup?.close() });
 }
 
 // Origin, when sent, must be this server's own, scheme included: a

@@ -4,8 +4,8 @@ import { isCopilotRulesFile } from "../../protocol/copilotRules.ts";
 import { copyName, entryNameKey } from "../../protocol/entryName.ts";
 import { basenameOf, isLibraryPath, isWithinAddress } from "../../protocol/rootedPath.ts";
 import { fileKindForPath, rasterImageMediaTypeForPath, splitDocumentName } from "../../protocol/types.ts";
-import { type ChatEvent, chatAllowances, chatSandboxId, chatScope } from "../chatLog.ts";
-import { chatStore, isChatImageName } from "../chatStore.ts";
+import { type ChatEvent, chatAllowances, chatScope } from "../chatLog.ts";
+import { chatStore, isChatImageName, readChatInView } from "../chatStore.ts";
 import { contentFiles } from "../contentFiles.ts";
 import { resolveRootedPath } from "../rootedFiles.ts";
 import type { AgentGrants } from "./agentHost.ts";
@@ -14,8 +14,8 @@ import { check } from "./spaceSnapshot.ts";
 import type { Review } from "./stagingBackend.ts";
 
 export async function boundChat(host: EditorSandbox, id: string): Promise<ChatEvent[]> {
-  const events = await chatStore().read(host.spaceId, id);
-  check(events && chatSandboxId(events) === host.sandboxId, "unavailable", "No such sandbox thread");
+  const events = await readChatInView(host.spaceId, id, host.sandboxId);
+  check(events, "unavailable", "No such sandbox thread");
   return events;
 }
 

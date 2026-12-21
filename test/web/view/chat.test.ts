@@ -253,7 +253,114 @@ function pickAgent(deps: ChatDeps, label = "Claude Code"): void {
   items.find((item) => item.label === label)?.run?.({} as never, undefined);
 }
 
+function withViews(overrides: Partial<ChatDeps> = {}) {
+  const onViewChange = vi.fn<NonNullable<ChatDeps["onViewChange"]>>();
+  const list = createChatList();
+  setup("editing", { ...overrides, onViewChange, list });
+  return { list, switchView: onViewChange.mock.calls[0][0] };
+}
+
+describe("changing the workspace view", () => {
+  it("starts fresh and preserves plain text without restoring a cached thread or sending it", async () => {
+    const thread = kept("c", "Scene");
+    vi.mocked(fetchChat).mockResolvedValueOnce({ chat: thread, entries: [{ kind: "asked", text: "Past prompt" }] });
+    const { list, switchView } = withViews();
+    await chat.open(thread);
+    expect(transcript()).toEqual(["Past prompt"]);
+    type("  Current draft  ");
+    list.markUnread("another");
+    switchView();
+    expect(transcript()).toEqual([]);
+    expect(input().value).toBe("  Current draft  ");
+    expect(list.get().showing).not.toBe(thread.id);
+    expect(list.get().unread.size).toBe(0);
+    expect(postChat).not.toHaveBeenCalled();
+    press({});
+    await vi.waitFor(() => expect(postChat).toHaveBeenCalledOnce());
+    expect(chatSent(0)).toBe(list.get().showing);
+  });
+
+  it("ignores a late list and open from the previous view", async () => {
+    const previous = kept("a", "Outside");
+    const next = kept("b", "Inside");
+    const listing = Promise.withResolvers<ChatSummary[]>();
+    const opening = Promise.withResolvers<ChatLogResponse>();
+    vi.mocked(fetchChats).mockReturnValueOnce(listing.promise).mockResolvedValue([next]);
+    vi.mocked(fetchChat).mockReturnValueOnce(opening.promise);
+    const { list, switchView } = withViews();
+    const old = chat.open(previous);
+    switchView();
+    await vi.waitFor(() => expect(list.get().chats).toEqual([next]));
+    listing.resolve([previous]);
+    opening.resolve({ chat: previous, entries: [{ kind: "asked", text: "Outside" }] });
+    await old;
+    expect(transcript()).toEqual([]);
+    expect(recentRows()).toEqual(["Inside"]);
+    expect(list.get().chats).toEqual([next]);
+    expect(fetchChat).toHaveBeenCalledOnce();
+  });
+
+  it("leaves a prompt awaiting save unsent and editable", async () => {
+    const save = Promise.withResolvers<undefined>();
+    const { switchView, list } = withViews({ flushPendingSave: () => save.promise });
+    type("  Still a draft  ");
+    press({});
+    expect(list.get().started).toHaveLength(1);
+    switchView();
+    save.resolve(undefined);
+    await save.promise;
+    await Promise.resolve();
+    expect(postChat).not.toHaveBeenCalled();
+    expect(input().disabled).toBe(false);
+    expect(input().value).toBe("  Still a draft  ");
+    expect(list.get().started).toEqual([]);
+    expect(list.get().working).toBeUndefined();
+  });
+
+  it("never applies stale edits or interrupts the new view's turn", async () => {
+    const before = Promise.withResolvers<ChatResponse>();
+    const after = Promise.withResolvers<ChatResponse>();
+    vi.mocked(postChat).mockReturnValueOnce(before.promise).mockReturnValueOnce(after.promise);
+    const { switchView, list } = withViews();
+    type("Edit");
+    press({});
+    await vi.waitFor(() => expect(postChat).toHaveBeenCalledOnce());
+    switchView();
+    expect(input().value).toBe("");
+    type("Next");
+    press({});
+    await vi.waitFor(() => expect(postChat).toHaveBeenCalledTimes(2));
+    before.resolve({
+      reply: "Outside",
+      changes: [{ kind: "create", parentPath: "", name: "out.md", type: "file", content: "Outside" }],
+    });
+    await before.promise;
+    expect(input().disabled).toBe(true);
+    expect(list.get().working?.chat).toBe(chatSent(1));
+    after.resolve({ reply: "Inside" });
+    await vi.waitFor(() => expect(transcript()).toEqual(["Next", "Inside"]));
+    expect(list.get().unread.size).toBe(0);
+    expect(postCreateEntry).not.toHaveBeenCalled();
+  });
+});
+
 describe("a thread's agent", () => {
+  it("opens setup from an empty picker and offers the newly connected agent without a reload", () => {
+    const agentSetup = new Emitter(false);
+    const chatAgents = availableAgents();
+    const openAgentSettings = vi.fn();
+    const deps = setup("viewing", { chatAgents, agentSetup, openAgentSettings });
+    expect(agentButton().parentElement?.hidden).toBe(true);
+    agentSetup.set(true);
+    expect(agentButton().parentElement?.hidden).toBe(false);
+    pickAgent(deps, "Manage agents…");
+    expect(openAgentSettings).toHaveBeenCalledOnce();
+    chatAgents.set(["claude-subscription"]);
+    pickAgent(deps);
+    expect(input().form?.dataset.chatAgent).toBe("claude-subscription");
+    expect(postAgentChat).not.toHaveBeenCalled();
+  });
+
   it.each(["Built-in", "Claude Code", "Codex", "typing"])(
     "ignores a late load of the last Claude thread after %s",
     async (action) => {
@@ -750,6 +857,20 @@ describe("stopping an observed turn", () => {
     expect(postChatStop).toHaveBeenCalledTimes(2);
     expect(postAgentChat).not.toHaveBeenCalled();
   });
+
+  it("lets the observer retry a Stop that failed while hidden if the same turn is still active", async () => {
+    const { turns, progress } = await observe();
+    const stop = Promise.withResolvers<void>();
+    vi.mocked(postChatStop).mockReturnValueOnce(stop.promise);
+    observerStop()?.click();
+    turns.suspend();
+    stop.reject(new Error("offline"));
+    await stop.promise.catch(() => {});
+    expect(observerStop()).toBeUndefined();
+    turns.beginPoll()([progress]);
+    expect(turnProgress().textContent).toContain("Could not stop");
+    expect(observerStop()?.disabled).toBe(false);
+  });
 });
 
 describe("Claude Code turn progress", () => {
@@ -794,6 +915,7 @@ describe("Claude Code turn progress", () => {
     await vi.waitFor(() => expect(postAgentChat).toHaveBeenCalledOnce());
     const chatId = vi.mocked(postAgentChat).mock.calls[0][0].chat;
     const current = working(chatId);
+    turns.suspend();
     turns.beginPoll()([working("another")]);
     expect(turnProgress().hidden).toBe(true);
     turns.beginPoll()([{ ...current, phase: "starting", listed: 0, read: 0, staged: 0 }]);
@@ -810,6 +932,110 @@ describe("Claude Code turn progress", () => {
     expect(turnProgress().hidden).toBe(true);
     expect(transcript()).toEqual(["look around", "Finished."]);
     expect(fetchChat).not.toHaveBeenCalled();
+  });
+
+  it("picks up a whole turn and its review missed while hidden without sending or replacing the draft", async () => {
+    const turns = createChatTurns();
+    const reviews = createChatReviews(vi.fn());
+    const thread: ChatSummary = { ...kept("a", "Scene"), agent: "codex" };
+    const first = { kind: "answered" as const, reply: "First reply." };
+    const summary = { id: thread.id, setId: "set", version: 1, paths: ["Scene.md"], jobs: 0, recoveries: 0 };
+    vi.mocked(fetchChatReview).mockResolvedValueOnce({ ...summary, changes: [], pendingJobs: [], recovered: [] });
+    vi.mocked(fetchChat).mockResolvedValueOnce({ chat: thread, entries: [first] });
+    setup("viewing", { chatAgents: availableAgents("codex"), turns, reviews });
+    await chat.open(thread);
+    turns.beginPoll()([]);
+    input().focus();
+    type("my draft");
+    turns.suspend();
+    const latest = Promise.withResolvers<ChatLogResponse>();
+    vi.mocked(fetchChat).mockReturnValueOnce(latest.promise);
+    turns.beginPoll()([]);
+    reviews.update([summary]);
+    type("my revised draft");
+    input().setSelectionRange(3, 10);
+    latest.resolve({
+      chat: thread,
+      entries: [first, { kind: "asked", text: "Revise" }, { kind: "answered", reply: "Ready." }],
+    });
+    await vi.waitFor(() => expect(transcript()).toEqual(["First reply.", "Revise", "Ready."]));
+    turns.beginPoll()([]);
+    expect(fetchChat).toHaveBeenCalledTimes(2);
+    expect(document.querySelectorAll(".chat-review-actions button:enabled")).toHaveLength(2);
+    expect(observerStop()).toBeUndefined();
+    expect(sendButton().disabled).toBe(false);
+    expect(document.activeElement).toBe(input());
+    expect([input().value, input().selectionStart, input().selectionEnd]).toEqual(["my revised draft", 3, 10]);
+    expect(postAgentChat).not.toHaveBeenCalled();
+    expect(postChat).not.toHaveBeenCalled();
+  });
+
+  it("refreshes the thread list without opening another window's thread over a new draft", async () => {
+    const turns = createChatTurns();
+    const late = Promise.withResolvers<ChatSummary[]>();
+    vi.mocked(fetchChats).mockReturnValueOnce(late.promise);
+    const deps = setup("viewing", { chatAgents: availableAgents("claude-code"), turns });
+    pickAgent(deps);
+    type("a new question");
+    turns.suspend();
+    const other: ChatSummary = { ...kept("b", "Other"), agent: "claude-code" };
+    vi.mocked(fetchChats).mockResolvedValueOnce([other]);
+    turns.beginPoll()([]);
+    await vi.waitFor(() => expect(deps.list?.get().chats).toEqual([other]));
+    late.resolve([]);
+    await late.promise;
+    expect(deps.list?.get().chats).toEqual([other]);
+    expect(input().value).toBe("a new question");
+    expect(fetchChat).not.toHaveBeenCalled();
+    expect(postAgentChat).not.toHaveBeenCalled();
+  });
+
+  it("keeps a local refusal when returning to an unchanged log, even after repeated failed reads", async () => {
+    const turns = createChatTurns();
+    const thread: ChatSummary = { ...kept("a", "Scene"), agent: "codex" };
+    const log: ChatLogResponse = { chat: thread, entries: [{ kind: "answered", reply: "Ready." }] };
+    vi.mocked(fetchChat).mockResolvedValue(log);
+    setup("viewing", { chatAgents: availableAgents("codex"), turns });
+    await chat.open(thread);
+    vi.mocked(postAgentChat).mockRejectedValueOnce(new ApiError("Sign in again.", 403));
+    await say("Make changes");
+    const retries = () => document.querySelectorAll<HTMLButtonElement>("#chat-messages [role=alert] button");
+    for (let i = 0; i < 2; i++) {
+      turns.suspend();
+      vi.mocked(fetchChat).mockRejectedValueOnce(new Error("offline"));
+      turns.beginPoll()([]);
+      await vi.waitFor(() => expect(retries()).toHaveLength(1));
+    }
+    retries()[0].click();
+    await vi.waitFor(() => expect(fetchChat).toHaveBeenCalledTimes(4));
+    expect(retries()).toHaveLength(0);
+    expect(transcript()).toEqual(["Ready.", "Make changes"]);
+    expect(document.querySelector("#chat-messages [role=alert]")?.textContent).toContain("Sign in again.");
+    expect(postAgentChat).toHaveBeenCalledOnce();
+  });
+
+  it("withdraws an observed Stop while away and reads the finished turn only once", async () => {
+    const turns = createChatTurns();
+    const thread: ChatSummary = { ...kept("a", "Scene"), agent: "claude-subscription" };
+    vi.mocked(fetchChat)
+      .mockResolvedValueOnce({ chat: thread, entries: [] })
+      .mockResolvedValueOnce({ chat: thread, entries: [{ kind: "answered", reply: "Done." }] });
+    setup("viewing", { chatAgents: availableAgents("claude-subscription"), turns });
+    await chat.open(thread);
+    type("next");
+    turns.beginPoll()([working(thread.id)]);
+    const stale = observerStop();
+    expect(stale).toBeDefined();
+    turns.suspend();
+    expect(observerStop()).toBeUndefined();
+    expect(sendButton().disabled).toBe(true);
+    stale?.click();
+    expect(postChatStop).not.toHaveBeenCalled();
+    turns.beginPoll()([]);
+    await vi.waitFor(() => expect(transcript()).toEqual(["Done."]));
+    expect(fetchChat).toHaveBeenCalledTimes(2);
+    expect(sendButton().disabled).toBe(false);
+    expect(observerStop()).toBeUndefined();
   });
 
   it("protects a busy thread in another window, then loads its final log without stealing a draft", async () => {
@@ -1159,6 +1385,26 @@ describe("what a turn carries", () => {
     await sendTurn();
     expect(postChatFile).toHaveBeenCalledWith(chatSent(0), notes);
     expect(vi.mocked(postChat).mock.calls[0]?.[1]).toMatchObject({ attached: [{ file: "notes 2.md" }] });
+  });
+
+  it("does not carry an unfinished upload into a new view", async () => {
+    const { switchView } = withViews();
+    const upload = Promise.withResolvers<string>();
+    vi.mocked(postChatFile).mockReturnValueOnce(upload.promise);
+    dropOnComposer({ files: [new File(["a"], "a.txt", { type: "text/plain" })] });
+    type("My draft");
+    press({});
+    expect(postChatFile).toHaveBeenCalledOnce();
+    switchView();
+    upload.resolve("a.txt");
+    await upload.promise;
+    await Promise.resolve();
+    expect(postChat).not.toHaveBeenCalled();
+    expect(input().value).toBe("My draft");
+    expect(chips()).toEqual([]);
+    press({});
+    await vi.waitFor(() => expect(postChat).toHaveBeenCalledOnce());
+    expect(vi.mocked(postChat).mock.calls[0][1]).not.toHaveProperty("attached");
   });
 
   it("leaves the message and its chips when a file doesn't go up, and doesn't send one twice", async () => {

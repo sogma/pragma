@@ -14,7 +14,9 @@ const ASK_EVERY_MS = 3000;
 
 export interface SpaceChanges {
   readonly sandbox: Pick<Emitter<string | undefined>, "subscribe">;
+  onViewChange(listener: () => void): () => void;
   readonly chatAgents: Pick<Emitter<readonly ChatAgent[]>, "get" | "subscribe">;
+  readonly agentSetup: Pick<Emitter<boolean>, "get" | "subscribe">;
   readonly turns: ChatTurns;
   readonly reviews: ChatReviews;
   /** Calls `onChanged` whenever the space's version moves past the one its
@@ -64,7 +66,10 @@ function tell(follower: Follower, version: string | undefined): void {
 
 export function createSpaceChanges(deps: SpaceChangesDeps): SpaceChanges {
   const sandbox = new Emitter<string | undefined>(undefined);
+  const viewChanges = new Set<() => void>();
+  let receivedView = false;
   const chatAgents = new Emitter<readonly ChatAgent[]>([]);
+  const agentSetup = new Emitter(false);
   const turns = createChatTurns();
   const reviews = createChatReviews(() => void ask());
   const space = new Set<Follower>();
@@ -72,7 +77,7 @@ export function createSpaceChanges(deps: SpaceChangesDeps): SpaceChanges {
   const files = new Set<FileFollower>();
   const skills = new Set<Follower>();
   let timer: ReturnType<typeof setInterval> | undefined;
-  let asking = false;
+  let asking: symbol | undefined;
   let askAgain = false;
 
   const following = () => space.size > 0 || libraries.size > 0 || files.size > 0 || skills.size > 0;
@@ -85,14 +90,22 @@ export function createSpaceChanges(deps: SpaceChangesDeps): SpaceChanges {
       return;
     }
     if (!following() || document.visibilityState === "hidden") return;
-    asking = true;
+    const ticket = Symbol();
+    asking = ticket;
     // The panel opens one library at a time, and an ask names one.
     const [library] = libraries.keys();
     const asked = new Map([...files].map((follower) => [follower, follower.paths()] as const));
     const updateTurns = turns.beginPoll();
     try {
       const versions = await deps.fetch(library, [...new Set([...asked.values()].flat())], skills.size > 0);
-      if (versions.sandbox !== sandbox.get()) sandbox.set(versions.sandbox);
+      if (asking !== ticket) return;
+      // The first successful poll identifies the view the page opened in.
+      if (versions.sandbox !== sandbox.get()) {
+        sandbox.set(versions.sandbox);
+        if (receivedView) for (const listener of viewChanges) listener();
+      }
+      receivedView = true;
+      if (!!versions.agentSetup !== agentSetup.get()) agentSetup.set(!!versions.agentSetup);
       const agents: ChatAgent[] = [];
       if (versions.claudeCode && !versions.claudeSubscription) agents.push("claude-code");
       if (versions.claudeSubscription && !versions.claudeCode) agents.push("claude-subscription");
@@ -116,11 +129,13 @@ export function createSpaceChanges(deps: SpaceChangesDeps): SpaceChanges {
     } catch {
       // A failed ask is the next one's to make up.
     } finally {
-      asking = false;
-    }
-    if (askAgain) {
-      askAgain = false;
-      void ask();
+      if (asking === ticket) {
+        asking = undefined;
+        if (askAgain) {
+          askAgain = false;
+          void ask();
+        }
+      }
     }
   }
 
@@ -147,11 +162,22 @@ export function createSpaceChanges(deps: SpaceChangesDeps): SpaceChanges {
   const askNow = () => void ask();
   window.addEventListener("focus", askNow);
   window.addEventListener("online", askNow);
-  document.addEventListener("visibilitychange", askNow);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState !== "hidden") return askNow();
+    asking = undefined;
+    askAgain = false;
+    turns.suspend();
+  });
+  if (document.visibilityState === "hidden") turns.suspend();
 
   return {
     sandbox,
+    onViewChange(listener) {
+      viewChanges.add(listener);
+      return () => viewChanges.delete(listener);
+    },
     chatAgents,
+    agentSetup,
     turns,
     reviews,
     followSpace: (onChanged) => follow(space, { readAt: deps.treeChanges, onChanged }, () => undefined),

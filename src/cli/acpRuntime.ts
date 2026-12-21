@@ -1,11 +1,32 @@
 import { execFileSync } from "node:child_process";
-import { lstatSync, realpathSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { accessSync, constants, lstatSync, realpathSync } from "node:fs";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { readLibraries } from "../server/libraries.ts";
 import type { AcpLaunch } from "../server/workArea/acpAdapter.ts";
 import { PRIVATE_MCP_PORT } from "../server/workArea/privateMcp.ts";
 import { assertAgentRuntime } from "../server/workArea/sandboxStore.ts";
 import { check } from "../server/workArea/spaceSnapshot.ts";
+
+export function acpCommand(name: "claude" | "codex" | "bwrap" | "npm" | "node") {
+  if (name === "node" && !process.versions.electron) return process.execPath;
+  for (const dir of process.env.PATH?.split(":") ?? []) {
+    if (!isAbsolute(dir)) continue;
+    try {
+      const file = realpathSync.native(join(dir, name));
+      accessSync(file, constants.X_OK);
+      if (lstatSync(file).isFile()) return file;
+    } catch {
+      // Missing or inaccessible entries do not shadow a later executable.
+    }
+  }
+}
+
+// Bubblewrap opens the mounted files itself, outside Electron's archive
+// filesystem. Codex also mounts its config in the temporary login home.
+function unpacked(path: string) {
+  if (!process.versions.electron || !path.startsWith(`${import.meta.dirname}/`)) return path;
+  return path.replace("/app.asar/src/cli/", "/app.asar.unpacked/src/cli/");
+}
 
 export function acpRuntime(
   prefix: string,
@@ -20,12 +41,10 @@ export function acpRuntime(
     "denied",
     `The isolated ${agent} launcher needs Linux x86-64.`,
   );
-  function command(name: string) {
-    try {
-      return realpathSync(execFileSync("/usr/bin/which", [name], { encoding: "utf8" }).trim());
-    } catch {
-      throw new Error(`${agent} needs ${name} on PATH.`);
-    }
+  function command(name: "bwrap" | "claude" | "codex" | "node") {
+    const file = acpCommand(name);
+    if (!file) throw new Error(`${agent} needs ${name} on PATH.`);
+    return file;
   }
   const executable = command("bwrap");
   const native = `/bin/${cli}`;
@@ -44,7 +63,7 @@ export function acpRuntime(
   const mounts = [
     ["/lib/x86_64-linux-gnu", "/lib/x86_64-linux-gnu"],
     ["/lib64", "/lib64"],
-    [process.execPath, "/bin/node"],
+    [command("node"), "/bin/node"],
     [binary, native],
     ...(cli === "codex" && lstatSync(helper, { throwIfNoEntry: false })?.isFile()
       ? [[helper, "/bin/codex-code-mode-host"]]
@@ -52,7 +71,7 @@ export function acpRuntime(
     [modules, "/node_modules"],
     [join(import.meta.dirname, "acpBridge.mjs"), "/bridge.mjs"],
     ...readOnly,
-  ].map(([src, dest]) => [realpathSync(src), dest]);
+  ].map(([src, dest]) => [realpathSync(unpacked(src)), dest]);
   const args = [
     "--unshare-all",
     "--unshare-user",
@@ -87,6 +106,7 @@ export function acpRuntime(
   }
   return {
     executable,
+    binary,
     args,
     sources,
     verify,
@@ -126,7 +146,7 @@ export function acpRuntime(
         mcpSocket: join(sockets, "mcp.sock"),
         args: [
           ...args,
-          ...homeMounts,
+          ...homeMounts.map(unpacked),
           "--ro-bind",
           sockets,
           "/run/pragma",

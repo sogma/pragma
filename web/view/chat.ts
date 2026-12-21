@@ -124,7 +124,10 @@ export interface ChatDeps {
   /** The model, effort and mode the composer's chips name for the next turn,
    * the scope whose model they name, and the picker of an image card's model. */
   chatPick: ChatPick;
+  onViewChange?: SpaceChanges["onViewChange"];
   chatAgents?: SpaceChanges["chatAgents"];
+  agentSetup?: SpaceChanges["agentSetup"];
+  openAgentSettings?(): void;
   turns?: SpaceChanges["turns"];
   promptSuggestions: Setting<boolean>;
   /** What the user sees: what the next turn is about, and which scope's
@@ -196,7 +199,8 @@ interface Thread {
   readonly chat: string;
   agent?: ChatSummary["agent"];
   bound: boolean;
-  catchingUp?: symbol;
+  savedEntries: number;
+  catchingUp?: { retry?: HTMLElement };
   // Kept whole while another chat shows, so its cards' buttons still work.
   readonly transcript: HTMLDivElement;
   scrollTop: number;
@@ -223,6 +227,7 @@ function newThread(scope: string, reopens = false): Thread {
     scope,
     chat: randomId(),
     bound: false,
+    savedEntries: 0,
     transcript,
     scrollTop: 0,
     kept: Promise.resolve(),
@@ -287,13 +292,15 @@ export function wireChat(deps: ChatDeps): Chat {
     () => form.getBoundingClientRect(),
     () => showing.agent && agentName(showing.agent),
   );
-  const suggestion = wireChatSuggestion(form, input, deps.promptSuggestions, attachments.empty, (showHint) => {
-    // A wrapping hint shrinks the transcript. Keep the latest reply in view
-    // unless the user has scrolled back to an earlier one.
-    const atEnd = messages.scrollHeight - messages.clientHeight - messages.scrollTop <= 1;
-    showHint();
+  const atEnd = (height = messages.clientHeight) => messages.scrollHeight - height - messages.scrollTop <= 1;
+  function keepEnd(following: boolean) {
     if (glide) glide.to = messages.scrollHeight - messages.clientHeight;
-    else if (atEnd) messages.scrollTop = messages.scrollHeight;
+    else if (following) messages.scrollTop = messages.scrollHeight;
+  }
+  const suggestion = wireChatSuggestion(form, input, deps.promptSuggestions, attachments.empty, (showHint) => {
+    const following = atEnd();
+    showHint();
+    keepEnd(following);
   });
 
   // A library's chat whose copilot may not see that library: the composer
@@ -316,7 +323,8 @@ export function wireChat(deps: ChatDeps): Chat {
   form.before(unavailable);
   function offeredAgents(thread: Thread) {
     const offered = deps.chatAgents?.get();
-    if (!offered?.length || isLibraryPath(thread.scope) || (thread.agent && !offered.includes(thread.agent))) return;
+    if (!offered || isLibraryPath(thread.scope) || (thread.agent && !offered.includes(thread.agent))) return;
+    if (!offered.length && (!deps.agentSetup?.get() || thread.bound)) return;
     return offered;
   }
   agent.addEventListener("click", () => {
@@ -325,8 +333,8 @@ export function wireChat(deps: ChatDeps): Chat {
     if (!offered) return;
     togglePickerMenu(deps.contextMenu, agent, {
       ariaLabel: "Thread agent",
-      items: () =>
-        [undefined, ...offered].map((value) => ({
+      items: () => [
+        ...[undefined, ...offered].map((value) => ({
           label: value ? agentName(value) : "Built-in",
           detail: value && CHAT_AGENTS[value].billing,
           checked: () => draft.agent === value,
@@ -341,6 +349,10 @@ export function wireChat(deps: ChatDeps): Chat {
             input.focus();
           },
         })),
+        ...(deps.agentSetup?.get() && deps.openAgentSettings
+          ? [{ label: "Manage agents…", group: "setup", run: deps.openAgentSettings }]
+          : []),
+      ],
     });
   });
   function unseenLibrary(): LibraryRow | undefined {
@@ -435,6 +447,7 @@ export function wireChat(deps: ChatDeps): Chat {
   // one opened again is the same one, its turn still landing there.
   const threads = new Map<string, Thread>();
   const opened = new Map<string, Thread>();
+  let view = 0;
   // The space's kept chats, newest first, as last read.
   let chats: ChatSummary[] | undefined;
   let listing: Promise<ChatSummary[]> | undefined;
@@ -445,10 +458,19 @@ export function wireChat(deps: ChatDeps): Chat {
   let glide: { clock: Animation; to: number; frame: number } | undefined;
   // The chat whose reply is on its way, and its dots' juggle. The dots lie
   // outside every transcript, so they show only while that chat does.
-  let waiting: { thread: Thread; stop: () => void; controller?: AbortController } | undefined;
+  let waiting: { thread: Thread; stop: () => void; controller?: AbortController; draft?: string } | undefined;
   messages.replaceChildren(showing.transcript, recent);
   knownChats.setShowing(showing.chat);
   if (deps.reviews) {
+    // Review rows can arrive after the reply and shrink its viewport.
+    // Follow the last message only if the reader was already there.
+    if (typeof ResizeObserver === "function") {
+      let height = messages.clientHeight;
+      new ResizeObserver(() => {
+        keepEnd(atEnd(height));
+        height = messages.clientHeight;
+      }).observe(messages);
+    }
     form.before(
       createChatReviewPanel({
         reviews: deps.reviews,
@@ -484,7 +506,35 @@ export function wireChat(deps: ChatDeps): Chat {
     previousTurns = turns;
     syncTyping();
   });
+  deps.turns?.onResume((previous) => {
+    // A whole turn can fall between two idle polls. Observed turns and
+    // owners already have their own final read.
+    if (previous.has(showing.chat) || threadBusy() || waiting?.thread === showing) return;
+    if (showing.agent && showing.bound) void catchUp(showing, "resume");
+    else if (deps.chatAgents?.get().length) void readChats();
+  });
   renderHeader();
+  deps.agentSetup?.subscribe(syncComposer);
+  deps.onViewChange?.(() => {
+    view++;
+    deps.contextMenu.close();
+    if (waiting?.draft) input.value = waiting.draft;
+    waiting?.controller?.abort();
+    waiting?.stop();
+    waiting = undefined;
+    input.disabled = false;
+    attachments.clear();
+    for (const thread of opened.values()) {
+      deps.turns?.observe(thread.chat);
+      for (const set of thread.changeSets) set.close();
+    }
+    threads.clear();
+    opened.clear();
+    chats = undefined;
+    knownChats.reset();
+    show(newThread(showing.scope));
+    void readChats();
+  });
   deps.chatAgents?.subscribe(() => {
     if (deps.contextMenu.isOpen(agent)) deps.contextMenu.close();
     syncComposer();
@@ -504,22 +554,20 @@ export function wireChat(deps: ChatDeps): Chat {
 
   function observeOwner(thread: Thread, log: ChatLogResponse) {
     if (!thread.agent) return;
-    const count = log.entries.length;
     const recheck = () => {
       if (!thread.catchingUp && opened.get(thread.chat) === thread && waiting?.thread !== thread)
-        void catchUp(thread, { observedCount: count });
+        void catchUp(thread, "owner");
     };
     deps.turns?.observe(thread.chat, log.agentBusy ? recheck : undefined);
   }
 
   // The other window owns the request. Refresh only the persisted messages,
   // leaving this window's draft, focus and thread selection in place.
-  async function catchUp(
-    thread: Thread,
-    { observedCount, conflict }: { observedCount?: number; conflict?: boolean } = {},
-  ) {
-    const ticket = Symbol();
+  async function catchUp(thread: Thread, reason?: "owner" | "conflict" | "resume") {
+    const ticket: NonNullable<Thread["catchingUp"]> = {};
+    thread.catchingUp?.retry?.remove();
     thread.catchingUp = ticket;
+    const end = thread === showing && atEnd() ? messages.scrollTop : undefined;
     const current = () =>
       thread.catchingUp === ticket && !deps.turns?.get(thread.chat) && opened.get(thread.chat) === thread;
     let log: ChatLogResponse | undefined;
@@ -528,6 +576,11 @@ export function wireChat(deps: ChatDeps): Chat {
     } catch (error) {
       // A missed poll must not strand a busy thread behind a Retry button.
       if (!current()) return;
+      if (reason === "resume" && error instanceof ApiError && error.status === 404) {
+        thread.catchingUp = undefined;
+        void readChats();
+        return;
+      }
       if (deps.turns?.busy(thread.chat) && (!(error instanceof ApiError) || error.status >= 500)) {
         thread.catchingUp = undefined;
         return;
@@ -536,7 +589,7 @@ export function wireChat(deps: ChatDeps): Chat {
     if (!current()) return;
     // A different thread can be using the same login. Keep that error
     // visible unless the host confirms this thread has an owner.
-    if (conflict && !log?.agentBusy) {
+    if (reason === "conflict" && !log?.agentBusy) {
       thread.catchingUp = undefined;
       return;
     }
@@ -546,20 +599,25 @@ export function wireChat(deps: ChatDeps): Chat {
       retry.type = "button";
       retry.addEventListener("click", () => {
         error.remove();
-        if (current()) void catchUp(thread);
+        if (current()) void catchUp(thread, reason);
       });
       error.append(retry);
+      ticket.retry = error;
       append(thread, error);
       return;
     }
     thread.catchingUp = undefined;
-    if (log.agentBusy && log.entries.length === observedCount) return;
+    if (reason === "owner" && log.agentBusy && log.entries.length === thread.savedEntries) return;
     observeOwner(thread, log);
-    const atEnd = messages.scrollHeight - messages.clientHeight - messages.scrollTop <= 1;
+    void readChats();
+    // A refusal before the turn was saved exists only in this window.
+    // An idle check with no new entries must leave that feedback intact.
+    if (reason === "resume" && log.entries.length === thread.savedEntries) return;
+    thread.savedEntries = log.entries.length;
+    const following = thread === showing && (atEnd() || messages.scrollTop === end);
     thread.transcript.replaceChildren(...log.entries.flatMap((entry) => entryElements(log.chat, entry)));
     if (thread !== showing) knownChats.markUnread(thread.chat);
-    else if (atEnd) glideToEnd();
-    void readChats();
+    else if (following) glideToEnd();
   }
 
   function show(thread: Thread): void {
@@ -585,8 +643,9 @@ export function wireChat(deps: ChatDeps): Chat {
   }
 
   function readChats(): Promise<ChatSummary[]> {
-    listing = fetchChats()
+    const request = fetchChats()
       .then((list) => {
+        if (listing !== request) return [];
         chats = list;
         knownChats.setChats(list);
         // A move or a deleted folder changes what an allowance covers.
@@ -599,7 +658,8 @@ export function wireChat(deps: ChatDeps): Chat {
         return list;
       })
       .catch(() => chats ?? []);
-    return listing;
+    listing = request;
+    return request;
   }
 
   // A closed chat is listed only in the Threads view's Closed section.
@@ -636,6 +696,7 @@ export function wireChat(deps: ChatDeps): Chat {
       chat: chat.id,
       agent: chat.agent,
       bound: true,
+      savedEntries: entries.length,
       transcript,
       scrollTop: Number.MAX_SAFE_INTEGER,
       kept: Promise.resolve(),
@@ -680,13 +741,16 @@ export function wireChat(deps: ChatDeps): Chat {
       if (open.agent && !open.catchingUp && !threadBusy() && waiting?.thread !== open) void catchUp(open);
       return follow();
     }
+    const ticket = view;
     try {
-      const picked = restored(await fetchChat(chat.id));
+      const log = await fetchChat(chat.id);
+      if (ticket !== view) return;
+      const picked = restored(log);
       picked.held = true;
       show(picked);
       follow();
     } catch (error) {
-      window.alert(error instanceof Error ? error.message : "Couldn't open the thread.");
+      if (ticket === view) window.alert(error instanceof Error ? error.message : "Couldn't open the thread.");
     }
   }
 
@@ -896,7 +960,7 @@ export function wireChat(deps: ChatDeps): Chat {
         try {
           await postChatStop({ chat, turn });
         } catch {
-          if (deps.turns?.get(chat)?.turn !== turn) return;
+          if (!stops.has(turn)) return;
           stops.set(turn, "failed");
           syncTyping();
         }
@@ -1282,9 +1346,10 @@ export function wireChat(deps: ChatDeps): Chat {
   // A reply takes a few seconds: the dots stand in for it in the meantime,
   // where its text will start, so waiting reads as "the assistant is about
   // to answer" rather than a stalled UI.
-  function startWaiting(thread: Thread, controller?: AbortController): void {
+  function startWaiting(thread: Thread, draft: string, controller?: AbortController): void {
+    thread.catchingUp?.retry?.remove();
     thread.catchingUp = undefined;
-    waiting = { thread, stop: startJuggle(typing), controller };
+    waiting = { thread, stop: startJuggle(typing), controller, draft };
     knownChats.setWorking({ chat: thread.chat, scope: thread.scope });
     syncTyping();
   }
@@ -1304,6 +1369,7 @@ export function wireChat(deps: ChatDeps): Chat {
 
     suggestion.dismiss();
     const thread = showing;
+    const ticket = view;
     const wasBound = thread.bound;
     if (thread.agent && !offeredAgents(thread)) return;
     const turn = thread.agent
@@ -1323,7 +1389,9 @@ export function wireChat(deps: ChatDeps): Chat {
     if (!attachments.empty()) {
       try {
         attached = await attachments.sendWith(thread.chat);
+        if (ticket !== view) return;
       } catch (error) {
+        if (ticket !== view) return;
         attachments.say(error instanceof Error ? error.message : "Couldn't add the files.");
         input.disabled = false;
         syncComposer();
@@ -1343,12 +1411,14 @@ export function wireChat(deps: ChatDeps): Chat {
     // The dots go as soon as either branch below has something real to show
     // in their place, rather than in `finally`, which would leave them
     // juggling beside the real reply until the whole turn had settled.
-    startWaiting(thread, turn.controller);
+    startWaiting(thread, draft, turn.controller);
     let suggestionId: string | undefined;
 
     try {
       await deps.flushPendingSave();
       await thread.kept;
+      if (ticket !== view) return;
+      if (waiting) waiting.draft = undefined;
       if (turn.controller) {
         turn.controller.signal.throwIfAborted();
         if (!offeredAgents(thread)?.includes(turn.agent)) {
@@ -1363,6 +1433,8 @@ export function wireChat(deps: ChatDeps): Chat {
           { chat: thread.chat, scope: thread.scope, message: text, mode: turn.mode, agent: turn.agent },
           turn.controller.signal,
         );
+        if (ticket !== view) return;
+        thread.savedEntries += 2;
         stopWaiting();
         for (const el of answerElements(response)) append(thread, el);
         return;
@@ -1374,6 +1446,7 @@ export function wireChat(deps: ChatDeps): Chat {
         pick,
         turn.screen.beside,
       );
+      if (ticket !== view) return;
       const { changes = [], proposedImage } = response;
       stopWaiting();
       for (const el of answerElements(response)) append(thread, el);
@@ -1384,6 +1457,7 @@ export function wireChat(deps: ChatDeps): Chat {
       if (proposedImage) appendImageCard(thread, proposedImage);
       suggestionId = response.suggestionId;
     } catch (error) {
+      if (ticket !== view) return;
       // A send can race the first poll that sees another window's turn.
       // Leave that turn active and return the unsent text to this draft.
       const busyElsewhere =
@@ -1392,7 +1466,7 @@ export function wireChat(deps: ChatDeps): Chat {
       if (busyElsewhere && showing === thread && !input.value) {
         question.remove();
         input.value = draft;
-        if (wasBound && !threadBusy()) void catchUp(thread, { conflict: true });
+        if (wasBound && !threadBusy()) void catchUp(thread, "conflict");
       }
       if (turn.controller?.signal.aborted) {
         append(thread, noteCard([`${agentName(turn.agent)} stopped.`]));
@@ -1401,21 +1475,23 @@ export function wireChat(deps: ChatDeps): Chat {
       const message = error instanceof Error ? error.message : "Chat request failed.";
       append(thread, createInlineError({ message, need: setupNeedOf(error) }));
     } finally {
-      if (thread !== showing) knownChats.markUnread(thread.chat);
-      if (deps.reviews?.enabled()) deps.reviews.refresh();
-      input.disabled = false;
-      syncComposer();
-      syncSendButton();
-      syncNewChat();
-      input.focus();
-      if (thread === showing && suggestionId) void suggestion.request(thread.chat, suggestionId);
-      void readChats();
-      // The model names a chat after its first reply, out of the turn's way.
-      if (!turn.controller)
-        void waitChatNamed(thread.chat).then(
-          (waited) => waited && void readChats(),
-          () => undefined,
-        );
+      if (ticket === view) {
+        if (thread !== showing) knownChats.markUnread(thread.chat);
+        if (deps.reviews?.enabled()) deps.reviews.refresh();
+        input.disabled = false;
+        syncComposer();
+        syncSendButton();
+        syncNewChat();
+        input.focus();
+        if (thread === showing && suggestionId) void suggestion.request(thread.chat, suggestionId);
+        void readChats();
+        // The model names a chat after its first reply, out of the turn's way.
+        if (!turn.controller)
+          void waitChatNamed(thread.chat).then(
+            (waited) => waited && void readChats(),
+            () => undefined,
+          );
+      }
     }
   }
 

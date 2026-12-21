@@ -1,6 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, assert, beforeEach, describe, expect, it, vi } from "vitest";
 import { createClaudeCodeHost } from "../../src/cli/claudeCode.ts";
 import { createCodexHost } from "../../src/cli/codexHost.ts";
 import * as host from "../../src/cli/hostSpace.ts";
@@ -27,6 +27,17 @@ async function dev(...args: string[]) {
   await createProgram()
     .exitOverride()
     .parseAsync(["node", "pragma", "dev", ...args]);
+}
+
+function agentSetup(root: string, port = host.EDITOR_PORT) {
+  expect(createEditorServer).toHaveBeenCalledWith(expect.anything(), {
+    port,
+    agentEndpoint: endpoint,
+    agents: expect.any(Function),
+  });
+  const setup = vi.mocked(createEditorServer).mock.calls[0][1].agents?.(root, vi.fn());
+  assert(setup);
+  return setup;
 }
 
 beforeEach(() => {
@@ -59,14 +70,12 @@ describe("pragma dev", () => {
     expect(commands.find((command) => command.name() === "start")?.helpInformation()).not.toMatch(/--claude|--codex/);
   });
 
-  it("starts the ordinary editor without an agent or sandbox by default", async () => {
-    await dev(tempDir());
+  it("offers local setup without starting an agent or sandbox by default", async () => {
+    const space = tempDir();
+    await dev(space);
     expect(createClaudeCodeHost).not.toHaveBeenCalled();
     expect(createCodexHost).not.toHaveBeenCalled();
-    expect(createEditorServer).toHaveBeenCalledWith(expect.anything(), {
-      port: host.EDITOR_PORT,
-      agentEndpoint: endpoint,
-    });
+    expect(agentSetup(space).hosts().editorSandbox).toBe(false);
   });
 
   it.each([
@@ -91,11 +100,12 @@ describe("pragma dev", () => {
     expect(createCodexHost).toHaveBeenCalledExactlyOnceWith(space, "codex-adapter", "chatgpt");
     expect(createCodexHost).toHaveBeenCalledBefore(vi.mocked(host.openAgentEndpoint));
     expect(createClaudeCodeHost).not.toHaveBeenCalled();
-    expect(createEditorServer).toHaveBeenCalledWith(expect.anything(), {
-      port: host.EDITOR_PORT,
-      agentEndpoint: endpoint,
-      editorSandbox: true,
-      codex,
+    const setup = agentSetup(space);
+    expect(setup.hosts()).toStrictEqual({ editorSandbox: true, claudeCode: undefined, codex });
+    const settings = await setup.settings();
+    expect(settings.agents).toMatchObject({ claude: { state: "managed" }, codex: { state: "managed" } });
+    await expect(setup.run({ space: settings.space, action: "connect", agent: "claude" })).rejects.toMatchObject({
+      code: "conflict",
     });
   });
 
@@ -116,10 +126,7 @@ describe("pragma dev", () => {
     );
     expect(createCodexHost).toHaveBeenCalledExactlyOnceWith(space, "codex-adapter", chatgpt);
     expect(createClaudeCodeHost).toHaveBeenCalledExactlyOnceWith(space, "adapter", { profile });
-    expect(createEditorServer).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({ editorSandbox: true, claudeCode, codex }),
-    );
+    expect(agentSetup(space).hosts()).toStrictEqual({ editorSandbox: true, claudeCode, codex });
   });
 
   it.each(["Codex", "Claude"])("rejects a %s login inside the other adapter before either probe", async (agent) => {
@@ -178,12 +185,7 @@ describe("pragma dev", () => {
     await dev(space, ...flags, "--port", "4567");
     expect(createClaudeCodeHost).toHaveBeenCalledWith(space, "adapter", "personal");
     expect(createClaudeCodeHost).toHaveBeenCalledBefore(vi.mocked(host.openAgentEndpoint));
-    expect(createEditorServer).toHaveBeenCalledWith(expect.anything(), {
-      port: 4567,
-      agentEndpoint: endpoint,
-      editorSandbox: true,
-      claudeCode,
-    });
+    expect(agentSetup(space, 4567).hosts()).toStrictEqual({ editorSandbox: true, claudeCode, codex: undefined });
   });
 
   it("uses only the selected Claude profile even when an API key is available", async () => {
@@ -192,10 +194,7 @@ describe("pragma dev", () => {
     await dev(space, "--claude-code", "adapter", "--claude-profile", profile);
     expect(createClaudeCodeHost).toHaveBeenCalledExactlyOnceWith(space, "adapter", { profile });
     expect(createClaudeCodeHost).toHaveBeenCalledBefore(vi.mocked(host.openAgentEndpoint));
-    expect(createEditorServer).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({ editorSandbox: true, claudeCode }),
-    );
+    expect(agentSetup(space).hosts()).toStrictEqual({ editorSandbox: true, claudeCode, codex: undefined });
   });
 
   it("stops before listening if the CLI login cannot be verified", async () => {

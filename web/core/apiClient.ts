@@ -6,6 +6,7 @@
 // module — so nothing in web/ can end up depending on it circularly.
 
 import type { EditorState } from "@codemirror/state";
+import type { AgentAction, AgentSettings, AgentSetupResult } from "../../src/protocol/agentSetup.ts";
 import { isSkillAddress } from "../../src/protocol/agentsAddress.ts";
 import type {
   Access,
@@ -2261,6 +2262,14 @@ export async function postDefaultVideoModel(model: string): Promise<void> {
     body: { model } satisfies DefaultModelRequestBody,
     fallback: "Couldn't save the default video model",
   });
+}
+
+export function fetchAgentSettings(): Promise<AgentSettings> {
+  return request("/api/agents", { fallback: "Couldn't check the installed agents." });
+}
+
+export function postAgentSetup(body: AgentAction): Promise<AgentSetupResult> {
+  return request("/api/agents", { method: "POST", body, fallback: "Couldn't update agent settings." });
 }
 
 export async function fetchProviders(): Promise<ProvidersResponse> {

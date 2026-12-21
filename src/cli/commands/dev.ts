@@ -7,6 +7,7 @@ import { resumeJobs } from "../../server/jobRunner.ts";
 import type { AcpHost, ClaudeCodeHost } from "../../server/routes/shared.ts";
 import { startScheduledTasks } from "../../server/scheduledTasks.ts";
 import { createServedSpace } from "../../server/servedSpace.ts";
+import { localAgents } from "../agentSettings.ts";
 import { EDITOR_PORT, moveLibraries, openAgentEndpoint, openHostSpace } from "../hostSpace.ts";
 
 interface DevOptions {
@@ -91,9 +92,7 @@ export function registerDevCommand(program: Command): void {
       const server = await createEditorServer(served, {
         agentEndpoint,
         port: Number(options.port),
-        ...((claudeCode || codex) && { editorSandbox: true }),
-        ...(claudeCode && { claudeCode }),
-        ...(codex && { codex }),
+        agents: localAgents({ claudeCode, codex }),
       });
       await server.listen();
       server.printUrls();

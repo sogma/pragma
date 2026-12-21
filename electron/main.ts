@@ -17,6 +17,7 @@ import {
   shell,
   type WebContents,
 } from "electron";
+import { localAgents } from "../src/cli/agentSettings.ts";
 import { createSafeStorageProtector } from "../src/config/credentialProtector.ts";
 import { createFileCredentialStore } from "../src/config/credentialStore.ts";
 import { setCredentialHost, setCredentialStore } from "../src/config/credentials.ts";
@@ -191,6 +192,7 @@ async function openSpace(spacePath: string): Promise<void> {
     // The desktop app is the user's own machine, so an OAuth sign-in's
     // browser is theirs.
     ownMachine: true,
+    agents: localAgents(),
   });
   // The port actually bound, never WINDOW_PORT itself: when that port is
   // taken, whatever holds it isn't Pragma, and the window must not load it.

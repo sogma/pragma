@@ -4,6 +4,7 @@ import { PACKAGE_ROOT } from "../config/packageRoot.ts";
 import type { AgentEndpoint } from "./apiServer.ts";
 import { alwaysAuthorized } from "./auth.ts";
 import { hasLoopbackHost } from "./loopback.ts";
+import type { AgentSetupFactory } from "./routes/agents.ts";
 import type { AcpHost, ClaudeCodeHost } from "./routes/shared.ts";
 import { dispatchApiRequest, spaceRoutes } from "./routes.ts";
 import type { ServedSpace } from "./servedSpace.ts";
@@ -25,14 +26,16 @@ export function spaceApiPlugin(
   editorSandbox?: boolean,
   claudeCode?: ClaudeCodeHost,
   codex?: AcpHost,
+  agents?: AgentSetupFactory,
 ): Plugin {
   // Dev runs on the user's own machine, as Electron does (see
   // RouteContext.ownMachine, routes/shared.ts).
-  const routes = spaceRoutes(served, { agentEndpoint, ownMachine: true, editorSandbox, claudeCode, codex });
+  const routes = spaceRoutes(served, { agentEndpoint, ownMachine: true, editorSandbox, claudeCode, codex }, agents);
 
   return {
     name: "pragma-space-api",
     configureServer(server) {
+      server.httpServer?.once("close", routes.close);
       server.middlewares.use(async (req, res, next) => {
         const pathname = new URL(req.url ?? "", "http://localhost").pathname;
         if (!pathname.startsWith("/api/")) {
@@ -52,6 +55,7 @@ export function spaceApiPlugin(
 }
 
 export interface EditorServerOptions {
+  agents?: AgentSetupFactory;
   editorSandbox?: boolean;
   claudeCode?: ClaudeCodeHost;
   codex?: AcpHost;
@@ -62,7 +66,16 @@ export interface EditorServerOptions {
 export async function createEditorServer(served: ServedSpace, options: EditorServerOptions): Promise<ViteDevServer> {
   return createViteServer({
     root: webRoot,
-    plugins: [spaceApiPlugin(served, options.agentEndpoint, options.editorSandbox, options.claudeCode, options.codex)],
+    plugins: [
+      spaceApiPlugin(
+        served,
+        options.agentEndpoint,
+        options.editorSandbox,
+        options.claudeCode,
+        options.codex,
+        options.agents,
+      ),
+    ],
     // `strictPort` rather than Vite's fallback to the next free port: a stale
     // server still holding the port would silently push a new one to the
     // next, and the URL would drift out from under the tab checking it. A

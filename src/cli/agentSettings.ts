@@ -1,0 +1,142 @@
+import { randomUUID } from "node:crypto";
+import { credentialStore, credentialStoreDescription } from "../config/credentials.ts";
+import { findSpaceId, loadGlobalConfig } from "../config/loadConfig.ts";
+import type { AgentSetupResult, AgentStatus, SetupAgent } from "../protocol/agentSetup.ts";
+import type { AgentSetupFactory } from "../server/routes/agents.ts";
+import type { AcpHost, ClaudeCodeHost } from "../server/routes/shared.ts";
+import { rootIdentity } from "../server/workArea/sandboxBackend.ts";
+import { AgentTurnBusyError, enableAgentSandbox, usesAgentSandbox } from "../server/workArea/sandboxStore.ts";
+import { check } from "../server/workArea/spaceSnapshot.ts";
+import { managedAgent } from "./managedAgent.ts";
+
+interface Attempt {
+  id: string;
+  agent: SetupAgent;
+  stop: AbortController;
+  result: AgentSetupResult;
+  finished: Promise<void>;
+}
+
+function active(attempt: Attempt) {
+  return attempt.result.phase !== "failed" && attempt.result.phase !== "done";
+}
+
+export function localAgents(flags?: { claudeCode?: ClaudeCodeHost; codex?: AcpHost }): AgentSetupFactory {
+  return (root, changed) => {
+    const space = findSpaceId(loadGlobalConfig(), root);
+    if (!space) return;
+    const fixed = !!(flags?.claudeCode || flags?.codex);
+    let sandbox = fixed || usesAgentSandbox(space);
+    let original: string;
+    try {
+      original = rootIdentity(root);
+    } catch (error) {
+      if (sandbox) throw error;
+      return;
+    }
+    let closed = false;
+    const current = () => !closed && findSpaceId(loadGlobalConfig(), root) === space && rootIdentity(root) === original;
+    const store = credentialStore(space);
+    const agents = {
+      claude: managedAgent("claude", root, space, store, current),
+      codex: managedAgent("codex", root, space, store, current),
+    };
+    let attempt: Attempt | undefined;
+
+    async function status(name: SetupAgent): Promise<AgentStatus> {
+      if (fixed)
+        return {
+          state: "managed",
+          detail: "This session uses command-line settings. Open Pragma without agent flags to manage sign-in.",
+        };
+      if (attempt && active(attempt) && attempt.agent === name) return { state: "busy" };
+      return agents[name].status();
+    }
+
+    if (sandbox && !fixed) {
+      void status("claude");
+      void status("codex");
+    }
+
+    const activate = () => {
+      if (sandbox) return;
+      enableAgentSandbox(space);
+      sandbox = true;
+      changed();
+    };
+
+    async function connect(job: Attempt) {
+      const { agent, stop } = job;
+      try {
+        await agents[agent].connect(
+          stop.signal,
+          (result) => {
+            if (!stop.signal.aborted) job.result = result;
+          },
+          activate,
+        );
+        job.result = { phase: "done" };
+      } catch (error) {
+        const message = stop.signal.aborted
+          ? "Sign-in cancelled."
+          : error instanceof AgentTurnBusyError
+            ? "The login is busy in another window."
+            : job.result.phase === "installing"
+              ? "Check the local installation, npm connection and credential store, then try again."
+              : job.result.phase === "checking"
+                ? "Couldn’t verify or save this account. Check your subscription and try again."
+                : "Sign-in failed or expired. Check the CLI and Bubblewrap installation and try again.";
+        job.result = { phase: "failed", message };
+      }
+    }
+
+    return {
+      hosts: () => ({
+        editorSandbox: sandbox,
+        claudeCode: fixed ? flags?.claudeCode : agents.claude.host,
+        codex: fixed ? flags?.codex : agents.codex.host,
+      }),
+      async settings() {
+        check(current(), "conflict", "The space changed. Reopen Settings.");
+        const [claude, codex] = await Promise.all([status("claude"), status("codex")]);
+        return { space, sandbox, store: credentialStoreDescription(), agents: { claude, codex } };
+      },
+      async run(action) {
+        check(!fixed && action.space === space && current(), "conflict", "Reopen Settings in the current space.");
+        if ("id" in action) {
+          const job = attempt;
+          check(job && job.id === action.id, "conflict", "Sign-in ended. Check again.");
+          if (action.action === "cancel" && active(job)) {
+            job.stop.abort();
+            await job.finished;
+          }
+          return job.result;
+        }
+        const { agent } = action;
+        check(!attempt || !active(attempt), "busy", "Finish the other sign-in first.");
+        if (action.action === "disconnect") {
+          try {
+            await agents[agent].disconnect();
+            return { phase: "done" };
+          } catch {
+            return { phase: "failed", message: "Couldn’t disconnect. Finish any active turn and try again." };
+          }
+        }
+        const job: Attempt = {
+          agent,
+          id: randomUUID(),
+          stop: new AbortController(),
+          result: { phase: "installing" },
+          finished: Promise.resolve(),
+        };
+        attempt = job;
+        job.finished = connect(job);
+        return { ...job.result, id: job.id };
+      },
+      close() {
+        closed = true;
+        attempt?.stop.abort();
+      },
+    };
+  };
+}

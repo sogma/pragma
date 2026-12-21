@@ -33,6 +33,7 @@ import { createListItemMenuButton } from "./lib/listItemMenu.ts";
 import { spellcheckFields } from "./lib/spellcheck.ts";
 import { bindToggle } from "./lib/toggleRow.ts";
 import { installTooltips } from "./lib/tooltip.ts";
+import { wireServiceSettings } from "./serviceSettings.ts";
 import { startActivityFeed } from "./services/activityFeed.ts";
 import { bookmarks } from "./services/bookmarks.ts";
 import { createCollapsedFolders } from "./services/collapsedFolders.ts";
@@ -80,7 +81,6 @@ import { bindFormatSwitches } from "./view/formatSwitches.ts";
 import { wireFormatsPanel } from "./view/formatsPanel.ts";
 import { createLinksList } from "./view/linksList.ts";
 import { createSpaceManager } from "./view/manageSpaces.ts";
-import { wireMcpServersPanel } from "./view/mcpServersPanel.ts";
 import { wireMenuBar } from "./view/menuBar.ts";
 import { createMetadataProperties } from "./view/metadataProperties.ts";
 import { wireModelPickers } from "./view/modelSelect.ts";
@@ -96,11 +96,8 @@ import { mediaPanes } from "./view/panes/mediaPane.ts";
 import { pdfPane } from "./view/panes/pdfPane.ts";
 import { tablePane } from "./view/panes/tablePane.ts";
 import { createPropertyEditor } from "./view/propertyEditor.ts";
-import { wireProvidersPanel } from "./view/providersPanel.ts";
-import { wirePublishersPanel } from "./view/publishersPanel.ts";
 import { createQuickOpen } from "./view/quickOpen.ts";
 import { createSettingsPanel } from "./view/settingsPanel.ts";
-import { wireSharingPanel } from "./view/sharingPanel.ts";
 import { wireShortcutsPanel } from "./view/shortcutsPanel.ts";
 import { createBookmarksView } from "./view/sidebar/bookmarks.ts";
 import { createHistorySection } from "./view/sidebar/history.ts";
@@ -473,26 +470,20 @@ async function main(): Promise<void> {
   formats.register("note", markdownFormat({ links: spaceTree, loadFile: fetchFile, tags: tagVocabulary }));
   formats.register("screenplay", screenplayFormat({ worldNames: spaceTree.worldNameResolver, contextMenu }));
   const code = wireCodeSettings({ contextMenu, onFoldMarkersHidden: () => editorArea.unfoldAll("applet-source") });
-  wireFormatsPanel(settingsBody, { formats, pages: [code], openSettingsSubpage: (id) => settingsView.openSubpage(id) });
-  wireSpellcheckPanel(settingsBody, { openSettingsSubpage: (id) => settingsView.openSubpage(id), contextMenu });
+  const openSettingsSubpage = (id: string): void => settingsView.openSubpage(id);
+  wireFormatsPanel(settingsBody, { formats, pages: [code], openSettingsSubpage });
+  wireSpellcheckPanel(settingsBody, { openSettingsSubpage, contextMenu });
+  wireColorThemeControl(settingsBody, settings.colorTheme, { openSettingsSubpage });
 
-  // Settings' server-side lists. An MCP server on for Flows lists image models, so it refetches them too.
-  const subpages = {
-    openSettingsSubpage: (id: string) => settingsView.openSubpage(id),
+  const services = wireServiceSettings(settingsBody, {
+    openSettingsSubpage,
     closeSettingsSubpage: () => settingsView.closeSubpage(),
     dialog: () => dialog,
-  };
-  const refreshProvidersPanel = wireProvidersPanel(settingsBody, {
-    ...subpages,
-    onProvidersChanged: () => void modelLists.refresh(),
     contextMenu,
-  });
-  const refreshPublishersPanel = wirePublishersPanel(settingsBody, { ...subpages, contextMenu });
-  const refreshSharingPanel = wireSharingPanel(settingsBody, subpages);
-  wireColorThemeControl(settingsBody, settings.colorTheme, subpages);
-  const refreshMcpServersPanel = wireMcpServersPanel(settingsBody, {
-    ...subpages,
-    onServersChanged: () => void modelLists.refresh(),
+    openModels: () => settingsView.open("models"),
+    flushPendingSave,
+    refreshAgents: () => spaceChanges.reviews.refresh(),
+    refreshModels: () => void modelLists.refresh(),
   });
 
   const refreshShortcutsPanel = wireShortcutsPanel(settingsBody, {
@@ -513,11 +504,12 @@ async function main(): Promise<void> {
       menus,
       modelLists,
       onShowCategory: {
-        files: () => Promise.all([files.refresh(), refreshSharingPanel()]).then(() => {}),
-        shortcuts: () => refreshShortcutsPanel(),
-        models: () => Promise.all([refreshProvidersPanel(), modelSettings.refresh()]).then(() => {}),
-        publishing: () => refreshPublishersPanel(),
-        "mcp-servers": () => refreshMcpServersPanel(),
+        files: () => Promise.all([files.refresh(), services.sharing()]).then(() => {}),
+        shortcuts: refreshShortcutsPanel,
+        models: () => Promise.all([services.providers(), modelSettings.refresh()]).then(() => {}),
+        agents: services.agents,
+        publishing: services.publishers,
+        "mcp-servers": services.mcpServers,
         api: () => refreshApiPanel(),
       },
     },
@@ -590,7 +582,7 @@ async function main(): Promise<void> {
   const spaceTrust = createSpaceTrust({ dialog, fetchSpaceList, postSpaceTrust, store: gitStatusStore });
   const refreshApiPanel = wireApiPanel(settingsBody, {
     dialog,
-    openSettingsSubpage: (id) => settingsView.openSubpage(id),
+    openSettingsSubpage,
     closeSettingsSubpage: () => settingsView.closeSubpage(),
   });
 
@@ -779,7 +771,10 @@ async function main(): Promise<void> {
 
   const chat = wireChat({
     chatPick,
+    onViewChange: spaceChanges.onViewChange,
     chatAgents: spaceChanges.chatAgents,
+    agentSetup: spaceChanges.agentSetup,
+    openAgentSettings: () => settingsView.open("agents"),
     turns: spaceChanges.turns,
     reviews: spaceChanges.reviews,
     promptSuggestions: modelSettings.promptSuggestions,

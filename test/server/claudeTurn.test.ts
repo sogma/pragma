@@ -87,7 +87,7 @@ describe("a Claude Code thread", () => {
     const open = chatReader(root, chat);
     expect((await open()).agentBusy).toBe(true);
     await expect(send("normal", "Second")).rejects.toMatchObject({ code: "busy" });
-    await expect(deleteChat(root, chat)).rejects.toMatchObject({ code: "busy" });
+    await expect(deleteChat(root, chat, host().sandboxId)).rejects.toMatchObject({ code: "busy" });
     await expect(forgetSpaceStorage(spaceId)).rejects.toMatchObject({ code: "busy" });
     expect(await log()).toEqual([...before, card]);
     await host().withAgentTurn("b".repeat(32), async () => {});
@@ -97,7 +97,7 @@ describe("a Claude Code thread", () => {
       { kind: "card", text: card.text },
     ]);
     expect(await send("readonly", "Retry")).toEqual({ reply: "Retry" });
-    await deleteChat(root, chat);
+    await deleteChat(root, chat, host().sandboxId);
     expect(await log()).toBeUndefined();
   });
 
@@ -191,7 +191,7 @@ describe("a Claude Code thread", () => {
   it("protects a first turn before its chat file exists without blocking the space", async () => {
     const { root, chat, host, send, log } = fixture();
     await host().withAgentTurn(chat, async () => {
-      await expect(deleteChat(root, chat)).rejects.toMatchObject({ code: "busy" });
+      await expect(deleteChat(root, chat, host().sandboxId)).rejects.toMatchObject({ code: "busy" });
       await expect(send("normal")).rejects.toMatchObject({ code: "busy" });
       expect(await log()).toBeUndefined();
       await deleteChat(root, "b".repeat(32));
@@ -207,7 +207,7 @@ describe("a Claude Code thread", () => {
     await expect(pending).rejects.toMatchObject({ name: "AbortError" });
     expect(launch).not.toHaveBeenCalled();
     expect(await log()).toBeUndefined();
-    await deleteChat(root, chat);
+    await deleteChat(root, chat, host().sandboxId);
   });
 
   it.each([true, false])(
@@ -239,7 +239,7 @@ describe("a Claude Code thread", () => {
     expect(opened.entries.at(-1)).toEqual({ kind: "asked", text: "Second" });
     await expect(decide()).rejects.toMatchObject({ code: "conflict" });
     expect(existsSync(leases)).toBe(false);
-    await deleteChat(root, chat);
+    await deleteChat(root, chat, host().sandboxId);
     await expect(decide()).rejects.toMatchObject({ code: "unavailable" });
     expect(existsSync(leases)).toBe(false);
   });
@@ -251,7 +251,7 @@ describe("a Claude Code thread", () => {
     expect((await log())?.filter((event) => event.type === "agentSession")).toEqual([
       { type: "agentSession", at: expect.any(Number), sessionId: "agent-session" },
     ]);
-    expect(JSON.stringify(await openChat(root, chat))).not.toContain("agent-session");
+    expect(JSON.stringify(await openChat(root, chat, host()))).not.toContain("agent-session");
     expect(JSON.stringify(await log())).not.toContain("Bearer");
     expect((await host().review(chat)).paths).toEqual(["First.md", "Second.md"]);
     expect(readFileSync(join(cwd, "events"), "utf8").trim().split("\n")).toEqual([
@@ -275,8 +275,8 @@ describe("a Claude Code thread", () => {
     const agent = "claude-subscription";
     const { root, chat, host, send, log } = fixture(agent);
     await send("normal");
-    expect(await listChats(root)).toMatchObject([{ id: chat, agent }]);
-    expect((await openChat(root, chat))?.chat.agent).toBe(agent);
+    expect(await listChats(root, host().sandboxId)).toMatchObject([{ id: chat, agent }]);
+    expect((await openChat(root, chat, host()))?.chat.agent).toBe(agent);
     const before = await log();
     const launch = vi.fn();
     const next = { chat, scope: "", message: "Second" };

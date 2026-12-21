@@ -35,6 +35,7 @@ export interface ClaudeCodeHost extends AcpHost {
 
 export interface RouteContext {
   spaceRoot: string;
+  agentSetup?: boolean;
   editorSandbox?: EditorSandbox;
   claudeCode?: ClaudeCodeHost;
   codex?: AcpHost;
@@ -65,6 +66,7 @@ export interface RouteContext {
 // machine's folders, and one that names no context sources gets those of the
 // modules Pragma ships.
 export interface RouteOptions {
+  agentSetup?: boolean;
   editorSandbox?: boolean;
   claudeCode?: ClaudeCodeHost;
   codex?: AcpHost;

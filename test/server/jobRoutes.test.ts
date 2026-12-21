@@ -48,6 +48,16 @@ afterEach(() => {
 });
 
 describe("/api/jobs", () => {
+  it("keeps a thread's image job out of document job lists and controls", async () => {
+    const chat = { id: "c".repeat(32), card: "image", prompt: "A red cup" };
+    await store.add(job("a", { kind: "image", document: "", chat }));
+    expect(await (await app.request("/api/jobs?waiting=a")).json()).toEqual({ jobs: [] });
+    expect((await store.get("a"))?.watchedUntil).toBeUndefined();
+    const cancel = await app.request("/api/jobs/cancel", { method: "POST", body: JSON.stringify({ id: "a" }) });
+    expect(cancel.status).toBe(404);
+    expect((await store.get("a"))?.stage).toBe("running");
+  });
+
   it("lists the document's jobs in this space, newest first, as the Tools tab shows them", async () => {
     await store.add(job("a", { startedAt: 1 }));
     await store.add(

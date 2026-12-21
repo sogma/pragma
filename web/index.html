@@ -323,6 +323,7 @@
               <button type="button" class="settings-nav-item" data-settings-category="files">Files</button>
               <button type="button" class="settings-nav-item" data-settings-category="shortcuts">Shortcuts</button>
               <button type="button" class="settings-nav-item" data-settings-category="models">AI Models</button>
+              <button type="button" class="settings-nav-item" data-settings-category="agents">Agents</button>
               <button type="button" class="settings-nav-item" data-settings-category="mcp-servers">MCP Servers</button>
               <button type="button" class="settings-nav-item" data-settings-category="publishing">Publishing</button>
               <button type="button" class="settings-nav-item" data-settings-category="api">API Access</button>
@@ -818,6 +819,29 @@
                       <button id="setting-clear-generation-log" type="button" class="btn">Clear</button>
                     </div>
                   </div>
+                </div>
+              </section>
+              <section class="settings-category" data-settings-category="agents" hidden>
+                <p class="settings-intro">Choose an agent in the Assistant when you start a new thread.</p>
+                <div class="settings-group">
+                  <div class="settings-group-head">
+                    <h3 class="section-label settings-group-title">Agents for this space</h3>
+                    <button id="agents-refresh" type="button" class="btn">Check again</button>
+                  </div>
+                  <div class="settings-card">
+                    <div class="field-row">
+                      <div class="providers-row-lead">
+                        <img src="/images/mark.svg" width="18" height="18" alt="" />
+                        <div class="field-row-text">
+                          <div class="field-row-title">Built-in</div>
+                          <div class="field-row-description">Uses your configured models and providers.</div>
+                        </div>
+                      </div>
+                      <button id="agents-models" type="button" class="btn">AI Models</button>
+                    </div>
+                    <div id="agents-list" class="settings-card-list"></div>
+                  </div>
+                  <p id="agents-status" class="settings-group-note" role="status" hidden></p>
                 </div>
               </section>
               <section class="settings-category" data-settings-category="mcp-servers" hidden>

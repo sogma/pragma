@@ -244,7 +244,8 @@ select.dialog-input {
 /* The one-time token in its reveal dialog. Breaks anywhere rather than
    scrolling: a token is one unbroken 71-character word, and a horizontal
    scrollbar would hide the end of the very thing the dialog exists to show. */
-.api-token-value {
+.api-token-value,
+.agent-device-code {
   display: block;
   padding: 10px 12px;
   border: 1px solid var(--border-color);
@@ -255,4 +256,10 @@ select.dialog-input {
   line-height: 1.6;
   word-break: break-all;
   user-select: all;
+}
+
+.agent-device-code {
+  text-align: center;
+  letter-spacing: 0.12em;
+  font-size: calc(var(--ui-font-size) * 1.25);
 }

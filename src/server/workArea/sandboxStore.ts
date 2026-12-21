@@ -18,7 +18,7 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { LockBusyError, withFileLock } from "../../config/fileLock.ts";
-import { withHostStateLock } from "../../config/hostStateFile.ts";
+import { withHostStateLock, writeHostStateFile } from "../../config/hostStateFile.ts";
 import {
   globalCacheDir,
   globalChatSessionsDir,
@@ -169,6 +169,64 @@ function reservedLocation(folder: string) {
   return lstatSync(folder, { throwIfNoEntry: false }) ? realpathSync.native(folder) : normalizedHost(folder);
 }
 
+function checkAgentLocations(sources: readonly string[], roots: readonly string[]) {
+  for (const folder of roots) {
+    const kept = reservedLocation(folder);
+    check(
+      sources.every((src) => !contains(kept, src) && !contains(src, kept)),
+      "denied",
+      "Install the agent runtime outside the space, its libraries and Pragma storage.",
+    );
+  }
+}
+
+export function assertAgentStorage(space: string, lock: string, roots: readonly string[]) {
+  storage(() => {
+    checkAgentLocations([directory(globalConfigDir())], roots);
+    directory(globalSpaceStorageDir(space));
+    regular(lock);
+  });
+}
+
+const sandboxMarker = (space: string) => path.join(globalSpaceStorageDir(space), "agentSandbox.json");
+
+export function usesAgentSandbox(space: string): boolean {
+  return storage(() => regular(sandboxMarker(space)));
+}
+
+export function enableAgentSandbox(space: string): void {
+  storage(() => writeHostStateFile(sandboxMarker(space), { sandbox: "default" }, { mode: 0o600 }));
+}
+
+export function agentLoginLock(space: string, backing: "plain" | "encrypted", agent: "claude" | "codex") {
+  return path.join(globalSpaceStorageDir(space), `.${backing}-${agent}.lock`);
+}
+
+// Sign-in and token renewal can outlive a space switch. A different
+// host must not forget the space halfway through saving either login.
+async function checkLogins(space: string) {
+  for (const backing of ["plain", "encrypted"] as const) {
+    for (const agent of ["claude", "codex"] as const) {
+      const lock = agentLoginLock(space, backing, agent);
+      if (storage(() => regular(lock))) await lockTurn(lock, async () => {});
+    }
+  }
+}
+
+export function assertAgentLocation(folder: string, roots: readonly string[]) {
+  storage(() => {
+    const parent = path.dirname(folder);
+    check(
+      folder === path.resolve(folder) &&
+        realpathSync.native(parent) === parent &&
+        !lstatSync(folder, { throwIfNoEntry: false }),
+      "denied",
+      "Choose a new private agent folder.",
+    );
+    checkAgentLocations([folder], [globalConfigDir(), globalCacheDir(), ...roots]);
+  });
+}
+
 export function assertAgentRuntime(sources: readonly string[], roots: readonly string[]) {
   storage(() => {
     check(
@@ -176,14 +234,7 @@ export function assertAgentRuntime(sources: readonly string[], roots: readonly s
       "denied",
       "The agent runtime moved.",
     );
-    for (const folder of [globalConfigDir(), globalCacheDir(), ...roots]) {
-      const kept = reservedLocation(folder);
-      check(
-        sources.every((src) => !contains(kept, src) && !contains(src, kept)),
-        "denied",
-        "Install the agent runtime outside the space, its libraries and Pragma storage.",
-      );
-    }
+    checkAgentLocations(sources, [globalConfigDir(), globalCacheDir(), ...roots]);
   });
 }
 
@@ -258,6 +309,7 @@ export function withSandboxRecords<T>(
       }
       return log;
     });
+    if (removing === true) await checkLogins(spaceId);
     if (removing)
       await checkTurns(path.join(host, "sandboxes"), "remove", removing === true ? undefined : removing.chat);
     return consume(records);

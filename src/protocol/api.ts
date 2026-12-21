@@ -192,6 +192,7 @@ export interface SpaceChangesResponse {
   space: string;
   /** The host-selected sandbox ID, absent in the kept view. */
   sandbox?: string;
+  agentSetup?: true;
   /** A host offers at most one Claude billing mode. A thread keeps its original mode. */
   claudeCode?: true;
   claudeSubscription?: true;

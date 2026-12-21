@@ -3,7 +3,9 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createProgram } from "../../src/cli/index.ts";
 import { credentialStore, setCredentialHost } from "../../src/config/credentials.ts";
-import { isolateConfig } from "../support/isolation.ts";
+import * as built from "../../src/server/builtApp.ts";
+import * as production from "../../src/server/productionServer.ts";
+import { isolateConfig, tempSpace } from "../support/isolation.ts";
 
 // `pragma start --external-url` against this test's own config directory:
 // what it refuses before anything listens.
@@ -31,6 +33,29 @@ afterEach(() => {
   vi.restoreAllMocks();
   setCredentialHost("terminal");
   process.exitCode = undefined;
+});
+
+it.each([false, true])("offers local agent setup only on the user's machine (remote=%s)", async (remote) => {
+  const space = tempSpace();
+  if (remote) {
+    await credentialStore().set(
+      { kind: "remote-access-passphrase" },
+      { absent: true },
+      { secrets: { passphrase: "correct horse battery", cookieSecret: "test" } },
+    );
+  }
+  vi.spyOn(built, "builtAppProblem").mockReturnValue(undefined);
+  const beforeListen = new Error("Stop before listening");
+  const create = vi.spyOn(production, "createProductionServer").mockImplementation(() => {
+    throw beforeListen;
+  });
+  await expect(pragma("start", space, ...(remote ? ["--external-url", "https://notes.example.com"] : []))).rejects.toBe(
+    beforeListen,
+  );
+  const options = create.mock.calls[0][0];
+  expect(options.ownMachine).toBe(!remote);
+  if (remote) expect(options.agents).toBeUndefined();
+  else expect(options.agents?.(space, vi.fn())?.hosts().editorSandbox).toBe(false);
 });
 
 describe("pragma start --external-url", () => {

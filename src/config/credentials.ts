@@ -19,7 +19,14 @@ import {
   type Taken,
   withEndpointNeeded,
 } from "./credentialStore.ts";
-import { environmentKey, globalConfigDir, signsIn, VENDOR_BASE_URLS, withConfigMutationLock } from "./loadConfig.ts";
+import {
+  environmentKey,
+  globalConfigDir,
+  globalSpaceStorageDir,
+  signsIn,
+  VENDOR_BASE_URLS,
+  withConfigMutationLock,
+} from "./loadConfig.ts";
 
 let installed: CredentialStore | undefined;
 
@@ -28,10 +35,11 @@ export function setCredentialStore(store: CredentialStore): void {
   installed = store;
 }
 
-/** The installed store; the plain one in the config folder by default. */
-export function credentialStore(): CredentialStore {
+/** Space credentials must leave with the space in both backings, even
+ * when the desktop keychain isn't available to the host forgetting it. */
+export function credentialStore(spaceId?: string): CredentialStore {
   installed ??= createFileCredentialStore({ backing: "plain", root: globalConfigDir });
-  return installed;
+  return spaceId === undefined ? installed : installed.atRoot(() => globalSpaceStorageDir(spaceId));
 }
 
 // ── This host ───────────────────────────────────────────────────────────

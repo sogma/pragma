@@ -40,12 +40,12 @@ function fixture() {
   const log = (id: string) => chatStore().read(host().spaceId, id);
   const path = join(cwd, "events");
   const events = () => (existsSync(path) ? readFileSync(path, "utf8").trim().split("\n") : []);
-  return { root, send, log, events };
+  return { root, host, send, log, events };
 }
 
 describe("a Codex account thread", () => {
   it("uses a different private binding in each chat for the same account", async () => {
-    const { root, send, log } = fixture();
+    const { root, host, send, log } = fixture();
     const other = "b".repeat(32);
     const bindings = new Set<string>();
     const privateData = /codex-account|agent-session|[0-9a-f]{64}|private@example/;
@@ -57,13 +57,13 @@ describe("a Codex account thread", () => {
       expect(binding).toMatch(/^codex-account:[0-9a-f]{64}$/);
       expect(JSON.stringify(saved)).not.toContain(account.id);
       bindings.add(binding);
-      const opened = await openChat(root, id);
+      const opened = await openChat(root, id, host());
       expect(opened?.chat.id).toBe(id);
       expect(opened?.chat.agent).toBe("codex");
       expect(JSON.stringify(opened)).not.toMatch(privateData);
     }
     expect(bindings.size).toBe(2);
-    const summaries = await listChats(root);
+    const summaries = await listChats(root, host().sandboxId);
     expect(summaries).toHaveLength(2);
     expect(summaries.map((summary) => summary.agent)).toEqual(["codex", "codex"]);
     expect(JSON.stringify(summaries)).not.toMatch(privateData);

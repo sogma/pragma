@@ -25,6 +25,8 @@ export function createChatTurns() {
   const finished = new Map<string, string>();
   const owners = new Map<string, () => void>();
   let generation = 0;
+  let suspended = false;
+  let resume: (previous: ReadonlyMap<string, ChatTurnProgress>) => void;
   function replace(next: Map<string, ChatTurnProgress>) {
     for (const [chat, old] of active.get()) {
       if (next.get(chat)?.turn !== old.turn) finished.set(chat, old.turn);
@@ -32,8 +34,17 @@ export function createChatTurns() {
     active.set(next);
   }
   return {
-    get: (chat: string) => active.get().get(chat),
+    get: (chat: string) => (suspended ? undefined : active.get().get(chat)),
     busy: (chat: string) => active.get().has(chat) || owners.has(chat),
+    suspend() {
+      // Keep the busy guard, but withdraw Stop until a fresh poll confirms
+      // which turn, if any, still belongs to the other window.
+      suspended = true;
+      if (active.get().size) active.set(active.get());
+    },
+    onResume(listener: typeof resume) {
+      resume = listener;
+    },
     observe(chat: string, recheck?: () => void) {
       const before = owners.has(chat);
       if (recheck) owners.set(chat, recheck);
@@ -55,12 +66,15 @@ export function createChatTurns() {
             next.set(turn.chat, turn);
           }
         }
+        const resumed = suspended;
+        suspended = false;
         if (previous.size || next.size) replace(next);
         // A different process can hold the thread without reporting any
         // progress here. A disappearing local turn already triggers a read.
         for (const [chat, recheck] of owners) {
           if (!next.has(chat) && !previous.has(chat)) recheck();
         }
+        if (resumed) resume?.(previous);
       };
     },
     finish(chat: string) {

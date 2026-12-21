@@ -9,6 +9,19 @@ interface Runtime {
   preflight(root: string): void;
 }
 
+export function registeredAgentRoots(): string[] {
+  const config = loadGlobalConfig();
+  return [
+    ...(config.spacePath ? [config.spacePath] : []),
+    ...Object.values(config.spaces ?? {}).flatMap((space) => [
+      space.path,
+      ...Object.values(space.libraries ?? {}).map((library) => library.path),
+    ]),
+    ...(config.libraries ?? []).map((library) => library.path),
+    ...(config.libraryFolders ?? []).map((folder) => folder.path),
+  ];
+}
+
 // Check all registered roots before even the version probe, which mounts
 // the adapter's entire node_modules, including during standalone setup.
 export async function withAcpSetup<T extends Runtime, R>(
@@ -18,17 +31,7 @@ export async function withAcpSetup<T extends Runtime, R>(
   run: (runtime: T, root: string, sockets: string) => Promise<R>,
   certificates: readonly string[] = rootCertificates,
 ) {
-  const config = loadGlobalConfig();
-  const excluded = [
-    ...personal,
-    ...(config.spacePath ? [config.spacePath] : []),
-    ...Object.values(config.spaces ?? {}).flatMap((space) => [
-      space.path,
-      ...Object.values(space.libraries ?? {}).map((library) => library.path),
-    ]),
-    ...(config.libraries ?? []).map((library) => library.path),
-    ...(config.libraryFolders ?? []).map((folder) => folder.path),
-  ];
+  const excluded = [...personal, ...registeredAgentRoots()];
   const base = await mkdtemp("/tmp/pragma-acp-setup-");
   try {
     const login = resolve(profile);

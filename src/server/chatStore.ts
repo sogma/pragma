@@ -9,7 +9,7 @@ import { type ChatSummary, isChatId } from "../protocol/api.ts";
 import { chatFileMediaType } from "../protocol/chatFiles.ts";
 import { entryNameKey, illegalEntryNameReason } from "../protocol/entryName.ts";
 import { extensionForMediaType, RASTER_IMAGE_EXTENSIONS, rasterImageMediaTypeForPath } from "../protocol/types.ts";
-import { type ChatEvent, formatChatEvents, parseChatLog, summarizeChat } from "./chatLog.ts";
+import { type ChatEvent, chatSandboxId, formatChatEvents, parseChatLog, summarizeChat } from "./chatLog.ts";
 import { writeFileAtomic } from "./spaceFiles.ts";
 import { WorkAreaError } from "./workArea/spaceFS.ts";
 
@@ -19,12 +19,17 @@ export interface ChatImageData {
   data: Uint8Array;
 }
 
+interface ChatView {
+  sandboxId: string | undefined;
+}
+
 /** Where chats are kept, by space id and chat id, each as its events in the
  * order they happened, with the images made in it and the files added to it.
  * A host with other storage installs its own before any chat is read. */
 export interface ChatStore {
-  /** Every chat of the space that was asked anything, newest first. */
-  list(spaceId: string): Promise<ChatSummary[]>;
+  /** Newest first. Omit the view only for space-wide bookkeeping, such
+   * as following a moved folder in every thread's allowances. */
+  list(spaceId: string, view?: ChatView): Promise<ChatSummary[]>;
   /** A chat's events, or undefined when there is no such chat. */
   read(spaceId: string, chatId: string): Promise<ChatEvent[] | undefined>;
   /** Adds events at a chat's end, starting the chat when there is none. */
@@ -35,11 +40,11 @@ export interface ChatStore {
   /** Keeps a file with a chat under `name`, or `<stem> <n>` with its
    * extension once that is taken, `n` from 2, and resolves with the name it
    * took. */
-  addFile(spaceId: string, chatId: string, name: string, data: Uint8Array): Promise<string>;
+  addFile(spaceId: string, chatId: string, name: string, data: Uint8Array, view?: ChatView): Promise<string>;
   /** A file the chat keeps, or undefined when it keeps none of that name. */
-  readFile(spaceId: string, chatId: string, name: string): Promise<ChatImageData | undefined>;
+  readFile(spaceId: string, chatId: string, name: string, view?: ChatView): Promise<ChatImageData | undefined>;
   /** Removes a chat and the files it keeps. */
-  remove(spaceId: string, chatId: string): Promise<void>;
+  remove(spaceId: string, chatId: string, view: ChatView): Promise<void>;
   clear(spaceId: string): Promise<void>;
 }
 
@@ -71,11 +76,17 @@ export function chatStore(): ChatStore {
   return installed;
 }
 
+export async function readChatInView(spaceId: string, chatId: string, sandboxId?: string) {
+  const events = await chatStore().read(spaceId, chatId);
+  return events && chatSandboxId(events) === sandboxId ? events : undefined;
+}
+
 const EXTENSION = ".jsonl";
 
 interface Indexed {
   mtimeMs: number;
   size: number;
+  sandboxId: string | undefined;
   summary: ChatSummary | undefined;
 }
 
@@ -90,6 +101,12 @@ interface Indexed {
 export function createFileChatStore(dirOf: (spaceId: string) => string = globalChatSessionsDir): ChatStore {
   // By folder, so a test that moves the config folder never reads another's.
   const indexes = new Map<string, Map<string, Indexed>>();
+
+  function indexOf(dir: string) {
+    const index = indexes.get(dir) ?? new Map<string, Indexed>();
+    indexes.set(dir, index);
+    return index;
+  }
 
   function fileOf(spaceId: string, chatId: string): string {
     return `${filesOf(spaceId, chatId)}${EXTENSION}`;
@@ -124,11 +141,46 @@ export function createFileChatStore(dirOf: (spaceId: string) => string = globalC
     }
   }
 
+  // A transcript can show dozens of pictures. Check the binding in the
+  // same index as the thread list instead of parsing the log per picture.
+  async function lookup(spaceId: string, chatId: string): Promise<Indexed | undefined> {
+    const file = fileOf(spaceId, chatId);
+    const index = indexOf(dirOf(spaceId));
+    const facts = await stat(file).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error;
+    });
+    if (!facts) {
+      index.delete(chatId);
+      return;
+    }
+    const known = index.get(chatId);
+    if (known && known.mtimeMs === facts.mtimeMs && known.size === facts.size) return known;
+    const events = await readEvents(file);
+    const entry = {
+      mtimeMs: facts.mtimeMs,
+      size: facts.size,
+      sandboxId: events && chatSandboxId(events),
+      summary: events && summarizeChat(chatId, events),
+    };
+    index.set(chatId, entry);
+    return entry;
+  }
+
   // A stem and number taken in any type stays taken, so two files never
   // differ by their extension alone. Number 0 is the stem alone.
-  function keep(spaceId: string, chatId: string, stem: string, extension: string, data: Uint8Array, from: number) {
+  function keep(
+    spaceId: string,
+    chatId: string,
+    stem: string,
+    extension: string,
+    data: Uint8Array,
+    from: number,
+    view?: ChatView,
+  ) {
     const dir = filesOf(spaceId, chatId);
     return withHostStateLock(dirOf(spaceId), async () => {
+      if (view && (await lookup(spaceId, chatId))?.sandboxId !== view.sandboxId)
+        throw new WorkAreaError("unavailable", "No such chat");
       await mkdir(dir, { recursive: true });
       const taken = new Set((await readdir(dir)).map((name) => entryNameKey(name.replace(/\.[^.]*$/, ""))));
       const numbered = (number: number) => (number === 0 ? stem : `${stem} ${number}`);
@@ -142,27 +194,16 @@ export function createFileChatStore(dirOf: (spaceId: string) => string = globalC
   }
 
   return {
-    async list(spaceId) {
+    async list(spaceId, view) {
       const dir = dirOf(spaceId);
-      const index = indexes.get(dir) ?? new Map<string, Indexed>();
-      indexes.set(dir, index);
+      const index = indexOf(dir);
       const names = await readdir(dir).catch((): string[] => []);
       const ids = names.filter((name) => name.endsWith(EXTENSION)).map((name) => name.slice(0, -EXTENSION.length));
       const present = new Set(ids.filter(isChatId));
       for (const id of index.keys()) if (!present.has(id)) index.delete(id);
-      await Promise.all(
-        [...present].map(async (id) => {
-          const file = path.join(dir, `${id}${EXTENSION}`);
-          const facts = await stat(file).catch(() => undefined);
-          if (!facts) return index.delete(id);
-          const known = index.get(id);
-          if (known && known.mtimeMs === facts.mtimeMs && known.size === facts.size) return;
-          const events = await readEvents(file);
-          index.set(id, { mtimeMs: facts.mtimeMs, size: facts.size, summary: events && summarizeChat(id, events) });
-        }),
-      );
-      return [...index.values()]
-        .flatMap(({ summary }) => (summary ? [summary] : []))
+      const entries = await Promise.all([...present].map((id) => lookup(spaceId, id)));
+      return entries
+        .flatMap((entry) => (entry?.summary && (!view || entry.sandboxId === view.sandboxId) ? [entry.summary] : []))
         .sort((a, b) => b.updated - a.updated || b.created - a.created);
     },
     read: (spaceId, chatId) => readEvents(fileOf(spaceId, chatId)),
@@ -170,14 +211,10 @@ export function createFileChatStore(dirOf: (spaceId: string) => string = globalC
       const file = fileOf(spaceId, chatId);
       if (events.length === 0) return;
       await withHostStateLock(dirOf(spaceId), async () => {
-        // A built-in and an external turn can both see a fresh ID before
-        // either writes. Only the first append may bind it to an agent.
-        const created = events.find((event) => event.type === "created");
-        if (created) {
-          const prior = (await readEvents(file))?.find((event) => event.type === "created");
-          if (prior && (created.agent || prior.agent))
-            throw new WorkAreaError("conflict", "This thread has already started. Reopen it before sending.");
-        }
+        // Two hosts can both see a fresh ID. Only the first append may
+        // bind it to a view and agent, including for two built-in turns.
+        if (events.some((event) => event.type === "created") && (await readEvents(file))?.length)
+          throw new WorkAreaError("conflict", "This thread has already started. Reopen it before sending.");
         await mkdir(path.dirname(file), { recursive: true });
         const lines = formatChatEvents(events);
         await appendFile(file, (await endsLine(file)) ? lines : `\n${lines}`, "utf8");
@@ -187,14 +224,15 @@ export function createFileChatStore(dirOf: (spaceId: string) => string = globalC
       const extension = extensionForMediaType(image.mediaType, RASTER_IMAGE_EXTENSIONS) ?? "png";
       return keep(spaceId, chatId, stem, `.${extension}`, image.data, 1);
     },
-    async addFile(spaceId, chatId, name, data) {
+    async addFile(spaceId, chatId, name, data, view) {
       if (!isChatFileName(name)) throw new Error(`Not a name for a chat's file: ${name}`);
       const dot = name.lastIndexOf(".");
-      return keep(spaceId, chatId, name.slice(0, dot), name.slice(dot), data, 0);
+      return keep(spaceId, chatId, name.slice(0, dot), name.slice(dot), data, 0, view);
     },
-    async readFile(spaceId, chatId, name) {
+    async readFile(spaceId, chatId, name, view) {
       const mediaType = chatFileMediaType(name);
       if (!isChatFileName(name) || mediaType === undefined) return undefined;
+      if (view && (await lookup(spaceId, chatId))?.sandboxId !== view.sandboxId) return undefined;
       try {
         return { mediaType, data: await readFile(path.join(filesOf(spaceId, chatId), name)) };
       } catch (error) {
@@ -202,10 +240,13 @@ export function createFileChatStore(dirOf: (spaceId: string) => string = globalC
         throw error;
       }
     },
-    async remove(spaceId, chatId) {
+    async remove(spaceId, chatId, view) {
       const file = fileOf(spaceId, chatId);
       const files = filesOf(spaceId, chatId);
       await withHostStateLock(dirOf(spaceId), async () => {
+        const events = await readEvents(file);
+        if (events && chatSandboxId(events) !== view.sandboxId) throw new WorkAreaError("unavailable", "No such chat");
+        if (!events && view.sandboxId) return;
         await rm(file, { force: true });
         await rm(files, { recursive: true, force: true });
       });
