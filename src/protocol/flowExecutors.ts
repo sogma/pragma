@@ -51,7 +51,7 @@ import {
   GENERATE_OBJECTS_MAX,
   GENERATE_OPTIONS_DEFAULT,
   GENERATE_OPTIONS_MAX,
-  GET_FIELD_MAX,
+  GET_FIELD_SLOTS,
   IMAGE_REFERENCE_SLOTS,
   IMAGE_REFERENCES_MAX,
   intValue,
@@ -59,12 +59,11 @@ import {
   modelSettingValues,
   numberToTextDigits,
   promptImagePaths,
-  revealedSlots,
   seedForTake,
-  TEMPLATE_VARIABLES_MAX,
+  TEMPLATE_VARIABLE_SLOTS,
   VIDEO_REFERENCE_SLOTS,
-  VIDEO_REFERENCES_MAX,
 } from "./flowNodes.ts";
+import { activeSlots, slotNumbers } from "./flowSlots.ts";
 import { parseFrontmatter } from "./frontmatter.ts";
 import { isImageResolution } from "./imageResolution.ts";
 import { canvasReadsForRun, loadCanvasConfig, readCanvasPinId } from "./loadCanvasNode.ts";
@@ -585,7 +584,7 @@ function typedPrefix(node: FlowNodeInstance, inputs: Record<string, PortValue>):
 // with its pin. The host spells the prompt's mentions of them for the model.
 function wiredReferences(inputs: Record<string, PortValue>): ReferenceImagePayload[] {
   const references: ReferenceImagePayload[] = [];
-  for (let pin = 1; pin <= IMAGE_REFERENCES_MAX; pin++) {
+  for (const pin of slotNumbers(IMAGE_REFERENCE_SLOTS)) {
     const port = inputs[IMAGE_REFERENCE_SLOTS.portId(pin)];
     if (port?.type === "image") references.push({ pin, mediaType: port.mediaType, data: port.data });
   }
@@ -604,12 +603,14 @@ function clipPayload({ path, digest }: Pick<PromptClip, "path" | "digest">, pin:
 
 function videoReferencesFor(inputs: Record<string, PortValue>, videos: readonly PromptClip[]): VideoReferencePayload[] {
   const references = videos.map((clip, i) => clipPayload(clip, i + 1));
-  for (let pin = 1; pin <= VIDEO_REFERENCES_MAX; pin++) {
-    const port = inputs[VIDEO_REFERENCE_SLOTS.portId(pin)];
+  const { max } = VIDEO_REFERENCE_SLOTS;
+  for (const pin of slotNumbers(VIDEO_REFERENCE_SLOTS)) {
+    const id = VIDEO_REFERENCE_SLOTS.portId(pin);
+    const port = inputs[id];
     if (port?.type !== "video") continue;
-    if (videos.length + pin > VIDEO_REFERENCES_MAX) {
+    if (videos.length + pin > max) {
       throw new Error(
-        `The prompt brings ${videos.length} videos. Connecting video_${pin} exceeds the limit of ${VIDEO_REFERENCES_MAX} video references`,
+        `The prompt brings ${videos.length} videos. Connecting ${id} exceeds the limit of ${max} video references`,
       );
     }
     references.push(clipPayload(port, videos.length + pin));
@@ -637,13 +638,14 @@ function imageReferences(inputs: Record<string, PortValue>): {
 } {
   const carried = promptOf(inputs.prompt).images;
   const brought = carried.length;
-  if (brought > IMAGE_REFERENCES_MAX) {
-    throw new Error(`The prompt brings ${brought} images, more than the ${IMAGE_REFERENCES_MAX} a node takes`);
+  const { max } = IMAGE_REFERENCE_SLOTS;
+  if (brought > max) {
+    throw new Error(`The prompt brings ${brought} images, more than the ${max} a node takes`);
   }
   const wired = wiredReferences(inputs).map((reference) => ({ ...reference, pin: brought + reference.pin }));
-  if (brought + wired.length > IMAGE_REFERENCES_MAX) {
+  if (brought + wired.length > max) {
     throw new Error(
-      `The prompt brings ${brought} images and ${wired.length} more ${wired.length === 1 ? "is" : "are"} wired in, more than the ${IMAGE_REFERENCES_MAX} a node takes`,
+      `The prompt brings ${brought} images and ${wired.length} more ${wired.length === 1 ? "is" : "are"} wired in, more than the ${max} a node takes`,
     );
   }
   const own = carried.map((image, index) => ({ pin: index + 1, mediaType: image.mediaType, data: image.data }));
@@ -1945,7 +1947,7 @@ function fieldText(record: Record<string, unknown>, key: string): string {
 // exact-match rule keeps out of the graph. A missing key names the ones the
 // record does have, so a typo takes one read to fix. A slot with no key
 // outputs nothing, so a freshly added row can't fail the rest.
-const getField: NodeExecutor = async (node, inputs) => {
+const getField: NodeExecutor = async (node, inputs, _context, wired) => {
   const input = inputs.object;
   if (input?.type !== "object") throw new Error("Nothing is connected to its object input");
   const record = input.value;
@@ -1953,8 +1955,8 @@ const getField: NodeExecutor = async (node, inputs) => {
     throw new Error("Its object input isn't a record of fields");
   }
   const outputs: Record<string, PortValue> = {};
-  for (let i = 1; i <= GET_FIELD_MAX; i++) {
-    const key = configString(node, `field${i}Key`);
+  for (const slot of activeSlots(GET_FIELD_SLOTS, node, (port) => wired?.has(port) ?? false)) {
+    const key = configString(node, GET_FIELD_SLOTS.configKey(slot));
     if (!key.trim()) continue;
     if (!Object.hasOwn(record, key)) {
       const keys = Object.keys(record);
@@ -1962,15 +1964,14 @@ const getField: NodeExecutor = async (node, inputs) => {
         keys.length > 0 ? `No field "${key}" (it has ${keys.join(", ")})` : `No field "${key}" (its input is empty)`,
       );
     }
-    outputs[`field_${i}`] = { type: "text", value: fieldText(record as Record<string, unknown>, key) };
+    outputs[GET_FIELD_SLOTS.portId(slot)] = { type: "text", value: fieldText(record as Record<string, unknown>, key) };
   }
   if (Object.keys(outputs).length === 0) throw new Error("Choose a field to read");
   return outputs;
 };
 
-// Only the slots an editor shows join, so a typed text on a slot the node
-// doesn't list stays out. An empty box adds no separator, but what comes
-// down a wire keeps its place even when empty, a list's items included.
+// An empty box adds no separator. A wired text or a list item keeps its
+// place even when empty.
 //
 // A wired list wins over the texts, as Replace Selection's list wins over
 // its text. Only texts join: a row or a number in it fails the node rather
@@ -1984,7 +1985,7 @@ const joinText: NodeExecutor = async (node, inputs, context) => {
     if (odd !== -1) throw new Error(`Join Text joins texts, and item ${odd + 1} of its list isn't one.`);
     return { text: { type: "text", value: list.value.join(separator) } };
   }
-  const texts = revealedSlots(JOIN_TEXT_SLOTS, node.config, (port) => inputs[port] !== undefined).flatMap((slot) => {
+  const texts = activeSlots(JOIN_TEXT_SLOTS, node, (port) => inputs[port] !== undefined).flatMap((slot) => {
     const port = JOIN_TEXT_SLOTS.portId(slot);
     if (inputs[port]?.type !== "text" && configString(node, port) === "") return [];
     return [resolveTextInput(inputs, node, port, context)];
@@ -2024,9 +2025,9 @@ const zoneOnly: NodeExecutor = async (node) => {
 const templateVariables: NodeExecutor = async (node, inputs, context) => {
   const source = inputs.source?.type === "text" ? inputs.source.value : "";
   const slots = new Map<string, string>();
-  for (let i = 1; i <= TEMPLATE_VARIABLES_MAX; i++) {
-    const name = configString(node, `var${i}Name`).trim();
-    const value = inputs[`var_${i}`];
+  for (const slot of activeSlots(TEMPLATE_VARIABLE_SLOTS, node, (port) => inputs[port] !== undefined)) {
+    const name = configString(node, TEMPLATE_VARIABLE_SLOTS.configKey(slot)).trim();
+    const value = inputs[TEMPLATE_VARIABLE_SLOTS.portId(slot)];
     if (/^\w+$/.test(name) && value?.type === "text" && !slots.has(name)) slots.set(name, value.value);
   }
   let record: Record<string, unknown> | undefined;

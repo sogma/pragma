@@ -14,6 +14,7 @@ import { APPLET_NODE_TYPE, withoutFrame } from "../../src/protocol/appletNode.ts
 import { canonicalize } from "../../src/protocol/canonical.ts";
 import { FLOW_NODE_REGISTRY } from "../../src/protocol/flowNodes.ts";
 import { missingPortIds } from "../../src/protocol/flowProblems.ts";
+import { graphSlots } from "../../src/protocol/flowSlots.ts";
 import type { FlowEdgeInstance, FlowGraph, FlowNodeInstance } from "../../src/protocol/types.ts";
 
 // What a step covers: the graph but where the canvas looks and which mode it
@@ -291,12 +292,18 @@ export function planRestore(live: FlowGraph, target: RecordedGraph): Restore {
   ]) {
     for (const [key, edge] of from) if (!to.has(key)) touched.add(edge.source).add(edge.target);
   }
-  // A card draws the pin for a wire its node lacks only as it is built.
-  const gainsMissingPin = (kept: FlowNodeInstance, node: FlowNodeInstance) =>
-    (["target", "source"] as const).some((type) => {
+  // A restored wire can need a new row even for a declared port.
+  // Updating an existing handle can't draw that row.
+  const gainsPin = (kept: FlowNodeInstance, node: FlowNodeInstance) => {
+    for (const spec of FLOW_NODE_REGISTRY[node.type]?.slotGroups ?? []) {
+      const drawn = graphSlots(spec, kept, live.edges);
+      if (graphSlots(spec, node, target.edges).some((slot) => !drawn.includes(slot))) return true;
+    }
+    return (["target", "source"] as const).some((type) => {
       const drawn = new Set(missingPortIds(kept, live.edges, type));
       return missingPortIds(node, target.edges, type).some((portId) => !drawn.has(portId));
     });
+  };
   const unplaced = (node: FlowNodeInstance) => canonical({ ...withoutFrame(node), position: undefined });
 
   const liveById = new Map(live.nodes.map((node) => [node.id, node]));
@@ -304,7 +311,7 @@ export function planRestore(live: FlowGraph, target: RecordedGraph): Restore {
   for (const node of target.nodes) {
     const kept = liveById.get(node.id);
     liveById.delete(node.id);
-    if (!kept || unplaced(kept) !== unplaced(node) || (touched.has(node.id) && gainsMissingPin(kept, node))) {
+    if (!kept || unplaced(kept) !== unplaced(node) || (touched.has(node.id) && gainsPin(kept, node))) {
       plan.nodes.push(node);
       plan.rebuilt.push(node.id);
       continue;

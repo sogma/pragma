@@ -54,6 +54,7 @@ function setup(edges: FlowEdgeInstance[] = []) {
       openChipMenu: vi.fn(),
       toggleUnusedPins: vi.fn(),
     },
+    fileLocked: () => false,
     locked: () => false,
     loadFile: vi.fn(async () => {
       throw new Error("no files in this test");
@@ -122,14 +123,29 @@ describe("For Each End's slots", () => {
     expect(rows(summed)).toEqual([["value_1", "Sum", "list_1", "duration"]]);
   });
 
-  it("grows a slot with +, and removing it drops its wires in and out and its way", () => {
+  it("shows both pins for an output wire, a collection setting or an exposed output alone", () => {
+    const { cards } = setup([
+      { id: "out", source: "forEachEnd-1", sourcePort: "list_3", target: "joinText-1", targetPort: "list" },
+    ]);
+    const el = cards.build(node("forEachEnd", { value4Collect: "sum" }, { exposed: ["list_6"] }));
+    expect(rows(el)).toEqual([
+      ["value_1", "List", "list_1", "list_1"],
+      ["value_3", "List", "list_3", "list_3"],
+      ["value_4", "Sum", "list_4", "list_4"],
+      ["value_6", "List", "list_6", "list_6"],
+    ]);
+  });
+
+  it("grows a slot with +, and removal clears its wires, setting and output exposure", () => {
     const { cards, graph } = setup();
     const flowNode = node("forEachEnd", { forEach: "forEach-1" });
     const el = cards.build(flowNode);
     (el.querySelector(".flow-add-variable-button") as HTMLElement).click();
     expect(rows(el).map(([, , output]) => output)).toEqual(["list_1", "list_2"]);
 
+    flowNode.config.value2Name = "caption";
     flowNode.config.value2Collect = "join";
+    flowNode.exposed = ["list_1", "list_2"];
     graph.edges.push(
       { id: "in", source: "p", sourcePort: "text", target: "forEachEnd-1", targetPort: "value_2" },
       { id: "out", source: "forEachEnd-1", sourcePort: "list_2", target: "j", targetPort: "text_1" },
@@ -139,7 +155,9 @@ describe("For Each End's slots", () => {
     expect(rows(el).map(([, , output]) => output)).toEqual(["list_1"]);
     expect(graph.edges).toEqual([]);
     expect(flowNode.config.valueSlots).toEqual([]);
+    expect(flowNode.config.value2Name).toBeUndefined();
     expect(flowNode.config.value2Collect).toBeUndefined();
+    expect(flowNode.exposed).toEqual(["list_1"]);
   });
 
   it("picks how a slot is handed on, dropping the output's wires its new type can't feed", () => {
@@ -225,10 +243,18 @@ describe("Join Text's texts", () => {
     expect(textRow(el, 1).querySelector("input")?.classList.contains("exposed")).toBe(true);
   });
 
-  it("shows a wired text the list leaves out, never a typed one", () => {
+  it("shows typed, wired and exposed texts, leaving an empty slot free for New text", () => {
     const { cards } = setup([into("text_5")]);
-    const el = cards.build(node("joinText", { text_4: "typed" }));
-    expect(order(el)).toEqual(["list", "text_1", "text_2", "text_5", "+", "separator"]);
+    const flowNode = node("joinText", { text_3: "", text_4: "typed", text_6: " " }, { exposed: ["text_7"] });
+    const el = cards.build(flowNode);
+    const texts = ["text_4", "text_5", "text_6", "text_7"];
+    expect(order(el)).toEqual(["list", "text_1", "text_2", ...texts, "+", "separator"]);
+    expect(textRow(el, 6).querySelector("input")?.value).toBe(" ");
+    expect(textRow(el, 7).querySelector("input")?.classList.contains("exposed")).toBe(true);
+
+    (el.querySelector(".flow-add-reference") as HTMLElement).click();
+    expect(order(el)).toEqual(["list", "text_1", "text_2", "text_3", ...texts, "+", "separator"]);
+    expect(textRow(el, 4).querySelector("input")?.value).toBe("typed");
   });
 
   it("hides its + with the unused pins, since the text it adds starts empty", () => {
@@ -240,7 +266,9 @@ describe("Join Text's texts", () => {
 
 describe("a Generate node's reference pins", () => {
   const rows = (el: HTMLElement) =>
-    [...el.querySelectorAll(".flow-reference-row")].map((row) => row.querySelector(".flow-port-label")?.textContent);
+    [...el.querySelectorAll(".flow-reference-row:not([hidden])")].map(
+      (row) => row.querySelector(".flow-port-label")?.textContent,
+    );
   const add = (el: HTMLElement) => el.querySelector<HTMLElement>(".flow-add-reference") as HTMLElement;
   const wire = (targetPort: string): FlowEdgeInstance => ({
     id: `e-${targetPort}`,
@@ -281,6 +309,18 @@ describe("a Generate node's reference pins", () => {
     expect(rows(cards.build(node("generateImage")))).toEqual(["image_4"]);
   });
 
+  it("keeps image and video references with the same slot number independent", () => {
+    const image = { ...wire("image_4"), target: "generateVideo-1" };
+    const clip = { ...wire("video_4"), source: "loadVideo-1", sourcePort: "video", target: "generateVideo-1" };
+    const { cards, graph, modelFields } = setup([image, clip]);
+    modelFields.frameLists.set("", []);
+    const el = cards.build(node("generateVideo"));
+    expect(rows(el)).toEqual(["image_4", "video_4"]);
+    (el.querySelector('[aria-label="Remove video reference"]') as HTMLElement).click();
+    expect(rows(el)).toEqual(["image_4"]);
+    expect(graph.edges).toEqual([image]);
+  });
+
   it("stops at the number the picked model takes, and at the ceiling while the model comes on a wire", () => {
     const { cards, graph, modelFields } = setup();
     modelFields.references.set("gemini/gemini-2.5-flash-image", 2);
@@ -318,27 +358,23 @@ describe("a Generate node's reference pins", () => {
     modelFields.frameLists.set("higgsfield/seedance_2_0", []);
     const flowNode = node("generateVideo", { model: "higgsfield/seedance_2_0" });
     const el = cards.build(flowNode);
-    const shown = () =>
-      [...el.querySelectorAll<HTMLElement>(".flow-reference-row")]
-        .filter((row) => !row.hidden)
-        .map((row) => row.querySelector(".flow-port-label")?.textContent);
     add(el).click();
     expect(opened.at(-1)?.items?.map((item) => item.label)).toEqual(["Image reference", "Video reference"]);
     opened
       .at(-1)
       ?.items?.find((item) => item.label === "Video reference")
       ?.run?.({} as CommandContext, undefined);
-    expect(shown()).toEqual(["video_1"]);
+    expect(rows(el)).toEqual(["video_1"]);
     expect(flowNode.config.videoSlots).toEqual([1]);
     // The model takes one clip, so the "+" adds images alone, above the clips.
     expect(add(el).getAttribute("aria-label")).toBe("Add image reference");
     add(el).click();
     add(el).click();
-    expect(shown()).toEqual(["image_1", "image_2", "video_1"]);
+    expect(rows(el)).toEqual(["image_1", "image_2", "video_1"]);
 
     const trash = el.querySelectorAll<HTMLElement>(".flow-reference-row:not([hidden]) .flow-remove-variable-button");
     trash[2].click();
-    expect(shown()).toEqual(["image_1", "image_2"]);
+    expect(rows(el)).toEqual(["image_1", "image_2"]);
     expect(flowNode.config.videoSlots).toEqual([]);
   });
 
@@ -894,6 +930,19 @@ describe("nodeCard", () => {
     input.dispatchEvent(new Event("input"));
     expect(field.dataset.text).toBe("name");
     expect(deps.persistGraph).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["templateVariables", { var3Name: "character" }, "var"],
+    ["getField", { field3Key: "voice" }, "field"],
+  ] as const)("%s shows a named third slot and inserts the second one before it", (type, config, prefix) => {
+    const { cards } = setup();
+    const el = cards.build(node(type, config));
+    const ids = () =>
+      [...el.querySelectorAll<HTMLElement>(`.handle[data-handleid^="${prefix}_"]`)].map((pin) => pin.dataset.handleid);
+    expect(ids()).toEqual([`${prefix}_1`, `${prefix}_3`]);
+    (el.querySelector(".flow-add-variable-button") as HTMLElement).click();
+    expect(ids()).toEqual([`${prefix}_1`, `${prefix}_2`, `${prefix}_3`]);
   });
 
   it("template variable rows grow with + and remove with their trash button, dropping the slot's edges", () => {

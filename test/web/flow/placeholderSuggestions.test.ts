@@ -189,18 +189,22 @@ describe("what a box offers", () => {
     ]);
   });
 
-  // A Generate node counts its pins on from the images a prompt brings.
-  it("offers a Prompt holding images those images, each by name, then the Generate pins after them", () => {
+  it("numbers image pins after the Prompt's own images and keeps video pin numbers unchanged", () => {
     const prompt = nodeOf("prompt-1", "prompt");
     prompt.config = { imagePaths: ["art/keeper.png", "lib:stills/tower.jpg"] };
     const graph: FlowGraph = {
-      nodes: [prompt, nodeOf("gen", "generateImage"), nodeOf("pic", "loadImage")],
-      edges: [wire("prompt-1", "prompt", "gen", "prompt"), wire("pic", "image", "gen", "image_2")],
+      nodes: [prompt, nodeOf("gen", "generateVideo"), nodeOf("pic", "loadImage"), nodeOf("clip", "loadVideo")],
+      edges: [
+        wire("prompt-1", "prompt", "gen", "prompt"),
+        wire("clip", "video", "gen", "video_2"),
+        wire("pic", "image", "gen", "image_2"),
+      ],
     };
     expect(promptPins(graph, "prompt-1")).toEqual([
       { text: "@image_1", detail: "keeper" },
       { text: "@image_2", detail: "tower" },
-      { text: "@image_4", detail: "Wired into Generate Image (AI)" },
+      { text: "@image_4", detail: "Wired into Generate Video (AI)" },
+      { text: "@video_2", detail: "Wired into Generate Video (AI)" },
     ]);
   });
 

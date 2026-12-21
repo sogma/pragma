@@ -681,6 +681,31 @@ describe("Resolve References template pins", () => {
 });
 
 describe("flowView keys", () => {
+  it("keeps locked port values readable and blocks changes to rows on the canvas and in App mode", () => {
+    const { card, contextMenu, elements, view } = keyedView([]);
+    const node = { ...joinNode("join"), config: { text_4: "saved", separator: "," }, exposed: ["text_4"] };
+    view.render({ ...flowFile("locked.flow.html", [node]), locked: "newer-format" });
+    const el = card(node.id) as HTMLElement;
+    const extra = el.querySelector<HTMLInputElement>('[data-config-key="text_4"] input');
+    expect(extra?.value).toBe("saved");
+    expect(extra?.readOnly).toBe(true);
+    expect(el.querySelector<HTMLInputElement>('[data-config-key="separator"] input')?.readOnly).toBe(true);
+    for (const selector of [".flow-add-reference", ".flow-remove-variable-button"]) {
+      const button = el.querySelector<HTMLButtonElement>(selector);
+      expect(button?.disabled).toBe(true);
+      button?.click();
+    }
+    expect(el.querySelectorAll("[data-slot]")).toHaveLength(3);
+    const pin = el.querySelector('.handle.target[data-handleid="text_4"]') as HTMLElement;
+    pin.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    const items = contextMenu.open.mock.calls.at(-1)?.[0].items ?? [];
+    expect(items.map((item: { label: string }) => item.label)).toEqual(["TEXT"]);
+    view.toggleAppMode();
+    const fields = elements.appModePane.querySelector<HTMLElement>(".flow-app-node-fields");
+    expect(fields?.inert).toBe(false);
+    expect(fields?.querySelector("input")?.readOnly).toBe(true);
+  });
+
   it("removes the selected node on Delete, and Undo and Redo take it back and again", () => {
     const { card, click, press, saved, savedIds } = keyedView(
       [joinNode("joinText-1"), showNode("showText-2")],

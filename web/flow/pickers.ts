@@ -12,6 +12,7 @@ import type { ClipFacts } from "../../src/protocol/api.ts";
 import { formatAspectRatio } from "../../src/protocol/aspectRatio.ts";
 import { type PortValue, rootPathOf } from "../../src/protocol/flowExecutors.ts";
 import { FLOW_NODE_REGISTRY, nodePorts } from "../../src/protocol/flowNodes.ts";
+import type { FieldSlots } from "../../src/protocol/flowSlots.ts";
 import { resolveDeclaredPath } from "../../src/protocol/relativeReference.ts";
 import { referenceSource } from "../../src/protocol/resolveReferencesNode.ts";
 import {
@@ -186,7 +187,7 @@ export interface Pickers {
   createRowSelect(node: FlowNodeInstance): LoaderSelect;
   createFolderSelect(node: FlowNodeInstance): LoaderSelect;
   createGenerationPicker(node: FlowNodeInstance): GenerationView;
-  createGetFieldPicker(node: FlowNodeInstance): FieldPicker;
+  createGetFieldPicker(node: FlowNodeInstance, spec: FieldSlots): FieldPicker;
   createChartPicker(node: FlowNodeInstance): ChartPicker;
   // The names of the columns of the rows wired into a node's input, by key,
   // from the Table they're read from: what a chart titles its axes with.
@@ -1822,21 +1823,20 @@ export function createPickers(deps: PickerDeps): Pickers {
   }
 
   // getField's keys: one key control per slot, over one shared key list.
-  function createGetFieldPicker(node: FlowNodeInstance): FieldPicker {
+  function createGetFieldPicker(node: FlowNodeInstance, spec: FieldSlots): FieldPicker {
     const controls = new Map<number, KeyControl>();
     let keys: SourceKey[] | undefined;
     let latest = 0;
 
-    const configKey = (slot: number) => `field${slot}Key`;
     const stored = (slot: number) => {
-      const value = node.config[configKey(slot)];
+      const value = node.config[spec.configKey(slot)];
       return typeof value === "string" ? value : "";
     };
 
     function control(slot: number): HTMLElement {
       const keyControl = createKeyControl(
         (value) => {
-          node.config[configKey(slot)] = value;
+          node.config[spec.configKey(slot)] = value;
           deps.persistGraph();
         },
         "Field name",

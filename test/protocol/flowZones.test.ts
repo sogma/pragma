@@ -1,16 +1,18 @@
 import { describe, expect, it, vi } from "vitest";
 import type { SandboxReadResult } from "../../src/protocol/api.ts";
-import { analyzeFlow, type PreparedRun, prepareRun } from "../../src/protocol/flowCompile.ts";
+import { analyzeFlow, prepareRun } from "../../src/protocol/flowCompile.ts";
 import { columnAddresses, type NodeExecutionContext } from "../../src/protocol/flowExecutors.ts";
 import {
   columnCapabilityOfKey,
+  FOR_EACH_END_SLOTS,
+  GET_FIELD_SLOTS,
   pathClasses,
   pathColumns,
   refusesWire,
   rowColumnUses,
   runCapabilities,
 } from "../../src/protocol/flowNodes.ts";
-import { BUILT_IN_NODES } from "../../src/protocol/flowRegistry.ts";
+import { BUILT_IN_NODES, type FlowNodeEntry, type FlowNodeRegistry } from "../../src/protocol/flowRegistry.ts";
 import { runFlow, runPrepared } from "../../src/protocol/flowRuntime.ts";
 import { flowZones, itemWord, zonePartners, zoneProblems } from "../../src/protocol/flowZones.ts";
 import {
@@ -113,6 +115,11 @@ function zone(
       wire("end", "list_1", "join", "list"),
     ],
   } satisfies FlowGraph;
+}
+
+function runWithRegistry(graph: FlowGraph, registry: FlowNodeRegistry) {
+  const prepared = prepareRun(analyzeFlow(graph, registry), { flowPath: "t.flow.html", target: { kind: "all" } });
+  return runPrepared(prepared, context(reads(["A", "B"])));
 }
 
 const loadNote = {
@@ -324,6 +331,37 @@ describe("For Each End's ways", () => {
     expect(result.outputs.get("end")?.list_1).toEqual({ type: "text", value: "AB" });
   });
 
+  it("takes the End's pins and collection mode from the host and fails if the group is absent", async () => {
+    const graph = {
+      nodes: [
+        node("rows", "loadTableRows", { tablePath: "shots.table.html" }),
+        node("each", "forEach"),
+        node("field", "getField", { field1Key: "title" }),
+        node("end", "forEachEnd", { forEach: "each", mode: "join" }),
+      ],
+      edges: [
+        wire("rows", "rows", "each", "list"),
+        wire("each", "item", "field", "object"),
+        wire("field", "field_1", "end", "piece"),
+      ],
+    };
+    const run = (forEachEnd: FlowNodeEntry) => runWithRegistry(graph, { ...BUILT_IN_NODES, forEachEnd });
+    const end: FlowNodeEntry = {
+      ...BUILT_IN_NODES.forEachEnd,
+      portsFrom: undefined,
+      inputs: [{ id: "piece", label: "piece", type: "text" }],
+      outputs: [{ id: "whole", label: "whole", type: "text" }],
+      configKeys: ["forEach", "mode"],
+      slotGroups: [
+        { ...FOR_EACH_END_SLOTS, max: 1, portId: () => "piece", outputId: () => "whole", collectKey: () => "mode" },
+      ],
+    };
+    expect((await run(end)).outputs.get("end")?.whole).toEqual({ type: "text", value: "AB" });
+    const missing = await run({ ...end, slotGroups: undefined });
+    expect(missing.reasons.get("end")).toBe("node");
+    expect(missing.errors.get("end")).toBe("For Each End has no collection slots.");
+  });
+
   it("sums a slot's texts as decimal numbers, white space around them allowed", async () => {
     const graph = collected("sum", node("number", "numberToText"), "number");
     const result = await runFlow(graph, context(reads(["3", " 2.5", "-1 "])));
@@ -469,8 +507,7 @@ describe("a zone a run can't run", () => {
     const graph = zone("title");
     const run = (without: string) => {
       const { [without]: _, ...registry } = BUILT_IN_NODES;
-      const prepared = prepareRun(analyzeFlow(graph, registry), { flowPath: "t.flow.html", target: { kind: "all" } });
-      return runPrepared(prepared as PreparedRun, context(reads(["A", "B"])));
+      return runWithRegistry(graph, registry);
     };
     expect((await runFlow(graph, context(reads(["A", "B"])))).errors.size).toBe(0);
 
@@ -525,6 +562,20 @@ describe("a column grant", () => {
       { nodeId: "use", capability: { type: "readColumn", path: "space:shots.table.html", column: "image" } },
     ]);
     expect(flowCapabilityKey(needs[1].capability)).toBe("readColumn:space:shots.table.html#image");
+  });
+
+  it("uses the host's field mapping when identifying the column feeding a path", () => {
+    const graph = imageZone({ tablePath: "s.table.html" }, "image");
+    const getField = {
+      ...BUILT_IN_NODES.getField,
+      slotGroups: [{ ...GET_FIELD_SLOTS, configKey: (slot: number) => `column${slot}` }],
+    };
+    const registry = { ...BUILT_IN_NODES, getField };
+    expect(pathColumns(graph, undefined, registry).size).toBe(0);
+    const field = graph.nodes.find((node) => node.id === "field");
+    if (!field) throw new Error("Missing field");
+    field.config.column1 = "cover";
+    expect(pathColumns(graph, undefined, registry).get("use")?.column).toBe("cover");
   });
 
   it("covers writes the same way, but not a folder written into", () => {

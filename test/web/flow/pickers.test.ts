@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
+import { GET_FIELD_SLOTS } from "../../../src/protocol/flowNodes.ts";
 import type { RootedPath } from "../../../src/protocol/rootedPath.ts";
 import type { FlowNodeInstance } from "../../../src/protocol/types.ts";
 import {
@@ -1001,7 +1002,7 @@ describe("pickers", () => {
     const loadRow = node("loadRow", { tablePath: "t.table.html" });
     const { deps, pickers } = setup({ sourceOf: vi.fn(() => ({ node: loadRow, portId: "row" })) });
     const flowNode = node("getField", { field1Key: "voice", field2Key: "weight" });
-    const picker = pickers.createGetFieldPicker(flowNode);
+    const picker = pickers.createGetFieldPicker(flowNode, GET_FIELD_SLOTS);
     const first = picker.control(1);
     const second = picker.control(2);
     await tick();
@@ -1049,7 +1050,7 @@ describe("pickers", () => {
   it("the Get Field picker lists the keys a wired record's node declares", async () => {
     const generate = node("generateImage", { outputFolderPath: "renders" });
     const { deps, pickers } = setup({ sourceOf: vi.fn(() => ({ node: generate, portId: "details" })) });
-    const picker = pickers.createGetFieldPicker(node("getField", { field1Key: "model" }));
+    const picker = pickers.createGetFieldPicker(node("getField", { field1Key: "model" }), GET_FIELD_SLOTS);
     const control = picker.control(1);
     await tick();
     expect([...selectOf(control).options].map((o) => o.value)).toEqual([
@@ -1071,7 +1072,7 @@ describe("pickers", () => {
     const sourceOf = vi.fn((): ReturnType<PickerDeps["sourceOf"]> => undefined);
     const { deps, pickers } = setup({ sourceOf });
     const flowNode = node("getField", { field1Key: "title" });
-    const picker = pickers.createGetFieldPicker(flowNode);
+    const picker = pickers.createGetFieldPicker(flowNode, GET_FIELD_SLOTS);
     const control = picker.control(1);
     await tick();
     const input = control.querySelector("input") as HTMLInputElement;

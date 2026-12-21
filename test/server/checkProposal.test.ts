@@ -84,6 +84,7 @@ describe("checkProposal", () => {
       nodes: [
         node("dials", "applet", { appletPath: "dials.applet.html" }),
         node("add", "makeObject", { tablePath: "cast.table.html" }),
+        node("get", "getField", { field3Key: "name" }),
         node("row", "addRow", { tablePath: "cast.table.html" }),
         node("vars", "templateVariables", { var1Name: "a", var3Name: "c" }),
         node("p", "prompt", { text: "x" }),
@@ -92,7 +93,8 @@ describe("checkProposal", () => {
       edges: [
         wire("dials", "direction", "vars", "var_2"),
         wire("p", "text", "add", "name"),
-        wire("p", "text", "join", "text_5"),
+        wire("add", "object", "get", "object"),
+        wire("get", "field_3", "join", "text_5"),
       ],
     });
 
@@ -112,10 +114,47 @@ describe("checkProposal", () => {
       { id: "name", type: "text", label: "Name" },
       { id: "lead", type: "checkbox", label: "Lead" },
     ]);
+    expect(filled("get")?.config.fieldSlots).toEqual([3]);
     expect(filled("vars")?.config.varSlots).toEqual([2, 3]);
     expect(filled("join")?.config.textSlots).toEqual([4, 5]);
     const { version, name, metadata, graph } = file;
     expect(serializeFlowFile({ version, name, metadata, graph })).toBe(content);
+  });
+
+  it("keeps listed empty rows and reveals exposed and whitespace-only texts without filling gaps", async () => {
+    const join = node("join", "joinText", { textSlots: [9], text_3: "", text_5: " " });
+    const proposal = flow({ nodes: [{ ...join, exposed: ["text_7"] }], edges: [] });
+    const { content, problems } = await checkProposal(space, "story.flow.html", proposal);
+    expect(problems).toEqual([]);
+    expect(parseFlowFile(content)?.graph.nodes[0].config.textSlots).toEqual([5, 7, 9]);
+  });
+
+  it("reveals a For Each End row from its output wire, collection mode or exposed output alone", async () => {
+    const end = node("end", "forEachEnd", { forEach: "each", value4Collect: "sum" });
+    const proposal = flow({
+      nodes: [node("each", "forEach"), { ...end, exposed: ["list_6"] }, node("show", "showObject")],
+      edges: [wire("end", "list_2", "show", "object")],
+    });
+    const { content, problems } = await checkProposal(space, "story.flow.html", proposal);
+    expect(problems).toEqual([]);
+    expect(parseFlowFile(content)?.graph.nodes.find((item) => item.id === "end")?.config.valueSlots).toEqual([2, 4, 6]);
+  });
+
+  it("fills Generate Video's image and video slots independently", async () => {
+    const proposal = flow({
+      nodes: [
+        node("image", "loadImage"),
+        node("clip", "loadVideo"),
+        node("generate", "generateVideo", { outputFolderPath: "renders", imageSlots: [2] }),
+      ],
+      edges: [wire("image", "image", "generate", "image_4"), wire("clip", "video", "generate", "video_3")],
+    });
+    const { content, problems } = await checkProposal(space, "story.flow.html", proposal);
+    expect(problems).toEqual([]);
+    expect(parseFlowFile(content)?.graph.nodes.find((item) => item.id === "generate")?.config).toMatchObject({
+      imageSlots: [2, 4],
+      videoSlots: [3],
+    });
   });
 
   it("returns problems with the proposal as written", async () => {

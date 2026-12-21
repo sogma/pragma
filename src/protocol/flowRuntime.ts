@@ -12,8 +12,9 @@ import {
   type PortValue,
   rowsTableOf,
 } from "./flowExecutors.ts";
-import { definitionOf, FOR_EACH_END_SLOTS, forEachEndCollect, forEachEndListPort, nodePorts } from "./flowNodes.ts";
+import { definitionOf, nodePorts } from "./flowNodes.ts";
 import type { FlowNodeRegistry } from "./flowRegistry.ts";
+import { forEachEndCollect, slotNumber } from "./flowSlots.ts";
 import { type FlowZone, itemWord } from "./flowZones.ts";
 import { type SetupNeed, setupNeedOf } from "./setupNeed.ts";
 import {
@@ -651,6 +652,11 @@ export async function runPrepared(
       finishEnd(unrunnable);
       return;
     }
+    const spec = definitionOf(endNode.type, registry)?.slotGroups?.find((group) => group.kind === "collect");
+    if (!spec) {
+      finishEnd({ reason: "node", message: "For Each End has no collection slots." });
+      return;
+    }
     const finished: number[] = [];
     const failed: number[] = [];
     run.items.forEach((item, index) => {
@@ -660,8 +666,8 @@ export async function runPrepared(
     const lists: Record<string, PortValue> = {};
     const unsummed = new Map<string, string>();
     for (const edge of edges) {
-      const slot = Number(/^value_(\d+)$/.exec(edge.targetPort)?.[1]);
-      if (!slot) continue;
+      const slot = slotNumber(spec, edge.targetPort);
+      if (slot === undefined) continue;
       const values: string[] = [];
       for (const index of finished) {
         const item = run.items[index] as ItemRun;
@@ -675,12 +681,12 @@ export async function runPrepared(
         }
         values.push(value?.type === "text" ? value.value : "");
       }
-      const port = forEachEndListPort(slot);
-      const collect = forEachEndCollect(endNode.config, slot);
+      const port = spec.outputId(slot);
+      const collect = forEachEndCollect(spec, endNode.config, slot);
       if (collect === "join") lists[port] = { type: "text", value: values.join("") };
       else if (collect === "list") lists[port] = { type: "object", value: values };
       else {
-        const named = endNode.config[FOR_EACH_END_SLOTS.configKey?.(slot) ?? ""];
+        const named = endNode.config[spec.configKey(slot)];
         const name = (typeof named === "string" && named.trim()) || edge.targetPort;
         const sum = sumOf(values, finished, failed, word.toLowerCase(), name);
         if (typeof sum === "string") unsummed.set(port, sum);

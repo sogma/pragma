@@ -9,6 +9,7 @@ import {
   type PortValue,
   spendEntry,
 } from "../../src/protocol/flowExecutors.ts";
+import { applyRunInputs } from "../../src/protocol/flowInputs.ts";
 import type { ReferenceSelection } from "../../src/protocol/resolveReferencesNode.ts";
 import { placeRow, rowPlace } from "../../src/protocol/rowPlaces.ts";
 import type { FlowCapabilityDeclaration, FlowNodeInstance } from "../../src/protocol/types.ts";
@@ -3567,10 +3568,16 @@ describe("Join Text", () => {
   const join = (config: Record<string, unknown>, inputs: Record<string, PortValue> = {}) =>
     NODE_EXECUTORS.joinText(nodeOf("joinText", { separator: ", ", ...config }), inputs, context());
 
-  it("joins the first two texts, and the others only when the node lists them", async () => {
-    expect(await join({ text_1: "a", text_2: "b", text_3: "c", text_4: "d", textSlots: [4] })).toEqual({
-      text: textOf("a, b, d"),
+  it("joins unlisted texts in slot order, keeping whitespace and skipping gaps and empty boxes", async () => {
+    expect(await join({ text_1: "a", text_6: "f", text_4: "\n", text_3: "c", textSlots: [5] })).toEqual({
+      text: textOf("a, c, \n, f"),
     });
+  });
+
+  it("joins a run's value for an exposed text beyond the slots listed", async () => {
+    const node = { ...nodeOf("joinText", { text_1: "hello", separator: " " }), exposed: ["text_4"] };
+    const run = applyRunInputs({ nodes: [node], edges: [] }, { "joinText-1.text_4": "world" });
+    expect(await NODE_EXECUTORS.joinText(run.nodes[0], {}, context())).toEqual({ text: textOf("hello world") });
   });
 
   it("skips an empty box, but joins an empty text that comes down a wire", async () => {
@@ -3581,6 +3588,10 @@ describe("Join Text", () => {
 
   it("joins a wired text the list leaves out", async () => {
     expect(await join({ text_1: "a" }, { text_5: textOf("e") })).toEqual({ text: textOf("a, e") });
+  });
+
+  it("keeps a wired empty text in place of the slot's typed value", async () => {
+    expect(await join({ text_1: "a", text_5: "typed" }, { text_5: textOf("") })).toEqual({ text: textOf("a, ") });
   });
 
   it("joins a wired list's empty items too", async () => {

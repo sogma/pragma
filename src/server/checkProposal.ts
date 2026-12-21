@@ -13,16 +13,9 @@ import { parseClassFile } from "../protocol/classFile.ts";
 import { columnPinsConfig, recordColumns } from "../protocol/columnPins.ts";
 import { parseFlowFile } from "../protocol/flowFile.ts";
 import { serializeFlowFile } from "../protocol/flowHtml.ts";
-import {
-  FLOW_NODE_REGISTRY,
-  FOR_EACH_END_SLOTS,
-  GET_FIELD_SLOTS,
-  JOIN_TEXT_SLOTS,
-  nodeCapabilities,
-  type SlotSpec,
-  TEMPLATE_VARIABLE_SLOTS,
-} from "../protocol/flowNodes.ts";
+import { definitionOf, FLOW_NODE_REGISTRY, nodeCapabilities } from "../protocol/flowNodes.ts";
 import { flowAuthoringProblems, nodeName, problemKey, problemLine } from "../protocol/flowProblems.ts";
+import { graphSlots } from "../protocol/flowSlots.ts";
 import { MAKE_OBJECT_NODE_TYPE } from "../protocol/makeObjectNode.ts";
 import { isPrivateContent } from "../protocol/privacy.ts";
 import { resolveDeclaredPath } from "../protocol/relativeReference.ts";
@@ -305,41 +298,11 @@ async function readTable(lookup: Lookup, flowDir: string, tablePath: string, use
   return table ?? `"${tablePath}" isn't a Table Pragma can read.`;
 }
 
-const SLOTTED: Record<string, SlotSpec> = {
-  templateVariables: TEMPLATE_VARIABLE_SLOTS,
-  getField: GET_FIELD_SLOTS,
-  forEachEnd: FOR_EACH_END_SLOTS,
-  joinText: JOIN_TEXT_SLOTS,
-};
-
-// The slots past the floor an editor shows: every one named, keyed, typed or
-// wired, and any the Flow already lists. Join Text joins only the slots
-// shown, so a text typed on a slot left off the list would be dropped.
 function fillSlots(node: FlowNodeInstance, graph: FlowGraph): void {
-  const definition = FLOW_NODE_REGISTRY[node.type];
-  for (const spec of [SLOTTED[node.type] ?? definition?.referenceSlots, definition?.videoReferenceSlots]) {
-    if (spec) fillSlotsOf(node, graph, spec);
+  for (const spec of definitionOf(node.type)?.slotGroups ?? []) {
+    const slots = graphSlots(spec, node, graph.edges).filter((slot) => slot > spec.floor);
+    if (slots.length || Array.isArray(node.config[spec.slotsKey])) node.config[spec.slotsKey] = slots;
   }
-}
-
-function fillSlotsOf(node: FlowNodeInstance, graph: FlowGraph, spec: SlotSpec): void {
-  const first = (spec.floor ?? 1) + 1;
-  const listed = node.config[spec.slotsKey];
-  const slots = new Set(
-    (Array.isArray(listed) ? listed : []).filter(
-      (slot): slot is number => Number.isInteger(slot) && slot >= first && slot <= spec.max,
-    ),
-  );
-  for (let slot = first; slot <= spec.max; slot++) {
-    const value = spec.configKey ? node.config[spec.configKey(slot)] : undefined;
-    const port = spec.portId(slot);
-    const wired = graph.edges.some(
-      (edge) =>
-        (edge.target === node.id && edge.targetPort === port) || (edge.source === node.id && edge.sourcePort === port),
-    );
-    if ((typeof value === "string" && value.trim()) || wired) slots.add(slot);
-  }
-  if (slots.size > 0) node.config[spec.slotsKey] = [...slots].sort((a, b) => a - b);
 }
 
 // A path a node's capability names has to lead somewhere when it first runs.

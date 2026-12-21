@@ -4,10 +4,10 @@ import {
   type FlowNodeCategory,
   type FlowNodeConfigField,
   type FlowNodeInputWidget,
-  type ForEachEndCollect,
   intValue,
   stepInt,
 } from "../../src/protocol/flowNodes.ts";
+import type { ForEachEndCollect } from "../../src/protocol/flowSlots.ts";
 import type { FlowGraph, FlowNodeInstance } from "../../src/protocol/types.ts";
 import { readableTextColor } from "../lib/color.ts";
 import { wireChoicePicker } from "../lib/picker.ts";
@@ -18,6 +18,17 @@ import { BUTTON_ICONS } from "./buttonIcons.ts";
 // a select widget's picker, and the card's color. The plumbing behind every
 // select-bearing control (a picker's dropdown, toggleText's affix picker):
 // one `.nodrag` <select> with its change listener wired once.
+
+// Keep text selectable on a locked Flow. A disabled text box or an
+// inert tile would also block copying the value.
+export function lockFieldControls(field: HTMLElement): void {
+  for (const control of field.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>(
+    "input, select, button",
+  )) {
+    if (control instanceof HTMLInputElement && control.type === "text") control.readOnly = true;
+    else control.disabled = true;
+  }
+}
 
 // Applies (or clears) a node's color. The card carries it as --node-color
 // plus .tinted; nodes.css draws a card without .tinted in --border-color.

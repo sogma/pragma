@@ -308,6 +308,15 @@ describe("planRestore", () => {
     expect(plan.rebuilt).toEqual([]);
   });
 
+  it("rebuilds a card if a restored wire needs an undrawn slot on either end", () => {
+    const nodes = [{ ...node("a"), type: "getField" }, node("b")];
+    const target = { nodes, edges: [{ ...wire("a", "b", "text_5"), sourcePort: "field_4" }] };
+    expect(planRestore({ nodes, edges: [] }, target).rebuilt).toEqual(["a", "b"]);
+    nodes[0].config.fieldSlots = [4];
+    nodes[1].config.text_5 = "typed";
+    expect(planRestore({ nodes, edges: [] }, target).rebuilt).toEqual([]);
+  });
+
   // A card draws the pin for a wire its node lacks only as it is built.
   it("rebuilds a kept node a wire into a pin it lacks comes back to", () => {
     const live: FlowGraph = { nodes: [node("a"), node("b")], edges: [] };

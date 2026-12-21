@@ -152,12 +152,10 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
   const flowPath = (): string => activeFlow?.file.path ?? "";
   // The live graph while a change shows for review in its place.
   let held: FlowGraph | undefined;
-  // A flow from a format major this build doesn't write, or whose markup
-  // couldn't be read, must not be saved over (docs/protocol.md's "Reading and
-  // write protection"), nor one under review edited. Gates both halves of an
-  // edit: what starts one (drag, the three context menus, dragging out a
-  // connection) and the write that lands it, the run's pre-flight save too.
-  const locked = (): boolean => activeFlow?.file.locked !== undefined || held !== undefined;
+  // A file lock lasts for the card's lifetime. Review temporarily
+  // blocks edits to the drawing while saves can still write the live graph.
+  const fileLocked = (): boolean => activeFlow?.file.locked !== undefined;
+  const locked = (): boolean => fileLocked() || held !== undefined;
 
   const flowNodeById = new Map<string, FlowNodeInstance>();
   const nodeLookup = new Map<string, InternalNodeBase>();
@@ -184,7 +182,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
   const saves = createFlowSaves({
     graph: () => held ?? graph,
     file: () => activeFlow?.file,
-    locked: () => activeFlow?.file.locked !== undefined,
+    locked: fileLocked,
     scheduleSave: (path, content, source) => deps.scheduleSave(path, content, undefined, source),
     saveNow: deps.saveNow,
     onGraphChange: deps.problems.onGraphChange,
@@ -413,6 +411,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
   // persistence and reads, and the open Flow's path, which every path a node
   // stores is read from.
   const nodeDeps = {
+    fileLocked,
     graph: () => graph,
     persistGraph,
     saveGraphNow,

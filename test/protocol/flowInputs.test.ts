@@ -11,7 +11,7 @@ const graph: FlowGraph = {
       label: "Greeting",
       position: { x: 0, y: 0 },
       config: { text_1: "hello", separator: ", " },
-      exposed: ["text_1", "text", "text_2"],
+      exposed: ["text_1", "text", "text_4"],
       appModeOrder: 2,
     },
     {
@@ -66,7 +66,7 @@ describe("a flow's run inputs", () => {
     expect(flowRunInputs(graph)).toEqual([
       { name: "toggle-1.true", nodeId: "toggle-1", field: "true", label: "Toggle · true", type: "boolean" },
       { name: "join-1.text_1", nodeId: "join-1", field: "text_1", label: "Greeting · text_1", type: "text" },
-      { name: "join-1.text_2", nodeId: "join-1", field: "text_2", label: "Greeting · text_2", type: "text" },
+      { name: "join-1.text_4", nodeId: "join-1", field: "text_4", label: "Greeting · text_4", type: "text" },
       { name: "image-1.imagePath", nodeId: "image-1", field: "imagePath", label: "Load Image · Image", type: "path" },
       { name: "video-1.videoPath", nodeId: "video-1", field: "videoPath", label: "Load Video · Video", type: "path" },
       { name: "gen-1.model", nodeId: "gen-1", field: "model", label: "Generate Text (AI) · model", type: "model" },
@@ -82,10 +82,10 @@ describe("a flow's run inputs", () => {
 
 describe("applyRunInputs", () => {
   it("overrides the named fields for the run and leaves the graph it was given alone", () => {
-    const applied = applyRunInputs(graph, { "join-1.text_1": "hi", "toggle-1.true": true });
-    expect(applied.nodes[0].config).toEqual({ text_1: "hi", separator: ", " });
+    const applied = applyRunInputs(graph, { "join-1.text_1": "hi", "join-1.text_4": "there", "toggle-1.true": true });
+    expect(applied.nodes[0].config).toEqual({ text_1: "hi", text_4: "there", separator: ", " });
     expect(applied.nodes[1].config).toEqual({ true: "true" });
-    expect(graph.nodes[0].config.text_1).toBe("hello");
+    expect(graph.nodes[0].config).toEqual({ text_1: "hello", separator: ", " });
     expect(graph.nodes[1].config.true).toBe("false");
   });
 

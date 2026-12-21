@@ -49,6 +49,7 @@ import {
   createSelectControl,
   createSelectPicker,
   formLabel,
+  lockFieldControls,
   nodeColor,
 } from "./controls.ts";
 import type { FlowElements } from "./flowElements.ts";
@@ -135,6 +136,7 @@ export function placeExposedNode(graph: FlowGraph, node: FlowNodeInstance): void
 
 export interface AppModeDeps {
   elements: Pick<FlowElements, "pane" | "hud" | "canvasToolbar" | "appModePane">;
+  fileLocked(): boolean;
   // The live graph — read fresh, since the view replaces it on clear.
   graph(): FlowGraph;
   persistGraph(): void;
@@ -708,13 +710,17 @@ export function createAppMode(deps: AppModeDeps): AppMode {
     const inputPort = ports.inputs.find((p) => p.id === id);
     const widget = definition.inputWidgets?.find((w) => w.portId === id);
     if (inputPort && widget) {
-      return field(buildAppModeWidgetField(node, inputPort, widget), widget.type === "checkbox" ? "toggle" : "line");
+      const el = buildAppModeWidgetField(node, inputPort, widget);
+      if (deps.fileLocked()) lockFieldControls(el);
+      return field(el, widget.type === "checkbox" ? "toggle" : "line");
     }
 
     const configField = definition.configFields.find((f) => f.key === id);
     if (configField) {
       const kind = configField.type === "checkbox" ? "toggle" : "line";
-      return field(buildAppModeConfigField(node, configField), kind);
+      const el = buildAppModeConfigField(node, configField);
+      if (deps.fileLocked()) lockFieldControls(el);
+      return field(el, kind);
     }
 
     if (node.type === "loadImage" && id === "imagePath") {
@@ -1013,7 +1019,7 @@ export function createAppMode(deps: AppModeDeps): AppMode {
     const light = () => section.classList.toggle("on", toggle.getAttribute("aria-checked") === "true");
     light();
     section.addEventListener("click", (event) => {
-      if (designing) return;
+      if (designing || deps.fileLocked()) return;
       if (!toggle.contains(event.target as Node)) toggle.click();
       light();
     });
@@ -1097,7 +1103,7 @@ export function createAppMode(deps: AppModeDeps): AppMode {
     rebuild: rebuildAppModeForm,
     isDesigning: () => designing,
     setDesigning(on) {
-      if (!appModeActive || on === designing) return;
+      if (!appModeActive || on === designing || (on && deps.fileLocked())) return;
       designing = on;
       applyDesigning();
     },

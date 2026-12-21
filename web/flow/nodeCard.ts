@@ -21,22 +21,12 @@ import {
   FLOW_NODE_REGISTRY,
   type FlowNodeConfigField,
   type FlowNodeInputWidget,
-  FOR_EACH_END_SLOTS,
-  type ForEachEndCollect,
   FRAME_KINDS,
   type FrameKind,
-  forEachEndCollect,
-  forEachEndCollectKey,
-  forEachEndListPort,
-  GET_FIELD_SLOTS,
   holdsNewNodeValue,
   intValue,
   isFieldOutput,
-  JOIN_TEXT_SLOTS,
   nodePorts,
-  revealedSlots as revealedSlotsOf,
-  type SlotSpec,
-  TEMPLATE_VARIABLE_SLOTS,
 } from "../../src/protocol/flowNodes.ts";
 import {
   type FlowProblem,
@@ -44,6 +34,21 @@ import {
   flowProblems,
   missingPortIds,
 } from "../../src/protocol/flowProblems.ts";
+import {
+  type CollectSlots,
+  type FieldSlots,
+  type ForEachEndCollect,
+  forEachEndCollect,
+  graphSlots,
+  type InputSlots,
+  type ReferenceSlots,
+  type SlotSpec,
+  slotKeys,
+  slotNumbers,
+  slotPins,
+  type TextSlots,
+  type VariableSlots,
+} from "../../src/protocol/flowSlots.ts";
 import { perItemNodes } from "../../src/protocol/flowZones.ts";
 import {
   canvasPinLabel,
@@ -114,6 +119,7 @@ import {
   createSelectPicker,
   defaultNodeColor,
   formLabel,
+  lockFieldControls,
   nodeColor,
   setGenerating,
   skippedText,
@@ -198,14 +204,13 @@ interface PlacedPin {
   row: HTMLDivElement;
 }
 
-// A slotted node's wire identifiers are the registry's, revealed one "+" at
-// a time; a removal clears the slot's `configKey`, where it has one. The card
-// adds the noun its buttons call a slot.
-interface SlotView extends SlotSpec {
-  noun: string;
-  // The dataset key a row carries its slot under: two kinds of slot share
-  // one container on a Generate Video, and each counts only its own rows.
-  rowKey?: "slot" | "videoSlot";
+type SlotView<T extends SlotSpec = SlotSpec> = T & { noun: string };
+
+interface SlotRows {
+  view: SlotView;
+  build(index: number): HTMLDivElement;
+  label?: string;
+  limit?(): number | undefined;
 }
 
 // One thing a slotted node's "+" can add, as its menu would name it.
@@ -247,12 +252,6 @@ function writerColumns(node: Pick<FlowNodeInstance, "type" | "config">): TableCo
   if (node.type === UPDATE_ROW_NODE_TYPE) return updateRowColumns(node.config);
   return undefined;
 }
-
-const TEMPLATE_VARIABLE_VIEW: SlotView = { ...TEMPLATE_VARIABLE_SLOTS, noun: "variable" };
-const GET_FIELD_VIEW: SlotView = { ...GET_FIELD_SLOTS, noun: "field" };
-const FOR_EACH_END_VIEW: SlotView = { ...FOR_EACH_END_SLOTS, noun: "value" };
-const JOIN_TEXT_VIEW: SlotView = { ...JOIN_TEXT_SLOTS, noun: "text" };
-const JOIN_TEXT_PORTS = new Set(Array.from({ length: JOIN_TEXT_SLOTS.max }, (_, i) => JOIN_TEXT_SLOTS.portId(i + 1)));
 
 // A For Each End list's label: its slot's name in the plural, or the pin's
 // own id while the slot has no name.
@@ -379,6 +378,7 @@ export interface NodeCardDeps {
   // A card's right-click menus: its title bar, a pin, a field, a Load chip.
   // And the node menu's Hide or Show unused pins, which the title's count runs.
   menus: Pick<FlowMenus, "openNodeMenu" | "openPinMenu" | "openChipMenu" | "toggleUnusedPins">;
+  fileLocked(): boolean;
   // A locked Flow takes no edits, so a missing pin offers none.
   locked(): boolean;
   // A file a node names, read from the Flow's folder: an Applet node's, a
@@ -1153,6 +1153,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
   // Each zone gives per item is no result, so it is offered only to take
   // back an exposure made before it joined one.
   function exposeToggle({ node, id, portType, labelEl }: ExposeBinding): (() => void) | undefined {
+    if (deps.locked()) return undefined;
     const perItem =
       nodePorts(node).outputs.some((port) => port.id === id) &&
       !isFieldOutput(node, id, deps.graph()) &&
@@ -1615,33 +1616,17 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     return row;
   }
 
-  function revealedSlots(node: FlowNodeInstance, spec: SlotSpec): number[] {
-    const edges = deps.graph().edges;
-    return revealedSlotsOf(spec, node.config, (port) =>
-      edges.some(
-        (e) => (e.target === node.id && e.targetPort === port) || (e.source === node.id && e.sourcePort === port),
-      ),
+  function drawnRows(container: HTMLElement, spec: SlotSpec): HTMLElement[] {
+    return [...container.children].filter(
+      (child): child is HTMLElement => child instanceof HTMLElement && child.dataset.slotGroup === spec.slotsKey,
     );
   }
 
-  // The slots a slotted node shows: those revealed, and any row the card has
-  // drawn since, such as a wired one whose wire has gone.
-  function shownSlots(node: FlowNodeInstance, spec: SlotView, container: HTMLElement): number[] {
-    const key = spec.rowKey ?? "slot";
-    const drawn = [...container.children].flatMap((child) =>
-      child instanceof HTMLElement && child.dataset[key] ? [Number(child.dataset[key])] : [],
-    );
-    return [...new Set([...revealedSlots(node, spec), ...drawn])].sort((a, b) => a - b);
-  }
-
-  // The lowest slot not revealed, reusing a gap before extending past the
-  // highest, so removing a slot always frees real capacity. undefined once
-  // every slot is in use.
-  function nextSlot(slots: number[], spec: SlotSpec): number | undefined {
-    for (let i = 1; i <= spec.max; i++) {
-      if (!slots.includes(i)) return i;
-    }
-    return undefined;
+  // Keep a drawn row available after its wire goes away, so adding
+  // another row can't give two controls the same pin.
+  function shownSlots(node: FlowNodeInstance, spec: SlotSpec, container: HTMLElement): number[] {
+    const drawn = drawnRows(container, spec).map((row) => Number(row.dataset.slot));
+    return [...new Set([...graphSlots(spec, node, deps.graph().edges), ...drawn])].sort((a, b) => a - b);
   }
 
   // Template Variables' per-slot row: a plain pin (no fallback — the value
@@ -1652,12 +1637,17 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
   // Styled unboxed (.has-label, see web/styles/flow/ports.css), not
   // .has-widget's boxed fallback: the name describes the pin, never a value
   // that could stand in for it.
-  function createVariablePortRow(node: FlowNodeInstance, index: number, inputsEl: HTMLDivElement): HTMLDivElement {
-    const portId = `var_${index}`;
+  function createVariablePortRow(
+    node: FlowNodeInstance,
+    spec: SlotView<VariableSlots>,
+    index: number,
+    inputsEl: HTMLDivElement,
+  ): HTMLDivElement {
+    const portId = spec.portId(index);
     const row = document.createElement("div");
     row.className = "flow-port-row input has-label";
     const handle = createHandleEl(node.id, portId, "target", "text");
-    const nameKey = `var${index}Name`;
+    const nameKey = spec.configKey(index);
     const input = document.createElement("input");
     input.type = "text";
     input.className = "flow-variable-name-input";
@@ -1707,8 +1697,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     );
     row.append(handle, name);
 
-    // Slot 1 is permanent so the card can never shrink to zero rows.
-    if (index !== 1) row.appendChild(createRemoveSlotButton(node, TEMPLATE_VARIABLE_VIEW, index, row, inputsEl));
+    if (index > spec.floor) row.appendChild(createRemoveSlotButton(node, spec, index, row, inputsEl));
 
     return row;
   }
@@ -1717,13 +1706,17 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
   // slot is, how the slot is handed on, and the output that hands it on, its
   // own row unnamed at the end with its name in its dot's tooltip, a list's
   // in the plural. Removing the slot takes the output's wires too.
-  function createCollectRow(node: FlowNodeInstance, index: number, inputsEl: HTMLDivElement): HTMLDivElement {
-    const portId = FOR_EACH_END_SLOTS.portId(index);
-    const listId = forEachEndListPort(index);
-    const nameKey = `value${index}Name`;
+  function createCollectRow(
+    node: FlowNodeInstance,
+    spec: SlotView<CollectSlots>,
+    index: number,
+    inputsEl: HTMLDivElement,
+  ): HTMLDivElement {
+    const portId = spec.portId(index);
+    const listId = spec.outputId(index);
+    const nameKey = spec.configKey(index);
     const row = document.createElement("div");
     row.className = "flow-port-row input has-label flow-collect-row";
-    row.dataset.slot = String(index);
     const input = document.createElement("input");
     input.type = "text";
     input.className = "flow-variable-name-input";
@@ -1735,7 +1728,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     const name = document.createElement("label");
     name.className = "flow-variable-name nodrag";
     name.append(field);
-    const collect = forEachEndCollect(node.config, index);
+    const collect = forEachEndCollect(spec, node.config, index);
     const listPort = nodePorts(node).outputs.find((port) => port.id === listId) ?? {
       id: listId,
       type: "object",
@@ -1760,21 +1753,10 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       nodePorts(node).inputs.find((port) => port.id === portId),
       input,
     );
-    const picker = createCollectPicker(deps.contextMenu, collect, (value) => setCollect(node, index, value));
+    const picker = createCollectPicker(deps.contextMenu, collect, (value) => setCollect(node, spec, index, value));
     row.append(createHandleEl(node.id, portId, "target", "text"), name, picker);
-    if (index !== 1) {
-      const removeOutput = () => {
-        delete node.config[forEachEndCollectKey(index)];
-        const graph = deps.graph();
-        const fed = (e: FlowEdgeInstance) => e.source === node.id && e.sourcePort === listId;
-        const gone = graph.edges.filter(fed);
-        graph.edges = graph.edges.filter((e) => !fed(e));
-        for (const edge of gone) {
-          updateInputWidgetVisibility(edge.target, edge.targetPort);
-          updateSourceDependents(edge.target);
-        }
-      };
-      row.appendChild(createRemoveSlotButton(node, FOR_EACH_END_VIEW, index, row, inputsEl, removeOutput));
+    if (index > spec.floor) {
+      row.appendChild(createRemoveSlotButton(node, spec, index, row, inputsEl));
     } else {
       const spacer = document.createElement("span");
       spacer.className = "flow-collect-spacer";
@@ -1786,12 +1768,12 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
 
   // A slot's new way retypes its output: the output's wires into pins of
   // another type go, and the card is drawn again with the new pin.
-  function setCollect(node: FlowNodeInstance, index: number, value: ForEachEndCollect): void {
-    if (value === forEachEndCollect(node.config, index)) return;
-    const key = forEachEndCollectKey(index);
+  function setCollect(node: FlowNodeInstance, spec: CollectSlots, index: number, value: ForEachEndCollect): void {
+    if (value === forEachEndCollect(spec, node.config, index)) return;
+    const key = spec.collectKey(index);
     if (value === "list") delete node.config[key];
     else node.config[key] = value;
-    const listId = forEachEndListPort(index);
+    const listId = spec.outputId(index);
     const type = nodePorts(node).outputs.find((port) => port.id === listId)?.type;
     const graph = deps.graph();
     const refused = (edge: FlowEdgeInstance) => {
@@ -1821,21 +1803,25 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     container: HTMLDivElement,
     onRemove?: () => void,
   ): HTMLButtonElement {
-    const portId = spec.portId(index);
+    const { input, output } = slotPins(spec, index);
     const button = createTrashButton(`Remove ${spec.noun}`);
     button.addEventListener("click", () => {
       const graph = deps.graph();
       const touches = (e: FlowEdgeInstance) =>
-        (e.target === node.id && e.targetPort === portId) || (e.source === node.id && e.sourcePort === portId);
+        (e.target === node.id && e.targetPort === input) || (e.source === node.id && e.sourcePort === output);
       const removedEdges = graph.edges.filter(touches);
       graph.edges = graph.edges.filter((e) => !touches(e));
-      if (spec.configKey) delete node.config[spec.configKey(index)];
-      if (node.exposed?.includes(portId)) {
-        const exposed = node.exposed.filter((id) => id !== portId);
-        node.exposed = exposed.length > 0 ? exposed : undefined;
+      for (const key of slotKeys(spec, index)) delete node.config[key];
+      if (input) {
+        inputWidgetEls.delete(`${node.id}:${input}`);
+        optionalHandleEls.delete(`${node.id}:${input}`);
       }
-      const floor = spec.floor ?? 1;
-      node.config[spec.slotsKey] = shownSlots(node, spec, container).filter((n) => n > floor && n !== index);
+      if (output) outputHandleEls.delete(`${node.id}:${output}`);
+      if (node.exposed) {
+        const kept = node.exposed.filter((id) => id !== input && id !== output);
+        node.exposed = kept.length ? kept : undefined;
+      }
+      node.config[spec.slotsKey] = shownSlots(node, spec, container).filter((n) => n > spec.floor && n !== index);
       row.remove();
       onRemove?.();
       slotAddRefreshers.get(node.id)?.();
@@ -1864,31 +1850,28 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     return button;
   }
 
-  // The "+" control below a slotted node's rows — inserts one more slot's row
-  // into the live DOM rather than re-mounting the node, which has no redraw
-  // path. A new row goes before the first one numbered past it. Hides itself
-  // once every slot is revealed, or `limit` of them, when it gives one.
-  //
-  // `choices` adds what else the "+" can bring back, a Generate Video's frames:
-  // with more than one thing to add it opens a menu of them, never guessing.
-  function createAddSlotRow(
+  function appendSlotRows(
     node: FlowNodeInstance,
-    spec: SlotView,
     container: HTMLDivElement,
-    buildRow: (index: number) => HTMLDivElement,
-    limit?: () => number | undefined,
-    choices?: {
-      slotLabel: string;
-      menuLabel: string;
+    groups: SlotRows[],
+    menu?: {
+      label: string;
       word: (options: AddChoice[]) => string;
-      others: () => AddChoice[];
-      // What else it can add, listed after its own slot: a Generate Video's clips.
-      after?: () => AddChoice[];
-      // Where a new row goes when none is numbered past it, if not just
-      // above the "+".
-      endsBefore?: () => Element | undefined;
+      others?: () => AddChoice[];
     },
-  ): HTMLDivElement {
+  ): void {
+    const buildRow = (group: SlotRows, slot: number) => {
+      const element = group.build(slot);
+      element.dataset.slotGroup = group.view.slotsKey;
+      element.dataset.slot = String(slot);
+      return element;
+    };
+    for (const group of groups) {
+      for (const slot of graphSlots(group.view, node, deps.graph().edges)) {
+        container.appendChild(buildRow(group, slot));
+      }
+    }
+    const spec = groups[0].view;
     const row = document.createElement("div");
     row.className = "flow-add-variable-row";
     // A card hiding its unused pins would hide the pin this adds at once, an
@@ -1908,7 +1891,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     const icon = document.createElement("span");
     // A Generate node's or Join Text's "+" reads as one more pin, its name
     // where a pin's goes; a variable's or a field's stays a bare icon.
-    const word = choices ? document.createElement("span") : undefined;
+    const word = menu ? document.createElement("span") : undefined;
     if (word) {
       button.className = "flow-add-reference nodrag";
       icon.className = "flow-add-reference-icon";
@@ -1919,42 +1902,37 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       icon.className = "flow-add-variable-icon";
       button.appendChild(icon);
     }
-    const full = (slots: number[]) => {
+    // Fill the lowest gap within this group. The next group's first
+    // row bounds insertion when several kinds share the same button.
+    const choice = (group: SlotRows, index: number): AddChoice[] => {
+      const { view, label, limit } = group;
+      const slots = shownSlots(node, view, container);
+      const next = slotNumbers(view).find((slot) => !slots.includes(slot));
       const most = limit?.();
-      return nextSlot(slots, spec) === undefined || (most !== undefined && slots.length >= most);
+      if (next === undefined || (most !== undefined && slots.length >= most)) return [];
+      const add = () => {
+        node.config[view.slotsKey] = [...slots.filter((n) => n > view.floor), next].sort((a, b) => a - b);
+        const after =
+          drawnRows(container, view).find((child) => Number(child.dataset.slot) > next) ??
+          groups.slice(index + 1).flatMap((other) => drawnRows(container, other.view))[0];
+        container.insertBefore(buildRow(group, next), after ?? row);
+        refresh();
+        deps.onLayoutChange(node.id);
+        persistGraph();
+      };
+      return [{ label: label ?? view.noun, add }];
     };
-    const addSlot = () => {
-      const slots = shownSlots(node, spec, container);
-      const next = nextSlot(slots, spec);
-      if (next === undefined || full(slots)) return;
-      const floor = spec.floor ?? 1;
-      node.config[spec.slotsKey] = [...slots.filter((n) => n > floor), next];
-      const added = buildRow(next);
-      const key = spec.rowKey ?? "slot";
-      added.dataset[key] = String(next);
-      const after = [...container.children].find(
-        (child) => child instanceof HTMLElement && Number(child.dataset[key]) > next,
-      );
-      container.insertBefore(added, after ?? choices?.endsBefore?.() ?? row);
-      refresh();
-      deps.onLayoutChange(node.id);
-      persistGraph();
-    };
-    const available = (): AddChoice[] => [
-      ...(choices?.others() ?? []),
-      ...(full(shownSlots(node, spec, container)) ? [] : [{ label: choices?.slotLabel ?? spec.noun, add: addSlot }]),
-      ...(choices?.after?.() ?? []),
-    ];
+    const available = (): AddChoice[] => [...(menu?.others?.() ?? []), ...groups.flatMap(choice)];
     const label = (options: AddChoice[]) =>
-      options.length === 1 ? `Add ${options[0].label.toLowerCase()}` : (choices?.menuLabel ?? `Add ${spec.noun}`);
+      options.length === 1 ? `Add ${options[0].label.toLowerCase()}` : (menu?.label ?? `Add ${spec.noun}`);
     const refresh = () => {
       const options = available();
       button.setAttribute("aria-label", label(options));
-      if (word && choices) word.textContent = choices.word(options);
+      if (word && menu) word.textContent = menu.word(options);
       const hidden = options.length === 0;
       if (row.hidden === hidden) return;
       row.hidden = hidden;
-      deps.onLayoutChange(node.id);
+      if (row.parentElement) deps.onLayoutChange(node.id);
     };
     button.addEventListener("click", () => {
       const options = available();
@@ -1967,12 +1945,13 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       });
     });
     row.appendChild(button);
-    const options = available();
-    button.setAttribute("aria-label", label(options));
-    if (word && choices) word.textContent = choices.word(options);
-    row.hidden = options.length === 0;
-    slotAddRefreshers.set(node.id, refresh);
-    return row;
+    refresh();
+    container.appendChild(row);
+    const other = slotAddRefreshers.get(node.id);
+    slotAddRefreshers.set(node.id, () => {
+      other?.();
+      refresh();
+    });
   }
 
   // A Generate node's resolution, drawn again as the model or its list
@@ -2047,13 +2026,15 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
   // What a Generate node has wired, which its task mode follows on Auto.
   function wiredInputs(node: FlowNodeInstance): WiredInputs {
     const definition = FLOW_NODE_REGISTRY[node.type];
-    const slots = (spec: SlotSpec | undefined) =>
-      spec ? Array.from({ length: spec.max }, (_, i) => spec.portId(i + 1)) : [];
+    const slots = (kind: ReferenceSlots["kind"]) =>
+      definition?.slotGroups
+        ?.filter((spec) => spec.kind === kind)
+        .flatMap((spec) => slotNumbers(spec).map(spec.portId)) ?? [];
     const wired = (portIds: readonly (string | undefined)[]) =>
       deps.graph().edges.some((e) => e.target === node.id && portIds.includes(e.targetPort));
-    const clips = wired(slots(definition?.videoReferenceSlots));
+    const clips = wired(slots("video"));
     return {
-      references: clips || wired(slots(definition?.referenceSlots)),
+      references: clips || wired(slots("image")),
       clips,
       frames: wired([definition?.framePorts?.start, definition?.framePorts?.end]),
     };
@@ -2088,88 +2069,84 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     return { kind, ref: typeof node.config.model === "string" ? node.config.model : "" };
   }
 
-  // Join Text's texts, a bare text box each, and the "+" under them, so a
-  // new text lands above the separator.
-  function createJoinTextRows(node: FlowNodeInstance, container: HTMLDivElement): HTMLDivElement[] {
-    const floor = JOIN_TEXT_SLOTS.floor ?? 1;
-    const widgets = FLOW_NODE_REGISTRY[node.type]?.inputWidgets ?? [];
-    const buildRow = (slot: number): HTMLDivElement => {
-      const portId = JOIN_TEXT_SLOTS.portId(slot);
-      const port = nodePorts(node).inputs.find((candidate) => candidate.id === portId);
-      const widget = widgets.find((candidate) => candidate.portId === portId);
-      const row = port && widget ? createWidgetPortRow(node, port, widget, true) : document.createElement("div");
-      row.dataset.slot = String(slot);
-      if (slot > floor) row.appendChild(createRemoveSlotButton(node, JOIN_TEXT_VIEW, slot, row, container));
-      return row;
-    };
-    const choices = { slotLabel: "Text", menuLabel: "Add text", word: () => "New text", others: () => [] };
-    return [
-      ...revealedSlots(node, JOIN_TEXT_SLOTS).map(buildRow),
-      createAddSlotRow(node, JOIN_TEXT_VIEW, container, buildRow, undefined, choices),
-    ];
+  function createTextRow(
+    node: FlowNodeInstance,
+    spec: SlotView<TextSlots>,
+    slot: number,
+    container: HTMLDivElement,
+  ): HTMLDivElement {
+    const portId = spec.portId(slot);
+    const port = nodePorts(node).inputs.find((candidate) => candidate.id === portId);
+    const widget = FLOW_NODE_REGISTRY[node.type]?.inputWidgets?.find((candidate) => candidate.portId === portId);
+    if (!port || !widget) throw new Error(`Missing text widget for ${node.type}.${portId}`);
+    const row = createWidgetPortRow(node, port, widget, true);
+    if (slot > spec.floor) row.appendChild(createRemoveSlotButton(node, spec, slot, row, container));
+    return row;
   }
 
-  // A Generate node's reference pins: each revealed one a plain optional pin
-  // with its Remove, the images first and then a Generate Video's clips, then
-  // the "+". Each kind stops at the number the picked model takes, or at the
-  // ceiling while the model comes on a wire or nobody says. On a node with
-  // frames the "+" also brings back a frame the model takes.
-  function createReferenceRows(node: FlowNodeInstance, view: SlotView, container: HTMLDivElement): HTMLDivElement[] {
+  // A Generate node shares one add menu across its reference groups
+  // and frames. Each group keeps its own numbering and model limit.
+  function appendReferenceRows(node: FlowNodeInstance, specs: ReferenceSlots[], container: HTMLDivElement): void {
     const ports = nodePorts(node).inputs;
-    const builder =
-      (kind: SlotView) =>
-      (slot: number): HTMLDivElement => {
-        const port = ports.find((candidate) => candidate.id === kind.portId(slot));
-        const row = port ? createPortRow(node, port, "target") : document.createElement("div");
+    const groups = specs.map((spec) => {
+      const video = spec.kind === "video";
+      const view = { ...spec, noun: video ? "video reference" : "reference" };
+      const build = (slot: number) => {
+        const port = ports.find((candidate) => candidate.id === spec.portId(slot));
+        if (!port) throw new Error(`Missing ${spec.kind} port for ${node.type}`);
+        const row = createPortRow(node, port, "target");
         row.classList.add("flow-reference-row");
-        row.dataset[kind.rowKey ?? "slot"] = String(slot);
-        row.appendChild(createRemoveSlotButton(node, kind, slot, row, container));
+        if (slot > spec.floor) row.appendChild(createRemoveSlotButton(node, view, slot, row, container));
         return row;
       };
-    const build = builder(view);
-    const limitOf = (count: (kind: ModelKind, ref: string) => number | undefined) => () => {
-      const picked = pickedModel(node);
-      return picked ? count(picked.kind, picked.ref) : undefined;
-    };
-    const videoSpec = FLOW_NODE_REGISTRY[node.type]?.videoReferenceSlots;
-    const videoView: SlotView | undefined = videoSpec && { ...videoSpec, noun: "video reference", rowKey: "videoSlot" };
-    const buildVideo = videoView && builder(videoView);
-    const videoLimit = limitOf(deps.modelFields.videoReferences);
-    let addRow: HTMLDivElement | undefined;
-    const videoRows = (): HTMLElement[] =>
-      [...container.children].filter(
-        (child): child is HTMLElement => child instanceof HTMLElement && child.dataset.videoSlot !== undefined,
-      );
-    // The next clip's row, placed among the clips, which sit below the images.
-    const videoChoices = (): AddChoice[] => {
-      if (!videoView || !buildVideo) return [];
-      const slots = shownSlots(node, videoView, container);
-      const next = nextSlot(slots, videoView);
-      const most = videoLimit();
-      if (next === undefined || (most !== undefined && slots.length >= most)) return [];
-      const add = () => {
-        node.config[videoView.slotsKey] = [...slots, next];
-        const added = buildVideo(next);
-        const after = videoRows().find((child) => Number(child.dataset.videoSlot) > next);
-        container.insertBefore(added, after ?? addRow ?? null);
-        slotAddRefreshers.get(node.id)?.();
-        deps.onLayoutChange(node.id);
-        persistGraph();
+      const limit = () => {
+        const picked = pickedModel(node);
+        if (!picked) return undefined;
+        return video
+          ? deps.modelFields.videoReferences(picked.kind, picked.ref)
+          : deps.modelFields.imageReferences(picked.kind, picked.ref);
       };
-      return [{ label: "Video reference", add }];
-    };
+      return { view, build, limit, label: video ? "Video reference" : "Image reference" };
+    });
     const framed = FLOW_NODE_REGISTRY[node.type]?.framePorts !== undefined;
-    const choices = {
-      slotLabel: "Image reference",
-      menuLabel: "Add frame or reference",
-      word: (options: AddChoice[]) => (options.some((option) => option.frame) ? "Frame or reference" : "Reference"),
+    appendSlotRows(node, container, groups, {
+      label: "Add frame or reference",
+      word: (options) => (options.some((option) => option.frame) ? "Frame or reference" : "Reference"),
       others: () => (framed ? frameChoices(node) : []),
-      after: videoChoices,
-      endsBefore: () => videoRows()[0],
-    };
-    addRow = createAddSlotRow(node, view, container, build, limitOf(deps.modelFields.imageReferences), choices);
-    const clips = videoView && buildVideo ? revealedSlots(node, videoView).map(buildVideo) : [];
-    return [...revealedSlots(node, view).map(build), ...clips, addRow];
+    });
+  }
+
+  function appendInputGroup(node: FlowNodeInstance, group: InputSlots, container: HTMLDivElement): void {
+    switch (group.kind) {
+      case "variable": {
+        const view = { ...group, noun: "variable" };
+        appendSlotRows(node, container, [
+          { view, build: (index) => createVariablePortRow(node, view, index, container) },
+        ]);
+        break;
+      }
+      case "collect": {
+        const view = { ...group, noun: "value" };
+        appendSlotRows(node, container, [{ view, build: (index) => createCollectRow(node, view, index, container) }]);
+        break;
+      }
+      case "text": {
+        const view = { ...group, noun: "text" };
+        appendSlotRows(node, container, [{ view, build: (index) => createTextRow(node, view, index, container) }], {
+          label: "Add text",
+          word: () => "New text",
+        });
+        break;
+      }
+      case "image":
+      case "video": {
+        const references =
+          FLOW_NODE_REGISTRY[node.type].slotGroups?.filter(
+            (spec): spec is ReferenceSlots => spec.kind === "image" || spec.kind === "video",
+          ) ?? [];
+        if (group === references[0]) appendReferenceRows(node, references, container);
+      }
+    }
   }
 
   function takenFrames(node: FlowNodeInstance): readonly FrameKind[] {
@@ -2256,24 +2233,20 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
   // beside it. No Expose: the control is the pin's only label.
   function createFieldPortRow(
     node: FlowNodeInstance,
+    spec: SlotView<FieldSlots>,
     index: number,
     picker: FieldPicker,
     outputsEl: HTMLDivElement,
   ): HTMLDivElement {
-    const portId = GET_FIELD_VIEW.portId(index);
+    const portId = spec.portId(index);
     const key = `${node.id}:${portId}`;
     const row = document.createElement("div");
     row.className = "flow-port-row output has-widget";
     const handle = createHandleEl(node.id, portId, "source", "text");
     handle.classList.add("unconnected");
     outputHandleEls.set(key, handle);
-    if (index !== 1) {
-      row.appendChild(
-        createRemoveSlotButton(node, GET_FIELD_VIEW, index, row, outputsEl, () => {
-          picker.forget(index);
-          outputHandleEls.delete(key);
-        }),
-      );
+    if (index > spec.floor) {
+      row.appendChild(createRemoveSlotButton(node, spec, index, row, outputsEl, () => picker.forget(index)));
     }
     const control = picker.control(index);
     describePin(
@@ -2784,10 +2757,16 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       flowNode.type === MAKE_OBJECT_NODE_TYPE
         ? columnPinsConfig(flowNode.config).columns
         : (writerColumns(flowNode) ?? []);
-    const referenceSlots = definition.referenceSlots;
-    const slotPorts = (spec: SlotSpec | undefined) =>
-      spec ? Array.from({ length: spec.max }, (_, i) => spec.portId(i + 1)) : [];
-    const referencePorts = new Set([...slotPorts(referenceSlots), ...slotPorts(definition.videoReferenceSlots)]);
+    slotAddRefreshers.delete(flowNode.id);
+    const inputGroups = new Map<string, InputSlots>();
+    const outputGroups = new Map<string, FieldSlots | CollectSlots>();
+    for (const group of definition.slotGroups ?? []) {
+      for (const slot of slotNumbers(group)) {
+        if (group.kind === "field") outputGroups.set(group.portId(slot), group);
+        else inputGroups.set(group.portId(slot), group);
+        if (group.kind === "collect") outputGroups.set(group.outputId(slot), group);
+      }
+    }
     let pathPin: PlacedPin | undefined;
     const queryPins = new Map<string, PlacedPin>();
     let promptTextPin: PlacedPin | undefined;
@@ -2808,24 +2787,11 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
         inputsEl.appendChild(createFrameRow(flowNode, frame, port));
         continue;
       }
-      // A Generate node's reference pins go in as one block where the first
-      // stands, only those revealed, and so do Join Text's texts.
-      if (referenceSlots && referencePorts.has(port.id)) {
-        if (port.id === referenceSlots.portId(1)) {
-          inputsEl.append(...createReferenceRows(flowNode, { ...referenceSlots, noun: "reference" }, inputsEl));
-        }
+      const group = inputGroups.get(port.id);
+      if (group) {
+        if (port.id === group.portId(1)) appendInputGroup(flowNode, group, inputsEl);
         continue;
       }
-      if (flowNode.type === "joinText" && JOIN_TEXT_PORTS.has(port.id)) {
-        if (port.id === JOIN_TEXT_SLOTS.portId(1)) inputsEl.append(...createJoinTextRows(flowNode, inputsEl));
-        continue;
-      }
-      // templateVariables' var1-var10 are rendered separately below, only up
-      // to however many slots are currently revealed — not by this generic
-      // loop, which would otherwise render all TEMPLATE_VARIABLES_MAX at once.
-      if (flowNode.type === "templateVariables" && port.id.startsWith("var")) continue;
-      // For Each End's slots are drawn with their lists, below.
-      if (flowNode.type === "forEachEnd") continue;
       const widget = definition.inputWidgets?.find((w) => w.portId === port.id);
       const row = widget ? createWidgetPortRow(flowNode, port, widget) : createPortRow(flowNode, port, "target");
       // A layer's pin is labeled with its name, cut to fit; the whole name
@@ -2845,16 +2811,6 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       if (SET_ONCE_PORTS.includes(port.id)) setOnceRows.push(row);
       inputsEl.appendChild(row);
     }
-    if (flowNode.type === "templateVariables") {
-      for (const i of revealedSlots(flowNode, TEMPLATE_VARIABLE_VIEW)) {
-        inputsEl.appendChild(createVariablePortRow(flowNode, i, inputsEl));
-      }
-      inputsEl.appendChild(
-        createAddSlotRow(flowNode, TEMPLATE_VARIABLE_VIEW, inputsEl, (i) =>
-          createVariablePortRow(flowNode, i, inputsEl),
-        ),
-      );
-    }
     if (promptImages) inputsEl.appendChild(promptImages.strip);
     inputsEl.append(...createMissingPinRows(flowNode, "target"));
     const outputsEl = document.createElement("div");
@@ -2869,8 +2825,18 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     let pickOutput: PlacedPin | undefined;
     let textOutput: PlacedPin | undefined;
     for (const port of ports.outputs) {
-      // Get Field's field1-field10 are its slot rows, rendered below.
-      if (flowNode.type === "getField" || flowNode.type === "forEachEnd") continue;
+      const group = outputGroups.get(port.id);
+      if (group) {
+        if (group.kind === "field" && port.id === group.portId(1)) {
+          const view = { ...group, noun: "field" };
+          const picker = pickers.createGetFieldPicker(flowNode, group);
+          sourceRefreshers.set(flowNode.id, picker.refresh);
+          appendSlotRows(flowNode, outputsEl, [
+            { view, build: (index) => createFieldPortRow(flowNode, view, index, picker, outputsEl) },
+          ]);
+        }
+        continue;
+      }
       const row = createPortRow(flowNode, port, "source");
       if (port.id === "selected") selectedPortLabelEl = row.querySelector(".flow-port-label") as HTMLElement;
       if (port.id === "rows") rowsPortLabelEl = row.querySelector(".flow-port-label") as HTMLElement;
@@ -2882,18 +2848,6 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       const besideField = definition.configFields.find((field) => field.beside?.port === port.id);
       if (besideField) placeFieldBeside(flowNode, besideField, row);
       outputsEl.appendChild(row);
-    }
-    if (flowNode.type === "getField") {
-      const picker = pickers.createGetFieldPicker(flowNode);
-      sourceRefreshers.set(flowNode.id, picker.refresh);
-      const buildRow = (i: number) => createFieldPortRow(flowNode, i, picker, outputsEl);
-      for (const i of revealedSlots(flowNode, GET_FIELD_VIEW)) outputsEl.appendChild(buildRow(i));
-      outputsEl.appendChild(createAddSlotRow(flowNode, GET_FIELD_VIEW, outputsEl, buildRow));
-    }
-    if (flowNode.type === "forEachEnd") {
-      const buildRow = (i: number) => createCollectRow(flowNode, i, inputsEl);
-      for (const i of revealedSlots(flowNode, FOR_EACH_END_VIEW)) inputsEl.appendChild(buildRow(i));
-      inputsEl.appendChild(createAddSlotRow(flowNode, FOR_EACH_END_VIEW, inputsEl, buildRow));
     }
     outputsEl.append(...createMissingPinRows(flowNode, "source"));
     bodyEl.append(inputsEl, outputsEl);
@@ -3085,6 +3039,10 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     }
 
     el.append(titleEl, bodyEl, contentEl, createResizeHandle(flowNode, el), commentEl);
+    if (deps.fileLocked()) {
+      for (const row of el.querySelectorAll<HTMLElement>(".flow-port-row, .flow-add-variable-row"))
+        lockFieldControls(row);
+    }
     applyCollapsedState(flowNode, el, collapseEl);
     syncJoinedPins(flowNode.id, false);
 

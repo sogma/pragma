@@ -17,8 +17,8 @@ import {
   nodePorts,
   promptImagePaths,
   TEMPLATE_VARIABLE_SLOTS,
-  TEMPLATE_VARIABLES_MAX,
 } from "../../src/protocol/flowNodes.ts";
+import { slotNumbers } from "../../src/protocol/flowSlots.ts";
 import { promptImageName } from "../../src/protocol/promptImages.ts";
 import { RESOLVE_REFERENCES_NODE_TYPE } from "../../src/protocol/resolveReferencesNode.ts";
 import type { FlowGraph, FlowNodeInstance } from "../../src/protocol/types.ts";
@@ -85,8 +85,8 @@ export function promptChoices(graph: FlowGraph, nodeId: string, now: Date): Plac
     if (edge.source !== nodeId || edge.targetPort !== "source") continue;
     const target = graph.nodes.find((node) => node.id === edge.target);
     if (target?.type !== "templateVariables") continue;
-    for (let slot = 1; slot <= TEMPLATE_VARIABLES_MAX; slot++) {
-      const typed = target.config[TEMPLATE_VARIABLE_SLOTS.configKey?.(slot) ?? ""];
+    for (const slot of slotNumbers(TEMPLATE_VARIABLE_SLOTS)) {
+      const typed = target.config[TEMPLATE_VARIABLE_SLOTS.configKey(slot)];
       const name = typeof typed === "string" ? typed.trim() : "";
       const port = TEMPLATE_VARIABLE_SLOTS.portId(slot);
       const wired = graph.edges.some((other) => other.target === target.id && other.targetPort === port);
@@ -147,7 +147,7 @@ export function broughtImages(
 // Image wired into each names, else by the pin.
 function pinImages(graph: FlowGraph, nodeId: string, from: string): BroughtImage[] {
   const images: BroughtImage[] = [];
-  for (let pin = 1; pin <= IMAGE_REFERENCE_SLOTS.max; pin++) {
+  for (const pin of slotNumbers(IMAGE_REFERENCE_SLOTS)) {
     const port = IMAGE_REFERENCE_SLOTS.portId(pin);
     const edge = graph.edges.find((each) => each.target === nodeId && each.targetPort === port);
     if (!edge) continue;
@@ -166,13 +166,11 @@ function generatePins(graph: FlowGraph, promptId: string, before: number): Place
     if (edge.source !== promptId || edge.sourcePort !== "prompt" || edge.targetPort !== "prompt") continue;
     const target = graph.nodes.find((node) => node.id === edge.target);
     const definition = target && FLOW_NODE_REGISTRY[target.type];
-    if (!target || !definition?.referenceSlots) continue;
-    const slots = [
-      { spec: definition.referenceSlots, shift: before },
-      { spec: definition.videoReferenceSlots, shift: 0 },
-    ];
-    for (const { spec, shift } of slots) {
-      for (let pin = 1; spec && pin <= spec.max; pin++) {
+    if (!target || !definition?.slotGroups) continue;
+    for (const spec of definition.slotGroups) {
+      if (spec.kind !== "image" && spec.kind !== "video") continue;
+      const shift = spec.kind === "image" ? before : 0;
+      for (const pin of slotNumbers(spec)) {
         const port = spec.portId(pin);
         if (!graph.edges.some((other) => other.target === target.id && other.targetPort === port)) continue;
         const text = `@${spec.portId(pin + shift)}`;

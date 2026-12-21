@@ -39,6 +39,7 @@ function setup(nodes: FlowNodeInstance[], overrides: Partial<AppModeDeps> = {}) 
   document.body.append(elements.appModePane);
   const deps: AppModeDeps = {
     elements,
+    fileLocked: () => false,
     graph: () => graph,
     persistGraph: vi.fn(),
     saveGraphNow: vi.fn(async () => true),

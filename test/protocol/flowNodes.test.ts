@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { assert, describe, expect, it } from "vitest";
 import {
   affixModeOf,
   blankAsDefault,
@@ -16,9 +16,9 @@ import {
   runCapabilities,
   seedForTake,
   stepInt,
-  TEMPLATE_VARIABLES_MAX,
   wiredPathAccess,
 } from "../../src/protocol/flowNodes.ts";
+import { activeSlots, slotKeys, slotNumbers, slotPins } from "../../src/protocol/flowSlots.ts";
 import type { FlowGraph, FlowNodeInstance, FlowPortType } from "../../src/protocol/types.ts";
 import { flowCapabilityKey, flowPortTypesCompatible, mismatchHint } from "../../src/protocol/types.ts";
 
@@ -76,6 +76,36 @@ describe("FLOW_NODE_REGISTRY structural integrity", () => {
         for (const widget of definition.inputWidgets ?? []) expect(definition.configKeys).not.toContain(widget.portId);
       });
 
+      // Check the declarations in both directions. A missing group would
+      // otherwise skip the checks on every one of its pins.
+      it("assigns each numbered pin, widget and setting to exactly one slot group", () => {
+        const inputs: string[] = [];
+        const outputs: string[] = [];
+        const widgets: string[] = [];
+        const config: string[] = [];
+        for (const spec of definition.slotGroups ?? []) {
+          expect(Number.isInteger(spec.max) && spec.max > 0).toBe(true);
+          expect(Number.isInteger(spec.floor) && spec.floor >= 0 && spec.floor <= spec.max).toBe(true);
+          expect(activeSlots(spec, { config: {} }, () => false)).toEqual(slotNumbers(spec).slice(0, spec.floor));
+          config.push(spec.slotsKey);
+          for (const slot of slotNumbers(spec)) {
+            const { input, output } = slotPins(spec, slot);
+            if (input) inputs.push(input);
+            if (output) outputs.push(output);
+            if ("configKey" in spec) config.push(spec.configKey(slot));
+            if (spec.kind === "collect") config.push(spec.collectKey(slot));
+            if (spec.kind === "text") widgets.push(...slotKeys(spec, slot));
+          }
+        }
+        const numbered = (id: string) => /_\d+$/.test(id);
+        expect(definition.inputs.map((port) => port.id).filter(numbered)).toEqual(inputs);
+        expect(definition.outputs.map((port) => port.id).filter(numbered)).toEqual(outputs);
+        const settings = definition.configKeys.filter((key) => /Slots$|\d+(Key|Name|Collect)$/.test(key));
+        expect(settings.sort()).toEqual(config.sort());
+        const fields = (definition.inputWidgets ?? []).filter((widget) => numbered(widget.portId));
+        expect(fields.map(({ portId, type }) => [portId, type])).toEqual(widgets.map((id) => [id, "text"]));
+      });
+
       // A blank select field shows its first option, so it needs one.
       it("gives a select field options, and no other field any", () => {
         for (const field of definition.configFields) {
@@ -99,12 +129,12 @@ describe("FLOW_NODE_REGISTRY structural integrity", () => {
     expect(typeOf({ value2Collect: "average", value1Collect: "sum" })).toBe("object");
   });
 
-  it("gives templateVariables source, an optional object, then exactly TEMPLATE_VARIABLES_MAX numbered variable ports", () => {
+  it("gives templateVariables source, an optional object, then ten numbered variable ports", () => {
     const inputs = FLOW_NODE_REGISTRY.templateVariables?.inputs ?? [];
     const ids = inputs.map((p) => p.id);
     expect(ids.slice(0, 2)).toEqual(["source", "object"]);
     expect(inputs[1]?.required).toBe(false);
-    expect(ids.slice(2)).toEqual(Array.from({ length: TEMPLATE_VARIABLES_MAX }, (_, i) => `var_${i + 1}`));
+    expect(ids.slice(2)).toEqual(Array.from({ length: 10 }, (_, i) => `var_${i + 1}`));
   });
 
   // One name per pin: what the card shows is what a wire stores.
@@ -139,6 +169,47 @@ describe("FLOW_NODE_REGISTRY structural integrity", () => {
     for (const definition of Object.values(FLOW_NODE_REGISTRY)) {
       expect(definition.configKeys, definition.type).not.toContain("take");
     }
+  });
+});
+
+describe("numbered slots", () => {
+  it("keeps each built-in group's initial rows and limit, including both groups on Generate Video", () => {
+    const groups = (type: string) =>
+      FLOW_NODE_REGISTRY[type].slotGroups?.map(({ kind, slotsKey, floor, max }) => [kind, slotsKey, floor, max]);
+    expect(groups("getField")).toEqual([["field", "fieldSlots", 1, 10]]);
+    expect(groups("templateVariables")).toEqual([["variable", "varSlots", 1, 10]]);
+    expect(groups("forEachEnd")).toEqual([["collect", "valueSlots", 1, 10]]);
+    expect(groups("joinText")).toEqual([["text", "textSlots", 2, 10]]);
+    const images = ["image", "imageSlots", 0, 30];
+    for (const type of ["generateText", "generateOptions", "generateObjects", "generateImage"]) {
+      expect(groups(type), type).toEqual([images]);
+    }
+    expect(groups("generateVideo")).toEqual([images, ["video", "videoSlots", 0, 10]]);
+  });
+
+  it("keeps explicit empty rows and gaps, ignoring repeats, non-integers and out-of-range numbers", () => {
+    const spec = FLOW_NODE_REGISTRY.joinText.slotGroups?.[0];
+    assert.isDefined(spec);
+    const config = { textSlots: [10, 0, 1, 4.5, "3", 6, null, 10, 11], text_4: "", text_5: " " };
+    const wired = (id: string, side: string) => side === "input" && id === "text_9";
+    expect(activeSlots(spec, { config, exposed: ["text_7"] }, wired)).toEqual([1, 2, 5, 6, 7, 9, 10]);
+    expect(activeSlots(spec, { config: { textSlots: "3" } }, wired)).toEqual([1, 2, 9]);
+  });
+
+  it("pairs a collection's pins and settings, keeping a row for either wire or a nondefault mode", () => {
+    const spec = FLOW_NODE_REGISTRY.forEachEnd.slotGroups?.[0];
+    assert.isDefined(spec);
+    expect(slotPins(spec, 4)).toEqual({ input: "value_4", output: "list_4" });
+    expect(slotKeys(spec, 4)).toEqual(["value4Name", "value4Collect"]);
+    const config = {
+      value2Name: " ",
+      value3Name: "Words",
+      value4Collect: "join",
+      value5Collect: "list",
+      value6Collect: "sum",
+    };
+    const wired = (id: string, side: string) => id === (side === "input" ? "value_7" : "list_9");
+    expect(activeSlots(spec, { config, exposed: ["list_8"] }, wired)).toEqual([1, 3, 4, 6, 7, 8, 9]);
   });
 });
 

@@ -15,7 +15,7 @@ and compare its card and tests. Paths below start at the repository root.
 | Connect a wire only | Declare an input. Set `required: false` for an optional pin. | Join Text's `list` |
 | Type or pick a value until a wire supplies it | Pair an input with an `inputWidgets` entry. | Resolve Path's `as_link` checkbox |
 | Set an option on the node itself | Use `configFields`. Use `beside` for a checkbox tied to an output. | Current Document's `requireSelection` |
-| Add and remove repeated inputs | Reuse `SlotSpec` and keep surviving pin ids stable. | Join Text's `text_1`, `text_2`, … |
+| Add and remove numbered rows | Declare a slot group with `withSlots`. Keep surviving pin ids stable. | Join Text's `text_1`, `text_2`, … |
 
 Use short lowercase snake_case port ids. They double as labels. Give
 independently exposable fields and outputs distinct ids because App mode
@@ -49,15 +49,6 @@ List fields and custom settings in `configKeys`. Keep widget fallbacks in
   its executor in `src/protocol/flowExecutors.ts` (`NODE_EXECUTORS`) under
   the same type id.
 - When config changes which ports exist or their types, use `portsFrom`.
-  For repeated text widgets, follow Join Text. Declare all slots up to
-  the limit, then use `revealedSlots` in the card and executor. The card
-  needs a row builder or the generic loop will show every slot.
-- Check proposal handling too. In `src/server/checkProposal.ts`, register
-  the type's `SlotSpec` in `SLOTTED` for rows like Join Text's. Image and
-  video reference slots already come from the node definition. A proposal
-  may supply a typed value without listing its slot. Only the proposal
-  check infers that slot. Opening a saved Flow respects the recorded list
-  and always reveals wired slots.
 - Use `resolveTextInput` and `resolveBooleanInput` for the corresponding
   widgets. A wired empty string or `false` wins over a stored fallback.
   Distinguish new-node defaults in `web/flow/newNodes.ts` from what a run
@@ -66,6 +57,22 @@ List fields and custom settings in `configKeys`. Keep widget fallbacks in
   `loadNote` through the drop target, `withPathInput`, capability check and
   sandbox read. Declare configured path access with `capabilityFor`.
   Request the grant for a wired path at run time.
+
+## Declare repeated rows once
+
+- In `src/protocol/flowNodes.ts`, put the group where its first pin goes
+  in the definition's `inputs` or `outputs` and wrap it with `withSlots`.
+  Follow Join Text for widget inputs, Get Field for outputs and For Each
+  End for paired pins. The helper generates ports, widgets, config keys
+  and `slotGroups`. The card and proposal checker discover groups there.
+- Reuse a group kind from `src/protocol/flowSlots.ts`. Use its accessors
+  for ids and keys in the executor and controls. If a new kind needs its
+  own presentation, add it to the card's group rendering. Keep labels,
+  menus and layout on the card.
+- Use `activeSlots` when the run depends on which rows are present and
+  `graphSlots` when the edges are available. The list preserves explicit
+  empty rows and gaps. A value, exposure or wire can activate an unlisted
+  row. See [numbered slots](../../../docs/flow-nodes.md#numbered-slots).
 
 ## Verify the change
 
@@ -97,11 +104,11 @@ npm run test:unit -- \
   test/web/flow/appMode.test.ts
 ```
 
-- **Repeated rows** — In `test/server/checkProposal.test.ts`, check a
-  proposal with no slot list. Follow Join Text's example with a nonblank
-  value in `text_4`, a wire into `text_5` and a blank `text_3`. Expect
-  `textSlots` to contain exactly `[4, 5]`. A wired slot alone can hide a
-  missing registration.
+- **Repeated rows** — Exercise the same sparse node in the card,
+  executor and `test/server/checkProposal.test.ts`. Include a populated
+  slot without a wire or list entry, an empty gap, an exposed pin and a
+  wired pin. Cover both sides of paired pins. Check the group against the
+  registry assertions in `test/protocol/flowNodes.test.ts`.
 - **Wired paths** — `test/protocol/flowWiredPaths.test.ts` lists every
   `pathInput` in registry order. Update the expected pins when they change
   and cover an empty wire and a denied grant.

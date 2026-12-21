@@ -3,6 +3,19 @@ import type { ModelSettingValue } from "./api.ts";
 import { APPLET_NODE_TYPE, appletNodeConfig } from "./appletNode.ts";
 import { IMAGE_ASPECT_RATIOS } from "./aspectRatio.ts";
 import { columnIdOf } from "./columnId.ts";
+import {
+  type CollectSlots,
+  type FieldSlots,
+  forEachEndCollect,
+  type InputSlots,
+  type ReferenceSlots,
+  type SlotSpec,
+  slotKeys,
+  slotNumber,
+  slotNumbers,
+  type TextSlots,
+  type VariableSlots,
+} from "./flowSlots.ts";
 import { breaksZone, FOR_EACH_PAIR_KEY, flowZones } from "./flowZones.ts";
 import { canvasPinInputs, goneCanvasPinName, LOAD_CANVAS_NODE_TYPE } from "./loadCanvasNode.ts";
 import { classQueryPins, LOAD_CLASS_NODE_TYPE } from "./loadClassNode.ts";
@@ -179,11 +192,9 @@ export interface FlowNodeTypeDefinition {
   // The name a wire's missing pin goes by, where the config recorded one;
   // undefined shows the pin's id.
   missingPinLabel?: (config: Record<string, unknown>, portId: string) => string | undefined;
-  // Reference image pins among `inputs`, which an editor shows one at a
-  // time, as many as the picked model takes. A run reads every one wired.
-  referenceSlots?: SlotSpec;
-  // Reference clip pins, shown and read as the image ones are.
-  videoReferenceSlots?: SlotSpec;
+  // Every numbered pin is a real port. The group decides which rows
+  // appear together without renumbering any wires.
+  slotGroups?: readonly SlotSpec[];
   // Frame pins among `inputs`, by frame. An editor shows one while the picked
   // model takes that frame and the node hasn't removed it, which
   // `config.removedFrames` lists; a wired one always shows, and a run reads it.
@@ -355,44 +366,87 @@ function withPathInput(
   };
 }
 
-/** A type whose numbered ports an editor shows one at a time: Template
- * Variables' inputs, Get Field's outputs, Join Text's texts and the Generate
- * nodes' reference images. `slotsKey` lists the slots past the `floor` it
- * always shows (the first, unless it says; none at 0); `configKey`, where
- * there is one, is a slot's own value. */
-export interface SlotSpec {
-  slotsKey: string;
-  max: number;
-  floor?: number;
-  portId(slot: number): string;
-  configKey?(slot: number): string;
-}
-
-function slotKeys(spec: SlotSpec): string[] {
-  const { configKey } = spec;
-  return configKey ? Array.from({ length: spec.max }, (_, index) => configKey(index + 1)) : [];
-}
-
-/** The slots an editor shows, in order: the floor's, those `slotsKey` lists,
- * and every one `wired` says has a wire, so no wire ends at a hidden pin. The
- * list is of slot numbers, not a count: removing a middle slot leaves a gap
- * rather than renumbering the slots after it, which would rewrite their
- * wires and values. Join Text joins only these. */
-export function revealedSlots(
-  spec: SlotSpec,
-  config: Record<string, unknown>,
-  wired: (port: string) => boolean,
-): number[] {
-  const floor = spec.floor ?? 1;
-  const raw = config[spec.slotsKey];
-  const listed = Array.isArray(raw)
-    ? raw.filter((slot): slot is number => Number.isInteger(slot) && slot > floor && slot <= spec.max)
-    : [];
-  const slots = new Set([...Array.from({ length: floor }, (_, index) => index + 1), ...listed]);
-  for (let slot = 1; slot <= spec.max; slot++) {
-    if (wired(spec.portId(slot))) slots.add(slot);
+function slotInput(spec: InputSlots, slot: number): FlowPort {
+  const id = spec.portId(slot);
+  switch (spec.kind) {
+    case "variable":
+      return textPort(id, "The value for each {{name}} placeholder of this row's name.");
+    case "text":
+    case "collect":
+      return textPort(id);
+    case "image":
+    case "video":
+      return {
+        ...builtInPort(
+          id,
+          spec.kind,
+          `The prompt can name it as @${id}, counted after any ${spec.kind}s the prompt brings.`,
+        ),
+        required: false,
+      };
   }
-  return [...slots].sort((a, b) => a - b);
+}
+
+function collectOutputs(spec: CollectSlots, config: Record<string, unknown>): FlowPort[] {
+  return slotNumbers(spec).map((slot) => {
+    const id = spec.outputId(slot);
+    const description = `Every finished item's ${spec.portId(slot)},`;
+    switch (forEachEndCollect(spec, config, slot)) {
+      case "join":
+        return textPort(id, `${description} end to end.`);
+      case "sum":
+        return numberPort(id, `${description} added up.`);
+      default:
+        return objectPort(id, `${description} in item order.`);
+    }
+  });
+}
+
+// Expand groups in place to keep port order. Text fallbacks belong to
+// widgets and must stay out of the separate list of custom config keys.
+function withSlots({
+  inputs,
+  outputs,
+  configKeys,
+  inputWidgets,
+  ...definition
+}: Omit<FlowNodeTypeDefinition, "inputs" | "outputs" | "slotGroups" | "portsFrom"> & {
+  inputs: (FlowPort | InputSlots)[];
+  outputs: (FlowPort | FieldSlots)[];
+}): FlowNodeTypeDefinition {
+  const slotGroups: SlotSpec[] = [];
+  const widgets: FlowNodeInputWidget[] = [];
+  const expandedInputs = inputs.flatMap((entry) => {
+    if ("id" in entry) return [entry];
+    slotGroups.push(entry);
+    return slotNumbers(entry).map((slot) => {
+      const port = slotInput(entry, slot);
+      if (entry.kind === "text") widgets.push({ portId: port.id, type: "text" });
+      return port;
+    });
+  });
+  const expandedOutputs = outputs.flatMap((entry) => {
+    if ("id" in entry) return [entry];
+    slotGroups.push(entry);
+    return slotNumbers(entry).map((slot) => textPort(entry.portId(slot)));
+  });
+  const keys = slotGroups.flatMap((group) => [
+    group.slotsKey,
+    ...slotNumbers(group).flatMap((slot) => (group.kind === "text" ? [] : slotKeys(group, slot))),
+  ]);
+  const paired = slotGroups.filter((group) => group.kind === "collect");
+  const portsFrom = (config: Record<string, unknown>) => ({
+    inputs: expandedInputs,
+    outputs: [...expandedOutputs, ...paired.flatMap((group) => collectOutputs(group, config))],
+  });
+  return {
+    ...definition,
+    ...portsFrom({}),
+    ...(paired.length ? { portsFrom } : {}),
+    slotGroups,
+    configKeys: [...configKeys, ...keys],
+    ...(widgets.length || inputWidgets ? { inputWidgets: [...widgets, ...(inputWidgets ?? [])] } : {}),
+  };
 }
 
 // The frames a video model may take, first and last, by the words the
@@ -406,22 +460,13 @@ export type FrameKind = (typeof FRAME_KINDS)[number];
 // counted after the images a prompt brings.
 export const IMAGE_REFERENCES_MAX = 30;
 
-export const IMAGE_REFERENCE_SLOTS: SlotSpec = {
+export const IMAGE_REFERENCE_SLOTS: ReferenceSlots = {
+  kind: "image",
   slotsKey: "imageSlots",
   max: IMAGE_REFERENCES_MAX,
   floor: 0,
   portId: (slot) => `image_${slot}`,
 };
-
-function imageReferencePorts(): FlowPort[] {
-  return Array.from({ length: IMAGE_REFERENCES_MAX }, (_, index) => {
-    const id = IMAGE_REFERENCE_SLOTS.portId(index + 1);
-    return {
-      ...imagePort(id, `The prompt can name it as @${id}, counted after any images the prompt brings.`),
-      required: false,
-    };
-  });
-}
 
 // Generate Video's reference clips, as its reference images are: up to the
 // most any model takes in the model support file, one "+" at a time and none
@@ -429,22 +474,13 @@ function imageReferencePorts(): FlowPort[] {
 export const VIDEO_REFERENCES_MAX = 10;
 export const AUDIO_REFERENCES_MAX = 10;
 
-export const VIDEO_REFERENCE_SLOTS: SlotSpec = {
+export const VIDEO_REFERENCE_SLOTS: ReferenceSlots = {
+  kind: "video",
   slotsKey: "videoSlots",
   max: VIDEO_REFERENCES_MAX,
   floor: 0,
   portId: (slot) => `video_${slot}`,
 };
-
-function videoReferencePorts(): FlowPort[] {
-  return Array.from({ length: VIDEO_REFERENCES_MAX }, (_, index) => {
-    const id = VIDEO_REFERENCE_SLOTS.portId(index + 1);
-    return {
-      ...videoPort(id, `The prompt can name it as @${id}, counted after any videos the prompt brings.`),
-      required: false,
-    };
-  });
-}
 
 // Shared by loadRow and loadRandomRow, so a graph can swap one for the other.
 const ROW_OUTPUTS: FlowPort[] = [
@@ -1107,6 +1143,16 @@ const CONTEXT_PORT = "context";
 /** The config key of a Generate node's effort, set from its model menu. */
 export const EFFORT_KEY = "effort";
 
+const generationInputs = [
+  promptPort("prompt", "It can name an image as @image_1."),
+  {
+    ...textPort(CONTEXT_PORT, "A path, such as a Button's: the files around it go with the prompt."),
+    required: false,
+  },
+  IMAGE_REFERENCE_SLOTS,
+  textPort("model"),
+];
+
 /** Calls the model through the host's generation call
  * (docs/flow-nodes.md's "generateText" section). Each image port's id
  * (`image_1`…), counted after the images a prompt brings, is also the
@@ -1115,7 +1161,7 @@ export const EFFORT_KEY = "effort";
  *
  * Renaming a port id orphans every saved edge naming it; the run fails such
  * a node rather than dropping the wire unseen. */
-const generateText: FlowNodeTypeDefinition = {
+const generateText = withSlots({
   type: "generateText",
   label: "Generate Text (AI)",
   description: "A model's reply to a prompt.",
@@ -1123,27 +1169,18 @@ const generateText: FlowNodeTypeDefinition = {
   keywords: ["ai", "llm", "model", "claude"],
   version: "1.0",
   reuse: "remembered",
-  inputs: [
-    promptPort("prompt", "It can name an image as @image_1."),
-    {
-      ...textPort(CONTEXT_PORT, "A path, such as a Button's: the files around it go with the prompt."),
-      required: false,
-    },
-    ...imageReferencePorts(),
-    textPort("model"),
-  ],
+  inputs: generationInputs,
   outputs: [
     promptPort("prompt", "The reply, and every image the node was given."),
     textPort("text"),
     detailsPort(TEXT_DETAILS),
   ],
-  referenceSlots: IMAGE_REFERENCE_SLOTS,
   configFields: [],
-  configKeys: [IMAGE_REFERENCE_SLOTS.slotsKey, EFFORT_KEY],
+  configKeys: [EFFORT_KEY],
   inputWidgets: [{ portId: "model", type: "textModel" }],
   capabilityFor: () => ({ type: "generateText" }),
   contextPort: CONTEXT_PORT,
-};
+});
 
 /** The seed Generate Image's take N sends: its `seed` plus N - 1, so each
  * take differs on a model that follows a seed. A blank seed sends none and
@@ -1176,7 +1213,7 @@ function randomSeed(): string {
  * run asks for the next take. A random id there would pay on every
  * Generate. */
 const generateImage = withPathInput(
-  {
+  withSlots({
     type: "generateImage",
     label: "Generate Image (AI)",
     description: "An image from an image model, saved into a folder.",
@@ -1186,7 +1223,7 @@ const generateImage = withPathInput(
     reuse: "found",
     inputs: [
       promptPort("prompt", "It can name a reference as @image_1."),
-      ...imageReferencePorts(),
+      IMAGE_REFERENCE_SLOTS,
       textPort("model"),
       textPort("aspect_ratio"),
       textPort("resolution", "A size the model lists, such as 2k. Blank for its own."),
@@ -1199,7 +1236,6 @@ const generateImage = withPathInput(
       detailsPort(IMAGE_DETAILS),
       RESULTS_FOLDER_OUTPUT,
     ],
-    referenceSlots: IMAGE_REFERENCE_SLOTS,
     configFields: [
       {
         key: "seed",
@@ -1209,7 +1245,7 @@ const generateImage = withPathInput(
           "A number the model draws from for take 1, one more for each later take. Blank lets the model pick.",
       },
     ],
-    configKeys: ["outputFolderPath", "seed", IMAGE_REFERENCE_SLOTS.slotsKey],
+    configKeys: ["outputFolderPath", "seed"],
     inputWidgets: [
       { portId: "model", type: "imageModel" },
       { portId: "aspect_ratio", type: "select", options: IMAGE_ASPECT_RATIOS, defaultValue: "1:1" },
@@ -1222,7 +1258,7 @@ const generateImage = withPathInput(
       const path = configString(config, "outputFolderPath");
       return path ? { type: "generateImage", path } : undefined;
     },
-  },
+  }),
   "outputFolderPath",
   "generateImage",
   RESULTS_FOLDER,
@@ -1244,7 +1280,7 @@ const VIDEO_DURATIONS = ["3", "4", "5", "6", "8", "10", "12", "15", "20", "25", 
  * section). The clip leaves by its `path`. No video model takes a seed, so
  * the take never reaches the model and only names each result. */
 const generateVideo = withPathInput(
-  {
+  withSlots({
     type: "generateVideo",
     label: "Generate Video (AI)",
     description: "A clip from a video model, saved into a folder.",
@@ -1256,8 +1292,8 @@ const generateVideo = withPathInput(
       promptPort("prompt", "It can name a reference as @image_1, @video_1 or @audio_1."),
       { ...imagePort("start_frame"), required: false },
       { ...imagePort("end_frame"), required: false },
-      ...imageReferencePorts(),
-      ...videoReferencePorts(),
+      IMAGE_REFERENCE_SLOTS,
+      VIDEO_REFERENCE_SLOTS,
       textPort("model"),
       textPort("aspect_ratio"),
       textPort("resolution", "The clip's short side."),
@@ -1270,17 +1306,9 @@ const generateVideo = withPathInput(
       detailsPort(VIDEO_DETAILS),
       RESULTS_FOLDER_OUTPUT,
     ],
-    referenceSlots: IMAGE_REFERENCE_SLOTS,
-    videoReferenceSlots: VIDEO_REFERENCE_SLOTS,
     framePorts: { start: "start_frame", end: "end_frame" },
     configFields: [],
-    configKeys: [
-      "outputFolderPath",
-      IMAGE_REFERENCE_SLOTS.slotsKey,
-      VIDEO_REFERENCE_SLOTS.slotsKey,
-      "removedFrames",
-      "modelSettings",
-    ],
+    configKeys: ["outputFolderPath", "removedFrames", "modelSettings"],
     inputWidgets: [
       { portId: "model", type: "videoModel" },
       { portId: "aspect_ratio", type: "select", options: VIDEO_ASPECT_RATIOS, defaultValue: "1:1" },
@@ -1295,7 +1323,7 @@ const generateVideo = withPathInput(
       const path = configString(config, "outputFolderPath");
       return path ? { type: "generateVideo", path } : undefined;
     },
-  },
+  }),
   "outputFolderPath",
   "generateVideo",
   RESULTS_FOLDER,
@@ -1562,24 +1590,14 @@ const showObject: FlowNodeTypeDefinition = {
   configKeys: [],
 };
 
-// Get Field's slot ceiling, declared as real ports the way Template
-// Variables' are; the editor reveals them one "+" at a time.
-export const GET_FIELD_MAX = 10;
-
-export const GET_FIELD_SLOTS: SlotSpec = {
+export const GET_FIELD_SLOTS: FieldSlots = {
+  kind: "field",
   slotsKey: "fieldSlots",
-  max: GET_FIELD_MAX,
+  max: 10,
+  floor: 1,
   portId: (slot) => `field_${slot}`,
   configKey: (slot) => `field${slot}Key`,
 };
-
-function getFieldPorts(): FlowPort[] {
-  const ports: FlowPort[] = [];
-  for (let i = 1; i <= GET_FIELD_MAX; i++) {
-    ports.push(textPort(GET_FIELD_SLOTS.portId(i)));
-  }
-  return ports;
-}
 
 /** Reads top-level fields of an object as text, one per slot — a Load Row's
  * columns by label, a Load Note's properties by key. Slot N's key lives in
@@ -1588,7 +1606,7 @@ function getFieldPorts(): FlowPort[] {
  *
  * A missing field fails the node instead of reading as `""`, or a renamed key
  * would feed a blank on unnoticed. */
-const getField: FlowNodeTypeDefinition = {
+const getField = withSlots({
   type: "getField",
   label: "Get Field",
   description: "An object's top-level fields, as text.",
@@ -1596,10 +1614,10 @@ const getField: FlowNodeTypeDefinition = {
   keywords: ["key", "column", "property", "value", "extract", "pick", "row", "record", "fields", "object"],
   version: "1.0",
   inputs: [objectPort("object", "A record, such as Load Row's row or Load Note's properties.")],
-  outputs: getFieldPorts(),
+  outputs: [GET_FIELD_SLOTS],
   configFields: [],
-  configKeys: [...slotKeys(GET_FIELD_SLOTS), GET_FIELD_SLOTS.slotsKey],
-};
+  configKeys: [],
+});
 
 /** Runs the nodes between it and its End once per item of `list`
  * (docs/protocol.md, For Each zones). A run does the looping, handing the
@@ -1617,115 +1635,68 @@ const forEach: FlowNodeTypeDefinition = {
   configKeys: [],
 };
 
-export const FOR_EACH_END_MAX = 10;
-
-export const FOR_EACH_END_SLOTS: SlotSpec = {
+export const FOR_EACH_END_SLOTS: CollectSlots = {
+  kind: "collect",
   slotsKey: "valueSlots",
-  max: FOR_EACH_END_MAX,
+  max: 10,
+  floor: 1,
   portId: (slot) => `value_${slot}`,
   configKey: (slot) => `value${slot}Name`,
+  outputId: (slot) => `list_${slot}`,
+  collectKey: (slot) => `value${slot}Collect`,
 };
-
-/** Slot N's list as For Each End hands it on. */
-export function forEachEndListPort(slot: number): string {
-  return `list_${slot}`;
-}
-
-/** How For Each End hands slot N on: the finished items' texts as a list,
- * end to end as one text, or added up as a number. */
-export type ForEachEndCollect = "list" | "join" | "sum";
-
-export function forEachEndCollectKey(slot: number): string {
-  return `value${slot}Collect`;
-}
-
-/** Slot N's way, as `config.value{N}Collect` keeps it; anything else, a
- * blank included, is a list. */
-export function forEachEndCollect(config: Record<string, unknown>, slot: number): ForEachEndCollect {
-  const value = config[forEachEndCollectKey(slot)];
-  return value === "join" || value === "sum" ? value : "list";
-}
-
-function forEachEndPorts(config: Record<string, unknown> = {}): { inputs: FlowPort[]; outputs: FlowPort[] } {
-  const inputs: FlowPort[] = [];
-  const outputs: FlowPort[] = [];
-  for (let slot = 1; slot <= FOR_EACH_END_MAX; slot++) {
-    inputs.push(textPort(FOR_EACH_END_SLOTS.portId(slot)));
-    const id = forEachEndListPort(slot);
-    const collect = forEachEndCollect(config, slot);
-    if (collect === "join") outputs.push(textPort(id, `Every finished item's value_${slot}, end to end.`));
-    else if (collect === "sum") outputs.push(numberPort(id, `Every finished item's value_${slot}, added up.`));
-    else outputs.push(objectPort(id, `Every finished item's value_${slot}, in item order.`));
-  }
-  return { inputs, outputs };
-}
 
 /** Closes a For Each's zone: what each item gave on a slot, collected in
  * item order into that slot's list, or joined or summed as
  * `config.value{N}Collect` says. `config.forEach` names its For Each, and
  * `config.value{N}Name` labels slot N's pins, as Template Variables' names
  * do. A failed item gives nothing to any list, so the lists stay aligned. */
-const forEachEnd: FlowNodeTypeDefinition = {
+const forEachEnd = withSlots({
   type: "forEachEnd",
   label: "For Each End",
   description: "What each item of a For Each gave, collected into lists.",
   category: "Data",
   keywords: ["loop", "each", "collect", "gather", "list", "zone", "join", "sum", "total"],
   version: "1.0",
-  ...forEachEndPorts(),
-  portsFrom: forEachEndPorts,
+  inputs: [FOR_EACH_END_SLOTS],
+  outputs: [],
   configFields: [],
-  configKeys: [
-    FOR_EACH_PAIR_KEY,
-    ...slotKeys(FOR_EACH_END_SLOTS),
-    ...Array.from({ length: FOR_EACH_END_MAX }, (_, i) => forEachEndCollectKey(i + 1)),
-    FOR_EACH_END_SLOTS.slotsKey,
-  ],
-};
+  configKeys: [FOR_EACH_PAIR_KEY],
+});
 
-// Join Text's texts, the first two always shown and the rest one "+" at a
-// time. A slot's own value is its typed text, kept under its port id as
-// every widget input's is.
-export const JOIN_TEXT_MAX = 10;
-
-export const JOIN_TEXT_SLOTS: SlotSpec = {
+export const JOIN_TEXT_SLOTS: TextSlots = {
+  kind: "text",
   slotsKey: "textSlots",
-  max: JOIN_TEXT_MAX,
+  max: 10,
   floor: 2,
   portId: (slot) => `text_${slot}`,
-  configKey: (slot) => `text_${slot}`,
 };
-
-const joinTextPortIds = Array.from({ length: JOIN_TEXT_MAX }, (_, index) => JOIN_TEXT_SLOTS.portId(index + 1));
 
 /** Joins the texts an editor shows with `separator`, or a wired `list` in
  * their place. A typed text joins only when it isn't empty; a text that
  * comes down a wire joins even when empty, as an empty item of the list
  * does. Every text port is a widget input, so the node works typed-in or
  * wired. */
-const joinText: FlowNodeTypeDefinition = {
+const joinText = withSlots({
   type: "joinText",
   label: "Join Text",
   description: "Texts, joined by a separator.",
   category: "Text",
   keywords: ["concat", "combine", "merge", "list"],
-  version: "1.0",
+  version: "1.1",
   inputs: [
     {
       ...objectPort("list", "A list of texts, such as For Each End's, joined in place of the others."),
       required: false,
     },
-    ...joinTextPortIds.map((id) => textPort(id)),
+    JOIN_TEXT_SLOTS,
     textPort("separator", "Goes between each two texts. An empty box adds none; an empty wired text does."),
   ],
   outputs: [textPort("text")],
   configFields: [],
-  configKeys: [JOIN_TEXT_SLOTS.slotsKey],
-  inputWidgets: [
-    ...joinTextPortIds.map((portId): FlowNodeInputWidget => ({ portId, type: "text" })),
-    { portId: "separator", type: "text" },
-  ],
-};
+  configKeys: [],
+  inputWidgets: [{ portId: "separator", type: "text" }],
+});
 
 /** `path` read from the folder of the document `base` names, this Flow when
  * blank: from the root, so what a wire carries names one entry wherever it
@@ -1774,28 +1745,14 @@ const parentFolder: FlowNodeTypeDefinition = {
   configKeys: [],
 };
 
-// Template Variables' slot ceiling: real ports declared once on the type,
-// since the graph model has no per-instance ports. The editor reveals them
-// one "+" at a time and can walk them back; an unrevealed slot just sits
-// unconnected and unnamed.
-export const TEMPLATE_VARIABLES_MAX = 10;
-
-export const TEMPLATE_VARIABLE_SLOTS: SlotSpec = {
+export const TEMPLATE_VARIABLE_SLOTS: VariableSlots = {
+  kind: "variable",
   slotsKey: "varSlots",
-  max: TEMPLATE_VARIABLES_MAX,
+  max: 10,
+  floor: 1,
   portId: (slot) => `var_${slot}`,
   configKey: (slot) => `var${slot}Name`,
 };
-
-function templateVariablePorts(): FlowPort[] {
-  const ports: FlowPort[] = [];
-  for (let i = 1; i <= TEMPLATE_VARIABLES_MAX; i++) {
-    ports.push(
-      textPort(TEMPLATE_VARIABLE_SLOTS.portId(i), "The value for each {{name}} placeholder of this row's name."),
-    );
-  }
-  return ports;
-}
 
 /** Splices slot values, else a wired record's fields, into `source`'s
  * `{{name}}` placeholders — rules in docs/flow-nodes.md's
@@ -1806,7 +1763,7 @@ function templateVariablePorts(): FlowPort[] {
  * value, so it renders unboxed, in place of the port's own `label`. Names are
  * held to `\w` while typing, the placeholder pattern's name class
  * (datePlaceholders.ts): a wider name would match no placeholder. */
-const templateVariables: FlowNodeTypeDefinition = {
+const templateVariables = withSlots({
   type: "templateVariables",
   label: "Template Variables",
   description: "A text with its {{name}} placeholders filled in.",
@@ -1822,12 +1779,12 @@ const templateVariables: FlowNodeTypeDefinition = {
       ),
       required: false,
     },
-    ...templateVariablePorts(),
+    TEMPLATE_VARIABLE_SLOTS,
   ],
   outputs: [textPort("text")],
   configFields: [],
-  configKeys: [...slotKeys(TEMPLATE_VARIABLE_SLOTS), TEMPLATE_VARIABLE_SLOTS.slotsKey],
-};
+  configKeys: [],
+});
 
 /** The document the flow was run from, as it stood when the run began: the
  * same four outputs `loadNote` gives, plus its address and what was
@@ -1968,7 +1925,7 @@ export const GENERATE_OPTIONS_MAX = 20;
 /** `generateText`'s list form: the host's options call, which asks the
  * model for a JSON array and parses it, so `options` is a list of text,
  * never free text split apart. `count` is how many to ask for. */
-const generateOptions: FlowNodeTypeDefinition = {
+const generateOptions = withSlots({
   type: "generateOptions",
   label: "Generate Options (AI)",
   description: "A list of alternatives from a model.",
@@ -1976,9 +1933,8 @@ const generateOptions: FlowNodeTypeDefinition = {
   keywords: ["ai", "llm", "model", "claude", "alternatives", "list", "choices", "variations"],
   version: "1.0",
   reuse: "remembered",
-  inputs: generateText.inputs,
+  inputs: generationInputs,
   outputs: [objectPort("options"), detailsPort(TEXT_DETAILS)],
-  referenceSlots: IMAGE_REFERENCE_SLOTS,
   configFields: [
     {
       key: "count",
@@ -1987,11 +1943,11 @@ const generateOptions: FlowNodeTypeDefinition = {
       description: `How many to ask for: ${GENERATE_OPTIONS_DEFAULT} by default, at most ${GENERATE_OPTIONS_MAX}.`,
     },
   ],
-  configKeys: ["count", IMAGE_REFERENCE_SLOTS.slotsKey, EFFORT_KEY],
+  configKeys: ["count", EFFORT_KEY],
   inputWidgets: [{ portId: "model", type: "textModel" }],
   capabilityFor: () => ({ type: "generateText" }),
   contextPort: CONTEXT_PORT,
-};
+});
 
 // The most objects Generate Objects asks for. Its count field's description
 // is written from it, so it can't promise another number.
@@ -2000,7 +1956,7 @@ export const GENERATE_OBJECTS_MAX = 100;
 /** `generateOptions` with records in place of candidates: the host's objects
  * call, which parses the model's JSON array of objects, each field a text, a
  * number, a boolean or null. A blank `count` leaves how many to the prompt. */
-const generateObjects: FlowNodeTypeDefinition = {
+const generateObjects = withSlots({
   type: "generateObjects",
   label: "Generate Objects (AI)",
   description: "A list of objects from a model.",
@@ -2008,9 +1964,8 @@ const generateObjects: FlowNodeTypeDefinition = {
   keywords: ["ai", "llm", "model", "records", "rows", "fields", "json", "structured", "list"],
   version: "1.0",
   reuse: "remembered",
-  inputs: generateText.inputs,
+  inputs: generationInputs,
   outputs: [objectPort("objects"), detailsPort(TEXT_DETAILS)],
-  referenceSlots: IMAGE_REFERENCE_SLOTS,
   configFields: [
     {
       key: "count",
@@ -2019,11 +1974,11 @@ const generateObjects: FlowNodeTypeDefinition = {
       description: `How many to ask for: blank for as many as the prompt asks, at most ${GENERATE_OBJECTS_MAX}.`,
     },
   ],
-  configKeys: ["count", IMAGE_REFERENCE_SLOTS.slotsKey, EFFORT_KEY],
+  configKeys: ["count", EFFORT_KEY],
   inputWidgets: [{ portId: "model", type: "textModel" }],
   capabilityFor: () => ({ type: "generateText" }),
   contextPort: CONTEXT_PORT,
-};
+});
 
 const REGISTERED = {
   loadRow,
@@ -2342,6 +2297,17 @@ function withoutReplacedPath(
   return { ...node, config };
 }
 
+function fieldKey(node: FlowNodeInstance, portId: string, definitions: FlowNodeDefinitions): string {
+  if (node.type !== "getField") return "";
+  const groups = definitionOf(node.type, definitions)?.slotGroups ?? [];
+  for (const spec of groups) {
+    if (spec.kind !== "field") continue;
+    const slot = slotNumber(spec, portId);
+    if (slot !== undefined) return configString(node.config, spec.configKey(slot));
+  }
+  return "";
+}
+
 interface ColumnUse {
   nodeId: string;
   access: WiredAccess;
@@ -2375,8 +2341,7 @@ function columnUses(graph: FlowGraph, definitions: FlowNodeDefinitions): ColumnU
       const spec = definitionOf(target.type, definitions)?.pathInput;
       if (!spec || !isWiredAccess(spec.access) || spec.configKey === "folderPath" || edge.targetPort !== spec.portId)
         continue;
-      const slot = Number(/^field_(\d+)$/.exec(edge.sourcePort)?.[1]);
-      const column = slot ? configString(getter.config, `field${slot}Key`) : "";
+      const column = fieldKey(getter, edge.sourcePort, definitions);
       if (!column || columnIdOf(column) !== column) continue;
       uses.push({ nodeId: target.id, access: spec.access, column, ...(table ? { table } : {}) });
     }
@@ -2453,9 +2418,9 @@ export function pathClasses(
     const source = edge && nodesById.get(edge.source);
     if (!edge || !source) continue;
     let path = classOf(source.id, "path", edge.sourcePort);
-    const slot = Number(/^field_(\d+)$/.exec(edge.sourcePort)?.[1]);
-    const object = source.type === "getField" && slot ? into(source.id, "object") : undefined;
-    if (object && configString(source.config, `field${slot}Key`) === "file.path") {
+    const object =
+      fieldKey(source, edge.sourcePort, definitions) === "file.path" ? into(source.id, "object") : undefined;
+    if (object) {
       path = classOf(object.source, "row", object.sourcePort);
       const zone = object.sourcePort === "item" ? zones.get(object.source) : undefined;
       const list = zone && into(zone.forEach, "list");
