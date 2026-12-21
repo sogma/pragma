@@ -546,7 +546,7 @@ export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
 
   app.get("/api/chats/open", async (c) => {
     const id = c.req.query("id");
-    const chat = isChatId(id) ? await openChat(spaceRoot, id) : undefined;
+    const chat = isChatId(id) ? await openChat(spaceRoot, id, editorSandbox) : undefined;
     return chat ? c.json<ChatLogResponse>(chat) : c.text("No such chat", 404);
   });
 

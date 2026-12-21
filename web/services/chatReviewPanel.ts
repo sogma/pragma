@@ -180,7 +180,7 @@ export function createChatReviewPanel({
     bar.append(el("span", "caption", "Entire thread"), discard, keep);
     body.append(notice, bar);
     let busy = false;
-    const working = () => list.get().working?.chat === id || !!turns?.get(id);
+    const working = () => list.get().working?.chat === id || !!turns?.busy(id);
     const sync = () => {
       discard.disabled = busy || working();
       keep.disabled = discard.disabled || jobs > 0;

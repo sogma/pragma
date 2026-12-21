@@ -195,8 +195,7 @@ interface Thread {
   readonly chat: string;
   agent?: ChatSummary["agent"];
   bound: boolean;
-  // The other window's completed turn whose log this thread is reading.
-  catchingUp?: string;
+  catchingUp?: symbol;
   // Kept whole while another chat shows, so its cards' buttons still work.
   readonly transcript: HTMLDivElement;
   scrollTop: number;
@@ -471,10 +470,10 @@ export function wireChat(deps: ChatDeps): Chat {
   form.before(progress);
   let previousTurns: ReadonlyMap<string, ChatTurnProgress> = new Map();
   deps.turns?.subscribe((turns) => {
-    for (const [id, previous] of previousTurns) {
+    for (const id of previousTurns.keys()) {
       if (turns.has(id) || waiting?.thread.chat === id) continue;
       const thread = opened.get(id);
-      if (thread?.agent) void catchUp(thread, previous.turn);
+      if (thread?.agent) void catchUp(thread);
     }
     previousTurns = turns;
     syncTyping();
@@ -496,27 +495,59 @@ export function wireChat(deps: ChatDeps): Chat {
     return thread;
   }
 
+  function observeOwner(thread: Thread, log: ChatLogResponse) {
+    if (!thread.agent) return;
+    const count = log.entries.length;
+    const recheck = () => {
+      if (!thread.catchingUp && opened.get(thread.chat) === thread && waiting?.thread !== thread)
+        void catchUp(thread, { observedCount: count });
+    };
+    deps.turns?.observe(thread.chat, log.agentBusy ? recheck : undefined);
+  }
+
   // The other window owns the request. Refresh only the persisted messages,
   // leaving this window's draft, focus and thread selection in place.
-  async function catchUp(thread: Thread, turn: string) {
-    thread.catchingUp = turn;
+  async function catchUp(
+    thread: Thread,
+    { observedCount, conflict }: { observedCount?: number; conflict?: boolean } = {},
+  ) {
+    const ticket = Symbol();
+    thread.catchingUp = ticket;
     const current = () =>
-      thread.catchingUp === turn && !deps.turns?.get(thread.chat) && opened.get(thread.chat) === thread;
-    const log = await fetchChat(thread.chat).catch(() => undefined);
+      thread.catchingUp === ticket && !deps.turns?.get(thread.chat) && opened.get(thread.chat) === thread;
+    let log: ChatLogResponse | undefined;
+    try {
+      log = await fetchChat(thread.chat);
+    } catch (error) {
+      // A missed poll must not strand a busy thread behind a Retry button.
+      if (!current()) return;
+      if (deps.turns?.busy(thread.chat) && (!(error instanceof ApiError) || error.status >= 500)) {
+        thread.catchingUp = undefined;
+        return;
+      }
+    }
     if (!current()) return;
+    // A different thread can be using the same login. Keep that error
+    // visible unless the host confirms this thread has an owner.
+    if (conflict && !log?.agentBusy) {
+      thread.catchingUp = undefined;
+      return;
+    }
     if (!log || log.chat.id !== thread.chat || log.chat.agent !== thread.agent) {
       const error = createInlineError({ message: `Couldn’t load the latest reply from ${agentName(thread.agent)}.` });
       const retry = el("button", "btn", "Retry");
       retry.type = "button";
       retry.addEventListener("click", () => {
         error.remove();
-        if (current()) void catchUp(thread, turn);
+        if (current()) void catchUp(thread);
       });
       error.append(retry);
       append(thread, error);
       return;
     }
     thread.catchingUp = undefined;
+    if (log.agentBusy && log.entries.length === observedCount) return;
+    observeOwner(thread, log);
     const atEnd = messages.scrollHeight - messages.clientHeight - messages.scrollTop <= 1;
     thread.transcript.replaceChildren(...log.entries.flatMap((entry) => entryElements(log.chat, entry)));
     if (thread !== showing) knownChats.markUnread(thread.chat);
@@ -587,12 +618,13 @@ export function wireChat(deps: ChatDeps): Chat {
   }
 
   // A kept chat drawn again: each card in its last words, with no buttons.
-  function restored({ chat, entries }: ChatLogResponse): Thread {
+  function restored(log: ChatLogResponse): Thread {
+    const { chat, entries } = log;
     const transcript = document.createElement("div");
     transcript.className = "chat-thread";
     transcript.append(...entries.flatMap((entry) => entryElements(chat, entry)));
     // Past the end, which the browser takes as the end.
-    return {
+    const thread: Thread = {
       scope: chat.scope,
       chat: chat.id,
       agent: chat.agent,
@@ -605,12 +637,21 @@ export function wireChat(deps: ChatDeps): Chat {
       changeSets: [],
       allowed: chat.allowed ?? [],
     };
+    observeOwner(thread, log);
+    return thread;
   }
 
   function entryElements(chat: ChatSummary, entry: ChatEntry): HTMLElement[] {
     switch (entry.kind) {
-      case "asked":
-        return [userMessage(chat.id, entry.text, entry.attached ?? [])];
+      case "asked": {
+        const question = userMessage(chat.id, entry.text, entry.attached ?? []);
+        return entry.interrupted
+          ? [
+              question,
+              noteCard(["This turn was interrupted. Review any pending changes before sending another prompt."]),
+            ]
+          : [question];
+      }
       case "answered":
         return answerElements(entry);
       case "failed":
@@ -629,6 +670,7 @@ export function wireChat(deps: ChatDeps): Chat {
       open.scope = chat.scope;
       open.held = true;
       show(open);
+      if (open.agent && !open.catchingUp && !threadBusy() && waiting?.thread !== open) void catchUp(open);
       return follow();
     }
     try {
@@ -769,6 +811,7 @@ export function wireChat(deps: ChatDeps): Chat {
     }
     for (const set of opened.get(chat.id)?.changeSets ?? []) set.close();
     opened.delete(chat.id);
+    deps.turns?.observe(chat.id);
     if (threads.get(chat.scope)?.chat === chat.id) {
       const fresh = newThread(chat.scope);
       if (showing.chat === chat.id) show(fresh);
@@ -821,17 +864,22 @@ export function wireChat(deps: ChatDeps): Chat {
     },
   ]);
 
-  function currentTurn() {
-    return showing.agent ? deps.turns?.get(showing.chat) : undefined;
+  function threadBusy() {
+    return showing.agent && deps.turns?.busy(showing.chat);
   }
 
   function syncTyping(): void {
     const stopped = waiting?.thread === showing && waiting.controller?.signal.aborted;
-    const turn = stopped ? undefined : currentTurn();
-    const text = turn ? describeTurn(turn, agentName(showing.agent)) : "";
+    const busy = !stopped && threadBusy();
+    const turn = busy && deps.turns?.get(showing.chat);
+    const text = turn
+      ? describeTurn(turn, agentName(showing.agent))
+      : busy
+        ? "This thread is busy in another window."
+        : "";
     if (progress.textContent !== text) progress.textContent = text;
-    progress.hidden = !turn;
-    typing.hidden = waiting?.thread !== showing || !!turn || !!stopped;
+    progress.hidden = !busy;
+    typing.hidden = waiting?.thread !== showing || !!busy || !!stopped;
     syncSendButton();
   }
 
@@ -1208,10 +1256,11 @@ export function wireChat(deps: ChatDeps): Chat {
   async function send(): Promise<void> {
     const draft = input.value;
     const text = draft.trim();
-    if (!text || input.disabled || form.hidden || currentTurn()) return;
+    if (!text || input.disabled || form.hidden || threadBusy()) return;
 
     suggestion.dismiss();
     const thread = showing;
+    const wasBound = thread.bound;
     if (thread.agent && !offeredAgents(thread)) return;
     const turn = thread.agent
       ? { agent: thread.agent, controller: new AbortController(), mode: deps.chatPick.mode() }
@@ -1299,6 +1348,7 @@ export function wireChat(deps: ChatDeps): Chat {
       if (busyElsewhere && showing === thread && !input.value) {
         question.remove();
         input.value = draft;
+        if (wasBound && !threadBusy()) void catchUp(thread, { conflict: true });
       }
       if (turn.controller?.signal.aborted) {
         append(thread, noteCard([`${agentName(turn.agent)} stopped.`]));
@@ -1329,7 +1379,7 @@ export function wireChat(deps: ChatDeps): Chat {
     const stop = waiting?.thread === showing ? waiting.controller : undefined;
     sendButton.classList.toggle("chat-stop", !!stop);
     sendButton.setAttribute("aria-label", stop ? `Stop ${agentName(showing.agent)}` : "Send");
-    sendButton.disabled = stop ? stop.signal.aborted : input.disabled || !!currentTurn() || input.value.trim() === "";
+    sendButton.disabled = stop ? stop.signal.aborted : input.disabled || !!threadBusy() || input.value.trim() === "";
   }
 
   sendButton.addEventListener("click", (event) => {

@@ -472,6 +472,178 @@ describe("a thread's agent", () => {
   });
 });
 
+describe("reopening an agent thread", () => {
+  it("marks the interrupted question once, in place, even after a later answer", async () => {
+    const turns = createChatTurns();
+    const thread: ChatSummary = { ...kept("c", "Scene"), agent: "codex" };
+    vi.mocked(fetchChats).mockResolvedValue([thread]);
+    vi.mocked(fetchChat).mockResolvedValueOnce({
+      chat: thread,
+      entries: [
+        { kind: "asked", text: "Edit the scene", interrupted: true },
+        { kind: "asked", text: "What changed?" },
+        { kind: "answered", reply: "One line." },
+      ],
+    });
+    setup("viewing", { chatAgents: availableAgents("codex"), turns });
+    await vi.waitFor(() =>
+      expect(transcript()).toEqual([
+        "Edit the scene",
+        expect.stringContaining("This turn was interrupted."),
+        "What changed?",
+        "One line.",
+      ]),
+    );
+    turns.beginPoll()([]);
+    expect(fetchChat).toHaveBeenCalledOnce();
+    expect(turnProgress().hidden).toBe(true);
+    expect(postAgentChat).not.toHaveBeenCalled();
+  });
+
+  it.each(["answered", "interrupted"])("protects a draft and review until another host's turn is %s", async (end) => {
+    const turns = createChatTurns();
+    const reviews = createChatReviews(vi.fn());
+    const thread: ChatSummary = { ...kept("b", "Scene"), agent: "codex" };
+    const question = { kind: "asked" as const, text: "Edit the scene" };
+    const summary = { id: thread.id, setId: "set", version: 1, paths: ["Scene.md"], jobs: 0, recoveries: 0 };
+    reviews.update([summary]);
+    vi.mocked(fetchChatReview).mockResolvedValueOnce({ ...summary, changes: [], pendingJobs: [], recovered: [] });
+    vi.mocked(fetchChat).mockResolvedValueOnce({ chat: thread, entries: [question], agentBusy: true });
+    setup("viewing", { chatAgents: availableAgents("codex"), turns, reviews });
+    await chat.open(thread);
+    const controls = () => [...document.querySelectorAll<HTMLButtonElement>(".chat-review-actions button")];
+    await vi.waitFor(() => expect(controls()).toHaveLength(2));
+    expect(controls().every((button) => button.disabled)).toBe(true);
+    expect(turnProgress().hidden).toBe(false);
+    expect(turnProgress().textContent).toBe("This thread is busy in another window.");
+    expect(transcript()).toEqual([question.text]);
+    input().focus();
+    type("My follow-up");
+    expect(sendButton().getAttribute("aria-label")).toBe("Send");
+    expect(sendButton().disabled).toBe(true);
+    press({});
+    const final = Promise.withResolvers<ChatLogResponse>();
+    vi.mocked(fetchChat).mockReturnValueOnce(final.promise);
+    turns.beginPoll()([]);
+    turns.beginPoll()([]);
+    expect(sendButton().disabled).toBe(true);
+    expect(controls().every((button) => button.disabled)).toBe(true);
+    type("My revised follow-up");
+    input().setSelectionRange(2, 7);
+    final.resolve({
+      chat: thread,
+      entries:
+        end === "answered" ? [question, { kind: "answered", reply: "Done." }] : [{ ...question, interrupted: true }],
+    });
+    const result = end === "answered" ? "Done." : expect.stringContaining("This turn was interrupted.");
+    await vi.waitFor(() => expect(transcript()).toEqual([question.text, result]));
+    turns.beginPoll()([]);
+    expect(fetchChat).toHaveBeenCalledTimes(2);
+    expect(turnProgress().hidden).toBe(true);
+    expect(controls().every((button) => !button.disabled)).toBe(true);
+    expect(sendButton().disabled).toBe(false);
+    expect(document.activeElement).toBe(input());
+    expect([input().value, input().selectionStart, input().selectionEnd]).toEqual(["My revised follow-up", 2, 7]);
+    expect(postAgentChat).not.toHaveBeenCalled();
+    expect(postChat).not.toHaveBeenCalled();
+  });
+
+  it("checks a cached thread on reopen and follows consecutive turns from another host", async () => {
+    const turns = createChatTurns();
+    const thread: ChatSummary = { ...kept("a", "Scene"), agent: "codex" };
+    const first = { kind: "asked" as const, text: "Read the scene" };
+    const next = [first, { kind: "answered" as const, reply: "Read." }, { kind: "asked" as const, text: "Revise it" }];
+    vi.mocked(fetchChat)
+      .mockResolvedValueOnce({ chat: thread, entries: [] })
+      .mockResolvedValueOnce({ chat: thread, entries: [first], agentBusy: true })
+      .mockResolvedValueOnce({ chat: thread, entries: next, agentBusy: true })
+      .mockResolvedValueOnce({ chat: thread, entries: [...next, { kind: "answered", reply: "Done." }] });
+    setup("viewing", { chatAgents: availableAgents("codex"), turns });
+    await chat.open(thread);
+    chat.start();
+    await chat.open(thread);
+    await vi.waitFor(() => expect(transcript()).toEqual(["Read the scene"]));
+    turns.beginPoll()([]);
+    await vi.waitFor(() => expect(transcript()).toEqual(["Read the scene", "Read.", "Revise it"]));
+    expect(turns.busy(thread.id)).toBe(true);
+    turns.beginPoll()([]);
+    await vi.waitFor(() => expect(transcript().at(-1)).toBe("Done."));
+    expect(turns.busy(thread.id)).toBe(false);
+    expect(postAgentChat).not.toHaveBeenCalled();
+  });
+
+  it("keeps watching when the thread lock outlasts local progress", async () => {
+    const turns = createChatTurns();
+    const thread: ChatSummary = { ...kept("d", "Scene"), agent: "claude-code" };
+    const question = { kind: "asked" as const, text: "Show the outline" };
+    const busy = { chat: thread, entries: [question], agentBusy: true as const };
+    vi.mocked(fetchChat)
+      .mockResolvedValueOnce({ chat: thread, entries: [] })
+      .mockResolvedValueOnce(busy)
+      .mockResolvedValueOnce({ chat: thread, entries: [question, { kind: "answered", reply: "Here it is." }] });
+    setup("viewing", { chatAgents: availableAgents("claude-code"), turns });
+    await chat.open(thread);
+    turns.beginPoll()([working(thread.id)]);
+    expect(turnProgress().textContent).toContain("Claude Code is working");
+    expect(fetchChat).toHaveBeenCalledOnce();
+    turns.beginPoll()([]);
+    await vi.waitFor(() => expect(transcript()).toEqual([question.text]));
+    expect(fetchChat).toHaveBeenCalledTimes(2);
+    expect(turnProgress().textContent).toBe("This thread is busy in another window.");
+    turns.beginPoll()([]);
+    await vi.waitFor(() => expect(transcript()).toEqual([question.text, "Here it is."]));
+    turns.beginPoll()([]);
+    expect(fetchChat).toHaveBeenCalledTimes(3);
+    expect(postAgentChat).not.toHaveBeenCalled();
+  });
+
+  it("retries a missed owner check on the next poll without sending anything", async () => {
+    const turns = createChatTurns();
+    const thread: ChatSummary = { ...kept("f", "Scene"), agent: "codex" };
+    const question = { kind: "asked" as const, text: "Read the scene" };
+    vi.mocked(fetchChat)
+      .mockResolvedValueOnce({ chat: thread, entries: [question], agentBusy: true })
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce({ chat: thread, entries: [question, { kind: "answered", reply: "Read." }] });
+    setup("viewing", { chatAgents: availableAgents("codex"), turns });
+    await chat.open(thread);
+    type("follow up");
+    turns.beginPoll()([]);
+    expect(sendButton().disabled).toBe(true);
+    await vi.waitFor(() => {
+      turns.beginPoll()([]);
+      expect(transcript()).toEqual(["Read the scene", "Read."]);
+    });
+    expect(sendButton().disabled).toBe(false);
+    expect(input().value).toBe("follow up");
+    expect(fetchChat).toHaveBeenCalledTimes(3);
+    expect(postAgentChat).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])("checks ownership after a rejected send on an open thread (held: %s)", async (held) => {
+    const turns = createChatTurns();
+    const thread: ChatSummary = { ...kept("b", "Scene"), agent: "codex" };
+    const log: ChatLogResponse = { chat: thread, entries: [{ kind: "answered", reply: "Ready." }] };
+    vi.mocked(fetchChat)
+      .mockResolvedValueOnce(log)
+      .mockResolvedValueOnce(
+        held
+          ? { ...log, agentBusy: true, entries: [...log.entries, { kind: "asked", text: "From another host" }] }
+          : log,
+      );
+    setup("viewing", { chatAgents: availableAgents("codex"), turns });
+    await chat.open(thread);
+    vi.mocked(postAgentChat).mockRejectedValueOnce(new ApiError("Busy login", 409, { threadBusy: true }));
+    await say("  my draft  ");
+    await vi.waitFor(() => expect(fetchChat).toHaveBeenCalledTimes(2));
+    expect(input().value).toBe("  my draft  ");
+    expect(sendButton().disabled).toBe(held);
+    if (held) expect(transcript()).toEqual(["Ready.", "From another host"]);
+    else expect(document.querySelector("#chat-messages [role=alert]")?.textContent).toContain("Busy login");
+    expect(postAgentChat).toHaveBeenCalledOnce();
+  });
+});
+
 describe("Claude Code turn progress", () => {
   it("keeps the draft and the other window's progress when a send races the first poll", async () => {
     const turns = createChatTurns();

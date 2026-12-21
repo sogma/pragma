@@ -226,6 +226,7 @@ export function createEditorSandbox(spaceRoot: string) {
     writeKept,
     spaceId,
     sandboxId: selected,
+    inspectAgentTurn: store.inspectAgentTurn,
     withAgentTurn: store.withAgentTurn,
     agentHome: (chat: string, cli: "claude" | "codex") => store.locked(async () => store.agentHome(chat, cli)),
     async backend(checkAccess: () => Promise<void>) {

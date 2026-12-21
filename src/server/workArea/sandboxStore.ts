@@ -212,7 +212,7 @@ async function lockTurn(file: string, hold: () => Promise<void>) {
   }
 }
 
-async function checkTurns(root: string, chat?: string) {
+async function checkTurns(root: string, purpose: "inspect" | "remove", chat?: string) {
   const folder = path.join(root, ".turns");
   if (!storage(() => lstatSync(folder, { throwIfNoEntry: false }))) return;
   const names = storage(() => {
@@ -224,7 +224,7 @@ async function checkTurns(root: string, chat?: string) {
     const file = path.join(folder, name);
     if (!storage(() => regular(file))) continue;
     await lockTurn(file, async () => {});
-    if (chat !== undefined) storage(() => unlinkSync(file));
+    if (purpose === "remove" && chat !== undefined) storage(() => unlinkSync(file));
   }
 }
 
@@ -258,7 +258,8 @@ export function withSandboxRecords<T>(
       }
       return log;
     });
-    if (removing) await checkTurns(path.join(host, "sandboxes"), removing === true ? undefined : removing.chat);
+    if (removing)
+      await checkTurns(path.join(host, "sandboxes"), "remove", removing === true ? undefined : removing.chat);
     return consume(records);
   });
 }
@@ -316,26 +317,47 @@ export function createSandboxStore(
     return records;
   }
 
-  async function locked<T>(run: () => Promise<T>): Promise<T> {
+  async function withSpaceLock<T>(run: () => Promise<T>): Promise<T> {
     let entered = false;
     try {
       assertLocation();
       return await lockHost(host, async () => {
         // A queued operation must not recreate a space forgotten under this lock.
         verifyRegistration?.();
-        records = loadLog(log);
         entered = true;
-        try {
-          return await run();
-        } finally {
-          records = undefined;
-        }
+        return run();
       });
     } catch (error) {
       if (entered || error instanceof WorkAreaError) throw error;
       if (error instanceof LockBusyError) throw new WorkAreaError("busy", "The space lock is busy");
       throw new WorkAreaError("storage", "Unable to open sandbox storage");
     }
+  }
+
+  function locked<T>(run: () => Promise<T>): Promise<T> {
+    return withSpaceLock(async () => {
+      records = storage(() => loadLog(log));
+      try {
+        return await run();
+      } finally {
+        records = undefined;
+      }
+    });
+  }
+
+  // A previous owner can finish between the first log read and the
+  // probe. Reread while the space lock excludes new owners and removal.
+  function inspectAgentTurn<T>(chat: string, read: (busy: boolean) => Promise<T>) {
+    check(isChatId(chat), "invalid", "Invalid thread ID");
+    return withSpaceLock(async () => {
+      try {
+        await checkTurns(root, "inspect", chat);
+      } catch (error) {
+        if (error instanceof AgentTurnBusyError) return read(true);
+        throw error;
+      }
+      return read(false);
+    });
   }
 
   // Take the lease before the first log read. Removal checks it under
@@ -559,6 +581,7 @@ export function createSandboxStore(
 
   return {
     locked,
+    inspectAgentTurn,
     withAgentTurn,
     agentHome(chat: string, cli: "claude" | "codex") {
       lockedRecords();

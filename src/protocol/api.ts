@@ -2156,7 +2156,7 @@ export interface ChatImage {
  * there was none, each turn that failed, and each card in its last words,
  * with the images made from it. */
 export type ChatEntry =
-  | { kind: "asked"; text: string; attached?: ChatAttachment[] }
+  | { kind: "asked"; text: string; attached?: ChatAttachment[]; interrupted?: true }
   | ({ kind: "answered" } & Pick<
       ChatResponse,
       | "reply"
@@ -2179,6 +2179,9 @@ export interface ChatListResponse {
 export interface ChatLogResponse {
   chat: ChatSummary;
   entries: ChatEntry[];
+  /** An unanswered prompt still has a thread owner. Only the owning
+   * process can report tool progress. */
+  agentBusy?: true;
 }
 
 /** A thread can retain recoverable manual edits after its pending set closes. */

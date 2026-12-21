@@ -4,8 +4,10 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { assert, describe, expect, it, onTestFinished, vi } from "vitest";
 import { globalSpaceStorageDir } from "../../src/config/loadConfig.ts";
+import type { ChatLogResponse } from "../../src/protocol/api.ts";
 import { chatStore } from "../../src/server/chatStore.ts";
 import { deleteChat, listChats, openChat, runChatTurn } from "../../src/server/chats.ts";
+import { createSpaceApiRoutes } from "../../src/server/routes.ts";
 import { forgetSpaceStorage } from "../../src/server/spaceStorage.ts";
 import type { AcpAgent } from "../../src/server/workArea/acpAdapter.ts";
 import { runAcpTurn } from "../../src/server/workArea/acpTurn.ts";
@@ -46,6 +48,15 @@ function fixture(agent: AcpAgent = "claude-code") {
   return { root, cwd, host, chat, send, builtin, run, log };
 }
 
+function chatReader(root: string, chat: string) {
+  const app = createSpaceApiRoutes(root, undefined, { ownMachine: true, editorSandbox: true });
+  return async (): Promise<ChatLogResponse> => {
+    const response = await app.request(`/api/chats/open?id=${chat}`);
+    expect(response.status).toBe(200);
+    return response.json();
+  };
+}
+
 async function holdTurn(root: string, chat: string, cwd?: string) {
   const args = cwd ? [root, chat, cwd] : [root, chat];
   const child = fork(new URL("../support/claudeTurnHolder.ts", import.meta.url), args, {
@@ -69,16 +80,41 @@ describe("a Claude Code thread", () => {
     const { spaceId } = host();
     const stop = await holdTurn(root, chat);
     const before = await log();
-    expect(before?.map((event) => event.type)).toEqual(["created", "asked"]);
+    assert(before);
+    expect(before.map((event) => event.type)).toEqual(["created", "asked"]);
+    const card = { type: "card" as const, at: Date.now(), card: "note", text: ["Check the draft"] };
+    await chatStore().append(spaceId, chat, [card]);
+    const open = chatReader(root, chat);
+    expect((await open()).agentBusy).toBe(true);
     await expect(send("normal", "Second")).rejects.toMatchObject({ code: "busy" });
     await expect(deleteChat(root, chat)).rejects.toMatchObject({ code: "busy" });
     await expect(forgetSpaceStorage(spaceId)).rejects.toMatchObject({ code: "busy" });
-    expect(await log()).toEqual(before);
+    expect(await log()).toEqual([...before, card]);
     await host().withAgentTurn("b".repeat(32), async () => {});
     await stop();
+    expect((await open()).entries).toEqual([
+      { kind: "asked", text: "First", interrupted: true },
+      { kind: "card", text: card.text },
+    ]);
     expect(await send("readonly", "Retry")).toEqual({ reply: "Retry" });
     await deleteChat(root, chat);
     expect(await log()).toBeUndefined();
+  });
+
+  it("rechecks a reply that landed between reading the question and checking the lease", async () => {
+    const { root, chat, send, log } = fixture();
+    const open = chatReader(root, chat);
+    await send("readonly");
+    const complete = await log();
+    assert(complete && complete.at(-1)?.type === "answered");
+    const read = vi.spyOn(chatStore(), "read").mockResolvedValueOnce(complete.slice(0, -1));
+    onTestFinished(() => read.mockRestore());
+    const reopened = await open();
+    expect(reopened.agentBusy).toBeUndefined();
+    expect(reopened.entries).toEqual([
+      { kind: "asked", text: "First" },
+      { kind: "answered", reply: "First" },
+    ]);
   });
 
   it("recovers only the first staged file after the host dies during a second write", async () => {
@@ -88,6 +124,11 @@ describe("a Claude Code thread", () => {
     const { id, setId, version } = review;
     assert(setId);
     expect(review.paths).toEqual(["First.md"]);
+    const open = chatReader(root, chat);
+    const running = await open();
+    expect(running.agentBusy).toBe(true);
+    expect(running.entries).toEqual([{ kind: "asked", text: "First" }]);
+    expect(JSON.stringify(running)).not.toContain("agent-session");
     const keep = () => decideChat(root, host(), { id, setId, version, action: "keep" });
     await expect(keep()).rejects.toMatchObject({ code: "busy" });
     const before = await log();
@@ -95,7 +136,9 @@ describe("a Claude Code thread", () => {
     expect(before.map((event) => event.type)).toEqual(["created", "asked", "agentSession"]);
     await stop();
 
-    expect((await openChat(root, chat))?.entries).toEqual([{ kind: "asked", text: "First" }]);
+    const interrupted = await open();
+    expect(interrupted.agentBusy).toBeUndefined();
+    expect(interrupted.entries).toEqual([{ kind: "asked", text: "First", interrupted: true }]);
     expect(await log()).toEqual(before);
     expect(await host().review(chat)).toEqual(review);
     expect(existsSync(join(root, "First.md"))).toBe(false);
@@ -104,6 +147,13 @@ describe("a Claude Code thread", () => {
     expect(events()).toEqual(started);
     expect(await send("readonly", "Continue")).toEqual({ reply: "Continue" });
     expect(events()).toEqual([...started, "initialize", "session/load", "session/prompt", "permission"]);
+    const resumed = await open();
+    expect(resumed.agentBusy).toBeUndefined();
+    expect(resumed.entries).toEqual([
+      ...interrupted.entries,
+      { kind: "asked", text: "Continue" },
+      { kind: "answered", reply: "Continue" },
+    ]);
     expect(await log()).toEqual([
       ...before,
       expect.objectContaining({ type: "asked", text: "Continue" }),
@@ -182,6 +232,11 @@ describe("a Claude Code thread", () => {
     const leases = join(globalSpaceStorageDir(host().spaceId), "sandboxes", ".turns");
     const decide = () => decideChat(root, host(), { id: chat, setId: "missing", version: 1, action: "discard" });
     await builtin();
+    await chatStore().append(host().spaceId, chat, [{ type: "asked", text: "Second", at: Date.now() }]);
+    const open = chatReader(root, chat);
+    const opened = await open();
+    expect(opened.agentBusy).toBeUndefined();
+    expect(opened.entries.at(-1)).toEqual({ kind: "asked", text: "Second" });
     await expect(decide()).rejects.toMatchObject({ code: "conflict" });
     expect(existsSync(leases)).toBe(false);
     await deleteChat(root, chat);

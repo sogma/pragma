@@ -23,6 +23,7 @@ export type ChatTurns = ReturnType<typeof createChatTurns>;
 export function createChatTurns() {
   const active = new Emitter<ReadonlyMap<string, ChatTurnProgress>>(new Map());
   const finished = new Map<string, string>();
+  const owners = new Map<string, () => void>();
   let generation = 0;
   function replace(next: Map<string, ChatTurnProgress>) {
     for (const [chat, old] of active.get()) {
@@ -32,6 +33,13 @@ export function createChatTurns() {
   }
   return {
     get: (chat: string) => active.get().get(chat),
+    busy: (chat: string) => active.get().has(chat) || owners.has(chat),
+    observe(chat: string, recheck?: () => void) {
+      const before = owners.has(chat);
+      if (recheck) owners.set(chat, recheck);
+      else owners.delete(chat);
+      if (before !== !!recheck) active.set(active.get());
+    },
     subscribe: (listener: (turns: ReadonlyMap<string, ChatTurnProgress>) => void) => active.subscribe(listener),
     beginPoll() {
       const ticket = ++generation;
@@ -47,8 +55,12 @@ export function createChatTurns() {
             next.set(turn.chat, turn);
           }
         }
-        if (previous.size === 0 && next.size === 0) return;
-        replace(next);
+        if (previous.size || next.size) replace(next);
+        // A different process can hold the thread without reporting any
+        // progress here. A disappearing local turn already triggers a read.
+        for (const [chat, recheck] of owners) {
+          if (!next.has(chat) && !previous.has(chat)) recheck();
+        }
       };
     },
     finish(chat: string) {

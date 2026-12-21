@@ -76,6 +76,10 @@ async function checkPartialTurn(app: SpaceApp, id: string) {
   assert.equal(turns[0].chat, id);
   assert.equal(turns[0].read, 2);
   assert.equal(turns[0].staged, 1);
+  const running = await get<ChatLogResponse>(app, `chats/open?id=${id}`);
+  assert.equal(running.agentBusy, true);
+  assert.equal(running.entries.at(-1)?.kind, "asked");
+  assert(!running.entries.some((entry) => entry.kind === "asked" && entry.interrupted));
 }
 
 export async function verifyHostExit(
@@ -90,6 +94,7 @@ export async function verifyHostExit(
   const second = "Two.md";
   const snapshot = join(dirname(root), "before-exit.json");
   const app = mount(root, agent, launcher);
+  const open = () => get<ChatLogResponse>(app, `chats/open?id=${id}`);
   const review = () => get<ChatReviewResponse>(app, `chats/review?id=${id}`);
   const events = () => chatStore().read(registeredSpaceId(root), id);
   const input = { agent, chat: id, scope: "" };
@@ -110,12 +115,10 @@ export async function verifyHostExit(
     exit();
   }
 
-  const { entries, chat } = await get<ChatLogResponse>(app, `chats/open?id=${id}`);
+  const { entries, chat, agentBusy } = await open();
   assert.equal(chat.agent, agent);
-  assert.deepEqual(
-    entries.map((entry) => entry.kind),
-    ["asked"],
-  );
+  assert.equal(agentBusy, undefined);
+  assert.deepEqual(entries, [{ kind: "asked", text: "Rename Mara in both notes.", interrupted: true }]);
   assert.deepEqual((await get<SpaceChangesResponse>(app, "space/changes")).turns, []);
   const saved = await review();
   const log = await events();
@@ -132,6 +135,13 @@ export async function verifyHostExit(
   const response = await post(app, "chat", { ...input, mode: "viewing", message: "Read One.md." });
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), { reply: "Confirmed." });
+  const reopened = await open();
+  assert.equal(reopened.agentBusy, undefined);
+  assert.deepEqual(reopened.entries, [
+    ...entries,
+    { kind: "asked", text: "Read One.md." },
+    { kind: "answered", reply: "Confirmed." },
+  ]);
   assert.deepEqual(
     (await events())?.map((event) => event.type),
     ["created", "asked", "agentSession", "asked", "answered"],
@@ -232,7 +242,9 @@ export async function verifyInterruptedReview(
     assert.equal(readFileSync(join(root, first), "utf8"), "Mara");
     assert.equal(readFileSync(join(root, second), "utf8"), "Mara");
     assert.deepEqual((await get<SpaceChangesResponse>(observer, "space/changes")).turns, []);
-    const { entries, chat } = await open();
+    const { entries, chat, agentBusy } = await open();
+    assert.equal(agentBusy, undefined);
+    assert(!entries.some((entry) => entry.kind === "asked" && entry.interrupted));
     assert.deepEqual(chat.allowed ?? [], []);
     assert.deepEqual(
       entries.map((entry) => entry.kind),

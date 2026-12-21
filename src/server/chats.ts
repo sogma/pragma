@@ -9,6 +9,7 @@ import { findSpaceId, loadGlobalConfig, suggestsNextPrompt } from "../config/loa
 import type {
   ChatAllowance,
   ChatAllowRequestBody,
+  ChatEntry,
   ChatImage,
   ChatImageSaveRequestBody,
   ChatLogResponse,
@@ -54,6 +55,7 @@ import { formatWithinRoot, PathAccessError, resolveHeldPath, resolveRootedPath }
 import { uniqueEntryName, writeFileAtomic } from "./spaceFiles.ts";
 import { scopesOnDisk } from "./tree.ts";
 import { scopeFolder } from "./workArea/chatSandbox.ts";
+import type { EditorSandbox } from "./workArea/editorSandbox.ts";
 import { readJournal } from "./workArea/sandboxJournal.ts";
 import { withSandboxRecords } from "./workArea/sandboxStore.ts";
 import { WorkAreaError } from "./workArea/spaceFS.ts";
@@ -147,11 +149,51 @@ export async function listChats(spaceRoot: string): Promise<ChatSummary[]> {
   return (await chatStore().list(id)).map((chat) => placed(chat, scopes, there));
 }
 
-export async function openChat(spaceRoot: string, chatId: string): Promise<ChatLogResponse | undefined> {
+// Only a later question or a free lease proves that a prompt with no
+// terminal event was interrupted. Keep that inference out of model history.
+function markInterruptions(entries: ChatEntry[], busy: boolean) {
+  let pending: Extract<ChatEntry, { kind: "asked" }> | undefined;
+  for (const entry of entries) {
+    if (entry.kind === "asked") {
+      if (pending) pending.interrupted = true;
+      pending = entry;
+    } else if (entry.kind === "answered" || entry.kind === "failed") pending = undefined;
+  }
+  if (pending && !busy) pending.interrupted = true;
+  return !!pending && busy;
+}
+
+export async function openChat(
+  spaceRoot: string,
+  chatId: string,
+  sandbox?: EditorSandbox,
+): Promise<ChatLogResponse | undefined> {
   const id = spaceIdOf(spaceRoot);
-  const events = id === undefined ? undefined : await chatStore().read(id, chatId);
-  const chat = events && summarizeChat(chatId, events);
-  return chat && { chat: placed(chat, scopesNow(spaceRoot), folderThere(spaceRoot)), entries: chatEntries(events) };
+  if (id === undefined) return;
+  const read = () => chatStore().read(id, chatId);
+  let events = await read();
+  if (!events) return;
+  const selected = (log: ChatEvent[]) =>
+    sandbox?.spaceId === id && chatSandboxId(log) === sandbox.sandboxId && !!chatAgent(log);
+  let busy = false;
+  if (sandbox && selected(events)) {
+    const last = events.findLast(({ type }) => type === "asked" || type === "answered" || type === "failed");
+    if (last?.type === "asked") {
+      const current = await sandbox.inspectAgentTurn(chatId, async (held) => ({ held, events: await read() }));
+      if (!current.events) return;
+      events = current.events;
+      busy = current.held;
+    }
+  }
+  const chat = summarizeChat(chatId, events);
+  if (!chat) return;
+  const entries = chatEntries(events);
+  const agentBusy = selected(events) && markInterruptions(entries, busy);
+  return {
+    chat: placed(chat, scopesNow(spaceRoot), folderThere(spaceRoot)),
+    entries,
+    ...(agentBusy && { agentBusy }),
+  };
 }
 
 // A chat whose folder no longer opens a scope, deleted or its AGENTS.md
