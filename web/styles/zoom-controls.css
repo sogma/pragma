@@ -7,17 +7,15 @@
   z-index: var(--z-pane-toolbar);
 }
 
-/* The zoom's slider opens upward from the box, since the controls sit at
-   the pane's bottom edge. */
-.zoom-controls > .slider-field {
-  position: static;
+.zoom-controls .number-box {
+  font-size: var(--control-font-size);
 }
 
-.zoom-controls .slider-field-popover {
-  top: auto;
-  bottom: 100%;
-  right: 0;
-  margin-bottom: 8px;
+/* Reserve four digits and the wider percent sign so the drag handle
+   stays put across the full Canvas range. */
+.zoom-controls .number-box-input {
+  flex: none;
+  width: 5.6ch;
 }
 
 .zoom-controls-fit-icon {

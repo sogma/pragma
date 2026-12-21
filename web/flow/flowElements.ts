@@ -7,9 +7,8 @@ const SVG_NS = "http://www.w3.org/2000/svg";
 
 import { createZoomControls, type ZoomControls } from "../lib/zoomControls.ts";
 
-// The slider's curated range, narrower than what scroll, pinch and Fit View
-// reach (canvasZoom.ts).
-const SLIDER_RANGE = { min: 0.25, max: 2 };
+// Scroll, pinch and Fit View can reach beyond the field's range.
+const ZOOM_FIELD_RANGE = { min: 0.25, max: 2 };
 
 export interface FlowElements {
   root: HTMLDivElement;
@@ -81,7 +80,7 @@ export function createFlowElements(): FlowElements {
   const hudPosition = document.createElement("span");
   hud.append(hudStats, hudPosition);
 
-  const zoom = createZoomControls(SLIDER_RANGE);
+  const zoom = createZoomControls(ZOOM_FIELD_RANGE);
   const canvasToolbar = zoom.element;
 
   // Hidden, and empty until a flow is open, unless that flow is locked or a

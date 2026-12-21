@@ -1,11 +1,8 @@
 // The canvas's zoom: the toolbar's controls (zoomControls.ts) acting on it,
 // Fit View, and double-clicking the canvas or a node.
 //
-// Programmatic zooms go through panZoom.setViewport/scaleTo, never a bare
-// CSS viewport write: d3-zoom keeps its own transform, and a write that
-// skips it makes the next drag/scroll jump from d3's stale one. onPanZoom
-// still fires either way, so the HUD, zoom text, slider, and persisted
-// viewport update exactly as for a manual gesture.
+// Programmatic zooms go through d3-zoom so the next drag or scroll starts
+// from the visible transform. A CSS change alone leaves d3's transform stale.
 import {
   getInternalNodesBounds,
   getViewportForBounds,
@@ -46,23 +43,16 @@ export interface CanvasZoomDeps {
 }
 
 export interface CanvasZoom {
-  // The popover is the pane's first transient for Escape.
-  isOpen(): boolean;
-  // Closes the popover and hands focus back to its button.
-  dismiss(): void;
   // Centers a node at the zoom the canvas has, unless it already shows whole.
   reveal(nodeId: string): void;
 }
 
 export function createCanvasZoom({ elements, panZoom, nodeLookup, transform }: CanvasZoomDeps): CanvasZoom {
   elements.zoom.connect({
-    // No { duration }, unlike every other panZoom call here: the slider's
-    // drag is already the smooth motion, and animating each tick on top of
-    // it would lag a half-step behind the thumb.
+    // Animating each step would make the view lag behind the drag.
     zoom: (scale) => void panZoom.scaleTo(scale),
-    // scaleTo, not setViewport: d3-zoom's own zoom keeps the view's center
-    // in place, where setViewport({x:0, y:0, zoom:1}) would recenter on the
-    // graph's origin.
+    // Keep the view's center in place. Zeroing x and y would recenter
+    // on the graph's origin.
     reset: () => void panZoom.scaleTo(1, { duration: 200 }),
     fit: fitView,
     fitted: () => isFitted(fitViewport()),
@@ -160,8 +150,6 @@ export function createCanvasZoom({ elements, panZoom, nodeLookup, transform }: C
   });
 
   return {
-    isOpen: () => elements.zoom.isOpen(),
-    dismiss: () => elements.zoom.dismiss(),
     reveal(nodeId) {
       const node = nodeLookup.get(nodeId);
       if (!node) return;

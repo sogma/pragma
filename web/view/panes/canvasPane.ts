@@ -5064,11 +5064,8 @@ export function createCanvasPane(
     title: () => parsed?.name || undefined,
     spaceChanged: () => void refreshImages(),
     toolbarBelow: toolColumn.element,
-    hasTransient: () => zoom.isOpen() || area.drawing() || area.current() !== undefined,
-    dismissTransient: () => {
-      if (zoom.isOpen()) zoom.dismiss();
-      else area.clear();
-    },
+    hasTransient: () => area.drawing() || area.current() !== undefined,
+    dismissTransient: () => void area.clear(),
     selectedFile() {
       const layer = selectedLayer();
       const image = layer && imageOf(layer);
@@ -5098,7 +5095,6 @@ export function createCanvasPane(
       faces?.removeEventListener("loadingdone", fontsLoaded);
       resizes.disconnect();
       panZoom.destroy();
-      zoom.dispose();
       scrollbars.dispose();
       adjustmentPanel?.dispose?.();
       window.clearTimeout(rescaling);

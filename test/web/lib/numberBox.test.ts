@@ -137,6 +137,31 @@ describe("createNumberBox", () => {
     expect(document.documentElement.classList.contains("resizing-ew")).toBe(false);
   });
 
+  it("allows a drag to scale the starting value while arrows still use the step", () => {
+    const { mark, field, input, actions } = box({ drag: (from, steps) => from * 2 ** steps });
+    pointer(mark, "pointerdown", 100);
+    pointer(mark, "pointermove", 104);
+    pointer(mark, "pointerup", 104);
+    expect(actions.change).toHaveBeenCalledWith(160);
+    field.show(160);
+    key(input, "ArrowUp");
+    expect(actions.preview).toHaveBeenLastCalledWith(161);
+  });
+
+  it("selects the whole value on the first press when requested, leaving later clicks to the caret", () => {
+    const { input } = box({ selectOnFocus: true });
+    const press = () => {
+      pointer(input, "pointerdown", 100);
+      input.focus();
+      input.setSelectionRange(1, 1);
+      input.dispatchEvent(new MouseEvent("mouseup"));
+    };
+    press();
+    expect([input.selectionStart, input.selectionEnd]).toEqual([0, 2]);
+    press();
+    expect([input.selectionStart, input.selectionEnd]).toEqual([1, 1]);
+  });
+
   it("puts the caret in the number on a press that doesn't move, and drops a drag the browser cancels", () => {
     const { mark, input, actions } = box();
     pointer(mark, "pointerdown", 100);

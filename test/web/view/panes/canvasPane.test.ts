@@ -24,6 +24,7 @@ import { setLibraryPermissions } from "../../../../web/core/libraries.ts";
 import { noteDragInFlight, writeEntryDrag } from "../../../../web/core/paths.ts";
 import { setPresets } from "../../../../web/core/presets.ts";
 import { FILE_CHIP_MENU } from "../../../../web/lib/fileChip.ts";
+import type { PanZoomSetup } from "../../../../web/lib/panZoom.ts";
 import { TOOLTIP_DELAY_MS, TOOLTIP_WARM_MS } from "../../../../web/lib/tooltip.ts";
 import { NO_GUIDES } from "../../../../web/lib/videoGuides.ts";
 import { createDialogService, type DialogService } from "../../../../web/services/dialog.ts";
@@ -40,9 +41,12 @@ const newCanvasHtml = (...args: Parameters<typeof writeNewCanvas>) => withoutIds
 // The gestures need a page laid out, which a test has none of; the pane
 // only hands them a viewport.
 vi.mock("../../../../web/lib/panZoom.ts", () => ({
-  createPanZoom: () => ({
+  createPanZoom: ({ onPanZoom, viewport }: PanZoomSetup) => ({
     setViewport: vi.fn(async () => true),
-    scaleTo: vi.fn(async () => true),
+    scaleTo: vi.fn(async (zoom: number) => {
+      onPanZoom({ ...viewport, zoom });
+      return true;
+    }),
     destroy: vi.fn(),
   }),
 }));
@@ -449,6 +453,22 @@ describe("an open canvas", () => {
     strip?.querySelector(".field-mark")?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
     expect(opacity.value).toBe("100%");
     expect(saved()).toContain('data-opacity="1" style="left: 1px; top: 1px; z-index: 2"');
+  });
+
+  it("zooms the canvas while dragging the icon and resets on double click without editing the file", async () => {
+    const { open, pane, saved } = setup(newCanvasHtml({ width: 4, height: 4, layers: [TOP] }, PATH), BOTH);
+    await open();
+    const mark = pane.element.querySelector(".zoom-controls .field-mark") as HTMLElement;
+    const viewport = pane.element.querySelector(".canvas-viewport") as HTMLElement;
+    const scale = () => Number(viewport.style.getPropertyValue("--canvas-zoom"));
+    mark.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, clientX: 100 }));
+    mark.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 200 }));
+    expect(scale()).toBe(2);
+    mark.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, clientX: 200 }));
+    mark.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    expect(scale()).toBe(1);
+    expect(saved()).toBeUndefined();
+    pane.dispose();
   });
 
   it("moves a dragged row, restacking the layers", async () => {

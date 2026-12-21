@@ -168,11 +168,8 @@
   mask: var(--icon-pencil) center / contain no-repeat;
 }
 
-/* A labelled button with no box until pointed at: a Class's Filter, the
-   chat's model and mode chips, the canvas's zoom, Settings' Back. Under the
-   pointer or with its menu open it fills as an icon button does. A surface
-   sets its size, padding and corners. Only the fill's colour changes, so a
-   background image (the zoom's chevron) survives. */
+/* A flat button fills like an icon button on hover or with its menu open.
+   Change only the fill colour so a background image survives. */
 .flat-button {
   display: inline-flex;
   align-items: center;

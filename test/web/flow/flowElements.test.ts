@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { createFlowElements } from "../../../web/flow/flowElements.ts";
 
 describe("createFlowElements", () => {
-  it("builds the pane's subtree with classes only, the popover and form hidden", () => {
+  it("builds the pane's subtree with classes only, the zoom field visible and the form hidden", () => {
     const elements = createFlowElements();
     expect(elements.root.className).toBe("editor-flow");
     expect(elements.root.querySelector("[id]")).toBeNull();
@@ -19,8 +19,8 @@ describe("createFlowElements", () => {
     expect(elements.appModePane.hidden).toBe(true);
     expect(elements.canvasToolbar).toBe(elements.zoom.element);
     expect(elements.root.contains(elements.canvasToolbar)).toBe(true);
-    const slider = elements.canvasToolbar.querySelector<HTMLInputElement>(".slider-field-slider");
-    expect([slider?.min, slider?.max]).toEqual(["25", "200"]);
+    const zoom = elements.canvasToolbar.querySelector<HTMLInputElement>('input[aria-label="Zoom"]');
+    expect(zoom?.value).toBe("100%");
     expect(elements.host).toBe(elements.root);
   });
 

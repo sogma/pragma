@@ -2,7 +2,7 @@
 // and Hue/Saturation's amounts. The value takes typing; a double click on the
 // slider puts back the value that changes nothing. The slider is the shared
 // .settings-slider, so it moves and looks as every other one does.
-import { el } from "./dom.ts";
+import { el, selectOnFocus } from "./dom.ts";
 
 export interface SliderRowOptions {
   /** What the slider sets, as its name reads: "Brightness". */
@@ -89,19 +89,7 @@ export function createSliderRow(options: SliderRowOptions): SliderRow {
     options.change(next);
   }
 
-  // A press on the number selects it to type over; the press's own mouseup
-  // would drop the selection focus makes, so it is selected after it.
-  let selectOnUp = false;
-  input.addEventListener("pointerdown", () => {
-    selectOnUp = document.activeElement !== input;
-  });
-  input.addEventListener("mouseup", (event) => {
-    if (!selectOnUp) return;
-    selectOnUp = false;
-    event.preventDefault();
-    input.select();
-  });
-  input.addEventListener("focus", () => input.select());
+  selectOnFocus(input);
   input.addEventListener("input", () => {
     typed = true;
   });

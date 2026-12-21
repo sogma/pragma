@@ -460,6 +460,22 @@ export function actionable(element: HTMLElement, run: () => void): void {
   });
 }
 
+/** The first press selects the whole value. Its mouseup can collapse the
+ * selection made on focus, so select again then. Later presses place the caret. */
+export function selectOnFocus(input: HTMLInputElement): void {
+  let selectOnUp = false;
+  input.addEventListener("pointerdown", () => {
+    selectOnUp = document.activeElement !== input;
+  });
+  input.addEventListener("mouseup", (event) => {
+    if (!selectOnUp) return;
+    selectOnUp = false;
+    event.preventDefault();
+    input.select();
+  });
+  input.addEventListener("focus", () => input.select());
+}
+
 const TYPED_INPUT_TYPES = new Set(["text", "search", "url", "email", "tel", "password", "number"]);
 
 /** Whether an element takes typed text, and so its own Undo and Delete. A

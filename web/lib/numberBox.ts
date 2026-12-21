@@ -5,7 +5,7 @@
 // Typing, the arrow keys and a drag of the label all draw as they go and keep
 // nothing until the number is applied, so each is one edit.
 import type { MenuItem } from "../services/menus.ts";
-import { el } from "./dom.ts";
+import { el, selectOnFocus } from "./dom.ts";
 import { createFieldMark, type FieldMarkShape } from "./fieldMark.ts";
 import { type PickerMenus, togglePickerMenu } from "./picker.ts";
 
@@ -18,6 +18,10 @@ export interface NumberBoxOptions {
   max: number;
   /** One arrow press or drag step, e.g. 1 for whole pixels. */
   step: number;
+  /** A non-linear drag from the starting value. Arrow keys still use step. */
+  drag?(from: number, steps: number): number;
+  /** Select the whole value for replacement on the first click or Tab. */
+  selectOnFocus?: boolean;
   /** A typed angle may be finer than its step. Defaults to the step's precision. */
   decimals?: number;
   /** Shown while the field is empty. With it, an empty field applies as
@@ -66,6 +70,7 @@ export function createNumberBox(options: NumberBoxOptions): NumberBox {
   input.spellcheck = false;
   input.placeholder = empty ?? "";
   input.setAttribute("aria-label", label);
+  if (options.selectOnFocus) selectOnFocus(input);
 
   // The number the field reads, held to the ends; null while empty and an
   // empty field is allowed; undefined while it isn't a number.
@@ -119,7 +124,7 @@ export function createNumberBox(options: NumberBoxOptions): NumberBox {
   const mark = createFieldMark(label, options.mark, {
     start: () => (input.disabled ? undefined : startValue()),
     move(from, steps) {
-      const next = round(from + steps * step);
+      const next = round(options.drag?.(from, steps) ?? from + steps * step);
       if (next !== read() || !pending) preview(next);
     },
     end: (kept) => (kept ? apply() : drop()),
@@ -166,6 +171,7 @@ export function createNumberBox(options: NumberBoxOptions): NumberBox {
     if (event.key === "Enter") {
       event.preventDefault();
       apply();
+      if (options.selectOnFocus) input.select();
     } else if (event.key === "Escape" && pending) {
       event.stopPropagation();
       drop();
@@ -174,6 +180,7 @@ export function createNumberBox(options: NumberBoxOptions): NumberBox {
       const from = startValue();
       if (from === undefined) return;
       preview(round(from + (event.key === "ArrowUp" ? 1 : -1) * step * (event.shiftKey ? 10 : 1)));
+      if (options.selectOnFocus) input.select();
     }
   });
   input.addEventListener("blur", apply);

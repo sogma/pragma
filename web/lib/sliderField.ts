@@ -1,8 +1,6 @@
-// A number in a field, with a slider under its chevron: a pane's zoom. A click
-// on the number selects it to type over and opens the slider; the chevron
-// opens and closes it. A number with a label to drag is a number box
-// (numberBox.ts) instead, with no slider: the drag does what one would.
-import { el, iconButton, scrollParent } from "./dom.ts";
+// A number with a dropdown slider. For a draggable label use a number box
+// (numberBox.ts), since the drag already does what the slider would.
+import { el, iconButton, scrollParent, selectOnFocus } from "./dom.ts";
 
 const RESET_ICON =
   '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 4v6h6" /><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10" /></svg>';
@@ -32,9 +30,7 @@ export interface SliderFieldOptions {
 export interface SliderFieldActions {
   /** The slider moves: draw it, keep nothing. */
   preview(value: number): void;
-  /** A number is being typed: draw it, keep nothing. Without this, a typed
-   * number draws once applied, as a zoom's must: typing 250 would otherwise
-   * zoom far out on its first digit. */
+  /** Draw each typed digit only when partial values make useful previews. */
   previewTyped?(value: number): void;
   /** A value is applied: typed and entered, stepped, the slider let go. */
   change(value: number): void;
@@ -185,21 +181,10 @@ export function createSliderField(options: SliderFieldOptions): SliderField {
     else if (previewed) actions?.cancel?.();
   }
 
-  // A press on the number opens the slider; the press's own mouseup would
-  // drop the selection focus makes, so the text is selected after it.
-  let selectOnUp = false;
+  selectOnFocus(input);
   input.addEventListener("pointerdown", () => {
-    if (input.disabled) return;
-    selectOnUp = document.activeElement !== input;
-    setOpen(true);
+    if (!input.disabled) setOpen(true);
   });
-  input.addEventListener("mouseup", (event) => {
-    if (!selectOnUp) return;
-    selectOnUp = false;
-    event.preventDefault();
-    input.select();
-  });
-  input.addEventListener("focus", () => input.select());
   input.addEventListener("input", () => {
     typed = true;
     const next = typedValue();

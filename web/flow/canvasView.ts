@@ -34,8 +34,7 @@ export function createCanvasView(elements: FlowElements, onMove: (viewport: View
     elements.viewport.style.transform = `translate(${viewport.x}px, ${viewport.y}px) scale(${viewport.zoom})`;
     elements.edgeGroup.setAttribute("transform", `translate(${viewport.x} ${viewport.y}) scale(${viewport.zoom})`);
     moveDotGrid(elements.pane, viewport);
-    // No zoom here — the canvas toolbar's zoom button already
-    // shows it more prominently; this HUD is the only place x/y ever show.
+    // The toolbar shows the zoom, leaving the HUD for the position.
     elements.hudPosition.textContent = `x: ${viewport.x.toFixed(0)}  y: ${viewport.y.toFixed(0)}`;
     elements.zoom.show(viewport.zoom);
   }

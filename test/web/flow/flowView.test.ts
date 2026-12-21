@@ -281,17 +281,34 @@ describe("flowView default view", () => {
       onSelectedNodeChange: vi.fn(),
       problems: { onGraphChange: vi.fn(), fileMissing: vi.fn() },
     } as unknown as Parameters<typeof createFlowView>[1]);
-    // The toolbar's zoom slider: a d3-zoom gesture that ends at once.
     const zoomTo = async (percent: number) => {
-      const slider = elements.canvasToolbar.querySelector(".slider-field-slider") as HTMLInputElement;
-      slider.value = String(percent);
-      slider.dispatchEvent(new Event("input"));
+      const input = elements.canvasToolbar.querySelector('input[aria-label="Zoom"]') as HTMLInputElement;
+      input.value = String(percent);
+      input.dispatchEvent(new Event("input"));
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
       await tick();
     };
     const lastSaved = (save: typeof scheduleSave | typeof saveNow) =>
       parseFlowFile(save.mock.calls.at(-1)?.[1] as string)?.graph;
     return { elements, lastSaved, onAppModeChange, onViewportChange, saveNow, scheduleSave, view, zoomTo };
   }
+
+  it("zooms the graph live from 25% to 200% as the toolbar icon is dragged", async () => {
+    const { elements, onViewportChange, scheduleSave, view } = viewportView();
+    view.render(file());
+    const mark = elements.canvasToolbar.querySelector(".field-mark") as HTMLElement;
+    const pointer = (type: string, clientX: number) =>
+      mark.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, clientX }));
+    pointer("pointerdown", 200);
+    pointer("pointermove", 0);
+    expect(elements.viewport.style.transform).toContain("scale(0.25)");
+    pointer("pointermove", 440);
+    expect(elements.viewport.style.transform).toContain("scale(2)");
+    pointer("pointerup", 440);
+    await tick();
+    expect(onViewportChange).toHaveBeenLastCalledWith({ x: 0, y: 0, zoom: 2 });
+    expect(scheduleSave).not.toHaveBeenCalled();
+  });
 
   it("reports a zoom and an App mode switch without saving, and an edit keeps the file's view", async () => {
     const { lastSaved, onAppModeChange, onViewportChange, scheduleSave, view, zoomTo } = viewportView();

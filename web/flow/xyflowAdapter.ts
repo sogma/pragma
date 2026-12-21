@@ -121,8 +121,7 @@ export interface FlowView {
   // and making the shown one the default with an awaited save.
   defaultViewDiffers(): boolean;
   setDefaultView(): Promise<boolean>;
-  // The pane's transient for Escape (EditorPane): the zoom popover, else
-  // the node selection.
+  // Escape clears the node selection.
   hasTransient(): boolean;
   dismissTransient(): void;
   // The node selected on the canvas, which the copilot is told of and the
@@ -687,11 +686,8 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
     run: () => canvasRun.run(),
     setRunCount: (count) => appMode.setRunCount(count),
     showPermissionsPanel: () => broker.showPermissions(),
-    hasTransient: () => zoom.isOpen() || selection.id !== null,
-    dismissTransient() {
-      if (zoom.isOpen()) zoom.dismiss();
-      else selection.select(null);
-    },
+    hasTransient: () => selection.id !== null,
+    dismissTransient: () => selection.select(null),
     selectedNode: () => (appMode.isActive() || selection.id === null ? undefined : flowNodeById.get(selection.id)),
     canEdit(edit) {
       if (!canvasHasKeys()) return false;

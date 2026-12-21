@@ -480,7 +480,6 @@ export function createFlowPane(deps: FlowPaneDeps): FlowPane {
       results.dispose();
       stats.dispose();
       flowView.clear();
-      elements.zoom.dispose();
       elements.root.remove();
     },
   };
