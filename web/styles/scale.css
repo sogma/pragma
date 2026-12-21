@@ -82,6 +82,9 @@
   --tab-move-duration: 200ms;
   --tab-land-duration: 150ms;
   --tab-move-easing: cubic-bezier(0.33, 0.67, 0.67, 1);
+  /* A tooltip fading in, and what shows as one does: the canvas's selected
+     layer name. */
+  --tooltip-fade-duration: 100ms;
   /* Read by #rail and both header panel toggles, so the sidebar toggle can't
      drift from the rail below it, nor the assistant toggle from the sidebar
      toggle it mirrors. */

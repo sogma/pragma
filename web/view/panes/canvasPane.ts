@@ -138,6 +138,7 @@ import {
 import { createSegmented, type SegmentedOption } from "../../lib/segmented.ts";
 import { createSliderRow } from "../../lib/sliderRow.ts";
 import { type ContentBox, createStageScrollbars } from "../../lib/stageScrollbars.ts";
+import { TOOLTIP_DELAY_MS, TOOLTIP_WARM_MS } from "../../lib/tooltip.ts";
 import { createGuidesOverlay, toggleGuides } from "../../lib/videoGuides.ts";
 import { lookLabel } from "../../lib/videoLut.ts";
 import { createZoomControls } from "../../lib/zoomControls.ts";
@@ -812,6 +813,11 @@ export function createCanvasPane(
   // and never while a drag draws it, so it stays off what's being changed.
   let drawnOutline: { rect: DOMRect; rotation: number; dragged: boolean } | undefined;
   let pointer: { x: number; y: number; onHandle: boolean } | undefined;
+  // It shows as a tooltip does: once the pointer has rested, at once when it
+  // comes back soon after the name hid, and waited for anew after a drag.
+  let nameShown = false;
+  let nameWait = 0;
+  let nameHidAt = Number.NEGATIVE_INFINITY;
   const handles = CORNERS.map((corner) => {
     const handle = el("div", `canvas-handle canvas-handle-${corner.name} nopan`);
     handle.addEventListener("pointerdown", (event) => scaleFrom(corner, event));
@@ -1475,7 +1481,10 @@ export function createCanvasPane(
     // press never reaches them.
     if (tools.tool !== "move" && !editing) rect = undefined;
     outline.hidden = !rect;
-    if (!rect || !layer) return;
+    if (!rect || !layer) {
+      showSelectionName();
+      return;
+    }
     const scalable = isPlaced(layer) && canEditLayer(selected);
     const rotation = isPlaced(layer) ? (layer.rotation ?? 0) : 0;
     const cursor = (direction: number) =>
@@ -1507,8 +1516,25 @@ export function createCanvasPane(
   function showSelectionName(): void {
     const across = (drawnOutline?.rect.width ?? 0) * view.zoom;
     const room = rotateHandle.hidden ? across : across / 2 - ROTATE_HANDLE_CLEARANCE;
-    selectionName.hidden = !pointsAtSelection() || room < SELECTION_NAME_ROOM;
     selectionName.style.maxWidth = `${room}px`;
+    if (!pointsAtSelection() || room < SELECTION_NAME_ROOM) {
+      window.clearTimeout(nameWait);
+      nameWait = 0;
+      if (nameShown) nameHidAt = performance.now();
+      nameShown = false;
+      selectionName.hidden = true;
+    } else if (!nameShown && !nameWait) {
+      if (performance.now() - nameHidAt < TOOLTIP_WARM_MS) revealName(true);
+      else nameWait = window.setTimeout(() => revealName(false), TOOLTIP_DELAY_MS);
+    }
+  }
+
+  // Back soon after it hid, it skips the fade, as a tooltip does.
+  function revealName(instant: boolean): void {
+    nameWait = 0;
+    nameShown = true;
+    selectionName.classList.toggle("is-instant", instant);
+    selectionName.hidden = false;
   }
 
   function pointsAtSelection(): boolean {
@@ -1707,6 +1733,9 @@ export function createCanvasPane(
   function endDrag(opened: string | undefined): boolean {
     dragging = false;
     if (drawnOutline) drawnOutline.dragged = false;
+    // A drag's first step can hide the name before it draws, as the pointer
+    // leaving would: the name still waits anew, never back at once.
+    nameHidAt = Number.NEGATIVE_INFINITY;
     showSelectionName();
     const owed = redrawHeld || reach !== undefined;
     redrawHeld = false;
@@ -4961,6 +4990,7 @@ export function createCanvasPane(
       scrollbars.dispose();
       adjustmentPanel?.dispose?.();
       window.clearTimeout(rescaling);
+      window.clearTimeout(nameWait);
       lutStage.dispose();
       guides.dispose();
       textInk.prune();

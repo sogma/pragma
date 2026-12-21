@@ -19,7 +19,7 @@
   white-space: pre-line;
   overflow-wrap: anywhere;
   pointer-events: none;
-  animation: fade-in 100ms linear;
+  animation: fade-in var(--tooltip-fade-duration) linear;
 }
 
 /* One that follows another closely appears at once: a fade on each would

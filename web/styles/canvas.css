@@ -261,6 +261,12 @@
   background: var(--canvas-name-bg);
   color: var(--canvas-name-ink);
   white-space: nowrap;
+  animation: fade-in var(--tooltip-fade-duration) linear;
+}
+
+/* Back soon after it hid, it shows without the fade, as a tooltip does. */
+.canvas-selection-name.is-instant {
+  animation: none;
 }
 
 .canvas-selection-name.labeled {

@@ -23,6 +23,7 @@ import { stillFileUrl } from "../../../../web/core/apiClient.ts";
 import { setLibraryPermissions } from "../../../../web/core/libraries.ts";
 import { setPresets } from "../../../../web/core/presets.ts";
 import { FILE_CHIP_MENU } from "../../../../web/lib/fileChip.ts";
+import { TOOLTIP_DELAY_MS, TOOLTIP_WARM_MS } from "../../../../web/lib/tooltip.ts";
 import { NO_GUIDES } from "../../../../web/lib/videoGuides.ts";
 import { createDialogService, type DialogService } from "../../../../web/services/dialog.ts";
 import type { MenuItem } from "../../../../web/services/menus.ts";
@@ -3737,14 +3738,22 @@ describe("a layer's label color", () => {
     (on ?? pane.element.querySelector(".canvas-stage"))?.dispatchEvent(
       new PointerEvent("pointermove", { bubbles: true, clientX: x, clientY: y }),
     );
+  // The name waits as a tooltip does, on timers faked once the canvas is open.
+  const fakeTimers = () => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  const rest = (setUp: SetUp, x: number, y: number) => {
+    pointAt(setUp, x, y);
+    vi.advanceTimersByTime(TOOLTIP_DELAY_MS);
+  };
+  afterEach(() => vi.useRealTimers());
 
   it("names the selected layer over the canvas in its label color, else in grey", async () => {
     const setUp = await opened([
       { ...OVER, width: 200, labelColor: "#0db14c" },
       { ...BENEATH, width: 200 },
     ]);
+    fakeTimers();
     pressRow(setUp.pane, 0);
-    pointAt(setUp, 10, 10);
+    rest(setUp, 10, 10);
     const name = nameOf(setUp);
     expect(name.textContent).toBe("Over");
     expect(name.hidden).toBe(false);
@@ -3757,25 +3766,40 @@ describe("a layer's label color", () => {
     expect(name.style.getPropertyValue("--label-color")).toBe("");
   });
 
-  it("shows the name only while the pointer is on the selected layer, inside its turned box, or on a handle", async () => {
+  it("shows the name once the pointer rests on the selected layer's turned box or a handle, as a tooltip shows", async () => {
     const setUp = await opened([{ ...OVER, width: 200, rotation: 45 }, BENEATH]);
+    fakeTimers();
     pressRow(setUp.pane, 0);
     const name = nameOf(setUp);
-    expect(name.hidden).toBe(true);
     pointAt(setUp, 100, 20);
+    vi.advanceTimersByTime(TOOLTIP_DELAY_MS - 1);
+    pointAt(setUp, 110, 20);
+    expect(name.hidden).toBe(true);
+    vi.advanceTimersByTime(1);
     expect(name.hidden).toBe(false);
+    expect(name.classList.contains("is-instant")).toBe(false);
+
     pointAt(setUp, 2, 2);
     expect(name.hidden).toBe(true);
+    vi.advanceTimersByTime(TOOLTIP_WARM_MS - 1);
     pointAt(setUp, 2, 2, setUp.pane.element.querySelector(".canvas-handle-rotate") ?? undefined);
     expect(name.hidden).toBe(false);
+    expect(name.classList.contains("is-instant")).toBe(true);
+
     setUp.pane.element.querySelector(".canvas-stage")?.dispatchEvent(new PointerEvent("pointerleave"));
     expect(name.hidden).toBe(true);
+    vi.advanceTimersByTime(TOOLTIP_WARM_MS);
+    pointAt(setUp, 100, 20);
+    expect(name.hidden).toBe(true);
+    vi.advanceTimersByTime(TOOLTIP_DELAY_MS);
+    expect(name.hidden).toBe(false);
   });
 
-  it("hides the name while a handle or the layer is dragged, and shows it again on release", async () => {
+  it("hides the name while a handle or the layer is dragged, and waits again once it's let go", async () => {
     const setUp = await opened([{ ...OVER, width: 200 }, BENEATH]);
+    fakeTimers();
     pressRow(setUp.pane, 0);
-    pointAt(setUp, 10, 10);
+    rest(setUp, 10, 10);
     const name = nameOf(setUp);
     expect(name.hidden).toBe(false);
     const press = (target: Element | null | undefined, x: number, y: number) =>
@@ -3785,12 +3809,16 @@ describe("a layer's label color", () => {
     const moveTo = (x: number, y: number, on?: Element) => pointAt(setUp, x, y, on);
     const letGo = () => window.dispatchEvent(new PointerEvent("pointerup"));
 
-    const corner = setUp.pane.element.querySelector(".canvas-handle-bottom-right") ?? undefined;
-    press(corner, 200, 40);
+    // The drag's first step lands off the layer, so the name hides before
+    // the drag draws; it waits anew all the same.
+    press(setUp.pane.element.querySelector(".canvas-handle-bottom-right"), 200, 40);
     expect(name.hidden).toBe(false);
-    moveTo(230, 50, corner);
+    moveTo(240, 48);
     expect(name.hidden).toBe(true);
     letGo();
+    pointAt(setUp, 10, 10);
+    expect(name.hidden).toBe(true);
+    vi.advanceTimersByTime(TOOLTIP_DELAY_MS);
     expect(name.hidden).toBe(false);
 
     press(
@@ -3801,6 +3829,7 @@ describe("a layer's label color", () => {
     moveTo(30, 30);
     expect(name.hidden).toBe(true);
     letGo();
+    vi.advanceTimersByTime(TOOLTIP_DELAY_MS);
     expect(name.hidden).toBe(false);
   });
 
@@ -3820,16 +3849,17 @@ describe("a layer's label color", () => {
       { ...BENEATH, width: 200, locked: true },
       layer({ name: "Small", src: "art/under.png", width: 40, height: 40 }),
     ]);
+    fakeTimers();
     pressRow(setUp.pane, 0);
-    pointAt(setUp, 5, 5);
+    rest(setUp, 5, 5);
     expect(nameOf(setUp).hidden).toBe(false);
     expect(nameOf(setUp).style.maxWidth).toBe("90px");
     pressRow(setUp.pane, 1);
-    pointAt(setUp, 100, 50);
+    rest(setUp, 100, 50);
     expect(nameOf(setUp).hidden).toBe(false);
     expect(nameOf(setUp).style.maxWidth).toBe("200px");
     pressRow(setUp.pane, 2);
-    pointAt(setUp, 5, 5);
+    rest(setUp, 5, 5);
     expect(nameOf(setUp).hidden).toBe(true);
   });
 });

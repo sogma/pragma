@@ -24,7 +24,7 @@ export const TOOLTIP_DELAY_MS = 500;
 export const HINT_DELAY_MS = 1000;
 // After a tooltip closes because the pointer moved on, the next one opens at
 // once, so sliding along a row of icons reads each without waiting again.
-const WARM_MS = 300;
+export const TOOLTIP_WARM_MS = 300;
 const GAP = 6;
 const MARGIN = 8;
 
@@ -171,7 +171,7 @@ export function installTooltips(): Disposable {
   function hover(next: HTMLElement | null): void {
     if (next && (next === anchor || next === pending)) return;
     if (next !== dismissed) dismissed = null;
-    const warm = anchor !== null || performance.now() - closedAt < WARM_MS;
+    const warm = anchor !== null || performance.now() - closedAt < TOOLTIP_WARM_MS;
     close();
     if (!next || next === dismissed) return;
     if (warm && !next.closest("[data-tooltip-wait]")) {
