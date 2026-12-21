@@ -52,6 +52,12 @@ List fields and custom settings in `configKeys`. Keep widget fallbacks in
   For repeated text widgets, follow Join Text. Declare all slots up to
   the limit, then use `revealedSlots` in the card and executor. The card
   needs a row builder or the generic loop will show every slot.
+- Check proposal handling too. In `src/server/checkProposal.ts`, register
+  the type's `SlotSpec` in `SLOTTED` for rows like Join Text's. Image and
+  video reference slots already come from the node definition. A proposal
+  may supply a typed value without listing its slot. Only the proposal
+  check infers that slot. Opening a saved Flow respects the recorded list
+  and always reveals wired slots.
 - Use `resolveTextInput` and `resolveBooleanInput` for the corresponding
   widgets. A wired empty string or `false` wins over a stored fallback.
   Distinguish new-node defaults in `web/flow/newNodes.ts` from what a run
@@ -59,8 +65,7 @@ List fields and custom settings in `configKeys`. Keep widget fallbacks in
 - Keep host operations in the execution context. For file reads follow
   `loadNote` through the drop target, `withPathInput`, capability check and
   sandbox read. Declare configured path access with `capabilityFor`.
-  Request the grant for a wired path at run time. Cover a blank
-  wire and a denied grant as in `test/protocol/flowWiredPaths.test.ts`.
+  Request the grant for a wired path at run time.
 
 ## Verify the change
 
@@ -76,8 +81,11 @@ List fields and custom settings in `configKeys`. Keep widget fallbacks in
 3. For contract changes, update `docs/flow-nodes.md` in the registry's
    category. Match the label, description, ports, config and capabilities.
    Check examples in `templates/space/`.
-4. Test the changed behavior, including failure cases. Start with these
-   suites and add focused coverage for any other affected surface.
+
+### While iterating
+
+Test the changed behavior and failure cases. Start with the relevant
+suites below and include the checks for each affected surface.
 
 ```sh
 npm run test:unit -- \
@@ -87,6 +95,27 @@ npm run test:unit -- \
   test/web/flow/nodeCard.test.ts \
   test/web/flow/nodeGlyphs.test.ts \
   test/web/flow/appMode.test.ts
-npm run typecheck
+```
+
+- **Repeated rows** — In `test/server/checkProposal.test.ts`, check a
+  proposal with no slot list. Follow Join Text's example with a nonblank
+  value in `text_4`, a wire into `text_5` and a blank `text_3`. Expect
+  `textSlots` to contain exactly `[4, 5]`. A wired slot alone can hide a
+  missing registration.
+- **Wired paths** — `test/protocol/flowWiredPaths.test.ts` lists every
+  `pathInput` in registry order. Update the expected pins when they change
+  and cover an empty wire and a denied grant.
+- **Card UI** — Run `test/web/ratchet.test.ts` for design tokens, icons,
+  tooltip rules and the 400-line stylesheet limit. Split at a component
+  boundary and import the new sheet in `web/style.css` if needed.
+
+### Before finishing
+
+Run the full unit suite without file filters, after the static checks.
+
+```sh
+npm run lint
 npm run check:docs
+npm run typecheck
+npm run test:unit
 ```
