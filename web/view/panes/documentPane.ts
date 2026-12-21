@@ -77,7 +77,14 @@ import { tags } from "@lezer/highlight";
 import type { ProposedFileEdit, SelectedRange, TextToolkitInfo } from "../../../src/protocol/api.ts";
 import type { FlowAction } from "../../../src/protocol/flowActions.ts";
 import { opensFrontmatter, splitFrontmatter } from "../../../src/protocol/frontmatter.ts";
-import { basenameOf, dirnameOf, formatRootedPath, parseRootedPath } from "../../../src/protocol/rootedPath.ts";
+import { findSection, outlineOf } from "../../../src/protocol/markdownSections.ts";
+import {
+  basenameOf,
+  dirnameOf,
+  formatRootedPath,
+  isLibraryPath,
+  parseRootedPath,
+} from "../../../src/protocol/rootedPath.ts";
 import { isAgentsFile } from "../../../src/protocol/scopes.ts";
 import { imageMediaTypeForPath, isFountainFile, isMarkdownFile } from "../../../src/protocol/types.ts";
 import {
@@ -87,6 +94,7 @@ import {
   fetchPropertyValues,
   fetchSkillFile,
   getBacklinks,
+  type Passage,
   postPropertyType,
   type Tab,
   type TabPlace,
@@ -228,6 +236,7 @@ export interface DocumentPaneDeps {
   tags: TagSource;
   // The Links tab's list, injected for the same reason.
   createLinksList: typeof createLinksList;
+  focusedDocumentPane: () => DocumentPane | undefined;
   // Whether that list shows each side as one list rather than by folder.
   linksOneList: Setting<boolean>;
   // Brings the properties into view — the assistant shown, its Properties
@@ -315,6 +324,7 @@ export interface DocumentPane extends EditorPane {
   // selection is on, wrapping, or its first when the selection is on none.
   revealMention(path: string): void;
   revealLine(line: number, text?: string): void;
+  revealPassage(hit: Passage): void;
   // Draws a proposed rewrite of the whole file over its text, out of reading
   // view, for the user to accept or reject change by change, or with
   // `apply` accepts all of it at once, as one edit undo reverts. Returns how
@@ -615,12 +625,26 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
   propertiesSection.hidden = true;
   const properties = document.createElement("div");
   propertiesSection.append(properties);
+  // A skill has no rooted path. Its saves go by its address.
+  let current:
+    | { tab: DocumentTab; path?: string; key: string; model?: DocumentModel; unsubscribe?: () => void }
+    | undefined;
   const links = store.add(
     deps.createLinksList({
       open: (path, from, place) => deps.openPath(path, { from, place }),
       showMenu: (file, at) => showLinkedFileMenu(file, at),
       showLinkingMenu: (file, at) => showLinkingNoteMenu(file, at),
       openMention: (file, mention) => void openMention(file, mention),
+      async openPassage(hit, place) {
+        await deps.openPath(hit.path, { place });
+        // The destination can be another group. Jump after the tab's own
+        // scroll restoration, which runs on its first frame.
+        requestAnimationFrame(() => deps.focusedDocumentPane()?.revealPassage(hit));
+      },
+      note: () => {
+        const model = current?.model;
+        return model && isMarkdownFile(model.path) && !isLibraryPath(model.path) ? model : undefined;
+      },
       describe: deps.describe,
       treeOrder: deps.treeOrder,
       oneList: deps.linksOneList,
@@ -645,12 +669,6 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
   const spellcheckCompartment = new Compartment();
   const view = new EditorView({ parent: cm });
 
-  // The open tab and, for a document, its model. `undefined` between inputs.
-  // `path` is the tab's rooted path, which a skill's tab has none of, and
-  // `key` what its saves go by: the path, or the skill's address.
-  let current:
-    | { tab: DocumentTab; path?: string; key: string; model?: DocumentModel; unsubscribe?: () => void }
-    | undefined;
   let appliedLineOffset = 0;
 
   const formatOf = (model: DocumentModel): TextFormat => deps.formats.get(model.documentType);
@@ -1770,6 +1788,17 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
       };
     },
     revealLine,
+    revealPassage(hit) {
+      const model = current?.model;
+      if (model?.path !== hit.path) return;
+      // Unsaved edits in another tab can move the heading past its file line.
+      const section = hit.anchor && findSection(outlineOf(model.content()), hit.anchor);
+      const line = section ? section.start + 1 : hit.line;
+      if (reading.hidden) return revealLine(line, hit.heading);
+      scrollToLine(line);
+      const block = readingContent.querySelector<HTMLElement>(`[data-line="${line}"]`);
+      if (block) flash(block);
+    },
     async setInput(tab, ctx, prefetched) {
       if (tab.kind !== kind) throw new Error(`the ${kind} pane can't show a "${tab.kind}" tab`);
       if (tab.kind === "document") {

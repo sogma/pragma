@@ -139,6 +139,7 @@ import type {
   NewSkillFileRequest,
   NewSkillRequest,
   NewSkillResponse,
+  PassageResults,
   PixelFormatResponse,
   PragmaSizesResponse,
   PragmaTemplatesResponse,
@@ -160,6 +161,7 @@ import type {
   PublishOrderResponse,
   PutFileRequestBody,
   PutFileResponse,
+  RelatedPassagesRequest,
   RenameSkillRequest,
   RestoreSkillRequest,
   RootPathsResponse,
@@ -1653,6 +1655,15 @@ export async function getBacklinks(path: string): Promise<Backlink[]> {
     fallback: "Backlinks read failed",
   });
   return backlinks;
+}
+
+export function fetchRelatedPassages(body: RelatedPassagesRequest, signal: AbortSignal): Promise<PassageResults> {
+  return request<PassageResults>("/api/file/related", {
+    method: "POST",
+    body,
+    signal,
+    fallback: "Couldn't find related passages",
+  });
 }
 
 export async function getPixelFormat(path: string): Promise<PixelFormatResponse> {

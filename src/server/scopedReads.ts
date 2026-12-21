@@ -6,19 +6,16 @@
 // file is never listed, found or read (docs/architecture.md, Privacy): a
 // model learns nothing of either, not even that it exists.
 import path from "node:path";
-import type { SpaceTreeNode } from "../protocol/api.ts";
+import type { PassageResults, SpaceTreeNode } from "../protocol/api.ts";
 import { isPrivateContent } from "../protocol/privacy.ts";
 import { formatRootedPath, isLibraryRoot, isWithin } from "../protocol/rootedPath.ts";
 import { readSearchQuery } from "../protocol/searchQuery.ts";
-import { isMarkdownFile } from "../protocol/types.ts";
 import { contentFiles } from "./contentFiles.ts";
 import type { IndexRoot } from "./documentIndex.ts";
-import { createPassageSearch, type PassageResults } from "./passageSearch.ts";
 import { presetPaths } from "./presets.ts";
 import { absent, resolveWithinSpace } from "./rootedFiles.ts";
 import { readSpaceFile } from "./spaceFiles.ts";
-import { carrying, matchingLines, writtenTags } from "./spaceSearch.ts";
-import { walkSpace } from "./spaceWalk.ts";
+import { carrying, matchingLines, rankSpacePassages, writtenTags } from "./spaceSearch.ts";
 import { buildTree, filterPrivateNodes, isSearchableFile, spaceListing } from "./tree.ts";
 
 /** The scope's entries in tree order, checked again for privacy on every list. */
@@ -51,23 +48,7 @@ export async function searchPassages(
   limits: { matches: number; line?: number },
   withheld?: string,
 ): Promise<PassageResults> {
-  const search = createPassageSearch(query, limits.line);
-  const isPreset = presetPaths(spaceRoot);
-  const { files } = await walkSpace(resolveWithinSpace(spaceRoot, folder), "skip");
-  // A ranking needs all eligible notes. Bound simultaneous reads even when
-  // the whole space is one folder.
-  for (let i = 0; i < files.length; i += 8) {
-    await Promise.all(
-      files.slice(i, i + 8).map(async (file) => {
-        if (!isMarkdownFile(file)) return;
-        const address = folder ? `${folder}/${file}` : file;
-        if (address === withheld || isPreset(address)) return;
-        const content = await readSpaceFile(spaceRoot, address).catch(() => undefined);
-        if (content !== undefined) search.add(address, content);
-      }),
-    );
-  }
-  return search.results(limits.matches);
+  return rankSpacePassages(spaceRoot, query, { ...limits, folder, withheld, read: readSpaceFile });
 }
 
 /** One match of a model's search: a line of a document, a tag one carries

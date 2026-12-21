@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { Passage, PassageResults } from "../protocol/api.ts";
 import { cut } from "../protocol/contextLibrary.ts";
 import { documentBody } from "../protocol/frontmatter.ts";
 import { type NoteLink, noteLinks } from "../protocol/markdownLinks.ts";
@@ -16,21 +17,6 @@ export const passageInput = {
   query: z.string().trim().min(1).describe("A question, sentence or passage to compare with the notes"),
   folder: z.string().optional().describe("Limit the search to this space folder and its subfolders"),
 };
-
-export interface Passage {
-  path: string;
-  line: number;
-  heading?: string;
-  anchor?: string;
-  passage: string;
-  score: number;
-  linksTo?: string;
-}
-
-export interface PassageResults {
-  matches: Passage[];
-  references: Passage[];
-}
 
 // Preserve identifiers and decimals. Splitting "H6", "first_frame" or
 // "0.45" makes unrelated numbers and names look alike.
@@ -69,6 +55,7 @@ const shortened = (text: string, limit: number) => (text.length > limit ? `${pre
 // match. Prefer a complete line to a clipped one of similar relevance.
 function excerpt(lines: string[], weights: Map<string, number>, limit: number): string {
   if (limit <= 0) return "";
+  if (lines.length > 1 && lines.reduce((size, line) => size + line.length + 1, -1) <= limit) return lines.join(" ");
   const opening = lines[0] ?? "";
   const lead = prefix(opening, Math.floor(limit / 3));
   const room = limit - lead.length - 3;
@@ -220,5 +207,5 @@ export function createPassageSearch(query: string, excerptLimit = 320) {
     }
     return { matches, references };
   }
-  return { add, results };
+  return { add, results, hasTerms: wanted.size > 0 };
 }

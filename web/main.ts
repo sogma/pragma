@@ -645,6 +645,7 @@ async function main(): Promise<void> {
     treeOrder: spaceTree.inTreeOrder,
     describe: descriptions.read,
     openPath: (path: string, options?: PlacedOpenOptions) => tabs.openSpacePath(path, options),
+    focusedDocumentPane: () => editorArea.focusedDocumentPane(),
     openBeside: (path: string) => void tabs.openEntryBeside(path),
     createPropertyEditor,
     tags: tagVocabulary,

@@ -20,6 +20,8 @@ function setup(oneList = memorySetting(false)) {
     showMenu: vi.fn(),
     showLinkingMenu: vi.fn(),
     openMention: vi.fn(),
+    openPassage: vi.fn(),
+    note: () => undefined,
     describe: vi.fn(async (_path: string) => undefined as string | undefined),
     treeOrder: vi.fn((paths: readonly string[]) => [...paths]),
     oneList,

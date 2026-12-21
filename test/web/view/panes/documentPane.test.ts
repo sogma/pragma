@@ -7,12 +7,15 @@ import {
   type AppletFileResponse,
   type Backlink,
   type FileResponse,
+  fetchRelatedPassages,
   fetchSkillFile,
   getBacklinks,
+  type PassageResults,
   type Tab,
   type TextFileResponse,
 } from "../../../../web/core/apiClient.ts";
 import type { DocumentLinks } from "../../../../web/core/spaceTree.ts";
+import * as spaceTree from "../../../../web/core/spaceTree.ts";
 import { acceptAll, proposeReplacement } from "../../../../web/editProposal.ts";
 import { EMBEDDED_IMAGE_MENU } from "../../../../web/lib/embeddedImageMenu.ts";
 import type { TagSource } from "../../../../web/lib/tagSuggestions.ts";
@@ -94,6 +97,7 @@ interface LinkSources {
 vi.mock("../../../../web/core/apiClient.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../../web/core/apiClient.ts")>()),
   getBacklinks: vi.fn(async () => []),
+  fetchRelatedPassages: vi.fn(),
   fetchSkillFile: vi.fn(async (address: string) => ({
     address,
     content: "---\nname: review\ndescription: Reviews a draft.\n---\n\nRead it twice.\n",
@@ -156,6 +160,7 @@ function setup(kind: DocumentPaneKind = "document", onDisk: FileResponse = noteF
     treeOrder: (paths: readonly string[]) => [...paths],
     describe: async () => undefined,
     openPath: vi.fn(),
+    focusedDocumentPane: (): DocumentPane => pane,
     openBeside: vi.fn(),
     contextMenu: { open: vi.fn(), close: vi.fn(), isOpen: () => false },
     dialog: createDialogService(),
@@ -910,7 +915,7 @@ describe("documentPane", () => {
     const { pane, documents } = setup();
     documents.adopt(noteFile());
     await pane.setInput(songTab(), current);
-    expect(links(pane).textContent).toBe("No links in this file.");
+    expect(q(links(pane), ".inspector-link-groups").textContent).toBe("No links in this file.");
   });
 
   it("lists a link whose root's listing is still to land only once it lands", async () => {
@@ -922,7 +927,7 @@ describe("documentPane", () => {
     const { pane, documents } = setup("document", noteFile(), { markdownLinks });
     documents.adopt(noteFile({ content: "# Song\n\nSee [[lib:footage/cover]]\n" }));
     await pane.setInput(songTab(), current);
-    expect(links(pane).textContent).toBe("");
+    expect(q(links(pane), ".inspector-link-groups").textContent).toBe("");
 
     listed = true;
     pane.spaceChanged();
@@ -1986,6 +1991,149 @@ describe("documentPane Source mode", () => {
       from: { anchor: expect.any(HTMLElement) },
       place: undefined,
     });
+  });
+});
+
+describe("Related passages", () => {
+  const search = vi.mocked(fetchRelatedPassages);
+  const hit = {
+    path: "notes/log.md",
+    line: 15,
+    heading: "Earlier decision",
+    anchor: "earlier-decision",
+    passage: "**Set aside.**",
+    score: 3,
+  };
+  const answer = { matches: [hit], references: [{ ...hit, path: "notes/index.md", linksTo: hit.path }] };
+
+  afterEach(() => {
+    search.mockReset();
+    vi.restoreAllMocks();
+  });
+
+  it("searches the live note on demand, keeps the results across redraws and opens the selected section", async () => {
+    vi.spyOn(spaceTree, "projectFolderOf").mockReturnValue("notes");
+    search.mockResolvedValue(answer);
+    const { pane, documents, deps } = setup();
+    documents.adopt(noteFile());
+    await pane.setInput(songTab(), current);
+    const list = links(pane);
+    const toggle = q(list, ".inspector-related-toggle");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(list.hasAttribute("data-empty")).toBe(false);
+    typeAtEnd(pane.view, "a draft");
+    expect(search).not.toHaveBeenCalled();
+    toggle.click();
+    expect(search).toHaveBeenCalledWith(
+      { path: "notes/song.md", folder: "notes", query: "Song\nfirst line\na draft" },
+      expect.any(AbortSignal),
+    );
+    await vi.waitFor(() => expect(list.textContent).toContain("Possible references"));
+    const first = q(list, ".inspector-related-hit");
+    expect(first.dataset.spacePath).toBe(hit.path);
+    expect(first.textContent).toContain("Set aside.");
+    expect(list.textContent).toContain("May link to log");
+    first.click();
+    expect(deps.openPath).toHaveBeenCalledWith(hit.path, { place: undefined });
+    first.dispatchEvent(new MouseEvent("auxclick", { button: 1, bubbles: true }));
+    expect(deps.openPath).toHaveBeenLastCalledWith(hit.path, { place: "tab" });
+    q(first, ".inspector-related-heading").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true }));
+    expect(deps.contextMenu.open).toHaveBeenCalledWith(expect.objectContaining({ arg: { file: hit.path } }));
+    typeAtEnd(pane.view, " updated");
+    pane.spaceChanged();
+    deps.linksOneList.set(true);
+    expect(q(list, ".inspector-related-hit")).toBe(first);
+    expect(search).toHaveBeenCalledTimes(1);
+    q(list, ".inspector-related-refresh").click();
+    expect(search.mock.lastCall?.[0].query).toContain("a draft updated");
+  });
+
+  it("follows a moved heading in the destination pane and ignores a jump for a different note", async () => {
+    const { pane, documents, deps } = setup();
+    const destination = setup();
+    documents.adopt(noteFile());
+    destination.documents.adopt(
+      noteFile({
+        path: hit.path,
+        content: "---\ntags: [one]\n---\n# Log\n\nIntroduction.\n\n## Earlier decision\n\nThe orchard was set aside.",
+      }),
+    );
+    search.mockResolvedValue(answer);
+    deps.focusedDocumentPane = () => destination.pane;
+    deps.openPath.mockImplementation((path: string) =>
+      destination.pane.setInput({ kind: "document", path, documentType: "note" }, current),
+    );
+    await pane.setInput(songTab(), current);
+    q(links(pane), ".inspector-related-toggle").click();
+    await vi.waitFor(() => expect(links(pane).textContent).toContain(hit.heading));
+    q(links(pane), ".inspector-related-hit").click();
+    const selected = () => {
+      const { state } = destination.pane.view;
+      const { from, to } = state.selection.main;
+      return state.sliceDoc(from, to);
+    };
+    await vi.waitFor(() => expect(selected()).toBe(hit.heading));
+    destination.pane.revealPassage({ ...hit, path: "other.md", line: 1 });
+    expect(selected()).toBe(hit.heading);
+  });
+
+  it("cancels a search on scope change, collapse and navigation, ignoring late results", async () => {
+    vi.spyOn(spaceTree, "projectFolderOf").mockReturnValue("notes");
+    const slow = Promise.withResolvers<PassageResults>();
+    search.mockImplementation(() => slow.promise);
+    const { pane, documents } = setup();
+    documents.adopt(noteFile());
+    documents.adopt(noteFile({ path: "other.md" }));
+    await pane.setInput(songTab(), current);
+    const list = links(pane);
+    const toggle = q(list, ".inspector-related-toggle");
+    toggle.click();
+    expect(q<HTMLButtonElement>(list, ".inspector-related-refresh").disabled).toBe(true);
+    q(list, ".related-space").click();
+    expect(search.mock.calls[0][1].aborted).toBe(true);
+    expect(search.mock.calls[1][0].folder).toBe("");
+    expect(q(list, ".related-space").getAttribute("aria-pressed")).toBe("true");
+    toggle.click();
+    expect(search.mock.calls[1][1].aborted).toBe(true);
+    toggle.click();
+    await pane.setInput({ kind: "document", path: "other.md", documentType: "note" }, current);
+    expect(search.mock.calls[2][1].aborted).toBe(true);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    slow.resolve(answer);
+    await slow.promise;
+    expect(list.querySelector(".inspector-related-hit")).toBeNull();
+    expect(search).toHaveBeenCalledTimes(3);
+  });
+
+  it("handles an empty draft, a failed search and a successful retry outside a project", async () => {
+    const { pane, documents } = setup();
+    documents.adopt(noteFile({ content: "" }));
+    await pane.setInput(songTab(), current);
+    const list = links(pane);
+    q(list, ".inspector-related-toggle").click();
+    expect(list.textContent).toContain("Add text");
+    expect(search).not.toHaveBeenCalled();
+    expect(q(list, ".segmented").hidden).toBe(true);
+    typeAtEnd(pane.view, "orchard");
+    search
+      .mockRejectedValueOnce(new Error("Folder unavailable"))
+      .mockResolvedValueOnce({ matches: [], references: [] });
+    q(list, ".inspector-related-refresh").click();
+    expect(search.mock.lastCall?.[0].folder).toBe("");
+    await vi.waitFor(() => expect(q(list, ".inline-error").textContent).toBe("Folder unavailable"));
+    q(list, ".inspector-related-refresh").click();
+    expect(list.querySelector(".inline-error")).toBeNull();
+    await vi.waitFor(() => expect(list.textContent).toContain("No related passages"));
+  });
+
+  it("stays out of screenplays and library documents", async () => {
+    const { pane, documents } = setup();
+    documents.adopt(screenplay());
+    documents.adopt(noteFile({ path: "lib:books/Novel.md" }));
+    await pane.setInput({ kind: "document", path: "scene.fountain", documentType: "screenplay" }, current);
+    expect(links(pane).querySelector(".inspector-related-toggle")).toBeNull();
+    await pane.setInput({ kind: "document", path: "lib:books/Novel.md", documentType: "note" }, current);
+    expect(links(pane).querySelector(".inspector-related-toggle")).toBeNull();
   });
 });
 

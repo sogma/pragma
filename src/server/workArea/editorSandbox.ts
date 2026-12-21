@@ -33,6 +33,7 @@ const reads = new Set([
   "file/info",
   "file/description",
   "file/backlinks",
+  "file/related",
   "space/tree",
   "space/paths",
   "space/search",
@@ -128,10 +129,12 @@ export function createEditorSandbox(spaceRoot: string) {
     const cacheWrite =
       c.req.method === "PUT" &&
       (route === "file/thumbnail" || route === "file/thumbnail-facts" || route === "file/waveform");
-    const query = c.req.method === "POST" && (route === "space/linked-from" || route === "space/tags");
+    const query =
+      c.req.method === "POST" && (route === "space/linked-from" || route === "space/tags" || route === "file/related");
     if ((!query && !cacheWrite && c.req.method !== "GET" && c.req.method !== "HEAD") || !reads.has(route))
       return next();
-    if ((route === "file" || route.startsWith("file/")) && isLibraryPath(c.req.query("path") ?? "")) return next();
+    if (!query && (route === "file" || route.startsWith("file/")) && isLibraryPath(c.req.query("path") ?? ""))
+      return next();
     const snapshot = await store.locked(async () => {
       const log = journal();
       const entries = selection(log.tree);

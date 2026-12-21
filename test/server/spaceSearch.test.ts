@@ -5,7 +5,7 @@ import { newCanvasHtml } from "../../src/protocol/canvasFile.ts";
 import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
 import { PDF_READS_AT_ONCE } from "../../src/server/pdfSearchText.ts";
 import { installPdfTextReader, PdfPasswordError, type PdfTextReader, pdfTextReader } from "../../src/server/pdfText.ts";
-import { searchSpaceContent } from "../../src/server/spaceSearch.ts";
+import { rankSpacePassages, searchSpaceContent } from "../../src/server/spaceSearch.ts";
 import { tempDir } from "../support/isolation.ts";
 import { pdfOf } from "../support/pdf.ts";
 
@@ -23,6 +23,25 @@ const shown = async (maxMatches: number) => {
   const { files, truncated } = await searchSpaceContent(space, "fox", { maxMatches });
   return { files: files.map((file) => `${file.path} ${file.matches.length}`), truncated };
 };
+
+it("stops reading batches of notes when a passage request is cancelled", async () => {
+  for (let i = 0; i < 50; i++) writeFileSync(path.join(space, `extra-${i}.md`), "fox");
+  const controller = new AbortController();
+  let reads = 0;
+  const options = {
+    folder: "",
+    signal: controller.signal,
+    async read() {
+      reads++;
+      controller.abort();
+      return "fox";
+    },
+  };
+  expect(await rankSpacePassages(space, "…", options)).toEqual({ matches: [], references: [] });
+  expect(reads).toBe(0);
+  await expect(rankSpacePassages(space, "fox", options)).rejects.toMatchObject({ name: "AbortError" });
+  expect(reads).toBeLessThan(50);
+});
 
 describe("searchSpaceContent's cap", () => {
   it("keeps every name a run of earlier lines would have crowded out, each counted as one match", async () => {

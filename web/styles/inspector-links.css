@@ -1,7 +1,8 @@
 /* The Links tab: a group per folder, spaced like the panel's sections, and in
    each a row per linked file, styled like a search result's file row. A
    target that names no file reads muted and does nothing. */
-.inspector-links {
+.inspector-links,
+.inspector-link-groups {
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -33,7 +34,9 @@
   height: 12px;
 }
 
-.inspector-link {
+.inspector-link,
+.inspector-related-toggle,
+.inspector-related-hit {
   display: flex;
   flex: 1;
   min-width: 0;
@@ -49,11 +52,15 @@
   white-space: nowrap;
 }
 
-button.inspector-link {
+button.inspector-link,
+.inspector-related-toggle,
+.inspector-related-hit {
   cursor: pointer;
 }
 
-button.inspector-link:hover {
+button.inspector-link:hover,
+.inspector-related-toggle:hover,
+.inspector-related-hit:hover {
   background: var(--bg-hover);
 }
 
@@ -169,4 +176,76 @@ button.inspector-link:hover {
 .inspector-link-mention:hover {
   background: var(--bg-hover);
   color: var(--text-secondary);
+}
+
+.inspector-related-toggle {
+  min-height: 24px;
+  white-space: normal;
+}
+
+.inspector-related-toggle > .disclosure {
+  width: 12px;
+  height: 12px;
+}
+
+.inspector-related-refresh {
+  flex: none;
+  width: 24px;
+  height: 24px;
+}
+
+.inspector-related-refresh::before {
+  content: "";
+  width: 14px;
+  height: 14px;
+  background-color: currentColor;
+  mask: var(--icon-rotate-ccw) center / contain no-repeat;
+}
+
+.inspector-related-body,
+.inspector-related-results {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+
+.inspector-related-body > :empty {
+  display: none;
+}
+
+.inspector-related-body .segmented-option {
+  flex: 1;
+  padding-inline: 4px;
+}
+
+.inspector-related-hit {
+  flex: none;
+  flex-direction: column;
+  align-items: stretch;
+  margin-inline: -4px;
+  padding-block: 6px;
+  white-space: normal;
+  line-height: 1.4;
+}
+
+.inspector-related-file {
+  display: flex;
+  align-items: center;
+  white-space: nowrap;
+}
+
+.inspector-related-file .inspector-link-folder {
+  max-width: 55%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.inspector-related-excerpt {
+  color: var(--text-secondary);
+}
+
+.inspector-related-heading {
+  font-size: var(--control-font-size);
+  font-weight: 600;
 }

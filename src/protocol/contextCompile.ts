@@ -8,8 +8,8 @@ import {
   createPathIndex,
   type EntryType,
   findEntry,
-  matchEntries,
   type PathIndex,
+  projectReadme,
   resolveWrittenPath,
 } from "./pathIndex.ts";
 import { formatRootPath } from "./relativeReference.ts";
@@ -346,16 +346,6 @@ async function attachPictures(
     withEach.push(shows.length ? { ...file, pictures: shows } : file);
   }
   return withEach;
-}
-
-// Stop at the nearest README even when two spellings make it ambiguous.
-// Falling through would send a parent project's instructions.
-function projectReadme(paths: PathIndex, dir: string): string | undefined {
-  for (let folder = dir; folder; folder = dirnameOf(folder)) {
-    const found = matchEntries(`${folder}/README.md`, "file", paths.names);
-    if (found.length) return found.length === 1 ? found[0].path : undefined;
-  }
-  return undefined;
 }
 
 async function namedFiles(

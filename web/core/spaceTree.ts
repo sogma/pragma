@@ -6,6 +6,7 @@ import {
   type FoundEntry,
   matchEntries,
   type PathIndex,
+  projectReadme,
   resolveWrittenPath,
 } from "../../src/protocol/pathIndex.ts";
 import {
@@ -449,6 +450,12 @@ export function scopesOf(path: string): ReadonlySet<string> {
  * folder's rooted path: "" for the space's own, a library's top for its. */
 export function scopeOfEntry(path: string): string {
   return rootedScopeOf(scopesOf(path), path);
+}
+
+/** A space note's project, or the space root when it has no project README. */
+export function projectFolderOf(path: string): string {
+  const readme = currentPaths && projectReadme(indexesOf(currentPaths).paths, dirnameOf(path));
+  return readme ? dirnameOf(readme) : "";
 }
 
 // The listing of the root `path` sits in, a library's asked for when it

@@ -44,6 +44,13 @@ describe("ranking passages", () => {
     expect(search("h", files).matches).toEqual([]);
   });
 
+  it("keeps a short decision in full even when the best match is on its first line", () => {
+    const text = "## Design\nOrchard set aside.\n\nReopen if the bridge is repaired.";
+    expect(search("orchard", { "plan.md": text }, 60).matches[0].passage).toBe(
+      "Orchard set aside. Reopen if the bridge is repaired.",
+    );
+  });
+
   it("keeps the decision and the distinctive match in a bounded excerpt", () => {
     const note = `## Design decision\nSet aside. Original proposal needs work.\n\n${"common ".repeat(100)}\nReopen when the bridge is ready.`;
     const hit = search("bridge common", { "a.md": note, "b.md": "common" }, 80).matches.find((h) => h.path === "a.md");

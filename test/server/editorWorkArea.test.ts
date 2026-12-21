@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { assert, beforeEach, describe, expect, it } from "vitest";
 import { findSpaceId, loadGlobalConfig, saveGlobalConfig } from "../../src/config/loadConfig.ts";
@@ -7,6 +7,7 @@ import {
   type BacklinksResponse,
   CHANGES_HEADER,
   FILE_VERSION_HEADER,
+  type PassageResults,
   type PutFileRequestBody,
   type PutFileResponse,
   type RootPathsResponse,
@@ -67,6 +68,14 @@ const changes = (app: SpaceApp, ...names: string[]) =>
 
 function post(app: SpaceApp, route: string, body: unknown) {
   return app.request(`/api/space/${route}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+function related(app: SpaceApp, body: unknown) {
+  return app.request("/api/file/related", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
@@ -398,6 +407,59 @@ describe("editor listings and previews", () => {
     const frame = await json<AppletFileResponse>(app, fileUrl(launcher));
     expect(frame.imports).toEqual([{ specifier: "lib", path: module, source: "export default 1" }]);
     expect(frame).toEqual(await json<AppletFileResponse>(kept, fileUrl(launcher)));
+  });
+
+  it("ranks the draft text against other working notes, including private ones in the chosen folder", async () => {
+    const old = "Notes/Old.md";
+    const added = "Notes/Research/Trial.md";
+    const { root, app, kept, stage, revision } = await fixture({
+      [plan]: "orchard",
+      [old]: "a kept harvest",
+      "Outside.md": "harvest",
+      "Notes/.drafts/Hidden.md": "harvest",
+      "Notes/Sample.fountain": "harvest",
+      "Notes/Bytes.md": "harvest\0",
+      "Notes/Templates/First.md": "harvest",
+      "_presets.json": JSON.stringify({ templates: ["Notes/Templates/"] }),
+    });
+    await stage(
+      { kind: "delete", path: old, expected: revision(old) },
+      { kind: "mkdir", path: "Notes/Research" },
+      { kind: "create", path: added, content: "---\nvisibility: private\n---\n## Test\nOrchard harvest" },
+    );
+    symlinkSync(path.join(root, "Outside.md"), path.join(root, "Notes/Link.md"));
+    async function search(view: SpaceApp, folder: string) {
+      const reply = await related(view, { path: plan, folder, query: "orchard harvest" });
+      expect(reply.status).toBe(200);
+      return (await reply.json()) as PassageResults;
+    }
+    const initial = await search(app, "Notes");
+    expect(initial).toMatchObject({
+      matches: [{ path: added, line: 4, heading: "Test", anchor: "test", passage: "Orchard harvest" }],
+      references: [],
+    });
+    expect((await search(app, "")).matches.map(({ path }) => path).sort()).toEqual([added, "Outside.md"]);
+    expect((await search(kept, "Notes")).matches.map(({ path }) => path)).toEqual([old]);
+    writeFileSync(path.join(root, plan), "## Change\n\nOrchard harvest\n\n## More\nOrchard");
+    expect(await search(app, "Notes")).toEqual(initial);
+  });
+
+  it("rejects a related passage request outside the space or outside the note's parent folders", async () => {
+    const { app } = await fixture({ [plan]: "orchard", "Other/Trial.md": "orchard" });
+    const request = { path: plan, folder: "Notes", query: "orchard" };
+    expect((await app.request("/api/file/related")).status).toBe(405);
+    for (const invalid of [
+      { query: null },
+      { folder: undefined },
+      { folder: "Other" },
+      { folder: ".." },
+      { folder: "lib:books" },
+      { path: "lib:books/Trial.md" },
+      { path: "Notes/Source.fountain" },
+    ]) {
+      expect((await related(app, { ...request, ...invalid })).status).toBe(400);
+    }
+    expect((await related(app, { ...request, path: "Notes/.hidden.md" })).status).toBe(404);
   });
 
   it("refreshes the tree, paths, search, tags and backlinks across staging and Discard", async () => {

@@ -83,6 +83,16 @@ export function findEntry(index: PathIndex, path: string, want: EntryType | "any
   return only(matchEntries(path, want, index.names));
 }
 
+// Stop at the nearest README even when two spellings make it ambiguous.
+// Falling through would send a parent project's instructions.
+export function projectReadme(paths: PathIndex, dir: string): string | undefined {
+  for (let folder = dir; folder; folder = dirnameOf(folder)) {
+    const found = matchEntries(`${folder}/README.md`, "file", paths.names);
+    if (found.length) return only(found)?.path;
+  }
+  return undefined;
+}
+
 // A wikilink may leave off `.md`, so `[[plan]]` is `plan.md`, or a file of
 // no kind named `plan`; both there name neither. Without its `/` it is never
 // a folder, or creating `plan.md` beside `plan/` would retarget the link.

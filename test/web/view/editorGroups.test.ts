@@ -96,6 +96,7 @@ function setup() {
       contextMenu: { open: vi.fn(), close: vi.fn(), isOpen: () => false },
       dialog: createDialogService(),
       openPath: vi.fn(),
+      focusedDocumentPane: vi.fn(),
       openBeside: vi.fn(),
       createPropertyEditor,
       tags: { known: () => [], read: async () => [] },

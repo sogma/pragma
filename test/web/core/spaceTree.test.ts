@@ -100,6 +100,21 @@ describe("getTree / refresh", () => {
     expect(spaceTree.getTree()).toEqual([]);
   });
 
+  it("uses the nearest project README, excluding the space root and stopping at ambiguous names", async () => {
+    const tree = await freshSpaceTree();
+    const files = ["README.md", "projects/README.md", "projects/nested/Readme.MD"];
+    vi.stubGlobal("fetch", serve(SAMPLE_TREE, listingOf(SAMPLE_TREE, { files })));
+    await tree.refresh();
+    expect(tree.projectFolderOf("projects/nested/b.md")).toBe("projects/nested");
+    expect(tree.projectFolderOf("projects/nested/Readme.MD")).toBe("projects/nested");
+    expect(tree.projectFolderOf("projects/a.md")).toBe("projects");
+    expect(tree.projectFolderOf("root.md")).toBe("");
+    files.push("projects/nested/README.md");
+    vi.stubGlobal("fetch", serve(SAMPLE_TREE, listingOf(SAMPLE_TREE, { files })));
+    await tree.refresh();
+    expect(tree.projectFolderOf("projects/nested/b.md")).toBe("");
+  });
+
   it("refresh() fetches and stores the tree and the space's listing, and returns the tree", async () => {
     const spaceTree = await freshSpaceTree();
     const fetchMock = serve(SAMPLE_TREE);

@@ -6,7 +6,7 @@
 import path from "node:path";
 import { type ToolSet, tool } from "ai";
 import { z } from "zod";
-import type { SpaceTreeNode } from "../protocol/api.ts";
+import type { Passage, PassageResults, SpaceTreeNode } from "../protocol/api.ts";
 import { cut, filesNamedBy, fromRoot, type PreparedContext, prepareContext } from "../protocol/contextLibrary.ts";
 import {
   anchorKey,
@@ -24,7 +24,7 @@ import { contentFiles } from "./contentFiles.ts";
 import { entryDescription } from "./descriptions.ts";
 import { documentIndex } from "./documentIndex.ts";
 import { aliasedOnWindows, hiddenBelow, linkBelow, pathOnDisk } from "./entryOnDisk.ts";
-import { PASSAGE_DESCRIPTION, type Passage, type PassageResults, passageInput } from "./passageSearch.ts";
+import { PASSAGE_DESCRIPTION, passageInput } from "./passageSearch.ts";
 import { presetPaths } from "./presets.ts";
 import { namedEntryPath, PathAccessError, pathIndexOnDisk } from "./rootedFiles.ts";
 import { libraryTree, readInScope, type SearchMatch, scopeTree, searchFiles, searchPassages } from "./scopedReads.ts";

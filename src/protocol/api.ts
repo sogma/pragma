@@ -1244,6 +1244,31 @@ export interface BacklinksResponse {
   backlinks: Backlink[];
 }
 
+// POST /api/file/related uses the open note's text, including unsaved edits.
+// Its path is excluded from the notes ranked under the folder.
+export interface RelatedPassagesRequest {
+  path: string;
+  folder: string;
+  query: string;
+}
+
+/** The best section in a note, starting at a one-based file line.
+ * A possible reference can link to its target elsewhere in the note. */
+export interface Passage {
+  path: string;
+  line: number;
+  heading?: string;
+  anchor?: string;
+  passage: string;
+  score: number;
+  linksTo?: string;
+}
+
+export interface PassageResults {
+  matches: Passage[];
+  references: Passage[];
+}
+
 // GET /api/file/info — what the filesystem says about any entry the tree
 // lists, file or folder, whatever its kind; "" is the space's own folder.
 // `modified` is an ISO timestamp; `size` is in bytes and means nothing for a

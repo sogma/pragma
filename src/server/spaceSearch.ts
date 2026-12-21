@@ -14,7 +14,13 @@
 // holds its own rule rather than taking it as an option a caller could miss.
 
 import path from "node:path";
-import type { SpaceSearchFile, SpaceSearchHit, SpaceSearchResponse, SpaceTreeNode } from "../protocol/api.ts";
+import type {
+  PassageResults,
+  SpaceSearchFile,
+  SpaceSearchHit,
+  SpaceSearchResponse,
+  SpaceTreeNode,
+} from "../protocol/api.ts";
 import { everyLayer, parseCanvasFile } from "../protocol/canvasFile.ts";
 import { FLOW_NODE_REGISTRY } from "../protocol/flowNodes.ts";
 import { readSearchQuery } from "../protocol/searchQuery.ts";
@@ -25,6 +31,7 @@ import {
   isCanvasFile,
   isClassFile,
   isFlowFile,
+  isMarkdownFile,
   isTableFile,
   type MetadataEntry,
   splitDocumentName,
@@ -32,13 +39,53 @@ import {
 import { contentFiles } from "./contentFiles.ts";
 import { documentIndex, type IndexedTag, type IndexRoot } from "./documentIndex.ts";
 import { hiddenBelow, pathOnDisk } from "./entryOnDisk.ts";
+import { createPassageSearch } from "./passageSearch.ts";
 import { PDF_READS_AT_ONCE, pdfPages } from "./pdfSearchText.ts";
 import { presetPaths } from "./presets.ts";
 import { readClassFile } from "./readClassFile.ts";
 import { readFlowFile } from "./readFlowFile.ts";
 import { readTableFile } from "./readTableFile.ts";
 import { resolveWithinSpace } from "./rootedFiles.ts";
+import { walkSpace } from "./spaceWalk.ts";
 import { isSearchableFile, treeEntries } from "./tree.ts";
+
+/** The caller must supply its own reader. Only the editor may include
+ * private notes, even in the word counts and link resolution. */
+export async function rankSpacePassages(
+  spaceRoot: string,
+  query: string,
+  options: {
+    folder: string;
+    withheld?: string;
+    read: (root: string, address: string) => Promise<string | undefined>;
+    matches?: number;
+    line?: number;
+    signal?: AbortSignal;
+  },
+): Promise<PassageResults> {
+  const { folder, signal } = options;
+  const search = createPassageSearch(query, options.line);
+  if (!search.hasTerms) return search.results();
+  signal?.throwIfAborted();
+  const isPreset = presetPaths(spaceRoot);
+  const { files } = await walkSpace(resolveWithinSpace(spaceRoot, folder), "skip");
+  // A ranking needs all eligible notes. Bound simultaneous reads even when
+  // the whole space is one folder.
+  for (let i = 0; i < files.length; i += 8) {
+    signal?.throwIfAborted();
+    await Promise.all(
+      files.slice(i, i + 8).map(async (file) => {
+        if (!isMarkdownFile(file)) return;
+        const address = folder ? `${folder}/${file}` : file;
+        if (address === options.withheld || isPreset(address)) return;
+        const content = await options.read(spaceRoot, address).catch(() => undefined);
+        if (content !== undefined) search.add(address, content);
+      }),
+    );
+  }
+  signal?.throwIfAborted();
+  return search.results(options.matches);
+}
 
 // A value shown on one row: a multi-line prompt reads as one line.
 function oneLine(text: string): string {

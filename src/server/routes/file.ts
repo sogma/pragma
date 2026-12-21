@@ -4,6 +4,7 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { Context, Hono } from "hono";
+import { z } from "zod";
 import { isSkillAddress } from "../../protocol/agentsAddress.ts";
 import type {
   AppletFileResponse,
@@ -19,10 +20,12 @@ import type {
   FileInfoResponse,
   FileSha256Response,
   FlowFileResponse,
+  PassageResults,
   PictureDetails,
   PixelFormatResponse,
   PutFileRequestBody,
   PutFileResponse,
+  RelatedPassagesRequest,
   SystemPathResponse,
   TableFileResponse,
   TextFileResponse,
@@ -38,7 +41,7 @@ import { capabilityDigest, emptyFlowFile, parseFlowFile } from "../../protocol/f
 import { computeFlowCapabilities } from "../../protocol/flowNodes.ts";
 import { metadataTypes } from "../../protocol/metadata.ts";
 import { propertyFields, typedFields } from "../../protocol/propertyTypes.ts";
-import { dirnameOf, formatRootedPath, isLibraryRoot } from "../../protocol/rootedPath.ts";
+import { dirnameOf, formatRootedPath, hasPathScheme, isLibraryRoot, isWithin } from "../../protocol/rootedPath.ts";
 import { parseTableFile } from "../../protocol/tableFile.ts";
 import {
   audioMediaTypeForPath,
@@ -49,6 +52,7 @@ import {
   isCanvasFile,
   isClassFile,
   isFlowFile,
+  isMarkdownFile,
   isNewerFormatVersion,
   isTableFile,
   mediaTypeForPath,
@@ -66,6 +70,7 @@ import { contentFiles } from "../contentFiles.ts";
 import { entryDescription } from "../descriptions.ts";
 import { readDigitalSourceType } from "../digitalSourceType.ts";
 import { documentIndex, type IndexRoot } from "../documentIndex.ts";
+import { pathOnDisk } from "../entryOnDisk.ts";
 import { grantedCapabilities, grantPath, unattendedStanding } from "../grants.ts";
 import { withHeaderReader } from "../headerReader.ts";
 import { noteKnown, savedBy } from "../history.ts";
@@ -77,12 +82,13 @@ import { placeTypes } from "../propertyTypes.ts";
 import { parseByteRange } from "../rangeRequest.ts";
 import { readFlowFile } from "../readFlowFile.ts";
 import { resolveToolkits } from "../resolveToolkits.ts";
-import { formatWithinRoot, isSpaceTarget, resolveRootedPath } from "../rootedFiles.ts";
+import { formatWithinRoot, isSpaceTarget, resolveRootedPath, resolveWithinSpace } from "../rootedFiles.ts";
 import { saveDocument } from "../saveDocument.ts";
 import { selfContainedCanvas } from "../selfContainedCanvas.ts";
 import { skillEntryPath } from "../skills.ts";
 import { classesHolding, classLinkedFiles } from "../spaceClasses.ts";
 import { readRevision, revisionOf, withFileLock } from "../spaceFiles.ts";
+import { rankSpacePassages } from "../spaceSearch.ts";
 import {
   checkThumbnail,
   fileVersion,
@@ -100,6 +106,13 @@ import { withoutContentView } from "../workArea/contentView.ts";
 import { editorSelection, writeKeptEntries } from "../workArea/editorSandbox.ts";
 import { WorkAreaError } from "../workArea/spaceFS.ts";
 import type { RouteContext } from "./shared.ts";
+
+const spacePath = z.string().refine((value) => !hasPathScheme(value) && !value.includes("\0"));
+const relatedRequest: z.ZodType<RelatedPassagesRequest> = z.strictObject({
+  path: spacePath.refine(isMarkdownFile),
+  folder: spacePath,
+  query: z.string(),
+});
 
 const NO_CLIP_DETAILS: ClipDetails = {
   codec: null,
@@ -569,6 +582,35 @@ export function mountFileRoutes(
     const roots = isSpaceTarget(resolved) ? [space] : [{ dir: resolved.rootDir, root: resolved.rooted.root }, space];
     const backlinks = await documentIndex().backlinks(formatRootedPath(resolved.rooted), roots, presetPaths(spaceRoot));
     return c.json<BacklinksResponse>({ backlinks });
+  });
+
+  app.all("/api/file/related", async (c) => {
+    if (c.req.method !== "POST") return c.body(null, 405);
+    const request = relatedRequest.safeParse(await c.req.json().catch(() => undefined));
+    if (!request.success) return c.text("Expected a note path, folder and text to compare", 400);
+    const { path: source, folder, query } = request.data;
+    const note = resolveRootedPath(spaceRoot, source, "read");
+    const dir = resolveRootedPath(spaceRoot, folder, "read");
+    // Match the walk's spelling, including on a case-insensitive volume,
+    // or the open note can turn up as its own strongest match.
+    const root = pathOnDisk(spaceRoot);
+    const relative = (file: string) => path.relative(root, pathOnDisk(file)).split(path.sep).join("/");
+    const within = relative(dir.filePath);
+    const withheld = relative(note.filePath);
+    if (!isWithin(within, dirnameOf(withheld)) || !(await contentFiles.stat(dir.filePath)).isDirectory()) {
+      return c.text("Expected a folder containing the note", 400);
+    }
+    const results = await rankSpacePassages(spaceRoot, query, {
+      folder: within,
+      withheld,
+      signal: c.req.raw.signal,
+      line: 200,
+      async read(root, address) {
+        const text = await contentFiles.readText(resolveWithinSpace(root, address));
+        return text.includes("\0") ? undefined : text;
+      },
+    });
+    return c.json<PassageResults>(results);
   });
 
   // The assistant's Info tab: facts every entry has, for any kind. Stat only —

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { setImmediate } from "node:timers/promises";
 import { z } from "zod";
+import type { PassageResults } from "../../protocol/api.ts";
 import { isCopilotRulesFile } from "../../protocol/copilotRules.ts";
 import { illegalEntryNameReason } from "../../protocol/entryName.ts";
 import { isPresetPath, PRESETS_FILENAME, presetFolders } from "../../protocol/presets.ts";
@@ -22,7 +23,7 @@ import {
   isTableFile,
   unusedRowId,
 } from "../../protocol/types.ts";
-import { createPassageSearch, PASSAGE_DESCRIPTION, type PassageResults, passageInput } from "../passageSearch.ts";
+import { createPassageSearch, PASSAGE_DESCRIPTION, passageInput } from "../passageSearch.ts";
 import { type PendingSet, type SpaceFS, WorkAreaError, type WorkAreaFailure, type WorkThread } from "./spaceFS.ts";
 import type { Receipt, StagingBackend } from "./stagingBackend.ts";
 

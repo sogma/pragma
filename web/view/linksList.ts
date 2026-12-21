@@ -7,15 +7,25 @@
 // opening its menu. A linked file's chevron shows its description; a linking
 // note's, the lines that mention the open document.
 import { entryNameKey } from "../../src/protocol/entryName.ts";
-import { dirnameOf } from "../../src/protocol/rootedPath.ts";
+import { noteProse } from "../../src/protocol/markdownTitle.ts";
+import { basenameOf, dirnameOf } from "../../src/protocol/rootedPath.ts";
 import { hasKnownKind } from "../../src/protocol/types.ts";
 import { wikilinkName } from "../../src/protocol/wikilink.ts";
-import type { Backlink, BacklinkMention, ClassLinks } from "../core/apiClient.ts";
-import { type DocumentLinks, entryIconAt } from "../core/spaceTree.ts";
-import type { Disposable } from "../lib/disposable.ts";
-import { createInspectorSection, must, setEntryIcon } from "../lib/dom.ts";
+import {
+  type Backlink,
+  type BacklinkMention,
+  type ClassLinks,
+  fetchRelatedPassages,
+  type Passage,
+} from "../core/apiClient.ts";
+import { type DocumentLinks, entryIconAt, projectFolderOf } from "../core/spaceTree.ts";
+import { type Disposable, DisposableStore, listen } from "../lib/disposable.ts";
+import { createInspectorSection, el, iconButton, must, setEntryIcon } from "../lib/dom.ts";
 import { flash } from "../lib/flash.ts";
+import { createInlineError } from "../lib/inlineError.ts";
 import { listenForOpens, type OpenPlace } from "../lib/openPlace.ts";
+import { createSegmented } from "../lib/segmented.ts";
+import type { DocumentModel } from "../services/documents.ts";
 import type { Setting } from "../services/settings.ts";
 import type { OpenSource } from "../services/tabs.ts";
 
@@ -26,6 +36,8 @@ export interface LinksListDeps {
   showLinkingMenu: (path: string, at: { x: number; y: number }) => void;
   // Opens a linking note at one of its mentions.
   openMention: (path: string, mention: BacklinkMention) => void;
+  note: () => Pick<DocumentModel, "path" | "title" | "body"> | undefined;
+  openPassage: (hit: Passage, place?: OpenPlace) => void;
   // A file's description, or undefined when it has none.
   describe: (path: string) => Promise<string | undefined>;
   // `paths` in the order the file tree draws them.
@@ -74,6 +86,27 @@ function folderLabels(folders: readonly string[]): Map<string, string> {
   return labels;
 }
 
+function distinguishingFolders(paths: readonly string[]) {
+  const foldersNamed = new Map<string, Set<string>>();
+  for (const path of paths) {
+    const key = entryNameKey(wikilinkName(path));
+    const folders = foldersNamed.get(key) ?? new Set<string>();
+    folders.add(dirnameOf(path));
+    foldersNamed.set(key, folders);
+  }
+  return (path: string) => {
+    const folders = foldersNamed.get(entryNameKey(wikilinkName(path)));
+    return folders && folders.size > 1 ? folderLabels([...folders]).get(dirnameOf(path)) : undefined;
+  };
+}
+
+function appendFileName(row: HTMLElement, path: string, folder?: string) {
+  const icon = span("inspector-link-icon");
+  setEntryIcon(icon, entryIconAt(path, "file"));
+  row.append(icon, span("inspector-link-name", wikilinkName(path)));
+  if (folder !== undefined) row.append(span("caption inspector-link-folder", folder));
+}
+
 function group(title: string, rows: HTMLElement[]): HTMLElement {
   const { section, body } = createInspectorSection(title);
   section.hidden = false;
@@ -112,9 +145,141 @@ function mentionSnippet(text: string, mentions: readonly BacklinkMention[]): Doc
   return fragment;
 }
 
+// Searches are snapshots. A redraw from typing or a late backlink response
+// must neither repeat a space-wide scan nor replace the focused control.
+function relatedPassages(deps: LinksListDeps, store: DisposableStore, host: HTMLElement) {
+  const { section, body } = createInspectorSection();
+  const toggle = el("button", "inspector-related-toggle");
+  toggle.type = "button";
+  toggle.append(span("disclosure"), span("section-label", "Related passages"));
+  const refresh = iconButton("inspector-related-refresh", "Refresh related passages");
+  const header = el("div", "inspector-link-line");
+  header.append(toggle, refresh);
+  section.prepend(header);
+  body.className = "inspector-related-body";
+  const status = el("div", "caption");
+  status.setAttribute("role", "status");
+  const results = el("div", "inspector-related-results");
+  const hits = new WeakMap<Element, Passage>();
+  const hitAt = (target: Element) => hits.get(target.closest(".inspector-related-hit") ?? target);
+  store.add(listenForOpens(results, hitAt, deps.openPassage));
+  store.add(
+    listen(results, "contextmenu", (event) => {
+      if (!(event instanceof MouseEvent) || !(event.target instanceof Element)) return;
+      const hit = hitAt(event.target);
+      if (!hit) return;
+      event.preventDefault();
+      deps.showMenu(hit.path, { x: event.clientX, y: event.clientY });
+    }),
+  );
+  let path: string | undefined;
+  let request: AbortController | undefined;
+  let scope: "project" | "space" = "project";
+  const scopes = createSegmented<"project" | "space">(
+    "Search in",
+    [
+      { value: "project", label: "This project", className: "related-project" },
+      { value: "space", label: "Whole space", className: "related-space" },
+    ],
+    (choice) => {
+      if (scope === choice) return;
+      scope = choice;
+      void search();
+    },
+  );
+  body.append(scopes.element, status, results);
+
+  function row(hit: Passage, folder?: string): HTMLButtonElement {
+    const button = el("button", "inspector-related-hit");
+    button.type = "button";
+    button.dataset.spacePath = hit.path;
+    button.dataset.tooltip = `${hit.path} · Line ${hit.line}`;
+    const name = wikilinkName(hit.path);
+    const file = span("inspector-related-file");
+    appendFileName(file, hit.path, folder);
+    button.append(file);
+    if (hit.heading && hit.heading !== name) button.append(span("inspector-related-heading", hit.heading));
+    if (hit.passage) button.append(span("caption inspector-related-excerpt", noteProse(hit.passage) || hit.passage));
+    if (hit.linksTo) button.append(span("caption", `May link to ${wikilinkName(hit.linksTo)}`));
+    hits.set(button, hit);
+    return button;
+  }
+
+  async function search() {
+    const note = deps.note();
+    if (!note) return;
+    request?.abort();
+    refresh.disabled = false;
+    results.replaceChildren();
+    const project = projectFolderOf(note.path);
+    scopes.element.hidden = !project;
+    scopes.select(scope);
+    const folder = scope === "project" ? project : "";
+    const query = `${note.title()?.text ?? ""}\n${note.body()}`.trim();
+    if (!query) {
+      status.textContent = "Add text to this note to find related passages.";
+      return;
+    }
+    request = new AbortController();
+    const { signal } = request;
+    refresh.disabled = true;
+    status.textContent = folder ? "Searching this project…" : "Searching the whole space…";
+    try {
+      const { matches, references } = await fetchRelatedPassages({ path: note.path, folder, query }, signal);
+      if (signal.aborted) return;
+      const where = folder ? basenameOf(folder) : "the whole space";
+      status.textContent = matches.length
+        ? `${matches.length} matching ${matches.length === 1 ? "note" : "notes"} in ${where}`
+        : `No related passages found in ${where}.`;
+      const folderOf = distinguishingFolders([...matches, ...references].map((hit) => hit.path));
+      const show = (hit: Passage) => row(hit, folderOf(hit.path));
+      results.append(...matches.map(show));
+      if (references.length) results.append(span("section-label", "Possible references"), ...references.map(show));
+    } catch (error) {
+      if (signal.aborted) return;
+      status.textContent = "";
+      results.append(createInlineError({ message: error instanceof Error ? error.message : "Search failed." }));
+    } finally {
+      if (!signal.aborted) refresh.disabled = false;
+    }
+  }
+
+  function expand(open: boolean) {
+    toggle.setAttribute("aria-expanded", String(open));
+    body.hidden = !open;
+    refresh.hidden = !open;
+    if (open) void search();
+    else {
+      request?.abort();
+      results.replaceChildren();
+    }
+  }
+  store.add(listen(toggle, "click", () => expand(!!body.hidden)));
+  store.add(listen(refresh, "click", () => void search()));
+  store.add(() => request?.abort());
+
+  return {
+    section,
+    update() {
+      const next = deps.note()?.path;
+      if (next === path) return;
+      path = next;
+      scope = "project";
+      expand(false);
+      section.hidden = !path;
+      if (path) host.prepend(section);
+      else section.remove();
+    },
+  };
+}
+
 export function createLinksList(deps: LinksListDeps): LinksList {
+  const store = new DisposableStore();
   const element = document.createElement("div");
   element.className = "inspector-links";
+  const related = relatedPassages(deps, store, element);
+  const grouped = el("div", "inspector-link-groups");
+  element.append(grouped);
   // Kept across redraws and documents, so a row stays open while typing and
   // is still open in the next scene that links the same file. A note can be
   // both linked and linking, and each of its rows opens on its own.
@@ -148,10 +313,7 @@ export function createLinksList(deps: LinksListDeps): LinksList {
     row.className = "inspector-link";
     row.classList.toggle("cant-open", !hasKnownKind(path));
     row.dataset.tooltip = path;
-    const icon = span("inspector-link-icon");
-    setEntryIcon(icon, entryIconAt(path, "file"));
-    row.append(icon, span("inspector-link-name", wikilinkName(path)));
-    if (folder !== undefined) row.append(span("caption inspector-link-folder", folder));
+    appendFileName(row, path, folder);
     if (count !== undefined) row.append(span("caption inspector-link-count", String(count)));
     listenForOpens(
       row,
@@ -199,10 +361,7 @@ export function createLinksList(deps: LinksListDeps): LinksList {
     row.type = "button";
     row.className = "inspector-link";
     row.dataset.tooltip = path;
-    const icon = span("inspector-link-icon");
-    setEntryIcon(icon, entryIconAt(path, "file"));
-    row.append(icon, span("inspector-link-name", wikilinkName(path)));
-    if (folder !== undefined) row.append(span("caption inspector-link-folder", folder));
+    appendFileName(row, path, folder);
     listenForOpens(
       row,
       () => row,
@@ -285,15 +444,7 @@ export function createLinksList(deps: LinksListDeps): LinksList {
     row: (path: string, folder?: string) => HTMLElement,
   ): HTMLElement[] {
     if (paths.length === 0) return [];
-    const foldersNamed = new Map<string, Set<string>>();
-    for (const path of paths) {
-      const key = entryNameKey(wikilinkName(path));
-      foldersNamed.set(key, new Set([...(foldersNamed.get(key) ?? []), dirnameOf(path)]));
-    }
-    const folderOf = (path: string) => {
-      const folders = foldersNamed.get(entryNameKey(wikilinkName(path))) ?? new Set<string>();
-      return folders.size > 1 ? folderLabels([...folders]).get(dirnameOf(path)) : undefined;
-    };
+    const folderOf = distinguishingFolders(paths);
     const rows = [...paths]
       .sort((a, b) => byName(wikilinkName(a), wikilinkName(b)) || byName(a, b))
       .map((path) => row(path, folderOf(path)));
@@ -333,7 +484,8 @@ export function createLinksList(deps: LinksListDeps): LinksList {
     const { found, missing, pending = [] } = links;
     const linksNothing = found.length + missing.length + pending.length + classLinks.length === 0;
     // The tab dims only when it has nothing to list either way.
-    element.toggleAttribute("data-empty", linksNothing && linkedFrom.length === 0);
+    related.update();
+    element.toggleAttribute("data-empty", linksNothing && linkedFrom.length === 0 && !!related.section.hidden);
     const groups: HTMLElement[] = [];
     if (linksNothing) {
       const empty = document.createElement("p");
@@ -371,18 +523,18 @@ export function createLinksList(deps: LinksListDeps): LinksList {
     if (first && (found.length > 0 || linkedFrom.length > 0)) {
       must(".inspector-section-title", first).append(groupingToggle());
     }
-    element.replaceChildren(...groups);
+    grouped.replaceChildren(...groups);
   }
 
   // Every list follows the setting, so a pane in the other group shows the
   // form just picked.
-  const unsubscribe = deps.oneList.subscribe(() => render(shown, shownClassLinks, shownLinkedFrom));
+  store.add(deps.oneList.subscribe(() => render(shown, shownClassLinks, shownLinkedFrom)));
 
   return {
     element,
     render,
     dispose() {
-      unsubscribe();
+      store.dispose();
     },
     forgetDescriptions() {
       described.clear();

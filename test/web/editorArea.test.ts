@@ -164,6 +164,7 @@ async function setup(split = splitSetting(), dialog = {} as DialogService) {
     treeOrder: (paths: readonly string[]) => [...paths],
     describe: async () => undefined,
     openPath: vi.fn(),
+    focusedDocumentPane: vi.fn(),
     openBeside: vi.fn(),
     contextMenu,
     dialog,
