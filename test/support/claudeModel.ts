@@ -64,20 +64,28 @@ function anthropicModel() {
   const run = randomUUID().replaceAll("-", "");
   const requests: Seen[] = [];
   const calls: Call[] = [];
-  const results: (Result & { name: string })[] = [];
+  const results: (Result & { name: string; path: string })[] = [];
+  let paths: readonly string[] = ["Draft.md"];
+  let firstCall = 0;
 
-  function answer(done: Map<string, Result>, verify: boolean): Call | Text {
-    if (done.get(READ)?.is_error || done.get(EDIT)?.is_error) return { type: "text", text: "Pragma tool failed." };
-    if (verify && done.has(READ)) return { type: "text", text: "Confirmed." };
-    if (!verify && done.has(EDIT)) return { type: "text", text: "Ready for review." };
-    const read = done.get(READ);
-    const input: Call["input"] = { path: "Draft.md" };
+  function prepare(files: readonly string[]) {
+    assert.equal(calls.length, results.length);
+    paths = files;
+    firstCall = calls.length;
+  }
+
+  function answer(done: Result[], viewing: boolean): Call | Text {
+    if (done.some((result) => result.is_error)) return { type: "text", text: "Pragma tool failed." };
+    const path = paths[viewing ? done.length : Math.floor(done.length / 2)];
+    if (!path) return { type: "text", text: viewing ? "Confirmed." : "Ready for review." };
+    const read = !viewing && done.length % 2 ? done.at(-1) : undefined;
+    const input: Call["input"] = { path };
     if (read) {
       const raw = typeof read.content === "string" ? read.content : read.content.map((block) => block.text).join("");
       const note = JSON.parse(raw);
       if (note.path !== input.path || typeof note.content !== "string")
         return { type: "text", text: "Unexpected note." };
-      input.newContent = note.content.replace("Mara", "Mira");
+      input.newContent = note.content.replaceAll("Mara", "Mira");
     }
     const call: Call = {
       type: "tool_use",
@@ -105,27 +113,20 @@ function anthropicModel() {
       const id = `msg_${run}_${++serial}`;
       if (!names.includes(READ)) return respond(res, prompt, id, { type: "text", text: "Draft revision" });
 
-      // A resumed session replays the first read. Only results after the
-      // second prompt can confirm what the agent sees on its return.
-      const start = messages.findLastIndex(
-        ({ role, content }) =>
-          role === "user" &&
-          (typeof content === "string"
-            ? /\bVERIFY_AGAIN\b/.test(content)
-            : content.some((block) => block.type === "text" && /\bVERIFY_AGAIN\b/.test(block.text))),
-      );
-      const done = new Map<string, Result>();
-      for (const { content } of messages.slice(start + 1)) {
+      // A resumed transcript replays old calls, including repeated reads
+      // of the same path. Accept each new call ID just once.
+      const active = calls.slice(firstCall);
+      for (const { content } of messages) {
         if (typeof content === "string") continue;
         for (const block of content) {
           if (block.type !== "tool_result") continue;
-          const call = calls.find(({ id }) => id === block.tool_use_id);
-          if (!call) continue;
-          done.set(call.name, block);
-          if (!results.some((r) => r.tool_use_id === call.id)) results.push({ ...block, name: call.name });
+          const call = active.find(({ id }) => id === block.tool_use_id);
+          if (!call || results.some((r) => r.tool_use_id === call.id)) continue;
+          results.push({ ...block, name: call.name, path: call.input.path });
         }
       }
-      const reply = answer(done, start >= 0);
+      const done = results.slice(firstCall);
+      const reply = answer(done, !names.includes(EDIT));
       requests.push({
         method: req.method ?? "",
         path,
@@ -133,7 +134,7 @@ function anthropicModel() {
         stream,
         tools: names,
         deferred: tools.filter((t) => t.defer_loading).map((t) => t.name),
-        completed: [...done.keys()],
+        completed: done.map((r) => r.name),
         reply,
       });
       respond(res, prompt, id, reply);
@@ -142,7 +143,7 @@ function anthropicModel() {
       res.end('{"type":"error","error":{"type":"invalid_request_error","message":"Invalid fixture request"}}');
     }
   }
-  return { requests, calls, results, serve };
+  return { requests, calls, results, prepare, serve };
 }
 
 async function listen(server: Server & { closeAllConnections(): void }) {

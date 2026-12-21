@@ -5,6 +5,7 @@ import { createServer, type ServerResponse } from "node:http";
 
 const READ = "mcp__pragma__read_space_file";
 const EDIT = "mcp__pragma__propose_edit_file";
+const inspect = 'text("tools=[" + Object.keys(tools).filter(k => k.startsWith("mcp__")).sort().join(",") + "]");';
 
 type Tool = { name: string; namespace?: string };
 type Offered = { type: string; name?: string; tools?: Tool[] };
@@ -82,8 +83,29 @@ export function codexModel() {
   let verify = false;
   // WebSocket follow-ups may send only the result of the last call.
   let exec: Tool | undefined;
+  let review: { call_id: string; input: string; viewing: boolean } | undefined;
+
+  function prepareReview(paths: readonly string[], viewing: boolean) {
+    exec = undefined;
+    const edit = `const newContent = file.content.replaceAll("Mara", "Mira");
+      text((await tools.${EDIT}({ path, newContent })).content[0].text);`;
+    const input = `${inspect}
+    for (const path of ${JSON.stringify(paths)}) {
+      const file = JSON.parse((await tools.${READ}({ path })).content[0].text);
+      text("read=" + file.path + ":" + file.content);
+      ${viewing ? "" : edit}
+    }`;
+    review = { call_id: `call_${randomUUID()}`, input, viewing };
+  }
 
   function answer(tools: Map<string, Tool>, search: boolean): Reply {
+    if (review) {
+      const { call_id, input, viewing } = review;
+      if (results.at(-1)?.call_id === call_id) return viewing ? "Confirmed." : "Ready for review.";
+      if (!exec || calls.has(call_id)) return "Missing Code Mode call or result.";
+      calls.set(call_id, exec.name);
+      return { type: "custom_tool_call", ...exec, call_id, input };
+    }
     if (search && !searchId) {
       searchId = `search_${randomUUID()}`;
       return { type: "tool_search_call", execution: "client", call_id: searchId, arguments: { query: "pragma" } };
@@ -104,10 +126,7 @@ export function codexModel() {
     const call_id = `call_${randomUUID()}`;
     calls.set(call_id, name);
     if (exec) {
-      const inspect = verify
-        ? 'text("tools=[" + Object.keys(tools).filter(k => k.startsWith("mcp__")).sort().join(",") + "]");'
-        : "";
-      const inputCode = `${inspect}text((await tools.${name}(${JSON.stringify(input)})).content[0].text)`;
+      const inputCode = `${verify ? inspect : ""}text((await tools.${name}(${JSON.stringify(input)})).content[0].text)`;
       return { type: "custom_tool_call", ...exec, call_id, input: inputCode };
     }
     return { type: "function_call", ...tool, call_id, arguments: JSON.stringify(input) };
@@ -174,7 +193,7 @@ export function codexModel() {
     const id = events(frame.model, reply, (_type, event) => send(event));
     previous = { id, input: reply === undefined ? input : [], tools };
   }
-  return { requests, results, respond, websocket };
+  return { requests, results, respond, websocket, prepareReview };
 }
 
 export async function mockCodex(socketPath: string) {

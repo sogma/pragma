@@ -11,6 +11,7 @@ import { historyVersions } from "../../src/server/history.ts";
 import { createSpaceApiRoutes, type SpaceApp } from "../../src/server/routes.ts";
 import { openSandboxBackend } from "../../src/server/workArea/sandboxBackend.ts";
 import { isolateConfig, tempSpace } from "../support/isolation.ts";
+import { verifyMultiFileReview } from "../support/multiFileReview.ts";
 
 const A = "a".repeat(32);
 const B = "b".repeat(32);
@@ -60,19 +61,21 @@ const decide = (app: SpaceApp, { id, setId, version }: ChatReviewResponse, actio
   post(app, "chats/review", { id, setId, version, action });
 const read = (app: SpaceApp, name = note) => get<TextFileResponse>(app, `file?path=${encodeURIComponent(name)}`);
 
-function model(run: (tools: ToolSet) => Promise<void>) {
+function model(run: (tools: ToolSet) => Promise<void>, reply = "Changes ready for review.") {
   return vi.spyOn(chat, "runChat").mockImplementation(async (_root, _shown, _history, message, _model, options) => {
     assert(options?.sandbox);
     return options.sandbox.run({ message, mode: options.mode ?? "suggesting" }, async (_instructions, tools) => {
       await run(tools);
-      return { reply: "Changes ready for review." };
+      return { reply };
     });
   });
 }
 async function invoke(tools: ToolSet, name: string, args: Record<string, string>) {
   const execute = tools[name]?.execute as Tool<Record<string, string>, string>["execute"];
   assert(execute);
-  return execute(args, { toolCallId: "provider", messages: [], context: undefined });
+  const output = await execute(args, { toolCallId: "provider", messages: [], context: undefined });
+  assert(typeof output === "string");
+  return output;
 }
 async function edit(tools: ToolSet, name = note, text = "Mira") {
   const seen = await invoke(tools, "read_space_file", { path: name });
@@ -81,6 +84,34 @@ async function edit(tools: ToolSet, name = note, text = "Mira") {
 }
 
 describe("the built-in thread sandbox", () => {
+  it("passes the same multi-file review as external agents across a remount", async () => {
+    const { root, app, mount } = fixture();
+    const initial = model(async (tools) => edit(tools));
+    expect((await ask(app)).status).toBe(200);
+    initial.mockRestore();
+    for (const start of [true, false]) {
+      await verifyMultiFileReview(root, start, mount(), A, async (paths, viewing, submit) => {
+        const turn = model(
+          async (tools) => {
+            expect(!!tools.propose_edit_file).toBe(!viewing);
+            for (const path of paths) {
+              const { content } = JSON.parse(await invoke(tools, "read_space_file", { path }));
+              if (viewing) {
+                if (path === "Scene.fountain") expect(content).toBe("Mira leaves first.");
+              } else {
+                const newContent = content.replaceAll("Mara", "Mira");
+                expect(await invoke(tools, "propose_edit_file", { path, newContent })).toContain("Staged");
+              }
+            }
+          },
+          viewing ? "Confirmed." : "Ready for review.",
+        );
+        await submit();
+        turn.mockRestore();
+      });
+    }
+  });
+
   it("stages tool calls from successive turns, keeps just one thread after restart and rejects a stale window", async () => {
     const { root, app, mount } = fixture();
     const create = "Notes/Scene.fountain";

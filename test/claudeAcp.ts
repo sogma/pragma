@@ -10,6 +10,7 @@ import { createEditorSandbox } from "../src/server/workArea/editorSandbox.ts";
 import { checkTrialConsent, isolatedAcpTest } from "./support/acpIsolation.ts";
 import { chat, expectedPragmaTools, file, verifyAcpReview } from "./support/acpReview.ts";
 import { mockAnthropic, mockClaudeSubscription } from "./support/claudeModel.ts";
+import { verifyMultiFileReview } from "./support/multiFileReview.ts";
 
 function snapshot(dir: string) {
   const files = new Map<string, string>();
@@ -141,7 +142,7 @@ await isolatedAcpTest("claude", async (root, start, prefix) => {
         }),
       });
     const response = await turn(
-      start ? "Replace Mara with Mira in Draft.md through the Pragma tools." : "VERIFY_AGAIN",
+      start ? "Replace Mara with Mira in Draft.md through the Pragma tools." : "Read Draft.md again.",
     );
     assert.equal(response.status, 200);
     const { reply } = await response.json();
@@ -157,6 +158,35 @@ await isolatedAcpTest("claude", async (root, start, prefix) => {
     for (const request of model.requests) assert.deepEqual(request.tools.toSorted(), expected);
     assert.equal(model.results.length, start ? 2 : 1);
     assert.match(JSON.stringify(model.results[0].content), start ? /Mara/ : /Mira by hand/);
+
+    await verifyMultiFileReview(root, start, app, chat, async (paths, viewing, submit) => {
+      const first = model.results.length;
+      const before = model.requests.length;
+      model.prepare(paths);
+      await submit("claude-code");
+      const results = model.results.slice(first);
+      const calls = paths.flatMap((path) => {
+        const read = [path, "mcp__pragma__read_space_file"];
+        return viewing ? [read] : [read, [path, "mcp__pragma__propose_edit_file"]];
+      });
+      assert.deepEqual(
+        results.map(({ path, name }) => [path, name]),
+        calls,
+      );
+      assert(results.every((result) => !result.is_error));
+      const requests = model.requests.slice(before);
+      assert.equal(requests.length, calls.length + 1);
+      for (const request of requests) assert.deepEqual(request.tools.toSorted(), expectedPragmaTools(!viewing));
+      if (viewing) {
+        const scene = results.find((result) => result.path === "Scene.fountain");
+        assert.match(JSON.stringify(scene?.content), /Mira leaves first\./);
+      }
+      assert.deepEqual(await turns(), []);
+    });
+    console.log(
+      start ? "Claude staged the three linked documents." : "Claude passed the multi-file review after restart.",
+    );
+
     await verifyAcpReview("claude", root, start, host, app, async () => {
       const received = model.requests.length;
       const missing = await turn("Do not replay.");

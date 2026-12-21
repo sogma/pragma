@@ -17,6 +17,7 @@ import { checkTrialConsent, isolatedAcpTest } from "./support/acpIsolation.ts";
 import { chat, expectedPragmaTools, file, verifyAcpReview } from "./support/acpReview.ts";
 import { mockCodexAccount } from "./support/codexAccount.ts";
 import { type CodexTestTurn, verifyCodexReview } from "./support/codexReview.ts";
+import { multiChat, verifyMultiFileReview } from "./support/multiFileReview.ts";
 
 // Direct discovery needs a model override. The editor and standalone
 // trial both exercise the account default.
@@ -76,27 +77,51 @@ async function editor(
   const opened = await (await app.request(`/api/chats/open?id=${chat}`)).json();
   const listed = await (await app.request("/api/chats")).json();
   assert.equal(opened.chat.agent, "codex");
-  assert.deepEqual(listed.chats, [opened.chat]);
-  assert.doesNotMatch(JSON.stringify(opened), /codex-account:|sessionId|sandboxId/);
+  const expected = [opened.chat];
+  if (!start) {
+    const other = await (await app.request(`/api/chats/open?id=${multiChat}`)).json();
+    assert.equal(other.chat.agent, "codex");
+    expected.push(other.chat);
+  }
+  assert.deepEqual(listed.chats, expected);
+  assert.doesNotMatch(JSON.stringify([opened, listed]), /codex-account:|sessionId|sandboxId/);
   const { requests, results } = account.model;
   assert.equal(requests.length, start ? 3 : 2);
-  assert(requests.every((request) => request.model !== "gpt-5.5"));
   assert(requests[0].tools.includes("functions__exec"));
   assert.equal(results.length, start ? 2 : 1);
   assert.match(results[0].output, start ? /Mara/ : /Mira by hand/);
   if (start) assert.match(results[1].output, /Staged/);
   else assert(results[0].output.includes(`tools=[${expectedPragmaTools(false).join(",")}]`));
+  await verifyMultiFileReview(root, start, app, chat, async (paths, viewing, submit) => {
+    const first = results.length;
+    const before = requests.length;
+    account.model.prepareReview(paths, viewing);
+    await submit("codex");
+    assert.equal(requests.length, before + 2);
+    assert.equal(results.length, first + 1);
+    const { output } = results[first];
+    assert(output.includes(`tools=[${expectedPragmaTools(!viewing).join(",")}]`));
+    assert.deepEqual(
+      Array.from(output.matchAll(/read=([^:]+):/g), (m) => m[1]),
+      paths,
+    );
+    if (viewing) assert.match(output, /read=Scene\.fountain:Mira leaves first\./);
+    assert.equal(output.match(/Staged /g)?.length ?? 0, viewing ? 0 : paths.length);
+  });
+  console.log(start ? "Codex staged the three linked documents." : "Codex passed the multi-file review after restart.");
+  const count = requests.length;
+  assert(requests.every((request) => request.model !== "gpt-5.5"));
   await verifyAcpReview("codex-account", root, start, host, app, async () => {
     const missing = await turn("Do not replay.");
     assert.equal(missing.status, 409);
     assert.match(await missing.text(), /reload/);
-    assert.equal(requests.length, 2);
+    assert.equal(requests.length, count);
   });
   if (!start) {
     stop = new AbortController();
     const cancelled = await turn("Stop before the prompt.", "b".repeat(32));
     assert(stop.signal.aborted && !cancelled.ok);
-    assert.equal(requests.length, 2);
+    assert.equal(requests.length, count);
   }
   assert.deepEqual((await changes()).turns, []);
 }
