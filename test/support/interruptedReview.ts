@@ -1,0 +1,190 @@
+import assert from "node:assert/strict";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { ChatLogResponse, ChatReviewResponse, SpaceChangesResponse } from "../../src/protocol/api.ts";
+import { chatStore } from "../../src/server/chatStore.ts";
+import { registeredSpaceId } from "../../src/server/chats.ts";
+import type { AcpHost } from "../../src/server/routes/shared.ts";
+import { createSpaceApiRoutes, type SpaceApp } from "../../src/server/routes.ts";
+import type { EditorSandbox } from "../../src/server/workArea/editorSandbox.ts";
+import type { Receipt } from "../../src/server/workArea/stagingBackend.ts";
+
+export const interruptedChats = ["d".repeat(32), "e".repeat(32)];
+const scope = "Project";
+const extra = "Extra";
+const brief = "Project/Brief.md";
+
+// Pause after the tool accepted a full read and checked the grant, but
+// before the write takes the lock. Even a disconnected MCP client can
+// leave the host finishing a write, so wait for its actual outcome.
+function pauseWrite(launcher: AcpHost, path: string) {
+  const reached = Promise.withResolvers<{ write: Promise<Receipt> }>();
+  const resume = Promise.withResolvers<void>();
+  const wrap = (host: EditorSandbox): EditorSandbox => ({
+    ...host,
+    async backend(check) {
+      const backend = await host.backend(check);
+      return {
+        ...backend,
+        stage(call, changes, authorize) {
+          if (!changes.some((change) => change.path === path)) return backend.stage(call, changes, authorize);
+          const write = resume.promise.then(() => backend.stage(call, changes, authorize));
+          reached.resolve({ write });
+          return write;
+        },
+      };
+    },
+  });
+  const host: AcpHost = {
+    ...launcher,
+    run: (root, host, input, signal) => launcher.run(root, wrap(host), input, signal),
+  };
+  return { host, reached: reached.promise, resume: resume.resolve };
+}
+
+async function get<T>(app: SpaceApp, path: string): Promise<T> {
+  const response = await app.request(`/api/${path}`);
+  assert.equal(response.status, 200, path);
+  return response.json();
+}
+
+async function post(app: SpaceApp, path: string, body: object, signal = AbortSignal.timeout(45_000)) {
+  return app.request(`/api/${path}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+    signal,
+  });
+}
+
+export async function verifyInterruptedReview(
+  root: string,
+  start: boolean,
+  agent: "claude-code" | "codex",
+  launcher: AcpHost,
+  prepare: (paths: readonly string[], viewing: boolean) => void,
+) {
+  const mount = (host: AcpHost) =>
+    createSpaceApiRoutes(root, undefined, {
+      ownMachine: true,
+      editorSandbox: true,
+      [agent === "codex" ? "codex" : "claudeCode"]: host,
+    });
+  if (start) {
+    for (const folder of [scope, extra]) {
+      mkdirSync(join(root, folder));
+      writeFileSync(join(root, folder, "AGENTS.md"), "---\npragma:\n---\n");
+      for (const file of ["One.md", "Two.md"]) writeFileSync(join(root, folder, file), "Mara");
+    }
+    writeFileSync(join(root, brief), "Read the project notes.");
+  }
+  for (const id of interruptedChats) {
+    const revoke = id === interruptedChats[0];
+    const folder = revoke ? extra : scope;
+    const first = `${folder}/One.md`;
+    const second = `${folder}/Two.md`;
+    const observer = mount(launcher);
+    const review = () => get<ChatReviewResponse>(observer, `chats/review?id=${id}`);
+    const open = () => get<ChatLogResponse>(observer, `chats/open?id=${id}`);
+    const turns = async () => (await get<SpaceChangesResponse>(observer, "space/changes")).turns;
+    const allow = async (allow: boolean) => {
+      const response = await post(observer, "chats/allow", { id, folder, allow });
+      assert.equal(response.status, 200);
+    };
+    const decide = async ({ setId, version }: ChatReviewResponse, action: "keep" | "discard", status: number) => {
+      const result = await post(observer, "chats/review", { id, setId, version, action });
+      assert.equal(result.status, status);
+    };
+    async function read(path: string) {
+      prepare([path], true);
+      const response = await post(observer, "chat", {
+        agent,
+        chat: id,
+        scope,
+        mode: "viewing",
+        message: `Read ${path}`,
+      });
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), { reply: "Confirmed." });
+    }
+    if (start) {
+      if (revoke) {
+        await read(brief);
+        await allow(true);
+      }
+      const paused = pauseWrite(launcher, second);
+      const editor = mount(paused.host);
+      const controller = new AbortController();
+      prepare([first, second], false);
+      const pending = post(
+        editor,
+        "chat",
+        {
+          agent,
+          chat: id,
+          scope,
+          mode: "suggesting",
+          message: `Rename Mara in both notes in ${folder}.`,
+        },
+        AbortSignal.any([controller.signal, AbortSignal.timeout(45_000)]),
+      );
+      const { write } = await Promise.race([
+        paused.reached,
+        pending.then((response) => assert.fail(`Turn ended before the second write: ${response.status}`)),
+      ]);
+      try {
+        const progress = await turns();
+        assert.equal(progress?.length, 1);
+        assert.equal(progress[0].chat, id);
+        assert.equal(progress[0].read, 2);
+        assert.equal(progress[0].staged, 1);
+        const partial = await review();
+        assert.deepEqual(partial.paths, [first]);
+        await decide(partial, "keep", 409);
+        await decide(partial, "discard", 409);
+        if (revoke) await allow(false);
+        else controller.abort();
+      } finally {
+        paused.resume();
+      }
+      const response = await pending;
+      await assert.rejects(write, { code: revoke ? "unavailable" : "denied" });
+      assert.equal(response.status, revoke ? 200 : 409);
+      if (revoke) assert.deepEqual(await response.json(), { reply: "Access withdrawn." });
+      else assert.equal(await response.text(), "The agent turn was cancelled.");
+    }
+
+    const saved = await review();
+    assert.deepEqual(saved.changes, [{ kind: "edit", path: first, before: "Mara", after: "Mira", actors: ["agent"] }]);
+    assert.equal(readFileSync(join(root, first), "utf8"), "Mara");
+    assert.equal(readFileSync(join(root, second), "utf8"), "Mara");
+    assert.deepEqual(await turns(), []);
+    const { entries, chat } = await open();
+    assert.deepEqual(chat.allowed ?? [], []);
+    assert.deepEqual(
+      entries.map((entry) => entry.kind),
+      revoke ? ["asked", "answered", "asked", "answered"] : ["asked", "failed"],
+    );
+    if (!revoke) assert.deepEqual(entries.at(-1), { kind: "failed", message: "The agent turn was cancelled." });
+    const sessions = async () => {
+      const events = await chatStore().read(registeredSpaceId(root), id);
+      return events?.filter((event) => event.type === "agentSession");
+    };
+    const binding = await sessions();
+    assert.equal(binding?.length, 1);
+    if (start) continue;
+
+    await read(revoke ? brief : first);
+    const reopened = await open();
+    assert.deepEqual(reopened.entries.slice(0, -2), entries);
+    assert.deepEqual(await review(), saved);
+    assert.deepEqual(await sessions(), binding);
+    if (revoke) {
+      await decide(saved, "keep", 403);
+      await decide(saved, "discard", 204);
+    } else await decide(saved, "keep", 204);
+    assert.equal(readFileSync(join(root, first), "utf8"), revoke ? "Mara" : "Mira");
+    assert.equal(readFileSync(join(root, second), "utf8"), "Mara");
+    assert.deepEqual((await review()).paths, []);
+  }
+}

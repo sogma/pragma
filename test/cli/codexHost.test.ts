@@ -9,7 +9,9 @@ import * as login from "../../src/cli/codexProfile.ts";
 import { globalChatSessionsDir, loadGlobalConfig, saveGlobalConfig } from "../../src/config/loadConfig.ts";
 import { chatStore } from "../../src/server/chatStore.ts";
 import { createSpaceApiRoutes } from "../../src/server/routes.ts";
+import * as acp from "../../src/server/workArea/acpAdapter.ts";
 import { createEditorSandbox } from "../../src/server/workArea/editorSandbox.ts";
+import { verifyInterruptedReview } from "../support/interruptedReview.ts";
 import { isolateConfig, tempDir, tempSpace } from "../support/isolation.ts";
 
 const input = { chat: "a".repeat(32), scope: "", message: "First", mode: "viewing" } as const;
@@ -73,6 +75,41 @@ describe.skipIf(process.platform !== "linux")("Codex dev host", () => {
     expect(launch.mock.calls[0][1]).not.toBe(launch.mock.calls[1][1]);
     expect(check).toHaveBeenCalledTimes(3);
     expect(bundles.some((path) => existsSync(path))).toBe(false);
+  });
+
+  it("blocks an in-flight second edit on withdrawal or Stop and reopens the first edit without replay", async () => {
+    const { root, start } = fixture();
+    let paths: readonly string[] = [];
+    const adapter = vi.spyOn(acp, "createAcpAdapter").mockImplementation((_kind, launch, remember) => ({
+      async run(turn) {
+        if (!turn.sessionId) await remember?.("test-session");
+        launch.activity?.working();
+        for (const path of paths) {
+          const read = () => turn.invoke({ name: "read_space_file", arguments: { path } });
+          const note = await read();
+          assert(note.kind === "read");
+          launch.activity?.tool(note);
+          if (!turn.writable) continue;
+          const newContent = note.content.replaceAll("Mara", "Mira");
+          const edit = await turn.invoke({ name: "propose_edit_file", arguments: { path, newContent } });
+          if (turn.signal.aborted) return { status: "cancelled" };
+          if (edit.kind === "refused") {
+            expect(await read()).toEqual({ kind: "refused", code: "unavailable" });
+            turn.progress("Access withdrawn.");
+            return { status: "completed" };
+          }
+          launch.activity?.tool(edit);
+        }
+        turn.progress("Confirmed.");
+        return { status: "completed" };
+      },
+    }));
+    for (const initial of [true, false]) {
+      await verifyInterruptedReview(root, initial, "codex", await start(), (files) => {
+        paths = files;
+      });
+    }
+    expect(adapter).toHaveBeenCalledTimes(5);
   });
 
   it("refuses a switched account or workspace even on a new thread, before access or recording", async () => {

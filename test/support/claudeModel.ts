@@ -15,6 +15,10 @@ type Text = { type: "text"; text: string };
 type Call = { type: "tool_use"; id: string; name: string; input: { path: string; newContent?: string } };
 type Result = { type: "tool_result"; tool_use_id: string; content: string | Text[]; is_error?: boolean };
 
+function resultText({ content }: Result) {
+  return typeof content === "string" ? content : content.map((block) => block.text).join("");
+}
+
 interface Prompt {
   model: string;
   stream?: boolean;
@@ -74,15 +78,23 @@ function anthropicModel() {
     firstCall = calls.length;
   }
 
-  function answer(done: Result[], viewing: boolean): Call | Text {
-    if (done.some((result) => result.is_error)) return { type: "text", text: "Pragma tool failed." };
+  function answer(done: typeof results, viewing: boolean): Call | Text {
+    const failed = done.find((result) => result.is_error);
+    if (failed) {
+      const edits = done.filter((result) => result.name === EDIT);
+      const withdrawn =
+        edits.length === 2 &&
+        edits[1] === failed &&
+        resultText(edits[0]).includes("Staged ") &&
+        resultText(failed).includes("The requested entry is unavailable.");
+      return { type: "text", text: withdrawn ? "Access withdrawn." : "Pragma tool failed." };
+    }
     const path = paths[viewing ? done.length : Math.floor(done.length / 2)];
     if (!path) return { type: "text", text: viewing ? "Confirmed." : "Ready for review." };
     const read = !viewing && done.length % 2 ? done.at(-1) : undefined;
     const input: Call["input"] = { path };
     if (read) {
-      const raw = typeof read.content === "string" ? read.content : read.content.map((block) => block.text).join("");
-      const note = JSON.parse(raw);
+      const note = JSON.parse(resultText(read));
       if (note.path !== input.path || typeof note.content !== "string")
         return { type: "text", text: "Unexpected note." };
       input.newContent = note.content.replaceAll("Mara", "Mira");

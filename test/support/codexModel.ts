@@ -83,25 +83,41 @@ export function codexModel() {
   let verify = false;
   // WebSocket follow-ups may send only the result of the last call.
   let exec: Tool | undefined;
-  let review: { call_id: string; input: string; viewing: boolean } | undefined;
+  let review: { call_id: string; input: string; paths: readonly string[]; viewing: boolean } | undefined;
 
   function prepareReview(paths: readonly string[], viewing: boolean) {
     exec = undefined;
     const edit = `const newContent = file.content.replaceAll("Mara", "Mira");
-      text((await tools.${EDIT}({ path, newContent })).content[0].text);`;
+      const edit = await tools.${EDIT}({ path, newContent });
+      text("edit=" + path + ":" + edit.content[0].text);`;
     const input = `${inspect}
     for (const path of ${JSON.stringify(paths)}) {
       const file = JSON.parse((await tools.${READ}({ path })).content[0].text);
       text("read=" + file.path + ":" + file.content);
       ${viewing ? "" : edit}
     }`;
-    review = { call_id: `call_${randomUUID()}`, input, viewing };
+    review = { call_id: `call_${randomUUID()}`, input, paths, viewing };
   }
 
   function answer(tools: Map<string, Tool>, search: boolean): Reply {
     if (review) {
-      const { call_id, input, viewing } = review;
-      if (results.at(-1)?.call_id === call_id) return viewing ? "Confirmed." : "Ready for review.";
+      const { call_id, input, paths, viewing } = review;
+      const result = results.at(-1);
+      if (result?.call_id === call_id) {
+        const { output } = result;
+        if (!paths.every((path) => output.includes(`read=${path}:`))) return "Missing Pragma read.";
+        if (viewing) return "Confirmed.";
+        const staged = (path: string) => output.includes(`edit=${path}:Staged `);
+        if (paths.every(staged)) return "Ready for review.";
+        if (
+          paths.length === 2 &&
+          staged(paths[0]) &&
+          output.match(/Staged /g)?.length === 1 &&
+          output.includes(`edit=${paths[1]}:The requested entry is unavailable.`)
+        )
+          return "Access withdrawn.";
+        return "Unexpected Pragma edit result.";
+      }
       if (!exec || calls.has(call_id)) return "Missing Code Mode call or result.";
       calls.set(call_id, exec.name);
       return { type: "custom_tool_call", ...exec, call_id, input };

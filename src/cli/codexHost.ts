@@ -35,8 +35,10 @@ export async function createCodexHost(
         transport?.certificates,
       );
     } catch (error) {
-      signal.throwIfAborted();
+      // A stopped turn already has a terminal result in the thread.
+      // Replacing it with the request's abort reason would report a 500.
       if (error instanceof WorkAreaError || error instanceof ChatBusyError) throw error;
+      signal.throwIfAborted();
       throw new WorkAreaError("unavailable", "Check the Codex adapter, native CLI and Bubblewrap installation.");
     }
   }

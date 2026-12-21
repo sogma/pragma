@@ -10,6 +10,7 @@ import { createEditorSandbox } from "../src/server/workArea/editorSandbox.ts";
 import { checkTrialConsent, isolatedAcpTest } from "./support/acpIsolation.ts";
 import { chat, expectedPragmaTools, file, verifyAcpReview } from "./support/acpReview.ts";
 import { mockAnthropic, mockClaudeSubscription } from "./support/claudeModel.ts";
+import { verifyInterruptedReview } from "./support/interruptedReview.ts";
 import { verifyMultiFileReview } from "./support/multiFileReview.ts";
 
 function snapshot(dir: string) {
@@ -195,6 +196,15 @@ await isolatedAcpTest("claude", async (root, start, prefix) => {
       assert.equal(model.requests.length, received);
       assert.deepEqual(await turns(), []);
     });
+    const before = model.requests.length;
+    await verifyInterruptedReview(root, start, "claude-code", claudeCode, model.prepare);
+    if (!start) {
+      const resumed = model.requests.slice(before);
+      assert.equal(resumed.length, 4);
+      for (const request of resumed) assert.deepEqual(request.tools.toSorted(), expectedPragmaTools(false));
+      assert.match(JSON.stringify(model.results.at(-1)?.content), /Mira/);
+    }
+    console.log(start ? "Claude stopped both second writes." : "Claude resumed both interrupted reviews read-only.");
   } finally {
     await model.close();
   }

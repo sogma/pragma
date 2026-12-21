@@ -17,6 +17,7 @@ import { checkTrialConsent, isolatedAcpTest } from "./support/acpIsolation.ts";
 import { chat, expectedPragmaTools, file, verifyAcpReview } from "./support/acpReview.ts";
 import { mockCodexAccount } from "./support/codexAccount.ts";
 import { type CodexTestTurn, verifyCodexReview } from "./support/codexReview.ts";
+import { interruptedChats, verifyInterruptedReview } from "./support/interruptedReview.ts";
 import { multiChat, verifyMultiFileReview } from "./support/multiFileReview.ts";
 
 // Direct discovery needs a model override. The editor and standalone
@@ -78,8 +79,8 @@ async function editor(
   const listed = await (await app.request("/api/chats")).json();
   assert.equal(opened.chat.agent, "codex");
   const expected = [opened.chat];
-  if (!start) {
-    const other = await (await app.request(`/api/chats/open?id=${multiChat}`)).json();
+  for (const id of start ? [] : [multiChat, ...interruptedChats].reverse()) {
+    const other = await (await app.request(`/api/chats/open?id=${id}`)).json();
     assert.equal(other.chat.agent, "codex");
     expected.push(other.chat);
   }
@@ -110,7 +111,6 @@ async function editor(
   });
   console.log(start ? "Codex staged the three linked documents." : "Codex passed the multi-file review after restart.");
   const count = requests.length;
-  assert(requests.every((request) => request.model !== "gpt-5.5"));
   await verifyAcpReview("codex-account", root, start, host, app, async () => {
     const missing = await turn("Do not replay.");
     assert.equal(missing.status, 409);
@@ -122,7 +122,19 @@ async function editor(
     const cancelled = await turn("Stop before the prompt.", "b".repeat(32));
     assert(stop.signal.aborted && !cancelled.ok);
     assert.equal(requests.length, count);
+    stop = undefined;
   }
+  assert.deepEqual((await changes()).turns, []);
+  const before = results.length;
+  await verifyInterruptedReview(root, start, "codex", codex, account.model.prepareReview);
+  if (!start) {
+    const resumed = results.slice(before);
+    assert.equal(resumed.length, 2);
+    for (const result of resumed) assert(result.output.includes(`tools=[${expectedPragmaTools(false).join(",")}]`));
+    assert.match(resumed[1].output, /read=Project\/One\.md:Mira/);
+  }
+  console.log(start ? "Codex stopped both second writes." : "Codex resumed both interrupted reviews read-only.");
+  assert(requests.every((request) => request.model !== "gpt-5.5"));
   assert.deepEqual((await changes()).turns, []);
 }
 
