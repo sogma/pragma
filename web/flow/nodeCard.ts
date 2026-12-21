@@ -32,7 +32,9 @@ import {
   holdsNewNodeValue,
   intValue,
   isFieldOutput,
+  JOIN_TEXT_SLOTS,
   nodePorts,
+  revealedSlots as revealedSlotsOf,
   type SlotSpec,
   TEMPLATE_VARIABLE_SLOTS,
 } from "../../src/protocol/flowNodes.ts";
@@ -249,6 +251,8 @@ function writerColumns(node: Pick<FlowNodeInstance, "type" | "config">): TableCo
 const TEMPLATE_VARIABLE_VIEW: SlotView = { ...TEMPLATE_VARIABLE_SLOTS, noun: "variable" };
 const GET_FIELD_VIEW: SlotView = { ...GET_FIELD_SLOTS, noun: "field" };
 const FOR_EACH_END_VIEW: SlotView = { ...FOR_EACH_END_SLOTS, noun: "value" };
+const JOIN_TEXT_VIEW: SlotView = { ...JOIN_TEXT_SLOTS, noun: "text" };
+const JOIN_TEXT_PORTS = new Set(Array.from({ length: JOIN_TEXT_SLOTS.max }, (_, i) => JOIN_TEXT_SLOTS.portId(i + 1)));
 
 // A For Each End list's label: its slot's name in the plural, or the pin's
 // own id while the slot has no name.
@@ -1171,9 +1175,17 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
   // lands on the port. The fallback's value stays in `config[port.id]`
   // either way, so it's remembered if the edge is later removed. A model
   // input's control is the model picker, over the lists the view shares.
-  function createWidgetPortRow(node: FlowNodeInstance, port: FlowPort, widget: FlowNodeInputWidget): HTMLDivElement {
+  //
+  // `unlabeled` leaves the pin's name off, so the box itself takes the
+  // exposed tint, and a wired row is its pin alone.
+  function createWidgetPortRow(
+    node: FlowNodeInstance,
+    port: FlowPort,
+    widget: FlowNodeInputWidget,
+    unlabeled = false,
+  ): HTMLDivElement {
     const row = document.createElement("div");
-    row.className = "flow-port-row input has-widget";
+    row.className = `flow-port-row input has-widget${unlabeled ? " unlabeled" : ""}`;
     row.dataset.configKey = port.id;
     const handle = createHandleEl(node.id, port.id, "target", port.type);
     const label = document.createElement("span");
@@ -1237,7 +1249,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       control = input;
     }
     control.classList.add("nodrag");
-    describePin(port, label, ...(modelKind ? [] : [control]));
+    describePin(port, ...(unlabeled ? [] : [label]), ...(modelKind ? [] : [control]));
     const key = `${node.id}:${port.id}`;
     inputWidgetEls.set(key, control);
     optionalHandleEls.set(key, handle);
@@ -1247,14 +1259,14 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     // A widget's own fallback control holds a real value by itself
     // (unlike a plain socket), so it's always exposable — e.g. toggleText's
     // "true" checkbox, the example this feature was built around.
-    bindExposeToggle(node, port.id, port.type, label, row);
+    bindExposeToggle(node, port.id, port.type, unlabeled ? control : label, row);
     // A model's effort is picked in its row, so it counts with the model.
     fieldDefaults.set(
       row,
       () => holdsNewNodeValue(node.type, port.id, node.config) && !(modelKind && node.config[EFFORT_KEY]),
     );
 
-    row.append(handle, label, control);
+    row.append(handle, ...(unlabeled ? [] : [label]), control);
     return row;
   }
 
@@ -1603,29 +1615,13 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     return row;
   }
 
-  // Which of a slotted node's slots are revealed, as an ordered list rather
-  // than a count: removing a middle slot leaves a gap in the numbering
-  // instead of renumbering what's after it, which would rewrite later slots'
-  // edges and config keys. The floor's slot is never stored, only those past
-  // it live in `config[spec.slotsKey]`.
-  //
-  // A wired slot shows whatever the list says, so a Flow that never stored
-  // its slots, saved before its pins came one at a time, opens as it was.
   function revealedSlots(node: FlowNodeInstance, spec: SlotSpec): number[] {
-    const floor = spec.floor ?? 1;
-    const raw = node.config[spec.slotsKey];
-    const stored = Array.isArray(raw)
-      ? raw.filter((n): n is number => typeof n === "number" && n > floor && n <= spec.max)
-      : [];
     const edges = deps.graph().edges;
-    const wired: number[] = [];
-    for (let slot = 1; slot <= spec.max; slot++) {
-      const port = spec.portId(slot);
-      const touches = (e: FlowEdgeInstance) =>
-        (e.target === node.id && e.targetPort === port) || (e.source === node.id && e.sourcePort === port);
-      if (edges.some(touches)) wired.push(slot);
-    }
-    return [...new Set([...(floor ? [1] : []), ...stored, ...wired])].sort((a, b) => a - b);
+    return revealedSlotsOf(spec, node.config, (port) =>
+      edges.some(
+        (e) => (e.target === node.id && e.targetPort === port) || (e.source === node.id && e.sourcePort === port),
+      ),
+    );
   }
 
   // The slots a slotted node shows: those revealed, and any row the card has
@@ -1814,8 +1810,9 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     }
   }
 
-  // Every slot but the first gets one, so a card never shrinks to zero rows.
-  // Removing a slot drops its edges, in or out, and its config value.
+  // Every slot past the floor gets one, so a card never shrinks below it.
+  // Removing a slot drops its edges, in or out, its config value and its
+  // exposure, or App Mode would keep a field for a pin the card hides.
   function createRemoveSlotButton(
     node: FlowNodeInstance,
     spec: SlotView,
@@ -1833,6 +1830,10 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       const removedEdges = graph.edges.filter(touches);
       graph.edges = graph.edges.filter((e) => !touches(e));
       if (spec.configKey) delete node.config[spec.configKey(index)];
+      if (node.exposed?.includes(portId)) {
+        const exposed = node.exposed.filter((id) => id !== portId);
+        node.exposed = exposed.length > 0 ? exposed : undefined;
+      }
       const floor = spec.floor ?? 1;
       node.config[spec.slotsKey] = shownSlots(node, spec, container).filter((n) => n > floor && n !== index);
       row.remove();
@@ -1891,20 +1892,22 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     const row = document.createElement("div");
     row.className = "flow-add-variable-row";
     // A card hiding its unused pins would hide the pin this adds at once, an
-    // output or an optional input, so the "+" goes with them.
+    // output, an optional input or a field that starts empty, so the "+" goes
+    // with them.
     const first = spec.portId(1);
     const ports = nodePorts(node);
     if (
       ports.outputs.some((port) => port.id === first) ||
-      ports.inputs.find((port) => port.id === first)?.required === false
+      ports.inputs.find((port) => port.id === first)?.required === false ||
+      FLOW_NODE_REGISTRY[node.type]?.inputWidgets?.some((widget) => widget.portId === first)
     ) {
       row.classList.add("unused");
     }
     const button = document.createElement("button");
     button.type = "button";
     const icon = document.createElement("span");
-    // A Generate node's "+" reads as one more pin, its name where a pin's
-    // goes; a variable's or a field's stays a bare icon.
+    // A Generate node's or Join Text's "+" reads as one more pin, its name
+    // where a pin's goes; a variable's or a field's stays a bare icon.
     const word = choices ? document.createElement("span") : undefined;
     if (word) {
       button.className = "flow-add-reference nodrag";
@@ -2083,6 +2086,27 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     const kind = widget ? modelKindOf(widget.type) : undefined;
     if (!kind || deps.graph().edges.some((e) => e.target === node.id && e.targetPort === "model")) return undefined;
     return { kind, ref: typeof node.config.model === "string" ? node.config.model : "" };
+  }
+
+  // Join Text's texts, a bare text box each, and the "+" under them, so a
+  // new text lands above the separator.
+  function createJoinTextRows(node: FlowNodeInstance, container: HTMLDivElement): HTMLDivElement[] {
+    const floor = JOIN_TEXT_SLOTS.floor ?? 1;
+    const widgets = FLOW_NODE_REGISTRY[node.type]?.inputWidgets ?? [];
+    const buildRow = (slot: number): HTMLDivElement => {
+      const portId = JOIN_TEXT_SLOTS.portId(slot);
+      const port = nodePorts(node).inputs.find((candidate) => candidate.id === portId);
+      const widget = widgets.find((candidate) => candidate.portId === portId);
+      const row = port && widget ? createWidgetPortRow(node, port, widget, true) : document.createElement("div");
+      row.dataset.slot = String(slot);
+      if (slot > floor) row.appendChild(createRemoveSlotButton(node, JOIN_TEXT_VIEW, slot, row, container));
+      return row;
+    };
+    const choices = { slotLabel: "Text", menuLabel: "Add text", word: () => "New text", others: () => [] };
+    return [
+      ...revealedSlots(node, JOIN_TEXT_SLOTS).map(buildRow),
+      createAddSlotRow(node, JOIN_TEXT_VIEW, container, buildRow, undefined, choices),
+    ];
   }
 
   // A Generate node's reference pins: each revealed one a plain optional pin
@@ -2785,11 +2809,15 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
         continue;
       }
       // A Generate node's reference pins go in as one block where the first
-      // stands, only those revealed.
+      // stands, only those revealed, and so do Join Text's texts.
       if (referenceSlots && referencePorts.has(port.id)) {
         if (port.id === referenceSlots.portId(1)) {
           inputsEl.append(...createReferenceRows(flowNode, { ...referenceSlots, noun: "reference" }, inputsEl));
         }
+        continue;
+      }
+      if (flowNode.type === "joinText" && JOIN_TEXT_PORTS.has(port.id)) {
+        if (port.id === JOIN_TEXT_SLOTS.portId(1)) inputsEl.append(...createJoinTextRows(flowNode, inputsEl));
         continue;
       }
       // templateVariables' var1-var10 are rendered separately below, only up

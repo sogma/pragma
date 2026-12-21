@@ -3563,6 +3563,33 @@ const nodeOf = (type: string, config: Record<string, unknown>): FlowNodeInstance
   config,
 });
 
+describe("Join Text", () => {
+  const join = (config: Record<string, unknown>, inputs: Record<string, PortValue> = {}) =>
+    NODE_EXECUTORS.joinText(nodeOf("joinText", { separator: ", ", ...config }), inputs, context());
+
+  it("joins the first two texts, and the others only when the node lists them", async () => {
+    expect(await join({ text_1: "a", text_2: "b", text_3: "c", text_4: "d", textSlots: [4] })).toEqual({
+      text: textOf("a, b, d"),
+    });
+  });
+
+  it("skips an empty box, but joins an empty text that comes down a wire", async () => {
+    const config = { text_1: "a", text_2: "", text_3: "c", textSlots: [3] };
+    expect(await join(config)).toEqual({ text: textOf("a, c") });
+    expect(await join(config, { text_2: textOf("") })).toEqual({ text: textOf("a, , c") });
+  });
+
+  it("joins a wired text the list leaves out", async () => {
+    expect(await join({ text_1: "a" }, { text_5: textOf("e") })).toEqual({ text: textOf("a, e") });
+  });
+
+  it("joins a wired list's empty items too", async () => {
+    expect(await join({ text_1: "not joined" }, { list: { type: "object", value: ["a", "", "c"] } })).toEqual({
+      text: textOf("a, , c"),
+    });
+  });
+});
+
 describe("dates in typed text", () => {
   it("fills a Prompt's text and a text box's, from the run's one reading", async () => {
     expect(
@@ -3575,13 +3602,14 @@ describe("dates in typed text", () => {
       text_1: "{{$date:%A}}",
       text_2: "day {{$date:%-d}}",
       text_3: "{{$Date}}",
+      textSlots: [3],
       separator: ", ",
     });
     expect(await NODE_EXECUTORS.joinText(join, {}, context())).toEqual({ text: textOf("Monday, day 9, 2026-11-09") });
   });
 
   it("uses a wired value as it arrives", async () => {
-    const join = nodeOf("joinText", { text_1: "{{$date}}", text_2: "", text_3: "", separator: "" });
+    const join = nodeOf("joinText", { text_1: "{{$date}}", text_2: "", separator: "" });
     expect(await NODE_EXECUTORS.joinText(join, { text_1: textOf("{{$date}}") }, context())).toEqual({
       text: textOf("{{$date}}"),
     });

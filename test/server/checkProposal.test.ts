@@ -87,8 +87,13 @@ describe("checkProposal", () => {
         node("row", "addRow", { tablePath: "cast.table.html" }),
         node("vars", "templateVariables", { var1Name: "a", var3Name: "c" }),
         node("p", "prompt", { text: "x" }),
+        node("join", "joinText", { text_1: "a", text_3: "", text_4: "d", separator: "" }),
       ],
-      edges: [wire("dials", "direction", "vars", "var_2"), wire("p", "text", "add", "name")],
+      edges: [
+        wire("dials", "direction", "vars", "var_2"),
+        wire("p", "text", "add", "name"),
+        wire("p", "text", "join", "text_5"),
+      ],
     });
 
     const { content, problems } = await checkProposal(space, "story.flow.html", proposal);
@@ -108,6 +113,7 @@ describe("checkProposal", () => {
       { id: "lead", type: "checkbox", label: "Lead" },
     ]);
     expect(filled("vars")?.config.varSlots).toEqual([2, 3]);
+    expect(filled("join")?.config.textSlots).toEqual([4, 5]);
     const { version, name, metadata, graph } = file;
     expect(serializeFlowFile({ version, name, metadata, graph })).toBe(content);
   });

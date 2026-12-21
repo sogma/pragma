@@ -277,7 +277,7 @@ describe("a For Each zone", () => {
     const result = await runFlow(graph, context(read));
 
     expect(result.errors.size).toBe(0);
-    expect(result.outputs.get("end")?.list_1).toEqual({ type: "object", value: ["+slow+", "B+fast+"] });
+    expect(result.outputs.get("end")?.list_1).toEqual({ type: "object", value: ["slow", "B+fast"] });
   });
 
   it("fails For Each without a list, and every node it owns with it", async () => {
@@ -575,7 +575,7 @@ describe("a column grant", () => {
 });
 
 describe("Join Text's list", () => {
-  it("joins a wired list's texts in place of the three", async () => {
+  it("joins a wired list's texts in place of the others", async () => {
     const graph = zone("title");
     (graph.nodes.find((each) => each.id === "join") as FlowNodeInstance).config.text_1 = "not joined";
     const result = await runFlow(graph, context(reads(["A", "B"])));

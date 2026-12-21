@@ -36,7 +36,7 @@ function writeJoinFlow(file: string, visibility?: string): void {
             id: "join-1",
             type: "joinText",
             position: { x: 0, y: 0 },
-            config: { text_1: "saved", text_2: "and", text_3: "tail", separator: " " },
+            config: { text_1: "saved", text_2: "and", text_3: "tail", textSlots: [3], separator: " " },
             exposed: ["text_1", "text"],
           },
         ],

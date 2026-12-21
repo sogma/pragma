@@ -17,6 +17,7 @@ import {
   FLOW_NODE_REGISTRY,
   FOR_EACH_END_SLOTS,
   GET_FIELD_SLOTS,
+  JOIN_TEXT_SLOTS,
   nodeCapabilities,
   type SlotSpec,
   TEMPLATE_VARIABLE_SLOTS,
@@ -308,10 +309,12 @@ const SLOTTED: Record<string, SlotSpec> = {
   templateVariables: TEMPLATE_VARIABLE_SLOTS,
   getField: GET_FIELD_SLOTS,
   forEachEnd: FOR_EACH_END_SLOTS,
+  joinText: JOIN_TEXT_SLOTS,
 };
 
-// The slots past the floor an editor shows: every one named, keyed or wired,
-// and any the Flow already lists. A run reads every slot either way.
+// The slots past the floor an editor shows: every one named, keyed, typed or
+// wired, and any the Flow already lists. Join Text joins only the slots
+// shown, so a text typed on a slot left off the list would be dropped.
 function fillSlots(node: FlowNodeInstance, graph: FlowGraph): void {
   const definition = FLOW_NODE_REGISTRY[node.type];
   for (const spec of [SLOTTED[node.type] ?? definition?.referenceSlots, definition?.videoReferenceSlots]) {

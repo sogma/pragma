@@ -88,6 +88,16 @@
   cursor: text;
 }
 
+/* A row with no pin name: the box starts where a name would, clear of the
+   pin, and shows Expose on itself, its border in the pin's type color. */
+.flow-port-row.has-widget.unlabeled {
+  padding-left: 14px;
+}
+
+.flow-port-row.has-widget.unlabeled input[type="text"].exposed:not(:focus) {
+  border-color: var(--type-color);
+}
+
 /* An output row's control sits left of its pin, so the inset flips sides. */
 .flow-port-row.output.has-widget {
   padding: 2px 14px 2px 8px;

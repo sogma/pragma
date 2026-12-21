@@ -356,13 +356,14 @@ function withPathInput(
 }
 
 /** A type whose numbered ports an editor shows one at a time: Template
- * Variables' inputs, Get Field's outputs and the Generate nodes' reference
- * images. `slotsKey` lists the slots past the `floor` it always shows (the
- * first, or none at 0); `configKey`, where there is one, is a slot's own value. */
+ * Variables' inputs, Get Field's outputs, Join Text's texts and the Generate
+ * nodes' reference images. `slotsKey` lists the slots past the `floor` it
+ * always shows (the first, unless it says; none at 0); `configKey`, where
+ * there is one, is a slot's own value. */
 export interface SlotSpec {
   slotsKey: string;
   max: number;
-  floor?: 0 | 1;
+  floor?: number;
   portId(slot: number): string;
   configKey?(slot: number): string;
 }
@@ -370,6 +371,28 @@ export interface SlotSpec {
 function slotKeys(spec: SlotSpec): string[] {
   const { configKey } = spec;
   return configKey ? Array.from({ length: spec.max }, (_, index) => configKey(index + 1)) : [];
+}
+
+/** The slots an editor shows, in order: the floor's, those `slotsKey` lists,
+ * and every one `wired` says has a wire, so no wire ends at a hidden pin. The
+ * list is of slot numbers, not a count: removing a middle slot leaves a gap
+ * rather than renumbering the slots after it, which would rewrite their
+ * wires and values. Join Text joins only these. */
+export function revealedSlots(
+  spec: SlotSpec,
+  config: Record<string, unknown>,
+  wired: (port: string) => boolean,
+): number[] {
+  const floor = spec.floor ?? 1;
+  const raw = config[spec.slotsKey];
+  const listed = Array.isArray(raw)
+    ? raw.filter((slot): slot is number => Number.isInteger(slot) && slot > floor && slot <= spec.max)
+    : [];
+  const slots = new Set([...Array.from({ length: floor }, (_, index) => index + 1), ...listed]);
+  for (let slot = 1; slot <= spec.max; slot++) {
+    if (wired(spec.portId(slot))) slots.add(slot);
+  }
+  return [...slots].sort((a, b) => a - b);
 }
 
 // The frames a video model may take, first and last, by the words the
@@ -1660,10 +1683,26 @@ const forEachEnd: FlowNodeTypeDefinition = {
   ],
 };
 
-/** Joins `text_1`…`text_3` with `separator`, literally — an empty slot still
- * contributes an empty segment, never filtered out. Every port is a widget
- * input, so the node works typed-in or wired. A wired `list` joins in place
- * of the three. */
+// Join Text's texts, the first two always shown and the rest one "+" at a
+// time. A slot's own value is its typed text, kept under its port id as
+// every widget input's is.
+export const JOIN_TEXT_MAX = 10;
+
+export const JOIN_TEXT_SLOTS: SlotSpec = {
+  slotsKey: "textSlots",
+  max: JOIN_TEXT_MAX,
+  floor: 2,
+  portId: (slot) => `text_${slot}`,
+  configKey: (slot) => `text_${slot}`,
+};
+
+const joinTextPortIds = Array.from({ length: JOIN_TEXT_MAX }, (_, index) => JOIN_TEXT_SLOTS.portId(index + 1));
+
+/** Joins the texts an editor shows with `separator`, or a wired `list` in
+ * their place. A typed text joins only when it isn't empty; a text that
+ * comes down a wire joins even when empty, as an empty item of the list
+ * does. Every text port is a widget input, so the node works typed-in or
+ * wired. */
 const joinText: FlowNodeTypeDefinition = {
   type: "joinText",
   label: "Join Text",
@@ -1672,22 +1711,18 @@ const joinText: FlowNodeTypeDefinition = {
   keywords: ["concat", "combine", "merge", "list"],
   version: "1.0",
   inputs: [
-    textPort("text_1"),
-    textPort("text_2"),
-    textPort("text_3"),
     {
-      ...objectPort("list", "A list of texts, joined in place of the three, such as For Each End's."),
+      ...objectPort("list", "A list of texts, such as For Each End's, joined in place of the others."),
       required: false,
     },
-    textPort("separator", "Goes between each two texts, empty ones included."),
+    ...joinTextPortIds.map((id) => textPort(id)),
+    textPort("separator", "Goes between each two texts. An empty box adds none; an empty wired text does."),
   ],
   outputs: [textPort("text")],
   configFields: [],
-  configKeys: [],
+  configKeys: [JOIN_TEXT_SLOTS.slotsKey],
   inputWidgets: [
-    { portId: "text_1", type: "text" },
-    { portId: "text_2", type: "text" },
-    { portId: "text_3", type: "text" },
+    ...joinTextPortIds.map((portId): FlowNodeInputWidget => ({ portId, type: "text" })),
     { portId: "separator", type: "text" },
   ],
 };

@@ -55,9 +55,11 @@ import {
   IMAGE_REFERENCE_SLOTS,
   IMAGE_REFERENCES_MAX,
   intValue,
+  JOIN_TEXT_SLOTS,
   modelSettingValues,
   numberToTextDigits,
   promptImagePaths,
+  revealedSlots,
   seedForTake,
   TEMPLATE_VARIABLES_MAX,
   VIDEO_REFERENCE_SLOTS,
@@ -1966,11 +1968,13 @@ const getField: NodeExecutor = async (node, inputs) => {
   return outputs;
 };
 
-// Literal join, no empty-slot filtering — see FLOW_NODE_REGISTRY's
-// joinText entry.
-// A wired list wins over the three texts, as Replace Selection's list wins
-// over its text. Only texts join: a row or a number in it fails the node
-// rather than reading as "[object Object]".
+// Only the slots an editor shows join, so a typed text on a slot the node
+// doesn't list stays out. An empty box adds no separator, but what comes
+// down a wire keeps its place even when empty, a list's items included.
+//
+// A wired list wins over the texts, as Replace Selection's list wins over
+// its text. Only texts join: a row or a number in it fails the node rather
+// than reading as "[object Object]".
 const joinText: NodeExecutor = async (node, inputs, context) => {
   const separator = resolveTextInput(inputs, node, "separator", context);
   const list = inputs.list;
@@ -1980,10 +1984,12 @@ const joinText: NodeExecutor = async (node, inputs, context) => {
     if (odd !== -1) throw new Error(`Join Text joins texts, and item ${odd + 1} of its list isn't one.`);
     return { text: { type: "text", value: list.value.join(separator) } };
   }
-  const a = resolveTextInput(inputs, node, "text_1", context);
-  const b = resolveTextInput(inputs, node, "text_2", context);
-  const c = resolveTextInput(inputs, node, "text_3", context);
-  return { text: { type: "text", value: [a, b, c].join(separator) } };
+  const texts = revealedSlots(JOIN_TEXT_SLOTS, node.config, (port) => inputs[port] !== undefined).flatMap((slot) => {
+    const port = JOIN_TEXT_SLOTS.portId(slot);
+    if (inputs[port]?.type !== "text" && configString(node, port) === "") return [];
+    return [resolveTextInput(inputs, node, port, context)];
+  });
+  return { text: { type: "text", value: texts.join(separator) } };
 };
 
 /** A node's failure for want of what only a user gives, a picked image or

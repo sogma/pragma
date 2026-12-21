@@ -169,6 +169,75 @@ describe("For Each End's slots", () => {
   });
 });
 
+describe("Join Text's texts", () => {
+  // Each input row by its pin's id, the "+" as "+".
+  const order = (el: HTMLElement) =>
+    [...el.querySelectorAll<HTMLElement>(".flow-node-inputs > *")].map((row) =>
+      row.classList.contains("flow-add-variable-row")
+        ? "+"
+        : row.querySelector<HTMLElement>(":scope > .handle")?.dataset.handleid,
+    );
+  const textRow = (el: HTMLElement, slot: number) =>
+    el.querySelector<HTMLElement>(`.flow-node-inputs > [data-slot="${slot}"]`) as HTMLElement;
+  const into = (port: string): FlowEdgeInstance => ({
+    id: `e-${port}`,
+    source: "text-1",
+    sourcePort: "text",
+    target: "joinText-1",
+    targetPort: port,
+  });
+
+  it("shows two unnamed text boxes, and New text adds the next one above the separator", () => {
+    const { cards, deps } = setup();
+    const flowNode = node("joinText");
+    const el = cards.build(flowNode);
+    expect(order(el)).toEqual(["list", "text_1", "text_2", "+", "separator"]);
+    expect(textRow(el, 1).querySelector(".flow-port-label")).toBeNull();
+    const plus = el.querySelector(".flow-add-reference") as HTMLElement;
+    expect([plus.textContent, plus.getAttribute("aria-label")]).toEqual(["New text", "Add text"]);
+
+    plus.click();
+    expect(order(el)).toEqual(["list", "text_1", "text_2", "text_3", "+", "separator"]);
+    expect(flowNode.config.textSlots).toEqual([3]);
+    expect(textRow(el, 3).querySelector("input[type=text]")).not.toBeNull();
+    expect(deps.persistGraph).toHaveBeenCalled();
+  });
+
+  it("gives Remove only past the first two, and removing drops the text's wires, words and exposure", () => {
+    const { cards, graph } = setup([into("text_3")]);
+    const flowNode = node("joinText", { text_3: "typed", textSlots: [3] }, { exposed: ["text_3", "text"] });
+    graph.nodes.push(flowNode);
+    const el = cards.build(flowNode);
+    expect(textRow(el, 1).querySelector(".flow-remove-variable-button")).toBeNull();
+    expect(textRow(el, 2).querySelector(".flow-remove-variable-button")).toBeNull();
+
+    (textRow(el, 3).querySelector(".flow-remove-variable-button") as HTMLElement).click();
+    expect(order(el)).toEqual(["list", "text_1", "text_2", "+", "separator"]);
+    expect(graph.edges).toEqual([]);
+    expect(flowNode.config).not.toHaveProperty("text_3");
+    expect(flowNode.config.textSlots).toEqual([]);
+    expect(flowNode.exposed).toEqual(["text"]);
+  });
+
+  it("tints an exposed text's box, having no name to tint", () => {
+    const { cards } = setup();
+    const el = cards.build(node("joinText", {}, { exposed: ["text_1"] }));
+    expect(textRow(el, 1).querySelector("input")?.classList.contains("exposed")).toBe(true);
+  });
+
+  it("shows a wired text the list leaves out, never a typed one", () => {
+    const { cards } = setup([into("text_5")]);
+    const el = cards.build(node("joinText", { text_4: "typed" }));
+    expect(order(el)).toEqual(["list", "text_1", "text_2", "text_5", "+", "separator"]);
+  });
+
+  it("hides its + with the unused pins, since the text it adds starts empty", () => {
+    const { cards } = setup();
+    const el = cards.build(node("joinText"));
+    expect(el.querySelector(".flow-add-variable-row")?.classList.contains("unused")).toBe(true);
+  });
+});
+
 describe("a Generate node's reference pins", () => {
   const rows = (el: HTMLElement) =>
     [...el.querySelectorAll(".flow-reference-row")].map((row) => row.querySelector(".flow-port-label")?.textContent);
@@ -3217,7 +3286,9 @@ describe("a card hiding its unused pins", () => {
     expect(["model", "aspect_ratio", "resolution", "duration", "prefix"].map((id) => unused(rowOf(video, id)))).toEqual(
       [true, true, false, true, true],
     );
-    const join = cards.build(node("joinText", { text_1: "", text_2: "draft", text_3: "", separator: " / " }));
+    const join = cards.build(
+      node("joinText", { text_1: "", text_2: "draft", text_3: "", textSlots: [3], separator: " / " }),
+    );
     expect(["text_1", "text_2", "text_3", "separator"].map((id) => unused(rowOf(join, id)))).toEqual([
       true,
       false,
@@ -3289,7 +3360,7 @@ describe("a card hiding its unused pins", () => {
     const { cards, deps, graph } = setup();
     const flowNode = node(
       "joinText",
-      { text_1: "", text_2: "draft", text_3: "", separator: "" },
+      { text_1: "", text_2: "draft", text_3: "", textSlots: [3], separator: "" },
       { unusedPinsHidden: true },
     );
     const card = cards.build(flowNode);
