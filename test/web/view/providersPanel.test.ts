@@ -99,28 +99,28 @@ describe("Settings → AI Models, provider list", () => {
     expect(rows()[2].querySelector(".providers-row-sub")?.textContent).toBe("Key saved · no models");
   });
 
-  it("offers agents and labeled presets directly from Add provider", async () => {
+  it("groups Add provider choices by connection type with Custom last", async () => {
     const menu = fakeContextMenu();
     const deps = wire({
       contextMenu: menu,
-      agentChoices: () => [{ label: "Codex", pill: "ACP", run: vi.fn() }],
+      agentChoices: () => [{ label: "Codex", pill: "ACP", group: "acp", run: vi.fn() }],
     });
     await vi.waitFor(() => expect(rows()).toHaveLength(3));
     const add = byId("providers-add");
     add.click();
     expect(menu.isOpen(add)).toBe(true);
     expect(deps.openSettingsSubpage).not.toHaveBeenCalled();
-    expect(menu.rows().map(({ label, pill }) => [label, pill])).toEqual([
-      ["Codex", "ACP"],
-      ["ChatGPT", "Subscription"],
-      ["OpenAI", "API"],
-      ["Anthropic", "API"],
-      ["Gemini", "API"],
-      ["LM Studio", "Local"],
-      ["Ollama", "Local"],
-      ["OpenRouter", "API"],
-      ["Vercel AI Gateway", "API"],
-      ["Custom", undefined],
+    expect(menu.rows().map(({ label, pill, group }) => [label, pill, group])).toEqual([
+      ["Codex", "ACP", "acp"],
+      ["ChatGPT", "Subscription", "subscription"],
+      ["OpenAI", "API", "api"],
+      ["Anthropic", "API", "api"],
+      ["Gemini", "API", "api"],
+      ["OpenRouter", "API", "api"],
+      ["Vercel AI Gateway", "API", "api"],
+      ["LM Studio", "Local", "local"],
+      ["Ollama", "Local", "local"],
+      ["Custom", undefined, "custom"],
     ]);
     menu.pick("Anthropic");
     expect(deps.openSettingsSubpage).toHaveBeenCalledWith("provider");

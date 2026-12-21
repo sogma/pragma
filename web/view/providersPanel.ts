@@ -48,10 +48,10 @@ const PRESET_ORDER = [
   "openai",
   "anthropic",
   "gemini",
-  "lmstudio",
-  "ollama",
   "openrouter",
   "vercel",
+  "lmstudio",
+  "ollama",
   "custom",
 ];
 
@@ -644,8 +644,9 @@ export function wireProvidersPanel(root: HTMLElement, deps: ProvidersPanelDeps):
   nameInput.addEventListener("input", renderNameHint);
   const presets = PRESET_ORDER.map((id) => {
     const preset = PRESETS[id];
-    const choice = id === "custom" ? { label: "Custom" } : providerLabel(preset.label, providerConnection(preset));
-    return { ...choice, run: () => openForm({ id, label: choice.label }) };
+    const group = id === "custom" ? "custom" : providerConnection(preset);
+    const choice = group === "custom" ? { label: "Custom" } : providerLabel(preset.label, group);
+    return { ...choice, group, run: () => openForm({ id, label: choice.label }) };
   });
   function showChoices(agents: MenuItem[]) {
     openPickerMenu(deps.contextMenu, addButton, {
