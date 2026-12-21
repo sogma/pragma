@@ -807,8 +807,11 @@ export function createCanvasPane(
   const selectionNameText = el("span");
   selectionName.append(selectionNameText);
   outline.append(selectionName);
-  // The outline's width in canvas pixels: the name's room changes with the zoom.
-  let selectionWidth = 0;
+  // The outline as drawn, in canvas pixels, and the pointer over the stage:
+  // the name shows only while the pointer is on the selection or a handle,
+  // and never while a drag draws it, so it stays off what's being changed.
+  let drawnOutline: { rect: DOMRect; rotation: number; dragged: boolean } | undefined;
+  let pointer: { x: number; y: number; onHandle: boolean } | undefined;
   const handles = CORNERS.map((corner) => {
     const handle = el("div", `canvas-handle canvas-handle-${corner.name} nopan`);
     handle.addEventListener("pointerdown", (event) => scaleFrom(corner, event));
@@ -905,7 +908,7 @@ export function createCanvasPane(
     view = next;
     viewport.style.transform = `translate(${next.x}px, ${next.y}px) scale(${next.zoom})`;
     viewport.style.setProperty("--canvas-zoom", String(next.zoom));
-    fitSelectionName();
+    showSelectionName();
     moveDotGrid(element, next);
     box.classList.toggle("canvas-box-pixels", next.zoom >= 2);
     zoom.show(next.zoom);
@@ -1493,20 +1496,41 @@ export function createCanvasPane(
       height: `${rect.height}px`,
       transform: rotation ? `rotate(${rotation}deg)` : "",
     });
-    selectionWidth = rect.width;
+    drawnOutline = { rect, rotation, dragged: preview !== undefined };
     selectionNameText.textContent = layer.name;
     paintLabel(selectionName, layer.labelColor);
-    fitSelectionName();
+    showSelectionName();
   }
 
   // The name runs the outline's width, or stops short of the rotate handle
   // at the top's middle when it shows.
-  function fitSelectionName(): void {
-    const across = selectionWidth * view.zoom;
+  function showSelectionName(): void {
+    const across = (drawnOutline?.rect.width ?? 0) * view.zoom;
     const room = rotateHandle.hidden ? across : across / 2 - ROTATE_HANDLE_CLEARANCE;
-    selectionName.hidden = room < SELECTION_NAME_ROOM;
+    selectionName.hidden = !pointsAtSelection() || room < SELECTION_NAME_ROOM;
     selectionName.style.maxWidth = `${room}px`;
   }
+
+  function pointsAtSelection(): boolean {
+    if (!pointer || !drawnOutline || drawnOutline.dragged || outline.hidden) return false;
+    if (pointer.onHandle) return true;
+    const { rect, rotation } = drawnOutline;
+    const origin = box.getBoundingClientRect();
+    const at = { x: (pointer.x - origin.left) / view.zoom, y: (pointer.y - origin.top) / view.zoom };
+    const center = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+    const { x, y } = rotatePoint(at, center, -rotation);
+    return x >= rect.left && y >= rect.top && x < rect.right && y < rect.bottom;
+  }
+
+  stage.addEventListener("pointermove", (event) => {
+    const onHandle = Boolean((event.target as Element).closest(".canvas-handle"));
+    pointer = { x: event.clientX, y: event.clientY, onHandle };
+    showSelectionName();
+  });
+  stage.addEventListener("pointerleave", () => {
+    pointer = undefined;
+    showSelectionName();
+  });
 
   // Whether the selected layer is drawn: shown, in groups that are shown.
   function drawnSelection(layer: CanvasLayer): boolean {
@@ -1682,6 +1706,8 @@ export function createCanvasPane(
   // held, and says whether that canvas is still the one open.
   function endDrag(opened: string | undefined): boolean {
     dragging = false;
+    if (drawnOutline) drawnOutline.dragged = false;
+    showSelectionName();
     const owed = redrawHeld || reach !== undefined;
     redrawHeld = false;
     reach = undefined;

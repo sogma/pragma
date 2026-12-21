@@ -3731,6 +3731,12 @@ describe("a layer's label color", () => {
     if (!name) throw new Error("no name over the selection");
     return name;
   };
+  // The pointer over the stage, at canvas pixels: the stage sits at the
+  // page's corner, unzoomed, in jsdom.
+  const pointAt = ({ pane }: SetUp, x: number, y: number, on?: Element) =>
+    (on ?? pane.element.querySelector(".canvas-stage"))?.dispatchEvent(
+      new PointerEvent("pointermove", { bubbles: true, clientX: x, clientY: y }),
+    );
 
   it("names the selected layer over the canvas in its label color, else in grey", async () => {
     const setUp = await opened([
@@ -3738,6 +3744,7 @@ describe("a layer's label color", () => {
       { ...BENEATH, width: 200 },
     ]);
     pressRow(setUp.pane, 0);
+    pointAt(setUp, 10, 10);
     const name = nameOf(setUp);
     expect(name.textContent).toBe("Over");
     expect(name.hidden).toBe(false);
@@ -3748,6 +3755,53 @@ describe("a layer's label color", () => {
     expect(name.textContent).toBe("Beneath");
     expect(name.classList.contains("labeled")).toBe(false);
     expect(name.style.getPropertyValue("--label-color")).toBe("");
+  });
+
+  it("shows the name only while the pointer is on the selected layer, inside its turned box, or on a handle", async () => {
+    const setUp = await opened([{ ...OVER, width: 200, rotation: 45 }, BENEATH]);
+    pressRow(setUp.pane, 0);
+    const name = nameOf(setUp);
+    expect(name.hidden).toBe(true);
+    pointAt(setUp, 100, 20);
+    expect(name.hidden).toBe(false);
+    pointAt(setUp, 2, 2);
+    expect(name.hidden).toBe(true);
+    pointAt(setUp, 2, 2, setUp.pane.element.querySelector(".canvas-handle-rotate") ?? undefined);
+    expect(name.hidden).toBe(false);
+    setUp.pane.element.querySelector(".canvas-stage")?.dispatchEvent(new PointerEvent("pointerleave"));
+    expect(name.hidden).toBe(true);
+  });
+
+  it("hides the name while a handle or the layer is dragged, and shows it again on release", async () => {
+    const setUp = await opened([{ ...OVER, width: 200 }, BENEATH]);
+    pressRow(setUp.pane, 0);
+    pointAt(setUp, 10, 10);
+    const name = nameOf(setUp);
+    expect(name.hidden).toBe(false);
+    const press = (target: Element | null | undefined, x: number, y: number) =>
+      target?.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: x, clientY: y }));
+    // A move goes to what is under the pointer and bubbles to the window,
+    // where a drag follows it.
+    const moveTo = (x: number, y: number, on?: Element) => pointAt(setUp, x, y, on);
+    const letGo = () => window.dispatchEvent(new PointerEvent("pointerup"));
+
+    const corner = setUp.pane.element.querySelector(".canvas-handle-bottom-right") ?? undefined;
+    press(corner, 200, 40);
+    expect(name.hidden).toBe(false);
+    moveTo(230, 50, corner);
+    expect(name.hidden).toBe(true);
+    letGo();
+    expect(name.hidden).toBe(false);
+
+    press(
+      setUp.stage().find((item) => item.dataset.name === "Over"),
+      10,
+      10,
+    );
+    moveTo(30, 30);
+    expect(name.hidden).toBe(true);
+    letGo();
+    expect(name.hidden).toBe(false);
   });
 
   it("shows a color on the selected layer's name as it's typed, and Escape puts back the first", async () => {
@@ -3767,10 +3821,15 @@ describe("a layer's label color", () => {
       layer({ name: "Small", src: "art/under.png", width: 40, height: 40 }),
     ]);
     pressRow(setUp.pane, 0);
+    pointAt(setUp, 5, 5);
+    expect(nameOf(setUp).hidden).toBe(false);
     expect(nameOf(setUp).style.maxWidth).toBe("90px");
     pressRow(setUp.pane, 1);
+    pointAt(setUp, 100, 50);
+    expect(nameOf(setUp).hidden).toBe(false);
     expect(nameOf(setUp).style.maxWidth).toBe("200px");
     pressRow(setUp.pane, 2);
+    pointAt(setUp, 5, 5);
     expect(nameOf(setUp).hidden).toBe(true);
   });
 });
