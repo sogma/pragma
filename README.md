@@ -64,7 +64,7 @@ pragma start
 
 The [getting-started guide](templates/space/projects/getting-started/README.md), the README in that project, walks through the rest.
 
-**Chat with Claude Code or Codex.** Open Settings → AI Models and select the app. If it’s missing, follow the installation guide on the computer running Pragma, then choose **Check again**. Review the permissions, choose **Connect** and sign in if prompted. Start a new thread in the space and select the app from the model picker before sending your first message. The app uses its own account and model. Flows still use provider models.
+**Chat with Claude Code or Codex.** Open Settings → AI Models → **Add provider** and select the app. If it’s missing, follow the installation guide on the computer running Pragma, then choose **Check again**. Review the permissions, choose **Connect** and sign in if prompted. Once connected, the app appears under **AI Providers** for this space. Start a new thread in the space and select the app from the model picker before sending your first message. The app uses its own account and model. Flows still use provider models.
 
 Only connect apps you trust. They can run commands and change files directly, bypassing review. The first connection permanently enables the space's review sandbox for edits made through Pragma's tools. Earlier threads stay on disk and leave the thread list.
 

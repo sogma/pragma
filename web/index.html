@@ -744,11 +744,11 @@
                   <p id="setting-default-models-error" class="inline-error settings-group-note" hidden></p>
                 </div>
                 <div class="settings-group">
-                  <h3 id="model-connections" class="section-label settings-group-title" tabindex="-1">AI Models</h3>
+                  <h3 id="model-connections" class="section-label settings-group-title" tabindex="-1">AI Providers</h3>
                   <div class="settings-card">
                     <div id="agents-list" class="settings-card-list"></div>
                     <div id="providers-list" class="settings-card-list"></div>
-                    <button id="providers-add" type="button" class="list-item settings-add-row">
+                    <button id="providers-add" type="button" class="list-item settings-add-row" aria-haspopup="menu" aria-expanded="false">
                       <span class="settings-add-row-icon" aria-hidden="true"></span>
                       Add provider
                     </button>
@@ -1137,10 +1137,6 @@
                   <p id="providers-form-message" class="settings-form-message" hidden></p>
                   <div class="settings-group">
                     <div class="settings-card">
-                      <div class="settings-field" id="providers-form-preset-row">
-                        <label for="providers-form-preset">Provider</label>
-                        <button id="providers-form-preset" type="button" class="form-input settings-select"></button>
-                      </div>
                       <div class="settings-field settings-custom-only" hidden>
                         <label for="providers-form-name">Name</label>
                         <input id="providers-form-name" class="form-input settings-input" autocomplete="off" placeholder="e.g. LM Studio" />

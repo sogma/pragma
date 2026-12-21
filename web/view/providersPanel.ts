@@ -18,12 +18,12 @@ import {
 import { defaultModels, PROVIDER_PRESETS as PRESETS, PROVIDER_PRESET_IDS } from "../core/providerPresets.ts";
 import { buildOpenRow, countText, el, must, replaceRows } from "../lib/dom.ts";
 import { markExternalLink, openExternalLink } from "../lib/externalLinks.ts";
-import { type PickerChoice, wireChoicePicker } from "../lib/picker.ts";
+import { openPickerMenu, wirePickerKeys } from "../lib/picker.ts";
 import { providerLabel, providerLead } from "../lib/providerLabel.ts";
 import { createSettingsMessage } from "../lib/settingsMessage.ts";
 import { uniqueSlug } from "../lib/slug.ts";
 import type { DialogService } from "../services/dialog.ts";
-import type { ContextMenuService } from "../services/menus.ts";
+import type { ContextMenuService, MenuItem } from "../services/menus.ts";
 
 export interface ProvidersPanelDeps {
   // Opens the Settings modal's one-level-deep drill-down subpage
@@ -40,10 +40,10 @@ export interface ProvidersPanelDeps {
   // it until Remove is clicked.
   dialog(): DialogService;
   contextMenu: ContextMenuService;
+  agentChoices(): MenuItem[] | Promise<MenuItem[]>;
 }
 
-// The Provider picker's choices, by the preset id each saves as.
-const PRESET_CHOICES: PickerChoice[] = [
+const PRESET_ORDER = [
   "chatgpt",
   "openai",
   "anthropic",
@@ -53,11 +53,7 @@ const PRESET_CHOICES: PickerChoice[] = [
   "openrouter",
   "vercel",
   "custom",
-].map((value) => {
-  if (value === "custom") return { value, label: "Custom" };
-  const preset = PRESETS[value];
-  return { value, ...providerLabel(preset.label, providerConnection(preset)) };
-});
+];
 
 // What a Set that worked says over the model lists: how many models the
 // provider offers, and that the selected ones are what model menus list.
@@ -97,15 +93,6 @@ export function wireProvidersPanel(root: HTMLElement, deps: ProvidersPanelDeps):
   const list = must<HTMLDivElement>("#providers-list", root);
   const addButton = must<HTMLButtonElement>("#providers-add", root);
   const form = must<HTMLFormElement>("#providers-form", root);
-  const presetButton = must<HTMLButtonElement>("#providers-form-preset", root);
-  const presetRow = must<HTMLElement>("#providers-form-preset-row", root);
-  const presetPicker = wireChoicePicker(presetButton, PRESET_CHOICES, {
-    role: "Provider",
-    contextMenu: deps.contextMenu,
-    pick: () => {
-      if (!editing) applyPreset();
-    },
-  });
   // Name, Base URL and their note, for a Custom provider only. Hidden rather
   // than undisplayed, so the card's dividers skip them.
   const customOnly = Array.from(form.querySelectorAll<HTMLElement>(".settings-custom-only"));
@@ -167,6 +154,7 @@ export function wireProvidersPanel(root: HTMLElement, deps: ProvidersPanelDeps):
   let listing: Promise<DiscoverModelsResponse> | undefined;
 
   let formProviderId = "";
+  let presetId = "custom";
   let formLabel = "";
   let editing = false;
   let signIn: ProviderSignInStatus = { state: "signed-out" };
@@ -182,10 +170,6 @@ export function wireProvidersPanel(root: HTMLElement, deps: ProvidersPanelDeps):
   let knownServerIds: string[] = [];
   const reservedIds = PROVIDER_PRESET_IDS;
 
-  function currentPreset(): (typeof PRESETS)[string] {
-    return PRESETS[presetPicker.value] ?? PRESETS.custom;
-  }
-
   // A fresh custom provider's id is the slug of its name (falling back to
   // "provider" for a name with nothing sluggable), suffixed -2, -3, … past a
   // collision with another provider or a preset id.
@@ -197,7 +181,7 @@ export function wireProvidersPanel(root: HTMLElement, deps: ProvidersPanelDeps):
   // ("Saved as `x`"); static while editing ("ID: `x`" — the id never moves,
   // it names the saved key and is the `providerId/model` ref prefix).
   function renderNameHint(): void {
-    const custom = presetPicker.value === "custom";
+    const custom = presetId === "custom";
     if (custom && editing) setNameHint("ID:", formProviderId);
     else if (custom && nameInput.value.trim()) setNameHint("Saved as", uniqueProviderId(nameInput.value.trim()));
     else nameHint.hidden = true;
@@ -321,14 +305,8 @@ export function wireProvidersPanel(root: HTMLElement, deps: ProvidersPanelDeps):
     }
   }
 
-  // A provider's preset can't change once created, so the picker is just
-  // hidden while editing — the subpage title carries the identity, and the
-  // Name (which is only the label) stays editable, only the derived id is
-  // frozen.
   function setEditingMode(on: boolean): void {
     editing = on;
-    presetButton.disabled = on;
-    presetRow.hidden = on;
     removeButton.hidden = !on;
   }
 
@@ -438,11 +416,11 @@ export function wireProvidersPanel(root: HTMLElement, deps: ProvidersPanelDeps):
   // provider is saved first: the sign-in belongs to its entry.
   async function onContinue(planUsage: boolean): Promise<void> {
     signInNote = [];
-    const preset = currentPreset();
+    const preset = PRESETS[presetId];
     const firstTime = !editing;
     if (!editing) {
-      await postSaveProvider({ id: presetPicker.value, kind: preset.kind, label: preset.label });
-      formProviderId = presetPicker.value;
+      await postSaveProvider({ id: presetId, kind: preset.kind, label: preset.label });
+      formProviderId = presetId;
       formLabel = preset.label;
       formTitle.textContent = formLabel;
       setEditingMode(true);
@@ -472,79 +450,42 @@ export function wireProvidersPanel(root: HTMLElement, deps: ProvidersPanelDeps):
     deps.onProvidersChanged();
   }
 
-  function applyPreset(): void {
-    const preset = currentPreset();
-    showCustom(presetPicker.value === "custom");
-    showSignIn(Boolean(preset.signIn));
-    signIn = { state: "signed-out" };
-    signInNote = [];
-    if (preset.signIn) renderSignIn();
-    nameInput.value = "";
-    baseUrlInput.value = preset.baseURL;
-    keyInput.disabled = Boolean(preset.keyless);
-    // Adding a new provider: no key yet, so the placeholder only says
-    // anything for a keyless preset. Editing a provider overrides this
-    // with the resolved key state.
-    setKeyPlaceholder("none", Boolean(preset.keyless));
-    renderNameHint();
-    modelsBlock.hidden = true;
-  }
-
-  function openForm(row?: ProviderRow): void {
+  function openForm(provider: ProviderRow | { id: string; label: string }): void {
+    const row = "kind" in provider ? provider : undefined;
+    // A custom provider can share a preset's address. Only a reserved id
+    // identifies a preset, or Set could overwrite a different provider.
+    presetId = Object.hasOwn(PRESETS, provider.id) ? provider.id : "custom";
+    const preset = PRESETS[presetId];
     stopPolling();
     authorizationUrl = undefined;
     signInNote = [];
     message.clear();
     keyInput.value = "";
-    keyInput.disabled = false;
+    keyInput.disabled = !row && Boolean(preset.keyless);
+    setKeyPlaceholder(row?.keySource ?? "none", Boolean(preset.keyless));
     setButton.textContent = "Set";
-    formTitle.textContent = row ? row.label : "Add provider";
+    formTitle.textContent = row?.label ?? (presetId === "custom" ? "Add custom provider" : `Add ${provider.label}`);
     catalogAsked = false;
     listing = undefined;
     for (const list of modelLists) list.search.value = "";
 
-    if (row) {
-      // A provider carrying a preset's own id (`openai`, `anthropic`,
-      // `lmstudio`, …) *is* that preset — those ids are reserved, so a
-      // custom connection can't hold one. Any other is custom, even at a
-      // preset's address: read as that preset, Set would save it under the
-      // preset's id, over the preset's own entry.
-      const presetKey = PRESETS[row.id] ? row.id : "custom";
-      presetPicker.show(presetKey);
-      showCustom(presetKey === "custom");
-      nameInput.value = row.label;
-      baseUrlInput.value = row.baseURL;
-      formProviderId = row.id;
-      formLabel = row.label;
-      textModels.enabled = [...row.textModels];
-      imageModels.enabled = [...row.imageModels];
-      videoModels.enabled = [...row.videoModels];
-      setEditingMode(true);
-      modelsBlock.hidden = false;
-      showMediaModels(row.kind);
-      renderModelLists();
-      setKeyPlaceholder(row.keySource, Boolean(PRESETS[presetKey]?.keyless));
-      // Why the saved key can't be used, in the line a failed Set reports in.
-      if (row.keyProblem) {
-        message.show(row.keyProblem);
-      }
-      renderNameHint();
-      showSignIn(Boolean(PRESETS[presetKey]?.signIn));
-      signIn = row.signIn ?? { state: "signed-out" };
-      if (PRESETS[presetKey]?.signIn) renderSignIn();
-      if (signIn.state === "pending") pollSignIn(row.id, false);
-    } else {
-      presetPicker.show(PRESET_CHOICES[0].value);
-      formProviderId = "";
-      textModels.enabled = [];
-      imageModels.enabled = [];
-      videoModels.enabled = [];
-      // Emptied now, or the last provider's pills show, and take clicks,
-      // while Set waits on this one's listing.
-      renderModelLists();
-      setEditingMode(false);
-      applyPreset();
-    }
+    setEditingMode(Boolean(row));
+    formProviderId = row?.id ?? "";
+    formLabel = row?.label ?? "";
+    showCustom(presetId === "custom");
+    nameInput.value = formLabel;
+    baseUrlInput.value = row?.baseURL ?? preset.baseURL;
+    renderNameHint();
+    if (row?.keyProblem) message.show(row.keyProblem);
+    showSignIn(Boolean(preset.signIn));
+    signIn = row?.signIn ?? { state: "signed-out" };
+    if (preset.signIn) renderSignIn();
+    if (row && signIn.state === "pending") pollSignIn(row.id, false);
+
+    modelsBlock.hidden = !row;
+    if (row) showMediaModels(row.kind);
+    for (const list of modelLists) list.enabled = row ? [...row[list.field]] : [];
+    renderModelLists();
     deps.openSettingsSubpage("provider");
   }
 
@@ -553,10 +494,10 @@ export function wireProvidersPanel(root: HTMLElement, deps: ProvidersPanelDeps):
   // pick step wherever the preset allows it. The subpage stays open on
   // those lists; Back returns to the provider list.
   async function onSet(): Promise<void> {
-    const preset = currentPreset();
+    const preset = PRESETS[presetId];
     // Nothing to set: the sign-in row's buttons save a ChatGPT plan.
     if (preset.signIn) return;
-    const isCustom = presetPicker.value === "custom";
+    const isCustom = presetId === "custom";
 
     let id: string;
     let label: string | undefined;
@@ -567,7 +508,7 @@ export function wireProvidersPanel(root: HTMLElement, deps: ProvidersPanelDeps):
       id = editing ? formProviderId : uniqueProviderId(name);
       label = name;
     } else {
-      id = presetPicker.value;
+      id = presetId;
       label = preset.label;
     }
     formProviderId = id;
@@ -701,7 +642,26 @@ export function wireProvidersPanel(root: HTMLElement, deps: ProvidersPanelDeps):
   allowPlanButton.addEventListener("click", () => void onContinue(true).catch(reportSignInError));
   signOutButton.addEventListener("click", () => void onSignOut().catch(reportSignInError));
   nameInput.addEventListener("input", renderNameHint);
-  addButton.addEventListener("click", () => openForm());
+  const presets = PRESET_ORDER.map((id) => {
+    const preset = PRESETS[id];
+    const choice = id === "custom" ? { label: "Custom" } : providerLabel(preset.label, providerConnection(preset));
+    return { ...choice, run: () => openForm({ id, label: choice.label }) };
+  });
+  function showChoices(agents: MenuItem[]) {
+    openPickerMenu(deps.contextMenu, addButton, {
+      ariaLabel: "Add provider",
+      items: () => [...agents, ...presets],
+    });
+  }
+  wirePickerKeys(addButton);
+  addButton.addEventListener("click", async () => {
+    if (deps.contextMenu.isOpen(addButton)) return deps.contextMenu.close();
+    const agents = deps.agentChoices();
+    if (Array.isArray(agents)) return showChoices(agents);
+    showChoices([{ label: "Checking local apps…", group: "acp", disabled: () => true }]);
+    const choices = await agents;
+    if (deps.contextMenu.isOpen(addButton)) showChoices(choices);
+  });
   removeButton.addEventListener("click", () => void onRemove());
   // A Refresh that works says nothing, so it clears what the last attempt
   // said, a Set's confirmation too.

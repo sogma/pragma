@@ -20,13 +20,17 @@ function refreshPage(...loads: (() => Promise<void>)[]) {
 export function wireServiceSettings(root: HTMLElement, deps: ServiceSettingsDeps) {
   const { promptSuggestions, keepGenerationLog, userSkills } = createAiSettings(root, deps.dialog);
   const agents = wireAgentsPanel(root, deps);
-  const providers = wireProvidersPanel(root, { ...deps, onProvidersChanged: deps.refreshModels });
+  const providers = wireProvidersPanel(root, {
+    ...deps,
+    agentChoices: agents.addChoices,
+    onProvidersChanged: deps.refreshModels,
+  });
   const servers = wireMcpServersPanel(root, { ...deps, onServersChanged: deps.refreshModels });
   return {
     promptSuggestions,
     sharing: wireSharingPanel(root, deps),
     onShowCategory: {
-      models: refreshPage(agents, providers, promptSuggestions.refresh, keepGenerationLog.refresh),
+      models: refreshPage(agents.load, providers, promptSuggestions.refresh, keepGenerationLog.refresh),
       tools: refreshPage(servers, userSkills.refresh),
       publishing: wirePublishersPanel(root, deps),
     },

@@ -143,7 +143,8 @@ export function createSettingsPanel(elements: SettingsPanelElements, deps: Setti
       const row = back.element.isConnected
         ? back.element
         : Array.from(rows).find((el) => back.item !== undefined && el.dataset.settingsItem === back.item);
-      row?.focus({ preventScroll: true });
+      if (row) row.focus({ preventScroll: true });
+      else if (activeCategory === "models") must<HTMLElement>("#providers-add", elements.panel).focus();
     }
     void deps.onShowCategory[activeCategory]?.();
   }

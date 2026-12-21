@@ -85,8 +85,7 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
   let picking: MenuPlace | undefined;
   // Names the highlighted row of a focused list to a screen reader.
   let rowIds = 0;
-  // A row's label alone, without its trailing detail, for typing to jump.
-  const rowLabels = new WeakMap<HTMLElement, string>();
+  const rowItems = new WeakMap<HTMLElement, ResolvedMenuItem>();
   // What a row shows while it is pointed at or reached by the keys, and the
   // one showing now, ended before the next starts.
   const previews = new WeakMap<HTMLElement, MenuPreview>();
@@ -257,7 +256,7 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
         button.type = "button";
         const checkRole = picker && !item.toggle ? "menuitemradio" : "menuitemcheckbox";
         button.setAttribute("role", item.checked === undefined ? "menuitem" : checkRole);
-        rowLabels.set(button, item.label);
+        rowItems.set(button, item);
         fill(button, item);
         if (item.checked !== undefined) button.setAttribute("aria-checked", String(item.checked));
         if (item.mark !== undefined) button.setAttribute("aria-label", `${item.label}, ${item.mark}`);
@@ -527,7 +526,7 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
     highlightFirst: () => boolean,
     slider: RenderedSlider | undefined,
     onHighlight?: (row: HTMLElement | undefined) => void,
-  ): () => void {
+  ): (previous?: ResolvedMenuItem) => void {
     // The search box types a space; a focused list picks with it, and lets
     // Tab go on past it, as a select does.
     const typing = keys instanceof HTMLInputElement;
@@ -556,7 +555,7 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
       const find = (prefix: string, start: number) => {
         for (let step = 0; step < all.length; step++) {
           const index = (start + step) % all.length;
-          if (rowLabels.get(all[index])?.toLocaleLowerCase().startsWith(prefix)) return index;
+          if (rowItems.get(all[index])?.label.toLocaleLowerCase().startsWith(prefix)) return index;
         }
         return -1;
       };
@@ -623,15 +622,25 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
         jump(event.key);
       }
     });
-    return () => {
-      rows().forEach((row, index) => {
+    return (previous) => {
+      const choices = rows();
+      choices.forEach((row, index) => {
         row.addEventListener("mouseenter", () => {
           highlighted = index;
           highlight();
         });
       });
-      const checked = highlightFirst() ? -1 : rows().findIndex((row) => row.getAttribute("aria-checked") === "true");
-      highlighted = checked >= 0 ? checked : rows().length > 0 ? 0 : -1;
+      // Late choices can arrive above the highlighted action. Enter must
+      // still run that action, even if two choices have the same label.
+      highlighted = previous?.run
+        ? choices.findIndex((row) => {
+            const item = rowItems.get(row);
+            return item?.run === previous.run && item?.arg === previous.arg;
+          })
+        : -1;
+      if (highlighted < 0 && !highlightFirst())
+        highlighted = choices.findIndex((row) => row.getAttribute("aria-checked") === "true");
+      if (highlighted < 0 && choices.length) highlighted = 0;
       highlight();
     };
   }
@@ -777,6 +786,10 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
 
   const menu: ContextMenu = {
     open(options) {
+      const previous =
+        options.picker && options.anchor && options.anchor === open?.anchor
+          ? open.element.querySelector<HTMLElement>(":scope > button.highlighted")
+          : undefined;
       close();
       const opener = document.activeElement;
       const context = deps.context();
@@ -810,7 +823,8 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
       if (list) {
         list.tabIndex = -1;
         const rows = () => [...list.querySelectorAll<HTMLElement>(":scope > button:enabled")];
-        navigate(list, rows, () => options.highlightFirst ?? false, slider)();
+        const track = navigate(list, rows, () => options.highlightFirst ?? false, slider);
+        track(previous ? rowItems.get(previous) : undefined);
       }
       if (slider) element.append(slider.footer);
       // Full screen shows the full-screen element alone, so a menu opened

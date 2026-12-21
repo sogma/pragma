@@ -1249,6 +1249,19 @@ describe("contextMenu", () => {
       expect(again.picked).toEqual(["Dark"]);
     });
 
+    it("keeps Enter on the same action when a pending check adds rows above it", () => {
+      const { contextMenu, anchor, key } = openPicker();
+      const picked: string[] = [];
+      const api = { label: "Provider", run: () => void picked.push("api") };
+      const app = { label: "Provider", run: () => void picked.push("app") };
+      const items = [{ label: "Other", run() {} }, api];
+      contextMenu.open({ anchor, picker: true, items });
+      key("ArrowDown");
+      contextMenu.open({ anchor, picker: true, items: [app, ...items] });
+      key("Enter");
+      expect(picked).toEqual(["api"]);
+    });
+
     it("calls its checkable rows radio items, a choice of one value, not checkboxes", () => {
       const { rows } = openPicker();
       expect(rows().map((row) => row.getAttribute("role"))).toEqual([

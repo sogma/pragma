@@ -24,7 +24,7 @@ vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
   fetchMcpServers: vi.fn(async () => ({ servers: [] })),
   postDeleteProvider: vi.fn(async () => ({})),
   postSaveProvider: vi.fn(async () => undefined),
-  postDiscoverProviderModels: vi.fn(async () => ({ models: [], imageModels: [] })),
+  postDiscoverProviderModels: vi.fn(async () => ({ textModels: [], imageModels: [], videoModels: [] })),
   postSaveProviderModels: vi.fn(async () => undefined),
   postProviderSignIn: vi.fn(async () => "https://auth.openai.com/api/accounts/authorize?state=s"),
   postProviderSignOut: vi.fn(async () => ({ revoked: true })),
@@ -75,6 +75,7 @@ function wire(overrides: Partial<ProvidersPanelDeps> = {}) {
       throw new Error("no dialog here");
     },
     contextMenu: fakeContextMenu(),
+    agentChoices: () => [],
     ...overrides,
   };
   wireProvidersPanel(document.querySelector("#settings-body") as HTMLElement, deps)();
@@ -98,14 +99,19 @@ describe("Settings → AI Models, provider list", () => {
     expect(rows()[2].querySelector(".providers-row-sub")?.textContent).toBe("Key saved · no models");
   });
 
-  it("labels the connection before setup and keeps the pill on the selected provider", async () => {
+  it("offers agents and labeled presets directly from Add provider", async () => {
     const menu = fakeContextMenu();
-    wire({ contextMenu: menu });
+    const deps = wire({
+      contextMenu: menu,
+      agentChoices: () => [{ label: "Codex", pill: "ACP", run: vi.fn() }],
+    });
     await vi.waitFor(() => expect(rows()).toHaveLength(3));
-    byId("providers-add").click();
-    const picker = byId("providers-form-preset");
-    picker.click();
+    const add = byId("providers-add");
+    add.click();
+    expect(menu.isOpen(add)).toBe(true);
+    expect(deps.openSettingsSubpage).not.toHaveBeenCalled();
     expect(menu.rows().map(({ label, pill }) => [label, pill])).toEqual([
+      ["Codex", "ACP"],
       ["ChatGPT", "Subscription"],
       ["OpenAI", "API"],
       ["Anthropic", "API"],
@@ -117,9 +123,59 @@ describe("Settings → AI Models, provider list", () => {
       ["Custom", undefined],
     ]);
     menu.pick("Anthropic");
-    expect(picker.getAttribute("aria-label")).toBe("Provider: Anthropic, API");
-    expect(picker.querySelector(".current .pill")?.textContent).toBe("API");
+    expect(deps.openSettingsSubpage).toHaveBeenCalledWith("provider");
+    expect(byId("providers-form-title").textContent).toBe("Add Anthropic");
     expect(byId("providers-form-key-row").hidden).toBe(false);
+    expect(byId<HTMLInputElement>("providers-form-key").disabled).toBe(false);
+    expect(byId("providers-form-sign-in-row").hidden).toBe(true);
+  });
+
+  it("refreshes agent choices after cancellation and delegates setup without saving a provider", async () => {
+    const menu = fakeContextMenu();
+    const setup = vi.fn();
+    const choices = [{ label: "Claude Code", pill: "ACP", run: setup }];
+    const deps = wire({ contextMenu: menu, agentChoices: () => choices });
+    await vi.waitFor(() => expect(rows()).toHaveLength(3));
+    const add = byId("providers-add");
+    expect(add.getAttribute("aria-haspopup")).toBe("menu");
+    add.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown" }));
+    expect(menu.isOpen(add)).toBe(true);
+    expect(menu.labels()[0]).toBe("Claude Code");
+    add.click();
+    expect(add.getAttribute("aria-expanded")).toBe("false");
+    expect(setup).not.toHaveBeenCalled();
+
+    choices[0] = { label: "Codex", pill: "ACP", run: setup };
+    add.click();
+    expect(menu.labels()).not.toContain("Claude Code");
+    menu.pick("Codex");
+    expect(setup).toHaveBeenCalledOnce();
+    expect(deps.openSettingsSubpage).not.toHaveBeenCalled();
+    expect(postSaveProvider).not.toHaveBeenCalled();
+    expect(postProviderSignIn).not.toHaveBeenCalled();
+    expect(postDiscoverProviderModels).not.toHaveBeenCalled();
+  });
+
+  it("updates an open menu after the app check without reopening one the user dismissed", async () => {
+    const menu = fakeContextMenu();
+    const apps = [{ label: "Codex", pill: "ACP", run: vi.fn() }];
+    let check = Promise.withResolvers<typeof apps>();
+    wire({ contextMenu: menu, agentChoices: () => check.promise });
+    const add = byId("providers-add");
+    add.click();
+    expect(menu.labels()[0]).toBe("Checking local apps…");
+    expect(menu.labels()).toContain("Anthropic");
+    check.resolve(apps);
+    await check.promise;
+    expect(menu.labels()[0]).toBe("Codex");
+    menu.close();
+
+    check = Promise.withResolvers<typeof apps>();
+    add.click();
+    menu.close();
+    check.resolve(apps);
+    await check.promise;
+    expect(menu.isOpen()).toBe(false);
   });
 
   it("opens a provider's subpage from its whole row, named for it and offering Remove", async () => {
@@ -133,13 +189,41 @@ describe("Settings → AI Models, provider list", () => {
     expect(byId("providers-form-remove").hidden).toBe(false);
   });
 
-  it("offers no Remove while adding a provider", async () => {
-    wire();
+  it("resets the form for a new local provider without offering Remove", async () => {
+    const menu = fakeContextMenu();
+    wire({ contextMenu: menu });
     await vi.waitFor(() => expect(rows()).toHaveLength(3));
     rows()[0].click();
+    const key = byId<HTMLInputElement>("providers-form-key");
+    key.value = "unsaved";
     byId("providers-add").click();
-    expect(byId("providers-form-title").textContent).toBe("Add provider");
+    menu.pick("Ollama");
+    expect(byId("providers-form-title").textContent).toBe("Add Ollama");
     expect(byId("providers-form-remove").hidden).toBe(true);
+    expect(key.value).toBe("");
+    expect(key.disabled).toBe(true);
+    expect(byId<HTMLInputElement>("providers-form-baseurl").value).toBe("http://localhost:11434/v1");
+  });
+
+  it("saves a new Custom provider under a unique id even when named for a preset", async () => {
+    const menu = fakeContextMenu();
+    wire({ contextMenu: menu });
+    await vi.waitFor(() => expect(rows()).toHaveLength(3));
+    byId("providers-add").click();
+    menu.pick("Custom");
+    expect(byId("providers-form-title").textContent).toBe("Add custom provider");
+    const name = byId<HTMLInputElement>("providers-form-name");
+    expect(name.closest<HTMLElement>(".settings-field")?.hidden).toBe(false);
+    name.value = "OpenAI";
+    byId<HTMLInputElement>("providers-form-baseurl").value = "https://example.org/v1";
+    byId<HTMLFormElement>("providers-form").requestSubmit();
+    await vi.waitFor(() => expect(byId("providers-form-title").textContent).toBe("OpenAI"));
+    expect(postSaveProvider).toHaveBeenCalledWith({
+      id: "openai-2",
+      kind: "openai",
+      label: "OpenAI",
+      baseURL: "https://example.org/v1",
+    });
   });
 
   it("removes the provider inside the confirmation, then goes back to the list", async () => {
@@ -329,10 +413,12 @@ describe("Settings → AI Models, model search", () => {
     vi.mocked(postDiscoverProviderModels).mockReturnValueOnce(
       Array.isArray(listing) ? Promise.resolve({ textModels: listing, imageModels: [], videoModels: [] }) : listing,
     );
-    wire();
+    const menu = fakeContextMenu();
+    wire({ contextMenu: menu });
     await vi.waitFor(() => expect(rows()).toHaveLength(1));
     rows()[0].click();
     expect(shown()).toEqual(["model-old"]);
+    return menu;
   }
 
   it("lists the provider's models on the first keystroke only, and hides what the text isn't part of", async () => {
@@ -402,10 +488,11 @@ describe("Settings → AI Models, model search", () => {
   });
 
   it("starts each visit with an empty search, and a provider being added with no pills", async () => {
-    await reopen(["model-new", "model-old"]);
+    const menu = await reopen(["model-new", "model-old"]);
     type("new");
     await vi.waitFor(() => expect(pills()).toHaveLength(2));
     byId("providers-add").click();
+    menu.pick("OpenAI");
     expect(search().value).toBe("");
     expect(pills()).toHaveLength(0);
   });
@@ -429,9 +516,9 @@ describe("Settings → AI Models, ChatGPT plan", () => {
     wire({ contextMenu: menu });
     await vi.waitFor(() => expect(rows()).toHaveLength(3));
     byId("providers-add").click();
-    byId("providers-form-preset").click();
     menu.pick("ChatGPT");
 
+    expect(text("providers-form-title")).toBe("Add ChatGPT");
     expect(byId("providers-form-key-row").hidden).toBe(true);
     expect(byId("providers-form-sign-in-row").hidden).toBe(false);
     expect(text("providers-form-account")).toBe("Not signed in");

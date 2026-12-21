@@ -74,7 +74,7 @@ describe("Settings' categories", () => {
     expect(navItem("models").classList.contains("active")).toBe(false);
   });
 
-  it("opens the AI Models list from another page or an empty model picker", () => {
+  it("opens the AI Providers list from another page or an empty model picker", () => {
     const { navItem, section, settings } = settingsWithList([]);
     const heading = section("#model-connections");
     heading.scrollIntoView = vi.fn();
@@ -88,13 +88,13 @@ describe("Settings' categories", () => {
     expect(document.activeElement).toBe(heading);
   });
 
-  it("puts the AI Models list between defaults and preferences, with app controls on the detail page", () => {
+  it("puts the AI Providers list between defaults and preferences, with app controls on the detail page", () => {
     const { section } = settingsWithList([]);
     const models = section('.settings-category[data-settings-category="models"]');
     const groups = Array.from(models.querySelectorAll(".settings-group"));
     expect(groups.map((group) => group.querySelector(".settings-group-title")?.textContent)).toEqual([
       "Default models",
-      "AI Models",
+      "AI Providers",
       "Preferences",
     ]);
     const controls = [
@@ -174,6 +174,17 @@ describe("Settings' drill-down", () => {
     back.click();
     expect(document.activeElement).not.toBe(opener);
     expect(document.activeElement).toBe(row(item));
+  });
+
+  it("returns focus to Add provider after the app is disconnected from its settings page", () => {
+    const items = ["codex"];
+    const { settings, row, render, section } = settingsWithList(items, "agent");
+    row("codex").focus();
+    row("codex").click();
+    items.pop();
+    render();
+    settings.closeSubpage();
+    expect(document.activeElement).toBe(section("#providers-add"));
   });
 
   it("moves focus to the row now in its place once the item is removed", () => {

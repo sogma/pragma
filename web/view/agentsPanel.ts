@@ -3,9 +3,10 @@ import { ApiError, fetchAgentSettings, postAgentSetup } from "../core/apiClient.
 import { CHAT_AGENTS } from "../core/chatAgents.ts";
 import { buildOpenRow, el, must, replaceRows } from "../lib/dom.ts";
 import { markExternalLink, openExternalLink } from "../lib/externalLinks.ts";
-import { providerLead } from "../lib/providerLabel.ts";
+import { providerLabel, providerLead } from "../lib/providerLabel.ts";
 import { createSettingsMessage } from "../lib/settingsMessage.ts";
 import type { DialogService } from "../services/dialog.ts";
+import type { MenuItem } from "../services/menus.ts";
 import type { SaveQueueState } from "../services/saveQueue.ts";
 
 export interface AgentsPanelDeps {
@@ -16,6 +17,7 @@ export interface AgentsPanelDeps {
 }
 
 const agents = { claude: CHAT_AGENTS["claude-subscription"], codex: CHAT_AGENTS.codex };
+const agentIds = Object.keys(agents) as SetupAgent[];
 const installGuides = {
   claude: "https://code.claude.com/docs/en/quickstart",
   codex: "https://developers.openai.com/codex/cli/",
@@ -69,6 +71,12 @@ function usageNotice(agent: SetupAgent) {
 function billingFor(agent: SetupAgent, { state, connection }: AgentStatus) {
   if (state === "managed" && !connection) return;
   return connection === "api" ? CHAT_AGENTS["claude-code"].billing : agents[agent].billing;
+}
+
+function placement({ state, connection }: AgentStatus) {
+  // Startup flags manage both apps, including the one they leave disabled.
+  if (state === "managed") return connection ? "listed" : undefined;
+  return state === "connected" || state === "expired" ? "listed" : "add";
 }
 
 // The challenge belongs to one dialog. Keep it out of URLs in the DOM,
@@ -188,8 +196,9 @@ async function connect(deps: AgentsPanelDeps, settings: AgentSettings, agent: Se
   return done;
 }
 
-export function wireAgentsPanel(root: HTMLElement, deps: AgentsPanelDeps): () => Promise<void> {
+export function wireAgentsPanel(root: HTMLElement, deps: AgentsPanelDeps) {
   const list = must<HTMLElement>("#agents-list", root);
+  const add = must<HTMLButtonElement>("#providers-add", root);
   const listStatus = must<HTMLElement>("#agents-list-status", root);
   const listMessage = createSettingsMessage(listStatus);
   const page = must<HTMLElement>('[data-settings-subpage="agent"]', root);
@@ -207,12 +216,13 @@ export function wireAgentsPanel(root: HTMLElement, deps: AgentsPanelDeps): () =>
   const checkLabel = check.textContent;
   let current: AgentSettings | undefined;
   let selected: SetupAgent | undefined;
-  let pending = false;
+  let checking: Promise<void> | undefined;
+  let changing = false;
 
   async function change(action: () => Promise<string | undefined>) {
-    if (pending) return;
+    if (checking || changing) return;
     const agent = selected;
-    pending = true;
+    changing = true;
     message.clear();
     let notice: string | undefined;
     let error: unknown;
@@ -221,7 +231,7 @@ export function wireAgentsPanel(root: HTMLElement, deps: AgentsPanelDeps): () =>
     } catch (cause) {
       error = cause;
     } finally {
-      pending = false;
+      changing = false;
     }
     deps.refreshAgents();
     await load();
@@ -243,27 +253,35 @@ export function wireAgentsPanel(root: HTMLElement, deps: AgentsPanelDeps): () =>
     return `${name} disconnected.`;
   }
 
+  function open(agent: SetupAgent) {
+    if (!current) return;
+    selected = agent;
+    message.clear();
+    show(current, agent);
+    deps.openSettingsSubpage("agent");
+  }
+
+  function addChoices(): MenuItem[] {
+    const settings = current;
+    if (!settings) return [];
+    return agentIds
+      .filter((agent) => placement(settings.agents[agent]) === "add")
+      .map((agent) => ({
+        ...providerLabel(agents[agent].name, "acp"),
+        group: "acp",
+        run: () => open(agent),
+      }));
+  }
+
   function row(settings: AgentSettings, agent: SetupAgent) {
     const { state, approval } = settings.agents[agent];
     const { name, vendor } = agents[agent];
     const billing = billingFor(agent, settings.agents[agent]);
-    const status = {
-      available: "Installed",
-      connected: "Connected in this space",
-      missing: "Not installed",
-      managed: "Managed at startup",
-      busy: "Setup in progress",
-      expired: approval ? "Reconnect required" : "Installation required",
-    }[state];
-    const text = billing && ["managed", "connected", "available"].includes(state) ? `${status} · ${billing}` : status;
+    const status = state === "managed" ? "Managed at startup" : "Connected in this space";
+    const text =
+      state === "expired" ? (approval ? "Reconnect required" : "Installation required") : `${status} · ${billing}`;
     const lead = providerLead(name, vendor, "acp", el("span", "providers-row-sub", text));
-    const entry = buildOpenRow(`agent/${agent}`, [lead], () => {
-      if (settings !== current) return;
-      selected = agent;
-      message.clear();
-      show(settings, agent);
-      deps.openSettingsSubpage("agent");
-    });
+    const entry = buildOpenRow(`agent/${agent}`, [lead], () => open(agent));
     entry.dataset.agent = agent;
     return entry;
   }
@@ -325,9 +343,13 @@ export function wireAgentsPanel(root: HTMLElement, deps: AgentsPanelDeps): () =>
     if (settings && agent && !revoke.hidden) void change(() => disconnect(settings, agent));
   });
 
-  async function load() {
-    if (pending) return;
-    pending = true;
+  function load() {
+    if (changing) return Promise.resolve();
+    checking ??= refresh();
+    return checking;
+  }
+
+  async function refresh() {
     // Disabling the focused button drops keyboard focus outside Settings.
     check.setAttribute("aria-disabled", "true");
     check.textContent = "Checking…";
@@ -335,8 +357,13 @@ export function wireAgentsPanel(root: HTMLElement, deps: AgentsPanelDeps): () =>
     try {
       const settings = await fetchAgentSettings();
       current = settings;
-      replaceRows(list, [row(settings, "claude"), row(settings, "codex")]);
-      if (document.activeElement === retry) list.querySelector("button")?.focus();
+      const listed = agentIds.filter((agent) => placement(settings.agents[agent]) === "listed");
+      if (!listed.length && list.contains(document.activeElement)) add.focus();
+      replaceRows(
+        list,
+        listed.map((agent) => row(settings, agent)),
+      );
+      if (document.activeElement === retry) (list.querySelector("button") ?? add).focus();
       listMessage.clear();
       if (selected) {
         const focused = document.activeElement;
@@ -346,6 +373,7 @@ export function wireAgentsPanel(root: HTMLElement, deps: AgentsPanelDeps): () =>
       }
     } catch (error) {
       current = undefined;
+      const focused = document.activeElement === retry || list.contains(document.activeElement);
       list.replaceChildren();
       const unavailable = error instanceof ApiError && error.status === 404;
       const reason = unavailable
@@ -357,23 +385,23 @@ export function wireAgentsPanel(root: HTMLElement, deps: AgentsPanelDeps): () =>
         account.hidden = usage.hidden = permissions.hidden = start.hidden = revoke.hidden = true;
         message.show(reason, unavailable ? "warning" : "error");
       }
-      const focused = document.activeElement === retry;
       listMessage.show(reason, unavailable ? "warning" : "error");
-      if (!unavailable) {
-        listStatus.append(" ", retry);
-        if (focused) retry.focus();
-      }
+      if (!unavailable) listStatus.append(" ", retry);
+      if (focused) (unavailable ? add : retry).focus();
     } finally {
       check.removeAttribute("aria-disabled");
       check.textContent = checkLabel;
-      pending = false;
+      checking = undefined;
     }
   }
 
   check.addEventListener("click", () => void load());
   retry.addEventListener("click", () => void load());
-  return () => {
-    selected = undefined;
-    return load();
+  return {
+    addChoices: () => (checking ? checking.then(addChoices) : addChoices()),
+    load() {
+      selected = undefined;
+      return load();
+    },
   };
 }
