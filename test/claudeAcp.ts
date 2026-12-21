@@ -7,10 +7,10 @@ import { globalConfigDir, loadGlobalConfig, rememberSpace, saveGlobalConfig } fr
 import type { ChatTurnProgress, SpaceChangesResponse } from "../src/protocol/api.ts";
 import { createSpaceApiRoutes } from "../src/server/routes.ts";
 import { createEditorSandbox } from "../src/server/workArea/editorSandbox.ts";
-import { checkTrialConsent, isolatedAcpTest } from "./support/acpIsolation.ts";
+import { checkTrialConsent, exitHost, hostExit, isolatedAcpTest } from "./support/acpIsolation.ts";
 import { chat, expectedPragmaTools, file, verifyAcpReview } from "./support/acpReview.ts";
 import { mockAnthropic, mockClaudeSubscription } from "./support/claudeModel.ts";
-import { verifyInterruptedReview } from "./support/interruptedReview.ts";
+import { verifyHostExit, verifyInterruptedReview } from "./support/interruptedReview.ts";
 import { verifyMultiFileReview } from "./support/multiFileReview.ts";
 
 function snapshot(dir: string) {
@@ -47,7 +47,7 @@ async function trial(root: string, prefix: string, profile: string, accessToken:
   }
 }
 
-await isolatedAcpTest("claude", async (root, start, prefix) => {
+async function exercise(root: string, start: boolean, prefix: string, _sockets: string, variant: string) {
   const disk = join(root, file);
   if (start) {
     saveGlobalConfig(
@@ -77,7 +77,7 @@ await isolatedAcpTest("claude", async (root, start, prefix) => {
       return fetch(model.url + endpoint.pathname, init);
     };
     const config = loadGlobalConfig();
-    if (start) {
+    if (start && variant !== hostExit) {
       const profile = join(dirname(root), "profile");
       const login = join(profile, ".credentials.json");
       mkdirSync(profile, { mode: 0o700 });
@@ -128,6 +128,14 @@ await isolatedAcpTest("claude", async (root, start, prefix) => {
       const body: SpaceChangesResponse = await response.json();
       assert(body.turns);
       return body.turns;
+    }
+    if (variant === hostExit) {
+      await verifyHostExit(root, "claude-code", claudeCode, model, start ? exitHost : undefined);
+      assert.equal(model.requests.length, 2);
+      for (const request of model.requests) assert.deepEqual(request.tools.toSorted(), expectedPragmaTools(false));
+      assert.match(JSON.stringify(model.results.at(-1)?.content), /Mira/);
+      console.log("Claude reopened the original session after host exit. Keep saved only the first edit.");
+      return;
     }
     const headers = { "content-type": "application/json" };
     const turn = (message: string) =>
@@ -208,4 +216,6 @@ await isolatedAcpTest("claude", async (root, start, prefix) => {
   } finally {
     await model.close();
   }
-});
+}
+
+await isolatedAcpTest("claude", exercise, ["default", hostExit]);

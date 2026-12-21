@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { ChatLogResponse, ChatReviewResponse, SpaceChangesResponse } from "../../src/protocol/api.ts";
 import { chatStore } from "../../src/server/chatStore.ts";
 import { registeredSpaceId } from "../../src/server/chats.ts";
@@ -39,7 +39,12 @@ function pauseWrite(launcher: AcpHost, path: string) {
     ...launcher,
     run: (root, host, input, signal) => launcher.run(root, wrap(host), input, signal),
   };
-  return { host, reached: reached.promise, resume: resume.resolve };
+  async function waitForWrite(pending: Promise<Response>) {
+    const first = await Promise.race([reached.promise, pending]);
+    if (first instanceof Response) assert.fail(`Turn ended before the second write: ${first.status}`);
+    return first;
+  }
+  return { host, waitForWrite, resume: resume.resolve };
 }
 
 async function get<T>(app: SpaceApp, path: string): Promise<T> {
@@ -57,6 +62,88 @@ async function post(app: SpaceApp, path: string, body: object, signal = AbortSig
   });
 }
 
+function mount(root: string, agent: "claude-code" | "codex", host: AcpHost) {
+  return createSpaceApiRoutes(root, undefined, {
+    ownMachine: true,
+    editorSandbox: true,
+    [agent === "codex" ? "codex" : "claudeCode"]: host,
+  });
+}
+
+async function checkPartialTurn(app: SpaceApp, id: string) {
+  const { turns } = await get<SpaceChangesResponse>(app, "space/changes");
+  assert.equal(turns?.length, 1);
+  assert.equal(turns[0].chat, id);
+  assert.equal(turns[0].read, 2);
+  assert.equal(turns[0].staged, 1);
+}
+
+export async function verifyHostExit(
+  root: string,
+  agent: "claude-code" | "codex",
+  launcher: AcpHost,
+  model: { requests: readonly unknown[]; prepare(paths: readonly string[], viewing: boolean): void },
+  exit?: () => never,
+) {
+  const id = "f".repeat(32);
+  const first = "One.md";
+  const second = "Two.md";
+  const snapshot = join(dirname(root), "before-exit.json");
+  const app = mount(root, agent, launcher);
+  const review = () => get<ChatReviewResponse>(app, `chats/review?id=${id}`);
+  const events = () => chatStore().read(registeredSpaceId(root), id);
+  const input = { agent, chat: id, scope: "" };
+  if (exit) {
+    for (const path of [first, second]) writeFileSync(join(root, path), "Mara");
+    const paused = pauseWrite(launcher, second);
+    model.prepare([first, second], false);
+    const pending = post(mount(root, agent, paused.host), "chat", {
+      ...input,
+      mode: "suggesting",
+      message: "Rename Mara in both notes.",
+    });
+    await paused.waitForWrite(pending);
+    await checkPartialTurn(app, id);
+    const saved = await review();
+    assert.deepEqual(saved.paths, [first]);
+    writeFileSync(snapshot, JSON.stringify({ saved, log: await events() }), { flag: "wx" });
+    exit();
+  }
+
+  const { entries, chat } = await get<ChatLogResponse>(app, `chats/open?id=${id}`);
+  assert.equal(chat.agent, agent);
+  assert.deepEqual(
+    entries.map((entry) => entry.kind),
+    ["asked"],
+  );
+  assert.deepEqual((await get<SpaceChangesResponse>(app, "space/changes")).turns, []);
+  const saved = await review();
+  const log = await events();
+  assert.deepEqual({ saved, log }, JSON.parse(readFileSync(snapshot, "utf8")));
+  assert.deepEqual(
+    log?.map((event) => event.type),
+    ["created", "asked", "agentSession"],
+  );
+  assert.deepEqual(saved.changes, [{ kind: "edit", path: first, before: "Mara", after: "Mira", actors: ["agent"] }]);
+  for (const path of [first, second]) assert.equal(readFileSync(join(root, path), "utf8"), "Mara");
+
+  assert.equal(model.requests.length, 0, "Recovery sent a prompt");
+  model.prepare([first], true);
+  const response = await post(app, "chat", { ...input, mode: "viewing", message: "Read One.md." });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { reply: "Confirmed." });
+  assert.deepEqual(
+    (await events())?.map((event) => event.type),
+    ["created", "asked", "agentSession", "asked", "answered"],
+  );
+  assert.deepEqual(await review(), saved);
+  const keep = await post(app, "chats/review", { id, setId: saved.setId, version: saved.version, action: "keep" });
+  assert.equal(keep.status, 204);
+  assert.equal(readFileSync(join(root, first), "utf8"), "Mira");
+  assert.equal(readFileSync(join(root, second), "utf8"), "Mara");
+  assert.deepEqual((await review()).paths, []);
+}
+
 export async function verifyInterruptedReview(
   root: string,
   start: boolean,
@@ -64,12 +151,6 @@ export async function verifyInterruptedReview(
   launcher: AcpHost,
   prepare: (paths: readonly string[], viewing: boolean) => void,
 ) {
-  const mount = (host: AcpHost) =>
-    createSpaceApiRoutes(root, undefined, {
-      ownMachine: true,
-      editorSandbox: true,
-      [agent === "codex" ? "codex" : "claudeCode"]: host,
-    });
   if (start) {
     for (const folder of [scope, extra]) {
       mkdirSync(join(root, folder));
@@ -83,10 +164,9 @@ export async function verifyInterruptedReview(
     const folder = revoke ? extra : scope;
     const first = `${folder}/One.md`;
     const second = `${folder}/Two.md`;
-    const observer = mount(launcher);
+    const observer = mount(root, agent, launcher);
     const review = () => get<ChatReviewResponse>(observer, `chats/review?id=${id}`);
     const open = () => get<ChatLogResponse>(observer, `chats/open?id=${id}`);
-    const turns = async () => (await get<SpaceChangesResponse>(observer, "space/changes")).turns;
     const allow = async (allow: boolean) => {
       const response = await post(observer, "chats/allow", { id, folder, allow });
       assert.equal(response.status, 200);
@@ -113,7 +193,7 @@ export async function verifyInterruptedReview(
         await allow(true);
       }
       const paused = pauseWrite(launcher, second);
-      const editor = mount(paused.host);
+      const editor = mount(root, agent, paused.host);
       const controller = new AbortController();
       prepare([first, second], false);
       const pending = post(
@@ -128,16 +208,9 @@ export async function verifyInterruptedReview(
         },
         AbortSignal.any([controller.signal, AbortSignal.timeout(45_000)]),
       );
-      const { write } = await Promise.race([
-        paused.reached,
-        pending.then((response) => assert.fail(`Turn ended before the second write: ${response.status}`)),
-      ]);
+      const { write } = await paused.waitForWrite(pending);
       try {
-        const progress = await turns();
-        assert.equal(progress?.length, 1);
-        assert.equal(progress[0].chat, id);
-        assert.equal(progress[0].read, 2);
-        assert.equal(progress[0].staged, 1);
+        await checkPartialTurn(observer, id);
         const partial = await review();
         assert.deepEqual(partial.paths, [first]);
         await decide(partial, "keep", 409);
@@ -158,7 +231,7 @@ export async function verifyInterruptedReview(
     assert.deepEqual(saved.changes, [{ kind: "edit", path: first, before: "Mara", after: "Mira", actors: ["agent"] }]);
     assert.equal(readFileSync(join(root, first), "utf8"), "Mara");
     assert.equal(readFileSync(join(root, second), "utf8"), "Mara");
-    assert.deepEqual(await turns(), []);
+    assert.deepEqual((await get<SpaceChangesResponse>(observer, "space/changes")).turns, []);
     const { entries, chat } = await open();
     assert.deepEqual(chat.allowed ?? [], []);
     assert.deepEqual(

@@ -13,11 +13,11 @@ import { createSpaceApiRoutes } from "../src/server/routes.ts";
 import type { AcpLaunch } from "../src/server/workArea/acpAdapter.ts";
 import { runAcpTurn } from "../src/server/workArea/acpTurn.ts";
 import { createEditorSandbox } from "../src/server/workArea/editorSandbox.ts";
-import { checkTrialConsent, isolatedAcpTest } from "./support/acpIsolation.ts";
+import { checkTrialConsent, exitHost, hostExit, isolatedAcpTest } from "./support/acpIsolation.ts";
 import { chat, expectedPragmaTools, file, verifyAcpReview } from "./support/acpReview.ts";
 import { mockCodexAccount } from "./support/codexAccount.ts";
 import { type CodexTestTurn, verifyCodexReview } from "./support/codexReview.ts";
-import { interruptedChats, verifyInterruptedReview } from "./support/interruptedReview.ts";
+import { interruptedChats, verifyHostExit, verifyInterruptedReview } from "./support/interruptedReview.ts";
 import { multiChat, verifyMultiFileReview } from "./support/multiFileReview.ts";
 
 // Direct discovery needs a model override. The editor and standalone
@@ -35,6 +35,7 @@ async function editor(
   prefix: string,
   start: boolean,
   account: Awaited<ReturnType<typeof mockCodexAccount>>,
+  variant: string,
 ) {
   if (start) {
     saveGlobalConfig(rememberSpace(loadGlobalConfig(), root));
@@ -51,6 +52,21 @@ async function editor(
       return socket;
     },
   });
+  const { requests, results } = account.model;
+  if (variant === hostExit) {
+    const exit = () => {
+      account.verify();
+      exitHost();
+    };
+    const model = { requests, prepare: account.model.prepareReview };
+    await verifyHostExit(root, "codex", codex, model, start ? exit : undefined);
+    assert.equal(requests.length, 2);
+    assert.equal(results.length, 1);
+    assert(results[0].output.includes(`tools=[${expectedPragmaTools(false).join(",")}]`));
+    assert.match(results[0].output, /read=One\.md:Mira/);
+    console.log("Codex reopened the original session after host exit. Keep saved only the first edit.");
+    return;
+  }
   const app = createSpaceApiRoutes(root, undefined, { ownMachine: true, editorSandbox: true, codex });
   async function changes(): Promise<SpaceChangesResponse> {
     const response = await app.request("/api/space/changes");
@@ -86,7 +102,6 @@ async function editor(
   }
   assert.deepEqual(listed.chats, expected);
   assert.doesNotMatch(JSON.stringify([opened, listed]), /codex-account:|sessionId|sandboxId/);
-  const { requests, results } = account.model;
   assert.equal(requests.length, start ? 3 : 2);
   assert(requests[0].tools.includes("functions__exec"));
   assert.equal(results.length, start ? 2 : 1);
@@ -233,8 +248,8 @@ await isolatedAcpTest(
         "Codex confirmed one ChatGPT login and workspace locally. No prompt was sent.",
       );
       assert.equal(checked.stderr.length, 0, "Profile check emitted unexpected diagnostics");
-      if (transport === "Editor") {
-        await editor(root, prefix, start, account);
+      if (transport === "Editor" || transport === hostExit) {
+        await editor(root, prefix, start, account, transport);
         account.verify();
         return;
       }
@@ -279,5 +294,5 @@ await isolatedAcpTest(
     }
     if (start) await trial(base, prefix, websocket);
   },
-  ["WebSocket", "HTTP fallback", "Editor"],
+  ["WebSocket", "HTTP fallback", "Editor", hostExit],
 );

@@ -190,6 +190,11 @@ for await (const line of createInterface({ input: process.stdin })) {
       continue;
     }
     if (mode === "stall" || mode === "cancel") continue;
+    if (mode === "twoWrites") {
+      process.stdin.once("end", () => process.exit(0));
+      assert(await stage("First.md"));
+      assert(await stage("Second.md"));
+    }
     if (mode === "exit") {
       await stage("Draft.md");
       process.exit(1);

@@ -46,16 +46,20 @@ function fixture(agent: AcpAgent = "claude-code") {
   return { root, cwd, host, chat, send, builtin, run, log };
 }
 
-async function holdTurn(root: string, chat: string) {
-  const child = fork(new URL("../support/claudeTurnHolder.ts", import.meta.url), [root, chat], { execArgv: [] });
-  const exited = once(child, "exit");
+async function holdTurn(root: string, chat: string, cwd?: string) {
+  const args = cwd ? [root, chat, cwd] : [root, chat];
+  const child = fork(new URL("../support/claudeTurnHolder.ts", import.meta.url), args, {
+    execArgv: [],
+    stdio: ["ignore", "pipe", "inherit", "ipc"],
+  });
+  const exited = once(child, "close");
   const stop = async () => {
     if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
     await exited;
   };
   onTestFinished(stop);
   const [event] = await Promise.race([once(child, "message"), exited]);
-  expect(event).toBe("launching");
+  expect(event).toBe(cwd ? "second write" : "launching");
   return stop;
 }
 
@@ -75,6 +79,40 @@ describe("a Claude Code thread", () => {
     expect(await send("readonly", "Retry")).toEqual({ reply: "Retry" });
     await deleteChat(root, chat);
     expect(await log()).toBeUndefined();
+  });
+
+  it("recovers only the first staged file after the host dies during a second write", async () => {
+    const { root, chat, cwd, host, send, log } = fixture();
+    const stop = await holdTurn(root, chat, cwd);
+    const review = await host().review(chat);
+    const { id, setId, version } = review;
+    assert(setId);
+    expect(review.paths).toEqual(["First.md"]);
+    const keep = () => decideChat(root, host(), { id, setId, version, action: "keep" });
+    await expect(keep()).rejects.toMatchObject({ code: "busy" });
+    const before = await log();
+    assert(before);
+    expect(before.map((event) => event.type)).toEqual(["created", "asked", "agentSession"]);
+    await stop();
+
+    expect((await openChat(root, chat))?.entries).toEqual([{ kind: "asked", text: "First" }]);
+    expect(await log()).toEqual(before);
+    expect(await host().review(chat)).toEqual(review);
+    expect(existsSync(join(root, "First.md"))).toBe(false);
+    const events = () => readFileSync(join(cwd, "events"), "utf8").trim().split("\n");
+    const started = ["initialize", "session/new", "session/prompt"];
+    expect(events()).toEqual(started);
+    expect(await send("readonly", "Continue")).toEqual({ reply: "Continue" });
+    expect(events()).toEqual([...started, "initialize", "session/load", "session/prompt", "permission"]);
+    expect(await log()).toEqual([
+      ...before,
+      expect.objectContaining({ type: "asked", text: "Continue" }),
+      expect.objectContaining({ type: "answered", reply: "Continue" }),
+    ]);
+    await keep();
+    expect(readFileSync(join(root, "First.md"), "utf8")).toBe("draft");
+    expect(existsSync(join(root, "Second.md"))).toBe(false);
+    expect((await host().review(chat)).paths).toEqual([]);
   });
 
   it("leaves edits reviewable but refuses Keep and Discard during local and remote turns", async () => {

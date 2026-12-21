@@ -1,10 +1,22 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readlinkSync, rmSync } from "node:fs";
+import fs from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { networkInterfaces, tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 
 const net = readlinkSync("/proc/self/ns/net");
+const [, , prefix, phase, base, parentNet, variant] = process.argv;
+export const hostExit = "Host exit";
+const exitAtSecondWrite = 86;
+
+export function exitHost(): never {
+  assert.equal(process.pid, 1);
+  assert.equal(phase, "stage");
+  assert.equal(variant, hostExit);
+  process.exit(exitAtSecondWrite);
+}
 
 export function checkTrialConsent(cli: "claude" | "codex", prefix: string, profile: string) {
   const script = join(import.meta.dirname, `../../scripts/${cli}-trial.mjs`);
@@ -28,7 +40,7 @@ function exercise(prefix: string, cli: "claude" | "codex", variant: string) {
     mkdirSync(join(base, "space"));
     mkdirSync(join(base, "home"));
     for (const phase of ["stage", "resume"]) {
-      execFileSync(
+      const child = spawnSync(
         "unshare",
         [
           "--user",
@@ -62,6 +74,9 @@ function exercise(prefix: string, cli: "claude" | "codex", variant: string) {
           },
         },
       );
+      if (child.error) throw child.error;
+      const expected = variant === hostExit && phase === "stage" ? exitAtSecondWrite : 0;
+      assert.equal(child.status, expected, `${cli} ${variant} ${phase} exited with ${child.signal ?? child.status}`);
     }
   } finally {
     rmSync(base, { recursive: true, force: true });
@@ -73,7 +88,6 @@ export async function isolatedAcpTest(
   run: (space: string, start: boolean, prefix: string, sockets: string, variant: string) => Promise<void>,
   variants = ["default"],
 ) {
-  const [, , prefix, phase, base, parentNet, variant] = process.argv;
   assert(prefix, `Pass a dedicated npm prefix containing the ${cli} ACP adapter.`);
   if (!phase) {
     for (const name of variants) exercise(prefix, cli, name);
@@ -86,5 +100,17 @@ export async function isolatedAcpTest(
   assert.equal(process.env.PRAGMA_CONFIG_DIR, join(base, "config"));
   const sockets = join(base, phase);
   mkdirSync(sockets, { mode: 0o700 });
+  if (variant === hostExit && phase === "stage") {
+    // The disposable host exits without running its cleanup. Keep the
+    // launcher's private sockets under the parent-owned test directory.
+    fs.mkdtemp = new Proxy(fs.mkdtemp, {
+      apply(create, self, args) {
+        if (args[0] === "/tmp/pragma-claude-" || args[0] === "/tmp/pragma-acp-setup-")
+          args[0] = join(base, basename(args[0]));
+        return Reflect.apply(create, self, args);
+      },
+    });
+    syncBuiltinESMExports();
+  }
   await run(join(base, "space"), phase === "stage", prefix, sockets, variant);
 }
