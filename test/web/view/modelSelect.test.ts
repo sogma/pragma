@@ -610,8 +610,11 @@ describe("wireModelPickers", () => {
       composer.querySelector<HTMLButtonElement>("#chat-mode-button")?.click();
       expect(chatPick.mode()).toBe("viewing");
       const items = opened[0].items ?? [];
-      expect(items[0].description).toContain("without making changes");
+      expect(opened[0].ariaLabel).toBe("Pragma tool access");
+      expect(items[0].description).toContain("Pragma tools can only read");
+      expect(items[0].description).toContain("separate permissions");
       expect(items.slice(1).every((item) => item.description?.includes("review"))).toBe(true);
+      expect(items.slice(1).every((item) => item.description?.includes("direct edits"))).toBe(true);
     },
   );
 });

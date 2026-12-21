@@ -200,7 +200,7 @@ describe.each(agents)("$agent editor routes", ({ capability, agent }) => {
           sessionCwd: cwd,
           env: {},
           timeoutMs: 3500,
-          codexAccount: agent === "codex" ? { id: "a".repeat(64), matches: async () => true } : undefined,
+          account: agent === "codex" ? { id: "a".repeat(64), matches: async () => true } : undefined,
         },
         input,
         signal,

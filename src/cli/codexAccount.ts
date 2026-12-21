@@ -115,7 +115,7 @@ export function codexAccountRuntime(prefix: string, certificates: string) {
           return {
             ...tools.launch(sessions, sockets, [...login("--bind-fd"), "--bind", sessions, `${home}/sessions`]),
             bindFd: fd,
-            codexAccount: { id, matches: async (active) => (await identify(active)) === id },
+            account: { id, matches: async (active) => (await identify(active)) === id },
           };
         }, id);
       });

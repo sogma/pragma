@@ -20,7 +20,7 @@ function fixture() {
     assert(sandbox);
     return sandbox;
   };
-  const send = (id: string, codexAccount?: AcpLaunch["codexAccount"], message = "First") =>
+  const send = (id: string, codexAccount?: AcpLaunch["account"], message = "First") =>
     runAcpTurn(
       root,
       host(),
@@ -31,7 +31,7 @@ function fixture() {
         sessionCwd: cwd,
         env: {},
         timeoutMs: 3500,
-        codexAccount,
+        account: codexAccount,
       }),
       { chat: id, scope: "", message, mode: "viewing" },
       new AbortController().signal,

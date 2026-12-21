@@ -317,11 +317,11 @@ export function chatSandboxId(events: readonly ChatEvent[]): string | undefined 
   return events.find((event) => event.type === "created")?.sandboxId;
 }
 
-// Only account-bound Codex sessions are editor threads. Keep the
-// per-thread digest and adapter session out of the public record.
+// Keep the per-thread account digest and session out of the public record.
 export function chatAgent(events: readonly ChatEvent[]): ChatSummary["agent"] {
   const binding = events.find((event) => event.type === "created")?.agent;
   if (binding && /^codex-account:[0-9a-f]{64}$/.test(binding)) return "codex";
+  if (binding && /^claude-subscription-account:[0-9a-f]{64}$/.test(binding)) return "claude-subscription";
   return isClaudeAgent(binding) ? binding : undefined;
 }
 

@@ -19,9 +19,8 @@ import { openPrivateMcp } from "./privateMcp.ts";
 
 export type AcpAgent = NonNullable<ChatRequestBody["agent"]>;
 
-/** Only the host supplies the isolated launcher. The child sees its own
- * working directory. Neither a different cwd nor an ACP permission response
- * can restrict a native process's access to the real space. */
+/** Only the host supplies the launcher. A separate working directory and
+ * ACP permissions do not confine a native process to editor tools. */
 export interface AcpLaunch {
   executable: string;
   args: readonly string[];
@@ -32,7 +31,7 @@ export interface AcpLaunch {
   timeoutMs?: number;
   mcpSocket?: string;
   bindFd?: number;
-  codexAccount?: {
+  account?: {
     id: string;
     matches(signal: AbortSignal): Promise<boolean>;
   };
@@ -194,7 +193,7 @@ async function run(
       };
       if (sessionId !== undefined && !init.agentCapabilities.loadSession)
         return failed("The agent cannot reload this session.");
-      const account = kind === "codex" ? launch.codexAccount : undefined;
+      const account = kind === "codex" ? launch.account : undefined;
       const unverified = "Codex did not confirm an active ChatGPT login.";
       async function confirmed() {
         if (!account) return true;
@@ -217,6 +216,8 @@ async function run(
       if (kind === "claude-subscription") {
         if (!hasSubscription(await agent.request("auth/status", {})))
           return failed("The agent did not confirm an active Claude subscription.");
+        if (launch.account && !(await launch.account.matches(signal)))
+          return failed("The Claude account changed. Reconnect in Settings.");
       }
       const id = sessionId ?? ("sessionId" in opened ? opened.sessionId : undefined);
       if (typeof id !== "string" || !id) return failed("The agent returned no session.");

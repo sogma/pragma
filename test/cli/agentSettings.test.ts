@@ -1,89 +1,62 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, assert, describe, expect, it, onTestFinished, vi } from "vitest";
-import * as installation from "../../src/cli/agentInstall.ts";
 import * as login from "../../src/cli/agentLogin.ts";
+import * as sdk from "../../src/cli/agentSdk.ts";
 import { localAgents } from "../../src/cli/agentSettings.ts";
-import * as claude from "../../src/cli/claudeCode.ts";
-import * as codex from "../../src/cli/codexHost.ts";
-import { createFileCredentialStore } from "../../src/config/credentialStore.ts";
-import { credentialStore, setCredentialStore } from "../../src/config/credentials.ts";
+import * as native from "../../src/cli/nativeAgent.ts";
 import { findSpaceId, loadGlobalConfig, rememberSpace, saveGlobalConfig } from "../../src/config/loadConfig.ts";
 import type { AgentSettings, AgentSetupResult, SetupAgent } from "../../src/protocol/agentSetup.ts";
-import type { SpaceChangesResponse } from "../../src/protocol/api.ts";
+import type { ChatReviewResponse, SpaceChangesResponse } from "../../src/protocol/api.ts";
 import { chatStore } from "../../src/server/chatStore.ts";
-import type { AcpHost } from "../../src/server/routes/shared.ts";
 import { spaceRoutes } from "../../src/server/routes.ts";
 import { createServedSpace } from "../../src/server/servedSpace.ts";
 import { forgetSpaceStorage } from "../../src/server/spaceStorage.ts";
+import { agentFiles } from "../../src/server/workArea/sandboxStore.ts";
 import { isolateConfig, tempDir, tempSpace } from "../support/isolation.ts";
 
 const headers = { origin: "http://localhost", "content-type": "application/json", "sec-fetch-site": "same-origin" };
 const options = { ownMachine: true, changes: { version: () => "stable" } };
 const chat = "a".repeat(32);
+const account = "1".repeat(64);
 
-function fixture(encrypted = false) {
+function fixture() {
   const config = isolateConfig();
   const home = tempDir();
-  vi.stubEnv("HOME", home);
   const root = tempSpace();
   const space = findSpaceId(loadGlobalConfig(), root);
   assert(space);
-  const previous = credentialStore();
-  const store = encrypted
-    ? createFileCredentialStore({
-        root: () => config,
-        backing: "encrypted",
-        protector: {
-          canSave: async () => ({ ok: true }),
-          lastCheck: () => undefined,
-          seal: async (text) => ({ protection: "fake", tag: "v11", data: Buffer.from(text).toString("base64") }),
-          unseal: async (part) => ({ value: Buffer.from(part.data, "base64").toString(), reseal: false }),
+  const binary = { fingerprint: "original", missing: false };
+  const launch = vi.fn((agent: SetupAgent, cwd: string) => ({
+    executable: process.execPath,
+    args: [join(import.meta.dirname, "../support/acpStandIn.ts"), agent === "claude" ? "normal" : "codex", cwd],
+    cwd,
+    sessionCwd: cwd,
+    env: {},
+  }));
+  vi.spyOn(native, "nativeAgent").mockImplementation((agent, cwd) =>
+    binary.missing
+      ? undefined
+      : {
+          command: { executable: join(home, agent), cwd, env: {} },
+          fingerprint: binary.fingerprint,
+          launch: (session) => launch(agent, session),
         },
-      })
-    : previous;
-  setCredentialStore(store);
-  onTestFinished(() => setCredentialStore(previous));
-  const prereq = vi.spyOn(installation, "agentPrerequisite").mockReturnValue(undefined);
-  vi.spyOn(installation, "agentAdapterInstalled").mockReturnValue(true);
-  const install = vi.spyOn(installation, "ensureAgentAdapter").mockResolvedValue();
-  const profiles: string[] = [];
+  );
+  const install = vi.spyOn(sdk, "ensureAgentSdk").mockResolvedValue("file:///example/sdk.mjs");
+  vi.spyOn(sdk, "installedAgentSdk").mockReturnValue("file:///example/sdk.mjs");
+  const verify = vi.spyOn(login, "agentAccount").mockResolvedValue(account);
   const allow = Promise.withResolvers<void>();
   onTestFinished(() => allow.resolve());
-  const file = (agent: SetupAgent, profile: string) =>
-    join(profile, agent === "claude" ? ".credentials.json" : "auth.json");
-  const sign = vi.spyOn(login, "loginAgent").mockImplementation(async (agent, _prefix, profile, signal, challenge) => {
-    profiles.push(profile);
-    expect(readdirSync(profile)).toEqual([]);
+  const sign = vi.spyOn(login, "loginAgent").mockImplementation(async (_agent, _command, signal, challenge) => {
     challenge({ url: "https://auth.openai.com/codex/device", code: "TEST-ONLY" });
     await Promise.race([
       allow.promise,
       new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true })),
     ]);
     signal.throwIfAborted();
-    writeFileSync(file(agent, profile), "example-secret", { mode: 0o600 });
-    writeFileSync(join(profile, "settings.json"), "sensitive");
   });
-  const launch = vi.fn<AcpHost["run"]>().mockResolvedValue({ reply: "Done." });
-  const seen: string[] = [];
-  function host(agent: SetupAgent, profile: string): AcpHost {
-    profiles.push(profile);
-    const name = file(agent, profile);
-    seen.push(readFileSync(name, "utf8"));
-    return {
-      available: () => true,
-      async run(...args) {
-        writeFileSync(name, "refreshed");
-        return launch(...args);
-      },
-    };
-  }
-  const verify = vi.spyOn(claude, "createClaudeCodeHost").mockImplementation(async (_root, _prefix, auth) => {
-    assert(typeof auth !== "string");
-    return { ...host("claude", auth.profile), subscription: true };
-  });
-  vi.spyOn(codex, "createCodexHost").mockImplementation(async (_root, _prefix, profile) => host("codex", profile));
   const served = createServedSpace(root);
   const routes = spaceRoutes(served, options, localAgents());
   onTestFinished(routes.close);
@@ -101,30 +74,31 @@ function fixture(encrypted = false) {
     expect(res.headers.get("cache-control")).toBe("no-store");
     return res.json();
   };
-  const connect = async (agent: SetupAgent = "claude") => {
-    const { id } = await run({ action: "connect", agent });
+  const connect = async (agent: SetupAgent = "claude", token?: string) => {
+    const approval = token ?? (await settings()).agents[agent].approval;
+    assert(approval);
+    const { id } = await run({ action: "connect", agent, approval });
     assert(id);
     const poll = () => run({ action: "poll", id });
     return {
       id,
       poll,
-      finish: async () => {
+      finish: async (phase = "done") => {
         allow.resolve();
-        await vi.waitFor(async () => expect(await poll()).toEqual({ phase: "done" }));
+        await vi.waitFor(async () => expect((await poll()).phase).toBe(phase));
       },
     };
   };
-  const send = (agent: string) =>
+  const send = (agent: string, message = "First") =>
     routes().request("/api/chat", {
       method: "POST",
       headers,
-      body: JSON.stringify({ agent, chat, message: "Read Draft", mode: "viewing", scope: "" }),
+      body: JSON.stringify({ agent, chat, message, mode: "suggesting", scope: "" }),
     });
   return {
     root,
     config,
     space,
-    store: credentialStore(space),
     home,
     served,
     routes,
@@ -134,132 +108,127 @@ function fixture(encrypted = false) {
     run,
     connect,
     send,
-    prereq,
+    binary,
     install,
     sign,
-    profiles,
     allow,
     verify,
-    seen,
     launch,
   };
 }
 
-afterEach(() => {
-  vi.unstubAllEnvs();
-  vi.restoreAllMocks();
-});
+afterEach(() => vi.restoreAllMocks());
 
-describe.skipIf(process.platform !== "linux" || process.arch !== "x64")("local agent setup", () => {
-  it.each(["plain", "encrypted"])(
-    "forgets the %s login with its space and blocks removal during sign-in",
-    async (backing) => {
-      const f = fixture(backing === "encrypted");
-      const attempt = await f.connect();
-      await vi.waitFor(() => expect(f.sign).toHaveBeenCalledOnce());
-      await expect(forgetSpaceStorage(f.space)).rejects.toMatchObject({ code: "busy" });
-      await attempt.finish();
-      const file = f.store.where({ kind: "agent-sign-ins", id: `${f.space}-claude` });
-      expect(existsSync(file)).toBe(true);
-      f.served.switchTo(tempSpace());
-      await forgetSpaceStorage(f.space);
-      expect(existsSync(file)).toBe(false);
-    },
-  );
+describe("local agent setup", () => {
+  it("never launches or prepares an agent on discovery or with another approval", async () => {
+    const f = fixture();
+    const { agents } = await f.settings();
+    expect(agents.claude).toMatchObject({ state: "available", executable: join(f.home, "claude") });
+    expect(await f.changes()).toEqual({ space: "stable", agentSetup: true });
+    await (await f.connect("claude", agents.codex.approval)).finish("failed");
+    f.binary.fingerprint = "replacement";
+    await (await f.connect("claude", agents.claude.approval)).finish("failed");
+    expect(f.install).not.toHaveBeenCalled();
+    expect(f.verify).not.toHaveBeenCalled();
+    expect(f.launch).not.toHaveBeenCalled();
+    expect((await f.settings()).agents.claude.approval).not.toBe(agents.claude.approval);
+  });
 
-  it("never starts setup if the host credential directory is inside a registered space", async () => {
+  it("never prepares an agent when host storage is in a space", async () => {
     const f = fixture();
     saveGlobalConfig(rememberSpace(loadGlobalConfig(), f.config));
     expect((await f.settings()).agents.claude.state).toBe("missing");
-    const { poll } = await f.connect();
-    await vi.waitFor(async () => expect((await poll()).phase).toBe("failed"));
+    await (await f.connect("claude", randomUUID())).finish("failed");
     expect(f.install).not.toHaveBeenCalled();
     expect(f.sign).not.toHaveBeenCalled();
   });
 
-  it("leaves an ordinary editor usable when the root cannot host an isolated agent", async () => {
-    const f = fixture();
-    const alias = join(f.home, "alias");
-    symlinkSync(f.root, alias);
-    saveGlobalConfig(rememberSpace(loadGlobalConfig(), alias));
-    f.served.switchTo(alias);
-    expect(await f.changes()).toEqual({ space: "stable" });
-    expect((await f.routes().request("/api/agents")).status).toBe(404);
-  });
-
-  it("rejects a stale reconnect after another host has replaced the login", async () => {
-    const f = fixture();
-    await (await f.connect()).finish();
-    f.verify.mockRejectedValueOnce(new Error("expired"));
-    expect((await f.send("claude-subscription")).status).toBe(403);
-    expect((await f.settings()).agents.claude.state).toBe("expired");
-    const slot = { kind: "agent-sign-ins", id: `${f.space}-claude` } as const;
-    const saved = await f.store.set(slot, (await f.store.inspect(slot)).observation, {
-      endpoint: "https://api.anthropic.com",
-      secrets: { login: "a different login" },
-    });
-    assert(saved.ok);
-    const { poll } = await f.connect();
-    await vi.waitFor(async () => expect((await poll()).phase).toBe("failed"));
-    expect((await f.run({ action: "disconnect", agent: "claude" })).phase).toBe("failed");
-    expect((await f.settings()).agents.claude.state).toBe("connected");
-    expect(f.sign).toHaveBeenCalledOnce();
-  });
+  it.skipIf(process.platform === "win32")(
+    "leaves an ordinary editor usable when the root cannot host an isolated agent",
+    async () => {
+      const f = fixture();
+      const alias = join(f.home, "alias");
+      symlinkSync(f.root, alias);
+      saveGlobalConfig(rememberSpace(loadGlobalConfig(), alias));
+      f.served.switchTo(alias);
+      expect(await f.changes()).toEqual({ space: "stable" });
+      expect((await f.routes().request("/api/agents")).status).toBe(404);
+    },
+  );
 
   it.each([
     ["claude", "claude-subscription", "claudeSubscription"],
     ["codex", "codex", "codex"],
-  ] as const)(
-    "activates %s in the running panel, persists just the login and keeps sandbox reviews after disconnect",
-    async (agent, tag, capability) => {
-      const f = fixture(agent === "claude");
-      expect((await f.settings()).agents[agent].state).toBe("available");
-      expect(await f.changes()).toEqual({ space: "stable", agentSetup: true });
-      expect(f.install).not.toHaveBeenCalled();
-      expect(existsSync(join(f.home, ".pragma-agents"))).toBe(false);
-      const { id, poll, finish } = await f.connect(agent);
-      await vi.waitFor(async () => expect((await poll()).challenge?.code).toBe("TEST-ONLY"));
-      const status = await f.settings();
-      expect(status.agents[agent].state).toBe("busy");
-      expect(JSON.stringify(status)).not.toMatch(/TEST-ONLY|https:|pragma-login/);
-      expect((await f.post({ space: f.space, action: "poll", id: randomUUID() })).status).toBe(409);
-      expect((await f.post({ space: f.space, action: "connect", agent })).status).toBe(409);
-      expect(JSON.stringify(await f.changes())).not.toContain(id);
-      await finish();
-      expect(f.launch).not.toHaveBeenCalled();
-      expect((await f.settings()).agents[agent].state).toBe("connected");
-      expect(await f.changes()).toMatchObject({ sandbox: "default", [capability]: true });
-      expect((await f.send(tag)).status).toBe(200);
-      expect(f.seen).toEqual(["example-secret", "example-secret"]);
-      expect(f.profiles.every((p) => !existsSync(p))).toBe(true);
-      expect(readdirSync(f.root)).toEqual([]);
-      const slot = { kind: "agent-sign-ins", id: `${f.space}-${agent}` } as const;
-      const saved = f.store.where(slot);
-      expect(statSync(saved).mode & 0o777).toBe(0o600);
-      const text = readFileSync(saved, "utf8");
-      expect(text).not.toMatch(/sensitive|example-secret/);
-      if (agent === "claude") expect(text).not.toContain("refreshed");
-      expect(readFileSync(join(f.config, "config.json"), "utf8")).not.toContain("refreshed");
-      f.served.switchTo(tempSpace());
-      expect(await f.changes()).not.toHaveProperty("sandbox");
-      expect((await f.settings()).agents[agent].state).toBe("available");
-      expect((await f.post({ space: f.space, action: "disconnect", agent })).status).toBe(409);
-      f.served.switchTo(f.root);
-      expect(await f.changes()).toMatchObject({ [capability]: true });
-      expect((await f.send(tag)).status).toBe(200);
-      expect(f.seen.at(-1)).toBe("refreshed");
-      expect(f.sign).toHaveBeenCalledOnce();
-      expect((await f.run({ action: "disconnect", agent })).phase).toBe("done");
-      expect((await f.store.inspect(slot)).state).toBe("cleared");
-      expect(await f.changes()).not.toHaveProperty(capability);
-      expect((await f.send(tag)).status).toBe(403);
-      f.served.switchTo(f.root);
-      expect(await f.changes()).toMatchObject({ sandbox: "default", reviews: [] });
-    },
-  );
-
-  it("cancels sign-in on demand and on a space switch without publishing the login", async () => {
+  ] as const)("uses the existing %s login and binds approval to this space", async (agent, tag, capability) => {
     const f = fixture();
+    await (await f.connect(agent)).finish();
+    expect(f.verify).toHaveBeenCalledOnce();
+    expect(f.install).toHaveBeenCalledTimes(agent === "claude" ? 1 : 0);
+    expect(f.launch).not.toHaveBeenCalled();
+    expect(f.sign).not.toHaveBeenCalled();
+    expect((await f.settings()).agents[agent].state).toBe("connected");
+    expect(await f.changes()).toMatchObject({ sandbox: "default", [capability]: true });
+    expect((await f.send(tag)).status).toBe(200);
+    expect(f.launch.mock.calls[0][1]).not.toContain(f.root);
+    expect(f.verify.mock.calls[0][1].cwd).not.toContain(f.root);
+    expect(existsSync(join(f.root, "First.md"))).toBe(false);
+    const receipt = agentFiles(f.space, agent, [f.root]).trust;
+    expect(Object.keys(JSON.parse(readFileSync(receipt, "utf8"))).sort()).toEqual(["account", "launch", "revision"]);
+    f.served.switchTo(tempSpace());
+    expect(await f.changes()).not.toHaveProperty("sandbox");
+    expect((await f.settings()).agents[agent].state).toBe("available");
+    expect((await f.post({ space: f.space, action: "disconnect", agent })).status).toBe(409);
+    f.served.switchTo(f.root);
+    expect(await f.changes()).toMatchObject({ [capability]: true });
+    expect((await f.send(tag, "Second")).status).toBe(200);
+    expect(f.install).toHaveBeenCalledTimes(agent === "claude" ? 1 : 0);
+    expect((await f.run({ action: "disconnect", agent })).phase).toBe("done");
+    expect(await f.changes()).not.toHaveProperty(capability);
+    expect(await f.changes()).toMatchObject({ sandbox: "default" });
+    expect(JSON.parse(readFileSync(receipt, "utf8"))).toEqual({ revision: expect.any(String) });
+    if (agent === "claude") {
+      const review: ChatReviewResponse = await (await f.routes().request(`/api/chats/review?id=${chat}`)).json();
+      expect(review.changes).toHaveLength(2);
+      const { setId, version } = review;
+      const decision = await f.routes().request("/api/chats/review", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ id: chat, setId, version, action: "keep" }),
+      });
+      expect(decision.status).toBe(204);
+      expect(readFileSync(join(f.root, "First.md"), "utf8")).toBe("draft");
+    }
+    f.served.switchTo(tempSpace());
+    await forgetSpaceStorage(f.space);
+    expect(existsSync(receipt)).toBe(false);
+  });
+
+  it("signs in only when logged out and drops a changed launch while waiting for the browser", async () => {
+    const f = fixture();
+    f.verify.mockResolvedValueOnce(undefined);
+    const attempt = await f.connect("codex");
+    await vi.waitFor(async () => expect((await attempt.poll()).challenge?.code).toBe("TEST-ONLY"));
+    const status = await f.settings();
+    expect(status.agents.codex.state).toBe("busy");
+    expect(JSON.stringify(status)).not.toMatch(/TEST-ONLY|https:/);
+    await expect(forgetSpaceStorage(f.space)).rejects.toMatchObject({ code: "busy" });
+    expect((await f.post({ space: f.space, action: "poll", id: randomUUID() })).status).toBe(409);
+    expect((await f.post({ space: f.space, action: "connect", agent: "codex", approval: randomUUID() })).status).toBe(
+      409,
+    );
+    f.binary.fingerprint = "changed";
+    await attempt.finish("failed");
+    expect(f.verify).toHaveBeenCalledOnce();
+    expect((await f.settings()).sandbox).toBe(false);
+    f.verify.mockResolvedValueOnce(undefined);
+    await (await f.connect("codex")).finish();
+    expect(f.sign).toHaveBeenCalledTimes(2);
+    expect(f.verify).toHaveBeenCalledTimes(3);
+  });
+
+  it("cancels sign-in on demand and on a space switch", async () => {
+    const f = fixture();
+    f.verify.mockResolvedValue(undefined);
     const { id } = await f.connect();
     await vi.waitFor(() => expect(f.sign).toHaveBeenCalledOnce());
     expect((await f.run({ action: "cancel", id })).phase).toBe("failed");
@@ -268,42 +237,97 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")("local a
     await vi.waitFor(() => expect(f.sign).toHaveBeenCalledTimes(2));
     f.served.switchTo(tempSpace());
     f.allow.resolve();
-    await vi.waitFor(() => expect(f.profiles.every((p) => !existsSync(p))).toBe(true));
+    await vi.waitFor(() => expect(f.sign.mock.calls[1][2].aborted).toBe(true));
     f.served.switchTo(f.root);
     expect(await f.changes()).not.toHaveProperty("sandbox");
     expect((await f.post({ space: f.space, action: "poll", id: next.id })).status).toBe(409);
-    expect(f.verify).not.toHaveBeenCalled();
   });
 
-  it("keeps provider details private on failure and never sends a prompt during verification", async () => {
+  it("keeps provider errors private and refuses to replace an unverified account", async () => {
     const f = fixture();
-    f.verify.mockRejectedValueOnce(new Error("raw provider output"));
-    const job = await f.connect();
-    f.allow.resolve();
-    await vi.waitFor(async () => expect((await job.poll()).phase).toBe("failed"));
-    expect(JSON.stringify(await job.poll())).not.toMatch(/raw provider|TEST-ONLY/);
+    f.verify.mockRejectedValueOnce(new Error("PRIVATE-ACCOUNT"));
+    const attempt = await f.connect();
+    await attempt.finish("failed");
+    expect(JSON.stringify(await attempt.poll())).not.toContain("PRIVATE-ACCOUNT");
+    expect(f.sign).not.toHaveBeenCalled();
     expect(f.launch).not.toHaveBeenCalled();
-    expect((await f.settings()).sandbox).toBe(false);
+  });
+
+  it("blocks a replacement before probing it and allows revocation when uninstalled", async () => {
+    const f = fixture();
     await (await f.connect()).finish();
-    f.verify.mockRejectedValueOnce(new Error("invalid"));
+    f.binary.fingerprint = "changed";
+    expect((await f.send("claude-subscription")).status).toBe(403);
+    expect(f.verify).toHaveBeenCalledOnce();
+    expect(f.launch).not.toHaveBeenCalled();
+    expect((await f.settings()).agents.claude.state).toBe("expired");
+    f.binary.missing = true;
+    expect((await f.settings()).agents.claude.approval).toBeUndefined();
+    expect(await f.run({ action: "disconnect", agent: "claude" })).toEqual({ phase: "done" });
+    expect((await f.settings()).agents.claude.state).toBe("missing");
+  });
+
+  it("rejects a second host's stale approval and honors a revocation across windows", async () => {
+    const f = fixture();
+    const other = localAgents()(f.root, vi.fn());
+    assert(other);
+    onTestFinished(other.close);
+    const token = (await other.settings()).agents.claude.approval;
+    assert(token);
+    await (await f.connect()).finish();
+    const run = await other.run({ action: "connect", space: f.space, agent: "claude", approval: token });
+    const id = run.id;
+    assert(id);
+    await vi.waitFor(async () =>
+      expect((await other.run({ action: "poll", space: f.space, id })).phase).toBe("failed"),
+    );
+    expect(f.verify).toHaveBeenCalledOnce();
+    await other.settings();
+    await other.run({ action: "disconnect", space: f.space, agent: "claude" });
+    expect(await f.changes()).not.toHaveProperty("claudeSubscription");
+    expect(f.launch).not.toHaveBeenCalled();
+  });
+
+  it("holds the approval lock until the running turn has released it", async () => {
+    const f = fixture();
+    await (await f.connect()).finish();
+    const gate = Promise.withResolvers<string>();
+    f.verify.mockReturnValueOnce(gate.promise);
+    const pending = f.send("claude-subscription");
+    try {
+      await vi.waitFor(() => expect(f.verify).toHaveBeenCalledTimes(2));
+      expect((await f.run({ action: "disconnect", agent: "claude" })).phase).toBe("failed");
+    } finally {
+      gate.resolve(account);
+    }
+    expect((await pending).status).toBe(200);
+  });
+
+  it("withdraws the prompt if the launch changes during the final account check", async () => {
+    const f = fixture();
+    await (await f.connect()).finish();
+    f.verify.mockResolvedValueOnce(account).mockImplementationOnce(async () => {
+      f.binary.fingerprint = "replacement";
+      return account;
+    });
+    expect((await f.send("claude-subscription")).status).toBe(409);
+    const session = f.launch.mock.calls[0][1];
+    expect(readFileSync(join(session, "events"), "utf8")).not.toContain("session/prompt");
+    expect((await f.settings()).agents.claude.state).toBe("expired");
+  });
+
+  it("prevents a different Claude subscription from resuming a private thread even after reconnect", async () => {
+    const f = fixture();
+    await (await f.connect()).finish();
+    expect((await f.send("claude-subscription")).status).toBe(200);
+    const stored = await chatStore().read(f.space, chat);
+    expect(JSON.stringify(stored)).not.toContain(account);
+    f.verify.mockResolvedValue("2".repeat(64));
     expect((await f.send("claude-subscription")).status).toBe(403);
     expect((await f.settings()).agents.claude.state).toBe("expired");
     await (await f.connect()).finish();
-    expect((await f.settings()).agents.claude.state).toBe("connected");
-    expect(f.launch).not.toHaveBeenCalled();
-  });
-
-  it("refuses another login operation while the CLI holds the account for a turn", async () => {
-    const f = fixture();
-    await (await f.connect()).finish();
-    const gate = Promise.withResolvers<{ reply: string }>();
-    f.launch.mockReturnValueOnce(gate.promise);
-    const turn = f.send("claude-subscription");
-    await vi.waitFor(() => expect(f.launch).toHaveBeenCalledOnce());
-    expect((await f.run({ action: "disconnect", agent: "claude" })).phase).toBe("failed");
-    gate.resolve({ reply: "Done" });
-    expect((await turn).status).toBe(200);
-    expect((await f.run({ action: "disconnect", agent: "claude" })).phase).toBe("done");
+    expect((await f.send("claude-subscription")).status).toBe(409);
+    expect(await chatStore().read(f.space, chat)).toEqual(stored);
   });
 
   it("switches history on first connection without rewriting a thread or reusing its ID", async () => {
@@ -327,7 +351,9 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")("local a
 
   it("accepts only local, same-origin requests with fixed choices and no caller-supplied paths", async () => {
     const f = fixture();
-    const body = { space: f.space, action: "connect", agent: "claude" };
+    const request = { space: f.space, action: "connect", agent: "claude" };
+    expect((await f.post(request)).status).toBe(400);
+    const body = { ...request, approval: (await f.settings()).agents.claude.approval };
     for (const extra of [
       { agent: "other" },
       { command: "claude" },

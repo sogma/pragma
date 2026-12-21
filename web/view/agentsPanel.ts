@@ -2,7 +2,7 @@ import type { AgentSettings, AgentSetupResult, SetupAgent } from "../../src/prot
 import { ApiError, fetchAgentSettings, postAgentSetup } from "../core/apiClient.ts";
 import { CHAT_AGENTS } from "../core/chatAgents.ts";
 import { el, must } from "../lib/dom.ts";
-import { openExternalLink } from "../lib/externalLinks.ts";
+import { markExternalLink, openExternalLink } from "../lib/externalLinks.ts";
 import { createSettingsMessage } from "../lib/settingsMessage.ts";
 import type { DialogService } from "../services/dialog.ts";
 import type { SaveQueueState } from "../services/saveQueue.ts";
@@ -15,12 +15,16 @@ export interface AgentsPanelDeps {
 }
 
 const agents = { claude: CHAT_AGENTS["claude-subscription"], codex: CHAT_AGENTS.codex };
+const installGuides = {
+  claude: "https://code.claude.com/docs/en/quickstart",
+  codex: "https://developers.openai.com/codex/cli/",
+};
 const descriptions = {
-  available: "Installed · Sign in to connect",
+  available: "Installed · Ready to connect",
   missing: "Install the command-line app and check again.",
   managed: "Managed at startup",
   busy: "Setup in progress",
-  expired: "Sign in again to reconnect.",
+  expired: "Review access to reconnect.",
 };
 
 function button(label: string, style = "btn") {
@@ -33,44 +37,69 @@ function checkResult(result: AgentSetupResult) {
   if (result.phase === "failed") throw new Error(result.message || "Setup failed. Try again.");
 }
 
+function setupMessage(result: AgentSetupResult, agent: SetupAgent) {
+  if (result.phase === "installing") return `Preparing ${agents[agent].name}…`;
+  if (result.phase !== "signing-in") return "Checking your account…";
+  if (result.challenge?.code) return "Enter this code on the sign-in page. Keep it private.";
+  return agent === "claude" ? "Finish signing in with Claude Code in your browser." : "Preparing sign-in…";
+}
+
 // The challenge belongs to one dialog. Keep it out of URLs in the DOM,
 // persistent settings and the status read by other windows.
-async function connect(deps: AgentsPanelDeps, { space, sandbox, store }: AgentSettings, agent: SetupAgent) {
+async function connect(deps: AgentsPanelDeps, settings: AgentSettings, agent: SetupAgent, approval: string) {
+  const { space, sandbox } = settings;
+  const { executable } = settings.agents[agent];
   const { name, billing } = agents[agent];
+  const provider = agent === "claude" ? "Anthropic" : "OpenAI";
   const body = el("div", "dialog-body");
-  const message = el(
-    "p",
-    "dialog-message",
-    `Pragma installs a local adapter if needed. ${name} signs in with a separate profile for this space.`,
+  body.append(
+    el(
+      "p",
+      "dialog-message",
+      `Pragma will remember your approval to run ${name} on this computer and ask again if the program changes.${agent === "claude" ? " Connecting may download a helper from npm." : ""}`,
+    ),
   );
-  const warning = el(
-    "div",
-    "inline-warning",
-    `Prompts can use quota or credits on your ${billing} without a spending cap.`,
+  if (executable) {
+    const details = el("dl", "dialog-details");
+    details.append(el("dt", "", "Program"), el("dd", "", executable));
+    body.append(details);
+  }
+  body.append(
+    el(
+      "div",
+      "inline-warning",
+      `${name} can run commands and read or change files outside this space. Only edits made through Pragma’s tools wait for review. Discard cannot undo direct changes.`,
+    ),
+    el(
+      "p",
+      "dialog-message",
+      `You’ll use the same sign-in as the ${name} command-line app. Its settings can allow other network requests. Pragma doesn’t store your credentials. ${provider} may receive prompts and file contents. Usage can count against your ${billing} quota or cost extra. Pragma sets no spending cap.`,
+    ),
   );
   const code = el("code", "agent-device-code");
   code.hidden = true;
   const actions = el("div", "dialog-actions");
   const cancel = button("Cancel", "btn btn-large");
-  const proceed = button("Continue", "btn btn-large primary dialog-primary");
+  const proceed = button("Trust and connect", "btn btn-large primary dialog-primary danger");
   actions.append(cancel, proceed);
-  body.append(message);
-  if (store && !store.encrypted)
-    body.append(
-      el("p", "dialog-message", "This host stores the sign-in in a private, unencrypted file outside the space."),
-    );
   if (!sandbox)
     body.append(
       el(
         "p",
         "dialog-message",
-        "Connecting permanently enables the sandbox for this space on this computer. Existing threads stay on disk and disappear from the thread list.",
+        "Connecting permanently enables the review sandbox for this space on this computer. Existing threads stay on disk and disappear from the thread list.",
       ),
     );
-  body.append(warning, actions);
-  const handle = deps
-    .dialog()
-    .open({ title: `Connect ${name}`, content: body, initialFocus: proceed, closeOnBackdrop: false });
+  body.append(actions);
+  const handle = deps.dialog().open({
+    title: `Trust ${name} in this space?`,
+    content: body,
+    className: "dialog-wide",
+    initialFocus: cancel,
+    closeOnBackdrop: false,
+  });
+  // Focusing Cancel can scroll past the program and warning on a short screen.
+  body.scrollTop = 0;
   cancel.addEventListener("click", handle.close);
   const status = el("p", "dialog-message");
   status.setAttribute("role", "status");
@@ -92,7 +121,7 @@ async function connect(deps: AgentsPanelDeps, { space, sandbox, store }: AgentSe
             if (error instanceof ApiError && error.status < 500) throw error;
             if (++missed > 2) throw new Error("Couldn’t check the sign-in. Try again.");
           })
-        : await postAgentSetup({ action: "connect", space, agent });
+        : await postAgentSetup({ action: "connect", space, agent, approval });
       if (!result) {
         if (!closed) timer = window.setTimeout(() => void update(), 1200);
         return;
@@ -122,15 +151,7 @@ async function connect(deps: AgentsPanelDeps, { space, sandbox, store }: AgentSe
         if (url.protocol !== "https:" || !allowed.includes(url.origin) || url.username || url.password)
           throw new Error("Unexpected sign-in page.");
       }
-      const text = prompt
-        ? prompt.code
-          ? "Enter this code on the sign-in page. Keep it private."
-          : "Finish signing in with Claude Code in your browser."
-        : result.phase === "installing"
-          ? `Preparing the ${name} adapter…`
-          : signingIn
-            ? "Preparing sign-in…"
-            : "Checking your account…";
+      const text = setupMessage(result, agent);
       if (status.textContent !== text) status.textContent = text;
       if (code.textContent !== (prompt?.code ?? "")) code.textContent = prompt?.code ?? "";
       code.hidden = !prompt?.code;
@@ -145,6 +166,7 @@ async function connect(deps: AgentsPanelDeps, { space, sandbox, store }: AgentSe
     if (challenge) return openExternalLink(challenge);
     if (proceed.hidden) return;
     proceed.hidden = true;
+    proceed.classList.remove("danger");
     proceed.textContent = "Open sign-in page";
     body.replaceChildren(status, code, actions);
     status.textContent = "Preparing setup…";
@@ -192,8 +214,7 @@ export function wireAgentsPanel(root: HTMLElement, deps: AgentsPanelDeps): () =>
     const { name } = agents[agent];
     const ok = await deps.dialog().confirm({
       title: `Disconnect ${name}?`,
-      message:
-        "Remove the local sign-in for this space. Your personal sign-in stays in place. You can still review pending edits in the sandbox. To revoke access, visit your provider.",
+      message: `Revoke Pragma’s permission to run ${name} in this space. Your personal sign-in stays in place and you can still review pending edits.`,
       confirmLabel: "Disconnect",
       danger: true,
     });
@@ -203,7 +224,7 @@ export function wireAgentsPanel(root: HTMLElement, deps: AgentsPanelDeps): () =>
   }
 
   function row(settings: AgentSettings, agent: SetupAgent) {
-    const { state, detail } = settings.agents[agent];
+    const { state, detail, approval } = settings.agents[agent];
     const { name, billing } = agents[agent];
     const row = el("div", "settings-list-row");
     row.dataset.agent = agent;
@@ -212,24 +233,30 @@ export function wireAgentsPanel(root: HTMLElement, deps: AgentsPanelDeps): () =>
     icon.dataset.vendor = agent === "claude" ? "anthropic" : "chatgpt";
     icon.setAttribute("aria-hidden", "true");
     const meta = el("div", "settings-list-row-meta");
-    meta.append(
-      el("div", "settings-row-name", name),
-      el("div", "settings-row-sub", detail ?? (state === "connected" ? `Connected · ${billing}` : descriptions[state])),
-    );
+    const status = detail ?? (state === "connected" ? `Connected · ${billing}` : descriptions[state]);
+    const sub = el("div", "settings-row-sub", status);
+    if (state === "missing" || (state === "expired" && !approval)) {
+      const guide = markExternalLink(el("a", "", "Installation guide"));
+      guide.href = installGuides[agent];
+      guide.setAttribute("aria-label", `${name} installation guide`);
+      sub.append(" ", guide);
+    }
+    meta.append(el("div", "settings-row-name", name), sub);
     lead.append(icon, meta);
     row.append(lead);
     const controls = el("div", "field-row-control");
     function add(label: string, run: () => Promise<string | undefined>) {
       const control = button(label);
-      control.setAttribute("aria-label", `${label === "Sign in" ? "Sign in to" : label} ${name}`);
+      control.setAttribute("aria-label", `${label} ${name}`);
       control.addEventListener("click", () => {
         if (settings === current) void change(run);
       });
       controls.append(control);
     }
-    if ((state === "available" || state === "expired") && settings.store?.available !== false) {
-      add(state === "expired" ? "Reconnect" : "Sign in", async () => {
-        if (await connect(deps, settings, agent)) return `${name} connected. Choose it in a new Assistant thread.`;
+    if ((state === "available" || state === "expired") && approval) {
+      add(state === "expired" ? "Reconnect" : "Connect", async () => {
+        if (await connect(deps, settings, agent, approval))
+          return `${name} connected. Choose it in a new Assistant thread.`;
       });
     }
     if (state === "connected" || state === "expired") add("Disconnect", () => disconnect(settings, agent));
@@ -245,9 +272,13 @@ export function wireAgentsPanel(root: HTMLElement, deps: AgentsPanelDeps): () =>
     try {
       const settings = await fetchAgentSettings();
       current = settings;
+      const focused = list.querySelector<HTMLElement>(":focus");
+      const agent = focused?.closest<HTMLElement>("[data-agent]")?.dataset.agent;
       list.replaceChildren(row(settings, "claude"), row(settings, "codex"));
-      if (settings.store?.available === false)
-        message.show("Secure storage is unavailable. Unlock your keyring and check again.", "warning");
+      if (agent) {
+        const choices = Array.from(list.querySelectorAll<HTMLElement>(`[data-agent="${agent}"] [aria-label]`));
+        (choices.find((item) => item.ariaLabel === focused?.ariaLabel) ?? choices[0])?.focus();
+      }
     } catch (error) {
       current = undefined;
       list.replaceChildren();

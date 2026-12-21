@@ -1,248 +1,181 @@
-import {
-  closeSync,
-  constants,
-  fstatSync,
-  lstatSync,
-  mkdirSync,
-  mkdtempSync,
-  openSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
-import {
-  type CredentialSlot,
-  type CredentialStore,
-  type Observation,
-  sameObservation,
-} from "../config/credentialStore.ts";
+import { createHash, randomUUID } from "node:crypto";
 import { LockBusyError, withFileLock } from "../config/fileLock.ts";
+import { readHostStateFile, writeHostStateFile } from "../config/hostStateFile.ts";
 import type { AgentSetupResult, AgentStatus, SetupAgent } from "../protocol/agentSetup.ts";
-import type { AcpHost, ClaudeCodeHost } from "../server/routes/shared.ts";
-import {
-  AgentTurnBusyError,
-  agentLoginLock,
-  assertAgentLocation,
-  assertAgentRuntime,
-  assertAgentStorage,
-} from "../server/workArea/sandboxStore.ts";
-import { WorkAreaError } from "../server/workArea/spaceFS.ts";
+import type { ClaudeCodeHost } from "../server/routes/shared.ts";
+import { runAcpTurn } from "../server/workArea/acpTurn.ts";
+import { rootIdentity } from "../server/workArea/sandboxBackend.ts";
+import { AgentTurnBusyError, agentFiles } from "../server/workArea/sandboxStore.ts";
 import { check } from "../server/workArea/spaceSnapshot.ts";
 import { registeredAgentRoots } from "./acpSetup.ts";
-import { agentAdapterInstalled, agentPrerequisite, ensureAgentAdapter, hasLoginStorage } from "./agentInstall.ts";
-import { loginAgent } from "./agentLogin.ts";
-import { createClaudeCodeHost } from "./claudeCode.ts";
-import { personalClaudeProfiles } from "./claudeProfile.ts";
-import { createCodexHost } from "./codexHost.ts";
-import { personalCodexProfiles } from "./codexProfile.ts";
+import { agentAccount, loginAgent } from "./agentLogin.ts";
+import { ensureAgentSdk, installedAgentSdk } from "./agentSdk.ts";
+import { nativeAgent } from "./nativeAgent.ts";
 
-const reconnect = "Sign in again in Settings → Agents.";
-const unsafe = "Check the location and permissions of the private agent files.";
+const reconnect = "The agent or account changed. Reconnect in Settings → Agents.";
+const stale = "The agent changed. Check again before connecting.";
 
-function protectedRoots() {
-  return [...registeredAgentRoots(), ...personalClaudeProfiles(), ...personalCodexProfiles()];
+interface Trust {
+  revision: string;
+  launch?: string;
+  account?: string;
 }
 
-// Only the CLI's login file follows the account across turns. Its home
-// may also contain plugins, settings, transcripts or an unfinished login.
-function readLogin(file: string) {
-  const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  try {
-    const stat = fstatSync(fd);
-    check(
-      stat.isFile() &&
-        stat.nlink === 1 &&
-        stat.uid === process.getuid?.() &&
-        !(stat.mode & 0o077) &&
-        stat.size > 0 &&
-        stat.size <= 1024 * 1024,
-      "denied",
-      unsafe,
-    );
-    return readFileSync(fd, "utf8");
-  } finally {
-    closeSync(fd);
-  }
-}
+export function managedAgent(agent: SetupAgent, root: string, space: string, current: () => boolean) {
+  const label = agent === "claude" ? "Claude Code" : "Codex";
+  let connected: string | undefined;
+  let offer: { id: string; launch: string; revision?: string } | undefined;
+  let observed: string | undefined;
+  const files = (prepare = false) => agentFiles(space, agent, registeredAgentRoots(), prepare);
+  const read = () => readHostStateFile<Trust>(files().trust);
+  const save = (trust: Trust) => writeHostStateFile(files().trust, trust, { mode: 0o600 });
 
-async function withProfile<T>(agent: SetupAgent, run: (profile: string, file: string) => Promise<T>) {
-  // Desktop credentials are sealed at rest. A crashed CLI must not
-  // leave a plaintext copy in a persistent temporary directory.
-  check(hasLoginStorage(), "denied", unsafe);
-  const profile = mkdtempSync("/dev/shm/pragma-login-");
-  try {
-    assertAgentRuntime([profile], protectedRoots());
-    return await run(profile, join(profile, agent === "claude" ? ".credentials.json" : "auth.json"));
-  } finally {
-    rmSync(profile, { recursive: true, force: true });
-  }
-}
-
-export function managedAgent(
-  agent: SetupAgent,
-  root: string,
-  space: string,
-  store: CredentialStore,
-  current: () => boolean,
-) {
-  const slot: CredentialSlot = { kind: "agent-sign-ins", id: `${space}-${agent}` };
-  const endpoint = agent === "claude" ? "https://api.anthropic.com" : "https://chatgpt.com";
-  const adapters = join(homedir(), ".pragma-agents");
-  const prefix = join(adapters, agent);
-  const lock = agentLoginLock(space, store.backing, agent);
-  let connected = false;
-  let expired: Observation | undefined;
-  let observed: Observation | undefined;
-
-  function verifyLocation(create: boolean) {
-    const roots = protectedRoots();
-    const dir = lstatSync(adapters, { throwIfNoEntry: false });
-    if (!dir) {
-      assertAgentLocation(adapters, roots);
-      if (!create) return;
-      mkdirSync(adapters, { mode: 0o700 });
-    }
-    assertAgentRuntime([adapters], roots);
-    const stat = lstatSync(adapters);
-    check(stat.isDirectory() && stat.uid === process.getuid?.() && !(stat.mode & 0o077), "denied", unsafe);
+  function discover() {
+    const runtime = nativeAgent(agent, files().cwd);
+    if (!runtime) return;
+    const launch = createHash("sha256")
+      .update(JSON.stringify([space, root, rootIdentity(root), runtime.fingerprint]))
+      .digest("hex");
+    return { ...runtime, launchId: launch };
   }
 
   async function exclusive<T>(run: () => Promise<T>) {
     try {
-      assertAgentStorage(space, lock, protectedRoots());
-      return await withFileLock(lock, run, { waitMs: 0 });
+      return await withFileLock(files(true).lock, run, { waitMs: 0 });
     } catch (error) {
       if (error instanceof LockBusyError)
-        throw new AgentTurnBusyError("The agent login is busy. Try again when it finishes.");
+        throw new AgentTurnBusyError("The agent is busy. Try again when it finishes.");
       throw error;
     }
   }
 
-  function openHost(profile: string): Promise<AcpHost> {
-    return agent === "claude"
-      ? createClaudeCodeHost(root, prefix, { profile })
-      : createCodexHost(root, prefix, profile);
-  }
-
-  async function status(): Promise<AgentStatus> {
+  function status(): AgentStatus {
+    connected = undefined;
+    let trusted = false;
     try {
-      if (process.platform !== "linux" || process.arch !== "x64")
-        return { state: "missing", detail: "Local agents require Linux x86-64." };
-      assertAgentStorage(space, lock, protectedRoots());
-      verifyLocation(false);
-      const detail = agentPrerequisite(agent, prefix);
-      const state = await store.inspect(slot);
-      observed = state.observation;
-      const saved = state.state === "live" && state.endpoint === endpoint;
-      if (expired && !sameObservation(expired, observed)) expired = undefined;
-      if (saved && !detail && !agentAdapterInstalled(agent, prefix)) expired = observed;
-      connected = saved && !expired && !detail;
-      if (detail) return { state: saved ? "connected" : "missing", detail };
-      if (connected) return { state: "connected" };
-      if (state.state === "unreadable" || saved) return { state: "expired", detail: reconnect };
-      return { state: "available" };
+      const saved = read();
+      observed = saved?.revision;
+      trusted = !!saved?.launch;
+      const runtime = discover();
+      if (!runtime) {
+        offer = undefined;
+        return { state: trusted ? "expired" : "missing", detail: `Install ${label} on this computer and check again.` };
+      }
+      const {
+        launchId,
+        command: { executable },
+      } = runtime;
+      if (saved?.launch === launchId && saved.account && (agent !== "claude" || installedAgentSdk())) {
+        offer = undefined;
+        connected = saved.revision;
+        return { state: "connected", executable };
+      }
+      // A second window can open Settings while the first reads the dialog.
+      // Both can approve the same launch, but a changed command or a new
+      // trust decision invalidates every outstanding approval.
+      if (!offer || offer.launch !== launchId || offer.revision !== observed)
+        offer = { id: randomUUID(), launch: launchId, revision: observed };
+      return { state: trusted ? "expired" : "available", executable, approval: offer.id };
     } catch {
-      connected = false;
-      return { state: "missing", detail: unsafe };
+      offer = undefined;
+      return { state: trusted ? "expired" : "missing", detail: `Check the ${label} installation and Pragma files.` };
     }
   }
 
-  async function connect(signal: AbortSignal, update: (result: AgentSetupResult) => void, activate: () => void) {
+  async function connect(
+    approval: string,
+    signal: AbortSignal,
+    update: (result: AgentSetupResult) => void,
+    activate: () => void,
+  ) {
+    check(offer && offer.id === approval, "conflict", stale);
+    const accepted = offer;
+    offer = undefined;
     return exclusive(async () => {
-      check(current(), "closed", "The space changed.");
-      const before = await store.inspect(slot);
-      check(
-        before.state !== "live" || (expired && sameObservation(before.observation, expired)),
-        "conflict",
-        "Already connected.",
-      );
-      check((await store.canSave(slot)).ok, "denied", "The credential store is unavailable on this computer.");
-      signal.throwIfAborted();
-      verifyLocation(true);
-      await ensureAgentAdapter(agent, prefix, signal);
-      signal.throwIfAborted();
-      update({ phase: "signing-in" });
-      await withProfile(agent, async (profile, file) => {
-        await loginAgent(agent, prefix, profile, signal, (challenge) => update({ phase: "signing-in", challenge }));
+      function approved() {
         signal.throwIfAborted();
+        check(current() && read()?.revision === accepted.revision, "conflict", stale);
+        const runtime = discover();
+        check(runtime && runtime.launchId === accepted.launch, "conflict", stale);
+        return runtime.command;
+      }
+      approved();
+      if (agent === "claude") await ensureAgentSdk(signal);
+      update({ phase: "checking" });
+      let account = await agentAccount(agent, approved(), signal);
+      if (!account) {
+        update({ phase: "signing-in" });
+        await loginAgent(agent, approved(), signal, (challenge) => update({ phase: "signing-in", challenge }));
         update({ phase: "checking" });
-        await openHost(profile);
-        signal.throwIfAborted();
-        check(current(), "closed", "The space changed.");
-        assertAgentStorage(space, lock, protectedRoots());
-        const result = await store.set(slot, before.observation, { endpoint, secrets: { login: readLogin(file) } });
-        check(result.ok, "conflict", "The agent login could not be saved.");
-        try {
-          signal.throwIfAborted();
-          check(current(), "closed", "The space changed.");
-          activate();
-          observed = result.observation;
-        } catch (error) {
-          await store.clear(slot, result.observation);
-          throw error;
-        }
-      });
-      expired = undefined;
-      connected = true;
+        account = await agentAccount(agent, approved(), signal);
+      }
+      check(account, "denied", reconnect);
+      approved();
+      const revision = randomUUID();
+      save({ revision, launch: accepted.launch, account });
+      try {
+        activate();
+      } catch (error) {
+        save({ revision: randomUUID() });
+        throw error;
+      }
+      observed = connected = revision;
     });
   }
 
   async function disconnect() {
     await exclusive(async () => {
-      check(current(), "closed", "The space changed.");
-      check(observed && (await store.clear(slot, observed)).ok, "conflict", "The login changed. Check again.");
-      connected = false;
-      expired = undefined;
+      check(current() && observed && read()?.revision === observed, "conflict", stale);
+      save({ revision: randomUUID() });
+      connected = offer = undefined;
     });
   }
 
   const host: ClaudeCodeHost = {
     ...(agent === "claude" && { subscription: true }),
-    available: (requested, sandbox) => connected && requested === root && sandbox.spaceId === space && current(),
+    available(requested, sandbox) {
+      if (!connected || requested !== root || sandbox.spaceId !== space) return false;
+      try {
+        return current() && read()?.revision === connected;
+      } catch {
+        return false;
+      }
+    },
     async run(requested, sandbox, input, signal) {
       return exclusive(async () => {
         check(host.available(requested, sandbox), "denied", reconnect);
-        const selected = await store.select(slot, endpoint);
-        if (!selected.ok || !selected.secrets.login) {
-          expired = selected.ok ? selected.observation : selected.state.observation;
-          connected = false;
-          throw new WorkAreaError("denied", reconnect);
-        }
-        return await withProfile(agent, async (profile, file) => {
-          signal.throwIfAborted();
-          writeFileSync(file, selected.secrets.login, { flag: "wx", mode: 0o600 });
-          let launcher: AcpHost;
+        const saved = read();
+        check(saved?.account && saved.revision === connected, "denied", reconnect);
+        const id = saved.account;
+        const runtime = discover();
+        const approved = () =>
+          current() && read()?.revision === saved.revision && discover()?.launchId === saved.launch;
+        const matches = async (active: AbortSignal) => {
           try {
-            verifyLocation(false);
-            check(!agentPrerequisite(agent, prefix), "denied", reconnect);
-            launcher = await openHost(profile);
-          } catch {
-            expired = selected.observation;
-            connected = false;
-            throw new WorkAreaError("denied", reconnect);
-          }
-          check(current(), "closed", "The space changed.");
-          try {
-            return await launcher.run(root, sandbox, input, signal);
-          } finally {
-            // The CLI can renew on a failed or cancelled turn too. A
-            // lost refresh must never invite a retry of a paid prompt.
-            try {
-              const login = readLogin(file);
-              if (login !== selected.secrets.login) {
-                assertAgentStorage(space, lock, protectedRoots());
-                const saved = await store.set(slot, selected.observation, { endpoint, secrets: { login } });
-                if (saved.ok) observed = saved.observation;
-                else expired = selected.observation;
-              }
-            } catch {
-              expired = selected.observation;
+            if (runtime && runtime.launchId === saved.launch && approved()) {
+              const account = await agentAccount(agent, runtime.command, active);
+              if (account === id && approved()) return true;
             }
-            if (expired) connected = false;
+          } catch {
+            active.throwIfAborted();
           }
-        });
+          connected = undefined;
+          if (current() && read()?.revision === saved.revision) save({ revision: randomUUID(), launch: saved.launch });
+          return false;
+        };
+        check((await matches(signal)) && runtime, "denied", reconnect);
+        const session = await sandbox.agentHome(input.chat, agent);
+        const sdk = agent === "claude" ? installedAgentSdk() : undefined;
+        check(agent !== "claude" || sdk, "denied", reconnect);
+        check(approved(), "denied", reconnect);
+        return runAcpTurn(
+          root,
+          sandbox,
+          { ...runtime.launch(session, sdk), account: { id, matches } },
+          input,
+          signal,
+          agent === "claude" ? "claude-subscription" : "codex",
+        );
       });
     },
   };

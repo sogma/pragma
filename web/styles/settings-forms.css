@@ -57,6 +57,12 @@
   user-select: text;
 }
 
+#agents-list .field-row-control {
+  flex-shrink: 1;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
 #spellcheck-language-list .settings-row-sub {
   user-select: all;
 }

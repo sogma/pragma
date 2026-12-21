@@ -275,13 +275,14 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
       deps.contextMenu.close();
       return;
     }
+    const external = isChatAgent(deps.chatComposer.dataset.chatAgent);
     deps.contextMenu.open({
       items: (Object.keys(CHAT_MODE_TEXT) as ChatMode[]).map((mode) => ({
         label: CHAT_MODE_TEXT[mode].label,
-        description: isChatAgent(deps.chatComposer.dataset.chatAgent)
+        description: external
           ? mode === "viewing"
-            ? "Reads files and answers without making changes."
-            : "Changes wait for whole-thread review."
+            ? "Pragma tools can only read. The agent’s own tools have separate permissions."
+            : "Pragma stages edits for review. The agent’s direct edits can take effect immediately."
           : CHAT_MODE_TEXT[mode].description,
         icon: true,
         data: { chatMode: mode },
@@ -292,7 +293,7 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
         },
       })),
       anchor: chatModeButton,
-      ariaLabel: "Copilot mode",
+      ariaLabel: external ? "Pragma tool access" : "Copilot mode",
       className: "chat-mode-menu",
     });
   });

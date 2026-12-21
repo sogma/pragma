@@ -13,8 +13,10 @@ export interface AgentSetup {
 export type AgentSetupFactory = (root: string, changed: () => void) => AgentSetup | undefined;
 
 const space = z.string().min(1);
+const agent = z.enum(["claude", "codex"]);
 const action = z.union([
-  z.strictObject({ space, action: z.enum(["connect", "disconnect"]), agent: z.enum(["claude", "codex"]) }),
+  z.strictObject({ space, action: z.literal("connect"), agent, approval: z.uuidv4() }),
+  z.strictObject({ space, action: z.literal("disconnect"), agent }),
   z.strictObject({ space, action: z.enum(["poll", "cancel"]), id: z.uuidv4() }),
 ]);
 

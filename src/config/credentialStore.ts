@@ -29,7 +29,6 @@ import { withFileLock } from "./fileLock.ts";
 export const CREDENTIAL_KINDS = [
   "provider-keys",
   "provider-sign-ins",
-  "agent-sign-ins",
   "publisher-keys",
   "mcp-tokens",
   "mcp-sign-ins",
@@ -106,7 +105,6 @@ export interface CredentialWrite {
 
 export interface CredentialStore {
   readonly backing: Backing;
-  atRoot(root: () => string): CredentialStore;
   /** Whether saving now is possible, checked before anything changes: the
    * folders' safety and, for the encrypted backing, genuine protection. */
   canSave(slot: CredentialSlot): Promise<{ ok: true } | { ok: false; refused: Refusal }>;
@@ -418,7 +416,6 @@ export function createFileCredentialStore(options: FileCredentialStoreOptions): 
 
   return {
     backing,
-    atRoot: (root) => createFileCredentialStore({ ...options, root }),
 
     async canSave(slot) {
       try {
@@ -599,7 +596,7 @@ function pick<T>(parts: Record<string, T>, names: string[]): Record<string, T> {
   return Object.fromEntries(names.flatMap((name) => (name in parts ? [[name, parts[name]]] : [])));
 }
 
-export function sameObservation(a: Observation, b: Observation): boolean {
+function sameObservation(a: Observation, b: Observation): boolean {
   if ("absent" in a || "absent" in b) return "absent" in a && "absent" in b;
   if ("revision" in a && "revision" in b) return a.revision === b.revision;
   if ("bytes" in a && "bytes" in b) return a.bytes === b.bytes;

@@ -14,7 +14,10 @@ vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
 const available: AgentSettings = {
   space: "space",
   sandbox: false,
-  agents: { claude: { state: "available" }, codex: { state: "available" } },
+  agents: {
+    claude: { state: "available", executable: "/Users/test/.local/bin/claude", approval: "claude-launch" },
+    codex: { state: "available", executable: "C:\\Tools\\codex.exe", approval: "codex-launch" },
+  },
 };
 const settings = vi.mocked(fetchAgentSettings);
 const setup = vi.mocked(postAgentSetup);
@@ -69,21 +72,49 @@ describe("Settings → Agents", () => {
     await tick();
     expect(find("#agents-list").textContent).toContain("Managed at startup");
     expect(find("#agents-list").textContent).toContain("Install Codex.");
+    const guide = find('[aria-label="Codex installation guide"]');
+    expect(guide.getAttribute("href")).toBe("https://developers.openai.com/codex/cli/");
+    expect(guide.getAttribute("rel")).toBe("noopener noreferrer");
     expect(find("#agents-list button")).toBeNull();
     expect(setup).not.toHaveBeenCalled();
   });
 
+  it("explains the native launch, review limits, sign-in and billing before allowing trust", async () => {
+    const { dialog, deps } = await panel();
+    expect(agent("claude").getAttribute("aria-label")).toBe("Connect Claude Code");
+    agent("claude").focus();
+    agent("claude").click();
+    const modal = find('[role="dialog"]');
+    expect(document.activeElement?.textContent).toBe("Cancel");
+    expect(proceed().textContent).toBe("Trust and connect");
+    expect(modal.textContent).toContain("Trust Claude Code in this space?");
+    expect(modal.textContent).toContain(available.agents.claude.executable);
+    expect(modal.textContent).toContain("ask again if the program changes");
+    expect(modal.textContent).toContain("download a helper");
+    expect(modal.textContent).toContain("run commands");
+    expect(modal.textContent).toContain("outside this space");
+    expect(modal.textContent).toContain("Discard cannot undo direct changes");
+    expect(modal.textContent).toContain("same sign-in");
+    expect(modal.textContent).toContain("doesn’t store your credentials");
+    expect(modal.textContent).toContain("Anthropic");
+    expect(modal.textContent).toContain("Claude account");
+    expect(modal.textContent).toContain("spending cap");
+    expect(modal.innerHTML).not.toContain(available.agents.claude.approval);
+    dialog.escape();
+    await tick();
+    expect(find('[role="dialog"]')).toBeNull();
+    expect(document.activeElement).toBe(agent("claude"));
+    expect(deps.flushPendingSave).not.toHaveBeenCalled();
+    expect(setup).not.toHaveBeenCalled();
+  });
+
   it("warns before the first connection and checks pending saves before starting", async () => {
-    settings.mockResolvedValue({ ...available, store: { kind: "plain-files", available: true, encrypted: false } });
     const { deps } = await panel();
     agent("claude").click();
     const modal = find('[role="dialog"]');
-    expect(modal.textContent).toContain("separate profile");
-    expect(modal.textContent).toContain("unencrypted");
     expect(modal.textContent).toContain("sandbox");
     expect(modal.textContent).toContain("stay on disk");
     expect(modal.textContent).toContain("disappear from the thread list");
-    expect(modal.textContent).toContain("spending cap");
     expect(setup).not.toHaveBeenCalled();
     deps.flushPendingSave.mockResolvedValueOnce({ failedPaths: ["Note.md"], conflictPaths: [] });
     proceed().click();
@@ -92,18 +123,27 @@ describe("Settings → Agents", () => {
     expect(setup).not.toHaveBeenCalled();
   });
 
-  it("keeps disconnect available for a saved login if the CLI is missing or sign-in has expired", async () => {
+  it("keeps disconnect available if the app is missing or needs fresh approval", async () => {
     settings.mockResolvedValue({
       ...available,
       sandbox: true,
-      agents: { claude: { state: "connected", detail: "Install Claude Code first." }, codex: { state: "expired" } },
+      agents: {
+        claude: { state: "expired", detail: "Install Claude Code first." },
+        codex: { ...available.agents.codex, state: "expired" },
+      },
     });
     const { dialog } = await panel();
     expect(find("#agents-list").textContent).toContain("Install Claude Code first.");
+    expect(find('[aria-label="Reconnect Claude Code"]')).toBeNull();
+    expect(find('[aria-label="Claude Code installation guide"]').getAttribute("href")).toBe(
+      "https://code.claude.com/docs/en/quickstart",
+    );
     expect(agent("codex").textContent).toBe("Reconnect");
+    find('[aria-label="Disconnect Codex"]').focus();
     find('[aria-label="Disconnect Codex"]').click();
     dialog.escape();
     await tick();
+    expect(document.activeElement).toBe(find('[aria-label="Disconnect Codex"]'));
     expect(setup).not.toHaveBeenCalled();
     find('[aria-label="Disconnect Claude Code"]').click();
     proceed().click();
@@ -111,11 +151,34 @@ describe("Settings → Agents", () => {
     expect(setup).toHaveBeenCalledWith({ action: "disconnect", space: "space", agent: "claude" });
   });
 
-  it("keeps a sign-in from starting when the credential store is unavailable", async () => {
-    settings.mockResolvedValue({ ...available, store: { kind: "safe-storage", available: false, encrypted: true } });
+  it("submits only the approved launch and asks again after a program change", async () => {
     await panel();
-    expect(find("#agents-status").textContent).toContain("Secure storage");
-    expect(find("#agents-list button")).toBeNull();
+    agent("codex").click();
+    expect(find('[role="dialog"]').textContent).toContain("OpenAI");
+    expect(find('[role="dialog"]').textContent).toContain(available.agents.codex.executable);
+    const executable = "C:\\Tools\\<new>\\codex.exe";
+    settings.mockResolvedValueOnce({
+      ...available,
+      agents: { ...available.agents, codex: { state: "expired", executable, approval: "next-launch" } },
+    });
+    setup.mockRejectedValueOnce(new ApiError("The agent changed. Check again.", 409));
+    proceed().click();
+    await tick();
+    expect(setup).toHaveBeenCalledWith({ action: "connect", agent: "codex", space: "space", approval: "codex-launch" });
+    expect(find("#agents-status").textContent).toContain("The agent changed");
+    expect(agent("codex").textContent).toBe("Reconnect");
+    agent("codex").click();
+    expect(find('[role="dialog"]').textContent).toContain(executable);
+    expect(find('[role="dialog"] new')).toBeNull();
+    expect(setup).toHaveBeenCalledOnce();
+    proceed().click();
+    await tick();
+    expect(setup).toHaveBeenLastCalledWith({
+      action: "connect",
+      agent: "codex",
+      space: "space",
+      approval: "next-launch",
+    });
   });
 
   it("retries a missed check without sending another connection request", async () => {
@@ -128,7 +191,20 @@ describe("Settings → Agents", () => {
     expect(find("#agents-status").textContent).toContain("Claude Code connected");
   });
 
-  it("guides a private Claude login, checks it and refreshes the available agents without a reload", async () => {
+  it("handles a browser opened by Claude itself, with no URL to show", async () => {
+    await panel();
+    setup.mockResolvedValueOnce({ phase: "signing-in", id: "one" });
+    agent("claude").click();
+    proceed().click();
+    await tick();
+    expect(find('[role="dialog"]').textContent).toContain("Finish signing in with Claude Code in your browser.");
+    expect(proceed().hidden).toBe(true);
+    expect(open).not.toHaveBeenCalled();
+    await tick(1200);
+    expect(find("#agents-status").textContent).toContain("Claude Code connected");
+  });
+
+  it("guides Claude login, checks it and refreshes the available agents without a reload", async () => {
     const { deps } = await panel();
     const url = "https://claude.com/cai/oauth/authorize?state=private";
     setup
@@ -138,7 +214,12 @@ describe("Settings → Agents", () => {
     agent("claude").click();
     proceed().click();
     await tick();
-    expect(setup).toHaveBeenCalledWith({ action: "connect", agent: "claude", space: "space" });
+    expect(setup).toHaveBeenCalledWith({
+      action: "connect",
+      agent: "claude",
+      space: "space",
+      approval: "claude-launch",
+    });
     expect(proceed().hidden).toBe(true);
     await tick(1200);
     expect(setup).toHaveBeenLastCalledWith({ action: "poll", id: "one", space: "space" });
@@ -206,7 +287,7 @@ describe("Settings → Agents", () => {
     settings.mockResolvedValue({
       ...available,
       sandbox: true,
-      agents: { claude: { state: "expired" }, codex: { state: "busy" } },
+      agents: { claude: { ...available.agents.claude, state: "expired" }, codex: { state: "busy" } },
     });
     await panel();
     expect(agent("codex")).toBeNull();
@@ -234,7 +315,10 @@ describe("Settings → Agents", () => {
     });
     await panel();
     agent("codex").click();
-    expect(find('[role="dialog"]').textContent).toContain("personal sign-in");
+    const dialog = find('[role="dialog"]');
+    expect(dialog.textContent).toContain("Revoke Pragma’s permission");
+    expect(dialog.textContent).toContain("personal sign-in");
+    expect(dialog.textContent).toContain("review pending edits");
     expect(setup).not.toHaveBeenCalled();
     setup.mockResolvedValueOnce({ phase: "failed", message: "Wait for the active turn." });
     proceed().click();

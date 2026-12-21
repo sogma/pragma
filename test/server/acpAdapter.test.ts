@@ -11,7 +11,7 @@ function fixture(
   mode: string,
   remember?: (id: string) => Promise<void>,
   agent: AcpAgent = "claude-code",
-  options: Pick<AcpLaunch, "bindFd" | "codexAccount"> = {},
+  options: Pick<AcpLaunch, "bindFd" | "account"> = {},
 ) {
   const cwd = tempDir("pragma-acp-");
   const sessionCwd = join(cwd, "isolated");
@@ -57,7 +57,7 @@ function accountFixture(mode: string, agent: "claude-subscription" | "codex", ma
       sessions.push(id);
     },
     agent,
-    agent === "codex" ? { codexAccount: { id: "a".repeat(64), matches } } : {},
+    { account: { id: "a".repeat(64), matches } },
   );
   return { ...test, sessions };
 }
@@ -206,6 +206,23 @@ describe("Claude ACP over stdio", () => {
     ]);
     expect(backend.working().stat("Replay.md")).toBeUndefined();
     expect(backend.kept().stat("First.md")).toBeUndefined();
+  });
+
+  it.each([1, 2])("withholds the prompt if the Claude account changes during session %i", async (change) => {
+    let checks = 0;
+    const { send, events, chunks, sessions } = accountFixture(
+      "normal",
+      "claude-subscription",
+      async () => ++checks !== change,
+    );
+    if (change === 2) expect(await send()).toEqual(completed);
+    expect(await send("Blocked")).toMatchObject({
+      status: "failed",
+      reason: expect.stringContaining("account changed"),
+    });
+    expect(events().slice(-2)).toEqual([change === 1 ? "session/new" : "session/load", "auth/status"]);
+    expect(chunks).toEqual(change === 1 ? [] : ["First"]);
+    expect(sessions).toEqual(change === 1 ? [] : [completed.sessionId]);
   });
 
   it("withholds the prompt if the new session cannot be recorded", async () => {

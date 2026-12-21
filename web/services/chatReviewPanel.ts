@@ -177,7 +177,7 @@ export function createChatReviewPanel({
     const discard = el("button", "btn", "Discard");
     const notice = el("div");
     keep.type = discard.type = "button";
-    bar.append(el("span", "caption", "Entire thread"), discard, keep);
+    bar.append(el("span", "caption", "All staged edits"), discard, keep);
     body.append(notice, bar);
     let busy = false;
     const working = () => list.get().working?.chat === id || !!turns?.busy(id);
@@ -196,7 +196,7 @@ export function createChatReviewPanel({
         if (
           action === "discard" &&
           !(await dialog.confirm({
-            title: "Discard all changes in this thread?",
+            title: "Discard all staged changes in this thread?",
             message:
               "This removes all pending changes from the sandbox. You can recover your own edits in this thread.",
             confirmLabel: "Discard",

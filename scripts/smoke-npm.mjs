@@ -83,6 +83,28 @@ try {
   const printed = pragma(["--version"]);
   check(printed === version, `pragma --version printed "${printed}", not ${version}.`);
 
+  // Use Node as each native CLI so the installed adapters prove they
+  // honor the selected executable without consulting a real account.
+  for (const [agent, mode] of [
+    ["claude", "--cli"],
+    ["codex", "cli"],
+  ]) {
+    const adapter = path.join(installed, "dist", "agents", `${agent}.mjs`);
+    const result = execFileSync(process.execPath, [adapter, mode, "-p", "process.version"], {
+      encoding: "utf8",
+      cwd: scratch,
+      env: {
+        HOME: scratch,
+        USERPROFILE: scratch,
+        SystemRoot: process.env.SystemRoot,
+        CLAUDE_CODE_EXECUTABLE: process.execPath,
+        PRAGMA_CLAUDE_SDK: "data:text/javascript,export {}",
+        CODEX_PATH: process.execPath,
+      },
+    });
+    check(result.trim() === process.version, `The packaged ${agent} adapter failed to launch its CLI.`);
+  }
+
   pragma(["init", space]);
   check(
     existsSync(path.join(space, "README.md")) && existsSync(path.join(space, "projects")),

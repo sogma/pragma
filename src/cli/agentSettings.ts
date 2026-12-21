@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { credentialStore, credentialStoreDescription } from "../config/credentials.ts";
 import { findSpaceId, loadGlobalConfig } from "../config/loadConfig.ts";
 import type { AgentSetupResult, AgentStatus, SetupAgent } from "../protocol/agentSetup.ts";
 import type { AgentSetupFactory } from "../server/routes/agents.ts";
 import type { AcpHost, ClaudeCodeHost } from "../server/routes/shared.ts";
 import { rootIdentity } from "../server/workArea/sandboxBackend.ts";
 import { AgentTurnBusyError, enableAgentSandbox, usesAgentSandbox } from "../server/workArea/sandboxStore.ts";
+import { WorkAreaError } from "../server/workArea/spaceFS.ts";
 import { check } from "../server/workArea/spaceSnapshot.ts";
 import { managedAgent } from "./managedAgent.ts";
 
@@ -36,14 +36,13 @@ export function localAgents(flags?: { claudeCode?: ClaudeCodeHost; codex?: AcpHo
     }
     let closed = false;
     const current = () => !closed && findSpaceId(loadGlobalConfig(), root) === space && rootIdentity(root) === original;
-    const store = credentialStore(space);
     const agents = {
-      claude: managedAgent("claude", root, space, store, current),
-      codex: managedAgent("codex", root, space, store, current),
+      claude: managedAgent("claude", root, space, current),
+      codex: managedAgent("codex", root, space, current),
     };
     let attempt: Attempt | undefined;
 
-    async function status(name: SetupAgent): Promise<AgentStatus> {
+    function status(name: SetupAgent): AgentStatus {
       if (fixed)
         return {
           state: "managed",
@@ -54,8 +53,8 @@ export function localAgents(flags?: { claudeCode?: ClaudeCodeHost; codex?: AcpHo
     }
 
     if (sandbox && !fixed) {
-      void status("claude");
-      void status("codex");
+      status("claude");
+      status("codex");
     }
 
     const activate = () => {
@@ -65,10 +64,11 @@ export function localAgents(flags?: { claudeCode?: ClaudeCodeHost; codex?: AcpHo
       changed();
     };
 
-    async function connect(job: Attempt) {
+    async function connect(job: Attempt, approval: string) {
       const { agent, stop } = job;
       try {
         await agents[agent].connect(
+          approval,
           stop.signal,
           (result) => {
             if (!stop.signal.aborted) job.result = result;
@@ -78,14 +78,16 @@ export function localAgents(flags?: { claudeCode?: ClaudeCodeHost; codex?: AcpHo
         job.result = { phase: "done" };
       } catch (error) {
         const message = stop.signal.aborted
-          ? "Sign-in cancelled."
-          : error instanceof AgentTurnBusyError
-            ? "The login is busy in another window."
-            : job.result.phase === "installing"
-              ? "Check the local installation, npm connection and credential store, then try again."
-              : job.result.phase === "checking"
-                ? "Couldn’t verify or save this account. Check your subscription and try again."
-                : "Sign-in failed or expired. Check the CLI and Bubblewrap installation and try again.";
+          ? "Connection cancelled."
+          : error instanceof WorkAreaError && error.code === "conflict"
+            ? "The agent or space changed. Check again before connecting."
+            : error instanceof AgentTurnBusyError
+              ? "This agent is busy in another window."
+              : job.result.phase === "installing"
+                ? "Could not prepare the agent. Check the installation and connection, then try again."
+                : job.result.phase === "checking"
+                  ? "Couldn’t verify your subscription. Check the account in the native app and try again."
+                  : "Sign-in failed or expired. Check the agent and try again.";
         job.result = { phase: "failed", message };
       }
     }
@@ -98,8 +100,7 @@ export function localAgents(flags?: { claudeCode?: ClaudeCodeHost; codex?: AcpHo
       }),
       async settings() {
         check(current(), "conflict", "The space changed. Reopen Settings.");
-        const [claude, codex] = await Promise.all([status("claude"), status("codex")]);
-        return { space, sandbox, store: credentialStoreDescription(), agents: { claude, codex } };
+        return { space, sandbox, agents: { claude: status("claude"), codex: status("codex") } };
       },
       async run(action) {
         check(!fixed && action.space === space && current(), "conflict", "Reopen Settings in the current space.");
@@ -130,7 +131,7 @@ export function localAgents(flags?: { claudeCode?: ClaudeCodeHost; codex?: AcpHo
           finished: Promise.resolve(),
         };
         attempt = job;
-        job.finished = connect(job);
+        job.finished = connect(job, action.approval);
         return { ...job.result, id: job.id };
       },
       close() {

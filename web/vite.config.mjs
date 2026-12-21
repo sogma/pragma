@@ -1,6 +1,7 @@
 import { readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { defineConfig } from "vite";
+import { buildAgents } from "../scripts/build-agents.mjs";
 import { writeThirdPartyNotices } from "../scripts/third-party-notices.ts";
 
 // Records when a build started and every file it read, for the freshness
@@ -55,9 +56,11 @@ function thirdPartyNotices() {
     configResolved(config) {
       root = config.root;
     },
-    writeBundle(options) {
+    async writeBundle(options) {
       const outFile = path.join(options.dir ?? path.dirname(options.file ?? ""), "third-party-notices.txt");
-      writeThirdPartyNotices(path.dirname(root), [...this.getModuleIds(), ...workerModuleIds], outFile);
+      const appRoot = path.dirname(root);
+      const agents = await buildAgents(appRoot);
+      writeThirdPartyNotices(appRoot, [...this.getModuleIds(), ...workerModuleIds, ...agents], outFile);
     },
   };
 }

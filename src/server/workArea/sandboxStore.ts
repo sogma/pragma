@@ -180,14 +180,6 @@ function checkAgentLocations(sources: readonly string[], roots: readonly string[
   }
 }
 
-export function assertAgentStorage(space: string, lock: string, roots: readonly string[]) {
-  storage(() => {
-    checkAgentLocations([directory(globalConfigDir())], roots);
-    directory(globalSpaceStorageDir(space));
-    regular(lock);
-  });
-}
-
 const sandboxMarker = (space: string) => path.join(globalSpaceStorageDir(space), "agentSandbox.json");
 
 export function usesAgentSandbox(space: string): boolean {
@@ -198,18 +190,33 @@ export function enableAgentSandbox(space: string): void {
   storage(() => writeHostStateFile(sandboxMarker(space), { sandbox: "default" }, { mode: 0o600 }));
 }
 
-export function agentLoginLock(space: string, backing: "plain" | "encrypted", agent: "claude" | "codex") {
-  return path.join(globalSpaceStorageDir(space), `.${backing}-${agent}.lock`);
+function agentLock(space: string, agent: "claude" | "codex") {
+  return path.join(normalizedHost(globalSpaceStorageDir(space)), `.${agent}.lock`);
 }
 
-// Sign-in and token renewal can outlive a space switch. A different
-// host must not forget the space halfway through saving either login.
-async function checkLogins(space: string) {
-  for (const backing of ["plain", "encrypted"] as const) {
-    for (const agent of ["claude", "codex"] as const) {
-      const lock = agentLoginLock(space, backing, agent);
-      if (storage(() => regular(lock))) await lockTurn(lock, async () => {});
+export function agentFiles(space: string, agent: "claude" | "codex", roots: readonly string[], prepare = false) {
+  return storage(() => {
+    const host = normalizedHost(globalSpaceStorageDir(space));
+    checkAgentLocations([directory(normalizedHost(globalConfigDir()))], roots);
+    const lock = agentLock(space, agent);
+    const trust = path.join(host, `${agent}-trust.json`);
+    const cwd = path.join(host, `${agent}-work`);
+    if (prepare || lstatSync(host, { throwIfNoEntry: false })) {
+      directory(host, prepare);
+      regular(lock);
+      regular(trust);
+      if (prepare) directory(cwd, true);
     }
+    return { lock, trust, cwd };
+  });
+}
+
+// The native login belongs to the CLI. The space owns the approval and
+// must stay registered until setup or a running turn releases it.
+async function checkAgents(space: string) {
+  for (const agent of ["claude", "codex"] as const) {
+    const lock = agentLock(space, agent);
+    if (storage(() => regular(lock))) await lockTurn(lock, async () => {});
   }
 }
 
@@ -309,7 +316,7 @@ export function withSandboxRecords<T>(
       }
       return log;
     });
-    if (removing === true) await checkLogins(spaceId);
+    if (removing === true) await checkAgents(spaceId);
     if (removing)
       await checkTurns(path.join(host, "sandboxes"), "remove", removing === true ? undefined : removing.chat);
     return consume(records);

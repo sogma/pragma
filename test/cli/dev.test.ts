@@ -104,7 +104,9 @@ describe("pragma dev", () => {
     expect(setup.hosts()).toStrictEqual({ editorSandbox: true, claudeCode: undefined, codex });
     const settings = await setup.settings();
     expect(settings.agents).toMatchObject({ claude: { state: "managed" }, codex: { state: "managed" } });
-    await expect(setup.run({ space: settings.space, action: "connect", agent: "claude" })).rejects.toMatchObject({
+    await expect(
+      setup.run({ space: settings.space, action: "connect", agent: "claude", approval: crypto.randomUUID() }),
+    ).rejects.toMatchObject({
       code: "conflict",
     });
   });

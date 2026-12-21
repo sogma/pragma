@@ -24,6 +24,8 @@ const out = path.join(root, "dist", "npm");
 // Flow conformance vectors the spec links, which the app never reads, and the
 // readme and the licence files.
 const SHIPPED = [
+  "dist/agents/claude.mjs",
+  "dist/agents/codex.mjs",
   "dist/web",
   "templates/space",
   "templates/builtin",

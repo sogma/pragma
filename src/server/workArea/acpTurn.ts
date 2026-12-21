@@ -16,12 +16,16 @@ export type AcpTurnInput = Pick<ChatRequestBody, "chat" | "scope" | "message" | 
 
 // Scope the private binding to one chat so the log doesn't contain
 // an account identifier shared across threads.
-function codexBinding(id: string, spaceId: string, sandboxId: string, chat: string) {
-  check(typeof id === "string" && /^[0-9a-f]{64}$/.test(id), "denied", "Cannot identify the Codex account.");
+function accountBinding(agent: AcpAgent, id: string, spaceId: string, sandboxId: string, chat: string) {
+  check(
+    agent !== "claude-code" && typeof id === "string" && /^[0-9a-f]{64}$/.test(id),
+    "denied",
+    "Cannot identify the agent account.",
+  );
   const key = createHash("sha256")
     .update(JSON.stringify([id, spaceId, sandboxId, chat]))
     .digest("hex");
-  return `codex-account:${key}`;
+  return `${agent}-account:${key}`;
 }
 
 /** The host owns the launch and binds a session before sending the first
@@ -54,8 +58,8 @@ export async function runAcpTurn(
     // Resolve the Codex identity before recording the message. Other
     // launchers can wait until the thread has accepted the turn.
     const prepared = agent === "codex" && typeof launch === "function" ? await launch() : launch;
-    const account = typeof prepared === "function" ? undefined : prepared.codexAccount;
-    const binding = account ? codexBinding(account.id, spaceId, sandboxId, chat) : agent;
+    const account = typeof prepared === "function" ? undefined : prepared.account;
+    const binding = account ? accountBinding(agent, account.id, spaceId, sandboxId, chat) : agent;
     signal.throwIfAborted();
     let activity: AcpActivity | undefined;
     try {
@@ -69,7 +73,7 @@ export async function runAcpTurn(
             signal.throwIfAborted();
             const ready = typeof prepared === "function" ? await prepared() : prepared;
             signal.throwIfAborted();
-            check(!ready.codexAccount || agent === "codex", "denied", "Unexpected Codex account.");
+            check(ready.account === account, "denied", "Unexpected agent account.");
             const adapter = createAcpAdapter(agent, { ...ready, scope: log.scope, activity }, async (sessionId) => {
               await withSandboxRecords(spaceId, async () => {
                 check(!(await session(binding)), "conflict", "This thread already has a session.");

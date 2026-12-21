@@ -126,6 +126,7 @@ function setup(mode: ChatMode = "suggesting", overrides: Partial<ChatDeps> = {})
         <textarea id="chat-input" placeholder="Ask anything"></textarea>
         <div class="chat-composer-toolbar">
           <button id="chat-model-button" type="button"></button>
+          <button id="chat-mode-button" type="button"></button>
           <button id="chat-send" type="submit" disabled></button>
         </div>
       </form>
@@ -361,6 +362,24 @@ describe("a thread's agent", () => {
     expect(postAgentChat).not.toHaveBeenCalled();
   });
 
+  it("keeps agent settings reachable when a bound thread loses its connection", async () => {
+    const chatAgents = availableAgents("codex");
+    const openAgentSettings = vi.fn();
+    const deps = setup("viewing", { chatAgents, agentSetup: new Emitter(true), openAgentSettings });
+    const manage = () => document.querySelector<HTMLButtonElement>(".chat-agent-settings");
+    pickAgent(deps, "Codex");
+    expect(manage()).toBeNull();
+    await sendTurn();
+    expect(agentButton().disabled).toBe(true);
+    manage()?.click();
+    expect(openAgentSettings).toHaveBeenCalledOnce();
+    chatAgents.set([]);
+    expect(manage()?.closest(".chat-agent-unavailable")).toBeTruthy();
+    manage()?.click();
+    expect(openAgentSettings).toHaveBeenCalledTimes(2);
+    expect(postAgentChat).toHaveBeenCalledOnce();
+  });
+
   it.each(["Built-in", "Claude Code", "Codex", "typing"])(
     "ignores a late load of the last Claude thread after %s",
     async (action) => {
@@ -408,6 +427,9 @@ describe("a thread's agent", () => {
       const pick = vi.spyOn(deps.chatPick, "request");
       pickAgent(deps);
       expect(modelButton().hidden).toBe(true);
+      const modeButton = document.querySelector("#chat-mode-button");
+      expect(modeButton?.getAttribute("aria-labelledby")).toBe("chat-mode-scope chat-mode-name");
+      expect(input().ariaLabel).toBe("Message Claude Code");
       expect(agentButton().getAttribute("aria-label")).toBe("Thread agent: Claude Code");
       vi.mocked(postAgentChat).mockResolvedValueOnce({ reply: "Done", suggestionId: "ignored" });
       await sendTurn();
@@ -422,6 +444,8 @@ describe("a thread's agent", () => {
       expect(waitChatNamed).not.toHaveBeenCalled();
       newChatButton().click();
       expect(modelButton().hidden).toBe(false);
+      expect(modeButton?.hasAttribute("aria-labelledby")).toBe(false);
+      expect(input().ariaLabel).toBe("Message the copilot");
       expect(agentButton().getAttribute("aria-label")).toBe("Thread agent: Built-in");
     },
   );

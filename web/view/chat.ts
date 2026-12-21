@@ -314,12 +314,17 @@ export function wireChat(deps: ChatDeps): Chat {
   unseen.append(el("span", "", "The copilot can't see this library."), propertiesButton);
   form.before(unseen);
   const model = must<HTMLButtonElement>("#chat-model-button", form);
+  const modeButton = must<HTMLButtonElement>("#chat-mode-button", form);
   const agent = createPickerButton("flat-button chat-agent-button");
   const hint = el("span", "caption");
   const choice = el("div", "chat-agent-bar");
   choice.append(agent, hint);
   form.prepend(choice);
   const unavailable = el("div", "chat-unseen chat-agent-unavailable");
+  const reason = el("span");
+  unavailable.append(reason);
+  const manage = iconButton("chat-agent-settings", "Manage agents");
+  manage.addEventListener("click", () => deps.openAgentSettings?.());
   form.before(unavailable);
   function offeredAgents(thread: Thread) {
     const offered = deps.chatAgents?.get();
@@ -371,8 +376,14 @@ export function wireChat(deps: ChatDeps): Chat {
     const selected = showing.agent && CHAT_AGENTS[showing.agent];
     choice.hidden = !enabled;
     model.hidden = !!selected;
-    if (showing.agent) form.dataset.chatAgent = showing.agent;
-    else delete form.dataset.chatAgent;
+    if (showing.agent) {
+      form.dataset.chatAgent = showing.agent;
+      modeButton.setAttribute("aria-labelledby", "chat-mode-scope chat-mode-name");
+    } else {
+      delete form.dataset.chatAgent;
+      modeButton.removeAttribute("aria-labelledby");
+    }
+    input.setAttribute("aria-label", selected ? `Message ${selected.name}` : "Message the copilot");
     const label = selected?.name ?? "Built-in";
     setPickerName(agent, label);
     agent.setAttribute("aria-label", `Thread agent: ${label}`);
@@ -381,8 +392,13 @@ export function wireChat(deps: ChatDeps): Chat {
     unavailable.hidden = !selected || enabled || waiting?.thread === showing;
     if (selected && !unavailable.hidden) {
       const where = isLibraryPath(showing.scope) ? "in a library" : "on this host";
-      unavailable.textContent = `${selected.name} (${selected.billing}) is unavailable ${where}. Start a new thread to choose another agent.`;
+      reason.textContent = `${selected.name} (${selected.billing}) is unavailable ${where}. Start a new thread to choose another agent.`;
     }
+    // A bound thread can't open the picker that leads to agent settings.
+    const bar = unavailable.hidden ? choice : unavailable;
+    if (selected && deps.agentSetup?.get() && deps.openAgentSettings && agent.disabled) {
+      if (manage.parentElement !== bar) bar.append(manage);
+    } else manage.remove();
     unseen.hidden = row === undefined;
     form.hidden = row !== undefined || !unavailable.hidden;
     if (form.hidden) suggestion.dismiss();

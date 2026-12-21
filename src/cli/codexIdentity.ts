@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import type { Readable, Writable } from "node:stream";
 import { z } from "zod";
 import { pragmaVersion } from "../server/version.ts";
+import type { AcpLaunch } from "../server/workArea/acpAdapter.ts";
 import { WorkAreaError } from "../server/workArea/spaceFS.ts";
 
 const id = z.string().regex(/^[^\s\p{Cc}\p{Cs}]+$/u);
@@ -54,17 +55,20 @@ async function identify(input: Writable, output: Readable) {
   }
 }
 
-export async function codexIdentity(
-  executable: string,
-  args: string[],
-  fd: number,
-  signal: AbortSignal,
-): Promise<string> {
+export function codexIdentity(executable: string, args: string[], fd: number, signal: AbortSignal) {
+  return readCodexIdentity({ executable, env: {}, args: [...args, "/bin/codex"], bindFd: fd }, signal);
+}
+
+type Command = Pick<AcpLaunch, "executable" | "env"> & Partial<Pick<AcpLaunch, "cwd" | "args" | "bindFd">>;
+
+export async function readCodexIdentity(command: Command, signal: AbortSignal): Promise<string> {
   signal.throwIfAborted();
   try {
-    const child = spawn(executable, [...args, "/bin/codex", "app-server"], {
-      env: {},
-      stdio: ["pipe", "pipe", "ignore", fd],
+    const child = spawn(command.executable, [...(command.args ?? []), "app-server"], {
+      env: command.env,
+      cwd: command.cwd,
+      windowsHide: true,
+      stdio: ["pipe", "pipe", "ignore", ...(command.bindFd === undefined ? [] : [command.bindFd])],
       timeout: 8000,
       killSignal: "SIGKILL",
       signal,

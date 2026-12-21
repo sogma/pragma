@@ -201,6 +201,11 @@
   gap: 4px;
 }
 
+.chat-agent-bar .caption {
+  text-align: end;
+  text-wrap: balance;
+}
+
 .chat-turn-status {
   flex: none;
   display: flex;
@@ -216,6 +221,8 @@
 }
 
 .chat-agent-button {
+  flex: none;
+  max-width: 50%;
   gap: 4px;
   padding: 3px 5px;
   margin-inline-start: -4px;
@@ -227,6 +234,22 @@
 }
 
 .chat-agent-button:disabled .picker-chevron {
+  display: none;
+}
+
+.chat-agent-settings {
+  flex: none;
+}
+
+.chat-agent-settings::before {
+  content: "";
+  width: 16px;
+  height: 16px;
+  background: currentColor;
+  mask: var(--icon-settings) center / contain no-repeat;
+}
+
+#chat-form:not([data-chat-agent]) #chat-mode-scope {
   display: none;
 }
 

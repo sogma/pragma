@@ -1,21 +1,21 @@
-import type { CredentialStoreDescription } from "./api.ts";
-
 export type SetupAgent = "claude" | "codex";
 
 export interface AgentStatus {
   state: "available" | "connected" | "missing" | "managed" | "busy" | "expired";
   detail?: string;
+  executable?: string;
+  approval?: string;
 }
 
 export interface AgentSettings {
-  store?: CredentialStoreDescription;
   space: string;
   sandbox: boolean;
   agents: Record<SetupAgent, AgentStatus>;
 }
 
 export type AgentAction = { space: string } & (
-  | { action: "connect" | "disconnect"; agent: SetupAgent }
+  | { action: "connect"; agent: SetupAgent; approval: string }
+  | { action: "disconnect"; agent: SetupAgent }
   | { action: "poll" | "cancel"; id: string }
 );
 

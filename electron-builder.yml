@@ -27,6 +27,7 @@ asarUnpack:
   - "**/node_modules/@img/**/*"
   - src/cli/acpBridge.mjs
   - src/cli/codex/**/*
+  - dist/agents/*.mjs
 # The npm package lists the same run-time files in scripts/pack-npm.mjs: a
 # file the app reads goes in both lists.
 files:
@@ -41,6 +42,7 @@ files:
   - docs/flow-nodes.md
   - bin/**/*
   - dist/web/**/*
+  - dist/agents/*.mjs
   - dist/electron/**/*
   - package.json
   # Pragma's licence travels with every copy, as the npm package's does;

@@ -80,10 +80,13 @@ describe("the showing thread's review", () => {
     reviews.update([{ ...summary, jobs: 1 }]);
     await vi.waitFor(() => expect(button("Keep")?.disabled).toBe(true));
     expect(panel.textContent).toContain("Image.png");
+    expect(panel.textContent).toContain("All staged edits");
     confirm.mockResolvedValueOnce(false);
     button("Discard")?.click();
     await vi.waitFor(() => expect(button("Discard")?.disabled).toBe(false));
-    expect(confirm).toHaveBeenCalledOnce();
+    expect(confirm).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "Discard all staged changes in this thread?" }),
+    );
     expect(fetch).toHaveBeenCalledOnce();
     fetch.mockResolvedValueOnce(new Response(null, { status: 204 }));
     button("Discard")?.click();
