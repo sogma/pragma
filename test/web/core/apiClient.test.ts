@@ -12,6 +12,7 @@ import {
   fetchTree,
   postAgentChat,
   postAgentSetup,
+  postCanvasImport,
   postChat,
   postChatStop,
   postCreateEntry,
@@ -63,6 +64,29 @@ describe("fetchFile", () => {
     expect(documentLockOf("shots.table.html")).toBeUndefined();
     expect(told).toHaveBeenCalledTimes(2);
     stop();
+  });
+});
+
+describe("postCanvasImport", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("sends only the extension from the desktop name and gives each import a different path", async () => {
+    const fetchMock = vi.fn().mockImplementation(async () => jsonResponse({}));
+    vi.stubGlobal("fetch", fetchMock);
+    const file = new File(["image"], "Private.client draft.JPEG", { type: "image/jpeg" });
+    await postCanvasImport("poster.canvas.html", file, "r1");
+    await postCanvasImport("poster.canvas.html", file, "r2");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const names = new Set<string>();
+    for (const [url, options] of fetchMock.mock.calls) {
+      const request = new Request(new URL(url, "http://localhost"), options);
+      expect(request.url).not.toContain("Private");
+      const name = new URL(request.url).searchParams.get("name") ?? "";
+      expect(name).toMatch(/^[a-f0-9]{32}\.JPEG$/);
+      names.add(name);
+      expect(await request.text()).toBe("image");
+    }
+    expect(names.size).toBe(2);
   });
 });
 

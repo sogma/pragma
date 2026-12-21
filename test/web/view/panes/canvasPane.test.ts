@@ -753,8 +753,8 @@ describe("an image replaced under an open canvas", () => {
 describe("adding an image", () => {
   const sunset = new File(["bytes"], "sunset.jpg", { type: "image/jpeg" });
   const imported = {
-    name: sunset.name,
-    src: "poster.canvas/sunset.jpg",
+    name: "6a8c30d5094948f1800dc780dc900ec1.jpg",
+    src: "poster.canvas/6a8c30d5094948f1800dc780dc900ec1.jpg",
     size: { width: 240, height: 160 },
     token: "import",
   };
@@ -774,7 +774,7 @@ describe("adding an image", () => {
     expect(deps.scheduleSave).not.toHaveBeenCalled();
     const html = deps.writeImport.mock.calls[0][1];
     expect(flatTags(withoutIds(html))).toContain(
-      'data-name="sunset" data-src="poster.canvas/sunset.jpg" data-width="240" data-height="160" data-replacement-fit="crop" style="left: 80px; top: 20px;',
+      `data-name="sunset" data-src="${imported.src}" data-width="240" data-height="160" data-replacement-fit="crop" style="left: 80px; top: 20px;`,
     );
     expect(stage()[1].querySelector("img")?.getAttribute("src")).toBe(stillFileUrl(imported.src, "s1"));
     pane.keyEdit("undo");

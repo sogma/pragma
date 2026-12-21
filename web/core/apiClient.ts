@@ -264,7 +264,8 @@ import { formatSelectedRange } from "../../src/protocol/selectedRange.ts";
 import { withSetupNeed } from "../../src/protocol/setupNeed.ts";
 import type { SizeEntry } from "../../src/protocol/sizePresets.ts";
 import type { TemplateEntry } from "../../src/protocol/templates.ts";
-import type { DocumentType, TableShape } from "../../src/protocol/types.ts";
+import { type DocumentType, splitDocumentName, type TableShape } from "../../src/protocol/types.ts";
+import { randomId } from "../lib/randomId.ts";
 import type { ChangeView } from "./changeView.ts";
 import { agentName } from "./chatAgents.ts";
 import { noteDocumentLock } from "./documentLocks.ts";
@@ -1518,7 +1519,9 @@ export async function fetchCanvasImages(path: string, srcs: readonly string[]): 
 
 // The bytes stay staged until the corresponding save supplies the layer.
 export async function postCanvasImport(path: string, file: File, baseRevision: string): Promise<CanvasImportResponse> {
-  const query = new URLSearchParams({ path, name: file.name, baseRevision });
+  // Keep the desktop name out of both the request URL and the stored image path.
+  const name = randomId() + splitDocumentName(file.name).extension;
+  const query = new URLSearchParams({ path, name, baseRevision });
   const response = await fetch(`/api/canvas/import?${query}`, { method: "POST", body: file });
   if (!response.ok) throw await readError(response, { fallback: `Couldn't import "${file.name}"` });
   return response.json() as Promise<CanvasImportResponse>;

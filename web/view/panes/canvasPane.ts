@@ -42,7 +42,7 @@ import type {
   TextAlign,
 } from "../../../src/protocol/canvasFile.ts";
 import { normalizeRotation, rotatedBox, rotatePoint, rotationOffset } from "../../../src/protocol/canvasTransform.ts";
-import { copyName, entryNameKey } from "../../../src/protocol/entryName.ts";
+import { copyName, entryNameKey, uploadedFileName } from "../../../src/protocol/entryName.ts";
 import { type LutRead, readLutFile } from "../../../src/protocol/lutFile.ts";
 import { basenameOf, dirnameOf, formatRootedPath, parseRootedPath } from "../../../src/protocol/rootedPath.ts";
 import type { SizePreset } from "../../../src/protocol/sizePresets.ts";
@@ -2530,7 +2530,7 @@ export function createCanvasPane(
           group.announce("The canvas changed. Drop the image again.");
           return;
         }
-        const imported = newImage(staged.name, staged.src, staged.size);
+        const imported = newImage(uploadedFileName(file.name), staged.src, staged.size);
         const change = prepareChange(insertAt(layers, at, imported), canvasSize(), { imported });
         if (!change) return;
         writingImport = load;

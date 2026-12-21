@@ -135,6 +135,13 @@ async function desktopDrop(page: Page, name: string, bytes?: Buffer): Promise<vo
   await page.locator(".editor-canvas .canvas-stage").drop({ files });
 }
 
+function importedSrc(html: string, index = 0): string {
+  const layer = parseCanvasFile(html)?.layers[index];
+  if (!layer || !("src" in layer)) throw new Error("No imported image");
+  expect(layer.src).toMatch(/^poster\.canvas\/[a-f0-9]{32}\.(png|jpg)$/);
+  return layer.src;
+}
+
 async function fromDisk(page: Page, file: string, points = POINTS): Promise<Rgb[]> {
   const disk = await page.context().newPage();
   try {
@@ -182,7 +189,6 @@ test("opens Show assets and follows a direct link to an image hidden from the tr
   const { root, folder, canvasPath } = await made(request);
   const assets = `${folder}/projects/poster.canvas`;
   const note = `${folder}/projects/Visit.md`;
-  await put(root, note, "# Visit\n\n[[poster.canvas/sun.png|View sun]]\n");
   await page.goto("/");
   await noteTabs(page);
   await inEditor(page, canvasPath);
@@ -193,13 +199,16 @@ test("opens Show assets and follows a direct link to an image hidden from the tr
   );
   await desktopDrop(page, "sun.png", await solid("#ff8000", 20, 40));
   await listed;
+  const src = importedSrc(await readFile(path.join(root, canvasPath), "utf8"));
+  const label = path.basename(src, ".png");
+  await put(root, note, `# Visit\n\n[[${src}|View sun]]\n`);
   await expect(page.locator(`#tree-nodes .node-label[data-path="${assets}"]`)).toHaveCount(0);
   await (await treeRow(page, canvasPath)).click({ button: "right" });
   await page.getByRole("menuitem", { name: "Show assets", exact: true }).click();
-  await expect(page.locator(".editor-gallery .gallery-tile-name", { hasText: "sun" })).toBeVisible();
+  await expect(page.locator(".editor-gallery .gallery-tile-name", { hasText: label })).toBeVisible();
   await (await treeRow(page, note)).click();
   await page.getByText("View sun", { exact: true }).first().click();
-  await expect(page.locator(".editor-tab.active .editor-tab-label")).toHaveText("sun");
+  await expect(page.locator(".editor-tab.active .editor-tab-label")).toHaveText(label);
 });
 
 test("cancels removal of a linked image, confirms it and restores the image from History", async ({
@@ -208,9 +217,7 @@ test("cancels removal of a linked image, confirms it and restores the image from
 }) => {
   const { root, folder, canvasPath } = await made(request);
   const note = `${folder}/projects/Visit.md`;
-  const image = path.join(root, folder, "projects/poster.canvas/sun.png");
   const bytes = await solid("#ff8000", 20, 40);
-  await put(root, note, "# Visit\n\n![](poster.canvas/sun.png)\n");
   await page.goto("/");
   await noteTabs(page);
   await inEditor(page, canvasPath);
@@ -219,6 +226,9 @@ test("cancels removal of a linked image, confirms it and restores the image from
   await expect(layers).toHaveCount(3);
   const text = fileText(root, canvasPath);
   const imported = await text();
+  const src = importedSrc(imported);
+  const image = path.join(root, folder, "projects", src);
+  await put(root, note, `# Visit\n\n![](${src})\n`);
   await page.keyboard.press("ControlOrMeta+z");
   const warning = page.locator(".dialog-panel", { hasText: "Remove linked images?" });
   await expect(warning).toContainText(note);
@@ -231,7 +241,7 @@ test("cancels removal of a linked image, confirms it and restores the image from
   await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
   await warning.getByRole("button", { name: "Remove images" }).click();
   await expect(layers).toHaveCount(2);
-  await expect.poll(text).not.toContain("poster.canvas/sun.png");
+  await expect.poll(text).not.toContain(src);
   await expect(readFile(image)).rejects.toMatchObject({ code: "ENOENT" });
 
   await page.locator(".editor-tab.active").click({ button: "right" });
@@ -258,7 +268,6 @@ test("owns a desktop drop on the starter poster through undo, redo, reopen and d
   const canvasPath = `${folder}/poster.canvas.html`;
   const poster = path.join(project, "poster.canvas.html");
   const companion = path.join(project, "poster.canvas");
-  const image = path.join(companion, "sunset.jpg");
   const original = await readFile(poster, "utf8");
   const readme = await readFile(path.join(project, "README.md"));
   const flow = await readFile(path.join(project, "retitle-poster.flow.html"));
@@ -277,14 +286,17 @@ test("owns a desktop drop on the starter poster through undo, redo, reopen and d
   await expect(box.locator(":scope > li")).toHaveCount(9);
   await expect(page.locator(".editor-canvas .canvas-stage")).toBeFocused();
   await unlink(source);
-  expect(JSON.parse(await readFile(path.join(companion, "_manifest.json"), "utf8"))).toMatchObject({
+  expect(JSON.parse(await readFile(path.join(companion, "_manifest.json"), "utf8"))).toEqual({
     owner: "poster.canvas.html",
   });
-  expect(await readFile(image)).toEqual(bytes);
   const written = await readFile(poster, "utf8");
+  const src = importedSrc(written);
+  expect(src.endsWith(".jpg")).toBe(true);
+  const image = path.join(project, src);
+  expect(await readFile(image)).toEqual(bytes);
   expect(parseCanvasFile(written)?.layers[0]).toMatchObject({
     id: expect.any(String),
-    src: "poster.canvas/sunset.jpg",
+    name: "sunset",
   });
 
   await page.keyboard.press("ControlOrMeta+z");
@@ -299,10 +311,22 @@ test("owns a desktop drop on the starter poster through undo, redo, reopen and d
   expectNear(await sample(await box.screenshot()), orange, "the editor after redo");
   await page.reload();
   expectNear(await inEditor(page, canvasPath, POINTS, 9), orange, "the reopened editor");
+  const rows = await controlsTab(page);
+  await rows.first().click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Rename…" }).click();
+  const field = page.locator("#inspector-controls .canvas-layer-rename");
+  await field.fill("Background");
+  await field.press("Enter");
+  await expect.poll(() => readFile(poster, "utf8")).toContain('data-name="Background"');
+  const renamed = await readFile(poster, "utf8");
+  expect(renamed).not.toContain("sunset");
+  expect(importedSrc(renamed)).toBe(src);
+  expect(await readFile(image)).toEqual(bytes);
   expectNear(await fromDisk(page, poster), orange, "the file from disk");
   expectNear(await asPng(request, canvasPath), orange, "the PNG");
   const download = await request.get(`/api/file/download?path=${encodeURIComponent(canvasPath)}`);
   const downloaded = testInfo.outputPath("poster.canvas.html");
+  expect(await download.text()).not.toContain("sunset");
   await writeFile(downloaded, await download.body());
   expectNear(await fromDisk(page, downloaded), orange, "the self-contained download");
   expect(await readFile(path.join(project, "README.md"))).toEqual(readme);
@@ -370,11 +394,11 @@ test("keeps same-named desktop drops separate and refreshes an owned image chang
   await expect(box.locator(":scope > li")).toHaveCount(3);
   await desktopDrop(page, "sky.png", blue);
   await expect(box.locator(":scope > li")).toHaveCount(4);
-  const newest = parseCanvasFile(await readFile(path.join(root, canvasPath), "utf8"))?.layers[0];
-  if (!newest || !("src" in newest)) throw new Error("No imported image");
-  expect(newest.src).not.toBe("poster.canvas/sky.png");
-  const copy = path.join(project, decodeURIComponent(newest.src));
-  expect(await readFile(path.join(project, "poster.canvas/sky.png"))).toEqual(red);
+  const written = await readFile(path.join(root, canvasPath), "utf8");
+  const copy = path.join(project, importedSrc(written));
+  const first = path.join(project, importedSrc(written, 1));
+  expect(copy).not.toBe(first);
+  expect(await readFile(first)).toEqual(red);
   expect(await readFile(copy)).toEqual(blue);
   expectNear(
     await asPng(request, canvasPath),
