@@ -459,9 +459,10 @@ test("resizes the groups while the right one previews a file", async ({ page }) 
   await page.goto("/");
   const groups = page.locator("#editor-groups > .editor-group");
   await (await treeRow(page, "README.md")).click();
-  // README's tab comes in once its file has loaded, and its arrival closes
-  // any open menu, so the folder's menu is opened after it.
-  await expect(page.locator(".editor-tab.active .editor-tab-label")).toHaveText("README");
+  // A restored tab shows as active before its file is read, and the file
+  // coming in closes any open menu, so the folder's menu waits for README's
+  // text: its tab's label shows too early.
+  await expect(groups.first().locator(".editor-cm")).toContainText("This is a Pragma space");
   await (await treeRow(page, "projects/getting-started")).click({ button: "right" });
   await page.locator(".context-menu button", { hasText: "Open to the side" }).click();
   await expect(groups).toHaveCount(2);
