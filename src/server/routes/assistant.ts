@@ -1,4 +1,5 @@
 import type { Context, Hono } from "hono";
+import { z } from "zod";
 import { loadGlobalConfig, saveGlobalConfig, suggestsNextPrompt } from "../../config/loadConfig.ts";
 import {
   besideParam,
@@ -88,6 +89,7 @@ import { type CallFacts, recordCall, spaceIdOf } from "../generationLog.ts";
 import { readLibraries } from "../libraries.ts";
 import { distillerOn } from "../readWebpage.ts";
 import { PathAccessError, resolveRootedPath, resolveWithinSpace } from "../rootedFiles.ts";
+import { stopAcpActivity } from "../workArea/acpProgress.ts";
 import { createAssistantTurn } from "../workArea/assistantTurn.ts";
 import { openChatSandbox, stageChatImage } from "../workArea/chatSandbox.ts";
 import { AgentTurnBusyError } from "../workArea/sandboxStore.ts";
@@ -313,25 +315,34 @@ async function loggedTurn(
   return response;
 }
 
-// A host launch accepts no model, attachment or editor context from the
-// built-in turn. A stale picker must not silently choose a different agent.
-async function acpTurn(
-  c: Context,
-  body: ChatRequestBody,
-  { spaceRoot, editorSandbox, claudeCode, codex }: RouteContext,
-) {
-  if (!isChatAgent(body.agent)) return c.text("Unknown agent.", 400);
-  const label = body.agent === "codex" ? "Codex" : "Claude Code";
+function checkAcpRequest(c: Context, action: string) {
   const url = new URL(c.req.url);
   const origin = c.req.header("origin");
   const site = c.req.header("sec-fetch-site");
   if ((origin !== undefined && origin !== url.origin) || site === "cross-site" || site === "same-site")
     return c.text("Cross-origin request blocked", 403);
   if (c.req.header("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json")
-    return c.text(`A ${label} turn requires JSON.`, 415);
+    return c.text(`${action} requires JSON.`, 415);
+  if (url.search) return c.text("Unexpected query parameters.", 400);
+}
+
+function acpHost({ claudeCode, codex }: RouteContext, agent: NonNullable<ChatRequestBody["agent"]>) {
+  const claudeAgent = claudeCode?.subscription ? "claude-subscription" : "claude-code";
+  return agent === "codex" ? codex : agent === claudeAgent ? claudeCode : undefined;
+}
+
+const stopRequest = z.strictObject({ chat: z.string().refine(isChatId), turn: z.uuidv4() });
+
+// A host launch accepts no model, attachment or editor context from the
+// built-in turn. A stale picker must not silently choose a different agent.
+async function acpTurn(c: Context, body: ChatRequestBody, routes: RouteContext) {
+  if (!isChatAgent(body.agent)) return c.text("Unknown agent.", 400);
+  const { spaceRoot, editorSandbox } = routes;
+  const label = body.agent === "codex" ? "Codex" : "Claude Code";
+  const rejected = checkAcpRequest(c, `A ${label} turn`);
+  if (rejected) return rejected;
   const { chat, scope, message, mode } = body;
   if (
-    url.search ||
     Object.keys(body).some((key) => !["agent", "chat", "scope", "message", "mode"].includes(key)) ||
     !mode ||
     !CHAT_MODES.includes(mode) ||
@@ -343,14 +354,16 @@ async function acpTurn(
     address(scope) !== scope
   )
     return c.text(`A ${label} turn takes a thread, a space folder, a mode and a text message.`, 400);
-  const claudeAgent = claudeCode?.subscription ? "claude-subscription" : "claude-code";
-  const host = body.agent === "codex" ? codex : body.agent === claudeAgent ? claudeCode : undefined;
+  const host = acpHost(routes, body.agent);
   if (!editorSandbox || !host?.available(spaceRoot, editorSandbox))
     return c.text(`${label} is unavailable in this space.`, 403);
   const events = await chatStore().read(editorSandbox.spaceId, chat);
   if (events?.length) requireChatAgent(events, editorSandbox.sandboxId, body.agent);
   try {
-    const result = await host.run(spaceRoot, editorSandbox, { chat, scope, message, mode }, c.req.raw.signal);
+    const controller = new AbortController();
+    const signal = AbortSignal.any([c.req.raw.signal, controller.signal]);
+    const input = { chat, scope, message, mode, stop: () => controller.abort() };
+    const result = await host.run(spaceRoot, editorSandbox, input, signal);
     return c.json<ChatResponse>(result);
   } catch (error) {
     // Other conflicts can follow a paid prompt. Only a rejected start
@@ -364,6 +377,21 @@ async function acpTurn(
 export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
   const { spaceRoot, contextSources, thumbnails, canvasPictures, editorSandbox } = routes;
   if (editorSandbox) mountChatReviewRoutes(app, spaceRoot, editorSandbox);
+  if (editorSandbox && (routes.claudeCode || routes.codex)) {
+    app.post("/api/chats/stop", async (c) => {
+      const rejected = checkAcpRequest(c, "Stopping a turn");
+      if (rejected) return rejected;
+      const parsed = stopRequest.safeParse(await c.req.json().catch(() => undefined));
+      if (!parsed.success) return c.text("Stop needs a thread and a turn ID.", 400);
+      const stopped = stopAcpActivity(
+        spaceRoot,
+        editorSandbox,
+        parsed.data,
+        (agent) => !!acpHost(routes, agent)?.available(spaceRoot, editorSandbox),
+      );
+      return stopped ? c.body(null, 204) : c.text("This turn can no longer be stopped.", 409);
+    });
+  }
   app.all("/api/chat", async (c) => {
     if (c.req.method !== "POST") return c.body(null, 405);
 

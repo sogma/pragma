@@ -46,6 +46,7 @@ import type {
   ChatReviewRequestBody,
   ChatReviewResponse,
   ChatSettings,
+  ChatStopRequestBody,
   ChatSuggestionRequestBody,
   ChatSuggestionResponse,
   ChatSummary,
@@ -2056,6 +2057,10 @@ export function postAgentChat(
     signal,
     fallback: `${agentName(agent)} failed`,
   });
+}
+
+export function postChatStop({ chat, turn }: ChatStopRequestBody): Promise<void> {
+  return requestVoid("/api/chats/stop", { method: "POST", body: { chat, turn }, fallback: "Could not stop the turn." });
 }
 
 export async function fetchChats(): Promise<ChatSummary[]> {

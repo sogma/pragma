@@ -175,6 +175,9 @@ export interface ChatTurnProgress {
   staged: number;
 }
 
+/** POST /api/chats/stop targets a single observation on this host. */
+export type ChatStopRequestBody = Pick<ChatTurnProgress, "chat" | "turn">;
+
 // GET /api/space/changes: each tree's version. Equal versions mean nothing
 // the tree lists changed in between. `library` answers only when one is
 // named. A tree read, the space's or a library's, sends its version in an

@@ -11,6 +11,7 @@ import {
   fetchTree,
   postAgentChat,
   postChat,
+  postChatStop,
   postCreateEntry,
   postDiscoverProviderModels,
   postResetSpaceGrants,
@@ -355,6 +356,20 @@ describe("postChat", () => {
       expect(JSON.parse(init.body)).toEqual({ ...turn("Read the draft"), mode: "viewing", agent });
     },
   );
+
+  it("sends only the observed IDs for Stop and leaves a stale request rejected", async () => {
+    const target = { chat, turn: crypto.randomUUID() };
+    const observation = { ...target, phase: "working", read: 2, staged: 1 };
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
+    await postChatStop(observation);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe("/api/chats/stop");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(init.body)).toEqual(target);
+    fetchMock.mockResolvedValueOnce(new Response("This turn can no longer be stopped.", { status: 409 }));
+    await expect(postChatStop(observation)).rejects.toMatchObject({ status: 409 });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
 
   it("sends a document's selection as its line:column range", async () => {
     fetchMock.mockResolvedValue(jsonResponse({ reply: "hi" }));

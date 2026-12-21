@@ -37,6 +37,7 @@ import {
   postChat,
   postChatAllow,
   postChatRecord,
+  postChatStop,
   postCloseChat,
   postDeleteChat,
   postRenameChat,
@@ -464,13 +465,18 @@ export function wireChat(deps: ChatDeps): Chat {
       }),
     );
   }
+  const status = el("div", "chat-turn-status");
   const progress = el("div", "caption chat-turn-progress");
   progress.setAttribute("role", "status");
-  progress.hidden = true;
-  form.before(progress);
+  status.append(progress);
+  status.hidden = progress.hidden = true;
+  form.before(status);
+  const stops = new Map<string, "pending" | "failed">();
+  let observerStop: { turn: string; button: HTMLButtonElement } | undefined;
   let previousTurns: ReadonlyMap<string, ChatTurnProgress> = new Map();
   deps.turns?.subscribe((turns) => {
-    for (const id of previousTurns.keys()) {
+    for (const [id, previous] of previousTurns) {
+      if (turns.get(id)?.turn !== previous.turn) stops.delete(previous.turn);
       if (turns.has(id) || waiting?.thread.chat === id) continue;
       const thread = opened.get(id);
       if (thread?.agent) void catchUp(thread);
@@ -482,6 +488,7 @@ export function wireChat(deps: ChatDeps): Chat {
   deps.chatAgents?.subscribe(() => {
     if (deps.contextMenu.isOpen(agent)) deps.contextMenu.close();
     syncComposer();
+    syncTyping();
   });
   onLibraryRows(syncComposer);
   void ensureLibraryPermissions();
@@ -868,17 +875,54 @@ export function wireChat(deps: ChatDeps): Chat {
     return showing.agent && deps.turns?.busy(showing.chat);
   }
 
+  function syncObserverStop(target: ChatTurnProgress | undefined) {
+    if (observerStop && observerStop.turn !== target?.turn) {
+      observerStop.button.remove();
+      observerStop = undefined;
+    }
+    if (!target) return;
+    const { chat, turn } = target;
+    const stopping = target.phase === "stopping" || stops.get(turn) === "pending";
+    if (!observerStop) {
+      // Bind the click to the rendered turn. A poll can replace it
+      // between a pointer press and the click reaching the panel.
+      const button = el("button", "btn", "Stop");
+      button.type = "button";
+      button.setAttribute("aria-label", `Stop ${agentName(showing.agent)}`);
+      button.addEventListener("click", async () => {
+        if (observerStop?.button !== button || button.disabled) return;
+        stops.set(turn, "pending");
+        syncTyping();
+        try {
+          await postChatStop({ chat, turn });
+        } catch {
+          if (deps.turns?.get(chat)?.turn !== turn) return;
+          stops.set(turn, "failed");
+          syncTyping();
+        }
+        deps.reviews?.refresh();
+      });
+      status.append(button);
+      observerStop = { turn, button };
+    }
+    observerStop.button.disabled = stopping;
+  }
+
   function syncTyping(): void {
     const stopped = waiting?.thread === showing && waiting.controller?.signal.aborted;
     const busy = !stopped && threadBusy();
     const turn = busy && deps.turns?.get(showing.chat);
-    const text = turn
-      ? describeTurn(turn, agentName(showing.agent))
+    const observed = turn && waiting?.thread !== showing && offeredAgents(showing) ? turn : undefined;
+    syncObserverStop(observed);
+    const stop = observed && stops.get(observed.turn);
+    let text = turn
+      ? describeTurn(stop === "pending" ? { ...turn, phase: "stopping" } : turn, agentName(showing.agent))
       : busy
         ? "This thread is busy in another window."
         : "";
+    if (stop === "failed" && observed?.phase !== "stopping") text += " · Could not stop the turn. Try again.";
     if (progress.textContent !== text) progress.textContent = text;
-    progress.hidden = !busy;
+    status.hidden = progress.hidden = !busy;
     typing.hidden = waiting?.thread !== showing || !!busy || !!stopped;
     syncSendButton();
   }

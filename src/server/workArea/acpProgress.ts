@@ -1,25 +1,55 @@
 import { randomUUID } from "node:crypto";
-import type { ChatTurnProgress } from "../../protocol/api.ts";
+import type { ChatStopRequestBody, ChatTurnProgress } from "../../protocol/api.ts";
+import type { AcpAgent } from "./acpAdapter.ts";
 import type { CommandResult } from "./agentHost.ts";
 import type { EditorSandbox } from "./editorSandbox.ts";
 
 type View = Pick<EditorSandbox, "spaceId" | "sandboxId">;
-const active = new Set<View & { root: string; progress: ChatTurnProgress }>();
+type Activity = View & {
+  root: string;
+  progress: ChatTurnProgress;
+  agent: AcpAgent;
+  stop?: () => void;
+};
+const active = new Set<Activity>();
 
-export function acpTurns(root: string, { spaceId, sandboxId }: View): ChatTurnProgress[] {
-  const turns: ChatTurnProgress[] = [];
+function* activities(root: string, { spaceId, sandboxId }: View) {
   for (const entry of active) {
-    if (entry.root === root && entry.spaceId === spaceId && entry.sandboxId === sandboxId)
-      turns.push({ ...entry.progress });
+    if (entry.root === root && entry.spaceId === spaceId && entry.sandboxId === sandboxId) yield entry;
   }
-  return turns;
+}
+
+export function acpTurns(root: string, view: View): ChatTurnProgress[] {
+  return Array.from(activities(root, view), ({ progress }) => ({ ...progress }));
+}
+
+export function stopAcpActivity(
+  root: string,
+  view: View,
+  { chat, turn }: ChatStopRequestBody,
+  available: (agent: AcpAgent) => boolean,
+) {
+  for (const { progress, agent, stop } of activities(root, view)) {
+    if (progress.chat !== chat || progress.turn !== turn) continue;
+    if (!stop || !available(agent)) return false;
+    if (progress.phase !== "stopping") stop();
+    return true;
+  }
+  return false;
 }
 
 export type AcpActivity = ReturnType<typeof startAcpActivity>;
 
-export function startAcpActivity(root: string, { spaceId, sandboxId }: View, chat: string, signal: AbortSignal) {
+export function startAcpActivity(
+  root: string,
+  { spaceId, sandboxId }: View,
+  chat: string,
+  signal: AbortSignal,
+  agent: AcpAgent,
+  stop?: () => void,
+) {
   const progress: ChatTurnProgress = { chat, turn: randomUUID(), phase: "starting", listed: 0, read: 0, staged: 0 };
-  const entry = { root, spaceId, sandboxId, progress };
+  const entry: Activity = { root, spaceId, sandboxId, progress, agent, stop };
   active.add(entry);
   const stopping = () => {
     progress.phase = "stopping";
@@ -46,6 +76,12 @@ export function startAcpActivity(root: string, { spaceId, sandboxId }: View, cha
         operations.add(result.receipt.operationId);
         progress.staged = operations.size;
       }
+    },
+    // The log still owns the thread while it saves the result. A late
+    // Stop cannot change that result or turn an answer into a failure.
+    settle() {
+      signal.removeEventListener("abort", stopping);
+      if (progress.phase !== "stopping") entry.stop = undefined;
     },
     finish() {
       signal.removeEventListener("abort", stopping);

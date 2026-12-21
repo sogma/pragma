@@ -89,7 +89,7 @@ describe.each(agents)("$agent editor routes", ({ capability, agent }) => {
     expect(launcher.run).toHaveBeenCalledWith(
       other,
       expect.objectContaining({ spaceId: chats.registeredSpaceId(other), sandboxId: "default" }),
-      input,
+      { ...input, stop: expect.any(Function) },
       expect.any(AbortSignal),
     );
   });
@@ -162,6 +162,7 @@ describe.each(agents)("$agent editor routes", ({ capability, agent }) => {
       { effort: "low" },
       { attached: [] },
       { launch: {} },
+      { stop: true },
       { sessionId: "spoof" },
       { sandboxId: "spoof" },
       { allowed: [""] },

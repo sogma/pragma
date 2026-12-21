@@ -1,4 +1,4 @@
-import { writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, assert, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { SpaceChangesResponse } from "../../src/protocol/api.ts";
@@ -6,7 +6,7 @@ import { chatStore } from "../../src/server/chatStore.ts";
 import { registeredSpaceId } from "../../src/server/chats.ts";
 import type { ClaudeCodeHost } from "../../src/server/routes/shared.ts";
 import { createSpaceApiRoutes, type SpaceApp } from "../../src/server/routes.ts";
-import { acpTurns, startAcpActivity } from "../../src/server/workArea/acpProgress.ts";
+import { acpTurns, startAcpActivity, stopAcpActivity } from "../../src/server/workArea/acpProgress.ts";
 import { runAcpTurn } from "../../src/server/workArea/acpTurn.ts";
 import { isolateConfig, tempDir, tempSpace } from "../support/isolation.ts";
 
@@ -20,10 +20,20 @@ async function changes(app: SpaceApp): Promise<SpaceChangesResponse> {
   return response.json();
 }
 
+async function stop(app: SpaceApp, body: unknown, query = "", headers: Record<string, string> = {}) {
+  const response = await app.request(`/api/chats/stop${query}`, {
+    method: "POST",
+    headers: { "content-type": "application/json", ...headers },
+    body: JSON.stringify(body),
+  });
+  return response.status;
+}
+
 function fixture(mode: string) {
   isolateConfig();
   const root = tempSpace();
   const cwd = tempDir();
+  const launching = Promise.withResolvers<AbortSignal>();
   const launch = Promise.withResolvers<void>();
   const controller = new AbortController();
   const available = vi.fn(() => true);
@@ -34,7 +44,9 @@ function fixture(mode: string) {
         root,
         host,
         async () => {
+          launching.resolve(signal);
           await launch.promise;
+          signal.throwIfAborted();
           return {
             executable: process.execPath,
             args: [join(import.meta.dirname, "../support/acpStandIn.ts"), mode, cwd],
@@ -78,7 +90,7 @@ function fixture(mode: string) {
     controller.abort();
     launch.resolve();
   });
-  return { root, cwd, turns, available, claudeCode, post, launch, controller, pauseCommit };
+  return { root, cwd, turns, available, claudeCode, post, launching, launch, controller, pauseCommit };
 }
 
 afterEach(() => {
@@ -117,6 +129,8 @@ describe("local Claude activity in space changes", () => {
     await vi.waitFor(async () => expect(await turns()).toEqual([working]), { timeout: 2500 });
     writeFileSync(join(cwd, "reply"), "");
     await terminal.promise;
+    const observer = createSpaceApiRoutes(root, undefined, { ...local, claudeCode });
+    expect(await stop(observer, { chat, turn: first.turn })).toBe(409);
     expect(await turns()).toEqual([{ ...working, phase: "replying" }]);
     release.resolve();
     expect(await (await pending).json()).toEqual({ reply: "Private prompt" });
@@ -135,6 +149,98 @@ describe("local Claude activity in space changes", () => {
     release.resolve();
     expect((await pending).status).toBe(409);
     expect(await turns()).toEqual([]);
+  });
+
+  it("stops startup from a second window and refuses a delayed stop against the next prompt", async () => {
+    const { root, cwd, claudeCode, post, launching, launch, controller, pauseCommit } = fixture("cancel");
+    const observer = createSpaceApiRoutes(root, undefined, { ...local, claudeCode });
+    const turns = async () => (await changes(observer)).turns;
+    const pending = post();
+    const signal = await launching.promise;
+    const first = (await turns())?.[0];
+    assert(first);
+    const target = { chat, turn: first.turn };
+    expect(await stop(observer, target)).toBe(204);
+    expect(signal.aborted).toBe(true);
+    expect(controller.signal.aborted).toBe(false);
+    expect(await turns()).toEqual([{ ...first, phase: "stopping" }]);
+    expect(await stop(observer, target)).toBe(204);
+    launch.resolve();
+    expect((await pending).status).toBe(409);
+    expect(existsSync(join(cwd, "events"))).toBe(false);
+    expect(await turns()).toEqual([]);
+    expect(await stop(observer, target)).toBe(409);
+
+    const { terminal, release } = pauseCommit();
+    const retry = post();
+    await vi.waitFor(async () => expect((await turns())?.[0]?.phase).toBe("replying"), { timeout: 2500 });
+    const second = (await turns())?.[0];
+    assert(second);
+    expect(second.turn).not.toBe(first.turn);
+    expect(await stop(observer, target)).toBe(409);
+    expect(await stop(observer, { chat: "b".repeat(32), turn: second.turn })).toBe(409);
+    expect(await turns()).toEqual([second]);
+    expect(await stop(observer, { chat, turn: second.turn })).toBe(204);
+    await terminal.promise;
+    expect(await stop(observer, { chat, turn: second.turn })).toBe(204);
+    expect(await turns()).toEqual([{ ...second, phase: "stopping" }]);
+    expect(
+      readFileSync(join(cwd, "events"), "utf8")
+        .split("\n")
+        .filter((m) => m === "session/cancel"),
+    ).toHaveLength(1);
+    release.resolve();
+    expect((await retry).status).toBe(409);
+    expect(await turns()).toEqual([]);
+    const events = await chatStore().read(registeredSpaceId(root), chat);
+    expect(events?.map((event) => event.type)).toEqual([
+      "created",
+      "asked",
+      "failed",
+      "asked",
+      "agentSession",
+      "failed",
+    ]);
+  });
+
+  it("requires a local JSON request naming the exact turn with its agent still available", async () => {
+    const { root, claudeCode, available, post, launching, launch } = fixture("cancel");
+    const app = createSpaceApiRoutes(root, undefined, { ...local, claudeCode });
+    const pending = post();
+    const signal = await launching.promise;
+    const active = (await changes(app)).turns?.[0];
+    assert(active);
+    const target = { chat, turn: active.turn };
+    for (const body of [
+      null,
+      { chat },
+      { ...target, chat: "bad" },
+      { chat, turn: "bad" },
+      { ...target, agent: "codex" },
+    ])
+      expect(await stop(app, body)).toBe(400);
+    expect(await stop(app, target, "?chat=other")).toBe(400);
+    expect(await stop(app, undefined)).toBe(400);
+    expect(await stop(app, target, "", { "content-type": "text/plain" })).toBe(415);
+    expect(await stop(app, target, "", { origin: "https://other.example" })).toBe(403);
+    for (const site of ["cross-site", "same-site"])
+      expect(await stop(app, target, "", { "sec-fetch-site": site })).toBe(403);
+    for (const restricted of [{ ownMachine: false }, { editorSandbox: false }]) {
+      const remote = createSpaceApiRoutes(root, undefined, { ...local, claudeCode, ...restricted });
+      expect(await stop(remote, target)).toBe(404);
+    }
+    const other = createSpaceApiRoutes(root, undefined, {
+      ...local,
+      claudeCode: { ...claudeCode, subscription: true },
+    });
+    expect(await stop(other, target)).toBe(409);
+    available.mockReturnValue(false);
+    expect(await stop(app, target)).toBe(409);
+    expect(signal.aborted).toBe(false);
+    available.mockReturnValue(true);
+    expect(await stop(app, target)).toBe(204);
+    launch.resolve();
+    expect((await pending).status).toBe(409);
   });
 
   it("clears failed initialization and issues a new ID on a retry", async () => {
@@ -157,7 +263,8 @@ describe("local Claude activity in space changes", () => {
 
   it("keeps snapshots independent across root, space, sandbox and repeated receipts", () => {
     const view = { spaceId: "space", sandboxId: "default" };
-    const activity = startAcpActivity("root", view, chat, new AbortController().signal);
+    const cancel = vi.fn();
+    const activity = startAcpActivity("root", view, chat, new AbortController().signal, "claude-code", cancel);
     try {
       const receipt = { operationId: "op", version: 1, paths: ["Draft.md"] };
       const captured = acpTurns("root", view);
@@ -167,6 +274,11 @@ describe("local Claude activity in space changes", () => {
       expect(acpTurns("other", view)).toEqual([]);
       expect(acpTurns("root", { ...view, spaceId: "other" })).toEqual([]);
       expect(acpTurns("root", { ...view, sandboxId: "other" })).toEqual([]);
+      const target = { chat, turn: captured[0].turn };
+      expect(stopAcpActivity("other", view, target, () => true)).toBe(false);
+      expect(stopAcpActivity("root", { ...view, spaceId: "other" }, target, () => true)).toBe(false);
+      expect(stopAcpActivity("root", { ...view, sandboxId: "other" }, target, () => true)).toBe(false);
+      expect(cancel).not.toHaveBeenCalled();
       expect(acpTurns("root", view)).toEqual([{ ...initial, phase: "working", staged: 1 }]);
     } finally {
       activity.finish();

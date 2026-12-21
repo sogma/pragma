@@ -18,6 +18,7 @@ import {
   postChatFile,
   postChatImage,
   postChatRecord,
+  postChatStop,
   postChatSuggestion,
   postCloseChat,
   postCreateEntry,
@@ -57,6 +58,7 @@ vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   postChat: vi.fn(async () => ({ reply: "Noted." })),
   postAgentChat: vi.fn(),
+  postChatStop: vi.fn(),
   postChatSuggestion: vi.fn(),
   postCreateEntry: vi.fn(),
   putFile: vi.fn(),
@@ -196,6 +198,7 @@ beforeEach(() => {
   menus = new Map();
   vi.mocked(postChat).mockClear();
   vi.mocked(postAgentChat).mockReset().mockResolvedValue({ reply: "Ready for review." });
+  vi.mocked(postChatStop).mockReset().mockResolvedValue(undefined);
   vi.mocked(postChatSuggestion).mockReset().mockResolvedValue(undefined);
   vi.mocked(postCreateEntry).mockReset();
   vi.mocked(putFile).mockReset();
@@ -230,6 +233,10 @@ function press(init: KeyboardEventInit): KeyboardEvent {
 const availableAgents = (...agents: ChatAgent[]) => new Emitter<readonly ChatAgent[]>(agents);
 const agentButton = () => document.querySelector(".chat-agent-button") as HTMLButtonElement;
 const turnProgress = () => document.querySelector(".chat-turn-progress") as HTMLElement;
+const observerStop = () =>
+  [...document.querySelectorAll<HTMLButtonElement>('#assistant-chat button[aria-label^="Stop "]:not(#chat-send)')].find(
+    (button) => !button.closest("[hidden]"),
+  );
 const working = (chat: string, turn = "first") => ({
   chat,
   turn,
@@ -459,10 +466,12 @@ describe("a thread's agent", () => {
     turns.beginPoll()([progress]);
     expect(turnProgress().textContent).toContain(`${name} is working`);
     expect(sendButton().getAttribute("aria-label")).toBe(`Stop ${name}`);
+    expect(observerStop()).toBeUndefined();
     sendButton().click();
     expect(turnProgress().hidden).toBe(true);
     await vi.waitFor(() => expect(input().disabled).toBe(false));
     expect(vi.mocked(postAgentChat).mock.calls[0][1].aborted).toBe(true);
+    expect(postChatStop).not.toHaveBeenCalled();
     expect(document.querySelector("#chat-messages")?.textContent).toContain(`${name} stopped.`);
     expect(sendButton().getAttribute("aria-label")).toBe("Send");
     turns.beginPoll()([{ ...progress, phase: "stopping" }]);
@@ -516,6 +525,7 @@ describe("reopening an agent thread", () => {
     expect(controls().every((button) => button.disabled)).toBe(true);
     expect(turnProgress().hidden).toBe(false);
     expect(turnProgress().textContent).toBe("This thread is busy in another window.");
+    expect(observerStop()).toBeUndefined();
     expect(transcript()).toEqual([question.text]);
     input().focus();
     type("My follow-up");
@@ -641,6 +651,104 @@ describe("reopening an agent thread", () => {
     if (held) expect(transcript()).toEqual(["Ready.", "From another host"]);
     else expect(document.querySelector("#chat-messages [role=alert]")?.textContent).toContain("Busy login");
     expect(postAgentChat).toHaveBeenCalledOnce();
+  });
+});
+
+describe("stopping an observed turn", () => {
+  async function observe(agent: ChatAgent = "codex") {
+    const turns = createChatTurns();
+    const chatAgents = availableAgents(agent);
+    const thread = { ...kept("a", "Scene"), agent };
+    const question = { kind: "asked" as const, text: "Edit the scene" };
+    vi.mocked(fetchChat).mockResolvedValueOnce({ chat: thread, entries: [question], agentBusy: true });
+    setup("viewing", { chatAgents, turns });
+    await chat.open(thread);
+    const progress = working(thread.id);
+    turns.beginPoll()([progress]);
+    return { turns, chatAgents, thread, question, progress };
+  }
+
+  it.each([
+    ["codex", "Codex"],
+    ["claude-subscription", "Claude Code"],
+  ] as const)("stops the observed %s turn once and keeps the draft until the final poll", async (agent, label) => {
+    const { turns, thread, question, progress } = await observe(agent);
+    const pending = Promise.withResolvers<void>();
+    vi.mocked(postChatStop).mockReturnValueOnce(pending.promise);
+    type("My draft");
+    expect(sendButton().getAttribute("aria-label")).toBe("Send");
+    expect(sendButton().disabled).toBe(true);
+    expect(observerStop()?.type).toBe("button");
+    expect(observerStop()?.getAttribute("aria-label")).toBe(`Stop ${label}`);
+    observerStop()?.click();
+    expect(postChatStop).toHaveBeenCalledWith({ chat: thread.id, turn: progress.turn });
+    turns.beginPoll()([progress]);
+    expect(observerStop()?.disabled).toBe(true);
+    observerStop()?.click();
+    pending.resolve();
+    await pending.promise;
+    turns.beginPoll()([{ ...progress, phase: "stopping" }]);
+    expect(observerStop()?.disabled).toBe(true);
+    expect(sendButton().disabled).toBe(true);
+    press({});
+    expect(input().value).toBe("My draft");
+    expect(postChatStop).toHaveBeenCalledOnce();
+    expect(fetchChat).toHaveBeenCalledOnce();
+    const message = "The agent turn was cancelled.";
+    vi.mocked(fetchChat).mockResolvedValueOnce({ chat: thread, entries: [question, { kind: "failed", message }] });
+    turns.beginPoll()([]);
+    await vi.waitFor(() => expect(document.querySelector("#chat-messages")?.textContent).toContain(message));
+    expect(observerStop()).toBeUndefined();
+    expect(sendButton().disabled).toBe(false);
+    expect(input().value).toBe("My draft");
+    expect(postAgentChat).not.toHaveBeenCalled();
+    expect(postChat).not.toHaveBeenCalled();
+  });
+
+  it("withdraws Stop when the thread's agent becomes unavailable", async () => {
+    const { chatAgents } = await observe("claude-code");
+    const stop = observerStop();
+    expect(stop?.disabled).toBe(false);
+    chatAgents.set([]);
+    expect(observerStop()).toBeUndefined();
+    stop?.click();
+    expect(postChatStop).not.toHaveBeenCalled();
+  });
+
+  it.each(["success", "failure"])(
+    "ignores stale Stop clicks and late %s when a newer turn takes over",
+    async (result) => {
+      const { turns, thread } = await observe();
+      const stale = observerStop();
+      expect(stale?.disabled).toBe(false);
+      turns.beginPoll()([working(thread.id, "second")]);
+      stale?.click();
+      expect(postChatStop).not.toHaveBeenCalled();
+      const pending = Promise.withResolvers<void>();
+      vi.mocked(postChatStop).mockReturnValueOnce(pending.promise);
+      observerStop()?.click();
+      expect(postChatStop).toHaveBeenCalledWith({ chat: thread.id, turn: "second" });
+      turns.beginPoll()([working(thread.id, "third")]);
+      if (result === "success") pending.resolve();
+      else pending.reject(new ApiError("Turn ended", 409));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(document.querySelector("#assistant-chat")?.textContent).not.toContain("Could not stop");
+      expect(observerStop()?.disabled).toBe(false);
+      observerStop()?.click();
+      expect(postChatStop).toHaveBeenLastCalledWith({ chat: thread.id, turn: "third" });
+    },
+  );
+
+  it("allows retry after a failed Stop while the observed turn remains active", async () => {
+    const { turns, progress } = await observe();
+    vi.mocked(postChatStop).mockRejectedValueOnce(new Error("offline"));
+    observerStop()?.click();
+    await vi.waitFor(() => expect(document.querySelector("#assistant-chat")?.textContent).toContain("Could not stop"));
+    turns.beginPoll()([progress]);
+    expect(observerStop()?.disabled).toBe(false);
+    observerStop()?.click();
+    expect(postChatStop).toHaveBeenCalledTimes(2);
+    expect(postAgentChat).not.toHaveBeenCalled();
   });
 });
 

@@ -10,6 +10,10 @@ import type { EditorSandbox } from "./editorSandbox.ts";
 import { withSandboxRecords } from "./sandboxStore.ts";
 import { check } from "./spaceSnapshot.ts";
 
+export type AcpTurnInput = Pick<ChatRequestBody, "chat" | "scope" | "message" | "mode"> & {
+  stop?: () => void;
+};
+
 // Scope the private binding to one chat so the log doesn't contain
 // an account identifier shared across threads.
 function codexBinding(id: string, spaceId: string, sandboxId: string, chat: string) {
@@ -27,7 +31,7 @@ export async function runAcpTurn(
   root: string,
   host: EditorSandbox,
   launch: AcpLaunch | (() => Promise<AcpLaunch>),
-  { chat, scope, message, mode }: Pick<ChatRequestBody, "chat" | "scope" | "message" | "mode">,
+  { chat, scope, message, mode, stop }: AcpTurnInput,
   signal: AbortSignal,
   agent: AcpAgent,
 ) {
@@ -59,34 +63,43 @@ export async function runAcpTurn(
         root,
         { chat, scope, message },
         async (log) => {
-          activity = startAcpActivity(root, host, chat, signal);
-          const active = await openChatSandbox(root, host, chat);
-          const ready = typeof prepared === "function" ? await prepared() : prepared;
-          check(!ready.codexAccount || agent === "codex", "denied", "Unexpected Codex account.");
-          const adapter = createAcpAdapter(agent, { ...ready, scope: log.scope, activity }, async (sessionId) => {
-            await withSandboxRecords(spaceId, async () => {
-              check(!(await session(binding)), "conflict", "This thread already has a session.");
-              await chatStore().append(spaceId, chat, [{ type: "agentSession", at: Date.now(), sessionId }]);
+          activity = startAcpActivity(root, host, chat, signal, agent, stop);
+          try {
+            const active = await openChatSandbox(root, host, chat);
+            signal.throwIfAborted();
+            const ready = typeof prepared === "function" ? await prepared() : prepared;
+            signal.throwIfAborted();
+            check(!ready.codexAccount || agent === "codex", "denied", "Unexpected Codex account.");
+            const adapter = createAcpAdapter(agent, { ...ready, scope: log.scope, activity }, async (sessionId) => {
+              await withSandboxRecords(spaceId, async () => {
+                check(!(await session(binding)), "conflict", "This thread already has a session.");
+                await chatStore().append(spaceId, chat, [{ type: "agentSession", at: Date.now(), sessionId }]);
+              });
             });
-          });
-          const runner = createAgentHost(active.backend, active.thread, adapter, await session(binding));
-          let reply = "";
-          const outcome = await runner.prompt({
-            turnId: randomUUID(),
-            prompt: message,
-            signal,
-            grants() {
-              const current = active.grants();
-              return current && mode === "viewing" ? { read: current.read } : current;
-            },
-            progress(text) {
-              if (text) activity?.replying();
-              reply += text;
-            },
-          });
-          check(outcome.status !== "cancelled", "closed", "The agent turn was cancelled.");
-          check(outcome.status === "completed", "conflict", outcome.reason ?? "The agent could not finish the turn.");
-          return { reply };
+            const runner = createAgentHost(active.backend, active.thread, adapter, await session(binding));
+            let reply = "";
+            const outcome = await runner.prompt({
+              turnId: randomUUID(),
+              prompt: message,
+              signal,
+              grants() {
+                const current = active.grants();
+                return current && mode === "viewing" ? { read: current.read } : current;
+              },
+              progress(text) {
+                if (text) activity?.replying();
+                reply += text;
+              },
+            });
+            check(outcome.status !== "cancelled", "closed", "The agent turn was cancelled.");
+            check(outcome.status === "completed", "conflict", outcome.reason ?? "The agent could not finish the turn.");
+            return { reply };
+          } catch (error) {
+            check(!signal.aborted, "closed", "The agent turn was cancelled.");
+            throw error;
+          } finally {
+            activity.settle();
+          }
         },
         { title: async () => undefined, sandboxId, agent: binding },
       );

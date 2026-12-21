@@ -80,6 +80,7 @@ async function checkPartialTurn(app: SpaceApp, id: string) {
   assert.equal(running.agentBusy, true);
   assert.equal(running.entries.at(-1)?.kind, "asked");
   assert(!running.entries.some((entry) => entry.kind === "asked" && entry.interrupted));
+  return turns[0];
 }
 
 export async function verifyHostExit(
@@ -204,29 +205,23 @@ export async function verifyInterruptedReview(
       }
       const paused = pauseWrite(launcher, second);
       const editor = mount(root, agent, paused.host);
-      const controller = new AbortController();
       prepare([first, second], false);
-      const pending = post(
-        editor,
-        "chat",
-        {
-          agent,
-          chat: id,
-          scope,
-          mode: "suggesting",
-          message: `Rename Mara in both notes in ${folder}.`,
-        },
-        AbortSignal.any([controller.signal, AbortSignal.timeout(45_000)]),
-      );
+      const pending = post(editor, "chat", {
+        agent,
+        chat: id,
+        scope,
+        mode: "suggesting",
+        message: `Rename Mara in both notes in ${folder}.`,
+      });
       const { write } = await paused.waitForWrite(pending);
       try {
-        await checkPartialTurn(observer, id);
+        const { chat, turn } = await checkPartialTurn(observer, id);
         const partial = await review();
         assert.deepEqual(partial.paths, [first]);
         await decide(partial, "keep", 409);
         await decide(partial, "discard", 409);
         if (revoke) await allow(false);
-        else controller.abort();
+        else assert.equal((await post(observer, "chats/stop", { chat, turn })).status, 204);
       } finally {
         paused.resume();
       }

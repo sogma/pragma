@@ -1,7 +1,7 @@
 // What every route family shares: the context a mount is built for, and
 // the error shapes.
 import type { Context } from "hono";
-import type { ChatRequestBody, ChatResponse, ErrorBody } from "../../protocol/api.ts";
+import type { ChatResponse, ErrorBody } from "../../protocol/api.ts";
 import { setupNeedOf } from "../../protocol/setupNeed.ts";
 import type { AgentEndpoint } from "../apiServer.ts";
 import type { CanvasPictureStore } from "../canvasPictureStore.ts";
@@ -12,6 +12,7 @@ import { PathAccessError } from "../rootedFiles.ts";
 import { SkillRequestError } from "../skills.ts";
 import type { ThumbnailStore } from "../thumbnailStore.ts";
 import type { WaveformStore } from "../waveformStore.ts";
+import type { AcpTurnInput } from "../workArea/acpTurn.ts";
 import type { EditorSandbox } from "../workArea/editorSandbox.ts";
 import { WorkAreaError } from "../workArea/spaceFS.ts";
 
@@ -25,12 +26,7 @@ export interface SpaceSwitcher {
 
 export interface AcpHost {
   available(root: string, host: EditorSandbox): boolean;
-  run(
-    root: string,
-    host: EditorSandbox,
-    input: Pick<ChatRequestBody, "chat" | "scope" | "message" | "mode">,
-    signal: AbortSignal,
-  ): Promise<ChatResponse>;
+  run(root: string, host: EditorSandbox, input: AcpTurnInput, signal: AbortSignal): Promise<ChatResponse>;
 }
 
 export interface ClaudeCodeHost extends AcpHost {

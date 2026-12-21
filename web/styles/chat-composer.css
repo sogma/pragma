@@ -201,9 +201,16 @@
   gap: 4px;
 }
 
-.chat-turn-progress {
+.chat-turn-status {
   flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   margin: 0 12px 6px;
+}
+
+.chat-turn-progress {
   font-variant-numeric: tabular-nums;
   text-wrap: balance;
 }
