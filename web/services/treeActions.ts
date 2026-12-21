@@ -6,7 +6,7 @@
 import type { CreateEntryResponse, LinkedFromResponse, MoveEntryResponse } from "../../src/protocol/api.ts";
 import { suggestedFields, THIS_FOLDER } from "../../src/protocol/class.ts";
 import { serializeClassFile } from "../../src/protocol/classHtml.ts";
-import { entryNameForTitle, illegalEntryNameReason } from "../../src/protocol/entryName.ts";
+import { entryNameForTitle, illegalEntryNameReason, isNamed } from "../../src/protocol/entryName.ts";
 import {
   basenameOf,
   dirnameOf,
@@ -585,7 +585,11 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
   ): Promise<TakenAnswer[] | undefined> {
     const trash = deps.moveToTrash.get();
     const isFile = (path: string) => nodes.find((node) => node.path === path)?.type === "file";
-    const replaceable = refused.every(({ move, taken }) => taken.type === "file" && isFile(move.from));
+    // A canvas can collide on its assets alone. Never remove an unrelated
+    // entry in order to free the name of its companion folder.
+    const replaceable = refused.every(
+      ({ move, taken }) => taken.type === "file" && isFile(move.from) && isNamed(taken.name, basenameOf(move.to)),
+    );
     const choice = await deps.dialog().choose({
       ...takenPrompt(host, refused, moved, replaceable ? trash : undefined),
       buttons: [
@@ -603,6 +607,7 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
         const path = joinSpacePath(dirnameOf(move.to), taken.name);
         const result = await postDeleteEntry(path, trash);
         deps.onDeleted(path);
+        if (result.companion) deps.onDeleted(result.companion);
         return result.pendingUnpublish > 0 ? queuedUnpublishNote(result.pendingUnpublish) : undefined;
       },
     }));
@@ -935,13 +940,29 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
     { command: "space.reveal", group, glyph: "var(--icon-space)", when: (c, arg) => onTile(arg) && when(c, arg) },
     { command: "library.show", group, glyph: "var(--icon-library)", when: (c, arg) => onTile(arg) && when(c, arg) },
   ];
+  const showAssets = (node?: SpaceTreeNode | null): MenuItem[] =>
+    node?.canvasAssets
+      ? [
+          {
+            command: "gallery.openFolderInNewTab",
+            label: "Show assets",
+            arg: { folder: node.canvasAssets },
+            group: "open",
+            glyph: "var(--icon-folder-open)",
+          },
+        ]
+      : [];
+  menus.register("editor.toolbar", (context) =>
+    context.tab.kind === "canvas" ? showAssets(focusedEntry(context)) : [],
+  );
   // Every row wears an icon, so the labels keep one column whichever rows show.
-  menus.register("tree", [
+  menus.register("tree", (_, target) => [
     // A click on a row opens its file, where a tile's previews or plays it.
     { command: "editor.open", group: "open", glyph: OPEN, when: (_, arg) => onTile(arg) },
     { command: "editor.openInNewTab", group: "open", glyph: TAB, clicks: newTabClicks, keys: NEW_TAB_KEYS },
     { command: "editor.openToSide", group: "open", glyph: SIDE, clicks: SIDE_CLICKS, keys: SIDE_KEYS },
     { command: "editor.editToSide", group: "open", glyph: "var(--icon-file-pen)" },
+    ...showAssets((target as TreeTarget | undefined)?.node),
     // A file's Duplicate, Rename…, Bookmark and Reveal sit after the ways to
     // open it, and a folder's Rename…, Bookmark and Reveal after its own.
     { command: "tree.duplicate", group: "bookmark", glyph: "var(--icon-copy-plus)" },
@@ -1112,6 +1133,11 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
         ? `This file will be moved to ${trashName}.`
         : "This permanently deletes the file. This cannot be undone.";
     }
+    const owners = nodes.filter((each) => each.canvasAssets);
+    if (owners.length) {
+      const target = owners.length === 1 ? "the canvas" : "these canvases";
+      warnings.push(`Images stored with ${target} will be ${trash ? `moved to ${trashName}` : "deleted"} too.`);
+    }
     if (also.links) warnings.push(also.links);
     if (also.owner) warnings.push(also.owner);
     const target = nodes.length > 1 ? count : node.type === "directory" ? `"${node.name}" folder` : `"${node.name}"`;
@@ -1143,6 +1169,7 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
             // The setting as read when the dialog opened, so the action is the one its labels name.
             const result = await postDeleteEntry(node.path, trash);
             removed.push(node.path);
+            if (result.companion) removed.push(result.companion);
             pendingUnpublish += result.pendingUnpublish;
           } catch (error) {
             if (nodes.length === 1) throw error;
@@ -1182,6 +1209,7 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
     const result = await postDeleteEntry(path, true);
     await host?.refresh();
     deps.onDeleted(path);
+    if (result.companion) deps.onDeleted(result.companion);
     return { unpublishNote: result.pendingUnpublish > 0 ? queuedUnpublishNote(result.pendingUnpublish) : undefined };
   }
 

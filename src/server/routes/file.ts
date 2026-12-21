@@ -65,6 +65,8 @@ import {
 import { decodeWaveform, MAX_WAVEFORM_BYTES } from "../../protocol/waveform.ts";
 import { readAppletImports } from "../appletImports.ts";
 import { readAudioHeader, UnreadableAudioFormat } from "../audioFormat.ts";
+import { CanvasReleaseWarning, saveCanvas } from "../canvasAssets.ts";
+import { companionDir } from "../canvasCompanion.ts";
 import { layerFiles } from "../canvasPicture.ts";
 import { contentFiles } from "../contentFiles.ts";
 import { entryDescription } from "../descriptions.ts";
@@ -852,6 +854,17 @@ export function mountFileRoutes(
 
     if (c.req.method === "PUT") {
       const body = (await c.req.json()) as PutFileRequestBody;
+      const canvas = isCanvasFile(filePath);
+      if (
+        body.canvasImport !== undefined &&
+        (!canvas || body.source !== undefined || typeof body.canvasImport !== "string")
+      )
+        return c.text("Expected a manual canvas import", 400);
+      if (
+        body.canvasVersion !== undefined &&
+        (!canvas || !inSpace || body.source !== "restored" || typeof body.canvasVersion !== "string")
+      )
+        return c.text("Expected a canvas version from this space", 400);
       return await withFileLock(filePath, async () => {
         const kept = async () => {
           if (body.baseRevision !== undefined && (await readRevision(filePath)) !== body.baseRevision) {
@@ -860,13 +873,23 @@ export function mountFileRoutes(
           const change = savedBy(body);
           // A restore may bring back a deleted file, and the folder it was in.
           if (change.source === "restored") await mkdir(path.dirname(filePath), { recursive: true });
+          if (canvas && (change.source === "edit" || change.source === "restored"))
+            return saveCanvas(spaceRoot, resolved, body, change);
           return saveDocument(spaceRoot, { filePath, relativePath }, body.content, change);
         };
         const saved =
           inSpace && editorSandbox
             ? await editorSandbox.save(rooted.path, body, kept)
-            : await writeKeptEntries(editorSandbox, [relativePath], kept);
+            : await writeKeptEntries(
+                editorSandbox,
+                canvas ? [relativePath, formatWithinRoot(resolved, companionDir(filePath))] : [relativePath],
+                kept,
+              );
         return c.json<PutFileResponse>(saved);
+      }).catch((error) => {
+        if (error instanceof CanvasReleaseWarning)
+          return c.json({ message: error.message, files: error.files, canvasRelease: error.canvasRelease }, 409);
+        throw error;
       });
     }
 

@@ -12,7 +12,7 @@ function setup(delayMs = 500) {
       _path: string,
       _content: string,
       _baseRevision?: string,
-      _source?: SaveSource,
+      _source?: SaveSource | { canvasImport: string },
     ): Promise<PutFileResponse> => ({
       revision: `rev-${++written}`,
     }),
@@ -23,6 +23,44 @@ function setup(delayMs = 500) {
 }
 
 describe("createSaveQueue", () => {
+  it("commits an import only against its staged base and uses its revision for the next edit", async () => {
+    const { queue, putFile, onSaved } = setup();
+    queue.noteRevision("a", "initial");
+    await expect(queue.writeImport("a", "new", "stale", "token")).rejects.toThrow("changed");
+    expect(putFile).not.toHaveBeenCalled();
+    await queue.writeImport("a", "new", "initial", "token");
+    expect(putFile).toHaveBeenCalledWith("a", "new", "initial", { canvasImport: "token" });
+    expect(onSaved).toHaveBeenCalledWith("a", "new");
+    await queue.saveNow("a", "undo");
+    expect(putFile).toHaveBeenLastCalledWith("a", "undo", "rev-1", undefined);
+  });
+
+  it("waits for a failed import without queuing or retrying the uncommitted edit", async () => {
+    const { queue, putFile, onSaved } = setup();
+    queue.noteRevision("a", "initial");
+    putFile.mockRejectedValueOnce(new Error("Invalid image"));
+    const write = queue.writeImport("a", "new", "initial", "token");
+    expect(queue.settledRevision("a")).toBeUndefined();
+    await expect(queue.flush()).resolves.toBe(true);
+    await expect(write).rejects.toThrow("Invalid image");
+    expect(queue.settledRevision("a")).toBe("initial");
+    await vi.runAllTimersAsync();
+    expect(putFile).toHaveBeenCalledTimes(1);
+    expect(onSaved).not.toHaveBeenCalled();
+  });
+
+  it("holds a concurrent edit made before the imported layer landed", async () => {
+    const { queue, putFile } = setup();
+    queue.noteRevision("a", "initial");
+    const write = queue.writeImport("a", "new", "initial", "token");
+    queue.schedule("a", "other");
+    await expect(queue.flush("a")).resolves.toBe(false);
+    await write;
+    expect(putFile).toHaveBeenCalledTimes(1);
+    expect(queue.pendingContent("a")).toBe("other");
+    expect(queue.state().conflictPaths).toEqual(["a"]);
+  });
+
   it("writes after the delay, once, with the latest content for that path", async () => {
     const { queue, putFile, onSaved } = setup();
     queue.schedule("a.md", "one");

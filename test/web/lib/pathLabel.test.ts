@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
-import { applyShowExtensions, createPathLabel, type PathNames } from "../../../web/lib/pathLabel.ts";
+import { applyShowExtensions, createPathLabel, dialogFileLabels, type PathNames } from "../../../web/lib/pathLabel.ts";
 
 // jsdom lays nothing out: a test that resizes a label calls its observer
 // itself, and the frame the label fits in comes at once.
@@ -33,6 +33,18 @@ function pieces(label: HTMLElement): string[] {
     piece.classList.contains("path-label-root-icon") ? "[library]" : (piece.textContent ?? ""),
   );
 }
+
+describe("file labels in a confirmation dialog", () => {
+  it("limits the preview and counts the remaining files without losing the full paths", () => {
+    const files = Array.from({ length: 18 }, (_, i) => `art/drafts/notes/test-${i}.md`);
+    const list = dialogFileLabels(files, names);
+    expect(list).toHaveLength(11);
+    expect(list.at(-1)).toBe("And 8 more");
+    expect(list.slice(0, 10).map((row) => (typeof row === "string" ? row : row.dataset.tooltip))).toEqual(
+      files.slice(0, 10),
+    );
+  });
+});
 
 describe("createPathLabel", () => {
   // What a right-click on the chip copies, whatever it shows of the path.

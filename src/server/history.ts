@@ -18,10 +18,12 @@ import {
   isMarkdownFile,
   isTableFile,
 } from "../protocol/types.ts";
+import { canvasCompanion } from "./canvasCompanion.ts";
 import { contentFiles } from "./contentFiles.ts";
-import { historyStore } from "./historyStore.ts";
+import { CANVAS_HISTORY_BYTES, type CanvasSnapshot, historyStore } from "./historyStore.ts";
 import { revisionOf, withFileLock, writeFileAtomic } from "./spaceFiles.ts";
 import { byteSize, copyBytes, type FileBytes } from "./workArea/byteSource.ts";
+import { WorkAreaError } from "./workArea/spaceFS.ts";
 
 // A week, and fifty a file: enough to outlast a weekend away, short enough
 // to scan.
@@ -59,8 +61,10 @@ export async function writeDocument(
   filePath: string,
   content: string,
   change: HistoryChange,
+  publishImages?: () => Promise<void>,
 ): Promise<void> {
-  await keepVersion(spaceRoot, filePath, content, change);
+  await keepVersion(spaceRoot, filePath, content, change, !!publishImages);
+  await publishImages?.();
   noteKnown(spaceRoot, filePath, content);
   await writeFileAtomic(filePath, content);
 }
@@ -98,17 +102,58 @@ export async function recordKeptChange(
 
 /** Keeps what `filePath` holds now, before `change` writes `next` over it.
  * Best effort: a version that can't be kept never stops the write it precedes. */
-async function keepVersion(spaceRoot: string, filePath: string, next: string, change: HistoryChange): Promise<void> {
+async function keepVersion(
+  spaceRoot: string,
+  filePath: string,
+  next: string,
+  change: HistoryChange,
+  imageChange: boolean,
+): Promise<void> {
   try {
     const target = historyTarget(spaceRoot, filePath);
     if (!target) return;
     const content = await contentFiles.readText(filePath).catch(() => undefined);
     // A write that changes nothing keeps nothing: its version would stand
     // where the next writer's belongs, and hand that writer's change its label.
-    if (content !== undefined && content !== next) await keepText(target, content, change);
+    if (content !== undefined && (content !== next || imageChange)) {
+      await keepText(target, content, change, undefined, filePath, imageChange);
+    }
   } catch {
     // see above
   }
+}
+
+async function snapshotImages(
+  filePath: string,
+  spacePath: string,
+  content: string,
+): Promise<CanvasSnapshot | undefined> {
+  const pair = await canvasCompanion(filePath, content).catch((error) => {
+    // An unverified folder stays independent. Keep the document as text.
+    if (error instanceof WorkAreaError && error.code === "conflict") return undefined;
+    throw error;
+  });
+  if (!pair) return undefined;
+  const files = [];
+  let total = 0;
+  for (const name of pair.files) {
+    const file = contentFiles.path(pair.dir, name);
+    const stat = await contentFiles.lstat(file);
+    total += stat.size;
+    if (!stat.isFile() || total > CANVAS_HISTORY_BYTES) throw new Error("Can't keep this canvas in History");
+    files.push({ name, data: await contentFiles.readBytes(file) });
+  }
+  return { path: spacePath, files };
+}
+
+export async function canvasVersion(spaceRoot: string, spacePath: string, id: string, content: string) {
+  const spaceId = spaceIdOf(spaceRoot);
+  if (!spaceId) return undefined;
+  const store = historyStore();
+  return withFileLock(historyLock(spaceId, spacePath), async () => {
+    if ((await store.read(spaceId, spacePath, id)) !== content) return undefined;
+    return { images: await store.images(spaceId, spacePath, id) };
+  });
 }
 
 interface Target {
@@ -168,6 +213,8 @@ async function keepText(
   content: string,
   change: HistoryChange,
   id?: string,
+  filePath?: string,
+  imageChange = false,
 ): Promise<void> {
   if (Buffer.byteLength(content) > MAX_BYTES) return;
   const store = historyStore();
@@ -176,12 +223,14 @@ async function keepText(
     if (id && versions.some((version) => version.id === id)) return;
     const latest = versions[0];
     const now = Date.now();
-    if (change.source === "edit" && latest?.source === "edit" && now - latest.time < EDIT_INTERVAL_MS) return;
-    const repeated = latest !== undefined && (await store.read(spaceId, spacePath, latest.id)) === content;
+    if (!imageChange && change.source === "edit" && latest?.source === "edit" && now - latest.time < EDIT_INTERVAL_MS)
+      return;
+    const images = filePath && isCanvasFile(filePath) ? await snapshotImages(filePath, spacePath, content) : undefined;
+    const repeated = !images && latest !== undefined && (await store.read(spaceId, spacePath, latest.id)) === content;
     if (repeated && latest.source === change.source && latest.sourceRef === change.sourceRef) return;
     const version: HistoryVersion = { id: id ?? randomUUID(), time: now, source: change.source };
     if (change.sourceRef !== undefined) version.sourceRef = change.sourceRef;
-    await store.add(spaceId, spacePath, version, content);
+    await store.add(spaceId, spacePath, version, content, images);
     const dropped = versions.filter(
       (old, index) => (repeated && index === 0) || index >= KEEP_PER_FILE - 1 || now - old.time > KEEP_MS,
     );

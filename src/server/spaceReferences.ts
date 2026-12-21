@@ -53,6 +53,14 @@ export interface ReferenceRewriteResult {
  * this move, which that move's response named. */
 export type RewriteRestore = Readonly<Record<string, readonly RewrittenPath[]>>;
 
+/** A canvas has already written its own new paths under the save lock.
+ * Other documents can name either the canvas or images in its folder. */
+export interface CompanionMove {
+  from: string;
+  to: string;
+  rewritten?: RewrittenPath[];
+}
+
 /** A request's `restore`, keeping only well-formed pairs. */
 export function readRewriteRestore(value: unknown): RewriteRestore | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
@@ -69,7 +77,7 @@ export function readRewriteRestore(value: unknown): RewriteRestore | undefined {
 // One document's earlier rewrites, taken in the order they were made: a
 // form that two different paths were both rewritten to goes back to each in
 // turn, as they stand in the document.
-function restorer(pairs: readonly RewrittenPath[] | undefined): (now: string) => string | undefined {
+export function restorer(pairs: readonly RewrittenPath[] | undefined): (now: string) => string | undefined {
   const queues = new Map<string, string[]>();
   for (const { was, now } of pairs ?? []) queues.set(now, [...(queues.get(now) ?? []), was]);
   return (now) => queues.get(now)?.shift();
@@ -193,20 +201,19 @@ export async function rewriteMovedReferences(
   from: string,
   to: string,
   restore?: RewriteRestore,
+  companion?: CompanionMove,
 ): Promise<ReferenceRewriteResult> {
   const after = await listRootPaths(spaceRoot);
 
-  // One move relocates one entry — but a folder carries every descendant
-  // with it, so what a path has to be matched against is a set of pairs,
-  // keyed both ways: old → new to retarget with, new → old to work out what
-  // a moved document's own paths meant before the move.
+  // Both directions matter. A moved document can link to an image
+  // that travelled with it or to another document that stayed behind.
   const moved = new Map<string, string>();
   const movedFrom = new Map<string, string>();
-  const oldPath = (path: string) =>
-    path === to ? from : path.startsWith(`${to}/`) ? from + path.slice(to.length) : undefined;
+  const entries = companion ? [{ from, to }, companion] : [{ from, to }];
   for (const path of [...after.files, ...after.folders]) {
-    const old = oldPath(path);
-    if (old === undefined) continue;
+    const entry = entries.find(({ to }) => path === to || path.startsWith(`${to}/`));
+    if (!entry) continue;
+    const old = entry.from + path.slice(entry.to.length);
     moved.set(old, path);
     movedFrom.set(path, old);
   }
@@ -221,12 +228,15 @@ export async function rewriteMovedReferences(
     moved,
   };
 
-  // Per document, so one unreadable or unwritable file costs its own stale
-  // paths and not the rest of the space's. The rename has already succeeded
-  // either way. Returns the path and its rewrites when it was rewritten.
+  // A concurrent save gets to keep its edit. Report the stale paths and
+  // continue rewriting the other documents.
+  const warnings: string[] = [];
   async function rewriteDocument(docPath: string): Promise<{ docPath: string; pairs: RewrittenPath[] } | undefined> {
-    const absolute = resolveWithinSpace(spaceRoot, docPath);
+    if (companion && docPath === to) {
+      return companion.rewritten ? { docPath, pairs: companion.rewritten } : undefined;
+    }
     try {
+      const absolute = resolveWithinSpace(spaceRoot, docPath);
       const bytes = await contentFiles.readBytes(absolute);
       const content = bytes.toString("utf8");
       const place = { fromDir: dirnameOf(back(docPath)), toDir: dirnameOf(docPath) };
@@ -276,6 +286,7 @@ export async function rewriteMovedReferences(
               (candidate) => namesSameFolder(value, candidate, scopes.before, scopes.after, indexes),
             ),
           back(docPath) !== docPath,
+          () => warnings.push(`“${docPath}” is read-only. Check its links.`),
         ) ?? linked;
       if (rewritten === content) return undefined;
 
@@ -283,12 +294,16 @@ export async function rewriteMovedReferences(
       // overwritten by a copy that predates it, so the rewrite yields: that
       // document keeps its stale links, and the save keeps its edit.
       return await withFileLock(absolute, async () => {
-        if ((await readRevision(absolute)) !== revisionOf(bytes)) return undefined;
+        if ((await readRevision(absolute)) !== revisionOf(bytes)) {
+          warnings.push(`“${docPath}” changed during the move. Check its links.`);
+          return undefined;
+        }
         const written = isMarkdownFile(docPath) ? withoutBom(rewritten) : rewritten;
         await writeDocument(spaceRoot, absolute, written, { source: "links" });
         return { docPath, pairs };
       });
     } catch {
+      warnings.push(`Couldn’t check or update links in “${docPath}”.`);
       return undefined;
     }
   }
@@ -310,5 +325,5 @@ export async function rewriteMovedReferences(
     }
   }
 
-  return { rewritten, warnings: [], rewrites };
+  return { rewritten, warnings: warnings.sort(), rewrites };
 }

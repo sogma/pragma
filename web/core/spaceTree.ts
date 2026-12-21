@@ -87,6 +87,11 @@ export function getTree(): SpaceTreeNode[] {
   return currentTree;
 }
 
+/** A file may have a direct link even when its folder has no row. */
+export function listedFile(path: string): boolean {
+  return currentPaths?.files.includes(path) ?? false;
+}
+
 /** Every file a picker offers, in tree order: what a listed preset folder
  * holds left out, since the space's content never holds one. New ▸
  * Template, Looks and the Presets section are where presets are offered. */

@@ -145,9 +145,17 @@ describe("the version pane", () => {
 
     expect(restoreButton.dataset.tooltip).toBe("Put back the text before this change");
     restoreButton.click();
-    expect(restore).toHaveBeenCalledWith("notes/song.md", "older\n", false);
+    expect(restore).toHaveBeenCalledWith("notes/song.md", "older\n", false, undefined);
     copy.click();
     expect(clipboard.writeText).toHaveBeenCalledWith("older\n");
+  });
+
+  it("names the canvas version so Restore can recover its images", async () => {
+    answers.set("v1", { content: "older", current: "newer" });
+    const { pane, restore, restoreButton } = setup();
+    await pane.setInput({ kind: "version", path: "art/poster.canvas.html", version: VERSION }, current);
+    restoreButton.click();
+    expect(restore).toHaveBeenCalledWith("art/poster.canvas.html", "older", false, "v1");
   });
 
   it("brings back a deleted file, whose every line the version holds alone", async () => {
@@ -160,7 +168,7 @@ describe("the version pane", () => {
     expect(lines("remove")[0]).toBe("only line");
     expect(lines("add")).toEqual([]);
     restoreButton.click();
-    expect(restore).toHaveBeenCalledWith("notes/song.md", "only line\n", true);
+    expect(restore).toHaveBeenCalledWith("notes/song.md", "only line\n", true, undefined);
   });
 
   it("still shows an older change of a deleted file, and says it's gone since", async () => {

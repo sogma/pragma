@@ -32,6 +32,7 @@ function fakeQueue(): SaveQueue & { scheduled: Scheduled[] } {
     pause: () => () => {},
     rebase: vi.fn(async () => {}),
     saveNow: vi.fn(async () => true),
+    writeImport: vi.fn(async () => {}),
   };
 }
 

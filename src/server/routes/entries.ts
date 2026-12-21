@@ -42,7 +42,10 @@ import { isPrivate, parseFrontmatter, withoutPublishState } from "../../protocol
 import { presetsAfterMove } from "../../protocol/presets.ts";
 import { deleteSogmaDocument } from "../../protocol/publisher.ts";
 import { isLibraryPath, sameRoot } from "../../protocol/rootedPath.ts";
-import { isMarkdownFile, rawFileTypeForPath } from "../../protocol/types.ts";
+import { isCanvasFile, isMarkdownFile, rawFileTypeForPath } from "../../protocol/types.ts";
+import { companionDir } from "../canvasCompanion.ts";
+import { copyCanvasPair, freeCanvasName, moveCanvasPair, withCompanion } from "../canvasEntries.ts";
+import { trashCanvas } from "../canvasTrash.ts";
 import { moveChats } from "../chats.ts";
 import { contentFiles } from "../contentFiles.ts";
 import { followMove, isAtOrUnder, movedContexts } from "../contextMemory.ts";
@@ -92,7 +95,7 @@ import {
   structurePlaceOf,
   writeStructure,
 } from "../structure.ts";
-import { isSpaceListedFile, spaceListing } from "../tree.ts";
+import { listedEntries, spaceListing } from "../tree.ts";
 import { writeKeptEntries } from "../workArea/editorSandbox.ts";
 import { recordWrite } from "../writtenPaths.ts";
 import type { Incoming, RouteContext } from "./shared.ts";
@@ -108,18 +111,8 @@ export function mountEntryRoutes(app: Hono, { spaceRoot, editorSandbox }: RouteC
   // could silently drop or invent an entry.
   const isCurrentOrder = async (dirPath: string, order: unknown): Promise<boolean> => {
     if (!Array.isArray(order)) return false;
-    const entries = await contentFiles.list(dirPath);
-    const listing = spaceListing();
-    const currentNames = new Set(
-      entries
-        .filter(
-          (entry) =>
-            !isHiddenName(entry.name) &&
-            !entry.isSymbolicLink() &&
-            (entry.isDirectory() || isSpaceListedFile(entry.name, listing)),
-        )
-        .map((entry) => entry.name),
-    );
+    const { entries } = await listedEntries(dirPath, "space", spaceListing());
+    const currentNames = new Set(entries.map((entry) => entry.name));
     return order.length === currentNames.size && order.every((name) => currentNames.has(name));
   };
 
@@ -321,24 +314,27 @@ export function mountEntryRoutes(app: Hono, { spaceRoot, editorSandbox }: RouteC
     const dir = path.dirname(sourcePath);
     const name = sanitizeEntryName(path.basename(sourcePath));
     if (!name) return c.text("Invalid name", 400);
-    const copyName = uniqueEntryName(dir, name);
-    const copyPath = contentFiles.path(dir, copyName);
-
     const relative = path.relative(spaceRoot, sourcePath).split(path.sep).join("/");
     const inSite = isSpaceTarget(source) && resolveSiteForPath(spaceRoot, relative) !== undefined;
     const unpublished =
       inSite && isMarkdownFile(sourcePath) ? withoutPublishState(contentFiles.readTextSync(sourcePath)) : undefined;
-    await writeKeptEntries(
-      editorSandbox,
-      [formatWithinRoot(source, sourcePath), formatWithinRoot(source, copyPath)],
-      async () => {
-        if (unpublished !== undefined) {
-          await writeFile(copyPath, unpublished, { flag: "wx" });
-        } else {
-          await contentFiles.copyTo(sourcePath, copyPath);
-        }
-      },
-    );
+    const copyPath = await withCompanion(source, async (assets) => {
+      const copyName = assets ? freeCanvasName(dir, name) : uniqueEntryName(dir, name);
+      const target = contentFiles.path(dir, copyName);
+      const writes = [formatWithinRoot(source, sourcePath), formatWithinRoot(source, target)];
+      if (assets) {
+        const folder = formatWithinRoot(source, companionDir(target));
+        resolveRootedPath(spaceRoot, folder, "write");
+        writes.push(formatWithinRoot(source, assets.dir), folder);
+      }
+      await writeKeptEntries(editorSandbox, writes, async () => {
+        if (assets) await copyCanvasPair(source, assets, target);
+        else if (unpublished !== undefined) await writeFile(target, unpublished, { flag: "wx" });
+        else await contentFiles.copyTo(sourcePath, target);
+      });
+      return target;
+    });
+    const copyName = path.basename(copyPath);
 
     if (isSpaceTarget(source)) duplicateStructureEntry(dir, path.basename(sourcePath), copyName);
     await keepLocalSorts((sorts) => duplicatedLocalSorts(sorts, formatWithinRoot(source, sourcePath), copyName));
@@ -381,19 +377,43 @@ export function mountEntryRoutes(app: Hono, { spaceRoot, editorSandbox }: RouteC
     }
 
     const toDir = path.dirname(toPath);
-    const taken = findNameCollision(toDir, path.basename(toPath), fromPath);
-    if (taken) {
-      const type = contentFiles.lstatSync(contentFiles.path(toDir, taken)).isDirectory() ? "directory" : "file";
-      const free = uniqueEntryName(toDir, path.basename(toPath));
-      return c.json<MoveNameTakenBody>({ message: "Already exists", taken: { name: taken, type }, free }, 409);
-    }
-
     const isDirectory = contentFiles.statSync(fromPath).isDirectory();
+    const restore = readRewriteRestore(body.restore);
+    const companion = await withCompanion(from, async (assets) => {
+      if (assets && !isCanvasFile(toPath))
+        throw new PathAccessError(400, "A canvas with images must keep its .canvas.html extension.");
+      const name = path.basename(toPath);
+      const taken =
+        (assets && findNameCollision(toDir, companionDir(name), assets.dir)) ??
+        findNameCollision(toDir, name, fromPath);
+      if (taken) {
+        const type = contentFiles.lstatSync(contentFiles.path(toDir, taken)).isDirectory() ? "directory" : "file";
+        const free = assets ? freeCanvasName(toDir, name) : uniqueEntryName(toDir, name);
+        return c.json<MoveNameTakenBody>({ message: "Already exists", taken: { name: taken, type }, free }, 409);
+      }
 
-    // Moving a space entry can rewrite links across the entire space.
-    await writeKeptEntries(editorSandbox, isSpaceTarget(from) ? [""] : [body.from, body.to], () =>
-      rename(fromPath, toPath),
-    );
+      // Moving a space entry can rewrite links across the entire space.
+      const writes = isSpaceTarget(from) ? [""] : [body.from, body.to];
+      if (assets) {
+        for (const folder of [formatWithinRoot(from, assets.dir), formatWithinRoot(to, companionDir(toPath))]) {
+          resolveRootedPath(spaceRoot, folder, "write");
+          writes.push(folder);
+        }
+      }
+      return writeKeptEntries(editorSandbox, writes, async () => {
+        if (assets)
+          return moveCanvasPair(from, assets, toPath, { restore: restore?.[formatWithinRoot(from, fromPath)] });
+        await rename(fromPath, toPath);
+      });
+    });
+    if (companion instanceof Response) return companion;
+    const paired = companion && { from: companion.from, to: companion.to };
+    if (companion) {
+      await keepSpaceBookmarks(spaceRoot, (file) => bookmarksAfterMove(file, companion.from, companion.to));
+      await keepLocalSorts((sorts) => movedLocalSorts(sorts, companion.from, companion.to));
+      await moveChats(spaceRoot, companion.from, companion.to);
+      await recordMove(spaceIdOf(spaceRoot), companion.from, companion.to);
+    }
     await keepLocalSorts((sorts) =>
       movedLocalSorts(sorts, formatWithinRoot(from, fromPath), formatWithinRoot(to, toPath)),
     );
@@ -428,13 +448,19 @@ export function mountEntryRoutes(app: Hono, { spaceRoot, editorSandbox }: RouteC
     await moveChats(spaceRoot, formatWithinRoot(from, fromPath), formatWithinRoot(to, toPath));
     await recordMove(spaceIdOf(spaceRoot), formatWithinRoot(from, fromPath), formatWithinRoot(to, toPath));
 
-    // Everything below is the space's own bookkeeping, and a library has
-    // none of it: no binder manifest to keep in order, no site to
-    // republish to, and no markdown whose links this could have broken —
-    // a library document's own links resolve inside that library, which a
-    // move within it leaves alone.
+    // A library has no space-wide link rewriting, but a paired move may
+    // have changed the open canvas itself.
+    const destination = formatWithinRoot(to, toPath);
+    const rewritten = companion?.rewritten ? [destination] : [];
+    const rewrites = companion?.rewritten ? { [destination]: companion.rewritten } : undefined;
     if (!isSpaceTarget(from)) {
-      return c.json<MoveEntryResponse>({ path: formatWithinRoot(to, toPath), rewritten: [], warnings: [] });
+      return c.json<MoveEntryResponse>({
+        path: destination,
+        companion: paired,
+        rewritten,
+        rewrites,
+        warnings: [],
+      });
     }
 
     // A file's earlier versions follow it, everything in a folder with it.
@@ -494,11 +520,11 @@ export function mountEntryRoutes(app: Hono, { spaceRoot, editorSandbox }: RouteC
     // rewrite that throws costs some stale references rather than an
     // aborted move. The paths it touched travel back so an open pane can
     // reload before its own next save puts the old text back.
-    let references: ReferenceRewriteResult = { rewritten: [], warnings: [], rewrites: {} };
+    let references: ReferenceRewriteResult = { rewritten, warnings: [], rewrites: rewrites ?? {} };
     try {
-      references = await rewriteMovedReferences(spaceRoot, movedFrom, relative, readRewriteRestore(body.restore));
+      references = await rewriteMovedReferences(spaceRoot, movedFrom, relative, restore, companion);
     } catch {
-      // best-effort only — the move above already succeeded
+      references.warnings.push(`Moved “${relative}”, but couldn’t update links in the space.`);
     }
 
     // A rewritten document's content changed, so a published copy of it is
@@ -530,6 +556,7 @@ export function mountEntryRoutes(app: Hono, { spaceRoot, editorSandbox }: RouteC
 
     return c.json<MoveEntryResponse>({
       path: relative,
+      companion: paired,
       ...references,
       ...(wasAfter !== undefined ? { wasAfter } : {}),
     });
@@ -563,19 +590,29 @@ export function mountEntryRoutes(app: Hono, { spaceRoot, editorSandbox }: RouteC
     // Published documents are captured before they're gone — afterwards
     // there is no frontmatter left to read an id from. Best-effort and never
     // blocks the delete. Nothing in a library is published.
-    const queuedDeletes = await writeKeptEntries(editorSandbox, [formatWithinRoot(target, targetPath)], async () => {
-      const queued = inSpace ? await queuePendingDeletes(spaceRoot, targetPath) : [];
+    const { queuedDeletes, companion } = await withCompanion(target, async (assets) => {
+      const writes = [formatWithinRoot(target, targetPath)];
+      const folder = assets && formatWithinRoot(target, assets.dir);
+      if (folder) {
+        resolveRootedPath(spaceRoot, folder, "write");
+        writes.push(folder);
+      }
+      return writeKeptEntries(editorSandbox, writes, async () => {
+        const queued = inSpace ? await queuePendingDeletes(spaceRoot, targetPath) : [];
 
-      // Soft delete unless the client sends an explicit `false`: a missing
-      // field must never mean a real `rm`.
-      //
-      // Into the deleted entry's *own* root's `.trash`, not the open space's:
-      // a rename onto another device would fail outright.
-      if (body.trash !== false) await moveEntryToTrash(target.rootDir, targetPath);
-      else await rm(targetPath, { recursive: true });
-      return queued;
+        // Soft delete unless the client sends an explicit `false`: a missing
+        // field must never mean a real `rm`.
+        //
+        // Into the deleted entry's *own* root's `.trash`, not the open space's:
+        // a rename onto another device would fail outright.
+        if (assets) await trashCanvas(target, assets, body.trash === false);
+        else if (body.trash !== false) await moveEntryToTrash(target.rootDir, targetPath);
+        else await rm(targetPath, { recursive: true });
+        return { queuedDeletes: queued, companion: folder };
+      });
     });
     await forgetEntry(spaceRoot, target);
+    if (companion) await forgetEntry(spaceRoot, resolveRootedPath(spaceRoot, companion, "write"));
 
     // Best-effort unpublish of each queued document, after the local
     // delete has already landed: a service failure never blocks a local
@@ -592,7 +629,7 @@ export function mountEntryRoutes(app: Hono, { spaceRoot, editorSandbox }: RouteC
       else pendingUnpublish++;
     }
 
-    return c.json<DeleteEntryResponse>({ path: formatWithinRoot(target, targetPath), pendingUnpublish });
+    return c.json<DeleteEntryResponse>({ path: formatWithinRoot(target, targetPath), pendingUnpublish, companion });
   });
 
   app.all("/api/space/order", async (c) => {

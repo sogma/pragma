@@ -4,7 +4,8 @@ import type { Context, MiddlewareHandler } from "hono";
 import { findSpaceId, loadGlobalConfig } from "../../config/loadConfig.ts";
 import type { PutFileRequestBody, PutFileResponse } from "../../protocol/api.ts";
 import { dirnameOf, isLibraryPath } from "../../protocol/rootedPath.ts";
-import { fileKindForPath } from "../../protocol/types.ts";
+import { fileKindForPath, isCanvasFile } from "../../protocol/types.ts";
+import { companionDir } from "../canvasCompanion.ts";
 import { contentFiles } from "../contentFiles.ts";
 import { readLibraries } from "../libraries.ts";
 import { resolveRootedPath } from "../rootedFiles.ts";
@@ -199,8 +200,10 @@ export function createEditorSandbox(spaceRoot: string) {
       const state = entries.get(path);
       if (!state) {
         checkDestination(tree, path);
+        if (isCanvasFile(path)) checkDestination(tree, companionDir(path));
         return kept();
       }
+      check(body.canvasImport === undefined, "conflict", "Review the pending canvas before importing an image");
       const before = state.changes.get(path)?.after;
       check(
         before?.kind === "file" && body.baseRevision === token(state, path),

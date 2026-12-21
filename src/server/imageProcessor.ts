@@ -4,7 +4,7 @@
 // host with other image work installs its own before any is done.
 import type { CanvasTextOutlinesResponse } from "../protocol/api.ts";
 import type { RegionBox } from "../protocol/pictureRegions.ts";
-import type { CanvasRenderer, Picture, StackTextSetting } from "../protocol/pictureStack.ts";
+import type { CanvasRenderer, Picture, StackTextSetting, VectorPicture } from "../protocol/pictureStack.ts";
 import { type InlineImageMediaType, isInlineImageMediaType } from "../protocol/types.ts";
 import { bytesReader } from "./headerReader.ts";
 import { readImageDimensions } from "./imageHeader.ts";
@@ -35,6 +35,8 @@ export interface NamedBox {
  * done, as when no image library loads; a caller falls back on the picture
  * as it is. */
 export interface ImageProcessor extends CanvasRenderer {
+  /** Validate the pixels before a desktop import and measure them as displayed. */
+  inspectImage?(picture: Picture | VectorPicture): Promise<{ width: number; height: number }>;
   /** The part of the picture in `box`, at full resolution, its orientation
    * applied. */
   crop(picture: Picture, box: RegionBox): Promise<InlinePicture>;

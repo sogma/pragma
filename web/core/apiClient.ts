@@ -22,6 +22,7 @@ import type {
   BacklinksResponse,
   CanvasFontsResponse,
   CanvasImagesResponse,
+  CanvasImportResponse,
   CanvasLayerRead,
   CanvasLayersResponse,
   CanvasReplacement,
@@ -1444,7 +1445,7 @@ export async function putFile(
   filePath: string,
   content: string,
   baseRevision?: string,
-  source?: Pick<PutFileRequestBody, "source" | "sourceRef">,
+  source?: Pick<PutFileRequestBody, "source" | "sourceRef" | "canvasImport" | "canvasRelease" | "canvasVersion">,
 ): Promise<PutFileResponse> {
   // A failed write throws, like every other call here. Everything that
   // writes a document goes through saveQueue, which catches this and retries
@@ -1513,6 +1514,14 @@ export async function fetchCanvasImages(path: string, srcs: readonly string[]): 
   return request<CanvasImagesResponse>(`/api/canvas/images?path=${encodeURIComponent(path)}${query}`, {
     fallback: "Failed to find the canvas's images",
   });
+}
+
+// The bytes stay staged until the corresponding save supplies the layer.
+export async function postCanvasImport(path: string, file: File, baseRevision: string): Promise<CanvasImportResponse> {
+  const query = new URLSearchParams({ path, name: file.name, baseRevision });
+  const response = await fetch(`/api/canvas/import?${query}`, { method: "POST", body: file });
+  if (!response.ok) throw await readError(response, { fallback: `Couldn't import "${file.name}"` });
+  return response.json() as Promise<CanvasImportResponse>;
 }
 
 // The installed font families a canvas's text can be set in.

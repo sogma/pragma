@@ -174,6 +174,17 @@ export function createPathLabel(
   return label;
 }
 
+/** A preview for a confirmation dialog. Keep the actions within reach
+ * even when a change affects many files with long paths. */
+export function dialogFileLabels(
+  paths: readonly string[],
+  names: PathNames | PathNames["libraryName"],
+): (HTMLElement | string)[] {
+  const rows = paths.slice(0, 10).map((path) => createPathLabel(path, names, { type: "file", standalone: true }));
+  const more = paths.length - rows.length;
+  return more ? [...rows, `And ${more.toLocaleString()} more`] : rows;
+}
+
 function isRootPath(path: string): boolean {
   try {
     return parseRootedPath(path).path === "";

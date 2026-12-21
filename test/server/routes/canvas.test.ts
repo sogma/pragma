@@ -7,6 +7,8 @@ import type {
   CanvasTextOutlinesResponse,
   CanvasTextSetting,
   FolderListingResponse,
+  RootPathsResponse,
+  SpaceTreeNode,
   ThumbnailUsageResponse,
 } from "../../../src/protocol/api.ts";
 import { type CanvasLayer, newCanvasHtml } from "../../../src/protocol/canvasFile.ts";
@@ -59,6 +61,78 @@ beforeEach(() => {
     thumbnails: createDiskThumbnailStore(tempDir("pragma-thumbnails-")),
     waveforms: createDiskWaveformStore(tempDir("pragma-waveforms-")),
     canvasPictures: createDiskCanvasPictureStore(tempDir("pragma-canvas-pictures-")),
+  });
+});
+
+describe("browsing a canvas's assets", () => {
+  const owner = "poster.canvas.html";
+  const file = `projects/${owner}`;
+  const folder = "projects/poster.canvas";
+  const asset = `${folder}/sun.png`;
+  const manifest = `${folder}/_manifest.json`;
+  const rows = async () => {
+    const tree = (await (await app.request("/api/space/tree")).json()) as SpaceTreeNode[];
+    return tree.find((row) => row.path === "projects")?.children ?? [];
+  };
+  const tiles = async (dir: string) => {
+    const listing = (await (await app.request(`/api/space/folder?path=${dir}`)).json()) as FolderListingResponse;
+    return listing.entries.map((entry) => entry.path);
+  };
+  const order = (names: string[]) =>
+    app.request("/api/space/order", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ dir: "projects", order: names }),
+    });
+  beforeEach(async () => {
+    await put(asset, await solid("#ff0000"));
+    await put(
+      file,
+      newCanvasHtml(
+        {
+          width: 4,
+          height: 4,
+          layers: [{ name: "Sun", src: "poster.canvas/sun.png", x: 0, y: 0, opacity: 1 }],
+        },
+        file,
+      ),
+    );
+  });
+
+  it("omits the verified folder from the parent and its manual order, keeping direct paths live", async () => {
+    await put(manifest, JSON.stringify({ owner }));
+    await put("projects/site.md", "# Site");
+    expect((await order([owner, "site.md", "poster.canvas"])).status).toBe(400);
+    expect((await order(["site.md", owner])).status).toBe(204);
+    expect((await rows()).map((row) => row.path)).toEqual(["projects/site.md", file]);
+    expect((await rows())[1]?.canvasAssets).toBe(folder);
+    expect(await tiles("projects")).toEqual(["projects/site.md", file]);
+    expect(await tiles(folder)).toEqual([asset]);
+    const paths = (await (await app.request("/api/space/paths")).json()) as RootPathsResponse;
+    expect(paths.files).toContain(asset);
+    expect(paths.folders).toContain(folder);
+    expect((await app.request(`/api/file/raw?path=${asset}`)).status).toBe(200);
+    const version = await listedVersion("projects", owner);
+    expect(await topLeft(await pictureOf(file))).toEqual([255, 0, 0, 255]);
+    await put(asset, await solid("#0000ff", 5, 5));
+    expect(await listedVersion("projects", owner)).not.toBe(version);
+    expect(await topLeft(await pictureOf(file))).toEqual([0, 0, 255, 255]);
+  });
+
+  it("keeps unverified folders visible, even with a direct link from a matching canvas", async () => {
+    const visible = async () => {
+      expect(await tiles("projects")).toEqual([folder, file]);
+      const children = await rows();
+      expect(children.map((row) => row.path)).toEqual([folder, file]);
+      expect(children[1]?.canvasAssets).toBeUndefined();
+    };
+    await visible();
+    await put(manifest, JSON.stringify({ owner: "elsewhere.canvas.html" }));
+    await visible();
+    await put(manifest, JSON.stringify({ owner }));
+    await put(`${folder}/keep.md`, "Keep");
+    await visible();
+    expect((await order(["poster.canvas", owner])).status).toBe(204);
   });
 });
 

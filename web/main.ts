@@ -36,6 +36,7 @@ import { installTooltips } from "./lib/tooltip.ts";
 import { wireServiceSettings } from "./serviceSettings.ts";
 import { startActivityFeed } from "./services/activityFeed.ts";
 import { bookmarks } from "./services/bookmarks.ts";
+import { withCanvasRelease } from "./services/canvasSave.ts";
 import { createCollapsedFolders } from "./services/collapsedFolders.ts";
 import { type CommandContext, createCommands } from "./services/commands.ts";
 import { createDescriptions } from "./services/descriptions.ts";
@@ -252,6 +253,7 @@ async function main(): Promise<void> {
     },
     tabs,
     notify: (message) => window.alert(message),
+    confirm: (options) => dialog.confirm(options),
     modelConsole,
   });
 
@@ -551,7 +553,10 @@ async function main(): Promise<void> {
   // One debounced write queue for every autosave path (services/saveQueue.ts),
   // and the shared document models that schedule saves through it.
   const saveQueue = createSaveQueue({
-    putFile,
+    putFile: withCanvasRelease(putFile, (options) => dialog.confirm(options)),
+    onCancelled: (path) => {
+      void tabs.reloadPath(path).catch(() => window.alert(`Couldn't reload ${path}. Reopen it before editing.`));
+    },
     onSaved: (path, content) => {
       console.log(`pragma: saved ${path}`);
       gitStatusStore.noteLocalChange();
@@ -705,6 +710,7 @@ async function main(): Promise<void> {
   // The editor groups, each with its own chrome and title bar (editorArea.ts).
   const editorArea = createEditorArea({
     ...paneDeps,
+    saveQueue,
     root: editorGroups,
     stripHost: headerTabs,
     panes: editorPanes,

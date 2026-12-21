@@ -3,6 +3,7 @@
 // up to the next version or, for the newest, the file's text now. Since
 // then compares an older version with the file's text now instead.
 // The version rides on its tab, never persisted.
+import { isCanvasFile } from "../../../src/protocol/types.ts";
 import {
   fetchHistoryVersion,
   type HistoryVersion,
@@ -18,7 +19,7 @@ import type { EditorPane, EditorPaneDescriptor } from "../../services/editorPane
 export interface VersionPaneDeps {
   /** Puts a version's text back in place of its file's: `gone` when the
    * file was deleted since, which Restore brings back. */
-  restore(path: string, text: string, gone: boolean): Promise<void>;
+  restore(path: string, text: string, gone: boolean, canvasVersion?: string): Promise<void>;
 }
 
 export function versionPane(deps: VersionPaneDeps): EditorPaneDescriptor {
@@ -35,6 +36,7 @@ interface Shown {
   path: string;
   content: string;
   gone: boolean;
+  canvasVersion?: string;
 }
 
 // What the diff compares the version with: the text its change left, or the
@@ -78,7 +80,7 @@ export function createVersionPane(deps: VersionPaneDeps): EditorPane {
   restore.addEventListener("click", () => {
     if (!shown) return;
     restore.disabled = true;
-    void deps.restore(shown.path, shown.content, shown.gone).finally(() => {
+    void deps.restore(shown.path, shown.content, shown.gone, shown.canvasVersion).finally(() => {
       restore.disabled = shown === undefined;
     });
   });
@@ -163,7 +165,12 @@ export function createVersionPane(deps: VersionPaneDeps): EditorPane {
         const response = await fetchHistoryVersion(tab.path, tab.version.id);
         if (!ctx.isCurrent()) return;
         render(tab.version, response);
-        show({ path: tab.path, content: response.content, gone: response.current === undefined });
+        show({
+          path: tab.path,
+          content: response.content,
+          gone: response.current === undefined,
+          canvasVersion: isCanvasFile(tab.path) ? tab.version.id : undefined,
+        });
       } catch {
         if (!ctx.isCurrent()) return;
         element.replaceChildren(el("p", "caption version-note version-missing", "This version is no longer kept."));

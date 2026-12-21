@@ -5,7 +5,7 @@ import type { Dirent, Stats } from "node:fs";
 import path from "node:path";
 import { loadGlobalConfig, showsAllFileTypes } from "../config/loadConfig.ts";
 import type { RootPathsResponse, SpaceTreeNode } from "../protocol/api.ts";
-import { isHiddenName, isNamed } from "../protocol/entryName.ts";
+import { entryNameKey, isHiddenName, isNamed } from "../protocol/entryName.ts";
 import { compareEntryNames, parseFolderSort } from "../protocol/folderSort.ts";
 import { opensFrontmatter, splitFrontmatter } from "../protocol/frontmatter.ts";
 import { hasMetadataBlock } from "../protocol/metadata.ts";
@@ -14,7 +14,15 @@ import { isPrivateContent } from "../protocol/privacy.ts";
 import { dirnameOf, isLibraryRoot, parseRootedPath } from "../protocol/rootedPath.ts";
 import { isSettingsBlock, settingFolder, settingValue, WORLD_SETTING } from "../protocol/scopeSettings.ts";
 import { isAgentsFile, isScopeAgentsFile, opensScope, type ScopeFolders } from "../protocol/scopes.ts";
-import { type FileKind, fileKindForPath, hasKnownKind, isFontFile, isMarkdownFile } from "../protocol/types.ts";
+import {
+  type FileKind,
+  fileKindForPath,
+  hasKnownKind,
+  isCanvasFile,
+  isFontFile,
+  isMarkdownFile,
+} from "../protocol/types.ts";
+import { canvasCompanion, companionDir } from "./canvasCompanion.ts";
 import { contentFiles } from "./contentFiles.ts";
 import { entryDescription } from "./descriptions.ts";
 import { documentIndex } from "./documentIndex.ts";
@@ -69,8 +77,36 @@ export function isSpaceListedFile(name: string, { allFileTypes = false }: Listin
   return !isHiddenName(name);
 }
 
-function fileTest(treeRoot: TreeRoot, listing: ListingOptions): (name: string) => boolean {
-  return treeRoot === "library" ? isLibraryVisibleFile : (name) => isSpaceListedFile(name, listing);
+// The tree, gallery and manual order see the same siblings. Only a verified
+// companion leaves that list. A library can't show its owner, so it must
+// keep the folder. Written paths always use the full walk.
+export async function listedEntries(dir: string, treeRoot: TreeRoot, listing: ListingOptions) {
+  const all = await contentFiles.list(dir);
+  const visible = treeRoot === "library" ? isLibraryVisibleFile : (name: string) => isSpaceListedFile(name, listing);
+  const entries = all.filter(
+    (entry) =>
+      !isHiddenName(entry.name) &&
+      !entry.isSymbolicLink() &&
+      (entry.isDirectory() || (entry.isFile() && visible(entry.name))),
+  );
+  const assets = new Map<string, string>();
+  if (treeRoot === "space") {
+    const folders = new Set(entries.filter((entry) => entry.isDirectory()).map(({ name }) => entryNameKey(name)));
+    const candidates = entries.filter(
+      (entry) => entry.isFile() && isCanvasFile(entry.name) && folders.has(entryNameKey(companionDir(entry.name))),
+    );
+    const siblings = all.map((entry) => entry.name);
+    await Promise.all(
+      candidates.map(async ({ name }) => {
+        const companion = await canvasCompanion(contentFiles.path(dir, name), undefined, siblings).catch(
+          () => undefined,
+        );
+        if (companion) assets.set(name, companion.dir);
+      }),
+    );
+  }
+  const omitted = new Set([...assets.values()].map((folder) => path.basename(folder)));
+  return { entries: entries.filter(({ name }) => !omitted.has(name)), assets, all };
 }
 
 /** Resolves a client-supplied relative path against the space root, rejecting
@@ -107,7 +143,6 @@ export async function buildTree(
     ...listing
   }: { keepEmpty?: boolean; depth?: number; namesOnly?: boolean } & ListingOptions = {},
 ): Promise<SpaceTreeNode[]> {
-  const isVisible = fileTest(treeRoot, listing);
   // The folders a scope's World setting names. A scope names only a folder
   // inside it, so its own walk adds one before any row under it is drawn.
   const worlds = new Set<string>();
@@ -119,10 +154,10 @@ export async function buildTree(
   // WSL) every readdir is a round trip, and a serial walk pays them all in
   // a row. The sort below restores order, so the parallel map can't leak it.
   async function walk(dir: string, properties: Record<string, unknown>, level: number): Promise<SpaceTreeNode[]> {
-    const entries = await contentFiles.list(dir);
+    const { entries, assets, all } = await listedEntries(dir, treeRoot, listing);
     const place = {
       atRoot: path.relative(root, dir) === "",
-      inSite: !namesOnly && entries.some((entry) => entry.isFile() && isNamed(entry.name, SITE_FILENAME)),
+      inSite: !namesOnly && all.some((entry) => entry.isFile() && isNamed(entry.name, SITE_FILENAME)),
     };
     const agents = !namesOnly && entries.find((entry) => entry.isFile() && isAgentsFile(entry.name));
     if (agents) {
@@ -137,12 +172,6 @@ export async function buildTree(
 
     const listed = await Promise.all(
       entries.map(async (entry): Promise<SpaceTreeNode | undefined> => {
-        // Dotfiles (.git/, .trash/, etc.) never reach the tree.
-        //
-        // Nor does a link: the resolver refuses every path through one, so a
-        // listed link would be a row that never opens.
-        if (isHiddenName(entry.name) || entry.isSymbolicLink()) return undefined;
-
         const absolute = contentFiles.path(dir, entry.name);
         const relative = path.relative(root, absolute).split(path.sep).join("/");
 
@@ -181,8 +210,8 @@ export async function buildTree(
           };
         }
 
-        if (!isVisible(entry.name)) return undefined;
         if (namesOnly) return { name: entry.name, path: relative, type: "file" };
+        const companion = assets.get(entry.name);
         const opens = () => opensScope(entry.name, () => documentIndex().frontmatter(absolute));
         const scope = isScopeAgentsFile(relative, opens);
         const role = treeRoot === "space" ? pragmaFileRole(entry.name, place) : undefined;
@@ -190,6 +219,7 @@ export async function buildTree(
           name: entry.name,
           path: relative,
           type: "file",
+          ...(companion ? { canvasAssets: path.relative(root, companion).split(path.sep).join("/") } : {}),
           ...(scope ? { opensScope: true } : {}),
           ...(role ? { pragmaFile: role } : {}),
         };
@@ -303,20 +333,16 @@ export async function listFolder(
   treeRoot: TreeRoot,
   listing: ListingOptions = {},
 ): Promise<FolderListingEntry[]> {
-  const isVisible = fileTest(treeRoot, listing);
-  const dirents = await contentFiles.list(dir);
+  const { entries } = await listedEntries(dir, treeRoot, listing);
   const listed = await Promise.all(
-    dirents
-      .filter((entry) => !isHiddenName(entry.name) && !entry.isSymbolicLink())
-      .filter((entry) => entry.isDirectory() || (entry.isFile() && isVisible(entry.name)))
-      .map(async (entry): Promise<FolderListingEntry | undefined> => {
-        try {
-          const stats = await contentFiles.stat(contentFiles.path(dir, entry.name));
-          return { name: entry.name, type: entry.isDirectory() ? "directory" : "file", stats };
-        } catch {
-          return undefined;
-        }
-      }),
+    entries.map(async (entry): Promise<FolderListingEntry | undefined> => {
+      try {
+        const stats = await contentFiles.stat(contentFiles.path(dir, entry.name));
+        return { name: entry.name, type: entry.isDirectory() ? "directory" : "file", stats };
+      } catch {
+        return undefined;
+      }
+    }),
   );
   return listed.filter((entry): entry is FolderListingEntry => entry !== undefined).sort(compareEntryNames);
 }

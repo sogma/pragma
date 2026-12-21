@@ -21,6 +21,7 @@ import {
 import { type LutRead, readLutFile } from "../../../../src/protocol/lutFile.ts";
 import { stillFileUrl } from "../../../../web/core/apiClient.ts";
 import { setLibraryPermissions } from "../../../../web/core/libraries.ts";
+import { noteDragInFlight, writeEntryDrag } from "../../../../web/core/paths.ts";
 import { setPresets } from "../../../../web/core/presets.ts";
 import { FILE_CHIP_MENU } from "../../../../web/lib/fileChip.ts";
 import { TOOLTIP_DELAY_MS, TOOLTIP_WARM_MS } from "../../../../web/lib/tooltip.ts";
@@ -141,6 +142,8 @@ function setup(
   } as unknown as DialogService & { confirm: ReturnType<typeof vi.fn>; form: ReturnType<typeof vi.fn> };
   const deps = {
     loadFile: vi.fn(async () => canvasFile(content, images, fonts, luts)),
+    importImage: vi.fn<CanvasPaneDeps["importImage"]>(),
+    writeImport: vi.fn<CanvasPaneDeps["writeImport"]>(async () => {}),
     fetchImages: vi.fn(async (_path: string, srcs: readonly string[]) => ({
       images: Object.fromEntries(srcs.flatMap((src) => (found[src] ? [[src, found[src]]] : []))),
       fonts: Object.fromEntries(srcs.flatMap((src) => (foundFonts[src] ? [[src, foundFonts[src]]] : []))),
@@ -259,6 +262,24 @@ function openOther(pane: { setInput: CanvasPane["setInput"] }, content: string, 
     { isCurrent: () => true },
     { ...canvasFile(content, images), path: other },
   );
+}
+
+function fileDrag(pane: CanvasPane, files: File[], entry?: string, type = "drop") {
+  const data = new Map<string, string>();
+  const transfer = {
+    files,
+    get types() {
+      return ["Files", ...data.keys()];
+    },
+    setData: (key: string, value: string) => data.set(key, value),
+    getData: (key: string) => data.get(key) ?? "",
+  } as unknown as DataTransfer;
+  if (entry) writeEntryDrag(transfer, entry, "file");
+  const event = new Event(type, { bubbles: true, cancelable: true });
+  Object.defineProperty(event, "dataTransfer", { value: transfer });
+  pane.element.querySelector(".canvas-stage")?.dispatchEvent(event);
+  noteDragInFlight(undefined);
+  return event.defaultPrevented;
 }
 
 // A press and let go on the layer row at `index`, which selects its layer
@@ -606,6 +627,8 @@ describe("a canvas Pragma can't fully draw", () => {
       );
       expect(pane.canEdit()).toBe(false);
       expect(add()).toBe(true);
+      fileDrag(pane, [new File([], "sunset.jpg")]);
+      expect(deps.flush).not.toHaveBeenCalled();
       pane.keyEdit("delete");
       expect(deps.scheduleSave).not.toHaveBeenCalled();
 
@@ -728,6 +751,136 @@ describe("an image replaced under an open canvas", () => {
 });
 
 describe("adding an image", () => {
+  const sunset = new File(["bytes"], "sunset.jpg", { type: "image/jpeg" });
+  const imported = {
+    name: sunset.name,
+    src: "poster.canvas/sunset.jpg",
+    size: { width: 240, height: 160 },
+    token: "import",
+  };
+
+  it("writes a desktop drop once above the selected image and reuses the same layer on redo", async () => {
+    const content = newCanvasHtml({ width: 400, height: 200, layers: [TOP, UNDER] }, PATH);
+    const { open, pane, deps, replaceImages, rows, stage } = setup(content, BOTH);
+    deps.importImage.mockResolvedValue(imported);
+    replaceImages({ ...BOTH, [imported.src]: { path: imported.src, version: "s1" } });
+    await open();
+    pressRow(pane, 1);
+    expect(fileDrag(pane, [sunset])).toBe(true);
+    await vi.waitFor(() => expect(rows().map(([name]) => name)).toEqual(["Top", "sunset", "Under"]));
+    expect(document.activeElement).toBe(pane.element.querySelector(".canvas-stage"));
+    expect(deps.importImage).toHaveBeenCalledWith(PATH, sunset, "r1");
+    expect(deps.writeImport).toHaveBeenCalledWith(PATH, expect.any(String), "r1", "import");
+    expect(deps.scheduleSave).not.toHaveBeenCalled();
+    const html = deps.writeImport.mock.calls[0][1];
+    expect(flatTags(withoutIds(html))).toContain(
+      'data-name="sunset" data-src="poster.canvas/sunset.jpg" data-width="240" data-height="160" data-replacement-fit="crop" style="left: 80px; top: 20px;',
+    );
+    expect(stage()[1].querySelector("img")?.getAttribute("src")).toBe(stillFileUrl(imported.src, "s1"));
+    pane.keyEdit("undo");
+    expect(deps.scheduleSave.mock.calls.at(-1)?.[1]).toBe(content);
+    pane.keyEdit("redo");
+    expect(deps.scheduleSave.mock.calls.at(-1)?.[1]).toBe(html);
+    expect(deps.importImage).toHaveBeenCalledTimes(1);
+    replaceImages({ ...BOTH, [imported.src]: { path: imported.src, version: "s2" } });
+    deps.scheduleSave.mock.calls.at(-1)?.[2]();
+    await vi.waitFor(() =>
+      expect(stage()[1].querySelector("img")?.getAttribute("src")).toBe(stillFileUrl(imported.src, "s2")),
+    );
+  });
+
+  it("fits an infinite canvas to the first imported image before its bytes are readable", async () => {
+    const { open, pane, deps } = setup("", {}, undefined, { mode: "infinite" });
+    deps.importImage.mockResolvedValue(imported);
+    await open();
+    fileDrag(pane, [sunset]);
+    await vi.waitFor(() => expect(deps.writeImport).toHaveBeenCalledOnce());
+    expect(parseCanvasFile(deps.writeImport.mock.calls[0][1])).toMatchObject({ ...imported.size, infinite: true });
+  });
+
+  it.each(["art/sunset.jpg", "lib:footage/art/sunset.jpg"])("links %s even with file bytes", async (src) => {
+    const { open, pane, deps, replaceImages, saved } = setup("");
+    replaceImages({ [src]: { path: src, version: "s1", size: imported.size } });
+    await open();
+    expect(fileDrag(pane, [sunset], src)).toBe(true);
+    await vi.waitFor(() => expect(saved()).toContain(`data-src="${src}"`));
+    expect(deps.importImage).not.toHaveBeenCalled();
+  });
+
+  it("ignores a cancelled hover, unsupported file and a drop while the canvas can't save", async () => {
+    const { open, pane, deps, rows } = setup("");
+    await open();
+    expect(fileDrag(pane, [], undefined, "dragover")).toBe(true);
+    fileDrag(pane, [new File(["plain"], "readme.txt")]);
+    expect(deps.flush).not.toHaveBeenCalled();
+    deps.flush.mockResolvedValue(false);
+    fileDrag(pane, [sunset]);
+    await Promise.resolve();
+    expect(deps.importImage).not.toHaveBeenCalled();
+    expect(rows()).toEqual([]);
+  });
+
+  it("leaves the stage and undo history alone when writing the import fails", async () => {
+    const { open, pane, deps, group, rows, stage } = setup("", {}, undefined, { mode: "infinite" });
+    deps.importImage.mockResolvedValue(imported);
+    deps.writeImport.mockRejectedValue(new Error("No space"));
+    await open();
+    fileDrag(pane, [sunset]);
+    await vi.waitFor(() => expect(group.announce).toHaveBeenCalledWith("No space"));
+    expect(rows()).toEqual([]);
+    expect(stage()).toEqual([]);
+    expect(pane.canKeyEdit("undo")).toBe(false);
+    expect(pane.canEdit()).toBe(true);
+    expect(deps.scheduleSave).not.toHaveBeenCalled();
+  });
+
+  it("abandons a staged drop when another tab opens during the upload", async () => {
+    const { open, pane, deps, rows } = setup("");
+    const { resolve, promise } = Promise.withResolvers<typeof imported>();
+    deps.importImage.mockReturnValue(promise);
+    await open();
+    fileDrag(pane, [sunset]);
+    await vi.waitFor(() => expect(deps.importImage).toHaveBeenCalledOnce());
+    await openOther(pane, newCanvasHtml({ width: 4, height: 4, layers: [TOP] }, "other.canvas.html"));
+    resolve(imported);
+    await promise;
+    expect(deps.writeImport).not.toHaveBeenCalled();
+    expect(rows().map(([name]) => name)).toEqual(["Top"]);
+  });
+
+  it("never applies a completed import to another canvas opened during its write", async () => {
+    const { open, pane, deps, rows } = setup("");
+    const { resolve, promise } = Promise.withResolvers<void>();
+    deps.importImage.mockResolvedValue(imported);
+    deps.writeImport.mockReturnValue(promise);
+    await open();
+    fileDrag(pane, [sunset]);
+    await vi.waitFor(() => expect(deps.writeImport).toHaveBeenCalledOnce());
+    expect(rows()).toEqual([]);
+    await openOther(pane, newCanvasHtml({ width: 4, height: 4, layers: [TOP] }, "other.canvas.html"));
+    expect(pane.canEdit()).toBe(true);
+    resolve();
+    await promise;
+    expect(rows().map(([name]) => name)).toEqual(["Top"]);
+    expect(deps.scheduleSave).not.toHaveBeenCalled();
+  });
+
+  it("preserves a newer edit made while an image was uploading", async () => {
+    const { open, pane, deps, rows, group } = setup(newCanvasHtml({ width: 4, height: 4, layers: [TOP] }, PATH), BOTH);
+    const { resolve, promise } = Promise.withResolvers<typeof imported>();
+    deps.importImage.mockReturnValue(promise);
+    await open();
+    fileDrag(pane, [sunset]);
+    await vi.waitFor(() => expect(deps.importImage).toHaveBeenCalledOnce());
+    pane.keyEdit("delete");
+    resolve(imported);
+    await promise;
+    expect(rows()).toEqual([]);
+    expect(deps.scheduleSave).toHaveBeenCalledOnce();
+    expect(deps.writeImport).not.toHaveBeenCalled();
+    expect(group.announce).toHaveBeenCalledWith("The canvas changed. Drop the image again.");
+  });
+
   it("centers each image above the selected layer, a blank canvas's first at the size it shows", async () => {
     const sun = { path: "art/sun.png", version: "s1" };
     const moon = { path: "art/moon.png", version: "m1" };

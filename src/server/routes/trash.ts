@@ -22,10 +22,19 @@ import {
   isTableFile,
   mediaTypeForPath,
 } from "../../protocol/types.ts";
+import { restoreCanvas } from "../canvasTrash.ts";
 import { contentFiles } from "../contentFiles.ts";
 import { formatWithinRoot, isSpaceTarget, resolveRootedPath } from "../rootedFiles.ts";
 import { trashedSkill } from "../skills.ts";
-import { deleteFromTrash, emptyTrash, listTrash, moveFromTrash, revisionOf, trashEntryPath } from "../spaceFiles.ts";
+import {
+  deleteFromTrash,
+  emptyTrash,
+  isTrashedCanvas,
+  listTrash,
+  moveFromTrash,
+  revisionOf,
+  trashEntryPath,
+} from "../spaceFiles.ts";
 import { writeKeptEntries } from "../workArea/editorSandbox.ts";
 import { answerPixelFormat, answerVideoFormat, lockFor, serveRawFile } from "./file.ts";
 import type { RouteContext } from "./shared.ts";
@@ -147,9 +156,12 @@ export function mountTrashRoutes(app: Hono, { spaceRoot, editorSandbox }: RouteC
     if (typeof body.dir !== "string") return c.text("dir must be a folder of the space", 400);
     const destination = resolveRootedPath(spaceRoot, body.dir, "write");
     if (!isSpaceTarget(destination)) return c.text("The trash moves only into the space", 400);
-    const landed = await writeKeptEntries(editorSandbox, [destination.rooted.path], () =>
-      moveFromTrash(spaceRoot, body.name, destination.filePath),
-    );
+    const landed = await writeKeptEntries(editorSandbox, [destination.rooted.path], () => {
+      const source = trashEntryPath(spaceRoot, body.name);
+      return isTrashedCanvas(source)
+        ? restoreCanvas(source, destination)
+        : moveFromTrash(spaceRoot, body.name, destination.filePath);
+    });
     return c.json<MoveFromTrashResponse>({ path: formatWithinRoot(destination, landed) });
   });
 

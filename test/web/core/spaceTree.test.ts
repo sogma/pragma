@@ -203,6 +203,22 @@ describe("offeredFiles", () => {
     vi.unstubAllGlobals();
   });
 
+  it("offers the canvas alone but resolves direct links to its folder and image", async () => {
+    const spaceTree = await freshSpaceTree();
+    const name = "poster.canvas.html";
+    const canvasAssets = "poster.canvas";
+    const asset = "poster.canvas/image.png";
+    const tree: SpaceTreeNode[] = [{ name, path: name, type: "file", canvasAssets }];
+    vi.stubGlobal("fetch", serve(tree, listingOf(tree, { files: [asset], folders: [canvasAssets] })));
+    await spaceTree.refresh();
+    expect(spaceTree.offeredFiles()).toEqual([name]);
+    expect(spaceTree.linkScope("notes.md")).toMatchObject({ files: [name], folders: [] });
+    expect(spaceTree.listedFile(asset)).toBe(true);
+    expect(spaceTree.listedFile("poster.canvas/missing.png")).toBe(false);
+    expect(spaceTree.readingResolvers("note.md").wikilink(asset)).toBe(asset);
+    expect(spaceTree.readingResolvers("note.md").wikilink("poster.canvas/")).toBe("poster.canvas/");
+  });
+
   it("leaves a listed preset folder's files out of what a picker offers", async () => {
     const spaceTree = await freshSpaceTree();
     const tree: SpaceTreeNode[] = [

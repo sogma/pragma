@@ -13,6 +13,7 @@ import { isPrivateContent } from "../protocol/privacy.ts";
 import { isHiddenPath } from "../protocol/relativeReference.ts";
 import {
   audioMediaTypeForPath,
+  isCanvasFile,
   isInlineImageMediaType,
   isLutFile,
   isMarkdownFile,
@@ -47,8 +48,8 @@ import { walkSpace } from "./spaceWalk.ts";
  * A filesystem reporting no inode number answers "different", so a caller
  * that can't tell refuses rather than overwrites. */
 function isSameEntry(a: string, b: string): boolean {
-  const left = contentFiles.statSync(a);
-  const right = contentFiles.statSync(b);
+  const left = contentFiles.lstatSync(a);
+  const right = contentFiles.lstatSync(b);
   return left.ino !== 0 && left.ino === right.ino && left.dev === right.dev;
 }
 
@@ -261,6 +262,18 @@ export async function moveEntryToTrash(rootDir: string, targetPath: string): Pro
   await rename(targetPath, contentFiles.path(trashDir, uniqueEntryName(trashDir, path.basename(targetPath))));
 }
 
+export const CANVAS_TRASH_RECEIPT = "_canvas-trash.json";
+
+// A canvas reaches Trash in a directory that keeps its original filenames
+// together. List it as one file so a restore can select only the whole pair.
+export function isTrashedCanvas(folder: string) {
+  return (
+    isCanvasFile(folder) &&
+    contentFiles.lstatSync(folder, { throwIfNoEntry: false })?.isDirectory() &&
+    contentFiles.lstatSync(contentFiles.path(folder, CANVAS_TRASH_RECEIPT), { throwIfNoEntry: false })?.isFile()
+  );
+}
+
 /** The top level of a root's `.trash/`, folders first then by name, as the
  * tree orders a folder. A dot-prefixed entry stays hidden, as everywhere. */
 export async function listTrash(rootDir: string): Promise<TrashEntry[]> {
@@ -269,7 +282,12 @@ export async function listTrash(rootDir: string): Promise<TrashEntry[]> {
   const entries = await contentFiles.list(trashDir);
   return entries
     .filter((entry) => !isHiddenName(entry.name))
-    .map((entry): TrashEntry => ({ name: entry.name, type: entry.isDirectory() ? "directory" : "file" }))
+    .map(
+      (entry): TrashEntry => ({
+        name: entry.name,
+        type: entry.isDirectory() && !isTrashedCanvas(contentFiles.path(trashDir, entry.name)) ? "directory" : "file",
+      }),
+    )
     .sort((a, b) => (a.type !== b.type ? (a.type === "directory" ? -1 : 1) : a.name.localeCompare(b.name)));
 }
 

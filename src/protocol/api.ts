@@ -350,6 +350,8 @@ export interface SpaceTreeNode {
   name: string;
   path: string;
   type: "file" | "directory";
+  // The verified companion's space path. Its owner is the only row shown.
+  canvasAssets?: string;
   // Absent on a directory means not listed — a shallow library read stopped
   // above it — never empty.
   children?: SpaceTreeNode[];
@@ -697,7 +699,9 @@ export interface RewrittenPath {
 
 export interface MoveEntryResponse {
   path: string;
-  /** Space paths whose references the move rewrote (docs/architecture.md's
+  /** The companion moved with a canvas. Tabs on its assets follow this path. */
+  companion?: { from: string; to: string };
+  /** Rooted paths whose references the move rewrote (docs/architecture.md's
    * Moves and references). A client holding one of these open must reload it
    * before its next save, or the stale buffer overwrites the rewrite. */
   rewritten?: string[];
@@ -715,6 +719,7 @@ export interface MoveEntryResponse {
 
 export interface DeleteEntryResponse {
   path: string;
+  companion?: string;
   // How many already-published deleted documents couldn't be unpublished
   // immediately (no publisher key, Unpublish not live, a network error) and
   // remain queued in that site's `_queue.json` — see docs/publishing.md's
@@ -1104,6 +1109,13 @@ export interface ClassFileResponse extends ClassFile {
   typedIn?: Record<string, string>;
   // Set only when a host must not save over this file.
   locked?: DocumentLock;
+}
+
+export interface CanvasImportResponse {
+  token: string;
+  name: string;
+  src: string;
+  size: { width: number; height: number };
 }
 
 // A Canvas (docs/protocol.md's "Canvases"): its text, which the editor
@@ -2794,6 +2806,9 @@ export type SpacePresetChangeRequestBody = PresetChange;
 
 export interface PutFileRequestBody {
   content: string;
+  canvasImport?: string;
+  canvasRelease?: string;
+  canvasVersion?: string;
   // The revision `content` was composed from. When the file on disk no
   // longer has it, the save is refused with a 409 and nothing is written.
   // Absent writes unconditionally.

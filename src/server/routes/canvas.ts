@@ -14,6 +14,7 @@ import type {
 } from "../../protocol/api.ts";
 import { EFFECT_LIMITS, STROKE_POSITIONS, TEXT_ALIGNS, TEXT_LIMITS } from "../../protocol/canvasFile.ts";
 import { isCanvasFile } from "../../protocol/types.ts";
+import { MAX_IMPORT_BYTES, stageCanvasImage } from "../canvasAssets.ts";
 import {
   canvasLayerReads,
   canvasPicture,
@@ -58,6 +59,16 @@ const outlinesRequest: z.ZodType<CanvasTextOutlinesRequestBody> = z.object({
 });
 
 export function mountCanvasRoutes(app: Hono, { spaceRoot, canvasPictures }: RouteContext): void {
+  app.post(
+    "/api/canvas/import",
+    bodyLimit({ maxSize: MAX_IMPORT_BYTES, onError: (c) => c.text("Choose an image up to 64 MiB", 413) }),
+    async (c) => {
+      const { path, name, baseRevision } = c.req.query();
+      if (!path || !name || !baseRevision) return c.text("Expected a canvas, revision and image name", 400);
+      const target = resolveRootedPath(spaceRoot, path, "write");
+      return c.json(await stageCanvasImage(target, name, baseRevision, Buffer.from(await c.req.arrayBuffer())));
+    },
+  );
   // Where each layer path `src` lands, read from the canvas at `path`, the
   // canvas's own unsaved layers among them: what an open canvas asks again
   // when the space changes, so a replaced image draws anew.

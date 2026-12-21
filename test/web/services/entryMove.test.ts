@@ -11,12 +11,57 @@ function deps(overrides: Partial<EntryMoveDeps> = {}): EntryMoveDeps {
     tabs: { repath: vi.fn(() => false), followMove: vi.fn(async () => {}) },
     refreshTree: vi.fn(async () => {}),
     notify: vi.fn(),
+    confirm: vi.fn(async () => true),
     modelConsole: { logEntry: vi.fn() },
     ...overrides,
   };
 }
 
 describe("a lone move", () => {
+  it("asks before a canvas rename would leave a Flow or Applet pointing to its old path", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async () =>
+        Response.json({ files: ["index.md", "use.flow.html", "art.applet.html"], links: 3 }),
+      );
+    const moveDeps = deps({ confirm: vi.fn(async () => false) });
+    const move = { from: "poster.canvas.html", to: "title.canvas.html" };
+    expect(await moveSpaceEntries([move], moveDeps)).toEqual([undefined]);
+    expect(moveDeps.confirm).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: [
+          expect.any(String),
+          expect.objectContaining({ textContent: "use.flow.html" }),
+          expect.objectContaining({ textContent: "art.applet.html" }),
+        ],
+      }),
+    );
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(fetchSpy.mock.calls[0][0]).toContain("/api/space/linked-from");
+    expect(moveDeps.documents.move).not.toHaveBeenCalled();
+    fetchSpy.mockRestore();
+  });
+
+  it("keeps open tabs following a moved canvas's companion and reports skipped links", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(Response.json({ files: ["index.md"], links: 1 }))
+      .mockResolvedValueOnce(
+        Response.json({
+          path: "title.canvas.html",
+          companion: { from: "poster.canvas", to: "title.canvas" },
+          warnings: ["Check index.md."],
+        }),
+      );
+    const moveDeps = deps({ activePath: () => "poster.canvas/sun.png" });
+    await moveSpaceEntries([{ from: "poster.canvas.html", to: "title.canvas.html" }], moveDeps);
+    expect(moveDeps.confirm).not.toHaveBeenCalled();
+    expect(moveDeps.tabs.repath).toHaveBeenCalledWith("poster.canvas", "title.canvas");
+    expect(moveDeps.onActivePathMoved).toHaveBeenCalledWith("title.canvas/sun.png");
+    expect(moveDeps.notify).toHaveBeenCalledWith("Check index.md.");
+    fetchSpy.mockRestore();
+  });
+
   // Any file's unsaved edit blocks a move, not just the moved one's, so the
   // refusal has to say which file — the one moved is usually not it.
   it("refuses while another file holds a save conflict, and names that file", async () => {

@@ -24,12 +24,21 @@ export type SaveSource = Required<Pick<PutFileRequestBody, "source">> & Pick<Put
 export const copilotSave = (model: string | undefined): SaveSource =>
   model === undefined ? { source: "copilot" } : { source: "copilot", sourceRef: model };
 
+/** The user declined the edit. Retrying would ask again or save a discarded change. */
+export class SaveCancelled extends Error {}
+
 export interface SaveQueueDeps {
-  putFile: (path: string, content: string, baseRevision?: string, source?: SaveSource) => Promise<PutFileResponse>;
+  putFile: (
+    path: string,
+    content: string,
+    baseRevision?: string,
+    source?: SaveSource | { canvasImport: string },
+  ) => Promise<PutFileResponse>;
   // After every *successful* write, whatever the caller — the git dirty
   // hint, a console line, the tree's order. A failed write must not reach
   // this.
   onSaved?: (path: string, content: string) => void;
+  onCancelled?: (path: string) => void;
   delayMs?: number;
 }
 
@@ -92,6 +101,9 @@ export interface SaveQueue {
   flush(path?: string): Promise<boolean>;
   // Schedules `content` and writes it at once: flush(path) for one edit.
   saveNow(path: string, content: string): Promise<boolean>;
+  // A staged import becomes an edit only when written. Its token is single
+  // use, so failure goes back to the caller without scheduling a retry.
+  writeImport(path: string, content: string, baseRevision: string, token: string): Promise<void>;
   hasPending(path?: string): boolean;
   // The content queued or held for `path` but not yet on disk, if any. A
   // reader of the file has to prefer this over what the server returns, or
@@ -158,6 +170,16 @@ export function createSaveQueue(deps: SaveQueueDeps): SaveQueue {
     publish();
   }
 
+  function track(path: string, operation: Promise<void>): Promise<void> {
+    const job = operation.finally(() => {
+      inFlight.delete(job);
+      writing.delete(path);
+    });
+    inFlight.add(job);
+    writing.set(path, job);
+    return job;
+  }
+
   function write(path: string): Promise<void> {
     const current = writing.get(path);
     if (current) return current.then(() => write(path));
@@ -175,6 +197,11 @@ export function createSaveQueue(deps: SaveQueueDeps): SaveQueue {
         entry.onWritten?.(dates);
       })
       .catch((error: unknown) => {
+        if (error instanceof SaveCancelled) {
+          if (failures.delete(path)) publish();
+          if (!pending.has(path)) deps.onCancelled?.(path);
+          return;
+        }
         if (error instanceof SaveConflictError) {
           // A newer edit queued meanwhile was composed from the same stale
           // base, so it is what gets held — the latest content, as ever.
@@ -201,14 +228,8 @@ export function createSaveQueue(deps: SaveQueueDeps): SaveQueue {
           });
         }
         publish();
-      })
-      .finally(() => {
-        inFlight.delete(job);
-        writing.delete(path);
       });
-    inFlight.add(job);
-    writing.set(path, job);
-    return job;
+    return track(path, job);
   }
 
   const queue: SaveQueue = {
@@ -316,6 +337,27 @@ export function createSaveQueue(deps: SaveQueueDeps): SaveQueue {
     saveNow(path, content) {
       queue.schedule(path, content);
       return queue.flush(path);
+    },
+    async writeImport(path, content, baseRevision, token) {
+      if (queue.settledRevision(path) !== baseRevision) throw new Error("The canvas changed. Drop the image again.");
+      const result = deps.putFile(path, content, baseRevision, { canvasImport: token }).then(({ revision }) => {
+        revisions.set(path, revision);
+        // Another editor's concurrent edit was made without the new layer.
+        // Saving it on top would silently delete the image.
+        const newer = pending.get(path);
+        if (newer) {
+          clearTimeout(newer.timer);
+          pending.delete(path);
+          hold(path, newer);
+        }
+        deps.onSaved?.(path, content);
+      });
+      // Flush waits for the write but only the importing pane sees a failure.
+      await track(
+        path,
+        result.catch(() => {}),
+      );
+      return result;
     },
     hasPending: (path) =>
       path === undefined ? pending.size > 0 || conflicts.size > 0 : pending.has(path) || conflicts.has(path),

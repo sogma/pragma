@@ -23,11 +23,12 @@ import {
   sameRoot,
 } from "../protocol/rootedPath.ts";
 import { parseTableFile } from "../protocol/tableFile.ts";
-import { fileKindForPath, holdsPath } from "../protocol/types.ts";
+import { fileKindForPath, holdsPath, isCanvasFile } from "../protocol/types.ts";
+import { canvasCompanion } from "./canvasCompanion.ts";
 import { contentFiles } from "./contentFiles.ts";
 import { documentIndex, type IndexRoot } from "./documentIndex.ts";
 import { presetPaths } from "./presets.ts";
-import { resolveRootedPath } from "./rootedFiles.ts";
+import { formatWithinRoot, resolveRootedPath } from "./rootedFiles.ts";
 import { isTreeVisibleFile, listRootPaths } from "./tree.ts";
 
 /** A path a document holds, as written, and how it is read: as a link is, as
@@ -148,9 +149,18 @@ export function resolveHeld(
  * library's documents name nothing outside it, so the space's are read, and a
  * target's library's own. A preset's paths count only into the presets: they
  * are written for where its copies will be, not where it sits. */
-export async function linksInto(spaceRoot: string, targets: readonly string[]): Promise<LinkedFromResponse> {
+export async function linksInto(
+  spaceRoot: string,
+  targets: readonly string[],
+  omit?: string,
+): Promise<LinkedFromResponse> {
   const roots: IndexRoot[] = [{ dir: spaceRoot, root: "space" }];
   const asked = targets.map((target) => resolveRootedPath(spaceRoot, target, "read"));
+  for (const target of asked) {
+    if (!isCanvasFile(target.filePath)) continue;
+    const assets = await canvasCompanion(target.filePath);
+    if (assets) asked.push(resolveRootedPath(spaceRoot, formatWithinRoot(target, assets.dir), "read"));
+  }
   for (const { rooted, rootDir } of asked) {
     if (!roots.some((root) => sameRoot(root.root, rooted.root))) roots.push({ dir: rootDir, root: rooted.root });
   }
@@ -181,6 +191,7 @@ export async function linksInto(spaceRoot: string, targets: readonly string[]): 
   async function count(root: IndexRoot, file: string): Promise<void> {
     if (isGone({ root: root.root, path: file })) return;
     const from = formatRootedPath({ root: root.root, path: file });
+    if (from === omit) return;
     const held = await readHeldPaths(from, contentFiles.path(root.dir, file));
     let links = 0;
     for (const reference of held?.paths ?? []) {

@@ -51,6 +51,7 @@ import { createTabDrag, type TabDragStrip } from "./lib/tabDrag.ts";
 import { PREVIEW_OPEN_MENU } from "./notePreview.ts";
 import { ROW_CARD_MENU } from "./rowCard.ts";
 import { createScrollSync } from "./scrollSync.ts";
+import { restoreCanvasVersion, withCanvasRelease } from "./services/canvasSave.ts";
 import type { CommandContext, CommandRegistry } from "./services/commands.ts";
 import { type DialogService, dialogsOver } from "./services/dialog.ts";
 import type { EditorPane, EditorPaneRegistry, PaneGroup } from "./services/editorPanes.ts";
@@ -59,6 +60,7 @@ import type { FormatRegistry } from "./services/formats.ts";
 import type { KeybindingRegistry } from "./services/keybindings.ts";
 import { COMMAND_PALETTE, type MenuItem, type MenuRegistry } from "./services/menus.ts";
 import { saveFrameMenuItem } from "./services/saveFrame.ts";
+import { SaveCancelled, type SaveQueue } from "./services/saveQueue.ts";
 import { formatColumn, type Setting } from "./services/settings.ts";
 import { createStagePreview, type StagePreview } from "./services/stagePreview.ts";
 import { inOneGroupOnly, type Tabs } from "./services/tabs.ts";
@@ -102,6 +104,7 @@ export interface EditorAreaDeps {
   formats: FormatRegistry;
   // A file as a document route reads it, for a tab's preview.
   loadFile(path: string): Promise<FileResponse>;
+  saveQueue: Pick<SaveQueue, "flush" | "state" | "settledRevision">;
   commands: CommandRegistry;
   menus: MenuRegistry;
   keybindings: KeybindingRegistry;
@@ -567,13 +570,23 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
   // it, so the version stays to compare again. An open document takes the
   // text as one edit Undo takes back; a deleted file, or a kind with no text
   // editor, is written whole and read again.
-  async function restoreVersion(path: string, text: string, gone: boolean): Promise<void> {
-    if (gone) await putFile(path, text, undefined, { source: "restored" });
-    await (isSpaceSkillAddress(path) ? tabs.openSkill(path, "tab") : tabs.openEntryBeside(path));
-    const pane = focusedDocumentPane();
-    if (gone || (pane?.path() === path && pane.restore(text))) return;
-    await putFile(path, text, undefined, { source: "restored" });
-    await tabs.reloadPath(path);
+  const writeVersion = withCanvasRelease(putFile, (options) => deps.dialog().confirm(options));
+  async function restoreVersion(path: string, text: string, gone: boolean, canvasVersion?: string): Promise<void> {
+    try {
+      const write = () =>
+        canvasVersion === undefined
+          ? putFile(path, text, undefined, { source: "restored" })
+          : restoreCanvasVersion(deps.saveQueue, writeVersion, { path, content: text, canvasVersion, gone });
+      if (gone) await write();
+      await (isSpaceSkillAddress(path) ? tabs.openSkill(path, "tab") : tabs.openEntryBeside(path));
+      const pane = focusedDocumentPane();
+      if (gone || (pane?.path() === path && pane.restore(text))) return;
+      await write();
+      await tabs.reloadPath(path);
+    } catch (error) {
+      if (error instanceof SaveCancelled) return;
+      window.alert(error instanceof Error ? error.message : "Failed to restore this version.");
+    }
   }
   panes.register(versionPane({ restore: restoreVersion }));
   panes.register(proposalPane());

@@ -6,8 +6,13 @@
 
 import type { RewrittenPath } from "../../src/protocol/api.ts";
 import { basenameOf } from "../../src/protocol/rootedPath.ts";
-import { type MoveEntryResponse, NameTakenError, postMoveEntry } from "../core/apiClient.ts";
+import { isAppletFile, isCanvasFile, isFlowFile } from "../../src/protocol/types.ts";
+import { fetchLinkedFrom, type MoveEntryResponse, NameTakenError, postMoveEntry } from "../core/apiClient.ts";
+import { flattenTreeFilePaths } from "../core/paths.ts";
+import { findDirectoryNode, pathNames } from "../core/spaceTree.ts";
 import { countText } from "../lib/dom.ts";
+import { dialogFileLabels } from "../lib/pathLabel.ts";
+import type { ConfirmOptions } from "./dialog.ts";
 import type { DocumentsService } from "./documents.ts";
 import type { ModelConsole } from "./modelConsole.ts";
 import { describeUnsaved, type SaveQueueState } from "./saveQueue.ts";
@@ -26,6 +31,7 @@ export interface EntryMoveDeps {
   tabs: Pick<Tabs, "repath" | "followMove">;
   refreshTree(): Promise<unknown>;
   notify(message: string): void;
+  confirm(options: ConfirmOptions): Promise<boolean>;
   modelConsole: Pick<ModelConsole, "logEntry">;
 }
 
@@ -105,6 +111,37 @@ export async function moveSpaceEntries(
     return results;
   }
 
+  // A Flow or Applet keeps its configured path across a move. Check before
+  // posting even the first entry so cancelling leaves the selection intact.
+  const canvases = moves.flatMap(({ from, to }) => {
+    if (from === to) return [];
+    if (isCanvasFile(from)) return [from];
+    return flattenTreeFilePaths(findDirectoryNode(from)?.children ?? []).filter(isCanvasFile);
+  });
+  if (canvases.length) {
+    try {
+      const { files } = await fetchLinkedFrom(canvases);
+      // An absolute path can break even inside the same moving folder.
+      const tools = files.filter((path) => isAppletFile(path) || isFlowFile(path));
+      if (
+        tools.length &&
+        !(await deps.confirm({
+          title: "Change canvas paths?",
+          message: [
+            "These files will keep their paths to the canvas or its images.",
+            ...dialogFileLabels(tools, pathNames),
+          ],
+          warning: "Check those paths before running the files again.",
+          confirmLabel: "Continue",
+        }))
+      )
+        return results;
+    } catch (error) {
+      deps.notify(error instanceof Error ? error.message : "Couldn't check canvas links.");
+      return results;
+    }
+  }
+
   const stayed: { from: string; message: string }[] = [];
   const warnings: string[] = [];
   const followed: string[] = [];
@@ -127,13 +164,14 @@ export async function moveSpaceEntries(
     results[index] = moved;
     unrefreshed = true;
 
-    const active = deps.activePath();
-    if (active !== undefined && movedWith(active, from)) {
-      deps.onActivePathMoved(repath(active, from, moved.path));
+    for (const entry of [{ from, to: moved.path }, ...(moved.companion ? [moved.companion] : [])]) {
+      const active = deps.activePath();
+      if (active !== undefined && movedWith(active, entry.from)) {
+        deps.onActivePathMoved(repath(active, entry.from, entry.to));
+      }
+      if (deps.tabs.repath(entry.from, entry.to)) followed.push(entry.to);
+      deps.documents.move(entry.from, entry.to);
     }
-
-    if (deps.tabs.repath(from, moved.path)) followed.push(moved.path);
-    deps.documents.move(from, moved.path);
 
     // After the re-keying above, so these post-move paths name models that are
     // actually open. Re-reading is safe because the flush left nothing unsaved;

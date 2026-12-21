@@ -2,6 +2,7 @@
 // (imageProcessor.ts). sharp loads on first use, not at start, so a platform
 // it has no build for still starts: each call rejects, and its caller sends
 // the picture as it is.
+import { vectorSize } from "../protocol/canvasCompile.ts";
 import { rotatePoint, scaledImage } from "../protocol/canvasTransform.ts";
 import type { RegionBox } from "../protocol/pictureRegions.ts";
 import { readSvgRoot, svgAtSize } from "../protocol/svgSize.ts";
@@ -167,6 +168,16 @@ export function createSharpImageProcessor(): ImageProcessor {
   };
 
   return {
+    async inspectImage(picture) {
+      if (picture.mediaType === "image/svg+xml") {
+        const { image } = await openVector(picture, { width: 1, height: 1 });
+        await image.raw().toBuffer();
+        return vectorSize(picture.data);
+      }
+      const { image, width, height } = await open(picture);
+      await image.resize(1, 1).raw().toBuffer();
+      return { width, height };
+    },
     async crop(picture, box) {
       const { image, width, height } = await open(picture);
       const area = pixels(box, width, height);

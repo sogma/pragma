@@ -204,9 +204,8 @@ export interface SpaceView
    * from another host (a site's accordion) behaves identically. */
   renderContext(): TreeRenderContext;
   hasRow(path: string): boolean;
-  /** Expands every ancestor and redraws, so `path`'s row exists to be
-   * highlighted; false if the tree has no such path. A path outside the
-   * zoomed folder draws nothing, and the zoom stays. */
+  /** Reveals a row where the tree can show it. A file in a canvas's
+   * companion or outside the zoom still opens without a row. */
   reveal(path: string): boolean;
   /** Brings this view up with the folder at `path` open, its row in view,
    * zooming out as far as that takes. */
@@ -1699,8 +1698,8 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
     renderContext,
     hasRow,
     reveal(path) {
-      // Outside the zoomed folder the entry is there, only not shown.
-      if (!listsPath(path)) return spaceTree.findEntry(path) !== undefined;
+      if (!spaceTree.findEntry(path)) return spaceTree.listedFile(path);
+      if (!listsPath(path)) return true;
       collapsed.reveal(path);
       render();
       return hasRow(path);

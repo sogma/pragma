@@ -74,6 +74,7 @@ function setup() {
     pause: () => () => {},
     rebase: vi.fn(async () => {}),
     saveNow: vi.fn(async () => true),
+    writeImport: vi.fn(async () => {}),
     hasPending: () => false,
   };
   const loadFile = vi.fn(async (_path: string): Promise<FileResponse> => song);

@@ -705,9 +705,10 @@ describe("a Canvas's layers", () => {
     const unknown = canvas("poster.canvas.html", "art/logo.png").replace("<li ", '<li data-filter="blur(2px)" ');
     const root = await space({ "art/logo.png": "png", "poster.canvas.html": unknown });
 
-    await move(root, "art/logo.png", "marks/logo.png");
+    const result = await move(root, "art/logo.png", "marks/logo.png");
 
     expect(await read(root, "poster.canvas.html")).toBe(unknown);
+    expect(result.warnings).toEqual(["“poster.canvas.html” is read-only. Check its links."]);
   });
 
   it("follows a LUT file to its new name, but keeps the path when the name is no LUT file's", async () => {

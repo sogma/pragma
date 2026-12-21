@@ -150,6 +150,7 @@ async function setup(split = splitSetting(), dialog = {} as DialogService) {
     pause: () => () => {},
     rebase: vi.fn(async () => {}),
     saveNow: vi.fn(async () => true),
+    writeImport: vi.fn(async () => {}),
     hasPending: () => false,
   } satisfies SaveQueue;
   const loadFile = vi.fn(async (path: string): Promise<FileResponse> => files[path] ?? applets[path]);
@@ -213,6 +214,7 @@ async function setup(split = splitSetting(), dialog = {} as DialogService) {
   const notices = createFileNotices({ log: () => ({ reveal: () => true, kept: () => true }), showConsole: vi.fn() });
   const area = createEditorArea({
     root,
+    saveQueue: queue,
     stripHost,
     panes,
     formats: documentPaneDeps.formats,

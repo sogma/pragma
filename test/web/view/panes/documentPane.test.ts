@@ -132,6 +132,7 @@ function setup(kind: DocumentPaneKind = "document", onDisk: FileResponse = noteF
     pause: () => () => {},
     rebase: vi.fn(async () => {}),
     saveNow: vi.fn(async () => true),
+    writeImport: vi.fn(async () => {}),
     hasPending: () => false,
   };
   const loadFile = vi.fn(async (_path: string) => onDisk);

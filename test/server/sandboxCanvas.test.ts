@@ -144,6 +144,20 @@ describe("a Flow's read of a canvas", () => {
     expect([info.width, info.height]).toEqual([4, 4]);
   });
 
+  it("checks the same layer grant for a companion image before drawing and on a cache hit", async () => {
+    await put(space, "art/poster.canvas/_manifest.json", JSON.stringify({ owner: "poster.canvas.html" }));
+    await put(space, "art/poster.canvas/sun.png", await solid("#ff0000"));
+    await put(space, "art/poster.canvas.html", poster([{ ...SUN, src: "poster.canvas/sun.png" }]));
+    const flow = await flowReading([LOAD_POSTER]);
+    const store = pictures();
+    await grant(flow, [CANVAS]);
+    expect((await refusal(read(flow, store))).status).toBe(403);
+    await grant(flow, ["readLayers:space:art"]);
+    expect((await read(flow, store)).kind).toBe("image");
+    await revokeCapability(space, flow.subject, "readLayers:space:art");
+    expect((await refusal(read(flow, store))).status).toBe(403);
+  });
+
   it("draws a layer added later from a granted scope, and checks every layer again on a cached read", async () => {
     const flow = await flowReading([LOAD_POSTER]);
     const store = pictures();

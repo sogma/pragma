@@ -727,6 +727,44 @@ describe("undoing a move", () => {
   });
 });
 
+describe("a canvas's assets", () => {
+  const node = { ...file("notes/poster.canvas.html"), canvasAssets: "notes/poster.canvas" };
+  it("opens the verified folder from a tree row, a gallery tile and the canvas's menu", async () => {
+    const { menus, commands } = harness({ findEntry: () => node });
+    const open = vi.fn();
+    commands.register({ id: "gallery.openFolderInNewTab", label: "Open in new tab", run: open });
+    const context: CommandContext = { tab: { kind: "canvas", path: node.path }, pane: undefined };
+    for (const items of [
+      menus.resolve("tree", context, { node }),
+      menus.resolve("tree", context, { node, naming: {} }),
+      menus.resolve("editor.toolbar", context),
+    ]) {
+      const item = items.find((each) => each.label === "Show assets");
+      expect(item).toMatchObject({ command: "gallery.openFolderInNewTab", arg: { folder: node.canvasAssets } });
+      if (item?.command) await commands.run(item.command, context, item.arg);
+    }
+    expect(open).toHaveBeenCalledTimes(3);
+    expect(menus.resolve("tree", context, { node: file("other.canvas.html") }).map((row) => row.label)).not.toContain(
+      "Show assets",
+    );
+  });
+
+  it("names assets in both removal prompts and closes tabs under the removed folder", async () => {
+    const { actions, confirm, trash, deps } = harness();
+    vi.mocked(postDeleteEntry).mockResolvedValueOnce({
+      path: node.path,
+      pendingUnpublish: 0,
+      companion: node.canvasAssets,
+    });
+    await actions.confirmDelete([node]);
+    expect(deps.onDeleted.mock.calls).toEqual([[node.path], [node.canvasAssets]]);
+    expect(confirm.mock.calls[0][0].warning).toContain("Images stored with the canvas will be moved to the Trash");
+    trash.on = false;
+    await actions.confirmDelete([node]);
+    expect(confirm.mock.calls[1][0].warning).toContain("Images stored with the canvas will be deleted");
+  });
+});
+
 describe("deleting", () => {
   // A tile's, a tab's or a card's menu, in an editor group: the ask sits over it.
   it("asks over the editor group the menu was opened in, else over the window", async () => {
