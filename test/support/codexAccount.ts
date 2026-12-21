@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { once } from "node:events";
 import { lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:https";
@@ -8,37 +7,9 @@ import { join, resolve } from "node:path";
 import { buffer, text } from "node:stream/consumers";
 import { zstdDecompressSync } from "node:zlib";
 import { WebSocketServer } from "ws";
+import { acpCertificates } from "./acpCertificates.ts";
 import { mockCodexDevice } from "./codexDevice.ts";
 import { codexModel } from "./codexModel.ts";
-
-function certificates(dir: string) {
-  mkdirSync(dir, { mode: 0o700 });
-  const openssl = (...args: string[]) => execFileSync("openssl", args, { cwd: dir, stdio: "ignore" });
-  const key = ["-newkey", "rsa:2048", "-nodes", "-subj"];
-  openssl("req", "-x509", ...key, "/CN=Pragma test CA", "-days", "1", "-keyout", "root.key", "-out", "root.crt");
-  openssl("req", ...key, "/CN=chatgpt.com", "-keyout", "test.key", "-out", "test.csr");
-  writeFileSync(
-    join(dir, "extensions"),
-    "basicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:chatgpt.com,DNS:auth.openai.com\n",
-  );
-  openssl(
-    "x509",
-    "-req",
-    "-in",
-    "test.csr",
-    "-CA",
-    "root.crt",
-    "-CAkey",
-    "root.key",
-    "-CAcreateserial",
-    "-days",
-    "1",
-    "-extfile",
-    "extensions",
-    "-out",
-    "test.crt",
-  );
-}
 
 function tokens(expired: boolean, user = "offline", workspace = "fixture") {
   const exp = Math.floor(Date.now() / 1000) + (expired ? -600 : 3600);
@@ -62,7 +33,7 @@ export async function mockCodexAccount(base: string, start: boolean, websocket: 
   const expired = tokens(true);
   const device = start ? mockCodexDevice(expired) : undefined;
   if (start) {
-    certificates(dir);
+    acpCertificates(dir, ["chatgpt.com", "auth.openai.com"]);
     mkdirSync(profile, { mode: 0o700 });
   }
   function stored(): ReturnType<typeof tokens> {

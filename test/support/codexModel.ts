@@ -10,7 +10,8 @@ type Tool = { name: string; namespace?: string };
 type Offered = { type: string; name?: string; tools?: Tool[] };
 type Call = Tool & { type: "function_call"; call_id: string; arguments: string };
 type Search = { type: "tool_search_call"; execution: "client"; call_id: string; arguments: { query: string } };
-type Reply = Call | Search | string;
+type Cell = Tool & { type: "custom_tool_call"; call_id: string; input: string };
+type Reply = Call | Search | Cell | string;
 type Result = { name: string; call_id: string; output: string };
 type Seen = { model: string; tools: string[]; reply: Reply };
 
@@ -21,7 +22,8 @@ interface Prompt {
   input: (
     | { type?: "message"; role: string; content: string | { text?: string }[] }
     | { type: "tool_search_output"; call_id: string; tools: Offered[] }
-    | { type: "function_call_output"; call_id: string; output: unknown }
+    | { type: "additional_tools"; tools: Offered[] }
+    | { type: "function_call_output" | "custom_tool_call_output"; call_id: string; output: unknown }
   )[];
 }
 
@@ -52,6 +54,9 @@ function events(model: string, reply: Reply | undefined, send: (type: string, ev
   } else if (reply.type === "tool_search_call") {
     item = { id: `ts_${randomUUID()}`, ...reply, status: "completed" };
     emit("response.output_item.added", { output_index, item: { ...item, status: "in_progress" } });
+  } else if (reply.type === "custom_tool_call") {
+    item = { id: `ctc_${randomUUID()}`, ...reply, status: "completed" };
+    emit("response.output_item.added", { output_index, item: { ...item, status: "in_progress", input: "" } });
   } else {
     const id = `fc_${randomUUID()}`;
     const call = { id, ...reply };
@@ -75,6 +80,8 @@ export function codexModel() {
   let searchId: string | undefined;
   let discovered: Offered[] | undefined;
   let verify = false;
+  // WebSocket follow-ups may send only the result of the last call.
+  let exec: Tool | undefined;
 
   function answer(tools: Map<string, Tool>, search: boolean): Reply {
     if (search && !searchId) {
@@ -82,14 +89,24 @@ export function codexModel() {
       return { type: "tool_search_call", execution: "client", call_id: searchId, arguments: { query: "pragma" } };
     }
     if (searchId && !discovered) return "Missing Pragma search result.";
-    if (verify && results.some((r) => r.name === READ)) return "Confirmed.";
+    const read = results.find((r) => r.name === READ);
+    if (verify && read) return "Confirmed.";
     if (results.some((r) => r.name === EDIT)) return "Ready for review.";
-    const name = results.length ? EDIT : READ;
-    const tool = tools.get(name);
+    const name = read ? EDIT : READ;
+    const input: { path: string; newContent?: string } = { path: "Draft.md" };
+    if (read) {
+      const note = /(?:^|")(Mara(?: [0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})?)(?:\\*"|$)/.exec(read.output);
+      if (!note) return "Unexpected draft content.";
+      input.newContent = note[1].replace("Mara", "Mira");
+    }
+    const tool = exec ?? tools.get(name);
     if (!tool) return "Missing Pragma tool.";
     const call_id = `call_${randomUUID()}`;
     calls.set(call_id, name);
-    const input = { path: "Draft.md", ...(name === EDIT && { newContent: "Mira" }) };
+    if (exec) {
+      const inputCode = `text((await tools.${name}(${JSON.stringify(input)})).content[0].text)`;
+      return { type: "custom_tool_call", ...exec, call_id, input: inputCode };
+    }
     return { type: "function_call", ...tool, call_id, arguments: JSON.stringify(input) };
   }
 
@@ -99,7 +116,8 @@ export function codexModel() {
         verify = true;
       }
       if (item.type === "tool_search_output" && searchId && item.call_id === searchId) discovered ??= item.tools;
-      if (item.type !== "function_call_output") continue;
+      if (item.type === "additional_tools") tools = item.tools;
+      if (item.type !== "function_call_output" && item.type !== "custom_tool_call_output") continue;
       const { call_id, output } = item;
       const name = calls.get(call_id);
       if (!name) continue;
@@ -121,6 +139,7 @@ export function codexModel() {
       }
     }
     const search = tools.some((tool) => tool.type === "tool_search");
+    exec ??= offered.get("functions__exec");
     const reply = answer(offered, search);
     requests.push({ model, tools: names, reply });
     return reply;

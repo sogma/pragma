@@ -4,59 +4,88 @@ import { closeSync, mkdirSync, openSync, readFileSync, writeFileSync } from "nod
 import { dirname, join } from "node:path";
 import { openAcpTunnel } from "../src/cli/acpTunnel.ts";
 import { codexAccountRuntime, runDeviceLogin } from "../src/cli/codexAccount.ts";
+import { runCodexTrial } from "../src/cli/codexTrial.ts";
+import { loadGlobalConfig } from "../src/config/loadConfig.ts";
 import { chatStore } from "../src/server/chatStore.ts";
 import type { AcpLaunch } from "../src/server/workArea/acpAdapter.ts";
 import { runAcpTurn } from "../src/server/workArea/acpTurn.ts";
 import { createEditorSandbox } from "../src/server/workArea/editorSandbox.ts";
-import { isolatedAcpTest } from "./support/acpIsolation.ts";
+import { checkTrialConsent, isolatedAcpTest } from "./support/acpIsolation.ts";
 import { chat } from "./support/acpReview.ts";
 import { mockCodexAccount } from "./support/codexAccount.ts";
 import { type CodexTestTurn, verifyCodexReview } from "./support/codexReview.ts";
 
-// Only the offline namespace trusts the temporary CA. Choose a model
-// with client-side tool search to match the scripted Responses exchange.
-function offline(launch: AcpLaunch, ca: string) {
+// The review fixture exercises direct tool discovery. The separate
+// one-turn trial exercises the account default with no model override.
+function directTools(launch: AcpLaunch) {
   const args = [...launch.args];
   const index = args.lastIndexOf("/bin/node");
   assert(index > 0);
-  const cert = "/fixture.crt";
-  args.splice(
-    index,
-    0,
-    "--ro-bind",
-    ca,
-    cert,
-    "--setenv",
-    "CODEX_CA_CERTIFICATE",
-    cert,
-    "--setenv",
-    "SSL_CERT_FILE",
-    cert,
-    "--setenv",
-    "CODEX_CONFIG",
-    JSON.stringify({ model: "gpt-5.5" }),
-  );
+  args.splice(index, 0, "--setenv", "CODEX_CONFIG", JSON.stringify({ model: "gpt-5.5" }));
   return { ...launch, args };
+}
+
+async function trial(base: string, prefix: string, websocket: boolean) {
+  const account = await mockCodexAccount(base, false, websocket);
+  try {
+    const config = loadGlobalConfig();
+    const transport = { certificates: [readFileSync(account.ca, "utf8")], dial: account.dial };
+    checkTrialConsent("codex", prefix, account.profile);
+    await assert.rejects(
+      runCodexTrial(prefix, join(base, "api"), AbortSignal.timeout(10_000), transport),
+      /ChatGPT login/,
+    );
+    const stop = new AbortController();
+    const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(15_000)]);
+    await assert.rejects(
+      runCodexTrial(prefix, account.profile, signal, {
+        ...transport,
+        dial(host, port) {
+          const socket = account.dial(host, port);
+          stop.abort();
+          return socket;
+        },
+      }),
+    );
+    assert(stop.signal.aborted, "Expected to cancel on the first connection");
+    assert.equal(account.model.requests.length, 0);
+    await runCodexTrial(prefix, account.profile, AbortSignal.timeout(30_000), transport);
+    assert.deepEqual(loadGlobalConfig(), config);
+    account.verify();
+    assert.equal(account.model.requests.length, 3);
+    assert(account.model.requests[0].tools.includes("functions__exec"));
+    for (const { reply } of account.model.requests.slice(0, 2)) {
+      assert(typeof reply === "object" && reply.type === "custom_tool_call" && reply.name === "exec");
+    }
+    assert(account.model.requests.every((request) => request.model !== "gpt-5.5"));
+    assert.equal(account.model.results.length, 2);
+    assert.match(account.model.results[0].output, /Mara [0-9a-f-]{36}/);
+    assert.match(account.model.results[1].output, /Staged/);
+    console.log("The one-turn trial verified the marked note through the simulated account.");
+  } finally {
+    await account.close();
+  }
 }
 
 await isolatedAcpTest(
   "codex",
   async (root, start, prefix, sockets, transport) => {
     const base = dirname(root);
-    const runtime = codexAccountRuntime(prefix);
-    runtime.preflight(root);
-    if (start) {
-      const api = join(base, "api");
-      mkdirSync(api, { mode: 0o700 });
-      writeFileSync(join(api, "auth.json"), JSON.stringify({ OPENAI_API_KEY: "fixture-only" }), { mode: 0o600 });
-      await assert.rejects(
-        runtime.withLogin(root, api, AbortSignal.timeout(10_000), async () => assert.fail("Accepted API login")),
-        /ChatGPT login/,
-      );
-    }
-    console.log(`Testing ${transport} on ${start ? "a new" : "a resumed"} thread.`);
-    const account = await mockCodexAccount(base, start, transport === "WebSocket");
+    const websocket = transport === "WebSocket";
+    const account = await mockCodexAccount(base, start, websocket);
     try {
+      const runtime = codexAccountRuntime(prefix, account.ca);
+      runtime.preflight(root);
+      if (start) {
+        const api = join(base, "api");
+        mkdirSync(api, { mode: 0o700 });
+        writeFileSync(join(api, "auth.json"), JSON.stringify({ OPENAI_API_KEY: "fixture-only" }), { mode: 0o600 });
+        await assert.rejects(
+          runtime.withLogin(root, api, AbortSignal.timeout(10_000), async () => assert.fail("Accepted API login")),
+          /ChatGPT login/,
+        );
+      }
+      console.log(`Testing ${transport} on ${start ? "a new" : "a resumed"} thread.`);
       const profileCommand = (action: string) =>
         spawnSync(
           process.execPath,
@@ -73,7 +102,7 @@ await isolatedAcpTest(
         const terminal = openSync(output, "wx", 0o600);
         try {
           await runtime.enroll(root, account.profile, sockets, signal, (launch) =>
-            runDeviceLogin(offline(launch, account.ca), signal, terminal),
+            runDeviceLogin(launch, signal, terminal),
           );
           const prompt = readFileSync(output, "utf8");
           assert(prompt.includes("ABCD-EFGH") && prompt.includes("https://auth.openai.com/codex/device"));
@@ -98,7 +127,7 @@ await isolatedAcpTest(
             return await runAcpTurn(
               root,
               host,
-              async () => offline(launch(await host.agentHome(input.chat, "codex"), sockets), account.ca),
+              async () => directTools(launch(await host.agentHome(input.chat, "codex"), sockets)),
               input,
               signal,
               "codex",
@@ -130,6 +159,7 @@ await isolatedAcpTest(
     } finally {
       await account.close();
     }
+    if (start) await trial(base, prefix, websocket);
   },
   ["WebSocket", "HTTP fallback"],
 );

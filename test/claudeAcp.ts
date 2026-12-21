@@ -1,14 +1,49 @@
 import assert from "node:assert/strict";
-import { mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { createClaudeCodeHost } from "../src/cli/claudeCode.ts";
-import { loadGlobalConfig, rememberSpace, saveGlobalConfig } from "../src/config/loadConfig.ts";
+import { createClaudeCodeHost, runClaudeTrial } from "../src/cli/claudeCode.ts";
+import { globalConfigDir, loadGlobalConfig, rememberSpace, saveGlobalConfig } from "../src/config/loadConfig.ts";
 import type { ChatTurnProgress, SpaceChangesResponse } from "../src/protocol/api.ts";
 import { createSpaceApiRoutes } from "../src/server/routes.ts";
 import { createEditorSandbox } from "../src/server/workArea/editorSandbox.ts";
-import { isolatedAcpTest } from "./support/acpIsolation.ts";
+import { checkTrialConsent, isolatedAcpTest } from "./support/acpIsolation.ts";
 import { chat, expectedPragmaTools, file, verifyAcpReview } from "./support/acpReview.ts";
-import { mockAnthropic } from "./support/claudeModel.ts";
+import { mockAnthropic, mockClaudeSubscription } from "./support/claudeModel.ts";
+
+function snapshot(dir: string) {
+  const files = new Map<string, string>();
+  for (const entry of readdirSync(dir, { recursive: true, withFileTypes: true })) {
+    const path = join(entry.parentPath, entry.name);
+    files.set(path, entry.isFile() ? createHash("sha256").update(readFileSync(path)).digest("hex") : "directory");
+  }
+  return files;
+}
+
+async function trial(root: string, prefix: string, profile: string, accessToken: string) {
+  const account = await mockClaudeSubscription(join(dirname(root), "test-tls"), accessToken);
+  try {
+    const before = [snapshot(globalConfigDir()), snapshot(root)];
+    checkTrialConsent("claude", prefix, profile);
+    await runClaudeTrial(prefix, profile, AbortSignal.timeout(30_000), account.transport);
+    account.verify();
+    assert.deepEqual([snapshot(globalConfigDir()), snapshot(root)], before);
+    assert.deepEqual(
+      account.calls.map((call) => call.name),
+      ["mcp__pragma__read_space_file", "mcp__pragma__propose_edit_file"],
+    );
+    assert.equal(account.results.length, 2);
+    assert(account.results.every((result) => !result.is_error));
+    const match = /Mara ([0-9a-f-]{36})/.exec(JSON.stringify(account.results[0].content));
+    assert(match, "Expected the marked synthetic note");
+    assert.deepEqual(account.calls[0].input, { path: file });
+    assert.deepEqual(account.calls[1].input, { path: file, newContent: `Mira ${match[1]}` });
+    assert.match(JSON.stringify(account.results[1].content), /Staged/);
+    console.log("The one-turn Claude subscription trial staged the marked edit without touching the space.");
+  } finally {
+    await account.close();
+  }
+}
 
 await isolatedAcpTest("claude", async (root, start, prefix) => {
   const disk = join(root, file);
@@ -46,7 +81,7 @@ await isolatedAcpTest("claude", async (root, start, prefix) => {
       mkdirSync(profile, { mode: 0o700 });
       const claudeAiOauth = {
         accessToken: "offline-only",
-        refreshToken: "offline-only",
+        refreshToken: "offline-refresh",
         expiresAt: Date.now() + 3_600_000,
         scopes: ["user:profile", "user:inference"],
         subscriptionType: "max",
@@ -55,7 +90,9 @@ await isolatedAcpTest("claude", async (root, start, prefix) => {
       const account = await createClaudeCodeHost(root, prefix, { profile }, send);
       assert.equal(account.subscription, true);
       assert.equal(account.available(root, host), true);
+      await trial(root, prefix, profile, claudeAiOauth.accessToken);
       renameSync(login, `${login}.offline`);
+      await assert.rejects(runClaudeTrial(prefix, profile, AbortSignal.timeout(10_000)), /Sign in/);
       await assert.rejects(
         account.run(
           root,

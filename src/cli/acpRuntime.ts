@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { realpathSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { lstatSync, realpathSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { readLibraries } from "../server/libraries.ts";
 import type { AcpLaunch } from "../server/workArea/acpAdapter.ts";
 import { PRIVATE_MCP_PORT } from "../server/workArea/privateMcp.ts";
@@ -29,6 +29,10 @@ export function acpRuntime(
   }
   const executable = command("bwrap");
   const native = `/bin/${cli}`;
+  const binary = command(cli);
+  // Some Codex models reach MCP exclusively through Code Mode. Mount
+  // only the matching sibling executable, never the whole install.
+  const helper = join(dirname(binary), "codex-code-mode-host");
   const modules = realpathSync(resolve(prefix, "node_modules"));
   const adapter = cli === "claude" ? "claude-agent-acp" : "codex-acp";
   const entry = `@agentclientprotocol/${adapter}/dist/index.js`;
@@ -41,7 +45,10 @@ export function acpRuntime(
     ["/lib/x86_64-linux-gnu", "/lib/x86_64-linux-gnu"],
     ["/lib64", "/lib64"],
     [process.execPath, "/bin/node"],
-    [command(cli), native],
+    [binary, native],
+    ...(cli === "codex" && lstatSync(helper, { throwIfNoEntry: false })?.isFile()
+      ? [[helper, "/bin/codex-code-mode-host"]]
+      : []),
     [modules, "/node_modules"],
     [join(import.meta.dirname, "acpBridge.mjs"), "/bridge.mjs"],
     ...readOnly,

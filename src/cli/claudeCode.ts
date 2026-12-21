@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { type FileHandle, mkdtemp, rm } from "node:fs/promises";
+import { type FileHandle, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { providerKey } from "../config/credentials.ts";
@@ -12,10 +12,12 @@ import type { EditorSandbox } from "../server/workArea/editorSandbox.ts";
 import { rootIdentity } from "../server/workArea/sandboxBackend.ts";
 import { check } from "../server/workArea/spaceSnapshot.ts";
 import { acpRuntime } from "./acpRuntime.ts";
+import { withAcpSetup } from "./acpSetup.ts";
+import { runAcpTrial, type TrialTransport } from "./acpTrial.ts";
 import { ACP_TUNNEL_PORT, openAcpTunnel } from "./acpTunnel.ts";
-import { checkClaudeProfile, openClaudeProfile } from "./claudeProfile.ts";
+import { checkClaudeProfile, openClaudeProfile, personalClaudeProfiles } from "./claudeProfile.ts";
 
-function runtime(prefix: string, subscription: boolean) {
+function runtime(prefix: string, subscription: boolean, testCa?: string) {
   const port = subscription ? ACP_TUNNEL_PORT : CLAUDE_GATEWAY_PORT;
   const url = `http://127.0.0.1:${port}`;
   const auth: Record<string, string> = subscription
@@ -35,12 +37,15 @@ function runtime(prefix: string, subscription: boolean) {
       DISABLE_AUTOUPDATER: "1",
       ENABLE_TOOL_SEARCH: "false",
       CLAUDE_AGENT_ACP_PROTOCOL: "v1",
+      ...(testCa && { NODE_EXTRA_CA_CERTS: "/fixture.crt" }),
     },
     port,
+    testCa ? [[testCa, "/fixture.crt"]] : [],
   );
   const config = "/home/agent/.claude";
   const login = ["--dir", config, "--bind-fd", "3", `${config}/.credentials.json`];
   return {
+    sources: tools.sources,
     verify: tools.verify,
     preflight: tools.preflight,
     async verifyProfile(profile: string, root: string, signal: AbortSignal) {
@@ -57,12 +62,33 @@ function runtime(prefix: string, subscription: boolean) {
       home: string,
       sockets: string,
       profile: FileHandle | undefined,
-      prompting: (active: boolean) => void,
+      prompting?: (active: boolean) => void,
     ): AcpLaunch {
       const mounts = profile ? [...login, "--bind", home, `${config}/projects`] : undefined;
       return { ...tools.launch(home, sockets, mounts), bindFd: profile?.fd, prompting };
     },
   };
+}
+
+export async function runClaudeTrial(prefix: string, profile: string, signal: AbortSignal, transport?: TrialTransport) {
+  signal.throwIfAborted();
+  await withAcpSetup(
+    profile,
+    personalClaudeProfiles(),
+    (ca) => runtime(prefix, true, transport && ca),
+    async (tools, root, sockets) => {
+      const projects = join(root, "projects");
+      await mkdir(projects, { mode: 0o700 });
+      const login = await tools.verifyProfile(profile, root, signal);
+      try {
+        const launch = tools.launch(projects, sockets, login);
+        await runAcpTrial("claude-subscription", launch, signal, transport);
+      } finally {
+        await login.close();
+      }
+    },
+    transport?.certificates,
+  );
 }
 
 function openGateway(socket: string, signal: AbortSignal, secret: string, send: typeof fetch) {

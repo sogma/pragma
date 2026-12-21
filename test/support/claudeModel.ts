@@ -1,7 +1,12 @@
+import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { createServer, type ServerResponse } from "node:http";
-import type { AddressInfo } from "node:net";
+import { readFileSync } from "node:fs";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { createServer as createTlsServer } from "node:https";
+import { connect, type Server } from "node:net";
+import { join } from "node:path";
+import { acpCertificates } from "./acpCertificates.ts";
 
 const READ = "mcp__pragma__read_space_file";
 const EDIT = "mcp__pragma__propose_edit_file";
@@ -53,7 +58,7 @@ function respond(res: ServerResponse, { model, stream }: Prompt, id: string, blo
 
 /** Only the model is scripted. The agent must return each tool result over
  * the loopback Messages API before the next step is offered. */
-export async function mockAnthropic() {
+function anthropicModel() {
   // A reloaded transcript already contains calls from another simulator
   // process. Reusing their IDs can suppress a fresh tool result.
   const run = randomUUID().replaceAll("-", "");
@@ -65,19 +70,27 @@ export async function mockAnthropic() {
     if (done.get(READ)?.is_error || done.get(EDIT)?.is_error) return { type: "text", text: "Pragma tool failed." };
     if (verify && done.has(READ)) return { type: "text", text: "Confirmed." };
     if (!verify && done.has(EDIT)) return { type: "text", text: "Ready for review." };
-    const edit = done.has(READ);
+    const read = done.get(READ);
+    const input: Call["input"] = { path: "Draft.md" };
+    if (read) {
+      const raw = typeof read.content === "string" ? read.content : read.content.map((block) => block.text).join("");
+      const note = JSON.parse(raw);
+      if (note.path !== input.path || typeof note.content !== "string")
+        return { type: "text", text: "Unexpected note." };
+      input.newContent = note.content.replace("Mara", "Mira");
+    }
     const call: Call = {
       type: "tool_use",
       id: `toolu_${run}_${calls.length + 1}`,
-      name: edit ? EDIT : READ,
-      input: { path: "Draft.md", ...(edit && { newContent: "Mira" }) },
+      name: read ? EDIT : READ,
+      input,
     };
     calls.push(call);
     return call;
   }
 
   let serial = 0;
-  const server = createServer(async (req, res) => {
+  async function serve(req: IncomingMessage, res: ServerResponse) {
     const path = req.url?.split("?")[0] ?? "";
     res.setHeader("content-type", "application/json");
     if (path.endsWith("/messages/count_tokens")) return res.end('{"input_tokens":32}');
@@ -128,20 +141,62 @@ export async function mockAnthropic() {
       res.statusCode = 400;
       res.end('{"type":"error","error":{"type":"invalid_request_error","message":"Invalid fixture request"}}');
     }
-  });
+  }
+  return { requests, calls, results, serve };
+}
+
+async function listen(server: Server & { closeAllConnections(): void }) {
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
+  const address = server.address();
+  assert(address && typeof address !== "string");
   return {
-    url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
-    requests,
-    calls,
-    results,
+    port: address.port,
     async close() {
       if (!server.listening) return;
       const closed = once(server, "close");
       server.close();
       server.closeAllConnections();
       await closed;
+    },
+  };
+}
+
+export async function mockAnthropic() {
+  const { serve, ...model } = anthropicModel();
+  const { port, close } = await listen(createServer(serve));
+  return { ...model, url: `http://127.0.0.1:${port}`, close };
+}
+
+export async function mockClaudeSubscription(dir: string, accessToken: string) {
+  const hosts = ["api.anthropic.com", "platform.claude.com"] as const;
+  acpCertificates(dir, hosts);
+  const { serve, ...model } = anthropicModel();
+  const tls = { key: readFileSync(join(dir, "test.key")), cert: readFileSync(join(dir, "test.crt")) };
+  let denied = false;
+  const server = createTlsServer(tls, (req, res) => {
+    const messages = req.url?.split("?")[0] === "/v1/messages";
+    const authorized = req.headers.authorization === `Bearer ${accessToken}`;
+    if (req.headers["x-api-key"] !== undefined || (messages && !authorized)) {
+      denied = true;
+      return res.writeHead(401).end();
+    }
+    return serve(req, res);
+  });
+  const { port, close } = await listen(server);
+  return {
+    ...model,
+    close,
+    transport: {
+      certificates: [readFileSync(join(dir, "root.crt"), "utf8")],
+      dial(host: string, targetPort: number) {
+        assert(targetPort === 443 && hosts.some((name) => name === host), "Unexpected test destination");
+        return connect(port, "127.0.0.1");
+      },
+    },
+    verify() {
+      assert(!denied, "Unexpected Claude subscription authentication");
+      assert(model.requests.length > 0 && model.requests.every((req) => req.path === "/v1/messages"));
     },
   };
 }

@@ -20,6 +20,12 @@ import { check } from "../server/workArea/spaceSnapshot.ts";
 const unsafe = "Use a dedicated private Codex login directory containing only auth.json and its locks.";
 const invalid = "Codex could not confirm a ChatGPT login. Sign in with ChatGPT using the dedicated profile.";
 
+export function personalCodexProfiles() {
+  const personal = [join(homedir(), ".codex")];
+  if (process.env.CODEX_HOME) personal.push(resolve(process.env.CODEX_HOME));
+  return personal;
+}
+
 function checkLoginFile(file: string, uid: number) {
   const stat = lstatSync(file, { throwIfNoEntry: false });
   check(stat?.isFile() && stat.nlink === 1 && stat.uid === uid && (stat.mode & 0o7777) === 0o600, "denied", unsafe);
@@ -65,9 +71,7 @@ function pin(profile: string, roots: string[], empty = false) {
   try {
     const dir = resolve(profile);
     check(process.platform === "linux" && profile.trim() && dir !== homedir(), "denied", unsafe);
-    const personal = [join(homedir(), ".codex")];
-    if (process.env.CODEX_HOME) personal.push(resolve(process.env.CODEX_HOME));
-    assertAgentRuntime([dir], [...roots, ...personal]);
+    assertAgentRuntime([dir], [...roots, ...personalCodexProfiles()]);
     fd = openSync(dir, constants.O_DIRECTORY | constants.O_NOFOLLOW | constants.O_RDONLY);
     const result = spawnSync("/usr/bin/flock", ["--nonblock", "--conflict-exit-code", "73", "3"], {
       stdio: ["ignore", "ignore", "ignore", fd],

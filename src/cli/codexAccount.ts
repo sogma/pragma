@@ -3,9 +3,10 @@ import { join } from "node:path";
 import type { AcpLaunch } from "../server/workArea/acpAdapter.ts";
 import { check } from "../server/workArea/spaceSnapshot.ts";
 import { acpRuntime } from "./acpRuntime.ts";
+import { withAcpSetup } from "./acpSetup.ts";
 import { ACP_TUNNEL_PORT } from "./acpTunnel.ts";
 import { codexIdentity } from "./codexIdentity.ts";
-import { checkCodexLogin, enrollCodexProfile, withCodexProfile } from "./codexProfile.ts";
+import { checkCodexLogin, enrollCodexProfile, personalCodexProfiles, withCodexProfile } from "./codexProfile.ts";
 
 type Launch = (sessions: string, sockets: string) => AcpLaunch;
 
@@ -31,8 +32,9 @@ export async function runDeviceLogin(launch: AcpLaunch, signal: AbortSignal, ter
   check(!failed && code === 0, "denied", "Codex device sign-in did not finish.");
 }
 
-export function codexAccountRuntime(prefix: string) {
+export function codexAccountRuntime(prefix: string, certificates: string) {
   const home = "/home/agent";
+  const ca = "/roots.pem";
   const config = join(import.meta.dirname, "codex/config.toml");
   // Session options arrive after the app server starts. Its first request
   // must already use the restricted tool and telemetry configuration.
@@ -42,6 +44,8 @@ export function codexAccountRuntime(prefix: string) {
     {
       CODEX_PATH: "/bin/codex",
       CODEX_HOME: home,
+      CODEX_CA_CERTIFICATE: ca,
+      SSL_CERT_FILE: ca,
       INITIAL_AGENT_MODE: "read-only",
       NO_BROWSER: "1",
       HTTPS_PROXY: `http://127.0.0.1:${ACP_TUNNEL_PORT}`,
@@ -49,6 +53,7 @@ export function codexAccountRuntime(prefix: string) {
     },
     ACP_TUNNEL_PORT,
     [
+      [certificates, ca],
       [config, `${home}/config.toml`],
       [join(import.meta.dirname, "codex/requirements.toml"), "/etc/codex/requirements.toml"],
       [join(import.meta.dirname, "codex/device.mjs"), "/device.mjs"],
@@ -66,6 +71,7 @@ export function codexAccountRuntime(prefix: string) {
     `${home}/auth.json`,
   ];
   return {
+    sources: tools.sources,
     preflight: tools.preflight,
     enroll(
       root: string,
@@ -110,4 +116,13 @@ export function codexAccountRuntime(prefix: string) {
       });
     },
   };
+}
+
+export function withCodexSetup(
+  prefix: string,
+  profile: string,
+  run: (runtime: ReturnType<typeof codexAccountRuntime>, root: string, sockets: string) => Promise<void>,
+  certificates?: readonly string[],
+) {
+  return withAcpSetup(profile, personalCodexProfiles(), (ca) => codexAccountRuntime(prefix, ca), run, certificates);
 }

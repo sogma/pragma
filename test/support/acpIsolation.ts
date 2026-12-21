@@ -1,10 +1,24 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readlinkSync, rmSync } from "node:fs";
 import { networkInterfaces, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 const net = readlinkSync("/proc/self/ns/net");
+
+export function checkTrialConsent(cli: "claude" | "codex", prefix: string, profile: string) {
+  const script = join(import.meta.dirname, `../../scripts/${cli}-trial.mjs`);
+  const args = [prefix, profile];
+  for (const flags of [args, ["--live-one-turn", ...args, "extra"], ["--live-one-turn", ...args]]) {
+    const piped = spawnSync(process.execPath, [script, ...flags], {
+      input: "SEND\n",
+      encoding: "utf8",
+      timeout: 10_000,
+    });
+    assert.equal(piped.status, 2);
+    assert.match(piped.stderr, flags.length === 3 ? /private interactive terminal/ : /Usage/);
+  }
+}
 
 // Isolate the host too. A transport mistake in the real launcher must
 // never give this exercise a route to a provider.

@@ -13,7 +13,9 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { withCodexSetup } from "../../src/cli/codexAccount.ts";
 import { checkCodexLogin, enrollCodexProfile, withCodexProfile } from "../../src/cli/codexProfile.ts";
+import { saveGlobalConfig } from "../../src/config/loadConfig.ts";
 import { isolateConfig, tempDir } from "../support/isolation.ts";
 
 const active = new AbortController().signal;
@@ -43,6 +45,22 @@ describe.skipIf(process.platform !== "linux")("dedicated Codex profile", () => {
     vi.stubEnv("CODEX_HOME", tempDir());
   });
   afterEach(() => vi.unstubAllEnvs());
+
+  it("excludes every registered space and library before probing the standalone runtime", async () => {
+    const [active, closed, library, folder, shared] = Array.from({ length: 5 }, () => tempDir());
+    saveGlobalConfig({
+      spacePath: active,
+      spaces: { closed: { path: closed, libraries: { notes: { path: library, access: "read-only" } } } },
+      libraryFolders: [{ id: "books", label: "Books", path: folder }],
+      libraries: [{ id: "texts", label: "Texts", path: shared, access: "read-only" }],
+    });
+    const run = vi.fn();
+    for (const root of [active, closed, library, folder, shared]) {
+      const { profile } = fixture(join(root, "profile"));
+      await expect(withCodexSetup("missing", profile, run)).rejects.toMatchObject({ code: "denied" });
+    }
+    expect(run).not.toHaveBeenCalled();
+  });
 
   it("gives sign-in an empty private home and publishes only its login", async () => {
     const profile = tempDir();

@@ -11,7 +11,7 @@ const login = "Sign in with CLAUDE_CONFIG_DIR=<dedicated-directory> claude auth 
 const unsafe = "Use a separate, private Claude CLI profile outside Pragma and your personal Claude profile.";
 const invalid = `Claude Code could not confirm a subscription. ${login}`;
 
-function personalProfiles() {
+export function personalClaudeProfiles() {
   const profiles = [join(homedir(), ".claude")];
   if (process.env.CLAUDE_CONFIG_DIR) profiles.push(resolve(process.env.CLAUDE_CONFIG_DIR));
   return profiles;
@@ -24,7 +24,7 @@ export async function openClaudeProfile(profile: string, roots: string[]) {
   check(dir !== homedir(), "denied", unsafe);
   const folder = lstatSync(dir, { throwIfNoEntry: false });
   check(folder?.isDirectory() && folder.uid === process.getuid?.() && !(folder.mode & 0o077), "denied", unsafe);
-  assertAgentRuntime([dir], [...roots, ...personalProfiles()]);
+  assertAgentRuntime([dir], [...roots, ...personalClaudeProfiles()]);
   const file = join(dir, ".credentials.json");
   const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = constants;
   const handle = await open(file, O_RDONLY | O_NOFOLLOW | O_NONBLOCK).catch(() => undefined);
