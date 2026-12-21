@@ -246,6 +246,34 @@
   inset: -6px;
 }
 
+/* The selected layer's name above the outline's top left corner, at screen
+   size as the handles are, 2px clear of the line as a region's label is.
+   Its label color fills it, the outline's blue when it has none. Its width
+   is set where it's drawn; the inner span takes the ellipsis, since a flex
+   box's own text never shows one. */
+.canvas-selection-name {
+  position: absolute;
+  left: calc(-1px / var(--canvas-zoom, 1));
+  bottom: calc(100% + 3px / var(--canvas-zoom, 1));
+  box-sizing: border-box;
+  transform-origin: 0 100%;
+  transform: scale(calc(1 / var(--canvas-zoom, 1)));
+  background: var(--canvas-handle-line);
+  color: var(--canvas-handle-ink);
+  white-space: nowrap;
+}
+
+.canvas-selection-name.labeled {
+  background: var(--label-color);
+  color: var(--label-ink);
+}
+
+.canvas-selection-name > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .canvas-hint {
   position: absolute;
   left: 50%;

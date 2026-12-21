@@ -166,6 +166,7 @@
 @import "./styles/callout.css" layer(primitives);
 @import "./styles/wrapping-field.css" layer(primitives);
 @import "./styles/key-label.css" layer(primitives);
+@import "./styles/overlay-label.css" layer(primitives);
 @import "./styles/path-label.css" layer(primitives);
 @import "./styles/folder-crumbs.css" layer(primitives);
 @import "./styles/count-badge.css" layer(primitives);

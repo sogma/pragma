@@ -1,0 +1,12 @@
+/* A name laid over a picture or the canvas, at the box it names: a region's
+   label, the selected canvas layer's name. A surface's own rule adds its
+   place and its colors, never this look again. */
+.overlay-label {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: var(--control-radius);
+  font-size: var(--small-font-size);
+  font-weight: 400;
+}

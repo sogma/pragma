@@ -186,7 +186,7 @@ export function createRegionLayer(editing: RegionEditing, focusHost: () => void)
       box.append(handle);
     }
 
-    const label = el("label", "region-label");
+    const label = el("label", "overlay-label region-label");
     label.dataset.tooltip = `In the prompt: @${mention}`;
     const input = document.createElement("input");
     input.type = "text";

@@ -90,10 +90,6 @@
 
 .region-label {
   left: -2px;
-  display: inline-flex;
-  align-items: center;
-  padding: 0 5px;
-  border-radius: var(--control-radius);
   background: var(--highlight-bg);
   color: var(--highlight-fg);
   cursor: text;
@@ -108,8 +104,6 @@
   background: transparent;
   color: inherit;
   font: inherit;
-  font-size: var(--small-font-size);
-  font-weight: 700;
 }
 
 .region-label input::placeholder {

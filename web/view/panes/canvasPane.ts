@@ -175,6 +175,11 @@ const loadFormat = () => (formatModule ??= import("../../../src/protocol/canvasF
 const MIN_ZOOM = 0.02;
 const MAX_ZOOM = 32;
 const FIT_MARGIN = 32;
+// Screen pixels: the selected layer's name keeps this clear of the rotate
+// handle's middle (its 6px radius and a gap), and shows only in a room this
+// wide, where a few letters fit.
+const ROTATE_HANDLE_CLEARANCE = 10;
+const SELECTION_NAME_ROOM = 40;
 
 // Which of the Controls tab's sections are open, held across canvases.
 const sections = { list: true, settings: true };
@@ -796,6 +801,14 @@ export function createCanvasPane(
   const lutStage = createLutStage(box, () => (window.devicePixelRatio || 1) * view.zoom);
   const outline = el("div", "canvas-selection");
   outline.hidden = true;
+  // Hidden from a screen reader: the Layers list already names the selection.
+  const selectionName = el("div", "overlay-label canvas-selection-name");
+  selectionName.setAttribute("aria-hidden", "true");
+  const selectionNameText = el("span");
+  selectionName.append(selectionNameText);
+  outline.append(selectionName);
+  // The outline's width in canvas pixels: the name's room changes with the zoom.
+  let selectionWidth = 0;
   const handles = CORNERS.map((corner) => {
     const handle = el("div", `canvas-handle canvas-handle-${corner.name} nopan`);
     handle.addEventListener("pointerdown", (event) => scaleFrom(corner, event));
@@ -892,6 +905,7 @@ export function createCanvasPane(
     view = next;
     viewport.style.transform = `translate(${next.x}px, ${next.y}px) scale(${next.zoom})`;
     viewport.style.setProperty("--canvas-zoom", String(next.zoom));
+    fitSelectionName();
     moveDotGrid(element, next);
     box.classList.toggle("canvas-box-pixels", next.zoom >= 2);
     zoom.show(next.zoom);
@@ -1458,7 +1472,7 @@ export function createCanvasPane(
     // press never reaches them.
     if (tools.tool !== "move" && !editing) rect = undefined;
     outline.hidden = !rect;
-    if (!rect) return;
+    if (!rect || !layer) return;
     const scalable = isPlaced(layer) && canEditLayer(selected);
     const rotation = isPlaced(layer) ? (layer.rotation ?? 0) : 0;
     const cursor = (direction: number) =>
@@ -1479,6 +1493,19 @@ export function createCanvasPane(
       height: `${rect.height}px`,
       transform: rotation ? `rotate(${rotation}deg)` : "",
     });
+    selectionWidth = rect.width;
+    selectionNameText.textContent = layer.name;
+    paintLabel(selectionName, layer.labelColor);
+    fitSelectionName();
+  }
+
+  // The name runs the outline's width, or stops short of the rotate handle
+  // at the top's middle when it shows.
+  function fitSelectionName(): void {
+    const across = selectionWidth * view.zoom;
+    const room = rotateHandle.hidden ? across : across / 2 - ROTATE_HANDLE_CLEARANCE;
+    selectionName.hidden = room < SELECTION_NAME_ROOM;
+    selectionName.style.maxWidth = `${room}px`;
   }
 
   // Whether the selected layer is drawn: shown, in groups that are shown.
@@ -2791,22 +2818,27 @@ export function createCanvasPane(
     return eye;
   }
 
-  // A layer's label color fills its eye, the eye drawn in the ink that
-  // reads on it.
-  function paintLabel(eye: HTMLElement | undefined, color: string | undefined): void {
-    if (!eye) return;
-    eye.classList.toggle("labeled", Boolean(color));
+  // A layer's label color fills its eye, and its name over the canvas while
+  // it's selected, each drawn in the ink that reads on it.
+  function paintLabel(element: HTMLElement | undefined, color: string | undefined): void {
+    if (!element) return;
+    element.classList.toggle("labeled", Boolean(color));
     if (color) {
-      eye.style.setProperty("--label-color", color);
-      eye.style.setProperty("--label-ink", readableTextColor(color));
+      element.style.setProperty("--label-color", color);
+      element.style.setProperty("--label-ink", readableTextColor(color));
     } else {
-      eye.style.removeProperty("--label-color");
-      eye.style.removeProperty("--label-ink");
+      element.style.removeProperty("--label-color");
+      element.style.removeProperty("--label-ink");
     }
   }
 
   const eyeAt = (at: LayerPath) =>
     list.querySelector<HTMLElement>(`.canvas-layer-row[data-path="${pathKey(at)}"] .canvas-layer-eye`) ?? undefined;
+
+  function previewLabel(at: LayerPath, color: string | undefined): void {
+    paintLabel(eyeAt(at), color);
+    if (samePath(at, selected)) paintLabel(selectionName, color);
+  }
 
   // Asked from the stage, it shows the Controls tab first, as a rename does.
   //
@@ -2827,8 +2859,8 @@ export function createCanvasPane(
         changeLayer(at, { labelColor: hex || undefined });
         asked = layerAtPath(layers, at);
       },
-      onPreview: (hex) => paintLabel(eyeAt(at), hex),
-      onPreviewEnd: () => paintLabel(eyeAt(at), layerAtPath(layers, at)?.labelColor),
+      onPreview: (hex) => previewLabel(at, hex),
+      onPreviewEnd: () => previewLabel(at, layerAtPath(layers, at)?.labelColor),
       onClose: () => {
         const focused = document.activeElement;
         if (focused && focused !== document.body && focused.isConnected) return;

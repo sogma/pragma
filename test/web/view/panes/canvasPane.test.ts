@@ -3725,6 +3725,54 @@ describe("a layer's label color", () => {
     swatch("Yellow");
     expect(setUp.saved()).toMatch(/data-name="Over"[^>]*data-lock="locked" data-label-color="#ecb72b"/);
   });
+
+  const nameOf = ({ pane }: SetUp) => {
+    const name = pane.element.querySelector<HTMLElement>(".canvas-selection-name");
+    if (!name) throw new Error("no name over the selection");
+    return name;
+  };
+
+  it("names the selected layer over the canvas in its label color, else in the outline's blue", async () => {
+    const setUp = await opened([
+      { ...OVER, width: 200, labelColor: "#0db14c" },
+      { ...BENEATH, width: 200 },
+    ]);
+    pressRow(setUp.pane, 0);
+    const name = nameOf(setUp);
+    expect(name.textContent).toBe("Over");
+    expect(name.hidden).toBe(false);
+    expect(name.classList.contains("labeled")).toBe(true);
+    expect(name.style.getPropertyValue("--label-color")).toBe("#0db14c");
+
+    pressRow(setUp.pane, 1);
+    expect(name.textContent).toBe("Beneath");
+    expect(name.classList.contains("labeled")).toBe(false);
+    expect(name.style.getPropertyValue("--label-color")).toBe("");
+  });
+
+  it("shows a color on the selected layer's name as it's typed, and Escape puts back the first", async () => {
+    const setUp = await opened([{ ...OVER, width: 200, labelColor: "#0db14c" }, BENEATH]);
+    pressRow(setUp.pane, 0);
+    pickColor(setUp, "Over");
+    typeHex("#ff0000");
+    expect(nameOf(setUp).style.getPropertyValue("--label-color")).toBe("#ff0000");
+    escapePicker();
+    expect(nameOf(setUp).style.getPropertyValue("--label-color")).toBe("#0db14c");
+  });
+
+  it("keeps the name clear of the rotate handle, lets a locked layer's run its width, and hides it where it can't fit", async () => {
+    const setUp = await opened([
+      { ...OVER, width: 200 },
+      { ...BENEATH, width: 200, locked: true },
+      layer({ name: "Small", src: "art/under.png", width: 40, height: 40 }),
+    ]);
+    pressRow(setUp.pane, 0);
+    expect(nameOf(setUp).style.maxWidth).toBe("90px");
+    pressRow(setUp.pane, 1);
+    expect(nameOf(setUp).style.maxWidth).toBe("200px");
+    pressRow(setUp.pane, 2);
+    expect(nameOf(setUp).hidden).toBe(true);
+  });
 });
 
 describe("a drag on the stage", () => {
