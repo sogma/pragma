@@ -34,6 +34,11 @@ Doc comments on exported types and protocol definitions follow the same rule; a 
 
 `npm run check:docs` ratchets two counts — comment blocks with a paragraph over five lines or more than three paragraphs, and comment lines narrating history — and both only go down. Split independent traps into paragraphs rather than cramming them into one. `node scripts/check-docs.mjs --comments` lists every hit.
 
+## Built-in Flow nodes
+
+Before adding, changing or reviewing a built-in Flow node or its UI, read
+and follow the [Flow node skill](.agents/skills/flow-node/SKILL.md).
+
 ## Keep the template space in sync
 
 `templates/space/` (scaffolded by `pragma init`, `pragma start`'s first-run setup, the Manage Spaces modal, and Electron's create-space flow — see `scaffoldSpace.ts`) ships worked examples of Pragma's document kinds, including `projects/getting-started/`'s Table + Flow pair. When changing logic that Flows, Applets or Tables depend on — node types, the Applet manifest, the `.table.html` format, the `pragma` client surface — check whether the template space's example files still reflect that behavior, and update them in the same change rather than letting them drift out of sync with what they're meant to demonstrate.
