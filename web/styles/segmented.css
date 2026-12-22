@@ -1,31 +1,44 @@
 /* One choice among a few (lib/segmented.ts): segments on a grey track, the
-   chosen one raised. The track is an icon button's 28px, so it sits in a
-   floating toolbar's row. A caller's class on each segment sets
-   --segmented-icon, the glyph its compact form shows in place of the name. */
+   chosen one filled out to the track's border. The track is an icon button's
+   28px, so it sits in a floating toolbar's row. A caller's class on each
+   segment sets --segmented-icon, the glyph its compact form shows in place of
+   the name. */
 .segmented {
   display: flex;
   flex: none;
-  gap: 2px;
-  padding: 2px;
   border: 1px solid var(--border-color);
   border-radius: var(--box-radius);
   background: var(--bg-secondary);
 }
 
+/* Each segment lies over the track's border, so the chosen one's own border
+   and corners are the track's, with no gap between them. A drop shadow on it
+   would darken that border. */
 .segmented-option {
   display: flex;
   align-items: center;
   justify-content: center;
-  height: 22px;
-  padding: 0 10px;
-  border: none;
-  border-radius: var(--control-radius);
+  height: 28px;
+  margin: -1px;
+  padding: 0 11px;
+  border: 1px solid transparent;
+  border-radius: 0;
   background: none;
   color: var(--text-secondary);
   font-family: var(--font-default);
   font-size: var(--control-font-size);
   white-space: nowrap;
   cursor: pointer;
+}
+
+.segmented-option:first-child {
+  border-start-start-radius: var(--box-radius);
+  border-end-start-radius: var(--box-radius);
+}
+
+.segmented-option:last-child {
+  border-start-end-radius: var(--box-radius);
+  border-end-end-radius: var(--box-radius);
 }
 
 .segmented-option:hover {
@@ -35,7 +48,7 @@
 .segmented-option[aria-pressed="true"] {
   background: var(--bg-raised);
   color: var(--text-primary);
-  box-shadow: var(--shadow-button);
+  border-color: var(--border-color);
 }
 
 .segmented-icon {
@@ -47,7 +60,7 @@
 }
 
 .segmented.is-compact .segmented-option {
-  width: 26px;
+  width: 30px;
   padding: 0;
 }
 

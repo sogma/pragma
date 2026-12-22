@@ -28,7 +28,7 @@
 .canvas-curves-toolbar .edited::after {
   content: "";
   position: absolute;
-  bottom: 1px;
+  bottom: 3px;
   width: 10px;
   height: 2px;
   border-radius: var(--pill-radius);

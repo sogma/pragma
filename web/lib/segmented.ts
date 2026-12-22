@@ -1,5 +1,5 @@
 // One choice among a few, as segments on a grey track with the chosen one
-// raised: a proposal's Changes and Result. Its looks are segmented.css's.
+// filled: a proposal's Changes and Result. Its looks are segmented.css's.
 // Compact, a segment shows its glyph alone, and its name moves to the
 // segment's accessible name and tooltip, where it would otherwise repeat the
 // visible word.
