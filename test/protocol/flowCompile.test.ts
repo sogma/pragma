@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { analyzeFlow, prepareRun } from "../../src/protocol/flowCompile.ts";
+import { analyzeFlow, planRefresh, prepareRun } from "../../src/protocol/flowCompile.ts";
 import type { PortValue } from "../../src/protocol/flowExecutors.ts";
 import type { FlowEdgeInstance, FlowGraph, FlowNodeInstance } from "../../src/protocol/types.ts";
 
@@ -43,6 +43,8 @@ const item: Record<string, PortValue> = {
   item: { type: "object", value: { title: "B" } },
   index: { type: "number", value: 2 },
 };
+
+const disabled = (each: FlowNodeInstance): FlowNodeInstance => ({ ...each, mode: "disabled" });
 
 const ids = (graph: FlowGraph) => graph.nodes.map((each) => each.id).sort();
 
@@ -201,5 +203,86 @@ describe("knowing before a run what only a user gives it", () => {
     const given = new Map([["pick", { name: { type: "text" as const, value: "a" } }]]);
     const prepared = prepareRun(analyzeFlow(graph), { flowPath: "t.flow.html", target: { kind: "all", given } });
     expect(prepared.userNeeds).toEqual([{ nodeId: "ghost", need: "pickedImage" }]);
+  });
+});
+
+// A refresh runs with nobody asked, so what it leaves out matters most.
+describe("preparing a refresh", () => {
+  const text = (value: string): Record<string, PortValue> => ({ text: { type: "text", value } });
+  const none = () => undefined;
+  // Text and a Generate Text joined into a Show Text, whose text a note takes.
+  const mixed: FlowGraph = {
+    nodes: [
+      node("typed", "text", { text: "a kite" }),
+      node("ask", "prompt", { text: "Describe it" }),
+      node("gen", "generateText"),
+      node("join", "joinText"),
+      node("show", "showText"),
+      node("alone", "showText"),
+      node("write", "writeNote", { notePath: "out.md" }),
+      node("after", "showText"),
+    ],
+    edges: [
+      wire("typed", "text", "join", "text_1"),
+      wire("typed", "text", "alone", "text"),
+      wire("ask", "prompt", "gen", "prompt"),
+      wire("gen", "text", "join", "text_2"),
+      wire("join", "text", "show", "text"),
+      wire("show", "text", "write", "text"),
+      wire("write", "path", "after", "text"),
+    ],
+  };
+  const shown = ["show", "alone", "after"];
+
+  it("waits where a node that isn't live has given nothing yet", () => {
+    expect(planRefresh(analyzeFlow(mixed), shown, none)).toMatchObject({
+      ready: ["alone"],
+      waiting: ["show", "after"],
+    });
+  });
+
+  it("takes a node's last result in its place, and prepares neither it nor what feeds it", () => {
+    const last = (id: string) => (id === "gen" ? text("A red kite.") : undefined);
+    const target = { kind: "refresh" as const, nodeIds: shown, last };
+    const run = prepareRun(analyzeFlow(mixed), { flowPath: "f.flow.html", target });
+    expect(run && ids(run.graph)).toEqual(["alone", "gen", "join", "show", "typed"]);
+    expect([...(run?.given.keys() ?? [])]).toEqual(["gen"]);
+    expect([run?.refreshing, run?.regenerating]).toEqual([true, undefined]);
+    expect(run?.needs).toEqual([]);
+  });
+
+  it("never runs a node that isn't live, asked for by name or not", () => {
+    const target = { kind: "refresh" as const, nodeIds: ["gen", "write", "ghost"], last: () => text("x") };
+    expect(prepareRun(analyzeFlow(mixed), { flowPath: "f.flow.html", target })).toBeUndefined();
+  });
+
+  it("waits behind a disabled node, whatever ran before", () => {
+    const off = { ...mixed, nodes: mixed.nodes.map((each) => (each.id === "typed" ? disabled(each) : each)) };
+    expect(planRefresh(analyzeFlow(off), shown, () => text("old"))).toMatchObject({ ready: [], waiting: shown });
+  });
+
+  it("leaves a zone's cards to its runs, and shows what the zone last gave", () => {
+    const graph: FlowGraph = {
+      nodes: [...zoned.nodes, node("inside", "showText"), node("outside", "showObject")],
+      edges: [...zoned.edges, wire("field", "field_1", "inside", "text"), wire("end", "values_1", "outside", "object")],
+    };
+    const plan = planRefresh(analyzeFlow(graph), ["inside", "outside"], (id) => (id === "end" ? {} : undefined));
+    expect([plan.ready, plan.waiting]).toEqual([["outside"], []]);
+  });
+
+  it("draws a Load Canvas with the saved layer where a wire has brought nothing", () => {
+    const graph: FlowGraph = {
+      nodes: [
+        node("typed", "text", { text: "Eureka!" }),
+        node("image", "generateImage"),
+        node("canvas", "loadCanvas", { canvasPath: "a.canvas.html" }),
+      ],
+      edges: [wire("typed", "text", "canvas", "l_00000001.text"), wire("image", "image", "canvas", "l_00000002.image")],
+    };
+    const analysis = analyzeFlow(graph);
+    const plan = planRefresh(analysis, ["canvas"], none);
+    expect([plan.ready, [...plan.given]]).toEqual([["canvas"], [["image", {}]]]);
+    // The same object each time: an editor compares what a card was given.
+    expect(planRefresh(analysis, ["canvas"], none).given.get("image")).toBe(plan.given.get("image"));
   });
 });

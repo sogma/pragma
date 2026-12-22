@@ -259,6 +259,11 @@ export interface FlowNodeTypeDefinition {
   // host that remembers runs keeps the last result. A host offers Generate
   // by this flag, never by type name.
   reuse?: "found" | "remembered";
+  // The node only computes or reads files, so an editor may refresh it
+  // unprompted, on an edit (docs/protocol.md, Execution). Never set on a type
+  // that calls a service, modifies a file or acts on the editor: without it a
+  // node waits for a run.
+  live?: true;
   // A config value an editor moves on once a run it started has run the
   // node, to what `next` gives; undefined leaves it. A run started anywhere
   // else moves nothing (docs/protocol.md, Execution).
@@ -510,6 +515,7 @@ const loadRow: FlowNodeTypeDefinition = {
   category: "Data",
   keywords: ["table", "csv", "spreadsheet", "row"],
   version: "1.0",
+  live: true,
   inputs: [],
   outputs: ROW_OUTPUTS,
   configFields: [],
@@ -534,6 +540,7 @@ const loadRandomRow = withPathInput(
     category: "Data",
     keywords: ["table", "csv", "spreadsheet", "row", "random", "weight", "weighted", "shuffle"],
     version: "1.0",
+    live: true,
     inputs: [],
     // The editor relabels "selected" live to the table's first-column name,
     // as it does for loadRow.
@@ -560,6 +567,7 @@ const loadTableRows = withPathInput(
     category: "Data",
     keywords: ["csv", "spreadsheet", "rows", "all", "data"],
     version: "1.0",
+    live: true,
     inputs: [],
     outputs: [objectPort("rows", "Every row, each keyed by column id."), textPort("path")],
     configFields: [],
@@ -586,6 +594,7 @@ const loadClassBase = withPathInput(
     category: "Data",
     keywords: ["query", "filter", "notes", "frontmatter", "properties", "sort", "limit", "rows"],
     version: "1.0",
+    live: true,
     inputs: [],
     outputs: [
       objectPort("rows", "The rows kept, each keyed by property."),
@@ -625,6 +634,7 @@ const matchDocuments = withPathInput(
     category: "Data",
     keywords: ["glossary", "names", "aliases", "mentions", "characters", "world", "find", "lookup", "screenplay"],
     version: "1.0",
+    live: true,
     inputs: [textPort("text")],
     outputs: [
       objectPort("documents", "One entry per document, in the order the text first names them."),
@@ -668,6 +678,7 @@ const resolveReferences: FlowNodeTypeDefinition = {
     "attach",
   ],
   version: "3.0",
+  live: true,
   inputs: [
     textPort("text", "Match names in this text only. A media path from the root becomes its file's label."),
     {
@@ -715,6 +726,7 @@ const chart: FlowNodeTypeDefinition = {
   category: "Data",
   keywords: ["plot", "graph", "bar", "line", "visualize", "visualise", "display"],
   version: "1.0",
+  live: true,
   inputs: [objectPort("rows", "A list of rows, such as Load Table's.")],
   outputs: [objectPort("rows")],
   configFields: [],
@@ -751,6 +763,7 @@ const makeObject: FlowNodeTypeDefinition = {
   category: "Data",
   keywords: ["row", "record", "fields", "columns", "table", "json", "build", "compose", "construct"],
   version: "1.0",
+  live: true,
   inputs: [],
   outputs: [],
   portsFrom: makeObjectPorts,
@@ -948,6 +961,7 @@ const loadNote = withPathInput(
     category: "Text",
     keywords: ["markdown", "md", "file"],
     version: "1.0",
+    live: true,
     inputs: [],
     outputs: [...NOTE_OUTPUTS, textPort("path")],
     configFields: [],
@@ -977,6 +991,7 @@ const loadFolderNote: FlowNodeTypeDefinition = {
   category: "Text",
   keywords: ["markdown", "pick", "dropdown", "scene", "folder"],
   version: "1.0",
+  live: true,
   inputs: [],
   outputs: [...NOTE_OUTPUTS, textPort("path", "The picked note, not its folder.")],
   configFields: [],
@@ -1016,6 +1031,7 @@ const loadImage = withPathInput(
     category: "Image",
     keywords: ["photo", "picture", "upload", "file"],
     version: "1.0",
+    live: true,
     inputs: [],
     outputs: [...IMAGE_OUTPUTS, textPort("path", "Blank for an image picked from the computer.")],
     // Optional gives nothing at all when no image is picked, rather than
@@ -1058,6 +1074,7 @@ const loadCanvas: FlowNodeTypeDefinition = {
   category: "Image",
   keywords: ["poster", "layers", "template", "replace", "swap", "compose", "flatten", "picture"],
   version: "1.0",
+  live: true,
   inputs: [],
   outputs: [],
   portsFrom: (config) => ({
@@ -1090,6 +1107,7 @@ const loadFolderImage: FlowNodeTypeDefinition = {
   category: "Image",
   keywords: ["photo", "picture", "pick", "dropdown", "reference", "folder"],
   version: "1.0",
+  live: true,
   inputs: [],
   outputs: [...IMAGE_OUTPUTS, textPort("path", "The picked image, not its folder.")],
   configFields: [],
@@ -1114,6 +1132,7 @@ const loadVideo = withPathInput(
     category: "Video",
     keywords: ["clip", "movie", "footage", "reference", "file"],
     version: "1.0",
+    live: true,
     inputs: [],
     outputs: [
       videoPort("video", "The clip, for a node that takes one, such as a video reference."),
@@ -1367,6 +1386,7 @@ const prompt: FlowNodeTypeDefinition = {
   category: "Text",
   keywords: ["static", "text", "field", "input", "image", "reference"],
   version: "1.0",
+  live: true,
   inputs: [
     { ...promptPort("prompt", "A prompt to build on. Its media comes first."), required: false },
     { ...textPort("text", "Takes the place of the typed text."), required: false },
@@ -1391,6 +1411,7 @@ const textNode: FlowNodeTypeDefinition = {
   category: "Text",
   keywords: ["static", "string", "field", "input", "words", "template"],
   version: "1.0",
+  live: true,
   inputs: [],
   outputs: [textPort("text")],
   configFields: [],
@@ -1408,6 +1429,7 @@ const choice: FlowNodeTypeDefinition = {
   category: "Text",
   keywords: ["select", "dropdown", "options", "pick", "list", "menu", "field", "input"],
   version: "1.0",
+  live: true,
   inputs: [],
   outputs: [textPort("text")],
   configFields: [],
@@ -1453,6 +1475,7 @@ const int: FlowNodeTypeDefinition = {
   category: "Data",
   keywords: ["integer", "number", "whole", "counter", "index", "seed", "random", "increment"],
   version: "1.0",
+  live: true,
   inputs: [],
   outputs: [numberPort("int", "The value as the run found it, before it moves on.")],
   configFields: [
@@ -1478,6 +1501,7 @@ const mathExpression: FlowNodeTypeDefinition = {
   category: "Data",
   keywords: ["math", "arithmetic", "calculate", "formula", "add", "multiply", "divide", "round", "number"],
   version: "1.0",
+  live: true,
   inputs: MATH_VARIABLES.map((name) => ({ ...numberPort(name), required: false })),
   outputs: [numberPort("number")],
   configFields: [
@@ -1509,6 +1533,7 @@ const numberToText: FlowNodeTypeDefinition = {
   category: "Text",
   keywords: ["convert", "string", "pad", "zeros", "digits", "counter", "int"],
   version: "1.0",
+  live: true,
   inputs: [numberPort("number")],
   outputs: [textPort("text")],
   configFields: [
@@ -1553,6 +1578,7 @@ const toggleText: FlowNodeTypeDefinition = {
   category: "Text",
   keywords: ["boolean", "condition", "if", "switch"],
   version: "1.0",
+  live: true,
   inputs: [
     booleanPort("true"),
     textPort("on_true"),
@@ -1580,6 +1606,7 @@ const showText: FlowNodeTypeDefinition = {
   category: "Text",
   keywords: ["display", "output", "preview", "result"],
   version: "1.0",
+  live: true,
   inputs: [textPort("text")],
   outputs: [textPort("text")],
   configFields: [],
@@ -1596,6 +1623,7 @@ const showObject: FlowNodeTypeDefinition = {
   category: "Data",
   keywords: ["display", "inspect", "debug", "json", "preview"],
   version: "1.0",
+  live: true,
   inputs: [objectPort("object")],
   outputs: [objectPort("object")],
   configFields: [],
@@ -1625,6 +1653,7 @@ const getField = withSlots({
   category: "Data",
   keywords: ["key", "column", "property", "value", "extract", "pick", "row", "record", "fields", "object"],
   version: "1.0",
+  live: true,
   inputs: [objectPort("object", "A record, such as Load Row's row or Load Note's properties.")],
   outputs: [GET_FIELD_SLOTS],
   configFields: [],
@@ -1696,6 +1725,7 @@ const joinText = withSlots({
   category: "Text",
   keywords: ["concat", "combine", "merge", "list"],
   version: "1.1",
+  live: true,
   inputs: [
     {
       ...objectPort("list", "A list of texts, such as For Each End's, joined in place of the others."),
@@ -1722,6 +1752,7 @@ const resolvePath: FlowNodeTypeDefinition = {
   category: "Text",
   keywords: ["relative", "folder", "beside", "link", "embed", "base", "file", "location", "project"],
   version: "1.0",
+  live: true,
   inputs: [
     textPort(
       "base",
@@ -1751,6 +1782,7 @@ const parentFolder: FlowNodeTypeDefinition = {
   category: "Text",
   keywords: ["folder", "parent", "beside", "directory", "containing", "up", "path", "location"],
   version: "1.0",
+  live: true,
   inputs: [textPort("path", "A file or folder, such as Load Image's path.")],
   outputs: [textPort("folder", "The folder holding it, ending in /.")],
   configFields: [],
@@ -1782,6 +1814,7 @@ const templateVariables = withSlots({
   category: "Text",
   keywords: ["substitute", "replace", "mustache", "variable"],
   version: "1.0",
+  live: true,
   inputs: [
     textPort("source"),
     {

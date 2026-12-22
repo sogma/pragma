@@ -1193,7 +1193,7 @@ A node whose [Flow nodes](flow-nodes.md) entry lists a path input, `path` or a G
 
 ### Execution
 
-Running is always an explicit action; a graph never re-executes on an edit. Before a run the host saves the file, so [grant checks](#capability-digest) see current content.
+A run is always an explicit action. Between runs, an editor may refresh nodes that only compute or read files the Flow is already granted. A node that calls a service, modifies a file or acts on the editor never runs unprompted. Before either the host saves the file, so [grant checks](#capability-digest) see current content.
 
 Built-in nodes are host-trusted code. The host enforces [capabilities and grants](#capabilities-and-grants) for their reads, writes, and model calls. [Applet nodes](#applet-nodes) retain their sandbox boundary and saved-output execution model. Node code the host does not ship gets an Applet node's sandbox and recorded hash, never the built-in nodes' trusted path.
 

@@ -8,6 +8,7 @@ import { definitionOf, nodesLeftOut, runRequirements, runUserNeeds, type UserNee
 import { type FlowProblem, flowAuthoringProblems } from "./flowProblems.ts";
 import { BUILT_IN_NODES, type FlowNodeRegistry } from "./flowRegistry.ts";
 import { type FlowZone, flowZones, zoneProblems } from "./flowZones.ts";
+import { LOAD_CANVAS_NODE_TYPE } from "./loadCanvasNode.ts";
 import type { FlowCapabilityDeclaration, FlowEdgeInstance, FlowGraph, FlowNodeInstance } from "./types.ts";
 
 type Outputs = Record<string, PortValue>;
@@ -40,12 +41,16 @@ export function analyzeFlow(graph: FlowGraph, registry: FlowNodeRegistry = BUILT
 
 /** What a run is for. Every node, its outputs taken as given for a node in
  * `given`; a node's Generate, a zone holding it running on the item
- * `remembered` gives for its For Each; or a Button's click, the Button
- * first. */
+ * `remembered` gives for its For Each; a Button's click, the Button first;
+ * or an editor's refresh of the nodes it shows (see `planRefresh`). */
 export type RunTarget =
   | { kind: "all"; given?: ReadonlyMap<string, Outputs> }
   | { kind: "node"; nodeId: string; remembered?: (forEach: string) => Outputs | undefined }
-  | { kind: "button"; buttonId: string };
+  | { kind: "button"; buttonId: string }
+  | { kind: "refresh"; nodeIds: readonly string[]; last: LastOutputs };
+
+/** What a node gave in the last run that reached it, from the host's memory. */
+export type LastOutputs = (nodeId: string) => Outputs | undefined;
 
 export interface RunInvocation {
   flowPath: string;
@@ -71,6 +76,8 @@ export interface PreparedRun {
   // The node a Generate makes anew, holding every other: the run reads it
   // from here, never from its caller, so the two can't disagree.
   regenerating?: string;
+  // Whether it is an editor's refresh, which keeps a random pick.
+  refreshing: boolean;
   // Every zone the part holds, and those that loop: a zone whose For Each
   // is given runs once, on the item it was given.
   zones: ReadonlyMap<string, FlowZone>;
@@ -129,6 +136,52 @@ export function upstreamGraph(graph: FlowGraph, nodeId: string, given?: Readonly
   return withUpstream(graph, [nodeId], given);
 }
 
+// One object, so an editor comparing what it was given sees no change.
+const NOTHING_GIVEN: Outputs = {};
+
+/** What a refresh may run of the nodes an editor asks it to show. */
+export interface RefreshPlan {
+  // Those that only live nodes and results already made feed.
+  ready: readonly string[];
+  // Those a node that has given nothing yet feeds: there is nothing to show.
+  waiting: readonly string[];
+  // What stands in for each node that waits for a run.
+  given: ReadonlyMap<string, Outputs>;
+}
+
+/** Plans a refresh (docs/protocol.md, Execution). A type that isn't live
+ * never runs in one: its last result stands in for it, and with none, what it
+ * feeds waits. A node a For Each zone holds is in neither list, since its
+ * card shows one item of a run.
+ *
+ * A Load Canvas waits for no pin: with nothing brought, it draws the layer
+ * the canvas has saved. */
+export function planRefresh(analysis: FlowAnalysis, nodeIds: readonly string[], last: LastOutputs): RefreshPlan {
+  const { graph, registry, leftOut } = analysis;
+  const inZone = new Set([...analysis.zones.values()].flatMap((zone) => [...zone.members]));
+  const given = new Map<string, Outputs>();
+  const waits = new Set([...leftOut.keys(), ...inZone]);
+  for (const node of graph.nodes) {
+    if (waits.has(node.id) || definitionOf(node.type, registry)?.live) continue;
+    const outputs = last(node.id);
+    if (outputs) given.set(node.id, outputs);
+    else waits.add(node.id);
+  }
+  for (const pending = [...waits]; pending.length > 0; ) {
+    const id = pending.pop();
+    for (const { source, target } of graph.edges) {
+      if (source !== id || waits.has(target) || given.has(target)) continue;
+      if (analysis.nodesById.get(target)?.type === LOAD_CANVAS_NODE_TYPE) continue;
+      waits.add(target);
+      pending.push(target);
+    }
+  }
+  for (const { source, target } of graph.edges)
+    if (waits.has(source) && !waits.has(target)) given.set(source, NOTHING_GIVEN);
+  const shown = nodeIds.filter((id) => analysis.nodesById.has(id) && !given.has(id) && !inZone.has(id));
+  return { ready: shown.filter((id) => !waits.has(id)), waiting: shown.filter((id) => waits.has(id)), given };
+}
+
 // The part a target runs and what it is given, or undefined for a target
 // that runs nothing. A Generate is judged on the whole document: cut first,
 // at a remembered For Each, it would no longer see a disabled node that
@@ -147,6 +200,10 @@ function selected(
     }
     return { part: upstreamGraph(analysis.graph, target.nodeId, new Set(given.keys())), given };
   }
+  if (target.kind === "refresh") {
+    const { ready, given } = planRefresh(analysis, target.nodeIds, target.last);
+    return ready.length > 0 ? { part: withUpstream(analysis.graph, ready, new Set(given.keys())), given } : undefined;
+  }
   const button = analysis.nodesById.get(target.buttonId);
   if (!button || !definitionOf(button.type, analysis.registry)?.action || analysis.leftOut.has(button.id)) {
     return undefined;
@@ -155,7 +212,8 @@ function selected(
 }
 
 /** Prepares one run of an analyzed document. Undefined when the target runs
- * nothing: a node or Button that is gone or that the run leaves out. */
+ * nothing: a node or Button that is gone or that the run leaves out, or a
+ * refresh with nothing ready. */
 export function prepareRun(
   analysis: FlowAnalysis,
   invocation: RunInvocation & { target: { kind: "all" } },
@@ -226,6 +284,7 @@ export function prepareRun(analysis: FlowAnalysis, invocation: RunInvocation): P
     ...(lead !== undefined ? { lead } : {}),
     feedsLead,
     ...(invocation.target.kind === "node" ? { regenerating: invocation.target.nodeId } : {}),
+    refreshing: invocation.target.kind === "refresh",
     zones,
     loops,
     zoneProblems: zoneProblems(part, loops),

@@ -26,6 +26,15 @@ List fields and custom settings in `configKeys`. Keep widget fallbacks in
 `config[portId]` and out of that list. Checkbox widgets store `"true"` or
 `"false"`. A missing value reads as unchecked.
 
+## Choose when the node runs
+
+Nodes that call a service (a model, a web API), modify a file or act on the
+editor never run unprompted. They wait for Run.
+
+Set `live: true` on a node that only computes or reads files. The editor
+then refreshes it on an edit. When unsure, leave it out. A node that picks
+at random keeps its pick on a refresh, and only Run picks again.
+
 ## Fit the existing card
 
 - Let `web/flow/nodeCard.ts` and `web/flow/appMode.ts` render the metadata

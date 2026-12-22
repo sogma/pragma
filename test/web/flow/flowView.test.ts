@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { EditorView } from "@codemirror/view";
 import { type ConnectionState, XYHandle } from "@xyflow/system";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { parseFlowFile } from "../../../src/protocol/flowFile.ts";
@@ -369,6 +370,44 @@ describe("flowView default view", () => {
     expect(view.defaultViewDiffers()).toBe(false);
     expect(await view.setDefaultView()).toBe(false);
     expect(saveNow).not.toHaveBeenCalled();
+  });
+});
+
+describe("flowView live cards", () => {
+  it("fills a Show Text on opening and after an edit, with no run, and saves only the edit", async () => {
+    const elements = createFlowElements();
+    const scheduleSave = vi.fn();
+    const flushSave = vi.fn(async () => true);
+    const onRunsChange = vi.fn();
+    const view = createFlowView(elements, {
+      scheduleSave,
+      flushSave,
+      contextMenu: { open: vi.fn() },
+      modelLists: emptyModelLists(),
+      onRendered: vi.fn(),
+      onRunsChange,
+      problems: { onGraphChange: vi.fn(), fileMissing: vi.fn() },
+    } as unknown as Parameters<typeof createFlowView>[1]);
+    const show: FlowNodeInstance = { id: "show-2", type: "showText", position: { x: 300, y: 0 }, config: {} };
+    const text: FlowNodeInstance = { id: "text-1", type: "text", position: { x: 0, y: 0 }, config: { text: "one" } };
+    view.render(
+      flowFile(
+        "flows/live.flow.html",
+        [text, show],
+        [{ id: "e1", source: "text-1", sourcePort: "text", target: "show-2", targetPort: "text" }],
+      ),
+    );
+    const inCard = (id: string, selector: string) =>
+      elements.pane.querySelector<HTMLElement>(`[data-node-id="${id}"] ${selector}`) as HTMLElement;
+    const shown = () => (inCard("show-2", "textarea") as HTMLTextAreaElement).value;
+    await vi.waitFor(() => expect(shown()).toBe("one"));
+    expect(scheduleSave).not.toHaveBeenCalled();
+
+    const editor = EditorView.findFromDOM(inCard("text-1", ".cm-editor"));
+    editor?.dispatch({ changes: { from: 0, to: 3, insert: "two" } });
+    await vi.waitFor(() => expect(shown()).toBe("two"));
+    expect(scheduleSave).toHaveBeenCalledOnce();
+    expect(onRunsChange).not.toHaveBeenCalled();
   });
 });
 

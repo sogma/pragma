@@ -55,6 +55,9 @@ export interface FlowViewDeps extends ModelFieldsDeps {
   // Writes now and resolves whether the content is on disk. Same queue as
   // scheduleSave, so the write names its base like every other save.
   saveNow: (path: string, content: string) => Promise<boolean>;
+  // Writes what that queue still holds for the path, if anything, and
+  // resolves whether the file on disk is up to date.
+  flushSave: (path: string) => Promise<boolean>;
   // A document a run changed on disk, by space path, for its view to reload.
   documentWritten: (path: string) => void;
   // Called after every (re-)render, once the flow's name (if any) is in
@@ -164,7 +167,11 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
   // The Flow's consent prompt, permissions panel and dialogs
   // (capabilityBroker.ts), on the canvas host. A second first-use prompt
   // queues behind the one showing, and an open dialog closes with its Flow.
-  const broker = createCapabilityBroker({ ...deps, grant: sandboxGrant, revoke: sandboxRevoke });
+  const broker = createCapabilityBroker({
+    ...deps,
+    grant: (...asked) => sandboxGrant(...asked).then(() => canvasRun.refresh.retry()),
+    revoke: sandboxRevoke,
+  });
   const asks = flowCapabilityAsks(broker, () => activeFlow?.file.path);
 
   // Every save goes through the check against dropped nodes (flowSaves.ts).
@@ -184,6 +191,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
   const persistGraph = (source?: SaveSource): void => {
     if (!held) saves.persist(source);
     if (!locked()) history.changed(graph);
+    canvasRun.refresh.changed();
     deps.onSelectedNodeChange();
   };
   const saveGraphNow = saves.saveNow;
@@ -412,6 +420,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
     ensureCapabilities: asks.ensureAll,
     ...reads,
     pickedImages,
+    imagePicked: () => canvasRun.refresh.changed(),
     directoryChildren: findDirectoryChildren,
     flowPath,
     modelFields: createModelFields(deps),
@@ -496,6 +505,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
     elements.viewport.appendChild(el);
     nodeEls.set(flowNode.id, el);
     canvasRun.restyle(flowNode.id);
+    canvasRun.refresh.drawn(flowNode.id);
     measures.measure(flowNode.id);
 
     const dragInstance = XYDrag({ getStoreItems });
@@ -541,6 +551,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
   }
 
   function clearGraph(): void {
+    canvasRun.refresh.stop();
     held = undefined;
     elements.lockNotice.hidden = true;
     selection.select(null);
@@ -712,6 +723,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
     toggleAppMode(): void {
       if (!activeFlow) return;
       appMode.setActive(!appMode.isActive());
+      canvasRun.refresh.retry();
       deps.onAppModeChange(appMode.isActive());
       deps.onSelectedNodeChange();
     },

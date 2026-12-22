@@ -83,6 +83,8 @@ export interface PickerDeps {
   // loadImage's picked bytes plus the File's own name, keyed by node id —
   // ephemeral, shared with the executor.
   pickedImages: Map<string, { mediaType: string; data: string; name: string }>;
+  // An image was picked from the computer or cleared, which edits no graph.
+  imagePicked(): void;
   // The space tree's direct children of a folder, or undefined for a path
   // that isn't a folder.
   directoryChildren(dirPath: string): SpaceTreeNode[] | undefined;
@@ -730,6 +732,7 @@ export function createPickers(deps: PickerDeps): Pickers {
     // otherwise go with every run.
     function clear(): void {
       deps.pickedImages.delete(node.id);
+      deps.imagePicked();
       zone.replaceChildren("Click or drop an image", input);
       deps.showPinValues(node, {});
       showLocation("");
@@ -780,6 +783,7 @@ export function createPickers(deps: PickerDeps): Pickers {
         const dataUrl = typeof reader.result === "string" ? reader.result : "";
         const base64 = dataUrl.slice(dataUrl.indexOf(",") + 1);
         deps.pickedImages.set(node.id, { mediaType: inline.type, data: base64, name: file.name });
+        deps.imagePicked();
         const pins = { name: stripExtension(file.name), path: "" };
         showPreview(dataUrl, { name: file.name, size: file.size }, pins, false);
         showLocation("", file.name);

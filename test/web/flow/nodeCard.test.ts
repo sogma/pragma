@@ -17,6 +17,11 @@ import { drop } from "../support/drag.ts";
 import { fakeModelFields } from "../support/fakeModelFields.ts";
 
 polyfillRangeRects();
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+} as unknown as typeof ResizeObserver;
 
 function node(
   type: string,
@@ -40,6 +45,7 @@ function setup(edges: FlowEdgeInstance[] = []) {
     classRows: vi.fn(async () => undefined),
     referenceFields: vi.fn(async () => undefined),
     pickedImages: new Map(),
+    imagePicked: () => {},
     directoryChildren: vi.fn(() => undefined),
     flowPath: () => "story.flow.html",
     modelFields,
@@ -1192,6 +1198,49 @@ describe("nodeCard", () => {
 
     cards.showRunResult({ outputs: new Map(), errors: new Map([["generateText-1", "rate limited"]]) });
     expect([line.textContent, line.querySelector(".setting-link")]).toEqual(["rate limited", null]);
+  });
+});
+
+// What an editor's refresh asks of the cards (liveRefresh.ts).
+describe("a refresh's cards", () => {
+  it("are the ones showing a value, not a preview that waits for a run", () => {
+    const { cards } = setup();
+    const types = ["showText", "showObject", "chart", "loadCanvas", "resolveReferences", "generateImage", "text"];
+    for (const type of types) cards.build(node(type));
+    expect(types.filter((type) => cards.refreshes(`${type}-1`))).toEqual([
+      "showText",
+      "showObject",
+      "chart",
+      "loadCanvas",
+    ]);
+    cards.forget("loadCanvas-1");
+    expect(cards.refreshes("loadCanvas-1")).toBe(false);
+  });
+
+  it("say why a value is missing in muted words, and keep the note when only the value goes", () => {
+    const { cards } = setup();
+    const el = cards.build(node("showText"));
+    const note = () => el.querySelector(".flow-node-skipped")?.textContent;
+    const box = el.querySelector("textarea") as HTMLTextAreaElement;
+    const text = { type: "text", value: "hello" } as const;
+    cards.showRunResult({ outputs: new Map([["showText-1", { text }]]), errors: new Map() });
+    cards.showNote("showText-1", "Needs permission. Run asks for it.");
+    cards.emptyResults(["showText-1"]);
+    expect([box.value, note()]).toEqual(["", "Needs permission. Run asks for it."]);
+
+    cards.showNote("showText-1", undefined);
+    expect(note()).toBeUndefined();
+  });
+
+  it("leave a loader's missing file in red", async () => {
+    const { cards, deps } = setup();
+    const gone = 'No file at "notes/gone.md"';
+    vi.mocked(deps.read).mockRejectedValue(new ApiError(gone, 404));
+    const el = cards.build(node("loadNote", { notePath: "notes/gone.md" }));
+    const inRed = () => el.querySelector(".flow-node-error")?.textContent;
+    await vi.waitFor(() => expect(inRed()).toBe(gone));
+    cards.showNote("loadNote-1", gone);
+    expect(inRed()).toBe(gone);
   });
 });
 

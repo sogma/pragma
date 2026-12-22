@@ -289,8 +289,8 @@ export async function runPrepared(
   hooks?: RunHooks,
   recall?: Recall,
 ): Promise<RunResult> {
-  const { regenerating } = prepared;
-  const context: NodeExecutionContext = { ...caller, regenerating };
+  const { regenerating, refreshing } = prepared;
+  const context: NodeExecutionContext = { ...caller, regenerating, refreshing };
   const { graph, registry, incoming, wired, nodesById, upstreamOf, feedsLead, ownedBy, waitsOn, pathGrants } = prepared;
   const { lead: leads, loops: zones, zoneProblems: problems } = prepared;
   const outputs = new Map<string, Record<string, PortValue>>();

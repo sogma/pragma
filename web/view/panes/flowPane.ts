@@ -36,6 +36,7 @@ import type { EditorPane, EditorPaneDescriptor } from "../../services/editorPane
 import type { FileNotices } from "../../services/fileNotices.ts";
 import type { FormatRegistry } from "../../services/formats.ts";
 import type { ConsoleEntry, ConsoleEntryLevel } from "../../services/modelConsole.ts";
+import type { SaveQueue } from "../../services/saveQueue.ts";
 import { showStats } from "../../services/settings.ts";
 import type { LocalPicture } from "../../services/stagePreview.ts";
 import type { Tabs } from "../../services/tabs.ts";
@@ -121,9 +122,11 @@ export type FlowPaneWiring = Omit<
   | "besideDocument"
   | "onBesideChange"
   | "saveAppMode"
-> & { tabs: () => Pick<Tabs, "openSpacePath"> };
+  | "saveNow"
+  | "flushSave"
+> & { tabs: () => Pick<Tabs, "openSpacePath">; saveQueue: Pick<SaveQueue, "saveNow" | "flush"> };
 
-export function flowPane({ tabs, ...deps }: FlowPaneWiring): EditorPaneDescriptor {
+export function flowPane({ tabs, saveQueue, ...deps }: FlowPaneWiring): EditorPaneDescriptor {
   return {
     kind: "flow",
     chrome: {
@@ -135,6 +138,8 @@ export function flowPane({ tabs, ...deps }: FlowPaneWiring): EditorPaneDescripto
     create: (group) =>
       createFlowPane({
         ...deps,
+        saveNow: saveQueue.saveNow,
+        flushSave: saveQueue.flush,
         previewSources: servedPreviewSources(),
         openPath: (path, place) => void tabs().openSpacePath(path, { place }),
         onRendered: () => group.rendered(),

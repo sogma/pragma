@@ -147,6 +147,7 @@ export interface AppModeDeps {
   ensureCapabilities: PickerDeps["ensureCapabilities"];
   read(targetPath: string): Promise<SandboxReadResult | undefined>;
   pickedImages: Map<string, { mediaType: string; data: string; name: string }>;
+  imagePicked(): void;
   directoryChildren(dirPath: string): SpaceTreeNode[] | undefined;
   // The open Flow's path, which every path a node stores is read from.
   flowPath(): string;
@@ -624,6 +625,7 @@ export function createAppMode(deps: AppModeDeps): AppMode {
       ensureCapabilities: deps.ensureCapabilities,
       read: deps.read,
       pickedImages: deps.pickedImages,
+      imagePicked: deps.imagePicked,
       directoryChildren: deps.directoryChildren,
       flowPath: deps.flowPath,
       bindExposeToggle: (_node, _id, _portType, labelEl, contextTarget = labelEl, actions = () => []) =>

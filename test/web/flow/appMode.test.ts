@@ -47,6 +47,7 @@ function setup(nodes: FlowNodeInstance[], overrides: Partial<AppModeDeps> = {}) 
     ensureCapabilities: vi.fn(async () => ({ allowed: true, asked: [] })),
     read: vi.fn(async () => table),
     pickedImages: new Map(),
+    imagePicked: () => {},
     directoryChildren: vi.fn(() => undefined),
     flowPath: () => "story.flow.html",
     modelFields: fakeModelFields(),

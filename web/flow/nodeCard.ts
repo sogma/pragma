@@ -371,6 +371,7 @@ export interface NodeCardDeps {
   classRows(targetPath: string, query: ClassQuery): Promise<ClassQueryResult | undefined>;
   referenceFields(node: string): Promise<ClassQueryFields | undefined>;
   pickedImages: Map<string, { mediaType: string; data: string; name: string }>;
+  imagePicked(): void;
   directoryChildren(dirPath: string): SpaceTreeNode[] | undefined;
   // The open Flow's path, which every path a node stores is read from.
   flowPath(): string;
@@ -458,6 +459,15 @@ export interface NodeCards {
   // Each result textbox from its one output, each chart from its rows, each
   // error box from its node's failure. Every node's, or only these nodes'.
   showRunResult(outcome: NodeRunOutcome, only?: readonly string[]): void;
+  // Whether the card shows a value an editor's refresh keeps up to date.
+  // Resolve References' preview waits for a run: a refresh would read every
+  // picture it attaches again on each edit.
+  refreshes(nodeId: string): boolean;
+  // These cards showing no result, their foot left as it is.
+  emptyResults(nodeIds: readonly string[]): void;
+  // What a refresh says of a node on its card's foot, muted since nobody ran
+  // it, or nothing, which also clears what an earlier run said there.
+  showNote(nodeId: string, message: string | undefined): void;
   // What the live graph gets wrong (flowProblems.ts), each on its node's card
   // until a run's failure there says more. Read again wherever the wires are
   // drawn, the two marks of one graph; the cards whose foot changed are handed
@@ -513,6 +523,8 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
   const titleDescribers = new Map<string, (appletDescription: string | undefined) => void>();
   const chartViews = new Map<string, ChartView>();
   const outputPreviews = new Map<string, (outputs: Record<string, PortValue | undefined> | undefined) => void>();
+  // The Load Canvas cards, whose picture a refresh draws again.
+  const canvasCards = new Set<string>();
   const appletFrames = new Map<string, AppletFrame>();
   // Prompt's and Note's editors, each ended with its card, which also ends
   // its hold on the Spellcheck setting.
@@ -616,6 +628,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     ensureCapabilities: deps.ensureCapabilities,
     read: deps.read,
     pickedImages: deps.pickedImages,
+    imagePicked: deps.imagePicked,
     directoryChildren: deps.directoryChildren,
     flowPath: deps.flowPath,
     bindExposeToggle,
@@ -665,6 +678,13 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       el.className = "flow-node-result";
       el.replaceChildren();
     }
+  }
+
+  function emptyResults(included: (id: string) => boolean): void {
+    for (const [id, textbox] of textboxEls) if (included(id)) textbox.value = "";
+    for (const [id, view] of chartViews) if (included(id)) view.show(undefined);
+    for (const [id, show] of outputPreviews) if (included(id)) show(undefined);
+    for (const [id, view] of generationViews) if (included(id)) view.show(undefined, []);
   }
 
   function showError(nodeId: string, message: string | undefined, skipped = false, need?: SetupNeed): void {
@@ -2889,6 +2909,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     } else if (flowNode.type === LOAD_CANVAS_NODE_TYPE) {
       const picker = pickers.createLoadCanvasPicker(flowNode, () => void syncCanvasLayers(flowNode, picker));
       outputPreviews.set(flowNode.id, picker.show);
+      canvasCards.add(flowNode.id);
       void syncCanvasLayers(flowNode, picker);
       pathPicker = picker;
       contentEl.appendChild(picker.el);
@@ -3122,10 +3143,14 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     clearRunState(only) {
       const included = (id: string) => !only || only.includes(id);
       for (const id of resultEls.keys()) if (included(id)) showError(id, undefined);
-      for (const [id, textbox] of textboxEls) if (included(id)) textbox.value = "";
-      for (const [id, view] of chartViews) if (included(id)) view.show(undefined);
-      for (const [id, show] of outputPreviews) if (included(id)) show(undefined);
-      for (const [id, view] of generationViews) if (included(id)) view.show(undefined, []);
+      emptyResults(included);
+    },
+    refreshes: (nodeId) => textboxEls.has(nodeId) || chartViews.has(nodeId) || canvasCards.has(nodeId),
+    emptyResults: (nodeIds) => emptyResults((id) => nodeIds.includes(id)),
+    showNote(nodeId, message) {
+      // A loader says in red that its file is gone, in these words.
+      if (message !== undefined && footFailures.get(nodeId)?.message === message) return;
+      if (message !== undefined || footFailures.has(nodeId)) showError(nodeId, message, true);
     },
     showRunResult(outcome, only) {
       const included = (id: string) => !only || only.includes(id);
@@ -3185,6 +3210,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       chartViews.get(nodeId)?.dispose();
       chartViews.delete(nodeId);
       outputPreviews.delete(nodeId);
+      canvasCards.delete(nodeId);
       appletFrames.get(nodeId)?.dispose();
       appletFrames.delete(nodeId);
       textEditors.get(nodeId)?.dispose();
@@ -3224,6 +3250,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       for (const view of chartViews.values()) view.dispose();
       chartViews.clear();
       outputPreviews.clear();
+      canvasCards.clear();
       for (const frame of appletFrames.values()) frame.dispose();
       appletFrames.clear();
       for (const editor of textEditors.values()) editor.dispose();

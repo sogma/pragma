@@ -17,7 +17,7 @@ import {
   type FlowNodeInstance,
   flowCapabilityKey,
 } from "../../src/protocol/types.ts";
-import { cancelJob, type FlowFileResponse, logRun } from "../core/apiClient.ts";
+import { cancelJob, logRun } from "../core/apiClient.ts";
 import { formatVersionPhrase } from "../lib/dom.ts";
 import { randomId } from "../lib/randomId.ts";
 import { sweep } from "../lib/sweep.ts";
@@ -28,6 +28,7 @@ import { confirmRestDialog, createFlowContext } from "./browserEnvironment.ts";
 import type { FlowHistory } from "./flowHistory.ts";
 import { runTextModel, withCanvasLayers, withColumnsShown } from "./flowPermissions.ts";
 import type { FlowSaves } from "./flowSaves.ts";
+import { createLiveRefresh, type LiveRefresh, type LiveRefreshDeps } from "./liveRefresh.ts";
 import type { NodeCards } from "./nodeCard.ts";
 import { createRunMemory } from "./runMemory.ts";
 import { bindDocument, clickStop } from "./toolkitAction.ts";
@@ -53,17 +54,17 @@ export interface CanvasRunInfo {
 export interface CanvasRunDeps
   extends Pick<
     FlowViewDeps,
-    "modelLists" | "saveNow" | "modelConsole" | "spent" | "documentWritten" | "onRunsChange" | "dialog"
+    "modelLists" | "saveNow" | "flushSave" | "modelConsole" | "spent" | "documentWritten" | "onRunsChange" | "dialog"
   > {
   // The open Flow, compared by identity once a run ends: node ids repeat
   // across Flows, so a run that ended after the view moved to another moves
   // nothing there.
-  flow(): { file: FlowFileResponse } | undefined;
+  flow: LiveRefreshDeps["flow"];
   locked(): boolean;
   graph(): FlowGraph;
   node(nodeId: string): FlowNodeInstance | undefined;
   nodeEls: ReadonlyMap<string, HTMLElement>;
-  cards: Pick<NodeCards, "clearRunState" | "showRunResult" | "showGenerating">;
+  cards: Pick<NodeCards, "clearRunState" | "showRunResult" | "showGenerating"> & LiveRefreshDeps["cards"];
   appMode: Pick<AppMode, "clearResults" | "showResults" | "showConfig" | "isActive" | "showAsk">;
   // Each For Each zone's label: its run's items, stepper and ask.
   zones: Pick<Zones, "show">;
@@ -90,6 +91,9 @@ export const NOTHING_BESIDE =
   "No document selected. Open a document beside this Flow, or link this Flow from a Class to use its Buttons in a document's Tools tab.";
 
 export interface CanvasRun {
+  // The cards that follow an edit with no run (liveRefresh.ts), on the
+  // results these runs left.
+  refresh: LiveRefresh;
   run(): Promise<void>;
   // A node's Generate (docs/protocol.md, Run result reuse), or a Button
   // card's Run, which runs the Button's branch on the document beside as its
@@ -137,10 +141,15 @@ function downstreamOf(graph: FlowGraph, from: string): string[] {
 }
 
 export function createCanvasRun(deps: CanvasRunDeps): CanvasRun {
-  // Each Flow's runs, for the nodes a Generate holds. Not reset
+  // Each Flow's runs, for the nodes a Generate or a refresh holds. Not reset
   // when the graph clears: every tab switch renders the Flow afresh, and
   // Generate after a glance at another tab still needs them.
   const runMemory = createRunMemory(() => `${deps.modelLists.defaultOf("text")} ${deps.modelLists.defaultEffort()}`);
+  const refresh = createLiveRefresh({
+    ...deps,
+    paused: () => deps.locked() || deps.appMode.isActive(),
+    memory: runMemory,
+  });
   const active = new Set<RunState>();
   let nextId = 1;
   const counted = new Map<string, number>();
@@ -334,8 +343,16 @@ export function createCanvasRun(deps: CanvasRunDeps): CanvasRun {
           if (deps.besideDocument()?.path !== beside.path) cancel(state);
         })
       : undefined;
+    const hold = refresh.runStarting(
+      state.flowPath,
+      target.nodes.map((node) => node.id),
+    );
     try {
       const only = generating === undefined ? undefined : target.nodes.map((node) => node.id);
+      const show = (progress: Parameters<NodeCards["showRunResult"]>[0], ids: readonly string[]) => {
+        deps.cards.showRunResult(progress, ids);
+        for (const id of ids) hold.shown(id);
+      };
       deps.cards.clearRunState(only);
       deps.appMode.clearResults(only);
 
@@ -531,7 +548,7 @@ export function createCanvasRun(deps: CanvasRunDeps): CanvasRun {
           skipped: new Map(),
         };
         ended = denied;
-        deps.cards.showRunResult({ ...denied, reports }, ids);
+        show({ ...denied, reports }, ids);
         deps.appMode.showResults(denied, ids);
         return;
       }
@@ -587,7 +604,7 @@ export function createCanvasRun(deps: CanvasRunDeps): CanvasRun {
           // the zone's label.
           const lands = newest(id) && !(zone !== undefined && pinned.has(zone));
           if (lands) {
-            deps.cards.showRunResult({ ...progress, reports }, [id]);
+            show({ ...progress, reports }, [id]);
             deps.appMode.showResults(progress, [id]);
           }
           // At once, not at the run's end, so the next Run gets the next value.
@@ -613,7 +630,7 @@ export function createCanvasRun(deps: CanvasRunDeps): CanvasRun {
       const rest = target.nodes
         .map((node) => node.id)
         .filter((id) => !shown.has(id) && newest(id) && (!ran.refused || ran.errors.has(id)));
-      deps.cards.showRunResult({ ...ran, reports }, rest);
+      show({ ...ran, reports }, rest);
       deps.appMode.showResults(ran, rest);
       release(state, (id) => id >= state.id);
     } finally {
@@ -624,6 +641,7 @@ export function createCanvasRun(deps: CanvasRunDeps): CanvasRun {
         void logRun({ path: state.flowPath, run: logged, event: "end", outcome, errors }).catch(() => undefined);
       }
       active.delete(state);
+      hold.ended();
       letGo(state);
       for (const id of state.running.keys()) glow(id);
       for (const ids of afterZone.values()) waiting(ids, undefined);
@@ -638,6 +656,7 @@ export function createCanvasRun(deps: CanvasRunDeps): CanvasRun {
   }
 
   return {
+    refresh,
     run: () => run(),
     generate,
     restyle: (id) => {

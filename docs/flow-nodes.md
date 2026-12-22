@@ -35,7 +35,7 @@ A wire or exposure on any pin activates its slot even if unlisted. So does a non
 - **Config:** `tablePath`, `weightColumn`
 - **Capability:** readFile(`tablePath`)
 
-The pick is weighted by an `integer` column when `weightColumn` names one by its id. A row whose weight is blank, non-numeric, or `<= 0` is excluded; if that excludes every row, the pick is uniform over all rows. `selected` and `row` are as for [`loadRow`](#loadrow): the row's first-column value, and the whole row keyed by column **id**. A node's [Generate](protocol.md#run-result-reuse) keeps the last pick.
+The pick is weighted by an `integer` column when `weightColumn` names one by its id. A row whose weight is blank, non-numeric, or `<= 0` is excluded; if that excludes every row, the pick is uniform over all rows. `selected` and `row` are as for [`loadRow`](#loadrow): the row's first-column value, and the whole row keyed by column **id**. A node's [Generate](protocol.md#run-result-reuse) and an editor's [refresh](protocol.md#execution) keep the last pick.
 
 ### `loadTableRows`
 

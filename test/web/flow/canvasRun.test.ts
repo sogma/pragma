@@ -98,7 +98,8 @@ function heldStarts() {
   return answers;
 }
 
-const flowOf = (path: string, graph: FlowGraph): { file: FlowFileResponse } => ({
+const flowOf = (path: string, graph: FlowGraph): { file: FlowFileResponse; grantedCapabilities: Set<string> } => ({
+  grantedCapabilities: new Set(),
   file: {
     kind: "flow",
     path,
@@ -126,6 +127,7 @@ function setUp(graph: FlowGraph, path = "flows/a.flow.html") {
   const deps = {
     modelLists: emptyModelLists(),
     saveNow: vi.fn(async () => true),
+    flushSave: vi.fn(async () => true),
     modelConsole: { beginLlmActivity: vi.fn(), endLlmActivity: vi.fn(), logLlmCall: vi.fn() },
     spent: vi.fn(),
     documentWritten: vi.fn(),
@@ -135,7 +137,14 @@ function setUp(graph: FlowGraph, path = "flows/a.flow.html") {
     graph: () => shown,
     node: (id: string) => shown.nodes.find((each) => each.id === id),
     nodeEls,
-    cards: { clearRunState: vi.fn(), showRunResult: vi.fn(), showGenerating: vi.fn() },
+    cards: {
+      clearRunState: vi.fn(),
+      showRunResult: vi.fn(),
+      showGenerating: vi.fn(),
+      refreshes: vi.fn(() => false),
+      emptyResults: vi.fn(),
+      showNote: vi.fn(),
+    },
     appMode: {
       clearResults: vi.fn(),
       showResults: vi.fn(),

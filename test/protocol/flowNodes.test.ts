@@ -172,6 +172,35 @@ describe("FLOW_NODE_REGISTRY structural integrity", () => {
   });
 });
 
+// A refresh runs a live node on an edit, with nobody asked. A type that
+// spends, writes or acts on the editor would do it as the user types.
+describe("live types", () => {
+  const types = Object.entries(FLOW_NODE_REGISTRY);
+  const READS = new Set(["readFile", "readLayers", "readClass", "readDocuments"]);
+  // Every key set, so a capability that hangs on one is declared.
+  const filled = new Proxy({}, { get: () => "x.md", has: () => true }) as Record<string, unknown>;
+
+  it.each(types.filter(([, definition]) => definition.live))("%s only computes or reads files", (type, definition) => {
+    const declared = nodeCapabilities({ type, config: filled });
+    expect(declared.map((capability) => capability.type).filter((kind) => !READS.has(kind))).toEqual([]);
+    expect([definition.reuse, definition.action]).toEqual([undefined, undefined]);
+  });
+
+  // Some act with no capability to give them away, so the list is named: a
+  // new type joins it unless its author sets `live`.
+  it("leaves every other type waiting for a run", () => {
+    const waiting = types.flatMap(([type, definition]) => (definition.live ? [] : [type]));
+    expect(waiting.sort()).toEqual(
+      [
+        ...["addRow", "updateRow", "writeTable", "writeNote", "addToNote", "writeFolderNote"],
+        ...["generateText", "generateOptions", "generateObjects", "generateImage", "generateVideo"],
+        ...["button", "currentDocument", "replaceSelection", "showResult", "openToSide"],
+        ...["forEach", "forEachEnd", "applet", "comment"],
+      ].sort(),
+    );
+  });
+});
+
 describe("numbered slots", () => {
   it("keeps each built-in group's initial rows and limit, including both groups on Generate Video", () => {
     const groups = (type: string) =>

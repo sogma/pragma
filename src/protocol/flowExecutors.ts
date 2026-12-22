@@ -381,8 +381,11 @@ export interface NodeExecutionContext {
    * node runs anew. A type that finds its own results asks for a new take
    * unless held, and for its newest when held. */
   regenerating?: string;
+  /** Whether this is an editor's refresh after an edit, which a run sets from
+   * its prepared target as well. */
+  refreshing?: boolean;
   /** Where the row a node handed on in its last run was read, from the
-   * host's memory: what a Generate's run keeps a random pick to. */
+   * host's memory: what a Generate's run and a refresh keep a random pick to. */
   lastRow?: (nodeId: string) => RowPlace | undefined;
 }
 
@@ -1186,9 +1189,11 @@ const loadRandomRow: NodeExecutor = async (node, inputs, context) => {
         : [];
       const pool = weighted.length > 0 ? weighted : result.rows.map((_, index) => ({ index, weight: 1 }));
       const { address, rowAt, value } = tableRecords(context, tablePath, result);
-      // A Generate's run keeps the row picked last, read afresh, while it is
-      // still one this pick could give: a new image keeps the prompt it had.
-      const last = context.regenerating === undefined ? undefined : context.lastRow?.(node.id);
+      // A Generate's run and a refresh keep the row picked last, read afresh,
+      // while it is still one this pick could give: a new image keeps the
+      // prompt it had, and an edit elsewhere never changes the row.
+      const keeps = context.regenerating !== undefined || context.refreshing;
+      const last = keeps ? context.lastRow?.(node.id) : undefined;
       let match =
         last?.table === address
           ? pool.find(({ index }) => (last.id ? result.rows[index].id === last.id : index === last.index))

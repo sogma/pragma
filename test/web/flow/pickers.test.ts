@@ -64,6 +64,7 @@ function setup(overrides: Partial<PickerDeps> = {}) {
     ensureCapabilities: vi.fn(async () => ({ allowed: true, asked: [] })),
     read: vi.fn(async () => table),
     pickedImages: new Map(),
+    imagePicked: () => {},
     directoryChildren: vi.fn((dirPath: string) =>
       dirPath === "notes" ? [file("notes/a.md"), file("notes/b.md"), file("notes/pic.png")] : undefined,
     ),

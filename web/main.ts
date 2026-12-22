@@ -684,7 +684,7 @@ async function main(): Promise<void> {
       reviews: spaceChanges.reviews,
       spaceChanges,
       modelLists,
-      saveNow: saveQueue.saveNow,
+      saveQueue,
       documentWritten: (path) => void tabs.reloadPath(path),
       modelConsole,
       logEntry: (level, kind, label, content) => modelConsole.logEntry(level, kind, label, content),

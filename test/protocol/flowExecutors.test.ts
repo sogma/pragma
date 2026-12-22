@@ -797,10 +797,11 @@ describe("Load Random Row's pick", () => {
   });
 
   // A new image keeps its prompt: the row is read again, the pick kept.
-  it("keeps the row it picked last in a Generate's run, read afresh", async () => {
+  it("keeps the row it picked last in a Generate's run and a refresh, read afresh", async () => {
     const lastRow = () => ({ table: "space:t.table.html", index: 1, id: "r2" });
     expect(await picked({ lastRow })).toEqual({ type: "text", value: "One" });
     expect(await picked({ lastRow, regenerating: "image-2" })).toEqual({ type: "text", value: "Two" });
+    expect(await picked({ lastRow, refreshing: true })).toEqual({ type: "text", value: "Two" });
   });
 
   it("keeps a picked row's table index when weighting skips earlier rows", async () => {
