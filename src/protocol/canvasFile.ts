@@ -117,10 +117,16 @@ export const BLUR_EDGES = ["soft", "keep"] as const;
 export type BlurEdges = (typeof BLUR_EDGES)[number];
 
 /** Its layer's pixels blurred by `radius`, a Gaussian's standard deviation in
- * pixels, before its other effects draw. */
+ * pixels, before its other effects draw. In normal blending it fades in from
+ * the layer, taking its place at full opacity; in any other mode it draws
+ * over the layer. */
 export interface LayerBlur {
   radius: number;
   edges: BlurEdges;
+  /** 0 to 1. Absent is 1. */
+  opacity?: number;
+  /** Absent is normal. */
+  blend?: BlendMode;
   /** Switched off: drawn as nothing, its values kept. */
   hidden?: boolean;
 }
@@ -916,14 +922,17 @@ function readEffects(tag: StartTag, label: string): LayerEffects | { problem: st
     const hidden = written.length === count + 1 && written[count] === "hidden";
     return written.length === count || hidden ? { said: written.slice(0, count), hidden } : null;
   };
-  const blurred = words("data-blur", 2);
+  const blurred = words("data-blur", 2) ?? words("data-blur", 4);
   if (blurred === null) return cant("data-blur");
   if (blurred) {
-    const [radius, edges] = blurred.said;
+    const [radius, edges, opacity = "1", blend = "normal"] = blurred.said;
     if (!POSITIVE.test(radius) || Number(radius) > EFFECT_LIMITS.blur || !EDGES.test(edges)) return cant("data-blur");
+    if (!OPACITY.test(opacity) || Number(opacity) > 1 || !BLEND.test(blend)) return cant("data-blur");
     effects.blur = {
       radius: Number(radius),
       edges: edges as BlurEdges,
+      ...(Number(opacity) === 1 ? {} : { opacity: Number(opacity) }),
+      ...(blend === "normal" ? {} : { blend: blend as BlendMode }),
       ...(blurred.hidden ? { hidden: true } : {}),
     };
   }
@@ -979,9 +988,16 @@ function readEffects(tag: StartTag, label: string): LayerEffects | { problem: st
   return effects;
 }
 
-/** A blur's `data-blur`. */
+/** Whether a blur draws together with the layer it blurs, not in its place. */
+export function mixesBlur({ opacity = 1, blend = "normal" }: Pick<LayerBlur, "opacity" | "blend">): boolean {
+  return opacity < 1 || blend !== "normal";
+}
+
+/** A blur's `data-blur`, its opacity and mode left out at their defaults. */
 export function blurValue(blur: LayerBlur): string {
-  return [blur.radius, blur.edges, ...(blur.hidden ? ["hidden"] : [])].join(" ");
+  const { radius, edges, opacity = 1, blend = "normal" } = blur;
+  const mix = mixesBlur(blur) ? [formatNumber(opacity), blend] : [];
+  return [radius, edges, ...mix, ...(blur.hidden ? ["hidden"] : [])].join(" ");
 }
 
 /** A stroke's `data-stroke`. */
@@ -1464,7 +1480,7 @@ function effectStyle(layer: LayerEffects & LayerAdjustments, text: boolean, back
   const { blur, stroke, innerGlow, outerGlow, shadow } = shownEffects(layer) ?? {};
   const parts: string[] = [];
   const filters: string[] = ownFilters(layer);
-  if (blur) filters.push(blur.edges === "soft" ? `blur(${blur.radius}px)` : `url('#${keptBlurId(blur)}')`);
+  if (blur) filters.push(filtersBlur(blur) ? `url('#${blurId(blur)}')` : `blur(${blur.radius}px)`);
   if (innerGlow) filters.push(`url('#${glowId("inner", innerGlow)}')`);
   if (stroke && text && stroke.position !== "inside") {
     const outside = stroke.position === "outside";
@@ -1532,22 +1548,65 @@ function strokeFilter(stroke: LayerStroke): string {
   return `<filter id="${strokeId(stroke)}" filterUnits="userSpaceOnUse" x="-100000" y="-100000" width="200000" height="200000" color-interpolation-filters="sRGB">${band}${paint}${merge}</filter>`;
 }
 
-// Named by what it draws, as a stroke's is.
-function keptBlurId(blur: LayerBlur): string {
-  return `blur-keep-${blur.radius}`;
+// Whether the blur draws through a filter in the filters block: every blur
+// but a soft one taking its layer's place, which `blur()` says.
+function filtersBlur(blur: LayerBlur): boolean {
+  return blur.edges === "keep" || mixesBlur(blur);
 }
 
-// The blurred color at the layer's own coverage. A blur fades to clear at
-// the layer's edge, so its alpha is raised to full first: `edgeMode` would
-// say this in one step, but a browser may ignore it. `atop` leaves the layer
-// as it was where the blurred alpha rounds to 0, where `in` would drop it.
-function keptBlurFilter(blur: LayerBlur): string {
-  const steps = [
-    `<feGaussianBlur in="SourceGraphic" stdDeviation="${blur.radius}" result="soft"/>`,
-    `<feComponentTransfer in="soft" result="full"><feFuncA type="linear" slope="255"/></feComponentTransfer>`,
-    `<feComposite in="full" in2="SourceGraphic" operator="atop"/>`,
-  ];
-  return `<filter id="${keptBlurId(blur)}" filterUnits="userSpaceOnUse" x="-100000" y="-100000" width="200000" height="200000" color-interpolation-filters="sRGB">${steps.join("")}</filter>`;
+// Named by what it draws, as a stroke's is.
+function blurId(blur: LayerBlur): string {
+  const { radius, edges, opacity = 1, blend = "normal" } = blur;
+  const mix = mixesBlur(blur) ? `-${formatNumber(opacity).replace(".", "_")}-${blend}` : "";
+  return `blur-${edges}-${radius}${mix}`;
+}
+
+// A kept blur is the blurred color at the layer's own coverage. A blur fades
+// to clear at the layer's edge, so its alpha is raised to full first:
+// `edgeMode` would say this in one step, but a browser may ignore it. `atop`
+// leaves the layer as it was where the blurred alpha rounds to 0, where `in`
+// would drop it.
+//
+// In a mode of its own a kept blur blends with the layer raised to full
+// alpha too: blending it with a translucent pixel would let some of its
+// color past the mode, and square the pixel's alpha.
+//
+// A soft blur in normal blending is a share of each picture, not the blur
+// laid over the layer, whose edge would show through it at full opacity.
+function blurFilter(blur: LayerBlur): string {
+  const { radius, edges, opacity = 1, blend = "normal" } = blur;
+  const keep = edges === "keep";
+  const raise = (from: string, slope: string, result: string) =>
+    `<feComponentTransfer in="${from}" result="${result}"><feFuncA type="linear" slope="${slope}"/></feComponentTransfer>`;
+  const steps = [`<feGaussianBlur in="SourceGraphic" stdDeviation="${radius}" result="soft"/>`];
+  let from = "soft";
+  if (keep) {
+    steps.push(raise(from, "255", "full"));
+    from = "full";
+  }
+  const share = formatNumber(opacity);
+  if (!keep && blend === "normal") {
+    const rest = formatNumber(1 - opacity);
+    steps.push(`<feComposite in="soft" in2="SourceGraphic" operator="arithmetic" k2="${share}" k3="${rest}"/>`);
+  } else {
+    if (opacity < 1) {
+      steps.push(raise(from, share, "faded"));
+      from = "faded";
+    }
+    if (blend === "normal") {
+      steps.push(`<feComposite in="${from}" in2="SourceGraphic" operator="atop"/>`);
+    } else {
+      if (keep) steps.push(raise("SourceGraphic", "255", "whole"));
+      const inputs = `in="${from}" in2="${keep ? "whole" : "SourceGraphic"}"`;
+      steps.push(
+        blend === "plus-lighter"
+          ? `<feComposite ${inputs} operator="arithmetic" k2="1" k3="1" result="mixed"/>`
+          : `<feBlend ${inputs} mode="${blend}" result="mixed"/>`,
+      );
+      if (keep) steps.push(`<feComposite in="mixed" in2="SourceGraphic" operator="in"/>`);
+    }
+  }
+  return `<filter id="${blurId(blur)}" filterUnits="userSpaceOnUse" x="-100000" y="-100000" width="200000" height="200000" color-interpolation-filters="sRGB">${steps.join("")}</filter>`;
 }
 
 type GlowKind = "inner" | "outer";
@@ -1847,7 +1906,7 @@ export function canvasFilters(layers: readonly CanvasLayer[]): string | undefine
     const stroke = filtersStroke(layer);
     if (stroke) filters.set(strokeId(stroke), strokeFilter(stroke));
     const shown = layer.kind === "adjustment" ? undefined : shownEffects(layer);
-    if (shown?.blur?.edges === "keep") filters.set(keptBlurId(shown.blur), keptBlurFilter(shown.blur));
+    if (shown?.blur && filtersBlur(shown.blur)) filters.set(blurId(shown.blur), blurFilter(shown.blur));
     if (shown?.innerGlow) filters.set(glowId("inner", shown.innerGlow), glowFilter("inner", shown.innerGlow));
     if (shown?.outerGlow) filters.set(glowId("outer", shown.outerGlow), glowFilter("outer", shown.outerGlow));
     for (const look of layer.kind === "adjustment" ? [] : (layer.adjustments ?? [])) {

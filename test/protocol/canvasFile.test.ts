@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   type CanvasAdjustmentLayer,
   type CanvasGroup,
+  type CanvasImageLayer,
   type CanvasLayer,
   type CanvasTextLayer,
   canvasPaths,
@@ -14,6 +15,7 @@ import {
   imageDrawing,
   isIsolated,
   type LayerAdjustment,
+  type LayerBlur,
   layerStyle,
   layerWithId,
   mapLayerPaths,
@@ -1607,11 +1609,73 @@ describe("a layer's effects", () => {
     const off = made([{ ...BEACH, blur: { radius: 12, edges: "keep", hidden: true } }]).html;
     expect(off).toContain('data-blur="12 keep hidden"');
     expect(off).not.toContain("<filter");
-    for (const value of ["0 soft", "251 soft", "1.5 soft", "12", "12 hard", "12 soft off"]) {
+    for (const value of [
+      "0 soft",
+      "251 soft",
+      "1.5 soft",
+      "12",
+      "12 hard",
+      "12 soft off",
+      "12 soft 0.5",
+      "12 soft 0.5 hidden",
+      "12 soft 1.5 screen",
+      "12 soft 0.5 glow",
+      "12 soft screen 0.5",
+      "12 soft 0.5 screen off",
+    ]) {
       expect(parseCanvasFile(page(`<li data-name="L" data-src="a.png" data-blur="${value}"></li>`))?.readOnly).toBe(
         `Layer "L" sets data-blur to "${value}", which this version of Pragma can't draw.`,
       );
     }
+  });
+
+  it("writes a blur's opacity and mode while either is off its default, and draws it with its layer by a filter", () => {
+    const steps = (blur: LayerBlur) => {
+      const { html } = made([{ ...BOTTLE, blur }]);
+      expect(parseCanvasFile(html)?.layers).toEqual([{ ...BOTTLE, blur, key: 0 }]);
+      const [, id, inner] = html.match(/<filter id="([^"]*)"[^>]*>([\s\S]*?)<\/filter>/) ?? [];
+      expect(html).toContain(`filter: url('#${id}');`);
+      return [html.match(/data-blur="([^"]*)"/)?.[1], id, inner];
+    };
+    const soft = '<feGaussianBlur in="SourceGraphic" stdDeviation="12" result="soft"/>';
+    const raise = (from: string, slope: string, result: string) =>
+      `<feComponentTransfer in="${from}" result="${result}"><feFuncA type="linear" slope="${slope}"/></feComponentTransfer>`;
+    expect(steps({ radius: 12, edges: "soft", opacity: 0.6 })).toEqual([
+      "12 soft 0.6 normal",
+      "blur-soft-12-0_6-normal",
+      `${soft}<feComposite in="soft" in2="SourceGraphic" operator="arithmetic" k2="0.6" k3="0.4"/>`,
+    ]);
+    expect(steps({ radius: 12, edges: "soft", blend: "screen" })).toEqual([
+      "12 soft 1 screen",
+      "blur-soft-12-1-screen",
+      `${soft}<feBlend in="soft" in2="SourceGraphic" mode="screen" result="mixed"/>`,
+    ]);
+    expect(steps({ radius: 12, edges: "keep", opacity: 0.6 })).toEqual([
+      "12 keep 0.6 normal",
+      "blur-keep-12-0_6-normal",
+      `${soft}${raise("soft", "255", "full")}${raise("full", "0.6", "faded")}<feComposite in="faded" in2="SourceGraphic" operator="atop"/>`,
+    ]);
+    expect(steps({ radius: 12, edges: "keep", opacity: 0.6, blend: "plus-lighter" })).toEqual([
+      "12 keep 0.6 plus-lighter",
+      "blur-keep-12-0_6-plus-lighter",
+      `${soft}${raise("soft", "255", "full")}${raise("full", "0.6", "faded")}${raise("SourceGraphic", "255", "whole")}<feComposite in="faded" in2="whole" operator="arithmetic" k2="1" k3="1" result="mixed"/><feComposite in="mixed" in2="SourceGraphic" operator="in"/>`,
+    ]);
+  });
+
+  it("reads a blur's default opacity and mode as none, keeping them as written, and switches off a mixed one", () => {
+    const written = page('<li data-name="L" data-src="a.png" data-blur="12 soft 1 normal"></li>');
+    const [layer] = parseCanvasFile(written)?.layers ?? [];
+    expect(layer).toMatchObject({ blur: { radius: 12, edges: "soft" } });
+    expect(Object.keys((layer as CanvasImageLayer).blur ?? {})).toEqual(["radius", "edges"]);
+    const parsed = parseCanvasFile(written);
+    if (!parsed) throw new Error("no canvas");
+    const renamed = writeCanvas(parsed, { width: 4, height: 4, layers: [{ ...layer, name: "M" }] }, PATH);
+    expect(renamed).toContain('data-blur="12 soft 1 normal"');
+    const off = { radius: 12, edges: "keep", opacity: 0.5, blend: "screen", hidden: true } as const;
+    const { html } = made([{ ...BEACH, blur: off }]);
+    expect(html).toContain('data-blur="12 keep 0.5 screen hidden"');
+    expect(html).not.toContain("<filter");
+    expect(parseCanvasFile(html)?.layers).toEqual([{ ...BEACH, blur: off, key: 0 }]);
   });
 
   it("isolates a pass-through group that is blurred, and blurs a text layer's own stroke with it", () => {

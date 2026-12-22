@@ -20,9 +20,11 @@ export interface Glow {
 
 /** Before blending, blur the pixels, then draw the inner glow, the stroke
  * along the edge, the outer glow around both, then the shadow of the whole
- * layer. Colors are `#rrggbb`. A blur is a Gaussian's standard deviation. */
+ * layer. Colors are `#rrggbb`. A blur is a Gaussian's standard deviation. Its
+ * opacity and mode, absent for full and normal, mix it with the pixels it
+ * blurred. */
 export interface Effects {
-  blur?: { radius: number; edges: BlurEdges };
+  blur?: { radius: number; edges: BlurEdges; opacity?: number; blend?: BlendMode };
   innerGlow?: Glow;
   stroke?: { width: number; color: string; position: StrokePosition };
   outerGlow?: Glow;

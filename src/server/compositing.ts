@@ -6,7 +6,7 @@
 //
 // Each step is rounded back to 8 bits, as a browser's compositor stores what
 // it has drawn so far, so the two agree to a step or two of a channel.
-import { type BlendMode, glowParts, rgbOf } from "../protocol/canvasFile.ts";
+import { type BlendMode, glowParts, mixesBlur, rgbOf } from "../protocol/canvasFile.ts";
 import type { Lut } from "../protocol/lutFile.ts";
 import type { ColorChange, Effects, Glow } from "../protocol/pictureStack.ts";
 
@@ -691,6 +691,9 @@ function over(top: Uint8Array, bottom: Uint8Array, to: Uint8Array, at: number): 
 // The layer's premultiplied pixels blurred, drawn over `span`: its own
 // coverage kept or not. One channel is blurred at a time, so a large canvas
 // holds two planes of floats at once and not four.
+//
+// A kept blur to be mixed leaves at full coverage instead, or none where it
+// holds no color, which tells the mix which pixels to leave alone.
 async function withBlur(layer: Placed, blur: NonNullable<Effects["blur"]>, span: Rect): Promise<Placed> {
   const reach = even(blurReach(blur.radius));
   const field = clip(grow(span, reach), grow(rectOf(layer), reach)) ?? span;
@@ -701,6 +704,7 @@ async function withBlur(layer: Placed, blur: NonNullable<Effects["blur"]>, span:
   const spanWidth = span.right - span.left;
   const data = new Uint8Array(spanWidth * (span.bottom - span.top) * 4);
   const keep = blur.edges === "keep";
+  const mixes = mixesBlur(blur);
   for (let channel = 0; channel < 3; channel++) {
     const plain = channelOver(layer, field, channel);
     const plane = new Float32Array(plain.length);
@@ -720,9 +724,49 @@ async function withBlur(layer: Placed, blur: NonNullable<Effects["blur"]>, span:
   }
   for (let y = span.top, to = 3; y < span.bottom; y++) {
     let at = (y - field.top) * width + (span.left - field.left);
-    for (let x = span.left; x < span.right; x++, at++, to += 4) data[to] = keep ? own[at] : byte(alpha[at] / 255);
+    for (let x = span.left; x < span.right; x++, at++, to += 4) {
+      if (!keep) data[to] = byte(alpha[at] / 255);
+      else if (mixes) data[to] = alpha[at] >= 0.5 ? 255 : 0;
+      else data[to] = own[at];
+    }
   }
-  return { pixels: { width: spanWidth, height: span.bottom - span.top, data }, x: span.left, y: span.top };
+  const pixels = { width: spanWidth, height: span.bottom - span.top, data };
+  if (mixes) await mixInto(pixels, layer, blur, span);
+  return { pixels, x: span.left, y: span.top };
+}
+
+// The blur in `pixels` mixed with the layer it blurred, written back into
+// them. A soft one in normal blending is a share of each picture; any other
+// is drawn over the layer in its mode. A kept one changes the layer's colors
+// alone, so both are opaque while they blend.
+async function mixInto(pixels: Pixels, layer: Placed, blur: NonNullable<Effects["blur"]>, span: Rect): Promise<void> {
+  const { edges, opacity = 1, blend = "normal" } = blur;
+  const { width, height, data } = pixels;
+  const own = coverage(layer, span);
+  const under = new Uint8Array(data.length);
+  for (let channel = 0; channel < 3; channel++) {
+    const plain = channelOver(layer, span, channel);
+    for (let i = 0; i < plain.length; i++) under[i * 4 + channel] = plain[i];
+  }
+  const keep = edges === "keep";
+  for (let i = 0; i < own.length; i++) under[i * 4 + 3] = keep && own[i] ? 255 : own[i];
+  if (keep || blend !== "normal") {
+    const surface = { width, height, left: span.left, top: span.top, data: under };
+    await blendOnto(surface, pixels, span.left, span.top, opacity, blend);
+    data.set(under);
+    if (keep) for (let i = 0; i < own.length; i++) data[i * 4 + 3] = own[i];
+    return;
+  }
+  for (let i = 0; i < own.length; i++) {
+    if (i > 0 && i % SLICE === 0) await handBack();
+    const at = i * 4;
+    const top = UNIT[data[at + 3]] * opacity;
+    const rest = UNIT[own[i]] * (1 - opacity);
+    const whole = top + rest;
+    data[at + 3] = Math.round(whole * 255);
+    if (whole === 0) continue;
+    for (let c = 0; c < 3; c++) data[at + c] = Math.round((data[at + c] * top + under[at + c] * rest) / whole);
+  }
 }
 
 // The stroke's band of coverage in its color, beneath the layer outside its

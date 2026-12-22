@@ -570,9 +570,14 @@ describe("ratchet: image library", () => {
       .composite([{ input: await solid("#0000ff", 4, 8), left: 4, top: 0 }])
       .png();
     const picture = { mediaType: "image/png" as const, data: await halves.toBuffer() };
-    for (const edges of ["soft", "keep"] as const) {
+    for (const blur of [
+      { radius: 2, edges: "soft" },
+      { radius: 2, edges: "keep" },
+      { radius: 2, edges: "soft", opacity: 0.6, blend: "screen" },
+    ] as const) {
+      const { edges } = blur;
       const drawn = async (rotation: number) => {
-        const layer = { picture, x: 6, y: 6, rotation, opacity: 1, effects: { blur: { radius: 2, edges } } };
+        const layer = { picture, x: 6, y: 6, rotation, opacity: 1, effects: { blur } };
         return pixelsOf((await processor.flatten({ width: 20, height: 20, layers: [layer] })).data);
       };
       const plain = await drawn(0);

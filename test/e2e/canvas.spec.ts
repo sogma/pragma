@@ -1093,6 +1093,62 @@ test("draws blurs alike in the editor, from disk and as its PNG, one keeping its
   agree(await fromDisk(page, path.join(root, ...canvasPath.split("/")), points), "the file from disk");
 });
 
+test("mixes a blur with its layer alike in the editor, from disk and as its PNG, whichever its edges and mode", async ({
+  page,
+  request,
+}) => {
+  const root = await spaceRoot(request);
+  const folder = `canvas-${Date.now()}`;
+  left = { folder };
+  const canvasPath = `${folder}/mixes.canvas.html`;
+  await put(root, `${folder}/paper.png`, await solid("#ffffff", 80, 160));
+  await put(root, `${folder}/rust.png`, await solid("#a04020", 20, 40));
+  await put(root, `${folder}/sea.png`, await solid("#2060a0", 20, 40));
+  // Half see-through, which a kept blur has to leave as it is.
+  await put(root, `${folder}/glass.png`, await solid("#2060a080", 20, 40));
+  const tile = (src: string, x: number, y: number): CanvasImageLayer => ({
+    name: `${src} ${y}`,
+    src,
+    x,
+    y,
+    opacity: 1,
+  });
+  const pair = (y: number, right: string, blur: LayerBlur): CanvasLayer => ({
+    kind: "group",
+    name: `Pair ${y}`,
+    opacity: 1,
+    isolation: "isolate",
+    blur,
+    layers: [tile("rust.png", 20, y), tile(right, 40, y)],
+  });
+  const layers: CanvasLayer[] = [
+    pair(0, "sea.png", { radius: 4, edges: "soft", opacity: 0.5 }),
+    pair(40, "sea.png", { radius: 4, edges: "soft", opacity: 0.6, blend: "screen" }),
+    pair(80, "glass.png", { radius: 4, edges: "keep", opacity: 0.6, blend: "multiply" }),
+    pair(120, "glass.png", { radius: 4, edges: "keep", opacity: 0.6, blend: "plus-lighter" }),
+    { name: "Paper", src: "paper.png", x: 0, y: 0, opacity: 1 },
+  ];
+  await put(root, canvasPath, newCanvasHtml({ width: 80, height: 160, layers }, canvasPath));
+  // Past each pair's side, inside it, by its seam and in its second color.
+  const at = (x: number, y: number) => [(x + 0.5) / 80, (y + 0.5) / 160] as const;
+  const points = [20, 60, 100, 140].flatMap((y) => [18, 30, 39, 52].map((x) => at(x, y)));
+  const png = await asPng(request, canvasPath, points);
+  const [fadedSide, fadedIn, , , screenSide, screenIn, , , multiplySide, multiplyIn] = png;
+  for (const side of [fadedSide, screenSide]) expect(side[2]).toBeLessThan(250);
+  expect(multiplySide).toEqual([255, 255, 255]);
+  expectNear([fadedIn], [[160, 64, 32]], "the faded blur");
+  expect(screenIn[0]).toBeGreaterThan(170);
+  expect(multiplyIn[0]).toBeLessThan(150);
+  await page.goto("/");
+  await noteTabs(page);
+  const agree = (seen: readonly Rgb[], where: string) => {
+    const far = seen.filter((color, index) => color.some((channel, i) => Math.abs(channel - png[index][i]) > 6));
+    expect(far, `${where} drew ${JSON.stringify(seen)} for ${JSON.stringify(png)}`).toEqual([]);
+  };
+  agree(await inEditor(page, canvasPath, points, layers.length), "the editor");
+  agree(await fromDisk(page, path.join(root, ...canvasPath.split("/")), points), "the file from disk");
+});
+
 test("draws glows alike in the editor, from disk and as its PNG", async ({ page, request }) => {
   const root = await spaceRoot(request);
   const folder = `canvas-${Date.now()}`;

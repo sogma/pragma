@@ -4376,6 +4376,86 @@ describe("layer effects", () => {
     expect(edges[0].getAttribute("aria-pressed")).toBe("true");
   });
 
+  it("opens a blur's settings with the layer's own Blend and Opacity line, set to the blur's", async () => {
+    const top = { ...TOP, blur: { radius: 8, edges: "keep" as const }, shadow: SHADOW };
+    const { open, pane, deps, saved, stage } = setup(
+      newCanvasHtml({ width: 4, height: 4, layers: [top, UNDER] }, PATH),
+      BOTH,
+    );
+    await open();
+    pressRow(pane, 0);
+    const strip = pane.controls?.querySelector<HTMLElement>(".canvas-layer-strip");
+    const blend = () => strip?.querySelector("button.picker")?.getAttribute("aria-label");
+    const opacity = () => control<HTMLInputElement>(pane, "Opacity");
+    const blur = () => saved()?.match(/data-blur="([^"]*)"/)?.[1];
+    expect([blend(), opacity().value]).toEqual(["Blend mode: Normal", "80%"]);
+    pressEffect(pane, "Blur");
+    expect(strip?.hidden).toBe(false);
+    expect(strip?.nextElementSibling?.contains(control(pane, "Blur radius"))).toBe(true);
+    expect([blend(), opacity().value]).toEqual(["Blend mode: Normal", "100%"]);
+    enter(opacity(), "60");
+    expect(blur()).toBe("8 keep 0.6 normal");
+    expect(saved()).toContain('data-opacity="0.8"');
+    const modes = menu(deps, picker(pane, "Blend mode"));
+    expect(modes.map((each) => each.label)).toContain("Linear dodge (Add)");
+    const screen = modes.find((each) => each.label === "Screen");
+    screen?.preview?.show();
+    expect(stage()[0].getAttribute("style")).toContain("url('#blur-keep-8-0_6-screen')");
+    expect(pane.element.querySelector("filter#blur-keep-8-0_6-screen")).not.toBeNull();
+    expect(blur()).toBe("8 keep 0.6 normal");
+    screen?.preview?.end();
+    expect(stage()[0].getAttribute("style")).toContain("url('#blur-keep-8-0_6-normal')");
+    screen?.run();
+    expect(blur()).toBe("8 keep 0.6 screen");
+    expect(saved()).not.toContain("data-blend");
+    enter(control<HTMLInputElement>(pane, "Blur radius"), "20");
+    expect(blur()).toBe("20 keep 0.6 screen");
+    enter(opacity(), "100");
+    menu(deps, picker(pane, "Blend mode"))
+      .find((each) => each.label === "Normal")
+      ?.run();
+    expect(blur()).toBe("20 keep");
+    pressRow(pane, 0);
+    expect([blend(), opacity().value]).toEqual(["Blend mode: Normal", "80%"]);
+    pressEffect(pane, "Shadow");
+    expect(strip?.hidden).toBe(true);
+  });
+
+  it("marks a blur's row while its mode or opacity is off its default, a click opening the line that sets them", async () => {
+    const mixed = { radius: 8, edges: "keep" as const, opacity: 0.6, blend: "screen" as const };
+    const faded = { radius: 8, edges: "soft" as const, opacity: 0.5 };
+    const layers = [
+      { ...TOP, opacity: 1, blur: mixed, shadow: SHADOW },
+      { ...UNDER, blur: faded },
+      { ...UNDER, name: "Plain", blur: { radius: 8, edges: "soft" as const } },
+    ];
+    const { open, pane } = setup(newCanvasHtml({ width: 4, height: 4, layers }, PATH), BOTH);
+    await open();
+    const marks = () => effectRows(pane).map((row) => row.querySelector<HTMLButtonElement>(".canvas-layer-opacity"));
+    expect(effectRows(pane).map((row) => row.textContent)).toEqual(["Blur", "Shadow", "Blur", "Blur"]);
+    expect(marks().map((mark) => mark?.getAttribute("aria-label"))).toEqual([
+      "Blend mode: Screen\nOpacity: 60%",
+      undefined,
+      "Opacity: 50%",
+      undefined,
+    ]);
+    const glyph = (index: number) =>
+      marks()
+        [index]?.querySelector<HTMLElement>(".canvas-layer-opacity-glyph")
+        ?.style.getPropertyValue("--canvas-layer-glyph");
+    expect([glyph(0), glyph(2)]).toEqual(["var(--icon-blend-mode)", ""]);
+    expect(marks()[0]?.nextElementSibling?.classList.contains("canvas-layer-eye")).toBe(true);
+    pressRow(pane, 1);
+    marks()[0]?.click();
+    expect(heading(pane)).toBe("Blur");
+    expect(selectedEffect(pane)).toBe("Blur");
+    const strip = pane.controls?.querySelector<HTMLElement>(".canvas-layer-strip");
+    expect(strip?.classList.contains("flash")).toBe(true);
+    expect(control<HTMLInputElement>(pane, "Opacity").value).toBe("60%");
+    enter(control<HTMLInputElement>(pane, "Opacity"), "100");
+    expect(marks()[0]?.getAttribute("aria-label")).toBe("Blend mode: Screen");
+  });
+
   it("hides an effect from its eye, still listed, and removes it from the trash or with Delete", async () => {
     const both = { ...TOP, stroke: STROKE, shadow: SHADOW };
     const { open, pane, saved, stage } = setup(

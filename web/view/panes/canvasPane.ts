@@ -2640,8 +2640,9 @@ export function createCanvasPane(
   addButton.setAttribute("aria-haspopup", "menu");
   addButton.append(el("span", "canvas-layers-add-glyph"));
   head.append(listToggle, addButton);
-  // The selected layer's Blend and Opacity, whatever its kind, open its
-  // settings; the fields after them are what its kind has.
+  // Settings with both a Blend and an Opacity open with this one line, a
+  // layer's of any kind and its blur's, so it stays put as the selection
+  // moves between them. The fields after it are what each has besides.
   const strip = el("div", "canvas-layer-strip");
   const blendSlot = el("div", "canvas-strip-blend");
   // Drawn as it is stepped or dragged, saved once it is applied.
@@ -2654,14 +2655,14 @@ export function createCanvasPane(
     unit: "%",
     reset: 100,
     preview(percent) {
-      const layer = selectedLayer();
-      if (selected && layer) drawStage(replaceAt(layers, selected, { ...layer, opacity: percent / 100 }));
+      const mix = selectedMix();
+      if (mix) drawStage(replaceAt(layers, mix.at, { ...mix.layer, ...mix.faded(percent / 100) } as CanvasLayer));
     },
     change(percent) {
-      const layer = selectedLayer();
-      if (percent === undefined || !selected || !layer) return;
-      if (percent / 100 === layer.opacity) drawStage();
-      else changeLayer(selected, { opacity: percent / 100 });
+      const mix = selectedMix();
+      if (percent === undefined || !mix) return;
+      if (percent / 100 === mix.opacity) drawStage();
+      else changeLayer(mix.at, mix.faded(percent / 100));
     },
     cancel: () => drawStage(),
   });
@@ -2699,7 +2700,7 @@ export function createCanvasPane(
     return toggle;
   }
 
-  // Whether the selection is a layer itself (drawStrip).
+  // Whether what is selected has a Blend and an Opacity (drawStrip).
   let stripShown = false;
 
   function applySections(): void {
@@ -2805,15 +2806,19 @@ export function createCanvasPane(
     return look.filter === "lut" && isLutMissing(look) ? "Missing" : "";
   }
 
-  // A row's blend mode and opacity show as one icon, only while either is
-  // off its default; its tooltip names which, and its glyph is the blend
-  // mode's while that is off Normal. A click selects the layer and brings
-  // in the strip that sets both, flashing it.
-  function opacityMark(at: LayerPath, layer: CanvasLayer): HTMLElement[] {
-    const blended = !!layer.blend && layer.blend !== "normal";
+  // A layer's or a blur's blend mode and opacity show in its row as one
+  // icon, only while either is off its default; its tooltip names which, and
+  // its glyph is the blend mode's while that is off Normal. A click selects
+  // the row and brings in the strip that sets both, flashing it.
+  function opacityMark(
+    { opacity = 1, blend = "normal" }: Partial<Pick<CanvasLayer, "opacity" | "blend">>,
+    at: LayerPath,
+    part?: LayerPart,
+  ): HTMLElement[] {
+    const blended = blend !== "normal";
     const text = [
-      blended ? `Blend mode: ${blendName(layer.blend)}` : "",
-      layer.opacity < 1 ? `Opacity: ${Math.round(layer.opacity * 100)}%` : "",
+      blended ? `Blend mode: ${blendName(blend)}` : "",
+      opacity < 1 ? `Opacity: ${Math.round(opacity * 100)}%` : "",
     ]
       .filter(Boolean)
       .join("\n");
@@ -2823,7 +2828,7 @@ export function createCanvasPane(
     if (blended) glyph.style.setProperty("--canvas-layer-glyph", "var(--icon-blend-mode)");
     mark.append(glyph);
     mark.addEventListener("click", () => {
-      select(at);
+      select(at, part);
       revealSettings(strip);
       flash(strip);
     });
@@ -2938,6 +2943,7 @@ export function createCanvasPane(
     eye.addEventListener("click", toggle);
     row.append(glyph, el("span", "canvas-layer-part-name", name));
     if (detail) row.append(el("span", "canvas-layer-detail", detail));
+    if ("effect" in part && part.effect === "blur" && layer.blur) row.append(...opacityMark(layer.blur, at, part));
     row.append(eye);
     return row;
   }
@@ -3191,7 +3197,7 @@ export function createCanvasPane(
           samePath(at, renaming) ? nameField(at, layer) : el("span", "canvas-layer-name", layer.name),
           ...fxButton(at, layer),
           ...(detail ? [el("span", "canvas-layer-detail", detail)] : []),
-          ...opacityMark(at, layer),
+          ...opacityMark(layer, at),
           ...unlockButton(at, layer),
           eyeButton(at, layer),
         );
@@ -3689,33 +3695,74 @@ export function createCanvasPane(
     return layer.blend ?? "normal";
   }
 
+  // The Blend and Opacity the strip sets, and what a change to either makes
+  // of the layer holding them.
+  interface Mix {
+    at: LayerPath;
+    layer: CanvasLayer;
+    opacity: number;
+    blend: string;
+    choices: PickerChoice[];
+    faded(opacity: number): LayerChange;
+    blended(value: string): LayerChange;
+  }
+
+  // The selected blur's, or else the selected layer's own. No other effect
+  // and no adjustment of a layer has both.
+  function selectedMix(): Mix | undefined {
+    const layer = selectedLayer();
+    if (!selected || !layer || showingCanvas) return undefined;
+    const at = selected;
+    const part = currentPart();
+    if (!part) {
+      return {
+        at,
+        layer,
+        opacity: layer.opacity,
+        blend: blendValue(layer),
+        choices: blendChoices(layer),
+        faded: (opacity) => ({ opacity }),
+        blended: (value) => blendChange(layer, value),
+      };
+    }
+    const blur = layer.kind !== "adjustment" && "effect" in part && part.effect === "blur" ? layer.blur : undefined;
+    if (!blur) return undefined;
+    return {
+      at,
+      layer,
+      opacity: blur.opacity ?? 1,
+      blend: blur.blend ?? "normal",
+      choices: blendChoices(undefined),
+      faded: (opacity) => ({ blur: { ...blur, opacity } }),
+      blended: (value) => ({ blur: { ...blur, blend: value as BlendMode } }),
+    };
+  }
+
   // Pointing at a mode draws the layer in it, and only a pick saves.
-  function blendPicker(at: LayerPath | undefined, layer: CanvasLayer | undefined): HTMLButtonElement {
+  function blendPicker(mix: Mix | undefined): HTMLButtonElement {
     const button = pickerButton();
-    button.disabled = !layer || !canEditLayer(at);
-    const picker = wireChoicePicker(button, blendChoices(layer), {
+    button.disabled = !mix || !canEditLayer(mix.at);
+    const picker = wireChoicePicker(button, mix?.choices ?? blendChoices(undefined), {
       role: "Blend mode",
       contextMenu: deps.contextMenu,
-      pick: (value) => at && layer && changeLayer(at, blendChange(layer, value)),
+      pick: (value) => mix && changeLayer(mix.at, mix.blended(value)),
       preview: {
         show: (value) =>
-          at && layer && drawStage(replaceAt(layers, at, { ...layer, ...blendChange(layer, value) } as CanvasLayer)),
+          mix && drawStage(replaceAt(layers, mix.at, { ...mix.layer, ...mix.blended(value) } as CanvasLayer)),
         end: () => drawStage(),
       },
     });
-    picker.show(layer ? blendValue(layer) : "normal");
+    picker.show(mix?.blend ?? "normal");
     return button;
   }
 
-  // Blend and Opacity are the layer's own: not the canvas's, nor shown while
-  // one of its effects or adjustments is selected.
   function drawStrip(): void {
-    const layer = selectedLayer();
-    stripShown = !!layer && !showingCanvas && !currentEffect() && currentAdjust() === undefined;
+    const mix = selectedMix();
+    stripShown = !!mix;
     applySections();
-    blendSlot.replaceChildren(blendPicker(layer && selected, layer));
-    opacityField.setDisabled(!layer || !canEditLayer(selected));
-    opacityField.show(layer ? Math.round(layer.opacity * 100) : undefined);
+    blendSlot.replaceChildren(blendPicker(mix));
+    opacityField.setDisabled(!mix || !canEditLayer(mix.at));
+    opacityField.show(mix && Math.round(mix.opacity * 100));
   }
 
   // The name of the font a text layer is set in.

@@ -356,6 +356,15 @@ describe("a canvas's solid colors", () => {
 });
 
 describe("cached pictures of adjustments", () => {
+  it("keeps a blurred layer's picture separate from one cached by a reader that omits it", async () => {
+    const name = "poster.canvas.html";
+    const file = await canvasAt(name, [layer("a.png", { blur: { radius: 4, edges: "keep", opacity: 0.5 } })]);
+    const found = await findCanvas(root, name, file);
+    if (!found) throw new Error("no canvas");
+    const omitted = createHash("sha256").update(readFileSync(file)).update("\0-").digest("hex").slice(0, 32);
+    expect(found.version).not.toBe(omitted);
+  });
+
   it.each([
     { filter: "levels", levels: {} },
     { filter: "solid-color", color: "#3366cc" },

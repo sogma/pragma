@@ -434,6 +434,60 @@ describe("a layer's effects", () => {
     expect(at(dot, 3, 0, 1)).toEqual([0, 0, 0, 0]);
   });
 
+  it("fades a soft blur in from its layer in normal blending, past its edge too", async () => {
+    const over = async (opacity: number) => {
+      const blur = { radius: 3, edges: "soft", opacity } as const;
+      return composite(40, 40, [block(10, 15, 15, { effects: { blur } })]);
+    };
+    const [none, half, full] = [await over(0), await over(0.5), await over(1)];
+    expect(none).toEqual(await composite(40, 40, [block(10, 15, 15)]));
+    for (const [x, own] of [
+      [12, 0],
+      [15, 255],
+      [20, 255],
+    ]) {
+      const [r, g, b, a] = at(half, 40, x, 20);
+      expect([r, g, b]).toEqual([255, 0, 0]);
+      expect(Math.abs(a - (at(full, 40, x, 20)[3] + own) / 2)).toBeLessThanOrEqual(1);
+    }
+  });
+
+  it("draws a soft blur over its layer in any other mode, the layer whole beneath it", async () => {
+    const own = [153, 102, 0, 255];
+    const pixels = solid(own, 20, 20);
+    const effects = { blur: { radius: 2, edges: "soft", opacity: 0.5, blend: "multiply" } } as const;
+    const data = await composite(40, 40, [{ pixels, x: 10, y: 10, opacity: 1, effects }]);
+    // Halfway to the color multiplied by itself, and past the edge the
+    // blur's own color at half its coverage.
+    expect(at(data, 40, 20, 20)).toEqual([122, 71, 0, 255]);
+    expect(at(data, 40, 10, 20)[3]).toBe(255);
+    const plain = { blur: { radius: 2, edges: "soft" } } as const;
+    const blurred = await composite(40, 40, [{ pixels, x: 10, y: 10, opacity: 1, effects: plain }]);
+    const [r, g, b, a] = at(data, 40, 8, 20);
+    expect([r, g, b]).toEqual([153, 102, 0]);
+    expect(Math.abs(a - at(blurred, 40, 8, 20)[3] / 2)).toBeLessThanOrEqual(1);
+  });
+
+  it("blends a kept blur with its layer's colors as if both were opaque, leaving the layer's coverage", async () => {
+    const kept = (blend: BlendMode, opacity: number) =>
+      ({ blur: { radius: 2, edges: "keep", opacity, blend } }) as const;
+    const glass = async (blend: BlendMode, opacity: number) => {
+      const pixels = solid([153, 102, 0, 102], 20, 20);
+      const data = await composite(20, 20, [{ pixels, x: 0, y: 0, opacity: 1, effects: kept(blend, opacity) }]);
+      expect(at(data, 20, 0, 0)).toEqual(at(data, 20, 10, 10));
+      return at(data, 20, 10, 10);
+    };
+    expect(await glass("normal", 0.5)).toEqual([153, 102, 0, 102]);
+    expect(await glass("multiply", 0.5)).toEqual([122, 71, 0, 102]);
+    expect(await glass("plus-lighter", 0.4)).toEqual([214, 143, 0, 102]);
+    // Where the blur fades to nothing the layer stays as it was, not blended
+    // with itself.
+    const far = { blur: { radius: 100, edges: "keep", blend: "multiply" } } as const;
+    const dot = await composite(3, 3, [{ pixels: solid([153, 102, 0, 255]), x: 1, y: 1, opacity: 1, effects: far }]);
+    expect(at(dot, 3, 1, 1)).toEqual([153, 102, 0, 255]);
+    expect(at(dot, 3, 0, 1)).toEqual([0, 0, 0, 0]);
+  });
+
   it("draws the other effects around what a blur leaves", async () => {
     const kept = { blur: { radius: 2, edges: "keep" }, ...stroke(1, "outside") } as const;
     expect(await drawn(4, 4, [block(2, 1, 1, { effects: kept })])).toEqual(["bbbb", "brrb", "brrb", "bbbb"]);
@@ -451,9 +505,15 @@ describe("a layer's effects", () => {
       outerGlow: glow,
       shadow: { x: 5, y: -4, blur: 2, color: "#00ff00", opacity: 0.7 },
     };
-    for (const edges of ["soft", "keep"] as const) {
+    for (const blur of [
+      { radius: 3, edges: "soft" },
+      { radius: 3, edges: "keep" },
+      { radius: 3, edges: "soft", opacity: 0.6 },
+      { radius: 3, edges: "soft", opacity: 0.6, blend: "screen" },
+      { radius: 3, edges: "keep", opacity: 0.6, blend: "screen" },
+    ] as const) {
       const layer = { pixels: twoTone(24), x: 40, y: 40 };
-      const all = { ...effects, blur: { radius: 3, edges } };
+      const all = { ...effects, blur };
       const whole = await withEffects(layer, all, { left: 0, top: 0, right: 110, bottom: 110 });
       const reach = effectReach(all);
       expect([whole?.x, whole?.y]).toEqual([40 - reach.left, 40 - reach.top]);
