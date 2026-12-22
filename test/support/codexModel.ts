@@ -82,7 +82,7 @@ function events(model: string, reply: Reply | undefined, send: (type: string, ev
 
 /** Script only the model. A reloaded thread can replay old tool outputs,
  * so only calls issued by this fixture can advance the exercise. */
-export function codexModel() {
+export function codexModel(text?: string) {
   const requests: Seen[] = [];
   const results: Result[] = [];
   const calls = new Map<string, string>();
@@ -193,7 +193,7 @@ export function codexModel() {
     }
     const search = tools.some((tool) => tool.type === "tool_search");
     exec ??= offered.get("functions__exec");
-    const reply = answer(offered, search);
+    const reply = text ?? answer(offered, search);
     requests.push({ model, input, tools: names, reply });
     return reply;
   }

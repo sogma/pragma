@@ -25,9 +25,16 @@ import type { DocumentAccess } from "../services/documentAccess.ts";
 import type { TableAtClick, ToolkitSource } from "../services/documentBinding.ts";
 import type { FileNotices } from "../services/fileNotices.ts";
 import { failedCallEntry, type ModelConsole } from "../services/modelConsole.ts";
+import type { ModelLists } from "../services/modelLists.ts";
 import { createFlowContext, type JobStarting } from "./browserEnvironment.ts";
 import { flowTreePath } from "./flowPaths.ts";
-import { brokerCapability, flowBrokerCapabilities, withCanvasLayers, withColumnsShown } from "./flowPermissions.ts";
+import {
+  brokerCapability,
+  flowBrokerCapabilities,
+  runTextModel,
+  withCanvasLayers,
+  withColumnsShown,
+} from "./flowPermissions.ts";
 
 export interface ToolkitInvocation {
   flow: { path: string; name: string };
@@ -69,6 +76,7 @@ export interface ToolkitRun {
 
 export interface ToolkitActionDeps {
   broker: CapabilityBroker;
+  modelLists: ModelLists;
   loadFile(path: string): Promise<FileResponse>;
   modelConsole: Pick<ModelConsole, "logLlmCall" | "beginLlmActivity" | "endLlmActivity">;
   // A model call that failed, as an error on the document the button ran on
@@ -255,6 +263,8 @@ export async function runToolkitAction(
   // A click about to stop asks for nothing, as the Button checks before any grant.
   const stop = clickStop(prepared, actionId, bound);
   if (stop) throw new Error(stop.at ? `${nodeLabel(stop.at)}: ${stop.message}` : stop.message);
+  const selection = await runTextModel(prepared, deps.modelLists);
+  signal.throwIfAborted();
   const granted = new Set(file.grantedCapabilities);
   const subject: BrokerSubject = {
     kind: "flow",
@@ -266,6 +276,7 @@ export async function runToolkitAction(
   const run = randomId();
   const context = createFlowContext({
     flowPath: file.path,
+    defaultTextModel: selection.defaultTextModel,
     run,
     pickedImages: new Map(),
     ensureCapability: async (capability) => deps.broker.ensure(brokerCapability(capability, file.path), subject),
@@ -313,7 +324,7 @@ export async function runToolkitAction(
   try {
     // Asked for together, before the Button runs: a refusal leaves nothing
     // spent or written.
-    const needs = await withCanvasLayers(prepared.needs, file.path, prepared.graph);
+    const needs = await withCanvasLayers(selection.needs, file.path, prepared.graph);
     signal.throwIfAborted();
     const described = await withColumnsShown(
       needs.map((need) => need.capability),

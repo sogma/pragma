@@ -31,6 +31,8 @@ function denied({ capability, declared }: FlowDependency): string {
       return "Permission denied to run an AI generation";
     case "useClaudeCode":
       return "Permission denied to use Claude Code";
+    case "useCodex":
+      return "Permission denied to use Codex";
     case "generateImage":
       return `Permission denied to generate images into "${declared}"`;
     case "generateVideo":

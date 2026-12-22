@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { claudeFlowRef } from "../../../src/protocol/agentSetup.ts";
+import { agentModelRef } from "../../../src/protocol/agentSetup.ts";
 import { createModelConsole, type ModelConsole } from "../../../web/services/modelConsole.ts";
 
 // jsdom doesn't implement scrollIntoView (used when writing a fresh console
@@ -28,12 +28,22 @@ describe("logLlmCall", () => {
         get: () => ({ "claude-subscription": { models: [{ id: "opus", name: "Opus 5.6" }], defaultId: "opus" } }),
       },
     );
-    const model = claudeFlowRef("opus");
+    const model = agentModelRef("claude-subscription", "opus");
     modelConsole.beginLlmActivity(model);
     expect(activityIndicator.dataset.tooltip).toContain("Claude Code · Opus 5.6");
     modelConsole.endLlmActivity(model);
-    modelConsole.logLlmCall("Generate Text", { failed: false, model: claudeFlowRef(), options: ["sample"] });
+    modelConsole.logLlmCall("Generate Text", {
+      failed: false,
+      model: agentModelRef("claude-subscription"),
+      options: ["sample"],
+    });
     expect(modelConsole.allText()).toContain("Claude Code · Default (Opus 5.6)");
+    modelConsole.logLlmCall("Generate Text", {
+      failed: false,
+      model: agentModelRef("codex", "gpt"),
+      options: ["sample"],
+    });
+    expect(modelConsole.allText()).toContain("Codex · gpt");
   });
 
   it("writes a complete entry tagged as an LLM call, level info, on success", () => {

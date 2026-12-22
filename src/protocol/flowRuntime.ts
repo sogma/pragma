@@ -1,6 +1,7 @@
 // Topological execution over a FlowGraph — repeated-scan Kahn's algorithm:
 // O(n^2) worst case, simple, and fine at the size of a hand-built graph.
 
+import { isAgentModelRef } from "./agentSetup.ts";
 import { shortDigest } from "./canonical.ts";
 import { analyzeFlow, type PreparedRun, prepareRun } from "./flowCompile.ts";
 import {
@@ -315,7 +316,8 @@ export async function runPrepared(
   ) {
     if (!recall || definition?.reuse !== "remembered") return;
     if (definition.contextPort && inputs[definition.contextPort] !== undefined) return;
-    if (generationModel(node, inputs, context).claudeCode) return;
+    const { effective } = generationModel(node, inputs, context);
+    if (effective === null || isAgentModelRef(effective)) return;
     return fingerprintOf(node, inputs);
   }
   const skipped = new Map<string, string>();

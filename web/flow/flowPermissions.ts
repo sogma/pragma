@@ -1,6 +1,8 @@
 // A Flow's capabilities in the permission broker's terms: what its
 // Permissions panel lists, and what a run asks for. Shared by the canvas and
 // the toolkit runner, so a key is spelled one way wherever it is asked.
+import { flowAgentOf } from "../../src/protocol/agentSetup.ts";
+import type { PreparedRun } from "../../src/protocol/flowCompile.ts";
 import { flowPermissionRows, resolveFlowCapability } from "../../src/protocol/flowNodes.ts";
 import { canvasReadsForRun, LOAD_CANVAS_NODE_TYPE, replacedImageLayers } from "../../src/protocol/loadCanvasNode.ts";
 import { basenameOf, formatRootedPath, parseRootedPath } from "../../src/protocol/rootedPath.ts";
@@ -23,6 +25,7 @@ import type {
   RunAsk,
   UnattendedGrant,
 } from "../services/capabilityBroker.ts";
+import type { ModelLists } from "../services/modelLists.ts";
 
 // Said beside a path a wire chose: the Flow computed it, so the next run may
 // ask for another file.
@@ -72,6 +75,30 @@ function addressOf(capability: FlowCapabilityDeclaration, flowPath: string): str
 export interface CapabilityNeed {
   nodeId: string;
   capability: FlowCapabilityDeclaration;
+}
+
+// Ask for the default agent together with the run's other grants. A wired
+// model can override it, so only the executor can ask for that choice.
+export async function runTextModel(prepared: PreparedRun, lists: ModelLists) {
+  const needs = [...prepared.needs];
+  const defaults: string[] = [];
+  let wired = false;
+  for (const { nodeId, capability } of needs) {
+    if (capability.type !== "generateText") continue;
+    const model = prepared.nodesById.get(nodeId)?.config.model;
+    if (prepared.incoming.get(nodeId)?.some((edge) => edge.targetPort === "model")) wired = true;
+    else if (typeof model !== "string" || !model) defaults.push(nodeId);
+  }
+  if (!defaults.length && !wired) return { needs };
+  const defaultTextModel = (await lists.ready("text")) ? lists.defaultOf("text") : null;
+  const agent = flowAgentOf(defaultTextModel ?? undefined);
+  if (agent) {
+    for (const nodeId of defaults) {
+      if (prepared.nodesById.get(nodeId)?.type === "generateText")
+        needs.push({ nodeId, capability: { type: agent.grant } });
+    }
+  }
+  return { needs, defaultTextModel };
 }
 
 /** Include each canvas's image, font and LUT scopes in the run's prompt.

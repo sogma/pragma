@@ -6,6 +6,7 @@ export function emptyModelLists(): ModelLists {
   return {
     get: () => undefined,
     load() {},
+    ready: async () => true,
     refresh: async () => {},
     defaultOf: () => "",
     setDefault: async () => {},

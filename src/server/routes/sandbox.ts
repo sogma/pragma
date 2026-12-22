@@ -1,5 +1,4 @@
 import type { Context, Hono } from "hono";
-import { claudeFlowModel } from "../../protocol/agentSetup.ts";
 import type {
   AddRowResponse,
   CanvasReplacement,
@@ -52,7 +51,6 @@ import { grantCapability, isCapabilityGranted, revokeCapability, setUnattended }
 import { jobRunner } from "../jobRunner.ts";
 import { PathAccessError } from "../rootedFiles.ts";
 import {
-  type ClaudeFlowCompletion,
   declaresCanvasLayer,
   declaresCapability,
   performSandboxAddRow,
@@ -75,7 +73,14 @@ import {
   startSandboxGenerateImage,
   startSandboxGenerateVideo,
 } from "../sandbox.ts";
-import { type EveryField, type Incoming, type RouteContext, sendDispatchError, sendTextError } from "./shared.ts";
+import {
+  acpHost,
+  type EveryField,
+  type Incoming,
+  type RouteContext,
+  sendDispatchError,
+  sendTextError,
+} from "./shared.ts";
 
 // Every /api/sandbox/* body as it arrives: the union of every route's fields,
 // each validated by its handler, since a body is whatever the client sent.
@@ -95,10 +100,8 @@ type IncomingSandboxBody = Incoming<
     SandboxUnattendedRequestBody
 >;
 
-export function mountSandboxRoutes(
-  app: Hono,
-  { spaceRoot, canvasPictures, editorSandbox, claudeCode }: RouteContext,
-): void {
+export function mountSandboxRoutes(app: Hono, routes: RouteContext): void {
+  const { spaceRoot, canvasPictures, editorSandbox } = routes;
   // The sandbox broker's server half: one route family, `kind` in the body
   // picking how the document's identity and declared capabilities are read
   // (sandbox.ts).
@@ -392,16 +395,14 @@ export function mountSandboxRoutes(
   sandboxRoute(
     "generate",
     async (c, body, doc) => {
-      let complete: ClaudeFlowCompletion | undefined;
-      if (typeof body.model === "string" && claudeFlowModel(body.model) !== undefined) {
-        const site = c.req.header("sec-fetch-site");
-        if (c.req.header("origin") !== new URL(c.req.url).origin || (site && site !== "same-origin"))
-          return c.text("Run Claude Code from the local editor.", 403);
-        if (editorSandbox && claudeCode?.subscription && claudeCode.available(spaceRoot, editorSandbox))
-          complete = claudeCode.completeText;
-      }
       return c.json<GenerateResponse>(
-        await performSandboxGenerate(spaceRoot, doc, body as GenerateRequestBody, c.req.raw.signal, complete),
+        await performSandboxGenerate(spaceRoot, doc, body as GenerateRequestBody, c.req.raw.signal, (agent) => {
+          const site = c.req.header("sec-fetch-site");
+          if (c.req.header("origin") !== new URL(c.req.url).origin || (site && site !== "same-origin"))
+            throw new SandboxRequestError(403, "Use a connected provider from the local editor.");
+          const host = acpHost(routes, agent);
+          if (editorSandbox && host?.available(spaceRoot, editorSandbox)) return host.completeText;
+        }),
       );
     },
     sendDispatchError,

@@ -1,10 +1,10 @@
 // The Console's entries, each written once its outcome is known, and the
 // status bar's activity glyph, lit while a generate call from this page is in
 // flight.
-import { claudeFlowModel } from "../../src/protocol/agentSetup.ts";
+import { agentModelOf } from "../../src/protocol/agentSetup.ts";
 import type { EffortLevel } from "../../src/protocol/api.ts";
 import type { SetupNeed } from "../../src/protocol/setupNeed.ts";
-import { agentDefaultName } from "../core/chatAgents.ts";
+import { agentDefaultName, CHAT_AGENTS } from "../core/chatAgents.ts";
 import { effortName } from "../lib/effort.ts";
 import { flash } from "../lib/flash.ts";
 import { connectionDefaultLabel } from "../lib/modelPicker.ts";
@@ -154,14 +154,15 @@ export function createModelConsole(
   const llmActivityModels: string[] = [];
 
   function modelLabel(ref: string) {
-    const id = claudeFlowModel(ref);
-    if (id === undefined) return ref;
-    const list = agentModels?.get()?.["claude-subscription"];
+    const selected = agentModelOf(ref);
+    if (!selected) return ref;
+    const { agent, agentModel: id } = selected;
+    const list = agentModels?.get()?.[agent];
     const name =
-      id === "default"
+      id === undefined
         ? connectionDefaultLabel(agentDefaultName(list))
         : (list?.models.find((model) => model.id === id)?.name ?? id);
-    return `Claude Code · ${name}`;
+    return `${CHAT_AGENTS[agent].name} · ${name}`;
   }
   let llmActivityShowTimer: ReturnType<typeof setTimeout> | undefined;
 

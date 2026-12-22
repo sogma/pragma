@@ -1,13 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SpaceChangesResponse } from "../../../src/protocol/api.ts";
-import { postChatDefault } from "../../../web/core/apiClient.ts";
 import { createSpaceChanges } from "../../../web/services/spaceChanges.ts";
-
-vi.mock("../../../web/core/apiClient.ts", async (original) => ({
-  ...(await original<object>()),
-  postChatDefault: vi.fn(),
-}));
 
 // The server's answers, set per test, and the version the space's tree was
 // last read at.
@@ -27,7 +21,6 @@ async function tick(ms = 3000): Promise<void> {
 beforeEach(() => {
   vi.useFakeTimers();
   fetch.mockClear();
-  vi.mocked(postChatDefault).mockReset().mockResolvedValue(undefined);
   answer = { space: "1.0" };
   readAt = "1.0";
 });
@@ -37,85 +30,48 @@ afterEach(() => {
 });
 
 describe("following the space", () => {
-  it("keeps a saved default ahead of a delayed poll and follows a later change from another window", async () => {
-    const { chatDefault, followSpace } = changes();
-    const space = "spc_here";
-    const choice = { agent: "codex", agentModel: "test-model" } as const;
-    expect(chatDefault.get()).toBeUndefined();
-    answer.chatDefault = { space, choice: null };
-    const stop = followSpace(vi.fn());
-    await tick(0);
-    const stale = Promise.withResolvers<SpaceChangesResponse>();
-    fetch.mockReturnValueOnce(stale.promise);
-    await tick();
-    await chatDefault.set(choice);
-    expect(postChatDefault).toHaveBeenCalledWith({ space, choice });
-    stale.resolve(answer);
-    await tick(0);
-    expect(chatDefault.get()).toEqual({ space, choice });
-    answer.chatDefault = { space, choice: { model: "local/text" } };
-    await tick();
-    expect(chatDefault.get()).toEqual(answer.chatDefault);
-    stop();
-  });
-
-  it("serializes saves, retains the last success on refusal and rejects unregistered spaces", async () => {
-    const { chatDefault, followSpace } = changes();
-    const space = "spc_here";
-    answer.chatDefault = { space, choice: null };
-    const stop = followSpace(vi.fn());
-    await tick(0);
-    const pending = Promise.withResolvers<void>();
-    vi.mocked(postChatDefault).mockReturnValueOnce(pending.promise).mockRejectedValueOnce(new Error("Disconnected"));
-    const first = chatDefault.set({ model: "local/text" });
-    const second = chatDefault.set({ agent: "codex" });
-    await tick(0);
-    expect(postChatDefault).toHaveBeenCalledOnce();
-    pending.resolve();
-    await first;
-    await expect(second).rejects.toThrow("Disconnected");
-    expect(chatDefault.get()?.choice).toEqual({ model: "local/text" });
-    await chatDefault.set(null);
-    expect(chatDefault.get()?.choice).toBeNull();
-    delete answer.chatDefault;
-    await tick();
-    expect(chatDefault.get()).toBeNull();
-    await expect(chatDefault.set({ agent: "codex" })).rejects.toThrow("current space");
-    expect(postChatDefault).toHaveBeenCalledTimes(3);
-    stop();
-  });
-
-  it("leaves a different space's default alone when an earlier save finishes", async () => {
-    const { chatDefault, followSpace } = changes();
-    answer.chatDefault = { space: "first", choice: null };
-    const stop = followSpace(vi.fn());
-    await tick(0);
-    const pending = Promise.withResolvers<void>();
-    vi.mocked(postChatDefault).mockReturnValueOnce(pending.promise);
-    const saving = chatDefault.set({ agent: "codex" });
-    await tick(0);
-    answer.chatDefault = { space: "second", choice: null };
-    await tick();
-    pending.resolve();
-    await saving;
-    expect(chatDefault.get()).toEqual(answer.chatDefault);
-    stop();
-  });
-
-  it("follows Flow availability independently of Claude chat and the space tree", async () => {
-    const { claudeFlow, followSpace } = changes();
+  it("reports a changed global text model and effort without waiting for a tree change", async () => {
+    const { textDefault, followSpace } = changes();
     const update = vi.fn();
-    claudeFlow.subscribe(update);
-    answer.claudeSubscription = true;
+    textDefault.subscribe(update);
+    answer.textDefault = "local/text";
     const stop = followSpace(vi.fn());
     await tick(0);
-    expect(claudeFlow.get()).toBe(false);
-    answer.claudeFlow = true;
+    await tick();
+    answer.textDefaultEffort = "high";
+    await tick();
+    answer.textDefault = "/acp/codex/default";
+    await tick();
+    answer.textDefault = null;
+    await tick();
+    expect(update.mock.calls).toEqual([
+      [undefined],
+      [{ model: "local/text", effort: null }],
+      [{ model: "local/text", effort: "high" }],
+      [{ model: "/acp/codex/default", effort: "high" }],
+      [{ model: null, effort: "high" }],
+    ]);
+    stop();
+  });
+
+  it("follows Flow connections and the current approval scope independently of chat and the tree", async () => {
+    const { flowAgents, agentSpace, followSpace } = changes();
+    const update = vi.fn();
+    flowAgents.subscribe(update);
+    answer.claudeSubscription = true;
+    answer.agentSpace = "one";
+    const stop = followSpace(vi.fn());
+    await tick(0);
+    expect(flowAgents.get()).toEqual([]);
+    expect(agentSpace.get()).toBe("one");
+    answer.flowAgents = ["claude-subscription", "codex"];
     await tick();
     await tick();
-    delete answer.claudeFlow;
+    delete answer.flowAgents;
+    delete answer.agentSpace;
     await tick();
-    expect(update.mock.calls).toEqual([[false], [true], [false]]);
+    expect(update.mock.calls).toEqual([[[]], [["claude-subscription", "codex"]], [[]]]);
+    expect(agentSpace.get()).toBeUndefined();
     stop();
   });
 

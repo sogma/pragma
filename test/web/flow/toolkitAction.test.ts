@@ -2,6 +2,7 @@
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { describe, expect, it, vi } from "vitest";
+import { agentModelRef } from "../../../src/protocol/agentSetup.ts";
 import type { FlowFileResponse } from "../../../src/protocol/api.ts";
 import { setupNeedOf } from "../../../src/protocol/setupNeed.ts";
 import type { FlowGraph, FlowNodeInstance } from "../../../src/protocol/types.ts";
@@ -12,6 +13,7 @@ import type { BrokerCapability, CapabilityBroker } from "../../../web/services/c
 import { createDocumentAccess } from "../../../web/services/documentAccess.ts";
 import type { TableAtClick } from "../../../web/services/documentBinding.ts";
 import { polyfillRangeRects } from "../support/codemirrorJsdom.ts";
+import { emptyModelLists } from "../support/emptyModelLists.ts";
 
 vi.mock("../../../web/core/apiClient.ts", async (original) => ({
   ...(await original<object>()),
@@ -92,6 +94,7 @@ function setup(options: { granted?: boolean; refused?: boolean; isPrivate?: bool
   const deps = {
     broker,
     loadFile: vi.fn(async () => file),
+    modelLists: emptyModelLists(),
     modelConsole: { logLlmCall: vi.fn(), beginLlmActivity: vi.fn(), endLlmActivity: vi.fn() },
     notices: { begin: vi.fn(), add: vi.fn() },
   };
@@ -291,6 +294,25 @@ describe("runToolkitAction", () => {
       expect(deps.modelConsole.endLlmActivity).toHaveBeenCalledWith("anthropic/claude-haiku-4-5");
       acceptAll(view);
       expect(view.state.doc.toString()).toBe("one 2 three");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("includes just the default agent in the toolkit's up-front grants", async () => {
+    const model = agentModelRef("claude-subscription", "opus");
+    answer(200, { reply: "2", model });
+    try {
+      const { deps, file, run, broker } = setup();
+      const graph = structuredClone(asking);
+      graph.nodes[2].config = {};
+      deps.loadFile.mockResolvedValueOnce({ ...file, graph });
+      deps.modelLists.defaultOf = () => model;
+      await run("ask");
+      const grants = vi.mocked(broker.ensureAll).mock.calls[0][0].map((cap) => cap.type);
+      expect(grants).toContain("useClaudeCode");
+      expect(grants).not.toContain("useCodex");
+      expect(deps.modelConsole.beginLlmActivity).toHaveBeenCalledWith(model);
     } finally {
       vi.unstubAllGlobals();
     }

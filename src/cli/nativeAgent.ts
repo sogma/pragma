@@ -122,6 +122,10 @@ function bundledAdapters() {
 
 export function nativeAgent(agent: SetupAgent, cwd: string, adapters = bundledAdapters()) {
   const paths = searchPath();
+  // npm prepends the checkout's build dependencies to PATH. The adapter's
+  // CLI can lag the user's installation and lack isolated text sessions.
+  const local = paths.indexOf(resolve(import.meta.dirname, "../../node_modules/.bin"));
+  if (agent === "codex" && local !== -1) paths.push(...paths.splice(local, 1));
   const cli = findCli(agent, paths);
   if (!cli) return;
   const node = realpathSync.native(process.execPath);

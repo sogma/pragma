@@ -97,13 +97,12 @@ describe("Settings' categories", () => {
       "AI Providers",
       "Preferences",
     ]);
+    expect(models.querySelectorAll(".settings-wide-picker")).toHaveLength(3);
+    expect(models.querySelector(".settings-group-note")?.textContent).toContain(
+      "New chats and Flows share these defaults across spaces",
+    );
     const controls = [
-      [
-        "#setting-default-chat-model",
-        "#setting-default-model",
-        "#setting-default-image-model",
-        "#setting-default-video-model",
-      ],
+      ["#setting-default-model", "#setting-default-image-model", "#setting-default-video-model"],
       ["#agents-list", "#providers-list", "#providers-add"],
       ["#setting-prompt-suggestions", "#setting-keep-generation-log", "#setting-clear-generation-log"],
     ];

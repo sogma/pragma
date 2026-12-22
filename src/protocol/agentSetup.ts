@@ -1,20 +1,43 @@
+import { type ChatSummary, isChatAgent } from "./api.ts";
+
 export type SetupAgent = "claude" | "codex";
+type Agent = NonNullable<ChatSummary["agent"]>;
+export type FlowAgent = Exclude<Agent, "claude-code">;
 
 // The leading slash keeps these out of the provider/model namespace.
 // Everything after the prefix belongs to the agent, including slashes.
-const CLAUDE_FLOW_PREFIX = "/acp/claude-subscription/";
-export const CLAUDE_FLOW_UNSUPPORTED_SETTINGS =
-  "Claude Code in Generate Text doesn't support context or effort. Remove them or choose another model.";
-export const CLAUDE_FLOW_NODE_ONLY = "Claude Code is available only in Generate Text.";
+const PREFIX = "/acp/";
+export const AGENT_FLOW_UNSUPPORTED_SETTINGS =
+  "Claude Code and Codex in Generate Text don't support context or effort. Remove them or choose another model.";
+export const AGENT_FLOW_NODE_ONLY = "Claude Code and Codex are available only in Generate Text. Choose another model.";
 
-export function claudeFlowRef(model = "default"): string {
-  return CLAUDE_FLOW_PREFIX + model;
+export function agentModelRef(agent: Agent, model = "default"): string {
+  return `${PREFIX}${agent}/${model}`;
 }
 
-export function claudeFlowModel(ref: string): string | undefined {
-  return typeof ref === "string" && ref.startsWith(CLAUDE_FLOW_PREFIX)
-    ? ref.slice(CLAUDE_FLOW_PREFIX.length)
-    : undefined;
+export function isAgentModelRef(ref?: string): boolean {
+  return typeof ref === "string" && ref.startsWith(PREFIX);
+}
+
+export function agentModelOf(ref?: string): { agent: Agent; agentModel?: string } | undefined {
+  if (!ref || !isAgentModelRef(ref)) return;
+  const slash = ref.indexOf("/", PREFIX.length);
+  if (slash === -1) return;
+  const agent = ref.slice(PREFIX.length, slash);
+  const model = ref.slice(slash + 1);
+  if (!isChatAgent(agent) || !isAgentModelId(model)) return;
+  return model === "default" ? { agent } : { agent, agentModel: model };
+}
+
+const FLOW_AGENTS = {
+  "claude-subscription": { grant: "useClaudeCode", name: "Claude Code" },
+  codex: { grant: "useCodex", name: "Codex" },
+} as const;
+
+export function flowAgentOf(ref?: string) {
+  const choice = agentModelOf(ref);
+  if (!choice || choice.agent === "claude-code") return;
+  return { agent: choice.agent, model: choice.agentModel ?? "default", ...FLOW_AGENTS[choice.agent] };
 }
 
 export interface AgentModelCatalog {

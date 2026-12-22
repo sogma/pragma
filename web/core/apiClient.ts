@@ -32,7 +32,6 @@ import type {
   ChatAllowRequestBody,
   ChatAllowResponse,
   ChatCloseRequestBody,
-  ChatDefault,
   ChatDeleteRequestBody,
   ChatFileResponse,
   ChatImageRequestBody,
@@ -2283,19 +2282,11 @@ export async function fetchImageModels(): Promise<ImageModelsResponse> {
   return request<ImageModelsResponse>("/api/image-models", { fallback: "Failed to load image models" });
 }
 
-export async function postDefaultModel(model: string): Promise<void> {
+export async function postDefaultModel(model: string, space?: string): Promise<void> {
   await requestVoid("/api/models/default", {
     method: "POST",
-    body: { model } satisfies DefaultModelRequestBody,
+    body: { model, space } satisfies DefaultModelRequestBody,
     fallback: "Couldn't save the default text model",
-  });
-}
-
-export async function postChatDefault(body: ChatDefault): Promise<void> {
-  await requestVoid("/api/models/chat-default", {
-    method: "POST",
-    body,
-    fallback: "Couldn't save the default chat model",
   });
 }
 

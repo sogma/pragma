@@ -120,17 +120,20 @@ describe("capabilityPrompt", () => {
     expect(label?.textContent).toBe("projects/pre-prod/casting");
   });
 
-  it("explains Claude Code's access and subscription usage for individual and grouped grants", () => {
-    const claude = { key: "useClaudeCode", type: "useClaudeCode" };
-    const single = capabilityPrompt(flow("Shots"), claude);
-    const grouped = capabilityListPrompt(flow("Shots"), [{ key: "generateText", type: "generateText" }, claude]);
-    expect(lines(single.message[0])).toContain("run Claude Code on this computer");
-    expect(lines(grouped.message[1])).toContain("Run Claude Code on this computer");
+  it.each([
+    ["useClaudeCode", "Claude Code", "Anthropic", "Claude subscription", "extra charges"],
+    ["useCodex", "Codex", "OpenAI", "ChatGPT plan", "credits"],
+  ])("explains %s access and usage for individual and grouped grants", (type, name, provider, plan, cost) => {
+    const agent = { key: type, type };
+    const single = capabilityPrompt(flow("Shots"), agent);
+    const grouped = capabilityListPrompt(flow("Shots"), [{ key: "generateText", type: "generateText" }, agent]);
+    expect(lines(single.message[0])).toContain(`run ${name} on this computer`);
+    expect(lines(grouped.message[1])).toContain(`Run ${name} on this computer`);
     expect(single.message[1]).toContain("permissions");
     expect(single.message[1]).toContain("no editor tools");
-    expect(single.message[1]).toContain("Anthropic receives the prompt and any attached images");
-    expect(single.message[1]).toContain("Claude subscription");
-    expect(single.message[1]).toContain("extra charges");
+    expect(single.message[1]).toContain(`${provider} receives the prompt and any attached images`);
+    expect(single.message[1]).toContain(plan);
+    expect(single.message[1]).toContain(cost);
     expect(grouped.message[2]).toBe(single.message[1]);
   });
 

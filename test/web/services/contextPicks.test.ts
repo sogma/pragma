@@ -213,6 +213,7 @@ describe("each context's chat model", () => {
   it("comes with the context's read, blank where none was kept, and sends only the field picked", async () => {
     const chat = contextChatModel("chat");
     expect(api.reads.filter((context) => context === "chat")).toHaveLength(1);
+    expect(chat.state.get()).toBe("loading");
     expect([chat.model.get(), chat.effort.get()]).toEqual(["", ""]);
     // An effort picked while the read loads stands; the model it brings shows.
     chat.effort.set("low");
@@ -226,6 +227,7 @@ describe("each context's chat model", () => {
       chatEffort: "high",
     });
     await settle();
+    expect(chat.state.get()).toBe("ready");
     expect([chat.model.get(), chat.effort.get()]).toEqual(["lmstudio/qwen/q", "low"]);
     expect(api.sent.at(-1)).toEqual({ context: "chat", chatEffort: "low" });
 

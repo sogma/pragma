@@ -2,6 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { APICallError } from "ai";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { loadGlobalConfig, saveGlobalConfig } from "../../src/config/loadConfig.ts";
 import { generationEffort } from "../../src/protocol/dispatchAction.ts";
 import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
 import type { FlowGraph } from "../../src/protocol/types.ts";
@@ -71,6 +72,7 @@ async function statusOf(promise: Promise<unknown>): Promise<number | undefined> 
 beforeEach(() => {
   configDir = isolateConfig();
   space = tempSpace("pragma-sandbox-context-");
+  saveGlobalConfig({ ...loadGlobalConfig(), defaultTextModel: "m" });
   write("tools/wired.flow.html", flow(true));
   write("tools/unwired.flow.html", flow(false));
   write("projects/story/AGENTS.md", "---\npragma:\n  screenplay:\n    world: world/\n---\n\n# story\n");
@@ -124,6 +126,29 @@ describe("a generation's images", () => {
 });
 
 describe("a generation's context", () => {
+  it("stops before sending files if the default changes during context preparation", async () => {
+    const doc = await readSandboxDocument(space, "flow", "tools/wired.flow.html");
+    await grantCapability(space, doc.subject, "generateText");
+    await grantCapability(space, doc.subject, "sendContext:space:projects/story");
+    vi.mocked(generationEffort).mockImplementationOnce(() => {
+      saveGlobalConfig({ ...loadGlobalConfig(), defaultTextModel: "other" });
+      return undefined;
+    });
+    const body = { instruction: "Go.", context: SCENE, expectedDefault: "m" };
+    expect(await statusOf(performSandboxGenerate(space, doc, body))).toBe(409);
+    expect(runGenerate).not.toHaveBeenCalled();
+  });
+
+  it("refuses a blank choice with no default before dispatch", async () => {
+    const doc = await readSandboxDocument(space, "flow", "tools/unwired.flow.html");
+    await grantCapability(space, doc.subject, "generateText");
+    saveGlobalConfig({ ...loadGlobalConfig(), defaultTextModel: undefined });
+    await expect(performSandboxGenerate(space, doc, { instruction: "Go.", expectedDefault: "" })).rejects.toThrow(
+      /Settings/,
+    );
+    expect(runGenerate).not.toHaveBeenCalled();
+  });
+
   it("may be asked for, per scope, the space's or a library's, only while the Flow wires its context pin", async () => {
     const wired = await readSandboxDocument(space, "flow", "tools/wired.flow.html");
     const unwired = await readSandboxDocument(space, "flow", "tools/unwired.flow.html");

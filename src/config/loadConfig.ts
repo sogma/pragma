@@ -3,14 +3,7 @@ import { existsSync, statSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
-import type {
-  Access,
-  ChatModelChoice,
-  EffortLevel,
-  LibraryEntry,
-  ProviderKind,
-  PublisherKind,
-} from "../protocol/api.ts";
+import type { Access, EffortLevel, LibraryEntry, ProviderKind, PublisherKind } from "../protocol/api.ts";
 import { withFileLock } from "./fileLock.ts";
 import { readHostStateFile, writeHostStateFile } from "./hostStateFile.ts";
 
@@ -74,9 +67,8 @@ export interface PragmaGlobalConfig {
   // The bucket Pragma shares files from when a provider fetches them by link
   // (Settings → Files → Sharing). Its secret rests in the credential store.
   sharing?: SharingConfig;
-  // The "<providerId>/<model>" text, image and video models a call that
-  // names none runs on, set from Settings → AI Models. Absent is none: such a
-  // call fails.
+  // A global text preference can name a local agent. Each space still
+  // authorizes its own connection and model selection.
   defaultTextModel?: string;
   defaultImageModel?: string;
   defaultVideoModel?: string;
@@ -137,7 +129,6 @@ export interface ApiToken {
 export interface SpaceRecord {
   path: string;
   label?: string;
-  defaultChatModel?: ChatModelChoice;
   // Whether git may run in this space: undefined until the user is asked,
   // false once they decline. Here rather than in the space, because a space
   // cannot vouch for itself — see docs/architecture.md's Space identity and

@@ -370,7 +370,7 @@ Has no ports and does nothing at run time.
 - **Inputs:** `prompt: prompt`, `context: text` (optional), `image_1`–`image_30: image` (optional), `model: text` (text-model select widget)
 - **Outputs:** `prompt: prompt`, `text: text`, `details: object` (a record)
 - **Config:** `imageSlots`, `effort`
-- **Capability:** generateText, useClaudeCode for Claude Code, sendContext while `context` is wired
+- **Capability:** generateText, useClaudeCode for Claude Code or useCodex for Codex, sendContext while `context` is wired
 
 The node sends the prompt to the wired or selected `model`, using the host default for a blank choice. Images from the prompt come first, followed by wired [image slots](#numbered-slots). With two prompt images, `image_1` becomes `@image_3`. Naming an empty pin fails the node.
 
@@ -378,9 +378,9 @@ The node sends the prompt to the wired or selected `model`, using the host defau
 
 A wired `context` sends a path's [context](protocol.md#context-of-a-path) before the prompt and allows further searches with permission per scope. The host reports files sent and searches made. A higher `effort` may extend searches. Blank uses the model's own effort. The host maps `low`, `medium`, `high` or `xhigh` to the nearest supported level, omits effort if none exist and rejects unknown levels.
 
-Only Generate Text accepts `/acp/claude-subscription/<id>`, where `<id>` is an enabled model or `default` for the connected account's choice. Each local editor call sends the prompt and images inline to a fresh Claude Code session without tools or chat history. Images may total 32 MB, up to 20 MB each. Wired `context`, explicit effort and unavailable connections or models fail the call.
+Only Generate Text accepts `/acp/claude-subscription/<id>` and `/acp/codex/<id>`, explicitly or by default. The ID names an enabled model or `default` for the connected account's choice. Each local editor call sends the prompt and images inline to a fresh session without tools or chat history. Images may total 32 MB, up to 20 MB each. Wired `context`, explicit effort, headless runs and unavailable connections or models fail the call.
 
-[Result reuse](protocol.md#run-result-reuse) requires unchanged inputs, config and effective defaults. Claude Code and calls with wired `context` always run afresh.
+[Result reuse](protocol.md#run-result-reuse) requires unchanged inputs, config and effective defaults. ACP calls and calls with wired `context` always run afresh.
 
 ### `generateOptions`
 

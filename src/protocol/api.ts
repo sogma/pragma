@@ -7,7 +7,7 @@
 // mount order. Only what crosses the wire belongs here — a server-internal
 // or client-only shape stays with its owner.
 
-import type { AgentModelList } from "./agentSetup.ts";
+import type { AgentModelList, FlowAgent } from "./agentSetup.ts";
 import type { BookmarkChange } from "./bookmarks.ts";
 import type { CanvasTextLayer } from "./canvasFile.ts";
 import type { ClassRow } from "./class.ts";
@@ -197,10 +197,12 @@ export interface SpaceChangesResponse {
   /** A host offers at most one Claude billing mode. A thread keeps its original mode. */
   claudeCode?: true;
   claudeSubscription?: true;
-  claudeFlow?: true;
+  flowAgents?: FlowAgent[];
   codex?: true;
   agentModels?: Partial<Record<NonNullable<ChatSummary["agent"]>, AgentModelList>>;
-  chatDefault?: ChatDefault;
+  agentSpace?: string;
+  textDefault?: string | null;
+  textDefaultEffort?: EffortLevel | null;
   turns?: ChatTurnProgress[];
   reviews?: ChatReviewSummary[];
   library?: string;
@@ -1644,15 +1646,8 @@ export type VideoModelsResponse = ImageModelsResponse;
 // or "" for none.
 export interface DefaultModelRequestBody {
   model: string;
-}
-
-export type ChatModelChoice = { model: string } | { agent: NonNullable<ChatSummary["agent"]>; agentModel?: string };
-
-/** POST /api/models/chat-default and the current space's choice in its
- * changes feed. Null follows the global text default for new chats. */
-export interface ChatDefault {
-  space: string;
-  choice: ChatModelChoice | null;
+  // Only an ACP pick depends on a connection approved in a particular space.
+  space?: string;
 }
 
 // POST /api/models/default-effort: the text default's effort, a level or ""
@@ -2979,6 +2974,9 @@ export interface GenerateRequestBody extends GenerationTrace {
   values?: Record<string, string>;
   images?: Record<string, PickedImagePayload>;
   model?: string;
+  // A run that checked permissions against the default must stop if it
+  // changed before dispatch. Empty means the run saw no default.
+  expectedDefault?: string;
   context?: string;
   // The effort a node picked, run at the model's nearest level.
   effort?: EffortLevel;

@@ -26,7 +26,7 @@ function tokens(expired: boolean, user = "offline", workspace = "fixture") {
 
 /** The isolated CLI must rotate its own login and reuse it after restart.
  * The fixture never writes the replacement to the profile. */
-export async function mockCodexAccount(base: string, start: boolean, websocket: boolean) {
+export async function mockCodexAccount(base: string, start: boolean, websocket: boolean, completion?: string) {
   const dir = resolve(base, "test-tls");
   const profile = resolve(base, "login");
   const file = join(profile, "auth.json");
@@ -43,7 +43,11 @@ export async function mockCodexAccount(base: string, start: boolean, websocket: 
   }
   const fresh = start ? tokens(false) : stored();
   assert(fresh.refresh_token === "fixture-rotated" && fresh.account_id === "fixture", "Missing refreshed test login");
-  const model = codexModel();
+  if (completion) {
+    const login = { auth_mode: "chatgpt", tokens: fresh, last_refresh: new Date().toISOString() };
+    writeFileSync(file, JSON.stringify(login), { mode: 0o600 });
+  }
+  const model = codexModel(completion);
   const wss = new WebSocketServer({ noServer: true, perMessageDeflate: true });
   let generations = 0;
   let upgrades = 0;
@@ -175,7 +179,7 @@ export async function mockCodexAccount(base: string, start: boolean, websocket: 
     },
     verify() {
       if (failure) throw new Error(failure);
-      assert.equal(refreshes, start ? 1 : 0, "Unexpected number of credential refreshes");
+      assert.equal(refreshes, start && !completion ? 1 : 0, "Unexpected number of credential refreshes");
       assert(checks > 0 && model.requests.length > 0, "Expected a test account check and model request");
       assert(upgrades > 0, "Codex never requested a WebSocket upgrade");
       assert.equal(generations, websocket ? model.requests.length : 0, "Unexpected model transport");

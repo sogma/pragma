@@ -3,9 +3,10 @@
 // another program, another device, an agent. It asks on a short interval
 // while the page is in view, and at once when it comes back, rather than
 // holding a connection open: an ask is one small read, through any proxy.
-import type { ChatDefault, SpaceChangesResponse } from "../../src/protocol/api.ts";
+import type { FlowAgent } from "../../src/protocol/agentSetup.ts";
+import type { EffortLevel, SpaceChangesResponse } from "../../src/protocol/api.ts";
 import { isFlowFile } from "../../src/protocol/types.ts";
-import { fetchSpaceChanges, postChatDefault } from "../core/apiClient.ts";
+import { fetchSpaceChanges } from "../core/apiClient.ts";
 import type { ChatAgent } from "../core/chatAgents.ts";
 import * as spaceTree from "../core/spaceTree.ts";
 import { Emitter } from "../lib/emitter.ts";
@@ -14,18 +15,19 @@ import { type ChatTurns, createChatTurns } from "./chatTurns.ts";
 
 const ASK_EVERY_MS = 3000;
 
+interface TextDefault {
+  model: string | null;
+  effort: EffortLevel | null;
+}
+
 export interface SpaceChanges {
   readonly sandbox: Pick<Emitter<string | undefined>, "subscribe">;
   onViewChange(listener: () => void): () => void;
   readonly chatAgents: Pick<Emitter<readonly ChatAgent[]>, "get" | "subscribe">;
-  readonly claudeFlow: Pick<Emitter<boolean>, "get" | "subscribe">;
+  readonly flowAgents: Pick<Emitter<readonly FlowAgent[]>, "get" | "subscribe">;
+  readonly agentSpace: Pick<Emitter<string | undefined>, "get" | "subscribe">;
+  readonly textDefault: Pick<Emitter<TextDefault | undefined>, "subscribe">;
   readonly agentModels: Pick<Emitter<SpaceChangesResponse["agentModels"]>, "get" | "subscribe">;
-  /** Undefined until the first poll, null outside a registered space. */
-  readonly chatDefault: {
-    get(): ChatDefault | null | undefined;
-    subscribe(listener: () => void): () => void;
-    set(choice: ChatDefault["choice"]): Promise<void>;
-  };
   readonly agentSetup: Pick<Emitter<boolean>, "get" | "subscribe">;
   readonly turns: ChatTurns;
   readonly reviews: ChatReviews;
@@ -79,24 +81,10 @@ export function createSpaceChanges(deps: SpaceChangesDeps): SpaceChanges {
   const viewChanges = new Set<() => void>();
   let receivedView = false;
   const chatAgents = new Emitter<readonly ChatAgent[]>([]);
-  const claudeFlow = new Emitter(false);
+  const flowAgents = new Emitter<readonly FlowAgent[]>([]);
+  const agentSpace = new Emitter<string | undefined>(undefined);
+  const textDefault = new Emitter<TextDefault | undefined>(undefined);
   const agentModels = new Emitter<SpaceChangesResponse["agentModels"]>(undefined);
-  const chatDefault = new Emitter<ChatDefault | null | undefined>(undefined);
-  let savedDefault = 0;
-  let saving = Promise.resolve();
-  function setChatDefault(choice: ChatDefault["choice"]) {
-    const space = chatDefault.get()?.space;
-    const save = saving.then(async () => {
-      if (!space || space !== chatDefault.get()?.space) throw new Error("Reopen Settings in the current space.");
-      const next = { space, choice };
-      await postChatDefault(next);
-      if (space !== chatDefault.get()?.space) return;
-      savedDefault++;
-      chatDefault.set(next);
-    });
-    saving = save.catch(() => undefined);
-    return save;
-  }
   const agentSetup = new Emitter(false);
   const turns = createChatTurns();
   const reviews = createChatReviews(() => void ask());
@@ -124,7 +112,6 @@ export function createSpaceChanges(deps: SpaceChangesDeps): SpaceChanges {
     const [library] = libraries.keys();
     const asked = new Map([...files].map((follower) => [follower, follower.paths()] as const));
     const updateTurns = turns.beginPoll();
-    const beforeSave = savedDefault;
     try {
       const versions = await deps.fetch(library, [...new Set([...asked.values()].flat())], skills.size > 0);
       if (asking !== ticket) return;
@@ -143,11 +130,14 @@ export function createSpaceChanges(deps: SpaceChangesDeps): SpaceChanges {
       if (agents.length !== previous.length || agents.some((agent, i) => agent !== previous[i])) chatAgents.set(agents);
       if (JSON.stringify(versions.agentModels) !== JSON.stringify(agentModels.get()))
         agentModels.set(versions.agentModels);
-      if (!!versions.claudeFlow !== claudeFlow.get()) claudeFlow.set(!!versions.claudeFlow);
-      // A poll already in flight when Settings saved can still carry the previous choice.
-      const next = versions.chatDefault ?? null;
-      if (beforeSave === savedDefault && JSON.stringify(next) !== JSON.stringify(chatDefault.get()))
-        chatDefault.set(next);
+      const flows = versions.flowAgents ?? [];
+      if (flows.length !== flowAgents.get().length || flows.some((agent, i) => agent !== flowAgents.get()[i]))
+        flowAgents.set(flows);
+      if (versions.agentSpace !== agentSpace.get()) agentSpace.set(versions.agentSpace);
+      const model = versions.textDefault;
+      const effort = versions.textDefaultEffort ?? null;
+      if (model !== undefined && (model !== textDefault.get()?.model || effort !== textDefault.get()?.effort))
+        textDefault.set({ model, effort });
       updateTurns(versions.turns);
       reviews.update(versions.reviews);
       for (const follower of space) tell(follower, versions.space);
@@ -216,13 +206,10 @@ export function createSpaceChanges(deps: SpaceChangesDeps): SpaceChanges {
       return () => viewChanges.delete(listener);
     },
     chatAgents,
-    claudeFlow,
+    flowAgents,
     agentModels,
-    chatDefault: {
-      get: () => chatDefault.get(),
-      subscribe: (listener) => chatDefault.subscribe(listener),
-      set: setChatDefault,
-    },
+    agentSpace,
+    textDefault,
     agentSetup,
     turns,
     reviews,

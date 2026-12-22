@@ -17,8 +17,6 @@ export interface ModelList {
   failures?: { server: string; message: string }[];
 }
 
-// A chat default can follow the text default. Other pickers follow their
-// own kind, which the menu already names.
 const DEFAULT_ROW = "Default";
 const DEFAULT_NAMES: Record<ModelKind, string> = {
   text: "Default model",
@@ -56,7 +54,7 @@ export interface ModelMenu {
   // A blank ref follows the default. A connection owns its own checkmark.
   stored: string | undefined;
   pick(ref: string): void;
-  // Re-selecting a missing chat default must not turn it into a scope pick.
+  // A missing model stays visible but cannot be reselected.
   disableUnlisted?: boolean;
   connections?: ModelConnection[];
   // The row that picks "" to follow the default, `fallback`.

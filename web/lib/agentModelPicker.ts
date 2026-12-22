@@ -48,7 +48,13 @@ export function agentConnections(
   });
 }
 
-export function renderAgent(button: HTMLButtonElement, role: string, selection: AgentSelection, agent: ChatAgent) {
+export function renderAgent(
+  button: HTMLButtonElement,
+  role: string,
+  selection: AgentSelection,
+  agent: ChatAgent,
+  followsDefault = false,
+) {
   const { name, vendor, billing } = CHAT_AGENTS[agent];
   const choice = agentChoices(selection, agent);
   const model = selection.agentModel === undefined ? connectionDefaultLabel(choice.name) : choice.name;
@@ -56,7 +62,7 @@ export function renderAgent(button: HTMLButtonElement, role: string, selection: 
     role,
     name: choice.name ?? name,
     vendor,
-    tooltip: `${name} · ${billing} · ${model}${choice.unavailable ? " (unavailable)" : ""}`,
+    tooltip: `${followsDefault ? "Default model: " : ""}${name} · ${billing} · ${model}${choice.unavailable ? " (unavailable)" : ""}`,
     unlisted: choice.unavailable,
   });
 }

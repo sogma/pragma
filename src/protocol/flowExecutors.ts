@@ -7,7 +7,7 @@
 // enforcement is what gates a capability.
 
 import { ADD_ROW_INPUT, addRowColumns, cellText, cellTexts } from "./addRowNode.ts";
-import { CLAUDE_FLOW_NODE_ONLY, CLAUDE_FLOW_UNSUPPORTED_SETTINGS, claudeFlowModel } from "./agentSetup.ts";
+import { AGENT_FLOW_NODE_ONLY, AGENT_FLOW_UNSUPPORTED_SETTINGS, flowAgentOf, isAgentModelRef } from "./agentSetup.ts";
 import type {
   AddRowResponse,
   CanvasLayerRead,
@@ -302,6 +302,10 @@ export interface NodeExecutionContext {
    * carries. */
   flowPath: string;
   sandbox: SandboxPort;
+  /** The run's default determines agent consent and reuse before dispatch.
+   * A failed lookup (null) cannot stand in for a known empty choice (""). */
+  defaultTextModel?: string | null;
+  headless?: boolean;
   /** Inspects granted dependencies without executing nodes. The broker
    * still checks every request at the time of use. */
   checkDependencies?: (checks: readonly FlowDependency[]) => Promise<readonly FlowDependencyProblem[]>;
@@ -1465,8 +1469,8 @@ export function generationModel(
   inputs: Record<string, PortValue>,
   context: NodeExecutionContext,
 ) {
-  const ref = resolveTextInput(inputs, node, "model", context);
-  return { model: ref || undefined, claudeCode: claudeFlowModel(ref) !== undefined };
+  const model = resolveTextInput(inputs, node, "model", context) || undefined;
+  return { model, effective: model ?? context.defaultTextModel };
 }
 
 async function generationRequest(
@@ -1479,11 +1483,15 @@ async function generationRequest(
   const { references, brought } = imageReferences(inputs);
   checkMentions(prompt, "image", references, brought);
 
-  const { model, claudeCode } = generationModel(node, inputs, context);
+  const { model, effective } = generationModel(node, inputs, context);
   const effort = configString(node, EFFORT_KEY) as EffortLevel;
-  if (claudeCode) {
-    if (node.type !== "generateText") throw new Error(CLAUDE_FLOW_NODE_ONLY);
-    if (inputs.context || effort) throw new Error(CLAUDE_FLOW_UNSUPPORTED_SETTINGS);
+  if (effective === null) throw new Error("Couldn't load the default text model. Try again or choose a model.");
+  const agent = flowAgentOf(effective);
+  if (isAgentModelRef(effective) && !agent) throw new Error("Choose a supported model for this Flow.");
+  if (agent) {
+    if (node.type !== "generateText") throw new Error(AGENT_FLOW_NODE_ONLY);
+    if (inputs.context || effort) throw new Error(AGENT_FLOW_UNSUPPORTED_SETTINGS);
+    if (context.headless) throw new Error(`Run this Flow in the local editor to use ${agent.name}.`);
     if (references.some(({ pin }) => pin > IMAGE_REFERENCE_SLOTS.max)) {
       throw new Error(
         `The prompt's images push a reference past @image_${IMAGE_REFERENCE_SLOTS.max}. Move the wired images to earlier pins.`,
@@ -1492,8 +1500,8 @@ async function generationRequest(
   }
   const granted = await context.ensureCapability({ type: "generateText" });
   if (!granted) throw new Error("Permission denied to run an AI generation");
-  if (claudeCode && !(await context.ensureCapability({ type: "useClaudeCode" }))) {
-    throw new Error("Permission denied to use Claude Code");
+  if (agent && !(await context.ensureCapability({ type: agent.grant }))) {
+    throw new Error(`Permission denied to use ${agent.name}`);
   }
 
   // Keyed by port id: dispatchAction.ts inserts the key as the `@image_1`
@@ -1507,6 +1515,7 @@ async function generationRequest(
     values: {},
     images,
     model,
+    ...(!model && effective !== undefined && { expectedDefault: effective }),
     ...(contextAddress ? { context: contextAddress } : {}),
     ...(effort ? { effort } : {}),
     node: node.id,
@@ -1547,10 +1556,11 @@ async function wiredContext(
 async function reported<T extends GenerateResponse | GenerateOptionsResponse | GenerateObjectsResponse>(
   node: FlowNodeInstance,
   context: NodeExecutionContext,
-  model: string | undefined,
+  request: GenerateRequestBody,
   call: () => Promise<T>,
 ): Promise<T> {
-  context.beginLlmActivity(model ?? "");
+  const model = request.model ?? request.expectedDefault ?? "";
+  context.beginLlmActivity(model);
   try {
     const result = await call();
     context.generated?.(node.id, { failed: false, result });
@@ -1559,7 +1569,7 @@ async function reported<T extends GenerateResponse | GenerateOptionsResponse | G
     if (!context.signal?.aborted) context.generated?.(node.id, { failed: true, error });
     throw error;
   } finally {
-    context.endLlmActivity(model ?? "");
+    context.endLlmActivity(model);
   }
 }
 
@@ -1592,7 +1602,7 @@ function handedOn(reply: string, inputs: Record<string, PortValue>, named: reado
 
 const generateText: NodeExecutor = async (node, inputs, context) => {
   const request = await generationRequest(node, inputs, context);
-  const result = await reported(node, context, request.model, () =>
+  const result = await reported(node, context, request, () =>
     context.sandbox.generate("flow", context.flowPath, request, context.signal),
   );
   return {
@@ -1615,7 +1625,7 @@ function optionCount(node: FlowNodeInstance): number {
 const generateOptions: NodeExecutor = async (node, inputs, context) => {
   const request = await generationRequest(node, inputs, context);
   const body = { ...request, numOptions: optionCount(node) };
-  const result = await reported(node, context, request.model, () =>
+  const result = await reported(node, context, request, () =>
     context.sandbox.generateOptions("flow", context.flowPath, body, context.signal),
   );
   return {
@@ -1638,7 +1648,7 @@ const generateObjects: NodeExecutor = async (node, inputs, context) => {
   const request = await generationRequest(node, inputs, context);
   const count = objectCount(node);
   const body = { ...request, ...(count === undefined ? {} : { numObjects: count }) };
-  const result = await reported(node, context, request.model, () =>
+  const result = await reported(node, context, request, () =>
     context.sandbox.generateObjects("flow", context.flowPath, body, context.signal),
   );
   return {

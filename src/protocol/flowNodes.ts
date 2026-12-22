@@ -1,5 +1,5 @@
 import { ADD_ROW_NODE_TYPE, ADD_ROW_PATH_INPUT, addRowPorts } from "./addRowNode.ts";
-import { claudeFlowModel } from "./agentSetup.ts";
+import { flowAgentOf } from "./agentSetup.ts";
 import type { ModelSettingValue } from "./api.ts";
 import { APPLET_NODE_TYPE, appletNodeConfig } from "./appletNode.ts";
 import { IMAGE_ASPECT_RATIOS } from "./aspectRatio.ts";
@@ -39,7 +39,7 @@ import type {
   FlowReadDocumentsCapability,
   FlowReadFileCapability,
   FlowSendContextCapability,
-  FlowUseClaudeCodeCapability,
+  FlowUseAgentCapability,
   FlowWriteColumnCapability,
   FlowWriteDocumentCapability,
 } from "./types.ts";
@@ -1187,10 +1187,10 @@ const generateText = withSlots({
   configFields: [],
   configKeys: [EFFORT_KEY],
   inputWidgets: [{ portId: "model", type: "textModel" }],
-  capabilityFor: (config) =>
-    claudeFlowModel(configString(config, "model")) === undefined
-      ? { type: "generateText" }
-      : [{ type: "generateText" }, { type: "useClaudeCode" }],
+  capabilityFor: (config) => {
+    const agent = flowAgentOf(configString(config, "model"));
+    return agent ? [{ type: "generateText" }, { type: agent.grant }] : { type: "generateText" };
+  },
   contextPort: CONTEXT_PORT,
 });
 
@@ -2462,7 +2462,8 @@ export function wiredPathAccess(
     const spec = definition?.pathInput;
     if (spec && spec.access !== "show" && wiredInto(node.id, spec.portId)) access.add(spec.access);
     if (definition?.contextPort && wiredInto(node.id, definition.contextPort)) access.add("context");
-    if (definition?.type === "generateText" && wiredInto(node.id, "model")) access.add("textModel");
+    if (definition?.type === "generateText" && (wiredInto(node.id, "model") || !configString(node.config, "model")))
+      access.add("textModel");
     if (definition?.type === RESOLVE_REFERENCES_NODE_TYPE) access.add("referenceMedia");
   }
   return access;
@@ -2529,12 +2530,12 @@ export function wiredCapability(
   return { type: kind, path };
 }
 
-/** Only Generate Text can request a local agent through a wired model. */
+/** A wire or the host default can change the agent without editing the Flow. */
 export function wiredCapabilityOfKey(
   access: ReadonlySet<WiredPin>,
   key: string,
-): WiredCapability | FlowUseClaudeCodeCapability | undefined {
-  if (key === "useClaudeCode" && access.has("textModel")) return { type: key };
+): WiredCapability | FlowUseAgentCapability | undefined {
+  if ((key === "useClaudeCode" || key === "useCodex") && access.has("textModel")) return { type: key };
   const colon = key.indexOf(":");
   if (colon === -1) return undefined;
   const type = key.slice(0, colon);

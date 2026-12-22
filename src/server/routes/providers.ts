@@ -8,6 +8,7 @@ import {
   saveCredential,
 } from "../../config/credentials.ts";
 import {
+  findSpaceId,
   loadGlobalConfig,
   type PragmaGlobalConfig,
   type ProviderConfig,
@@ -20,6 +21,7 @@ import {
   validateProviderInput,
   withConfigMutationLock,
 } from "../../config/loadConfig.ts";
+import { agentModelOf, hasAgentModel, isAgentModelRef } from "../../protocol/agentSetup.ts";
 import {
   type DefaultEffortRequestBody,
   type DefaultModelRequestBody,
@@ -48,37 +50,53 @@ import {
 } from "../../protocol/modelProvider.ts";
 import { chatGptSignIns, chatGptSignInTarget } from "../chatgptSignIn.ts";
 import { listImageModels, listVideoModels, resolveImageModel, resolveVideoModel } from "../mediaModels.ts";
-import type { RouteContext } from "./shared.ts";
+import { acpHost, checkAgentRequest, type RouteContext } from "./shared.ts";
 
-// One of Settings → AI Models' defaults, kept in config.json so a run with
-// no one present uses it too. "" clears it: a call that names no model then
-// fails rather than guessing. A ref no run could use is refused here, rather
-// than saved to fail every node that leaves its model blank.
+// The preference is global. Saving a local agent only verifies the space
+// where it was chosen. Every use still needs its own connection and grants.
 function mountDefaultRoute(
   app: Hono,
   route: string,
   key: "defaultTextModel" | "defaultImageModel" | "defaultVideoModel",
   check: (ref: string, config: PragmaGlobalConfig) => unknown,
+  routes?: RouteContext,
 ): void {
   app.all(route, async (c) => {
     if (c.req.method !== "POST") return c.body(null, 405);
-    const { model } = (await c.req.json()) as Partial<DefaultModelRequestBody>;
-    if (typeof model !== "string") {
+    const body = await c.req.json<Partial<DefaultModelRequestBody>>().catch(() => undefined);
+    if (typeof body?.model !== "string") {
       return c.json({ message: 'Name a model, as "<provider>/<model>", or "" for none.' }, 400);
     }
-    const ref = model.trim();
+    const ref = body.model.trim();
     const config = loadGlobalConfig();
-    try {
-      if (ref) check(ref, config);
-    } catch (error) {
-      return c.json({ message: error instanceof Error ? error.message : String(error) }, 400);
+    if (routes && isAgentModelRef(ref)) {
+      const rejected = checkAgentRequest(c, "Setting the default text model");
+      if (rejected) return rejected;
+      const choice = agentModelOf(ref);
+      if (!choice || !body.space || Object.keys(body).some((key) => key !== "model" && key !== "space"))
+        return c.json({ message: "Choose a connected provider and model in this space." }, 400);
+      const { spaceRoot, editorSandbox } = routes;
+      if (findSpaceId(config, spaceRoot) !== body.space)
+        return c.json({ message: "The space changed. Reopen Settings." }, 409);
+      const host = acpHost(routes, choice.agent);
+      if (editorSandbox?.spaceId !== body.space || !host?.available(spaceRoot, editorSandbox))
+        return c.json({ message: "This provider is unavailable in this space." }, 403);
+      if (choice.agentModel && !hasAgentModel(host.modelList?.(), choice.agentModel))
+        return c.json({ message: "Choose an enabled model or refresh the provider’s models." }, 409);
+    } else {
+      try {
+        if (ref) check(ref, config);
+      } catch (error) {
+        return c.json({ message: error instanceof Error ? error.message : String(error) }, 400);
+      }
     }
     saveGlobalConfig({ ...config, [key]: ref || undefined });
     return c.body(null, 204);
   });
 }
 
-export function mountProviderRoutes(app: Hono, { ownMachine }: RouteContext): void {
+export function mountProviderRoutes(app: Hono, routes: RouteContext): void {
+  const { ownMachine } = routes;
   // The raw entry, not the resolved one: resolving validates every entry, and
   // one broken entry must not stop another from signing out or being deleted.
   const entryById = (id: string | undefined): ProviderConfig | undefined =>
@@ -286,7 +304,7 @@ export function mountProviderRoutes(app: Hono, { ownMachine }: RouteContext): vo
     });
   });
 
-  mountDefaultRoute(app, "/api/models/default", "defaultTextModel", (ref) => resolveModel(ref));
+  mountDefaultRoute(app, "/api/models/default", "defaultTextModel", (ref) => resolveModel(ref), routes);
   mountDefaultRoute(app, "/api/image-models/default", "defaultImageModel", resolveImageModel);
   mountDefaultRoute(app, "/api/video-models/default", "defaultVideoModel", resolveVideoModel);
 

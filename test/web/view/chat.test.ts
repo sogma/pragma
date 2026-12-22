@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ChatDefault, ChatLogResponse, ChatMode, ChatResponse, ChatSummary } from "../../../src/protocol/api.ts";
+import { agentModelRef } from "../../../src/protocol/agentSetup.ts";
+import type { ChatLogResponse, ChatMode, ChatResponse, ChatSummary } from "../../../src/protocol/api.ts";
 import { parseRootedPath } from "../../../src/protocol/rootedPath.ts";
 import { SetupError } from "../../../src/protocol/setupNeed.ts";
 import { wikilinkFromRoot } from "../../../src/protocol/wikilink.ts";
@@ -60,7 +61,7 @@ Element.prototype.scrollIntoView ??= () => {};
 
 vi.mock("../../../web/services/contextPicks.ts", async (importOriginal) => ({
   ...(await importOriginal<object>()),
-  contextChatModel: () => ({ model: new Emitter(""), effort: new Emitter("") }),
+  contextChatModel: (scope: string) => project(scope),
 }));
 
 vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
@@ -125,10 +126,26 @@ function imagePicker(
   return pick;
 }
 
+function projectSettings() {
+  return {
+    model: new Emitter(""),
+    effort: new Emitter(""),
+    state: new Emitter<"ready" | "loading" | "failed">("ready"),
+  };
+}
+const scopes = new Map<string, ReturnType<typeof projectSettings>>();
+function project(scope: string) {
+  const picked = scopes.get(scope) ?? projectSettings();
+  scopes.set(scope, picked);
+  return picked;
+}
+
 function testChatPick(mode: ChatMode = "suggesting"): ChatDeps["chatPick"] {
   return {
     mode: () => mode,
     needsPick: () => false,
+    defaultFor: () => "",
+    onDefaultChange: () => {},
     request: () => ({ model: "", effort: "high", mode }),
     follow: () => {},
     imageModel: () => imagePicker(),
@@ -136,7 +153,7 @@ function testChatPick(mode: ChatMode = "suggesting"): ChatDeps["chatPick"] {
   };
 }
 
-function setup(mode: ChatMode = "suggesting", overrides: Partial<ChatDeps> = {}) {
+function setup(mode: ChatMode = "suggesting", overrides: Partial<ChatDeps> & { textDefault?: Emitter<string> } = {}) {
   const { chat: panel, models } = chatMarkup();
   const host = document.createElement("div");
   host.id = "pane-host";
@@ -195,15 +212,12 @@ function setup(mode: ChatMode = "suggesting", overrides: Partial<ChatDeps> = {})
     ...overrides,
   };
   if (deps.chatAgents) {
+    const text = overrides.textDefault ?? new Emitter("local/text");
     deps.chatPick = wireModelPickers({
       spaceChanges: {
         chatAgents: deps.chatAgents,
         agentModels: deps.agentModels ?? new Emitter(undefined),
-        chatDefault: {
-          get: () => deps.chatDefault?.get(),
-          subscribe: (listener) => deps.chatDefault?.subscribe(listener) ?? (() => {}),
-          set: vi.fn(),
-        },
+        agentSpace: new Emitter("one"),
       },
       settingsModels: models,
       chatComposer: document.getElementById("chat-form") as HTMLFormElement,
@@ -215,11 +229,12 @@ function setup(mode: ChatMode = "suggesting", overrides: Partial<ChatDeps> = {})
         get: () => ({
           providers: [{ id: "local", label: "Local" }],
           models: [{ id: "local/text", label: "Text (Local)", provider: "local", model: "Text" }],
-          defaultModel: "local/text",
+          defaultModel: text.get() || null,
           defaultEffort: null,
           failures: [],
         }),
-        defaultOf: () => "local/text",
+        defaultOf: () => text.get(),
+        subscribe: (listener) => text.subscribe(listener),
       },
     });
   }
@@ -228,6 +243,7 @@ function setup(mode: ChatMode = "suggesting", overrides: Partial<ChatDeps> = {})
 }
 
 beforeEach(() => {
+  scopes.clear();
   menus = new Map();
   vi.mocked(postChat).mockClear();
   vi.mocked(postAgentChat).mockReset().mockResolvedValue({ reply: "Ready for review." });
@@ -389,23 +405,24 @@ describe("changing the workspace view", () => {
   });
 });
 
-describe("the space's default chat model", () => {
+describe("the global text default in chat", () => {
   const claude = { agent: "claude-subscription", agentModel: "opus" } as const;
   const available = () => ({
     chatAgents: availableAgents("claude-subscription", "codex"),
     agentModels: new Emitter({ "claude-subscription": { models: [{ id: "opus", name: "Opus" }] } }),
   });
-  const defaults = (choice: ChatDefault["choice"]) => new Emitter<ChatDefault>({ space: "a", choice });
+  const opus = agentModelRef("claude-subscription", "opus");
+  const codex = agentModelRef("codex");
 
   it("applies a saved choice to an empty composer and to new threads without redirecting a conversation", async () => {
-    const chatDefault = defaults(null);
-    setup("viewing", { ...available(), chatDefault });
-    chatDefault.set({ space: "a", choice: claude });
+    const textDefault = new Emitter("local/text");
+    setup("viewing", { ...available(), textDefault });
+    textDefault.set(opus);
     expect(modelButton().ariaLabel).toBe("Chat model: Opus");
     await sendTurn();
     const first = vi.mocked(postAgentChat).mock.calls[0][0];
     expect(first).toMatchObject(claude);
-    chatDefault.set({ space: "a", choice: { agent: "codex" } });
+    textDefault.set(codex);
     await sendTurn();
     expect(vi.mocked(postAgentChat).mock.calls[1][0]).toMatchObject({ ...claude, chat: first.chat });
     newChatButton().click();
@@ -418,16 +435,18 @@ describe("the space's default chat model", () => {
     expect(postChat).not.toHaveBeenCalled();
   });
 
-  it("waits for the initial default before sending and leaves a typed draft on its displayed provider", async () => {
-    const chatDefault = new Emitter<ChatDefault | undefined>(undefined);
-    setup("viewing", { ...available(), chatDefault });
+  it("waits for the project choice and leaves a typed draft on its displayed provider", async () => {
+    project("").state.set("loading");
+    const textDefault = new Emitter(opus);
+    setup("viewing", { ...available(), textDefault });
     type("a draft");
     expect(sendButton().disabled).toBe(true);
     press({});
     expect(postChat).not.toHaveBeenCalled();
-    chatDefault.set({ space: "a", choice: claude });
+    expect(postAgentChat).not.toHaveBeenCalled();
+    project("").state.set("ready");
     expect(sendButton().disabled).toBe(false);
-    chatDefault.set({ space: "a", choice: { agent: "codex" } });
+    textDefault.set(codex);
     expect(input().value).toBe("a draft");
     expect(modelButton().ariaLabel).toBe("Chat model: Opus");
     press({});
@@ -435,68 +454,130 @@ describe("the space's default chat model", () => {
     expect(vi.mocked(postAgentChat).mock.calls[0][0]).toMatchObject(claude);
   });
 
-  it("honors a manual override even if the default arrives late, then resets on New thread", async () => {
-    const chatDefault = new Emitter<ChatDefault | undefined>(undefined);
-    const deps = setup("viewing", { ...available(), chatDefault });
-    pickModel(deps, "Text");
-    chatDefault.set({ space: "a", choice: claude });
+  it("prioritizes a project pick over the global agent until the user returns to Default", async () => {
+    project("").state.set("loading");
+    const deps = setup("viewing", { ...available(), textDefault: new Emitter(opus) });
+    project("").model.set("local/text");
+    project("").state.set("ready");
     expect(modelButton().ariaLabel).toBe("Chat model: Text");
     await sendTurn();
     expect(vi.mocked(postChat).mock.calls[0][2]?.model).toBe("local/text");
     newChatButton().click();
-    expect(modelButton().ariaLabel).toBe("Chat model: Opus");
-    chatDefault.set({ space: "a", choice: null });
-    expect(deps.chatPick.request().model).toBe("local/text");
     expect(modelButton().ariaLabel).toBe("Chat model: Text");
+    const [row] = modelChoices(deps);
+    expect(row).toMatchObject({ label: "Default (Opus)", detail: "Claude Code" });
+    row.run?.({} as never, undefined);
+    expect(project("").model.get()).toBe("");
+    expect(modelButton().ariaLabel).toBe("Chat model: Opus");
+    await sendTurn();
+    expect(vi.mocked(postAgentChat).mock.calls[0][0]).toMatchObject(claude);
+  });
+
+  it.each(["following Default", "picked explicitly"])(
+    "keeps an active direct draft %s on that provider",
+    async (when) => {
+      const textDefault = new Emitter("local/text");
+      const deps = setup("viewing", { ...available(), textDefault });
+      if (when === "picked explicitly") pickModel(deps, "Text");
+      type("a direct message");
+      textDefault.set(opus);
+      expect(modelButton().ariaLabel).toBe("Chat model: Text");
+      press({});
+      await vi.waitFor(() => expect(postChat).toHaveBeenCalledOnce());
+      expect(vi.mocked(postChat).mock.calls[0][2]?.model).toBe("local/text");
+      expect(postAgentChat).not.toHaveBeenCalled();
+    },
+  );
+
+  it("cancels a return to Default if a different provider becomes the default during confirmation", async () => {
+    project("").model.set("local/text");
+    const textDefault = new Emitter(opus);
+    const deps = setup("viewing", { ...available(), textDefault });
+    await sendTurn();
+    const decision = Promise.withResolvers<boolean>();
+    vi.spyOn(deps.dialog, "confirm").mockReturnValueOnce(decision.promise);
+    type("the draft");
+    pickModel(deps, "Default (Opus)");
+    expect(deps.dialog.confirm).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "Start a new thread with Claude Code?" }),
+    );
+    textDefault.set(codex);
+    decision.resolve(true);
+    await decision.promise;
+    expect(project("").model.get()).toBe("local/text");
+    expect(input().value).toBe("the draft");
+    expect(modelButton().ariaLabel).toBe("Chat model: Text");
+    expect(postAgentChat).not.toHaveBeenCalled();
+  });
+
+  it("shows the provider and resolves its own default model when it has no default name", async () => {
+    const deps = setup("viewing", {
+      ...available(),
+      textDefault: new Emitter(codex),
+      agentModels: new Emitter({
+        codex: { defaultId: "astra", defaultName: "", models: [{ id: "astra", name: "Astra" }] },
+      }),
+    });
+    expect(modelButton().ariaLabel).toBe("Chat model: Astra");
+    expect(modelButton().dataset.tooltip).toContain("Codex · ChatGPT account · Default (Astra)");
+    pickModel(deps, "Text");
+    expect(modelChoices(deps)[0]).toMatchObject({ label: "Default (Astra)", detail: "Codex" });
+  });
+
+  it("requires a manual choice if the project settings fail to load", async () => {
+    project("").state.set("failed");
+    const deps = setup("viewing", { ...available(), textDefault: new Emitter(opus) });
+    expect(modelButton().ariaLabel).toBe("Chat model: Choose model");
+    await sendTurn();
+    expect(postAgentChat).not.toHaveBeenCalled();
+    pickModel(deps, "Text");
+    await sendTurn();
+    expect(postChat).toHaveBeenCalledOnce();
   });
 
   it("picks up a changed default when the user clears the draft or starts over", () => {
-    const chatDefault = defaults(null);
-    setup("viewing", { ...available(), chatDefault });
+    const textDefault = new Emitter("local/text");
+    setup("viewing", { ...available(), textDefault });
     type("do not redirect");
-    chatDefault.set({ space: "a", choice: claude });
+    textDefault.set(opus);
     expect(modelButton().ariaLabel).toBe("Chat model: Text");
     expect(newChatButton().disabled).toBe(false);
     type("");
     expect(modelButton().ariaLabel).toBe("Chat model: Opus");
     expect(newChatButton().disabled).toBe(true);
     type("carry this over");
-    chatDefault.set({ space: "a", choice: { agent: "codex" } });
+    textDefault.set(codex);
     newChatButton().click();
     expect(modelButton().ariaLabel).toBe("Chat model: Codex");
     expect(input().value).toBe("carry this over");
   });
 
-  it("keeps a new built-in default with the thread and leaves an existing scoped conversation alone", async () => {
-    const chatDefault = defaults({ model: "local/text" });
-    const deps = setup("viewing", { ...available(), chatDefault });
+  it("keeps pinned direct models and asks for a compatible model on unpinned direct threads", async () => {
+    const textDefault = new Emitter("local/text");
+    const deps = setup("viewing", { ...available(), textDefault });
     await sendTurn();
-    expect(vi.mocked(postChat).mock.calls[0][1]).toMatchObject({ keepModel: true });
-    expect(vi.mocked(postChat).mock.calls[0][2]?.model).toBe("local/text");
-    const old = kept("a", "Existing");
-    const pinned = { ...kept("b", "New"), model: "local/text" };
-    vi.mocked(fetchChat)
-      .mockResolvedValueOnce({ chat: old, entries: [] })
-      .mockResolvedValueOnce({ chat: pinned, entries: [] });
-    await chat.open(old);
-    expect(deps.chatPick.request().model).toBe("");
-    chatDefault.set({ space: "a", choice: claude });
-    expect(input().ariaLabel).toBe("Message the copilot");
+    expect(vi.mocked(postChat).mock.calls[0][1]).not.toHaveProperty("keepModel");
+    textDefault.set(opus);
+    expect(modelButton().ariaLabel).toBe("Chat model: Choose model");
+    await sendTurn();
+    expect(postChat).toHaveBeenCalledOnce();
+    expect(postAgentChat).not.toHaveBeenCalled();
+    const pinned = { ...kept("b", "Pinned"), model: "local/text" };
+    vi.mocked(fetchChat).mockResolvedValueOnce({ chat: pinned, entries: [] });
     await chat.open(pinned);
     expect(deps.chatPick.request().model).toBe("local/text");
-    pickModel(deps, "Default text model");
-    expect(deps.chatPick.request().model).toBe("");
     await sendTurn();
-    expect(vi.mocked(postChat).mock.calls[1][1]).not.toHaveProperty("keepModel");
+    expect(vi.mocked(postChat).mock.calls[1][1]).toMatchObject({ keepModel: true });
     expect(postAgentChat).not.toHaveBeenCalled();
   });
 
   it("offers another model for a disconnected default without sending to a different account", async () => {
     const deps = setup("viewing", {
       chatAgents: availableAgents("claude-code", "codex"),
-      chatDefault: defaults(claude),
+      textDefault: new Emitter(opus),
     });
     expect(input().form?.hidden).toBe(false);
+    expect(document.querySelector(".chat-agent-unavailable")?.textContent).toContain("Connect Claude Code");
     type("hello");
     press({});
     expect(postChat).not.toHaveBeenCalled();
@@ -508,17 +589,21 @@ describe("the space's default chat model", () => {
     expect(vi.mocked(postAgentChat).mock.calls[0][0].agent).toBe("codex");
   });
 
-  it("lets a project's latest conversation reopen over a space default and keeps agents out of libraries", async () => {
+  it("lets a project's latest conversation reopen over a global default and keeps agents out of libraries", async () => {
     const old = kept("a", "Existing", "projects/a");
     vi.mocked(fetchChats).mockResolvedValue([old]);
     vi.mocked(fetchChat).mockResolvedValueOnce({ chat: old, entries: [{ kind: "asked", text: "previous" }] });
-    const deps = setup("viewing", { ...available(), chatDefault: defaults(claude) });
+    const deps = setup("viewing", { ...available(), textDefault: new Emitter(opus) });
     look("projects/a", "projects/a");
     await vi.waitFor(() => expect(transcript()).toEqual(["previous"]));
     expect(input().ariaLabel).toBe("Message the copilot");
     chat.start("lib:footage");
     expect(modelChoices(deps).map((row) => row.label)).not.toContain("Claude Code");
     expect(input().ariaLabel).toBe("Message the copilot");
+    expect(modelButton().ariaLabel).toBe("Chat model: Choose model");
+    await sendTurn();
+    expect(postAgentChat).not.toHaveBeenCalled();
+    expect(postChat).not.toHaveBeenCalled();
     chat.start("projects/a");
     expect(modelButton().ariaLabel).toBe("Chat model: Opus");
   });
@@ -2902,33 +2987,49 @@ describe("a chat per scope", () => {
     });
   });
 
-  it("warns on a held thread and starts a separate thread in the focused project with the draft and agent", async () => {
-    const deps = setup("suggesting", { chatAgents: availableAgents("codex") });
-    look("projects/b", "projects/a", "projects/b");
-    pickModel(deps, "Codex");
-    await say("My table");
-    const first = vi.mocked(postAgentChat).mock.calls[0][0];
-    focusFlow();
-    expect(scopeName()).toBe("b");
-    expect(scopeNotice()?.hidden).toBe(false);
-    expect(scopeNotice()?.textContent).toContain("can’t access the active tab");
-    expect(input().disabled).toBe(false);
-    expect(postChatAllow).not.toHaveBeenCalled();
-    expect(newChatButton().getAttribute("aria-label")).toBe("New thread in a");
-    type("Now the Flow");
-    scopeNotice()?.querySelector("button")?.click();
-    expect(scopeName()).toBe("a");
-    expect(scopeNotice()?.hidden).toBe(true);
-    expect(transcript()).toEqual([]);
-    expect(document.activeElement).toBe(input());
-    expect(input().value).toBe("Now the Flow");
-    press({});
-    await vi.waitFor(() => expect(postAgentChat).toHaveBeenCalledTimes(2));
-    const second = vi.mocked(postAgentChat).mock.calls[1][0];
-    expect(second).toMatchObject({ scope: "projects/a", agent: "codex", message: "Now the Flow" });
-    expect(second.chat).not.toBe(first.chat);
-    expect(first.scope).toBe("projects/b");
-  });
+  it.each(["global", "project"])(
+    "starts a separate thread in the focused project with the draft and %s pick",
+    async (target) => {
+      if (target === "project") project("projects/a").model.set("local/text");
+      const deps = setup("suggesting", {
+        chatAgents: availableAgents("codex", "claude-subscription"),
+        textDefault: new Emitter(agentModelRef("claude-subscription")),
+      });
+      look("projects/b", "projects/a", "projects/b");
+      pickModel(deps, "Codex");
+      await say("My table");
+      const first = vi.mocked(postAgentChat).mock.calls[0][0];
+      focusFlow();
+      expect(scopeName()).toBe("b");
+      expect(scopeNotice()?.hidden).toBe(false);
+      expect(scopeNotice()?.textContent).toContain("can’t access the active tab");
+      expect(input().disabled).toBe(false);
+      expect(postChatAllow).not.toHaveBeenCalled();
+      expect(newChatButton().getAttribute("aria-label")).toBe("New thread in a");
+      type("Now the Flow");
+      scopeNotice()?.querySelector("button")?.click();
+      expect(scopeName()).toBe("a");
+      expect(scopeNotice()?.hidden).toBe(true);
+      expect(transcript()).toEqual([]);
+      expect(document.activeElement).toBe(input());
+      expect(input().value).toBe("Now the Flow");
+      press({});
+      if (target === "project") {
+        await vi.waitFor(() => expect(postChat).toHaveBeenCalledOnce());
+        const [, second, pick] = vi.mocked(postChat).mock.calls[0];
+        expect(second).toMatchObject({ scope: "projects/a", message: "Now the Flow" });
+        expect(pick?.model).toBe("local/text");
+        expect(second.chat).not.toBe(first.chat);
+        expect(postAgentChat).toHaveBeenCalledOnce();
+      } else {
+        await vi.waitFor(() => expect(postAgentChat).toHaveBeenCalledTimes(2));
+        const second = vi.mocked(postAgentChat).mock.calls[1][0];
+        expect(second).toMatchObject({ scope: "projects/a", agent: "claude-subscription", message: "Now the Flow" });
+        expect(second.chat).not.toBe(first.chat);
+      }
+      expect(first.scope).toBe("projects/b");
+    },
+  );
 
   it("protects a draft from automatic scope changes and only shows a folder warning in the sandbox", () => {
     const reviews = createChatReviews(vi.fn());

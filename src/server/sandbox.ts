@@ -11,10 +11,11 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import { findSpaceId, loadGlobalConfig } from "../config/loadConfig.ts";
 import {
-  CLAUDE_FLOW_NODE_ONLY,
-  CLAUDE_FLOW_UNSUPPORTED_SETTINGS,
-  claudeFlowModel,
-  isAgentModelId,
+  AGENT_FLOW_NODE_ONLY,
+  AGENT_FLOW_UNSUPPORTED_SETTINGS,
+  type FlowAgent,
+  flowAgentOf,
+  isAgentModelRef,
 } from "../protocol/agentSetup.ts";
 import {
   type AddRowResponse,
@@ -82,7 +83,7 @@ import type { ClassQuery, ClassQueryResult } from "../protocol/loadClassNode.ts"
 import { addTextToNote } from "../protocol/markdownTitle.ts";
 import { documentsNamedIn, type NamedDocument } from "../protocol/matchDocumentsNode.ts";
 import { isPrivateMetadata } from "../protocol/metadata.ts";
-import { textCallOf } from "../protocol/modelProvider.ts";
+import { defaultTextModel, noTextModelError, textCallOf } from "../protocol/modelProvider.ts";
 import type { MentionKind } from "../protocol/referenceMentions.ts";
 import { formatRootPath, isDeclaredAddress, isHiddenPath, resolveDeclaredPath } from "../protocol/relativeReference.ts";
 import {
@@ -212,9 +213,9 @@ export interface SandboxDocument {
 // 502 is a provider that failed the call, as opposed to a request pragma
 // refused.
 export class SandboxRequestError extends Error {
-  readonly status: 400 | 403 | 404 | 502;
+  readonly status: 400 | 403 | 404 | 409 | 502;
 
-  constructor(status: 400 | 403 | 404 | 502, message: string) {
+  constructor(status: 400 | 403 | 404 | 409 | 502, message: string) {
     super(message);
     this.status = status;
   }
@@ -1133,7 +1134,7 @@ function logText(
     media,
     flow: doc.path,
     ...traceOf(body),
-    model: result?.model ?? textCallOf(body.model || undefined, body.effort).model ?? "",
+    model: result?.model ?? body.model ?? "",
     ...(result?.effort ? { effort: result.effort } : {}),
     prompt: substituteVariables(body.instruction, body.values ?? {}),
     ...(body.values ? { values: body.values } : {}),
@@ -1150,29 +1151,44 @@ function logText(
   });
 }
 
+function requireDefault(expected: string, actual: string | undefined) {
+  if (expected !== (actual ?? ""))
+    throw new SandboxRequestError(409, "The default text model changed. Check the model and run the Flow again.");
+}
+
 // What every text generation checks before its call, and the files its
 // context pin sends with it, looked further among when it can.
-async function performTextGeneration<T extends TextResponse>(
+async function performTextGeneration<B extends GenerateRequestBody, T extends TextResponse>(
   spaceRoot: string,
   doc: SandboxDocument,
-  body: GenerateRequestBody,
+  body: B,
   media: "text" | "options" | "objects",
-  run: (files?: ContextFile[], look?: ContextLook) => Promise<T>,
+  run: (request: B, files?: ContextFile[], look?: ContextLook) => Promise<T>,
 ): Promise<T> {
   await requireGenerate(spaceRoot, doc);
   requireEffort(body.effort);
   requireImages(body.images);
-  const agentModel = claudeFlowModel(body.model ?? "");
-  if (agentModel !== undefined) {
-    if (media !== "text") throw new SandboxRequestError(400, CLAUDE_FLOW_NODE_ONLY);
-    if (!isAgentModelId(agentModel)) throw new SandboxRequestError(400, "Choose a Claude Code model.");
+  if (body.model !== undefined && typeof body.model !== "string")
+    throw new SandboxRequestError(400, "Choose a text model.");
+  // Pin the choice before checking its grants. A settings change while
+  // preparing context must never redirect the call to another provider.
+  const call = textCallOf(body.model || undefined, body.effort);
+  if (body.expectedDefault !== undefined) {
+    if (body.model) throw new SandboxRequestError(400, "Choose a model or use the default.");
+    requireDefault(body.expectedDefault, call.model);
+  }
+  body = { ...body, ...call };
+  if (isAgentModelRef(body.model)) {
+    const choice = flowAgentOf(body.model);
+    if (!choice) throw new SandboxRequestError(400, "Choose a supported text model for this Flow.");
+    if (media !== "text") throw new SandboxRequestError(400, AGENT_FLOW_NODE_ONLY);
     if (body.context !== undefined || body.effort !== undefined)
-      throw new SandboxRequestError(400, CLAUDE_FLOW_UNSUPPORTED_SETTINGS);
+      throw new SandboxRequestError(400, AGENT_FLOW_UNSUPPORTED_SETTINGS);
     if (typeof body.instruction !== "string" || !body.instruction.trim())
-      throw new SandboxRequestError(400, "Enter a prompt for Claude Code.");
-    if (!declaresCapability(doc, "useClaudeCode"))
-      throw new SandboxRequestError(400, `${doc.label} doesn't declare the useClaudeCode capability`);
-    await requireGranted(spaceRoot, doc, "useClaudeCode");
+      throw new SandboxRequestError(400, `Enter a prompt for ${choice.name}.`);
+    if (!declaresCapability(doc, choice.grant))
+      throw new SandboxRequestError(400, `${doc.label} doesn't declare the ${choice.grant} capability`);
+    await requireGranted(spaceRoot, doc, choice.grant);
   }
   const preparing = performance.now();
   const context = await requestContext(spaceRoot, doc, body);
@@ -1182,9 +1198,11 @@ async function performTextGeneration<T extends TextResponse>(
   };
   let result: T;
   try {
+    if (!body.model) throw noTextModelError();
+    if (context && body.expectedDefault !== undefined) requireDefault(body.expectedDefault, defaultTextModel());
     result = context
-      ? { ...(await generateLooking(context, (look) => run(context.files, look))), context: contextSent(context) }
-      : await run();
+      ? { ...(await generateLooking(context, (look) => run(body, context.files, look))), context: contextSent(context) }
+      : await run(body);
   } catch (error) {
     await logText(spaceRoot, doc, body, media, timing, { error });
     throw error;
@@ -1193,7 +1211,7 @@ async function performTextGeneration<T extends TextResponse>(
   return result;
 }
 
-export type ClaudeFlowCompletion = (request: {
+export type AgentFlowCompletion = (request: {
   model: string;
   prompt: string;
   images?: readonly AgentImage[];
@@ -1203,7 +1221,7 @@ export type ClaudeFlowCompletion = (request: {
 
 // Derive labels from the Flow's numbered pins in pin order. A request's
 // arbitrary keys must never become text blocks in the agent prompt.
-async function claudeFlowImages(
+async function agentFlowImages(
   images: GenerateRequestBody["images"],
   signal: AbortSignal,
 ): Promise<Record<string, AgentImage>> {
@@ -1236,19 +1254,23 @@ export async function performSandboxGenerate(
   doc: SandboxDocument,
   body: GenerateRequestBody,
   signal?: AbortSignal,
-  complete?: ClaudeFlowCompletion,
+  completionFor?: (agent: FlowAgent) => AgentFlowCompletion | undefined,
 ): Promise<GenerateResponse> {
-  return performTextGeneration(spaceRoot, doc, body, "text", async (files, look) => {
-    const model = claudeFlowModel(body.model ?? "");
-    if (model === undefined) return runGenerate(body, signal, files, look);
-    if (!complete || !signal || !body.model)
-      throw new SandboxRequestError(400, "Connect Claude Code in AI Models and run this Flow in the local editor.");
-    const images = await claudeFlowImages(body.images, signal);
+  return performTextGeneration(spaceRoot, doc, body, "text", async (request, files, look) => {
+    const choice = flowAgentOf(request.model);
+    if (!choice) return runGenerate(request, signal, files, look);
+    const complete = completionFor?.(choice.agent);
+    if (!complete || !signal || !request.model)
+      throw new SandboxRequestError(
+        400,
+        `Connect ${choice.name} in AI Models and run this Flow in the local editor, or choose a built-in model.`,
+      );
+    const images = await agentFlowImages(request.images, signal);
     signal.throwIfAborted();
-    const envelope = { instruction: body.instruction, values: body.values ?? {}, images };
-    return dispatchAgentText(envelope, body.model, (prompt) =>
+    const envelope = { instruction: request.instruction, values: request.values ?? {}, images };
+    return dispatchAgentText(envelope, request.model, (prompt) =>
       complete({
-        model,
+        model: choice.model,
         prompt,
         ...(Object.keys(images).length && { images: Object.values(images) }),
         signal,
@@ -1259,7 +1281,8 @@ export async function performSandboxGenerate(
           if (live.subject.contentHash !== doc.subject.contentHash)
             throw new SandboxRequestError(403, "The Flow changed. Run it again.");
           await requireGenerate(spaceRoot, live);
-          await requireGranted(spaceRoot, live, "useClaudeCode");
+          await requireGranted(spaceRoot, live, choice.grant);
+          if (request.expectedDefault !== undefined) requireDefault(request.expectedDefault, defaultTextModel());
         },
       }),
     );
@@ -1272,8 +1295,8 @@ export async function performSandboxGenerateOptions(
   body: GenerateOptionsRequestBody,
   signal?: AbortSignal,
 ): Promise<GenerateOptionsResponse> {
-  return performTextGeneration(spaceRoot, doc, body, "options", (files, look) =>
-    runGenerateOptions(body, signal, files, look),
+  return performTextGeneration(spaceRoot, doc, body, "options", (request, files, look) =>
+    runGenerateOptions(request, signal, files, look),
   );
 }
 
@@ -1289,8 +1312,8 @@ export async function performSandboxGenerateObjects(
   if (count !== undefined && !(Number.isInteger(count) && count >= 1)) {
     throw new SandboxRequestError(400, "numObjects must be a whole number from 1");
   }
-  return performTextGeneration(spaceRoot, doc, body, "objects", (files, look) =>
-    runGenerateObjects(body, signal, files, look),
+  return performTextGeneration(spaceRoot, doc, body, "objects", (request, files, look) =>
+    runGenerateObjects(request, signal, files, look),
   );
 }
 

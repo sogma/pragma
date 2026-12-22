@@ -19,6 +19,7 @@ import { type CapabilityBrokerDeps, createCapabilityBroker } from "../services/c
 export interface ToolkitRunnerDeps extends CapabilityBrokerDeps {
   // The Flow's graph, read fresh at each click.
   loadFile(path: string): Promise<FileResponse>;
+  modelLists: ToolkitActionDeps["modelLists"];
   modelConsole: ToolkitActionDeps["modelConsole"];
   notices: ToolkitActionDeps["notices"];
 }

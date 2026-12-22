@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
+import { agentModelRef } from "../../../src/protocol/agentSetup.ts";
 import type { FlowGraph, FlowNodeInstance } from "../../../src/protocol/types.ts";
 import {
   cancelJob,
@@ -811,6 +812,54 @@ describe("canvasRun permissions", () => {
     );
     replies[0]("a kite, flying");
     await running;
+  });
+
+  it("waits for the default and asks for only that agent before the run", async () => {
+    const { canvasRun, deps } = setUp(promptToText("a kite"));
+    const model = agentModelRef("codex", "vendor/model");
+    const ready = Promise.withResolvers<boolean>();
+    deps.modelLists.ready = () => ready.promise;
+    deps.modelLists.defaultOf = () => model;
+    vi.mocked(sandboxGenerate).mockReset().mockResolvedValue({ reply: "ok", model });
+    const running = canvasRun.run();
+    await vi.waitFor(() => expect(deps.saveNow).toHaveBeenCalled());
+    expect(deps.ensureCapabilities).not.toHaveBeenCalled();
+    ready.resolve(true);
+    await running;
+    expect(deps.ensureCapabilities).toHaveBeenCalledWith([{ type: "generateText" }, { type: "useCodex" }]);
+    expect(vi.mocked(sandboxGenerate).mock.calls[0][2].model).toBeUndefined();
+    expect(vi.mocked(sandboxGenerate).mock.calls[0][2].expectedDefault).toBe(model);
+  });
+
+  it("stops a blank choice on a failed listing but an explicit direct model needs no default", async () => {
+    const graph = promptToText("a kite");
+    const { canvasRun, deps } = setUp(graph);
+    const ready = vi.fn(async () => false);
+    deps.modelLists.ready = ready;
+    vi.mocked(sandboxGenerate).mockReset().mockResolvedValue({ reply: "ok", model: "api/m" });
+    await canvasRun.run();
+    expect(sandboxGenerate).not.toHaveBeenCalled();
+    graph.nodes[1].config.model = "api/m";
+    await canvasRun.run();
+    expect(ready).toHaveBeenCalledOnce();
+    expect(vi.mocked(sandboxGenerate).mock.calls[0][2].model).toBe("api/m");
+  });
+
+  it("asks only for the agent named by a wire even when both the node and the default name a different one", async () => {
+    const graph = promptToText("a kite");
+    const fallback = agentModelRef("codex");
+    const chosen = agentModelRef("claude-subscription", "opus");
+    graph.nodes[1].config.model = fallback;
+    graph.nodes.push(node("pick", "text", { text: chosen }));
+    graph.edges.push({ id: "model", source: "pick", sourcePort: "text", target: "generate-2", targetPort: "model" });
+    const { canvasRun, deps } = setUp(graph);
+    deps.modelLists.defaultOf = () => fallback;
+    vi.mocked(sandboxGenerate).mockReset().mockResolvedValue({ reply: "ok", model: chosen });
+    await canvasRun.run();
+    expect(deps.ensureCapabilities).toHaveBeenCalledWith([{ type: "generateText" }]);
+    expect(deps.ensureCapability).toHaveBeenCalledWith({ type: "useClaudeCode" });
+    expect(deps.ensureCapability).not.toHaveBeenCalledWith({ type: "useCodex" });
+    expect(vi.mocked(sandboxGenerate).mock.calls[0][2].model).toBe(chosen);
   });
 
   it("runs nothing when they're refused, and marks each node whose grant was refused", async () => {

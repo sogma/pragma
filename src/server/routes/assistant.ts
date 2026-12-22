@@ -1,13 +1,7 @@
 import type { Context, Hono } from "hono";
 import { z } from "zod";
-import {
-  findSpaceId,
-  loadGlobalConfig,
-  resolveProviders,
-  saveGlobalConfig,
-  suggestsNextPrompt,
-} from "../../config/loadConfig.ts";
-import { hasAgentModel, isAgentModelId } from "../../protocol/agentSetup.ts";
+import { loadGlobalConfig, saveGlobalConfig, suggestsNextPrompt } from "../../config/loadConfig.ts";
+import { isAgentModelId, isAgentModelRef } from "../../protocol/agentSetup.ts";
 import {
   besideParam,
   CHAT_MODES,
@@ -15,7 +9,6 @@ import {
   type ChatAllowResponse,
   type ChatAttachment,
   type ChatCloseRequestBody,
-  type ChatDefault,
   type ChatDeleteRequestBody,
   type ChatFileResponse,
   type ChatImageRequestBody,
@@ -108,7 +101,7 @@ import { WorkAreaError } from "../workArea/spaceFS.ts";
 import { address } from "../workArea/spaceSnapshot.ts";
 import { chatPicture } from "./chatPicture.ts";
 import { mountChatReviewRoutes } from "./chatReview.ts";
-import { AgentModelUnavailableError, type Incoming, type RouteContext } from "./shared.ts";
+import { AgentModelUnavailableError, acpHost, checkAgentRequest, type Incoming, type RouteContext } from "./shared.ts";
 
 // The range the user has selected, when the editor sent one.
 // Dropped rather than rejected when it doesn't parse: the selection is a
@@ -328,33 +321,7 @@ async function loggedTurn(
   return response;
 }
 
-function checkChatRequest(c: Context, action: string, local = true) {
-  const url = new URL(c.req.url);
-  const origin = c.req.header("origin");
-  const site = c.req.header("sec-fetch-site");
-  // For a proxied remote host the dispatcher checks the external origin.
-  if ((local && origin !== undefined && origin !== url.origin) || site === "cross-site" || site === "same-site")
-    return c.text("Cross-origin request blocked", 403);
-  if (c.req.header("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json")
-    return c.text(`${action} requires JSON.`, 415);
-  if (url.search) return c.text("Unexpected query parameters.", 400);
-}
-
-function acpHost({ claudeCode, codex }: RouteContext, agent: NonNullable<ChatRequestBody["agent"]>) {
-  const claudeAgent = claudeCode?.subscription ? "claude-subscription" : "claude-code";
-  return agent === "codex" ? codex : agent === claudeAgent ? claudeCode : undefined;
-}
-
 const stopRequest = z.strictObject({ chat: z.string().refine(isChatId), turn: z.uuidv4() });
-
-const chatDefault: z.ZodType<ChatDefault> = z.strictObject({
-  space: z.string().min(1),
-  choice: z.union([
-    z.null(),
-    z.strictObject({ model: z.string().min(1) }),
-    z.strictObject({ agent: z.string().refine(isChatAgent), agentModel: z.string().refine(isAgentModelId).optional() }),
-  ]),
-});
 
 const hintText = z.string().refine((s) => s.isWellFormed() && !s.includes("\0"));
 const editorHint = z
@@ -373,7 +340,7 @@ async function acpTurn(c: Context, body: ChatRequestBody, routes: RouteContext) 
   if (!isChatAgent(body.agent)) return c.text("Unknown agent.", 400);
   const { spaceRoot, editorSandbox } = routes;
   const label = body.agent === "codex" ? "Codex" : "Claude Code";
-  const rejected = checkChatRequest(c, `A ${label} turn`);
+  const rejected = checkAgentRequest(c, `A ${label} turn`);
   if (rejected) return rejected;
   const { chat, scope, message, mode, agentModel } = body;
   const editor = editorHint.safeParse(body.editor);
@@ -450,7 +417,7 @@ export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
       return chatPicture(c, spaceRoot, editorSandbox, agent, canvasPictures);
     });
     app.post("/api/chats/stop", async (c) => {
-      const rejected = checkChatRequest(c, "Stopping a turn");
+      const rejected = checkAgentRequest(c, "Stopping a turn");
       if (rejected) return rejected;
       const parsed = stopRequest.safeParse(await c.req.json().catch(() => undefined));
       if (!parsed.success) return c.text("Stop needs a thread and a turn ID.", 400);
@@ -481,6 +448,8 @@ export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
       // else the default and its effort. With neither, the turn is refused,
       // never guessed.
       const { model, effort } = textCallOf(body.model || undefined, body.effort);
+      if (isAgentModelRef(model))
+        return c.text("Choose a built-in model for this thread or start a new chat with the connected provider.", 400);
       if (body.mode !== undefined && !CHAT_MODES.includes(body.mode)) {
         return c.text(`Unknown copilot mode "${body.mode}".`, 400);
       }
@@ -694,36 +663,6 @@ export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
     const title = typeof body.title === "string" ? body.title.trim() : "";
     if (!isChatId(body.id) || !title) return c.text("A chat is renamed by id, to a title with words in it.", 400);
     return (await renameChat(spaceRoot, body.id, title, sandboxId)) ? c.body(null, 204) : c.text("No such chat", 404);
-  });
-
-  app.all("/api/models/chat-default", async (c) => {
-    if (c.req.method !== "POST") return c.body(null, 405);
-    const rejected = checkChatRequest(c, "Setting the default chat model", routes.ownMachine);
-    if (rejected) return rejected;
-    const parsed = chatDefault.safeParse(await c.req.json().catch(() => undefined));
-    if (!parsed.success) return c.json({ message: "Choose a chat model for this space." }, 400);
-    const { space, choice } = parsed.data;
-    const config = loadGlobalConfig();
-    const record = config.spaces?.[space];
-    if (!record || findSpaceId(config, spaceRoot) !== space)
-      return c.json({ message: "The space changed. Reopen Settings." }, 409);
-    if (choice && "agent" in choice) {
-      const host = acpHost(routes, choice.agent);
-      if (editorSandbox?.spaceId !== space || !host?.available(spaceRoot, editorSandbox))
-        return c.json({ message: "This provider is unavailable in this space." }, 403);
-      if (choice.agentModel && !hasAgentModel(host.modelList?.(), choice.agentModel))
-        return c.json({ message: "Choose an enabled model or refresh the provider’s models." }, 409);
-    } else if (choice) {
-      const listed = resolveProviders(config).some((p) =>
-        p.textModels.some((model) => `${p.id}/${model}` === choice.model),
-      );
-      if (!listed) return c.json({ message: "Choose an enabled text model." }, 400);
-    }
-    saveGlobalConfig({
-      ...config,
-      spaces: { ...config.spaces, [space]: { ...record, defaultChatModel: choice ?? undefined } },
-    });
-    return c.body(null, 204);
   });
 
   app.all("/api/chats/settings", async (c) => {

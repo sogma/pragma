@@ -116,7 +116,7 @@ describe("editor reads and saves with the default sandbox", () => {
     expect((await read(local(), plan)).content).toBe("second staged");
     expect((await read(remote(), plan)).content).toBe("second kept");
     served.switchTo(tempDir());
-    expect(await changes(local())).toEqual({ space: "steady" });
+    expect(await changes(local())).toEqual({ space: "steady", textDefault: null, textDefaultEffort: null });
     served.switchTo(root);
     expect(await changes(local())).toEqual(first);
   });
@@ -198,7 +198,8 @@ describe("editor reads and saves with the default sandbox", () => {
     expect(staged.sandbox).toBe("default");
     expect(await changes(kept, plan)).toEqual({
       space: "unchanged",
-      chatDefault: { space: set.spaceId, choice: null },
+      textDefault: null,
+      textDefaultEffort: null,
       files: { [plan]: original.revision },
     });
     expect(staged.files).toEqual({ [plan]: working.revision });

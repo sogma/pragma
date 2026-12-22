@@ -31,6 +31,17 @@ function fixture() {
 afterEach(() => vi.unstubAllEnvs());
 
 describe("native agent launch", () => {
+  it("prefers the installed Codex over the adapter's npm dependency", () => {
+    const { bin, find } = fixture();
+    const installed = join(bin, `codex${ext}`);
+    writeFileSync(installed, "", { mode: 0o755 });
+    const local = resolve(import.meta.dirname, "../../node_modules/.bin");
+    vi.stubEnv("PATH", [local, bin].join(delimiter));
+    const native = find("codex");
+    expect(native?.command.executable).toBe(installed);
+    expect(native?.command.env.PATH.split(delimiter).at(-1)).toBe(local);
+  });
+
   it.each(["claude", "codex"] as const)(
     "discovers %s passively and keeps secrets out of the CLI and adapter",
     (agent) => {

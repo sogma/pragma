@@ -3,6 +3,7 @@ import { createServer, type Server } from "node:http";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadGlobalConfig, saveGlobalConfig } from "../../src/config/loadConfig.ts";
+import { agentModelRef } from "../../src/protocol/agentSetup.ts";
 import { capabilityDigest } from "../../src/protocol/flowFile.ts";
 import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
 import { computeFlowCapabilities } from "../../src/protocol/flowNodes.ts";
@@ -77,6 +78,32 @@ beforeEach(() => {
 });
 
 describe("runFlowHeadless", () => {
+  it.each([
+    { agent: "codex", grant: "useCodex", follow: true },
+    { agent: "claude-subscription", grant: "useClaudeCode", follow: false },
+  ] as const)("refuses $agent even with both grants", async ({ agent, grant, follow }) => {
+    const model = agentModelRef(agent);
+    if (follow) saveGlobalConfig({ ...loadGlobalConfig(), defaultTextModel: model });
+    writeFileSync(
+      path.join(space, FLOW_PATH),
+      serializeFlowFile({
+        version: "1.0",
+        name: "Local only",
+        graph: {
+          nodes: [
+            { id: "prompt", type: "prompt", position: { x: 0, y: 0 }, config: { text: "hi" } },
+            { id: "gen", type: "generateText", position: { x: 200, y: 0 }, config: follow ? {} : { model } },
+          ],
+          edges: [{ id: "e1", source: "prompt", sourcePort: "prompt", target: "gen", targetPort: "prompt" }],
+        },
+      }),
+    );
+    await grantOnDisk("generateText");
+    await grantOnDisk(grant);
+    const outcome = await runFlowHeadless(space, FLOW_PATH);
+    expect(outcome.errors).toEqual([{ nodeId: "gen", message: expect.stringContaining("local editor") }]);
+  });
+
   // The policy: consult the space's existing grants, never prompt, never
   // auto-grant. A headless runner can only exercise what a human already
   // approved at the canvas — it can never widen what a flow may do.

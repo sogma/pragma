@@ -26,7 +26,7 @@ import type { BesideDocument } from "../services/documentBinding.ts";
 import type { AppMode } from "./appMode.ts";
 import { confirmRestDialog, createFlowContext } from "./browserEnvironment.ts";
 import type { FlowHistory } from "./flowHistory.ts";
-import { withCanvasLayers, withColumnsShown } from "./flowPermissions.ts";
+import { runTextModel, withCanvasLayers, withColumnsShown } from "./flowPermissions.ts";
 import type { FlowSaves } from "./flowSaves.ts";
 import type { NodeCards } from "./nodeCard.ts";
 import { createRunMemory } from "./runMemory.ts";
@@ -276,7 +276,6 @@ export function createCanvasRun(deps: CanvasRunDeps): CanvasRun {
     // The graph the save below writes, so an edit made while the run goes
     // never reaches it.
     const graph = structuredClone(deps.graph());
-    const memory = runMemory(flow.file.path);
     const bound = beside && bindDocument(beside.path, flow.file.path, beside.source, []);
     // A node's Generate runs it and what feeds it. In a For Each zone the
     // For Each is given the item the zone's last run ended with, so one item
@@ -290,7 +289,7 @@ export function createCanvasRun(deps: CanvasRunDeps): CanvasRun {
           ? { kind: "all" }
           : bound
             ? { kind: "button", buttonId: generating }
-            : { kind: "node", nodeId: generating, remembered: (forEach) => memory.outputs(forEach) },
+            : { kind: "node", nodeId: generating, remembered: (forEach) => runMemory(flow.file.path).outputs(forEach) },
       rowsTable: rowsTableOf(bound?.port),
     });
     if (!prepared) return;
@@ -372,11 +371,15 @@ export function createCanvasRun(deps: CanvasRunDeps): CanvasRun {
       }).catch(() => undefined);
 
       const reports = new Map<string, string[]>();
+      const selection = await runTextModel(prepared, deps.modelLists);
+      if (state.cancelled || deps.flow() !== flow) return;
+      const memory = runMemory(flow.file.path);
       // The image and video nodes that found their result on disk, not paid for it.
       const reused = new Set<string>();
       const name = flow.file.name || flow.file.path;
       const context = createFlowContext({
         flowPath: flow.file.path,
+        defaultTextModel: selection.defaultTextModel,
         run: logged,
         pickedImages: new Map(deps.pickedImages),
         ensureCapability: deps.ensureCapability,
@@ -508,7 +511,7 @@ export function createCanvasRun(deps: CanvasRunDeps): CanvasRun {
         });
       // Asked for together, before any node starts: a refusal leaves nothing
       // spent or written, where a prompt partway through leaves half a run.
-      const needs = await withCanvasLayers(prepared.needs, flow.file.path, prepared.graph, context.pickedImages);
+      const needs = await withCanvasLayers(selection.needs, flow.file.path, prepared.graph, context.pickedImages);
       if (state.cancelled || deps.flow() !== flow) return;
       const described = await withColumnsShown(
         needs.map((need) => need.capability),

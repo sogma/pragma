@@ -19,6 +19,7 @@ import { parseFlowFile } from "../protocol/flowFile.ts";
 import { applyRunInputs, flowRunOutputs } from "../protocol/flowInputs.ts";
 import { resolveFlowCapability } from "../protocol/flowNodes.ts";
 import { type RunResult, runFailures, runFlow } from "../protocol/flowRuntime.ts";
+import { defaultTextModel } from "../protocol/modelProvider.ts";
 import { type FlowGraph, flowCapabilityKey } from "../protocol/types.ts";
 import { recordActivity } from "./activityLog.ts";
 import { contentFiles } from "./contentFiles.ts";
@@ -165,6 +166,8 @@ export async function runFlowHeadless(
   const spaceId = spaceIdOf(spaceRoot);
   const context: NodeExecutionContext = {
     flowPath: relativePath,
+    headless: true,
+    defaultTextModel: defaultTextModel() ?? "",
     checkDependencies: (checks) => checkFlowDependencies(spaceRoot, doc, checks, stop.signal, graph),
     sandbox: {
       read: (_kind, _path, targetPath) => performSandboxRead(spaceRoot, doc, targetPath, run),

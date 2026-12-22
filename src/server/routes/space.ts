@@ -486,10 +486,10 @@ export function mountSpaceRoutes(
     const view = editorSelection(c);
     const version = changes.version(spaceRoot);
     const config = loadGlobalConfig();
-    const space = findSpaceId(config, spaceRoot);
     const response: SpaceChangesResponse = {
       space: view?.stamp(version) ?? version,
-      chatDefault: space ? { space, choice: config.spaces?.[space]?.defaultChatModel ?? null } : undefined,
+      textDefault: config.defaultTextModel ?? null,
+      textDefaultEffort: isEffortLevel(config.defaultTextEffort) ? config.defaultTextEffort : null,
       ...(agentSetup && { agentSetup: true }),
       sandbox: view?.sandbox,
       reviews: view?.reviews(),
@@ -506,17 +506,19 @@ export function mountSpaceRoutes(
     if (editorSandbox && claudeCode?.available(spaceRoot, editorSandbox)) {
       if (claudeCode.subscription) {
         response.claudeSubscription = true;
-        if (claudeCode.completeText) response.claudeFlow = true;
+        if (claudeCode.completeText) response.flowAgents = ["claude-subscription"];
         const models = claudeCode.modelList?.();
         if (models) response.agentModels = { "claude-subscription": models };
       } else response.claudeCode = true;
     }
     if (editorSandbox && codex?.available(spaceRoot, editorSandbox)) {
       response.codex = true;
+      if (codex.completeText) response.flowAgents = [...(response.flowAgents ?? []), "codex"];
       const models = codex.modelList?.();
       if (models) response.agentModels = { ...response.agentModels, codex: models };
     }
     const includeAcp = !!(response.claudeCode || response.claudeSubscription || response.codex);
+    if (includeAcp) response.agentSpace = editorSandbox?.spaceId;
     const turns = chatTurns(spaceRoot, editorSandbox, includeAcp);
     if (includeAcp || turns.length) response.turns = turns;
     return c.json(response);

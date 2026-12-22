@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { claudeFlowRef } from "../../src/protocol/agentSetup.ts";
+import { agentModelRef } from "../../src/protocol/agentSetup.ts";
 import type { GenerateOptionsRequestBody, GenerateRequestBody } from "../../src/protocol/api.ts";
 import { NODE_EXECUTORS, type NodeExecutionContext, type PortValue } from "../../src/protocol/flowExecutors.ts";
 import {
@@ -742,11 +742,61 @@ describe("wired path access", () => {
   });
 });
 
-describe("Claude Code in Generate Text", () => {
-  const model = claudeFlowRef("opus");
+describe("agents in Generate Text", () => {
+  const model = agentModelRef("claude-subscription", "opus");
   const prompt: PortValue = { type: "prompt", text: "One line", images: [] };
   const path = "tools/claude.flow.html";
   const both = [{ type: "generateText" }, { type: "useClaudeCode" }];
+
+  it("keeps grants revocable for a blank model and limits fixed choices to their own provider", () => {
+    const gen = node("generateText");
+    const graph = { nodes: [gen], edges: [] };
+    const grants = ["useClaudeCode", "useCodex"];
+    expect(flowPermissionRows(graph, [], path)).toEqual([{ type: "generateText" }]);
+    expect(flowPermissionRows(graph, grants, path)).toEqual([...both, { type: "useCodex" }]);
+    gen.config.model = agentModelRef("codex");
+    expect(flowPermissionRows(graph, grants, path)).toEqual([{ type: "generateText" }, { type: "useCodex" }]);
+    gen.config.model = "api/text";
+    expect(flowPermissionRows(graph, grants, path)).toEqual([{ type: "generateText" }]);
+    expect(wiredPathAccess(graph).has("textModel")).toBe(false);
+  });
+
+  it("resolves a blank wire to Codex and honors a direct model overriding an agent default", async () => {
+    const defaultTextModel = agentModelRef("codex", "account/model");
+    const ensureCapability = vi.fn(async () => true);
+    const ctx = context({ defaultTextModel, ensureCapability });
+    const gen = node("generateText", { model });
+    const generate = vi.fn(async (_kind: string, _path: string, body: GenerateRequestBody) => ({
+      reply: "ok",
+      model: body.model ?? "",
+    }));
+    ctx.sandbox.generate = generate;
+    await NODE_EXECUTORS.generateText(gen, { prompt, model: text("") }, ctx);
+    expect(asked(ensureCapability)).toEqual([{ type: "generateText" }, { type: "useCodex" }]);
+    expect(generate.mock.calls[0][2].model).toBeUndefined();
+    expect(generate.mock.calls[0][2].expectedDefault).toBe(defaultTextModel);
+    ensureCapability.mockClear();
+    await NODE_EXECUTORS.generateText(gen, { prompt, model: text("api/text") }, ctx);
+    expect(asked(ensureCapability)).toEqual([{ type: "generateText" }]);
+    expect(generate.mock.calls[1][2].model).toBe("api/text");
+    expect(generate.mock.calls[1][2].expectedDefault).toBeUndefined();
+  });
+
+  it("rejects unsupported settings and structured calls when the default is Codex", async () => {
+    const ctx = context({ defaultTextModel: agentModelRef("codex"), ensureContext: vi.fn() });
+    for (const type of ["generateObjects", "generateOptions"] as const) {
+      await expect(NODE_EXECUTORS[type](node(type), { prompt }, ctx)).rejects.toThrow("only in Generate Text");
+    }
+    await expect(
+      NODE_EXECUTORS.generateText(node("generateText", { effort: "high" }), { prompt }, ctx),
+    ).rejects.toThrow("context or effort");
+    await expect(
+      NODE_EXECUTORS.generateText(node("generateText"), { prompt, context: text("secret.md") }, ctx),
+    ).rejects.toThrow("context or effort");
+    expect(ctx.ensureContext).not.toHaveBeenCalled();
+    expect(ctx.ensureCapability).not.toHaveBeenCalled();
+    expect(ctx.sandbox.generate).not.toHaveBeenCalled();
+  });
 
   it("asks for the stored choice upfront and a wired choice only at runtime, keeping granted rows revocable", () => {
     const gen = node("generateText", { model });
@@ -762,7 +812,7 @@ describe("Claude Code in Generate Text", () => {
   it("requires both grants for a wired agent and stops before generation on denial", async () => {
     const ensureCapability = vi.fn(async (cap: FlowCapabilityDeclaration) => cap.type === "generateText");
     const ctx = context({ ensureCapability });
-    const inputs = { prompt, model: text(claudeFlowRef()) };
+    const inputs = { prompt, model: text(agentModelRef("claude-subscription")) };
     await expect(NODE_EXECUTORS.generateText(node("generateText"), inputs, ctx)).rejects.toThrow(
       "Permission denied to use Claude Code",
     );
@@ -876,9 +926,9 @@ describe("a path wired into a generation's context", () => {
   const sent = { path: scene, files: ["/projects/forbidden/story/README.md"], searches: [], messages: [] };
 
   it("lets a graph ask for a context only while a wire reaches the pin", () => {
-    expect([...wiredPathAccess(generations())]).toEqual([]);
-    expect([...wiredPathAccess(generations(contextEdge))]).toEqual(["context"]);
-    expect([...wiredPathAccess(generations({ ...contextEdge, target: "options" }))]).toEqual(["context"]);
+    expect([...wiredPathAccess(generations())]).toEqual(["textModel"]);
+    expect([...wiredPathAccess(generations(contextEdge))]).toEqual(["context", "textModel"]);
+    expect([...wiredPathAccess(generations({ ...contextEdge, target: "options" }))]).toEqual(["textModel", "context"]);
   });
 
   it("asks for a scope's folder, the space's or a library's, by its address in its one spelling", () => {

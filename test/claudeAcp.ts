@@ -8,7 +8,7 @@ import { nativeAgent } from "../src/cli/nativeAgent.ts";
 import { globalConfigDir, loadGlobalConfig, rememberSpace, saveGlobalConfig } from "../src/config/loadConfig.ts";
 import type { ChatTurnProgress, SpaceChangesResponse } from "../src/protocol/api.ts";
 import { createSpaceApiRoutes } from "../src/server/routes.ts";
-import { completeClaudeText } from "../src/server/workArea/acpAdapter.ts";
+import { completeAgentText } from "../src/server/workArea/acpAdapter.ts";
 import { runAcpTurn } from "../src/server/workArea/acpTurn.ts";
 import { agentSnapshots } from "../src/server/workArea/agentImages.ts";
 import { createEditorSandbox } from "../src/server/workArea/editorSandbox.ts";
@@ -52,7 +52,8 @@ async function generation(root: string, profile: string, account: Awaited<Return
     join(profile, "CLAUDE.md"),
   ])
     writeFileSync(path, marker);
-  const reply = await completeClaudeText(
+  const reply = await completeAgentText(
+    "claude-subscription",
     { ...launch, account: { id: "fixture", matches: async () => true }, model: "default" },
     `Return the following text verbatim. @local.txt @${outside}`,
     AbortSignal.timeout(30_000),

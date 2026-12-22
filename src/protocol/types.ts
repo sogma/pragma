@@ -1411,8 +1411,8 @@ export interface FlowGenerateTextCapability {
 
 /** Starting a local program with a subscription requires a separate grant
  * even when the Flow already has permission to generate text. */
-export interface FlowUseClaudeCodeCapability {
-  type: "useClaudeCode";
+export interface FlowUseAgentCapability {
+  type: "useClaudeCode" | "useCodex";
 }
 
 /** Declares intent to write one specific space-relative document — derived
@@ -1520,7 +1520,7 @@ export interface ColumnShown {
 export type FlowCapabilityDeclaration =
   | FlowReadFileCapability
   | FlowGenerateTextCapability
-  | FlowUseClaudeCodeCapability
+  | FlowUseAgentCapability
   | FlowWriteDocumentCapability
   | FlowReadCurrentDocumentCapability
   | FlowSendContextCapability

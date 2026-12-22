@@ -1,13 +1,15 @@
 // The agent and its model belong to the thread. Leave the scope's
 // built-in model and effort intact when switching away.
 
-import { type ChatMode, type ChatModelChoice, effortFor } from "../../src/protocol/api.ts";
+import { agentModelOf, agentModelRef } from "../../src/protocol/agentSetup.ts";
+import { type ChatMode, effortFor } from "../../src/protocol/api.ts";
 import type { ChatRequestBody } from "../core/apiClient.ts";
-import type { ChatAgent } from "../core/chatAgents.ts";
+import { agentName, type ChatAgent } from "../core/chatAgents.ts";
 import { type AgentSelection, agentChoices, agentConnections, renderAgent } from "../lib/agentModelPicker.ts";
 import { must } from "../lib/dom.ts";
 import { effortSlider } from "../lib/effort.ts";
 import {
+  connectionDefaultLabel,
   createModelPickerButton,
   type ModelKind,
   type ModelList,
@@ -21,6 +23,7 @@ import {
 import { wirePickerKeys } from "../lib/picker.ts";
 import type { ImageModelPick } from "../services/chatImageCards.ts";
 import { createScopeChatModels } from "../services/chatModels.ts";
+import { contextChatModel } from "../services/contextPicks.ts";
 import type { ContextMenuService } from "../services/menus.ts";
 import type { ModelLists } from "../services/modelLists.ts";
 import type { Setting } from "../services/settings.ts";
@@ -43,20 +46,23 @@ export interface ModelPickerDeps {
   settings: ComposerSettings;
   contextMenu: ContextMenuService;
   modelLists: ModelLists;
-  spaceChanges: Pick<SpaceChanges, "chatAgents" | "agentModels" | "chatDefault">;
+  spaceChanges: Pick<SpaceChanges, "chatAgents" | "agentModels" | "agentSpace">;
 }
 
 interface ThreadModels extends AgentSelection {
   model?: string;
+  initial?: string;
   sandbox?(): boolean;
   // Only commit a provider pick once the thread can use it.
-  choose(agent: ChatAgent | undefined, commit?: () => void, agentModel?: string): void;
+  choose(agent: ChatAgent | undefined, commit?: () => void, agentModel?: string, followDefault?: () => boolean): void;
 }
 
 /** What a chat turn names: chat's model, blank to run on the default, the
  * effort that model runs at, and what the copilot may change. */
 export interface ChatPick {
   mode(): ChatMode;
+  defaultFor(scope: string): string | undefined;
+  onDefaultChange(listener: () => void): void;
   needsPick(): boolean;
   request(): Pick<ChatRequestBody, "model" | "effort" | "mode">;
   /** Names the model and effort `scope`'s chat runs on from now on. */
@@ -89,7 +95,6 @@ const DEFAULTS: Record<ModelKind, { button: string; role: string; empty: string 
   },
 };
 const KINDS: ModelKind[] = ["text", "image", "video"];
-const CHAT_DEFAULT_ROLE = "Default chat model";
 
 // Each mode as its chip and its menu row name it. The descriptions say what
 // connected (MCP) tools do too: Suggesting doesn't hold those back, and the
@@ -111,14 +116,13 @@ const CHAT_MODE_TEXT: Record<ChatMode, { label: string; description: string }> =
 
 export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
   const { settings, modelLists } = deps;
-  const { chatAgents, agentModels, chatDefault } = deps.spaceChanges;
+  const { chatAgents, agentModels, agentSpace } = deps.spaceChanges;
   const scoped = createScopeChatModels();
   const chatModelButton = must<HTMLButtonElement>("#chat-model-button", deps.chatComposer);
   wirePickerKeys(chatModelButton);
   let thread: ThreadModels | undefined;
   const chatModeButton = must<HTMLButtonElement>("#chat-mode-button", deps.chatComposer);
   const chatInput = must<HTMLElement>("#chat-input", deps.chatComposer);
-  const chatDefaultButton = must<HTMLButtonElement>("#setting-default-chat-model", deps.settingsModels);
   const defaultButtons: Record<ModelKind, HTMLButtonElement> = {
     text: must<HTMLButtonElement>(DEFAULTS.text.button, deps.settingsModels),
     image: must<HTMLButtonElement>(DEFAULTS.image.button, deps.settingsModels),
@@ -127,10 +131,20 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
   const defaultsError = must<HTMLElement>("#setting-default-models-error", deps.settingsModels);
   const listOf = (kind: ModelKind): ModelList => modelLists.get(kind) ?? { models: [], providers: [] };
   const levelsOf = (ref: string) => modelLists.get("text")?.models.find((model) => model.id === ref)?.effortLevels;
-  // Blank follows the text default. An explicit thread choice must survive
-  // a late response with the scope's own model.
-  const chatModel = () => thread?.model ?? scoped.model.get();
-  const chatLevels = () => levelsOf(chatModel() || modelLists.defaultOf("text"));
+  let defaultChanged: (() => void) | undefined;
+  let textLoaded = false;
+  // An in-progress draft stays on the provider the user saw while typing.
+  // Once a different default lands, send the displayed reference explicitly.
+  const chatModel = () => {
+    if (thread?.model !== undefined) return thread.model;
+    if (thread?.initial && !thread.agent && thread.initial !== modelLists.defaultOf("text")) return thread.initial;
+    return scoped.model.get();
+  };
+  const directDefault = () => {
+    const ref = thread?.initial ?? modelLists.defaultOf("text");
+    return agentModelOf(ref) || scoped.state.get() !== "ready" ? "" : ref;
+  };
+  const chatLevels = () => levelsOf(chatModel() || directDefault());
   const chatEffortLevel = () => effortFor(scoped.effort.get(), chatLevels());
 
   // Every image card's picker names the one pick, so each is redrawn as it
@@ -187,11 +201,24 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
 
   function renderChatModel(): void {
     if (thread?.agent) {
-      renderAgent(chatModelButton, "Chat model", thread, thread.agent);
+      renderAgent(chatModelButton, "Chat model", thread, thread.agent, !!thread.initial);
       return;
     }
     const stored = chatModel();
-    renderModelPicker(chatModelButton, stored || modelLists.defaultOf("text"), modelLists.get("text"), {
+    if (
+      !stored &&
+      !directDefault() &&
+      (agentModelOf(modelLists.defaultOf("text")) || scoped.state.get() === "failed")
+    ) {
+      renderModelLabel(chatModelButton, {
+        role: "Chat model",
+        name: "Choose model",
+        tooltip: "Choose a compatible model for this conversation.",
+        unlisted: true,
+      });
+      return;
+    }
+    renderModelPicker(chatModelButton, stored || directDefault(), modelLists.get("text"), {
       role: "Chat model",
       none: thread?.available.length || listOf("text").models.length ? "Choose model" : "No model",
       follows: stored ? undefined : "text",
@@ -199,46 +226,24 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
     });
   }
 
-  function spaceSelection(choice: ChatModelChoice | null): AgentSelection {
+  function textSelection(): AgentSelection {
     return {
-      ...(choice && "agent" in choice && choice),
+      ...agentModelOf(modelLists.defaultOf("text")),
       available: chatAgents.get(),
       agentModels: agentModels.get(),
     };
   }
 
-  function renderChatDefault() {
-    const saved = chatDefault.get();
-    chatDefaultButton.disabled = !saved;
-    if (!saved) {
-      renderModelLabel(chatDefaultButton, {
-        role: CHAT_DEFAULT_ROLE,
-        name: saved === undefined ? "Loading…" : "Unavailable",
-      });
-      return;
-    }
-    const { choice } = saved;
-    if (!choice) {
-      const fallback = modelLists.defaultOf("text");
-      renderModelLabel(chatDefaultButton, {
-        role: CHAT_DEFAULT_ROLE,
-        name: DEFAULTS.text.role,
-        tooltip: fallback ? providerAndModelOf(fallback, modelLists.get("text")) : undefined,
-      });
-    } else if ("agent" in choice) {
-      renderAgent(chatDefaultButton, CHAT_DEFAULT_ROLE, spaceSelection(choice), choice.agent);
-    } else {
-      renderModelPicker(chatDefaultButton, choice.model, modelLists.get("text"), {
-        role: CHAT_DEFAULT_ROLE,
-        none: NONE_LABEL,
-      });
-    }
-  }
-
   function renderPickers(): void {
     renderChatModel();
-    renderChatDefault();
     for (const kind of KINDS) {
+      if (kind === "text") {
+        const selection = textSelection();
+        if (selection.agent) {
+          renderAgent(defaultButtons.text, DEFAULTS.text.role, selection, selection.agent);
+          continue;
+        }
+      }
       renderModelPicker(defaultButtons[kind], modelLists.defaultOf(kind), modelLists.get(kind), {
         role: DEFAULTS[kind].role,
         none: NONE_LABEL,
@@ -271,24 +276,36 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
     const levels = current?.agent ? undefined : chatLevels();
     const list = listOf("text");
     const fallback = modelLists.defaultOf("text");
-    const label = chatDefault.get()?.choice ? DEFAULTS.text.role : undefined;
+    const target = agentModelOf(fallback);
+    const agent = target?.agent;
+    const currentDefault = agent && current && { ...current, ...target, agentModel: target.agentModel };
+    const choice = agent && currentDefault && agentChoices(currentDefault, agent);
+    const defaultRow = agent
+      ? choice && !choice.unavailable && current?.initial !== fallback
+        ? { fallback: agentName(agent), label: connectionDefaultLabel(choice.name ?? agentName(agent)) }
+        : undefined
+      : fallback || chatModel()
+        ? { fallback }
+        : undefined;
     const menu = {
       connections:
         current &&
         agentConnections(current, (agent, model) =>
           model === undefined ? current.choose(agent) : current.choose(agent, undefined, model),
         ),
-      stored: current?.agent ? undefined : chatModel(),
+      stored: current?.agent || (!chatModel() && agent) ? undefined : chatModel(),
       disableUnlisted: !!current?.model,
       pick: (ref: string) => {
         const commit = () => {
           scoped.model.set(ref);
           chatInput.focus();
         };
-        if (current) current.choose(undefined, commit);
+        if (!ref && current) {
+          current.choose(agent, commit, target?.agentModel, () => modelLists.defaultOf("text") === fallback);
+        } else if (current) current.choose(undefined, commit);
         else commit();
       },
-      defaultRow: fallback || chatModel() ? { fallback, label } : undefined,
+      defaultRow,
       settingsRow: manage,
       slider: levels?.length ? effortSlider(levels, scoped.effort.get(), (pick) => scoped.effort.set(pick)) : undefined,
     };
@@ -304,37 +321,13 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
       defaultsError.hidden = false;
     }
   }
-  wirePickerKeys(chatDefaultButton);
-  chatDefaultButton.addEventListener("click", () => {
-    const saved = chatDefault.get();
-    if (!saved) return;
-    const { choice } = saved;
-    const list = listOf("text");
-    const save = (next: ChatModelChoice | null) => {
-      if (chatDefault.get()?.space === saved.space) void saveDefault(() => chatDefault.set(next));
-    };
-    const menu: ModelMenu = {
-      stored: !choice ? "" : "model" in choice ? choice.model : undefined,
-      disableUnlisted: true,
-      pick: (model) => save(model ? { model } : null),
-      connections: agentConnections(spaceSelection(choice), (agent, agentModel) =>
-        save(agentModel === undefined ? { agent } : { agent, agentModel }),
-      ),
-      defaultRow: { label: DEFAULTS.text.role, fallback: modelLists.defaultOf("text") },
-      ...(!chatAgents.get().length && !list.models.length && { settingsRow: manage }),
-    };
-    toggleModelMenu(deps.contextMenu, chatDefaultButton, list, menu, {
-      ariaLabel: CHAT_DEFAULT_ROLE,
-      align: "end",
-    });
-  });
-  function refreshChatDefault() {
-    if (deps.contextMenu.isOpen(chatDefaultButton)) deps.contextMenu.close();
-    renderChatDefault();
+  function refreshAgents() {
+    if (deps.contextMenu.isOpen(defaultButtons.text)) deps.contextMenu.close();
+    renderPickers();
   }
-  chatDefault.subscribe(refreshChatDefault);
-  chatAgents.subscribe(refreshChatDefault);
-  agentModels.subscribe(refreshChatDefault);
+  chatAgents.subscribe(refreshAgents);
+  agentModels.subscribe(refreshAgents);
+  agentSpace.subscribe(refreshAgents);
   for (const kind of KINDS) {
     const button = defaultButtons[kind];
     wirePickerKeys(button);
@@ -342,8 +335,16 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
     button.addEventListener("click", () => {
       const list = listOf(kind);
       const levels = kind === "text" ? levelsOf(modelLists.defaultOf("text")) : undefined;
-      const menu = {
-        stored: modelLists.defaultOf(kind),
+      const selected = kind === "text" ? textSelection() : undefined;
+      const space = agentSpace.get();
+      const menu: ModelMenu = {
+        stored: selected?.agent ? undefined : modelLists.defaultOf(kind),
+        connections:
+          selected &&
+          agentConnections(selected, (agent, model) => {
+            if (!space || space !== agentSpace.get() || !chatAgents.get().includes(agent)) return;
+            void saveDefault(() => modelLists.setDefault("text", agentModelRef(agent, model), space));
+          }),
         pick: (ref: string) => void saveDefault(() => modelLists.setDefault(kind, ref)),
         noneRow: true,
         slider: levels?.length
@@ -351,7 +352,8 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
               void saveDefault(() => modelLists.setDefaultEffort(pick));
             })
           : undefined,
-        ...(list.models.length === 0 && { settingsRow: { ...manage, description: DEFAULTS[kind].empty } }),
+        ...(list.models.length === 0 &&
+          !selected?.available.length && { settingsRow: { ...manage, description: DEFAULTS[kind].empty } }),
       };
       toggleModelMenu(deps.contextMenu, button, list, menu, { ariaLabel: DEFAULTS[kind].role, align: "end" });
     });
@@ -360,8 +362,20 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
   scoped.model.subscribe(renderChatModel);
   scoped.effort.subscribe(renderChatModel);
   settings.chatImageModel.subscribe(renderPickers);
-  modelLists.subscribe(renderPickers);
-  modelLists.load("text");
+  scoped.state.subscribe(() => defaultChanged?.());
+  let textDefault = modelLists.defaultOf("text");
+  modelLists.subscribe(() => {
+    renderPickers();
+    const ref = modelLists.defaultOf("text");
+    if (textDefault !== ref) {
+      textDefault = ref;
+      defaultChanged?.();
+    }
+  });
+  void modelLists.ready("text").then(() => {
+    textLoaded = true;
+    if (!textDefault) defaultChanged?.();
+  });
   modelLists.load("image");
   modelLists.load("video");
 
@@ -411,13 +425,24 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
 
   return {
     mode: () => settings.chatMode.get(),
+    defaultFor(scope) {
+      const project = contextChatModel(scope);
+      if (project.state.get() === "loading") return undefined;
+      if (project.state.get() === "failed") return "";
+      if (project.model.get()) return project.model.get();
+      if (!textLoaded && !modelLists.get("text")) return undefined;
+      return modelLists.defaultOf("text");
+    },
+    onDefaultChange(listener) {
+      defaultChanged = listener;
+    },
     // An ACP default works without a catalog. An explicit model must be
     // enabled before the thread can send another message with it.
     needsPick() {
       if (thread?.agent) return !!agentChoices(thread, thread.agent).unavailable;
       const list = modelLists.get("text");
       if (thread?.model) return !list?.models.some(({ id }) => id === thread?.model);
-      return !chatModel() && list?.defaultModel === null;
+      return !chatModel() && !directDefault();
     },
     request: () => ({
       model: chatModel(),
@@ -426,7 +451,7 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
     }),
     follow(scope, next) {
       thread = next;
-      if (!thread?.agent) scoped.show(scope);
+      scoped.show(scope);
       renderChatModel();
       renderMode(settings.chatMode.get());
     },

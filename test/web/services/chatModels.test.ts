@@ -10,7 +10,11 @@ vi.mock("../../../web/services/contextPicks.ts", () => ({
 }));
 
 function held(context: string, model: string, effort: string): ContextChatModel {
-  const pick = { model: new Emitter(model), effort: new Emitter(effort) };
+  const pick = {
+    model: new Emitter(model),
+    effort: new Emitter(effort),
+    state: new Emitter<"ready" | "loading" | "failed">("ready"),
+  };
   kept.set(context, pick);
   return pick;
 }

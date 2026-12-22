@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { claudeFlowRef } from "../../src/protocol/agentSetup.ts";
+import { agentModelRef } from "../../src/protocol/agentSetup.ts";
 import type { SandboxReadResult } from "../../src/protocol/api.ts";
 import { analyzeFlow, prepareRun } from "../../src/protocol/flowCompile.ts";
 import { columnAddresses, type NodeExecutionContext } from "../../src/protocol/flowExecutors.ts";
@@ -471,7 +471,7 @@ describe("a zone with a Generate node", () => {
       ...generating,
       edges: [...generating.edges, wire("field", "field_1", "gen", "model")],
     });
-    const ctx = context(reads([claudeFlowRef("opus"), "local/m"]));
+    const ctx = context(reads([agentModelRef("claude-subscription", "opus"), "local/m"]));
     const prepared = prepareRun(analyzeFlow(graph), {
       flowPath: ctx.flowPath,
       target: { kind: "node", nodeId: "join" },

@@ -10,8 +10,8 @@ import {
   type SetupAgent,
 } from "../protocol/agentSetup.ts";
 import { AgentModelUnavailableError, type ClaudeCodeHost } from "../server/routes/shared.ts";
-import type { ClaudeFlowCompletion } from "../server/sandbox.ts";
-import { completeClaudeText, discoverAcpModels } from "../server/workArea/acpAdapter.ts";
+import type { AgentFlowCompletion } from "../server/sandbox.ts";
+import { completeAgentText, discoverAcpModels } from "../server/workArea/acpAdapter.ts";
 import { runAcpTurn } from "../server/workArea/acpTurn.ts";
 import { rootIdentity } from "../server/workArea/sandboxBackend.ts";
 import { AgentTurnBusyError, agentFiles } from "../server/workArea/sandboxStore.ts";
@@ -235,7 +235,7 @@ export function managedAgent(
       );
   }
 
-  const completeText: ClaudeFlowCompletion = async ({ model, prompt, images, signal, authorize }) => {
+  const completeText: AgentFlowCompletion = async ({ model, prompt, images, signal, authorize }) => {
     const active = AbortSignal.any([signal, lifetime]);
     const revision = trusted().revision;
     return exclusive(async () => {
@@ -244,12 +244,13 @@ export function managedAgent(
       if (model !== "default") checkModel(saved, model);
       await authorize();
       const launch = await prepare(saved, active, () => files().cwd);
-      return completeClaudeText({ ...launch, model }, prompt, active, images);
+      return completeAgentText(kind, { ...launch, model }, prompt, active, images);
     }, active);
   };
 
   const host: ClaudeCodeHost = {
-    ...(agent === "claude" && { subscription: true, completeText }),
+    ...(agent === "claude" && { subscription: true }),
+    completeText,
     available(requested, sandbox) {
       if (!connected || requested !== root || sandbox.spaceId !== space) return false;
       try {

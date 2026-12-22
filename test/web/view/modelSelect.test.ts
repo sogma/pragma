@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
+
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { agentModelRef } from "../../../src/protocol/agentSetup.ts";
 import type {
-  ChatDefault,
   ChatMode,
   ImageModelsResponse,
   SpaceChangesResponse,
@@ -43,7 +44,11 @@ vi.mock("../../../web/services/contextPicks.ts", () => ({
 }));
 
 function keep(context: string, model = "", effort = ""): ContextChatModel {
-  const pick = { model: new Emitter(model), effort: new Emitter(effort) };
+  const pick = {
+    model: new Emitter(model),
+    effort: new Emitter(effort),
+    state: new Emitter<"ready" | "loading" | "failed">("ready"),
+  };
   kept.set(context, pick);
   return pick;
 }
@@ -133,7 +138,6 @@ describe("wireModelPickers", () => {
       `<button id="${id}"><span class="provider-mark"></span><span class="picker-name"></span>${effort}</button>`;
     document.body.innerHTML = `
       <section class="settings-category" data-settings-category="models">
-        ${picker("setting-default-chat-model")}
         ${picker("setting-default-model", '<span class="model-picker-effort" hidden></span>')}
         ${picker("setting-default-image-model")}
         ${picker("setting-default-video-model")}
@@ -193,15 +197,13 @@ describe("wireModelPickers", () => {
     };
     const button = (id: string) => document.querySelector<HTMLButtonElement>(id) as HTMLButtonElement;
     const chip = button("#chat-model-button");
-    const chatDefaultButton = button("#setting-default-chat-model");
     const defaultButton = button("#setting-default-model");
     const imageButton = button("#setting-default-image-model");
     const videoButton = button("#setting-default-video-model");
     const defaultsError = document.querySelector<HTMLElement>("#setting-default-models-error") as HTMLElement;
     const modelLists = createModelLists({ modelConsole: { logEntry: vi.fn() } });
     const openConnections = vi.fn();
-    const space = new Emitter<ChatDefault | null | undefined>({ space: "one", choice: null });
-    const save = vi.fn(async (choice: ChatDefault["choice"]) => space.set({ space: "one", choice }));
+    const agentSpace = new Emitter<string | undefined>("one");
     const chatAgents = new Emitter<readonly ChatAgent[]>([]);
     const agentModels = new Emitter<SpaceChangesResponse["agentModels"]>(undefined);
     const chatPick = wireModelPickers({
@@ -214,18 +216,16 @@ describe("wireModelPickers", () => {
       spaceChanges: {
         chatAgents,
         agentModels,
-        chatDefault: { get: () => space.get(), subscribe: (listener) => space.subscribe(listener), set: save },
+        agentSpace,
       },
     });
     const name = (el: HTMLElement) => el.querySelector(".picker-name")?.textContent;
     const effort = (el: HTMLElement) => el.querySelector<HTMLElement>(".model-picker-effort");
     return {
       chip,
-      chatDefaultButton,
       chatAgents,
       agentModels,
-      space,
-      save,
+      agentSpace,
       defaultButton,
       imageButton,
       videoButton,
@@ -304,7 +304,7 @@ describe("wireModelPickers", () => {
     expect(document.activeElement?.id).toBe("chat-input");
   });
 
-  it("offers account defaults without any configured providers and keeps them out of the global defaults", async () => {
+  it("offers connected account models for a chat without any configured direct providers", async () => {
     vi.mocked(fetchModels).mockResolvedValue({ models: [], providers: [], defaultModel: null, defaultEffort: null });
     const { chatPick, modelLists, chip, name, defaultButton, opened, openConnections } = wire("", "");
     const choose = vi.fn();
@@ -476,9 +476,14 @@ describe("wireModelPickers", () => {
     },
   );
 
-  it("offers the space's connected providers for new chats even without a built-in model", async () => {
-    vi.mocked(fetchModels).mockResolvedValue({ models: [], providers: [], defaultModel: null, defaultEffort: null });
-    const { chatDefaultButton, chatAgents, agentModels, name, opened, modelLists, save } = wire("", "");
+  it("offers connected agents in the text default and keeps model IDs scoped to their connection", async () => {
+    vi.mocked(fetchModels).mockImplementation(async () => ({
+      models: [],
+      providers: [],
+      defaultModel: saved.text,
+      defaultEffort: null,
+    }));
+    const { defaultButton, chatAgents, agentModels, name, opened, modelLists } = wire("", "");
     await modelLists.refresh();
     chatAgents.set(["claude-subscription", "codex"]);
     agentModels.set({
@@ -492,9 +497,8 @@ describe("wireModelPickers", () => {
       },
     });
     const checked = () => opened.at(-1)?.items?.filter((row) => row.checked?.(context, undefined));
-    chatDefaultButton.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
-    expect(opened[0]).toMatchObject({ anchor: chatDefaultButton, align: "end", ariaLabel: "Default chat model" });
-    expect(checked()).toMatchObject([{ label: "Default text model", detail: "None" }]);
+    defaultButton.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    expect(opened[0]).toMatchObject({ anchor: defaultButton, align: "end", ariaLabel: "Default text model" });
     expect(opened[0].search?.filter("acp").map((row) => row.label)).toEqual([
       "Claude Code",
       "Default (Sonnet)",
@@ -503,106 +507,91 @@ describe("wireModelPickers", () => {
       "Default",
     ]);
     pickRow(opened[0].items, "Opus");
-    expect(save).toHaveBeenLastCalledWith({ agent: "claude-subscription", agentModel: "family/opus" });
-    expect(name(chatDefaultButton)).toBe("Opus");
-    expect(chatDefaultButton.dataset.vendor).toBe("anthropic");
-    chatDefaultButton.click();
+    await vi.waitFor(() => expect(name(defaultButton)).toBe("Opus"));
+    expect(postDefaultModel).toHaveBeenLastCalledWith(agentModelRef("claude-subscription", "family/opus"), "one");
+    expect(defaultButton.dataset.vendor).toBe("anthropic");
+    defaultButton.click();
     expect(checked()).toMatchObject([{ label: "Opus" }]);
     pickRow(opened[1].items, "Default (Sonnet)");
-    expect(save).toHaveBeenLastCalledWith({ agent: "claude-subscription" });
-    expect(name(chatDefaultButton)).toBe("Sonnet");
-    expect(chatDefaultButton.dataset.tooltip).toContain("Default (Sonnet)");
-    chatDefaultButton.click();
+    await vi.waitFor(() => expect(name(defaultButton)).toBe("Sonnet"));
+    expect(postDefaultModel).toHaveBeenLastCalledWith(agentModelRef("claude-subscription"), "one");
+    expect(defaultButton.dataset.tooltip).toContain("Default (Sonnet)");
+    defaultButton.click();
     expect(checked()).toMatchObject([{ label: "Default (Sonnet)" }]);
     pickRow(opened[2].items, "Default");
-    expect(save).toHaveBeenLastCalledWith({ agent: "codex" });
-    expect(name(chatDefaultButton)).toBe("Codex");
-    expect(postDefaultModel).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(name(defaultButton)).toBe("Codex"));
+    expect(postDefaultModel).toHaveBeenLastCalledWith(agentModelRef("codex"), "one");
+    defaultButton.click();
+    pickRow(opened[3].items, "None");
+    await vi.waitFor(() => expect(name(defaultButton)).toBe("None"));
+    expect(postDefaultModel).toHaveBeenLastCalledWith("");
   });
 
-  it("selects a built-in chat default or follows the text default without changing the open thread or Flows", async () => {
-    const { chip, chatDefaultButton, defaultButton, name, modelLists, opened, save } = wire(
-      "lmstudio/qwen/q",
+  it("keeps project overrides and their level when the global default changes to an agent", async () => {
+    const { chip, defaultButton, chatAgents, name, effort, modelLists, opened } = wire(
+      "anthropic/claude-opus-5",
       "anthropic/claude-sonnet-5",
+      "high",
+    );
+    chatAgents.set(["codex"]);
+    await modelLists.refresh();
+    defaultButton.click();
+    pickRow(opened[0].search?.filter("codex"), "Default");
+    await vi.waitFor(() => expect(name(defaultButton)).toBe("Codex"));
+    expect(name(chip)).toBe("claude-opus-5");
+    expect(effort(chip)?.textContent).toContain("High");
+    expect(effort(defaultButton)?.hidden).toBe(true);
+    defaultButton.click();
+    expect(opened[1].slider).toBeUndefined();
+    expect(opened[1].items?.filter((row) => row.checked?.(context, undefined))).toMatchObject([
+      { label: "Default", group: "acp/codex" },
+    ]);
+    expect(chat("").model.get()).toBe("anthropic/claude-opus-5");
+  });
+
+  it("protects the default across disconnects, save failures and stale menus after a space switch", async () => {
+    const { defaultButton, defaultsError, chatAgents, name, modelLists, opened, agentSpace } = wire(
+      "",
+      agentModelRef("codex"),
     );
     await modelLists.refresh();
-    expect(name(chatDefaultButton)).toBe("Default text model");
-    chatDefaultButton.click();
-    expect(opened[0].items?.[0]).toMatchObject({ label: "Default text model", detail: "claude-sonnet-5" });
-    pickRow(opened[0].items, "claude-opus-5");
-    expect(save).toHaveBeenCalledWith({ model: "anthropic/claude-opus-5" });
-    expect(name(chatDefaultButton)).toBe("claude-opus-5");
-    expect(name(defaultButton)).toBe("claude-sonnet-5");
-    expect(name(chip)).toBe("qwen/q");
-    chatDefaultButton.click();
-    expect(opened[1].items?.filter((row) => row.checked?.(context, undefined))).toMatchObject([
-      { label: "claude-opus-5" },
-    ]);
-    pickRow(opened[1].items, "Default text model");
-    expect(save).toHaveBeenLastCalledWith(null);
-    expect(name(chatDefaultButton)).toBe("Default text model");
-    expect(chat("").model.get()).toBe("lmstudio/qwen/q");
-    expect(postDefaultModel).not.toHaveBeenCalled();
-  });
-
-  it("names the text default explicitly in chat while the space has its own chat default", async () => {
-    const { chip, modelLists, opened, space } = wire("", "anthropic/claude-sonnet-5");
-    await modelLists.refresh();
-    for (const choice of [{ agent: "codex" as const }, { model: "lmstudio/qwen/q" }, null]) {
-      space.set({ space: "one", choice });
-      chip.click();
-      expect(opened.at(-1)?.items?.[0]).toMatchObject({
-        label: choice ? "Default text model" : "Default",
-        detail: "claude-sonnet-5",
-      });
-    }
-  });
-
-  it("protects a chat default across disconnects, save errors and space changes", async () => {
-    const { chatDefaultButton, defaultsError, chatAgents, name, modelLists, opened, save, space } = wire("", "");
-    await modelLists.refresh();
-    for (const state of [undefined, null]) {
-      space.set(state);
-      expect(chatDefaultButton.disabled).toBe(true);
-    }
-    space.set({ space: "one", choice: { agent: "codex" } });
-    expect(chatDefaultButton.disabled).toBe(false);
-    expect(chatDefaultButton.classList.contains("unconfigured")).toBe(true);
-    chatDefaultButton.click();
+    expect(defaultButton.classList.contains("unconfigured")).toBe(true);
+    defaultButton.click();
     const stale = opened[0].items?.find((row) => row.checked?.(context, undefined));
     expect(stale?.label).toBe("Default (unavailable)");
     expect(stale?.disabled?.(context, undefined)).toBe(true);
     stale?.run?.(context, undefined);
-    expect(save).not.toHaveBeenCalled();
-    chatAgents.set(["codex"]);
-    expect(chatDefaultButton.classList.contains("unconfigured")).toBe(false);
-    chatDefaultButton.click();
-    save.mockRejectedValueOnce(new Error("Disconnected"));
+    expect(postDefaultModel).not.toHaveBeenCalled();
+    chatAgents.set(["codex", "claude-subscription"]);
+    expect(defaultButton.classList.contains("unconfigured")).toBe(false);
+    defaultButton.click();
+    vi.mocked(postDefaultModel).mockRejectedValueOnce(new Error("Disconnected"));
     pickRow(opened[1].items, "claude-opus-5");
     await vi.waitFor(() => expect(defaultsError.hidden).toBe(false));
     expect(defaultsError.textContent).toBe("Disconnected");
-    expect(name(chatDefaultButton)).toBe("Codex");
-    space.set({ space: "two", choice: null });
-    pickRow(opened[1].items, "claude-opus-5");
-    expect(save).toHaveBeenCalledOnce();
-    expect(name(chatDefaultButton)).toBe("Default text model");
+    expect(name(defaultButton)).toBe("Codex");
+    agentSpace.set("two");
+    pickRow(opened[1].search?.filter("Claude Code"), "Default");
+    await Promise.resolve();
+    expect(postDefaultModel).toHaveBeenCalledOnce();
+    expect(name(defaultButton)).toBe("Codex");
   });
 
-  it("keeps a disabled account model visible without offering a disconnected account as a replacement", () => {
-    const { chatDefaultButton, chatAgents, agentModels, name, opened, space, save } = wire("", "");
-    const choice = { agent: "codex" as const, agentModel: "saved/id" };
-    space.set({ space: "one", choice });
-    chatDefaultButton.click();
+  it("keeps a disabled account model visible until the user chooses another one", async () => {
+    const ref = agentModelRef("codex", "saved/id");
+    const { defaultButton, chatAgents, agentModels, name, opened, modelLists } = wire("", ref);
+    await modelLists.refresh();
+    defaultButton.click();
     expect(opened[0].search?.filter("acp").map((row) => row.label)).toEqual(["Codex", "saved/id (unavailable)"]);
     chatAgents.set(["codex"]);
     const models = [{ id: "saved/id", name: "Fast" }];
     agentModels.set({ codex: { models, enabled: [] } });
-    expect(name(chatDefaultButton)).toBe("Fast");
-    expect(chatDefaultButton.classList.contains("unconfigured")).toBe(true);
+    expect(name(defaultButton)).toBe("Fast");
+    expect(defaultButton.classList.contains("unconfigured")).toBe(true);
     agentModels.set({ codex: { models } });
-    expect(chatDefaultButton.classList.contains("unconfigured")).toBe(false);
-    expect(space.get()?.choice).toEqual(choice);
-    expect(save).not.toHaveBeenCalled();
+    expect(defaultButton.classList.contains("unconfigured")).toBe(false);
+    expect(modelLists.defaultOf("text")).toBe(ref);
+    expect(postDefaultModel).not.toHaveBeenCalled();
   });
 
   it("uses the thread's built-in model for the label, effort and request, keeping the scope pick intact", async () => {

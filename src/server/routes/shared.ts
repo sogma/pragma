@@ -2,7 +2,7 @@
 // the error shapes.
 import type { Context } from "hono";
 import type { AgentModelList } from "../../protocol/agentSetup.ts";
-import type { ChatResponse, ErrorBody } from "../../protocol/api.ts";
+import type { ChatResponse, ChatSummary, ErrorBody } from "../../protocol/api.ts";
 import { setupNeedOf } from "../../protocol/setupNeed.ts";
 import type { AgentEndpoint } from "../apiServer.ts";
 import type { CanvasPictureStore } from "../canvasPictureStore.ts";
@@ -10,7 +10,7 @@ import type { ChangeFeeds } from "../changeFeeds.ts";
 import type { ContextSourceRegistry } from "../copilotContext.ts";
 import { EntryListFileError } from "../entryListFile.ts";
 import { PathAccessError } from "../rootedFiles.ts";
-import type { ClaudeFlowCompletion } from "../sandbox.ts";
+import type { AgentFlowCompletion } from "../sandbox.ts";
 import { SkillRequestError } from "../skills.ts";
 import type { ThumbnailStore } from "../thumbnailStore.ts";
 import type { WaveformStore } from "../waveformStore.ts";
@@ -29,6 +29,7 @@ export interface SpaceSwitcher {
 export class AgentModelUnavailableError extends Error {}
 
 export interface AcpHost {
+  completeText?: AgentFlowCompletion;
   available(root: string, host: EditorSandbox): boolean;
   modelList?(): AgentModelList | undefined;
   run(root: string, host: EditorSandbox, input: AcpTurnInput, signal: AbortSignal): Promise<ChatResponse>;
@@ -36,7 +37,6 @@ export interface AcpHost {
 
 export interface ClaudeCodeHost extends AcpHost {
   subscription?: true;
-  completeText?: ClaudeFlowCompletion;
 }
 
 export interface RouteContext {
@@ -83,6 +83,22 @@ export interface RouteOptions {
   canvasPictures?: CanvasPictureStore;
   changes?: ChangeFeeds;
   contextSources?: ContextSourceRegistry;
+}
+
+export function checkAgentRequest(c: Context, action: string) {
+  const url = new URL(c.req.url);
+  const origin = c.req.header("origin");
+  const site = c.req.header("sec-fetch-site");
+  if ((origin !== undefined && origin !== url.origin) || site === "cross-site" || site === "same-site")
+    return c.text("Cross-origin request blocked", 403);
+  if (c.req.header("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json")
+    return c.text(`${action} requires JSON.`, 415);
+  if (url.search) return c.text("Unexpected query parameters.", 400);
+}
+
+export function acpHost({ claudeCode, codex }: RouteContext, agent: NonNullable<ChatSummary["agent"]>) {
+  const claudeAgent = claudeCode?.subscription ? "claude-subscription" : "claude-code";
+  return agent === "codex" ? codex : agent === claudeAgent ? claudeCode : undefined;
 }
 
 // The generate routes' error shape.

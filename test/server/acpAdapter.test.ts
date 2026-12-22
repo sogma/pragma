@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   type AcpAgent,
   type AcpLaunch,
-  completeClaudeText,
+  completeAgentText,
   createAcpAdapter,
   discoverAcpModels,
 } from "../../src/server/workArea/acpAdapter.ts";
@@ -120,13 +120,17 @@ describe("ACP image prompts", () => {
   it("sends each named image in a single tool-free Claude generation", async () => {
     const { launch, controller } = accountFixture("normal", "claude-subscription");
     const prompts = recorded(launch);
-    expect(await completeClaudeText(launch, "Compare", controller.signal, images)).toBe("Compare");
+    expect(await completeAgentText("claude-subscription", launch, "Compare", controller.signal, images)).toBe(
+      "Compare",
+    );
     expect(prompts()).toEqual([{ loaded: false, prompt: blocks }]);
   });
 
   it("fails a generation before creating a session when Claude omits image support", async () => {
     const { launch, controller, events } = accountFixture("noImageCapability", "claude-subscription");
-    await expect(completeClaudeText(launch, "Compare", controller.signal, images)).rejects.toThrow("image attachments");
+    await expect(
+      completeAgentText("claude-subscription", launch, "Compare", controller.signal, images),
+    ).rejects.toThrow("image attachments");
     expect(events()).toEqual(["initialize"]);
   });
 
@@ -171,10 +175,56 @@ describe("ACP image prompts", () => {
   });
 });
 
+describe("Codex text generation", () => {
+  function completion(mode = "codex", matches = async () => true) {
+    const { launch, controller, events } = accountFixture(mode, "codex", matches);
+    const generate = (prompt = "First", images?: readonly AgentImage[]) =>
+      completeAgentText("codex", launch, prompt, controller.signal, images);
+    return { launch, events, generate };
+  }
+
+  it("checks ChatGPT before and after a fresh tool-free session and never requests a title", async () => {
+    const matches = vi.fn(async () => true);
+    const { launch, events, generate } = completion("codex", matches);
+    launch.editorContext = vi.fn();
+    launch.model = "default";
+    expect(await generate()).toBe("First");
+    launch.model = "gpt-6-luna";
+    expect(await generate("  /login", [{ label: "@image_1", mediaType: "image/png", data: "AQ==" }])).toMatch(
+      /^\w.+\s+\/login$/,
+    );
+    const checks = ["authentication/status", "auth/status"];
+    const setup = ["initialize", ...checks, "session/new", ...checks];
+    expect(events()).toEqual([...setup, "session/prompt", ...setup, "session/set_config_option", "session/prompt"]);
+    expect(matches).toHaveBeenCalledTimes(4);
+    expect(launch.env.PRAGMA_CODEX_GENERATION).toBeUndefined();
+    expect(launch.editorContext).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["codexNoIsolation", "Update Codex"],
+    ["codexUnsafe", "read-only"],
+    ["codexApi", "ChatGPT"],
+    ["codexSwap", "ChatGPT"],
+    ["codexEscalated", "selected model"],
+  ])("never sends content to %s", async (mode, reason) => {
+    const { launch, events, generate } = completion(mode);
+    launch.model = "gpt-6-luna";
+    await expect(generate()).rejects.toThrow(reason);
+    expect(events()).not.toContain("session/prompt");
+  });
+
+  it.each(["codexTool", "codexPermission"])("rejects %s and discards partial output", async (mode) => {
+    const { generate, events } = completion(mode);
+    await expect(generate()).rejects.toThrow("Codex tried to use a tool");
+    expect(events().filter((event) => event === "session/prompt")).toHaveLength(1);
+  });
+});
+
 describe("Claude Code text generation", () => {
   function completion(mode: string, matches = async () => true) {
     const { launch, controller, events } = accountFixture(mode, "claude-subscription", matches);
-    const generate = (prompt = "First") => completeClaudeText(launch, prompt, controller.signal);
+    const generate = (prompt = "First") => completeAgentText("claude-subscription", launch, prompt, controller.signal);
     return { launch, controller, events, generate };
   }
 

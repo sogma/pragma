@@ -4,7 +4,7 @@ import path from "node:path";
 import sharp from "sharp";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { loadGlobalConfig, rememberSpace, saveGlobalConfig } from "../../src/config/loadConfig.ts";
-import { claudeFlowRef } from "../../src/protocol/agentSetup.ts";
+import { agentModelRef } from "../../src/protocol/agentSetup.ts";
 import { serializeClassFile } from "../../src/protocol/classHtml.ts";
 import { capabilityDigest } from "../../src/protocol/flowFile.ts";
 import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
@@ -19,7 +19,7 @@ import { installImageProcessor } from "../../src/server/imageProcessor.ts";
 import { readFlowFile } from "../../src/server/readFlowFile.ts";
 import { PathAccessError } from "../../src/server/rootedFiles.ts";
 import {
-  type ClaudeFlowCompletion,
+  type AgentFlowCompletion,
   declaresCapability,
   findReadCapability,
   performSandboxAddRow,
@@ -294,7 +294,7 @@ describe("reading a library", () => {
 });
 
 describe("Claude Code image references", () => {
-  const model = claudeFlowRef("opus");
+  const model = agentModelRef("claude-subscription", "opus");
   const signal = new AbortController().signal;
   const request = { instruction: "Compare @image_2 and @image_10 in {{scene}}", model, values: { scene: "winter" } };
   async function png(background: string) {
@@ -324,7 +324,7 @@ describe("Claude Code image references", () => {
     const red = await png("red");
     const blue = await png("blue");
     const images = { image_10: blue, image_2: { ...red, label: "ignored", path: "private.png" } };
-    const complete: ClaudeFlowCompletion = async ({ authorize, prompt, images }) => {
+    const complete: AgentFlowCompletion = async ({ authorize, prompt, images }) => {
       await authorize();
       expect(prompt).toContain("@image_2: (see attached image)\n@image_10: (see attached image)");
       expect(prompt).toContain("Compare @image_2 and @image_10 in winter");
@@ -336,7 +336,7 @@ describe("Claude Code image references", () => {
       ]);
       return " @image_2 ";
     };
-    expect(await performSandboxGenerate(space, doc, { ...request, images }, signal, complete)).toEqual({
+    expect(await performSandboxGenerate(space, doc, { ...request, images }, signal, () => complete)).toEqual({
       reply: "@image_2",
       model,
     });
@@ -345,7 +345,7 @@ describe("Claude Code image references", () => {
   it("rejects unknown and out-of-range pins, bad images and excessive payloads before launch", async () => {
     const doc = await grantedFlow();
     const valid = await png("red");
-    const complete = vi.fn<ClaudeFlowCompletion>();
+    const complete = vi.fn<AgentFlowCompletion>();
     const invalid: Record<string, typeof valid>[] = [
       { arbitrary: valid },
       { [`image_${IMAGE_REFERENCES_MAX + 1}`]: valid },
@@ -354,11 +354,15 @@ describe("Claude Code image references", () => {
       { image_2: { ...valid, mediaType: "image/jpeg" } },
     ];
     for (const images of invalid) {
-      expect(await statusOf(performSandboxGenerate(space, doc, { ...request, images }, signal, complete))).toBe(400);
+      expect(await statusOf(performSandboxGenerate(space, doc, { ...request, images }, signal, () => complete))).toBe(
+        400,
+      );
     }
     const large = { ...valid, data: "A".repeat(24 * 1024 * 1024) };
     const images = { image_2: large, image_10: large };
-    await expect(performSandboxGenerate(space, doc, { ...request, images }, signal, complete)).rejects.toThrow("32 MB");
+    await expect(performSandboxGenerate(space, doc, { ...request, images }, signal, () => complete)).rejects.toThrow(
+      "32 MB",
+    );
     expect(complete).not.toHaveBeenCalled();
   });
 });

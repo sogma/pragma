@@ -203,7 +203,8 @@ export function createAcpAdapter(
   return { run: (turn) => run(kind, launch, turn, remember) };
 }
 
-export async function completeClaudeText(
+export async function completeAgentText(
+  kind: "claude-subscription" | "codex",
   launch: AcpLaunch,
   prompt: string,
   signal: AbortSignal,
@@ -211,9 +212,10 @@ export async function completeClaudeText(
 ): Promise<string> {
   signal.throwIfAborted();
   validateLaunch(launch);
-  if (!launch.account) throw new Error("A connected Claude subscription is required.");
+  if (!launch.account) throw new Error("A connected subscription is required.");
+  if (kind === "codex") launch = { ...launch, env: { ...launch.env, PRAGMA_CODEX_GENERATION: "1" } };
   const chunks: string[] = [];
-  const result = await run("claude-subscription", launch, {
+  const result = await run(kind, launch, {
     // A Flow value beginning with a slash must never run an agent command.
     prompt: /^\s*\//.test(prompt) ? `Generate text for this request.\n\n${prompt}` : prompt,
     images,
@@ -221,9 +223,9 @@ export async function completeClaudeText(
     progress: (text) => chunks.push(text),
   });
   signal.throwIfAborted();
-  if (result.status !== "completed") throw new Error(result.reason ?? "Claude Code cancelled text generation.");
+  if (result.status !== "completed") throw new Error(result.reason ?? "The agent cancelled text generation.");
   const text = chunks.join("");
-  if (!text.trim()) throw new Error("Claude Code returned no text.");
+  if (!text.trim()) throw new Error("The agent returned no text.");
   return text;
 }
 
@@ -234,6 +236,9 @@ async function run(
   remember?: (id: string) => Promise<void>,
 ): Promise<AgentOutcome> {
   const editor = "invoke" in turn ? turn : undefined;
+  const codexText = !editor && kind === "codex";
+  const name = kind === "codex" ? "Codex" : "Claude Code";
+  const startup = `Could not start text generation. Update ${name} and reconnect in Settings.`;
   let sessionId = editor?.sessionId;
   let prompting = false;
   let loading = false;
@@ -304,7 +309,8 @@ async function run(
         return failed("This agent does not support image attachments.");
       if (kind === "claude-subscription" && !init.agentCapabilities?.auth?.status)
         return failed("The agent cannot confirm a Claude subscription.");
-      if ((!editor || kind === "codex") && !init.agentCapabilities?.sessionCapabilities?.title)
+      const setTitle = kind === "codex" ? !!editor && (!sessionId || !!launch.account) : !editor;
+      if (setTitle && !init.agentCapabilities?.sessionCapabilities?.title)
         return failed("The agent cannot disable automatic titles.");
       const setup: NewSessionRequest = {
         cwd: launch.sessionCwd,
@@ -343,6 +349,7 @@ async function run(
           : await agent.request("session/load", { ...setup, sessionId });
       loading = false;
       signal.throwIfAborted();
+      if (codexText && opened._meta?.pragmaIsolatedText !== true) return failed(startup);
       if (kind === "codex" && opened.modes?.currentModeId !== "read-only")
         return failed("Codex must run in read-only mode.");
       if (!(await confirmed())) return failed(unverified);
@@ -364,8 +371,7 @@ async function run(
       }
       // Even a disposable Claude session can spend a request on a title.
       // Codex also needs its title restored after an account session reload.
-      if (!editor || (kind === "codex" && (sessionId === undefined || account)))
-        await agent.request("session/set_title", { sessionId: id, title: "Pragma" });
+      if (setTitle) await agent.request("session/set_title", { sessionId: id, title: "Pragma" });
       if (sessionId === undefined) {
         signal.throwIfAborted();
         await remember?.(id);
@@ -399,9 +405,9 @@ async function run(
     }
   } catch (error) {
     if (turn.signal.aborted) return { status: "cancelled", sessionId };
-    if (forbidden?.signal.aborted) return failed("Claude Code tried to use a tool during text generation.");
+    if (forbidden?.signal.aborted) return failed(`${name} tried to use a tool during text generation.`);
     if (timeout.aborted)
-      return failed(editor ? "The agent timed out. Review any pending edits." : "Claude Code timed out.");
+      return failed(editor ? "The agent timed out. Review any pending edits." : `${name} timed out.`);
     if (error instanceof RequestError && error.code === -32000) return failed("The agent requires authentication.");
     if (
       images.length &&
@@ -411,11 +417,8 @@ async function run(
     )
       return failed("Choose a model with image support or remove the images.");
     if (loading) return failed("Could not reload the agent session.");
-    if (!editor && !sessionId)
-      return failed("Could not start text generation. Update Claude Code and reconnect in Settings.");
-    return failed(
-      editor ? "The agent connection failed. Review any pending edits." : "The Claude Code connection failed.",
-    );
+    if (!editor && !sessionId) return failed(startup);
+    return failed(editor ? "The agent connection failed. Review any pending edits." : `The ${name} connection failed.`);
   } finally {
     editor?.revoke();
     await tools?.close();

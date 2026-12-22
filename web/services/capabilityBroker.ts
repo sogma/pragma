@@ -95,6 +95,7 @@ const PROMPT_ACTIONS: Record<string, string> = {
   writeDocument: "write",
   generateText: "run an AI generation",
   useClaudeCode: "run Claude Code on this computer",
+  useCodex: "run Codex on this computer",
   readCurrentDocument: "read the currently open document",
   sendContext: "send files to an AI model from",
   readLayers: "read",
@@ -117,6 +118,8 @@ const CONTEXT_NOTE =
 const PROMPT_NOTES: Record<string, string> = {
   useClaudeCode:
     "Claude Code runs with your computer account’s permissions. Pragma gives it no editor tools. Anthropic receives the prompt and any attached images. Each prompt uses your Claude subscription and may incur extra charges. A loop can send many prompts.",
+  useCodex:
+    "Codex runs with your computer account’s permissions. Pragma gives it no editor tools. OpenAI receives the prompt and any attached images. Each prompt uses your ChatGPT plan and may consume credits. A loop can send many prompts.",
   generateImage: GENERATION_NOTE,
   generateVideo: GENERATION_NOTE,
   sendContext: CONTEXT_NOTE,
@@ -130,6 +133,7 @@ const ROW_ACTIONS: Record<string, string> = {
   writeDocument: "Write",
   generateText: "Generate with AI",
   useClaudeCode: "Run Claude Code on this computer",
+  useCodex: "Run Codex on this computer",
   readCurrentDocument: "Read the open document",
   sendContext: "Send files to AI from",
   readLayers: "Read canvas layers from",

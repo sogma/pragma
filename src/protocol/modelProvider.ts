@@ -22,6 +22,7 @@ import {
   signsIn,
   VENDOR_BASE_URLS,
 } from "../config/loadConfig.ts";
+import { isAgentModelRef } from "./agentSetup.ts";
 import {
   type DiscoverModelsResponse,
   EFFORT_LEVELS,
@@ -548,7 +549,7 @@ export function textCallOf(
 ): { model?: string; effort?: EffortLevel } {
   if (model) return { model, effort };
   const fallback = defaultTextModel();
-  const pick = fallback && effort === undefined ? defaultTextEffort() : undefined;
+  const pick = fallback && !isAgentModelRef(fallback) && effort === undefined ? defaultTextEffort() : undefined;
   if (!fallback || !pick) return { model: fallback, effort };
   return { model: fallback, effort: effortFor(pick, resolveModel(fallback).effortLevels) };
 }
@@ -572,6 +573,8 @@ export class UnresolvedModelError extends Error {
  *
  * Anything else is an UnresolvedModelError. */
 export function resolveModel(ref: string): ResolvedModel {
+  if (isAgentModelRef(ref))
+    throw new UnresolvedModelError("This operation needs a built-in text model. Choose one before running it.");
   const providers = resolveProviders(loadGlobalConfig());
 
   const slash = ref.indexOf("/");

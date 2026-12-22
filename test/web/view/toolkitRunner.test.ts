@@ -9,6 +9,7 @@ import { createDialogService } from "../../../web/services/dialog.ts";
 import type { DocumentAccess } from "../../../web/services/documentAccess.ts";
 import { createToolkitRunner } from "../../../web/view/toolkitRunner.ts";
 import { polyfillRangeRects } from "../support/codemirrorJsdom.ts";
+import { emptyModelLists } from "../support/emptyModelLists.ts";
 
 vi.mock("../../../web/core/apiClient.ts", async (original) => ({
   ...(await original<object>()),
@@ -58,6 +59,7 @@ function setup() {
     grant: vi.fn(async () => undefined),
     revoke: vi.fn(async () => undefined),
     loadFile: vi.fn<(path: string) => Promise<FileResponse>>(),
+    modelLists: emptyModelLists(),
     modelConsole: { logLlmCall: vi.fn(), beginLlmActivity: vi.fn(), endLlmActivity: vi.fn() },
     notices: { begin: vi.fn(), add: vi.fn() },
   };

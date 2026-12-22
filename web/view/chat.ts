@@ -7,13 +7,12 @@
 // It deliberately does not own the space: the turn's document and what
 // happens on accept arrive as dependencies, so an accepted proposal lands
 // through the same tree refresh and open a hand-driven action would.
-import { hasAgentModel } from "../../src/protocol/agentSetup.ts";
+import { agentModelOf, hasAgentModel } from "../../src/protocol/agentSetup.ts";
 import type {
   AgentChatImage,
   ChatAllowance,
   ChatAttachment,
   ChatCardRow,
-  ChatDefault,
   ChatEntry,
   ChatLogResponse,
   ChatRecordRequestBody,
@@ -130,7 +129,6 @@ export interface ChatDeps {
   onViewChange?: SpaceChanges["onViewChange"];
   chatAgents?: SpaceChanges["chatAgents"];
   agentModels?: SpaceChanges["agentModels"];
-  chatDefault?: Pick<SpaceChanges["chatDefault"], "get" | "subscribe">;
   agentSetup?: SpaceChanges["agentSetup"];
   openConnections?(): void;
   turns?: SpaceChanges["turns"];
@@ -209,7 +207,7 @@ interface Thread {
   model?: string;
   // A draft keeps the destination the user saw while typing, even if
   // another window picks a different default.
-  initial?: ChatDefault | null;
+  initial?: string;
   picked?: boolean;
   bound: boolean;
   savedEntries: number;
@@ -348,19 +346,17 @@ export function wireChat(deps: ChatDeps): Chat {
 
   function applyDefault(thread: Thread) {
     if (!followsDefault(thread)) return;
-    const next = deps.chatDefault?.get();
+    const next = deps.chatPick.defaultFor(thread.scope);
     if (next === undefined || thread.initial === next) return;
     if (thread.initial !== undefined && (input.value || input.disabled || !attachments.empty())) return;
     thread.initial = next;
-    const choice = next?.choice;
-    const agent = choice && "agent" in choice ? choice : undefined;
+    const agent = agentModelOf(next);
     thread.agent = agent?.agent;
     thread.agentModel = agent?.agentModel;
-    thread.model = choice && "model" in choice ? choice.model : undefined;
   }
 
   function awaitingDefault() {
-    return followsDefault(showing) && !!deps.chatDefault && deps.chatDefault.get() === undefined;
+    return followsDefault(showing) && showing.initial === undefined;
   }
 
   function followModels(draft: Thread): void {
@@ -381,11 +377,12 @@ export function wireChat(deps: ChatDeps): Chat {
       available: offered ?? [],
       agent: selected,
       model: stored,
+      initial: followsDefault(draft) ? draft.initial : undefined,
       agentModels,
       agentModel,
       sandbox: deps.reviews?.enabled,
-      async choose(value, commit, model) {
-        if (!current() || (value && !offered?.includes(value))) return;
+      async choose(value, commit, model, followDefault) {
+        if (!current() || (value && !offered?.includes(value)) || followDefault?.() === false) return;
         // An existing thread keeps its transcript and billing route. A
         // provider choice must wait for the new thread too.
         if (draft.bound && value !== selected) {
@@ -395,18 +392,19 @@ export function wireChat(deps: ChatDeps): Chat {
             message: "Your current thread stays separate. Any unsent message moves to the new thread.",
             confirmLabel: "Start new thread",
           });
-          if (!confirmed || !current()) return;
+          if (!confirmed || !current() || followDefault?.() === false) return;
           start(value && isLibraryPath(newChatScope()) ? draft.scope : undefined);
         }
         showing.reopens = false;
-        showing.picked = true;
+        showing.picked = !followDefault;
+        showing.initial = undefined;
         showing.model = undefined;
         showing.agent = value;
         showing.agentModel = model;
         suggestion.dismiss();
         attachments.say("");
-        renderHeader();
         commit?.();
+        renderHeader();
         syncSendButton();
         input.focus();
       },
@@ -429,14 +427,18 @@ export function wireChat(deps: ChatDeps): Chat {
     model.disabled = input.disabled;
     followModels(showing);
     input.setAttribute("aria-label", selected ? `Message ${selected.name}` : "Message the copilot");
-    unavailable.hidden = !selected || !!offeredAgents(showing) || waiting?.thread === showing;
+    const disconnected = showing.agent && !deps.chatAgents?.get().includes(showing.agent);
+    const blocked = !offeredAgents(showing);
+    unavailable.hidden = !selected || (!blocked && !disconnected) || waiting?.thread === showing;
     if (selected && !unavailable.hidden) {
       const where = isLibraryPath(showing.scope) ? "in a library" : "on this host";
-      reason.textContent = `${selected.name} (${selected.billing}) is unavailable ${where}. Start a new thread to choose another model.`;
+      reason.textContent = blocked
+        ? `${selected.name} (${selected.billing}) is unavailable ${where}. Start a new thread to choose another model.`
+        : `Connect ${selected.name} (${selected.billing}) in AI Models or choose another model.`;
     }
     manage.hidden = !deps.agentSetup?.get() || !deps.openConnections;
     unseen.hidden = row === undefined;
-    form.hidden = row !== undefined || !unavailable.hidden;
+    form.hidden = row !== undefined || (blocked && !unavailable.hidden);
     if (form.hidden) suggestion.dismiss();
     syncScopeNotice();
   }
@@ -606,7 +608,7 @@ export function wireChat(deps: ChatDeps): Chat {
   }
   deps.chatAgents?.subscribe(refreshAgentChoices);
   deps.agentModels?.subscribe(refreshAgentChoices);
-  deps.chatDefault?.subscribe(refreshAgentChoices);
+  deps.chatPick.onDefaultChange(refreshAgentChoices);
   onLibraryRows(syncComposer);
   void ensureLibraryPermissions();
   void readChats();
@@ -1194,9 +1196,8 @@ export function wireChat(deps: ChatDeps): Chat {
 
   function canStart(scope: string) {
     if (scope !== showing.scope || showing.bound) return true;
-    const current = deps.chatDefault?.get();
-    if (showing.picked) return !!showing.agent || !!current?.choice;
-    return followsDefault(showing) && showing.initial !== current;
+    if (showing.picked) return !!showing.agent;
+    return followsDefault(showing) && showing.initial !== deps.chatPick.defaultFor(scope);
   }
 
   // A turn still bound to the old chat lands there, out of sight. An empty
@@ -1204,15 +1205,7 @@ export function wireChat(deps: ChatDeps): Chat {
   // user's pick, so its chat stays as the tabs change.
   function start(scope?: string): void {
     const where = scope ?? newChatScope();
-    if (canStart(where)) {
-      const thread = newThread(where);
-      if (scope === undefined && !deps.chatDefault?.get()?.choice && outsideProject() === where) {
-        thread.agent = showing.agent;
-        thread.agentModel = showing.agentModel;
-        thread.picked = !!thread.agent;
-      }
-      show(thread);
-    }
+    if (canStart(where)) show(newThread(where));
     if (scope !== undefined) showing.held = true;
     input.focus();
   }
@@ -1705,7 +1698,8 @@ export function wireChat(deps: ChatDeps): Chat {
   });
   input.addEventListener("input", () => {
     showing.reopens = false;
-    if (!input.value && followsDefault(showing) && showing.initial !== deps.chatDefault?.get()) refreshAgentChoices();
+    if (!input.value && followsDefault(showing) && showing.initial !== deps.chatPick.defaultFor(showing.scope))
+      refreshAgentChoices();
     else syncSendButton();
   });
   attachSkillSuggestions(

@@ -15,9 +15,9 @@ import {
   postAgentSetup,
   postCanvasImport,
   postChat,
-  postChatDefault,
   postChatStop,
   postCreateEntry,
+  postDefaultModel,
   postDiscoverProviderModels,
   postResetSpaceGrants,
   postSaveProvider,
@@ -378,16 +378,16 @@ describe("postChat", () => {
     vi.unstubAllGlobals();
   });
 
-  it("saves chat defaults separately from the global text model and reports rejected choices", async () => {
-    const selection = { space: "spc_test", choice: { agent: "claude-subscription", agentModel: "opus" } } as const;
+  it("includes the connected space when saving an ACP default and reports rejected choices", async () => {
+    const selection = { space: "spc_test", model: "/acp/claude-subscription/opus" } as const;
     fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
-    await postChatDefault(selection);
+    await postDefaultModel(selection.model, selection.space);
     const [url, request] = fetchMock.mock.calls[0];
-    expect(url).toBe("/api/models/chat-default");
+    expect(url).toBe("/api/models/default");
     expect(request.method).toBe("POST");
     expect(JSON.parse(request.body)).toEqual(selection);
     fetchMock.mockResolvedValueOnce(jsonResponse({ message: "No such model" }, { status: 409 }));
-    await expect(postChatDefault(selection)).rejects.toThrow("No such model");
+    await expect(postDefaultModel(selection.model, selection.space)).rejects.toThrow("No such model");
   });
 
   it("maps each view kind to its own query param", async () => {

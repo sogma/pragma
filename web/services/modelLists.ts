@@ -25,6 +25,7 @@ import {
 } from "../core/apiClient.ts";
 import { Emitter } from "../lib/emitter.ts";
 import type { ModelKind } from "../lib/modelPicker.ts";
+import type { SpaceChanges } from "./spaceChanges.ts";
 
 interface Lists {
   text: ModelsResponse;
@@ -37,11 +38,6 @@ const FETCH: { [K in ModelKind]: () => Promise<Lists[K]> } = {
   image: fetchImageModels,
   video: fetchVideoModels,
 };
-const SAVE_DEFAULT: Record<ModelKind, (ref: string) => Promise<void>> = {
-  text: postDefaultModel,
-  image: postDefaultImageModel,
-  video: postDefaultVideoModel,
-};
 const FAILURE: Record<ModelKind, string> = {
   text: "Couldn't load the model list",
   image: "Couldn't load the image model list",
@@ -49,6 +45,7 @@ const FAILURE: Record<ModelKind, string> = {
 };
 
 export interface ModelListsDeps {
+  textDefault?: SpaceChanges["textDefault"];
   // A picker has nowhere to say why its menu is empty, so a failed fetch is
   // a Console warning.
   modelConsole: { logEntry(level: "warn", kind: string, label: string, content: string): void };
@@ -59,12 +56,14 @@ export interface ModelLists {
   get<K extends ModelKind>(kind: K): Lists[K] | undefined;
   /** Fetches the kind's list, unless it has been asked for already. */
   load(kind: ModelKind): void;
+  /** Waits for the latest listing. A failed fetch leaves the default unknown. */
+  ready(kind: ModelKind): Promise<boolean>;
   /** Fetches again every list asked for so far. */
   refresh(): Promise<void>;
   /** The kind's default: "" for none, and until its list arrives. */
   defaultOf(kind: ModelKind): string;
   /** Saves the kind's default, "" for none, rejecting with the server's reason. */
-  setDefault(kind: ModelKind, ref: string): Promise<void>;
+  setDefault(kind: ModelKind, ref: string, space?: string): Promise<void>;
   /** The text default's effort: "" for the model's own, and until the text list arrives. */
   defaultEffort(): string;
   /** Saves the text default's effort, "" for the model's own, rejecting with the server's reason. */
@@ -86,6 +85,8 @@ export function createModelLists(deps: ModelListsDeps): ModelLists {
   // out, and the older one landing last would undo the change it follows.
   const newest: Partial<Record<ModelKind, number>> = {};
   let fetches = 0;
+  const pending: Partial<Record<ModelKind, PromiseWithResolvers<boolean>>> = {};
+  let textSaves = Promise.resolve();
   // A slider sends a save per step: each waits for the last, so the host
   // keeps the step that came last.
   let effortSaves: Promise<unknown> = Promise.resolve();
@@ -93,6 +94,7 @@ export function createModelLists(deps: ModelListsDeps): ModelLists {
   async function fetchList<K extends ModelKind>(kind: K): Promise<void> {
     const ticket = ++fetches;
     newest[kind] = ticket;
+    pending[kind] ??= Promise.withResolvers<boolean>();
     let list: Lists[K] | undefined;
     try {
       list = await FETCH[kind]();
@@ -104,13 +106,27 @@ export function createModelLists(deps: ModelListsDeps): ModelLists {
     if (newest[kind] !== ticket) return;
     const next: Partial<Lists> = { ...lists.get() };
     next[kind] = list;
+    pending[kind]?.resolve(!!list);
+    delete pending[kind];
     lists.set(next);
   }
+
+  // A delayed poll may predate a save in this window. Re-read the list
+  // on a mismatch so a stale poll can never restore the old model.
+  deps.textDefault?.subscribe((current) => {
+    if (!current || newest.text === undefined) return;
+    const stored = lists.get().text;
+    if (stored?.defaultModel !== current.model || stored.defaultEffort !== current.effort) void fetchList("text");
+  });
 
   return {
     get: (kind) => lists.get()[kind],
     load(kind) {
       if (newest[kind] === undefined) void fetchList(kind);
+    },
+    async ready(kind) {
+      if (newest[kind] === undefined) void fetchList(kind);
+      return pending[kind]?.promise ?? !!lists.get()[kind];
     },
     async refresh() {
       await Promise.all((Object.keys(newest) as ModelKind[]).map((kind) => fetchList(kind)));
@@ -120,8 +136,13 @@ export function createModelLists(deps: ModelListsDeps): ModelLists {
     // the new one without waiting on a listing, which can take seconds. Then
     // fetched again: a fetch already out may have read the old default, and
     // the newer fetch is the one whose answer lands.
-    async setDefault(kind, ref) {
-      await SAVE_DEFAULT[kind](ref);
+    async setDefault(kind, ref, space) {
+      if (kind === "text") {
+        const save = textSaves.then(() => (space ? postDefaultModel(ref, space) : postDefaultModel(ref)));
+        textSaves = save.catch(() => undefined);
+        await save;
+      } else if (kind === "image") await postDefaultImageModel(ref);
+      else await postDefaultVideoModel(ref);
       const next: Partial<Lists> = { ...lists.get() };
       const list = next[kind];
       if (list) Object.assign(next, { [kind]: { ...list, defaultModel: ref || null } });

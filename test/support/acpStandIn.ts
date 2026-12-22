@@ -134,6 +134,16 @@ for await (const line of createInterface({ input: process.stdin })) {
     send({ id, result: sessionOptions(defaultId, mode === "codexUnsafe" ? "workspace-write" : "read-only") });
   } else if (method === "session/new" || method === "session/load") {
     assert.equal(params.cwd, process.argv[3]);
+    if (process.env.PRAGMA_CODEX_GENERATION === "1") {
+      assert(codex && method === "session/new" && accountChecks === 1);
+      assert.deepEqual(params.mcpServers, []);
+      assert.equal(params._meta, undefined);
+      completion = true;
+      const isolation = mode !== "codexNoIsolation" && { _meta: { pragmaIsolatedText: true } };
+      const options = sessionOptions(undefined, mode === "codexUnsafe" ? "workspace-write" : "read-only");
+      send({ id, result: { sessionId, ...options, ...isolation } });
+      continue;
+    }
     completion = params._meta?.claudeCode?.options?.persistSession === false;
     if (completion) {
       assert(!codex && method === "session/new");
@@ -265,6 +275,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     if (completion) {
       assert.deepEqual(params.prompt.slice(count * 2), [{ type: "text", text }]);
       assert(!/^\s*\//.test(text));
+      if (codex) assert.equal(accountChecks, 2);
       const thought = { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "private thought" } };
       send({ method: "session/update", params: { sessionId, update: thought } });
       if (mode === "empty") update("  ");
@@ -272,8 +283,8 @@ for await (const line of createInterface({ input: process.stdin })) {
         update(text.slice(0, 2));
         update(text.slice(2));
       }
-      if (mode === "permission") permission("permission", "attempt");
-      else if (mode === "tool") announce("attempt");
+      if (mode === "permission" || mode === "codexPermission") permission("permission", "attempt");
+      else if (mode === "tool" || mode === "codexTool") announce("attempt");
       else if (mode === "failure") send({ id, error: { code: -32603, message: "private error" } });
       else if (mode !== "cancel" && mode !== "stall")
         send({ id, result: { stopReason: mode === "partial" ? "max_tokens" : "end_turn" } });

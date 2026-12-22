@@ -7,6 +7,7 @@ import {
   postDefaultImageModel,
   postDefaultModel,
 } from "../../../web/core/apiClient.ts";
+import { Emitter } from "../../../web/lib/emitter.ts";
 import { createModelLists } from "../../../web/services/modelLists.ts";
 
 vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
@@ -49,6 +50,52 @@ function setup() {
 }
 
 describe("createModelLists", () => {
+  it("waits for the newest listing and distinguishes a failed read from a blank default", async () => {
+    const first = Promise.withResolvers<ModelsResponse>();
+    vi.mocked(fetchModels).mockReturnValueOnce(first.promise).mockRejectedValueOnce(new Error("Offline"));
+    const { lists } = setup();
+    const ready = lists.ready("text");
+    await lists.refresh();
+    expect(await ready).toBe(false);
+    first.resolve(text("stale"));
+    expect(await lists.ready("text")).toBe(false);
+    expect(lists.get("text")).toBeUndefined();
+    await lists.refresh();
+    expect(await lists.ready("text")).toBe(true);
+    expect(lists.defaultOf("text")).toBe("");
+  });
+
+  it("refreshes a different window's default and ignores a stale poll after saving an agent", async () => {
+    const textDefault = new Emitter<{ model: string | null; effort: null } | undefined>(undefined);
+    const lists = createModelLists({ modelConsole: { logEntry: vi.fn() }, textDefault });
+    await lists.ready("text");
+    vi.mocked(fetchModels).mockResolvedValue({ ...text("p/a"), defaultModel: "p/a" });
+    textDefault.set({ model: "p/a", effort: null });
+    await lists.ready("text");
+    expect(lists.defaultOf("text")).toBe("p/a");
+    const agent = "/acp/codex/default";
+    vi.mocked(fetchModels).mockResolvedValue({ ...text("p/a"), defaultModel: agent });
+    await lists.setDefault("text", agent, "one");
+    expect(postDefaultModel).toHaveBeenCalledWith(agent, "one");
+    textDefault.set({ model: null, effort: null });
+    expect(lists.defaultOf("text")).toBe(agent);
+    await lists.ready("text");
+    expect(lists.defaultOf("text")).toBe(agent);
+  });
+
+  it("saves quick successive choices in order even across providers", async () => {
+    const pending = Promise.withResolvers<void>();
+    vi.mocked(postDefaultModel).mockReturnValueOnce(pending.promise);
+    const { lists } = setup();
+    const first = lists.setDefault("text", "/acp/codex/default", "one");
+    const second = lists.setDefault("text", "p/a");
+    await Promise.resolve();
+    expect(postDefaultModel).toHaveBeenCalledOnce();
+    pending.resolve();
+    await Promise.all([first, second]);
+    expect(vi.mocked(postDefaultModel).mock.calls).toEqual([["/acp/codex/default", "one"], ["p/a"]]);
+  });
+
   it("fetches a list once however many pickers ask, and refreshes only the lists asked for", async () => {
     const { lists, heard } = setup();
     expect(heard).toHaveBeenCalledTimes(1);

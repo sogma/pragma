@@ -409,14 +409,13 @@ async function main(): Promise<void> {
   wireWindowControls(window.pragmaElectron, settings.zoom);
 
   inspectorTabs.register(createGraphTab({ tabs: () => tabs, contextMenu }));
-  // The assistant column and the inspector over its chat (view/assistantPanel.ts). After the
-  // sidebar, whose restored width it gives way to, and the window controls, which raise its floor.
+  // Restore the sidebar width and window controls first. Both constrain the assistant width.
   const inspector = wireAssistantPanel(settings, { commands, keybindings, menus, contextMenu });
 
   wireThemeControl(settingTheme, settings.theme, contextMenu, window.pragmaElectron);
   wireZoom({ zoom: settings.zoom, bridge: window.pragmaElectron, commands, keybindings, menus, contextMenu });
 
-  const modelLists = createModelLists({ modelConsole });
+  const modelLists = createModelLists({ modelConsole, textDefault: spaceChanges.textDefault });
   const openConnections = () => settingsView.openConnections();
   const chatPick = wireModelPickers({
     openConnections,
@@ -606,6 +605,7 @@ async function main(): Promise<void> {
     trust: spaceTrust,
   });
   const toolkitRunner = createToolkitRunner({
+    modelLists,
     dialog,
     contextMenu,
     loadFile: fetchFile,

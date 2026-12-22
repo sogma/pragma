@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { claudeFlowRef } from "../../src/protocol/agentSetup.ts";
+import { agentModelRef } from "../../src/protocol/agentSetup.ts";
 import type { GenerateResponse } from "../../src/protocol/api.ts";
 import { shortDigest } from "../../src/protocol/canonical.ts";
 import { analyzeFlow, prepareRun } from "../../src/protocol/flowCompile.ts";
@@ -376,12 +376,16 @@ describe("holding a result", () => {
     expect(ran.fingerprints.get("gen-1")).toBe(shortDigest({ type: "generateText", config: {}, inputs }));
   });
 
-  it("always asks Claude Code again because the account and default model can change between runs", async () => {
+  it.each([
+    { model: agentModelRef("claude-subscription"), defaultTextModel: undefined },
+    { model: "", defaultTextModel: agentModelRef("codex") },
+    { model: "", defaultTextModel: agentModelRef("claude-subscription", "opus") },
+  ])("always asks the agent again for $model with default $defaultTextModel", async ({ model, defaultTextModel }) => {
     const graph = promptToGenerate("a");
-    graph.nodes[1].config.model = claudeFlowRef();
+    graph.nodes[1].config.model = model;
     const { generate, sandbox } = generating("fresh");
     const recall = vi.fn(() => undefined);
-    const ran = await generateOf(graph, "show-2", context({ sandbox }), undefined, recall);
+    const ran = await generateOf(graph, "show-2", context({ sandbox, defaultTextModel }), undefined, recall);
     expect(generate).toHaveBeenCalledTimes(1);
     expect(recall).not.toHaveBeenCalled();
     expect(ran.fingerprints.has("gen-1")).toBe(false);

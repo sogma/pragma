@@ -21,6 +21,8 @@ export function agentName(agent: ChatSummary["agent"]): string {
 export function agentDefaultName(list?: AgentModelCatalog) {
   const id = list?.defaultId;
   return (
-    list?.defaultName ?? list?.models.find((model) => model.id === id)?.name ?? (id === "default" ? undefined : id)
+    list?.defaultName?.trim() ||
+    list?.models.find((model) => model.id === id)?.name ||
+    (id === "default" ? undefined : id)
   );
 }

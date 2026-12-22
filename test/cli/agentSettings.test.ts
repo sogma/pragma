@@ -11,7 +11,7 @@ import { findSpaceId, loadGlobalConfig, rememberSpace, saveGlobalConfig } from "
 import {
   type AgentSettings,
   type AgentSetupResult,
-  claudeFlowRef,
+  agentModelRef,
   type SetupAgent,
 } from "../../src/protocol/agentSetup.ts";
 import type { ChatReviewResponse, SpaceChangesResponse } from "../../src/protocol/api.ts";
@@ -143,7 +143,7 @@ function fixture() {
 
 afterEach(() => vi.restoreAllMocks());
 
-async function flowFixture(model = claudeFlowRef(), wired = false) {
+async function flowFixture(model = agentModelRef("claude-subscription"), wired = false, agent: SetupAgent = "claude") {
   const f = fixture();
   const path = "test.flow.html";
   const position = { x: 0, y: 0 };
@@ -155,7 +155,7 @@ async function flowFixture(model = claudeFlowRef(), wired = false) {
     edges: wired ? [{ id: "choice", source: "prompt", sourcePort: "text", target: "gen", targetPort: "model" }] : [],
   };
   writeFileSync(join(f.root, path), serializeFlowFile({ version: "1.0", graph }));
-  await (await f.connect()).finish();
+  await (await f.connect(agent)).finish();
   const post = async (route: string, body: object, signal?: AbortSignal, origin = headers.origin) =>
     f.routes().request(`/api/sandbox/${route}`, {
       method: "POST",
@@ -170,8 +170,109 @@ async function flowFixture(model = claudeFlowRef(), wired = false) {
       { node: "gen", model, instruction: "Describe {{shot}}", values: { shot: "a cloud" }, ...fields },
       signal,
     );
-  return { ...f, path, post, grant, generate };
+  const setDefault = (ref: string) =>
+    f.routes().request("/api/models/default", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ space: f.space, model: ref }),
+    });
+  return { ...f, path, post, grant, generate, setDefault };
 }
+
+describe("connected text defaults", () => {
+  it("stops an inherited generation if the default changes in the agent queue", async () => {
+    const f = await flowFixture("", false, "codex");
+    const expectedDefault = agentModelRef("codex");
+    expect((await f.setDefault(expectedDefault)).status).toBe(204);
+    await f.grant("generateText");
+    await f.grant("useCodex");
+    const { lock } = agentFiles(f.space, "codex", [f.root]);
+    let pending: Promise<Response> | undefined;
+    await locks.withFileLock(lock, async () => {
+      const waiting = vi.spyOn(locks, "withFileLock");
+      pending = f.generate({ expectedDefault });
+      await vi.waitFor(() => expect(waiting.mock.calls.some(([path]) => path === lock)).toBe(true));
+      expect((await f.setDefault("")).status).toBe(204);
+    });
+    expect((await pending)?.status).toBe(409);
+    expect(f.launch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["claude", "claude-subscription", "useClaudeCode", "opus"],
+    ["codex", "codex", "useCodex", "gpt-6-luna"],
+  ] as const)(
+    "checks %s grants and account models before sending an inherited prompt with images",
+    async (agent, tag, permission, pick) => {
+      const f = await flowFixture("", false, agent);
+      f.binary.record = true;
+      saveGlobalConfig({ ...loadGlobalConfig(), defaultTextEffort: "high" });
+      expect((await f.changes()).flowAgents).toEqual([tag]);
+      expect((await f.setDefault(agentModelRef(tag))).status).toBe(204);
+      await f.grant("generateText");
+      const denied = await f.generate({ model: undefined });
+      expect(denied.status).toBe(403);
+      expect(await denied.text()).toContain(permission);
+      expect(f.launch).not.toHaveBeenCalled();
+      await f.grant(permission);
+      for (const route of ["generate-objects", "generate-options"]) {
+        const blocked = await f.post(route, { instruction: "Example", numOptions: 2 });
+        expect(blocked.status).toBe(400);
+        expect(await blocked.text()).toContain("only in Generate Text");
+      }
+      expect((await f.post("generate", { instruction: "Test" }, undefined, "https://other.test")).status).toBe(403);
+      expect((await f.generate({ effort: "high" })).status).toBe(400);
+      expect((await f.generate({ context: "Note.md" })).status).toBe(400);
+      expect(f.launch).not.toHaveBeenCalled();
+      const first = await f.generate({
+        model: undefined,
+        expectedDefault: agentModelRef(tag),
+        images: { image_1: { mediaType: "image/png", data: png } },
+      });
+      expect(first.status).toBe(200);
+      expect(await first.json()).toMatchObject({
+        model: agentModelRef(tag),
+        reply: expect.stringContaining("Describe a cloud"),
+      });
+      const cwd = f.launch.mock.calls[0][1];
+      expect(prompts(cwd)[0].prompt[1]).toEqual(block);
+      const ref = agentModelRef(tag, pick);
+      expect((await f.setDefault(ref)).status).toBe(204);
+      const second = await f.generate();
+      expect(await second.json()).toMatchObject({ model: ref });
+      expect(prompts(cwd).map(({ loaded }) => loaded)).toEqual([false, false]);
+      expect(readFileSync(join(cwd, "models"), "utf8")).toContain(pick);
+      expect(await (await f.routes().request("/api/chats")).json()).toEqual({ chats: [] });
+      await f.run({ action: "select-models", agent, enabled: [] });
+      const unavailable = await f.generate();
+      expect(unavailable.ok).toBe(false);
+      expect(await unavailable.text()).toContain("unavailable");
+      await f.run({ action: "disconnect", agent });
+      expect((await f.generate()).status).toBe(400);
+      expect((await f.changes()).textDefault).toBe(ref);
+      expect(prompts(cwd)).toHaveLength(2);
+    },
+  );
+
+  it("never reuses another provider's grant after a default change and respects a fixed model", async () => {
+    const f = await flowFixture("");
+    await (await f.connect("codex")).finish();
+    expect((await f.changes()).flowAgents).toEqual(["claude-subscription", "codex"]);
+    await f.grant("generateText");
+    await f.grant("useClaudeCode");
+    await f.setDefault(agentModelRef("codex"));
+    for (const expectedDefault of ["", "direct/model", agentModelRef("claude-subscription")]) {
+      expect((await f.generate({ expectedDefault })).status).toBe(409);
+    }
+    const res = await f.generate();
+    expect(res.status).toBe(403);
+    expect(await res.text()).toContain("useCodex");
+    expect(f.launch).not.toHaveBeenCalled();
+    const model = agentModelRef("claude-subscription");
+    expect(await (await f.generate({ model })).json()).toMatchObject({ model });
+    expect(f.launch.mock.calls.map(([agent]) => agent)).toEqual(["claude"]);
+  });
+});
 
 describe("Claude Code in Generate Text", () => {
   it("delivers the numbered image inline through the connected account without saving the image in the generation log", async () => {
@@ -196,9 +297,9 @@ describe("Claude Code in Generate Text", () => {
   });
 
   it("uses separate tool-free sessions for the selected model and provider default and records only Flow calls", async () => {
-    const model = claudeFlowRef("opus");
+    const model = agentModelRef("claude-subscription", "opus");
     const f = await flowFixture(model);
-    expect((await f.changes()).claudeFlow).toBe(true);
+    expect((await f.changes()).flowAgents).toEqual(["claude-subscription"]);
     await f.run({ action: "discover-models", agent: "claude" });
     expect((await f.grant("generateText")).status).toBe(204);
     const denied = await f.generate();
@@ -207,10 +308,13 @@ describe("Claude Code in Generate Text", () => {
     expect((await f.grant("useClaudeCode")).status).toBe(204);
     const [first, second] = await Promise.all([
       f.generate(),
-      f.generate({ instruction: "/help", model: claudeFlowRef() }),
+      f.generate({ instruction: "/help", model: agentModelRef("claude-subscription") }),
     ]);
     expect(await first.json()).toEqual({ model, reply: expect.stringContaining("Describe a cloud") });
-    expect(await second.json()).toEqual({ model: claudeFlowRef(), reply: expect.stringContaining("/help") });
+    expect(await second.json()).toEqual({
+      model: agentModelRef("claude-subscription"),
+      reply: expect.stringContaining("/help"),
+    });
     const { cwd } = agentFiles(f.space, "claude", [f.root]);
     const events = readFileSync(join(cwd, "events"), "utf8");
     expect(events.match(/session\/new/g)).toHaveLength(2);
@@ -228,13 +332,13 @@ describe("Claude Code in Generate Text", () => {
     const f = await flowFixture("test/plain");
     expect((await f.grant("generateText")).status).toBe(204);
     expect((await f.grant("useClaudeCode")).status).toBe(400);
-    expect((await f.generate({ model: claudeFlowRef() })).status).toBe(400);
+    expect((await f.generate({ model: agentModelRef("claude-subscription") })).status).toBe(400);
     expect(f.launch).not.toHaveBeenCalled();
   });
 
   it("enforces the grant on a wired model and rejects untrusted origins and unattended calls", async () => {
     const f = await flowFixture("test/plain", true);
-    const body = { model: claudeFlowRef(), instruction: "Example" };
+    const body = { model: agentModelRef("claude-subscription"), instruction: "Example" };
     expect((await f.grant("generateText")).status).toBe(204);
     expect((await f.generate(body)).status).toBe(403);
     expect((await f.grant("useClaudeCode")).status).toBe(204);
@@ -257,25 +361,29 @@ describe("Claude Code in Generate Text", () => {
     for (const fields of [
       { effort: "high" },
       { context: "Note.md" },
-      { model: claudeFlowRef("") },
+      { model: agentModelRef("claude-subscription", "") },
       { instruction: "" },
       { images: { image_1: { mediaType: "image/png", data: "AA==" } } },
     ]) {
       expect((await f.generate(fields)).status).toBe(400);
     }
     for (const route of ["generate-objects", "generate-options"]) {
-      const res = await f.post(route, { model: claudeFlowRef(), instruction: "Example", numOptions: 2 });
+      const res = await f.post(route, {
+        model: agentModelRef("claude-subscription"),
+        instruction: "Example",
+        numOptions: 2,
+      });
       expect(res.status).toBe(400);
       expect(await res.text()).toContain("only in Generate Text");
     }
     expect(f.launch).not.toHaveBeenCalled();
     await f.run({ action: "discover-models", agent: "claude" });
     await f.run({ action: "select-models", agent: "claude", enabled: [] });
-    const unavailable = await f.generate({ model: claudeFlowRef("opus") });
+    const unavailable = await f.generate({ model: agentModelRef("claude-subscription", "opus") });
     expect(unavailable.ok).toBe(false);
     expect(await unavailable.text()).toContain("unavailable");
     await f.run({ action: "disconnect", agent: "claude" });
-    expect((await f.changes()).claudeFlow).toBeUndefined();
+    expect((await f.changes()).flowAgents).toBeUndefined();
     expect((await f.generate()).status).toBe(400);
     expect(f.launch).toHaveBeenCalledOnce();
   });
@@ -485,7 +593,8 @@ describe("local agent setup", () => {
     expect(await f.changes()).toEqual({
       space: "stable",
       agentSetup: true,
-      chatDefault: { space: f.space, choice: null },
+      textDefault: null,
+      textDefaultEffort: null,
     });
     await (await f.connect("claude", agents.codex.approval)).finish("failed");
     f.binary.fingerprint = "replacement";
@@ -515,7 +624,8 @@ describe("local agent setup", () => {
       f.served.switchTo(alias);
       expect(await f.changes()).toEqual({
         space: "stable",
-        chatDefault: { space: findSpaceId(loadGlobalConfig(), alias), choice: null },
+        textDefault: null,
+        textDefaultEffort: null,
       });
       expect((await f.routes().request("/api/agents")).status).toBe(404);
     },

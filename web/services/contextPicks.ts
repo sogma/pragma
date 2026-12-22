@@ -49,6 +49,7 @@ export interface ContextCanvasMode {
 export interface ContextChatModel {
   model: Setting<string>;
   effort: Setting<string>;
+  state: Setting<"loading" | "ready" | "failed">;
 }
 
 const contexts = new Map<string, Kept>();
@@ -98,6 +99,7 @@ function read(context: string): Kept {
     postContextPicks({ context, canvasMode: value }),
   );
   const chatModel = keptOnServer("", (value) => postContextPicks({ context, chatModel: value }));
+  const state = new Emitter<"loading" | "ready" | "failed">("loading");
   const chatEffort = keptOnServer("", (value) =>
     postContextPicks({ context, chatEffort: isEffortLevel(value) ? value : "" }),
   );
@@ -110,15 +112,18 @@ function read(context: string): Kept {
       canvasMode.arrived(isCanvasMode(answer.canvasMode) ? answer.canvasMode : undefined);
       chatModel.arrived(answer.chatModel ?? "");
       chatEffort.arrived(answer.chatEffort ?? "");
+      state.set("ready");
     },
-    () => undefined,
+    () => {
+      if (state.get() === "loading") state.set("failed");
+    },
   );
   return {
     view: { guides: guides.setting, look: createLookChoice(look.setting) },
     cardMode: cardMode.setting,
     gallery: { layout: galleryLayout.setting, read: answered },
     canvas: { mode: canvasMode.setting, read: answered },
-    chat: { model: chatModel.setting, effort: chatEffort.setting },
+    chat: { model: chatModel.setting, effort: chatEffort.setting, state },
   };
 }
 
