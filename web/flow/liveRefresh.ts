@@ -13,6 +13,7 @@ import {
 } from "../../src/protocol/flowCompile.ts";
 import { capabilityDigest } from "../../src/protocol/flowFile.ts";
 import { type RunResult, runPrepared } from "../../src/protocol/flowRuntime.ts";
+import { holdsGrant } from "../../src/protocol/folderGrants.ts";
 import { LOAD_CANVAS_NODE_TYPE } from "../../src/protocol/loadCanvasNode.ts";
 import { rowPlace } from "../../src/protocol/rowPlaces.ts";
 import type { FlowCapabilityDeclaration, FlowGraph } from "../../src/protocol/types.ts";
@@ -212,7 +213,7 @@ export function createLiveRefresh(deps: LiveRefreshDeps): LiveRefresh {
   function contextOf(flow: OpenFlow, memory: FlowRunMemory, signal: AbortSignal) {
     const flowPath = flow.file.path;
     const granted = (capability: FlowCapabilityDeclaration): boolean =>
-      flow.grantedCapabilities.has(brokerCapability(capability, flowPath).key);
+      holdsGrant(flow.grantedCapabilities, brokerCapability(capability, flowPath).key);
     const ensureCapability = async (capability: FlowCapabilityDeclaration): Promise<boolean> => {
       if (granted(capability)) return true;
       throw new Error(NEEDS_PERMISSION);

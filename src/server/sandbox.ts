@@ -76,6 +76,7 @@ import {
   wiredPathAccess,
 } from "../protocol/flowNodes.ts";
 import { slotNumbers } from "../protocol/flowSlots.ts";
+import { heldByFolder, readFolderOfKey } from "../protocol/folderGrants.ts";
 import { createGlossaryIndex, resolveGlossaryName } from "../protocol/glossaryNames.ts";
 import { callImageModel } from "../protocol/imageGeneration.ts";
 import { isImageResolution } from "../protocol/imageResolution.ts";
@@ -556,8 +557,18 @@ export function declaresCapability(doc: SandboxDocument, key: string): boolean {
   return (
     doc.capabilities.some((candidate) => candidate.key === key) ||
     wiredCapabilityOfKey(doc.wired, key) !== undefined ||
-    rowColumnOf(doc, key) !== undefined
+    rowColumnOf(doc, key) !== undefined ||
+    readsUnderFolder(doc, key)
   );
+}
+
+/** Whether `key` is a folder grant the document has a use for: it declares a
+ * read under that folder, or a wire or a text could name a file there. */
+function readsUnderFolder(doc: SandboxDocument, key: string): boolean {
+  if (!readFolderOfKey(key)) return false;
+  if (doc.wired.has("read") || doc.wired.has("referenceMedia")) return true;
+  const folder = new Set([key]);
+  return doc.capabilities.some((capability) => heldByFolder(folder, capability.key));
 }
 
 /** Reads a target the document declares, or one a wire chose, and has been

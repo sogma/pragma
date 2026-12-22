@@ -158,6 +158,14 @@ describe("a Flow's read of a canvas", () => {
     expect((await refusal(read(flow, store))).status).toBe(403);
   });
 
+  it("draws layers from under a folder a user allowed, and still asks for one outside it", async () => {
+    const flow = await flowReading([LOAD_POSTER]);
+    await grant(flow, ["readFolder:space:art"]);
+    expect((await refusal(read(flow))).message).toContain('for layer "Sky"');
+    await grant(flow, ["readFile:space:sky.png"]);
+    expect((await read(flow)).kind).toBe("image");
+  });
+
   it("draws a layer added later from a granted scope, and checks every layer again on a cached read", async () => {
     const flow = await flowReading([LOAD_POSTER]);
     const store = pictures();

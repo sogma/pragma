@@ -644,6 +644,21 @@ describe("wired path access", () => {
     ]);
   });
 
+  it("lists a folder grant in place of the reads it covers, and still with nothing left to read", () => {
+    const g: FlowGraph = {
+      nodes: [node("loadImage", { imagePath: "lib:film/a/x.png" }), node("loadNote", { notePath: "space:b/y.md" })],
+      edges: [],
+    };
+    const granted = ["readFile:lib:film/a/x.png", "readFolder:lib:film/a"];
+    expect(flowPermissionRows(g, granted, "flows/f.flow.html")).toEqual([
+      { type: "readFile", path: "space:b/y.md" },
+      { type: "readFolder", path: "lib:film/a" },
+    ]);
+    expect(flowPermissionRows({ nodes: [], edges: [] }, granted, "flows/f.flow.html")).toEqual([
+      { type: "readFolder", path: "lib:film/a" },
+    ]);
+  });
+
   it("asks a wired Class for the rows of that Class alone, which no read grant covers", () => {
     const g: FlowGraph = {
       nodes: [

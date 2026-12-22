@@ -308,6 +308,24 @@ it("reads media in main and selected child order with separate file grants and p
   ]);
 });
 
+it("runs unwatched on a folder and a library allowed whole, pictures added later included", async () => {
+  const doc = await flow(config);
+  await grantCapability(space, doc.subject, "readDocuments:space:world");
+  await grantCapability(space, doc.subject, "readFolder:space:world");
+  expect((await runFlowHeadless(space, flowPath)).errors[0].message).toContain("sheet.png");
+  expect(declaresCapability(doc, "readFolder:lib:studio")).toBe(true);
+  await grantCapability(space, doc.subject, "readFolder:lib:studio");
+  expect((await runFlowHeadless(space, flowPath)).errors).toEqual([]);
+
+  write("world/Lina/look.md", "---\nscene: 150\n---\n![Scarf](new/scarf.png)");
+  write("world/Lina/new/scarf.png", "scarf");
+  const { errors, outputs } = await runFlowHeadless(space, flowPath);
+  expect(errors).toEqual([]);
+  const { prompt } = outputs[0].values;
+  if (prompt.type !== "prompt") throw new Error("Expected a prompt");
+  expect(prompt.images.map((image) => image.path)).toContain("/world/Lina/new/scarf.png");
+});
+
 it("checks each image separately and passes the ledger and pictures on in the same order", async () => {
   const doc = await flow(config);
   await grantCapability(space, doc.subject, "readDocuments:space:world");

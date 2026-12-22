@@ -14,7 +14,7 @@ import { parseTableFile } from "../../src/protocol/tableFile.ts";
 import { serializeTableFile } from "../../src/protocol/tableHtml.ts";
 import { formatDateTimeWithOffset } from "../../src/protocol/types.ts";
 import { classRows } from "../../src/server/classRows.ts";
-import { grantCapability } from "../../src/server/grants.ts";
+import { grantCapability, revokeCapability } from "../../src/server/grants.ts";
 import { installImageProcessor } from "../../src/server/imageProcessor.ts";
 import { readFlowFile } from "../../src/server/readFlowFile.ts";
 import { PathAccessError } from "../../src/server/rootedFiles.ts";
@@ -996,6 +996,46 @@ describe("a path a wire chose", () => {
     await grantCapability(space, flow.subject, "readFile:space:notes/a.md");
     expect(await performSandboxRead(space, flow, "space:notes/a.md")).toEqual({ kind: "text", content: "# A\n" });
     expect(await statusOf(performSandboxRead(space, flow, "space:t.table.html"))).toBe(403);
+  });
+
+  it("reads any file under a folder a user allowed, later ones included, and nothing else there", async () => {
+    writeFileSync(path.join(space, WIRED), wiredFlow([{ target: "load", targetPort: "path" }]));
+    const flow = await doc();
+    for (const key of ["readFolder:space:", "readFolder:space:.git", "readFolder:notes", "readFolder:space:notes/"]) {
+      expect(declaresCapability(flow, key), key).toBe(false);
+    }
+    expect(declaresCapability(flow, "readFolder:space:notes")).toBe(true);
+    await grantCapability(space, flow.subject, "readFolder:space:notes");
+
+    mkdirSync(path.join(space, "notes/deep/.drafts"), { recursive: true });
+    writeFileSync(path.join(space, "notes/deep/new.md"), "New");
+    writeFileSync(path.join(space, "notes/deep/.drafts/x.md"), "Hidden");
+    writeFileSync(path.join(space, "notes/deep/own.md"), "---\nvisibility: private\n---\nMine");
+    expect(await performSandboxRead(space, flow, "space:notes/a.md")).toEqual({ kind: "text", content: "# A\n" });
+    expect(await performSandboxRead(space, flow, "space:notes/deep/new.md")).toEqual({ kind: "text", content: "New" });
+    expect(await statusOf(performSandboxRead(space, flow, "space:notes/deep/.drafts/x.md"))).toBe(400);
+    await expect(performSandboxRead(space, flow, "space:notes/deep/own.md")).rejects.toThrow(/private/i);
+    expect(await statusOf(performSandboxRead(space, flow, "space:t.table.html"))).toBe(403);
+    expect(await statusOf(performSandboxWrite(space, flow, "space:notes/a.md", "x"))).toBe(400);
+
+    await revokeCapability(space, flow.subject, "readFolder:space:notes");
+    expect(await statusOf(performSandboxRead(space, flow, "space:notes/a.md"))).toBe(403);
+  });
+
+  it("takes a folder grant with no wire only over a read the graph declares", async () => {
+    writeFileSync(
+      path.join(space, WIRED),
+      wiredFlow([]).replace('"config": {}', '"config": {"notePath": "../notes/a.md"}'),
+    );
+    const flow = await doc();
+    expect(flow.capabilities.map(({ key }) => key)).toEqual(["readFile:space:notes/a.md"]);
+    expect(declaresCapability(flow, "readFolder:space:notes")).toBe(true);
+    expect(declaresCapability(flow, "readFolder:space:projects")).toBe(false);
+    await grantCapability(space, flow.subject, "readFolder:space:notes");
+    expect(await performSandboxRead(space, flow, "../notes/a.md")).toEqual({ kind: "text", content: "# A\n" });
+    // The folder widens what a node may read, never what the graph names.
+    writeFileSync(path.join(space, "notes/b.md"), "B");
+    expect(await statusOf(performSandboxRead(space, flow, "../notes/b.md"))).toBe(400);
   });
 
   it("keys any spelling of a path by its address, and never reaches a hidden entry", async () => {

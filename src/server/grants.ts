@@ -8,6 +8,7 @@
 
 import path from "node:path";
 import { findSpaceId, loadGlobalConfig } from "../config/loadConfig.ts";
+import { holdsGrant } from "../protocol/folderGrants.ts";
 import { localDay, parseLocalDay } from "../protocol/localDay.ts";
 import { contentFiles } from "./contentFiles.ts";
 import { type GrantRecord, grantStore } from "./grantStore.ts";
@@ -103,14 +104,15 @@ export async function clearSpaceGrants(spaceId: string): Promise<void> {
   await grantStore().clear(spaceId);
 }
 
-/** Whether `capabilityKey` is currently granted to `subject` — false with no
- * entry at the subject's current hash. */
+/** Whether `capabilityKey` is currently granted to `subject`, by itself or by
+ * a folder's grant that stands for it — false with no entry at the subject's
+ * current hash. */
 export async function isCapabilityGranted(
   spaceRoot: string,
   subject: GrantSubject,
   capabilityKey: string,
 ): Promise<boolean> {
-  return (await recordFor(spaceRoot, subject))?.capabilities[capabilityKey] === true;
+  return holdsGrant(new Set(await grantedCapabilities(spaceRoot, subject)), capabilityKey);
 }
 
 /** Every capability key currently valid for `subject` — what a file

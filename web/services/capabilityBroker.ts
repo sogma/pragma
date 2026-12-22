@@ -6,6 +6,7 @@
 // One instance per surface — a flow view, the toolkit runner — so its chain
 // and open dialog belong to that surface, never to a global active document.
 
+import { holdsGrant } from "../../src/protocol/folderGrants.ts";
 import { localDay, localDayAfter, parseLocalDay } from "../../src/protocol/localDay.ts";
 import { basenameOf, isLibraryPath, parseRootedPath } from "../../src/protocol/rootedPath.ts";
 import type { ColumnShown } from "../../src/protocol/types.ts";
@@ -18,6 +19,7 @@ import { el } from "../lib/dom.ts";
 import { fieldTypeIcon } from "../lib/fieldTypeIcon.ts";
 import { createPathLabel } from "../lib/pathLabel.ts";
 import type { DialogHandle, DialogService } from "./dialog.ts";
+import { type FolderAccess, offerFolders } from "./folderAccess.ts";
 import type { ContextMenuService, MenuItem } from "./menus.ts";
 
 // One declared capability as the broker sees it: the grant key, and the
@@ -143,6 +145,7 @@ const ROW_ACTIONS: Record<string, string> = {
   writeColumn: "Write every file named in",
   readClass: "Read every note held by",
   readDocuments: "Read every document under",
+  readFolder: "Read every file under",
 };
 
 // A run's list of grants puts the path first and the permission at the
@@ -231,30 +234,42 @@ export function capabilityPrompt(
   };
 }
 
+// A list's row for one grant: its path, then the permission at the row's end.
+function listRow(capability: BrokerCapability): HTMLElement {
+  const path = shown(capability.path);
+  const target = el("span", "run-permission-target");
+  const action = el("span", "run-permission-action");
+  if (path === undefined) target.append(ROW_ACTIONS[capability.type] ?? capability.type);
+  else {
+    target.append(...drawnPath(capability, path));
+    action.textContent = readsLibrary(capability)
+      ? "Read from a library"
+      : (LIST_ACTIONS[capability.type] ?? capability.type);
+  }
+  const row = el("span", "run-permission-row");
+  row.append(target, action);
+  return row;
+}
+
 /** A run's prompt for several grants at once: the title and the opening a
  * single grant's prompt has, a row per grant with its path first and the
- * permission at the row's end, and each note its kinds carry, once. */
+ * permission at the row's end, and each note its kinds carry, once. Reads one
+ * folder could stand for sit together, over the control that picks it. */
 export function capabilityListPrompt(
   subject: Pick<BrokerSubject, "name" | "path">,
   capabilities: readonly BrokerCapability[],
+  access: readonly FolderAccess[] = [],
 ): { title: string; icon?: EntryIcon; message: [HTMLElement, HTMLElement, ...string[]] } {
   // Spans, though they lay out as rows: the dialog puts each part of a
   // message in a paragraph, which holds no block.
   const list = el("span", "run-permission-list");
   for (const capability of capabilities) {
-    const path = shown(capability.path);
-    const target = el("span", "run-permission-target");
-    const action = el("span", "run-permission-action");
-    if (path === undefined) target.append(ROW_ACTIONS[capability.type] ?? capability.type);
-    else {
-      target.append(...drawnPath(capability, path));
-      action.textContent = readsLibrary(capability)
-        ? "Read from a library"
-        : (LIST_ACTIONS[capability.type] ?? capability.type);
+    const folder = access.find(({ keys }) => keys.includes(capability.key));
+    if (!folder) list.append(listRow(capability));
+    else if (folder.keys[0] === capability.key) {
+      const together = capabilities.filter(({ key }) => folder.keys.includes(key));
+      list.append(...together.map(listRow), folder.element);
     }
-    const row = el("span", "run-permission-row");
-    row.append(target, action);
-    list.append(row);
   }
   const notes = [...new Set(capabilities.flatMap((capability) => PROMPT_NOTES[capability.type] ?? []))];
   const opening = document.createElement("span");
@@ -352,6 +367,38 @@ export function createCapabilityBroker(deps: CapabilityBrokerDeps): CapabilityBr
     target.grantedCapabilities.add(capability.key);
   }
 
+  // The one dialog a grant is asked for in. Files start picked, never a
+  // folder: a prompt offers no more than the run needs until the user says.
+  async function prompt(target: BrokerSubject, asked: readonly BrokerCapability[]): Promise<boolean> {
+    closeDialogs();
+    const access = offerFolders(asked, deps.contextMenu);
+    const closeMenus = () => access.some((folder) => folder.closeMenu());
+    const single = asked.length === 1 ? capabilityPrompt(target, asked[0]) : undefined;
+    const [sentence, ...notes] = single?.message ?? [];
+    try {
+      return await deps.dialog.confirm({
+        host,
+        ...(single && sentence
+          ? { ...single, message: [sentence, ...access.map(({ element }) => element), ...notes] }
+          : capabilityListPrompt(target, asked, access)),
+        confirmLabel: "Allow",
+        cancelLabel: "Deny",
+        danger: true,
+        failureMessage: "Failed to grant capability.",
+        onOpen: track,
+        onEscape: closeMenus,
+        action: async () => {
+          for (const { picked } of access) if (picked) await record(target, picked);
+          for (const capability of asked) {
+            if (!holdsGrant(target.grantedCapabilities, capability.key)) await record(target, capability);
+          }
+        },
+      });
+    } finally {
+      closeMenus();
+    }
+  }
+
   // Asked only for what is about to be used, never install-time: a run asks
   // for what it will use as it starts (ensureAll), and anything it names as
   // it goes, such as a wired path, the moment it uses it.
@@ -361,7 +408,7 @@ export function createCapabilityBroker(deps: CapabilityBrokerDeps): CapabilityBr
     consented = false,
   ): Promise<boolean> {
     if (!target) return Promise.resolve(false);
-    if (target.grantedCapabilities.has(capability.key)) return Promise.resolve(true);
+    if (holdsGrant(target.grantedCapabilities, capability.key)) return Promise.resolve(true);
     // No dialog and no queue: there is no question to serialize behind the
     // surface's other prompts, and a failure just leaves it ungranted — the
     // next read asks normally.
@@ -376,18 +423,8 @@ export function createCapabilityBroker(deps: CapabilityBrokerDeps): CapabilityBr
       if (subject !== target) return false;
       // Granted while this waited its turn — two nodes asking for the same
       // read at once prompt once, not twice.
-      if (target.grantedCapabilities.has(capability.key)) return true;
-      closeDialogs();
-      return deps.dialog.confirm({
-        host,
-        ...capabilityPrompt(target, capability),
-        confirmLabel: "Allow",
-        cancelLabel: "Deny",
-        danger: true,
-        failureMessage: "Failed to grant capability.",
-        onOpen: track,
-        action: () => record(target, capability),
-      });
+      if (holdsGrant(target.grantedCapabilities, capability.key)) return true;
+      return prompt(target, [capability]);
     });
   }
 
@@ -396,7 +433,7 @@ export function createCapabilityBroker(deps: CapabilityBrokerDeps): CapabilityBr
     target: BrokerSubject | undefined = subject,
   ): Promise<RunAsk> {
     const missing = [...new Map(capabilities.map((capability) => [capability.key, capability])).values()].filter(
-      (capability) => !target?.grantedCapabilities.has(capability.key),
+      (capability) => !target || !holdsGrant(target.grantedCapabilities, capability.key),
     );
     const asked = missing.map((capability) => capability.key);
     if (!target || missing.length === 0) return Promise.resolve({ allowed: target !== undefined, asked });
@@ -405,22 +442,9 @@ export function createCapabilityBroker(deps: CapabilityBrokerDeps): CapabilityBr
       await panelClosed;
       if (subject !== target) return { allowed: false, asked };
       // Some granted while this waited its turn, by a prompt queued before it.
-      const still = missing.filter((capability) => !target.grantedCapabilities.has(capability.key));
+      const still = missing.filter((capability) => !holdsGrant(target.grantedCapabilities, capability.key));
       if (still.length === 0) return { allowed: true, asked };
-      closeDialogs();
-      const allowed = await deps.dialog.confirm({
-        host,
-        ...(still.length === 1 ? capabilityPrompt(target, still[0]) : capabilityListPrompt(target, still)),
-        confirmLabel: "Allow",
-        cancelLabel: "Deny",
-        danger: true,
-        failureMessage: "Failed to grant capability.",
-        onOpen: track,
-        action: async () => {
-          for (const capability of still) await record(target, capability);
-        },
-      });
-      return { allowed, asked };
+      return { allowed: await prompt(target, still), asked };
     });
   }
 

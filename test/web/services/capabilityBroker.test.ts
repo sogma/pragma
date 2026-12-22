@@ -286,6 +286,157 @@ describe("ensure", () => {
   });
 });
 
+// The files a run asks to read, and the folders that could stand for them.
+describe("allowing a folder in place of files", () => {
+  const read = (path: string) => ({ key: `readFile:${path}`, type: "readFile", path });
+  const RORY = "lib:film/PREPRO/CHARACTERS/Rory/a.png";
+  const COAT = "lib:film/PREPRO/COSTUMES/Lina/b.png";
+  const pickers = () => [...(panel() as HTMLElement).querySelectorAll<HTMLButtonElement>(".folder-access button")];
+  const menu = () => document.querySelector<HTMLElement>(".context-menu");
+  const rows = () => [...(menu() as HTMLElement).querySelectorAll("button")];
+  const labels = () => rows().map((row) => row.firstChild?.textContent);
+  const note = () => (panel() as HTMLElement).querySelector<HTMLElement>(".folder-access-note");
+  function pick(button: HTMLButtonElement, label: string) {
+    button.click();
+    const row = rows().find((each) => each.firstChild?.textContent === label);
+    if (!row) throw new Error(`no "${label}" row`);
+    row.click();
+  }
+
+  beforeEach(() => {
+    setLibraryPermissions([{ id: "film", label: "Film", access: "read-only", missing: false, assistant: "none" }]);
+    onTestFinished(() => setLibraryPermissions([]));
+  });
+
+  it("starts on the file alone, and Allow then grants only that file", async () => {
+    const { broker, deps, host } = setup();
+    broker.mount(subjectOf(), host);
+    const pending = broker.ensure(read(RORY));
+    await tick();
+    expect(pickers()).toHaveLength(1);
+    expect(pickers()[0].getAttribute("aria-label")).toBe("Read access: Only this file");
+    expect(note()?.hidden).toBe(true);
+    buttonNamed(panel() as HTMLElement, "Allow").click();
+    await expect(pending).resolves.toBe(true);
+    expect(deps.grant.mock.calls).toEqual([["flow", "a.flow.html", `readFile:${RORY}`]]);
+  });
+
+  it("offers each folder above the file up to the library, and asks for nothing under the one picked again", async () => {
+    const { broker, deps, host } = setup();
+    broker.mount(subjectOf(), host);
+    const pending = broker.ensure(read(RORY));
+    const queued = broker.ensure(read(COAT));
+    await tick();
+    pickers()[0].click();
+    expect(labels()).toEqual(["Only this file", "Rory", "CHARACTERS", "PREPRO", "Film"]);
+    deps.contextMenu.close();
+    pick(pickers()[0], "PREPRO");
+    expect(note()?.hidden).toBe(false);
+    expect(note()?.textContent).toBe("Includes subfolders and files added later.");
+    expect(pickers()[0].dataset.tooltip).toBe("lib:film/PREPRO");
+
+    buttonNamed(panel() as HTMLElement, "Allow").click();
+    await expect(pending).resolves.toBe(true);
+    // Waiting behind the first, and under the folder it allowed.
+    await expect(queued).resolves.toBe(true);
+    await expect(broker.ensureAll([read(RORY), read(COAT), read("lib:film/PREPRO/new.png")])).resolves.toEqual({
+      allowed: true,
+      asked: [],
+    });
+    expect(panel()).toBeNull();
+    expect(deps.grant.mock.calls).toEqual([["flow", "a.flow.html", "readFolder:lib:film/PREPRO"]]);
+
+    void broker.ensure(read("lib:film/POST/c.png"));
+    await tick();
+    expect(panel()).not.toBeNull();
+    broker.unmount();
+  });
+
+  it("puts one control under each library's files and each top folder's, and grants the rest as asked", async () => {
+    const { broker, deps, host } = setup();
+    broker.mount(subjectOf(), host);
+    const text = { key: "generateText", type: "generateText" };
+    const pending = broker.ensureAll([read(RORY), read("space:notes/a.md"), text, read(COAT), read("space:top.md")]);
+    await tick();
+    const list = panel()?.querySelector(".run-permission-list") as HTMLElement;
+    expect([...list.children].map((row) => row.querySelector(".path-label, button, span")?.textContent)).toEqual([
+      expect.stringContaining("a.png"),
+      expect.stringContaining("b.png"),
+      expect.stringContaining("Read access"),
+      expect.stringContaining("a.md"),
+      expect.stringContaining("Read access"),
+      "Generate with AI",
+      expect.stringContaining("top.md"),
+    ]);
+    expect(pickers().map((button) => button.getAttribute("aria-label"))).toEqual([
+      "Read access: Only these 2 files",
+      "Read access: Only this file",
+    ]);
+    // Only folders holding both.
+    pickers()[0].click();
+    expect(labels()).toEqual(["Only these 2 files", "PREPRO", "Film"]);
+    deps.contextMenu.close();
+    pick(pickers()[0], "Film");
+
+    buttonNamed(panel() as HTMLElement, "Allow").click();
+    await expect(pending).resolves.toMatchObject({ allowed: true });
+    expect((deps.grant.mock.calls as unknown[][]).map((call) => call[2])).toEqual([
+      "readFolder:lib:film",
+      "readFile:space:notes/a.md",
+      "generateText",
+      "readFile:space:top.md",
+    ]);
+  });
+
+  it("offers nothing for a folder a node reads, a hidden file, a write or a file at the space's top", async () => {
+    const { broker, host } = setup();
+    broker.mount(subjectOf(), host);
+    void broker.ensureAll([
+      read("space:notes"),
+      read("space:notes/.drafts/a.md"),
+      read("space:top.md"),
+      { key: "writeDocument:space:notes/a.md", type: "writeDocument", path: "space:notes/a.md" },
+    ]);
+    await tick();
+    expect(panel()).not.toBeNull();
+    expect(pickers()).toEqual([]);
+    broker.unmount();
+  });
+
+  it("closes the menu on Escape before the prompt, and with a prompt that goes away", async () => {
+    const { broker, deps, host } = setup();
+    broker.mount(subjectOf(), host);
+    const pending = broker.ensure(read(RORY));
+    await tick();
+    pickers()[0].click();
+    deps.dialog.escape();
+    expect(menu()).toBeNull();
+    expect(panel()).not.toBeNull();
+
+    pickers()[0].click();
+    broker.closeDialogs();
+    await expect(pending).resolves.toBe(false);
+    expect(menu()).toBeNull();
+    expect(deps.grant).not.toHaveBeenCalled();
+  });
+
+  it("lists the folder in Permissions with its own Revoke", () => {
+    const { broker, host } = setup();
+    const key = "readFolder:lib:film/PREPRO";
+    broker.mount(
+      subjectOf({
+        capabilities: () => [{ key, type: "readFolder", path: "lib:film/PREPRO" }],
+        grantedCapabilities: new Set([key]),
+      }),
+      host,
+    );
+    broker.showPermissions();
+    const row = (panel() as HTMLElement).querySelector(".field-row");
+    expect(row?.querySelector(".field-row-title")?.textContent).toBe("Read every file under lib:film/PREPRO");
+    expect(row?.querySelector("button")?.textContent).toBe("Revoke");
+  });
+});
+
 describe("showPermissions", () => {
   it("names a root by its name, a library's included, never by its address", () => {
     setLibraryPermissions([{ id: "refs", label: "Refs", access: "read-only", missing: false, assistant: "none" }]);

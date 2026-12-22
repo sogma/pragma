@@ -74,6 +74,9 @@ export interface ConfirmOptions extends ActionOptions {
   confirmLabel?: string;
   cancelLabel?: string;
   danger?: boolean;
+  // As DialogOptions': for a message holding a control with a menu of its
+  // own, which Escape closes first.
+  onEscape?: () => boolean;
   action?: () => Promise<void>;
 }
 
@@ -443,6 +446,7 @@ export function createDialogService(root: HTMLElement = document.body, deps?: Di
           content,
           host: options.host,
           initialFocus: parts.primary,
+          onEscape: options.onEscape,
         });
         options.onOpen?.(handle);
         void handle.closed.then(() => settle(false));

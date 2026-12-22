@@ -7,6 +7,7 @@ import {
   type FlowDependencySnapshot,
   flowDependencyProblem,
 } from "../protocol/flowDependencies.ts";
+import { holdsGrant } from "../protocol/folderGrants.ts";
 import { canvasReadsForRun, replacedImageLayers } from "../protocol/loadCanvasNode.ts";
 import { isPrivateMetadata } from "../protocol/metadata.ts";
 import { formatRootedPath } from "../protocol/rootedPath.ts";
@@ -114,7 +115,7 @@ export async function checkFlowDependencies(
   picked?: ReadonlySet<string>,
 ): Promise<FlowDependencyProblem[]> {
   const granted = new Set(await grantedCapabilities(spaceRoot, doc.subject));
-  const hasGrant = (key: string) => granted.has(key);
+  const hasGrant = (key: string) => holdsGrant(granted, key);
   const problems: FlowDependencyProblem[] = [];
   const snapshots = new Map<string, Promise<Snapshot | undefined>>();
   for (const check of checks) {

@@ -18,6 +18,7 @@ import {
   type VariableSlots,
 } from "./flowSlots.ts";
 import { breaksZone, FOR_EACH_PAIR_KEY, flowZones } from "./flowZones.ts";
+import { heldByFolder, readFolderOfKey } from "./folderGrants.ts";
 import { canvasPinInputs, goneCanvasPinName, LOAD_CANVAS_NODE_TYPE } from "./loadCanvasNode.ts";
 import { classQueryPins, LOAD_CLASS_NODE_TYPE } from "./loadClassNode.ts";
 import { MAKE_OBJECT_NODE_TYPE, makeObjectPorts } from "./makeObjectNode.ts";
@@ -2578,7 +2579,8 @@ export function wiredCapabilityOfKey(
 }
 
 /** Keep dynamic grants in Permissions while the graph can use them.
- * Otherwise the user could neither see nor revoke them. */
+ * Otherwise the user could neither see nor revoke them. A folder's stays
+ * whatever the graph holds, and its row stands for each read under it. */
 export function flowPermissionRows(
   graph: FlowGraph,
   granted: Iterable<string>,
@@ -2588,7 +2590,8 @@ export function flowPermissionRows(
   const rows = computeFlowCapabilities(graph, flowPath, definitions);
   const listed = new Set(rows.map(flowCapabilityKey));
   const access = wiredPathAccess(graph, definitions);
-  for (const key of granted) {
+  const held = new Set(granted);
+  for (const key of held) {
     if (listed.has(key)) continue;
     const capability = wiredCapabilityOfKey(access, key);
     if (capability) {
@@ -2598,8 +2601,12 @@ export function flowPermissionRows(
         (capability.type !== "readFile" || access.has("read"));
       rows.push(fromWire ? { ...capability, wired: true } : capability);
     } else if (key.startsWith(LAYERS_KEY)) rows.push({ type: "readLayers", path: key.slice(LAYERS_KEY.length) });
+    else {
+      const folder = readFolderOfKey(key);
+      if (folder) rows.push(folder);
+    }
   }
-  return rows;
+  return rows.filter((row) => !heldByFolder(held, flowCapabilityKey(row)));
 }
 
 const LAYERS_KEY = "readLayers:";

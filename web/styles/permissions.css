@@ -75,3 +75,30 @@
   flex-shrink: 0;
   white-space: nowrap;
 }
+
+/* How far a prompt's reads reach, under the files asked for: those files, or
+   a folder holding them. Its picker ends where the rows' permissions do. */
+.folder-access {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.folder-access-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.folder-access-line > :first-child {
+  flex-shrink: 0;
+}
+
+.folder-access-note {
+  text-align: end;
+}
+
+.run-permission-list .folder-access {
+  padding-bottom: 8px;
+}

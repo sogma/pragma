@@ -1511,6 +1511,14 @@ export interface FlowReadDocumentsCapability {
   wired?: true;
 }
 
+/** Asks to read any one file under a folder, subfolders and files added later
+ * included. Never derived from config: a user picks it in a prompt, in place
+ * of the files a run asks to read. */
+export interface FlowReadFolderCapability {
+  type: "readFolder";
+  path: string;
+}
+
 /** A column's label and type, as a prompt draws a column grant. */
 export interface ColumnShown {
   label: string;
@@ -1530,7 +1538,8 @@ export type FlowCapabilityDeclaration =
   | FlowReadColumnCapability
   | FlowWriteColumnCapability
   | FlowReadClassCapability
-  | FlowReadDocumentsCapability;
+  | FlowReadDocumentsCapability
+  | FlowReadFolderCapability;
 
 /** Whether a capability grants a Table column's files. */
 export function isColumnCapability(
