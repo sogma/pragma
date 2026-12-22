@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { XYHandle } from "@xyflow/system";
+import { type ConnectionState, XYHandle } from "@xyflow/system";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { parseFlowFile } from "../../../src/protocol/flowFile.ts";
 import { FLOW_NODE_REGISTRY } from "../../../src/protocol/flowNodes.ts";
@@ -1051,6 +1051,166 @@ describe("flowView drop", () => {
     expect(saves.map(([, content]) => parseFlowFile(content)?.graph.nodes)).not.toContainEqual(
       expect.arrayContaining([expect.anything()]),
     );
+  });
+});
+
+describe('a wire dropped on a "+"', () => {
+  const at = (id: string, type: string, config: Record<string, unknown> = {}): FlowNodeInstance => ({
+    id,
+    type,
+    position: { x: 0, y: 0 },
+    config,
+  });
+
+  // The drag itself is the browser's (test/e2e/flowWires.spec.ts); this is
+  // what it asks of the canvas on the way and hands over at the end.
+  function dragging(nodes: FlowNodeInstance[], from: [string, string], edges: FlowEdgeInstance[] = []) {
+    const pointerDown = vi.spyOn(XYHandle, "onPointerDown").mockImplementation(() => {});
+    onTestFinished(() => pointerDown.mockRestore());
+    const keyed = keyedView(nodes, edges);
+    const [source, sourceHandle] = from;
+    const { pane } = keyed.elements;
+    const pin =
+      pane.querySelector(".flow-loose-end") ?? pane.querySelector(`[data-id="null-${source}-${sourceHandle}-source"]`);
+    pin?.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+    pin?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    pane.focus();
+    const drag = pointerDown.mock.calls[0]?.[1];
+    const plus = (target: string) => keyed.card(target)?.querySelector(".flow-add-reference") as HTMLElement;
+    const onto = (target: string) => ({
+      source,
+      sourceHandle,
+      target,
+      targetHandle: plus(target).dataset.handleid ?? null,
+    });
+    return {
+      ...keyed,
+      plus,
+      takes: (target: string) => drag?.isValidConnection?.(onto(target)),
+      drop: (target: string) => drag?.onConnect?.(onto(target)),
+      over: (target: string, isValid: boolean) =>
+        drag?.updateConnection({
+          inProgress: true,
+          isValid,
+          from: { x: 0, y: 0 },
+          to: { x: 0, y: 0 },
+          fromHandle: { nodeId: source, id: sourceHandle, type: "source" },
+          toHandle: { nodeId: target, id: onto(target).targetHandle, type: "target" },
+        } as unknown as ConnectionState),
+      end: () => drag?.cancelConnection(),
+    };
+  }
+
+  it("adds the pin and wires it, for each node whose + adds inputs, as one Undo step", () => {
+    const nodes = [
+      at("text-1", "text", { text: "a" }),
+      at("joinText-2", "joinText"),
+      at("templateVariables-3", "templateVariables"),
+    ];
+    const { drop, press, saved, takes } = dragging(nodes, ["text-1", "text"]);
+    expect([takes("joinText-2"), takes("templateVariables-3")]).toEqual([true, true]);
+    drop("joinText-2");
+    expect(saved()?.nodes[1].config.textSlots).toEqual([3]);
+    expect(saved()?.edges).toMatchObject([
+      { source: "text-1", sourcePort: "text", target: "joinText-2", targetPort: "text_3" },
+    ]);
+    press("z", { ctrlKey: true });
+    expect([saved()?.nodes[1].config, saved()?.edges]).toEqual([{}, []]);
+    drop("templateVariables-3");
+    expect(saved()?.edges).toMatchObject([{ target: "templateVariables-3", targetPort: "var_2" }]);
+  });
+
+  it("adds a value to a For Each End", () => {
+    const { drop, saved, takes } = dragging(
+      [
+        at("forEach-1", "forEach"),
+        at("forEachEnd-2", "forEachEnd", { forEach: "forEach-1" }),
+        at("getField-3", "getField", { field1Key: "title" }),
+      ],
+      ["getField-3", "field_1"],
+      [{ id: "e1", source: "forEach-1", sourcePort: "item", target: "getField-3", targetPort: "object" }],
+    );
+    expect(takes("forEachEnd-2")).toBe(true);
+    drop("forEachEnd-2");
+    expect(saved()?.edges.at(-1)).toMatchObject({ target: "forEachEnd-2", targetPort: "value_2" });
+  });
+
+  it("moves a loose end there, keeping its wire until a pin is picked", () => {
+    const loose = { id: "e1", source: "loadImage-1", sourcePort: "image", target: "gone-9", targetPort: "image" };
+    const { contextMenu, drop, elements, saved } = dragging(
+      [at("loadImage-1", "loadImage"), at("generateVideo-2", "generateVideo", { removedFrames: ["start"] })],
+      ["loadImage-1", "image"],
+      [loose],
+    );
+    drop("generateVideo-2");
+    expect(elements.pane.querySelector(".flow-loose-end")).not.toBeNull();
+    contextMenu.open.mock.calls[0][0].items[1].run();
+    expect(saved()?.edges).toMatchObject([{ target: "generateVideo-2", targetPort: "image_1" }]);
+  });
+
+  it("refuses the wrong type and a loop, and gives Get Field's +, which adds outputs, no drop", () => {
+    const nodes = [
+      at("joinText-1", "joinText"),
+      at("prompt-2", "prompt"),
+      at("generateImage-3", "generateImage", { outputFolderPath: "out" }),
+      at("getField-4", "getField"),
+    ];
+    const { plus, takes } = dragging(
+      nodes,
+      ["joinText-1", "text"],
+      [{ id: "e1", source: "joinText-1", sourcePort: "text", target: "prompt-2", targetPort: "text" }],
+    );
+    expect(takes("joinText-1")).toBe(false);
+    expect(takes("generateImage-3")).toBe(false);
+    expect(plus("getField-4").dataset.handleid).toBeUndefined();
+  });
+
+  it("asks which pin an image goes to only when a frame and a reference both could take it", () => {
+    const image = at("loadImage-1", "loadImage");
+    const held = at("generateVideo-2", "generateVideo", { removedFrames: ["start"] });
+    const { contextMenu, drop, press, saved } = dragging(
+      [image, held, at("generateVideo-3", "generateVideo")],
+      ["loadImage-1", "image"],
+    );
+    drop("generateVideo-3");
+    expect(contextMenu.open).not.toHaveBeenCalled();
+    expect(saved()?.edges).toMatchObject([{ target: "generateVideo-3", targetPort: "image_1" }]);
+    press("z", { ctrlKey: true });
+
+    drop("generateVideo-2");
+    expect(saved()?.edges).toEqual([]);
+    const { anchor, items } = contextMenu.open.mock.calls[0][0];
+    expect(anchor.classList.contains("flow-add-reference")).toBe(true);
+    expect(items.map((item: { label: string }) => item.label)).toEqual(["Start frame", "Image reference"]);
+    items[0].run();
+    expect(saved()?.edges).toMatchObject([{ target: "generateVideo-2", targetPort: "start_frame" }]);
+    expect(saved()?.nodes[1].config).not.toHaveProperty("removedFrames");
+  });
+
+  it("adds nothing from a menu that outlived the wire's source", () => {
+    const { contextMenu, drop, saved, view } = dragging(
+      [at("loadImage-1", "loadImage"), at("generateVideo-2", "generateVideo", { removedFrames: ["start"] })],
+      ["loadImage-1", "image"],
+    );
+    drop("generateVideo-2");
+    view.applyChange((graph) => ({ ...graph, nodes: graph.nodes.filter((node) => node.id !== "loadImage-1") }));
+    contextMenu.open.mock.calls[0][0].items[1].run();
+    expect(saved()?.edges).toEqual([]);
+    expect(saved()?.nodes[0].config).not.toHaveProperty("imageSlots");
+  });
+
+  it("lights the + under a wire it takes, and no longer than the drag", () => {
+    const { elements, end, over, plus } = dragging(
+      [at("text-1", "text"), at("joinText-2", "joinText")],
+      ["text-1", "text"],
+    );
+    const lit = () => plus("joinText-2").classList.contains("drag-over");
+    over("joinText-2", false);
+    expect([lit(), elements.pane.classList.contains("connecting")]).toEqual([false, true]);
+    over("joinText-2", true);
+    expect(lit()).toBe(true);
+    end();
+    expect([lit(), elements.pane.classList.contains("connecting")]).toEqual([false, false]);
   });
 });
 

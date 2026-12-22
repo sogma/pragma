@@ -216,8 +216,19 @@ interface SlotRows {
 // One thing a slotted node's "+" can add, as its menu would name it.
 interface AddChoice {
   label: string;
+  // The pin it adds.
+  port: string;
   frame?: boolean;
   add(): void;
+}
+
+// A "+" that adds inputs, as an end for a dragged wire.
+export interface AddPin {
+  // Whether it can add a pin that `takes` the wire.
+  offers(takes: (portId: string) => boolean): boolean;
+  // Adds one, asking in the "+"'s own menu when several fit, and hands it over.
+  add(takes: (portId: string) => boolean, added: (portId: string) => void): void;
+  light(on: boolean): void;
 }
 
 const FRAME_LABELS: Record<FrameKind, string> = { start: "Start frame", end: "End frame" };
@@ -454,6 +465,8 @@ export interface NodeCards {
   showProblems(): string[];
   // A node's Generate reads Stop while the run it started goes.
   showGenerating(nodeId: string, going: boolean): void;
+  // The "+" a handle id names on a card, for a wire dropped on it.
+  addPin(nodeId: string, handleId: string | null): AddPin | undefined;
   // Drops a removed node's registrations.
   forget(nodeId: string): void;
   clear(): void;
@@ -528,6 +541,8 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
   // Per slotted node, what shows or hides its "+" for what's revealed and
   // what the picked model takes.
   const slotAddRefreshers = new Map<string, () => void>();
+  // Each "+" a wire can be dropped on, keyed `${nodeId}:${handleId}`.
+  const addPins = new Map<string, AddPin>();
   // Per Generate Video node, its frame rows, and what shows each one for the
   // picked model, the node's removals and its wires.
   const frameRows = new Map<string, Map<FrameKind, HTMLDivElement>>();
@@ -691,7 +706,15 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
   // doc.elementFromPoint and requires the element under the pointer to
   // carry the `${lib}-flow__handle` class plus `connectable`/
   // `connectableend` — only discoverable by reading the compiled bundle
-  // (dist/esm/index.js), not the public types.
+  // (dist/index.js), not the public types.
+  function markWireEnd(el: HTMLElement, nodeId: string, handleId: string, type: XYHandleType): void {
+    el.classList.add("connectable", "connectableend", "system-flow__handle", type);
+    el.dataset.handleid = handleId;
+    el.dataset.handlepos = type === "source" ? "right" : "left";
+    el.dataset.nodeid = nodeId;
+    el.dataset.id = `null-${nodeId}-${handleId}-${type}`;
+  }
+
   function createHandleEl(
     nodeId: string,
     handleId: string,
@@ -700,11 +723,8 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     menu?: { row: HTMLElement; template: PinMenu["template"] },
   ): HTMLDivElement {
     const el = document.createElement("div");
-    el.className = `handle nodrag connectable connectableend system-flow__handle ${type} type-${portType}`;
-    el.dataset.handleid = handleId;
-    el.dataset.handlepos = type === "source" ? "right" : "left";
-    el.dataset.nodeid = nodeId;
-    el.dataset.id = `null-${nodeId}-${handleId}-${type}`;
+    el.className = `handle nodrag type-${portType}`;
+    markWireEnd(el, nodeId, handleId, type);
     // Left-click-drag always draws a connection, even from an already-
     // connected handle: Disconnect lives on right-click instead, below.
     el.addEventListener("mousedown", (event) => {
@@ -1913,7 +1933,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
         deps.onLayoutChange(node.id);
         persistGraph();
       };
-      return [{ label: label ?? view.noun, add }];
+      return [{ label: label ?? view.noun, port: view.portId(next), add }];
     };
     const available = (): AddChoice[] => [...(menu?.others?.() ?? []), ...groups.flatMap(choice)];
     const label = (options: AddChoice[]) =>
@@ -1927,16 +1947,36 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       row.hidden = hidden;
       if (row.parentElement) deps.onLayoutChange(node.id);
     };
-    button.addEventListener("click", () => {
-      const options = available();
-      if (options.length === 1) options[0].add();
+    const offer = (options: AddChoice[], pick: (option: AddChoice) => void) => {
+      if (options.length === 1) pick(options[0]);
       if (options.length < 2) return;
       deps.contextMenu.open({
-        items: options.map((option) => ({ label: option.label, run: () => option.add() })),
+        items: options.map((option) => ({ label: option.label, run: () => pick(option) })),
         anchor: button,
         ariaLabel: label(options),
       });
-    });
+    };
+    button.addEventListener("click", () => offer(available(), (option) => option.add()));
+    if (slotPins(spec, 1).input) {
+      // The whole row takes a drop, and the wire ends on the disc.
+      const handleId = `+${spec.slotsKey}`;
+      for (const el of [button, icon]) markWireEnd(el, node.id, handleId, "target");
+      const key = `${node.id}:${handleId}`;
+      const fitting = (takes: (portId: string) => boolean) => available().filter((option) => takes(option.port));
+      const addPin: AddPin = {
+        offers: (takes) => fitting(takes).length > 0,
+        add: (takes, added) =>
+          offer(fitting(takes), (option) => {
+            // An outside change can redraw this card or take the wire's
+            // source while the menu is open.
+            if (addPins.get(key) !== addPin || !takes(option.port)) return;
+            option.add();
+            added(option.port);
+          }),
+        light: (on) => button.classList.toggle("drag-over", on),
+      };
+      addPins.set(key, addPin);
+    }
     row.appendChild(button);
     refresh();
     container.appendChild(row);
@@ -2101,11 +2141,10 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       };
       return { view, build, limit, label: video ? "Video reference" : "Image reference" };
     });
-    const framed = FLOW_NODE_REGISTRY[node.type]?.framePorts !== undefined;
     appendSlotRows(node, container, groups, {
       label: "Add frame or reference",
       word: (options) => (options.some((option) => option.frame) ? "Frame or reference" : "Reference"),
-      others: () => (framed ? frameChoices(node) : []),
+      others: () => frameChoices(node),
     });
   }
 
@@ -2166,11 +2205,14 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
 
   // What the "+" can bring back: a frame the model takes that isn't showing.
   function frameChoices(node: FlowNodeInstance): AddChoice[] {
+    const ports = FLOW_NODE_REGISTRY[node.type]?.framePorts;
+    if (!ports) return [];
     const shown = shownFrames(node);
     return takenFrames(node)
       .filter((kind) => !shown.includes(kind))
       .map((kind) => ({
         label: FRAME_LABELS[kind],
+        port: ports[kind],
         frame: true,
         add: () => {
           const removed = removedFrames(node).filter((other) => other !== kind);
@@ -3147,6 +3189,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       const entry = generateButtons.get(nodeId);
       if (entry) setGenerating(entry.button, entry.type, going);
     },
+    addPin: (nodeId, handleId) => addPins.get(`${nodeId}:${handleId}`),
     forget(nodeId) {
       chartViews.get(nodeId)?.dispose();
       chartViews.delete(nodeId);
@@ -3179,7 +3222,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       frameSyncers.delete(nodeId);
       titleDescribers.delete(nodeId);
       unusedSyncers.delete(nodeId);
-      for (const map of [inputWidgetEls, pathPickerEls, optionalHandleEls, outputHandleEls, missingPinEls]) {
+      for (const map of [inputWidgetEls, pathPickerEls, optionalHandleEls, outputHandleEls, missingPinEls, addPins]) {
         for (const key of Array.from(map.keys())) {
           if (key.startsWith(`${nodeId}:`)) map.delete(key);
         }
@@ -3204,6 +3247,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
         optionalHandleEls,
         outputHandleEls,
         missingPinEls,
+        addPins,
         sourceDependentEls,
         sourceRefreshers,
         slotAddRefreshers,

@@ -61,4 +61,20 @@ describe("joinedPins", () => {
     const bounds = measureHandles(card, card.getBoundingClientRect(), 1, "l1", "source");
     expect(bounds.map((bound) => bound.id)).toEqual(["image", "height"]);
   });
+
+  // Measured, the button would end a wire at its middle, out in the card.
+  it('measures a "+" by the disc in it, not the button that takes the drop', () => {
+    const card = document.createElement("div");
+    const button = document.createElement("button");
+    const disc = document.createElement("span");
+    for (const el of [button, disc]) {
+      el.className = "target";
+      el.dataset.handleid = "+textSlots";
+    }
+    Object.defineProperty(disc, "offsetWidth", { value: 10 });
+    button.append(disc);
+    card.append(button);
+    const bounds = measureHandles(card, card.getBoundingClientRect(), 1, "j1", "target");
+    expect(bounds).toMatchObject([{ id: "+textSlots", width: 10 }]);
+  });
 });

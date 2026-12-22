@@ -14,14 +14,8 @@ import {
 } from "@xyflow/system";
 import type { GenerationSpend } from "../../src/protocol/flowExecutors.ts";
 import { newNodeId, nextIdSuffix, wireId } from "../../src/protocol/flowIds.ts";
-import { FLOW_NODE_REGISTRY, nodePorts, refusesWire } from "../../src/protocol/flowNodes.ts";
-import {
-  type FlowEdgeInstance,
-  type FlowGraph,
-  type FlowNodeInstance,
-  type FlowPortType,
-  flowPortTypesCompatible,
-} from "../../src/protocol/types.ts";
+import { FLOW_NODE_REGISTRY, nodePorts } from "../../src/protocol/flowNodes.ts";
+import type { FlowEdgeInstance, FlowGraph, FlowNodeInstance, FlowPortType } from "../../src/protocol/types.ts";
 import { type FlowFileResponse, fetchFile, sandboxGrant, sandboxRevoke } from "../core/apiClient.ts";
 import { findDirectoryChildren } from "../core/spaceTree.ts";
 import { lockMessage, takesTyping } from "../lib/dom.ts";
@@ -50,6 +44,7 @@ import { canvasNode, freshNode, placeInputCard } from "./newNodes.ts";
 import { createNodeCards, markLeftOut, type NodeCardDeps } from "./nodeCard.ts";
 import { wireNodeClipboard } from "./nodeClipboard.ts";
 import { createNodeSelection } from "./nodeSelection.ts";
+import { createWireDrop } from "./wireDrop.ts";
 import { createWires } from "./wires.ts";
 import { createZones, pairOf, withEnd } from "./zones.ts";
 
@@ -282,7 +277,12 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
     markLeftOut(nodeEls, wires.render());
     zones.render();
   };
-  const renderConnectionLine = (): void => wires.drawConnection(connectionState, canvasView.transform());
+  const wireDrop = createWireDrop({ graph: () => graph, portTypeOf, addPin: (...args) => cards.addPin(...args) });
+  const renderConnectionLine = (): void => {
+    wires.drawConnection(connectionState, canvasView.transform());
+    wireDrop.light(connectionState);
+    elements.pane.classList.toggle("connecting", connectionState.inProgress);
+  };
 
   function addEdge(connection: Connection): void {
     if (!connection.sourceHandle || !connection.targetHandle) return;
@@ -343,23 +343,20 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
       // A loose end's wire moves to the pin it's dropped on, so the one
       // naming the missing node goes, persisted even if addEdge finds the
       // new wire already there.
-      onConnect: (connection) => {
-        if (loose) {
-          graph.edges = graph.edges.filter((edge) => edge !== loose);
-          persistGraph();
-        }
-        addEdge(connection);
-      },
+      onConnect: (connection) =>
+        wireDrop.land(connection, (made) => {
+          if (loose) {
+            graph.edges = graph.edges.filter((edge) => edge !== loose);
+            persistGraph();
+          }
+          addEdge(made);
+        }),
       onConnectEnd: () => {
         connectionState = initialConnection;
         renderConnectionLine();
       },
-      isValidConnection: ({ source, sourceHandle, target, targetHandle }) => {
-        if (!targetHandle || refusesWire(graph, source, target, targetHandle)) return false;
-        const sourceType = portTypeOf(source, sourceHandle ?? null, "source");
-        const targetType = portTypeOf(target, targetHandle, "target");
-        return sourceType !== null && targetType !== null && flowPortTypesCompatible(sourceType, targetType);
-      },
+      isValidConnection: ({ source, sourceHandle = null, target, targetHandle = null }) =>
+        wireDrop.takes({ source, sourceHandle, target, targetHandle }),
       getTransform: canvasView.transform,
       getFromHandle: () => fromHandle,
     });

@@ -60,8 +60,12 @@ export function measureHandles(
     };
   });
   // getHandleBounds measures the same query, so its entries line up with it.
+  // A "+" takes a drop over its whole button, but a wire ends on the disc in
+  // it: the button's own middle is out in the card.
   const pins = el.querySelectorAll(`.${type}`);
-  const own = (getHandleBounds(type, el, rect, scale, nodeId) ?? []).filter((_, index) => shows(pins[index]));
+  const own = (getHandleBounds(type, el, rect, scale, nodeId) ?? []).filter(
+    (_, index) => shows(pins[index]) && !pins[index].matches("button"),
+  );
   return [...joined, ...own];
 }
 

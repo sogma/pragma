@@ -250,7 +250,9 @@
   left: auto;
 }
 
-.flow-add-reference:hover {
+/* A wire dragged over it hovers it too, and only one it takes may light it. */
+.flow-pane:not(.connecting) .flow-add-reference:hover,
+.flow-add-reference.drag-over {
   color: var(--color-accent);
 }
 
@@ -259,8 +261,11 @@
   outline-offset: -2px;
 }
 
+/* A dragged wire looks for a pin in the one element under the pointer, so
+   the word lets it through to the button, which is marked as one. */
 .flow-add-reference-label {
   font-size: var(--small-font-size);
+  pointer-events: none;
 }
 
 /* Per-slot removal. Hover tints toward --color-danger, the one cue that this
