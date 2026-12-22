@@ -25,7 +25,7 @@ describe("renderPromptText", () => {
       "@video_1\n/art/walk.mp4",
     ]);
     for (const chip of chips) chip.click();
-    expect(open.mock.calls).toEqual([["lib:studio/voice.mp3"], ["/art/face.png"], ["/art/walk.mp4"]]);
+    expect(open.mock.calls).toEqual([["lib:studio/voice.mp3"], ["art/face.png"], ["art/walk.mp4"]]);
   });
 
   it("draws each image where the text names it, saying where it came from", () => {
@@ -50,7 +50,7 @@ describe("renderPromptText", () => {
     // One read from a file opens it; one given on a pin has none to open.
     chips[0].click();
     chips[1].click();
-    expect(open.mock.calls).toEqual([["/art/keeper.png"]]);
+    expect(open.mock.calls).toEqual([["art/keeper.png"]]);
     expect(chips[1].classList.contains("is-previewable")).toBe(false);
   });
 });

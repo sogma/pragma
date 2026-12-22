@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
 import { EditorView } from "@codemirror/view";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { PortValue } from "../../../src/protocol/flowExecutors.ts";
 import { FLOW_NODE_REGISTRY } from "../../../src/protocol/flowNodes.ts";
 import { MEDIA_FORMAT } from "../../../src/protocol/resolveReferencesNode.ts";
 import type { FlowEdgeInstance, FlowGraph, FlowNodeInstance, FlowPort } from "../../../src/protocol/types.ts";
 import { ApiError } from "../../../web/core/apiClient.ts";
 import { DRAGGED_ENTRY_TYPE, noteDragInFlight } from "../../../web/core/paths.ts";
 import { createNodeCards, markLeftOut, type NodeCardDeps } from "../../../web/flow/nodeCard.ts";
+import { takesTyping } from "../../../web/lib/dom.ts";
 import { chipRemoveOf } from "../../../web/lib/fileChip.ts";
 import type { CommandContext } from "../../../web/services/commands.ts";
 import type { MenuOpenOptions } from "../../../web/services/menus.ts";
@@ -55,6 +55,7 @@ function setup(edges: FlowEdgeInstance[] = []) {
     zoom: () => 1,
     startConnection: vi.fn(),
     onLayoutChange: vi.fn(),
+    resultBoxAdded: vi.fn(),
     menus: {
       openNodeMenu: vi.fn(),
       openPinMenu: vi.fn(),
@@ -2772,7 +2773,8 @@ describe("a Prompt's images", () => {
     const field = el.querySelector(".flow-text-field") as HTMLElement;
     const pin = field.querySelector<HTMLElement>(':scope > .flow-port-row > .handle.target[data-handleid="text"]');
     const output = field.querySelector<HTMLElement>(':scope > .flow-port-row > .handle.source[data-handleid="text"]');
-    expect([pin?.dataset.tooltip, output?.dataset.tooltip]).toEqual(["Takes the place of the typed text.", "hello"]);
+    const says = "Takes the place of the typed text, or the wired prompt's.";
+    expect([pin?.dataset.tooltip, output?.dataset.tooltip]).toEqual([says, "hello"]);
     expect(field.classList.contains("wired")).toBe(false);
 
     graph.edges.push({ id: "e1", source: "text-1", sourcePort: "text", target: "prompt-1", targetPort: "text" });
@@ -2859,57 +2861,88 @@ describe("what a Prompt's wire brought", () => {
   const wire = { id: "e1", source: "refs", sourcePort: "prompt", target: "prompt-1", targetPort: "prompt" };
   const captions = (el: HTMLElement) =>
     [...el.querySelectorAll(".flow-prompt-image figcaption")].map((caption) => caption.textContent);
-  const received = (el: HTMLElement) => el.querySelector<HTMLElement>(".flow-prompt-received");
-  const editorOf = (el: HTMLElement) => EditorView.findFromDOM(el.querySelector(".cm-editor") as HTMLElement);
-  const type = (el: HTMLElement, insert: string) => {
-    const editor = editorOf(el);
-    editor?.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert } });
-  };
-  const ran = (own: PortValue = prompt) => ({
+  const box = (el: HTMLElement) => el.querySelector<HTMLElement>(".flow-prompt-received");
+  const shown = (el: HTMLElement) => box(el)?.querySelector(".cm-content")?.textContent;
+  const hint = (el: HTMLElement) => box(el)?.querySelector(".cm-placeholder")?.textContent;
+  const editorOf = (el: HTMLElement | null) => (el && EditorView.findFromDOM(el)) as EditorView;
+  const ran = () => ({
     outputs: new Map([
       ["refs", { prompt }],
-      ["prompt-1", { prompt: own }],
+      ["prompt-1", { prompt }],
     ]),
     errors: new Map<string, string>(),
   });
 
   function build(config: Record<string, unknown> = {}, edges = [wire]) {
-    const env = setup(edges);
+    const env = setup([...edges]);
     const flowNode = node("prompt", config);
     env.graph.nodes.push(flowNode);
-    return { ...env, flowNode, el: env.cards.build(flowNode) };
+    const el = env.cards.build(flowNode);
+    env.cards.syncWiring(flowNode);
+    return { ...env, flowNode, el };
   }
 
-  it("fills an empty box with the text, its mentions drawn as their files, and never saves it", () => {
+  it("shows the text in a box of its own, its mentions drawn as their files, and never saves it", () => {
     const { cards, deps, flowNode, el } = build();
-    expect(el.querySelector(".cm-placeholder")?.textContent).toBe("Text");
+    expect(hint(el)).toBe("Run the flow to see the prompt");
     cards.showRunResult(ran());
-    expect(received(el)?.textContent).toBe("GOAL: 160A walks\nvoice");
-    expect(el.querySelector(".cm-content")?.getAttribute("aria-placeholder")).toBe(prompt.text);
-    el.querySelector<HTMLElement>(".flow-prompt-received .flow-prompt-chip")?.click();
+    expect([...(box(el)?.querySelectorAll(".cm-line") ?? [])].map((line) => line.textContent)).toEqual([
+      "GOAL: 160A walks",
+      "voice",
+    ]);
+    box(el)?.querySelector<HTMLElement>(".flow-prompt-chip")?.click();
     expect(deps.previewResult).toHaveBeenCalledWith("lib:film/boards/160A.png");
     expect(flowNode.config).toEqual({});
     expect(deps.persistGraph).not.toHaveBeenCalled();
     expect(deps.onLayoutChange).toHaveBeenCalledWith("prompt-1");
   });
 
-  // Typed text replaces the text alone: a run still hands on the media.
-  it("gives way to typed text and comes back once it is gone, the media shown throughout", () => {
+  // A selection copies the mentions a chip stands for, as Copy does the whole.
+  it("holds the text as it arrived, to select and copy but not to edit", async () => {
     const { cards, el } = build();
     cards.showRunResult(ran());
-    type(el, "My own words");
-    expect(received(el)).toBeNull();
-    expect(captions(el)).toEqual(["image_1", "image_2", "image_3", "video_1", "audio_1"]);
-    type(el, "");
-    expect(received(el)?.textContent).toContain("GOAL:");
+    const view = editorOf(box(el));
+    expect([view.state.readOnly, view.state.doc.toString()]).toEqual([true, prompt.text]);
+    // Graph shortcuts leave alone only a field that takes typing.
+    expect(takesTyping(view.contentDOM)).toBe(true);
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    el.querySelector<HTMLElement>(".flow-node-textbox-copy")?.click();
+    vi.unstubAllGlobals();
+    expect(writeText).toHaveBeenCalledWith(prompt.text);
   });
 
-  it("numbers the media as typed text names it, after the Prompt's own, with no Remove", async () => {
+  it("stands in for the typed text while wired, which is kept and back once the wire goes", () => {
+    const { cards, graph, flowNode, el } = build({ text: "My own words" }, []);
+    const field = el.querySelector(".flow-text-field") as HTMLElement;
+    const typed = editorOf(el.querySelector(".cm-editor"));
+    const output = field.querySelector<HTMLElement>('.handle.source[data-handleid="text"]');
+    expect([box(el), field.classList.contains("receives"), output?.dataset.tooltip]).toEqual([
+      null,
+      false,
+      "My own words",
+    ]);
+
+    graph.edges.push(wire);
+    cards.updateInputWidgetVisibility("prompt-1", "prompt");
+    cards.showRunResult(ran());
+    expect([field.classList.contains("receives"), output?.dataset.tooltip]).toEqual([true, "text"]);
+    expect(shown(el)).toContain("GOAL:");
+    expect(flowNode.config).toEqual({ text: "My own words" });
+
+    graph.edges.pop();
+    cards.updateInputWidgetVisibility("prompt-1", "prompt");
+    expect([box(el), el.querySelector(".flow-node-textbox-header"), captions(el)]).toEqual([null, null, []]);
+    expect([field.classList.contains("receives"), output?.dataset.tooltip]).toEqual([false, "My own words"]);
+    expect(typed.state.doc.toString()).toBe("My own words");
+  });
+
+  it("numbers the media as a run hands it on, before the Prompt's own images, with no Remove", async () => {
     const { cards, deps, el } = build({ imagePaths: ["art/keeper.png"] });
     cards.showRunResult(ran());
     expect(captions(el)).toEqual(["image_1", "image_2", "image_3", "image_4", "video_1", "audio_1"]);
-    const [, , lina, generated, clip] = [...el.querySelectorAll<HTMLElement>(".flow-prompt-image")];
-    expect(lina.dataset.tooltip).toBe("cast/lina.png");
+    const [, lina, generated, own, clip] = [...el.querySelectorAll<HTMLElement>(".flow-prompt-image")];
+    expect([lina.dataset.tooltip, own.dataset.tooltip]).toEqual(["cast/lina.png", "art/keeper.png"]);
     lina.click();
     clip.click();
     // One no file holds has nothing to open.
@@ -2918,40 +2951,41 @@ describe("what a Prompt's wire brought", () => {
     expect(vi.mocked(deps.previewResult).mock.calls).toEqual([["cast/lina.png"], ["cast/walk.mp4"]]);
     expect(deps.menus.openChipMenu).not.toHaveBeenCalled();
     contextMenuOn(lina);
-    expect(vi.mocked(deps.menus.openChipMenu).mock.calls[0][2]).toEqual({ file: "cast/lina.png" });
+    contextMenuOn(own);
+    expect(vi.mocked(deps.menus.openChipMenu).mock.calls.map(([, , target]) => target)).toEqual([
+      { file: "cast/lina.png" },
+      { file: "art/keeper.png", remove: expect.any(Function) },
+    ]);
   });
 
   it("clears as a run starts, and shows what arrived even when the node then fails", () => {
     const { cards, el } = build();
     cards.showRunResult(ran());
     cards.clearRunState();
-    expect([received(el), captions(el)]).toEqual([null, []]);
-    expect(el.querySelector(".cm-placeholder")?.textContent).toBe("Text");
+    expect([hint(el), captions(el)]).toEqual(["Run the flow to see the prompt", []]);
     cards.showRunResult({ outputs: new Map([["refs", { prompt }]]), errors: new Map([["prompt-1", "Too many"]]) });
-    expect(received(el)?.textContent).toContain("GOAL:");
+    expect(shown(el)).toContain("GOAL:");
   });
 
-  it("keeps its hint for a prompt that brings media and no text", () => {
+  it("says so when the prompt brings media and no text", () => {
     const { cards, el } = build();
     const blank = new Map([
       ["refs", { prompt: { ...prompt, text: " " } }],
       ["prompt-1", {}],
     ]);
     cards.showRunResult({ outputs: blank, errors: new Map() });
-    expect(el.querySelector(".cm-placeholder")?.textContent).toBe("Text");
+    expect(hint(el)).toBe("The prompt has no text");
     expect(captions(el)).toHaveLength(5);
   });
 
-  it("is refreshed on an edit only while its prompt pin is wired, or until what it brought is cleared", () => {
+  // A card drawn again is asked before its wires are synced.
+  it("is refreshed on an edit only while its prompt pin is wired", () => {
     const text = { id: "e2", source: "t", sourcePort: "text", target: "prompt-1", targetPort: "text" };
     const { cards, graph } = build({}, [text]);
     expect(cards.refreshes("prompt-1")).toBe(false);
     graph.edges.push(wire);
     expect(cards.refreshes("prompt-1")).toBe(true);
-    cards.showRunResult(ran());
     graph.edges.pop();
-    expect(cards.refreshes("prompt-1")).toBe(true);
-    cards.showRunResult(ran());
     expect(cards.refreshes("prompt-1")).toBe(false);
   });
 });

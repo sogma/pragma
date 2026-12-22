@@ -444,6 +444,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Flow
       measures.measure(nodeId);
       renderEdges();
     },
+    resultBoxAdded: (nodeId) => flowRun.refresh.drawn(nodeId),
     menus,
     locked,
     remount: (nodeId) => remountNodes([nodeId]),

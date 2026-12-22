@@ -474,6 +474,16 @@ describe("appMode", () => {
     expect(elements.appModePane.querySelector(".flow-app-output")).toBeNull();
   });
 
+  it("an exposed Prompt with a prompt wired into it is a result, its typed text no field", () => {
+    const prompt = node("prompt", { text: "Kept for later" }, ["text"]);
+    const { appMode, elements, graph } = setup([prompt]);
+    graph.edges.push({ id: "e", source: "refs", sourcePort: "prompt", target: "prompt-1", targetPort: "prompt" });
+    appMode.setActive(true);
+    const tile = elements.appModePane.querySelector('[data-node-id="prompt-1"]') as HTMLElement;
+    expect(tile.querySelector("textarea")).toBeNull();
+    expect(tile.querySelector(".flow-app-output-value")?.textContent).toBe("Not run yet");
+  });
+
   it("an exposed image picker names its stored file and size in the hover bars", async () => {
     const image: FlowReadResult = { kind: "image", mediaType: "image/png", data: "AAAAAAAA" };
     const loadImage = node("loadImage", { imagePath: "refs/plate.png" }, ["imagePath"]);

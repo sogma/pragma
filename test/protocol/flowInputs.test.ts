@@ -132,15 +132,19 @@ describe("a field output", () => {
   });
 
   // The wire stands in for the typed value, so there is none to set.
-  it("is a result once a wire into the node's own text stands in for its value", () => {
+  it.each([
+    ["text", "text"],
+    ["prompt", "prompt"],
+  ])("is a result once a wire into a Prompt's %s stands in for its value", (port, type) => {
     const wired: FlowGraph = {
-      nodes: [{ ...fields.nodes[0] }, { id: "text-1", type: "text", position: { x: 0, y: 0 }, config: {} }],
-      edges: [{ id: "e", source: "text-1", sourcePort: "text", target: "prompt-1", targetPort: "text" }],
+      nodes: [{ ...fields.nodes[0] }, { id: "from-1", type, position: { x: 0, y: 0 }, config: {} }],
+      edges: [{ id: "e", source: "from-1", sourcePort: port, target: "prompt-1", targetPort: port }],
     };
     expect(flowRunInputs(wired)).toEqual([]);
     expect(flowRunOutputs(wired)).toEqual([
       { name: "prompt-1.text", nodeId: "prompt-1", port: "text", label: "Description · text" },
     ]);
+    expect(() => applyRunInputs(wired, { "prompt-1.text": "mine" })).toThrow("prompt-1.text");
   });
 });
 

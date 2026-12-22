@@ -287,15 +287,10 @@
   object-fit: cover;
 }
 
-/* What the wired prompt brought, in an empty box: muted, as text the box
-   doesn't hold. CodeMirror takes the pointer off all a hint draws; the chips
-   take it back, to open their files. */
-.flow-prompt-received {
-  color: var(--text-muted);
-}
-
-.flow-prompt-received > .flow-prompt-chip {
-  pointer-events: auto;
+/* A received prompt's box selects and copies but takes no typing, so it
+   shows no caret. */
+.flow-prompt-received .cm-cursorLayer {
+  visibility: hidden;
 }
 
 /* A picture not read yet, or gone: the image glyph in its place. */

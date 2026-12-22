@@ -376,18 +376,20 @@ describe("flowView default view", () => {
 });
 
 describe("flowView live cards", () => {
-  it("fills a Show Text and an empty Prompt on opening and after an edit, with no run, and saves only the edit", async () => {
+  it("fills a Show Text and a wired Prompt on opening, after an edit and after an Undo, with no run, and saves only the edit", async () => {
     const elements = createFlowElements();
     const scheduleSave = vi.fn();
     const flushSave = vi.fn(async () => true);
     const onRunsChange = vi.fn();
+    const contextMenu = { open: vi.fn() };
     const view = createFlowView(elements, {
       scheduleSave,
       flushSave,
-      contextMenu: { open: vi.fn() },
+      contextMenu,
       modelLists: emptyModelLists(),
       onRendered: vi.fn(),
       onRunsChange,
+      onSelectedNodeChange: vi.fn(),
       fileWork: fakeFileWork(),
       problems: { onGraphChange: vi.fn(), fileMissing: vi.fn() },
     } as unknown as Parameters<typeof createFlowView>[1]);
@@ -419,6 +421,21 @@ describe("flowView live cards", () => {
     expect(scheduleSave).toHaveBeenCalledOnce();
     expect(prompt.config).toEqual({});
     expect(onRunsChange).not.toHaveBeenCalled();
+
+    // The box a wire brings back is a new one, over a source already shown.
+    for (const wait of [0, 500]) {
+      const pin = inCard("ask-3", '.handle.target[data-handleid="prompt"]');
+      // The press opens an undo step.
+      pin.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 2 }));
+      pin.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+      const items: { label: string; run(): void }[] = contextMenu.open.mock.calls.at(-1)?.[0].items;
+      items.find((item) => item.label === "Disconnect")?.run();
+      expect(received()).toBeUndefined();
+      await new Promise((resolve) => setTimeout(resolve, wait));
+      view.edit("undo");
+      expect(received()).toContain("Run the flow");
+      await vi.waitFor(() => expect(received()).toBe("two"));
+    }
   });
 });
 

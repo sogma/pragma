@@ -182,8 +182,7 @@ function generatePins(graph: FlowGraph, promptId: string, before: number): Place
 }
 
 /** What a Prompt's text offers after `@`: its own images, each by name, then
- * those a wired prompt brings, then the pins of the Generate nodes it feeds,
- * counted after them all. A text offers what it names in the Prompt it goes
+ * the pins of the Generate nodes it feeds, counted after them. A text offers what it names in the Prompt it goes
  * into, through a Template Variables too: that Prompt's images, its wired
  * prompt's first, as it hands them on, then those pins. */
 export function promptPins(graph: FlowGraph, nodeId: string): PlaceholderChoice[] {
@@ -198,11 +197,9 @@ export function promptPins(graph: FlowGraph, nodeId: string): PlaceholderChoice[
   };
   const theirs = (image: BroughtImage) => `${image.name}, from ${image.from}`;
   if (start?.type === "prompt") {
-    const brought = broughtImages(graph, nodeId);
-    const own = promptImagePaths(start.config).map((path) => promptImageName(path));
-    named([...own, ...brought.images.map(theirs)]);
-    if (brought.complete) generatePins(graph, nodeId, choices.length).forEach(add);
-    if (choices.length || !brought.complete) return choices;
+    named(promptImagePaths(start.config).map((path) => promptImageName(path)));
+    generatePins(graph, nodeId, choices.length).forEach(add);
+    if (choices.length) return choices;
   }
   for (const { target, port } of textTargets(graph, nodeId)) {
     if (target.type !== "prompt" || port !== "text") continue;

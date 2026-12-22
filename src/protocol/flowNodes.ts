@@ -276,9 +276,10 @@ export interface FlowNodeTypeDefinition {
   // The output that passes on the node's own `config[id]` unchanged, the
   // value a user types or picks. Exposing it makes a form field and a run
   // input, not a result: shown as a result it could only echo the form. A
-  // wire into an input of the same id stands in for that value, and the
-  // output is then a result.
+  // wire into one of `fieldInputs` stands in for that value, and the output
+  // is then a result.
   fieldOutput?: string;
+  fieldInputs?: readonly string[];
 }
 
 // A built-in port is named once: its id, lowercase snake_case, is also the
@@ -1372,9 +1373,9 @@ export function promptImagePaths(config: Record<string, unknown>): string[] {
   return Array.isArray(value) ? value.filter((path): path is string => typeof path === "string" && path !== "") : [];
 }
 
-/** Where a prompt is put together: its text typed, or wired into `text`,
- * and the images dropped into it after those of a prompt wired into
- * `prompt` (docs/flow-nodes.md's "prompt" section). `configFields` is
+/** Where a prompt is put together: its text typed, or brought by a wire into
+ * `text` or `prompt`, and the images dropped into it after those of the
+ * wired prompt (docs/flow-nodes.md's "prompt" section). `configFields` is
  * deliberately empty: `config.text` gets the editor's card-sized field, with
  * the `text` pins beside it, rather than the generic cramped textarea.
  *
@@ -1389,13 +1390,14 @@ const prompt: FlowNodeTypeDefinition = {
   version: "1.0",
   live: true,
   inputs: [
-    { ...promptPort("prompt", "A prompt to build on. Its media comes first."), required: false },
-    { ...textPort("text", "Takes the place of the typed text."), required: false },
+    { ...promptPort("prompt", "Takes the place of the typed text. Its media comes first."), required: false },
+    { ...textPort("text", "Takes the place of the typed text, or the wired prompt's."), required: false },
   ],
   outputs: [promptPort("prompt", "The text and the media it names."), textPort("text")],
   configFields: [],
   configKeys: ["text", PROMPT_IMAGES_KEY],
   fieldOutput: "text",
+  fieldInputs: ["prompt", "text"],
   dependency: "prompt",
   capabilityFor: (config) =>
     promptImagePaths(config).map((path): FlowReadFileCapability => ({ type: "readFile", path })),
@@ -2116,16 +2118,17 @@ export function moveOnAfterRun(node: FlowNodeInstance): boolean {
 }
 
 /** Whether exposing `portId` on this node makes a form field rather than a
- * result (FlowNodeTypeDefinition.fieldOutput): not once a wire into the
- * input of that id stands in for the value. */
+ * result (FlowNodeTypeDefinition.fieldOutput): not once a wire stands in
+ * for the value. */
 export function isFieldOutput(
   node: FlowNodeInstance,
   portId: string,
   graph: Pick<FlowGraph, "edges">,
   definitions: FlowNodeDefinitions = FLOW_NODE_REGISTRY,
 ): boolean {
-  if (definitionOf(node.type, definitions)?.fieldOutput !== portId) return false;
-  return !graph.edges.some((edge) => edge.target === node.id && edge.targetPort === portId);
+  const { fieldOutput, fieldInputs = [] } = definitionOf(node.type, definitions) ?? {};
+  if (fieldOutput !== portId) return false;
+  return !graph.edges.some((edge) => edge.target === node.id && fieldInputs.includes(edge.targetPort));
 }
 
 /** A Choice node's options: its lines, trimmed, blank and repeated ones

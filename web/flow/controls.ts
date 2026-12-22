@@ -10,6 +10,7 @@ import {
 import type { ForEachEndCollect } from "../../src/protocol/flowSlots.ts";
 import type { FlowGraph, FlowNodeInstance } from "../../src/protocol/types.ts";
 import { readableTextColor } from "../lib/color.ts";
+import { buildCopyButton } from "../lib/dom.ts";
 import { wireChoicePicker } from "../lib/picker.ts";
 import type { ContextMenuService } from "../services/menus.ts";
 import { BUTTON_ICONS } from "./buttonIcons.ts";
@@ -328,4 +329,12 @@ export function createIntStepper(
     stepButton(1, "Add 1", "flow-int-stepper-more"),
   );
   return { el, show: () => show(stored()) };
+}
+
+/** The row above a read-only text on a card, holding its Copy button. */
+export function createCopyHeader(text: () => string): HTMLElement {
+  const header = document.createElement("div");
+  header.className = "flow-node-textbox-header";
+  header.appendChild(buildCopyButton("flow-node-textbox-copy nodrag", text));
+  return header;
 }

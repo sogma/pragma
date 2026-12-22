@@ -212,7 +212,7 @@ Works out `expression` in double precision, with each of `a`, `b` and `c` it nam
 - **Config:** `text`, `imagePaths`
 - **Capability:** readFile(`imagePaths`), one for each image
 
-Uses the wired `text`, else its own text with [dates](protocol.md#date-placeholders) filled, else the incoming prompt's text. The `prompt` output carries all incoming media in order, then its own `imagePaths` (raster images from the space or a library, at most 30 images in all). It reads its files only for a connected `prompt` output. In its own text, `@image_1` on names its own images first, then incoming ones. A run renumbers them to their output positions. The `text` output writes each mention with a file as a rooted Markdown link, an embed for an image, leaving others as typed. With no wire into `text`, exposing that output makes it a run input (see [Execution](protocol.md#execution)).
+Uses the wired `text`, else the incoming prompt's text, else its own with [dates](protocol.md#date-placeholders) filled. A wire wins even when what it brings is empty. The `prompt` output carries all incoming media in order, then its own `imagePaths` (raster images from the space or a library, at most 30 images in all). Mentions, `@image_1` on, count them in that order. It reads its files only for a connected `prompt` output. The `text` output writes each mention with a file as a rooted Markdown link, an embed for an image, leaving others as typed. With neither input wired, exposing that output makes it a run input (see [Execution](protocol.md#execution)).
 
 ### `text`
 

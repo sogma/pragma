@@ -1657,14 +1657,13 @@ const generateObjects: NodeExecutor = async (node, inputs, context) => {
   };
 };
 
-// Where a prompt is put together (docs/flow-nodes.md, prompt). Its own text
-// names its own images first, then the wired prompt's, as its editor offers
-// them, so a run renumbers those mentions to where the images go: the wired
-// prompt's first. A wired text was written in those places already.
+// Where a prompt is put together (docs/flow-nodes.md, prompt). A wire stands
+// in for the typed text, even one that brings an empty prompt. No text needs
+// renumbering: the wired prompt's images come first, where its own text and
+// a wired one name them, and typed text is read only with no prompt wired in.
 const prompt: NodeExecutor = async (node, inputs, context, wired) => {
   const brought = inputs.prompt ? promptOf(inputs.prompt) : undefined;
   const broughtImages = brought?.images ?? [];
-  const typed = fillDates(configString(node, "text"), context.clock);
   const paths = promptImagePaths(node.config);
   if (paths.length > IMAGE_REFERENCES_MAX) {
     throw new Error(`A Prompt holds at most ${IMAGE_REFERENCES_MAX} images, and this one names ${paths.length}`);
@@ -1674,13 +1673,9 @@ const prompt: NodeExecutor = async (node, inputs, context, wired) => {
       `The prompt wired in brings ${broughtImages.length} images and this Prompt holds ${paths.length}, past the ${IMAGE_REFERENCES_MAX} a prompt can carry`,
     );
   }
-  const wiredText = inputs.text ? promptOf(inputs.text).text : undefined;
-  const ownText = wiredText === undefined && (typed.trim() !== "" || !brought);
-  let text = wiredText ?? (ownText ? typed : (brought?.text ?? ""));
-  if (ownText && broughtImages.length) {
-    const own = paths.map((_, index) => index + 1);
-    text = renumberMentions(text, "image", [...broughtImages.map((_, index) => paths.length + index + 1), ...own]);
-  }
+  const text = inputs.text
+    ? promptOf(inputs.text).text
+    : (brought?.text ?? fillDates(configString(node, "text"), context.clock));
   const images: PromptImage[] = [...broughtImages];
   // Its own images go only by `prompt`: a Prompt wired by its text reads none.
   if (!wired || wired.has("prompt")) {

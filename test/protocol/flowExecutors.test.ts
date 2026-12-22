@@ -2906,8 +2906,9 @@ describe("the Prompt node's images", () => {
       expect(outputs.prompt).toEqual({ type: "prompt", text: "wired {{$date}}", images: [] });
     });
 
-    it("hands a wired prompt on while its own text is blank, the prompt's images first", async () => {
-      const tower = promptNode({ text: " ", imagePaths: ["lib:stills/tower.jpg"] });
+    // The typed text is kept in the node, for when the wire goes.
+    it("takes a wired prompt in place of its own text, the prompt's images before its own", async () => {
+      const tower = promptNode({ text: "@image_1 at dusk", imagePaths: ["lib:stills/tower.jpg"] });
       const outputs = await NODE_EXECUTORS.prompt(
         tower,
         { prompt: brought },
@@ -2922,16 +2923,25 @@ describe("the Prompt node's images", () => {
       expect(outputs.text).toEqual({ type: "text", value: "![keeper](/art/keeper.png) waits by @image_2" });
     });
 
-    // Its editor names its own images first, then the prompt's.
-    it("renumbers its own text's mentions to where the images go", async () => {
-      const lamp = promptNode({ text: "@image_1 lights @image_2; @image_4 stays", imagePaths: ["art/lamp.png"] });
+    it("takes a wired prompt that brings no text, never falling back on its own", async () => {
       const outputs = await NODE_EXECUTORS.prompt(
-        lamp,
-        { prompt: brought },
-        context({ access: access() }),
+        promptNode({ text: "typed" }),
+        { prompt: { ...brought, text: "" } },
+        context(),
+        new Set(["prompt", "text"]),
+      );
+      expect(outputs.prompt).toEqual({ type: "prompt", text: "", images: [keeper, still] });
+      expect(outputs.text).toEqual({ type: "text", value: "" });
+    });
+
+    it("takes a wired text over a wired prompt's, which still brings its images", async () => {
+      const outputs = await NODE_EXECUTORS.prompt(
+        promptNode({ text: "typed" }),
+        { prompt: brought, text: textOf("Only @image_2") },
+        context(),
         new Set(["prompt"]),
       );
-      expect(outputs.prompt).toMatchObject({ text: "@image_3 lights @image_1; @image_4 stays" });
+      expect(outputs.prompt).toEqual({ type: "prompt", text: "Only @image_2", images: [keeper, still] });
     });
 
     it("holds at most 30 images with those a wired prompt brings", async () => {

@@ -11,7 +11,7 @@ import { ADD_ROW_NODE_TYPE, addRowColumns } from "../../src/protocol/addRowNode.
 import { APPLET_NODE_TYPE } from "../../src/protocol/appletNode.ts";
 import { columnPinsConfig, recordColumns } from "../../src/protocol/columnPins.ts";
 import { placeholderPattern } from "../../src/protocol/datePlaceholders.ts";
-import { type PortValue, promptOf } from "../../src/protocol/flowExecutors.ts";
+import { type PortValue, type PromptValue, promptOf } from "../../src/protocol/flowExecutors.ts";
 import { nodeLabel } from "../../src/protocol/flowInputs.ts";
 import {
   affixModeOf,
@@ -97,7 +97,6 @@ import type {
 } from "../core/apiClient.ts";
 import { openColorPicker } from "../lib/colorPicker.ts";
 import { type Disposable, toDisposable } from "../lib/disposable.ts";
-import { buildCopyButton } from "../lib/dom.ts";
 import { createInlineError } from "../lib/inlineError.ts";
 import type { ModelKind } from "../lib/modelPicker.ts";
 import { createScoreControl } from "../lib/scoreControl.ts";
@@ -113,6 +112,7 @@ import {
   appendSelectOptions,
   applyNodeColor,
   createCollectPicker,
+  createCopyHeader,
   createGenerateButton,
   createIntStepper,
   createSelectControl,
@@ -153,6 +153,7 @@ import {
   promptSuggestions,
 } from "./placeholderSuggestions.ts";
 import { createPromptImages, heldImageCount, type PromptImages } from "./promptImages.ts";
+import { createReceivedPrompt, type ReceivedPrompt } from "./receivedPrompt.ts";
 import { createReferenceCard } from "./resolveReferencesCard.ts";
 import { textDrop } from "./textDrop.ts";
 
@@ -344,9 +345,6 @@ function buildMentionDecorations(view: EditorView): DecorationSet {
   return builder.finish();
 }
 
-// What an empty Prompt, Note or Text box says.
-const TEXT_HINT = "Text";
-
 const mentionHighlighter = ViewPlugin.fromClass(
   class {
     decorations: DecorationSet;
@@ -387,6 +385,9 @@ export interface NodeCardDeps {
   zoom(): number;
   // A left-drag from a pin starts drawing a connection in the graph.
   startConnection(event: MouseEvent, nodeId: string, handleId: string, type: XYHandleType, el: HTMLElement): void;
+  // A box that shows a result was added, holding none yet, so a refresh
+  // fills it even where nothing it comes from changed.
+  resultBoxAdded(nodeId: string): void;
   // The card's size changed (collapse, resize, a row added or removed):
   // re-measure it and redraw its edges.
   onLayoutChange(nodeId: string): void;
@@ -550,6 +551,8 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
   const clipPickers = new Map<string, ClipPicker>();
   // Each Prompt's images.
   const promptImageViews = new Map<string, PromptImages>();
+  // The box each Prompt with a prompt wired into it shows for its own.
+  const receivedPrompts = new Map<string, ReceivedPrompt>();
   // Each Add Row's Table chip, by node id, read again when a wire into its
   // path comes or goes: its stat line says what the Table still gives.
   const tablePickers = new Map<string, AddRowPicker>();
@@ -688,7 +691,19 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     for (const [id, view] of chartViews) if (included(id)) view.show(undefined);
     for (const [id, show] of outputPreviews) if (included(id)) show(undefined);
     for (const [id, view] of generationViews) if (included(id)) view.show(undefined, []);
-    for (const [id, images] of promptImageViews) if (included(id)) images.showReceived(undefined);
+    for (const id of receivedPrompts.keys()) if (included(id)) showReceived(id, undefined);
+  }
+
+  function showReceived(nodeId: string, prompt: PromptValue | undefined): void {
+    receivedPrompts.get(nodeId)?.show(prompt);
+    promptImageViews.get(nodeId)?.showReceived(prompt);
+  }
+
+  function disposePrompt(nodeId: string): void {
+    promptImageViews.get(nodeId)?.dispose();
+    promptImageViews.delete(nodeId);
+    receivedPrompts.get(nodeId)?.dispose();
+    receivedPrompts.delete(nodeId);
   }
 
   function showError(nodeId: string, message: string | undefined, skipped = false, need?: SetupNeed): void {
@@ -956,6 +971,28 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     showConfigPinValues(node);
   }
 
+  // A wired prompt stands in for the typed text, as any wire does for its
+  // field, but what it brings is long and worth reading: its own read-only
+  // box takes the field's place. The typed text is kept for when the wire goes.
+  function syncReceivedPrompt(nodeId: string, wired: boolean): void {
+    const field = pathPickerEls.get(`${nodeId}:text`);
+    if (!field || !promptImageViews.has(nodeId) || receivedPrompts.has(nodeId) === wired) return;
+    if (wired) {
+      const box = createReceivedPrompt(deps.previewResult);
+      receivedPrompts.set(nodeId, box);
+      field.append(...box.parts);
+      deps.resultBoxAdded(nodeId);
+    } else {
+      showReceived(nodeId, undefined);
+      receivedPrompts.get(nodeId)?.dispose();
+      receivedPrompts.delete(nodeId);
+    }
+    field.classList.toggle("receives", wired);
+    const node = deps.graph().nodes.find((each) => each.id === nodeId);
+    if (node) showConfigPinValues(node);
+    deps.onLayoutChange(nodeId);
+  }
+
   // A checkbox drawn in its output's row, left of the pin's name. While it is
   // on or exposed the row counts as used: a card hiding its unused pins would
   // otherwise hide a field that still acts.
@@ -1053,6 +1090,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       if (table && node) void syncTableColumns(node, table);
       if (node) showConfigPinValues(node);
     }
+    if (portId === "prompt") syncReceivedPrompt(nodeId, connected);
     // A wired model is unknown until the run, so the "+" stops at the ceiling,
     // and a frame wired or unwired shows or hides with it.
     if (portId === "model" || frameRows.get(nodeId)) followModel(nodeId);
@@ -2310,7 +2348,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
   // A Prompt's images: thumbnails in the input column, which a Prompt
   // otherwise leaves empty, so they sit beside its output rows.
   function createCardPromptImages(node: FlowNodeInstance): PromptImages {
-    promptImageViews.get(node.id)?.dispose();
+    disposePrompt(node.id);
     const images = createPromptImages(node, {
       flowPath: deps.flowPath,
       persistGraph,
@@ -2320,7 +2358,6 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       openChipMenu: deps.menus.openChipMenu,
       previewResult: deps.previewResult,
       changed: () => deps.onLayoutChange(node.id),
-      hint: TEXT_HINT,
       refuse: (message) => showError(node.id, message),
       fileMissing: (message) => {
         showError(node.id, message);
@@ -2350,8 +2387,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
         extensions: [
           minimalSetup,
           EditorView.lineWrapping,
-          // A Prompt's says what it received instead (promptImages.ts).
-          node.type === "prompt" ? [] : placeholder(TEXT_HINT),
+          placeholder("Text"),
           mentionHighlighter,
           selectedTextMark,
           spelling.of([]),
@@ -2510,10 +2546,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     const wrap = document.createElement("div");
     wrap.className = "flow-node-textbox";
 
-    const header = document.createElement("div");
-    header.className = "flow-node-textbox-header";
-    header.appendChild(buildCopyButton("flow-node-textbox-copy nodrag", () => textarea.value));
-
+    const header = createCopyHeader(() => textarea.value);
     const textarea = document.createElement("textarea");
     textarea.className = "form-input flow-node-textbox-area nodrag";
     textarea.readOnly = true;
@@ -3151,13 +3184,12 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       for (const id of resultEls.keys()) if (included(id)) showError(id, undefined);
       emptyResults(included);
     },
-    // A Prompt shows what its `prompt` wire brings, so with no such wire it
-    // is refreshed only to clear what the last one brought.
+    // By the graph, not by the box shown: a card drawn again is asked about
+    // before its wires are synced.
     refreshes: (nodeId) =>
       textboxEls.has(nodeId) ||
       chartViews.has(nodeId) ||
       canvasCards.has(nodeId) ||
-      promptImageViews.get(nodeId)?.hasReceived() === true ||
       (promptImageViews.has(nodeId) && wiresAt(nodeId, "prompt", "target").length > 0),
     emptyResults: (nodeIds) => emptyResults((id) => nodeIds.includes(id)),
     showNote(nodeId, message) {
@@ -3201,10 +3233,10 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
         report.textContent = lines.join("\n");
         deps.onLayoutChange(id);
       }
-      for (const [id, images] of promptImageViews) {
+      for (const id of receivedPrompts.keys()) {
         if (!included(id) || (!outcome.outputs.has(id) && !outcome.errors.has(id))) continue;
         const { prompt } = runInputs(deps.graph(), outcome, id);
-        images.showReceived(prompt && promptOf(prompt));
+        showReceived(id, prompt && promptOf(prompt));
       }
       for (const [id, frame] of appletFrames) {
         if (!included(id)) continue;
@@ -3242,8 +3274,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       titleEls.delete(nodeId);
       clipPickers.get(nodeId)?.dispose();
       clipPickers.delete(nodeId);
-      promptImageViews.get(nodeId)?.dispose();
-      promptImageViews.delete(nodeId);
+      disposePrompt(nodeId);
       tablePickers.delete(nodeId);
       contextReports.delete(nodeId);
       resultEls.delete(nodeId);
@@ -3273,8 +3304,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       appletFrames.clear();
       for (const editor of textEditors.values()) editor.dispose();
       textEditors.clear();
-      for (const images of promptImageViews.values()) images.dispose();
-      promptImageViews.clear();
+      for (const nodeId of [...promptImageViews.keys()]) disposePrompt(nodeId);
       for (const map of [
         resultEls,
         textboxEls,

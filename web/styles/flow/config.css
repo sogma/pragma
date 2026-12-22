@@ -363,9 +363,20 @@
   padding: 0 0 4px;
 }
 
+/* A received prompt's box sits below its Copy row, 22px and the gap, and the
+   pins stay on its first line. */
+.flow-text-field.receives:not(.wired) > .flow-port-row {
+  top: 34px;
+}
+
+.flow-text-field.wired > .flow-node-textbox-header {
+  display: none;
+}
+
 /* CodeMirror's own sheet sets `.cm-editor { display: flex !important }`, so
    neither [hidden] nor a plain display hides the field; only this does. */
-.flow-text-field.wired > .cm-editor {
+.flow-text-field.wired > .cm-editor,
+.flow-text-field.receives > .cm-editor:not(.flow-prompt-received) {
   /* biome-ignore lint/complexity/noImportantStyles: see the CodeMirror note above. */
   display: none !important;
 }

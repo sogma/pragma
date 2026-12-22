@@ -62,7 +62,7 @@ export interface LiveRefresh {
   changed(): void;
   // What held the cards back may be gone: a grant was given, or App mode left.
   retry(): void;
-  // A card was built, showing nothing yet.
+  // A card, or a box on it that shows a result, was built, showing nothing yet.
   drawn(nodeId: string): void;
   // A run starts with these nodes: no refresh draws on their cards until it
   // has.
