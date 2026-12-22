@@ -154,7 +154,7 @@ html[data-theme="dark"]
    for a previewed note. The gutter goes back in flow. Not covered:
    .fountain-editor (a page format, not a preference), the applet's title. */
 #editor .wide-editor .editor-document.has-title {
-  padding-inline: 24px;
+  padding-inline: 24px var(--wide-end-inset, 24px);
 }
 
 /* Without a title bar (raw code) .cm-scroller is the scroll region, so the
@@ -162,7 +162,7 @@ html[data-theme="dark"]
    24px off the pane's edge. A screenplay's page keeps its own margins: an
    inset here would add to them and part its text from the gutter. */
 #editor .wide-editor .editor-document:not(.has-title) .cm-editor:not(.fountain-editor) .cm-scroller {
-  padding-inline: 24px;
+  padding-inline: 24px var(--wide-end-inset, 24px);
 }
 
 #editor .wide-editor .cm-editor:not(.fountain-editor) .cm-content {
