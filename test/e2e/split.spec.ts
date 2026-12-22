@@ -130,6 +130,52 @@ async function closeSecondGroup(page: Page): Promise<void> {
   await expect(page.locator("#editor-groups > .editor-group")).toHaveCount(1);
 }
 
+test("a fresh agent thread follows the focused Flow and a used thread warns when focus leaves its project", async ({
+  page,
+  request,
+}) => {
+  const scope = "projects/getting-started";
+  const flow = `${scope}/rewrite-selection.flow.html`;
+  const groups = [
+    { tabs: [{ kind: "flow", path: flow }], activeTabIndex: 0 },
+    { tabs: [{ kind: "document", path: "README.md" }], activeTabIndex: 0 },
+  ];
+  const layout = await request.post("/api/space/layout", { data: { groups, focusedGroup: 1 } });
+  expect(layout.ok()).toBe(true);
+  await page.route("**/api/space/changes*", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), claudeSubscription: true, reviews: [] } });
+  });
+  await page.route("**/api/chat", (route) => route.fulfill({ json: { reply: "Seen." } }));
+  await page.goto("/");
+  const panes = page.locator("#editor-groups > .editor-group");
+  await expect(panes.nth(1).locator(".cm-content")).toBeVisible();
+  await page.locator("#chat-model-button").click();
+  await page.locator(".context-menu button", { hasText: "Claude account" }).click();
+  await panes.first().click({ position: { x: 65, y: 114 } });
+  const input = page.locator("#chat-input");
+  await input.fill("Which Flow is open?");
+  const question = page.waitForRequest("**/api/chat");
+  await input.press("Enter");
+  expect((await question).postDataJSON()).toMatchObject({
+    scope,
+    agent: "claude-subscription",
+    editor: { focused: flow, beside: "README.md" },
+  });
+  await expect(page.locator(".chat-message.assistant")).toContainText("Seen.");
+  const notice = page.locator(".chat-scope-notice");
+  await expect(notice).toBeHidden();
+  await panes.nth(1).locator(".cm-content").click();
+  await expect(notice).toContainText("can’t access the active tab");
+  await input.fill("Read the note");
+  await notice.getByRole("button", { name: /New thread/ }).click();
+  await expect(notice).toBeHidden();
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue("Read the note");
+  await expect(page.locator("#chat-model-button")).toContainText("Claude Code");
+  await closeSecondGroup(page);
+});
+
 // The text at the top edge of a group's document: the editor's line there,
 // or the reading page's block. A line drawn blank, a code block's fence,
 // gives way to the last one above it with text.

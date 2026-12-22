@@ -44,7 +44,7 @@ import {
   waitChatNamed,
 } from "../core/apiClient.ts";
 import { agentName, CHAT_AGENTS } from "../core/chatAgents.ts";
-import { type ChatScreen, chatScopeFor } from "../core/chatContext.ts";
+import { agentEditorHint, type ChatScreen, chatScopeFor, outsideChatFolders } from "../core/chatContext.ts";
 import { ensureLibraryPermissions, libraryRowOf, onLibraryRows } from "../core/libraries.ts";
 import { type ChatImageRef, folderTitle, linkedEntry, pathTitle } from "../core/paths.ts";
 import { listedAsNoScope, pathNames, readingResolvers, readingResolversIn } from "../core/spaceTree.ts";
@@ -196,6 +196,8 @@ export interface Chat {
 interface Thread {
   // Where the host places the chat, which a turn or a gone folder can change.
   scope: string;
+  // A thread can be listed under a parent without gaining access to it.
+  readScope?: string;
   readonly chat: string;
   agent?: ChatSummary["agent"];
   bound: boolean;
@@ -318,9 +320,6 @@ export function wireChat(deps: ChatDeps): Chat {
   unseen.append(el("span", "", "The copilot can't see this library."), propertiesButton);
   form.before(unseen);
   const model = must<HTMLButtonElement>("#chat-model-button", form);
-  const modeButton = must<HTMLButtonElement>("#chat-mode-button", form);
-  const hint = el("div", "caption chat-agent-hint");
-  form.prepend(hint);
   const unavailable = el("div", "chat-unseen chat-agent-unavailable");
   const reason = el("span");
   const manage = iconButton("chat-agent-settings", "Manage AI Models");
@@ -355,7 +354,7 @@ export function wireChat(deps: ChatDeps): Chat {
             confirmLabel: "Start new thread",
           });
           if (!confirmed || !current()) return;
-          start(draft.scope);
+          start(value && isLibraryPath(newChatScope()) ? draft.scope : undefined);
         }
         showing.reopens = false;
         showing.agent = value;
@@ -382,16 +381,7 @@ export function wireChat(deps: ChatDeps): Chat {
     const selected = showing.agent && CHAT_AGENTS[showing.agent];
     model.disabled = input.disabled;
     followModels(showing);
-    if (showing.agent) {
-      form.dataset.chatAgent = showing.agent;
-      modeButton.setAttribute("aria-labelledby", "chat-mode-scope chat-mode-name");
-    } else {
-      delete form.dataset.chatAgent;
-      modeButton.removeAttribute("aria-labelledby");
-    }
     input.setAttribute("aria-label", selected ? `Message ${selected.name}` : "Message the copilot");
-    hint.hidden = !selected;
-    hint.textContent = selected ? `Text only · ${selected.billing}` : "";
     unavailable.hidden = !selected || !!offeredAgents(showing) || waiting?.thread === showing;
     if (selected && !unavailable.hidden) {
       const where = isLibraryPath(showing.scope) ? "in a library" : "on this host";
@@ -401,6 +391,7 @@ export function wireChat(deps: ChatDeps): Chat {
     unseen.hidden = row === undefined;
     form.hidden = row !== undefined || !unavailable.hidden;
     if (form.hidden) suggestion.dismiss();
+    syncScopeNotice();
   }
   function openLibraryProperties(row: LibraryRow): void {
     void deps.commands.run("library.copilot", deps.commandContext(), { kind: "library", ...row });
@@ -508,6 +499,15 @@ export function wireChat(deps: ChatDeps): Chat {
   status.append(progress);
   status.hidden = progress.hidden = true;
   form.before(status);
+  const scopeNotice = el("div", "chat-scope-notice");
+  const scopeText = el("span", "caption", "This thread can’t access the active tab.");
+  scopeText.setAttribute("role", "status");
+  const newHere = el("button", "btn", "New thread");
+  newHere.type = "button";
+  newHere.addEventListener("click", () => start());
+  scopeNotice.append(scopeText, newHere);
+  form.before(scopeNotice);
+  deps.reviews?.subscribe(syncScopeNotice);
   const stops = new Map<string, "pending" | "failed">();
   let observerStop: { turn: string; button: HTMLButtonElement } | undefined;
   let previousTurns: ReadonlyMap<string, ChatTurnProgress> = new Map();
@@ -668,7 +668,10 @@ export function wireChat(deps: ChatDeps): Chat {
         // A move or a deleted folder changes what an allowance covers.
         for (const chat of list) {
           const thread = opened.get(chat.id);
-          if (thread) thread.allowed = chat.allowed ?? [];
+          if (thread) {
+            thread.allowed = chat.allowed ?? [];
+            thread.readScope = chat.formerScope ?? chat.scope;
+          }
         }
         renderHeader();
         renderRecent();
@@ -710,6 +713,7 @@ export function wireChat(deps: ChatDeps): Chat {
     // Past the end, which the browser takes as the end.
     const thread: Thread = {
       scope: chat.scope,
+      readScope: chat.formerScope ?? chat.scope,
       chat: chat.id,
       agent: chat.agent,
       bound: true,
@@ -1010,12 +1014,38 @@ export function wireChat(deps: ChatDeps): Chat {
 
   function follow(): void {
     const { scopes } = deps.screen();
-    // One held on a folder that opens no scope now gives way: the host
-    // lists it in the scope holding that folder.
-    const held = showing.held && !listedAsNoScope(showing.scope);
-    const next = chatScopeFor(showing.scope, scopes, held);
-    if (next === showing.scope) renderHeader();
-    else show(threadOf(next));
+    // Never move an unsent message into a different conversation on focus.
+    const drafting = !!input.value || !attachments.empty();
+    const next = chatScopeFor(showing.scope, scopes, {
+      held: drafting || (showing.held && !listedAsNoScope(showing.scope)),
+      bound: showing.bound,
+    });
+    if (next === showing.scope) {
+      renderHeader();
+      return;
+    }
+    let target = threadOf(next);
+    if (!showing.bound && showing.agent && !isLibraryPath(next)) {
+      if (target.bound || target.held) target = newThread(next);
+      target.agent = showing.agent;
+      target.reopens = false;
+    }
+    show(target);
+  }
+
+  function outsideProject(): string | undefined {
+    if (form.hidden || !textOnly()) return;
+    const { focused, scopes } = deps.screen();
+    if (outsideChatFolders(focused, showing.readScope ?? showing.scope, showing.allowed)) return scopes.focused;
+  }
+
+  function syncScopeNotice(): void {
+    const project = outsideProject();
+    scopeNotice.hidden = project === undefined;
+    if (project === undefined) return;
+    newHere.dataset.tooltip = `New thread in ${folderTitle(project)}`;
+    newHere.setAttribute("aria-label", newHere.dataset.tooltip);
+    newHere.disabled = input.disabled;
   }
 
   function renderHeader(): void {
@@ -1099,7 +1129,11 @@ export function wireChat(deps: ChatDeps): Chat {
   // user's pick, so its chat stays as the tabs change.
   function start(scope?: string): void {
     const where = scope ?? newChatScope();
-    if (where !== showing.scope || showing.bound || showing.agent) show(newThread(where));
+    if (where !== showing.scope || showing.bound || showing.agent) {
+      const thread = newThread(where);
+      if (scope === undefined && outsideProject() === where) thread.agent = showing.agent;
+      show(thread);
+    }
     if (scope !== undefined) showing.held = true;
     input.focus();
   }
@@ -1395,7 +1429,12 @@ export function wireChat(deps: ChatDeps): Chat {
     if (thread.agent && !offeredAgents(thread)) return;
     // A different scope can take over the picker while a save or upload is pending.
     const turn = thread.agent
-      ? { agent: thread.agent, controller: new AbortController(), mode: deps.chatPick.mode() }
+      ? {
+          agent: thread.agent,
+          controller: new AbortController(),
+          mode: deps.chatPick.mode(),
+          editor: agentEditorHint(deps.screen()),
+        }
       : { screen: deps.screen(), pick: deps.chatPick.request() };
     const recipient = textOnly();
     if (recipient && !attachments.empty()) {
@@ -1404,6 +1443,7 @@ export function wireChat(deps: ChatDeps): Chat {
     }
     input.disabled = true;
     model.disabled = true;
+    newHere.disabled = true;
     syncSendButton();
     function showQuestion(attached: ChatAttachment[]) {
       input.value = "";
@@ -1466,7 +1506,14 @@ export function wireChat(deps: ChatDeps): Chat {
           return;
         }
         const response = await postAgentChat(
-          { chat: thread.chat, scope: thread.scope, message: text, mode: turn.mode, agent: turn.agent },
+          {
+            chat: thread.chat,
+            scope: thread.scope,
+            message: text,
+            mode: turn.mode,
+            agent: turn.agent,
+            ...(turn.editor && { editor: turn.editor }),
+          },
           turn.controller.signal,
         );
         if (ticket !== view) return;

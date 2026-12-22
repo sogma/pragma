@@ -8,6 +8,7 @@ import {
   type NewSessionRequest,
   ndJsonStream,
   PROTOCOL_VERSION,
+  type PromptRequest,
   RequestError,
 } from "@agentclientprotocol/sdk";
 import type { ChatRequestBody } from "../../protocol/api.ts";
@@ -36,6 +37,7 @@ export interface AcpLaunch {
     matches(signal: AbortSignal): Promise<boolean>;
   };
   activity?: Pick<AcpActivity, "working" | "stopping" | "tool">;
+  editorContext?(): Promise<string | undefined>;
   prompting?(active: boolean): void;
 }
 
@@ -230,13 +232,17 @@ async function run(
         sessionId = id;
       }
       signal.throwIfAborted();
+      // Agent slash commands can require a single text block. Appending
+      // editor data can turn a local command into a model request.
+      const command = /^\s*\/[\w:-]+(?:\s|$)/.test(turn.prompt);
+      const context = command ? undefined : await launch.editorContext?.();
+      signal.throwIfAborted();
+      const prompt: PromptRequest["prompt"] = [{ type: "text", text: turn.prompt }];
+      if (context) prompt.push({ type: "text", text: `\n\n${context}` });
       prompting = true;
       launch.prompting?.(true);
       launch.activity?.working();
-      const result = await agent.request("session/prompt", {
-        sessionId,
-        prompt: [{ type: "text", text: turn.prompt }],
-      });
+      const result = await agent.request("session/prompt", { sessionId: id, prompt });
       signal.throwIfAborted();
       if (result.stopReason === "cancelled") {
         launch.activity?.stopping();

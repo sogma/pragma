@@ -27,6 +27,7 @@ interface Prompt {
 }
 
 interface Seen {
+  messages: Prompt["messages"];
   method: string;
   path: string;
   model: string;
@@ -140,6 +141,7 @@ function anthropicModel() {
       const done = results.slice(firstCall);
       const reply = answer(done, !names.includes(EDIT));
       requests.push({
+        messages,
         method: req.method ?? "",
         path,
         model,

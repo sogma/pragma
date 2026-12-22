@@ -164,6 +164,8 @@ for await (const line of createInterface({ input: process.stdin })) {
     send({ id, result: { state, accounts } });
   } else if (method === "session/prompt") {
     assert.equal(params.sessionId, sessionId);
+    if (process.argv[4] === "--record-prompts")
+      appendFileSync("prompts", `${JSON.stringify({ loaded, prompt: params.prompt })}\n`);
     const [{ text }] = params.prompt;
     promptId = id;
     update("other", "different-session");

@@ -6,11 +6,13 @@ import { type AcpAgent, type AcpLaunch, createAcpAdapter } from "./acpAdapter.ts
 import { type AcpActivity, startAcpActivity } from "./acpProgress.ts";
 import { createAgentHost } from "./agentHost.ts";
 import { boundChat, openChatSandbox } from "./chatSandbox.ts";
+import { readEditorContext, type SandboxEditor } from "./editorContext.ts";
 import type { EditorSandbox } from "./editorSandbox.ts";
 import { withSandboxRecords } from "./sandboxStore.ts";
 import { check } from "./spaceSnapshot.ts";
 
 export type AcpTurnInput = Pick<ChatRequestBody, "chat" | "scope" | "message" | "mode"> & {
+  editor?: SandboxEditor;
   stop?: () => void;
 };
 
@@ -35,7 +37,7 @@ export async function runAcpTurn(
   root: string,
   host: EditorSandbox,
   launch: AcpLaunch | (() => Promise<AcpLaunch>),
-  { chat, scope, message, mode, stop }: AcpTurnInput,
+  { chat, scope, message, mode, editor, stop }: AcpTurnInput,
   signal: AbortSignal,
   agent: AcpAgent,
 ) {
@@ -74,12 +76,22 @@ export async function runAcpTurn(
             const ready = typeof prepared === "function" ? await prepared() : prepared;
             signal.throwIfAborted();
             check(ready.account === account, "denied", "Unexpected agent account.");
-            const adapter = createAcpAdapter(agent, { ...ready, scope: log.scope, activity }, async (sessionId) => {
-              await withSandboxRecords(spaceId, async () => {
-                check(!(await session(binding)), "conflict", "This thread already has a session.");
-                await chatStore().append(spaceId, chat, [{ type: "agentSession", at: Date.now(), sessionId }]);
+            const editorContext =
+              editor &&
+              (async () => {
+                const result = await readEditorContext(active.backend, active.thread, active.grants, editor);
+                return result.context;
               });
-            });
+            const adapter = createAcpAdapter(
+              agent,
+              { ...ready, scope: log.scope, activity, editorContext },
+              async (sessionId) => {
+                await withSandboxRecords(spaceId, async () => {
+                  check(!(await session(binding)), "conflict", "This thread already has a session.");
+                  await chatStore().append(spaceId, chat, [{ type: "agentSession", at: Date.now(), sessionId }]);
+                });
+              },
+            );
             const runner = createAgentHost(active.backend, active.thread, adapter, await session(binding));
             let reply = "";
             const outcome = await runner.prompt({

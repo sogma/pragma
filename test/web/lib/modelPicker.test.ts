@@ -74,6 +74,43 @@ describe("modelMenuItems", () => {
     expect(pick.mock.calls).toEqual([["anthropic/claude-opus-5"], [""]]);
   });
 
+  it("keeps Default first and gives the external provider its own selectable default", () => {
+    const pick = vi.fn();
+    const run = vi.fn();
+    const menu: ModelMenu = {
+      ...chatMenu("", pick),
+      connections: [
+        {
+          id: "acp/claude-subscription",
+          label: "Claude Code",
+          vendor: "anthropic",
+          connection: "acp",
+          detail: "Claude account",
+          tooltip: "Use the default model in Claude Code",
+          checked: () => false,
+          run,
+        },
+      ],
+    };
+    const items = modelMenuItems(list, menu);
+    expect(items.slice(0, 4)).toMatchObject([
+      { label: "Default", detail: "claude-sonnet-5" },
+      { label: "Claude Code", pill: "ACP", icon: true, data: { vendor: "anthropic" } },
+      { label: "Default model", detail: "Claude account", icon: true },
+      { label: "Anthropic", pill: "API" },
+    ]);
+    expect(items[1].run).toBeUndefined();
+    expect(items[1].checked).toBeUndefined();
+    expect(items[2].group).toBe(items[1].group);
+    expect(items[2].data).toBeUndefined();
+    expect(items.filter((item) => item.checked?.(context, undefined))).toEqual([items[0]]);
+    items[2].run?.(context, undefined);
+    expect(run).toHaveBeenCalledOnce();
+    expect(pick).not.toHaveBeenCalled();
+    items[0].run?.(context, undefined);
+    expect(pick).toHaveBeenCalledWith("");
+  });
+
   it("keeps the models whose name or provider holds the query, under their headings", () => {
     const labels = (query: string) => modelMenuItems(list, chatMenu(""), query).map((item) => item.label);
     expect(labels("OPUS")).toEqual(["Anthropic", "claude-opus-5"]);

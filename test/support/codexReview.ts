@@ -2,14 +2,14 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadGlobalConfig, rememberSpace, saveGlobalConfig } from "../../src/config/loadConfig.ts";
-import type { ChatRequestBody, ChatResponse } from "../../src/protocol/api.ts";
+import type { ChatResponse } from "../../src/protocol/api.ts";
 import { createSpaceApiRoutes } from "../../src/server/routes.ts";
+import type { AcpTurnInput } from "../../src/server/workArea/acpTurn.ts";
 import { createEditorSandbox, type EditorSandbox } from "../../src/server/workArea/editorSandbox.ts";
 import { chat, expectedPragmaTools, file, verifyAcpReview } from "./acpReview.ts";
 import type { codexModel } from "./codexModel.ts";
 
-type Prompt = Pick<ChatRequestBody, "chat" | "scope" | "message" | "mode">;
-export type CodexTestTurn = (host: EditorSandbox, input: Prompt, signal: AbortSignal) => Promise<ChatResponse>;
+export type CodexTestTurn = (host: EditorSandbox, input: AcpTurnInput, signal: AbortSignal) => Promise<ChatResponse>;
 
 export async function verifyCodexReview(
   agent: "codex" | "codex-account",
@@ -25,12 +25,23 @@ export async function verifyCodexReview(
   }
   const host = createEditorSandbox(root);
   assert(host);
+  const editor = {
+    focused: file,
+    selection: { startLine: 1, startColumn: 1, endLine: 1, endColumn: start ? 5 : 13 },
+  };
   const turn = (message: string) =>
-    run(host, { chat, scope: "", message, mode: start ? "suggesting" : "viewing" }, AbortSignal.timeout(30_000));
-  const result = await turn(start ? "Use Pragma tools to replace Mara with Mira in Draft.md." : "VERIFY_AGAIN");
+    run(
+      host,
+      { chat, scope: "", message, editor, mode: start ? "suggesting" : "viewing" },
+      AbortSignal.timeout(30_000),
+    );
+  const result = await turn(start ? "Use Pragma tools to replace my selection with Mira." : "VERIFY_AGAIN");
   assert.equal(result.reply, start ? "Ready for review." : "Confirmed.");
   const expected = expectedPragmaTools(start);
   assert.equal(model.requests.length, start ? 4 : 3);
+  const input = JSON.stringify(model.requests[0].input);
+  assert(input.includes(start ? "Draft.md:1:1-1:5" : "Draft.md:1:1-1:13"));
+  assert(input.includes(start ? "Mara" : "Mira by hand"));
   assert.equal(model.requests[0].tools.includes("tool_search"), true);
   for (const request of model.requests.slice(1)) {
     assert.deepEqual(request.tools.filter((t) => t.startsWith("mcp__")).sort(), expected);

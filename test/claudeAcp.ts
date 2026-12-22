@@ -147,11 +147,12 @@ async function exercise(root: string, start: boolean, prefix: string, _sockets: 
           chat,
           scope: "",
           message,
+          editor: { focused: file, selection: start ? "1:1-1:5" : "1:1-1:13" },
           mode: start ? "suggesting" : "viewing",
         }),
       });
     const response = await turn(
-      start ? "Replace Mara with Mira in Draft.md through the Pragma tools." : "Read Draft.md again.",
+      start ? "Replace my selection with Mira through the Pragma tools." : "Read this again.",
     );
     assert.equal(response.status, 200);
     const { reply } = await response.json();
@@ -164,6 +165,9 @@ async function exercise(root: string, start: boolean, prefix: string, _sockets: 
     assert.deepEqual(await turns(), []);
     const expected = expectedPragmaTools(start);
     assert(model.requests.length);
+    const input = JSON.stringify(model.requests[0].messages);
+    assert(input.includes(start ? "Draft.md:1:1-1:5" : "Draft.md:1:1-1:13"));
+    assert(input.includes(start ? "Mara" : "Mira by hand"));
     for (const request of model.requests) assert.deepEqual(request.tools.toSorted(), expected);
     assert.equal(model.results.length, start ? 2 : 1);
     assert.match(JSON.stringify(model.results[0].content), start ? /Mara/ : /Mira by hand/);

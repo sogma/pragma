@@ -2063,8 +2063,8 @@ export async function postChat(
   });
 }
 
-/** The external agent gets only the typed prompt. Its file access goes
- * through the tools the host grants to this thread. */
+/** Editor hints name entries for the host to check. File access still
+ * goes through the tools the host grants to this thread. */
 export function postAgentChat(
   {
     chat,
@@ -2072,12 +2072,22 @@ export function postAgentChat(
     message,
     mode,
     agent,
-  }: Required<Pick<ChatRequestBody, "chat" | "scope" | "message" | "mode" | "agent">>,
+    editor,
+  }: Required<Pick<ChatRequestBody, "chat" | "scope" | "message" | "mode" | "agent">> & Pick<ChatRequestBody, "editor">,
   signal: AbortSignal,
 ): Promise<ChatResponse> {
+  const { focused, beside, selection, node, selectedFile } = editor ?? {};
+  const hasPath = focused !== undefined || beside !== undefined || selectedFile !== undefined;
   return request("/api/chat", {
     method: "POST",
-    body: { chat, scope, message, mode, agent } satisfies ChatRequestBody,
+    body: {
+      chat,
+      scope,
+      message,
+      mode,
+      agent,
+      editor: hasPath ? { focused, beside, selection, node, selectedFile } : undefined,
+    } satisfies ChatRequestBody,
     signal,
     fallback: `${agentName(agent)} failed`,
   });

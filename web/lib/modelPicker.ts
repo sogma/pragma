@@ -31,12 +31,25 @@ const DEFAULT_NAMES: Record<ModelKind, string> = {
 // What a default reads as when there is none, on Settings' buttons and rows.
 export const NONE_LABEL = "None";
 
+// An ACP provider chooses its own model. Its default belongs to the
+// thread and must never be saved as a provider/model reference.
+interface ModelConnection {
+  id: string;
+  label: string;
+  vendor: string;
+  connection: "acp";
+  detail: string;
+  tooltip: string;
+  checked(): boolean;
+  run(): void;
+}
+
 // What one picker's menu holds beyond the list.
 export interface ModelMenu {
   // A blank ref follows the default. A connection owns its own checkmark.
   stored: string | undefined;
   pick(ref: string): void;
-  connections?: (MenuItem & { label: string })[];
+  connections?: ModelConnection[];
   // The row that picks "" to follow the default, `fallback`.
   defaultRow?: { fallback: string };
   // Settings' defaults: the row that picks none, after which every call must
@@ -65,15 +78,13 @@ export function modelMenuItems(list: ModelList, menu: ModelMenu, query = ""): Me
     checked: () => menu.stored === ref,
     ...extra,
   });
-  const heading = (provider: ModelProviderSummary): MenuItem => ({
+  const heading = (provider: ModelProviderSummary | ModelConnection): MenuItem => ({
     ...providerLabel(provider.label, provider.connection),
     icon: true,
     group: provider.id,
     data: { vendor: provider.vendor ?? "" },
   });
-  const items: MenuItem[] =
-    menu.connections?.filter((item) => matches(item.label, item.pill ?? "", item.detail ?? "", item.tooltip ?? "")) ??
-    [];
+  const items: MenuItem[] = [];
   if (menu.defaultRow && matches(DEFAULT_ROW)) {
     const { fallback } = menu.defaultRow;
     const detail = list.models.find((model) => model.id === fallback)?.model ?? (fallback || NONE_LABEL);
@@ -83,6 +94,12 @@ export function modelMenuItems(list: ModelList, menu: ModelMenu, query = ""): Me
   // nothing stored, the menu's `empty` line says how to get one instead.
   if (menu.noneRow && (list.models.length > 0 || menu.stored !== "") && matches(NONE_LABEL)) {
     items.push(pick(NONE_LABEL, "", { group: "none" }));
+  }
+  for (const provider of menu.connections ?? []) {
+    const title = heading(provider);
+    const { detail, tooltip, checked, run } = provider;
+    if (!matches(DEFAULT_NAMES.text, provider.label, title.pill ?? "", detail, tooltip)) continue;
+    items.push(title, { label: DEFAULT_NAMES.text, icon: true, group: provider.id, detail, tooltip, checked, run });
   }
   for (const provider of list.providers) {
     const title = heading(provider);

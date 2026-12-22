@@ -333,8 +333,19 @@ function acpHost({ claudeCode, codex }: RouteContext, agent: NonNullable<ChatReq
 
 const stopRequest = z.strictObject({ chat: z.string().refine(isChatId), turn: z.uuidv4() });
 
-// A host launch accepts no model, attachment or editor context from the
-// built-in turn. A stale picker must not silently choose a different agent.
+const hintText = z.string().refine((s) => s.isWellFormed() && !s.includes("\0"));
+const editorHint = z
+  .strictObject({
+    focused: hintText.optional(),
+    beside: hintText.optional(),
+    selectedFile: hintText.optional(),
+    selection: hintText.transform(parseSelectedRange).optional(),
+    node: hintText.optional(),
+  })
+  .optional();
+
+// Only coordinates cross from the editor. The host resolves them against
+// the thread's current read grants after the agent has signed in.
 async function acpTurn(c: Context, body: ChatRequestBody, routes: RouteContext) {
   if (!isChatAgent(body.agent)) return c.text("Unknown agent.", 400);
   const { spaceRoot, editorSandbox } = routes;
@@ -342,8 +353,10 @@ async function acpTurn(c: Context, body: ChatRequestBody, routes: RouteContext) 
   const rejected = checkAcpRequest(c, `A ${label} turn`);
   if (rejected) return rejected;
   const { chat, scope, message, mode } = body;
+  const editor = editorHint.safeParse(body.editor);
   if (
-    Object.keys(body).some((key) => !["agent", "chat", "scope", "message", "mode"].includes(key)) ||
+    Object.keys(body).some((key) => !["agent", "chat", "scope", "message", "mode", "editor"].includes(key)) ||
+    !editor.success ||
     !mode ||
     !CHAT_MODES.includes(mode) ||
     !message.trim() ||
@@ -362,7 +375,7 @@ async function acpTurn(c: Context, body: ChatRequestBody, routes: RouteContext) 
   try {
     const controller = new AbortController();
     const signal = AbortSignal.any([c.req.raw.signal, controller.signal]);
-    const input = { chat, scope, message, mode, stop: () => controller.abort() };
+    const input = { chat, scope, message, mode, editor: editor.data, stop: () => controller.abort() };
     const result = await host.run(spaceRoot, editorSandbox, input, signal);
     return c.json<ChatResponse>(result);
   } catch (error) {

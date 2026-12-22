@@ -1,5 +1,10 @@
 import { isSpaceSkillAddress } from "../../src/protocol/agentsAddress.ts";
-import type { SelectedRange } from "../../src/protocol/api.ts";
+import type { ChatAllowance, ChatEditorHint, SelectedRange } from "../../src/protocol/api.ts";
+import { isCopilotRulesFile } from "../../src/protocol/copilotRules.ts";
+import { illegalEntryNameReason } from "../../src/protocol/entryName.ts";
+import { isWithinAddress, parseRootedPath } from "../../src/protocol/rootedPath.ts";
+import { formatSelectedRange } from "../../src/protocol/selectedRange.ts";
+import { isFountainFile, isMarkdownFile } from "../../src/protocol/types.ts";
 import type { ChatViewContext, SelectedFile, Tab } from "./apiClient.ts";
 import { scopeOfTab } from "./tabContext.ts";
 import { activeTabOf, type EditorGroup } from "./workspace.ts";
@@ -99,11 +104,59 @@ export function chatScreen(
   return { focused, beside, scopes };
 }
 
-/** Which scope's chat shows next. One the user `held`, by sending from it
- * or picking it, stays wherever the tabs go, so a conversation never leaves
- * on its own. Any other stays while its scope is on screen, so moving
- * between groups never swaps it, then follows the focused tab. A tab in no
- * scope moves none. */
-export function chatScopeFor(showing: string, { focused, shown }: ScopesOnScreen, held: boolean): string {
-  return held || shown.includes(showing) ? showing : (focused ?? showing);
+function editorPath(address: string): string | undefined {
+  try {
+    const { root, path } = parseRootedPath(address);
+    if (root === "space" && !path.split("/").some(illegalEntryNameReason)) return path;
+  } catch {
+    return undefined;
+  }
+}
+
+function tabPath(tab: ChatScreen["focused"]): string | undefined {
+  if (tab.view === "folder") return editorPath(tab.path);
+  if (tab.view === "flow" || tab.view === "table") return editorPath(tab.path) || undefined;
+  if (tab.view !== "document") return;
+  const path = editorPath(tab.path);
+  if (path && (isMarkdownFile(path) || isFountainFile(path)) && !isCopilotRulesFile(path)) return path;
+}
+
+// Compare the actual path. A parent project can cover a nested scope,
+// and an allowance can cover only part of another project.
+export function outsideChatFolders(tab: ChatViewContext, scope: string, allowed: readonly ChatAllowance[]): boolean {
+  const path = tabPath(tab);
+  return (
+    path !== undefined &&
+    !isWithinAddress(scope, path) &&
+    !allowed.some(({ folder, gone }) => !gone && isWithinAddress(folder, path))
+  );
+}
+
+// A selection belongs to the focused tab alone. If that tab is outside
+// the space, its range or node must not attach to the other tab.
+export function agentEditorHint({ focused, beside }: ChatScreen): ChatEditorHint | undefined {
+  const editor: ChatEditorHint = {};
+  const path = tabPath(focused);
+  if (path !== undefined) {
+    editor.focused = path;
+    if (focused.view === "document" && focused.selection) editor.selection = formatSelectedRange(focused.selection);
+    if (focused.view === "flow" && focused.node) editor.node = focused.node;
+  }
+  const other = beside && tabPath(beside);
+  if (other !== undefined && other !== path) editor.beside = other;
+  const file = focused.file && editorPath(focused.file.path);
+  if (file) editor.selectedFile = file;
+  return Object.keys(editor).length ? editor : undefined;
+}
+
+/** A fresh chat follows focus so its first turn has the focused scope's
+ * grants. A restored conversation stays while its scope is visible, and
+ * one the user holds stays even after its scope leaves the screen. */
+export function chatScopeFor(
+  showing: string,
+  { focused, shown }: ScopesOnScreen,
+  { held, bound }: { held: boolean; bound: boolean },
+): string {
+  if (held || (bound && shown.includes(showing))) return showing;
+  return focused ?? showing;
 }

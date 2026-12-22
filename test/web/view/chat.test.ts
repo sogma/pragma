@@ -273,10 +273,16 @@ function modelChoices(deps: ChatDeps): MenuItem[] {
   return vi.mocked(deps.contextMenu.open).mock.lastCall?.[0].items ?? [];
 }
 
+function modelChoice(rows: MenuItem[], label: string): MenuItem {
+  const named = rows.find((row) => row.label === label);
+  const item =
+    named?.pill === "ACP" ? rows.find((row) => row.group === named.group && row.label === "Default model") : named;
+  if (!item?.run) throw new Error(`No model choice for "${label}"`);
+  return item;
+}
+
 function pickModel(deps: ChatDeps, label = "Claude Code"): void {
-  const item = modelChoices(deps).find((row) => row.label === label);
-  expect(item?.run).toBeDefined();
-  item?.run?.({} as never, undefined);
+  modelChoice(modelChoices(deps), label).run?.({} as never, undefined);
 }
 
 function withViews(overrides: Partial<ChatDeps> = {}) {
@@ -381,7 +387,7 @@ describe("a thread's agent", () => {
     expect(openConnections).toHaveBeenCalledOnce();
     chatAgents.set(["claude-subscription"]);
     pickModel(deps);
-    expect(input().form?.dataset.chatAgent).toBe("claude-subscription");
+    expect(modelButton().dataset.tooltip).toContain("Claude account");
     expect(postAgentChat).not.toHaveBeenCalled();
   });
 
@@ -434,7 +440,7 @@ describe("a thread's agent", () => {
     expect(input().value).toBe("Read this");
     expect(postChat).not.toHaveBeenCalled();
     const confirm = vi.spyOn(deps.dialog, "confirm");
-    menu?.items?.find((item) => item.label === "Claude Code")?.run?.({} as never, undefined);
+    modelChoice(menu?.items ?? [], "Claude Code").run?.({} as never, undefined);
     expect(confirm).not.toHaveBeenCalled();
     expect(postAgentChat).not.toHaveBeenCalled();
     press({});
@@ -512,8 +518,10 @@ describe("a thread's agent", () => {
       const pick = vi.spyOn(deps.chatPick, "request");
       pickModel(deps);
       expect(modelButton().hidden).toBe(false);
-      const modeButton = document.querySelector("#chat-mode-button");
-      expect(modeButton?.getAttribute("aria-labelledby")).toBe("chat-mode-scope chat-mode-name");
+      const modeButton = document.querySelector<HTMLButtonElement>("#chat-mode-button");
+      const label = mode[0].toUpperCase() + mode.slice(1);
+      expect(modeButton?.textContent.trim()).toBe(label);
+      expect(modeButton?.ariaLabel).toBe(`Pragma tool access: ${label}`);
       expect(input().ariaLabel).toBe("Message Claude Code");
       expect(modelButton().getAttribute("aria-label")).toBe("Chat model: Claude Code");
       vi.mocked(postAgentChat).mockResolvedValueOnce({ reply: "Done", suggestionId: "ignored" });
@@ -529,7 +537,8 @@ describe("a thread's agent", () => {
       expect(waitChatNamed).not.toHaveBeenCalled();
       newChatButton().click();
       expect(modelButton().hidden).toBe(false);
-      expect(modeButton?.hasAttribute("aria-labelledby")).toBe(false);
+      expect(modeButton?.ariaLabel).toBe(`Copilot mode: ${label}`);
+      expect(modeButton?.dataset.tooltip).toBeUndefined();
       expect(input().ariaLabel).toBe("Message the copilot");
       expect(modelButton().getAttribute("aria-label")).toBe("Chat model: Text");
     },
@@ -538,20 +547,15 @@ describe("a thread's agent", () => {
   it("requires a fresh choice after a billing change and keeps account turns on that agent", async () => {
     const chatAgents = availableAgents("claude-code");
     const deps = setup("suggesting", { chatAgents });
-    modelButton().click();
-    const choices = () => vi.mocked(deps.contextMenu.open).mock.lastCall?.[0].items as MenuItem[];
-    const stale = choices().find((item) => item.label === "Claude Code");
-    expect(stale).toMatchObject({ pill: "ACP", detail: "API billing" });
+    const stale = modelChoice(modelChoices(deps), "Claude Code");
+    expect(stale.detail).toBe("API billing");
     chatAgents.set(["claude-subscription"]);
-    stale?.run?.({} as never, undefined);
+    stale.run?.({} as never, undefined);
     expect(modelButton().getAttribute("aria-label")).toBe("Chat model: Text");
-    pickModel(deps);
-    expect(choices().find((item) => item.label === "Claude Code")).toMatchObject({
-      pill: "ACP",
-      detail: "Claude account",
-    });
-    expect(document.querySelector(".chat-agent-hint")?.textContent).toBe("Text only · Claude account");
-    expect(input().form?.dataset.chatAgent).toBe("claude-subscription");
+    const fresh = modelChoice(modelChoices(deps), "Claude Code");
+    expect(fresh.detail).toBe("Claude account");
+    fresh.run?.({} as never, undefined);
+    expect(modelButton().dataset.tooltip).toContain("Claude account");
     await sendTurn();
     await sendTurn();
     const turns = vi.mocked(postAgentChat).mock.calls.map(([turn]) => turn);
@@ -569,20 +573,22 @@ describe("a thread's agent", () => {
   it("offers both agents and keeps Codex bound across changes to Claude billing", async () => {
     const chatAgents = availableAgents("claude-code", "codex");
     const deps = setup("editing", { chatAgents });
-    modelButton().click();
-    const choices = vi.mocked(deps.contextMenu.open).mock.lastCall?.[0].items as MenuItem[];
-    expect(choices.slice(0, 2).map(({ label, pill, detail }) => [label, pill, detail])).toEqual([
-      ["Claude Code", "ACP", "API billing"],
-      ["Codex", "ACP", "ChatGPT account"],
-    ]);
+    const choices = modelChoices(deps);
+    const headings = choices.filter((item) => item.pill === "ACP");
+    expect(headings.map((item) => item.label)).toEqual(["Claude Code", "Codex"]);
+    expect(headings.every((item) => item.group && !item.run)).toBe(true);
+    const claude = modelChoice(choices, "Claude Code");
+    const codex = modelChoice(choices, "Codex");
+    expect(claude.detail).toBe("API billing");
+    expect(codex.detail).toBe("ChatGPT account");
+    expect(codex.group).not.toBe(claude.group);
     chatAgents.set(["claude-code"]);
-    choices[1].run?.({} as never, undefined);
+    codex.run?.({} as never, undefined);
     expect(modelButton().getAttribute("aria-label")).toBe("Chat model: Text");
     chatAgents.set(["codex"]);
     pickModel(deps, "Codex");
     expect(modelButton().getAttribute("aria-label")).toBe("Chat model: Codex");
-    expect(document.querySelector(".chat-agent-hint")?.textContent).toBe("Text only · ChatGPT account");
-    expect(input().form?.dataset.chatAgent).toBe("codex");
+    expect(modelButton().dataset.tooltip).toContain("ChatGPT account");
     expect(modelButton().hidden).toBe(false);
     const pick = vi.spyOn(deps.chatPick, "request");
     await sendTurn();
@@ -659,7 +665,8 @@ describe("a thread's agent", () => {
       expect(postChat).not.toHaveBeenCalled();
       expect(postAgentChat).not.toHaveBeenCalled();
       chatAgents.set([agent]);
-      expect(document.querySelector(".chat-agent-hint")?.textContent).toBe(`Text only · ${label}`);
+      expect(input().form?.hidden).toBe(false);
+      expect(modelButton().dataset.tooltip).toContain(label);
       expect(modelButton().disabled).toBe(false);
       expect(modelButton().hidden).toBe(false);
       await sendTurn();
@@ -1468,6 +1475,7 @@ describe("what a turn carries", () => {
       const deps = setup("suggesting", { chatAgents: availableAgents("claude-code", "codex") });
       dropOnComposer({ path: "cast/ada.md" });
       pickModel(deps, name);
+      expect(form().textContent).not.toContain("Text only");
       await sendTurn();
       expect(note().textContent).toContain("Remove attachments");
       expect(input().value).toBe("go");
@@ -2138,6 +2146,112 @@ describe("a turn about the screen", () => {
     expect(vi.mocked(postChat).mock.calls[0]?.[3]).toEqual({ view: "flow", path: "b.flow.html" });
   });
 
+  it.each([
+    ["claude-code", "Claude Code"],
+    ["claude-subscription", "Claude Code"],
+    ["codex", "Codex"],
+  ] as const)("snapshots the focused range and other tab for %s before a pending save", async (agent, name) => {
+    const save = Promise.withResolvers<undefined>();
+    const deps = setup("suggesting", { chatAgents: availableAgents(agent), flushPendingSave: () => save.promise });
+    pickModel(deps, name);
+    const selection = { startLine: 3, startColumn: 7, endLine: 4, endColumn: 2 };
+    screen = {
+      focused: { view: "document", path: "space:notes/one.md", selection },
+      beside: {
+        view: "flow",
+        path: "make.flow.html",
+        node: "not-focused",
+        file: { path: "other.md", previewing: true },
+      },
+      scopes: { focused: "notes", shown: ["notes", ""] },
+    };
+    type("Read the selection");
+    press({});
+    expect(postAgentChat).not.toHaveBeenCalled();
+    selection.endLine = 9;
+    screen = { ...screen, focused: { view: "flow", path: "new.flow.html", node: "new" }, beside: undefined };
+    save.resolve(undefined);
+    await vi.waitFor(() => expect(postAgentChat).toHaveBeenCalledOnce());
+    expect(vi.mocked(postAgentChat).mock.calls[0][0]).toStrictEqual({
+      chat: expect.any(String),
+      scope: "",
+      message: "Read the selection",
+      agent,
+      mode: "suggesting",
+      editor: { focused: "notes/one.md", selection: "3:7-4:2", beside: "make.flow.html" },
+    });
+    expect(deps.loadFile).not.toHaveBeenCalled();
+    expect(postChat).not.toHaveBeenCalled();
+  });
+
+  it("takes the focused Flow node, table, folder or selected file afresh on each agent turn", async () => {
+    const deps = setup("editing", { chatAgents: availableAgents("codex") });
+    pickModel(deps, "Codex");
+    const { scopes } = screen;
+    screen = {
+      scopes,
+      focused: { view: "flow", path: "make.flow.html", node: "gen text&1" },
+      beside: { view: "table", path: "rows.table.html" },
+    };
+    await sendTurn();
+    screen = { scopes, focused: { view: "folder", path: "", file: { path: "draft.md", previewing: true } } };
+    await sendTurn();
+    screen = { scopes, focused: { view: "none", file: { path: "notes/selected.md", previewing: false } } };
+    await sendTurn();
+    screen = { scopes, focused: { view: "none" } };
+    await sendTurn();
+    const requests = vi.mocked(postAgentChat).mock.calls.map(([body]) => body);
+    expect(requests.map((body) => body.editor)).toStrictEqual([
+      { focused: "make.flow.html", node: "gen text&1", beside: "rows.table.html" },
+      { focused: "", selectedFile: "draft.md" },
+      { selectedFile: "notes/selected.md" },
+      undefined,
+    ]);
+    expect(requests[3]).not.toHaveProperty("editor");
+  });
+
+  it("drops unavailable paths and their selections independently from an agent's other tab", async () => {
+    const deps = setup("viewing", { chatAgents: availableAgents("claude-subscription") });
+    pickModel(deps);
+    const { scopes } = screen;
+    const selection = { startLine: 1, startColumn: 1, endLine: 1, endColumn: 8 };
+    screen = {
+      scopes,
+      focused: {
+        view: "document",
+        path: "lib:private/note.md",
+        selection,
+        file: { path: "lib:private/a.md", previewing: true },
+      },
+      beside: { view: "flow", path: "beside.flow.html", node: "ignore" },
+    };
+    await sendTurn();
+    screen = {
+      scopes,
+      focused: {
+        view: "flow",
+        path: "../outside.flow.html",
+        node: "ignore",
+        file: { path: "/outside.md", previewing: true },
+      },
+      beside: { view: "document", path: ".agents/skills/example/SKILL.md" },
+    };
+    await sendTurn();
+    screen = { scopes, focused: { view: "image", path: "image.png" }, beside: { view: "pdf", path: "book.pdf" } };
+    await sendTurn();
+    screen = {
+      scopes,
+      focused: { view: "table", path: "rows.table.html" },
+      beside: { view: "folder", path: "lib:private" },
+    };
+    await sendTurn();
+    const requests = vi.mocked(postAgentChat).mock.calls.map(([body]) => body);
+    expect(requests[0].editor).toStrictEqual({ beside: "beside.flow.html" });
+    expect(requests[1]).not.toHaveProperty("editor");
+    expect(requests[2]).not.toHaveProperty("editor");
+    expect(requests[3].editor).toStrictEqual({ focused: "rows.table.html" });
+  });
+
   it("says under the reply which images the copilot looked at", async () => {
     vi.mocked(postChat).mockResolvedValueOnce({ reply: "Two red dots.", lookedAt: ["shots/frame.png", "logo.png"] });
 
@@ -2207,6 +2321,7 @@ async function say(text: string): Promise<void> {
 
 const transcript = () => [...document.querySelectorAll("#chat-messages .chat-message")].map((el) => el.textContent);
 const scopeName = () => document.querySelector(".chat-scope-name")?.textContent;
+const scopeNotice = () => document.querySelector<HTMLElement>(".chat-scope-notice");
 const newChatButton = () => document.querySelector(".chat-new") as HTMLButtonElement;
 const chatSent = (call: number) => vi.mocked(postChat).mock.calls[call]?.[1].chat;
 
@@ -2226,16 +2341,16 @@ async function chatsList(deps: ChatDeps, title?: string): Promise<MenuItem[]> {
 }
 
 describe("a chat per scope", () => {
-  it("keeps an empty chat while its scope is on screen, and follows the focused tab once it leaves", () => {
+  it("follows the focused tab with an empty chat even when the previous project is still visible", () => {
     expect(scopeName()).toBe("Space");
     look("projects/a", "projects/a");
     expect(scopeName()).toBe("a");
 
     look("projects/b", "projects/a", "projects/b");
-    expect(scopeName()).toBe("a");
-
-    look("projects/b", "projects/b");
     expect(scopeName()).toBe("b");
+
+    look("", "", "projects/b");
+    expect(scopeName()).toBe("Space");
   });
 
   it("keeps a chat the user sent from wherever the tabs go, New thread starting one in the focused tab's scope", async () => {
@@ -2331,21 +2446,105 @@ describe("a chat per scope", () => {
     expect(sent[1].chat).not.toBe(sent[0].chat);
   });
 
-  it("starts New thread in the focused group's scope beside the chat's own, and keeps it while its scope is on screen", () => {
+  function focusFlow() {
+    screen = {
+      ...screen,
+      focused: { view: "flow", path: "projects/a/Intro.flow.html", node: "start" },
+      beside: { view: "table", path: "projects/b/Rows.table.html" },
+    };
     look("projects/a", "projects/a", "projects/b");
-    expect(scopeName()).toBe("a");
-    expect(newChatButton().disabled).toBe(true);
+  }
 
+  it("keeps the selected agent when an empty chat follows focus from a side Table to the main Flow", async () => {
+    const deps = setup("suggesting", { chatAgents: availableAgents("claude-subscription") });
     look("projects/b", "projects/a", "projects/b");
+    pickModel(deps);
+    focusFlow();
     expect(scopeName()).toBe("a");
-    expect(newChatButton().disabled).toBe(false);
-    expect(newChatButton().getAttribute("aria-label")).toBe("New thread in b");
-    newChatButton().click();
-    expect(scopeName()).toBe("b");
+    expect(scopeNotice()?.hidden).toBe(true);
+    await say("Which Flow is open?");
+    expect(vi.mocked(postAgentChat).mock.calls[0][0]).toMatchObject({
+      scope: "projects/a",
+      agent: "claude-subscription",
+      editor: { focused: "projects/a/Intro.flow.html", node: "start", beside: "projects/b/Rows.table.html" },
+    });
+  });
 
-    look("projects/a", "projects/a", "projects/b");
+  it("starts a confirmed provider switch in the focused Flow's project", async () => {
+    const deps = setup("viewing", { chatAgents: availableAgents("claude-subscription", "codex") });
+    look("projects/b", "projects/b");
+    pickModel(deps, "Codex");
+    await say("Read the Table");
+    focusFlow();
+    vi.spyOn(deps.dialog, "confirm").mockResolvedValueOnce(true);
+    pickModel(deps);
+    await vi.waitFor(() => expect(scopeName()).toBe("a"));
+    expect(scopeNotice()?.hidden).toBe(true);
+    await say("Read the Flow");
+    expect(vi.mocked(postAgentChat).mock.calls[1][0]).toMatchObject({
+      scope: "projects/a",
+      agent: "claude-subscription",
+    });
+  });
+
+  it("warns on a held thread and starts a separate thread in the focused project with the draft and agent", async () => {
+    const deps = setup("suggesting", { chatAgents: availableAgents("codex") });
+    look("projects/b", "projects/a", "projects/b");
+    pickModel(deps, "Codex");
+    await say("My table");
+    const first = vi.mocked(postAgentChat).mock.calls[0][0];
+    focusFlow();
     expect(scopeName()).toBe("b");
+    expect(scopeNotice()?.hidden).toBe(false);
+    expect(scopeNotice()?.textContent).toContain("can’t access the active tab");
+    expect(input().disabled).toBe(false);
+    expect(postChatAllow).not.toHaveBeenCalled();
     expect(newChatButton().getAttribute("aria-label")).toBe("New thread in a");
+    type("Now the Flow");
+    scopeNotice()?.querySelector("button")?.click();
+    expect(scopeName()).toBe("a");
+    expect(scopeNotice()?.hidden).toBe(true);
+    expect(transcript()).toEqual([]);
+    expect(document.activeElement).toBe(input());
+    expect(input().value).toBe("Now the Flow");
+    press({});
+    await vi.waitFor(() => expect(postAgentChat).toHaveBeenCalledTimes(2));
+    const second = vi.mocked(postAgentChat).mock.calls[1][0];
+    expect(second).toMatchObject({ scope: "projects/a", agent: "codex", message: "Now the Flow" });
+    expect(second.chat).not.toBe(first.chat);
+    expect(first.scope).toBe("projects/b");
+  });
+
+  it("protects a draft from automatic scope changes and only shows a folder warning in the sandbox", () => {
+    const reviews = createChatReviews(vi.fn());
+    setup("suggesting", { reviews });
+    look("projects/b", "projects/b");
+    type("Unsent draft");
+    focusFlow();
+    expect(scopeName()).toBe("b");
+    expect(scopeNotice()?.hidden).toBe(true);
+    reviews.update([]);
+    expect(scopeNotice()?.hidden).toBe(false);
+    expect(input().value).toBe("Unsent draft");
+    screen = { ...screen, focused: { view: "table", path: "projects/b/Rows.table.html" } };
+    look("projects/b", "projects/a", "projects/b");
+    expect(scopeNotice()?.hidden).toBe(true);
+  });
+
+  it("uses a restored thread’s original folder and live allowances even when listed under the space", async () => {
+    const reviews = createChatReviews(vi.fn());
+    reviews.update([]);
+    const chatInfo = { ...kept("b", "Table"), formerScope: "projects/b", allowed: [{ folder: "projects/a" }] };
+    vi.mocked(fetchChats).mockResolvedValue([chatInfo]);
+    vi.mocked(fetchChat).mockResolvedValue({ chat: chatInfo, entries: [] });
+    setup("viewing", { reviews });
+    await chat.open(chatInfo);
+    focusFlow();
+    expect(scopeNotice()?.hidden).toBe(true);
+    vi.mocked(postChatAllow).mockResolvedValueOnce([]);
+    document.querySelector<HTMLButtonElement>(".chat-allowed-remove")?.click();
+    await vi.waitFor(() => expect(scopeNotice()?.hidden).toBe(false));
+    expect(scopeName()).toBe("Space");
   });
 
   it("starts the scope's chat over with New thread, offered once there is something to clear", async () => {

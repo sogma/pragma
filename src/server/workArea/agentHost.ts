@@ -152,10 +152,12 @@ function listedFile(view: SpaceFS, kept: SpaceFS, path: string, access: AgentGra
   }
 }
 
-export function openedDocument(view: SpaceFS, kept: SpaceFS, target: string, access: AgentGrants) {
+export function openedEntry(view: SpaceFS, kept: SpaceFS, target: string, access: AgentGrants) {
   try {
-    if (address(target) !== target || isLibraryPath(target)) return;
-    return listedFile(view, kept, target, access)?.content;
+    if (address(target, true) !== target || isLibraryPath(target) || !within(access.read, target)) return;
+    if (view.stat(target)?.kind === "directory") return { kind: "folder" as const };
+    const file = listedFile(view, kept, target, access);
+    if (file) return { kind: "file" as const, content: file.content };
   } catch (error) {
     if (error instanceof WorkAreaError && (error.code === "invalid" || error.code === "unavailable")) return;
     throw error;

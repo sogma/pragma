@@ -10,6 +10,7 @@ import type { MetadataEntry, TableFile } from "../../src/protocol/types.ts";
 import { type EditorContext, runChatOn } from "../../src/server/chatHandler.ts";
 import type { AgentGrants } from "../../src/server/workArea/agentHost.ts";
 import { createAssistantTurn } from "../../src/server/workArea/assistantTurn.ts";
+import { readEditorContext } from "../../src/server/workArea/editorContext.ts";
 import { openSandboxBackend } from "../../src/server/workArea/sandboxBackend.ts";
 import { isolateConfig, tempSpace } from "../support/isolation.ts";
 
@@ -23,14 +24,14 @@ const create = (path: string, content: string) => ({ name: "propose_create_docum
 const edit = (path: string, newContent: string) => ({ name: "propose_edit_file", input: { path, newContent } });
 const spec = (section: string) => ({ name: "read_pragma_spec", input: { section } });
 
-function flow(text: string, name = "Scene", metadata?: MetadataEntry[]) {
+function flow(text: string, name = "Scene", metadata?: MetadataEntry[], label?: string) {
   return serializeFlowFile({
     version: "1.0",
     name,
     metadata,
     graph: {
       nodes: [
-        { id: "p", type: "prompt", position: { x: 0, y: 0 }, config: { text } },
+        { id: "p", type: "prompt", position: { x: 0, y: 0 }, label, config: { text } },
         { id: "show", type: "showText", position: { x: 400, y: 0 }, config: {} },
       ],
       edges: [{ id: "wire", source: "p", sourcePort: "text", target: "show", targetPort: "text" }],
@@ -64,6 +65,7 @@ async function fixture(files: Record<string, string> = {}) {
     calls: AssistantCall[],
     mode: ChatMode = "suggesting",
     shown: EditorContext = { view: "document", filePath: path.join(spaceRoot, plan) },
+    beside?: EditorContext,
   ) {
     const model = scriptedAssistant(calls);
     const response = await runChatOn(
@@ -74,6 +76,7 @@ async function fixture(files: Record<string, string> = {}) {
       "Revise it.",
       {
         mode,
+        beside,
         scope: "Notes",
         sandbox,
         counted,
@@ -191,6 +194,57 @@ describe("the built-in assistant on a host-selected sandbox", () => {
     expect(answers[0]).toBe(JSON.stringify({ paths: ["Notes/Visible.md"], truncated: false }));
     expect(new Set(answers.slice(1)).size).toBe(1);
     expect(answers[1]).toContain("unavailable");
+  });
+
+  it("names the adjacent Table and quotes only the focused screenplay selection from the working view", async () => {
+    const table = "Notes/Cast.table.html";
+    const { run, stage, spaceRoot } = await fixture({
+      [scriptPath]: "Old script",
+      [table]: serializeTableFile({
+        version: "1.0",
+        columns: [{ id: "actor", label: "Actor", type: "text" }],
+        rows: [{ id: "row", values: { actor: "Hidden row text" } }],
+      }),
+    });
+    await stage(scriptPath, "INT. ROOM\r\nFootsteps.\r\nA door opens.");
+    const { prompt } = await run(
+      [],
+      "viewing",
+      {
+        view: "document",
+        filePath: path.join(spaceRoot, scriptPath),
+        selection: { startLine: 2, startColumn: 1, endLine: 2, endColumn: 11 },
+      },
+      { view: "table", filePath: path.join(spaceRoot, table) },
+    );
+    expect(prompt).toContain(scriptPath);
+    expect(prompt).toContain("Footsteps.");
+    expect(prompt).toContain(table);
+    expect(prompt).not.toMatch(/Old script|INT\. ROOM|A door opens|Hidden row text/);
+  });
+
+  it("checks every editor path independently and drops stale or oversized node details", async () => {
+    const graph = "Notes/Test.flow.html";
+    const { backend, grants, set, stage } = await fixture({
+      [graph]: flow("node contents", "Test", [], "Z".repeat(10_000)),
+      "Notes/Private.md": hidden,
+      "Notes/Image.png": "image bytes",
+      "Outside.md": "outside",
+    });
+    await stage("Notes/Private.md", "still private");
+    await stage(plan, hidden);
+    const context = async (focused: string, beside?: string, selectedFile?: string, node?: string) =>
+      (await readEditorContext(backend, set, () => grants.current, { focused, beside, selectedFile, node })).context;
+    expect(await context("", "Notes", graph)).toContain('"focused":{"kind":"folder","path":""}');
+    grants.current = { read: ["Notes"] };
+    expect(await context("Notes", "", graph)).toContain(`"selectedFile":{"kind":"Flow","path":"${graph}"}`);
+    expect(await context(graph, "Outside.md", plan, "stale-id")).not.toMatch(/stale-id|node contents|Outside|Plan/);
+    const oversized = await context(graph, undefined, undefined, "p");
+    expect(oversized).toContain("selected node `p` is too large to quote");
+    expect(oversized).not.toContain("ZZZZZ");
+    expect(await context("Notes/Private.md", plan, "Outside.md")).toBeUndefined();
+    expect(await context("../Notes", "Notes/.hidden.md", "lib:other/Doc.md")).toBeUndefined();
+    expect(await context("Notes/AGENTS.md", "Notes/Image.png", "Notes/Missing.md")).toBeUndefined();
   });
 
   it("quotes the selected working node, reads the spec and reports a rejected Flow before staging its fix", async () => {

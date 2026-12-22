@@ -18,7 +18,6 @@ import {
   toggleModelMenu,
 } from "../lib/modelPicker.ts";
 import { wirePickerKeys } from "../lib/picker.ts";
-import { providerLabel } from "../lib/providerLabel.ts";
 import type { ImageModelPick } from "../services/chatImageCards.ts";
 import { createScopeChatModels } from "../services/chatModels.ts";
 import type { ContextMenuService } from "../services/menus.ts";
@@ -237,12 +236,12 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
     const connections = current?.available.map((value) => {
       const { name, vendor, billing, connection } = CHAT_AGENTS[value];
       return {
-        ...providerLabel(name, "acp"),
+        id: `acp/${value}`,
+        label: name,
+        vendor,
+        connection: "acp" as const,
         detail: billing,
         tooltip: `Use the default model in ${name} through the Agent Client Protocol · ${connection === "subscription" ? "Subscription" : billing}`,
-        group: "connections",
-        icon: true,
-        data: { vendor },
         checked: () => current.agent === value,
         run: () => current.choose(value),
       };
@@ -307,11 +306,7 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
   modelLists.load("image");
   modelLists.load("video");
 
-  settings.chatMode.subscribe((mode) => {
-    chatModeButton.dataset.chatMode = mode;
-    must<HTMLElement>(".chat-mode-name", chatModeButton).textContent = CHAT_MODE_TEXT[mode].label;
-    chatModeButton.setAttribute("aria-label", `Copilot mode: ${CHAT_MODE_TEXT[mode].label}`);
-  });
+  const modeScope = () => (thread?.agent ? "Pragma tool access" : "Copilot mode");
   function modeDescription(mode: ChatMode) {
     if (thread?.agent)
       return mode === "viewing"
@@ -323,12 +318,20 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
         : "In this space, both Suggesting and Editing leave changes for you to review and keep or discard.";
     return CHAT_MODE_TEXT[mode].description;
   }
+  function renderMode(mode: ChatMode) {
+    const { label } = CHAT_MODE_TEXT[mode];
+    chatModeButton.dataset.chatMode = mode;
+    must<HTMLElement>(".chat-mode-name", chatModeButton).textContent = label;
+    chatModeButton.setAttribute("aria-label", `${modeScope()}: ${label}`);
+    if (thread?.agent) chatModeButton.dataset.tooltip = modeDescription(mode);
+    else delete chatModeButton.dataset.tooltip;
+  }
+  settings.chatMode.subscribe(renderMode);
   chatModeButton.addEventListener("click", () => {
     if (deps.contextMenu.isOpen(chatModeButton)) {
       deps.contextMenu.close();
       return;
     }
-    const external = !!thread?.agent;
     deps.contextMenu.open({
       items: (Object.keys(CHAT_MODE_TEXT) as ChatMode[]).map((mode) => ({
         label: CHAT_MODE_TEXT[mode].label,
@@ -342,7 +345,7 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
         },
       })),
       anchor: chatModeButton,
-      ariaLabel: external ? "Pragma tool access" : "Copilot mode",
+      ariaLabel: modeScope(),
       className: "chat-mode-menu",
     });
   });
@@ -361,6 +364,7 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
       thread = next;
       if (!thread?.agent) scoped.show(scope);
       renderChatModel();
+      renderMode(settings.chatMode.get());
     },
     imageModel,
     nameImageModel,

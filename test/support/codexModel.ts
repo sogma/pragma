@@ -14,7 +14,7 @@ type Search = { type: "tool_search_call"; execution: "client"; call_id: string; 
 type Cell = Tool & { type: "custom_tool_call"; call_id: string; input: string };
 type Reply = Call | Search | Cell | string;
 type Result = { name: string; call_id: string; output: string };
-type Seen = { model: string; tools: string[]; reply: Reply };
+type Seen = { model: string; input: Prompt["input"]; tools: string[]; reply: Reply };
 
 interface Prompt {
   model: string;
@@ -179,7 +179,7 @@ export function codexModel() {
     const search = tools.some((tool) => tool.type === "tool_search");
     exec ??= offered.get("functions__exec");
     const reply = answer(offered, search);
-    requests.push({ model, tools: names, reply });
+    requests.push({ model, input, tools: names, reply });
     return reply;
   }
 

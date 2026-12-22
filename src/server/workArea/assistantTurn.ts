@@ -5,26 +5,20 @@ import type { ChatMode, ChatResponse } from "../../protocol/api.ts";
 import { isLibraryPath } from "../../protocol/rootedPath.ts";
 import { serializeTableFile } from "../../protocol/tableHtml.ts";
 import { emptyTable } from "../../protocol/types.ts";
-import {
-  type AgentCommand,
-  type AgentGrants,
-  agentInputs,
-  createAgentHost,
-  openedDocument,
-  workingPassages,
-} from "./agentHost.ts";
+import { type AgentCommand, type AgentGrants, agentInputs, createAgentHost, workingPassages } from "./agentHost.ts";
+import { readEditorContext, type SandboxEditor } from "./editorContext.ts";
 import type { SandboxBackend } from "./sandboxBackend.ts";
 import { WorkAreaError, type WorkThread } from "./spaceFS.ts";
 
 export interface AssistantTurn {
   run(
-    input: { message: string; mode: ChatMode; opened?: string },
+    input: { message: string; mode: ChatMode; editor?: SandboxEditor },
     reply: (
       instructions: string,
       tools: ToolSet,
       signal: AbortSignal,
       readable: readonly string[],
-      current?: { path: string; content: string },
+      context?: string,
     ) => Promise<ChatResponse>,
   ): Promise<ChatResponse>;
 }
@@ -42,7 +36,7 @@ export function createAssistantTurn(
   grants: () => AgentGrants | undefined,
 ): AssistantTurn {
   return {
-    async run({ message, mode, opened }, reply) {
+    async run({ message, mode, editor = {} }, reply) {
       let response: ChatResponse | undefined;
       const access = () => {
         const current = grants();
@@ -71,15 +65,7 @@ export function createAssistantTurn(
             }
           };
 
-          // Recheck access before quoting a selection. This lookup must
-          // never count as the whole-file read required for an edit.
-          if (opened) await backend.refresh();
-          const folders = access();
-          if (!folders) throw new WorkAreaError("denied", "Tool access revoked");
-          const content = opened
-            ? openedDocument(backend.working(thread.sandboxId), backend.kept(), opened, folders)
-            : undefined;
-          const current = opened && content !== undefined ? { path: opened, content } : undefined;
+          const { folders, context } = await readEditorContext(backend, thread, access, editor);
           const tools: ToolSet = {
             list_space_files: tool({
               description: 'List working documents and subfolders directly in a folder. Pass "" for the root.',
@@ -134,7 +120,7 @@ export function createAssistantTurn(
           ]
             .filter(Boolean)
             .join("\n");
-          const result = await reply(instructions, tools, signal, folders.read, current);
+          const result = await reply(instructions, tools, signal, folders.read, context);
           response = proposedImage && access()?.edit?.length ? { ...result, proposedImage } : result;
           return { status: "completed" };
         },

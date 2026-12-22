@@ -1,4 +1,5 @@
 import { once } from "node:events";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, assert, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import * as providers from "../../src/protocol/modelProvider.ts";
@@ -161,6 +162,11 @@ describe.each(agents)("$agent editor routes", ({ capability, agent }) => {
       { model: "" },
       { effort: "low" },
       { attached: [] },
+      { editor: null },
+      { editor: { focused: 123 } },
+      { editor: { focused: "Draft.md", content: "spoof" } },
+      { editor: { allowed: [""] } },
+      { editor: { node: "abc\0" } },
       { launch: {} },
       { stop: true },
       { sessionId: "spoof" },
@@ -185,7 +191,7 @@ describe.each(agents)("$agent editor routes", ({ capability, agent }) => {
     expect(await chats.listChats(root, "default")).toEqual([]);
   });
 
-  it("runs a viewing turn without built-in setup and returns the public agent tag on list and open", async () => {
+  function withStandIn(...flags: string[]) {
     const root = tempSpace();
     const cwd = tempDir();
     const launcher = host();
@@ -195,7 +201,12 @@ describe.each(agents)("$agent editor routes", ({ capability, agent }) => {
         sandbox,
         {
           executable: process.execPath,
-          args: [join(import.meta.dirname, "../support/acpStandIn.ts"), agent === "codex" ? "codex" : "readonly", cwd],
+          args: [
+            join(import.meta.dirname, "../support/acpStandIn.ts"),
+            agent === "codex" ? "codex" : "readonly",
+            cwd,
+            ...flags,
+          ],
           cwd,
           sessionCwd: cwd,
           env: {},
@@ -208,6 +219,58 @@ describe.each(agents)("$agent editor routes", ({ capability, agent }) => {
       ),
     );
     const app = createSpaceApiRoutes(root, undefined, { ...local, [capability]: launcher });
+    return { app, root, cwd };
+  }
+
+  it("refreshes editor context on resume without changing the question in the prompt or chat log", async () => {
+    const { app, root, cwd } = withStandIn("--record-prompts");
+    writeFileSync(join(root, "Draft.md"), "blue sky\nunselected");
+    writeFileSync(join(root, "Outline.md"), "gold sun");
+    writeFileSync(join(root, "Private.md"), "---\nvisibility: private\n---\nsecret");
+    const requests = [
+      {
+        message: "Describe this.\nKeep it brief.",
+        editor: { focused: "Draft.md", beside: "Outline.md", selection: "1:1-1:9" },
+      },
+      { message: "Now this", editor: { focused: "Outline.md", beside: "Private.md", selection: "1:1-1:9" } },
+      { message: "And here?", editor: { focused: "Private.md", beside: "Draft.md", selection: "4:1-4:7" } },
+    ];
+    for (const request of requests) {
+      const response = await post(app, { ...turn, ...request });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ reply: request.message });
+    }
+    const prompts = readFileSync(join(cwd, "prompts"), "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    expect(prompts).toEqual(
+      requests.map(({ message }, index) => ({
+        loaded: index > 0,
+        prompt: [
+          { type: "text", text: message },
+          { type: "text", text: expect.any(String) },
+        ],
+      })),
+    );
+    const [first, next, last] = prompts.map(({ prompt }) => prompt[1].text);
+    expect(first).toContain("Draft.md");
+    expect(first).toContain("Outline.md");
+    expect(first).toContain("blue sky");
+    expect(first).not.toMatch(/unselected|gold sun/);
+    expect(next).toContain("Outline.md");
+    expect(next).toContain("gold sun");
+    expect(next).not.toMatch(/Draft\.md|blue sky|Private\.md|secret/);
+    expect(last).toContain("Draft.md");
+    expect(last).not.toMatch(/Outline\.md|Private\.md|secret|blue sky|gold sun/);
+    const log = await chatStore().read(chats.registeredSpaceId(root), chat);
+    expect(log?.filter((event) => event.type === "asked")).toEqual(
+      requests.map(({ message }) => ({ type: "asked", at: expect.any(Number), text: message })),
+    );
+  });
+
+  it("runs a viewing turn without built-in setup and returns the public agent tag on list and open", async () => {
+    const { app } = withStandIn();
     const models = vi.spyOn(providers, "textCallOf");
     const builtin = vi.spyOn(assistant, "runChat");
     const titles = vi.spyOn(chats, "titleWith");

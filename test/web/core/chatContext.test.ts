@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { ChatViewContext, Tab } from "../../../web/core/apiClient.ts";
-import { chatScopeFor, chatScreen, chatViewContext } from "../../../web/core/chatContext.ts";
+import { chatScopeFor, chatScreen, chatViewContext, outsideChatFolders } from "../../../web/core/chatContext.ts";
 import * as spaceTree from "../../../web/core/spaceTree.ts";
 import type { EditorGroup } from "../../../web/core/workspace.ts";
 
@@ -234,20 +234,48 @@ describe("chatScreen", () => {
   });
 });
 
+describe("outsideChatFolders", () => {
+  const flow = { view: "flow", path: "space:Shows/Pilot/Intro.flow.html" } as const;
+  it("checks the full path against parent scopes and active allowances", () => {
+    expect(outsideChatFolders(flow, "", [])).toBe(false);
+    expect(outsideChatFolders(flow, "Shows", [])).toBe(false);
+    expect(outsideChatFolders(flow, "Show", [])).toBe(true);
+    expect(outsideChatFolders(flow, "Other", [{ folder: "Shows/Pilot" }])).toBe(false);
+    expect(outsideChatFolders(flow, "Other", [{ folder: "", gone: true }])).toBe(true);
+    expect(outsideChatFolders({ view: "folder", path: "" }, "Shows", [])).toBe(true);
+  });
+
+  it("doesn't suggest changing threads for entries a sandbox can't open", () => {
+    for (const tab of [
+      { view: "document", path: "AGENTS.md" },
+      { view: "document", path: "Demo.applet.html" },
+      { view: "image", path: "Poster.png" },
+      { view: "table", path: "lib:assets/Cast.table.html" },
+      { view: "none" },
+    ] as const) {
+      expect(outsideChatFolders(tab, "Other", [])).toBe(false);
+    }
+  });
+});
+
 describe("chatScopeFor", () => {
-  it("keeps the chat showing while its scope is on screen, whichever group has focus", () => {
-    expect(chatScopeFor("a", { focused: "b", shown: ["a", "b"] }, false)).toBe("a");
+  it("follows the focused group with an empty chat while the previous scope is still beside it", () => {
+    const empty = { held: false, bound: false };
+    expect(chatScopeFor("a", { focused: "b", shown: ["a", "b"] }, empty)).toBe("b");
+    expect(chatScopeFor("a", { focused: "", shown: ["", "a"] }, empty)).toBe("");
   });
 
-  it("follows the focused tab once the chat's scope has left the screen", () => {
-    expect(chatScopeFor("a", { focused: "b", shown: ["b"] }, false)).toBe("b");
+  it("keeps an automatically reopened chat until its scope leaves the screen", () => {
+    const restored = { held: false, bound: true };
+    expect(chatScopeFor("a", { focused: "b", shown: ["a", "b"] }, restored)).toBe("a");
+    expect(chatScopeFor("a", { focused: "b", shown: ["b"] }, restored)).toBe("b");
   });
 
-  it("keeps a chat the user held wherever the tabs go", () => {
-    expect(chatScopeFor("a", { focused: "b", shown: ["b"] }, true)).toBe("a");
+  it.each([false, true])("keeps a held chat wherever the tabs go (bound %s)", (bound) => {
+    expect(chatScopeFor("a", { focused: "b", shown: ["b"] }, { held: true, bound })).toBe("a");
   });
 
-  it("keeps the chat showing while the focused tab sits in no scope", () => {
-    expect(chatScopeFor("a", { focused: undefined, shown: [] }, false)).toBe("a");
+  it.each([false, true])("stays in the current scope when the focused tab has none (bound %s)", (bound) => {
+    expect(chatScopeFor("a", { focused: undefined, shown: ["b"] }, { held: false, bound })).toBe("a");
   });
 });

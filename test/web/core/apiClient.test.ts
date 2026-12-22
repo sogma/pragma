@@ -404,6 +404,26 @@ describe("postChat", () => {
     },
   );
 
+  it.each(["claude-code", "claude-subscription", "codex"] as const)(
+    "sends only %s editor hints in the request body, keeping the URL free of paths",
+    async (agent) => {
+      const { signal } = new AbortController();
+      const body = { ...turn("Read this"), agent, mode: "viewing" as const };
+      const editor = { focused: "a b.flow.html", node: "gen text&1", beside: "rows.table.html", selectedFile: "a.md" };
+      const extra = { scopes: ["secret"], text: "file contents", previewing: true };
+      fetchMock.mockImplementation(async () => jsonResponse({ reply: "Done." }));
+      await postAgentChat({ ...body, editor: { ...editor, ...extra } }, signal);
+      await postAgentChat({ ...body, editor: { focused: "a.md", selection: "3:7-4:2", beside: "" } }, signal);
+      await postAgentChat({ ...body, editor: { selection: "1:1-2:1" } }, signal);
+      expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(["/api/chat", "/api/chat", "/api/chat"]);
+      expect(fetchMock.mock.calls.map(([, init]) => JSON.parse(init.body))).toEqual([
+        { ...body, editor },
+        { ...body, editor: { focused: "a.md", selection: "3:7-4:2", beside: "" } },
+        body,
+      ]);
+    },
+  );
+
   it("sends only the observed IDs for Stop and leaves a stale request rejected", async () => {
     const target = { chat, turn: crypto.randomUUID() };
     const observation = { ...target, phase: "working", read: 2, staged: 1 };

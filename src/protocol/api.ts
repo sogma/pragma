@@ -3300,10 +3300,8 @@ export interface PublishOrderRequestBody {
   path: string;
 }
 
-// /api/chat (the chat's view context, the other editor
-// group's under a `beside` prefix, and what the user has selected, a
-// document's range or a Flow's node, travel as query parameters, not in the
-// body)
+// Built-in chat carries the editor views in the query. ACP turns keep
+// their space-relative hints in the same JSON request as the prompt.
 
 /** The parameter naming the other editor group's tab: the focused tab's
  * own, prefixed, so `flowPath` becomes `besideFlowPath`. */
@@ -3311,8 +3309,19 @@ export function besideParam(name: string): string {
   return `beside${name[0].toUpperCase()}${name.slice(1)}`;
 }
 
+/** A snapshot at Send. Paths and selection coordinates identify what to
+ * look up in the thread's working view. They confer no file access. */
+export interface ChatEditorHint {
+  focused?: string;
+  beside?: string;
+  selectedFile?: string;
+  selection?: string;
+  node?: string;
+}
+
 export interface ChatRequestBody {
   agent?: ChatSummary["agent"];
+  editor?: ChatEditorHint;
   // The chat the turn belongs to, started by its first turn in `scope`, the
   // folder whose chat it is ("" for the space's own). The host keeps the
   // conversation, so a turn sends only its own message.

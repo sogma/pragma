@@ -33,7 +33,7 @@ import { isChatTextFile } from "../protocol/chatFiles.ts";
 import { isCopilotRulesFile, waitReasons } from "../protocol/copilotRules.ts";
 import { createdFileName, newEntryNameProblem } from "../protocol/entryName.ts";
 import { parseFlowFile } from "../protocol/flowFile.ts";
-import { FLOW_NODE_REGISTRY, IMAGE_REFERENCES_MAX } from "../protocol/flowNodes.ts";
+import { IMAGE_REFERENCES_MAX } from "../protocol/flowNodes.ts";
 import {
   credentialRefusal,
   noTextModelError,
@@ -51,12 +51,10 @@ import {
   parseRootedPath,
 } from "../protocol/rootedPath.ts";
 import { enclosingScopes, rootedScopeOf, type ScopeFolders } from "../protocol/scopes.ts";
-import { formatSelectedRange } from "../protocol/selectedRange.ts";
 import { readSkillHead, SKILL_FILE, skillsNamedIn } from "../protocol/skills.ts";
 import { parseTableFile } from "../protocol/tableFile.ts";
 import {
   audioMediaTypeForPath,
-  type FlowEdgeInstance,
   imageMediaTypeForPath,
   isAppletFile,
   isCanvasFile,
@@ -73,6 +71,7 @@ import { wikilinkFromRoot } from "../protocol/wikilink.ts";
 import { drawCanvasFor } from "./canvasPicture.ts";
 import { type CanvasPictureStore, createDiskCanvasPictureStore } from "./canvasPictureStore.ts";
 import { attachedPdf, attachedText, inTheMessage, REGION_BOXES, regionsInWords } from "./chatLog.ts";
+import { describeSelectedNode, describeSelection, sliceLines } from "./chatSelection.ts";
 import type { ChatImages } from "./chats.ts";
 import { checkProposal, type ProposedEntries } from "./checkProposal.ts";
 import { contentFiles } from "./contentFiles.ts";
@@ -426,122 +425,6 @@ function heldByPane(relative: string, before: string, after: string): string[] {
     }
   }
   return held.filter(Boolean);
-}
-
-// How much of a selection is quoted into the prompt before only its range
-// is named. A user who selects a whole chapter shouldn't spend the turn's
-// budget re-sending it: the model can pull back exactly those lines through
-// read_current_document once it knows the selection matters.
-const MAX_INLINE_SELECTION_CHARS = 2000;
-
-/** A file's lines, split the way CodeMirror splits them (see
- * web/services/documents.ts), so a CRLF file numbers here exactly as it
- * does in the editor a line number came from. */
-function fileLines(content: string): string[] {
-  return content.split(/\r\n?|\n/);
-}
-
-/** One inclusive, 1-based line range of a file's text. */
-function sliceLines(content: string, startLine: number, endLine: number): string {
-  return fileLines(content)
-    .slice(startLine - 1, endLine)
-    .join("\n");
-}
-
-/** The text a selected range covers and the whole lines it spans, or
- * undefined when the range doesn't fit the file. */
-function sliceRange(content: string, range: SelectedRange): { text: string; lines: string[] } | undefined {
-  const lines = fileLines(content).slice(range.startLine - 1, range.endLine);
-  const last = lines.at(-1);
-  if (last === undefined || lines.length !== range.endLine - range.startLine + 1) return undefined;
-  if (range.startColumn > lines[0].length + 1 || range.endColumn > last.length + 1) return undefined;
-  const spanned = lines.join("\n");
-  return { text: spanned.slice(range.startColumn - 1, spanned.length - last.length + range.endColumn - 1), lines };
-}
-
-/** What the user has highlighted, named by its `path:line:column` range
- * and quoted while it's short. A part of one line comes with that whole
- * line while both fit, so the model sees the words in place. The quote is
- * what tells it which words: a model can't count its way to a column.
- *
- * The hedge at the end is load-bearing: a selection is often left over from
- * reading, and without it a model treats every stray highlight as the thing
- * being asked about.
- *
- * Undefined when the range no longer matches the file — it was measured in
- * the browser, against a save that has since landed. */
-function describeSelection(
-  content: string,
-  relativePath: string,
-  range: SelectedRange,
-  read = `read_current_document with startLine ${range.startLine} and endLine ${range.endLine}`,
-): string | undefined {
-  const selected = sliceRange(content, range);
-  if (!selected || selected.text.trim() === "") return undefined;
-
-  const { text, lines } = selected;
-  const reference = `\`${relativePath}:${formatSelectedRange(range)}\``;
-  const hedge = "This may or may not be what they're asking about.";
-  if (text.length > MAX_INLINE_SELECTION_CHARS) {
-    return `The user has ${reference} selected, too much to quote here. Call ${read} to read the lines it spans. ${hedge}`;
-  }
-  const parts = [`The user has ${reference} selected:\n\n\`\`\`\n${text}\n\`\`\``];
-  const [line] = lines;
-  if (lines.length === 1 && line !== text && line.length + text.length <= MAX_INLINE_SELECTION_CHARS) {
-    parts.push(`It's part of line ${range.startLine}:\n\n\`\`\`\n${line}\n\`\`\``);
-  }
-  return [...parts, hedge].join("\n\n");
-}
-
-// An Applet node's rules sit in protocol.md's Applet nodes, the one type the
-// node catalog leaves out; every other type's sit under its own id.
-function specSectionOf(type: string): string {
-  return type === "applet" ? "applet-nodes" : type;
-}
-
-/** The wires into and out of one node, each named by the ports it joins. */
-function describeWires(edges: readonly FlowEdgeInstance[], nodeId: string): string {
-  const into = edges
-    .filter((edge) => edge.target === nodeId)
-    .map((edge) => `\`${edge.source}.${edge.sourcePort}\` → \`${edge.targetPort}\``);
-  const out = edges
-    .filter((edge) => edge.source === nodeId)
-    .map((edge) => `\`${edge.sourcePort}\` → \`${edge.target}.${edge.targetPort}\``);
-  if (into.length === 0 && out.length === 0) return "It has no wires.";
-  return [
-    into.length > 0 ? `Wired in: ${into.join(", ")}.` : "Nothing is wired in.",
-    out.length > 0 ? `Wired out: ${out.join(", ")}.` : "Nothing is wired out.",
-  ].join(" ");
-}
-
-/** The node the user has selected on a Flow's canvas, quoted from the
- * saved file with its wires and hedged as a text selection is. Its layout
- * and styling are left out.
- *
- * Undefined when the saved Flow has no such node: the save that added it
- * failed, or the file isn't a Flow that reads. */
-function describeSelectedNode(content: string, nodeId: string): string | undefined {
-  const graph = parseFlowFile(content)?.graph;
-  const node = graph?.nodes.find((each) => each.id === nodeId);
-  if (!graph || !node) return undefined;
-
-  const { position, size, color, buttonIcon, collapsed, appModeOrder, appModeSize, ...kept } = node;
-  const definition = FLOW_NODE_REGISTRY[node.type];
-  const named = definition
-    ? `The user has selected the ${definition.label} node \`${node.id}\` in the graph` +
-      (node.label ? `, labelled "${node.label}"` : "")
-    : `The user has selected the node \`${node.id}\` in the graph, of type \`${node.type}\`, which this ` +
-      "version of Pragma doesn't have";
-  const quoted = JSON.stringify(kept);
-  const parts = [
-    quoted.length > MAX_INLINE_SELECTION_CHARS
-      ? `${named}. It's too long to quote here: read it in the Flow's file with read_space_file when the ` +
-        "answer needs it."
-      : `${named}:\n\n\`\`\`json\n${quoted}\n\`\`\``,
-    describeWires(graph.edges, node.id),
-  ];
-  if (definition) parts.push(`Its type's rules are in the spec section \`${specSectionOf(node.type)}\`.`);
-  return [...parts, "This may or may not be what they're asking about."].join("\n\n");
 }
 
 /** Describes the folder a gallery shows, for the copilot: its entries in
@@ -1201,8 +1084,18 @@ export async function runChatOn(
     : "";
 
   if (sandbox) {
-    const opened = shown.view === "document" || isPaneBackedView(shown) ? addressOf(spaceRoot, shown) : undefined;
-    return sandbox.run({ message, mode, opened }, async (instructions, tools, signal, readable, current) => {
+    const tabPath = (tab?: EditorContext) =>
+      tab && (tab.view === "document" || tab.view === "folder" || isPaneBackedView(tab))
+        ? addressOf(spaceRoot, tab)
+        : undefined;
+    const editor = {
+      focused: tabPath(shown),
+      beside: tabPath(shownBeside),
+      selectedFile: selected?.path,
+      selection: shown.view === "document" ? shown.selection : undefined,
+      node: shown.view === "flow" ? shown.node : undefined,
+    };
+    return sandbox.run({ message, mode, editor }, async (instructions, tools, signal, readable, context) => {
       const [rules, scoped] = await withoutContentView(() =>
         Promise.all([
           readSpaceRulesFile(spaceRoot),
@@ -1212,18 +1105,10 @@ export async function runChatOn(
           ),
         ]),
       );
-      let selection: string | undefined;
-      if (current && shown.view === "document" && shown.selection) {
-        selection = describeSelection(current.content, current.path, shown.selection, "read_space_file");
-      }
-      if (current && shown.view === "flow" && shown.node) {
-        selection = describeSelectedNode(current.content, shown.node);
-      }
       const prompt = [
         instructions,
         systemSpec.trim(),
-        current && `Open ${shown.view === "flow" ? "Flow" : "document"}: ${JSON.stringify(current.path)}.`,
-        selection,
+        context,
         rules && `Space instructions\n${rules}`,
         ...scoped.map((rule) => `Instructions for ${JSON.stringify(rule.folder)}\n${rule.content}`),
       ]

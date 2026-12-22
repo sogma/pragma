@@ -1,6 +1,6 @@
 import { fork } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { assert, describe, expect, it, onTestFinished, vi } from "vitest";
 import { globalSpaceStorageDir } from "../../src/config/loadConfig.ts";
@@ -262,6 +262,44 @@ describe("a Claude Code thread", () => {
       "session/load",
       "session/prompt",
     ]);
+  });
+
+  it("checks editor privacy after Claude sign-in and sends slash commands alone on resume", async () => {
+    const { root, host, chat, cwd } = fixture("claude-subscription");
+    const note = join(root, "Draft.md");
+    writeFileSync(note, "Before sign-in");
+    writeFileSync(join(root, "Outline.md"), "Unselected words");
+    const launch = {
+      executable: process.execPath,
+      args: [join(import.meta.dirname, "../support/acpStandIn.ts"), "readonly", cwd, "--record-prompts"],
+      cwd,
+      sessionCwd: cwd,
+      env: {},
+      timeoutMs: 3500,
+      account: {
+        id: "a".repeat(64),
+        async matches() {
+          writeFileSync(note, "---\nvisibility: private\n---\nAfter sign-in");
+          return true;
+        },
+      },
+    };
+    const editor = {
+      focused: "Draft.md",
+      beside: "Outline.md",
+      selection: { startLine: 1, startColumn: 1, endLine: 1, endColumn: 7 },
+    };
+    for (const message of ["What's open?", "/usage"]) {
+      const input = { chat, scope: "", mode: "viewing" as const, message, editor };
+      await runAcpTurn(root, host(), launch, input, new AbortController().signal, "claude-subscription");
+    }
+    const [normal, command] = readFileSync(join(cwd, "prompts"), "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    expect(normal.prompt[1].text).toContain("Outline.md");
+    expect(normal.prompt[1].text).not.toMatch(/Draft|sign-in|Unselected/);
+    expect(command).toEqual({ loaded: true, prompt: [{ type: "text", text: "/usage" }] });
   });
 
   it("requires subscription confirmation for the bound agent before recording a session", async () => {

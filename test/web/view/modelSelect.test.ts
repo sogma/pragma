@@ -290,13 +290,18 @@ describe("wireModelPickers", () => {
     expect(name(chip)).toBe("Choose model");
     expect(chatPick.needsPick()).toBe(true);
     chip.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
-    expect(opened[0].items?.map((row) => row.label)).toEqual(["Claude Code", "Codex", "Manage AI Models…"]);
-    expect(opened[0].search?.filter("ChatGPT").map((row) => row.label)).toEqual(["Codex"]);
-    expect(opened[0].search?.filter("ACP").map((row) => row.label)).toEqual(["Claude Code", "Codex"]);
-    expect(opened[0].search?.filter("Claude account").map((row) => row.label)).toEqual(["Claude Code"]);
-    expect(opened[0].search?.filter("subscription").map((row) => row.label)).toEqual(["Claude Code", "Codex"]);
-    pickRow(opened[0].items, "Claude Code");
+    const apps = ["Claude Code", "Default model", "Codex", "Default model"];
+    const labels = (query: string) => opened[0].search?.filter(query).map((row) => row.label);
+    expect(opened[0].items?.map((row) => row.label)).toEqual([...apps, "Manage AI Models…"]);
+    expect(labels("ChatGPT")).toEqual(["Codex", "Default model"]);
+    expect(labels("ACP")).toEqual(apps);
+    expect(labels("Claude account")).toEqual(["Claude Code", "Default model"]);
+    expect(labels("subscription")).toEqual(apps);
+    expect(labels("default model")).toEqual(apps);
+    pickRow(opened[0].search?.filter("Claude Code"), "Default model");
     expect(choose).toHaveBeenCalledWith("claude-subscription");
+    pickRow(opened[0].search?.filter("Codex"), "Default model");
+    expect(choose).toHaveBeenLastCalledWith("codex");
     pickRow(opened[0].items, "Manage AI Models…");
     expect(openConnections).toHaveBeenCalledOnce();
     defaultButton.click();
@@ -320,14 +325,20 @@ describe("wireModelPickers", () => {
     expect(effort(chip)?.hidden).toBe(true);
     chip.click();
     expect(opened[0].slider).toBeUndefined();
-    const checked = opened[0].items?.filter((row) => row.checked?.(context, undefined));
-    expect(checked?.map((row) => row.label)).toEqual(["Codex"]);
-    expect(opened[0].search?.filter("acp")).toMatchObject([
-      { label: "Claude Code", pill: "ACP", detail: "Claude account" },
-      { label: "Codex", pill: "ACP", detail: "ChatGPT account" },
+    const apps = opened[0].search?.filter("acp") ?? [];
+    expect(apps).toMatchObject([
+      { label: "Claude Code", pill: "ACP", data: { vendor: "anthropic" } },
+      { label: "Default model", detail: "Claude account" },
+      { label: "Codex", pill: "ACP", data: { vendor: "chatgpt" } },
+      { label: "Default model", detail: "ChatGPT account" },
     ]);
+    expect(apps[0].group).not.toBe(apps[2].group);
+    expect(apps[2].group).toBe(apps[3].group);
+    const checked = opened[0].items?.filter((row) => row.checked?.(context, undefined));
+    expect(checked).toMatchObject([{ label: "Default model", group: apps[2].group }]);
     expect(opened[0].search?.filter("claude").map((row) => row.label)).toEqual([
       "Claude Code",
+      "Default model",
       "Anthropic",
       "claude-sonnet-5",
       "claude-opus-5",
@@ -686,9 +697,9 @@ describe("wireModelPickers", () => {
     "distinguishes viewing from the two modes that stage changes for %s",
     (agent) => {
       const { opened, chatPick } = wire("", "", "", "viewing");
-      const composer = document.querySelector<HTMLFormElement>("#chat-form") as HTMLFormElement;
+      const modeChip = document.querySelector<HTMLButtonElement>("#chat-mode-button") as HTMLButtonElement;
       chatPick.follow("", { agent, available: [agent], choose: vi.fn() });
-      composer.querySelector<HTMLButtonElement>("#chat-mode-button")?.click();
+      modeChip.click();
       expect(chatPick.mode()).toBe("viewing");
       const items = opened[0].items ?? [];
       expect(opened[0].ariaLabel).toBe("Pragma tool access");
@@ -696,6 +707,16 @@ describe("wireModelPickers", () => {
       expect(items[0].description).toContain("separate permissions");
       expect(items.slice(1).every((item) => item.description?.includes("review"))).toBe(true);
       expect(items.slice(1).every((item) => item.description?.includes("direct edits"))).toBe(true);
+      expect(modeChip.dataset.tooltip).toBe(items[0].description);
+      for (const label of ["Suggesting", "Editing", "Viewing"]) {
+        pickRow(items, label);
+        expect(modeChip.textContent).toBe(label);
+        expect(modeChip.ariaLabel).toBe(`Pragma tool access: ${label}`);
+        expect(modeChip.dataset.tooltip).toBe(items.find((item) => item.label === label)?.description);
+      }
+      chatPick.follow("");
+      expect(modeChip.ariaLabel).toBe("Copilot mode: Viewing");
+      expect(modeChip.dataset.tooltip).toBeUndefined();
     },
   );
 });

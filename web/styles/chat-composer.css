@@ -195,13 +195,18 @@
   cursor: default;
 }
 
-.chat-turn-status {
+.chat-turn-status,
+.chat-scope-notice {
   flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   margin: 0 12px 6px;
+}
+
+.chat-scope-notice .btn {
+  flex: none;
 }
 
 .chat-turn-progress {
@@ -225,21 +230,6 @@
   .chat-mode-chip .chat-mode-icon {
     display: none;
   }
-}
-
-.chat-mode-label {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-}
-
-[data-chat-agent] .chat-mode-chip {
-  height: auto;
-  padding-block: 2px;
-}
-
-#chat-form:not([data-chat-agent]) #chat-mode-scope {
-  display: none;
 }
 
 .chat-stop .chat-send-icon {
