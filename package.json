@@ -113,7 +113,7 @@
     "@xyflow/system": "^1.0.2",
     "codemirror": "^6.0.2",
     "d3-force-3d": "^3.0.8",
-    "electron": "^45.7.0",
+    "electron": "^45.8.2",
     "electron-builder": "^26.18.0",
     "esbuild": "^0.28.2",
     "jsdom": "^31.3.0",
