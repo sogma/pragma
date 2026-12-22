@@ -1,0 +1,159 @@
+---
+name: canvas-layers
+description: Add, change, or review what a Canvas layer stores, how it draws, and its settings in the Controls tab. Covers blend modes, effects, adjustments, text and image settings, the .canvas.html format and its PNG export. Use for development in this repository. Skip when laying out a .canvas.html document from the layers that exist.
+---
+
+# Build on Canvas layers
+
+A canvas is drawn twice: by a browser, from styles and SVG filters derived
+from the file, and by the server, in its own pixel math, for the PNG. Every
+setting has to come out the same in both. Read the
+[Canvas layers rules](../../../docs/protocol.md#canvas-layers), then follow
+the closest existing setting through its tests. Paths below start at the
+repository root.
+
+## Choose what kind of setting it is
+
+| What it does | Where it belongs | Example |
+| --- | --- | --- |
+| Changes how a whole layer meets what lies beneath | An attribute of the layer | `data-blend` |
+| Recolors pixels where they are | An adjustment, shared by adjustment layers and a layer's own `data-adjust` | Levels |
+| Softens a layer's shape or draws around it | An effect, one of each per layer | `data-stroke` |
+| Refines a setting that exists | More words in that setting's value, optional and last | Blur's opacity and mode |
+| Helps the person editing and draws nothing | An attribute the renderers ignore | `data-label-color` |
+| Acts through the pointer and saves nothing | A tool in `web/lib/canvasTools.ts` | Marquee |
+
+## Settle before writing code
+
+State an answer to each of these with the design, and quote the
+`protocol.md` wording it needs.
+
+- **What does it blend with?** An effect is a step in its layer's `filter`,
+  so it can blend with its own layer. Only a whole layer can blend with the
+  layers beneath. An effect that must, such as a shadow in Multiply, has no
+  place in the file as it stands.
+- **Where does it fall in the order?** A layer's adjustments draw first, then
+  blur, inner glow, stroke, outer glow and shadow. Each works on the result
+  of the ones before.
+- **Which kinds take it?** Decide for image, text, group and adjustment. A
+  group's effects and adjustments isolate it.
+- **What do older versions do?** They open a canvas holding an attribute or
+  a value they don't know read-only. Changing what a saved value means goes
+  through the compatibility rules in `AGENTS.md`.
+
+When the drawing relies on a filter or CSS feature the canvas doesn't use
+yet, try it on a scratch page against the math first.
+
+## Store it
+
+All in `src/protocol/canvasFile.ts`:
+
+- `data-*` is the truth, and everything in `style` and the filters block is
+  derived. Name an attribute with a noun and give it keyword values, as in
+  `data-visibility="hidden"`.
+- Leave a value at its default out of the model and the file, and accept it
+  when written. A save must not touch the bytes of a layer nobody edited.
+- Add the attribute to the set of each kind that takes it
+  (`LAYER_ATTRIBUTES`, `TEXT_ATTRIBUTES`, `GROUP_ATTRIBUTES`,
+  `ADJUSTMENT_ATTRIBUTES`). Refuse a value out of range. Never clamp it.
+- An effect is read in `readEffects` and written in `effectAttributes`. Its
+  last word `hidden` switches it off and keeps its values.
+- A setting that names a file also goes through `mapLayerPaths`,
+  `canvasPaths` and, in `src/protocol/canvasCompile.ts`, `canvasSources`.
+  Moves, permission checks and the cached picture read paths from there.
+
+## Draw it twice
+
+| Drawing | Where |
+| --- | --- |
+| Browser: the editor, and the file opened by itself | `layerStyle`, `textStyle`, `groupStyle`, `adjustmentStyle` and `canvasFilters` in `src/protocol/canvasFile.ts`. The editor calls these too, so the pane adds no drawing of its own. |
+| PNG: Flows, the Copilot, notes and publishing | `src/protocol/canvasCompile.ts` turns layers into the types in `src/protocol/pictureStack.ts`, which `src/server/compositing.ts` draws. |
+| Cached PNG | The digest in `src/server/canvasPicture.ts`. Add a line for a setting older versions leave out, or two versions share one wrong picture. |
+
+- An SVG filter's id holds every value that changes its result, because
+  layers with equal settings share one filter.
+- Browsers keep premultiplied 8-bit pixels. Where a blurred alpha rounds to
+  0 its color is gone, so decide what shows there and do the same in both.
+- An adjustment layer blends inside its SVG filter, never through
+  `mix-blend-mode`. Its backdrop ends at a `filter`, not at a stacking
+  context.
+- An effect that reads or draws past the layer's edge needs its distance in
+  `effectNeeds` and `effectReach`, or the PNG cuts it off.
+
+## Fit the settings
+
+Follow the [UI controls skill](../ui-controls/SKILL.md) for every control.
+The canvas adds these rules:
+
+- Blend and Opacity always come first, on the one line the layer's own use.
+  Extend `selectedMix` in `web/view/panes/canvasPane.ts` instead of adding a
+  second pair of fields.
+- The row of a layer, or of a part with a Blend and an Opacity, shows the
+  blend icon while either is off its default. `opacityMark` draws it.
+- An adjustment's row shows its name and no values. Settings show fields and
+  no captions.
+- An effect's name, starting values and fields live in
+  `web/lib/canvasEffects.ts`. Start it at values that show on the canvas.
+- While a value is dragged or pointed at, draw a preview and save nothing.
+  Save once through `changeLayer`, which makes one undo step and refuses a
+  locked layer. After waiting on the server, use `changeLater`.
+
+## Keep the rest in step
+
+- In `docs/protocol.md` a drawn setting usually touches four places: its own
+  bullet, the list of which kinds take it, the drawing order and the derived
+  styles. Raise the size cap in `scripts/check-docs.mjs` by what you added.
+- Check whether `templates/space/projects/getting-started/poster.canvas.html`
+  and the README beside it still show what the format does.
+- A setting a Flow can replace is a pin of Load Canvas. Follow the
+  [Flow node skill](../flow-node/SKILL.md) and never change a layer's `data-id`.
+
+## Verify the change
+
+1. Add the new cases to `cases()` in [compare.mjs](compare.mjs), one for each
+   blend mode if it takes one, and run it. It draws a noisy, half
+   transparent picture in a browser and as the PNG, and compares every pixel.
+   Words pick cases by name. When a case is far off, look at both pictures
+   before touching a limit.
+
+   ```sh
+   node .agents/skills/canvas-layers/compare.mjs
+   node .agents/skills/canvas-layers/compare.mjs --firefox
+   ```
+
+   Firefox needs `npx playwright install firefox` once, and skips adjustment
+   layers. The script doesn't cover text, groups, LUT files or drawing on a
+   GPU. Check those yourself when the change touches them.
+2. In `test/e2e/canvas.spec.ts`, extend the "alike in the editor, from disk
+   and as its PNG" test nearest the setting. The editor's own drawing is
+   compared only there.
+3. In a disposable space, check the settings in light and dark themes. Undo
+   and redo the change, switch it off and on, duplicate the layer, lock it
+   and reopen the file.
+
+### While iterating
+
+```sh
+npm run test:unit -- \
+  test/protocol/canvasFile.test.ts \
+  test/protocol/canvasLibrary.test.ts \
+  test/server/compositing.test.ts \
+  test/server/canvasPicture.test.ts \
+  test/server/sharpImageProcessor.test.ts \
+  test/web/view/panes/canvasPane.test.ts
+npm run test:e2e -- test/e2e/canvas.spec.ts test/e2e/canvasText.spec.ts
+```
+
+Cover the default left out of the file, a value refused, and an unedited
+layer keeping its bytes. For styles, run `test/web/ratchet.test.ts` too.
+
+### Before finishing
+
+Run the full unit suite without file filters, after the static checks.
+
+```sh
+npm run lint
+npm run check:docs
+npm run typecheck
+npm run test:unit
+```

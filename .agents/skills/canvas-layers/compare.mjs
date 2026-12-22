@@ -1,0 +1,150 @@
+#!/usr/bin/env node
+// Draws small canvases in a browser, from their files, and as the PNG the
+// server exports, and compares every pixel of the two. The e2e suite samples
+// a few points on flat colors. This draws a noisy picture with a soft edge,
+// where alpha and rounding mistakes show.
+//
+//   node .agents/skills/canvas-layers/compare.mjs            every case
+//   node .agents/skills/canvas-layers/compare.mjs blur keep  cases naming both words
+//   node .agents/skills/canvas-layers/compare.mjs --firefox  in Firefox
+//
+// Playwright's Firefox leaves backdrop-filter out of its screenshots, on any
+// page, so adjustment layers are compared in Chromium alone.
+//
+// Exits 1 when a case is over a limit, and leaves its files to look at.
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { chromium, firefox } from "@playwright/test";
+import sharp from "sharp";
+import { BLEND_MODES, newCanvasHtml, STROKE_POSITIONS } from "../../../src/protocol/canvasFile.ts";
+import { parseCurves } from "../../../src/protocol/curves.ts";
+import { parseLevels } from "../../../src/protocol/levels.ts";
+import { canvasPicture, findCanvas } from "../../../src/server/canvasPicture.ts";
+import { createDiskCanvasPictureStore } from "../../../src/server/canvasPictureStore.ts";
+
+const SIDE = 200;
+const ART = 140;
+// Out of 255: the average difference, and the share of values over 6 apart.
+// Set just above what a right drawing measures, since a blur half again too
+// wide moves the average by about 1.
+const LIMITS = { mean: 0.75, over: 0.002 };
+
+const LOOKS = {
+  "brightness-contrast": { filter: "brightness-contrast", brightness: 130, contrast: 120 },
+  grayscale: { filter: "grayscale", amount: 80 },
+  sepia: { filter: "sepia", amount: 80 },
+  invert: { filter: "invert", amount: 100 },
+  "hue-saturation": { filter: "hue-saturation", hue: 40, saturation: 30, lightness: -10 },
+  "solid-color": { filter: "solid-color", color: "#3070c0" },
+  levels: { filter: "levels", levels: parseLevels("rgb(20 1.4 230 0 255) b(0 1 255 30 220)") },
+  curves: { filter: "curves", curves: parseCurves("rgb(0 0, 64 40, 192 215, 255 255) r(0 20, 255 235)") },
+  panchromatic: { filter: "lut", lut: "panchromatic" },
+};
+
+// Each case is the picture's own fields, or a layer laid over it. A new
+// setting adds its cases here, one a blend mode where it takes one.
+function cases() {
+  const all = [];
+  const own = (name, fields) => all.push({ name, fields });
+  const over = (name, layer) => all.push({ name, layer });
+  for (const blend of BLEND_MODES) own(`blend ${blend}`, { blend, opacity: 0.7 });
+  for (const edges of ["soft", "keep"]) {
+    own(`blur ${edges}`, { blur: { radius: 6, edges } });
+    for (const blend of BLEND_MODES) own(`blur ${edges} ${blend}`, { blur: { radius: 6, edges, blend, opacity: 0.6 } });
+  }
+  for (const position of STROKE_POSITIONS)
+    own(`stroke ${position}`, { stroke: { width: 5, color: "#204080", position } });
+  own("shadow", { shadow: { angle: 120, distance: 8, blur: 6, color: "#000000", opacity: 0.6 } });
+  for (const key of ["innerGlow", "outerGlow"])
+    own(key, { [key]: { size: 10, spread: 30, color: "#ffe680", opacity: 0.8 } });
+  for (const [name, look] of Object.entries(LOOKS)) {
+    own(`own ${name}`, { adjustments: [look] });
+    over(`layer ${name}`, { kind: "adjustment", name, opacity: 1, ...look });
+    over(`layer ${name} multiply`, { kind: "adjustment", name, opacity: 0.6, blend: "multiply", ...look });
+  }
+  return all;
+}
+
+async function drawArt(folder) {
+  const data = Buffer.alloc(ART * ART * 4);
+  let seed = 7;
+  const noise = () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed / 2147483647) * 20;
+  };
+  for (let y = 0; y < ART; y++) {
+    for (let x = 0; x < ART; x++) {
+      const edge = (ART / 2 - 2 - Math.hypot(x - ART / 2, y - ART / 2)) / 25;
+      const color = [40 + x * 1.4 + noise(), (Math.floor(y / 14) % 2 ? 200 : 50) + noise(), 220 - x + noise()];
+      const alpha = 255 * Math.max(0, Math.min(1, edge));
+      data.set(
+        [...color, alpha].map((value) => Math.min(255, Math.round(value))),
+        (y * ART + x) * 4,
+      );
+    }
+  }
+  const raw = { width: ART, height: ART, channels: 4 };
+  await sharp(data, { raw }).png().toFile(path.join(folder, "art.png"));
+  const paper = { width: SIDE, height: SIDE, channels: 3, background: "#c8b890" };
+  await sharp({ create: paper }).png().toFile(path.join(folder, "paper.png"));
+}
+
+const pixels = (png) => sharp(png).removeAlpha().raw().toBuffer();
+
+async function main() {
+  const args = process.argv.slice(2);
+  const words = args.filter((arg) => !arg.startsWith("--"));
+  const inFirefox = args.includes("--firefox");
+  const named = cases().filter(({ name }) => words.every((word) => name.split(" ").includes(word)));
+  const picked = named.filter(({ layer }) => !(inFirefox && layer));
+  if (!picked.length) throw new Error(`No case to compare names ${words.join(" and ")}.`);
+  const folder = await mkdtemp(path.join(os.tmpdir(), "canvas-compare-"));
+  const space = path.join(folder, "space");
+  await mkdir(space);
+  await drawArt(space);
+  const store = createDiskCanvasPictureStore(path.join(folder, "store"));
+  const browser = await (inFirefox ? firefox : chromium).launch();
+  let failed = 0;
+  try {
+    const page = await browser.newPage({ viewport: { width: SIDE + 40, height: SIDE + 40 } });
+    for (const { name, fields, layer } of picked) {
+      const file = path.join(space, `${name.replaceAll(" ", "-")}.canvas.html`);
+      const art = { name: "Art", src: "art.png", x: 30, y: 30, opacity: 1, ...fields };
+      const layers = [layer, art, { name: "Paper", src: "paper.png", x: 0, y: 0, opacity: 1 }].filter(Boolean);
+      await writeFile(file, newCanvasHtml({ width: SIDE, height: SIDE, layers }, path.basename(file)));
+      const found = await findCanvas(space, path.basename(file), file);
+      const png = await canvasPicture(found, space, file, store);
+      await page.goto(pathToFileURL(file).href);
+      await page.waitForFunction(() => [...document.images].every((img) => img.complete && img.naturalWidth));
+      const shot = await page.locator('ol[data-role="layers"]').screenshot();
+      const [ours, theirs] = await Promise.all([pixels(png), pixels(shot)]);
+      if (ours.length !== theirs.length) throw new Error(`${name}: the two pictures differ in size.`);
+      const apart = ours.map((value, i) => Math.abs(value - theirs[i]));
+      const mean = apart.reduce((sum, each) => sum + each, 0) / apart.length;
+      const over = apart.filter((each) => each > 6).length / apart.length;
+      const bad = mean > LIMITS.mean || over > LIMITS.over;
+      if (bad) {
+        failed++;
+        await writeFile(file.replace(/\.canvas\.html$/, ".png"), png);
+        await writeFile(file.replace(/\.canvas\.html$/, ".browser.png"), shot);
+      }
+      const most = apart.reduce((max, each) => Math.max(max, each), 0);
+      const percent = (over * 100).toFixed(2);
+      console.log(
+        `${bad ? "FAR " : "ok  "}${name.padEnd(36)} mean ${mean.toFixed(2)}  most ${most}  over 6: ${percent}%`,
+      );
+    }
+    console.log(
+      `\n${browser.browserType().name()} ${browser.version()}: ${picked.length - failed} of ${picked.length} agree`,
+    );
+  } finally {
+    await browser.close();
+    if (failed) console.log(`Pictures: ${space}`);
+    else await rm(folder, { recursive: true, force: true });
+  }
+  if (failed) process.exitCode = 1;
+}
+
+await main();
