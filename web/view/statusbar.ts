@@ -4,8 +4,8 @@
 // the one rule that shows or hides the strip: the active pane declares whether
 // it wants a status bar, except that a failing save overrides it.
 //
-// One bar at a time also holds the app's own indicators, which belong to no
-// file and follow the window across editor groups.
+// One bar at a time also holds the app's save warning, which belongs to no
+// file and follows the window across editor groups.
 import { isSkillAddress, parseSkillAddress, skillFolderPath } from "../../src/protocol/agentsAddress.ts";
 import {
   basenameOf,
@@ -43,7 +43,9 @@ export interface AppIndicatorsDeps {
 }
 
 export interface AppIndicators {
-  readonly sandbox: HTMLElement;
+  /** The active sandbox's name, which a bar shows beside a file with a
+   * pending change. */
+  readonly sandbox: Pick<Emitter<string | undefined>, "get" | "subscribe">;
   renderSandbox(id: string | undefined): void;
   readonly save: HTMLButtonElement;
   renderSave(state: SaveQueueState): void;
@@ -95,8 +97,8 @@ export interface Statusbar {
   announce(text: string): () => void;
   /** The active pane's chrome, which decides whether the strip shows at all. */
   setDeclared(declared: boolean): void;
-  /** Takes the app's indicators in, or lets another bar have them. */
-  holdIndicators(hold: boolean): void;
+  /** Takes the app's save warning in, or lets another bar have it. */
+  holdSaveWarning(hold: boolean): void;
   dispose(): void;
 }
 
@@ -113,13 +115,10 @@ function element<K extends keyof HTMLElementTagNameMap>(tag: K, className: strin
 }
 
 export function createAppIndicators(deps: AppIndicatorsDeps): AppIndicators {
-  const sandbox = element("span", "editor-statusbar-sandbox");
-  sandbox.hidden = true;
+  const sandbox = new Emitter<string | undefined>(undefined);
 
   function renderSandbox(id: string | undefined): void {
-    const valid = id && /^[a-z0-9][a-z0-9_-]*$/.test(id);
-    sandbox.textContent = valid ? `Sandbox · ${id}` : "";
-    sandbox.hidden = !valid;
+    sandbox.set(id && /^[a-z0-9][a-z0-9_-]*$/.test(id) ? id : undefined);
   }
 
   const save = element("button", "editor-statusbar-save");
@@ -208,7 +207,12 @@ function buildBar() {
   const back = navButton("editor-statusbar-back", "Back");
   const forward = navButton("editor-statusbar-forward", "Forward");
   nav.append(back, forward);
+  const sandbox = element("span", "editor-statusbar-sandbox");
+  sandbox.hidden = true;
+  sandbox.setAttribute("role", "img");
+  const place = element("div", "editor-statusbar-place");
   const path = element("div", "editor-statusbar-path");
+  place.append(path);
   const work = element("div", "editor-statusbar-work");
   work.hidden = true;
   work.setAttribute("aria-hidden", "true");
@@ -217,8 +221,8 @@ function buildBar() {
   const wordCount = element("div", "editor-statusbar-wordcount");
   const readout = element("button", "editor-statusbar-readout");
   readout.type = "button";
-  root.append(nav, path, work, ...notices.map((shown) => shown.button), wordCount);
-  return { root, back, forward, path, work, notices, wordCount, readout };
+  root.append(nav, sandbox, place, work, ...notices.map((shown) => shown.button), wordCount);
+  return { root, back, forward, sandbox, place, path, work, notices, wordCount, readout };
 }
 
 export function createStatusbar(deps: StatusbarDeps, indicators: AppIndicators): Statusbar {
@@ -348,9 +352,12 @@ export function createStatusbar(deps: StatusbarDeps, indicators: AppIndicators):
     }
     cutAnnouncement(announcement !== undefined);
   }
+  // The path hugs the name, so with room to spare the two edges are one edge
+  // measured twice, and a zoomed page rounds each its own way: compared
+  // exactly, a name that fits could still drop a folder.
   function nameFits(): boolean {
     const end = elements.path.lastElementChild?.getBoundingClientRect().right ?? 0;
-    return end <= elements.path.getBoundingClientRect().right;
+    return end - elements.path.getBoundingClientRect().right < 0.01;
   }
   function cutAnnouncement(cut: boolean): void {
     elements.wordCount.classList.toggle("is-cut", cut);
@@ -368,7 +375,7 @@ export function createStatusbar(deps: StatusbarDeps, indicators: AppIndicators):
     unflash(elements.wordCount);
   }
   // A resize is fitted on the next frame, not in the observer's callback:
-  // dropping the count's characters resizes the path being observed, which
+  // dropping the count's characters resizes the box being observed, which
   // inside the callback is a loop the browser reports as an error.
   let fitFrame = 0;
   function refit(): void {
@@ -376,8 +383,10 @@ export function createStatusbar(deps: StatusbarDeps, indicators: AppIndicators):
     fitFrame = requestAnimationFrame(fitPath);
   }
   const resizes = new ResizeObserver(refit);
-  resizes.observe(elements.path);
-  // The bar too: while an announcement is cut the path keeps its own width,
+  // The box around the path, not the path: that one hugs its text, so room
+  // opening up beside a folded path never resizes it.
+  resizes.observe(elements.place);
+  // The bar too: while an announcement is cut that box keeps its own width,
   // so a widening bar resizes nothing else observed.
   resizes.observe(elements.root);
 
@@ -442,6 +451,17 @@ export function createStatusbar(deps: StatusbarDeps, indicators: AppIndicators):
     fitPath();
   }
 
+  // Beside a path it says the sandbox holds this file's change, so it comes
+  // and goes with the mark: any other file saves straight to the space.
+  function drawSandbox(): void {
+    const id = mark && indicators.sandbox.get();
+    elements.sandbox.hidden = id === undefined;
+    if (id === undefined) return;
+    const label = `Sandbox: ${id}`;
+    elements.sandbox.setAttribute("aria-label", label);
+    elements.sandbox.dataset.tooltip = label;
+  }
+
   // Each piece in the color of its own change, so the color starts where the
   // path leaves the space. A folder that only holds changes stays plain: the
   // tree says so with a dot, and a color here would call the folder new.
@@ -456,18 +476,23 @@ export function createStatusbar(deps: StatusbarDeps, indicators: AppIndicators):
     }
     const shown = entries.at(-1);
     const kind = shown && deps.reviews.kind(shown.path);
-    if (mark?.dataset.path === shown?.path && mark?.dataset.pending === kind) return;
+    if (mark?.dataset.path === (kind && shown?.path) && mark?.dataset.pending === kind) return;
     mark?.remove();
     mark = undefined;
-    if (!shown || !kind) return;
-    mark = deps.reviews.mark(shown.path, kind);
-    mark.dataset.path = shown.path;
-    mark.dataset.pending = kind;
-    // A tab stop, as the folders beside it are.
-    mark.tabIndex = 0;
-    // Beside the path, not in it: a narrow bar folds the path's start, and
-    // clips it.
-    elements.path.before(mark);
+    if (shown && kind) {
+      mark = deps.reviews.mark(shown.path, kind);
+      mark.dataset.path = shown.path;
+      mark.dataset.pending = kind;
+      // A tab stop, as the folders beside it are.
+      mark.tabIndex = 0;
+      // After the path, not in it: a narrow bar clips the path's end, and the
+      // mark has to outlast the end of a long name.
+      elements.path.after(mark);
+    }
+    drawSandbox();
+    // The mark shares the path's box, so its coming and going resizes nothing
+    // the fit observes.
+    refit();
   }
 
   function skillPathOf(address: string): string | undefined {
@@ -522,6 +547,7 @@ export function createStatusbar(deps: StatusbarDeps, indicators: AppIndicators):
   }
   const stopFailing = indicators.failing.subscribe(applyVisibility);
   const stopReviews = deps.reviews.subscribe(drawPending);
+  const stopSandbox = indicators.sandbox.subscribe(drawSandbox);
 
   return {
     element: elements.root,
@@ -579,12 +605,11 @@ export function createStatusbar(deps: StatusbarDeps, indicators: AppIndicators):
       declared = next;
       applyVisibility();
     },
-    holdIndicators(hold) {
+    holdSaveWarning(hold) {
       holding = hold;
-      // Either side of the file's notices, moved only from another bar: a
-      // move takes keyboard focus off the save warning.
+      // After the file's notices, moved only from another bar: a move takes
+      // keyboard focus off it.
       if (hold && indicators.save.parentElement !== elements.root) {
-        elements.work.before(indicators.sandbox);
         elements.notices[elements.notices.length - 1].button.after(indicators.save);
       }
       applyVisibility();
@@ -592,6 +617,7 @@ export function createStatusbar(deps: StatusbarDeps, indicators: AppIndicators):
     dispose() {
       stopFailing();
       stopReviews();
+      stopSandbox();
       stopNames();
       resizes.disconnect();
       cancelAnimationFrame(fitFrame);

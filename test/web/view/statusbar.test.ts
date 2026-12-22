@@ -5,7 +5,7 @@ import type { LibraryRow } from "../../../web/core/apiClient.ts";
 import { setLibraryPermissions } from "../../../web/core/libraries.ts";
 import { must } from "../../../web/lib/dom.ts";
 import { createThreadReviews } from "../../../web/services/threadReviews.ts";
-import { createAppIndicators, createStatusbar, PATH_FOLDER_MENU } from "../../../web/view/statusbar.ts";
+import { createAppIndicators, createStatusbar, PATH_FOLDER_MENU, type Statusbar } from "../../../web/view/statusbar.ts";
 
 vi.mock("../../../web/core/apiClient.ts", () => ({
   fetchLibraries: vi.fn(async () => ({ libraries: [{ id: "footage", label: "Footage" }] })),
@@ -203,14 +203,14 @@ describe("the status bar's path while a thread's changes wait", () => {
     ]);
   const mark = (path: HTMLElement) => path.parentElement?.querySelector<HTMLButtonElement>(".pending-mark") ?? null;
 
-  it("colors a new file's name, its folders plain, and opens the review from a mark left of the path", () => {
+  it("colors a new file's name, its folders plain, and opens the review from a mark right of the path", () => {
     const { statusbar, path, deps } = setup();
     const open = vi.fn();
     deps.reviews.onOpen(open);
     deps.reviews.update(thread({ path: "notes/tides/moon.md", kind: "create" }));
     statusbar.setPath("notes/tides/moon.md");
     expect(colored(path)).toEqual([["moon.md", "create"]]);
-    expect(mark(path)?.nextElementSibling).toBe(path);
+    expect(path.nextElementSibling).toBe(mark(path));
     expect([mark(path)?.getAttribute("aria-label"), mark(path)?.tabIndex]).toEqual(["New: review changes", 0]);
     expect(path.textContent).toBe("notes/tides/moon.md");
     mark(path)?.click();
@@ -358,6 +358,28 @@ describe("the status bar's path in a narrow bar", () => {
     width = 400;
     resized.at(-1)?.();
     expect(shown(path)).toBe("projects/forbidden/scenes/03.fountain");
+    vi.restoreAllMocks();
+  });
+
+  it("folds a folder for a change's mark, and shows it again when the mark goes", () => {
+    const { statusbar, path, deps } = setup();
+    // The path gets what the mark leaves it, and no box observed resizes.
+    layOut(path, () => (path.nextElementSibling ? 130 : 150));
+    statusbar.setPath("notes/moon.md");
+    expect(shown(path)).toBe("notes/moon.md");
+    deps.reviews.update([
+      {
+        id: "one",
+        setId: "set",
+        version: 1,
+        changes: [{ path: "notes/moon.md", kind: "edit" }],
+        jobs: 0,
+        recoveries: 0,
+      },
+    ]);
+    expect(shown(path)).toBe("…/moon.md");
+    deps.reviews.update([]);
+    expect(shown(path)).toBe("notes/moon.md");
     vi.restoreAllMocks();
   });
 
@@ -519,14 +541,14 @@ describe("the work going in the group's files", () => {
 });
 
 describe("the app's indicators", () => {
-  it("sit either side of the file's notices in the bar holding them, and move to the next holder", () => {
+  it("keeps the save warning after the file's notices in the bar holding it, and moves it to the next holder", () => {
     const { statusbar, indicators, deps } = setup();
     const classes = (root: HTMLElement) => [...root.children].map((child) => child.classList[0]);
-    statusbar.holdIndicators(true);
+    statusbar.holdSaveWarning(true);
     expect(classes(statusbar.element)).toEqual([
       "editor-statusbar-nav",
-      "editor-statusbar-path",
       "editor-statusbar-sandbox",
+      "editor-statusbar-place",
       "editor-statusbar-work",
       "editor-statusbar-errors",
       "editor-statusbar-problems",
@@ -536,35 +558,69 @@ describe("the app's indicators", () => {
     ]);
 
     const other = createStatusbar(deps, indicators);
-    other.holdIndicators(true);
-    statusbar.holdIndicators(false);
+    other.holdSaveWarning(true);
+    statusbar.holdSaveWarning(false);
     expect(statusbar.element.contains(indicators.save)).toBe(false);
     expect(other.element.contains(indicators.save)).toBe(true);
-    expect(other.element.contains(indicators.sandbox)).toBe(true);
+  });
+
+  const sandboxOf = (bar: Statusbar) => must<HTMLElement>(".editor-statusbar-sandbox", bar.element);
+
+  const shownSandbox = (bar: Statusbar) => {
+    const icon = sandboxOf(bar);
+    return icon.hidden ? undefined : [icon.getAttribute("aria-label"), icon.dataset.tooltip];
+  };
+  const edited = (...paths: string[]): ThreadReviewSummary[] => [
+    {
+      id: "one",
+      setId: "set",
+      version: 1,
+      changes: paths.map((path) => ({ path, kind: "edit" as const })),
+      jobs: 0,
+      recoveries: 0,
+    },
+  ];
+
+  it("shows the sandbox beside a file with a pending change, and beside no other", () => {
+    const { statusbar, indicators, deps } = setup();
+    const other = createStatusbar(deps, indicators);
+    indicators.renderSandbox("default");
+    statusbar.setPath("notes/moon.md");
+    other.setPath("notes/sun.md");
+    const shown = () => [statusbar, other].map(shownSandbox);
+    expect(shown()).toEqual([undefined, undefined]);
+    deps.reviews.update(edited("notes/moon.md"));
+    expect(shown()).toEqual([["Sandbox: default", "Sandbox: default"], undefined]);
+    other.setPath("notes/moon.md");
+    statusbar.setPath("notes/sun.md");
+    expect(shown()).toEqual([undefined, ["Sandbox: default", "Sandbox: default"]]);
+    deps.reviews.update([]);
+    expect(shown()).toEqual([undefined, undefined]);
   });
 
   it("names the active sandbox without revealing a host path or forcing a hidden bar open", () => {
-    const { statusbar, indicators } = setup();
-    statusbar.holdIndicators(true);
-    const { sandbox, renderSandbox } = indicators;
-    expect(sandbox.hidden).toBe(true);
-    renderSandbox("default");
+    const { statusbar, indicators, deps } = setup();
+    deps.reviews.update(edited("notes/moon.md"));
+    statusbar.setPath("notes/moon.md");
+    expect(shownSandbox(statusbar)).toBeUndefined();
+    indicators.renderSandbox("default");
+    expect(shownSandbox(statusbar)).toEqual(["Sandbox: default", "Sandbox: default"]);
     expect(statusbar.element.hidden).toBe(true);
-    statusbar.setDeclared(true);
-    expect([sandbox.hidden, sandbox.textContent]).toEqual([false, "Sandbox · default"]);
-    renderSandbox("draft");
-    expect(sandbox.textContent).toBe("Sandbox · draft");
-    renderSandbox(undefined);
-    expect([sandbox.hidden, sandbox.textContent]).toEqual([true, ""]);
-    renderSandbox("/host/sandboxes/default");
-    expect([sandbox.hidden, sandbox.textContent]).toEqual([true, ""]);
+    indicators.renderSandbox("draft");
+    expect(shownSandbox(statusbar)).toEqual(["Sandbox: draft", "Sandbox: draft"]);
+    indicators.renderSandbox("/host/sandboxes/default");
+    expect(shownSandbox(statusbar)).toBeUndefined();
+    indicators.renderSandbox("default");
+    statusbar.dispose();
+    indicators.renderSandbox(undefined);
+    expect(shownSandbox(statusbar)).toBeDefined();
   });
 
-  it("shows the bar holding them while a save is failing, whatever its pane declares, and no other", () => {
+  it("shows the bar holding the save warning while a save is failing, whatever its pane declares, and no other", () => {
     const { statusbar, indicators, deps } = setup();
     const other = createStatusbar(deps, indicators);
-    statusbar.holdIndicators(true);
-    other.holdIndicators(false);
+    statusbar.holdSaveWarning(true);
+    other.holdSaveWarning(false);
     expect([statusbar.element.hidden, other.element.hidden]).toEqual([true, true]);
 
     indicators.renderSave({ failedPaths: ["a.md"], conflictPaths: [], message: "Disk full" });

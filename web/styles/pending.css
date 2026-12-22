@@ -6,17 +6,23 @@
    of the status bar's path. */
 [data-pending="create"] {
   --pending-ink: var(--pending-create);
-  --pending-glyph: var(--icon-square-plus);
+  --pending-glyph: var(--icon-plus);
+  --pending-boxed: var(--icon-square-plus);
 }
 
 [data-pending="edit"] {
   --pending-ink: var(--pending-edit);
-  --pending-glyph: var(--icon-square-dot);
+  --pending-glyph: var(--icon-dot);
+  --pending-boxed: var(--icon-square-dot);
+  /* Narrower than the plus and minus in the same glyph box: pulled in, it
+     stands as far from the name as they do. */
+  --pending-pull: -2px;
 }
 
 [data-pending="delete"] {
   --pending-ink: var(--pending-delete);
-  --pending-glyph: var(--icon-square-minus);
+  --pending-glyph: var(--icon-minus);
+  --pending-boxed: var(--icon-square-minus);
 }
 
 /* A pending file's mark, its glyph an entry icon's size. */
@@ -53,6 +59,12 @@
   inset-inline-start: calc(var(--tree-indent-root) + 2px);
   height: auto;
   color: var(--row-ink, var(--pending-ink));
+}
+
+/* Boxed here alone: down a column of rows, with a guide line above and below
+   each, a bare minus or dot reads as part of the line. */
+.file-tree .pending-mark::before {
+  mask-image: var(--pending-boxed);
 }
 
 /* The outermost indent guide passes down the middle of that column. Run
@@ -97,11 +109,21 @@
   text-decoration: line-through;
 }
 
-/* Its room to click overlaps the gap and the padding, so its glyph sits
-   where an icon does. */
+/* After the name, which hugs its text to keep the mark against it and still
+   gives up its end first in a narrow tab. The mark's room to click overlaps
+   the gaps either side. */
+.editor-tab[data-pending] .editor-tab-label {
+  flex: 0 1 auto;
+}
+
 .editor-tab .pending-mark {
   height: 18px;
-  margin-inline: -2px;
+  margin-inline: calc(var(--pending-pull, 0px) - 5px) -4px;
+}
+
+/* What follows the mark, the X or a lock before it, stays at the tab's end. */
+.editor-tab .pending-mark + * {
+  margin-inline-start: auto;
 }
 
 /* A new folder's "/" goes with it, so the color runs unbroken to the name. */
@@ -113,9 +135,7 @@
   text-decoration: line-through;
 }
 
-/* Its room to click overlaps the gaps either side, so its glyph starts where
-   a plain path does and stays close to the path it marks. */
-.editor-statusbar > .pending-mark {
+.editor-statusbar-place > .pending-mark {
   height: 18px;
-  margin-inline: -2px -6px;
+  margin-inline-start: calc(var(--pending-pull, 0px) + 2px);
 }

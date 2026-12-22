@@ -46,14 +46,32 @@
    text on the arrows. Untrimmed, the line box centres the capitals, and a
    path, mostly lowercase, sits about a pixel low. */
 .editor-statusbar-path,
-.editor-statusbar-sandbox,
 .editor-statusbar-wordcount,
 .editor-statusbar-save-label {
   text-box: trim-both ex alphabetic;
 }
 
-.editor-statusbar-path {
+/* The active sandbox, close to the path of the file whose changes it holds. */
+.editor-statusbar-sandbox {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-inline-end: -3px;
+  background-color: var(--text-muted);
+  mask: var(--icon-sandbox) center / contain no-repeat;
+}
+
+/* The path and its change's mark. This box takes the bar's spare room and
+   the path hugs its text, so the mark stays against the name. */
+.editor-statusbar-place {
   flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+
+.editor-statusbar-path {
+  flex: 0 1 auto;
   min-width: 0;
   /* clip, not hidden: hidden clips both axes, cutting off the ascenders and
      descenders the trim leaves outside the box. */
@@ -63,15 +81,6 @@
   font-weight: 300;
   color: var(--text-muted);
   user-select: text;
-}
-
-.editor-statusbar-sandbox {
-  min-width: 0;
-  max-width: 24ch;
-  overflow-x: clip;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  color: var(--text-muted);
 }
 
 /* Lit while a file open in the group has work going (statusbar.ts), with the
@@ -108,7 +117,7 @@
 
    Clipped across only, as the path is, so the trimmed box keeps its
    ascenders and descenders. */
-.editor-statusbar:has(> .editor-statusbar-wordcount.is-cut) > .editor-statusbar-path {
+.editor-statusbar:has(> .editor-statusbar-wordcount.is-cut) > .editor-statusbar-place {
   flex-grow: 0;
 }
 

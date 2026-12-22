@@ -350,18 +350,21 @@ function drawPill(pill: HTMLButtonElement, tab: Tab, panelId: string): void {
   if (label.textContent !== text) label.textContent = text;
   const path = isCarriedTab(tab) ? undefined : tabPath(tab);
   const pending = path === undefined ? undefined : spaceChanges.reviews.kind(path);
-  const mark = pill.querySelector<HTMLElement>(":scope > .pending-mark");
-  if (!path || !pending) mark?.remove();
-  else if (mark?.dataset.path !== path || pill.dataset.pending !== pending) {
+  let mark = pill.querySelector<HTMLElement>(":scope > .pending-mark");
+  if (!path || !pending) {
     mark?.remove();
-    const next = spaceChanges.reviews.mark(path, pending);
-    next.dataset.path = path;
-    pill.prepend(next);
+    mark = null;
+  } else if (mark?.dataset.path !== path || pill.dataset.pending !== pending) {
+    mark?.remove();
+    mark = spaceChanges.reviews.mark(path, pending);
+    mark.dataset.path = path;
+    label.after(mark);
   }
   setData(pill, "pending", pending);
 
   // Derived on every draw, so a library's permission flipping shows at once.
-  // Before the sync mark, which is put in later, against the close button.
+  // After the change's mark, which belongs to the name, and before the sync
+  // mark, which is put in later, against the close button.
   const reason = tabLockReason(tab);
   let lock = pill.querySelector<HTMLElement>(":scope > .editor-tab-lock");
   if (reason === undefined) {
@@ -371,7 +374,7 @@ function drawPill(pill: HTMLButtonElement, tab: Tab, panelId: string): void {
       lock = document.createElement("span");
       lock.className = "editor-tab-lock";
       lock.setAttribute("aria-hidden", "true");
-      label.after(lock);
+      (mark ?? label).after(lock);
     }
     setData(lock, "tooltip", reason);
   }

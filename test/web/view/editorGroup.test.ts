@@ -4,6 +4,7 @@ import type { LibraryRow, Tab } from "../../../web/core/apiClient.ts";
 import { noteDocumentLock } from "../../../web/core/documentLocks.ts";
 import { setLibraryPermissions } from "../../../web/core/libraries.ts";
 import { refresh as refreshSpaceTree } from "../../../web/core/spaceTree.ts";
+import { must } from "../../../web/lib/dom.ts";
 import { createEditorPanes, type EditorPane, type PaneTabKind } from "../../../web/services/editorPanes.ts";
 import { spaceChanges } from "../../../web/services/spaceChanges.ts";
 import { createEditorGroupView, pillContent } from "../../../web/view/editorGroup.ts";
@@ -109,9 +110,9 @@ describe("createEditorGroupView", () => {
     pending("create");
     expect(first.dataset.pending).toBe("create");
     expect([...first.children].map((part) => part.classList[part.classList.length - 1])).toEqual([
-      "pending-mark",
       "editor-tab-icon",
       "editor-tab-label",
+      "pending-mark",
       "editor-tab-close",
     ]);
     pending("edit");
@@ -566,6 +567,46 @@ describe("createEditorGroupView", () => {
     noteDocumentLock("old.table.html", undefined);
     group.renderTabs(tabs, 0);
     expect(lock()).toBeUndefined();
+  });
+
+  it("keeps a change's mark against the name, ahead of a lock, whichever comes first", () => {
+    const { stripHost, group } = setup();
+    const { reviews } = spaceChanges;
+    const tabs: Tab[] = [{ kind: "table", path: "old.table.html" }];
+    const order = () =>
+      [...must(".editor-tab", stripHost).children].map((part) => part.classList[part.classList.length - 1]).slice(1);
+    const both = ["editor-tab-label", "pending-mark", "editor-tab-lock", "editor-tab-close"];
+    const change = (changed: boolean) =>
+      reviews.update(
+        changed
+          ? [
+              {
+                id: "one",
+                setId: "pending",
+                version: 1,
+                changes: [{ path: "old.table.html", kind: "edit" }],
+                jobs: 0,
+                recoveries: 0,
+              },
+            ]
+          : undefined,
+      );
+    noteDocumentLock("old.table.html", "newer-format");
+    group.renderTabs(tabs, 0);
+    change(true);
+    group.renderTabs(tabs, 0);
+    expect(order()).toEqual(both);
+
+    noteDocumentLock("old.table.html", undefined);
+    group.renderTabs(tabs, 0);
+    expect(order()).toEqual(["editor-tab-label", "pending-mark", "editor-tab-close"]);
+    noteDocumentLock("old.table.html", "newer-format");
+    group.renderTabs(tabs, 0);
+    expect(order()).toEqual(both);
+
+    noteDocumentLock("old.table.html", undefined);
+    change(false);
+    group.dispose();
   });
 
   it("gives a pill its entry's tree glyph, and none to a plain file", () => {

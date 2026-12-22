@@ -117,7 +117,8 @@ export interface EditorAreaDeps {
   keybindings: KeybindingRegistry;
   contextMenu: ContextMenu;
   dialog(): DialogService;
-  // The save warning and the sandbox's name, which one group's status bar holds.
+  // The save warning, which one group's status bar holds, and the active
+  // sandbox, which any of them shows beside a file with a pending change.
   indicators: AppIndicators;
   // What each open file has to say for itself, each status bar counting its
   // own file's, and each pane adding its own.
@@ -399,13 +400,13 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
   const resizes = new ResizeObserver(alignStrips);
   resizes.observe(deps.stripHost);
 
-  // The save warning and the sandbox are the app's, not a file's, so one
-  // bar holds them: the rightmost that shows, else the rightmost, which then
-  // shows while a save is failing.
-  function placeIndicators(): void {
+  // The save warning is the app's, not a file's, so one bar holds it: the
+  // rightmost that shows, else the rightmost, which then shows while a save
+  // is failing.
+  function placeSaveWarning(): void {
     const shown = workspace.groups().filter((group) => parts.has(group.id));
     const holder = shown.findLast((group) => declaresStatusbar(workspace.activeTabOf(group))) ?? shown.at(-1);
-    for (const group of shown) parts.get(group.id)?.statusbar.holdIndicators(group === holder);
+    for (const group of shown) parts.get(group.id)?.statusbar.holdSaveWarning(group === holder);
   }
 
   let rowWidth = 1;
@@ -562,7 +563,7 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
       record = createParts(group);
       parts.set(group.id, record);
       layout();
-      placeIndicators();
+      placeSaveWarning();
     }
     return record;
   }
@@ -630,7 +631,7 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
     record.view.dispose();
     record.element.remove();
     layout();
-    placeIndicators();
+    placeSaveWarning();
     scrollSync.refresh();
   }
 
@@ -1250,7 +1251,7 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
     record.statusbar.setDeclared(declaresStatusbar(tab));
     record.statusbar.clearWordCount();
     record.fade.enable(panes.get(tab.kind)?.chrome.fadeAway ?? false);
-    placeIndicators();
+    placeSaveWarning();
   });
   tabs.onGroupClosed(dropGroup);
   // A pane binds what its group shows only once it has opened it: an
