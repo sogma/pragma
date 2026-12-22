@@ -146,6 +146,7 @@
 @import "./styles/chat-header.css" layer(components);
 @import "./styles/chat-changes.css" layer(components);
 @import "./styles/chat-review.css" layer(components);
+@import "./styles/pending.css" layer(components);
 @import "./styles/chat-allow.css" layer(components);
 @import "./styles/line-diff.css" layer(components);
 @import "./styles/chat-composer.css" layer(components);

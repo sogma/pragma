@@ -66,12 +66,53 @@ describe("createTreeView — basic structure", () => {
     const { reviews } = spaceChanges;
     const open = vi.fn();
     reviews.onOpen(open);
-    reviews.update([{ id: "one", setId: "pending", version: 1, paths: [FILE.path], jobs: 0, recoveries: 0 }]);
-    tree.element.querySelector<HTMLButtonElement>(".chat-review-mark")?.click();
+    const pending = (kind: "create" | "edit") =>
+      reviews.update([
+        { id: "one", setId: "pending", version: 1, changes: [{ path: FILE.path, kind }], jobs: 0, recoveries: 0 },
+      ]);
+    const mark = () => tree.element.querySelector<HTMLButtonElement>(".pending-mark");
+    pending("create");
+    expect(tree.element.querySelector<HTMLElement>(".tree-row")?.dataset.pending).toBe("create");
+    expect(mark()?.getAttribute("aria-label")).toBe("New: review changes");
+    mark()?.click();
     expect(open).toHaveBeenCalledWith("one", FILE.path);
     expect(ctx.onOpen).not.toHaveBeenCalled();
+    pending("edit");
+    expect(mark()?.getAttribute("aria-label")).toBe("Edited: review changes");
     reviews.update(undefined);
-    expect(tree.element.querySelector(".chat-review-mark")).toBeNull();
+    expect(mark()).toBeNull();
+    expect(tree.element.querySelector("[data-pending]")).toBeNull();
+    tree.dispose();
+  });
+
+  it("dots every folder above a change by the kind its changes share, and gives a new folder no mark", () => {
+    const tree = createTreeView("");
+    tree.render([NESTED, DIR], baseCtx());
+    const { reviews } = spaceChanges;
+    reviews.update([
+      {
+        id: "one",
+        setId: "pending",
+        version: 1,
+        changes: [
+          { path: "a/b", kind: "folder" },
+          { path: "a/b/c.md", kind: "create" },
+          { path: "a/gone.md", kind: "delete" },
+        ],
+        jobs: 0,
+        recoveries: 0,
+      },
+    ]);
+    const label = (path: string) => tree.element.querySelector<HTMLElement>(`[data-path="${path}"]`);
+    const dot = (path: string) => label(path)?.querySelector<HTMLElement>(".node-pending")?.dataset.pending;
+    expect(dot("a")).toBe("edit");
+    expect(dot("a/b")).toBe("create");
+    expect(dot("projects")).toBeUndefined();
+    expect(label("a/b")?.closest<HTMLElement>(".tree-row")?.dataset.pending).toBe("create");
+    expect(label("a/b")?.querySelector(".pending-mark")).toBeNull();
+    expect(label("a/b/c.md")?.firstElementChild?.classList.contains("pending-mark")).toBe(true);
+    reviews.update(undefined);
+    expect(tree.element.querySelector(".node-pending")).toBeNull();
     tree.dispose();
   });
 

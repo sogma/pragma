@@ -6,7 +6,14 @@ import { createChatReviewPanel } from "../../../web/services/chatReviewPanel.ts"
 import { createChatReviews } from "../../../web/services/chatReviews.ts";
 import type { SaveQueueState } from "../../../web/services/saveQueue.ts";
 
-const summary: ChatReviewSummary = { id: "one", setId: "set", version: 5, paths: ["Plan.md"], jobs: 0, recoveries: 0 };
+const summary: ChatReviewSummary = {
+  id: "one",
+  setId: "set",
+  version: 5,
+  changes: [{ path: "Plan.md", kind: "edit" }],
+  jobs: 0,
+  recoveries: 0,
+};
 const detail: ChatReviewResponse = {
   ...summary,
   changes: [{ path: "Plan.md", actors: ["agent", "user"], kind: "edit", before: "Draft", after: "Final" }],
@@ -51,7 +58,7 @@ describe("the showing thread's review", () => {
     expect(panel.hidden).toBe(true);
     expect(fetch).not.toHaveBeenCalled();
     fetch.mockResolvedValueOnce(reply(detail)).mockResolvedValueOnce(new Response(null, { status: 204 }));
-    reviews.mark("Plan.md").click();
+    reviews.mark("Plan.md", "edit").click();
     await vi.waitFor(() => expect(panel.querySelector(".chat-review-add")?.textContent).toContain("Final"));
     expect(openThread).toHaveBeenCalledWith("one");
     expect(fetch.mock.calls[0][0]).toBe("/api/chats/review?id=one");
@@ -97,7 +104,7 @@ describe("the showing thread's review", () => {
       version: 5,
       action: "discard",
     });
-    const retained = { id: "one", paths: [], jobs: 0, recoveries: 2, version: 0 };
+    const retained = { id: "one", changes: [], jobs: 0, recoveries: 2, version: 0 };
     fetch.mockResolvedValueOnce(
       reply({
         ...retained,

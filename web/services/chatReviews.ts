@@ -1,8 +1,13 @@
 import type { ChatReviewSummary } from "../../src/protocol/api.ts";
+import { dirnameOf } from "../../src/protocol/rootedPath.ts";
 import { iconButton } from "../lib/dom.ts";
 import { Emitter } from "../lib/emitter.ts";
 
 export type ChatReviews = ReturnType<typeof createChatReviews>;
+
+/** How a pending entry differs from the space's own, and what its mark says. */
+export type PendingKind = "create" | "edit" | "delete";
+const LABELS: Record<PendingKind, string> = { create: "New", edit: "Edited", delete: "Deleted" };
 
 export function sameReview(a: ChatReviewSummary, b: ChatReviewSummary): boolean {
   return (
@@ -11,8 +16,8 @@ export function sameReview(a: ChatReviewSummary, b: ChatReviewSummary): boolean 
     a.version === b.version &&
     a.jobs === b.jobs &&
     a.recoveries === b.recoveries &&
-    a.paths.length === b.paths.length &&
-    a.paths.every((path, index) => path === b.paths[index])
+    a.changes.length === b.changes.length &&
+    a.changes.every(({ path, kind }, index) => path === b.changes[index].path && kind === b.changes[index].kind)
   );
 }
 
@@ -21,6 +26,10 @@ export function sameReview(a: ChatReviewSummary, b: ChatReviewSummary): boolean 
 export function createChatReviews(refresh: () => void) {
   const summaries = new Emitter<ReadonlyMap<string, ChatReviewSummary> | undefined>(undefined);
   const owners = new Map<string, string>();
+  const kinds = new Map<string, PendingKind>();
+  // Every folder at or above a change, with the one kind its changes share.
+  // Changes of several kinds read as an edit of the folder.
+  const folders = new Map<string, PendingKind>();
   let open: (id: string, path: string) => void;
   return {
     refresh,
@@ -28,6 +37,8 @@ export function createChatReviews(refresh: () => void) {
     subscribe: (listener: () => void) => summaries.subscribe(listener),
     thread: (id: string) => summaries.get()?.get(id),
     owner: (path: string) => owners.get(path),
+    kind: (path: string) => kinds.get(path),
+    inFolder: (path: string) => folders.get(path),
     update(next: ChatReviewSummary[] | undefined) {
       const current = summaries.get();
       const updated = next && new Map<string, ChatReviewSummary>();
@@ -40,16 +51,27 @@ export function createChatReviews(refresh: () => void) {
       }
       if (!changed) return;
       owners.clear();
+      kinds.clear();
+      folders.clear();
       for (const review of next ?? []) {
-        if (review.setId) for (const path of review.paths) owners.set(path, review.id);
+        if (!review.setId) continue;
+        for (const change of review.changes) {
+          const kind = change.kind === "folder" ? "create" : change.kind;
+          owners.set(change.path, review.id);
+          kinds.set(change.path, kind);
+          for (let at = change.kind === "folder" ? change.path : dirnameOf(change.path); at; at = dirnameOf(at)) {
+            folders.set(at, (folders.get(at) ?? kind) === kind ? kind : "edit");
+          }
+        }
       }
       summaries.set(updated);
     },
     onOpen(listener: typeof open) {
       open = listener;
     },
-    mark(path: string) {
-      const button = iconButton("chat-review-mark", "Review pending changes in this thread");
+    /** The mark of a pending file, which opens its thread's review. */
+    mark(path: string, kind: PendingKind) {
+      const button = iconButton("pending-mark", `${LABELS[kind]}: review changes`);
       button.tabIndex = -1;
       button.addEventListener("pointerdown", (event) => event.stopPropagation());
       button.addEventListener("click", (event) => {

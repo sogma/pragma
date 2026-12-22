@@ -266,6 +266,11 @@
   --diff-add-mark: #8fd1a8;
   --diff-del-mark: #f19aa6;
   --diff-mark-fg: var(--text-primary);
+  /* A thread's change awaiting Keep or Discard, by its kind. A fixed blue,
+     not the accent, which a theme can make red or black. */
+  --pending-create: #007100;
+  --pending-edit: #1d4ed8;
+  --pending-delete: #ad0707;
   /* A proposal's Accept, filled in the inserted text's green, a step
      deeper than the palette's so white reads on it. Its Reject is red text
      as Move to trash is, and a change's reject takes --color-danger-fill,
@@ -333,6 +338,9 @@ html[data-theme="dark"] [data-color-theme] {
   --indent-guide: #3d3d3d;
   --tooltip-bg: #e2e2e2;
   --tooltip-hint-bg: var(--bg-hover);
+  --pending-create: #73c991;
+  --pending-edit: #66a8f6;
+  --pending-delete: #e4676b;
   --color-danger: #f60634;
   --color-danger-bg: color-mix(in srgb, var(--color-danger-fill) 10%, transparent);
   --color-danger-fill: #c70c2a;

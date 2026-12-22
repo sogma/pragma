@@ -2249,14 +2249,17 @@ export interface ChatReviewSummary {
   id: string;
   setId?: string;
   version: number;
-  paths: string[];
+  changes: { path: string; kind: ChatReviewChangeKind }[];
   jobs: number;
   recoveries: number;
 }
 
+/** What Keep would do to the space; `folder` adds one. */
+export type ChatReviewChangeKind = "create" | "edit" | "delete" | "folder";
+
 export interface ChatReviewChange {
   path: string;
-  kind: "create" | "edit" | "delete" | "folder";
+  kind: ChatReviewChangeKind;
   actors: ("agent" | "user" | "job")[];
   before?: string;
   after?: string;

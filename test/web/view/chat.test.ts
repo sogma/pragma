@@ -942,7 +942,14 @@ describe("a thread's agent", () => {
       const reviews = createChatReviews(vi.fn());
       const restored: ChatSummary = { ...kept("a", "Scene"), agent };
       vi.mocked(fetchChat).mockResolvedValue({ chat: restored, entries: [{ kind: "asked", text: "Read the scene" }] });
-      const summary = { id: restored.id, setId: "set", version: 1, paths: ["Scene.md"], jobs: 0, recoveries: 0 };
+      const summary = {
+        id: restored.id,
+        setId: "set",
+        version: 1,
+        changes: [{ path: "Scene.md", kind: "edit" as const }],
+        jobs: 0,
+        recoveries: 0,
+      };
       reviews.update([summary]);
       vi.mocked(fetchChatReview).mockResolvedValueOnce({
         ...summary,
@@ -1045,9 +1052,21 @@ describe("reopening an agent thread", () => {
     const reviews = createChatReviews(vi.fn());
     const thread: ChatSummary = { ...kept("b", "Scene"), agent: "codex" };
     const question = { kind: "asked" as const, text: "Edit the scene" };
-    const summary = { id: thread.id, setId: "set", version: 1, paths: ["Scene.md"], jobs: 0, recoveries: 0 };
+    const summary = {
+      id: thread.id,
+      setId: "set",
+      version: 1,
+      changes: [{ path: "Scene.md", kind: "edit" as const }],
+      jobs: 0,
+      recoveries: 0,
+    };
     reviews.update([summary]);
-    vi.mocked(fetchChatReview).mockResolvedValueOnce({ ...summary, changes: [], pendingJobs: [], recovered: [] });
+    vi.mocked(fetchChatReview).mockResolvedValueOnce({
+      ...summary,
+      changes: [{ path: "Scene.md", kind: "edit", actors: ["agent"] }],
+      pendingJobs: [],
+      recovered: [],
+    });
     vi.mocked(fetchChat).mockResolvedValueOnce({ chat: thread, entries: [question], agentBusy: true });
     setup("viewing", { chatAgents: availableAgents("codex"), turns, reviews });
     await chat.open(thread);
@@ -1379,8 +1398,20 @@ describe("Claude Code turn progress", () => {
     const reviews = createChatReviews(vi.fn());
     const thread: ChatSummary = { ...kept("a", "Scene"), agent: "codex" };
     const first = { kind: "answered" as const, reply: "First reply." };
-    const summary = { id: thread.id, setId: "set", version: 1, paths: ["Scene.md"], jobs: 0, recoveries: 0 };
-    vi.mocked(fetchChatReview).mockResolvedValueOnce({ ...summary, changes: [], pendingJobs: [], recovered: [] });
+    const summary = {
+      id: thread.id,
+      setId: "set",
+      version: 1,
+      changes: [{ path: "Scene.md", kind: "edit" as const }],
+      jobs: 0,
+      recoveries: 0,
+    };
+    vi.mocked(fetchChatReview).mockResolvedValueOnce({
+      ...summary,
+      changes: [{ path: "Scene.md", kind: "edit", actors: ["agent"] }],
+      pendingJobs: [],
+      recovered: [],
+    });
     vi.mocked(fetchChat).mockResolvedValueOnce({ chat: thread, entries: [first] });
     setup("viewing", { chatAgents: availableAgents("codex"), turns, reviews });
     await chat.open(thread);
@@ -1483,9 +1514,21 @@ describe("Claude Code turn progress", () => {
     const reviews = createChatReviews(vi.fn());
     const thread: ChatSummary = { ...kept("a", "Scene"), agent: "claude-subscription" };
     const question = { kind: "asked" as const, text: "Draft the opening" };
-    const summary = { id: thread.id, setId: "set", version: 2, paths: ["Scene.md"], jobs: 0, recoveries: 0 };
+    const summary = {
+      id: thread.id,
+      setId: "set",
+      version: 2,
+      changes: [{ path: "Scene.md", kind: "edit" as const }],
+      jobs: 0,
+      recoveries: 0,
+    };
     reviews.update([summary]);
-    vi.mocked(fetchChatReview).mockResolvedValueOnce({ ...summary, changes: [], pendingJobs: [], recovered: [] });
+    vi.mocked(fetchChatReview).mockResolvedValueOnce({
+      ...summary,
+      changes: [{ path: "Scene.md", kind: "edit", actors: ["agent"] }],
+      pendingJobs: [],
+      recovered: [],
+    });
     vi.mocked(fetchChat).mockResolvedValueOnce({ chat: thread, entries: [question] });
     turns.beginPoll()([working(thread.id)]);
     setup("viewing", { chatAgents: availableAgents("claude-subscription"), turns, reviews });
@@ -3917,7 +3960,14 @@ describe("an image card", () => {
     await saveChatImageCopy({ chat: id, name: "a fox.png" }, "art");
     const copies = tiles()[0].querySelector(".chat-image-copies");
     expect(copies?.textContent).toBe("Pending reviewart/a fox.png");
-    const summary = { id, setId: "set", version: 1, paths: [path], jobs: 0, recoveries: 0 };
+    const summary = {
+      id,
+      setId: "set",
+      version: 1,
+      changes: [{ path, kind: "create" as const }],
+      jobs: 0,
+      recoveries: 0,
+    };
     vi.mocked(fetchChatReview).mockResolvedValueOnce({
       ...summary,
       changes: [{ path, kind: "create", actors: ["job"] }],

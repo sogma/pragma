@@ -79,6 +79,20 @@ describe("the pragma palette", () => {
     });
   }
 
+  // Text, unlike the palette: the name of a pending file wears its color.
+  it("clears 4.5:1 with each pending color on the sidebar, in every theme", () => {
+    const short = Object.entries(themes).flatMap(([theme, tokens]) =>
+      ["create", "edit", "delete"]
+        .map((kind) => ({
+          kind,
+          ratio: contrast(hexOf(tokens, `--pending-${kind}`), hexOf(tokens, "--bg-panel")),
+        }))
+        .filter(({ ratio }) => ratio < 4.5)
+        .map(({ kind, ratio }) => `${kind} in ${theme}: ${ratio.toFixed(2)}`),
+    );
+    expect(short).toEqual([]);
+  });
+
   it("has a token for each of its colours, and none besides", () => {
     expect(sorted([...css.matchAll(/--pragma-([\w-]+):/g)].map(([, name]) => name))).toEqual(sorted(PALETTE));
   });

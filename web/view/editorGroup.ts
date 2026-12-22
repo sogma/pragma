@@ -328,6 +328,7 @@ function drawPill(pill: HTMLButtonElement, tab: Tab, panelId: string): void {
   setData(pill, "tooltip", previewed === undefined ? tabTitle(tab) : undefined);
   if (panelId && pill.getAttribute("aria-controls") !== panelId) pill.setAttribute("aria-controls", panelId);
 
+  const label = must<HTMLElement>(":scope > .editor-tab-label", pill);
   const icon = tabIcon(tab);
   let glyph = pill.querySelector<HTMLElement>(":scope > .editor-tab-icon");
   if (!icon.glyph) {
@@ -337,25 +338,26 @@ function drawPill(pill: HTMLButtonElement, tab: Tab, panelId: string): void {
       glyph = document.createElement("span");
       glyph.className = "editor-tab-icon";
       glyph.setAttribute("aria-hidden", "true");
-      pill.prepend(glyph);
+      label.before(glyph);
     }
     if (glyph.dataset.entryIcon !== icon.glyph || glyph.hasAttribute("data-scope") !== (icon.scope === true)) {
       setEntryIcon(glyph, icon);
     }
   }
 
-  const label = must<HTMLElement>(":scope > .editor-tab-label", pill);
   const text = tabLabel(tab);
   if (label.textContent !== text) label.textContent = text;
   const path = isCarriedTab(tab) ? undefined : tabPath(tab);
-  const mark = pill.querySelector<HTMLElement>(":scope > .chat-review-mark");
-  if (!path || !spaceChanges.reviews.owner(path)) mark?.remove();
-  else if (mark?.dataset.path !== path) {
+  const pending = path === undefined ? undefined : spaceChanges.reviews.kind(path);
+  const mark = pill.querySelector<HTMLElement>(":scope > .pending-mark");
+  if (!path || !pending) mark?.remove();
+  else if (mark?.dataset.path !== path || pill.dataset.pending !== pending) {
     mark?.remove();
-    const next = spaceChanges.reviews.mark(path);
+    const next = spaceChanges.reviews.mark(path, pending);
     next.dataset.path = path;
-    label.after(next);
+    pill.prepend(next);
   }
+  setData(pill, "pending", pending);
 
   // Derived on every draw, so a library's permission flipping shows at once.
   // Before the sync mark, which is put in later, against the close button.

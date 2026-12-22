@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { SpaceChangesResponse } from "../../../src/protocol/api.ts";
+import type { ChatReviewSummary, SpaceChangesResponse } from "../../../src/protocol/api.ts";
 import { createSpaceChanges } from "../../../web/services/spaceChanges.ts";
 
 // The server's answers, set per test, and the version the space's tree was
@@ -154,7 +154,14 @@ describe("following the space", () => {
     const { reviews, followSpace } = changes();
     const changed = vi.fn();
     reviews.subscribe(changed);
-    const pending = { id: "a", setId: "set", version: 1, paths: ["a.md"], jobs: 0, recoveries: 0 };
+    const pending: ChatReviewSummary = {
+      id: "a",
+      setId: "set",
+      version: 1,
+      changes: [{ path: "a.md", kind: "edit" }],
+      jobs: 0,
+      recoveries: 0,
+    };
     answer.reviews = [pending];
     const stop = followSpace(vi.fn());
     await tick(0);
@@ -166,7 +173,7 @@ describe("following the space", () => {
     expect(changed).toHaveBeenCalledTimes(2);
     expect(reviews.thread("a")).toEqual(pending);
 
-    answer.reviews = [{ ...pending, setId: undefined, paths: [], recoveries: 1 }];
+    answer.reviews = [{ ...pending, setId: undefined, changes: [], recoveries: 1 }];
     reviews.refresh();
     await tick(0);
     expect(reviews.owner("a.md")).toBeUndefined();

@@ -70,8 +70,8 @@ describe("the Threads view", () => {
     const { list } = shown([summary("a", "Pending", ""), summary("b", "Recovered", "")]);
     list.markUnread("a");
     spaceChanges.reviews.update([
-      { id: "a", setId: "set", version: 1, paths: ["a.md"], jobs: 0, recoveries: 0 },
-      { id: "b", version: 0, paths: [], jobs: 0, recoveries: 1 },
+      { id: "a", setId: "set", version: 1, changes: [{ path: "a.md", kind: "edit" }], jobs: 0, recoveries: 0 },
+      { id: "b", version: 0, changes: [], jobs: 0, recoveries: 1 },
     ]);
     expect(opener("Pending").querySelector('[aria-label="Pending changes"]')).toBeTruthy();
     expect(opener("Pending").querySelector('[aria-label="Unread reply"]')).toBeTruthy();

@@ -70,8 +70,8 @@ export async function verifyMultiFileReview(
   const kept = createSpaceApiRoutes(root, undefined, { ownMachine: true });
   const review = (id = multiChat) => get<ChatReviewResponse>(app, `chats/review?id=${id}`);
   const other = await review(otherId);
-  assert.equal(other.paths.length, 1);
-  const [file] = other.paths;
+  assert.equal(other.changes.length, 1);
+  const [{ path: file }] = other.changes;
   const disk = (path: string) => readFileSync(join(root, path), "utf8");
   const write = (path: string, content: string) => writeFileSync(join(root, path), content);
   const send = (path: string, body: object, method = "POST") =>
@@ -110,7 +110,7 @@ export async function verifyMultiFileReview(
     const current = await review();
     const before = documents("Mara", suffix);
     const after = documents("Mira", suffix);
-    assert.deepEqual(current.paths.toSorted(), paths.toSorted());
+    assert.deepEqual(current.changes.map((change) => change.path).toSorted(), paths.toSorted());
     for (const path of paths) {
       const changed = edited && path === scene;
       assert.deepEqual(
@@ -155,7 +155,7 @@ export async function verifyMultiFileReview(
   checkDisk(external);
   await checkIndex(app, "Mara");
   const discarded = await review();
-  assert.deepEqual(discarded.paths, []);
+  assert.deepEqual(discarded.changes, []);
   assert.equal(discarded.recovered.length, 1);
   const [{ revision, path, text }] = discarded.recovered;
   assert.equal(path, scene);

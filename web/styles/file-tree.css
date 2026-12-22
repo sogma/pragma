@@ -189,12 +189,15 @@
 }
 
 /* Every row leads with its chevron's column, blank on a file's, so the icons
-   after it share a column: one for a depth's folders, one for its files. */
+   after it share a column: one for a depth's folders, one for its files.
+
+   The room after it keeps a top-level file's icon clear of its pending mark,
+   which sits in the top-level chevrons' own place. */
 .file-tree .node-label::before {
   content: "";
   width: 1em;
   height: 1em;
-  margin-inline-end: 2px;
+  margin-inline-end: 8px;
 }
 
 /* A file's blank column is 6px narrower, pulling its icon 6px closer to its

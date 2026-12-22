@@ -111,7 +111,14 @@ describe("flowPane", () => {
   it.each(["Keep", "Discard"])("takes a pending graph off the canvas until %s", async (decision) => {
     const queue = createSaveQueue({ putFile: vi.fn() });
     const revision = decision === "Keep" ? "rev-2" : "rev-1";
-    const pending = { id: "chat", setId: "set", version: 1, paths: [tab.path], jobs: 0, recoveries: 0 };
+    const pending = {
+      id: "chat",
+      setId: "set",
+      version: 1,
+      changes: [{ path: tab.path, kind: "edit" as const }],
+      jobs: 0,
+      recoveries: 0,
+    };
     let waiting = true;
     const changes = createSpaceChanges({
       treeChanges: () => "stable",

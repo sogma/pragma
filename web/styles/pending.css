@@ -1,0 +1,104 @@
+/* What a thread has changed and nobody has kept or discarded
+   (services/chatReviews.ts): the color and glyph of each kind of change, and
+   where the tree and the tabs wear them. */
+
+/* On whatever carries the kind: a tree row, a folder's dot or a tab. */
+[data-pending="create"] {
+  --pending-ink: var(--pending-create);
+  --pending-glyph: var(--icon-square-plus);
+}
+
+[data-pending="edit"] {
+  --pending-ink: var(--pending-edit);
+  --pending-glyph: var(--icon-square-dot);
+}
+
+[data-pending="delete"] {
+  --pending-ink: var(--pending-delete);
+  --pending-glyph: var(--icon-square-minus);
+}
+
+/* A pending file's mark, its glyph an entry icon's size. */
+.pending-mark,
+.pending-mark:hover:not(:disabled) {
+  flex: none;
+  width: calc(1em + 4px);
+  color: var(--pending-ink);
+}
+
+.pending-mark::before {
+  content: "";
+  width: 1em;
+  height: 1em;
+  background-color: currentColor;
+  mask: var(--pending-glyph) center / contain no-repeat;
+}
+
+/* On the picker's cursor row the row's own ink wins. */
+.file-tree .tree-row[data-pending] > .node-label > .node-name {
+  color: var(--row-ink, var(--pending-ink));
+}
+
+.file-tree .tree-row[data-pending="delete"] > .node-label > .node-name {
+  text-decoration: line-through;
+}
+
+/* One column down the list's edge whatever the depth, the top-level
+   chevrons' own, so the pending files read at a glance: placed from the row,
+   since the label's padding grows with depth. */
+.file-tree .node-label > .pending-mark {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: calc(var(--tree-indent-root) + 2px);
+  height: auto;
+  color: var(--row-ink, var(--pending-ink));
+}
+
+/* The outermost indent guide passes down the middle of that column. Run
+   through a mark, it turns the minus of a deleted file into a plus, so it
+   stops short above and below. */
+.file-tree .file[data-pending] > .tree-guides > :first-child {
+  mask:
+    linear-gradient(currentColor 0 0) top / 100% 4px no-repeat,
+    linear-gradient(currentColor 0 0) bottom / 100% 4px no-repeat;
+}
+
+/* Changes inside a shut folder, at the row's end, before the Open button
+   while that shows. */
+.file-tree .node-pending {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-inline: auto 3px;
+  border-radius: 50%;
+  background: var(--row-ink, var(--pending-ink));
+}
+
+.file-tree .directory:not(.collapsed) > .node-label > .node-pending {
+  display: none;
+}
+
+.file-tree .collapsed > .node-label > .node-pending + .node-open {
+  margin-inline-start: 0;
+}
+
+/* A tab's label wears its mark's color. An inactive one fades by about the
+   step other labels take. */
+.editor-tab[data-pending] :is(.editor-tab-label, .pending-mark) {
+  color: var(--pending-ink);
+}
+
+.editor-tab[data-pending]:not(.active, :hover) :is(.editor-tab-label, .pending-mark) {
+  color: color-mix(in srgb, var(--pending-ink) 80%, var(--bg-panel));
+}
+
+.editor-tab[data-pending="delete"] .editor-tab-label {
+  text-decoration: line-through;
+}
+
+/* Its room to click overlaps the gap and the padding, so its glyph sits
+   where an icon does. */
+.editor-tab .pending-mark {
+  height: 18px;
+  margin-inline: -2px;
+}

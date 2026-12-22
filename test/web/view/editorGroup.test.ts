@@ -102,13 +102,29 @@ describe("createEditorGroupView", () => {
     reviews.onOpen(open);
     group.renderTabs([tableTab, flowTab], 1);
     const [first, second] = group.pills();
-    reviews.update([{ id: "one", setId: "pending", version: 1, paths: ["a.table.html"], jobs: 0, recoveries: 0 }]);
-    first.querySelector<HTMLButtonElement>(".chat-review-mark")?.click();
+    const pending = (kind: "create" | "edit") =>
+      reviews.update([
+        { id: "one", setId: "pending", version: 1, changes: [{ path: "a.table.html", kind }], jobs: 0, recoveries: 0 },
+      ]);
+    pending("create");
+    expect(first.dataset.pending).toBe("create");
+    expect([...first.children].map((part) => part.classList[part.classList.length - 1])).toEqual([
+      "pending-mark",
+      "editor-tab-icon",
+      "editor-tab-label",
+      "editor-tab-close",
+    ]);
+    pending("edit");
+    expect(first.dataset.pending).toBe("edit");
+    expect(first.querySelectorAll(".pending-mark")).toHaveLength(1);
+    expect(first.querySelector(".pending-mark")?.getAttribute("aria-label")).toBe("Edited: review changes");
+    first.querySelector<HTMLButtonElement>(".pending-mark")?.click();
     expect(open).toHaveBeenCalledWith("one", "a.table.html");
     expect(tabs.onSwitch).not.toHaveBeenCalled();
-    expect(second.querySelector(".chat-review-mark")).toBeNull();
+    expect(second.querySelector(".pending-mark")).toBeNull();
     reviews.update(undefined);
-    expect(first.querySelector(".chat-review-mark")).toBeNull();
+    expect(first.querySelector(".pending-mark")).toBeNull();
+    expect(first.dataset.pending).toBeUndefined();
     group.dispose();
   });
 

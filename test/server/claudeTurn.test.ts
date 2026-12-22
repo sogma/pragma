@@ -123,7 +123,7 @@ describe("a Claude Code thread", () => {
     const review = await host().review(chat);
     const { id, setId, version } = review;
     assert(setId);
-    expect(review.paths).toEqual(["First.md"]);
+    expect(review.changes.map((change) => change.path)).toEqual(["First.md"]);
     const open = chatReader(root, chat);
     const running = await open();
     expect(running.agentBusy).toBe(true);
@@ -162,7 +162,7 @@ describe("a Claude Code thread", () => {
     await keep();
     expect(readFileSync(join(root, "First.md"), "utf8")).toBe("draft");
     expect(existsSync(join(root, "Second.md"))).toBe(false);
-    expect((await host().review(chat)).paths).toEqual([]);
+    expect((await host().review(chat)).changes).toEqual([]);
   });
 
   it("leaves edits reviewable but refuses Keep and Discard during local and remote turns", async () => {
@@ -185,7 +185,7 @@ describe("a Claude Code thread", () => {
     await stop();
     await decide("keep");
     expect(readFileSync(join(root, "First.md"), "utf8")).toBe("draft");
-    expect((await editor.review(chat)).paths).toEqual([]);
+    expect((await editor.review(chat)).changes).toEqual([]);
   });
 
   it("protects a first turn before its chat file exists without blocking the space", async () => {
@@ -253,7 +253,7 @@ describe("a Claude Code thread", () => {
     ]);
     expect(JSON.stringify(await openChat(root, chat, host()))).not.toContain("agent-session");
     expect(JSON.stringify(await log())).not.toContain("Bearer");
-    expect((await host().review(chat)).paths).toEqual(["First.md", "Second.md"]);
+    expect((await host().review(chat)).changes.map((change) => change.path)).toEqual(["First.md", "Second.md"]);
     expect(readFileSync(join(cwd, "events"), "utf8").trim().split("\n")).toEqual([
       "initialize",
       "session/new",
@@ -327,15 +327,15 @@ describe("a Claude Code thread", () => {
     expect(await log()).toEqual(before);
     expect(await send("normal", next.message)).toEqual({ reply: "Second" });
     expect((await log())?.filter((item) => item.type === "agentSession")).toHaveLength(1);
-    const { id, setId, version, paths } = await host().review(chat);
+    const { id, setId, version, changes } = await host().review(chat);
     assert(setId);
-    expect(paths).toEqual(["First.md", "Second.md"]);
+    expect(changes.map((change) => change.path)).toEqual(["First.md", "Second.md"]);
     const discard = () => decideChat(root, host(), { id, setId, version, action: "discard" });
     await host().withAgentTurn(chat, async () => {
       await expect(discard()).rejects.toMatchObject({ code: "busy" });
     });
     await discard();
-    expect((await host().review(chat)).paths).toEqual([]);
+    expect((await host().review(chat)).changes).toEqual([]);
   });
 
   it("keeps the review and binding after an agent exit and an unavailable session", async () => {
@@ -343,7 +343,7 @@ describe("a Claude Code thread", () => {
     await expect(send("exit")).rejects.toThrow("connection failed");
     expect((await log())?.some((event) => event.type === "agentSession")).toBe(true);
     const staged = await host().review(chat);
-    expect(staged.paths).toEqual(["Draft.md"]);
+    expect(staged.changes.map((change) => change.path)).toEqual(["Draft.md"]);
     await expect(send("loadError", "Second")).rejects.toThrow("reload");
     expect(readFileSync(join(cwd, "events"), "utf8").trim().split("\n").at(-1)).toBe("session/load");
     expect(await host().review(chat)).toEqual(staged);

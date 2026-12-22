@@ -111,7 +111,10 @@ export async function verifyHostExit(
     await paused.waitForWrite(pending);
     await checkPartialTurn(app, id);
     const saved = await review();
-    assert.deepEqual(saved.paths, [first]);
+    assert.deepEqual(
+      saved.changes.map((change) => change.path),
+      [first],
+    );
     writeFileSync(snapshot, JSON.stringify({ saved, log: await events() }), { flag: "wx" });
     exit();
   }
@@ -152,7 +155,7 @@ export async function verifyHostExit(
   assert.equal(keep.status, 204);
   assert.equal(readFileSync(join(root, first), "utf8"), "Mira");
   assert.equal(readFileSync(join(root, second), "utf8"), "Mara");
-  assert.deepEqual((await review()).paths, []);
+  assert.deepEqual((await review()).changes, []);
 }
 
 export async function verifyInterruptedReview(
@@ -217,7 +220,10 @@ export async function verifyInterruptedReview(
       try {
         const { chat, turn } = await checkPartialTurn(observer, id);
         const partial = await review();
-        assert.deepEqual(partial.paths, [first]);
+        assert.deepEqual(
+          partial.changes.map((change) => change.path),
+          [first],
+        );
         await decide(partial, "keep", 409);
         await decide(partial, "discard", 409);
         if (revoke) await allow(false);
@@ -265,6 +271,6 @@ export async function verifyInterruptedReview(
     } else await decide(saved, "keep", 204);
     assert.equal(readFileSync(join(root, first), "utf8"), revoke ? "Mara" : "Mira");
     assert.equal(readFileSync(join(root, second), "utf8"), "Mara");
-    assert.deepEqual((await review()).paths, []);
+    assert.deepEqual((await review()).changes, []);
   }
 }

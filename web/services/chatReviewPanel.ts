@@ -73,7 +73,7 @@ function recoveredRow(id: string, { path, revision, text }: ChatReviewResponse["
 
 function label(review: ChatReviewSummary) {
   const parts: string[] = [];
-  if (review.setId) parts.push(countText(review.paths.length, "pending change"));
+  if (review.setId) parts.push(countText(review.changes.length, "pending change"));
   if (review.jobs) parts.push(countText(review.jobs, "running job"));
   if (review.recoveries) parts.push(countText(review.recoveries, "recovered edit"));
   return parts.join(" · ");

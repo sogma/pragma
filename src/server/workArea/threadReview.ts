@@ -1,5 +1,6 @@
 import {
   type ChatReviewChange,
+  type ChatReviewChangeKind,
   type ChatReviewResponse,
   type ChatReviewSummary,
   isChatId,
@@ -8,14 +9,21 @@ import { fileKindForPath } from "../../protocol/types.ts";
 import type { Journal } from "./sandboxJournal.ts";
 import { DEFAULT_SANDBOX, type SpaceEntry } from "./spaceFS.ts";
 import { check } from "./spaceSnapshot.ts";
+import type { EntryChange } from "./stagingBackend.ts";
 import type { Pending } from "./workingTree.ts";
+
+function changeKind({ base, after }: EntryChange): ChatReviewChangeKind {
+  if (!after) return "delete";
+  if (after.kind === "directory") return "folder";
+  return base ? "edit" : "create";
+}
 
 function summary(id: string, state?: Pending): ChatReviewSummary {
   return {
     id,
     setId: state?.set.setId,
     version: state?.version ?? 0,
-    paths: state ? [...state.changes.keys()] : [],
+    changes: Array.from(state?.changes.values() ?? [], (change) => ({ path: change.path, kind: changeKind(change) })),
     jobs: state?.jobs.size ?? 0,
     recoveries: 0,
   };
@@ -64,12 +72,12 @@ export function threadReview(log: Journal, id: string, read: (file: SpaceEntry) 
     budget -= entry.size;
     return new TextDecoder().decode(read(entry));
   }
-  const changes: ChatReviewChange[] = Array.from(state?.changes.values() ?? [], ({ path, base, after }) => ({
-    path,
-    kind: !after ? "delete" : after.kind === "directory" ? "folder" : !base ? "create" : "edit",
-    actors: [...(actors.get(path) ?? [])],
-    before: text(base),
-    after: text(after),
+  const changes: ChatReviewChange[] = Array.from(state?.changes.values() ?? [], (change) => ({
+    path: change.path,
+    kind: changeKind(change),
+    actors: [...(actors.get(change.path) ?? [])],
+    before: text(change.base),
+    after: text(change.after),
   }));
   const recovered = retained(log, id)
     .reverse()

@@ -442,10 +442,12 @@ export function createTreeView(listPath: string | (() => string), options: TreeV
     const own = node.type === "directory" ? ownSortOf(node) : undefined;
     const icon = entryIcon(node);
     const opens = node.type === "directory" && context.onOpenDirectory !== undefined;
-    const pending = spaceChanges.reviews.owner(rootedPath);
+    const { reviews } = spaceChanges;
+    const pending = reviews.kind(rootedPath);
+    const inside = node.type === "directory" ? reviews.inFolder(rootedPath) : undefined;
     const drawn = editing
       ? `editing ${showFullName}`
-      : JSON.stringify([own, icon, tooltip, context.showExtensions, opens, pending]);
+      : JSON.stringify([own, icon, tooltip, context.showExtensions, opens, pending, inside]);
     if (row.drawn === drawn) return;
     row.drawn = drawn;
 
@@ -454,6 +456,8 @@ export function createTreeView(listPath: string | (() => string), options: TreeV
     if (typeClass) item.classList.add(typeClass);
     if (cantOpen) item.classList.add("cant-open");
     if (node.type === "directory") item.classList.toggle("sortable", own?.by === "manual");
+    if (pending && !editing) item.dataset.pending = pending;
+    else delete item.dataset.pending;
 
     label.className = "node-label";
     label.classList.toggle("active", options.active?.has(rootedPath) ?? false);
@@ -490,7 +494,9 @@ export function createTreeView(listPath: string | (() => string), options: TreeV
       name.textContent = displayName(node, context.showExtensions);
       name.dataset.tooltipOverflow = "";
       parts.push(name);
-      if (pending) parts.push(spaceChanges.reviews.mark(rootedPath));
+      // First in the row, as it is drawn: in the chevrons' column, which a
+      // folder's own chevron fills.
+      if (pending && node.type === "file") parts.unshift(reviews.mark(rootedPath, pending));
       // A file's type, at the row's end while the pointer is on it; no tree
       // icon carries a tooltip. One of Pragma's files names the job it does.
       // A folder's row has its Open button there. A note, the everyday file,
@@ -519,6 +525,14 @@ export function createTreeView(listPath: string | (() => string), options: TreeV
         sortBadge.className = "node-sort-badge";
         sortBadge.dataset.tooltip = describeSort(own);
         parts.push(sortBadge);
+      }
+      if (inside) {
+        const dot = document.createElement("span");
+        dot.className = "node-pending";
+        dot.dataset.pending = inside;
+        dot.setAttribute("role", "img");
+        dot.setAttribute("aria-label", "Pending changes inside");
+        parts.push(dot);
       }
       if (opens) parts.push(renderOpenButton());
     }

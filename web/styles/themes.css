@@ -334,6 +334,7 @@ html[data-theme="dark"] [data-color-theme="bubblegum"] {
   --text-on-primary: #12242e;
   --pragma-red: #f63b40;
   --pragma-crimson: #f03c6b;
+  --pending-delete: #ee8487;
   --bg-primary: #12242e;
   --bg-secondary: #1c2e38;
   --bg-hover: #273b48;

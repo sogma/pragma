@@ -114,7 +114,7 @@ describe("the built-in thread sandbox", () => {
     });
     expect((await ask(app)).status).toBe(200);
     const review = await details(app);
-    expect(review.paths).toEqual([tablePath, flowPath]);
+    expect(review.changes.map((change) => change.path)).toEqual([tablePath, flowPath]);
     const proposed = review.changes[1].after;
     assert(proposed);
     expect(parseFlowFile(proposed)?.graph.nodes[0].config.columns).toMatchObject([{ id: "name" }]);
@@ -144,7 +144,7 @@ describe("the built-in thread sandbox", () => {
       }
     });
     expect((await ask(app)).status).toBe(200);
-    expect((await details(app)).paths).toEqual([]);
+    expect((await details(app)).changes).toEqual([]);
   });
 
   it("blocks Keep when a referenced Table's columns change, leaving Discard available", async () => {
@@ -279,8 +279,14 @@ describe("the built-in thread sandbox", () => {
     expect((await ask(app, B, "Other")).status).toBe(200);
     const poll = await get<SpaceChangesResponse>(app, "space/changes");
     expect(poll.reviews).toMatchObject([
-      { id: A, paths: [note, create] },
-      { id: B, paths: [other] },
+      {
+        id: A,
+        changes: [
+          { path: note, kind: "edit" },
+          { path: create, kind: "create" },
+        ],
+      },
+      { id: B, changes: [{ path: other, kind: "create" }] },
     ]);
     expect(readFileSync(path.join(root, note), "utf8")).toBe("Mara");
     expect(existsSync(path.join(root, create))).toBe(false);
@@ -293,7 +299,7 @@ describe("the built-in thread sandbox", () => {
     expect(readFileSync(path.join(root, note), "utf8")).toBe("Mira");
     expect(readFileSync(path.join(root, create), "utf8")).toBe("Mira");
     expect((await historyVersions(root, note))[0].source).toBe("copilot");
-    expect((await details(restarted)).paths).toEqual([]);
+    expect((await details(restarted)).changes).toEqual([]);
     expect((await decide(app, review, "discard")).status).toBe(409);
     expect((await read(app, other)).content).toBe("Mira");
     expect(existsSync(path.join(root, other))).toBe(false);
@@ -317,7 +323,7 @@ describe("the built-in thread sandbox", () => {
     const reopened = mount();
     expect((await read(reopened)).content).toBe("Outside edit");
     const recovered = await details(reopened);
-    expect(recovered).toMatchObject({ recoveries: 1, paths: [], recovered: [{ text: "My Mira", path: note }] });
+    expect(recovered).toMatchObject({ recoveries: 1, changes: [], recovered: [{ text: "My Mira", path: note }] });
     const copy = (id: string) =>
       reopened.request(`/api/chats/recovery?id=${id}&revision=${recovered.recovered[0].revision}`);
     expect((await copy(B)).status).toBe(404);
@@ -345,12 +351,12 @@ describe("the built-in thread sandbox", () => {
     expect((await ask(app, A, "")).status).toBe(200);
     expect((await allow(true)).status).toBe(200);
     expect((await ask(app)).status).toBe(200);
-    expect((await details(app)).paths).toEqual([]);
+    expect((await details(app)).changes).toEqual([]);
     expect((await allow(true)).status).toBe(200);
     expect((await ask(app)).status).toBe(200);
     expect(turn).toHaveBeenCalledTimes(3);
     const review = await details(app);
-    expect(review.paths).toEqual(["Other/Copy.md"]);
+    expect(review.changes.map((change) => change.path)).toEqual(["Other/Copy.md"]);
     expect((await allow(false)).status).toBe(200);
     expect((await decide(app, review, "keep")).status).toBe(403);
     expect((await decide(app, review, "discard")).status).toBe(204);

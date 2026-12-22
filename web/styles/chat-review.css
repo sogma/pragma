@@ -16,12 +16,6 @@
   background-color: currentColor;
 }
 
-.node-label > .chat-review-mark {
-  height: auto;
-  align-self: stretch;
-  margin-inline-start: 4px;
-}
-
 .chat-review {
   max-height: 45%;
   margin: 0 8px 6px;
