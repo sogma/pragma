@@ -110,8 +110,6 @@
      past --bg-hover, and short of --indent-guide. */
   --bg-selected: #e9e9e9;
   --bg-inset: #fafafa;
-  /* A control lifted off a grey track, such as a chosen segment. */
-  --bg-raised: var(--bg-primary);
   /* The frame around the documents (rail, side panels, header, status bar,
      and what they paint over their own rows) and a menu's fill. Apart from
      --bg-secondary, which stays the fill inside a document or view, such as
@@ -325,7 +323,6 @@ html[data-theme="dark"] [data-color-theme] {
   --bg-hover: #2a2a2a;
   --bg-selected: #333333;
   --bg-inset: #151617;
-  --bg-raised: var(--bg-hover);
   --border-color: #333;
   --border-muted: #292929;
   --border-input: #333;

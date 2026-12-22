@@ -46,8 +46,8 @@
 }
 
 .segmented-option[aria-pressed="true"] {
-  background: var(--bg-raised);
-  color: var(--text-primary);
+  background: var(--color-accent-bg);
+  color: var(--color-accent);
   border-color: var(--border-color);
 }
 
