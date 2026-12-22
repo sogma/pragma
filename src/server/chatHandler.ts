@@ -122,6 +122,7 @@ import { readStructure } from "./structure.ts";
 import { fileVersion, type ThumbnailFacts, type ThumbnailStore, thumbnailMediaType } from "./thumbnailStore.ts";
 import { buildTree, filterPrivateNodes, isPrivateFile, rootScopesOnDisk, scopesOnDisk, spaceListing } from "./tree.ts";
 import type { AssistantTurn } from "./workArea/assistantTurn.ts";
+import type { ChatActivity } from "./workArea/chatProgress.ts";
 import { withoutContentView } from "./workArea/contentView.ts";
 
 /** The link the copilot copies to name an entry, a folder ending in `/`;
@@ -945,6 +946,7 @@ export interface TurnCounts {
 
 export interface ChatTurn {
   sandbox?: AssistantTurn;
+  activity?: Pick<ChatActivity, "listed" | "read" | "staged">;
   effort?: EffortLevel;
   mode?: ChatMode;
   scope?: string;
@@ -1034,6 +1036,7 @@ export async function runChatOn(
   {
     external = { servers: [] },
     sandbox,
+    activity,
     effort,
     mode = "suggesting",
     scope = "",
@@ -1157,7 +1160,7 @@ export async function runChatOn(
     ...[context, ...(beside ? [beside] : [])].flatMap((view) => (view.view === "canvas" ? [view.filePath] : [])),
   ];
   const inPanes = onScreen.filter((view) => !refusesChat(view, mode)).map((view) => view.filePath);
-  const staged = createStagedChanges();
+  const staged = createStagedChanges((count) => activity?.staged(count));
   // Whether the change staged for `target` is written as the reply arrives,
   // by the rule the change card applies, over the turn as it stands.
   const waitsFor = (target: string) => {
@@ -1284,15 +1287,16 @@ export async function runChatOn(
         const content = await readAddressed(spaceRoot, relativePath);
         if (startLine === undefined && endLine === undefined) {
           wholeReads.set(addressKey(relativePath), { content, revision });
+          activity?.read();
           return content;
         }
         // Named rather than returned empty: a range past the end of a file
         // the user has since shortened would otherwise read as an empty
         // document, which the model would happily "restore".
-        return (
-          sliceLines(content, startLine ?? 1, endLine ?? Number.MAX_SAFE_INTEGER) ||
-          "That line range is past the end of the document."
-        );
+        const range = sliceLines(content, startLine ?? 1, endLine ?? Number.MAX_SAFE_INTEGER);
+        if (!range) return "That line range is past the end of the document.";
+        activity?.read();
+        return range;
       },
     });
     if (changesOpen) {
@@ -1538,19 +1542,23 @@ export async function runChatOn(
     });
   }
 
-  // Registered here alone, never on the shared reader, which the look and
-  // the agent API take whole.
-  // A space skill's file read whole is what an edit to it is based on, as a
-  // space file read whole is; a user skill is only read in Pragma.
-  const keepSkillRead = (
-    { folder, user }: CopilotSkill,
-    file: string | undefined,
-    whole: { content: string; revision: string } | undefined,
-  ) => {
-    if (whole && !user) wholeReads.set(addressKey(formatSkillAddress(folder, file ?? SKILL_FILE)), whole);
-  };
+  // The same readers prepare named skills and attachments. Count only
+  // the calls the model makes once it has that context.
+  let readerActivity: ChatTurn["activity"];
   const changesSkills = changes && trusted;
   const usedSkills: string[] = [];
+  // Both ways to read a skill can supply the base for an edit. A user
+  // skill is read-only even when its file was read whole.
+  const readSkill = async (skill: CopilotSkill, file?: string) => {
+    const answer = await readSkillForCopilot(spaceRoot, skill, file, CHAT_ANSWER_LIMIT);
+    if (!answer.read) return answer;
+    readerActivity?.read();
+    if (!usedSkills.includes(skill.folder)) usedSkills.push(skill.folder);
+    if (answer.whole && !skill.user) {
+      wholeReads.set(addressKey(formatSkillAddress(skill.folder, file ?? SKILL_FILE)), answer.whole);
+    }
+    return answer;
+  };
   const skillTools: ToolSet = {};
   if (skills.length > 0) {
     skillTools.read_skill = tool({
@@ -1566,10 +1574,7 @@ export async function runChatOn(
       execute: async ({ skill, file }) => {
         const listed = skills.find((each) => each.folder === skill);
         if (!listed) return `There's no skill "${skill}".`;
-        const answer = await readSkillForCopilot(spaceRoot, listed, file, CHAT_ANSWER_LIMIT);
-        if (answer.read && !usedSkills.includes(skill)) usedSkills.push(skill);
-        keepSkillRead(listed, file, answer.whole);
-        return answer.text;
+        return (await readSkill(listed, file)).text;
       },
     });
   }
@@ -1583,11 +1588,8 @@ export async function runChatOn(
   for (const folder of named) {
     const listed = skills.find((each) => each.folder === folder);
     if (!listed) continue;
-    const answer = await readSkillForCopilot(spaceRoot, listed, undefined, CHAT_ANSWER_LIMIT);
-    if (!answer.read) continue;
-    usedSkills.push(folder);
-    namedReads.push(answer.text);
-    keepSkillRead(listed, undefined, answer.whole);
+    const answer = await readSkill(listed);
+    if (answer.read) namedReads.push(answer.text);
   }
 
   const linkTo = linksFrom(spaceRoot);
@@ -1598,6 +1600,8 @@ export async function runChatOn(
     limits: { answer: CHAT_ANSWER_LIMIT, matches: CHAT_SEARCH_MATCHES, line: CHAT_LINE_CHARS },
     folders: true,
     descriptions: true,
+    onList: () => readerActivity?.listed(),
+    onRead: () => readerActivity?.read(),
     linkTo,
     libraries: libraries.flatMap((row) =>
       row.copilot === "none" || row.missing || row.path === undefined
@@ -1650,10 +1654,7 @@ export async function runChatOn(
     const listed = skills.find((each) => each.folder === parsed.skill && each.user === parsed.user);
     if (!listed) return undefined;
     const file = parsed.path === "" || parsed.path === SKILL_FILE ? undefined : parsed.path;
-    const answer = await readSkillForCopilot(spaceRoot, listed, file, CHAT_ANSWER_LIMIT);
-    if (answer.read && !usedSkills.includes(listed.folder)) usedSkills.push(listed.folder);
-    keepSkillRead(listed, file, answer.whole);
-    return answer.text;
+    return (await readSkill(listed, file)).text;
   };
 
   // A whole read through the space reader is what an edit to that file is
@@ -2260,6 +2261,7 @@ export async function runChatOn(
       added.push(attachedText(heading, await readTool.run({ path: each.path })));
     }
   }
+  readerActivity = activity;
   const asked = [message, ...added].join("\n\n");
   const messages: ModelMessage[] = [
     ...history,

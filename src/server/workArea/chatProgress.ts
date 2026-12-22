@@ -5,22 +5,28 @@ import type { CommandResult } from "./agentHost.ts";
 import type { EditorSandbox } from "./editorSandbox.ts";
 
 type View = Pick<EditorSandbox, "spaceId" | "sandboxId">;
-type Activity = View & {
+type Activity = {
   root: string;
+  spaceId?: string;
+  sandboxId?: string;
   progress: ChatTurnProgress;
-  agent: AcpAgent;
+  agent?: AcpAgent;
   stop?: () => void;
 };
 const active = new Set<Activity>();
 
-function* activities(root: string, { spaceId, sandboxId }: View) {
+function* activities(root: string, view: View | undefined) {
   for (const entry of active) {
-    if (entry.root === root && entry.spaceId === spaceId && entry.sandboxId === sandboxId) yield entry;
+    if (entry.root === root && entry.spaceId === view?.spaceId && entry.sandboxId === view?.sandboxId) yield entry;
   }
 }
 
-export function acpTurns(root: string, view: View): ChatTurnProgress[] {
-  return Array.from(activities(root, view), ({ progress }) => ({ ...progress }));
+export function chatTurns(root: string, view: View | undefined, includeAcp: boolean): ChatTurnProgress[] {
+  const turns: ChatTurnProgress[] = [];
+  for (const { agent, progress } of activities(root, view)) {
+    if (!agent || includeAcp) turns.push({ ...progress });
+  }
+  return turns;
 }
 
 export function stopAcpActivity(
@@ -31,25 +37,32 @@ export function stopAcpActivity(
 ) {
   for (const { progress, agent, stop } of activities(root, view)) {
     if (progress.chat !== chat || progress.turn !== turn) continue;
-    if (!stop || !available(agent)) return false;
+    if (!agent || !stop || !available(agent)) return false;
     if (progress.phase !== "stopping") stop();
     return true;
   }
   return false;
 }
 
-export type AcpActivity = ReturnType<typeof startAcpActivity>;
+export type ChatActivity = ReturnType<typeof startChatActivity>;
 
-export function startAcpActivity(
+export function startChatActivity(
   root: string,
-  { spaceId, sandboxId }: View,
+  view: View | undefined,
   chat: string,
   signal: AbortSignal,
-  agent: AcpAgent,
+  agent?: AcpAgent,
   stop?: () => void,
 ) {
-  const progress: ChatTurnProgress = { chat, turn: randomUUID(), phase: "starting", listed: 0, read: 0, staged: 0 };
-  const entry: Activity = { root, spaceId, sandboxId, progress, agent, stop };
+  const progress: ChatTurnProgress = {
+    chat,
+    turn: randomUUID(),
+    phase: agent ? "starting" : "working",
+    listed: 0,
+    read: 0,
+    staged: 0,
+  };
+  const entry: Activity = { root, spaceId: view?.spaceId, sandboxId: view?.sandboxId, progress, agent, stop };
   active.add(entry);
   const stopping = () => {
     progress.phase = "stopping";
@@ -57,10 +70,22 @@ export function startAcpActivity(
   if (signal.aborted) stopping();
   else signal.addEventListener("abort", stopping, { once: true });
 
-  // Only actual host results count. The agent may replay tool notifications
-  // on load, and a retried write can return the same operation receipt.
+  const counts = {
+    listed() {
+      progress.listed++;
+    },
+    read() {
+      progress.read++;
+    },
+    staged(count: number) {
+      progress.staged = count;
+    },
+  };
+  // A sandbox retry can return the same receipt. Direct chat supplies
+  // the size of its proposal set, which can also shrink on revalidation.
   const operations = new Set<string>();
   return {
+    ...counts,
     stopping,
     working() {
       if (progress.phase === "starting") progress.phase = "working";
@@ -70,11 +95,11 @@ export function startAcpActivity(
     },
     tool(result: CommandResult) {
       if (progress.phase !== "working" && progress.phase !== "replying") return;
-      if (result.kind === "list") progress.listed++;
-      if (result.kind === "read") progress.read++;
+      if (result.kind === "list") counts.listed();
+      if (result.kind === "read") counts.read();
       if (result.kind === "staged") {
         operations.add(result.receipt.operationId);
-        progress.staged = operations.size;
+        counts.staged(operations.size);
       }
     },
     // The log still owns the thread while it saves the result. A late

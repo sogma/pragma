@@ -253,11 +253,13 @@ function press(init: KeyboardEventInit): KeyboardEvent {
 }
 
 const availableAgents = (...agents: ChatAgent[]) => new Emitter<readonly ChatAgent[]>(agents);
+const dots = () => document.querySelector("#chat-typing") as HTMLElement;
 const turnProgress = () => document.querySelector(".chat-turn-progress") as HTMLElement;
 const observerStop = () =>
   [...document.querySelectorAll<HTMLButtonElement>('#assistant-chat button[aria-label^="Stop "]:not(#chat-send)')].find(
     (button) => !button.closest("[hidden]"),
   );
+const noActivity = { listed: 0, read: 0, staged: 0 };
 const working = (chat: string, turn = "first") => ({
   chat,
   turn,
@@ -687,12 +689,15 @@ describe("a thread's agent", () => {
     type("please edit");
     press({});
     await vi.waitFor(() => expect(postAgentChat).toHaveBeenCalledOnce());
-    const progress = working(vi.mocked(postAgentChat).mock.calls[0][0].chat);
+    const progress = { ...working(vi.mocked(postAgentChat).mock.calls[0][0].chat), ...noActivity };
+    expect(dots().hidden).toBe(false);
     turns.beginPoll()([progress]);
-    expect(turnProgress().textContent).toContain(`${name} is working`);
+    expect(dots().hidden).toBe(false);
+    expect(turnProgress().hidden).toBe(true);
     expect(sendButton().getAttribute("aria-label")).toBe(`Stop ${name}`);
     expect(observerStop()).toBeUndefined();
     sendButton().click();
+    expect(dots().hidden).toBe(true);
     expect(turnProgress().hidden).toBe(true);
     await vi.waitFor(() => expect(input().disabled).toBe(false));
     expect(vi.mocked(postAgentChat).mock.calls[0][1].aborted).toBe(true);
@@ -701,6 +706,7 @@ describe("a thread's agent", () => {
     expect(sendButton().getAttribute("aria-label")).toBe("Send");
     turns.beginPoll()([{ ...progress, phase: "stopping" }]);
     expect(turnProgress().hidden).toBe(true);
+    expect(dots().hidden).toBe(true);
     expect(modelButton().disabled).toBe(false);
     expect(postChat).not.toHaveBeenCalled();
   });
@@ -819,11 +825,13 @@ describe("reopening an agent thread", () => {
     setup("viewing", { chatAgents: availableAgents("claude-code"), turns });
     await chat.open(thread);
     turns.beginPoll()([working(thread.id)]);
-    expect(turnProgress().textContent).toContain("Claude Code is working");
+    expect(dots().hidden).toBe(false);
+    expect(turnProgress().textContent).toBe("1 listing · 2 reads · 1 staged change");
     expect(fetchChat).toHaveBeenCalledOnce();
     turns.beginPoll()([]);
     await vi.waitFor(() => expect(transcript()).toEqual([question.text]));
     expect(fetchChat).toHaveBeenCalledTimes(2);
+    expect(dots().hidden).toBe(true);
     expect(turnProgress().textContent).toBe("This thread is busy in another window.");
     turns.beginPoll()([]);
     await vi.waitFor(() => expect(transcript()).toEqual([question.text, "Here it is."]));
@@ -888,7 +896,7 @@ describe("stopping an observed turn", () => {
     vi.mocked(fetchChat).mockResolvedValueOnce({ chat: thread, entries: [question], agentBusy: true });
     setup("viewing", { chatAgents, turns });
     await chat.open(thread);
-    const progress = working(thread.id);
+    const progress = { ...working(thread.id), ...noActivity };
     turns.beginPoll()([progress]);
     return { turns, chatAgents, thread, question, progress };
   }
@@ -900,15 +908,20 @@ describe("stopping an observed turn", () => {
     const { turns, thread, question, progress } = await observe(agent);
     const pending = Promise.withResolvers<void>();
     vi.mocked(postChatStop).mockReturnValueOnce(pending.promise);
+    expect(dots().hidden).toBe(false);
+    expect(turnProgress().hidden).toBe(true);
     type("My draft");
     expect(sendButton().getAttribute("aria-label")).toBe("Send");
     expect(sendButton().disabled).toBe(true);
     expect(observerStop()?.type).toBe("button");
     expect(observerStop()?.getAttribute("aria-label")).toBe(`Stop ${label}`);
     observerStop()?.click();
+    expect(dots().hidden).toBe(true);
+    expect(turnProgress().textContent).toContain(`Stopping ${label}`);
     expect(postChatStop).toHaveBeenCalledWith({ chat: thread.id, turn: progress.turn });
     turns.beginPoll()([progress]);
     expect(observerStop()?.disabled).toBe(true);
+    expect(dots().hidden).toBe(true);
     observerStop()?.click();
     pending.resolve();
     await pending.promise;
@@ -986,7 +999,8 @@ describe("stopping an observed turn", () => {
     await stop.promise.catch(() => {});
     expect(observerStop()).toBeUndefined();
     turns.beginPoll()([progress]);
-    expect(turnProgress().textContent).toContain("Could not stop");
+    expect(turnProgress().textContent).toBe("Could not stop the turn. Try again.");
+    expect(dots().hidden).toBe(false);
     expect(observerStop()?.disabled).toBe(false);
   });
 });
@@ -1022,7 +1036,7 @@ describe("Claude Code turn progress", () => {
     expect(postAgentChat).toHaveBeenCalledOnce();
   });
 
-  it("shows the host's counts for the local request, then ignores a late poll without reloading its own answer", async () => {
+  it("keeps juggling through local progress, shows only activity counts and ignores a late poll", async () => {
     const turns = createChatTurns();
     const deps = setup("suggesting", { chatAgents: availableAgents("claude-code"), turns });
     pickModel(deps);
@@ -1036,18 +1050,25 @@ describe("Claude Code turn progress", () => {
     turns.suspend();
     turns.beginPoll()([working("another")]);
     expect(turnProgress().hidden).toBe(true);
-    turns.beginPoll()([{ ...current, phase: "starting", listed: 0, read: 0, staged: 0 }]);
-    expect(turnProgress().textContent).toBe("Starting Claude Code");
+    turns.beginPoll()([{ ...current, phase: "starting", ...noActivity }]);
+    expect(dots().hidden).toBe(false);
+    expect(turnProgress().hidden).toBe(true);
+    turns.beginPoll()([{ ...current, listed: 0, staged: 0 }]);
+    expect(turnProgress().textContent).toBe("2 reads");
     turns.beginPoll()([current]);
-    expect(turnProgress().textContent).toBe("Claude Code is working · 1 listing · 2 reads · 1 staged change");
+    expect(dots().hidden).toBe(false);
+    expect(turnProgress().hidden).toBe(false);
+    expect(turnProgress().textContent).toBe("1 listing · 2 reads · 1 staged change");
     turns.beginPoll()([{ ...current, phase: "replying" }]);
-    expect(turnProgress().textContent).toContain("Claude Code is replying");
+    expect(dots().hidden).toBe(false);
+    expect(turnProgress().textContent).toBe("1 listing · 2 reads · 1 staged change");
     expect(sendButton().getAttribute("aria-label")).toBe("Stop Claude Code");
     const late = turns.beginPoll();
     reply.resolve({ reply: "Finished." });
     await vi.waitFor(() => expect(input().disabled).toBe(false));
     late([current]);
     expect(turnProgress().hidden).toBe(true);
+    expect(dots().hidden).toBe(true);
     expect(transcript()).toEqual(["look around", "Finished."]);
     expect(fetchChat).not.toHaveBeenCalled();
   });
@@ -1183,6 +1204,7 @@ describe("Claude Code turn progress", () => {
     expect(input().value).toBe("my follow-up");
     turns.beginPoll()([{ ...working(thread.id), phase: "stopping" }]);
     expect(turnProgress().textContent).toContain("Stopping Claude Code");
+    expect(dots().hidden).toBe(true);
     const final = Promise.withResolvers<ChatLogResponse>();
     vi.mocked(fetchChat).mockReturnValueOnce(final.promise);
     turns.beginPoll()([]);
@@ -1232,9 +1254,11 @@ describe("Claude Code turn progress", () => {
     vi.mocked(fetchChat).mockResolvedValueOnce({ chat: owner, entries: [] });
     await chat.open(owner);
     turns.beginPoll()([working(owner.id)]);
+    expect(dots().hidden).toBe(false);
     chat.start();
     type("different draft");
     expect(turnProgress().hidden).toBe(true);
+    expect(dots().hidden).toBe(true);
     expect(sendButton().disabled).toBe(false);
     const late = Promise.withResolvers<ChatLogResponse>();
     vi.mocked(fetchChat).mockReturnValueOnce(late.promise);
@@ -2560,14 +2584,14 @@ describe("a chat per scope", () => {
     expect(chatSent(1)).not.toBe(chatSent(0));
   });
 
-  it("shows the typing dots while a reply is on its way, over the chat it will land in only", async () => {
+  it("keeps built-in activity beside the dots only in the thread awaiting the reply", async () => {
     const other = kept("b", "About b", "projects/b");
     vi.mocked(fetchChats).mockImplementation(async () => [other, ...sentChats()]);
     vi.mocked(fetchChat).mockResolvedValue({ chat: other, entries: [{ kind: "asked", text: "b?" }] });
-    const deps = setup();
+    const turns = createChatTurns();
+    const deps = setup("suggesting", { turns });
     let reply: (response: ChatResponse) => void = () => {};
     vi.mocked(postChat).mockImplementationOnce(() => new Promise((resolve) => (reply = resolve)));
-    const dots = () => document.querySelector("#chat-typing") as HTMLElement;
 
     look("projects/a", "projects/a");
     expect(dots().hidden).toBe(true);
@@ -2575,16 +2599,31 @@ describe("a chat per scope", () => {
     press({});
     expect(dots().hidden).toBe(false);
     expect(transcript()).toEqual(["about a"]);
+    await vi.waitFor(() => expect(postChat).toHaveBeenCalledOnce());
+    const progress = working(chatSent(0));
+    turns.beginPoll()([{ ...progress, ...noActivity }]);
+    expect(turnProgress().hidden).toBe(true);
+    turns.beginPoll()([progress]);
+    expect(dots().nextElementSibling).toBe(turnProgress());
+    expect(turnProgress().hidden).toBe(false);
+    expect(turnProgress().textContent).toBe("1 listing · 2 reads · 1 staged change");
+    expect(observerStop()).toBeUndefined();
+    expect(sendButton().getAttribute("aria-label")).toBe("Send");
 
     await chatsList(deps, "About b");
     await vi.waitFor(() => expect(transcript()).toEqual(["b?"]));
     expect(dots().hidden).toBe(true);
+    expect(turnProgress().hidden).toBe(true);
     await chatsList(deps, "about a");
     expect(dots().hidden).toBe(false);
+    expect(turnProgress().hidden).toBe(false);
 
-    await vi.waitFor(() => expect(postChat).toHaveBeenCalledTimes(1));
+    const late = turns.beginPoll();
     reply({ reply: "Noted." });
     await vi.waitFor(() => expect(input().disabled).toBe(false));
+    late([progress]);
+    expect(turns.busy(progress.chat)).toBe(false);
+    expect(turnProgress().hidden).toBe(true);
     expect(dots().hidden).toBe(true);
     expect(transcript()).toEqual(["about a", "Noted."]);
   });
@@ -3264,7 +3303,7 @@ describe("an image card", () => {
     expect(pending?.querySelectorAll(".typing-juggle.making-image span")).toHaveLength(3);
     expect(pending?.style.getPropertyValue("--chat-image-ratio")).toBe(String(16 / 9));
     expect(cardButton("Generating…")?.disabled).toBe(true);
-    expect((document.querySelector("#chat-typing") as HTMLElement).hidden).toBe(true);
+    expect(dots().hidden).toBe(true);
 
     land(made("a fox at dusk 1.png"));
     await vi.waitFor(() => expect(tiles()).toHaveLength(1));

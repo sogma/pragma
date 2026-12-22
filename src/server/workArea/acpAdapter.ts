@@ -13,8 +13,8 @@ import {
 } from "@agentclientprotocol/sdk";
 import type { ChatRequestBody } from "../../protocol/api.ts";
 import { pragmaVersion } from "../version.ts";
-import type { AcpActivity } from "./acpProgress.ts";
 import type { AgentAdapter, AgentOutcome, AgentRequest } from "./agentHost.ts";
+import type { ChatActivity } from "./chatProgress.ts";
 import { createCodexPermissions } from "./codexPermissions.ts";
 import { openPrivateMcp } from "./privateMcp.ts";
 
@@ -36,7 +36,7 @@ export interface AcpLaunch {
     id: string;
     matches(signal: AbortSignal): Promise<boolean>;
   };
-  activity?: Pick<AcpActivity, "working" | "stopping" | "tool">;
+  activity?: Pick<ChatActivity, "working" | "stopping" | "tool">;
   editorContext?(): Promise<string | undefined>;
   prompting?(active: boolean): void;
 }

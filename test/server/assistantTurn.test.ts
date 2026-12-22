@@ -58,7 +58,8 @@ async function fixture(files: Record<string, string> = {}) {
   const set = backend.begin(thread);
   const controller = new AbortController();
   const grants: { current?: AgentGrants } = { current: { read: [""], edit: ["Notes"] } };
-  const sandbox = createAssistantTurn(backend, thread, controller.signal, () => grants.current);
+  const activity = { tool: vi.fn() };
+  const sandbox = createAssistantTurn(backend, thread, controller.signal, () => grants.current, activity);
   const connect = vi.fn(async () => ({ tools: {}, close: async () => undefined }));
   const counted = vi.fn();
   async function run(
@@ -103,10 +104,32 @@ async function fixture(files: Record<string, string> = {}) {
       () => undefined,
     );
   }
-  return { run, stage, options, spaceRoot, backend, set, grants, controller, connect, counted };
+  return { run, stage, options, spaceRoot, backend, set, grants, controller, connect, counted, activity };
 }
 
 describe("the built-in assistant on a host-selected sandbox", () => {
+  it("reports each host result before the next model step", async () => {
+    const { run, activity } = await fixture();
+    await run([
+      { name: "list_space_files", input: { path: "Notes" } },
+      read("Notes/Missing.md"),
+      read(plan),
+      edit(plan, "revised"),
+      {
+        ...spec("flows"),
+        before() {
+          expect(activity.tool.mock.calls.map(([result]) => result)).toMatchObject([
+            { kind: "list", paths: [plan] },
+            { kind: "refused" },
+            { kind: "read", path: plan },
+            { kind: "staged", receipt: { operationId: expect.any(String) } },
+          ]);
+        },
+      },
+    ]);
+    expect(activity.tool).toHaveBeenCalledTimes(4);
+  });
+
   it.each(["suggesting", "editing"] as const)(
     "stages and rereads changes in %s without returning legacy cards",
     async (mode) => {

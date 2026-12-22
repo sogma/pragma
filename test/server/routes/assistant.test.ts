@@ -2,11 +2,17 @@ import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { ChatLogResponse, ChatResponse, ChatReviewResponse } from "../../../src/protocol/api.ts";
+import type {
+  ChatLogResponse,
+  ChatResponse,
+  ChatReviewResponse,
+  ChatTurnProgress,
+  SpaceChangesResponse,
+} from "../../../src/protocol/api.ts";
 import { serializeFlowFile } from "../../../src/protocol/flowHtml.ts";
 import { suggestNextPrompt } from "../../../src/server/chatSuggestion.ts";
 import { type ImageProcessor, installImageProcessor } from "../../../src/server/imageProcessor.ts";
-import { createSpaceApiRoutes } from "../../../src/server/routes.ts";
+import { createSpaceApiRoutes, type SpaceApp } from "../../../src/server/routes.ts";
 import { createSharpImageProcessor } from "../../../src/server/sharpImageProcessor.ts";
 import { isolateConfig, tempDir, tempSpace } from "../../support/isolation.ts";
 import { giveSpaceLibraries } from "../../support/libraries.ts";
@@ -128,6 +134,76 @@ it.each([false, true])("proposes a video for each selected Table row with editor
   expect(kept.status).toBe(204);
   expect(readFileSync(file, "utf8")).toBe(newContent);
   expect((await remounted.request(`/api/file?path=${name}`)).status).toBe(200);
+});
+
+describe("built-in chat activity in space changes", () => {
+  const mount = (root: string, editorSandbox: boolean) =>
+    createSpaceApiRoutes(root, undefined, { ownMachine: true, editorSandbox, changes: { version: () => "stable" } });
+  const ask = (app: SpaceApp, chat: string) =>
+    app.request("/api/chat", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ chat, scope: "", message: "Revise the draft", model: "mock/model", mode: "suggesting" }),
+    });
+  async function turns(app: SpaceApp) {
+    const response = await app.request("/api/space/changes");
+    expect(response.status).toBe(200);
+    return ((await response.json()) as SpaceChangesResponse).turns ?? [];
+  }
+
+  it.each([false, true])(
+    "reports live counts only in the turn's space and view with editor sandbox %s",
+    async (sandbox) => {
+      const app = mount(spaceRoot, sandbox);
+      const otherSpace = mount(tempSpace(), sandbox);
+      const otherView = mount(spaceRoot, !sandbox);
+      const chat = newChat();
+      const name = "Draft.md";
+      writeFileSync(path.join(spaceRoot, name), "Original.");
+      const seen: ChatTurnProgress[][] = [];
+      const elsewhere: ChatTurnProgress[] = [];
+      const poll = async () => {
+        seen.push(await turns(app));
+        elsewhere.push(...(await turns(otherSpace)), ...(await turns(otherView)));
+      };
+      const read = { name: "read_space_file", input: { path: name }, before: poll };
+      resolvedTo.model = scriptedAssistant([
+        { name: "list_space_files", input: sandbox ? { path: "" } : {}, before: poll },
+        read,
+        { name: "propose_edit_file", input: { path: name, newContent: "Revised." }, before: poll },
+        read,
+      ]);
+      expect((await ask(app, chat)).status).toBe(200);
+      const turn = seen[0]?.[0]?.turn;
+      expect(turn).toEqual(expect.any(String));
+      const initial = { chat, turn, phase: "working", listed: 0, read: 0, staged: 0 };
+      expect(seen).toEqual([
+        [initial],
+        [{ ...initial, listed: 1 }],
+        [{ ...initial, listed: 1, read: 1 }],
+        [{ ...initial, listed: 1, read: 1, staged: 1 }],
+      ]);
+      expect(elsewhere).toEqual([]);
+      expect(await turns(app)).toEqual([]);
+    },
+  );
+
+  it.each([false, true])("clears a failed turn with editor sandbox %s", async (sandbox) => {
+    const app = mount(spaceRoot, sandbox);
+    const chat = newChat();
+    let active: ChatTurnProgress[] = [];
+    const model = answering("Unused");
+    vi.spyOn(model, "doStream").mockImplementation(async () => {
+      active = await turns(app);
+      throw new Error("provider failure");
+    });
+    resolvedTo.model = model;
+    const response = await ask(app, chat);
+    expect(response.status).toBe(500);
+    expect(await response.text()).toContain("provider failure");
+    expect(active).toMatchObject([{ chat, phase: "working" }]);
+    expect(await turns(app)).toEqual([]);
+  });
 });
 
 describe("next prompt suggestions", () => {

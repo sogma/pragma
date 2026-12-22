@@ -6,8 +6,8 @@ import { chatStore } from "../../src/server/chatStore.ts";
 import { registeredSpaceId } from "../../src/server/chats.ts";
 import type { ClaudeCodeHost } from "../../src/server/routes/shared.ts";
 import { createSpaceApiRoutes, type SpaceApp } from "../../src/server/routes.ts";
-import { acpTurns, startAcpActivity, stopAcpActivity } from "../../src/server/workArea/acpProgress.ts";
 import { runAcpTurn } from "../../src/server/workArea/acpTurn.ts";
+import { chatTurns, startChatActivity, stopAcpActivity } from "../../src/server/workArea/chatProgress.ts";
 import { isolateConfig, tempDir, tempSpace } from "../support/isolation.ts";
 
 const chat = "a".repeat(32);
@@ -264,22 +264,22 @@ describe("local Claude activity in space changes", () => {
   it("keeps snapshots independent across root, space, sandbox and repeated receipts", () => {
     const view = { spaceId: "space", sandboxId: "default" };
     const cancel = vi.fn();
-    const activity = startAcpActivity("root", view, chat, new AbortController().signal, "claude-code", cancel);
+    const activity = startChatActivity("root", view, chat, new AbortController().signal, "claude-code", cancel);
     try {
       const receipt = { operationId: "op", version: 1, paths: ["Draft.md"] };
-      const captured = acpTurns("root", view);
+      const captured = chatTurns("root", view, true);
       activity.working();
       for (const callId of ["one", "two"]) activity.tool({ kind: "staged", receipt, callId });
       expect(captured).toEqual([initial]);
-      expect(acpTurns("other", view)).toEqual([]);
-      expect(acpTurns("root", { ...view, spaceId: "other" })).toEqual([]);
-      expect(acpTurns("root", { ...view, sandboxId: "other" })).toEqual([]);
+      expect(chatTurns("other", view, true)).toEqual([]);
+      expect(chatTurns("root", { ...view, spaceId: "other" }, true)).toEqual([]);
+      expect(chatTurns("root", { ...view, sandboxId: "other" }, true)).toEqual([]);
       const target = { chat, turn: captured[0].turn };
       expect(stopAcpActivity("other", view, target, () => true)).toBe(false);
       expect(stopAcpActivity("root", { ...view, spaceId: "other" }, target, () => true)).toBe(false);
       expect(stopAcpActivity("root", { ...view, sandboxId: "other" }, target, () => true)).toBe(false);
       expect(cancel).not.toHaveBeenCalled();
-      expect(acpTurns("root", view)).toEqual([{ ...initial, phase: "working", staged: 1 }]);
+      expect(chatTurns("root", view, true)).toEqual([{ ...initial, phase: "working", staged: 1 }]);
     } finally {
       activity.finish();
     }

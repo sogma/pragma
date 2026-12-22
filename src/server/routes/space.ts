@@ -122,7 +122,7 @@ import { forgetSpaceStorage } from "../spaceStorage.ts";
 import { fileVersion } from "../thumbnailStore.ts";
 import { buildTree, listRootPaths, spaceListing } from "../tree.ts";
 import { userSkillsFolder } from "../userSkills.ts";
-import { acpTurns } from "../workArea/acpProgress.ts";
+import { chatTurns } from "../workArea/chatProgress.ts";
 import { withoutContentView } from "../workArea/contentView.ts";
 import { editorSelection, writeKeptEntries } from "../workArea/editorSandbox.ts";
 import { WorkAreaError } from "../workArea/spaceFS.ts";
@@ -505,8 +505,9 @@ export function mountSpaceRoutes(
       else response.claudeCode = true;
     }
     if (editorSandbox && codex?.available(spaceRoot, editorSandbox)) response.codex = true;
-    if (editorSandbox && (response.claudeCode || response.claudeSubscription || response.codex))
-      response.turns = acpTurns(spaceRoot, editorSandbox);
+    const includeAcp = !!(response.claudeCode || response.claudeSubscription || response.codex);
+    const turns = chatTurns(spaceRoot, editorSandbox, includeAcp);
+    if (includeAcp || turns.length) response.turns = turns;
     return c.json(response);
   });
 

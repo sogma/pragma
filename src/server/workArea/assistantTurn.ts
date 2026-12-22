@@ -6,6 +6,7 @@ import { isLibraryPath } from "../../protocol/rootedPath.ts";
 import { serializeTableFile } from "../../protocol/tableHtml.ts";
 import { emptyTable } from "../../protocol/types.ts";
 import { type AgentCommand, type AgentGrants, agentInputs, createAgentHost, workingPassages } from "./agentHost.ts";
+import type { ChatActivity } from "./chatProgress.ts";
 import { readEditorContext, type SandboxEditor } from "./editorContext.ts";
 import type { SandboxBackend } from "./sandboxBackend.ts";
 import { WorkAreaError, type WorkThread } from "./spaceFS.ts";
@@ -34,6 +35,7 @@ export function createAssistantTurn(
   thread: WorkThread,
   signal: AbortSignal,
   grants: () => AgentGrants | undefined,
+  activity?: Pick<ChatActivity, "tool">,
 ): AssistantTurn {
   return {
     async run({ message, mode, editor = {} }, reply) {
@@ -49,6 +51,7 @@ export function createAssistantTurn(
           let proposedImage: ChatResponse["proposedImage"];
           const call = async (command: AgentCommand) => {
             const result = await invoke(command);
+            activity?.tool(result);
             switch (result.kind) {
               case "list":
                 return JSON.stringify({ paths: result.paths, truncated: result.more });

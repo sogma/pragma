@@ -33,7 +33,7 @@ export interface StagedChanges {
   ordered(): TurnChange[];
 }
 
-export function createStagedChanges(): StagedChanges {
+export function createStagedChanges(onCount?: (count: number) => void): StagedChanges {
   const staged = new Map<string, { change: StagedChange; needs: string[] }>();
   return {
     at: (address) => staged.get(addressKey(address))?.change,
@@ -41,10 +41,11 @@ export function createStagedChanges(): StagedChanges {
       const key = addressKey(changeAddress(change));
       const replaced = staged.has(key);
       staged.set(key, { change, needs: needs.map(addressKey).filter((need) => need !== key) });
+      if (!replaced) onCount?.(staged.size);
       return replaced;
     },
     withdraw(address) {
-      staged.delete(addressKey(address));
+      if (staged.delete(addressKey(address))) onCount?.(staged.size);
     },
     ordered() {
       // A change in a folder made this turn needs it too, so declining the

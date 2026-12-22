@@ -8,6 +8,7 @@
   --chat-header-gap: 8px;
   --chat-message-gap: 10px;
   --chat-end-room: 40px;
+  --chat-end-overlap: var(--chat-end-room);
   isolation: isolate;
   flex: 1;
   min-height: var(--assistant-chat-min-height);
@@ -15,16 +16,20 @@
   flex-direction: column;
 }
 
-/* The top padding clears the header, which lies over the transcript, by the
-   gap whose scroll the header's lift waits out (chat-header.css). The bottom
-   padding is the room the fade and the typing dots lie over, and the scroll
-   padding there clears the fade, so a message brought into view shows. */
+/* Give the fade's room to the activity row while it's visible. Scrolling
+   back through a long chat must keep old messages clear of the counts. */
+#assistant-chat:has(#chat-messages-end > :not([hidden])) {
+  --chat-end-overlap: 0px;
+}
+
+/* The top padding clears the header by the gap its lift waits out
+   (chat-header.css). Scroll padding keeps a revealed message above the fade. */
 #chat-messages {
   --frost-header-height: var(--chat-header-height);
   flex: 1;
   overflow-y: auto;
-  padding: calc(var(--chat-header-height) + var(--chat-header-gap)) 8px var(--chat-end-room);
-  scroll-padding-bottom: var(--chat-end-room);
+  padding: calc(var(--chat-header-height) + var(--chat-header-gap)) 8px var(--chat-end-overlap);
+  scroll-padding-bottom: var(--chat-end-overlap);
   display: flex;
   flex-direction: column;
   gap: var(--chat-message-gap);
@@ -157,14 +162,18 @@
   margin-bottom: 0;
 }
 
-/* The fade and the typing dots lie over the transcript's end room, outside
-   the scroll, so the dots stay put however far the chat is scrolled. Their
-   anchor sits on the composer's top edge, whatever its height. */
+/* The dots start where a reply's text does, past the transcript's padding,
+   a card's border and its padding. Leave room for the counts to wrap. */
 #chat-messages-end {
   position: relative;
   z-index: 1;
   flex: none;
-  height: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: calc(-1 * var(--chat-end-overlap));
+  min-height: var(--chat-end-room);
+  padding: 4px 12px 4px calc(8px + 1px + 8px);
   pointer-events: none;
 }
 
@@ -173,8 +182,9 @@
 #chat-messages-end::before {
   content: "";
   position: absolute;
+  z-index: -1;
   inset: auto 8px 0 0;
-  height: var(--chat-end-room);
+  height: var(--chat-end-overlap);
   background: linear-gradient(
     transparent,
     color-mix(in srgb, var(--bg-panel) 16%, transparent) 25%,
@@ -184,13 +194,22 @@
   );
 }
 
-/* Across, the dots start where a reply's text does: past the transcript's
-   padding, a card's border and its padding. Up, their catch row, 10px above
-   the box's foot, rests midway in the room. */
+/* The balls rest below the centre of their arc. Align their resting row
+   with the counts even when reduced motion keeps them there. */
 #chat-typing {
-  position: absolute;
-  left: calc(8px + 1px + 8px);
-  bottom: calc(var(--chat-end-room) / 2 - 10px);
+  flex: none;
+  translate: 0 -5.5px;
+}
+
+.chat-turn-progress {
+  font-variant-numeric: tabular-nums;
+  text-wrap: balance;
+}
+
+.chat-turn-stop {
+  flex: none;
+  margin-inline-start: auto;
+  pointer-events: auto;
 }
 
 /* What the model's turn adds lands on the Find card's timing, fading in as

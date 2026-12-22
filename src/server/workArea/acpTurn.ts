@@ -3,8 +3,8 @@ import { type ChatRequestBody, isChatId } from "../../protocol/api.ts";
 import { chatStore } from "../chatStore.ts";
 import { registeredSpaceId, requireChatView, runChatTurn } from "../chats.ts";
 import { type AcpAgent, type AcpLaunch, createAcpAdapter } from "./acpAdapter.ts";
-import { type AcpActivity, startAcpActivity } from "./acpProgress.ts";
 import { createAgentHost } from "./agentHost.ts";
+import { type ChatActivity, startChatActivity } from "./chatProgress.ts";
 import { boundChat, openChatSandbox } from "./chatSandbox.ts";
 import { readEditorContext, type SandboxEditor } from "./editorContext.ts";
 import type { EditorSandbox } from "./editorSandbox.ts";
@@ -63,13 +63,13 @@ export async function runAcpTurn(
     const account = typeof prepared === "function" ? undefined : prepared.account;
     const binding = account ? accountBinding(agent, account.id, spaceId, sandboxId, chat) : agent;
     signal.throwIfAborted();
-    let activity: AcpActivity | undefined;
+    let activity: ChatActivity | undefined;
     try {
       return await runChatTurn(
         root,
         { chat, scope, message },
         async (log) => {
-          activity = startAcpActivity(root, host, chat, signal, agent, stop);
+          activity = startChatActivity(root, host, chat, signal, agent, stop);
           try {
             const active = await openChatSandbox(root, host, chat);
             signal.throwIfAborted();

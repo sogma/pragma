@@ -57,6 +57,9 @@ export interface ReaderLibrary {
 
 export interface SpaceReaderOptions {
   spaceRoot: string;
+  /** Only successful listings and reads count, including an empty folder. */
+  onList?(): void;
+  onRead?(): void;
   /** The folder the reads are bounded to, "" for the whole space. */
   scope: string;
   /** Share a generation's indexes. Other readers prepare them on first use. */
@@ -355,8 +358,11 @@ export function createSpaceReader(options: SpaceReaderOptions): SpaceReader {
       lines.push(line);
       length += line.length + 1;
     }
-    if (lines.length === 0) return `${empty} holds no files.`;
-    return spendLines(lines, "(The list stops here. List one of its folders to see the rest.)");
+    const reply = lines.length
+      ? spendLines(lines, "(The list stops here. List one of its folders to see the rest.)")
+      : `${empty} holds no files.`;
+    if (!full) options.onList?.();
+    return reply;
   }
 
   async function list(folder: string | undefined): Promise<string> {
@@ -515,6 +521,7 @@ export function createSpaceReader(options: SpaceReaderOptions): SpaceReader {
     room -= reply.length;
     read.set(key, [...(read.get(key) ?? []), { start: part.start, end: part.end }]);
     trace.files.push(named);
+    options.onRead?.();
     gathered.push({ path: shown, ...(part.title === undefined ? {} : { section: part.title }), content });
     if (over) trace.messages.push({ level: "info", text: `Cut ${named} to its first ${limit} characters.` });
     return reply;

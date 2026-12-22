@@ -79,7 +79,7 @@ import { CHAT_ROW_MENU, type ChatList, cameFrom, chatList, contextNames, scopeIc
 import { createChatReviewPanel } from "../services/chatReviewPanel.ts";
 import type { ChatReviews } from "../services/chatReviews.ts";
 import { wireChatSuggestion } from "../services/chatSuggestion.ts";
-import { describeTurn } from "../services/chatTurns.ts";
+import { turnCounts } from "../services/chatTurns.ts";
 import { askedToReadRows, readPagesRow } from "../services/chatWebPages.ts";
 import type { CommandContext, CommandRegistry } from "../services/commands.ts";
 import type { DialogService } from "../services/dialog.ts";
@@ -462,9 +462,10 @@ export function wireChat(deps: ChatDeps): Chat {
   let showing = threadOf("");
   // The transcript's glide to its end while one runs.
   let glide: { clock: Animation; to: number; frame: number } | undefined;
-  // The chat whose reply is on its way, and its dots' juggle. The dots lie
-  // outside every transcript, so they show only while that chat does.
-  let waiting: { thread: Thread; stop: () => void; controller?: AbortController; draft?: string } | undefined;
+  let waiting: { thread: Thread; controller?: AbortController; draft?: string } | undefined;
+  // The dots belong to the visible thread, which may be running in another
+  // window. Keep one animation across polls and changes of phase.
+  let stopJuggle: (() => void) | undefined;
   messages.replaceChildren(showing.transcript, recent);
   knownChats.setShowing(showing.chat);
   if (deps.reviews) {
@@ -493,12 +494,11 @@ export function wireChat(deps: ChatDeps): Chat {
       }),
     );
   }
-  const status = el("div", "chat-turn-status");
+  const status = must<HTMLElement>("#chat-messages-end");
   const progress = el("div", "caption chat-turn-progress");
   progress.setAttribute("role", "status");
   status.append(progress);
-  status.hidden = progress.hidden = true;
-  form.before(status);
+  progress.hidden = true;
   const scopeNotice = el("div", "chat-scope-notice");
   const scopeText = el("span", "caption", "This thread can’t access the active tab.");
   scopeText.setAttribute("role", "status");
@@ -535,7 +535,6 @@ export function wireChat(deps: ChatDeps): Chat {
     deps.contextMenu.close();
     if (waiting?.draft) input.value = waiting.draft;
     waiting?.controller?.abort();
-    waiting?.stop();
     waiting = undefined;
     input.disabled = false;
     attachments.clear();
@@ -960,18 +959,17 @@ export function wireChat(deps: ChatDeps): Chat {
     return showing.agent && deps.turns?.busy(showing.chat);
   }
 
-  function syncObserverStop(target: ChatTurnProgress | undefined) {
+  function syncObserverStop(target: ChatTurnProgress | undefined, stopping: boolean) {
     if (observerStop && observerStop.turn !== target?.turn) {
       observerStop.button.remove();
       observerStop = undefined;
     }
     if (!target) return;
     const { chat, turn } = target;
-    const stopping = target.phase === "stopping" || stops.get(turn) === "pending";
     if (!observerStop) {
       // Bind the click to the rendered turn. A poll can replace it
       // between a pointer press and the click reaching the panel.
-      const button = el("button", "btn", "Stop");
+      const button = el("button", "btn chat-turn-stop", "Stop");
       button.type = "button";
       button.setAttribute("aria-label", `Stop ${agentName(showing.agent)}`);
       button.addEventListener("click", async () => {
@@ -994,21 +992,29 @@ export function wireChat(deps: ChatDeps): Chat {
   }
 
   function syncTyping(): void {
-    const stopped = waiting?.thread === showing && waiting.controller?.signal.aborted;
-    const busy = !stopped && threadBusy();
-    const turn = busy && deps.turns?.get(showing.chat);
-    const observed = turn && waiting?.thread !== showing && offeredAgents(showing) ? turn : undefined;
-    syncObserverStop(observed);
+    const local = waiting?.thread === showing ? waiting : undefined;
+    const stopped = local?.controller?.signal.aborted;
+    // Only ACP threads can follow a turn started in another window.
+    const turn = !stopped && (local || showing.agent) ? deps.turns?.get(showing.chat) : undefined;
+    const observed = turn && !local && offeredAgents(showing) ? turn : undefined;
     const stop = observed && stops.get(observed.turn);
-    let text = turn
-      ? describeTurn(stop === "pending" ? { ...turn, phase: "stopping" } : turn, agentName(showing.agent))
-      : busy
-        ? "This thread is busy in another window."
-        : "";
-    if (stop === "failed" && observed?.phase !== "stopping") text += " · Could not stop the turn. Try again.";
+    const stopping = stop === "pending" || turn?.phase === "stopping";
+    syncObserverStop(observed, stopping);
+    const text = [
+      stopping && `Stopping ${agentName(showing.agent)}`,
+      turn && turnCounts(turn),
+      stop === "failed" && !stopping && "Could not stop the turn. Try again.",
+      !turn && !local && threadBusy() && "This thread is busy in another window.",
+    ]
+      .filter(Boolean)
+      .join(" · ");
     if (progress.textContent !== text) progress.textContent = text;
-    status.hidden = progress.hidden = !busy;
-    typing.hidden = waiting?.thread !== showing || !!busy || !!stopped;
+    progress.hidden = !text;
+    typing.hidden = (!local && !turn) || !!stopped || stopping;
+    if (typing.hidden) {
+      stopJuggle?.();
+      stopJuggle = undefined;
+    } else stopJuggle ??= startJuggle(typing);
     syncSendButton();
   }
 
@@ -1400,14 +1406,13 @@ export function wireChat(deps: ChatDeps): Chat {
   function startWaiting(thread: Thread, draft: string, controller?: AbortController): void {
     thread.catchingUp?.retry?.remove();
     thread.catchingUp = undefined;
-    waiting = { thread, stop: startJuggle(typing), controller, draft };
+    waiting = { thread, controller, draft };
     knownChats.setWorking({ chat: thread.chat, scope: thread.scope });
     syncTyping();
   }
 
   function stopWaiting({ busyElsewhere = false } = {}): void {
-    if (waiting?.controller && waiting.draft === undefined && !busyElsewhere) deps.turns?.finish(waiting.thread.chat);
-    waiting?.stop();
+    if (waiting && waiting.draft === undefined && !busyElsewhere) deps.turns?.finish(waiting.thread.chat);
     waiting = undefined;
     knownChats.setWorking(undefined);
     syncTyping();

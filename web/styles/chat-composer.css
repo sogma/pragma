@@ -195,7 +195,6 @@
   cursor: default;
 }
 
-.chat-turn-status,
 .chat-scope-notice {
   flex: none;
   display: flex;
@@ -207,11 +206,6 @@
 
 .chat-scope-notice .btn {
   flex: none;
-}
-
-.chat-turn-progress {
-  font-variant-numeric: tabular-nums;
-  text-wrap: balance;
 }
 
 .chat-agent-settings {

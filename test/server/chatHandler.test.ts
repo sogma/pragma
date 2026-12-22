@@ -138,6 +138,7 @@ const largePng = (width: number, height: number) => {
 describe("runChatOn", () => {
   let spaceRoot: string;
   let notePath: string;
+  const trackActivity = () => ({ listed: vi.fn(), read: vi.fn(), staged: vi.fn() });
 
   beforeEach(async () => {
     spaceRoot = tempDir("pragma-chat-test-");
@@ -2406,6 +2407,42 @@ describe("runChatOn", () => {
     const create = (parentPath: string, name: string, type = "file", content?: string) =>
       call("propose_create_document", { parentPath, name, type, ...(content !== undefined && { content }) });
 
+    it("reports successful tool calls before the reply, excluding attachments and replacement proposals", async () => {
+      await mkdir(path.join(spaceRoot, "empty"));
+      await writeFile(notePath, "# Scene\n\n## Draft\nA room.\n");
+      const activity = trackActivity();
+      const model = scripted([
+        call("list_space_files", { folder: "missing" }),
+        call("list_space_files", { folder: "empty" }),
+        call("list_space_files", {}),
+        call("read_space_file", { path: "secret.md" }),
+        call("read_space_file", { path: "note.md", section: "missing" }),
+        call("read_space_file", { path: "note.md", section: "Draft" }),
+        call("read_space_file", { path: "note.md" }),
+        call("read_current_document", { startLine: 100 }),
+        call("read_current_document", { startLine: 1, endLine: 1 }),
+        call("read_current_document", {}),
+        call("edit_current_document", { newContent: "# Revised" }),
+        create("", "note.md"),
+        create("", "jon.md"),
+        create("", "Jon.md"),
+        {
+          text: "Done.",
+          before: async () => {
+            expect(activity.listed).toHaveBeenCalledTimes(2);
+            expect(activity.read).toHaveBeenCalledTimes(4);
+            expect(activity.staged.mock.calls).toEqual([[1], [2]]);
+          },
+        },
+      ]);
+
+      const result = await runChatOn(model, spaceRoot, { view: "document", filePath: notePath }, [], "revise", {
+        activity,
+        attached: [{ path: "note.md" }, { path: "empty", folder: true }],
+      });
+      expect(result.reply).toBe("Done.");
+    });
+
     it("hands back every change, a file's new folders made with it", async () => {
       await writeFile(path.join(spaceRoot, "outline.md"), "# Outline\n", "utf8");
       const model = scripted([
@@ -2573,8 +2610,10 @@ describe("runChatOn", () => {
           { text: "ok" },
         ]);
 
-        const result = await runChatOn(model, spaceRoot, { view: "none" }, [], "make the dials");
+        const activity = trackActivity();
+        const result = await runChatOn(model, spaceRoot, { view: "none" }, [], "make the dials", { activity });
 
+        expect(activity.staged.mock.calls).toEqual([[1], [2], [1]]);
         expect(toolOutput(model, 2)).not.toContain("withdrawn");
         expect(named(result)).toEqual(["dials.applet.html"]);
         expect(toolOutput(model, 3)).toContain(
@@ -3252,12 +3291,20 @@ describe("runChatOn", () => {
 
     it("named with /name are read into the turn before it starts, once each", async () => {
       trust(true);
-      const model = scripted([{ toolCall: { name: "read_skill", input: { skill: "review" } } }, { text: "Done." }]);
-      const result = await runChatOn(model, spaceRoot, folder(), [], "/review this, then /review again and /outline");
+      const activity = trackActivity();
+      const model = scripted([
+        { toolCall: { name: "read_skill", input: { skill: "review" } } },
+        { toolCall: { name: "read_skill", input: { skill: "review", file: "none.md" } } },
+        { toolCall: { name: "read_space_file", input: { path: ".agents/skills/review/SKILL.md" } } },
+        { text: "Done." },
+      ]);
+      const message = "/review this, then /review again and /outline";
+      const result = await runChatOn(model, spaceRoot, folder(), [], message, { activity });
       const instructions = String(model.doStreamCalls[0].prompt[0].content);
       expect(instructions).toContain("## Skills the user named\n\n");
       expect(instructions).toContain("The skill `review`:\n\n---\nname: review");
       expect(instructions.match(/Quokka steps\./g)).toHaveLength(1);
+      expect(activity.read).toHaveBeenCalledTimes(2);
       expect(result.usedSkills).toEqual(["review"]);
     });
 

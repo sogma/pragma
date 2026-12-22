@@ -89,8 +89,8 @@ import { type CallFacts, recordCall, spaceIdOf } from "../generationLog.ts";
 import { readLibraries } from "../libraries.ts";
 import { distillerOn } from "../readWebpage.ts";
 import { PathAccessError, resolveRootedPath, resolveWithinSpace } from "../rootedFiles.ts";
-import { stopAcpActivity } from "../workArea/acpProgress.ts";
 import { createAssistantTurn } from "../workArea/assistantTurn.ts";
+import { type ChatActivity, startChatActivity, stopAcpActivity } from "../workArea/chatProgress.ts";
 import { openChatSandbox, stageChatImage } from "../workArea/chatSandbox.ts";
 import { AgentTurnBusyError } from "../workArea/sandboxStore.ts";
 import { address } from "../workArea/spaceSnapshot.ts";
@@ -440,16 +440,19 @@ export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
         links ??= linksFrom(spaceRoot);
         return links(rootedPath);
       };
+      let activity: ChatActivity | undefined;
       const result = await runChatTurn(
         spaceRoot,
         { ...body, attached },
         async ({ history, images, addedPictures, fileText, pages, scope, allowed }) => {
           const managed = editorSandbox ? await openChatSandbox(spaceRoot, editorSandbox, body.chat) : undefined;
+          activity = startChatActivity(spaceRoot, editorSandbox, body.chat, c.req.raw.signal);
           let counts: TurnCounts | undefined;
           const turn = runChat(spaceRoot, context, history, body.message, model, {
             ...(managed && {
-              sandbox: createAssistantTurn(managed.backend, managed.thread, c.req.raw.signal, managed.grants),
+              sandbox: createAssistantTurn(managed.backend, managed.thread, c.req.raw.signal, managed.grants, activity),
             }),
+            activity,
             effort,
             mode: body.mode,
             scope,
@@ -473,7 +476,7 @@ export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
             : loggedTurn(spaceRoot, turn, () => counts, { chat: body.chat, scope, model, effort });
         },
         { title: titleWith(model), linkTo, suggestionModel: model, sandboxId },
-      );
+      ).finally(() => activity?.finish());
       return c.json<ChatResponse>(result);
     } catch (error) {
       const setup = setupRefusal(c, error);
