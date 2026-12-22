@@ -950,7 +950,7 @@ const NOTE_OUTPUTS: FlowPort[] = [
 ];
 
 /** Reads a markdown note — outputs in docs/flow-nodes.md's "loadNote"
- * section. Scoped to `.md` although `/api/sandbox/read` returns any file's
+ * section. Scoped to `.md` although `/api/flow/read` returns any file's
  * raw text, since an applet's source is rarely what a prompt wants. The drop
  * target rejects anything else, and the executor re-checks at Run time in
  * case the path changed since. */

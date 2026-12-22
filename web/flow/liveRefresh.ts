@@ -20,7 +20,7 @@ import type { FlowCapabilityDeclaration, FlowGraph } from "../../src/protocol/ty
 import type { FlowFileResponse } from "../core/apiClient.ts";
 import type { FileWork, Work } from "../services/fileWork.ts";
 import { createFlowContext } from "./browserEnvironment.ts";
-import { brokerCapability } from "./flowPermissions.ts";
+import { promptCapability } from "./flowPermissions.ts";
 import type { NodeCards } from "./nodeCard.ts";
 import type { FlowRunMemory } from "./runMemory.ts";
 
@@ -213,7 +213,7 @@ export function createLiveRefresh(deps: LiveRefreshDeps): LiveRefresh {
   function contextOf(flow: OpenFlow, memory: FlowRunMemory, signal: AbortSignal) {
     const flowPath = flow.file.path;
     const granted = (capability: FlowCapabilityDeclaration): boolean =>
-      holdsGrant(flow.grantedCapabilities, brokerCapability(capability, flowPath).key);
+      holdsGrant(flow.grantedCapabilities, promptCapability(capability, flowPath).key);
     const ensureCapability = async (capability: FlowCapabilityDeclaration): Promise<boolean> => {
       if (granted(capability)) return true;
       throw new Error(NEEDS_PERMISSION);

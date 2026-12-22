@@ -14,7 +14,7 @@ import { fakeFileWork } from "../support/fakeFileWork.ts";
 
 vi.mock("../../../web/core/apiClient.ts", async (original) => ({
   ...(await original<object>()),
-  sandboxDependencies: vi.fn(async () => []),
+  requestFlowDependencies: vi.fn(async () => []),
 }));
 
 polyfillRangeRects();
@@ -161,7 +161,7 @@ describe("createToolkitRunner", () => {
     expect(pendingChanges(view.state)).toEqual([]);
   });
 
-  // Each run asks through a broker of its own, so a second click neither
+  // Each run asks through permissions of its own, so a second click neither
   // stops the first run nor answers its prompts.
   it("runs a second click beside the first, and stops only the run told to", async () => {
     const { runner, deps, invocation } = setup();

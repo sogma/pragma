@@ -3,12 +3,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { FlowGraph } from "../../../src/protocol/types.ts";
 import { fetchCanvasLayers } from "../../../web/core/apiClient.ts";
 import {
-  brokerCapability,
-  flowBrokerCapabilities,
   flowCapabilityAsks,
+  flowPromptCapabilities,
+  promptCapability,
   withCanvasLayers,
 } from "../../../web/flow/flowPermissions.ts";
-import { type CapabilityBroker, capabilityPrompt } from "../../../web/services/capabilityBroker.ts";
+import { capabilityPrompt, type Permissions } from "../../../web/services/permissions.ts";
 
 vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../web/core/apiClient.ts")>()),
@@ -26,11 +26,11 @@ function asked(capability: Parameters<typeof capabilityPrompt>[1]) {
 
 // What a user is asked, and what Permissions lists: a path a wire chose is
 // asked for by the one file it names, and says it came from a wire.
-describe("a Flow's capabilities in the broker's terms", () => {
+describe("a Flow's capabilities as its permissions show them", () => {
   const FLOW = "tools/lyrics.flow.html";
 
   it("asks for a wired path by its file, naming where the path came from", () => {
-    const wired = brokerCapability({ type: "writeDocument", path: "space:projects/out/scene.md", wired: true }, FLOW);
+    const wired = promptCapability({ type: "writeDocument", path: "space:projects/out/scene.md", wired: true }, FLOW);
     expect(wired).toEqual({
       key: "writeDocument:space:projects/out/scene.md",
       type: "writeDocument",
@@ -44,28 +44,28 @@ describe("a Flow's capabilities in the broker's terms", () => {
   });
 
   it("asks for a dragged path by its address, its root left out of the prompt", () => {
-    const dragged = brokerCapability({ type: "readFile", path: "space:tags.table.html" }, FLOW);
+    const dragged = promptCapability({ type: "readFile", path: "space:tags.table.html" }, FLOW);
     expect(dragged).toEqual({
       key: "readFile:space:tags.table.html",
       type: "readFile",
       path: "space:tags.table.html",
     });
     expect(asked(dragged).path).toBe("tags.table.html");
-    expect(asked(brokerCapability({ type: "readFile", path: "lib:footage/a.png" }, FLOW))).toEqual({
+    expect(asked(promptCapability({ type: "readFile", path: "lib:footage/a.png" }, FLOW))).toEqual({
       text: "Grant Lyrics permission to read from a library:\nfootage/a.png",
       path: "lib:footage/a.png",
     });
   });
 
   it("asks for a path its node writes from the Flow's folder by the file it names", () => {
-    const relative = brokerCapability({ type: "readFile", path: "../notes/my%20log.md" }, FLOW);
+    const relative = promptCapability({ type: "readFile", path: "../notes/my%20log.md" }, FLOW);
     expect(relative).toEqual({
       key: "readFile:space:notes/my log.md",
       type: "readFile",
       path: "space:notes/my log.md",
     });
     expect(asked(relative).path).toBe("notes/my log.md");
-    expect(() => brokerCapability({ type: "readFile", path: "../../x.md" }, FLOW)).toThrow("climbs above its root");
+    expect(() => promptCapability({ type: "readFile", path: "../../x.md" }, FLOW)).toThrow("climbs above its root");
   });
 
   it("keeps each reference picture's literal grant key for revocation while the node is active", () => {
@@ -74,16 +74,16 @@ describe("a Flow's capabilities in the broker's terms", () => {
       edges: [],
     };
     const granted = new Set(["readFile:space:world/face #1.png", "readFile:space:private.md"]);
-    expect(flowBrokerCapabilities(graph, granted, FLOW)).toEqual([
+    expect(flowPromptCapabilities(graph, granted, FLOW)).toEqual([
       { key: "readDocuments:space:world", type: "readDocuments", path: "space:world" },
       { key: "readFile:space:world/face #1.png", type: "readFile", path: "space:world/face #1.png" },
     ]);
     graph.nodes[0].config = {};
-    expect(flowBrokerCapabilities(graph, granted, FLOW).map(({ key }) => key)).toEqual([
+    expect(flowPromptCapabilities(graph, granted, FLOW).map(({ key }) => key)).toEqual([
       "readFile:space:world/face #1.png",
     ]);
     graph.nodes[0].mode = "disabled";
-    expect(flowBrokerCapabilities(graph, granted, FLOW)).toEqual([]);
+    expect(flowPromptCapabilities(graph, granted, FLOW)).toEqual([]);
   });
 
   it("lists the granted wired paths after what the graph derives", () => {
@@ -96,7 +96,7 @@ describe("a Flow's capabilities in the broker's terms", () => {
       edges: [{ id: "e1", source: "where", sourcePort: "text", target: "load", targetPort: "path" }],
     };
     const granted = new Set(["generateText", "readFile:space:tools/a.md", "writeDocument:space:tools/a.md"]);
-    expect(flowBrokerCapabilities(graph, granted, FLOW)).toEqual([
+    expect(flowPromptCapabilities(graph, granted, FLOW)).toEqual([
       { key: "generateText", type: "generateText" },
       {
         key: "readFile:space:tools/a.md",
@@ -193,7 +193,7 @@ describe("a canvas a run reads", () => {
   });
 
   it("names the scope, the space's own as Space, and the canvas that draws from it", () => {
-    const scope = brokerCapability(
+    const scope = promptCapability(
       { type: "readLayers", path: "space:", layerOf: "space:art/poster.canvas.html" },
       FLOW,
     );
@@ -205,7 +205,7 @@ describe("a canvas a run reads", () => {
     });
     expect(asked(scope).text).toBe("Grant Lyrics permission to read:\nSpace (layers of the poster canvas)");
     expect(
-      asked(brokerCapability({ type: "readLayers", path: "space:art", layerOf: "../art/poster.canvas.html" }, FLOW)),
+      asked(promptCapability({ type: "readLayers", path: "space:art", layerOf: "../art/poster.canvas.html" }, FLOW)),
     ).toEqual({ text: "Grant Lyrics permission to read:\nart (layers of the poster canvas)", path: "art" });
   });
 
@@ -216,7 +216,7 @@ describe("a canvas a run reads", () => {
       ],
       edges: [],
     };
-    expect(flowBrokerCapabilities(graph, new Set(["readLayers:space:art"]), FLOW).at(-1)).toEqual({
+    expect(flowPromptCapabilities(graph, new Set(["readLayers:space:art"]), FLOW).at(-1)).toEqual({
       key: "readLayers:space:art",
       type: "readLayers",
       path: "space:art",
@@ -227,15 +227,15 @@ describe("a canvas a run reads", () => {
 // The asks a Flow view makes: each resolved from the Flow open when it asks,
 // and none made with no Flow open.
 describe("a Flow view's asks", () => {
-  function broker() {
+  function permissions() {
     return {
       ensure: vi.fn(async () => true),
       ensureAll: vi.fn(async () => ({ allowed: true, asked: [] })),
-    } as unknown as CapabilityBroker & { ensure: ReturnType<typeof vi.fn>; ensureAll: ReturnType<typeof vi.fn> };
+    } as unknown as Permissions & { ensure: ReturnType<typeof vi.fn>; ensureAll: ReturnType<typeof vi.fn> };
   }
 
   it("asks for each capability by the address it names from the open Flow", async () => {
-    const fake = broker();
+    const fake = permissions();
     const asks = flowCapabilityAsks(fake, () => "tools/lyrics.flow.html");
     await asks.ensure({ type: "readFile", path: "poster.canvas.html" }, true);
     await asks.ensureAll([{ type: "readLayers", path: "/art" }]);
@@ -248,7 +248,7 @@ describe("a Flow view's asks", () => {
   });
 
   it("asks nothing, and allows nothing, with no Flow open", async () => {
-    const fake = broker();
+    const fake = permissions();
     const asks = flowCapabilityAsks(fake, () => undefined);
     expect(await asks.ensure({ type: "readFile", path: "poster.canvas.html" })).toBe(false);
     expect(await asks.ensureAll([{ type: "readFile", path: "poster.canvas.html" }])).toEqual({

@@ -4,7 +4,7 @@
 // otherwise fills in (docs/protocol.md, Flows → Execution).
 //
 // Nothing here relaxes a permission. The capability calls go through the
-// same sandbox.ts checks the /api/sandbox/* routes use, so a headless run is
+// same flowAccess.ts checks the /api/flow/* routes use, so a headless run is
 // checked by the same code an editor's run is.
 
 import { randomUUID } from "node:crypto";
@@ -23,30 +23,30 @@ import { defaultTextModel } from "../protocol/modelProvider.ts";
 import { type FlowGraph, flowCapabilityKey } from "../protocol/types.ts";
 import { recordActivity } from "./activityLog.ts";
 import { contentFiles } from "./contentFiles.ts";
+import {
+  performFlowAddRow,
+  performFlowAddToNote,
+  performFlowCanvasPicture,
+  performFlowClassRows,
+  performFlowGenerate,
+  performFlowGenerateImage,
+  performFlowGenerateObjects,
+  performFlowGenerateOptions,
+  performFlowGenerateVideo,
+  performFlowMatchDocuments,
+  performFlowRead,
+  performFlowReferenceNotes,
+  performFlowUpdateRow,
+  performFlowWrite,
+  performFlowWriteTable,
+  readFlowDocument,
+} from "./flowAccess.ts";
 import { checkFlowDependencies } from "./flowDependencies.ts";
 import { recordRun, spaceIdOf } from "./generationLog.ts";
 import { isCapabilityGranted, unattendedStanding } from "./grants.ts";
 import { bytesReader } from "./headerReader.ts";
 import { readImageDimensions } from "./imageHeader.ts";
 import { resolveWithinSpace } from "./rootedFiles.ts";
-import {
-  performSandboxAddRow,
-  performSandboxAddToNote,
-  performSandboxCanvasPicture,
-  performSandboxClassRows,
-  performSandboxGenerate,
-  performSandboxGenerateImage,
-  performSandboxGenerateObjects,
-  performSandboxGenerateOptions,
-  performSandboxGenerateVideo,
-  performSandboxMatchDocuments,
-  performSandboxRead,
-  performSandboxReferenceNotes,
-  performSandboxUpdateRow,
-  performSandboxWrite,
-  performSandboxWriteTable,
-  readSandboxDocument,
-} from "./sandbox.ts";
 import { rootScopesOnDisk } from "./tree.ts";
 
 export interface FlowRunOutcome {
@@ -128,7 +128,7 @@ export async function runFlowHeadless(
   }
   const flow = parseFlowFile(html);
   if (!flow) throw new FlowUnreadableError(`${relativePath} couldn't be read as a Flow, so it didn't run.`);
-  const doc = await readSandboxDocument(spaceRoot, "flow", relativePath, flow.graph);
+  const doc = await readFlowDocument(spaceRoot, "flow", relativePath, flow.graph);
   if (options.unattended) {
     const standing = await unattendedStanding(spaceRoot, doc.subject);
     if (!standing.allowed) {
@@ -169,30 +169,26 @@ export async function runFlowHeadless(
     headless: true,
     defaultTextModel: defaultTextModel() ?? "",
     checkDependencies: (checks) => checkFlowDependencies(spaceRoot, doc, checks, stop.signal, graph),
-    sandbox: {
-      read: (_kind, _path, targetPath) => performSandboxRead(spaceRoot, doc, targetPath, run),
+    access: {
+      read: (_kind, _path, targetPath) => performFlowRead(spaceRoot, doc, targetPath, run),
       canvasPicture: (_kind, _path, targetPath, replacements) =>
-        performSandboxCanvasPicture(spaceRoot, doc, targetPath, replacements, run),
-      classRows: (_kind, _path, targetPath, query) => performSandboxClassRows(spaceRoot, doc, targetPath, query, run),
-      matchDocuments: (_kind, _path, targetPath, text) =>
-        performSandboxMatchDocuments(spaceRoot, doc, targetPath, text),
-      referenceNotes: (_kind, _path, node, query) => performSandboxReferenceNotes(spaceRoot, doc, node, query, run),
-      write: (_kind, _path, targetPath, content) => performSandboxWrite(spaceRoot, doc, targetPath, content),
-      addRow: (_kind, _path, targetPath, values) => performSandboxAddRow(spaceRoot, doc, targetPath, values),
-      updateRow: (_kind, _path, targetPath, request) => performSandboxUpdateRow(spaceRoot, doc, targetPath, request),
+        performFlowCanvasPicture(spaceRoot, doc, targetPath, replacements, run),
+      classRows: (_kind, _path, targetPath, query) => performFlowClassRows(spaceRoot, doc, targetPath, query, run),
+      matchDocuments: (_kind, _path, targetPath, text) => performFlowMatchDocuments(spaceRoot, doc, targetPath, text),
+      referenceNotes: (_kind, _path, node, query) => performFlowReferenceNotes(spaceRoot, doc, node, query, run),
+      write: (_kind, _path, targetPath, content) => performFlowWrite(spaceRoot, doc, targetPath, content),
+      addRow: (_kind, _path, targetPath, values) => performFlowAddRow(spaceRoot, doc, targetPath, values),
+      updateRow: (_kind, _path, targetPath, request) => performFlowUpdateRow(spaceRoot, doc, targetPath, request),
       writeTable: (_kind, _path, targetPath, shape, rows) =>
-        performSandboxWriteTable(spaceRoot, doc, targetPath, shape, rows),
-      addToNote: (_kind, _path, targetPath, text, mode) =>
-        performSandboxAddToNote(spaceRoot, doc, targetPath, text, mode),
-      generate: (_kind, _path, body, signal) => performSandboxGenerate(spaceRoot, doc, { ...body, run }, signal),
+        performFlowWriteTable(spaceRoot, doc, targetPath, shape, rows),
+      addToNote: (_kind, _path, targetPath, text, mode) => performFlowAddToNote(spaceRoot, doc, targetPath, text, mode),
+      generate: (_kind, _path, body, signal) => performFlowGenerate(spaceRoot, doc, { ...body, run }, signal),
       generateOptions: (_kind, _path, body, signal) =>
-        performSandboxGenerateOptions(spaceRoot, doc, { ...body, run }, signal),
+        performFlowGenerateOptions(spaceRoot, doc, { ...body, run }, signal),
       generateObjects: (_kind, _path, body, signal) =>
-        performSandboxGenerateObjects(spaceRoot, doc, { ...body, run }, signal),
-      generateImage: (_kind, _path, body, signal) =>
-        performSandboxGenerateImage(spaceRoot, doc, { ...body, run }, signal),
-      generateVideo: (_kind, _path, body, signal) =>
-        performSandboxGenerateVideo(spaceRoot, doc, { ...body, run }, signal),
+        performFlowGenerateObjects(spaceRoot, doc, { ...body, run }, signal),
+      generateImage: (_kind, _path, body, signal) => performFlowGenerateImage(spaceRoot, doc, { ...body, run }, signal),
+      generateVideo: (_kind, _path, body, signal) => performFlowGenerateVideo(spaceRoot, doc, { ...body, run }, signal),
     },
     // Read from the image's own header rather than an <img>, by its signature
     // as an <img> reads it, so a loadImage node with a persisted path runs

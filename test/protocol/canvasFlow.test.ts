@@ -8,10 +8,10 @@ import {
 } from "../../src/protocol/canvasLibrary.ts";
 import {
   analyzeFlow,
+  type FlowAccess,
   type FlowGraph,
   prepareRun,
   runPrepared,
-  type SandboxPort,
 } from "../../src/protocol/flowLibrary.ts";
 
 it("renders wired text in the layer's font and passes the saved canvas properties to Get Field", async () => {
@@ -48,7 +48,7 @@ it("renders wired text in the layer's font and passes the saved canvas propertie
     mediaType: "image/png",
     data: new Uint8Array([137, 80, 78, 71]),
   });
-  const canvasPicture: SandboxPort["canvasPicture"] = async (_kind, _flow, path, replacements) => {
+  const canvasPicture: FlowAccess["canvasPicture"] = async (_kind, _flow, path, replacements) => {
     const prepared = prepareCanvas(canvas, path, replacements);
     const { mediaType, data } = await renderCanvas(prepared, assets, { flatten });
     return { kind: "image", mediaType, data: btoa(String.fromCharCode(...data)), metadata: canvas.metadata };
@@ -58,7 +58,7 @@ it("renders wired text in the layer's font and passes the saved canvas propertie
   const run = prepareRun(analyzeFlow(graph), { flowPath, target: { kind: "all" } });
   const result = await runPrepared(run, {
     flowPath,
-    sandbox: { canvasPicture } as SandboxPort,
+    access: { canvasPicture } as FlowAccess,
     ensureCapability: async () => true,
     decodeImageDimensions: async () => ({ width: canvas.width, height: canvas.height }),
     pickedImages: new Map(),

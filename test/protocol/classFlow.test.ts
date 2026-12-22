@@ -2,10 +2,10 @@ import { assert, expect, it, vi } from "vitest";
 import { type ClassRow, parseClassFile, prepareClass, queryClass } from "../../src/protocol/classLibrary.ts";
 import {
   analyzeFlow,
+  type FlowAccess,
   type FlowGraph,
   prepareRun,
   runPrepared,
-  type SandboxPort,
 } from "../../src/protocol/flowLibrary.ts";
 
 it("runs Load Class against fresh records with the same prepared Class and Flow", async () => {
@@ -31,11 +31,11 @@ it("runs Load Class against fresh records with the same prepared Class and Flow"
   const flowPath = "board.flow.html";
   const run = prepareRun(analyzeFlow(graph), { flowPath, target: { kind: "all" } });
   async function load(records: readonly ClassRow[]) {
-    const classRows: SandboxPort["classRows"] = async (_kind, _flow, _path, query) =>
+    const classRows: FlowAccess["classRows"] = async (_kind, _flow, _path, query) =>
       queryClass(prepared, records, query);
     const result = await runPrepared(run, {
       flowPath,
-      sandbox: { classRows } as SandboxPort,
+      access: { classRows } as FlowAccess,
       ensureCapability: async (grant) => grant.type === "readClass" && grant.path === config.classPath,
       decodeImageDimensions: vi.fn(),
       pickedImages: new Map(),

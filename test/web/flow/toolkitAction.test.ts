@@ -6,18 +6,18 @@ import { agentModelRef } from "../../../src/protocol/agentSetup.ts";
 import type { FlowFileResponse } from "../../../src/protocol/api.ts";
 import { setupNeedOf } from "../../../src/protocol/setupNeed.ts";
 import type { FlowGraph, FlowNodeInstance } from "../../../src/protocol/types.ts";
-import { sandboxDependencies } from "../../../web/core/apiClient.ts";
+import { requestFlowDependencies } from "../../../web/core/apiClient.ts";
 import { acceptAll, editProposal, pendingChanges } from "../../../web/editProposal.ts";
 import { runToolkitAction, type ToolkitAsk } from "../../../web/flow/toolkitAction.ts";
-import type { BrokerCapability, CapabilityBroker } from "../../../web/services/capabilityBroker.ts";
 import { createDocumentAccess } from "../../../web/services/documentAccess.ts";
 import type { TableAtClick } from "../../../web/services/documentBinding.ts";
+import type { Permissions, PromptCapability } from "../../../web/services/permissions.ts";
 import { polyfillRangeRects } from "../support/codemirrorJsdom.ts";
 import { emptyModelLists } from "../support/emptyModelLists.ts";
 
 vi.mock("../../../web/core/apiClient.ts", async (original) => ({
   ...(await original<object>()),
-  sandboxDependencies: vi.fn(async () => []),
+  requestFlowDependencies: vi.fn(async () => []),
 }));
 
 polyfillRangeRects();
@@ -81,18 +81,18 @@ function setup(options: { granted?: boolean; refused?: boolean; isPrivate?: bool
     grantedCapabilities: [],
     runsUnattended: false,
   };
-  const broker = {
+  const permissions = {
     mount: vi.fn(),
     unmount: vi.fn(),
     ensure: vi.fn(async () => options.granted ?? true),
     // A run's ask up front; a node's own ask during the run is `ensure`.
-    ensureAll: vi.fn(async (needs: readonly BrokerCapability[]) => ({
+    ensureAll: vi.fn(async (needs: readonly PromptCapability[]) => ({
       allowed: !options.refused,
       asked: needs.map((need) => need.key),
     })),
-  } as unknown as CapabilityBroker;
+  } as unknown as Permissions;
   const deps = {
-    broker,
+    permissions,
     loadFile: vi.fn(async () => file),
     modelLists: emptyModelLists(),
     modelConsole: { logLlmCall: vi.fn() },
@@ -107,7 +107,7 @@ function setup(options: { granted?: boolean; refused?: boolean; isPrivate?: bool
     wrote: vi.fn(),
   };
   const run = (actionId: string) => runToolkitAction(invocation, actionId, deps, new AbortController().signal);
-  return { view, deps, broker, file, run, invocation };
+  return { view, deps, permissions, file, run, invocation };
 }
 
 // The host's one answer to every call in the test, but a route's own from `routes`.
@@ -143,7 +143,7 @@ const asking: FlowGraph = {
 describe("runToolkitAction", () => {
   it("checks only the clicked branch and refuses it before proposing a change", async () => {
     const { view, run } = setup();
-    const check = vi.mocked(sandboxDependencies).mockClear();
+    const check = vi.mocked(requestFlowDependencies).mockClear();
     check.mockResolvedValueOnce([{ nodeId: "btn-a", message: "Grant revoked" }]);
     await expect(run("btn-a")).rejects.toThrow("Grant revoked");
     expect(check.mock.calls[0]?.[1]).toEqual(["btn-a"]);
@@ -176,14 +176,14 @@ describe("runToolkitAction", () => {
     ]);
   });
 
-  it("asks for readCurrentDocument through the broker, as this flow", async () => {
-    const { broker, run } = setup();
+  it("asks for readCurrentDocument through the permissions, as this flow", async () => {
+    const { permissions, run } = setup();
     await run("btn-b");
-    expect(broker.ensure).toHaveBeenCalledWith(
+    expect(permissions.ensure).toHaveBeenCalledWith(
       { key: "readCurrentDocument", type: "readCurrentDocument" },
       expect.objectContaining({ kind: "flow", path: "tools/prefix.flow.html" }),
     );
-    expect(broker.unmount).toHaveBeenCalled();
+    expect(permissions.unmount).toHaveBeenCalled();
   });
 
   it("acts on the selection as it was at the click, wherever it moves during the run", async () => {
@@ -199,23 +199,23 @@ describe("runToolkitAction", () => {
   });
 
   it("asks for the click's grants together, before the Button runs", async () => {
-    const { broker, run } = setup();
+    const { permissions, run } = setup();
     await run("btn-b");
-    expect(broker.ensureAll).toHaveBeenCalledWith(
+    expect(permissions.ensureAll).toHaveBeenCalledWith(
       [{ key: "readCurrentDocument", type: "readCurrentDocument" }],
       expect.objectContaining({ kind: "flow", path: "tools/prefix.flow.html" }),
     );
-    expect(vi.mocked(broker.ensureAll).mock.invocationCallOrder[0]).toBeLessThan(
-      vi.mocked(broker.ensure).mock.invocationCallOrder[0],
+    expect(vi.mocked(permissions.ensureAll).mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(permissions.ensure).mock.invocationCallOrder[0],
     );
   });
 
   it("runs nothing when the click's grants are refused", async () => {
-    const { view, broker, run } = setup({ refused: true });
+    const { view, permissions, run } = setup({ refused: true });
     await expect(run("btn-a")).rejects.toThrow("Permission denied, so nothing ran.");
-    expect(broker.ensure).not.toHaveBeenCalled();
+    expect(permissions.ensure).not.toHaveBeenCalled();
     expect(view.state.doc.toString()).toBe("one two three");
-    expect(broker.unmount).toHaveBeenCalled();
+    expect(permissions.unmount).toHaveBeenCalled();
   });
 
   it("names the node that failed, not everything downstream of it", async () => {
@@ -230,12 +230,12 @@ describe("runToolkitAction", () => {
   });
 
   it("refuses, in reading view, a button whose click proposes an edit, before anything runs or asks", async () => {
-    const { view, broker, run } = setup({ reading: true });
+    const { view, permissions, run } = setup({ reading: true });
     await expect(run("btn-a")).rejects.toThrow(
       "Replace Selection requires editing. Switch the document to editing mode.",
     );
-    expect(broker.ensure).not.toHaveBeenCalled();
-    expect(broker.mount).not.toHaveBeenCalled();
+    expect(permissions.ensure).not.toHaveBeenCalled();
+    expect(permissions.mount).not.toHaveBeenCalled();
     expect(pendingChanges(view.state)).toEqual([]);
   });
 
@@ -254,7 +254,7 @@ describe("runToolkitAction", () => {
   // A Button that hands on just its path reads nothing, and opening a file
   // only shows it: the click asks for no grant at all.
   it("opens a file beside the document's group, asking for nothing", async () => {
-    const { deps, broker, file, run, invocation } = setup();
+    const { deps, permissions, file, run, invocation } = setup();
     deps.loadFile.mockResolvedValueOnce({
       ...file,
       graph: {
@@ -269,7 +269,7 @@ describe("runToolkitAction", () => {
 
     await run("open");
     expect(invocation.openToSide).toHaveBeenCalledWith("style-guide.md");
-    expect(broker.ensure).not.toHaveBeenCalled();
+    expect(permissions.ensure).not.toHaveBeenCalled();
   });
 
   it("never reads a private document", async () => {
@@ -304,13 +304,13 @@ describe("runToolkitAction", () => {
     const model = agentModelRef("claude-subscription", "opus");
     answer(200, { reply: "2", model });
     try {
-      const { deps, file, run, broker } = setup();
+      const { deps, file, run, permissions } = setup();
       const graph = structuredClone(asking);
       graph.nodes[2].config = {};
       deps.loadFile.mockResolvedValueOnce({ ...file, graph });
       deps.modelLists.defaultOf = () => model;
       await run("ask");
-      const grants = vi.mocked(broker.ensureAll).mock.calls[0][0].map((cap) => cap.type);
+      const grants = vi.mocked(permissions.ensureAll).mock.calls[0][0].map((cap) => cap.type);
       expect(grants).toContain("useClaudeCode");
       expect(grants).not.toContain("useCodex");
       expect(deps.work.callStarted).toHaveBeenCalledWith(model);
@@ -329,13 +329,9 @@ describe("runToolkitAction", () => {
         { level: "warn", text: "Left out /secret.md: it's private." },
       ],
     };
-    answer(
-      200,
-      { reply: "Shot 1", model: "m", context: sent },
-      { "/api/sandbox/context-scopes": { scopes: ["space:"] } },
-    );
+    answer(200, { reply: "Shot 1", model: "m", context: sent }, { "/api/flow/context-scopes": { scopes: ["space:"] } });
     try {
-      const { deps, broker, file, run } = setup();
+      const { deps, permissions, file, run } = setup();
       deps.loadFile.mockResolvedValueOnce({
         ...file,
         graph: {
@@ -355,7 +351,7 @@ describe("runToolkitAction", () => {
       });
 
       expect(await run("ask")).toEqual({ lines: ["Shot 1"], warnings: ["Left out /secret.md: it's private."] });
-      const asked = vi.mocked(broker.ensureAll).mock.calls.map(([needs]) => needs.map((need) => need.key));
+      const asked = vi.mocked(permissions.ensureAll).mock.calls.map(([needs]) => needs.map((need) => need.key));
       expect(asked).toContainEqual(["sendContext:space:"]);
       expect(deps.modelConsole.logLlmCall).toHaveBeenCalledWith("Prefix · Generate Text (AI) on draft.md", {
         failed: false,
@@ -476,7 +472,7 @@ describe("runToolkitAction", () => {
     const fetchMock = vi.fn(async () => new Response("{}"));
     vi.stubGlobal("fetch", fetchMock);
     try {
-      const { view, deps, broker, file, run } = setup();
+      const { view, deps, permissions, file, run } = setup();
       view.dispatch({ selection: { anchor: 0 } });
       deps.loadFile.mockResolvedValueOnce({
         ...file,
@@ -501,8 +497,8 @@ describe("runToolkitAction", () => {
 
       await expect(run("rhyme")).rejects.toThrow("Rhyme match: Select some text first");
       expect(fetchMock).not.toHaveBeenCalled();
-      expect(broker.ensure).not.toHaveBeenCalled();
-      expect(broker.ensureAll).not.toHaveBeenCalled();
+      expect(permissions.ensure).not.toHaveBeenCalled();
+      expect(permissions.ensureAll).not.toHaveBeenCalled();
       expect(pendingChanges(view.state)).toEqual([]);
     } finally {
       vi.unstubAllGlobals();
@@ -562,9 +558,9 @@ describe("runToolkitAction in a Table", () => {
   });
 
   it("stops a click with no row selected before asking anything", async () => {
-    const { run, broker } = inTable(perRow, { rows: [] });
+    const { run, permissions } = inTable(perRow, { rows: [] });
     await expect(run("go")).rejects.toThrow("Titles: Select some rows first");
-    expect(broker.ensureAll).not.toHaveBeenCalled();
+    expect(permissions.ensureAll).not.toHaveBeenCalled();
   });
 
   it("never reads a private Table's rows", async () => {
@@ -599,7 +595,7 @@ describe("runToolkitAction in a Table", () => {
       await run("go");
       const sent = vi
         .mocked(fetch)
-        .mock.calls.filter(([url]) => String(url).endsWith("/api/sandbox/update-row"))
+        .mock.calls.filter(([url]) => String(url).endsWith("/api/flow/update-row"))
         .map(([, init]) => JSON.parse(String(init?.body)));
       // Each row is found at its place in the Table clicked in, and by its
       // id where it has one.
@@ -665,11 +661,11 @@ describe("runToolkitAction in a Table", () => {
   });
 
   it("refuses a button that proposes text, before anything runs or asks", async () => {
-    const { run, broker } = inTable(graph);
+    const { run, permissions } = inTable(graph);
     await expect(run("btn-a")).rejects.toThrow(
       "Replace Selection needs a text document, and this button is a Table's.",
     );
-    expect(broker.ensureAll).not.toHaveBeenCalled();
+    expect(permissions.ensureAll).not.toHaveBeenCalled();
   });
 
   it("asks once for a column whose paths a zone reads, on the Table clicked in", async () => {
@@ -680,7 +676,7 @@ describe("runToolkitAction in a Table", () => {
       }),
     );
     try {
-      const { run, broker } = inTable(
+      const { run, permissions } = inTable(
         {
           nodes: [
             node("go", "button", 0, { label: "Notes" }),
@@ -699,7 +695,7 @@ describe("runToolkitAction in a Table", () => {
         { columns: [{ id: "script", label: "Script", type: "path" }], rows: [{ values: { script: "a.md" } }] },
       );
       await run("go").catch(() => undefined);
-      const [asked] = vi.mocked(broker.ensureAll).mock.calls[0];
+      const [asked] = vi.mocked(permissions.ensureAll).mock.calls[0];
       expect(asked.map((capability) => capability.key)).toContain("readColumn:space:shots.table.html#script");
     } finally {
       vi.unstubAllGlobals();

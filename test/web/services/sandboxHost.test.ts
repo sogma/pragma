@@ -112,7 +112,7 @@ describe("injectAppletNodeRuntime", () => {
     expect(injectAppletNodeRuntime(html, manifest(), [], undefined)).toContain("state: null,");
   });
 
-  it("gives a node no broker, only state, outputs and inputs, behind the same policy and import map", () => {
+  it("gives a node no file or model calls, only state, outputs and inputs, behind the same policy and import map", () => {
     const result = injectAppletNodeRuntime(
       html,
       manifest(),

@@ -2,17 +2,16 @@
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { localDayAfter, parseLocalDay } from "../../../src/protocol/localDay.ts";
 import { setLibraryPermissions } from "../../../web/core/libraries.ts";
-import {
-  type BrokerSubject,
-  capabilityListPrompt,
-  capabilityPrompt,
-  createCapabilityBroker,
-  dispatchFrameRequests,
-} from "../../../web/services/capabilityBroker.ts";
 import { type CommandContext, createCommands } from "../../../web/services/commands.ts";
 import { createDialogService } from "../../../web/services/dialog.ts";
 import { createKeybindings } from "../../../web/services/keybindings.ts";
 import { createMenus } from "../../../web/services/menus.ts";
+import {
+  capabilityListPrompt,
+  capabilityPrompt,
+  createPermissions,
+  type PermissionSubject,
+} from "../../../web/services/permissions.ts";
 import { createContextMenu } from "../../../web/view/contextMenu.ts";
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -21,7 +20,7 @@ beforeEach(() => {
   document.body.replaceChildren();
 });
 
-function subjectOf(overrides: Partial<BrokerSubject> = {}): BrokerSubject {
+function subjectOf(overrides: Partial<PermissionSubject> = {}): PermissionSubject {
   return {
     kind: "flow",
     path: "a.flow.html",
@@ -51,7 +50,7 @@ function setup() {
   };
   const host = document.createElement("div");
   document.body.append(host);
-  return { broker: createCapabilityBroker(deps), deps, host };
+  return { permissions: createPermissions(deps), deps, host };
 }
 
 // An element's text, each line break in it as a newline.
@@ -179,13 +178,13 @@ describe("capabilityPrompt", () => {
 
 describe("ensure", () => {
   it("is true at once for a granted key, and otherwise prompts in the host and grants on Allow", async () => {
-    const { broker, deps, host } = setup();
+    const { permissions, deps, host } = setup();
     const subject = subjectOf({ grantedCapabilities: new Set(["generateText"]) });
-    broker.mount(subject, host);
-    await expect(broker.ensure({ key: "generateText", type: "generateText" })).resolves.toBe(true);
+    permissions.mount(subject, host);
+    await expect(permissions.ensure({ key: "generateText", type: "generateText" })).resolves.toBe(true);
     expect(panel()).toBeNull();
 
-    const pending = broker.ensure(subject.capabilities()[0]);
+    const pending = permissions.ensure(subject.capabilities()[0]);
     await tick();
     expect(panel()?.parentElement?.classList.contains("dialog-scoped")).toBe(true);
     expect(host.contains(panel())).toBe(true);
@@ -202,28 +201,28 @@ describe("ensure", () => {
   });
 
   it("resolves false on Deny, with nothing mounted, and for a subject that moved on while it waited", async () => {
-    const { broker, deps, host } = setup();
-    await expect(broker.ensure({ key: "generateText", type: "generateText" })).resolves.toBe(false);
+    const { permissions, deps, host } = setup();
+    await expect(permissions.ensure({ key: "generateText", type: "generateText" })).resolves.toBe(false);
 
     const first = subjectOf();
-    broker.mount(first, host);
-    const denied = broker.ensure({ key: "generateText", type: "generateText" });
+    permissions.mount(first, host);
+    const denied = permissions.ensure({ key: "generateText", type: "generateText" });
     await tick();
     buttonNamed(panel() as HTMLElement, "Deny").click();
     await expect(denied).resolves.toBe(false);
     expect(deps.grant).not.toHaveBeenCalled();
 
-    const stale = broker.ensure({ key: "generateText", type: "generateText" }, first);
-    broker.mount(subjectOf({ name: "Other" }), host);
+    const stale = permissions.ensure({ key: "generateText", type: "generateText" }, first);
+    permissions.mount(subjectOf({ name: "Other" }), host);
     await expect(stale).resolves.toBe(false);
     expect(panel()).toBeNull();
   });
 
   it("shows one dialog at a time: a second prompt waits for the first", async () => {
-    const { broker, host } = setup();
-    broker.mount(subjectOf(), host);
-    const first = broker.ensure({ key: "readFile:n.md", type: "readFile", path: "n.md" });
-    const second = broker.ensure({ key: "generateText", type: "generateText" });
+    const { permissions, host } = setup();
+    permissions.mount(subjectOf(), host);
+    const first = permissions.ensure({ key: "readFile:n.md", type: "readFile", path: "n.md" });
+    const second = permissions.ensure({ key: "generateText", type: "generateText" });
     await tick();
     expect(document.querySelectorAll(".dialog-panel")).toHaveLength(1);
     expect(message()).toBe("Grant Hello permission to read:\nn.md");
@@ -236,11 +235,11 @@ describe("ensure", () => {
   });
 
   it("two requests for the same key made back to back prompt once", async () => {
-    const { broker, deps, host } = setup();
-    broker.mount(subjectOf(), host);
+    const { permissions, deps, host } = setup();
+    permissions.mount(subjectOf(), host);
     const capability = { key: "generateText", type: "generateText" };
-    const first = broker.ensure(capability);
-    const second = broker.ensure(capability);
+    const first = permissions.ensure(capability);
+    const second = permissions.ensure(capability);
     await tick();
     buttonNamed(panel() as HTMLElement, "Allow").click();
     await expect(first).resolves.toBe(true);
@@ -251,12 +250,12 @@ describe("ensure", () => {
   });
 
   it("a prompt queued behind the Permissions panel waits for the panel to close", async () => {
-    const { broker, host } = setup();
-    broker.mount(subjectOf(), host);
-    const first = broker.ensure({ key: "readFile:n.md", type: "readFile", path: "n.md" });
-    const second = broker.ensure({ key: "generateText", type: "generateText" });
+    const { permissions, host } = setup();
+    permissions.mount(subjectOf(), host);
+    const first = permissions.ensure({ key: "readFile:n.md", type: "readFile", path: "n.md" });
+    const second = permissions.ensure({ key: "generateText", type: "generateText" });
     await tick();
-    broker.showPermissions(); // answers the showing prompt with a close (Deny) and takes its place
+    permissions.showPanel(); // answers the showing prompt with a close (Deny) and takes its place
     await expect(first).resolves.toBe(false);
     await tick();
     expect(panel()?.querySelector(".dialog-title")?.textContent).toBe("Permissions: Hello");
@@ -273,10 +272,10 @@ describe("ensure", () => {
   });
 
   it("a failed grant shows in the dialog and leaves it open", async () => {
-    const { broker, deps, host } = setup();
+    const { permissions, deps, host } = setup();
     deps.grant.mockRejectedValueOnce(new Error("disk full"));
-    broker.mount(subjectOf(), host);
-    void broker.ensure({ key: "generateText", type: "generateText" });
+    permissions.mount(subjectOf(), host);
+    void permissions.ensure({ key: "generateText", type: "generateText" });
     await tick();
     buttonNamed(panel() as HTMLElement, "Allow").click();
     await tick();
@@ -312,9 +311,9 @@ describe("allowing a folder in place of files", () => {
   });
 
   it("starts on the closest folder, saying what it includes, and Allow then grants that folder", async () => {
-    const { broker, deps, host } = setup();
-    broker.mount(subjectOf(), host);
-    const pending = broker.ensure(read(RORY));
+    const { permissions, deps, host } = setup();
+    permissions.mount(subjectOf(), host);
+    const pending = permissions.ensure(read(RORY));
     await tick();
     expect(pickers()).toHaveLength(1);
     expect(pickers()[0].getAttribute("aria-label")).toBe("Read access: Rory");
@@ -327,9 +326,9 @@ describe("allowing a folder in place of files", () => {
   });
 
   it("grants the file alone once that is picked", async () => {
-    const { broker, deps, host } = setup();
-    broker.mount(subjectOf(), host);
-    const pending = broker.ensure(read(RORY));
+    const { permissions, deps, host } = setup();
+    permissions.mount(subjectOf(), host);
+    const pending = permissions.ensure(read(RORY));
     await tick();
     pick(pickers()[0], "Only this file");
     expect(note()?.hidden).toBe(true);
@@ -340,9 +339,9 @@ describe("allowing a folder in place of files", () => {
   });
 
   it("starts on the files where only the whole library holds them", async () => {
-    const { broker, deps, host } = setup();
-    broker.mount(subjectOf(), host);
-    const pending = broker.ensureAll([read("lib:film/PREPRO/a.png"), read("lib:film/POST/b.png")]);
+    const { permissions, deps, host } = setup();
+    permissions.mount(subjectOf(), host);
+    const pending = permissions.ensureAll([read("lib:film/PREPRO/a.png"), read("lib:film/POST/b.png")]);
     await tick();
     expect(pickers().map((button) => button.getAttribute("aria-label"))).toEqual(["Read access: Only these 2 files"]);
     expect(note()?.hidden).toBe(true);
@@ -358,10 +357,10 @@ describe("allowing a folder in place of files", () => {
   });
 
   it("offers the folders as a tree from the library down, and asks for nothing under the one picked again", async () => {
-    const { broker, deps, host } = setup();
-    broker.mount(subjectOf(), host);
-    const pending = broker.ensure(read(RORY));
-    const queued = broker.ensure(read(COAT));
+    const { permissions, deps, host } = setup();
+    permissions.mount(subjectOf(), host);
+    const pending = permissions.ensure(read(RORY));
+    const queued = permissions.ensure(read(COAT));
     await tick();
     pickers()[0].click();
     expect(labels()).toEqual(["Film", "PREPRO", "CHARACTERS", "Rory", "Only this file"]);
@@ -378,24 +377,30 @@ describe("allowing a folder in place of files", () => {
     await expect(pending).resolves.toBe(true);
     // Waiting behind the first, and under the folder it allowed.
     await expect(queued).resolves.toBe(true);
-    await expect(broker.ensureAll([read(RORY), read(COAT), read("lib:film/PREPRO/new.png")])).resolves.toEqual({
+    await expect(permissions.ensureAll([read(RORY), read(COAT), read("lib:film/PREPRO/new.png")])).resolves.toEqual({
       allowed: true,
       asked: [],
     });
     expect(panel()).toBeNull();
     expect(deps.grant.mock.calls).toEqual([["flow", "a.flow.html", "readFolder:lib:film/PREPRO"]]);
 
-    void broker.ensure(read("lib:film/POST/c.png"));
+    void permissions.ensure(read("lib:film/POST/c.png"));
     await tick();
     expect(panel()).not.toBeNull();
-    broker.unmount();
+    permissions.unmount();
   });
 
   it("puts one control under each library's files and each top folder's, and grants the rest as asked", async () => {
-    const { broker, deps, host } = setup();
-    broker.mount(subjectOf(), host);
+    const { permissions, deps, host } = setup();
+    permissions.mount(subjectOf(), host);
     const text = { key: "generateText", type: "generateText" };
-    const pending = broker.ensureAll([read(RORY), read("space:notes/a.md"), text, read(COAT), read("space:top.md")]);
+    const pending = permissions.ensureAll([
+      read(RORY),
+      read("space:notes/a.md"),
+      text,
+      read(COAT),
+      read("space:top.md"),
+    ]);
     await tick();
     const list = panel()?.querySelector(".run-permission-list") as HTMLElement;
     expect([...list.children].map((row) => row.querySelector(".path-label, button, span")?.textContent)).toEqual([
@@ -437,9 +442,9 @@ describe("allowing a folder in place of files", () => {
   });
 
   it("offers nothing for a folder a node reads, a hidden file, a write or a file at the space's top", async () => {
-    const { broker, host } = setup();
-    broker.mount(subjectOf(), host);
-    void broker.ensureAll([
+    const { permissions, host } = setup();
+    permissions.mount(subjectOf(), host);
+    void permissions.ensureAll([
       read("space:notes"),
       read("space:notes/.drafts/a.md"),
       read("space:top.md"),
@@ -448,13 +453,13 @@ describe("allowing a folder in place of files", () => {
     await tick();
     expect(panel()).not.toBeNull();
     expect(pickers()).toEqual([]);
-    broker.unmount();
+    permissions.unmount();
   });
 
   it("closes the menu on Escape before the prompt, and with a prompt that goes away", async () => {
-    const { broker, deps, host } = setup();
-    broker.mount(subjectOf(), host);
-    const pending = broker.ensure(read(RORY));
+    const { permissions, deps, host } = setup();
+    permissions.mount(subjectOf(), host);
+    const pending = permissions.ensure(read(RORY));
     await tick();
     pickers()[0].click();
     deps.dialog.escape();
@@ -462,54 +467,57 @@ describe("allowing a folder in place of files", () => {
     expect(panel()).not.toBeNull();
 
     pickers()[0].click();
-    broker.closeDialogs();
+    permissions.closeDialogs();
     await expect(pending).resolves.toBe(false);
     expect(menu()).toBeNull();
     expect(deps.grant).not.toHaveBeenCalled();
   });
 
   it("lists the folder in Permissions with its own Revoke", () => {
-    const { broker, host } = setup();
+    const { permissions, host } = setup();
     const key = "readFolder:lib:film/PREPRO";
-    broker.mount(
+    permissions.mount(
       subjectOf({
         capabilities: () => [{ key, type: "readFolder", path: "lib:film/PREPRO" }],
         grantedCapabilities: new Set([key]),
       }),
       host,
     );
-    broker.showPermissions();
+    permissions.showPanel();
     const row = (panel() as HTMLElement).querySelector(".field-row");
     expect(row?.querySelector(".field-row-title")?.textContent).toBe("Read every file under lib:film/PREPRO");
     expect(row?.querySelector("button")?.textContent).toBe("Revoke");
   });
 });
 
-describe("showPermissions", () => {
+describe("showPanel", () => {
   it("names a root by its name, a library's included, never by its address", () => {
     setLibraryPermissions([{ id: "refs", label: "Refs", access: "read-only", missing: false, assistant: "none" }]);
     onTestFinished(() => setLibraryPermissions([]));
-    const { broker, host } = setup();
+    const { permissions, host } = setup();
     const scope = (path: string) => ({ key: `sendContext:${path}`, type: "sendContext", path });
-    broker.mount(subjectOf({ capabilities: () => [scope("space:"), scope("lib:refs"), scope("lib:refs/cast")] }), host);
-    broker.showPermissions();
+    permissions.mount(
+      subjectOf({ capabilities: () => [scope("space:"), scope("lib:refs"), scope("lib:refs/cast")] }),
+      host,
+    );
+    permissions.showPanel();
     const targets = [...(panel() as HTMLElement).querySelectorAll(".permission-target")].map((t) => t.textContent);
     expect(targets).toEqual(["Space", "Refs", "lib:refs/cast"]);
   });
 
   it("lists a library's file as a read of its address", () => {
-    const { broker, host } = setup();
+    const { permissions, host } = setup();
     const path = "lib:refs/cast/a.png";
-    broker.mount(subjectOf({ capabilities: () => [{ key: `readFile:${path}`, type: "readFile", path }] }), host);
-    broker.showPermissions();
+    permissions.mount(subjectOf({ capabilities: () => [{ key: `readFile:${path}`, type: "readFile", path }] }), host);
+    permissions.showPanel();
     expect(panel()?.querySelector(".field-row-title")?.textContent).toBe("Read lib:refs/cast/a.png");
   });
 
   it("lists every declared capability, revokes a granted one, and shows a failed revoke inline", async () => {
-    const { broker, deps, host } = setup();
+    const { permissions, deps, host } = setup();
     const subject = subjectOf({ grantedCapabilities: new Set(["readFile:n.md"]) });
-    broker.mount(subject, host);
-    broker.showPermissions();
+    permissions.mount(subject, host);
+    permissions.showPanel();
     const rows = () => [...(panel() as HTMLElement).querySelectorAll(".field-row")];
     expect(panel()?.querySelector(".dialog-title")?.textContent).toBe("Permissions: Hello");
     expect(rows()).toHaveLength(2);
@@ -533,7 +541,7 @@ describe("showPermissions", () => {
 
     subject.grantedCapabilities.add("generateText");
     deps.revoke.mockRejectedValueOnce(new Error("nope"));
-    broker.showPermissions(); // replaces the open panel
+    permissions.showPanel(); // replaces the open panel
     expect(document.querySelectorAll(".dialog-panel")).toHaveLength(1);
     const revoke = rows()[1].querySelector("button") as HTMLButtonElement;
     revoke.click();
@@ -542,7 +550,7 @@ describe("showPermissions", () => {
     expect(revoke.disabled).toBe(false);
     expect(subject.grantedCapabilities.has("generateText")).toBe(true);
 
-    broker.unmount();
+    permissions.unmount();
     expect(panel()).toBeNull();
   });
 });
@@ -550,9 +558,9 @@ describe("showPermissions", () => {
 // A document with no name of its own is called by its file name, as the
 // editor's title calls it, never by a placeholder.
 it("titles an unnamed document's panel with its file name", () => {
-  const { broker, host } = setup();
-  broker.mount(subjectOf({ name: "", path: "art/character-sheet.flow.html" }), host);
-  broker.showPermissions();
+  const { permissions, host } = setup();
+  permissions.mount(subjectOf({ name: "", path: "art/character-sheet.flow.html" }), host);
+  permissions.showPanel();
   expect(panel()?.querySelector(".dialog-title")?.textContent).toBe("Permissions: character-sheet");
 });
 
@@ -564,22 +572,22 @@ describe("the unattended row", () => {
   const dayLabel = (day: string) => parseLocalDay(day)?.toLocaleDateString(undefined, { dateStyle: "medium" });
   const inDays = (days: number) => localDayAfter(new Date(), days);
 
-  function open(unattended: BrokerSubject["unattended"]): BrokerSubject {
-    const { broker, host } = setup();
+  function open(unattended: PermissionSubject["unattended"]): PermissionSubject {
+    const { permissions, host } = setup();
     const subject = subjectOf({ unattended });
-    broker.mount(subject, host);
-    broker.showPermissions();
+    permissions.mount(subject, host);
+    permissions.showPanel();
     return subject;
   }
 
   it("appears only for a subject that carries the grant", () => {
-    const { broker, host } = setup();
-    broker.mount(subjectOf(), host);
-    broker.showPermissions();
+    const { permissions, host } = setup();
+    permissions.mount(subjectOf(), host);
+    permissions.showPanel();
     expect((panel() as HTMLElement).textContent).not.toMatch(/Run unattended/);
 
-    broker.mount(subjectOf({ unattended: { granted: false, set: vi.fn() } }), host);
-    broker.showPermissions();
+    permissions.mount(subjectOf({ unattended: { granted: false, set: vi.fn() } }), host);
+    permissions.showPanel();
     expect(title()).toBe("Run unattended");
     expect(row().classList.contains("permission-standing")).toBe(true);
   });
@@ -653,9 +661,9 @@ describe("the unattended row", () => {
 
   // The dialog's Escape outranks the menu's.
   it("closes the menu on Escape before the panel", () => {
-    const { broker, host, deps } = setup();
-    broker.mount(subjectOf({ unattended: { granted: false, set: vi.fn() } }), host);
-    broker.showPermissions();
+    const { permissions, host, deps } = setup();
+    permissions.mount(subjectOf({ unattended: { granted: false, set: vi.fn() } }), host);
+    permissions.showPanel();
     buttonNamed(row(), "Allow").click();
     expect(menu()).not.toBeNull();
 
@@ -667,71 +675,17 @@ describe("the unattended row", () => {
   });
 });
 
-describe("dispatchFrameRequests", () => {
-  function frameSetup() {
-    const frame = document.createElement("iframe");
-    document.body.append(frame);
-    const replies = vi.fn();
-    (frame.contentWindow as Window).postMessage = replies as never;
-    const onNotice = vi.fn();
-    const disposable = dispatchFrameRequests({
-      frame: () => frame,
-      source: "pragma-x",
-      handlers: {
-        echo: async (data) => ({ got: data.value }),
-        boom: async () => {
-          throw new Error("bad");
-        },
-      },
-      onNotice,
-    });
-    const send = (data: Record<string, unknown>, source: Window | null = frame.contentWindow) =>
-      window.dispatchEvent(new MessageEvent("message", { source, data }));
-    return { replies, onNotice, send, disposable };
-  }
-
-  it("replies to the frame that asked with the handler's result, or its error", async () => {
-    const { replies, onNotice, send } = frameSetup();
-    send({ source: "pragma-x", type: "echo", requestId: 1, value: "v" });
-    send({ source: "pragma-x", type: "boom", requestId: 2 });
-    send({ source: "pragma-x", type: "nope", requestId: 3 });
-    await tick();
-    // Replies land as each handler settles, not in request order.
-    const byId = replies.mock.calls.map((call) => call[0]).sort((a, b) => a.requestId - b.requestId);
-    expect(byId).toEqual([
-      { source: "pragma-host", requestId: 1, result: { got: "v" }, error: undefined },
-      { source: "pragma-host", requestId: 2, result: undefined, error: "bad" },
-      { source: "pragma-host", requestId: 3, result: undefined, error: "Unknown request type: nope" },
-    ]);
-    expect(onNotice).not.toHaveBeenCalled();
-  });
-
-  it("hands notices on, and ignores other senders, other sources, and everything after dispose", async () => {
-    const { replies, onNotice, send, disposable } = frameSetup();
-    send({ source: "pragma-x", type: "resize", height: 10 });
-    expect(onNotice).toHaveBeenCalledWith({ source: "pragma-x", type: "resize", height: 10 });
-    send({ source: "pragma-other", type: "echo", requestId: 4 });
-    send({ source: "pragma-x", type: "echo", requestId: 5 }, window);
-    send({ source: "pragma-x", type: "echo", requestId: 6 }, null);
-    disposable.dispose();
-    send({ source: "pragma-x", type: "echo", requestId: 7 });
-    await tick();
-    expect(replies).not.toHaveBeenCalled();
-    expect(onNotice).toHaveBeenCalledTimes(1);
-  });
-});
-
 describe("ensureAll", () => {
   it("asks nothing when every grant is held, and a lone missing one in the first-use prompt", async () => {
-    const { broker, host } = setup();
-    broker.mount(subjectOf({ grantedCapabilities: new Set(["generateText"]) }), host);
-    await expect(broker.ensureAll([{ key: "generateText", type: "generateText" }])).resolves.toEqual({
+    const { permissions, host } = setup();
+    permissions.mount(subjectOf({ grantedCapabilities: new Set(["generateText"]) }), host);
+    await expect(permissions.ensureAll([{ key: "generateText", type: "generateText" }])).resolves.toEqual({
       allowed: true,
       asked: [],
     });
     expect(panel()).toBeNull();
 
-    const pending = broker.ensureAll([
+    const pending = permissions.ensureAll([
       { key: "generateText", type: "generateText" },
       { key: "readFile:n.md", type: "readFile", path: "n.md" },
     ]);
@@ -742,10 +696,10 @@ describe("ensureAll", () => {
   });
 
   it("lists several in one dialog, each path first and its permission at the row's end, each note once", async () => {
-    const { broker, deps, host } = setup();
+    const { permissions, deps, host } = setup();
     const subject = subjectOf();
-    broker.mount(subject, host);
-    const pending = broker.ensureAll([
+    permissions.mount(subject, host);
+    const pending = permissions.ensureAll([
       { key: "readFile:space:refs/kite-01.png", type: "readFile", path: "space:refs/kite-01.png" },
       { key: "generateVideo:space:renders", type: "generateVideo", path: "space:renders" },
       { key: "generateImage:space:stills", type: "generateImage", path: "space:stills" },
@@ -782,9 +736,9 @@ describe("ensureAll", () => {
   });
 
   it("draws a column grant as one chip, the Table and then its column", async () => {
-    const { broker, host } = setup();
-    broker.mount(subjectOf(), host);
-    void broker.ensureAll([
+    const { permissions, host } = setup();
+    permissions.mount(subjectOf(), host);
+    void permissions.ensureAll([
       {
         key: "readColumn:space:shots.table.html#image",
         type: "readColumn",
@@ -802,9 +756,9 @@ describe("ensureAll", () => {
   });
 
   it("names the column by its label and type where the asker read them", async () => {
-    const { broker, host } = setup();
-    broker.mount(subjectOf(), host);
-    void broker.ensureAll([
+    const { permissions, host } = setup();
+    permissions.mount(subjectOf(), host);
+    void permissions.ensureAll([
       {
         key: "readColumn:space:shots.table.html#image",
         type: "readColumn",
@@ -822,9 +776,9 @@ describe("ensureAll", () => {
   });
 
   it("grants none of them on Deny", async () => {
-    const { broker, deps, host } = setup();
-    broker.mount(subjectOf(), host);
-    const pending = broker.ensureAll([
+    const { permissions, deps, host } = setup();
+    permissions.mount(subjectOf(), host);
+    const pending = permissions.ensureAll([
       { key: "readFile:n.md", type: "readFile", path: "n.md" },
       { key: "generateText", type: "generateText" },
     ]);

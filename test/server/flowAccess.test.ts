@@ -14,27 +14,27 @@ import { parseTableFile } from "../../src/protocol/tableFile.ts";
 import { serializeTableFile } from "../../src/protocol/tableHtml.ts";
 import { formatDateTimeWithOffset } from "../../src/protocol/types.ts";
 import { classRows } from "../../src/server/classRows.ts";
+import {
+  type AgentFlowCompletion,
+  declaresCapability,
+  FlowRequestError,
+  findReadCapability,
+  performFlowAddRow,
+  performFlowAddToNote,
+  performFlowClassRows,
+  performFlowGenerate,
+  performFlowMatchDocuments,
+  performFlowRead,
+  performFlowUpdateRow,
+  performFlowWrite,
+  performFlowWriteTable,
+  readFlowDocument,
+  readFlowTarget,
+} from "../../src/server/flowAccess.ts";
 import { grantCapability, revokeCapability } from "../../src/server/grants.ts";
 import { installImageProcessor } from "../../src/server/imageProcessor.ts";
 import { readFlowFile } from "../../src/server/readFlowFile.ts";
 import { PathAccessError } from "../../src/server/rootedFiles.ts";
-import {
-  type AgentFlowCompletion,
-  declaresCapability,
-  findReadCapability,
-  performSandboxAddRow,
-  performSandboxAddToNote,
-  performSandboxClassRows,
-  performSandboxGenerate,
-  performSandboxMatchDocuments,
-  performSandboxRead,
-  performSandboxUpdateRow,
-  performSandboxWrite,
-  performSandboxWriteTable,
-  readSandboxDocument,
-  readSandboxTarget,
-  SandboxRequestError,
-} from "../../src/server/sandbox.ts";
 import { createSharpImageProcessor } from "../../src/server/sharpImageProcessor.ts";
 import { avif, decoded } from "../support/avif.ts";
 import { isolateConfig, tempDir } from "../support/isolation.ts";
@@ -86,8 +86,8 @@ let library: string;
 let configDir: string;
 
 beforeEach(() => {
-  space = tempDir("pragma-sandbox-");
-  library = tempDir("pragma-sandbox-library-");
+  space = tempDir("pragma-access-");
+  library = tempDir("pragma-access-library-");
   // A library's folder sits in the config, so this points PRAGMA_CONFIG_DIR
   // at a throwaway directory rather than reading the developer's own.
   configDir = isolateConfig();
@@ -108,15 +108,15 @@ async function statusOf(promise: Promise<unknown>): Promise<number | undefined> 
     await promise;
     return undefined;
   } catch (error) {
-    return error instanceof SandboxRequestError ? error.status : undefined;
+    return error instanceof FlowRequestError ? error.status : undefined;
   }
 }
 
-describe("sandbox documents", () => {
+describe("Flow access documents", () => {
   // A flow's capabilities come from its graph, and so does the hash its
   // grants pin to — the capability digest, not the raw file.
   it("resolves a flow to its grant subject and declared keys", async () => {
-    const flow = await readSandboxDocument(space, "flow", "f.flow.html");
+    const flow = await readFlowDocument(space, "flow", "f.flow.html");
     expect(flow.subject).toEqual({
       path: "f.flow.html",
       contentHash: capabilityDigest((await readFlowFile(path.join(space, "f.flow.html"))).graph),
@@ -131,14 +131,14 @@ describe("sandbox documents", () => {
 
   // An Applet declares nothing, so no request is ever made for one.
   it("refuses an unknown kind, an Applet, a missing path, and a kind the path doesn't match", async () => {
-    expect(await statusOf(readSandboxDocument(space, "widget", "f.flow.html"))).toBe(400);
-    expect(await statusOf(readSandboxDocument(space, "applet", "a.applet.html"))).toBe(400);
-    expect(await statusOf(readSandboxDocument(space, "flow", undefined))).toBe(400);
-    expect(await statusOf(readSandboxDocument(space, "flow", "a.applet.html"))).toBe(400);
+    expect(await statusOf(readFlowDocument(space, "widget", "f.flow.html"))).toBe(400);
+    expect(await statusOf(readFlowDocument(space, "applet", "a.applet.html"))).toBe(400);
+    expect(await statusOf(readFlowDocument(space, "flow", undefined))).toBe(400);
+    expect(await statusOf(readFlowDocument(space, "flow", "a.applet.html"))).toBe(400);
   });
 
   it("a read matches the exact declared path, or a declared folder's direct children", async () => {
-    const flow = await readSandboxDocument(space, "flow", "f.flow.html");
+    const flow = await readFlowDocument(space, "flow", "f.flow.html");
     const find = (target: string) => findReadCapability(flow, parseRootedPath(target));
     expect(find("notes/b.md")?.key).toBe("readFile:space:notes");
     expect(find("notes/deep/c.md")).toBeUndefined(); // flat containment only
@@ -146,21 +146,21 @@ describe("sandbox documents", () => {
   });
 
   it("a read comes back parsed by the target's kind", async () => {
-    const table = await readSandboxTarget(space, "t.table.html");
+    const table = await readFlowTarget(space, "t.table.html");
     expect(table.kind).toBe("table");
     if (table.kind === "table") expect(table.columns.length).toBeGreaterThan(0);
 
-    const image = await readSandboxTarget(space, "p.png");
+    const image = await readFlowTarget(space, "p.png");
     expect(image).toEqual({ kind: "image", mediaType: "image/png", data: PNG.toString("base64") });
 
-    expect(await readSandboxTarget(space, "notes/a.md")).toEqual({ kind: "text", content: "# A\n" });
+    expect(await readFlowTarget(space, "notes/a.md")).toEqual({ kind: "text", content: "# A\n" });
   });
 
   // A run carries an image in a type a model takes (protocol.md): an AVIF
   // goes as a WebP, and one that can't be converted fails the read, named.
   it("reads an AVIF as the WebP a run carries", async () => {
     writeFileSync(path.join(space, "frame.avif"), await avif());
-    const image = await readSandboxTarget(space, "frame.avif");
+    const image = await readFlowTarget(space, "frame.avif");
     expect(image).toMatchObject({ kind: "image", mediaType: "image/webp" });
     if (image.kind === "image") {
       expect(await decoded(Buffer.from(image.data, "base64"))).toEqual({ format: "webp", width: 40, height: 30 });
@@ -169,10 +169,10 @@ describe("sandbox documents", () => {
     const failing = createSharpImageProcessor();
     installImageProcessor({ ...failing, convert: () => Promise.reject(new Error("no image library")) });
     try {
-      await expect(readSandboxTarget(space, "frame.avif")).rejects.toThrow(
+      await expect(readFlowTarget(space, "frame.avif")).rejects.toThrow(
         /"frame\.avif": Couldn't convert this AVIF image to WebP: no image library/,
       );
-      expect(await statusOf(readSandboxTarget(space, "frame.avif"))).toBe(400);
+      expect(await statusOf(readFlowTarget(space, "frame.avif"))).toBe(400);
     } finally {
       installImageProcessor(createSharpImageProcessor());
     }
@@ -182,7 +182,7 @@ describe("sandbox documents", () => {
   // are read only by whoever sends them.
   it("reads a clip as its facts and digest, never its bytes", async () => {
     writeFileSync(path.join(space, "clip.mp4"), CLIP);
-    expect(await readSandboxTarget(space, "clip.mp4")).toEqual({
+    expect(await readFlowTarget(space, "clip.mp4")).toEqual({
       kind: "video",
       mediaType: "video/mp4",
       digest: sha256(CLIP),
@@ -196,8 +196,8 @@ describe("sandbox documents", () => {
 
   it("fails a clip whose header can't be read, naming it", async () => {
     writeFileSync(path.join(space, "broken.mp4"), Buffer.from("not a clip at all"));
-    await expect(readSandboxTarget(space, "broken.mp4")).rejects.toThrow(/"broken\.mp4": Could not read/);
-    expect(await statusOf(readSandboxTarget(space, "broken.mp4"))).toBe(400);
+    await expect(readFlowTarget(space, "broken.mp4")).rejects.toThrow(/"broken\.mp4": Could not read/);
+    expect(await statusOf(readFlowTarget(space, "broken.mp4"))).toBe(400);
   });
 
   // A vector image is not a raster image (protocol.md): it reads as the text it is.
@@ -205,8 +205,8 @@ describe("sandbox documents", () => {
     const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2 2"/>';
     writeFileSync(path.join(space, "logo.svg"), svg);
     writeFileSync(path.join(library, "logo.svg"), svg);
-    expect(await readSandboxTarget(space, "logo.svg")).toEqual({ kind: "text", content: svg });
-    await expect(readSandboxTarget(space, "lib:footage/logo.svg")).rejects.toThrow(/Only raster images/);
+    expect(await readFlowTarget(space, "logo.svg")).toEqual({ kind: "text", content: svg });
+    await expect(readFlowTarget(space, "lib:footage/logo.svg")).rejects.toThrow(/Only raster images/);
   });
 
   it("a missing target is a 404 naming the stored path, not the disk's", async () => {
@@ -215,8 +215,8 @@ describe("sandbox documents", () => {
       ["gone.png", "file"],
       ["gone.table.html", "table"],
     ]) {
-      await expect(readSandboxTarget(space, target)).rejects.toThrow(`No ${noun} at "${target}"`);
-      expect(await statusOf(readSandboxTarget(space, target))).toBe(404);
+      await expect(readFlowTarget(space, target)).rejects.toThrow(`No ${noun} at "${target}"`);
+      expect(await statusOf(readFlowTarget(space, target))).toBe(404);
     }
   });
 
@@ -225,8 +225,8 @@ describe("sandbox documents", () => {
   it("a blank or unparseable Table reads as an empty one", async () => {
     writeFileSync(path.join(space, "blank.table.html"), "");
     writeFileSync(path.join(space, "junk.table.html"), "<p>not a table</p>");
-    expect(await readSandboxTarget(space, "blank.table.html")).toEqual({ kind: "table", columns: [], rows: [] });
-    expect(await readSandboxTarget(space, "junk.table.html")).toEqual({ kind: "table", columns: [], rows: [] });
+    expect(await readFlowTarget(space, "blank.table.html")).toEqual({ kind: "table", columns: [], rows: [] });
+    expect(await readFlowTarget(space, "junk.table.html")).toEqual({ kind: "table", columns: [], rows: [] });
   });
 
   // What a Flow reads can go on to a model, through its Generate nodes.
@@ -235,30 +235,30 @@ describe("sandbox documents", () => {
     writeFileSync(path.join(space, "secret.table.html"), `<html data-format="table"><body>${block}</body></html>`);
     writeFileSync(path.join(space, "secret.md"), "---\nvisibility: private\n---\nhidden\n");
     for (const target of ["secret.table.html", "secret.md"]) {
-      await expect(readSandboxTarget(space, target)).rejects.toThrow(/visibility: private/);
+      await expect(readFlowTarget(space, target)).rejects.toThrow(/visibility: private/);
     }
   });
 
   it("a write needs the target declared and granted, then writes the content as given", async () => {
     saveGlobalConfig(rememberSpace(loadGlobalConfig(), space));
-    const flow = await readSandboxDocument(space, "flow", "f.flow.html");
-    expect(await statusOf(performSandboxWrite(space, flow, "notes/a.md", "x"))).toBe(400);
-    expect(await statusOf(performSandboxWrite(space, flow, "out.md", "x"))).toBe(403);
+    const flow = await readFlowDocument(space, "flow", "f.flow.html");
+    expect(await statusOf(performFlowWrite(space, flow, "notes/a.md", "x"))).toBe(400);
+    expect(await statusOf(performFlowWrite(space, flow, "out.md", "x"))).toBe(403);
 
     await grantCapability(space, flow.subject, "writeDocument:space:out.md");
-    await performSandboxWrite(space, flow, "out.md", "# Out\n\nWritten.\n");
+    await performFlowWrite(space, flow, "out.md", "# Out\n\nWritten.\n");
     expect(readFileSync(path.join(space, "out.md"), "utf8")).toBe("# Out\n\nWritten.\n");
   });
 });
 
 describe("reading a library", () => {
   it("derives a readFile key on the library's address from a Load Image node pointing at a library", async () => {
-    const flow = await readSandboxDocument(space, "flow", "lib.flow.html");
+    const flow = await readFlowDocument(space, "flow", "lib.flow.html");
     expect(flow.capabilities.map((c) => c.key)).toEqual(["readFile:lib:footage/sunset.png"]);
   });
 
   it("matches that declaration by its address, root included", async () => {
-    const flow = await readSandboxDocument(space, "flow", "lib.flow.html");
+    const flow = await readFlowDocument(space, "flow", "lib.flow.html");
     const find = (target: string) => findReadCapability(flow, parseRootedPath(target));
     expect(find("lib:footage/sunset.png")?.key).toBe("readFile:lib:footage/sunset.png");
     // The same filename without the prefix is a different file in a
@@ -267,7 +267,7 @@ describe("reading a library", () => {
   });
 
   it("reads the image out of the library's own root, not a space folder named after the prefix", async () => {
-    expect(await readSandboxTarget(space, "lib:footage/sunset.png")).toEqual({
+    expect(await readFlowTarget(space, "lib:footage/sunset.png")).toEqual({
       kind: "image",
       mediaType: "image/png",
       data: PNG.toString("base64"),
@@ -276,7 +276,7 @@ describe("reading a library", () => {
 
   it("reads a clip out of a library, as Load Video may name one", async () => {
     writeFileSync(path.join(library, "take.mov"), CLIP);
-    expect(await readSandboxTarget(space, "lib:footage/take.mov")).toMatchObject({
+    expect(await readFlowTarget(space, "lib:footage/take.mov")).toMatchObject({
       kind: "video",
       mediaType: "video/quicktime",
       digest: sha256(CLIP),
@@ -284,12 +284,12 @@ describe("reading a library", () => {
   });
 
   it("refuses a library path that isn't an image, rather than reading it as text", async () => {
-    await expect(readSandboxTarget(space, "lib:footage/notes.md")).rejects.toThrow(/Only raster images/);
+    await expect(readFlowTarget(space, "lib:footage/notes.md")).rejects.toThrow(/Only raster images/);
   });
 
   it("refuses a library nobody registered, and a path escaping the one that is", async () => {
-    await expect(readSandboxTarget(space, "lib:missing/x.png")).rejects.toBeInstanceOf(PathAccessError);
-    await expect(readSandboxTarget(space, "lib:footage/../x.png")).rejects.toThrow();
+    await expect(readFlowTarget(space, "lib:missing/x.png")).rejects.toBeInstanceOf(PathAccessError);
+    await expect(readFlowTarget(space, "lib:footage/../x.png")).rejects.toThrow();
   });
 });
 
@@ -313,7 +313,7 @@ describe("Claude Code image references", () => {
       },
     });
     writeFileSync(path.join(space, "images.flow.html"), file);
-    const doc = await readSandboxDocument(space, "flow", "images.flow.html");
+    const doc = await readFlowDocument(space, "flow", "images.flow.html");
     await grantCapability(space, doc.subject, "generateText");
     await grantCapability(space, doc.subject, "useClaudeCode");
     return doc;
@@ -336,7 +336,7 @@ describe("Claude Code image references", () => {
       ]);
       return " @image_2 ";
     };
-    expect(await performSandboxGenerate(space, doc, { ...request, images }, signal, () => complete)).toEqual({
+    expect(await performFlowGenerate(space, doc, { ...request, images }, signal, () => complete)).toEqual({
       reply: "@image_2",
       model,
     });
@@ -354,13 +354,11 @@ describe("Claude Code image references", () => {
       { image_2: { ...valid, mediaType: "image/jpeg" } },
     ];
     for (const images of invalid) {
-      expect(await statusOf(performSandboxGenerate(space, doc, { ...request, images }, signal, () => complete))).toBe(
-        400,
-      );
+      expect(await statusOf(performFlowGenerate(space, doc, { ...request, images }, signal, () => complete))).toBe(400);
     }
     const large = { ...valid, data: "A".repeat(24 * 1024 * 1024) };
     const images = { image_2: large, image_10: large };
-    await expect(performSandboxGenerate(space, doc, { ...request, images }, signal, () => complete)).rejects.toThrow(
+    await expect(performFlowGenerate(space, doc, { ...request, images }, signal, () => complete)).rejects.toThrow(
       "32 MB",
     );
     expect(complete).not.toHaveBeenCalled();
@@ -407,12 +405,12 @@ describe("adding a row", () => {
     writeFileSync(logPath(), LOG);
     writeFileSync(path.join(space, "projects", "beside.table.html"), LOG);
     saveGlobalConfig(rememberSpace(loadGlobalConfig(), space));
-    const flow = await readSandboxDocument(space, "flow", "projects/rows.flow.html");
+    const flow = await readFlowDocument(space, "flow", "projects/rows.flow.html");
     await grantCapability(space, flow.subject, "writeDocument:space:renders/log.table.html");
     await grantCapability(space, flow.subject, "writeDocument:space:projects/beside.table.html");
   });
 
-  const rowFlow = () => readSandboxDocument(space, "flow", "projects/rows.flow.html");
+  const rowFlow = () => readFlowDocument(space, "flow", "projects/rows.flow.html");
   // The last row line, its id set aside: the id a new row gets is checked on
   // its own.
   const lastRow = () =>
@@ -422,11 +420,11 @@ describe("adding a row", () => {
       ?.replace(/^<tr data-id="r_[0-9a-f]{8}">/, "<tr>");
 
   it("needs the Table declared and granted", async () => {
-    const flow = await readSandboxDocument(space, "flow", "f.flow.html");
-    expect(await statusOf(performSandboxAddRow(space, flow, "space:renders/log.table.html", {}))).toBe(400);
+    const flow = await readFlowDocument(space, "flow", "f.flow.html");
+    expect(await statusOf(performFlowAddRow(space, flow, "space:renders/log.table.html", {}))).toBe(400);
     await grantCapability(space, flow.subject, "writeDocument:space:out.md");
     // Declared, but a note: a row needs a Table.
-    expect(await statusOf(performSandboxAddRow(space, flow, "out.md", {}))).toBe(400);
+    expect(await statusOf(performFlowAddRow(space, flow, "out.md", {}))).toBe(400);
 
     const fresh = await rowFlow();
     writeFileSync(
@@ -435,13 +433,13 @@ describe("adding a row", () => {
     );
     const changed = await rowFlow();
     expect(changed.subject.contentHash).not.toBe(fresh.subject.contentHash);
-    expect(await statusOf(performSandboxAddRow(space, changed, "space:renders/log.table.html", {}))).toBe(403);
+    expect(await statusOf(performFlowAddRow(space, changed, "space:renders/log.table.html", {}))).toBe(403);
   });
 
   it("fills a column given nothing as a new row: the time added where asked, a select's first option, no tick", async () => {
     vi.useFakeTimers({ now: new Date("2026-10-07T12:32:05.250Z"), toFake: ["Date"] });
     try {
-      const result = await performSandboxAddRow(space, await rowFlow(), "space:renders/log.table.html", {
+      const result = await performFlowAddRow(space, await rowFlow(), "space:renders/log.table.html", {
         prompt: "a red door",
       });
       expect(result).toEqual({ path: "renders/log.table.html" });
@@ -459,7 +457,7 @@ describe("adding a row", () => {
   // A diff of the append is one row wide: everything else is re-serialized
   // byte for byte.
   it("leaves the rest of the Table as it was", async () => {
-    await performSandboxAddRow(space, await rowFlow(), "space:renders/log.table.html", { prompt: "second" });
+    await performFlowAddRow(space, await rowFlow(), "space:renders/log.table.html", { prompt: "second" });
     const before = LOG.split("\n").filter((line) => !line.includes("<dd>2026-01-02</dd>"));
     const after = readFileSync(logPath(), "utf8").split("\n");
     expect(after.filter((line) => !before.includes(line))).toEqual([
@@ -471,7 +469,7 @@ describe("adding a row", () => {
   // A Flow names a file from its own folder, a media cell from the Table's.
   it("re-spells a media path from the Table's folder, and a library's as it is", async () => {
     const add = async (image: string) => {
-      await performSandboxAddRow(space, await rowFlow(), "space:renders/log.table.html", { image });
+      await performFlowAddRow(space, await rowFlow(), "space:renders/log.table.html", { image });
       return lastRow()?.split("</td><td>")[1];
     };
     expect(await add("space:renders/red-door-1a2b3c.png")).toBe("red-door-1a2b3c.png");
@@ -480,9 +478,7 @@ describe("adding a row", () => {
     expect(await add("lib:footage/sunset.png")).toBe("lib:footage/sunset.png");
     expect(await add("")).toBe("");
     expect(
-      await statusOf(
-        performSandboxAddRow(space, await rowFlow(), "space:renders/log.table.html", { image: "x:y/z.png" }),
-      ),
+      await statusOf(performFlowAddRow(space, await rowFlow(), "space:renders/log.table.html", { image: "x:y/z.png" })),
     ).toBe(400);
   });
 
@@ -510,10 +506,10 @@ describe("adding a row", () => {
         },
       }),
     );
-    const flow = await readSandboxDocument(space, "flow", "projects/refs.flow.html");
+    const flow = await readFlowDocument(space, "flow", "projects/refs.flow.html");
     await grantCapability(space, flow.subject, "writeDocument:space:renders/refs.table.html");
     const add = async (ref: string) => {
-      await performSandboxAddRow(space, flow, "../renders/refs.table.html", { ref });
+      await performFlowAddRow(space, flow, "../renders/refs.table.html", { ref });
       return readFileSync(refs, "utf8")
         .match(/<tr[^>]*><td>(.*)<\/td><\/tr>/g)
         ?.at(-1)
@@ -527,30 +523,30 @@ describe("adding a row", () => {
   });
 
   it("finds a bare Table name beside the Flow, and answers with its path from the space root", async () => {
-    const result = await performSandboxAddRow(space, await rowFlow(), "beside.table.html", { prompt: "beside" });
+    const result = await performFlowAddRow(space, await rowFlow(), "beside.table.html", { prompt: "beside" });
     expect(result).toEqual({ path: "projects/beside.table.html" });
     expect(readFileSync(path.join(space, "projects", "beside.table.html"), "utf8")).toContain("<td>beside</td>");
   });
 
   it("refuses, writing nothing, a column the Table lacks or a Table it can't fully read", async () => {
     const flow = await rowFlow();
-    expect(await statusOf(performSandboxAddRow(space, flow, "space:renders/log.table.html", { gone: "x" }))).toBe(400);
+    expect(await statusOf(performFlowAddRow(space, flow, "space:renders/log.table.html", { gone: "x" }))).toBe(400);
     expect(readFileSync(logPath(), "utf8")).toBe(LOG);
 
     const newer = LOG.replace('data-format-version="1.0"', 'data-format-version="2.0"');
     writeFileSync(logPath(), newer);
-    expect(await statusOf(performSandboxAddRow(space, flow, "space:renders/log.table.html", {}))).toBe(400);
+    expect(await statusOf(performFlowAddRow(space, flow, "space:renders/log.table.html", {}))).toBe(400);
     expect(readFileSync(logPath(), "utf8")).toBe(newer);
 
     writeFileSync(logPath(), "<p>not a table</p>");
-    expect(await statusOf(performSandboxAddRow(space, flow, "space:renders/log.table.html", {}))).toBe(400);
+    expect(await statusOf(performFlowAddRow(space, flow, "space:renders/log.table.html", {}))).toBe(400);
     rmSync(logPath());
-    expect(await statusOf(performSandboxAddRow(space, flow, "space:renders/log.table.html", {}))).toBe(400);
+    expect(await statusOf(performFlowAddRow(space, flow, "space:renders/log.table.html", {}))).toBe(400);
   });
 
   it("names a gone Table by its path from the space root, as a loader's read does", async () => {
     rmSync(path.join(space, "projects", "beside.table.html"));
-    await expect(performSandboxAddRow(space, await rowFlow(), "beside.table.html", {})).rejects.toThrow(
+    await expect(performFlowAddRow(space, await rowFlow(), "beside.table.html", {})).rejects.toThrow(
       'No table at "projects/beside.table.html"',
     );
   });
@@ -558,8 +554,8 @@ describe("adding a row", () => {
   // A row Pragma creates has an id of its own; a row already there keeps its
   // line as it was.
   it("gives each row it adds an id of its own, leaving the rows there alone", async () => {
-    await performSandboxAddRow(space, await rowFlow(), "space:renders/log.table.html", { prompt: "second" });
-    await performSandboxAddRow(space, await rowFlow(), "space:renders/log.table.html", { prompt: "third" });
+    await performFlowAddRow(space, await rowFlow(), "space:renders/log.table.html", { prompt: "second" });
+    await performFlowAddRow(space, await rowFlow(), "space:renders/log.table.html", { prompt: "third" });
     const [first, ...added] = readFileSync(logPath(), "utf8").match(/<tr[^>]*><td>/g) ?? [];
     expect(first).toBe("<tr><td>");
     const ids = added.map((line) => /^<tr data-id="(r_[0-9a-f]{8})"><td>$/.exec(line)?.[1]);
@@ -609,13 +605,13 @@ describe("updating a row", () => {
     writeFileSync(path.join(space, "projects", "shots.flow.html"), SHOT_FLOW);
     writeFileSync(shotsPath(), SHOTS);
     saveGlobalConfig(rememberSpace(loadGlobalConfig(), space));
-    const flow = await readSandboxDocument(space, "flow", "projects/shots.flow.html");
+    const flow = await readFlowDocument(space, "flow", "projects/shots.flow.html");
     await grantCapability(space, flow.subject, "writeDocument:space:shots/shots.table.html");
   });
 
-  const shotFlow = () => readSandboxDocument(space, "flow", "projects/shots.flow.html");
+  const shotFlow = () => readFlowDocument(space, "flow", "projects/shots.flow.html");
   const update = async (match: Record<string, string>, values: Record<string, string>, place?: number) =>
-    performSandboxUpdateRow(space, await shotFlow(), target, {
+    performFlowUpdateRow(space, await shotFlow(), target, {
       match,
       values,
       ...(place === undefined ? {} : { place }),
@@ -631,9 +627,9 @@ describe("updating a row", () => {
   };
 
   it("needs the Table declared and granted", async () => {
-    const flow = await readSandboxDocument(space, "flow", "f.flow.html");
+    const flow = await readFlowDocument(space, "flow", "f.flow.html");
     const request = { match: { shot: "12A" }, values: { status: "Framed" } };
-    expect(await statusOf(performSandboxUpdateRow(space, flow, target, request))).toBe(400);
+    expect(await statusOf(performFlowUpdateRow(space, flow, target, request))).toBe(400);
     const fresh = await shotFlow();
     const other = '{"id":"v","type":"updateRow","position":{"x":0,"y":0},"config":{"tablePath":"other.table.html"}}';
     writeFileSync(
@@ -642,7 +638,7 @@ describe("updating a row", () => {
     );
     const changed = await shotFlow();
     expect(changed.subject.contentHash).not.toBe(fresh.subject.contentHash);
-    expect(await statusOf(performSandboxUpdateRow(space, changed, target, request))).toBe(403);
+    expect(await statusOf(performFlowUpdateRow(space, changed, target, request))).toBe(403);
   });
 
   // A diff of the change is the row's line and the modified date.
@@ -749,7 +745,7 @@ describe("updating a row", () => {
     const gone12B = "      <tr><td>12B</td><td>12</td><td>12b.png</td><td>Framed</td></tr>\n";
     const shot13A = (status: string) => `<td>13A</td><td>13</td><td></td><td>${status}</td>`;
     const byId = async (values: Record<string, string>, onlyUnchanged = false) =>
-      performSandboxUpdateRow(space, await shotFlow(), target, {
+      performFlowUpdateRow(space, await shotFlow(), target, {
         match: asRead(2),
         place: 2,
         id: "r_0000000c",
@@ -792,7 +788,7 @@ describe("updating a row", () => {
         values: { status: "Framed" },
         onlyUnchanged: true,
       };
-      await expect(performSandboxUpdateRow(space, await shotFlow(), target, request)).rejects.toThrow(
+      await expect(performFlowUpdateRow(space, await shotFlow(), target, request)).rejects.toThrow(
         'Row 1 of "space:shots/shots.table.html" was deleted since the run read it',
       );
       expect(readFileSync(shotsPath(), "utf8")).toBe(left);
@@ -824,7 +820,7 @@ describe("adding to a note", () => {
     },
   });
   const notePath = () => path.join(space, "logs", "run.md");
-  const noteFlow = () => readSandboxDocument(space, "flow", "projects/log.flow.html");
+  const noteFlow = () => readFlowDocument(space, "flow", "projects/log.flow.html");
 
   beforeEach(async () => {
     mkdirSync(path.join(space, "projects"));
@@ -838,10 +834,10 @@ describe("adding to a note", () => {
   });
 
   it("needs the note declared and granted, and a note rather than any granted file", async () => {
-    const other = await readSandboxDocument(space, "flow", "f.flow.html");
-    expect(await statusOf(performSandboxAddToNote(space, other, "space:logs/run.md", "x", "append"))).toBe(400);
-    expect(await statusOf(performSandboxAddToNote(space, other, "out.md", "x", "append"))).toBe(403);
-    expect(await statusOf(performSandboxAddToNote(space, await noteFlow(), "space:t.table.html", "x", "append"))).toBe(
+    const other = await readFlowDocument(space, "flow", "f.flow.html");
+    expect(await statusOf(performFlowAddToNote(space, other, "space:logs/run.md", "x", "append"))).toBe(400);
+    expect(await statusOf(performFlowAddToNote(space, other, "out.md", "x", "append"))).toBe(403);
+    expect(await statusOf(performFlowAddToNote(space, await noteFlow(), "space:t.table.html", "x", "append"))).toBe(
       400,
     );
     expect(readFileSync(path.join(space, "t.table.html"), "utf8")).toBe(TABLE);
@@ -849,27 +845,27 @@ describe("adding to a note", () => {
 
   it("appends at the end and prepends where the body starts, keeping every byte it held", async () => {
     const flow = await noteFlow();
-    await performSandboxAddToNote(space, flow, "space:logs/run.md", "- last", "append");
-    await performSandboxAddToNote(space, flow, "space:logs/run.md", "- zeroth", "prepend");
+    await performFlowAddToNote(space, flow, "space:logs/run.md", "- last", "append");
+    await performFlowAddToNote(space, flow, "space:logs/run.md", "- zeroth", "prepend");
     expect(readFileSync(notePath(), "utf8")).toBe("---\ntags: [log]\n---\n\n# Run log\n\n- zeroth\n- first\n- last\n");
   });
 
   it("refuses a gone note by its path from the space root, rather than writing a new one", async () => {
     rmSync(notePath());
-    await expect(performSandboxAddToNote(space, await noteFlow(), "space:logs/run.md", "x", "append")).rejects.toThrow(
+    await expect(performFlowAddToNote(space, await noteFlow(), "space:logs/run.md", "x", "append")).rejects.toThrow(
       'No file at "logs/run.md"',
     );
     expect(() => readFileSync(notePath(), "utf8")).toThrow();
   });
 
   it("writes nothing for an empty text", async () => {
-    await performSandboxAddToNote(space, await noteFlow(), "space:logs/run.md", "", "append");
+    await performFlowAddToNote(space, await noteFlow(), "space:logs/run.md", "", "append");
     expect(readFileSync(notePath(), "utf8")).toBe("---\ntags: [log]\n---\n\n# Run log\n\n- first\n");
   });
 
   it("owes a site's note the queue entry and updated stamp a granted write does", async () => {
     writeFileSync(path.join(space, "logs", "_site.json"), JSON.stringify({ id: "ste_log", slug: "log", name: "L" }));
-    await performSandboxAddToNote(space, await noteFlow(), "space:logs/run.md", "- second", "append");
+    await performFlowAddToNote(space, await noteFlow(), "space:logs/run.md", "- second", "append");
     expect(JSON.parse(readFileSync(path.join(space, "logs", "_queue.json"), "utf8"))).toEqual([
       { op: "publish", path: "logs/run.md" },
     ]);
@@ -911,7 +907,7 @@ describe("a Flow in a folder naming the space root", () => {
       }),
     );
     saveGlobalConfig(rememberSpace(loadGlobalConfig(), space));
-    const flow = await readSandboxDocument(space, "flow", NESTED);
+    const flow = await readFlowDocument(space, "flow", NESTED);
     for (const key of [
       "readFile:space:t.table.html",
       "writeDocument:space:notes.md",
@@ -923,28 +919,28 @@ describe("a Flow in a folder naming the space root", () => {
   });
 
   it("reads, writes and adds to the root's files, not ones beside the Flow", async () => {
-    const flow = await readSandboxDocument(space, "flow", NESTED);
-    const table = await performSandboxRead(space, flow, "space:t.table.html");
+    const flow = await readFlowDocument(space, "flow", NESTED);
+    const table = await performFlowRead(space, flow, "space:t.table.html");
     expect(table.kind === "table" && table.columns.length).toBeGreaterThan(0);
 
-    await performSandboxWrite(space, flow, "space:notes.md", "# Written\n");
+    await performFlowWrite(space, flow, "space:notes.md", "# Written\n");
     expect(readFileSync(path.join(space, "notes.md"), "utf8")).toBe("# Written\n");
     expect(() => readFileSync(path.join(space, "projects", "a", "notes.md"))).toThrow();
 
     const columnId = table.kind === "table" ? table.columns[0].id : "";
-    const added = await performSandboxAddRow(space, flow, "space:t.table.html", { [columnId]: "from a folder" });
+    const added = await performFlowAddRow(space, flow, "space:t.table.html", { [columnId]: "from a folder" });
     expect(added).toEqual({ path: "t.table.html" });
     expect(readFileSync(path.join(space, "t.table.html"), "utf8")).toContain("<td>from a folder</td>");
   });
 
   // A folder's grant matches a child by comparing addresses.
   it("covers a folder's own children, however the read spells the path", async () => {
-    const flow = await readSandboxDocument(space, "flow", NESTED);
+    const flow = await readFlowDocument(space, "flow", NESTED);
     for (const target of ["space:refs/a.md", "/refs/a.md", "../../refs/a.md"]) {
-      expect(await performSandboxRead(space, flow, target), target).toEqual({ kind: "text", content: "# Ref\n" });
+      expect(await performFlowRead(space, flow, target), target).toEqual({ kind: "text", content: "# Ref\n" });
     }
     // Beside the Flow: another folder, which nothing declares.
-    expect(await statusOf(performSandboxRead(space, flow, "refs/a.md"))).toBe(400);
+    expect(await statusOf(performFlowRead(space, flow, "refs/a.md"))).toBe(400);
   });
 });
 
@@ -966,7 +962,7 @@ describe("a path a wire chose", () => {
         edges: edges.map((edge, i) => ({ id: `e${i}`, source: "src", sourcePort: "text", ...edge })),
       },
     });
-  const doc = () => readSandboxDocument(space, "flow", WIRED);
+  const doc = () => readFlowDocument(space, "flow", WIRED);
 
   beforeEach(() => {
     saveGlobalConfig(rememberSpace(loadGlobalConfig(), space));
@@ -979,7 +975,7 @@ describe("a path a wire chose", () => {
     const unwired = await doc();
     expect([...unwired.wired]).toEqual([]);
     expect(declaresCapability(unwired, "readFile:space:notes/a.md")).toBe(false);
-    expect(await statusOf(performSandboxRead(space, unwired, "space:notes/a.md"))).toBe(400);
+    expect(await statusOf(performFlowRead(space, unwired, "space:notes/a.md"))).toBe(400);
 
     writeFileSync(path.join(space, WIRED), wiredFlow([{ target: "load", targetPort: "path" }]));
     const wired = await doc();
@@ -991,11 +987,11 @@ describe("a path a wire chose", () => {
   it("reads the one file a user allowed, and no other", async () => {
     writeFileSync(path.join(space, WIRED), wiredFlow([{ target: "load", targetPort: "path" }]));
     const flow = await doc();
-    expect(await statusOf(performSandboxRead(space, flow, "space:notes/a.md"))).toBe(403);
+    expect(await statusOf(performFlowRead(space, flow, "space:notes/a.md"))).toBe(403);
 
     await grantCapability(space, flow.subject, "readFile:space:notes/a.md");
-    expect(await performSandboxRead(space, flow, "space:notes/a.md")).toEqual({ kind: "text", content: "# A\n" });
-    expect(await statusOf(performSandboxRead(space, flow, "space:t.table.html"))).toBe(403);
+    expect(await performFlowRead(space, flow, "space:notes/a.md")).toEqual({ kind: "text", content: "# A\n" });
+    expect(await statusOf(performFlowRead(space, flow, "space:t.table.html"))).toBe(403);
   });
 
   it("reads any file under a folder a user allowed, later ones included, and nothing else there", async () => {
@@ -1011,15 +1007,15 @@ describe("a path a wire chose", () => {
     writeFileSync(path.join(space, "notes/deep/new.md"), "New");
     writeFileSync(path.join(space, "notes/deep/.drafts/x.md"), "Hidden");
     writeFileSync(path.join(space, "notes/deep/own.md"), "---\nvisibility: private\n---\nMine");
-    expect(await performSandboxRead(space, flow, "space:notes/a.md")).toEqual({ kind: "text", content: "# A\n" });
-    expect(await performSandboxRead(space, flow, "space:notes/deep/new.md")).toEqual({ kind: "text", content: "New" });
-    expect(await statusOf(performSandboxRead(space, flow, "space:notes/deep/.drafts/x.md"))).toBe(400);
-    await expect(performSandboxRead(space, flow, "space:notes/deep/own.md")).rejects.toThrow(/private/i);
-    expect(await statusOf(performSandboxRead(space, flow, "space:t.table.html"))).toBe(403);
-    expect(await statusOf(performSandboxWrite(space, flow, "space:notes/a.md", "x"))).toBe(400);
+    expect(await performFlowRead(space, flow, "space:notes/a.md")).toEqual({ kind: "text", content: "# A\n" });
+    expect(await performFlowRead(space, flow, "space:notes/deep/new.md")).toEqual({ kind: "text", content: "New" });
+    expect(await statusOf(performFlowRead(space, flow, "space:notes/deep/.drafts/x.md"))).toBe(400);
+    await expect(performFlowRead(space, flow, "space:notes/deep/own.md")).rejects.toThrow(/private/i);
+    expect(await statusOf(performFlowRead(space, flow, "space:t.table.html"))).toBe(403);
+    expect(await statusOf(performFlowWrite(space, flow, "space:notes/a.md", "x"))).toBe(400);
 
     await revokeCapability(space, flow.subject, "readFolder:space:notes");
-    expect(await statusOf(performSandboxRead(space, flow, "space:notes/a.md"))).toBe(403);
+    expect(await statusOf(performFlowRead(space, flow, "space:notes/a.md"))).toBe(403);
   });
 
   it("takes a folder grant with no wire only over a read the graph declares", async () => {
@@ -1032,10 +1028,10 @@ describe("a path a wire chose", () => {
     expect(declaresCapability(flow, "readFolder:space:notes")).toBe(true);
     expect(declaresCapability(flow, "readFolder:space:projects")).toBe(false);
     await grantCapability(space, flow.subject, "readFolder:space:notes");
-    expect(await performSandboxRead(space, flow, "../notes/a.md")).toEqual({ kind: "text", content: "# A\n" });
+    expect(await performFlowRead(space, flow, "../notes/a.md")).toEqual({ kind: "text", content: "# A\n" });
     // The folder widens what a node may read, never what the graph names.
     writeFileSync(path.join(space, "notes/b.md"), "B");
-    expect(await statusOf(performSandboxRead(space, flow, "../notes/b.md"))).toBe(400);
+    expect(await statusOf(performFlowRead(space, flow, "../notes/b.md"))).toBe(400);
   });
 
   it("keys any spelling of a path by its address, and never reaches a hidden entry", async () => {
@@ -1043,12 +1039,12 @@ describe("a path a wire chose", () => {
     const flow = await doc();
     await grantCapability(space, flow.subject, "readFile:space:notes/a.md");
     for (const target of ["space:notes/a.md", "/notes/a.md", "../notes/a.md"]) {
-      expect(await performSandboxRead(space, flow, target), target).toEqual({ kind: "text", content: "# A\n" });
+      expect(await performFlowRead(space, flow, target), target).toEqual({ kind: "text", content: "# A\n" });
     }
     // From the Flow's folder, another file, which nobody allowed.
-    expect(await statusOf(performSandboxRead(space, flow, "notes/a.md"))).toBe(403);
+    expect(await statusOf(performFlowRead(space, flow, "notes/a.md"))).toBe(403);
     for (const target of ["space:notes/../notes/a.md", "space:.env", "../.env"]) {
-      expect(await statusOf(performSandboxRead(space, flow, target)), target).toBe(400);
+      expect(await statusOf(performFlowRead(space, flow, target)), target).toBe(400);
     }
     for (const key of ["readFile:notes/a.md", "readFile:../notes/a.md", "readFile:space:.env"]) {
       expect(declaresCapability(flow, key), key).toBe(false);
@@ -1065,16 +1061,16 @@ describe("a path a wire chose", () => {
     );
     const flow = await doc();
     expect([...flow.wired]).toEqual(["write"]);
-    expect(await statusOf(performSandboxWrite(space, flow, "space:projects/new.md", "x"))).toBe(403);
-    expect(await statusOf(performSandboxRead(space, flow, "space:notes/a.md"))).toBe(400);
+    expect(await statusOf(performFlowWrite(space, flow, "space:projects/new.md", "x"))).toBe(403);
+    expect(await statusOf(performFlowRead(space, flow, "space:notes/a.md"))).toBe(400);
 
     await grantCapability(space, flow.subject, "writeDocument:space:projects/new.md");
-    await performSandboxWrite(space, flow, "space:projects/new.md", "# New\n");
+    await performFlowWrite(space, flow, "space:projects/new.md", "# New\n");
     expect(readFileSync(path.join(space, "projects", "new.md"), "utf8")).toBe("# New\n");
 
-    expect(await statusOf(performSandboxAddRow(space, flow, "space:t2.table.html", {}))).toBe(403);
+    expect(await statusOf(performFlowAddRow(space, flow, "space:t2.table.html", {}))).toBe(403);
     await grantCapability(space, flow.subject, "writeDocument:space:t2.table.html");
-    expect(await performSandboxAddRow(space, flow, "space:t2.table.html", {})).toEqual({ path: "t2.table.html" });
+    expect(await performFlowAddRow(space, flow, "space:t2.table.html", {})).toEqual({ path: "t2.table.html" });
   });
 });
 
@@ -1092,7 +1088,7 @@ describe("writing into a folder", () => {
         edges: wired ? [{ id: "e0", source: "src", sourcePort: "text", target: "write", targetPort: "path" }] : [],
       },
     });
-  const doc = () => readSandboxDocument(space, "flow", FOLDER_FLOW);
+  const doc = () => readFlowDocument(space, "flow", FOLDER_FLOW);
   const shot = (name: string) => readFileSync(path.join(space, "projects", "shots", name), "utf8");
 
   beforeEach(() => {
@@ -1103,14 +1099,14 @@ describe("writing into a folder", () => {
   it("writes any note directly in a granted folder, and none below it or beside it", async () => {
     writeFileSync(path.join(space, FOLDER_FLOW), folderFlow({ folderPath: "shots/" }));
     const flow = await doc();
-    expect(await statusOf(performSandboxWrite(space, flow, "shots/Tent.md", "x"))).toBe(403);
+    expect(await statusOf(performFlowWrite(space, flow, "shots/Tent.md", "x"))).toBe(403);
 
     await grantCapability(space, flow.subject, "writeDocument:space:projects/shots");
-    await performSandboxWrite(space, flow, "shots/Tent.md", "# Tent\n");
-    await performSandboxWrite(space, flow, "space:projects/shots/Ice.md", "# Ice\n");
+    await performFlowWrite(space, flow, "shots/Tent.md", "# Tent\n");
+    await performFlowWrite(space, flow, "space:projects/shots/Ice.md", "# Ice\n");
     expect([shot("Tent.md"), shot("Ice.md")]).toEqual(["# Tent\n", "# Ice\n"]);
-    expect(await statusOf(performSandboxWrite(space, flow, "shots/old/Tent.md", "x"))).toBe(400);
-    expect(await statusOf(performSandboxWrite(space, flow, "Tent.md", "x"))).toBe(400);
+    expect(await statusOf(performFlowWrite(space, flow, "shots/old/Tent.md", "x"))).toBe(400);
+    expect(await statusOf(performFlowWrite(space, flow, "Tent.md", "x"))).toBe(400);
   });
 
   it("asks a wired folder's grant once for the folder, only while a wire reaches the pin", async () => {
@@ -1120,20 +1116,20 @@ describe("writing into a folder", () => {
     writeFileSync(path.join(space, FOLDER_FLOW), folderFlow({}, true));
     const flow = await doc();
     expect(declaresCapability(flow, "writeDocument:space:projects/shots")).toBe(true);
-    expect(await statusOf(performSandboxWrite(space, flow, "space:projects/shots/Tent.md", "x"))).toBe(403);
+    expect(await statusOf(performFlowWrite(space, flow, "space:projects/shots/Tent.md", "x"))).toBe(403);
 
     await grantCapability(space, flow.subject, "writeDocument:space:projects/shots");
-    await performSandboxWrite(space, flow, "space:projects/shots/Tent.md", "# Tent\n");
-    await performSandboxWrite(space, flow, "space:projects/shots/Ice.md", "# Ice\n");
+    await performFlowWrite(space, flow, "space:projects/shots/Tent.md", "# Tent\n");
+    await performFlowWrite(space, flow, "space:projects/shots/Ice.md", "# Ice\n");
     expect([shot("Tent.md"), shot("Ice.md")]).toEqual(["# Tent\n", "# Ice\n"]);
-    expect(await statusOf(performSandboxWrite(space, flow, "space:projects/shots/old/Tent.md", "x"))).toBe(403);
+    expect(await statusOf(performFlowWrite(space, flow, "space:projects/shots/old/Tent.md", "x"))).toBe(403);
   });
 
   it("refuses a folder that isn't there rather than making it", async () => {
     writeFileSync(path.join(space, FOLDER_FLOW), folderFlow({ folderPath: "drafts/" }));
     const flow = await doc();
     await grantCapability(space, flow.subject, "writeDocument:space:projects/drafts");
-    await expect(performSandboxWrite(space, flow, "drafts/Tent.md", "x")).rejects.toThrow(
+    await expect(performFlowWrite(space, flow, "drafts/Tent.md", "x")).rejects.toThrow(
       '"/projects/drafts/" isn\'t a folder',
     );
     expect(existsSync(path.join(space, "projects", "drafts"))).toBe(false);
@@ -1153,9 +1149,9 @@ describe("writing a Table", () => {
     card: [{ field: "frame", columns: 3, rows: 3 }, { heading: "Camera" }, { field: "framing" }],
   };
   const tablePath = () => path.join(space, "projects", "shots", "Tent.table.html");
-  const doc = () => readSandboxDocument(space, "flow", TABLE_FLOW);
+  const doc = () => readFlowDocument(space, "flow", TABLE_FLOW);
   const write = async (rows: Record<string, string>[], target = "shots/Tent.table.html") =>
-    performSandboxWriteTable(space, await doc(), target, shape, rows);
+    performFlowWriteTable(space, await doc(), target, shape, rows);
 
   beforeEach(async () => {
     saveGlobalConfig(rememberSpace(loadGlobalConfig(), space));
@@ -1383,7 +1379,7 @@ describe("a Table column a zone reads or writes", () => {
         values: { image, out: image.replace("refs/", "notes/").replace(".png", ".md") },
       })),
     });
-  const doc = () => readSandboxDocument(space, "flow", ZONE);
+  const doc = () => readFlowDocument(space, "flow", ZONE);
 
   beforeEach(() => {
     saveGlobalConfig(rememberSpace(loadGlobalConfig(), space));
@@ -1398,14 +1394,14 @@ describe("a Table column a zone reads or writes", () => {
     const flow = await doc();
     const key = "readColumn:space:shots.table.html#image";
     expect(declaresCapability(flow, key)).toBe(true);
-    expect(await statusOf(performSandboxRead(space, flow, "space:refs/a.png"))).toBe(403);
+    expect(await statusOf(performFlowRead(space, flow, "space:refs/a.png"))).toBe(403);
 
     await grantCapability(space, flow.subject, key);
     for (const target of ["space:refs/a.png", "space:refs/b.png"]) {
-      await expect(performSandboxRead(space, flow, target), target).resolves.toMatchObject({ kind: "image" });
+      await expect(performFlowRead(space, flow, target), target).resolves.toMatchObject({ kind: "image" });
     }
-    expect(await statusOf(performSandboxRead(space, flow, "space:refs/c.png"))).toBe(403);
-    expect(await statusOf(performSandboxRead(space, flow, "space:t.table.html"))).toBe(403);
+    expect(await statusOf(performFlowRead(space, flow, "space:refs/c.png"))).toBe(403);
+    expect(await statusOf(performFlowRead(space, flow, "space:t.table.html"))).toBe(403);
   });
 
   it("reaches what the column names as it reads now, rows added later included", async () => {
@@ -1413,18 +1409,18 @@ describe("a Table column a zone reads or writes", () => {
     const flow = await doc();
     await grantCapability(space, flow.subject, "readColumn:space:shots.table.html#image");
     writeFileSync(path.join(space, "shots.table.html"), shots(["refs/b.png", "refs/c.png"]));
-    await expect(performSandboxRead(space, flow, "space:refs/c.png")).resolves.toMatchObject({ kind: "image" });
-    expect(await statusOf(performSandboxRead(space, flow, "space:refs/a.png"))).toBe(403);
+    await expect(performFlowRead(space, flow, "space:refs/c.png")).resolves.toMatchObject({ kind: "image" });
+    expect(await statusOf(performFlowRead(space, flow, "space:refs/a.png"))).toBe(403);
   });
 
   it("writes a file the column names once its write is granted", async () => {
     writeFileSync(path.join(space, ZONE), zoneFlow("writeNote", "out"));
     const flow = await doc();
-    expect(await statusOf(performSandboxWrite(space, flow, "space:notes/a.md", "# A\n"))).toBe(403);
+    expect(await statusOf(performFlowWrite(space, flow, "space:notes/a.md", "# A\n"))).toBe(403);
     await grantCapability(space, flow.subject, "writeColumn:space:shots.table.html#out");
-    await performSandboxWrite(space, flow, "space:notes/a.md", "# New A\n");
+    await performFlowWrite(space, flow, "space:notes/a.md", "# New A\n");
     expect(readFileSync(path.join(space, "notes", "a.md"), "utf8")).toBe("# New A\n");
-    expect(await statusOf(performSandboxWrite(space, flow, "space:notes/z.md", "x"))).toBe(403);
+    expect(await statusOf(performFlowWrite(space, flow, "space:notes/z.md", "x"))).toBe(403);
   });
 });
 
@@ -1465,7 +1461,7 @@ describe("a column a toolkit's Table hands a zone", () => {
   });
 
   it("is a key a user may grant for any Table of the space, by a column the graph's Button zone uses", async () => {
-    const flow = await readSandboxDocument(space, "flow", ROWS);
+    const flow = await readFlowDocument(space, "flow", ROWS);
     expect(declaresCapability(flow, "readColumn:space:shots.table.html#image")).toBe(true);
     expect(declaresCapability(flow, "readColumn:space:others.table.html#image")).toBe(true);
     for (const key of [
@@ -1479,11 +1475,11 @@ describe("a column a toolkit's Table hands a zone", () => {
   });
 
   it("reads only what the granted Table's column names", async () => {
-    const flow = await readSandboxDocument(space, "flow", ROWS);
-    expect(await statusOf(performSandboxRead(space, flow, "space:refs/a.png"))).toBe(403);
+    const flow = await readFlowDocument(space, "flow", ROWS);
+    expect(await statusOf(performFlowRead(space, flow, "space:refs/a.png"))).toBe(403);
     await grantCapability(space, flow.subject, "readColumn:space:shots.table.html#image");
-    await expect(performSandboxRead(space, flow, "space:refs/a.png")).resolves.toMatchObject({ kind: "image" });
-    expect(await statusOf(performSandboxRead(space, flow, "space:refs/b.png"))).toBe(403);
+    await expect(performFlowRead(space, flow, "space:refs/a.png")).resolves.toMatchObject({ kind: "image" });
+    expect(await statusOf(performFlowRead(space, flow, "space:refs/b.png"))).toBe(403);
   });
 });
 
@@ -1512,7 +1508,7 @@ describe("reading a Class", () => {
         edges: pathWired ? [{ id: "e1", source: "src", sourcePort: "text", target: "load", targetPort: "path" }] : [],
       },
     });
-  const doc = () => readSandboxDocument(space, "flow", FLOW_PATH);
+  const doc = () => readFlowDocument(space, "flow", FLOW_PATH);
   const query = {
     filters: [{ property: "scene", test: "at-most", values: ["160"] }],
     sort: { property: "scene", order: "desc" as const },
@@ -1546,10 +1542,10 @@ describe("reading a Class", () => {
   it("answers the query once the Class is granted, with what the node's editor offers", async () => {
     writeFileSync(path.join(space, FLOW_PATH), lookupFlow());
     const flow = await doc();
-    expect(await statusOf(performSandboxClassRows(space, flow, "world.class.html", query))).toBe(403);
+    expect(await statusOf(performFlowClassRows(space, flow, "world.class.html", query))).toBe(403);
 
     await grantCapability(space, flow.subject, "readClass:space:tools/world.class.html");
-    const found = await performSandboxClassRows(space, flow, "world.class.html", query);
+    const found = await performFlowClassRows(space, flow, "world.class.html", query);
     expect(found.rows).toEqual([
       expect.objectContaining({ scene: "145", "file.name": "frostbite", "file.path": "/characters/Lina/frostbite.md" }),
     ]);
@@ -1562,7 +1558,7 @@ describe("reading a Class", () => {
       ]),
     );
     // Every spelling of the one Class.
-    expect((await performSandboxClassRows(space, flow, "/tools/world.class.html", query)).matched).toBe(2);
+    expect((await performFlowClassRows(space, flow, "/tools/world.class.html", query)).matched).toBe(2);
   });
 
   it("excludes private notes, malformed frontmatter and private Tables before collecting keys, counting and limiting", async () => {
@@ -1590,7 +1586,7 @@ describe("reading a Class", () => {
     const flow = await doc();
     await grantCapability(space, flow.subject, "readClass:space:tools/world.class.html");
 
-    const found = await performSandboxClassRows(space, flow, "world.class.html", {
+    const found = await performFlowClassRows(space, flow, "world.class.html", {
       filters: [],
       sort: { property: "file.name", order: "asc" },
       limit: 2,
@@ -1609,7 +1605,7 @@ describe("reading a Class", () => {
     const flow = await doc();
     await grantCapability(space, flow.subject, "readClass:space:tools/world.class.html");
     writeFileSync(path.join(space, "tools", "world.class.html"), "<html></html>");
-    const found = await performSandboxClassRows(space, flow, "world.class.html", { filters: [] });
+    const found = await performFlowClassRows(space, flow, "world.class.html", { filters: [] });
     expect(found).toEqual({ rows: [], matched: 0, fields: [], types: [], keys: [] });
   });
 
@@ -1618,10 +1614,10 @@ describe("reading a Class", () => {
     const flow = await doc();
     await grantCapability(space, flow.subject, "readClass:space:tools/world.class.html");
     makeClassPrivate("tools/world.class.html");
-    expect(await statusOf(performSandboxClassRows(space, flow, "world.class.html", query))).toBe(404);
+    expect(await statusOf(performFlowClassRows(space, flow, "world.class.html", query))).toBe(404);
     const file = path.join(space, "tools", "world.class.html");
     writeFileSync(file, readFileSync(file, "utf8").replace("visibility", "vis&#105;bility"));
-    expect(await statusOf(performSandboxClassRows(space, flow, "world.class.html", query))).toBe(404);
+    expect(await statusOf(performFlowClassRows(space, flow, "world.class.html", query))).toBe(404);
   });
 
   it("resolves the Class using the spelling on disk", async () => {
@@ -1629,7 +1625,7 @@ describe("reading a Class", () => {
     const flow = await doc();
     await grantCapability(space, flow.subject, "readClass:space:tools/world.class.html");
     renameSync(path.join(space, "tools", "world.class.html"), path.join(space, "tools", "World.class.html"));
-    expect((await performSandboxClassRows(space, flow, "world.class.html", query)).matched).toBe(2);
+    expect((await performFlowClassRows(space, flow, "world.class.html", query)).matched).toBe(2);
   });
 
   it("resolves world when only the Load Class query names it", async () => {
@@ -1638,7 +1634,7 @@ describe("reading a Class", () => {
     writeFileSync(path.join(space, FLOW_PATH), lookupFlow());
     const flow = await doc();
     await grantCapability(space, flow.subject, "readClass:space:tools/world.class.html");
-    const found = await performSandboxClassRows(space, flow, "world.class.html", {
+    const found = await performFlowClassRows(space, flow, "world.class.html", {
       filters: [{ property: "file.folder", test: "within", values: ["world"] }],
     });
     expect(found.rows.map((row) => row["file.name"]).sort()).toEqual(["arrival", "brainstorm", "frostbite", "thaw"]);
@@ -1653,7 +1649,7 @@ describe("reading a Class", () => {
     const flow = await doc();
     await grantCapability(space, flow.subject, "readClass:space:tools/world.class.html");
     for (const target of ["other.class.html", "/tools", "/characters/Lina/thaw.md"]) {
-      expect(await statusOf(performSandboxClassRows(space, flow, target, query)), target).toBe(400);
+      expect(await statusOf(performFlowClassRows(space, flow, target, query)), target).toBe(400);
     }
   });
 
@@ -1662,13 +1658,13 @@ describe("reading a Class", () => {
     const flow = await doc();
     expect([...flow.wired]).toEqual(["class"]);
     expect(declaresCapability(flow, "readClass:space:tools/world.class.html")).toBe(true);
-    expect(await statusOf(performSandboxClassRows(space, flow, "/tools/world.class.html", query))).toBe(403);
+    expect(await statusOf(performFlowClassRows(space, flow, "/tools/world.class.html", query))).toBe(403);
 
     await grantCapability(space, flow.subject, "readClass:space:tools/world.class.html");
-    expect((await performSandboxClassRows(space, flow, "/tools/world.class.html", query)).matched).toBe(2);
+    expect((await performFlowClassRows(space, flow, "/tools/world.class.html", query)).matched).toBe(2);
 
     await grantCapability(space, flow.subject, "readClass:space:notes/a.md");
-    expect(await statusOf(performSandboxClassRows(space, flow, "/notes/a.md", query))).toBe(400);
+    expect(await statusOf(performFlowClassRows(space, flow, "/notes/a.md", query))).toBe(400);
   });
 });
 
@@ -1693,7 +1689,7 @@ describe("matching documents in a folder", () => {
           : [],
       },
     });
-  const doc = () => readSandboxDocument(space, "flow", FLOW_PATH);
+  const doc = () => readFlowDocument(space, "flow", FLOW_PATH);
   const TEXT = "Lina's hands shake.\nThe VOSTOK STATION hums, and Marcus waits.\nLina again, and Stone.";
 
   beforeEach(() => {
@@ -1714,18 +1710,18 @@ describe("matching documents in a folder", () => {
   it("answers the documents the text names once the folder is granted, subfolders included", async () => {
     writeFileSync(path.join(space, FLOW_PATH), castFlow());
     const flow = await doc();
-    expect(await statusOf(performSandboxMatchDocuments(space, flow, "../story/world", TEXT))).toBe(403);
+    expect(await statusOf(performFlowMatchDocuments(space, flow, "../story/world", TEXT))).toBe(403);
 
     await grantCapability(space, flow.subject, "readDocuments:space:story/world");
     // The picture beside Lina's note never makes her name ambiguous, the
     // private Marcus is left out, and the two Stones match neither.
-    expect(await performSandboxMatchDocuments(space, flow, "../story/world", TEXT)).toEqual({
+    expect(await performFlowMatchDocuments(space, flow, "../story/world", TEXT)).toEqual({
       documents: [
         { name: "Lina", path: "/story/world/characters/Lina.md" },
         { name: "VOSTOK STATION", path: "/story/world/places/Vostok Station.table.html" },
       ],
     });
-    expect((await performSandboxMatchDocuments(space, flow, "/story/world", "Lina")).documents).toHaveLength(1);
+    expect((await performFlowMatchDocuments(space, flow, "/story/world", "Lina")).documents).toHaveLength(1);
   });
 
   it("reads only the folder it declares, never one above or beside it", async () => {
@@ -1733,7 +1729,7 @@ describe("matching documents in a folder", () => {
     const flow = await doc();
     await grantCapability(space, flow.subject, "readDocuments:space:story/world");
     for (const target of ["/story", "/story/world/characters", "/notes"]) {
-      expect(await statusOf(performSandboxMatchDocuments(space, flow, target, TEXT)), target).toBe(400);
+      expect(await statusOf(performFlowMatchDocuments(space, flow, target, TEXT)), target).toBe(400);
     }
   });
 
@@ -1742,24 +1738,24 @@ describe("matching documents in a folder", () => {
     const flow = await doc();
     expect([...flow.wired]).toEqual(["documents"]);
     expect(declaresCapability(flow, "readDocuments:space:story/world/characters")).toBe(true);
-    expect(await statusOf(performSandboxMatchDocuments(space, flow, "/story/world/characters", TEXT))).toBe(403);
+    expect(await statusOf(performFlowMatchDocuments(space, flow, "/story/world/characters", TEXT))).toBe(403);
 
     await grantCapability(space, flow.subject, "readDocuments:space:story/world/characters");
-    expect((await performSandboxMatchDocuments(space, flow, "/story/world/characters", TEXT)).documents).toEqual([
+    expect((await performFlowMatchDocuments(space, flow, "/story/world/characters", TEXT)).documents).toEqual([
       { name: "Lina", path: "/story/world/characters/Lina.md" },
       { name: "Stone", path: "/story/world/characters/Stone.md" },
     ]);
 
     await grantCapability(space, flow.subject, "readDocuments:space:notes/a.md");
-    expect(await statusOf(performSandboxMatchDocuments(space, flow, "/notes/a.md", TEXT))).toBe(400);
+    expect(await statusOf(performFlowMatchDocuments(space, flow, "/notes/a.md", TEXT))).toBe(400);
     await grantCapability(space, flow.subject, "readDocuments:space:gone");
-    expect(await statusOf(performSandboxMatchDocuments(space, flow, "/gone", TEXT))).toBe(404);
+    expect(await statusOf(performFlowMatchDocuments(space, flow, "/gone", TEXT))).toBe(404);
   });
 });
 
 describe("the notes a Load Class hands a node", () => {
   const FLOW_PATH = "tools/notes.flow.html";
-  const doc = () => readSandboxDocument(space, "flow", FLOW_PATH);
+  const doc = () => readFlowDocument(space, "flow", FLOW_PATH);
   const handingFlow = (getField = false) =>
     serializeFlowFile({
       version: "1.0",
@@ -1803,17 +1799,17 @@ describe("the notes a Load Class hands a node", () => {
       writeFileSync(path.join(space, FLOW_PATH), handingFlow(getField));
       const flow = await doc();
       expect(flow.classNotes).toEqual(["space:tools/lina.class.html"]);
-      expect(await statusOf(performSandboxRead(space, flow, "/lina/frostbite.md"))).toBe(403);
+      expect(await statusOf(performFlowRead(space, flow, "/lina/frostbite.md"))).toBe(403);
 
       await grantCapability(space, flow.subject, "readClass:space:tools/lina.class.html");
-      expect(await performSandboxRead(space, flow, "/lina/frostbite.md")).toEqual({
+      expect(await performFlowRead(space, flow, "/lina/frostbite.md")).toEqual({
         kind: "text",
         content: "# Frostbite\n",
       });
       // A note outside the Class, and one that left it, are no longer reached.
-      expect(await statusOf(performSandboxRead(space, flow, "/notes/a.md"))).toBe(403);
+      expect(await statusOf(performFlowRead(space, flow, "/notes/a.md"))).toBe(403);
       renameSync(path.join(space, "lina", "frostbite.md"), path.join(space, "notes", "frostbite.md"));
-      expect(await statusOf(performSandboxRead(space, flow, "/notes/frostbite.md"))).toBe(403);
+      expect(await statusOf(performFlowRead(space, flow, "/notes/frostbite.md"))).toBe(403);
     });
   }
 
@@ -1821,7 +1817,7 @@ describe("the notes a Load Class hands a node", () => {
     writeFileSync(path.join(space, FLOW_PATH), handingFlow());
     const flow = await doc();
     await grantCapability(space, flow.subject, "readClass:space:tools/lina.class.html");
-    const read = () => performSandboxRead(space, flow, "/lina/frostbite.md");
+    const read = () => performFlowRead(space, flow, "/lina/frostbite.md");
     expect(await read()).toEqual({ kind: "text", content: "# Frostbite\n" });
     makeClassPrivate("tools/lina.class.html");
     expect(await statusOf(read())).toBe(403);
@@ -1832,7 +1828,7 @@ describe("the notes a Load Class hands a node", () => {
     writeFileSync(path.join(space, "tools", "blank.md"), "");
     const flow = await doc();
     await grantCapability(space, flow.subject, "readClass:space:tools/blank.md");
-    expect(await statusOf(performSandboxRead(space, flow, "/lina/frostbite.md"))).toBe(403);
+    expect(await statusOf(performFlowRead(space, flow, "/lina/frostbite.md"))).toBe(403);
   });
 
   it("hands nothing on from a Class a wire replaces", async () => {

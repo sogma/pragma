@@ -22,6 +22,7 @@ import { mountBookmarkRoutes } from "./routes/bookmarks.ts";
 import { mountCanvasRoutes } from "./routes/canvas.ts";
 import { mountEntryRoutes } from "./routes/entries.ts";
 import { mountFileRoutes } from "./routes/file.ts";
+import { mountFlowAccessRoutes } from "./routes/flowAccess.ts";
 import { mountGenerationRoutes } from "./routes/generations.ts";
 import { mountGitRoutes } from "./routes/git.ts";
 import { mountGraphRoutes } from "./routes/graph.ts";
@@ -32,7 +33,6 @@ import { mountPresetRoutes } from "./routes/presets.ts";
 import { mountPropertyTypeRoutes } from "./routes/propertyTypes.ts";
 import { mountProviderRoutes } from "./routes/providers.ts";
 import { mountPublishingRoutes } from "./routes/publishing.ts";
-import { mountSandboxRoutes } from "./routes/sandbox.ts";
 import { answerError, type RouteContext, type RouteOptions, type SpaceSwitcher } from "./routes/shared.ts";
 import { mountSharingRoutes } from "./routes/sharing.ts";
 import { mountSkillRoutes } from "./routes/skills.ts";
@@ -65,7 +65,7 @@ const MOUNTS: ((app: Hono, context: RouteContext) => void)[] = [
   mountFileRoutes,
   mountCanvasRoutes,
   mountHistoryRoutes,
-  mountSandboxRoutes,
+  mountFlowAccessRoutes,
   mountJobRoutes,
   mountGenerationRoutes,
   mountProviderRoutes,

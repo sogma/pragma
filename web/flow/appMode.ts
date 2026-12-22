@@ -35,7 +35,7 @@ import type {
 } from "../../src/protocol/types.ts";
 import { type AppletManifest, chartSpecFrom } from "../../src/protocol/types.ts";
 import { type ChartView, createChartView } from "../chart/chartView.ts";
-import type { AppletImportSource, FileResponse, SandboxReadResult, SpaceTreeNode } from "../core/apiClient.ts";
+import type { AppletImportSource, FileResponse, FlowReadResult, SpaceTreeNode } from "../core/apiClient.ts";
 import { buildCopyButton, buildRunCount, setRunCount } from "../lib/dom.ts";
 import { createInlineError } from "../lib/inlineError.ts";
 import type { TileGrid, TileSize } from "../lib/tileGrid.ts";
@@ -145,7 +145,7 @@ export interface AppModeDeps {
   // own tree is consent, never the same text dropped from another app.
   ensureCapability(capability: FlowCapabilityDeclaration, consented?: boolean): Promise<boolean>;
   ensureCapabilities: PickerDeps["ensureCapabilities"];
-  read(targetPath: string): Promise<SandboxReadResult | undefined>;
+  read(targetPath: string): Promise<FlowReadResult | undefined>;
   pickedImages: Map<string, { mediaType: string; data: string; name: string }>;
   imagePicked(): void;
   directoryChildren(dirPath: string): SpaceTreeNode[] | undefined;

@@ -7,8 +7,8 @@ import { appletRefusal } from "../../../src/protocol/types.ts";
 import type { AppletFileResponse, AppletImportSource, FileResponse } from "../../core/apiClient.ts";
 import { DisposableStore } from "../../lib/disposable.ts";
 import { appendMetaRow, createInspectorSection, el } from "../../lib/dom.ts";
-import { dispatchFrameRequests } from "../../services/capabilityBroker.ts";
 import type { EditorPane, EditorPaneDescriptor } from "../../services/editorPanes.ts";
+import { dispatchFrameRequests } from "../../services/frameRequests.ts";
 import type { SaveQueue } from "../../services/saveQueue.ts";
 
 export interface AppletPaneDeps {

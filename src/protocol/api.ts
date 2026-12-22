@@ -1424,11 +1424,11 @@ export interface PutFileResponse {
   dates?: SavedDocumentDates;
 }
 
-// ---- /api/sandbox/*: the broker
+// ---- /api/flow/*: what a Flow may touch
 
-// Whose declarations and grants a sandbox request is checked against: a
+// Whose declarations and grants an /api/flow/* request is checked against: a
 // Flow's, the one kind whose documents declare capabilities.
-export type SandboxKind = "flow";
+export type AccessKind = "flow";
 
 /** A clip a granted read found, by reference: never its bytes, which can
  * run to gigabytes. `digest` is the SHA-256 of the bytes as hex; the rest is
@@ -1447,7 +1447,7 @@ export interface ClipFacts {
 // What a granted read comes back as: a table or image already parsed —
 // there is no table-HTML parser in the browser, and image bytes can't be read
 // as text — a clip's facts, or any other file's text.
-export type SandboxReadResult =
+export type FlowReadResult =
   | { kind: "table"; columns: TableColumn[]; rows: TableRow[] }
   // A canvas carries the metadata of the revision drawn, even with layer replacements.
   | { kind: "image"; mediaType: string; data: string; metadata?: MetadataEntry[] }
@@ -2839,15 +2839,15 @@ export interface PutFileRequestBody {
   sourceRef?: string;
 }
 
-// /api/sandbox/*: every body names the document the request is about.
+// /api/flow/*: every body names the document the request is about.
 
 export interface PickedImagePayload {
   mediaType: string;
   data: string;
 }
 
-export interface SandboxRequestBody {
-  kind: SandboxKind;
+export interface FlowRequestBody {
+  kind: AccessKind;
   path: string;
 }
 
@@ -2858,19 +2858,19 @@ export interface GenerationTrace {
   node?: string;
 }
 
-export interface SandboxDependenciesRequestBody extends SandboxRequestBody {
+export interface FlowDependenciesRequestBody extends FlowRequestBody {
   nodeIds: string[];
   // Session picks name their source nodes only. No image bytes are sent.
   picked?: string[];
 }
-export type SandboxDependenciesResponse = FlowDependencyProblem[];
+export type FlowDependenciesResponse = FlowDependencyProblem[];
 
-export interface SandboxReadRequestBody extends SandboxRequestBody {
+export interface FlowReadRequestBody extends FlowRequestBody {
   targetPath: string;
   run?: string;
 }
 
-export interface SandboxWriteRequestBody extends SandboxRequestBody {
+export interface FlowWriteRequestBody extends FlowRequestBody {
   targetPath: string;
   content: string;
 }
@@ -2884,45 +2884,45 @@ export interface CanvasReplacement {
   text?: string;
 }
 
-// POST /api/sandbox/canvas-picture — the canvas's flattened picture with
+// POST /api/flow/canvas-picture — the canvas's flattened picture with
 // `replacements` drawn, for the run alone: never kept, the file unchanged.
-// Answers a SandboxReadResult of kind "image".
-export interface SandboxCanvasPictureRequestBody extends SandboxRequestBody {
+// Answers a FlowReadResult of kind "image".
+export interface FlowCanvasPictureRequestBody extends FlowRequestBody {
   targetPath: string;
   replacements: CanvasReplacement[];
   run?: string;
 }
 
 // A Class's rows, kept, sorted and cut by a Load Class node's query.
-export interface SandboxClassRowsRequestBody extends SandboxRequestBody {
+export interface FlowClassRowsRequestBody extends FlowRequestBody {
   targetPath: string;
   query: ClassQuery;
   run?: string;
 }
 
-export type SandboxClassRowsResponse = ClassQueryResult;
+export type FlowClassRowsResponse = ClassQueryResult;
 
 // The documents under a folder that a Match Documents node's text names.
-export interface SandboxMatchDocumentsRequestBody extends SandboxRequestBody {
+export interface FlowMatchDocumentsRequestBody extends FlowRequestBody {
   targetPath: string;
   text: string;
 }
 
 // Each by its path from the root, with the name as the text first spells it.
-export interface SandboxMatchDocumentsResponse {
+export interface FlowMatchDocumentsResponse {
   documents: NamedDocument[];
 }
 
-export interface SandboxReferenceNotesRequestBody extends SandboxRequestBody, ReferenceQuery {
+export interface FlowReferenceNotesRequestBody extends FlowRequestBody, ReferenceQuery {
   node: string;
   run?: string;
 }
 
-export type SandboxReferenceNotesResponse = ReferenceSelection;
+export type FlowReferenceNotesResponse = ReferenceSelection;
 
 // One row onto a Table the document declares a write of, its cells by column
 // id. A column `values` leaves out gets what a new row gets.
-export interface SandboxAddRowRequestBody extends SandboxRequestBody {
+export interface FlowAddRowRequestBody extends FlowRequestBody {
   targetPath: string;
   values: Record<string, string>;
 }
@@ -2936,7 +2936,7 @@ export interface AddRowResponse {
 // keeping what it holds: the row with `id` alone, refused with `onlyUnchanged`
 // when it no longer holds every field of `match`; else the row holding them,
 // the one at `place`, from 0, when that one does.
-export interface SandboxUpdateRowRequestBody extends SandboxRequestBody {
+export interface FlowUpdateRowRequestBody extends FlowRequestBody {
   targetPath: string;
   match: Record<string, string>;
   place?: number;
@@ -2951,7 +2951,7 @@ export type UpdateRowResponse = AddRowResponse;
 // A Table written whole, at a path in a folder the document declares a write
 // of: `shape`'s columns and layouts, and `rows`, each one's cells by column
 // id. A Table already at the path keeps its title, metadata and links.
-export interface SandboxWriteTableRequestBody extends SandboxRequestBody {
+export interface FlowWriteTableRequestBody extends FlowRequestBody {
   targetPath: string;
   shape: TableShape;
   rows: Record<string, string>[];
@@ -2961,20 +2961,20 @@ export type WriteTableResponse = AddRowResponse;
 
 // A text onto a note the document declares a write of: at its end, or where
 // its body starts.
-export interface SandboxAddToNoteRequestBody extends SandboxRequestBody {
+export interface FlowAddToNoteRequestBody extends FlowRequestBody {
   targetPath: string;
   text: string;
   affixMode: AffixMode;
 }
 
 // grant and revoke
-export interface SandboxGrantRequestBody extends SandboxRequestBody {
+export interface FlowGrantRequestBody extends FlowRequestBody {
   capabilityKey: string;
 }
 
 // A Flow's unattended grant, set or withdrawn. `until` is the last day it
 // holds, `YYYY-MM-DD`; without one it holds until revoked.
-export interface SandboxUnattendedRequestBody extends SandboxRequestBody {
+export interface FlowUnattendedRequestBody extends FlowRequestBody {
   allowed: boolean;
   until?: string;
 }
@@ -3004,14 +3004,14 @@ export interface GenerateObjectsRequestBody extends GenerateRequestBody {
   numObjects?: number;
 }
 
-export type SandboxGenerateObjectsRequestBody = SandboxRequestBody & GenerateObjectsRequestBody;
+export type FlowGenerateObjectsRequestBody = FlowRequestBody & GenerateObjectsRequestBody;
 
-export type SandboxGenerateRequestBody = SandboxRequestBody & GenerateRequestBody;
+export type FlowGenerateRequestBody = FlowRequestBody & GenerateRequestBody;
 
-// POST /api/sandbox/context-scopes: the scopes a generation's `context` at
+// POST /api/flow/context-scopes: the scopes a generation's `context` at
 // that address would send from, as each folder's address, the path's own
 // first, for a run to ask for those not yet allowed before it generates.
-export interface SandboxContextScopesRequestBody extends SandboxRequestBody {
+export interface FlowContextScopesRequestBody extends FlowRequestBody {
   context: string;
 }
 
@@ -3065,7 +3065,7 @@ export interface GenerateImageRequestBody extends JobStartRequestBody {
   prefixTyped?: string;
 }
 
-export type SandboxGenerateImageRequestBody = SandboxRequestBody & GenerateImageRequestBody;
+export type FlowGenerateImageRequestBody = FlowRequestBody & GenerateImageRequestBody;
 
 // What a call spent, in the provider's own unit ("credits").
 export interface GenerationCost {
@@ -3118,7 +3118,7 @@ export interface GenerateVideoRequestBody extends JobStartRequestBody {
   modelSettings?: Record<string, ModelSettingValue>;
 }
 
-export type SandboxGenerateVideoRequestBody = SandboxRequestBody & GenerateVideoRequestBody;
+export type FlowGenerateVideoRequestBody = FlowRequestBody & GenerateVideoRequestBody;
 
 // The clip, by its path only: it is too big to send back. `take` is as an
 // image's. `resumed` is a job an earlier request started and stopped waiting
@@ -3226,7 +3226,7 @@ export interface JobCancelRequestBody {
   id: string;
 }
 
-export type SandboxGenerateOptionsRequestBody = SandboxRequestBody & GenerateOptionsRequestBody;
+export type FlowGenerateOptionsRequestBody = FlowRequestBody & GenerateOptionsRequestBody;
 
 // /api/providers (upsert), /api/providers/delete, /api/providers/discover
 

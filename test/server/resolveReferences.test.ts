@@ -4,17 +4,17 @@ import path from "node:path";
 import { beforeEach, expect, it } from "vitest";
 import { serializeClassFile } from "../../src/protocol/classHtml.ts";
 import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
+import {
+  declaresCapability,
+  performFlowRead,
+  performFlowReferenceNotes,
+  readFlowDocument,
+} from "../../src/server/flowAccess.ts";
 import { runFlowHeadless } from "../../src/server/flowRun.ts";
 import { spaceIdOf } from "../../src/server/generationLog.ts";
 import { generationStore } from "../../src/server/generationStore.ts";
 import { grantCapability } from "../../src/server/grants.ts";
 import { createSpaceApiRoutes } from "../../src/server/routes.ts";
-import {
-  declaresCapability,
-  performSandboxRead,
-  performSandboxReferenceNotes,
-  readSandboxDocument,
-} from "../../src/server/sandbox.ts";
 import { isolateConfig, tempDir, tempSpace } from "../support/isolation.ts";
 import { giveSpaceLibraries } from "../support/libraries.ts";
 import { isoVideo, trackHeader } from "../support/videoFixtures.ts";
@@ -48,7 +48,7 @@ function flow(config: Record<string, unknown>) {
       graph: { nodes: [{ id: "refs", type: "resolveReferences", position: { x: 0, y: 0 }, config }], edges: [] },
     }),
   );
-  return readSandboxDocument(space, "flow", flowPath);
+  return readFlowDocument(space, "flow", flowPath);
 }
 
 beforeEach(() => {
@@ -95,10 +95,10 @@ it.each([
 ] as const)("queries children separately for every named note in the granted collection %j", async (source, grant) => {
   const doc = await flow(source);
   const resolve = (limit: number) =>
-    performSandboxReferenceNotes(space, doc, "refs", { text, children: { ...query, limit } });
+    performFlowReferenceNotes(space, doc, "refs", { text, children: { ...query, limit } });
   await expect(resolve(1)).rejects.toMatchObject({ status: 403 });
   await grantCapability(space, doc.subject, grant);
-  await expect(performSandboxReferenceNotes(space, doc, "other", { text })).rejects.toMatchObject({ status: 400 });
+  await expect(performFlowReferenceNotes(space, doc, "other", { text })).rejects.toMatchObject({ status: 400 });
   const result = await resolve(1);
   expect(result.keys).toEqual([{ key: "scene", list: false }]);
   expect(result.types.map((field) => field.id)).toEqual(["scene"]);
@@ -122,20 +122,20 @@ it.each([
     ["150", "90"],
     [],
   ]);
-  expect((await performSandboxReferenceNotes(space, doc, "refs", { text: "they" })).notes).toEqual([]);
+  expect((await performFlowReferenceNotes(space, doc, "refs", { text: "they" })).notes).toEqual([]);
 });
 
 it("excludes children from name matching before applying filters, only with child queries enabled", async () => {
   const doc = await flow({ folderPath: "../world/" });
   await grantCapability(space, doc.subject, "readDocuments:space:world");
   const text = "Future. Draft. Lina.";
-  const plain = await performSandboxReferenceNotes(space, doc, "refs", { text });
+  const plain = await performFlowReferenceNotes(space, doc, "refs", { text });
   expect(plain.notes.map(({ name, children }) => [name, children])).toEqual([
     ["Future", []],
     ["draft", []],
     ["Lina", []],
   ]);
-  const result = await performSandboxReferenceNotes(space, doc, "refs", {
+  const result = await performFlowReferenceNotes(space, doc, "refs", {
     text,
     children: {
       filters: [
@@ -153,7 +153,7 @@ it("finds the next matching child in the world while keeping nested folder notes
   write("world/Lina/Next.md", "---\nscene: 170\n---\nNext");
   const doc = await flow({ folderPath: "../world/" });
   await grantCapability(space, doc.subject, "readDocuments:space:world");
-  const result = await performSandboxReferenceNotes(space, doc, "refs", {
+  const result = await performFlowReferenceNotes(space, doc, "refs", {
     text: "Lina and Outfits",
     children: {
       filters: [
@@ -175,7 +175,7 @@ it("checks the child query at the route and records every selected note as a rea
   await grantCapability(space, doc.subject, "readClass:space:tools/world.class.html");
   const app = createSpaceApiRoutes(space, undefined, { ownMachine: true });
   const resolve = (children: unknown) =>
-    app.request("/api/sandbox/reference-notes", {
+    app.request("/api/flow/reference-notes", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ kind: "flow", path: flowPath, node: "refs", run: "r", text: "Lina", children }),
@@ -200,7 +200,7 @@ it("names a folder by its index note and keeps the last child on the day", async
   write("world/High Street/three.md", "---\nchanged: '2026-11-28'\n---\nSunny");
   const doc = await flow({ folderPath: "../world" });
   await grantCapability(space, doc.subject, "readDocuments:space:world");
-  const result = await performSandboxReferenceNotes(space, doc, "refs", {
+  const result = await performFlowReferenceNotes(space, doc, "refs", {
     text: "HIGH STREET",
     children: {
       filters: [{ property: "changed", test: "at-most", values: ["2026-11-27"] }],
@@ -231,7 +231,7 @@ it("accepts an exposed Int on a filter pin and applies a blank limit to all matc
       },
     }),
   );
-  const doc = await readSandboxDocument(space, "flow", flowPath);
+  const doc = await readFlowDocument(space, "flow", flowPath);
   await grantCapability(space, doc.subject, "readDocuments:space:world");
   const run = async (scene: number) => {
     const outcome = await runFlowHeadless(space, flowPath, { inputs: { "scene.value": scene } });
@@ -263,8 +263,8 @@ it("reads media in main and selected child order with separate file grants and p
   writeFileSync(path.join(space, "world/Lina/walk.mp4"), video);
   const doc = await flow({ ...config, text: "Lina" });
   await grantCapability(space, doc.subject, "readDocuments:space:world");
-  await expect(performSandboxRead(space, doc, "lib:studio/voice%20%231.mp3")).rejects.toMatchObject({ status: 403 });
-  await expect(performSandboxRead(space, doc, "/world/Lina/walk.mp4")).rejects.toMatchObject({ status: 403 });
+  await expect(performFlowRead(space, doc, "lib:studio/voice%20%231.mp3")).rejects.toMatchObject({ status: 403 });
+  await expect(performFlowRead(space, doc, "/world/Lina/walk.mp4")).rejects.toMatchObject({ status: 403 });
   for (const address of [
     "lib:studio/voice #1.mp3",
     "space:world/face photo#.png",
@@ -331,7 +331,7 @@ it("checks each image separately and passes the ledger and pictures on in the sa
   await grantCapability(space, doc.subject, "readDocuments:space:world");
   expect(declaresCapability(doc, "readFile:space:elsewhere/Kai.md")).toBe(false);
   expect(declaresCapability(doc, "readFile:space:.hidden/x.png")).toBe(false);
-  await expect(performSandboxRead(space, doc, "lib:studio/sheet.png")).rejects.toMatchObject({ status: 403 });
+  await expect(performFlowRead(space, doc, "lib:studio/sheet.png")).rejects.toMatchObject({ status: 403 });
   expect((await runFlowHeadless(space, flowPath)).errors[0].message).toContain("sheet.png");
   for (const address of ["lib:studio/sheet.png", "space:world/face photo#.png", "space:world/Lina/coat.png"]) {
     const key = `readFile:${address}`;

@@ -9,8 +9,8 @@ import {
   hasAgentModel,
   type SetupAgent,
 } from "../protocol/agentSetup.ts";
+import type { AgentFlowCompletion } from "../server/flowAccess.ts";
 import { AgentModelUnavailableError, type ClaudeCodeHost } from "../server/routes/shared.ts";
-import type { AgentFlowCompletion } from "../server/sandbox.ts";
 import { completeAgentText, discoverAcpModels } from "../server/workArea/acpAdapter.ts";
 import { runAcpTurn } from "../server/workArea/acpTurn.ts";
 import { rootIdentity } from "../server/workArea/sandboxBackend.ts";

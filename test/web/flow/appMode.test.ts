@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FLOW_NODE_REGISTRY } from "../../../src/protocol/flowNodes.ts";
 import type { FlowGraph, FlowNodeInstance } from "../../../src/protocol/types.ts";
-import { ApiError, type SandboxReadResult } from "../../../web/core/apiClient.ts";
+import { ApiError, type FlowReadResult } from "../../../web/core/apiClient.ts";
 import { type AppModeDeps, createAppMode, placeExposedNode } from "../../../web/flow/appMode.ts";
 import { chipClearOf } from "../../../web/lib/fileChip.ts";
 import type { MenuOpenOptions } from "../../../web/services/menus.ts";
@@ -25,7 +25,7 @@ function node(type: string, config: Record<string, unknown> = {}, exposed?: stri
   return { id: `${type}-1`, type, position: { x: 0, y: 0 }, config, exposed } as FlowNodeInstance;
 }
 
-const table: SandboxReadResult = {
+const table: FlowReadResult = {
   kind: "table",
   columns: [{ id: "name", label: "Name", type: "text" }],
   rows: [{ values: { name: "A" } }, { values: { name: "B" } }],
@@ -475,7 +475,7 @@ describe("appMode", () => {
   });
 
   it("an exposed image picker names its stored file and size in the hover bars", async () => {
-    const image: SandboxReadResult = { kind: "image", mediaType: "image/png", data: "AAAAAAAA" };
+    const image: FlowReadResult = { kind: "image", mediaType: "image/png", data: "AAAAAAAA" };
     const loadImage = node("loadImage", { imagePath: "refs/plate.png" }, ["imagePath"]);
     const { appMode, elements } = setup([loadImage], { read: vi.fn(async () => image) });
     appMode.setActive(true);
@@ -490,7 +490,7 @@ describe("appMode", () => {
   // Text another app drops reads as a path too, but nobody picked it from what
   // Pragma shows: only Pragma's own drag skips the prompt, as on the card.
   it("an exposed image picker takes a dropped file as consent only when Pragma's own drag brought it", async () => {
-    const image: SandboxReadResult = { kind: "image", mediaType: "image/png", data: "AAAA" };
+    const image: FlowReadResult = { kind: "image", mediaType: "image/png", data: "AAAA" };
     const ensureCapability = vi.fn(async () => true);
     const loadImage = node("loadImage", {}, ["imagePath"]);
     const { appMode, elements } = setup([loadImage], { read: vi.fn(async () => image), ensureCapability });
@@ -552,7 +552,7 @@ describe("appMode", () => {
   // Expose is the graph's, and every field here is exposed already, so a
   // right-click offers only the picture's own actions.
   it("an exposed image picker's right-click offers Choose image and Clear, and no Expose", async () => {
-    const image: SandboxReadResult = { kind: "image", mediaType: "image/png", data: "AAAA" };
+    const image: FlowReadResult = { kind: "image", mediaType: "image/png", data: "AAAA" };
     const loadImage = node("loadImage", { imagePath: "refs/plate.png" }, ["imagePath"]);
     const { appMode, elements, opened } = setup([loadImage], { read: vi.fn(async () => image) });
     appMode.setActive(true);

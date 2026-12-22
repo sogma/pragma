@@ -1,7 +1,6 @@
-// The sandbox broker's client half: the permission prompts, one grant's or a
-// run's list, the one-at-a-time chain for a surface's broker dialogs, the
-// Permissions panel that revokes, and the dispatcher that routes a frame's
-// requests and posts each reply.
+// What the user allows a Flow: the permission prompts, one grant's or a run's
+// list, the one-at-a-time chain for a surface's dialogs, and the Permissions
+// panel that revokes.
 //
 // One instance per surface — a flow view, the toolkit runner — so its chain
 // and open dialog belong to that surface, never to a global active document.
@@ -10,11 +9,10 @@ import { holdsGrant } from "../../src/protocol/folderGrants.ts";
 import { localDay, localDayAfter, parseLocalDay } from "../../src/protocol/localDay.ts";
 import { basenameOf, isLibraryPath, parseRootedPath } from "../../src/protocol/rootedPath.ts";
 import type { ColumnShown } from "../../src/protocol/types.ts";
-import type { SandboxKind } from "../core/apiClient.ts";
+import type { AccessKind } from "../core/apiClient.ts";
 import { type EntryIcon, folderTitle, stripExtension, treePath } from "../core/paths.ts";
 import { pathNames } from "../core/spaceTree.ts";
 import { dateLabel } from "../lib/dateText.ts";
-import { type Disposable, listen } from "../lib/disposable.ts";
 import { el } from "../lib/dom.ts";
 import { fieldTypeIcon } from "../lib/fieldTypeIcon.ts";
 import { createPathLabel } from "../lib/pathLabel.ts";
@@ -22,9 +20,9 @@ import type { DialogHandle, DialogService } from "./dialog.ts";
 import { type FolderAccess, offerFolders } from "./folderAccess.ts";
 import type { ContextMenuService, MenuItem } from "./menus.ts";
 
-// One declared capability as the broker sees it: the grant key, and the
+// One declared capability as a prompt shows it: the grant key, and the
 // type, target, and description the prompt text is built from.
-export interface BrokerCapability {
+export interface PromptCapability {
   key: string;
   type: string;
   path?: string;
@@ -35,15 +33,15 @@ export interface BrokerCapability {
   description?: string;
 }
 
-// The document a broker instance acts for.
-export interface BrokerSubject {
-  readonly kind: SandboxKind;
+// The document whose permissions these are.
+export interface PermissionSubject {
+  readonly kind: AccessKind;
   readonly path: string;
   // The document's own name, the subject of every prompt; empty falls back
   // to its file name (subjectName), as the editor's title does.
   readonly name: string;
   // Declared capabilities, read fresh each time: a flow's follow its graph.
-  capabilities(): BrokerCapability[];
+  capabilities(): PromptCapability[];
   // Grown in place as the user approves prompts this session.
   readonly grantedCapabilities: Set<string>;
   // A Flow's leave to run with nobody watching, which the Permissions panel
@@ -70,7 +68,7 @@ const dayLabel = (day: string): string => {
   return date ? dateLabel(date) : day;
 };
 
-function subjectName(subject: Pick<BrokerSubject, "name" | "path">): string {
+function subjectName(subject: Pick<PermissionSubject, "name" | "path">): string {
   return subject.name.trim() || stripExtension(basenameOf(subject.path));
 }
 
@@ -168,12 +166,12 @@ const LIST_ACTIONS: Record<string, string> = {
 // a user decides whether reaching outside the space is meant. A list's rows
 // leave that to the path, which opens on the library, or every row would
 // repeat it at the path's expense.
-const readsLibrary = (capability: BrokerCapability): boolean =>
+const readsLibrary = (capability: PromptCapability): boolean =>
   capability.type === "readFile" && capability.path !== undefined && isLibraryPath(capability.path);
 
 // The subject's icon before a prompt's or its Permissions' title, as the tree
 // draws it: a Flow and an Applet can share a name.
-function subjectIcon(subject: Pick<BrokerSubject, "path">): EntryIcon | undefined {
+function subjectIcon(subject: Pick<PermissionSubject, "path">): EntryIcon | undefined {
   const entry = pathNames.icon(treePath(subject.path), "file");
   return entry.glyph ? entry : undefined;
 }
@@ -182,7 +180,7 @@ function subjectIcon(subject: Pick<BrokerSubject, "path">): EntryIcon | undefine
 // other path as a path label, the declaration's description after it.
 //
 // A column grant is one chip, the Table and then its column.
-function drawnPath(capability: BrokerCapability, path: string): (string | Node)[] {
+function drawnPath(capability: PromptCapability, path: string): (string | Node)[] {
   const description = capability.description ? ` (${capability.description})` : "";
   const label = rootTitle(capability.path) ?? createPathLabel(path, pathNames);
   if (capability.column !== undefined && label instanceof HTMLElement) {
@@ -201,7 +199,7 @@ const PROMPT_TITLE = "Flow permissions";
 
 // A prompt's sentence opens on the Flow it asks for, its name in a chip of
 // its own, so a name of several words doesn't run into the words around it.
-function grantOpening(subject: Pick<BrokerSubject, "name" | "path">): (string | Node)[] {
+function grantOpening(subject: Pick<PermissionSubject, "name" | "path">): (string | Node)[] {
   return ["Grant ", el("span", "permission-prompt-name", subjectName(subject))];
 }
 
@@ -209,8 +207,8 @@ function grantOpening(subject: Pick<BrokerSubject, "name" | "path">): (string | 
  * naming the Flow, any path on a line of its own drawn as every path in
  * running text is, and any note as a paragraph of its own. */
 export function capabilityPrompt(
-  subject: Pick<BrokerSubject, "name" | "path">,
-  capability: BrokerCapability,
+  subject: Pick<PermissionSubject, "name" | "path">,
+  capability: PromptCapability,
 ): { title: string; icon?: EntryIcon; message: [HTMLElement, ...string[]] } {
   const action = readsLibrary(capability)
     ? "read from a library"
@@ -236,7 +234,7 @@ export function capabilityPrompt(
 }
 
 // A list's row for one grant: its path, then the permission at the row's end.
-function listRow(capability: BrokerCapability): HTMLElement {
+function listRow(capability: PromptCapability): HTMLElement {
   const path = shown(capability.path);
   const target = el("span", "run-permission-target");
   const action = el("span", "run-permission-action");
@@ -255,8 +253,8 @@ function listRow(capability: BrokerCapability): HTMLElement {
  * permission at the row's end, and each note its kinds carry, once. Reads one
  * folder could stand for sit together, over the control that picks it. */
 export function capabilityListPrompt(
-  subject: Pick<BrokerSubject, "name" | "path">,
-  capabilities: readonly BrokerCapability[],
+  subject: Pick<PermissionSubject, "name" | "path">,
+  capabilities: readonly PromptCapability[],
   access: readonly FolderAccess[] = [],
 ): { title: string; icon?: EntryIcon; message: [HTMLElement, HTMLElement, ...string[]] } {
   // Spans, though they lay out as rows: the dialog puts each part of a
@@ -287,24 +285,24 @@ export interface RunAsk {
   asked: readonly string[];
 }
 
-// The consent half of the sandbox client (apiClient.ts), kind-first.
-export interface SandboxGrantClient {
-  grant(kind: SandboxKind, path: string, capabilityKey: string): Promise<void>;
-  revoke(kind: SandboxKind, path: string, capabilityKey: string): Promise<void>;
+// The client's calls that record and revoke a grant (apiClient.ts).
+export interface GrantClient {
+  grant(kind: AccessKind, path: string, capabilityKey: string): Promise<void>;
+  revoke(kind: AccessKind, path: string, capabilityKey: string): Promise<void>;
 }
 
-export interface CapabilityBrokerDeps extends SandboxGrantClient {
+export interface PermissionsDeps extends GrantClient {
   dialog: DialogService;
   // For the Permissions panel's menu of how long to allow unattended runs.
   contextMenu: ContextMenuService;
 }
 
-export interface CapabilityBroker {
-  // Binds the broker to a document, closing whatever the previous one had
+export interface Permissions {
+  // Binds to a document, closing whatever the previous one had
   // open; `host` scopes its dialogs to that element (none: top level).
-  mount(subject: BrokerSubject, host?: HTMLElement): void;
+  mount(subject: PermissionSubject, host?: HTMLElement): void;
   unmount(): void;
-  current(): BrokerSubject | undefined;
+  current(): PermissionSubject | undefined;
   // Lazy, first-use consent: true at once when granted; otherwise prompts in
   // turn and resolves false — never rejects — on Deny or when the subject
   // moved on meanwhile. A failed grant shows in the dialog and leaves it open.
@@ -314,11 +312,11 @@ export interface CapabilityBroker {
   // by a physical act naming that exact target (dragging a file onto a
   // canvas — docs/protocol.md, Permission model); it still writes a normal,
   // revocable grant.
-  ensure(capability: BrokerCapability, subject?: BrokerSubject, consented?: boolean): Promise<boolean>;
+  ensure(capability: PromptCapability, subject?: PermissionSubject, consented?: boolean): Promise<boolean>;
   // A run's grants, asked for together before it starts: every capability
   // not yet held, in one dialog, or in the first-use prompt when only one is
   // missing. Settles as `ensure` does, at once when nothing is missing.
-  ensureAll(capabilities: readonly BrokerCapability[], subject?: BrokerSubject): Promise<RunAsk>;
+  ensureAll(capabilities: readonly PromptCapability[], subject?: PermissionSubject): Promise<RunAsk>;
   // Any other dialog of the surface, on the same chain, so no two ever
   // show at once. The shown dialog should be passed to `track`.
   queue<T>(show: () => Promise<T>): Promise<T>;
@@ -326,12 +324,12 @@ export interface CapabilityBroker {
   track(handle: DialogHandle): void;
   closeDialogs(): void;
   // The revocation panel: every declared capability, granted or not.
-  showPermissions(): void;
+  showPanel(): void;
   dispose(): void;
 }
 
-export function createCapabilityBroker(deps: CapabilityBrokerDeps): CapabilityBroker {
-  let subject: BrokerSubject | undefined;
+export function createPermissions(deps: PermissionsDeps): Permissions {
+  let subject: PermissionSubject | undefined;
   let host: HTMLElement | undefined;
   let chain: Promise<void> = Promise.resolve();
   let openDialog: DialogHandle | undefined;
@@ -361,14 +359,14 @@ export function createCapabilityBroker(deps: CapabilityBrokerDeps): CapabilityBr
   // Writes the grant down. Reached only from a human act — the prompt's
   // Allow, or a `consented` caller naming the same target the user just
   // pointed at — never from a document asking on its own behalf.
-  async function record(target: BrokerSubject, capability: BrokerCapability): Promise<void> {
+  async function record(target: PermissionSubject, capability: PromptCapability): Promise<void> {
     await deps.grant(target.kind, target.path, capability.key);
     target.grantedCapabilities.add(capability.key);
   }
 
   // The one dialog a grant is asked for in. A folder standing for the files
   // asked is recorded first, so none of them is recorded beside it.
-  async function prompt(target: BrokerSubject, asked: readonly BrokerCapability[]): Promise<boolean> {
+  async function prompt(target: PermissionSubject, asked: readonly PromptCapability[]): Promise<boolean> {
     closeDialogs();
     const access = offerFolders(asked, deps.contextMenu);
     const closeMenus = () => access.some((folder) => folder.closeMenu());
@@ -402,8 +400,8 @@ export function createCapabilityBroker(deps: CapabilityBrokerDeps): CapabilityBr
   // for what it will use as it starts (ensureAll), and anything it names as
   // it goes, such as a wired path, the moment it uses it.
   function ensure(
-    capability: BrokerCapability,
-    target: BrokerSubject | undefined = subject,
+    capability: PromptCapability,
+    target: PermissionSubject | undefined = subject,
     consented = false,
   ): Promise<boolean> {
     if (!target) return Promise.resolve(false);
@@ -428,8 +426,8 @@ export function createCapabilityBroker(deps: CapabilityBrokerDeps): CapabilityBr
   }
 
   function ensureAll(
-    capabilities: readonly BrokerCapability[],
-    target: BrokerSubject | undefined = subject,
+    capabilities: readonly PromptCapability[],
+    target: PermissionSubject | undefined = subject,
   ): Promise<RunAsk> {
     const missing = [...new Map(capabilities.map((capability) => [capability.key, capability])).values()].filter(
       (capability) => !target || !holdsGrant(target.grantedCapabilities, capability.key),
@@ -480,7 +478,7 @@ export function createCapabilityBroker(deps: CapabilityBrokerDeps): CapabilityBr
   // ungranted one shows "Not granted" with nothing to revoke, so the panel
   // is the full picture of what the document could ask for. It has no Allow:
   // a capability is granted only when a run asks for it.
-  function renderPermissions(target: BrokerSubject, list: HTMLElement, error: HTMLElement): void {
+  function renderPermissions(target: PermissionSubject, list: HTMLElement, error: HTMLElement): void {
     list.replaceChildren();
     for (const capability of target.capabilities()) {
       const row = el("div", "field-row");
@@ -522,7 +520,7 @@ export function createCapabilityBroker(deps: CapabilityBrokerDeps): CapabilityBr
   // Granted here and nowhere else: the one place a user is looking at what
   // this Flow does, rather than a global switch blessing every Flow at once.
   function unattendedRow(
-    target: BrokerSubject,
+    target: PermissionSubject,
     grant: UnattendedGrant,
     list: HTMLElement,
     error: HTMLElement,
@@ -616,7 +614,7 @@ export function createCapabilityBroker(deps: CapabilityBrokerDeps): CapabilityBr
     queue,
     track,
     closeDialogs,
-    showPermissions() {
+    showPanel() {
       if (!subject) return;
       const target = subject;
       closeDialogs();
@@ -648,58 +646,4 @@ export function createCapabilityBroker(deps: CapabilityBrokerDeps): CapabilityBr
       subject = undefined;
     },
   };
-}
-
-// A request a frame posts. Everything with a requestId gets a reply; the
-// rest are notices (an applet's resize).
-export interface FrameRequest {
-  source?: string;
-  type?: string;
-  requestId?: number;
-  [field: string]: unknown;
-}
-
-// A handler's return value is posted back as the reply; a throw is posted
-// as its error.
-export type FrameHandlers = Record<string, (data: FrameRequest) => Promise<unknown>>;
-
-export interface FrameDispatchOptions {
-  // Read per message: a surface replaces its frame on every mount.
-  frame(): HTMLIFrameElement;
-  // The injected client's `source` tag.
-  source: string;
-  handlers: FrameHandlers;
-  onNotice?(data: FrameRequest): void;
-}
-
-// Routes each request the frame posts to its handler and posts the result,
-// or the error, back to the window that asked. Scoped to messages from
-// that exact frame, so an unrelated sender can't be mistaken for a broker
-// request.
-export function dispatchFrameRequests(options: FrameDispatchOptions): Disposable {
-  return listen(window, "message", (event) => {
-    const message = event as MessageEvent;
-    if (!message.source || message.source !== options.frame().contentWindow) return;
-    const data = message.data as FrameRequest | null;
-    if (!data || typeof data !== "object" || data.source !== options.source) return;
-    if (typeof data.requestId !== "number") {
-      options.onNotice?.(data);
-      return;
-    }
-    const requestId = data.requestId;
-    const asker = message.source as Window;
-    const respond = (result?: unknown, error?: string) => {
-      asker.postMessage({ source: "pragma-host", requestId, result, error }, "*");
-    };
-    const type = typeof data.type === "string" ? data.type : "";
-    const handler = Object.keys(options.handlers).includes(type) ? options.handlers[type] : undefined;
-    void (async () => {
-      try {
-        if (!handler) throw new Error(`Unknown request type: ${String(data.type)}`);
-        respond(await handler(data));
-      } catch (error) {
-        respond(undefined, error instanceof Error ? error.message : "Request failed");
-      }
-    })();
-  });
 }

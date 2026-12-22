@@ -14,8 +14,8 @@ import {
   postSetGroups,
   postSpaceTrust,
   putFile,
-  sandboxGrant,
-  sandboxRevoke,
+  requestFlowGrant,
+  requestFlowRevoke,
 } from "./core/apiClient.ts";
 import { chatScreen } from "./core/chatContext.ts";
 import { activeRowPath } from "./core/paths.ts";
@@ -610,8 +610,8 @@ async function main(): Promise<void> {
     modelConsole,
     notices: fileNotices,
     fileWork,
-    grant: sandboxGrant,
-    revoke: sandboxRevoke,
+    grant: requestFlowGrant,
+    revoke: requestFlowRevoke,
   });
 
   // The site dialogs (view/sites.ts): New Site, called from `tree.newSite`,

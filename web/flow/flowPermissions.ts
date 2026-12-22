@@ -1,4 +1,4 @@
-// A Flow's capabilities in the permission broker's terms: what its
+// A Flow's capabilities as its permissions show them: what its
 // Permissions panel lists, and what a run asks for. Shared by the graph and
 // the toolkit runner, so a key is spelled one way wherever it is asked.
 import { flowAgentOf } from "../../src/protocol/agentSetup.ts";
@@ -16,31 +16,31 @@ import {
   isColumnCapability,
   type TableColumn,
 } from "../../src/protocol/types.ts";
-import { type FlowFileResponse, fetchCanvasLayers, fetchFile, sandboxSetUnattended } from "../core/apiClient.ts";
+import { type FlowFileResponse, fetchCanvasLayers, fetchFile, requestFlowUnattended } from "../core/apiClient.ts";
 import { stripExtension } from "../core/paths.ts";
+import type { ModelLists } from "../services/modelLists.ts";
 import type {
-  BrokerCapability,
-  BrokerSubject,
-  CapabilityBroker,
+  PermissionSubject,
+  Permissions,
+  PromptCapability,
   RunAsk,
   UnattendedGrant,
-} from "../services/capabilityBroker.ts";
-import type { ModelLists } from "../services/modelLists.ts";
+} from "../services/permissions.ts";
 
 // Said beside a path a wire chose: the Flow computed it, so the next run may
 // ask for another file.
 const WIRED = "a path from a connected node";
 
-/** A capability of the Flow at `flowPath` as the broker asks for it, its
+/** A capability of the Flow at `flowPath` as a prompt asks for it, its
  * path resolved to the address its key and prompt name. Throws, naming why,
  * for a path that names nothing. */
-export function brokerCapability(capability: FlowCapabilityDeclaration, flowPath: string): BrokerCapability {
+export function promptCapability(capability: FlowCapabilityDeclaration, flowPath: string): PromptCapability {
   return resolvedCapability(resolveFlowCapability(capability, flowPath), flowPath);
 }
 
 // A grant already holds the literal address. Reading it as Markdown again
 // would drop a filename's # and everything after it from the revocation key.
-function resolvedCapability(resolved: FlowCapabilityDeclaration, flowPath: string): BrokerCapability {
+function resolvedCapability(resolved: FlowCapabilityDeclaration, flowPath: string): PromptCapability {
   return {
     key: flowCapabilityKey(resolved),
     type: resolved.type,
@@ -177,43 +177,43 @@ export async function withColumnsShown(
 }
 
 /** What the graph derives, then each wired path a user has allowed. */
-export function flowBrokerCapabilities(
+export function flowPromptCapabilities(
   graph: FlowGraph,
   granted: ReadonlySet<string>,
   flowPath: string,
-): BrokerCapability[] {
+): PromptCapability[] {
   return flowPermissionRows(graph, granted, flowPath).map((capability) => resolvedCapability(capability, flowPath));
 }
 
-/** The Flow as the broker sees it. Its capabilities are derived from the
+/** The Flow as its permissions see it. Its capabilities are derived from the
  * graph as it is now, never stored: the server digests them. */
-export function flowBrokerSubject(
+export function flowPermissionSubject(
   { file, grantedCapabilities }: { file: FlowFileResponse; grantedCapabilities: Set<string> },
   graph: () => FlowGraph,
-): BrokerSubject {
+): PermissionSubject {
   return {
     kind: "flow",
     path: file.path,
     name: file.name ?? "",
-    capabilities: () => flowBrokerCapabilities(graph(), grantedCapabilities, file.path),
+    capabilities: () => flowPromptCapabilities(graph(), grantedCapabilities, file.path),
     grantedCapabilities,
     unattended: flowUnattendedGrant(file),
   };
 }
 
-/** A Flow view's asks of its broker, each for the Flow open when it asks.
+/** A Flow view's asks of its permissions, each for the Flow open when it asks.
  * They resolve false with no Flow open, on Deny, or for a Flow replaced while
  * the prompt waited, and reject, naming why, on a path that names nothing. */
-export function flowCapabilityAsks(broker: CapabilityBroker, flowPath: () => string | undefined) {
+export function flowCapabilityAsks(permissions: Permissions, flowPath: () => string | undefined) {
   return {
     async ensure(capability: FlowCapabilityDeclaration, consented?: boolean): Promise<boolean> {
       const path = flowPath();
-      return path !== undefined && broker.ensure(brokerCapability(capability, path), undefined, consented);
+      return path !== undefined && permissions.ensure(promptCapability(capability, path), undefined, consented);
     },
     async ensureAll(capabilities: readonly FlowCapabilityDeclaration[]): Promise<RunAsk> {
       const path = flowPath();
       if (path === undefined) return { allowed: false, asked: [] };
-      return broker.ensureAll(capabilities.map((capability) => brokerCapability(capability, path)));
+      return permissions.ensureAll(capabilities.map((capability) => promptCapability(capability, path)));
     },
   };
 }
@@ -223,6 +223,6 @@ export function flowUnattendedGrant(file: FlowFileResponse): UnattendedGrant {
   return {
     granted: file.runsUnattended,
     until: file.unattendedUntil,
-    set: (allowed, until) => sandboxSetUnattended("flow", file.path, allowed, until),
+    set: (allowed, until) => requestFlowUnattended("flow", file.path, allowed, until),
   };
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { agentModelRef } from "../../src/protocol/agentSetup.ts";
-import type { SandboxReadResult } from "../../src/protocol/api.ts";
+import type { FlowReadResult } from "../../src/protocol/api.ts";
 import { analyzeFlow, prepareRun } from "../../src/protocol/flowCompile.ts";
 import { columnAddresses, type NodeExecutionContext } from "../../src/protocol/flowExecutors.ts";
 import {
@@ -25,12 +25,12 @@ import {
   type TableColumn,
 } from "../../src/protocol/types.ts";
 
-type Read = NodeExecutionContext["sandbox"]["read"];
+type Read = NodeExecutionContext["access"]["read"];
 
 function context(read: Read, overrides: Partial<NodeExecutionContext> = {}): NodeExecutionContext {
   return {
     flowPath: "t.flow.html",
-    sandbox: {
+    access: {
       read,
       write: vi.fn(),
       addRow: vi.fn(),
@@ -76,7 +76,7 @@ const COLUMNS: TableColumn[] = [
   { id: "note", type: "path", label: "Note" },
 ];
 
-function shots(titles: string[]): SandboxReadResult {
+function shots(titles: string[]): FlowReadResult {
   return {
     kind: "table",
     columns: COLUMNS,
@@ -86,7 +86,7 @@ function shots(titles: string[]): SandboxReadResult {
 
 // A note per row, read from the path its Note column holds.
 function reads(titles: string[], missing?: string): Read {
-  return vi.fn(async (_kind: string, _flow: string, target: string): Promise<SandboxReadResult> => {
+  return vi.fn(async (_kind: string, _flow: string, target: string): Promise<FlowReadResult> => {
     if (target.endsWith("shots.table.html")) return shots(titles);
     if (missing && target.endsWith(`${missing}.md`)) throw new Error("no such note");
     return { kind: "text", content: `# ${target.split("/").pop()}` };
@@ -186,7 +186,7 @@ describe("a For Each zone", () => {
     const run = context(reads(["A", "B"]));
     const result = await runFlow(graph, run);
 
-    expect(run.sandbox.write).not.toHaveBeenCalled();
+    expect(run.access.write).not.toHaveBeenCalled();
     expect(result.errors.get("gone")).toMatch(/^Row 1: No field "gone"/);
     const items = result.zones?.get("each")?.items ?? [];
     expect(items.map((item) => item?.outputs.get("title")?.field_1)).toEqual([
@@ -212,7 +212,7 @@ describe("a For Each zone", () => {
 
   it("gives nothing when every item failed, and skips what its End feeds", async () => {
     const report = vi.fn();
-    const read = vi.fn(async (_kind: string, _flow: string, target: string): Promise<SandboxReadResult> => {
+    const read = vi.fn(async (_kind: string, _flow: string, target: string): Promise<FlowReadResult> => {
       if (target.endsWith("shots.table.html")) return shots(["A", "B"]);
       throw new Error("no such note");
     }) as Read;
@@ -228,7 +228,7 @@ describe("a For Each zone", () => {
   it("runs at most four items side by side", async () => {
     let going = 0;
     let most = 0;
-    const read = vi.fn(async (_kind: string, _flow: string, target: string): Promise<SandboxReadResult> => {
+    const read = vi.fn(async (_kind: string, _flow: string, target: string): Promise<FlowReadResult> => {
       if (target.endsWith("shots.table.html")) return shots(["A", "B", "C", "D", "E", "F"]);
       going++;
       most = Math.max(most, going);
@@ -245,7 +245,7 @@ describe("a For Each zone", () => {
   it("gives an item only its own outputs, never another item's for an output its node left out", async () => {
     // Row 1's optional image is blank, and its note's read holds it back
     // until row 2's image has loaded.
-    const read = vi.fn(async (_kind: string, _flow: string, target: string): Promise<SandboxReadResult> => {
+    const read = vi.fn(async (_kind: string, _flow: string, target: string): Promise<FlowReadResult> => {
       if (target.endsWith("shots.table.html")) {
         return {
           kind: "table",
@@ -422,7 +422,7 @@ describe("a zone with a Generate node", () => {
     const ctx = context(reads(["A", "B", "C"]), { confirmRest });
     const result = await runFlow(zone("title", generating), ctx);
 
-    expect(ctx.sandbox.generate).toHaveBeenCalledTimes(1);
+    expect(ctx.access.generate).toHaveBeenCalledTimes(1);
     expect(confirmRest).toHaveBeenCalledWith({ forEach: "each", done: 1, rest: 2, word: "Row", files: [] });
     expect(result.zones?.get("each")?.stopped).toBe(true);
     expect(result.zones?.get("each")?.items.filter(Boolean)).toHaveLength(1);
@@ -437,14 +437,14 @@ describe("a zone with a Generate node", () => {
     const result = await runFlow(zone("title", generating), ctx);
 
     expect(confirmRest).toHaveBeenCalledTimes(1);
-    expect(ctx.sandbox.generate).toHaveBeenCalledTimes(3);
+    expect(ctx.access.generate).toHaveBeenCalledTimes(3);
     expect(result.outputs.get("join")?.text).toEqual({ type: "text", value: "made, made, made" });
   });
 
   it("asks nobody when no one is present, and runs every row", async () => {
     const ctx = context(reads(["A", "B", "C"]));
     await runFlow(zone("title", generating), ctx);
-    expect(ctx.sandbox.generate).toHaveBeenCalledTimes(3);
+    expect(ctx.access.generate).toHaveBeenCalledTimes(3);
   });
 
   // In a Generate of the Join Text after the End, the only run that holds one.
@@ -478,7 +478,7 @@ describe("a zone with a Generate node", () => {
     });
     if (!prepared) throw new Error("a Generate of the Join Text runs nothing");
     const ran = await runPrepared(prepared, ctx, undefined, () => ({ text: { type: "text", value: "held" } }));
-    expect(ctx.sandbox.generate).toHaveBeenCalledTimes(1);
+    expect(ctx.access.generate).toHaveBeenCalledTimes(1);
     expect(ran.outputs.get("join")?.text).toEqual({ type: "text", value: "made, held" });
   });
 
@@ -500,7 +500,7 @@ describe("a zone with a Generate node", () => {
     }));
     const confirmRest = vi.fn(async () => false);
     const ctx = context(reads(["A", "B"]), { confirmRest });
-    ctx.sandbox.generateImage = generateImage as never;
+    ctx.access.generateImage = generateImage as never;
     await runFlow(graph, ctx);
     expect(confirmRest).toHaveBeenCalledWith(expect.objectContaining({ done: 1, rest: 1, files: ["/renders/A.png"] }));
   });
@@ -802,7 +802,7 @@ describe("a Class's grant over the notes its Load Class hands on", () => {
     }));
     const read: Read = vi.fn(async () => ({ kind: "text" as const, content: "# Frostbite\n" }));
     const base = context(read, { ensureCapability });
-    await runFlow(graph, { ...base, sandbox: { ...base.sandbox, classRows } });
+    await runFlow(graph, { ...base, access: { ...base.access, classRows } });
     const asked = ensureCapability.mock.calls.map(([capability]) => flowCapabilityKey(capability));
     expect(asked).toEqual(["readClass:c.class.html", "readClass:space:c.class.html"]);
     expect(read).toHaveBeenCalledWith("flow", "t.flow.html", "space:lina/frostbite.md");

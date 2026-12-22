@@ -4,7 +4,9 @@ import { describe, expect, it } from "vitest";
 import {
   analyzeFlow,
   BUILT_IN_NODES,
+  type FlowAccess,
   type FlowGraph,
+  type FlowReadResult,
   fingerprintOf,
   formatRootedPath,
   type NodeExecutionContext,
@@ -13,8 +15,6 @@ import {
   prepareRun,
   type RunResult,
   runPrepared,
-  type SandboxPort,
-  type SandboxReadResult,
 } from "../../src/protocol/flowLibrary.ts";
 // The host's own Table reader: a Table's format is outside the Flow library.
 import { parseTableFile } from "../../src/protocol/tableFile.ts";
@@ -142,7 +142,7 @@ function hostOf(spec: Case) {
   // A space file however the run names it: a wired path arrives as its
   // address, a configured one as written.
   const file = (target: string) => formatRootedPath(parseRootedPath(target));
-  const read = (target: string): SandboxReadResult => {
+  const read = (target: string): FlowReadResult => {
     const image = host.images?.[target];
     if (image !== undefined) return { kind: "image", mediaType: "image/png", data: image };
     const text = host.files?.[target];
@@ -162,7 +162,7 @@ function hostOf(spec: Case) {
     throw new Error(`No ${call} in this case's host`);
   };
 
-  const sandbox: SandboxPort = {
+  const access: FlowAccess = {
     read: (async (_kind: string, _flow: string, target: string) =>
       held({ call: "readFile", path: file(target) }, () => read(file(target)))) as never,
     write: (async (_kind: string, _flow: string, target: string) => write(target)) as never,
@@ -203,7 +203,7 @@ function hostOf(spec: Case) {
 
   const context: NodeExecutionContext = {
     flowPath: "case.flow.html",
-    sandbox,
+    access,
     decodeImageDimensions: async () => ({ width: 1, height: 1 }),
     pickedImages: new Map(),
     ensureCapability: async () => true,

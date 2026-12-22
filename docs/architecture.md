@@ -34,7 +34,7 @@ HTTP hosts serve `src/server/routes.ts`, a Hono app against one space root. Rout
 
 Routes and the agent endpoint share one `ServedSpace`. Switching replaces routes without restarting the listener or changing the URL.
 
-`pragma run <flow>` executes in process through the sandbox routes' capability enforcement. It consults existing grants and refuses missing ones; only a human looking at the Flow can create approvals.
+`pragma run <flow>` executes in process through the Flow access routes' capability checks. It consults existing grants and refuses missing ones; only a human looking at the Flow can create approvals.
 
 ### Request and content isolation
 
@@ -216,11 +216,11 @@ Unsupported content stays in the file and becomes a notice, never silently disca
 
 API failures carry server messages to the invoking surface. Controls clear outcomes on retry and reveal results. Errors repairable in Settings name and link the requirement. An action that reveals an item in an unexpected place flashes it, with the one shared mark. The Console records consequential work not otherwise shown; it is neither an error fallback nor app-readable state.
 
-Every modal opens through the dialog service, which owns focus, scrims and stacking. Every popover opens through the shared flyout, which owns placement, dismissal and focus return and keeps one open at a time, besides one opened from inside it. A surface a user arranges by hand, such as App mode or a row's card, is built on the shared tile grid and its stylesheet, never on a grid of its own. Escape follows the shared control chain. Pane shortcuts and Undo require pane focus outside text fields. Menus restore focus on closing. A dialog asked from a pane's controls about what it shows opens over its group, as its permission dialogs do, one per broker; any other opens over the window. A default shortcut the browser keeps from the page, such as Mod+N, Mod+T or Mod+W, is bound in the desktop app alone.
+Every modal opens through the dialog service, which owns focus, scrims and stacking. Every popover opens through the shared flyout, which owns placement, dismissal and focus return and keeps one open at a time, besides one opened from inside it. A surface a user arranges by hand, such as App mode or a row's card, is built on the shared tile grid and its stylesheet, never on a grid of its own. Escape follows the shared control chain. Pane shortcuts and Undo require pane focus outside text fields. Menus restore focus on closing. A dialog asked from a pane's controls about what it shows opens over its group, as its permission dialogs do, one per surface; any other opens over the window. A default shortcut the browser keeps from the page, such as Mod+N, Mod+T or Mod+W, is bound in the desktop app alone.
 
 ## Flow execution
 
-The Flow library is everything `src/protocol/flowLibrary.ts` reaches: parsing, analysis, preparation, execution and the built-in nodes. Neither its code nor its types reach the server, the UI, the DOM or a Node-only module. Disk, prompts, grants, model transport and image decoding stay with the host and arrive through the run context, including a `SandboxPort` for capabilities. New environmental needs extend that context. Analysis, preparation and the run read node types from the registry the analysis was given, never from the built-in table.
+The Flow library is everything `src/protocol/flowLibrary.ts` reaches: parsing, analysis, preparation, execution and the built-in nodes. Neither its code nor its types reach the server, the UI, the DOM or a Node-only module. Disk, prompts, grants, model transport and image decoding stay with the host and arrive through the run context, including a `FlowAccess` for capabilities. New environmental needs extend that context. Analysis, preparation and the run read node types from the registry the analysis was given, never from the built-in table.
 
 The port is transport, **not a permission boundary**. The server enforces grants; the graph prompts people. Headless callers use existing grants only.
 
@@ -278,7 +278,7 @@ A setting the host acts on is host configuration, such as whether Delete trashes
 
 `visibility` has three protocol values: `private`, `unlisted` and `public`. Only `private` is enforced, for Markdown, Tables, Classes, Flows and Canvases: a private file never leaves this machine for a remote model provider, whichever provider that is. Malformed Markdown frontmatter counts as private. The other values create no anonymous access or per-user permissions.
 
-Private content is excluded from model-facing reads, search, ranking, selections, toolkit reads, brokered Flow reads and publishing, even when open. Private document tools are omitted from the assistant. UI search includes private files.
+Private content is excluded from model-facing reads, search, ranking, selections, toolkit reads, granted Flow reads and publishing, even when open. Private document tools are omitted from the assistant. UI search includes private files.
 
 Server model reads pass through one privacy doorway; tools share a reader presenting private or hidden paths as missing. Toolkit reads use an equivalent doorway over live editor state. Search and ranking skip private files rather than abort.
 

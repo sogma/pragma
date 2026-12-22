@@ -10,7 +10,7 @@ import { grantCapability } from "../../src/server/grants.ts";
 import { readFlowFile } from "../../src/server/readFlowFile.ts";
 import { startTestServer, type TestServer } from "../support/testServer.ts";
 
-// A run stopped in the browser aborts its request to /api/sandbox/*, and the
+// A run stopped in the browser aborts its request to /api/flow/*, and the
 // server has to carry that abort on to the model, or the call runs, billed,
 // to the end. A stand-in model that never answers shows whether it did.
 describe("API contract — stopping a generation", () => {
@@ -67,7 +67,7 @@ describe("API contract — stopping a generation", () => {
     it(`closes the model call when ${route}'s request is aborted`, async () => {
       const before = { seen, closed };
       const stop = new AbortController();
-      const pending = fetch(`${testServer.baseUrl}/api/sandbox/${route}`, {
+      const pending = fetch(`${testServer.baseUrl}/api/flow/${route}`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({

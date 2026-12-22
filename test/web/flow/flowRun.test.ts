@@ -6,20 +6,20 @@ import {
   cancelJob,
   type FlowFileResponse,
   logRun,
-  sandboxDependencies,
-  sandboxGenerate,
-  sandboxGenerateVideo,
-  sandboxRead,
+  requestFlowDependencies,
+  requestFlowGenerate,
+  requestFlowGenerateVideo,
+  requestFlowRead,
 } from "../../../web/core/apiClient.ts";
 import type { AppModeAsk } from "../../../web/flow/appMode.ts";
 import { createFlowProblemReport } from "../../../web/flow/flowProblemReport.ts";
 import { createFlowRun, type FlowRunDeps, type FlowRunInfo, NOTHING_BESIDE } from "../../../web/flow/flowRun.ts";
 import type { ZoneView } from "../../../web/flow/zones.ts";
 import { sweep } from "../../../web/lib/sweep.ts";
-import type { RunAsk } from "../../../web/services/capabilityBroker.ts";
 import { createDialogService } from "../../../web/services/dialog.ts";
 import type { DocumentAccess } from "../../../web/services/documentAccess.ts";
 import type { BesideDocument } from "../../../web/services/documentBinding.ts";
+import type { RunAsk } from "../../../web/services/permissions.ts";
 import { emptyModelLists } from "../support/emptyModelLists.ts";
 import { fakeFileWork } from "../support/fakeFileWork.ts";
 
@@ -29,10 +29,10 @@ import { fakeFileWork } from "../support/fakeFileWork.ts";
 
 vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
   ...(await importOriginal<object>()),
-  sandboxGenerate: vi.fn(),
-  sandboxGenerateVideo: vi.fn(),
-  sandboxRead: vi.fn(),
-  sandboxDependencies: vi.fn(async () => []),
+  requestFlowGenerate: vi.fn(),
+  requestFlowGenerateVideo: vi.fn(),
+  requestFlowRead: vi.fn(),
+  requestFlowDependencies: vi.fn(async () => []),
   cancelJob: vi.fn(async () => undefined),
   logRun: vi.fn(async () => undefined),
   fetchJobs: vi.fn(async () => ({ jobs: [] })),
@@ -44,14 +44,14 @@ vi.mock("../../../web/lib/sweep.ts", () => ({ sweep: vi.fn() }));
 // Each model call waits for its reply, given by the test in any order.
 function heldReplies() {
   const replies: ((reply: string) => void)[] = [];
-  vi.mocked(sandboxGenerate).mockReset();
-  vi.mocked(sandboxGenerate).mockImplementation(
+  vi.mocked(requestFlowGenerate).mockReset();
+  vi.mocked(requestFlowGenerate).mockImplementation(
     () =>
       new Promise((resolve) => {
         replies.push((reply) => resolve({ reply, model: "test/text" }));
       }),
   );
-  const instructions = () => vi.mocked(sandboxGenerate).mock.calls.map((call) => call[2].instruction);
+  const instructions = () => vi.mocked(requestFlowGenerate).mock.calls.map((call) => call[2].instruction);
   return { replies, instructions };
 }
 
@@ -83,8 +83,8 @@ function promptToVideo(): FlowGraph {
 // Each video start answers once the test says so, with the job it names.
 function heldStarts() {
   const answers: ((job: string) => void)[] = [];
-  vi.mocked(sandboxGenerateVideo).mockReset();
-  vi.mocked(sandboxGenerateVideo).mockImplementation(
+  vi.mocked(requestFlowGenerateVideo).mockReset();
+  vi.mocked(requestFlowGenerateVideo).mockImplementation(
     () =>
       new Promise((resolve) => {
         answers.push((job) => resolve({ job, take: 1, resumed: false }));
@@ -269,8 +269,8 @@ describe("flowRun side by side", () => {
   });
 
   it("sweeps no error, and no older run's result the card doesn't show", async () => {
-    vi.mocked(sandboxGenerate).mockReset();
-    vi.mocked(sandboxGenerate).mockRejectedValue(new Error("The model is busy"));
+    vi.mocked(requestFlowGenerate).mockReset();
+    vi.mocked(requestFlowGenerate).mockRejectedValue(new Error("The model is busy"));
     const failing = setUp(promptToText("a kite"));
     vi.mocked(sweep).mockClear();
     await failing.flowRun.run();
@@ -317,9 +317,9 @@ describe("flowRun side by side", () => {
     expect(vi.mocked(sweep).mock.calls).toEqual([[repeat.nodeEls.get("answer-3")]]);
 
     const clip = { path: "clips/kite.mp4", model: "test/video", take: 1, resumed: false, warnings: [] };
-    vi.mocked(sandboxGenerateVideo).mockReset();
-    vi.mocked(sandboxGenerateVideo).mockResolvedValueOnce({ ...clip, reused: true });
-    vi.mocked(sandboxGenerateVideo).mockResolvedValueOnce({ ...clip, reused: false });
+    vi.mocked(requestFlowGenerateVideo).mockReset();
+    vi.mocked(requestFlowGenerateVideo).mockResolvedValueOnce({ ...clip, reused: true });
+    vi.mocked(requestFlowGenerateVideo).mockResolvedValueOnce({ ...clip, reused: false });
     const video = setUp(promptToVideo());
     vi.mocked(sweep).mockClear();
     await video.flowRun.run();
@@ -391,12 +391,12 @@ function twoGenerates(prompt: string): FlowGraph {
 describe("flowRun Generate", () => {
   // Answers each model call at once, with the prompt it was sent.
   const echo = () => {
-    vi.mocked(sandboxGenerate).mockReset();
-    vi.mocked(sandboxGenerate).mockImplementation(async (_kind, _path, body) => ({
+    vi.mocked(requestFlowGenerate).mockReset();
+    vi.mocked(requestFlowGenerate).mockImplementation(async (_kind, _path, body) => ({
       reply: `re: ${body.instruction}`,
       model: "test/text",
     }));
-    return () => vi.mocked(sandboxGenerate).mock.calls.map((call) => call[2].instruction);
+    return () => vi.mocked(requestFlowGenerate).mock.calls.map((call) => call[2].instruction);
   };
 
   it("runs the node and what feeds it, and nothing after it", async () => {
@@ -533,7 +533,7 @@ describe("flowRun Button's Run", () => {
     showBeside(noteBeside());
     await flowRun.generate("btn");
     expect(shownReplies(deps.cards.showRunResult, "show")).toEqual(["two"]);
-    expect(sandboxGenerate).not.toHaveBeenCalled();
+    expect(requestFlowGenerate).not.toHaveBeenCalled();
     expect(vi.mocked(logRun).mock.calls[0][0]).toMatchObject({
       event: "start",
       started: "toolkit",
@@ -617,8 +617,8 @@ describe("flowRun generations", () => {
       searches: ["kite"],
       messages: [{ level: "warn" as const, text: "Left out /flows/secret.md: it's private." }],
     };
-    vi.mocked(sandboxGenerate).mockReset();
-    vi.mocked(sandboxGenerate).mockResolvedValue({ reply: "a kite", model: "test/text", context });
+    vi.mocked(requestFlowGenerate).mockReset();
+    vi.mocked(requestFlowGenerate).mockResolvedValue({ reply: "a kite", model: "test/text", context });
     const { flowRun, deps } = setUp(promptToText("a kite"));
 
     await flowRun.run();
@@ -656,8 +656,8 @@ describe("flowRun generations", () => {
       mediaType: "image/png" as const,
       data: "AAAA",
     };
-    vi.mocked(sandboxGenerate).mockReset();
-    vi.mocked(sandboxGenerate).mockResolvedValue({
+    vi.mocked(requestFlowGenerate).mockReset();
+    vi.mocked(requestFlowGenerate).mockResolvedValue({
       reply: "@image_1 waits",
       model: "test/text",
       context,
@@ -680,8 +680,8 @@ describe("flowRun generations", () => {
   });
 
   it("writes a failed one's error alone", async () => {
-    vi.mocked(sandboxGenerate).mockReset();
-    vi.mocked(sandboxGenerate).mockRejectedValue(new Error("The model refused."));
+    vi.mocked(requestFlowGenerate).mockReset();
+    vi.mocked(requestFlowGenerate).mockRejectedValue(new Error("The model refused."));
     const { flowRun, deps } = setUp(promptToText("a kite"));
 
     await flowRun.run();
@@ -748,7 +748,7 @@ describe("flowRun Cancel", () => {
     const { flowRun, lastRuns } = setUp(promptToVideo());
     const running = flowRun.run();
     await vi.waitFor(() => expect(answers).toHaveLength(1));
-    const { startId } = vi.mocked(sandboxGenerateVideo).mock.calls[0][2];
+    const { startId } = vi.mocked(requestFlowGenerateVideo).mock.calls[0][2];
     expect(startId).toMatch(/^[0-9a-f]{32}$/);
     expect(lastRuns()[0]).toMatchObject({ starts: [startId], startingJob: true, jobs: [] });
     answers[0]("job-1");
@@ -785,10 +785,10 @@ describe("flowRun permissions", () => {
     const graph = promptToText("a kite");
     graph.nodes.push(node("shots", "loadTableRows", { tablePath: "shots.table.html" }));
     const { flowRun, deps } = setUp(graph);
-    const check = vi.mocked(sandboxDependencies).mockClear();
+    const check = vi.mocked(requestFlowDependencies).mockClear();
     check.mockResolvedValueOnce([{ nodeId: "shots", message: "No table at shots.table.html" }]);
-    vi.mocked(sandboxGenerate).mockClear();
-    vi.mocked(sandboxRead).mockClear();
+    vi.mocked(requestFlowGenerate).mockClear();
+    vi.mocked(requestFlowRead).mockClear();
     await flowRun.run();
     expect(check).toHaveBeenCalledExactlyOnceWith(
       "flows/a.flow.html",
@@ -797,8 +797,8 @@ describe("flowRun permissions", () => {
       expect.any(AbortSignal),
     );
     expect(deps.ensureCapabilities.mock.invocationCallOrder[0]).toBeLessThan(check.mock.invocationCallOrder[0]);
-    expect(sandboxGenerate).not.toHaveBeenCalled();
-    expect(sandboxRead).not.toHaveBeenCalled();
+    expect(requestFlowGenerate).not.toHaveBeenCalled();
+    expect(requestFlowRead).not.toHaveBeenCalled();
     expect(deps.cards.showRunResult).toHaveBeenCalledWith(
       expect.objectContaining({ errors: new Map([["shots", "No table at shots.table.html"]]) }),
       ["shots"],
@@ -816,7 +816,7 @@ describe("flowRun permissions", () => {
     expect(deps.ensureCapabilities).toHaveBeenCalledTimes(1);
     expect(deps.ensureCapabilities).toHaveBeenCalledWith([{ type: "generateText" }]);
     expect(deps.ensureCapabilities.mock.invocationCallOrder[0]).toBeLessThan(
-      vi.mocked(sandboxGenerate).mock.invocationCallOrder[0],
+      vi.mocked(requestFlowGenerate).mock.invocationCallOrder[0],
     );
     replies[0]("a kite, flying");
     await running;
@@ -828,15 +828,15 @@ describe("flowRun permissions", () => {
     const ready = Promise.withResolvers<boolean>();
     deps.modelLists.ready = () => ready.promise;
     deps.modelLists.defaultOf = () => model;
-    vi.mocked(sandboxGenerate).mockReset().mockResolvedValue({ reply: "ok", model });
+    vi.mocked(requestFlowGenerate).mockReset().mockResolvedValue({ reply: "ok", model });
     const running = flowRun.run();
     await vi.waitFor(() => expect(deps.saveNow).toHaveBeenCalled());
     expect(deps.ensureCapabilities).not.toHaveBeenCalled();
     ready.resolve(true);
     await running;
     expect(deps.ensureCapabilities).toHaveBeenCalledWith([{ type: "generateText" }, { type: "useCodex" }]);
-    expect(vi.mocked(sandboxGenerate).mock.calls[0][2].model).toBeUndefined();
-    expect(vi.mocked(sandboxGenerate).mock.calls[0][2].expectedDefault).toBe(model);
+    expect(vi.mocked(requestFlowGenerate).mock.calls[0][2].model).toBeUndefined();
+    expect(vi.mocked(requestFlowGenerate).mock.calls[0][2].expectedDefault).toBe(model);
   });
 
   it("stops a blank choice on a failed listing but an explicit direct model needs no default", async () => {
@@ -844,13 +844,13 @@ describe("flowRun permissions", () => {
     const { flowRun, deps } = setUp(graph);
     const ready = vi.fn(async () => false);
     deps.modelLists.ready = ready;
-    vi.mocked(sandboxGenerate).mockReset().mockResolvedValue({ reply: "ok", model: "api/m" });
+    vi.mocked(requestFlowGenerate).mockReset().mockResolvedValue({ reply: "ok", model: "api/m" });
     await flowRun.run();
-    expect(sandboxGenerate).not.toHaveBeenCalled();
+    expect(requestFlowGenerate).not.toHaveBeenCalled();
     graph.nodes[1].config.model = "api/m";
     await flowRun.run();
     expect(ready).toHaveBeenCalledOnce();
-    expect(vi.mocked(sandboxGenerate).mock.calls[0][2].model).toBe("api/m");
+    expect(vi.mocked(requestFlowGenerate).mock.calls[0][2].model).toBe("api/m");
   });
 
   it("asks only for the agent named by a wire even when both the node and the default name a different one", async () => {
@@ -862,12 +862,12 @@ describe("flowRun permissions", () => {
     graph.edges.push({ id: "model", source: "pick", sourcePort: "text", target: "generate-2", targetPort: "model" });
     const { flowRun, deps } = setUp(graph);
     deps.modelLists.defaultOf = () => fallback;
-    vi.mocked(sandboxGenerate).mockReset().mockResolvedValue({ reply: "ok", model: chosen });
+    vi.mocked(requestFlowGenerate).mockReset().mockResolvedValue({ reply: "ok", model: chosen });
     await flowRun.run();
     expect(deps.ensureCapabilities).toHaveBeenCalledWith([{ type: "generateText" }]);
     expect(deps.ensureCapability).toHaveBeenCalledWith({ type: "useClaudeCode" });
     expect(deps.ensureCapability).not.toHaveBeenCalledWith({ type: "useCodex" });
-    expect(vi.mocked(sandboxGenerate).mock.calls[0][2].model).toBe(chosen);
+    expect(vi.mocked(requestFlowGenerate).mock.calls[0][2].model).toBe(chosen);
   });
 
   it("runs nothing when they're refused, and marks each node whose grant was refused", async () => {
@@ -877,7 +877,7 @@ describe("flowRun permissions", () => {
 
     await flowRun.run();
 
-    expect(sandboxGenerate).not.toHaveBeenCalled();
+    expect(requestFlowGenerate).not.toHaveBeenCalled();
     const [outcome, ids] = deps.cards.showRunResult.mock.calls.at(-1) ?? [];
     expect(ids).toEqual(["generate-2"]);
     expect((outcome as { errors: Map<string, string> }).errors).toEqual(
@@ -908,7 +908,7 @@ describe("flowRun For Each zones", () => {
     ],
   });
   const rows = () =>
-    vi.mocked(sandboxRead).mockResolvedValue({
+    vi.mocked(requestFlowRead).mockResolvedValue({
       kind: "table",
       columns: [{ id: "title", type: "text", label: "Title" }],
       rows: ["A", "B", "C"].map((title) => ({ values: { title } })),
@@ -941,27 +941,27 @@ describe("flowRun For Each zones", () => {
   // The item the zone's last run ended with, read again from nothing.
   it("runs a node's Generate in the zone on the last item alone", async () => {
     rows();
-    const sent = () => vi.mocked(sandboxGenerate).mock.calls.map((call) => call[2].instruction);
-    vi.mocked(sandboxGenerate).mockReset();
-    vi.mocked(sandboxGenerate).mockImplementation(async () => ({ reply: "ok", model: "test/text" }));
+    const sent = () => vi.mocked(requestFlowGenerate).mock.calls.map((call) => call[2].instruction);
+    vi.mocked(requestFlowGenerate).mockReset();
+    vi.mocked(requestFlowGenerate).mockImplementation(async () => ({ reply: "ok", model: "test/text" }));
     const { flowRun, deps } = setUp(summaries());
     const running = flowRun.run();
     await vi.waitFor(() => expect(lastView(deps)?.ask).toBeDefined());
     lastView(deps)?.ask?.answer(true);
     await running;
     expect(sent()).toEqual(["A", "B", "C"]);
-    vi.mocked(sandboxRead).mockClear();
+    vi.mocked(requestFlowRead).mockClear();
 
     await flowRun.generate("gen-4");
     expect(sent()).toEqual(["A", "B", "C", "C"]);
-    expect(sandboxRead).not.toHaveBeenCalled();
+    expect(requestFlowRead).not.toHaveBeenCalled();
   });
 
   it("runs the zone's whole list on a node's Generate before any run reached it", async () => {
     rows();
-    const sent = () => vi.mocked(sandboxGenerate).mock.calls.map((call) => call[2].instruction);
-    vi.mocked(sandboxGenerate).mockReset();
-    vi.mocked(sandboxGenerate).mockImplementation(async () => ({ reply: "ok", model: "test/text" }));
+    const sent = () => vi.mocked(requestFlowGenerate).mock.calls.map((call) => call[2].instruction);
+    vi.mocked(requestFlowGenerate).mockReset();
+    vi.mocked(requestFlowGenerate).mockImplementation(async () => ({ reply: "ok", model: "test/text" }));
     const { flowRun, deps } = setUp(summaries());
     const running = flowRun.generate("gen-4");
     await vi.waitFor(() => expect(lastView(deps)?.ask).toBeDefined());
@@ -974,22 +974,22 @@ describe("flowRun For Each zones", () => {
   // disabled node is seen only on the whole graph.
   it("runs and asks nothing for a Generate in the zone once what lists its items is disabled", async () => {
     rows();
-    vi.mocked(sandboxGenerate).mockReset();
-    vi.mocked(sandboxGenerate).mockImplementation(async () => ({ reply: "ok", model: "test/text" }));
+    vi.mocked(requestFlowGenerate).mockReset();
+    vi.mocked(requestFlowGenerate).mockImplementation(async () => ({ reply: "ok", model: "test/text" }));
     const graph = summaries();
     const { flowRun, deps } = setUp(graph);
     const running = flowRun.run();
     await vi.waitFor(() => expect(lastView(deps)?.ask).toBeDefined());
     lastView(deps)?.ask?.answer(true);
     await running;
-    vi.mocked(sandboxGenerate).mockClear();
-    vi.mocked(sandboxRead).mockClear();
+    vi.mocked(requestFlowGenerate).mockClear();
+    vi.mocked(requestFlowRead).mockClear();
     deps.ensureCapabilities.mockClear();
 
     (graph.nodes[0] as FlowNodeInstance).mode = "disabled";
     await flowRun.generate("gen-4");
-    expect(sandboxGenerate).not.toHaveBeenCalled();
-    expect(sandboxRead).not.toHaveBeenCalled();
+    expect(requestFlowGenerate).not.toHaveBeenCalled();
+    expect(requestFlowRead).not.toHaveBeenCalled();
     expect(deps.ensureCapabilities).not.toHaveBeenCalled();
   });
 

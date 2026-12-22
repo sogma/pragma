@@ -4,7 +4,7 @@
 // mid-run tab switch can't retarget a run; its grant prompts are top-level,
 // over whatever pane is active.
 //
-// Each run asks through a broker of its own: a broker denies a prompt whose
+// Each run asks through permissions of its own: they deny a prompt whose
 // subject moved on, so runs sharing one would deny each other's.
 import type { FileResponse } from "../core/apiClient.ts";
 import {
@@ -14,10 +14,10 @@ import {
   type ToolkitRow,
   type ToolkitRun,
 } from "../flow/toolkitAction.ts";
-import { type CapabilityBrokerDeps, createCapabilityBroker } from "../services/capabilityBroker.ts";
 import type { FileWork } from "../services/fileWork.ts";
+import { createPermissions, type PermissionsDeps } from "../services/permissions.ts";
 
-export interface ToolkitRunnerDeps extends CapabilityBrokerDeps {
+export interface ToolkitRunnerDeps extends PermissionsDeps {
   // The Flow's graph, read fresh at each click.
   loadFile(path: string): Promise<FileResponse>;
   modelLists: ToolkitActionDeps["modelLists"];
@@ -44,20 +44,20 @@ export function createToolkitRunner(deps: ToolkitRunnerDeps): ToolkitRunner {
 
   return {
     start(invocation, actionId, row) {
-      const broker = createCapabilityBroker(deps);
+      const permissions = createPermissions(deps);
       const controller = new AbortController();
       const stop = (reason: string) => {
         if (controller.signal.aborted) return;
         controller.abort(new Error(reason));
-        broker.unmount(); // closes a grant prompt the run is waiting on
+        permissions.unmount(); // closes a grant prompt the run is waiting on
       };
       going.add(stop);
       const work = deps.fileWork.start("Running", invocation.flow.path, invocation.path);
-      const running = runToolkitAction(invocation, actionId, { broker, work, ...deps }, controller.signal, row);
+      const running = runToolkitAction(invocation, actionId, { permissions, work, ...deps }, controller.signal, row);
       const done = running.finally(() => {
         going.delete(stop);
         work.end();
-        broker.dispose();
+        permissions.dispose();
       });
       return { done, stop };
     },

@@ -8,9 +8,9 @@ import { MEDIA_FORMAT, REFERENCE_TEMPLATE } from "../../../src/protocol/resolveR
 import type { FlowEdgeInstance, FlowGraph, FlowNodeInstance } from "../../../src/protocol/types.ts";
 import {
   type FlowFileResponse,
-  sandboxGenerate,
-  sandboxGenerateImage,
-  sandboxGrant,
+  requestFlowGenerate,
+  requestFlowGenerateImage,
+  requestFlowGrant,
 } from "../../../web/core/apiClient.ts";
 import { createFlowElements } from "../../../web/flow/flowElements.ts";
 import { registerFlowKeys } from "../../../web/flow/flowKeys.ts";
@@ -25,10 +25,10 @@ vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   fetchModelOptions: vi.fn(async () => []),
   fetchImageModelOptions: vi.fn(async () => []),
-  sandboxGrant: vi.fn(async () => {}),
-  sandboxDependencies: vi.fn(async () => []),
-  sandboxGenerate: vi.fn(async () => ({ reply: "a reply", model: "test/text" })),
-  sandboxGenerateImage: vi.fn(async (_kind: string, _path: string, body: { take: string }) => ({
+  requestFlowGrant: vi.fn(async () => {}),
+  requestFlowDependencies: vi.fn(async () => []),
+  requestFlowGenerate: vi.fn(async () => ({ reply: "a reply", model: "test/text" })),
+  requestFlowGenerateImage: vi.fn(async (_kind: string, _path: string, body: { take: string }) => ({
     image: { mediaType: "image/png", data: "" },
     path: "out/result.png",
     model: "test/image",
@@ -37,7 +37,7 @@ vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
     warnings: [],
   })),
   // The one Table the opening cases below read.
-  sandboxRead: vi.fn(async () => ({
+  requestFlowRead: vi.fn(async () => ({
     kind: "table",
     columns: [{ id: "n", label: "N", type: "integer" }],
     rows: [{ values: { n: "1" } }],
@@ -258,7 +258,7 @@ function runnableView() {
       expect(onRunsChange.mock.calls.length).toBeGreaterThan(reports);
       expect(onRunsChange.mock.calls.at(-1)?.[0]).toEqual([]);
     });
-    return vi.mocked(sandboxGenerateImage).mock.calls.at(-1)?.[2].prompt;
+    return vi.mocked(requestFlowGenerateImage).mock.calls.at(-1)?.[2].prompt;
   }
   return { view, generate, elements, openToSide };
 }
@@ -457,15 +457,15 @@ describe("flowView Generate", () => {
     const file = imageFlow("a fox");
     view.render(file);
     await view.run();
-    expect(vi.mocked(sandboxGenerateImage).mock.calls.at(-1)?.[2]).toMatchObject({ take: "new" });
+    expect(vi.mocked(requestFlowGenerateImage).mock.calls.at(-1)?.[2]).toMatchObject({ take: "new" });
     await generate();
-    expect(vi.mocked(sandboxGenerateImage).mock.calls.at(-1)?.[2]).toMatchObject({ take: "new" });
+    expect(vi.mocked(requestFlowGenerateImage).mock.calls.at(-1)?.[2]).toMatchObject({ take: "new" });
     expect(file.graph.nodes[1].config).toEqual({ outputFolderPath: "out" });
   });
 });
 
 describe("flowView holding a node", () => {
-  const calls = () => vi.mocked(sandboxGenerate).mock.calls.length;
+  const calls = () => vi.mocked(requestFlowGenerate).mock.calls.length;
 
   it("asks the model on every Run", async () => {
     const before = calls();
@@ -1072,7 +1072,7 @@ describe("flowView Disable", () => {
 describe("flowView Generate on a disabled node", () => {
   // It would run nothing, so it can't be pressed, makes no take and asks for nothing.
   it("leaves the take as it was and makes no image call", async () => {
-    const calls = () => vi.mocked(sandboxGenerateImage).mock.calls.length;
+    const calls = () => vi.mocked(requestFlowGenerateImage).mock.calls.length;
     const { view, elements } = runnableView();
     const file = imageFlow("a fox");
     view.render(file);
@@ -1115,8 +1115,8 @@ describe("flowView drop", () => {
   // The drag's grant is asked for before its card is drawn.
   it("draws nothing into another Flow shown while a dropped file's grant was asked for", async () => {
     let granted: () => void = () => {};
-    vi.mocked(sandboxGrant).mockImplementationOnce(() => new Promise<void>((resolve) => (granted = resolve)));
-    const grants = vi.mocked(sandboxGrant).mock.calls.length;
+    vi.mocked(requestFlowGrant).mockImplementationOnce(() => new Promise<void>((resolve) => (granted = resolve)));
+    const grants = vi.mocked(requestFlowGrant).mock.calls.length;
     const elements = createFlowElements();
     const scheduleSave = vi.fn();
     const view = createFlowView(elements, {
@@ -1134,7 +1134,7 @@ describe("flowView drop", () => {
     const drop = new MouseEvent("drop", { bubbles: true, cancelable: true });
     Object.defineProperty(drop, "dataTransfer", { value: { getData: () => "flows/movie.md", files: [] } });
     elements.pane.dispatchEvent(drop);
-    await vi.waitFor(() => expect(vi.mocked(sandboxGrant).mock.calls.length).toBeGreaterThan(grants));
+    await vi.waitFor(() => expect(vi.mocked(requestFlowGrant).mock.calls.length).toBeGreaterThan(grants));
 
     view.render({ ...file(), path: "flows/other.flow.html", graph: { nodes: [], edges: [] } });
     granted();

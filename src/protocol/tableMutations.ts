@@ -1,6 +1,6 @@
 // A change returns a new Table, or the same snapshot when no save is
 // needed. Keep the original intact for other readers and failed writes.
-import type { SandboxUpdateRowRequestBody } from "./api.ts";
+import type { FlowUpdateRowRequestBody } from "./api.ts";
 import { stampTableDates } from "./metadata.ts";
 import { formatRootPath, formatWrittenPath, readWrittenPath, resolveDeclaredPath } from "./relativeReference.ts";
 import type { RootedPath } from "./rootedPath.ts";
@@ -22,7 +22,7 @@ import {
 import { readTableShape } from "./writeTableNode.ts";
 
 type Cells = Readonly<Record<string, string>>;
-export type RowUpdate = Pick<SandboxUpdateRowRequestBody, "match" | "place" | "id" | "onlyUnchanged" | "values">;
+export type RowUpdate = Pick<FlowUpdateRowRequestBody, "match" | "place" | "id" | "onlyUnchanged" | "values">;
 
 export interface TableWriteContext {
   now: Date;

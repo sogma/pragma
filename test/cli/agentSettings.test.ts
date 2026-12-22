@@ -16,9 +16,9 @@ import {
 } from "../../src/protocol/agentSetup.ts";
 import type { SpaceChangesResponse, ThreadReviewResponse } from "../../src/protocol/api.ts";
 import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
+import { performFlowGenerate, readFlowDocument } from "../../src/server/flowAccess.ts";
 import { generationStore } from "../../src/server/generationStore.ts";
 import { spaceRoutes } from "../../src/server/routes.ts";
-import { performSandboxGenerate, readSandboxDocument } from "../../src/server/sandbox.ts";
 import { createServedSpace } from "../../src/server/servedSpace.ts";
 import { forgetSpaceStorage } from "../../src/server/spaceStorage.ts";
 import { threadStore } from "../../src/server/threadStore.ts";
@@ -157,7 +157,7 @@ async function flowFixture(model = agentModelRef("claude-subscription"), wired =
   writeFileSync(join(f.root, path), serializeFlowFile({ version: "1.0", graph }));
   await (await f.connect(agent)).finish();
   const post = async (route: string, body: object, signal?: AbortSignal, origin = headers.origin) =>
-    f.routes().request(`/api/sandbox/${route}`, {
+    f.routes().request(`/api/flow/${route}`, {
       method: "POST",
       headers: { ...headers, origin },
       body: JSON.stringify({ kind: "flow", path, ...body }),
@@ -343,10 +343,8 @@ describe("Claude Code in Generate Text", () => {
     expect((await f.generate(body)).status).toBe(403);
     expect((await f.grant("useClaudeCode")).status).toBe(204);
     expect((await f.post("generate", body, undefined, "https://example.invalid")).status).toBe(403);
-    const doc = await readSandboxDocument(f.root, "flow", f.path);
-    await expect(performSandboxGenerate(f.root, doc, body, new AbortController().signal)).rejects.toThrow(
-      "local editor",
-    );
+    const doc = await readFlowDocument(f.root, "flow", f.path);
+    await expect(performFlowGenerate(f.root, doc, body, new AbortController().signal)).rejects.toThrow("local editor");
     expect(f.launch).not.toHaveBeenCalled();
     expect((await f.generate(body)).status).toBe(200);
     expect((await f.grant("generateText", true)).status).toBe(204);

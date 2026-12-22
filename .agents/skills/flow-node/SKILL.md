@@ -64,7 +64,7 @@ at random keeps its pick on a refresh, and only Run picks again.
   reads when a key is absent.
 - Keep host operations in the execution context. For file reads follow
   `loadNote` through the drop target, `withPathInput`, capability check and
-  sandbox read. Declare configured path access with `capabilityFor`.
+  granted read. Declare configured path access with `capabilityFor`.
   Request the grant for a wired path at run time.
 
 ## Declare repeated rows once

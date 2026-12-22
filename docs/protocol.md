@@ -1316,7 +1316,7 @@ The source map below is the only part of this document that names implementation
 | Flow actions, and a toolkit button's run | `src/protocol/flowActions.ts`, `web/flow/toolkitAction.ts`, `web/view/toolkitRunner.ts` |
 | Canvas parsing, edits, render plans, compositing, text layout, fonts, PNG export and self-contained download | `src/protocol/canvasLibrary.ts`, `src/protocol/canvasCompile.ts`, `src/protocol/canvasFile.ts`, `src/server/compositing.ts`, `src/server/textOutlines.ts`, `src/server/systemFonts.ts`, `src/server/canvasPicture.ts`, `src/server/routes/canvas.ts`, `web/services/canvasExport.ts`, `src/server/selfContainedCanvas.ts` |
 | Grant storage | `src/server/grants.ts` |
-| Sandbox broker, server half (a kind's identity, declarations, reads and writes) | `src/server/sandbox.ts` |
+| Flow access (a kind's identity, declarations, reads and writes) | `src/server/flowAccess.ts` |
 | Declared tags, and how two tags compare | `src/protocol/tags.ts`, `src/server/spaceTags.ts` |
 | Declared libraries | `src/protocol/libraries.ts`, `src/server/libraries.ts` |
 | Presets: the folders listed, what they hold, and moves; sizes read from their Tables, grouped as Class views group | `src/protocol/presets.ts`, `src/server/presets.ts`, `src/protocol/sizePresets.ts`, `src/server/sizePresets.ts`, `src/protocol/groupOrder.ts` |
@@ -1324,7 +1324,7 @@ The source map below is the only part of this document that names implementation
 | Toolkit resolution | `src/server/resolveToolkits.ts` |
 | Project context, space reads, private-document refusal | `src/server/spaceFiles.ts`, `src/server/tree.ts` |
 | Injected `pragma` clients, standard style, CSP | `web/services/sandboxHost.ts` |
-| Sandbox broker, client half (permission prompts, permissions, frame dispatch); the toolkit broker on it | `web/services/capabilityBroker.ts`, `web/view/toolkitRunner.ts` |
+| Permission prompts and panel, the toolkit runner on them, a frame's requests | `web/services/permissions.ts`, `web/view/toolkitRunner.ts`, `web/services/frameRequests.ts` |
 | Flow editor, App mode | `web/flow/xyflowAdapter.ts`, `web/flow/appMode.ts`, `web/flow/appModeGrid.ts` |
 | Math | `src/protocol/mathSyntax.ts` |
 | Wikilink syntax, resolution and writing | `src/protocol/wikilinkSyntax.ts`, `src/protocol/wikilink.ts`, `web/core/spaceTree.ts`, `web/wikilinkCompletion.ts` |
@@ -1335,6 +1335,6 @@ The source map below is the only part of this document that names implementation
 | Descriptions, and the Fountain lines they read | `src/protocol/fountainSynopsis.ts`, `src/protocol/fountainLines.ts` |
 | Date placeholders, and the clock reading they take | `src/protocol/datePlaceholders.ts` |
 | Math Expression nodes: the expression grammar | `src/protocol/mathExpression.ts` |
-| HTTP routes for all of the above | `src/server/routes/file.ts` (`/api/file`, `/api/prompt/save`), `src/server/routes/sandbox.ts` (`/api/sandbox/*`), `src/server/routes/tags.ts` (`/api/space/tags`) |
+| HTTP routes for all of the above | `src/server/routes/file.ts` (`/api/file`, `/api/prompt/save`), `src/server/routes/flowAccess.ts` (`/api/flow/*`), `src/server/routes/tags.ts` (`/api/space/tags`) |
 | HTTP request and response shapes, shared by the routes and the web client | `src/protocol/api.ts` |
 | Worked examples of each kind | `templates/space/` |

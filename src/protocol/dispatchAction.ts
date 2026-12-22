@@ -302,7 +302,7 @@ function generation(
 }
 
 // The "run a generation" capability — a single-reply model call, behind
-// /api/sandbox/generate.
+// /api/flow/generate.
 export async function dispatchGenerate(
   envelope: GenerateEnvelope,
   model: string | undefined,
@@ -334,7 +334,7 @@ function withImages(
   return imageBlocks.length > 0 ? [...imageBlocks, { type: "text" as const, text: prompt }] : prompt;
 }
 
-// The generateOptions counterpart — behind /api/sandbox/generate-options for
+// The generateOptions counterpart — behind /api/flow/generate-options for
 // every sandboxed kind (see actionHandler.ts). Dispatches through the
 // candidate-list path rather than the single-reply one, so callers get back
 // ready-parsed candidates instead of raw text.
@@ -350,7 +350,7 @@ export async function dispatchGenerateOptions(
   return optionsOf(call, envelope.numOptions);
 }
 
-// Generate Objects' call, behind /api/sandbox/generate-objects: the options
+// Generate Objects' call, behind /api/flow/generate-objects: the options
 // call with records in place of candidates.
 export async function dispatchGenerateObjects(
   envelope: GenerateObjectsEnvelope,

@@ -12,9 +12,9 @@ import { DisposableStore, toDisposable } from "../../lib/disposable.ts";
 import { appendMetaRow, createInspectorSection, el } from "../../lib/dom.ts";
 import { openExternalLink } from "../../lib/externalLinks.ts";
 import { zoomMenu, zoomMenuItems } from "../../lib/zoomPicker.ts";
-import { dispatchFrameRequests, type FrameRequest } from "../../services/capabilityBroker.ts";
 import type { CommandRegistry } from "../../services/commands.ts";
 import type { EditorPane, EditorPaneDescriptor, PaneGroup } from "../../services/editorPanes.ts";
+import { dispatchFrameRequests, type FrameRequest } from "../../services/frameRequests.ts";
 import { COMMAND_PALETTE, type MenuItem, type MenuRegistry } from "../../services/menus.ts";
 import {
   loadPdfRuntime,

@@ -93,7 +93,7 @@ describe("API contract — a clip sent as a video reference", () => {
   });
 
   it("uploads audio and video in their own roles and names each in the model's words", async () => {
-    const response = await fetch(`${testServer.baseUrl}/api/sandbox/generate-video`, {
+    const response = await fetch(`${testServer.baseUrl}/api/flow/generate-video`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
@@ -124,7 +124,7 @@ describe("API contract — a clip sent as a video reference", () => {
   });
 
   it("refuses a malformed clip entry rather than starting without it", async () => {
-    const response = await fetch(`${testServer.baseUrl}/api/sandbox/generate-video`, {
+    const response = await fetch(`${testServer.baseUrl}/api/flow/generate-video`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({

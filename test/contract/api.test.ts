@@ -1403,10 +1403,10 @@ describe("API contract — launch token", () => {
   });
 });
 
-// The sandbox broker's one route family, exercised for every kind it
+// The Flow access routes, one family, exercised for every kind it
 // serves. The template space ships an applet and a flow; an applet that
 // writes is added to the throwaway copy.
-describe("API contract — sandbox broker", () => {
+describe("API contract — Flow access", () => {
   let testServer: TestServer;
   const flow = "projects/getting-started/story-expander.flow.html";
   const table = "writing-prompts.table.html"; // document-relative, as the flow declares it
@@ -1438,7 +1438,7 @@ describe("API contract — sandbox broker", () => {
   });
 
   function post(route: string, body: Record<string, unknown>): Promise<Response> {
-    return fetch(`${testServer.baseUrl}/api/sandbox/${route}`, {
+    return fetch(`${testServer.baseUrl}/api/flow/${route}`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
@@ -1447,7 +1447,7 @@ describe("API contract — sandbox broker", () => {
 
   // An Applet declares nothing, so it is no kind a request can name.
   it("refuses a non-POST, an unknown kind, an Applet, and a kind the path doesn't match", async () => {
-    expect((await fetch(`${testServer.baseUrl}/api/sandbox/read`)).status).toBe(405);
+    expect((await fetch(`${testServer.baseUrl}/api/flow/read`)).status).toBe(405);
     expect((await post("grant", { kind: "widget", path: flow, capabilityKey: "generateText" })).status).toBe(400);
     expect(
       (await post("grant", { kind: "applet", path: "hi.applet.html", capabilityKey: "generateText" })).status,
@@ -4733,7 +4733,7 @@ describe("flow grants across a save", () => {
   it("grants, then survives a cosmetic save, a behavioural save, and not an outside write", async () => {
     expect((await readFlow()).granted).toEqual([]);
 
-    const grant = await fetch(`${testServer.baseUrl}/api/sandbox/grant`, {
+    const grant = await fetch(`${testServer.baseUrl}/api/flow/grant`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ kind: "flow", path: FLOW, capabilityKey: CAPABILITY }),
@@ -4777,7 +4777,7 @@ describe("a flow's unattended leave", () => {
   });
 
   const setLeave = (body: Record<string, unknown>) =>
-    fetch(`${testServer.baseUrl}/api/sandbox/unattended`, {
+    fetch(`${testServer.baseUrl}/api/flow/unattended`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ kind: "flow", path: FLOW, ...body }),
@@ -5684,7 +5684,7 @@ describe("API contract — toolkits", () => {
 
   it("derives readCurrentDocument from a Current Document node, and nothing for Replace Selection", async () => {
     const grant = (capabilityKey: string) =>
-      fetch(`${testServer.baseUrl}/api/sandbox/grant`, {
+      fetch(`${testServer.baseUrl}/api/flow/grant`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ kind: "flow", path: "tools/rewrite.flow.html", capabilityKey }),

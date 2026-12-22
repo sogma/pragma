@@ -17,17 +17,17 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { loadGlobalConfig } from "../../src/config/loadConfig.ts";
 import type { GenerateVideoRequestBody } from "../../src/protocol/api.ts";
 import type { VideoCallOptions, VideoStatusResult } from "../../src/protocol/videoGeneration.ts";
+import {
+  type FlowDocument,
+  FlowRequestError,
+  performFlowGenerateVideo,
+  readFlowDocument,
+  startFlowGenerateVideo,
+} from "../../src/server/flowAccess.ts";
 import { grantCapability } from "../../src/server/grants.ts";
 import { createJobRunner, type JobRunner } from "../../src/server/jobRunner.ts";
 import type { JobRecord } from "../../src/server/jobs.ts";
 import type { ResolvedVideoModel } from "../../src/server/mediaModels.ts";
-import {
-  performSandboxGenerateVideo,
-  readSandboxDocument,
-  type SandboxDocument,
-  SandboxRequestError,
-  startSandboxGenerateVideo,
-} from "../../src/server/sandbox.ts";
 import { isolateConfig, tempSpace } from "../support/isolation.ts";
 import { memoryJobStore } from "../support/memoryJobStore.ts";
 
@@ -49,7 +49,7 @@ const response = { timestamp: new Date(), modelId: "m", headers: undefined };
 
 let space: string;
 let configDir: string;
-let flow: SandboxDocument;
+let flow: FlowDocument;
 let starts: VideoCallOptions[];
 // What the mock provider says a job makes; undefined when it says nothing.
 let reported: { aspectRatio?: string; resolution?: string; duration?: number } | undefined;
@@ -108,14 +108,14 @@ const body = (fields: Partial<GenerateVideoRequestBody> = {}): GenerateVideoRequ
 });
 
 const run = (fields: Partial<GenerateVideoRequestBody> = {}, signal?: AbortSignal) =>
-  performSandboxGenerateVideo(space, flow, body(fields), signal, runner);
+  performFlowGenerateVideo(space, flow, body(fields), signal, runner);
 
-async function failure(promise: Promise<unknown>): Promise<SandboxRequestError | undefined> {
+async function failure(promise: Promise<unknown>): Promise<FlowRequestError | undefined> {
   try {
     await promise;
     return undefined;
   } catch (error) {
-    return error instanceof SandboxRequestError ? error : undefined;
+    return error instanceof FlowRequestError ? error : undefined;
   }
 }
 
@@ -124,7 +124,7 @@ beforeEach(async () => {
   space = tempSpace("pragma-generate-video-");
   writeFileSync(path.join(space, "v.flow.html"), FLOW);
   mkdirSync(path.join(space, "clips"));
-  flow = await readSandboxDocument(space, "flow", "v.flow.html");
+  flow = await readFlowDocument(space, "flow", "v.flow.html");
   starts = [];
   reported = undefined;
   checked = [];
@@ -145,7 +145,7 @@ beforeEach(async () => {
   });
 });
 
-describe("performSandboxGenerateVideo", () => {
+describe("performFlowGenerateVideo", () => {
   it("declares generateVideo for the node's folder", async () => {
     expect(flow.capabilities.map((capability) => capability.key)).toEqual(["generateVideo:space:clips"]);
   });
@@ -189,13 +189,13 @@ describe("performSandboxGenerateVideo", () => {
 
   it("records the id the start was sent with on its job, and none when it came without one", async () => {
     await grantCapability(space, flow.subject, "generateVideo:space:clips");
-    const started = await startSandboxGenerateVideo(space, flow, body({ startId: "start-1" }), runner);
+    const started = await startFlowGenerateVideo(space, flow, body({ startId: "start-1" }), runner);
     if ("found" in started) throw new Error("expected a job");
     expect(started.job.startId).toBe("start-1");
     expect(only().startId).toBe("start-1");
 
     records.clear();
-    const plain = await startSandboxGenerateVideo(space, flow, body({ prompt: "A kite at dusk" }), runner);
+    const plain = await startFlowGenerateVideo(space, flow, body({ prompt: "A kite at dusk" }), runner);
     if ("found" in plain) throw new Error("expected a job");
     expect(plain.job).not.toHaveProperty("startId");
   });
@@ -226,14 +226,14 @@ describe("performSandboxGenerateVideo", () => {
     await grantCapability(space, flow.subject, "generateVideo:space:clips");
     let finished = false;
     status = async () => (finished ? done() : { status: "pending", response });
-    const started = await startSandboxGenerateVideo(space, flow, body(), runner);
+    const started = await startFlowGenerateVideo(space, flow, body(), runner);
     expect(started).toMatchObject({ resumed: false, folder: "clips", model: "test/m", job: { stage: "running" } });
     expect(readdirSync(path.join(space, "clips"))).toEqual([]);
 
     // The host saves it with nobody waiting at all; the same inputs then find it.
     finished = true;
     await vi.waitFor(() => expect(only().stage).toBe("saved"));
-    expect(await startSandboxGenerateVideo(space, flow, body(), runner)).toEqual({
+    expect(await startFlowGenerateVideo(space, flow, body(), runner)).toEqual({
       found: { path: `clips/${only().file}`, model: "test/m", take: 1, reused: true, resumed: false, warnings: [] },
     });
   });
@@ -267,7 +267,7 @@ describe("performSandboxGenerateVideo", () => {
     });
     const reference = (pin: number) => ({ pin, mediaType: "image/png", data: PNG_BASE64 });
     const references = [reference(2), reference(5)];
-    const clip = await performSandboxGenerateVideo(
+    const clip = await performFlowGenerateVideo(
       space,
       flow,
       body({ prompt: "@image_5 walks into @image_2's bar", references }),
@@ -284,7 +284,7 @@ describe("performSandboxGenerateVideo", () => {
     expect(starts[0].frameImages).toBeUndefined();
     // The references' bytes are in the digest, so other pictures make another clip.
     const altered = { pin: 5, mediaType: "image/png", data: Buffer.from([1, 2, 3]).toString("base64") };
-    const other = await performSandboxGenerateVideo(
+    const other = await performFlowGenerateVideo(
       space,
       flow,
       body({ prompt: "@image_5 walks into @image_2's bar", references: [reference(2), altered] }),
@@ -323,8 +323,8 @@ describe("performSandboxGenerateVideo", () => {
     const first = await run();
     copyFileSync(path.join(space, first.path), path.join(space, first.path.replace(/_0001\.mp4$/, "_0003.mp4")));
     status = async () => ({ status: "pending", response });
-    const next = await startSandboxGenerateVideo(space, flow, body({ take: "new" }), runner);
-    const after = await startSandboxGenerateVideo(space, flow, body({ take: "new" }), runner);
+    const next = await startFlowGenerateVideo(space, flow, body({ take: "new" }), runner);
+    const after = await startFlowGenerateVideo(space, flow, body({ take: "new" }), runner);
     if ("found" in next || "found" in after) throw new Error("expected jobs");
     expect([next.take, after.take]).toEqual([4, 5]);
     expect([next.job.take, after.job.take]).toEqual([4, 5]);
@@ -515,7 +515,7 @@ describe("video references", () => {
     path: `/${file}`,
     digest: digestOf(bytes),
   });
-  let doc: SandboxDocument;
+  let doc: FlowDocument;
   let inputs: ResolvedVideoModel["inputs"];
 
   const runnerOn = (modelId: string) =>
@@ -533,7 +533,7 @@ describe("video references", () => {
       },
     });
   const send = (fields: Partial<GenerateVideoRequestBody>, modelId = "seedance_2_0") =>
-    performSandboxGenerateVideo(space, doc, body(fields), undefined, runnerOn(modelId));
+    performFlowGenerateVideo(space, doc, body(fields), undefined, runnerOn(modelId));
 
   beforeEach(async () => {
     inputs = undefined;
@@ -541,7 +541,7 @@ describe("video references", () => {
     writeFileSync(path.join(space, "shots", "take.mp4"), CLIP);
     writeFileSync(path.join(space, "shots", "copy.mp4"), CLIP);
     writeFileSync(path.join(space, "c.flow.html"), flowWith(["shots/take.mp4", "shots/copy.mp4"]));
-    doc = await readSandboxDocument(space, "flow", "c.flow.html");
+    doc = await readFlowDocument(space, "flow", "c.flow.html");
     await grantCapability(space, doc.subject, "generateVideo:space:clips");
   });
 
@@ -572,7 +572,7 @@ describe("video references", () => {
     const fields = { prompt: "Speak as @audio_1", audioReferences: [clip(1, file, original)] };
     writeFileSync(path.join(space, file), original);
     writeFileSync(path.join(space, "c.flow.html"), flowWith([], true));
-    doc = await readSandboxDocument(space, "flow", "c.flow.html");
+    doc = await readFlowDocument(space, "flow", "c.flow.html");
     await grantCapability(space, doc.subject, "generateVideo:space:clips");
     expect((await failure(send(fields)))?.status).toBe(403);
     await grantCapability(space, doc.subject, `readFile:space:${file}`);

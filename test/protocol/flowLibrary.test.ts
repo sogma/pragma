@@ -7,6 +7,7 @@ import { NODE_EXECUTORS } from "../../src/protocol/flowExecutors.ts";
 import {
   analyzeFlow,
   BUILT_IN_NODES,
+  type FlowAccess,
   type FlowGraph,
   type FlowNodeEntry,
   type FlowNodeRegistry,
@@ -14,7 +15,6 @@ import {
   type NodeExecutionContext,
   prepareRun,
   runPrepared,
-  type SandboxPort,
 } from "../../src/protocol/flowLibrary.ts";
 import { FLOW_NODE_REGISTRY } from "../../src/protocol/flowNodes.ts";
 import { tempDir } from "../support/isolation.ts";
@@ -167,17 +167,17 @@ describe("a node type a host registers", () => {
     ],
   };
 
-  const sandbox = new Proxy(
+  const access = new Proxy(
     {},
     {
       get: (_target, name) => () => {
         throw new Error(`Unexpected host call: ${String(name)}`);
       },
     },
-  ) as SandboxPort;
+  ) as FlowAccess;
   const context: NodeExecutionContext = {
     flowPath: "flows/a.flow.html",
-    sandbox,
+    access,
     decodeImageDimensions: async () => ({ width: 1, height: 1 }),
     pickedImages: new Map(),
     ensureCapability: async () => true,

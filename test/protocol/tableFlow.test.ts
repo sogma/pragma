@@ -1,10 +1,10 @@
 import { assert, expect, it, vi } from "vitest";
 import {
   analyzeFlow,
+  type FlowAccess,
   type FlowGraph,
   prepareRun,
   runPrepared,
-  type SandboxPort,
 } from "../../src/protocol/flowLibrary.ts";
 import {
   addRow,
@@ -33,12 +33,12 @@ it("loads the Table an Add Row node just saved, including the new row's defaults
     assert.isDefined(parsed);
     return parsed;
   }
-  const append: SandboxPort["addRow"] = async (_kind, _flow, targetPath, values) => {
+  const append: FlowAccess["addRow"] = async (_kind, _flow, targetPath, values) => {
     const now = new Date("2026-01-01T00:00:00Z");
     html = serializeTableFile(addRow(prepareTable(current()), values, { now, targetPath }));
     return { path: targetPath };
   };
-  const read: SandboxPort["read"] = async (_kind, _flow, path) => {
+  const read: FlowAccess["read"] = async (_kind, _flow, path) => {
     expect(path).toBe(`space:${tablePath}`);
     const { columns, rows } = current();
     return { kind: "table", columns, rows };
@@ -56,7 +56,7 @@ it("loads the Table an Add Row node just saved, including the new row's defaults
   const run = prepareRun(analyzeFlow(graph), { flowPath, target: { kind: "all" } });
   const result = await runPrepared(run, {
     flowPath,
-    sandbox: { addRow: append, read } as SandboxPort,
+    access: { addRow: append, read } as FlowAccess,
     ensureCapability: async () => true,
     decodeImageDimensions: vi.fn(),
     pickedImages: new Map(),

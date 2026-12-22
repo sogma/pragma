@@ -35,7 +35,7 @@ function appletNode(config: Record<string, unknown>, id = "applet-1"): FlowNodeI
 function context(): NodeExecutionContext {
   return {
     flowPath: "shot.flow.html",
-    sandbox: {
+    access: {
       read: vi.fn(),
       write: vi.fn(),
       addRow: vi.fn(),

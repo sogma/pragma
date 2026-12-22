@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-import type { GenerateImageRequestBody, SandboxReadResult } from "../../src/protocol/api.ts";
+import type { FlowReadResult, GenerateImageRequestBody } from "../../src/protocol/api.ts";
 import { analyzeFlow, prepareRun } from "../../src/protocol/flowCompile.ts";
-import type { NodeExecutionContext, SandboxPort } from "../../src/protocol/flowExecutors.ts";
+import type { FlowAccess, NodeExecutionContext } from "../../src/protocol/flowExecutors.ts";
 import { type Recall, type RunHooks, runFlow, runPrepared } from "../../src/protocol/flowRuntime.ts";
 import type { FlowEdgeInstance, FlowGraph, FlowNodeInstance } from "../../src/protocol/types.ts";
 
@@ -26,7 +26,7 @@ const wire = (source: string, sourcePort: string, target: string, targetPort: st
 
 const TITLES = ["A", "B", "C"];
 
-function rowsRead(target: string): SandboxReadResult {
+function rowsRead(target: string): FlowReadResult {
   if (target.endsWith(".table.html")) {
     return {
       kind: "table",
@@ -48,7 +48,7 @@ function traced(overrides: Partial<NodeExecutionContext> = {}) {
       return (answer as (...args: unknown[]) => T)(...args);
     };
   let images = 0;
-  const sandbox: SandboxPort = {
+  const access: FlowAccess = {
     read: call("read", async (_kind: string, _flow: string, target: string) => rowsRead(target)) as never,
     write: call("write", async () => undefined) as never,
     addRow: call("addRow", async () => undefined) as never,
@@ -75,7 +75,7 @@ function traced(overrides: Partial<NodeExecutionContext> = {}) {
   };
   const context: NodeExecutionContext = {
     flowPath: "t.flow.html",
-    sandbox,
+    access,
     decodeImageDimensions: async () => ({ width: 1, height: 1 }),
     pickedImages: new Map(),
     ensureCapability: vi.fn(async () => true),
@@ -247,9 +247,9 @@ describe("a zone's ask before spending on the rest", () => {
   it("comes after the second row when the first row's image was found on disk", async () => {
     const confirmRest = asked();
     const { context } = traced({ confirmRest });
-    const fresh = context.sandbox.generateImage;
+    const fresh = context.access.generateImage;
     let calls = 0;
-    context.sandbox.generateImage = async (...args) => {
+    context.access.generateImage = async (...args) => {
       calls += 1;
       const made = await fresh(...args);
       return calls === 1 ? { ...made, reused: true } : made;
@@ -261,8 +261,8 @@ describe("a zone's ask before spending on the rest", () => {
   it("never comes when every row's image was found on disk, and the rows run on", async () => {
     const confirmRest = asked();
     const { context } = traced({ confirmRest });
-    const fresh = context.sandbox.generateImage;
-    context.sandbox.generateImage = async (...args) => ({ ...(await fresh(...args)), reused: true });
+    const fresh = context.access.generateImage;
+    context.access.generateImage = async (...args) => ({ ...(await fresh(...args)), reused: true });
     const spent = vi.fn();
     context.spent = spent;
     const result = await generateAfter(
@@ -286,7 +286,7 @@ describe("a zone's takes", () => {
     ]);
     const asked: string[] = [];
     const { context } = traced();
-    context.sandbox.generateImage = (async (_kind: string, _flow: string, body: GenerateImageRequestBody) => {
+    context.access.generateImage = (async (_kind: string, _flow: string, body: GenerateImageRequestBody) => {
       const highest = disk.get(body.prompt) ?? 0;
       const take = body.take === "newest" && highest > 0 ? highest : highest + 1;
       disk.set(body.prompt, Math.max(highest, take));

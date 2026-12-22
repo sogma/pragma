@@ -2,7 +2,7 @@
 // clicked action and what it depends on, bound to the document the button
 // was clicked in. The graph is read fresh at the click, as every Flow run
 // reads it, and its grants are asked for as it starts through the toolkit
-// runner's broker, as the graph asks through its own.
+// runner's permissions, as the graph asks through its own.
 import type { FileResponse } from "../../src/protocol/api.ts";
 import { analyzeFlow, type PreparedRun, prepareRun } from "../../src/protocol/flowCompile.ts";
 import {
@@ -20,18 +20,18 @@ import type { FlowGraph, FlowNodeInstance } from "../../src/protocol/types.ts";
 import { logRun } from "../core/apiClient.ts";
 import { proposeReplacement } from "../editProposal.ts";
 import { randomId } from "../lib/randomId.ts";
-import type { BrokerSubject, CapabilityBroker } from "../services/capabilityBroker.ts";
 import type { DocumentAccess } from "../services/documentAccess.ts";
 import type { TableAtClick, ToolkitSource } from "../services/documentBinding.ts";
 import type { FileNotices } from "../services/fileNotices.ts";
 import type { Work } from "../services/fileWork.ts";
 import { failedCallEntry, type ModelConsole } from "../services/modelConsole.ts";
 import type { ModelLists } from "../services/modelLists.ts";
+import type { PermissionSubject, Permissions } from "../services/permissions.ts";
 import { createFlowContext, type JobStarting } from "./browserEnvironment.ts";
 import { flowTreePath } from "./flowPaths.ts";
 import {
-  brokerCapability,
-  flowBrokerCapabilities,
+  flowPromptCapabilities,
+  promptCapability,
   runTextModel,
   withCanvasLayers,
   withColumnsShown,
@@ -76,7 +76,7 @@ export interface ToolkitRun {
 }
 
 export interface ToolkitActionDeps {
-  broker: CapabilityBroker;
+  permissions: Permissions;
   modelLists: ModelLists;
   loadFile(path: string): Promise<FileResponse>;
   modelConsole: Pick<ModelConsole, "logLlmCall">;
@@ -246,7 +246,7 @@ export async function runToolkitAction(
   const document = bound.port;
   deps.notices.begin(path, "toolkit");
   const file = await deps.loadFile(invocation.flow.path);
-  // Stopped while the file loaded: the shared broker may belong to whatever
+  // Stopped while the file loaded: the shared permissions may belong to whatever
   // started since, so this run must not mount on it.
   signal.throwIfAborted();
   if (file.kind !== "flow") throw new Error(`"${invocation.flow.path}" is no longer a Flow`);
@@ -269,11 +269,11 @@ export async function runToolkitAction(
   const selection = await runTextModel(prepared, deps.modelLists);
   signal.throwIfAborted();
   const granted = new Set(file.grantedCapabilities);
-  const subject: BrokerSubject = {
+  const subject: PermissionSubject = {
     kind: "flow",
     path: file.path,
     name: file.name ?? "",
-    capabilities: () => flowBrokerCapabilities(file.graph, granted, file.path),
+    capabilities: () => flowPromptCapabilities(file.graph, granted, file.path),
     grantedCapabilities: granted,
   };
   const run = randomId();
@@ -282,11 +282,11 @@ export async function runToolkitAction(
     defaultTextModel: selection.defaultTextModel,
     run,
     pickedImages: new Map(),
-    ensureCapability: async (capability) => deps.broker.ensure(brokerCapability(capability, file.path), subject),
+    ensureCapability: async (capability) => deps.permissions.ensure(promptCapability(capability, file.path), subject),
     ensureCapabilities: async (needs) =>
       (
-        await deps.broker.ensureAll(
-          needs.map((need) => brokerCapability(need, file.path)),
+        await deps.permissions.ensureAll(
+          needs.map((need) => promptCapability(need, file.path)),
           subject,
         )
       ).allowed,
@@ -319,7 +319,7 @@ export async function runToolkitAction(
       warned: (_id, found) => warnings.push(...found),
     },
   });
-  deps.broker.mount(subject);
+  deps.permissions.mount(subject);
   void logRun({ path: file.path, run, event: "start", started: "toolkit", node: actionId, document: path }).catch(
     () => undefined,
   );
@@ -334,8 +334,9 @@ export async function runToolkitAction(
       file.path,
     );
     signal.throwIfAborted();
-    const asked = described.map((capability) => brokerCapability(capability, file.path));
-    if (!(await deps.broker.ensureAll(asked, subject)).allowed) throw new Error("Permission denied, so nothing ran.");
+    const asked = described.map((capability) => promptCapability(capability, file.path));
+    if (!(await deps.permissions.ensureAll(asked, subject)).allowed)
+      throw new Error("Permission denied, so nothing ran.");
     const result = await runPrepared(prepared, context, running && runningHooks(graph, running));
     ended = result;
     const failure = rootFailure(graph, result);
@@ -345,6 +346,6 @@ export async function runToolkitAction(
     const errors = [...(ended?.errors ?? [])].map(([node, message]) => ({ node, message }));
     const outcome = signal.aborted ? "cancelled" : ended && errors.length === 0 ? "finished" : "failed";
     void logRun({ path: file.path, run, event: "end", outcome, errors }).catch(() => undefined);
-    deps.broker.unmount();
+    deps.permissions.unmount();
   }
 }

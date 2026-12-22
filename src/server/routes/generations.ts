@@ -5,9 +5,9 @@
 import type { Hono } from "hono";
 import { keepsGenerationLog, loadGlobalConfig, saveGlobalConfig } from "../../config/loadConfig.ts";
 import type { GenerationLogSettings, RunLogRequestBody, RunStart } from "../../protocol/api.ts";
+import { FlowRequestError, readFlowDocument } from "../flowAccess.ts";
 import { recordRun, spaceIdOf, traceOf } from "../generationLog.ts";
 import { generationStore } from "../generationStore.ts";
-import { readSandboxDocument, SandboxRequestError } from "../sandbox.ts";
 import type { Incoming, RouteContext } from "./shared.ts";
 
 const WINDOW_STARTS: readonly RunStart[] = ["graph", "app", "generate", "toolkit"];
@@ -18,7 +18,7 @@ const shortText = (value: unknown, limit: number): value is string =>
 
 function readErrors(value: unknown): { node: string; message: string }[] | undefined {
   if (value === undefined) return undefined;
-  if (!Array.isArray(value)) throw new SandboxRequestError(400, "errors must be a list");
+  if (!Array.isArray(value)) throw new FlowRequestError(400, "errors must be a list");
   return value.slice(0, 200).flatMap((each) => {
     const { node, message } = (each ?? {}) as { node?: unknown; message?: unknown };
     return shortText(node, 128) && typeof message === "string" ? [{ node, message }] : [];
@@ -56,8 +56,8 @@ export function mountGenerationRoutes(app: Hono, { spaceRoot }: RouteContext): v
       if (body.outcome !== undefined && outcome === undefined) {
         return c.text(`outcome must be one of ${OUTCOMES.join(", ")}`, 400);
       }
-      // The Flow by the path every sandbox request names it by.
-      const doc = await readSandboxDocument(spaceRoot, "flow", body.path);
+      // The Flow by the path every /api/flow/* request names it by.
+      const doc = await readFlowDocument(spaceRoot, "flow", body.path);
       const errors = readErrors(body.errors);
       await recordRun(spaceIdOf(spaceRoot), {
         flow: doc.path,
@@ -71,7 +71,7 @@ export function mountGenerationRoutes(app: Hono, { spaceRoot }: RouteContext): v
       });
       return c.body(null, 204);
     } catch (error) {
-      if (error instanceof SandboxRequestError) return c.text(error.message, error.status);
+      if (error instanceof FlowRequestError) return c.text(error.message, error.status);
       throw error;
     }
   });

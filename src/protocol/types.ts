@@ -819,7 +819,7 @@ export const MARKDOWN_EXTENSION = ".md";
 // gives a new file named without one.
 //
 // Flow's loadNote checks this at drop and at Run, deliberately narrower than
-// `/api/sandbox/read`, which returns any non-table, non-image file as text
+// `/api/flow/read`, which returns any non-table, non-image file as text
 // (`.fountain`, `.applet.html`, …): a note-only contract is a crisper story
 // for a graph author than "whatever bytes sit at this path."
 export function isMarkdownFile(filePath: string): boolean {

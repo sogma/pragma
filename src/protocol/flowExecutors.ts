@@ -9,11 +9,15 @@
 import { ADD_ROW_INPUT, addRowColumns, cellText, cellTexts } from "./addRowNode.ts";
 import { AGENT_FLOW_NODE_ONLY, AGENT_FLOW_UNSUPPORTED_SETTINGS, flowAgentOf, isAgentModelRef } from "./agentSetup.ts";
 import type {
+  AccessKind,
   AddRowResponse,
   CanvasLayerRead,
   CanvasReplacement,
   ClipFacts,
   EffortLevel,
+  FlowMatchDocumentsResponse,
+  FlowReadResult,
+  FlowUpdateRowRequestBody,
   GenerateImageRequestBody,
   GenerateImageResponse,
   GenerateObjectsRequestBody,
@@ -26,10 +30,6 @@ import type {
   GenerateVideoResponse,
   GenerationCost,
   ReferenceImagePayload,
-  SandboxKind,
-  SandboxMatchDocumentsResponse,
-  SandboxReadResult,
-  SandboxUpdateRowRequestBody,
   TakeAsked,
   UpdateRowResponse,
   VideoReferencePayload,
@@ -133,75 +133,70 @@ import { recordedShape } from "./writeTableNode.ts";
 import { labelWrittenMedia } from "./writtenMedia.ts";
 
 /** The capability calls an executor makes, as a port rather than an import.
- * The editor backs these with HTTP to /api/sandbox/*; a headless runner
+ * The editor backs these with HTTP to /api/flow/*; a headless runner
  * backs them with a direct in-process call to the same handlers. */
-export interface SandboxPort {
-  read(kind: SandboxKind, path: string, targetPath: string): Promise<SandboxReadResult>;
+export interface FlowAccess {
+  read(kind: AccessKind, path: string, targetPath: string): Promise<FlowReadResult>;
   // An interactive host lists images, fonts and LUTs to ask for each scope
   // before drawing. Without a prompt the read still enforces every grant.
-  canvasLayers?(kind: SandboxKind, path: string, targetPath: string): Promise<readonly CanvasLayerRead[]>;
+  canvasLayers?(kind: AccessKind, path: string, targetPath: string): Promise<readonly CanvasLayerRead[]>;
   // A canvas's picture with layers drawn in place of its own, for the run
   // alone: never kept, the file unchanged.
   canvasPicture?(
-    kind: SandboxKind,
+    kind: AccessKind,
     path: string,
     targetPath: string,
     replacements: readonly CanvasReplacement[],
-  ): Promise<SandboxReadResult>;
+  ): Promise<FlowReadResult>;
   // A Class's rows as `query` keeps them, each as text.
-  classRows(kind: SandboxKind, path: string, targetPath: string, query: ClassQuery): Promise<ClassQueryResult>;
+  classRows(kind: AccessKind, path: string, targetPath: string, query: ClassQuery): Promise<ClassQueryResult>;
   // The documents under a folder, subfolders included, that `text` names.
-  matchDocuments(
-    kind: SandboxKind,
-    path: string,
-    targetPath: string,
-    text: string,
-  ): Promise<SandboxMatchDocumentsResponse>;
-  referenceNotes?(kind: SandboxKind, path: string, node: string, query: ReferenceQuery): Promise<ReferenceSelection>;
-  write(kind: SandboxKind, path: string, targetPath: string, content: string): Promise<void>;
+  matchDocuments(kind: AccessKind, path: string, targetPath: string, text: string): Promise<FlowMatchDocumentsResponse>;
+  referenceNotes?(kind: AccessKind, path: string, node: string, query: ReferenceQuery): Promise<ReferenceSelection>;
+  write(kind: AccessKind, path: string, targetPath: string, content: string): Promise<void>;
   // One row onto a Table, its cells by column id; a column left out gets what
   // a new row gets.
-  addRow(kind: SandboxKind, path: string, targetPath: string, values: Record<string, string>): Promise<AddRowResponse>;
+  addRow(kind: AccessKind, path: string, targetPath: string, values: Record<string, string>): Promise<AddRowResponse>;
   // The one row holding every field of `match`, at `place` when that row
   // does, given `values` by column id; a column left out keeps its value.
   updateRow(
-    kind: SandboxKind,
+    kind: AccessKind,
     path: string,
     targetPath: string,
-    request: Pick<SandboxUpdateRowRequestBody, "match" | "place" | "id" | "onlyUnchanged" | "values">,
+    request: Pick<FlowUpdateRowRequestBody, "match" | "place" | "id" | "onlyUnchanged" | "values">,
   ): Promise<UpdateRowResponse>;
   // A whole Table: `shape`'s columns and layouts, and `rows` by column id. One
   // already at the path keeps its title, metadata and links.
   writeTable(
-    kind: SandboxKind,
+    kind: AccessKind,
     path: string,
     targetPath: string,
     shape: TableShape,
     rows: Record<string, string>[],
   ): Promise<WriteTableResponse>;
   // A text onto a note, at its end or where its body starts.
-  addToNote(kind: SandboxKind, path: string, targetPath: string, text: string, mode: AffixMode): Promise<void>;
-  generate(kind: SandboxKind, path: string, body: GenerateRequestBody, signal?: AbortSignal): Promise<GenerateResponse>;
+  addToNote(kind: AccessKind, path: string, targetPath: string, text: string, mode: AffixMode): Promise<void>;
+  generate(kind: AccessKind, path: string, body: GenerateRequestBody, signal?: AbortSignal): Promise<GenerateResponse>;
   generateOptions(
-    kind: SandboxKind,
+    kind: AccessKind,
     path: string,
     body: GenerateOptionsRequestBody,
     signal?: AbortSignal,
   ): Promise<GenerateOptionsResponse>;
   generateObjects(
-    kind: SandboxKind,
+    kind: AccessKind,
     path: string,
     body: GenerateObjectsRequestBody,
     signal?: AbortSignal,
   ): Promise<GenerateObjectsResponse>;
   generateImage(
-    kind: SandboxKind,
+    kind: AccessKind,
     path: string,
     body: GenerateImageRequestBody,
     signal?: AbortSignal,
   ): Promise<GenerateImageResponse>;
   generateVideo(
-    kind: SandboxKind,
+    kind: AccessKind,
     path: string,
     body: GenerateVideoRequestBody,
     signal?: AbortSignal,
@@ -298,16 +293,16 @@ export function promptMediaSummary(prompt: PromptValue): string {
 
 /** Runtime-only state a node executor needs beyond the graph itself. */
 export interface NodeExecutionContext {
-  /** Which flow's grants apply — the `path` every /api/sandbox/* request
+  /** Which flow's grants apply — the `path` every /api/flow/* request
    * carries. */
   flowPath: string;
-  sandbox: SandboxPort;
+  access: FlowAccess;
   /** The run's default determines agent consent and reuse before dispatch.
    * A failed lookup (null) cannot stand in for a known empty choice (""). */
   defaultTextModel?: string | null;
   headless?: boolean;
-  /** Inspects granted dependencies without executing nodes. The broker
-   * still checks every request at the time of use. */
+  /** Inspects granted dependencies without executing nodes. Every
+   * request is still checked at the time of use. */
   checkDependencies?: (checks: readonly FlowDependency[]) => Promise<readonly FlowDependencyProblem[]>;
   /** Pixel dimensions read from the image bytes themselves, never from OS or
    * space file metadata, which could lack or lie about them. An environment
@@ -602,7 +597,7 @@ function wiredReferences(inputs: Record<string, PortValue>): ReferenceImagePaylo
   return references;
 }
 
-// The records show literal filenames. A broker reads a Markdown path,
+// The records show literal filenames. A granted read takes a Markdown path,
 // where an unescaped # or ? would cut the name short.
 function referenceReadPath(path: string): string {
   return formatRootPath(parseRootedPath(path.replace(/^\//, "")), false, "markdown");
@@ -723,7 +718,7 @@ const generateImage: NodeExecutor = async (node, inputs, context) => {
   };
   context.beginLlmActivity(model ?? "");
   try {
-    const result = await context.sandbox.generateImage("flow", context.flowPath, request, context.signal);
+    const result = await context.access.generateImage("flow", context.flowPath, request, context.signal);
     const notes = [...result.warnings, ...(result.notes ?? [])];
     context.spent?.(node.id, {
       media: "image",
@@ -867,7 +862,7 @@ const generateVideo: NodeExecutor = async (node, inputs, context) => {
   if (Object.keys(modelSettings).length) request.modelSettings = modelSettings;
   context.beginLlmActivity(model ?? "");
   try {
-    const result = await context.sandbox.generateVideo("flow", context.flowPath, request, context.signal);
+    const result = await context.access.generateVideo("flow", context.flowPath, request, context.signal);
     const notes = [...result.warnings, ...(result.notes ?? [])];
     context.spent?.(node.id, {
       media: "video",
@@ -967,7 +962,7 @@ const loadRow: NodeExecutor = async (node, _inputs, context) => {
   if (tablePath) {
     const granted = await context.ensureCapability({ type: "readFile", path: tablePath });
     if (!granted) throw new Error(`Permission denied to read "${tablePath}"`);
-    const result = await context.sandbox.read("flow", context.flowPath, tablePath);
+    const result = await context.access.read("flow", context.flowPath, tablePath);
     const file: TableData = result.kind === "table" ? result : { columns: [], rows: [] };
     const firstColumnId = file.columns[0]?.id;
     const index =
@@ -997,7 +992,7 @@ const loadTableRows: NodeExecutor = async (node, inputs, context) => {
   if (tablePath) {
     const granted = await context.ensureCapability(readCapability(context, tablePath, wired));
     if (!granted) throw new Error(`Permission denied to read "${tablePath}"`);
-    const result = await context.sandbox.read("flow", context.flowPath, tablePath);
+    const result = await context.access.read("flow", context.flowPath, tablePath);
     if (result.kind !== "table") throw new Error(`"${tablePath}" isn't a table`);
     const { rowAt } = tableRecords(context, tablePath, result);
     rows = result.rows.map((_, index) => rowAt(index));
@@ -1029,7 +1024,7 @@ const loadClass: NodeExecutor = async (node, inputs, context) => {
     const asked: FlowCapabilityDeclaration = { type: "readClass", path: classPath, ...(wired ? { wired: true } : {}) };
     if (!(await context.ensureCapability(asked))) throw new Error(`Permission denied to read "${classPath}"`);
     const query = classQueryOf(node.config, wiredLineValues(inputs));
-    found = await context.sandbox.classRows("flow", context.flowPath, classPath, query);
+    found = await context.access.classRows("flow", context.flowPath, classPath, query);
   }
   const first = found.rows[0];
   return {
@@ -1056,7 +1051,7 @@ const matchDocuments: NodeExecutor = async (node, inputs, context) => {
   if (!(await context.ensureCapability(asked))) {
     throw new Error(`Permission denied to read the documents under "${folderPath}"`);
   }
-  const { documents } = await context.sandbox.matchDocuments("flow", context.flowPath, folderPath, text);
+  const { documents } = await context.access.matchDocuments("flow", context.flowPath, folderPath, text);
   return {
     documents: { type: "object", value: documents.map(matchedDocument) },
     count: { type: "number", value: documents.length },
@@ -1075,12 +1070,12 @@ const resolveReferences: NodeExecutor = async (node, inputs, context) => {
   const source = referenceSource(node.config);
   let notes: ReferenceSelection["notes"] = [];
   if (source) {
-    if (!context.sandbox.referenceNotes) throw new Error("This host can't resolve references");
+    if (!context.access.referenceNotes) throw new Error("This host can't resolve references");
     if (node.config.includeChildren === true) {
       query.children = classQueryOf({ limit: DEFAULT_CHILD_LIMIT, ...node.config }, wiredLineValues(inputs));
     }
     if (!(await context.ensureCapability(source))) throw new Error(`Permission denied to read "${source.path}"`);
-    ({ notes } = await context.sandbox.referenceNotes("flow", context.flowPath, node.id, query));
+    ({ notes } = await context.access.referenceNotes("flow", context.flowPath, node.id, query));
   }
   const prose = collectNoteMedia(notes, listed);
   const references = listed.references();
@@ -1099,7 +1094,7 @@ const resolveReferences: NodeExecutor = async (node, inputs, context) => {
   const media: Omit<PromptValue, "text"> = { images: [] };
   for (const [index, { path, note, type }] of references.entries()) {
     context.signal?.throwIfAborted();
-    const file = await context.sandbox.read("flow", context.flowPath, needs[index].path);
+    const file = await context.access.read("flow", context.flowPath, needs[index].path);
     if (file.kind !== type) throw new Error(`"${path}" isn't a ${type} reference`);
     const from = note ? { path, note } : { path };
     if (file.kind === "image") media.images.push({ ...from, data: file.data, mediaType: file.mediaType });
@@ -1180,7 +1175,7 @@ const loadRandomRow: NodeExecutor = async (node, inputs, context) => {
   if (tablePath) {
     const granted = await context.ensureCapability(readCapability(context, tablePath, wired));
     if (!granted) throw new Error(`Permission denied to read "${tablePath}"`);
-    const result = await context.sandbox.read("flow", context.flowPath, tablePath);
+    const result = await context.access.read("flow", context.flowPath, tablePath);
     if (result.kind === "table" && result.columns.length > 0 && result.rows.length > 0) {
       const weighted = weightColumn
         ? result.rows
@@ -1246,7 +1241,7 @@ const EMPTY_NOTE_OUTPUTS: Record<string, PortValue> = {
   path: { type: "text", value: "" },
 };
 
-// Reads the configured markdown note via the capability-gated broker — see
+// Reads the configured markdown note through the run's access port — see
 // FLOW_NODE_REGISTRY's loadNote entry. The markdown check repeats the drop
 // target's, in case the file at this path was renamed or replaced since it
 // was dropped in.
@@ -1256,7 +1251,7 @@ const loadNote: NodeExecutor = async (node, inputs, context) => {
   if (!isMarkdownFile(notePath)) throw new Error(`"${notePath}" is no longer a markdown note`);
   const granted = await context.ensureCapability(readCapability(context, notePath, wired));
   if (!granted) throw new Error(`Permission denied to read "${notePath}"`);
-  const result = await context.sandbox.read("flow", context.flowPath, notePath);
+  const result = await context.access.read("flow", context.flowPath, notePath);
   if (result.kind !== "text") throw new Error(`"${notePath}" is no longer readable as text`);
   return { ...noteOutputs(notePath, result.content), path: outputPath(context, notePath) };
 };
@@ -1272,7 +1267,7 @@ const loadFolderNote: NodeExecutor = async (node, _inputs, context) => {
   if (!isMarkdownFile(notePath)) throw new Error(`"${notePath}" is no longer a markdown note`);
   const granted = await context.ensureCapability({ type: "readFile", path: folderPath });
   if (!granted) throw new Error(`Permission denied to read notes in "${folderPath}"`);
-  const result = await context.sandbox.read("flow", context.flowPath, notePath);
+  const result = await context.access.read("flow", context.flowPath, notePath);
   if (result.kind !== "text") throw new Error(`"${notePath}" is no longer readable as text`);
   return { ...noteOutputs(notePath, result.content), path: outputPath(context, notePath) };
 };
@@ -1311,7 +1306,7 @@ const loadImage: NodeExecutor = async (node, inputs, context): Promise<Record<st
     const granted = await context.ensureCapability(readCapability(context, imagePath, wired));
     if (!granted) throw new Error(`Permission denied to read "${imagePath}"`);
     if (isCanvasFile(target.path)) await ensureCanvasLayers(context, imagePath);
-    const result = await context.sandbox.read("flow", context.flowPath, imagePath);
+    const result = await context.access.read("flow", context.flowPath, imagePath);
     if (result.kind !== "image") throw new Error(`"${imagePath}" is no longer an image`);
     mediaType = result.mediaType;
     data = result.data;
@@ -1348,10 +1343,10 @@ const loadCanvas: NodeExecutor = async (node, inputs, context): Promise<Record<s
   }
   const replaced = new Set(replacements.flatMap(({ id, image }) => (image ? [id] : [])));
   await ensureCanvasLayers(context, canvasPath, replaced);
-  let result: SandboxReadResult;
-  if (replacements.length === 0) result = await context.sandbox.read("flow", context.flowPath, canvasPath);
-  else if (context.sandbox.canvasPicture) {
-    result = await context.sandbox.canvasPicture("flow", context.flowPath, canvasPath, replacements);
+  let result: FlowReadResult;
+  if (replacements.length === 0) result = await context.access.read("flow", context.flowPath, canvasPath);
+  else if (context.access.canvasPicture) {
+    result = await context.access.canvasPicture("flow", context.flowPath, canvasPath, replacements);
   } else throw new Error("This host can't draw a canvas with its layers replaced");
   if (result.kind !== "image") throw new Error(`"${canvasPath}" is no longer a canvas`);
   const { mediaType, data } = result;
@@ -1398,11 +1393,11 @@ function articled(type: string): string {
 /** Ask once per scope the picture reads from. Stop at the first refusal
  * and name the layers that need it. */
 async function ensureCanvasLayers(
-  context: Pick<NodeExecutionContext, "sandbox" | "ensureCapability" | "flowPath">,
+  context: Pick<NodeExecutionContext, "access" | "ensureCapability" | "flowPath">,
   canvasPath: string,
   replaced?: ReadonlySet<string>,
 ): Promise<void> {
-  const read = (await context.sandbox.canvasLayers?.("flow", context.flowPath, canvasPath)) ?? [];
+  const read = (await context.access.canvasLayers?.("flow", context.flowPath, canvasPath)) ?? [];
   const layers = canvasReadsForRun(read, replaced);
   const layerOf = formatDeclaredPath(resolveDeclaredPath(dirnameOf(context.flowPath), canvasPath));
   for (const scope of new Set(layers.map((layer) => layer.scope))) {
@@ -1425,7 +1420,7 @@ const loadVideo: NodeExecutor = async (node, inputs, context): Promise<Record<st
   if (!videoMediaTypeForPath(videoPath)) throw new Error(notAVideo(videoPath));
   const granted = await context.ensureCapability(readCapability(context, videoPath, wired));
   if (!granted) throw new Error(`Permission denied to read "${videoPath}"`);
-  const result = await context.sandbox.read("flow", context.flowPath, videoPath);
+  const result = await context.access.read("flow", context.flowPath, videoPath);
   if (result.kind !== "video") throw new Error(`"${videoPath}" is no longer a video clip`);
   const { kind: _kind, ...clip } = result;
   const path = rootPathOf(context.flowPath, videoPath);
@@ -1455,7 +1450,7 @@ const loadFolderImage: NodeExecutor = async (node, _inputs, context) => {
   if (!rasterImageMediaTypeForPath(imagePath)) throw new Error(notARasterImage(imagePath));
   const granted = await context.ensureCapability({ type: "readFile", path: folderPath });
   if (!granted) throw new Error(`Permission denied to read images in "${folderPath}"`);
-  const result = await context.sandbox.read("flow", context.flowPath, imagePath);
+  const result = await context.access.read("flow", context.flowPath, imagePath);
   if (result.kind !== "image") throw new Error(`"${imagePath}" is no longer an image`);
   const { width, height } = await context.decodeImageDimensions(result.mediaType, result.data);
   const name = stripExtension(fileNameOf(imagePath));
@@ -1608,7 +1603,7 @@ function handedOn(reply: string, inputs: Record<string, PortValue>, named: reado
 const generateText: NodeExecutor = async (node, inputs, context) => {
   const request = await generationRequest(node, inputs, context);
   const result = await reported(node, context, request, () =>
-    context.sandbox.generate("flow", context.flowPath, request, context.signal),
+    context.access.generate("flow", context.flowPath, request, context.signal),
   );
   return {
     prompt: handedOn(result.reply, inputs, result.pictures ?? []),
@@ -1631,7 +1626,7 @@ const generateOptions: NodeExecutor = async (node, inputs, context) => {
   const request = await generationRequest(node, inputs, context);
   const body = { ...request, numOptions: optionCount(node) };
   const result = await reported(node, context, request, () =>
-    context.sandbox.generateOptions("flow", context.flowPath, body, context.signal),
+    context.access.generateOptions("flow", context.flowPath, body, context.signal),
   );
   return {
     options: { type: "object", value: result.options },
@@ -1654,7 +1649,7 @@ const generateObjects: NodeExecutor = async (node, inputs, context) => {
   const count = objectCount(node);
   const body = { ...request, ...(count === undefined ? {} : { numObjects: count }) };
   const result = await reported(node, context, request, () =>
-    context.sandbox.generateObjects("flow", context.flowPath, body, context.signal),
+    context.access.generateObjects("flow", context.flowPath, body, context.signal),
   );
   return {
     objects: { type: "object", value: result.objects },
@@ -1695,7 +1690,7 @@ const prompt: NodeExecutor = async (node, inputs, context, wired) => {
       if (!(await context.ensureCapability({ type: "readFile", path }))) {
         throw new Error(`Permission denied to read "${path}"`);
       }
-      const result = await context.sandbox.read("flow", context.flowPath, path);
+      const result = await context.access.read("flow", context.flowPath, path);
       if (result.kind !== "image") throw new Error(`"${path}" is no longer an image`);
       images.push({ mediaType: result.mediaType, data: result.data, path: rootPathOf(context.flowPath, path) });
     }
@@ -1792,7 +1787,7 @@ async function noteToWrite(
 
 const writeNote: NodeExecutor = async (node, inputs, context) => {
   const { notePath, text } = await noteToWrite(node, inputs, context);
-  await context.sandbox.write("flow", context.flowPath, notePath, text);
+  await context.access.write("flow", context.flowPath, notePath, text);
   return { path: outputPath(context, notePath) };
 };
 
@@ -1814,13 +1809,13 @@ const writeFolderNote: NodeExecutor = async (node, inputs, context) => {
   const folder = resolveDeclaredPath(dirnameOf(context.flowPath), folderPath);
   const name = `${stem}.md`;
   const notePath = formatDeclaredPath({ root: folder.root, path: folder.path ? `${folder.path}/${name}` : name });
-  await context.sandbox.write("flow", context.flowPath, notePath, text);
+  await context.access.write("flow", context.flowPath, notePath, text);
   return { path: outputPath(context, notePath) };
 };
 
 const addToNote: NodeExecutor = async (node, inputs, context) => {
   const { notePath, text } = await noteToWrite(node, inputs, context);
-  await context.sandbox.addToNote("flow", context.flowPath, notePath, text, affixModeOf(node));
+  await context.access.addToNote("flow", context.flowPath, notePath, text, affixModeOf(node));
   return { path: outputPath(context, notePath) };
 };
 
@@ -1859,7 +1854,7 @@ const addRow: NodeExecutor = async (node, inputs, context) => {
   }
   const granted = await context.ensureCapability(writeCapability(context, tablePath, wired));
   if (!granted) throw new Error(`Permission denied to write "${tablePath}"`);
-  const { path } = await context.sandbox.addRow("flow", context.flowPath, tablePath, row);
+  const { path } = await context.access.addRow("flow", context.flowPath, tablePath, row);
   context.wrote?.(path);
   return { path: outputPath(context, tablePath) };
 };
@@ -1899,7 +1894,7 @@ const updateRow: NodeExecutor = async (node, inputs, context) => {
     ...(ours?.id ? { id: ours.id } : {}),
     ...(configBoolean(node, "onlyUnchanged") ? { onlyUnchanged: true } : {}),
   };
-  const { path } = await context.sandbox.updateRow("flow", context.flowPath, tablePath, request);
+  const { path } = await context.access.updateRow("flow", context.flowPath, tablePath, request);
   context.wrote?.(path);
   return { path: outputPath(context, tablePath) };
 };
@@ -1937,7 +1932,7 @@ const writeTable: NodeExecutor = async (node, inputs, context) => {
   const folder = resolveDeclaredPath(dirnameOf(context.flowPath), folderPath);
   const name = `${stem}${TABLE_EXTENSION}`;
   const tablePath = formatDeclaredPath({ root: folder.root, path: folder.path ? `${folder.path}/${name}` : name });
-  const { path } = await context.sandbox.writeTable("flow", context.flowPath, tablePath, shape, rows);
+  const { path } = await context.access.writeTable("flow", context.flowPath, tablePath, shape, rows);
   context.wrote?.(path);
   return { path: outputPath(context, tablePath) };
 };

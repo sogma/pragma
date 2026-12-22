@@ -22,7 +22,7 @@ describe("the browser's flow environment", () => {
     const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => {
       const json = (body: unknown) =>
         new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
-      if (url.startsWith("/api/sandbox/generate-video")) return json({ job: "j1", resumed: false });
+      if (url.startsWith("/api/flow/generate-video")) return json({ job: "j1", resumed: false });
       if (url.startsWith("/api/jobs/shown")) return new Response(null, { status: 204 });
       polls++;
       const base = { id: "j1", model: "test/m", summary: "s", folder: "clips", startedAt: 1 };
@@ -43,7 +43,7 @@ describe("the browser's flow environment", () => {
     vi.stubGlobal("fetch", fetchMock);
     vi.useFakeTimers();
     try {
-      const { sandbox } = createFlowContext({
+      const { access } = createFlowContext({
         flowPath: "f.flow.html",
         pickedImages: new Map(),
         ensureCapability: async () => true,
@@ -52,7 +52,7 @@ describe("the browser's flow environment", () => {
         endLlmActivity: () => {},
         generations: unrecorded,
       });
-      const result = sandbox.generateVideo("flow", "f.flow.html", { folder: "clips", prompt: "a cup", take: "new" });
+      const result = access.generateVideo("flow", "f.flow.html", { folder: "clips", prompt: "a cup", take: "new" });
       await vi.advanceTimersByTimeAsync(11_000);
       await expect(result).resolves.toEqual({
         path: "clips/video-a.mp4",
@@ -77,7 +77,7 @@ describe("the browser's flow environment", () => {
     const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => {
       const json = (body: unknown) =>
         new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
-      if (url.startsWith("/api/sandbox/generate-image")) return json({ job: "i1", resumed: false });
+      if (url.startsWith("/api/flow/generate-image")) return json({ job: "i1", resumed: false });
       if (url.startsWith("/api/file/raw")) {
         return new Response(new Uint8Array([1, 2, 3]), { status: 200, headers: { "content-type": "image/png" } });
       }
@@ -101,7 +101,7 @@ describe("the browser's flow environment", () => {
     vi.stubGlobal("fetch", fetchMock);
     vi.useFakeTimers();
     try {
-      const { sandbox } = createFlowContext({
+      const { access } = createFlowContext({
         flowPath: "f.flow.html",
         pickedImages: new Map(),
         ensureCapability: async () => true,
@@ -110,7 +110,7 @@ describe("the browser's flow environment", () => {
         endLlmActivity: () => {},
         generations: unrecorded,
       });
-      const result = sandbox.generateImage("flow", "f.flow.html", {
+      const result = access.generateImage("flow", "f.flow.html", {
         folder: "art",
         prompt: "a cup",
         references: [],
@@ -136,7 +136,7 @@ describe("the browser's flow environment", () => {
   it("tells a run of the job it starts, as it starts and once recorded, and never aborts the start", async () => {
     let answer: (response: Response) => void = () => {};
     const fetchMock = vi.fn((url: string, _init?: RequestInit) =>
-      url.startsWith("/api/sandbox/generate-video")
+      url.startsWith("/api/flow/generate-video")
         ? new Promise<Response>((resolve) => {
             answer = resolve;
           })
@@ -146,7 +146,7 @@ describe("the browser's flow environment", () => {
     const heard: (string | undefined)[] = [];
     const jobStarting = vi.fn((_startId: string) => (job?: string) => void heard.push(job));
     const run = new AbortController();
-    const { sandbox } = createFlowContext({
+    const { access } = createFlowContext({
       flowPath: "f.flow.html",
       pickedImages: new Map(),
       ensureCapability: async () => true,
@@ -157,7 +157,7 @@ describe("the browser's flow environment", () => {
       signal: run.signal,
       jobStarting,
     });
-    const result = sandbox.generateVideo(
+    const result = access.generateVideo(
       "flow",
       "f.flow.html",
       { folder: "clips", prompt: "a cup", take: "new" },
@@ -187,7 +187,7 @@ describe("the browser's flow environment", () => {
         }),
     );
     vi.stubGlobal("fetch", fetchMock);
-    const { sandbox } = createFlowContext({
+    const { access } = createFlowContext({
       flowPath: "f.flow.html",
       pickedImages: new Map(),
       ensureCapability: async () => true,
@@ -197,8 +197,8 @@ describe("the browser's flow environment", () => {
       generations: unrecorded,
     });
 
-    await sandbox.generate("flow", "f.flow.html", { instruction: "hi", values: {}, images: {} });
-    await sandbox.generateOptions("flow", "f.flow.html", {
+    await access.generate("flow", "f.flow.html", { instruction: "hi", values: {}, images: {} });
+    await access.generateOptions("flow", "f.flow.html", {
       instruction: "hi",
       numOptions: 3,
       values: {},
@@ -232,7 +232,7 @@ describe("the browser's flow environment", () => {
     });
 
     expect(await ensureContext?.("space:story/scene.fountain")).toBe(false);
-    expect(fetchMock.mock.calls[0][0]).toBe("/api/sandbox/context-scopes");
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/flow/context-scopes");
     expect(sentBodies(fetchMock)).toEqual([
       { kind: "flow", path: "tools/f.flow.html", context: "space:story/scene.fountain" },
     ]);
@@ -263,7 +263,7 @@ describe("the browser's flow environment", () => {
       "fetch",
       vi.fn(async (url: string) => {
         if (String(url).startsWith("/api/space/paths")) return Response.json(empty);
-        if (String(url).includes("/api/sandbox/write")) return new Response(null, { status: 204, ...naming("stills") });
+        if (String(url).includes("/api/flow/write")) return new Response(null, { status: 204, ...naming("stills") });
         if (String(url).includes("generate-image")) {
           return Response.json({ ...image, path: "Tests/a.png" }, naming("lib:refs/Tests"));
         }
@@ -272,7 +272,7 @@ describe("the browser's flow environment", () => {
     );
     await spaceTree.refresh();
     expect(spaceTree.listedAsGone("stills/new.png")).toBe(true);
-    const { sandbox } = environment.createFlowContext({
+    const { access } = environment.createFlowContext({
       flowPath: "f.flow.html",
       pickedImages: new Map(),
       ensureCapability: async () => true,
@@ -281,9 +281,9 @@ describe("the browser's flow environment", () => {
       endLlmActivity: () => {},
       generations: unrecorded,
     });
-    await sandbox.write("flow", "f.flow.html", "stills/notes.md", "text");
+    await access.write("flow", "f.flow.html", "stills/notes.md", "text");
     expect(spaceTree.listedAsGone("stills/new.png")).toBe(false);
-    await sandbox.generateImage("flow", "f.flow.html", {
+    await access.generateImage("flow", "f.flow.html", {
       prompt: "p",
       references: [],
       folder: "lib:refs/Tests",

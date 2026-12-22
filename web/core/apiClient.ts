@@ -10,6 +10,7 @@ import type { AgentAction, AgentSettings, AgentSetupResult } from "../../src/pro
 import { isSkillAddress } from "../../src/protocol/agentsAddress.ts";
 import type {
   Access,
+  AccessKind,
   ActivityResponse,
   AddLibraryRequestBody,
   AddRowResponse,
@@ -68,7 +69,31 @@ import type {
   FileResponse,
   FileSha256Response,
   FileTypeSettings,
+  FlowAddRowRequestBody,
+  FlowAddToNoteRequestBody,
   FlowAppModeRequestBody,
+  FlowCanvasPictureRequestBody,
+  FlowClassRowsRequestBody,
+  FlowClassRowsResponse,
+  FlowContextScopesRequestBody,
+  FlowDependenciesRequestBody,
+  FlowDependenciesResponse,
+  FlowGenerateImageRequestBody,
+  FlowGenerateObjectsRequestBody,
+  FlowGenerateOptionsRequestBody,
+  FlowGenerateRequestBody,
+  FlowGenerateVideoRequestBody,
+  FlowGrantRequestBody,
+  FlowMatchDocumentsRequestBody,
+  FlowMatchDocumentsResponse,
+  FlowReadRequestBody,
+  FlowReadResult,
+  FlowReferenceNotesRequestBody,
+  FlowReferenceNotesResponse,
+  FlowUnattendedRequestBody,
+  FlowUpdateRowRequestBody,
+  FlowWriteRequestBody,
+  FlowWriteTableRequestBody,
   FolderListingResponse,
   FrameFolderRequestBody,
   FrameFolderResponse,
@@ -154,31 +179,6 @@ import type {
   RestoreSkillRequest,
   RootPathsResponse,
   RunLogRequestBody,
-  SandboxAddRowRequestBody,
-  SandboxAddToNoteRequestBody,
-  SandboxCanvasPictureRequestBody,
-  SandboxClassRowsRequestBody,
-  SandboxClassRowsResponse,
-  SandboxContextScopesRequestBody,
-  SandboxDependenciesRequestBody,
-  SandboxDependenciesResponse,
-  SandboxGenerateImageRequestBody,
-  SandboxGenerateObjectsRequestBody,
-  SandboxGenerateOptionsRequestBody,
-  SandboxGenerateRequestBody,
-  SandboxGenerateVideoRequestBody,
-  SandboxGrantRequestBody,
-  SandboxKind,
-  SandboxMatchDocumentsRequestBody,
-  SandboxMatchDocumentsResponse,
-  SandboxReadRequestBody,
-  SandboxReadResult,
-  SandboxReferenceNotesRequestBody,
-  SandboxReferenceNotesResponse,
-  SandboxUnattendedRequestBody,
-  SandboxUpdateRowRequestBody,
-  SandboxWriteRequestBody,
-  SandboxWriteTableRequestBody,
   SaveMcpServerRequestBody,
   SaveProviderRequestBody,
   SavePublisherRequestBody,
@@ -1691,36 +1691,36 @@ export async function getVideoFormat(path: string): Promise<ClipHeaderResponse> 
   });
 }
 
-// The sandbox broker's client half: one call family for every sandboxed
-// kind, `kind` naming whose declarations and grants the server checks. A
-// sandboxed frame's opaque origin can't reach these, so the parent calls them
-// once its own broker has validated the request; Flow nodes run trusted in
-// the page and call them directly.
+// What a Flow may touch, asked of the server: one call family for every
+// document kind, `kind` naming whose declarations and grants the server
+// checks. A sandboxed frame's opaque origin can't reach these, so the parent
+// calls them once it has validated the request; Flow nodes run trusted in the
+// page and call them directly.
 //
 // A space image pick never comes here: the host-owned picker reads it
 // through /api/file/raw.
 
-export async function sandboxRead(
-  kind: SandboxKind,
+export async function requestFlowRead(
+  kind: AccessKind,
   path: string,
   targetPath: string,
   run?: string,
-): Promise<SandboxReadResult> {
-  return request<SandboxReadResult>("/api/sandbox/read", {
+): Promise<FlowReadResult> {
+  return request<FlowReadResult>("/api/flow/read", {
     method: "POST",
-    body: { kind, path, targetPath, ...(run !== undefined ? { run } : {}) } satisfies SandboxReadRequestBody,
+    body: { kind, path, targetPath, ...(run !== undefined ? { run } : {}) } satisfies FlowReadRequestBody,
     fallback: "Read failed",
   });
 }
 
-export async function sandboxCanvasPicture(
-  kind: SandboxKind,
+export async function requestFlowCanvasPicture(
+  kind: AccessKind,
   path: string,
   targetPath: string,
   replacements: readonly CanvasReplacement[],
   run?: string,
-): Promise<SandboxReadResult> {
-  return request<SandboxReadResult>("/api/sandbox/canvas-picture", {
+): Promise<FlowReadResult> {
+  return request<FlowReadResult>("/api/flow/canvas-picture", {
     method: "POST",
     body: {
       kind,
@@ -1728,33 +1728,33 @@ export async function sandboxCanvasPicture(
       targetPath,
       replacements: [...replacements],
       ...(run !== undefined ? { run } : {}),
-    } satisfies SandboxCanvasPictureRequestBody,
+    } satisfies FlowCanvasPictureRequestBody,
     fallback: "Couldn't draw the canvas",
   });
 }
 
-export async function sandboxDependencies(
+export async function requestFlowDependencies(
   path: string,
   nodeIds: string[],
   picked: string[],
   signal?: AbortSignal,
-): Promise<SandboxDependenciesResponse> {
-  return request<SandboxDependenciesResponse>("/api/sandbox/dependencies", {
+): Promise<FlowDependenciesResponse> {
+  return request<FlowDependenciesResponse>("/api/flow/dependencies", {
     method: "POST",
-    body: { kind: "flow", path, nodeIds, picked } satisfies SandboxDependenciesRequestBody,
+    body: { kind: "flow", path, nodeIds, picked } satisfies FlowDependenciesRequestBody,
     signal,
     fallback: "Couldn't check the Flow's dependencies",
   });
 }
 
-export async function sandboxClassRows(
-  kind: SandboxKind,
+export async function requestFlowClassRows(
+  kind: AccessKind,
   path: string,
   targetPath: string,
   query: ClassQuery,
   run?: string,
-): Promise<SandboxClassRowsResponse> {
-  return request<SandboxClassRowsResponse>("/api/sandbox/class-rows", {
+): Promise<FlowClassRowsResponse> {
+  return request<FlowClassRowsResponse>("/api/flow/class-rows", {
     method: "POST",
     body: {
       kind,
@@ -1762,34 +1762,34 @@ export async function sandboxClassRows(
       targetPath,
       query,
       ...(run !== undefined ? { run } : {}),
-    } satisfies SandboxClassRowsRequestBody,
+    } satisfies FlowClassRowsRequestBody,
     fallback: "Couldn't read the Class",
   });
 }
 
-export async function sandboxMatchDocuments(
-  kind: SandboxKind,
+export async function requestFlowMatchDocuments(
+  kind: AccessKind,
   path: string,
   targetPath: string,
   text: string,
-): Promise<SandboxMatchDocumentsResponse> {
-  return request<SandboxMatchDocumentsResponse>("/api/sandbox/match-documents", {
+): Promise<FlowMatchDocumentsResponse> {
+  return request<FlowMatchDocumentsResponse>("/api/flow/match-documents", {
     method: "POST",
-    body: { kind, path, targetPath, text } satisfies SandboxMatchDocumentsRequestBody,
+    body: { kind, path, targetPath, text } satisfies FlowMatchDocumentsRequestBody,
     fallback: "Couldn't match the documents",
   });
 }
 
-export async function sandboxReferenceNotes(
-  kind: SandboxKind,
+export async function requestFlowReferenceNotes(
+  kind: AccessKind,
   path: string,
   node: string,
   query: ReferenceQuery,
   run?: string,
-): Promise<SandboxReferenceNotesResponse> {
-  return request<SandboxReferenceNotesResponse>("/api/sandbox/reference-notes", {
+): Promise<FlowReferenceNotesResponse> {
+  return request<FlowReferenceNotesResponse>("/api/flow/reference-notes", {
     method: "POST",
-    body: { kind, path, node, ...query, run } satisfies SandboxReferenceNotesRequestBody,
+    body: { kind, path, node, ...query, run } satisfies FlowReferenceNotesRequestBody,
     fallback: "Couldn't resolve references",
   });
 }
@@ -1799,113 +1799,113 @@ export async function logRun(body: RunLogRequestBody): Promise<void> {
   await requestVoid("/api/generations/runs", { method: "POST", body, fallback: "Couldn't log the run" });
 }
 
-export async function sandboxWrite(
-  kind: SandboxKind,
+export async function requestFlowWrite(
+  kind: AccessKind,
   path: string,
   targetPath: string,
   content: string,
 ): Promise<void> {
-  await requestVoid("/api/sandbox/write", {
+  await requestVoid("/api/flow/write", {
     method: "POST",
-    body: { kind, path, targetPath, content } satisfies SandboxWriteRequestBody,
+    body: { kind, path, targetPath, content } satisfies FlowWriteRequestBody,
     fallback: "Write failed",
   });
 }
 
-export async function sandboxAddRow(
-  kind: SandboxKind,
+export async function requestFlowAddRow(
+  kind: AccessKind,
   path: string,
   targetPath: string,
   values: Record<string, string>,
 ): Promise<AddRowResponse> {
-  return request<AddRowResponse>("/api/sandbox/add-row", {
+  return request<AddRowResponse>("/api/flow/add-row", {
     method: "POST",
-    body: { kind, path, targetPath, values } satisfies SandboxAddRowRequestBody,
+    body: { kind, path, targetPath, values } satisfies FlowAddRowRequestBody,
     fallback: "Adding the row failed",
   });
 }
 
-export async function sandboxWriteTable(
-  kind: SandboxKind,
+export async function requestFlowWriteTable(
+  kind: AccessKind,
   path: string,
   targetPath: string,
   shape: TableShape,
   rows: Record<string, string>[],
 ): Promise<WriteTableResponse> {
-  return request<WriteTableResponse>("/api/sandbox/write-table", {
+  return request<WriteTableResponse>("/api/flow/write-table", {
     method: "POST",
-    body: { kind, path, targetPath, shape, rows } satisfies SandboxWriteTableRequestBody,
+    body: { kind, path, targetPath, shape, rows } satisfies FlowWriteTableRequestBody,
     fallback: "Writing the Table failed",
   });
 }
 
-export async function sandboxUpdateRow(
-  kind: SandboxKind,
+export async function requestFlowUpdateRow(
+  kind: AccessKind,
   path: string,
   targetPath: string,
-  change: Pick<SandboxUpdateRowRequestBody, "match" | "place" | "id" | "onlyUnchanged" | "values">,
+  change: Pick<FlowUpdateRowRequestBody, "match" | "place" | "id" | "onlyUnchanged" | "values">,
 ): Promise<UpdateRowResponse> {
-  return request<UpdateRowResponse>("/api/sandbox/update-row", {
+  return request<UpdateRowResponse>("/api/flow/update-row", {
     method: "POST",
-    body: { kind, path, targetPath, ...change } satisfies SandboxUpdateRowRequestBody,
+    body: { kind, path, targetPath, ...change } satisfies FlowUpdateRowRequestBody,
     fallback: "Updating the row failed",
   });
 }
 
-export async function sandboxAddToNote(
-  kind: SandboxKind,
+export async function requestFlowAddToNote(
+  kind: AccessKind,
   path: string,
   targetPath: string,
   text: string,
   affixMode: AffixMode,
 ): Promise<void> {
-  await requestVoid("/api/sandbox/add-to-note", {
+  await requestVoid("/api/flow/add-to-note", {
     method: "POST",
-    body: { kind, path, targetPath, text, affixMode } satisfies SandboxAddToNoteRequestBody,
+    body: { kind, path, targetPath, text, affixMode } satisfies FlowAddToNoteRequestBody,
     fallback: "Adding to the note failed",
   });
 }
 
-export async function sandboxGrant(kind: SandboxKind, path: string, capabilityKey: string): Promise<void> {
-  await requestVoid("/api/sandbox/grant", {
+export async function requestFlowGrant(kind: AccessKind, path: string, capabilityKey: string): Promise<void> {
+  await requestVoid("/api/flow/grant", {
     method: "POST",
-    body: { kind, path, capabilityKey } satisfies SandboxGrantRequestBody,
+    body: { kind, path, capabilityKey } satisfies FlowGrantRequestBody,
     fallback: "Grant failed",
   });
 }
 
-export async function sandboxRevoke(kind: SandboxKind, path: string, capabilityKey: string): Promise<void> {
-  await requestVoid("/api/sandbox/revoke", {
+export async function requestFlowRevoke(kind: AccessKind, path: string, capabilityKey: string): Promise<void> {
+  await requestVoid("/api/flow/revoke", {
     method: "POST",
-    body: { kind, path, capabilityKey } satisfies SandboxGrantRequestBody,
+    body: { kind, path, capabilityKey } satisfies FlowGrantRequestBody,
     fallback: "Revoke failed",
   });
 }
 
-export async function sandboxSetUnattended(
-  kind: SandboxKind,
+export async function requestFlowUnattended(
+  kind: AccessKind,
   path: string,
   allowed: boolean,
   until?: string,
 ): Promise<void> {
-  await requestVoid("/api/sandbox/unattended", {
+  await requestVoid("/api/flow/unattended", {
     method: "POST",
-    body: { kind, path, allowed, until } satisfies SandboxUnattendedRequestBody,
+    body: { kind, path, allowed, until } satisfies FlowUnattendedRequestBody,
     fallback: "Couldn't change unattended runs",
   });
 }
 
 // A generation's Console entry is the run's to write: this module stays DOM-
 // and closure-free.
-export async function sandboxGenerate(
-  kind: SandboxKind,
+export async function requestFlowGenerate(
+  kind: AccessKind,
   path: string,
   body: GenerateRequestBody,
   signal?: AbortSignal,
 ): Promise<GenerateResponse> {
-  return request<GenerateResponse>("/api/sandbox/generate", {
+  return request<GenerateResponse>("/api/flow/generate", {
     method: "POST",
-    body: { kind, path, ...body } satisfies SandboxGenerateRequestBody,
+    body: { kind, path, ...body } satisfies FlowGenerateRequestBody,
     fallback: "Generate failed",
     signal,
   });
@@ -1913,57 +1913,57 @@ export async function sandboxGenerate(
 
 // What a generation's context would send from, asked before the call so a
 // run can ask the user once for every scope not yet allowed.
-export async function sandboxContextScopes(
-  kind: SandboxKind,
+export async function requestFlowContextScopes(
+  kind: AccessKind,
   path: string,
   context: string,
   signal?: AbortSignal,
 ): Promise<ContextScopesResponse> {
-  return request<ContextScopesResponse>("/api/sandbox/context-scopes", {
+  return request<ContextScopesResponse>("/api/flow/context-scopes", {
     method: "POST",
-    body: { kind, path, context } satisfies SandboxContextScopesRequestBody,
+    body: { kind, path, context } satisfies FlowContextScopesRequestBody,
     fallback: "Couldn't read what the context would send",
     signal,
   });
 }
 
-export async function sandboxGenerateOptions(
-  kind: SandboxKind,
+export async function requestFlowGenerateOptions(
+  kind: AccessKind,
   path: string,
   body: GenerateOptionsRequestBody,
   signal?: AbortSignal,
 ): Promise<GenerateOptionsResponse> {
-  return request<GenerateOptionsResponse>("/api/sandbox/generate-options", {
+  return request<GenerateOptionsResponse>("/api/flow/generate-options", {
     method: "POST",
-    body: { kind, path, ...body } satisfies SandboxGenerateOptionsRequestBody,
+    body: { kind, path, ...body } satisfies FlowGenerateOptionsRequestBody,
     fallback: "Generate failed",
     signal,
   });
 }
 
-export async function sandboxGenerateObjects(
-  kind: SandboxKind,
+export async function requestFlowGenerateObjects(
+  kind: AccessKind,
   path: string,
   body: GenerateObjectsRequestBody,
   signal?: AbortSignal,
 ): Promise<GenerateObjectsResponse> {
-  return request<GenerateObjectsResponse>("/api/sandbox/generate-objects", {
+  return request<GenerateObjectsResponse>("/api/flow/generate-objects", {
     method: "POST",
-    body: { kind, path, ...body } satisfies SandboxGenerateObjectsRequestBody,
+    body: { kind, path, ...body } satisfies FlowGenerateObjectsRequestBody,
     fallback: "Generate failed",
     signal,
   });
 }
 
-export async function sandboxGenerateImage(
-  kind: SandboxKind,
+export async function requestFlowGenerateImage(
+  kind: AccessKind,
   path: string,
   body: GenerateImageRequestBody,
   signal?: AbortSignal,
 ): Promise<GenerateImageRouteResponse> {
-  return request<GenerateImageRouteResponse>("/api/sandbox/generate-image", {
+  return request<GenerateImageRouteResponse>("/api/flow/generate-image", {
     method: "POST",
-    body: { kind, path, ...body } satisfies SandboxGenerateImageRequestBody,
+    body: { kind, path, ...body } satisfies FlowGenerateImageRequestBody,
     fallback: "Image generation failed",
     signal,
   });
@@ -1971,15 +1971,15 @@ export async function sandboxGenerateImage(
 
 /** The clip already there for these inputs, or the job making it, which the
  * caller then waits on through /api/jobs. */
-export async function sandboxGenerateVideo(
-  kind: SandboxKind,
+export async function requestFlowGenerateVideo(
+  kind: AccessKind,
   path: string,
   body: GenerateVideoRequestBody,
   signal?: AbortSignal,
 ): Promise<GenerateVideoRouteResponse> {
-  return request<GenerateVideoRouteResponse>("/api/sandbox/generate-video", {
+  return request<GenerateVideoRouteResponse>("/api/flow/generate-video", {
     method: "POST",
-    body: { kind, path, ...body } satisfies SandboxGenerateVideoRequestBody,
+    body: { kind, path, ...body } satisfies FlowGenerateVideoRequestBody,
     fallback: "Video generation failed",
     signal,
   });

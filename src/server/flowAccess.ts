@@ -1,9 +1,9 @@
-// The sandbox broker's server half: given a request's `kind` and document
-// path, the grant subject its approvals are checked against (grants.ts) and
-// which capabilities the document declares — a Flow's, derived from its
-// graph.
+// What a Flow may touch, checked and then done: given a request's `kind` and
+// document path, the grant subject its approvals are checked against
+// (grants.ts) and which capabilities the document declares — a Flow's,
+// derived from its graph.
 //
-// The /api/sandbox/* routes do nothing kind-specific themselves: everything
+// The /api/flow/* routes do nothing kind-specific themselves: everything
 // that differs between kinds is a row in KINDS below, so another kind is
 // another row, not another set of handlers.
 
@@ -18,12 +18,15 @@ import {
   isAgentModelRef,
 } from "../protocol/agentSetup.ts";
 import {
+  type AccessKind,
   type AddRowResponse,
   type CanvasLayerRead,
   type CanvasReplacement,
   type ClipFacts,
   type ContextScopesResponse,
   EFFORT_LEVELS,
+  type FlowMatchDocumentsResponse,
+  type FlowReadResult,
   type GenerateImageRequestBody,
   type GenerateImageResponse,
   type GenerateObjectsRequestBody,
@@ -36,9 +39,6 @@ import {
   type GenerateVideoResponse,
   isEffortLevel,
   type ReferenceImagePayload,
-  type SandboxKind,
-  type SandboxMatchDocumentsResponse,
-  type SandboxReadResult,
   type UpdateRowResponse,
   type VideoReferencePayload,
   type WriteTableResponse,
@@ -177,7 +177,7 @@ import { WorkAreaError } from "./workArea/spaceFS.ts";
 
 // One declared capability, kind-agnostic: its grant key, plus the type and
 // target address the read and write routes match a request against.
-export interface SandboxCapability {
+export interface DeclaredCapability {
   key: string;
   type: string;
   path?: string;
@@ -185,15 +185,15 @@ export interface SandboxCapability {
   column?: string;
 }
 
-export interface SandboxDocument {
+export interface FlowDocument {
   graph: FlowGraph;
-  kind: SandboxKind;
+  kind: AccessKind;
   // The grant key (grants.ts) of the file the request named.
   path: string;
   subject: GrantSubject;
   // "This flow" — the subject of a refusal message.
   label: string;
-  capabilities: SandboxCapability[];
+  capabilities: DeclaredCapability[];
   // What the document's wired path pins may ask for, beyond `capabilities`:
   // a path a wire chose is no declaration, so it is allowed by the pin and
   // asked for per file, or for a context per scope. Empty for a document
@@ -208,12 +208,12 @@ export interface SandboxDocument {
   referenceSources: ReadonlyMap<string, ReferenceSource>;
 }
 
-// A request the broker refuses before touching anything: a malformed body,
-// a kind the path doesn't match, an undeclared capability (400), or a
-// declared one the user hasn't granted (403).
+// A request refused before touching anything: a malformed body, a kind the
+// path doesn't match, an undeclared capability (400), or a declared one the
+// user hasn't granted (403).
 // 502 is a provider that failed the call, as opposed to a request pragma
 // refused.
-export class SandboxRequestError extends Error {
+export class FlowRequestError extends Error {
   readonly status: 400 | 403 | 404 | 409 | 502;
 
   constructor(status: 400 | 403 | 404 | 409 | 502, message: string) {
@@ -232,7 +232,7 @@ interface KindRow {
     docPath: string,
   ): {
     contentHash: string;
-    capabilities: SandboxCapability[];
+    capabilities: DeclaredCapability[];
     wired: ReadonlySet<WiredPin>;
     rowColumns: readonly { access: WiredAccess; column: string }[];
     classNotes: readonly string[];
@@ -253,7 +253,7 @@ function classAddresses(capabilities: Iterable<FlowReadClassCapability>, docPath
   return [...addresses];
 }
 
-const KINDS: Record<SandboxKind, KindRow> = {
+const KINDS: Record<AccessKind, KindRow> = {
   flow: {
     isFile: isFlowFile,
     read: async (filePath) => (await readFlowFile(filePath)).graph,
@@ -282,24 +282,24 @@ const KINDS: Record<SandboxKind, KindRow> = {
   },
 };
 
-function isSandboxKind(value: unknown): value is SandboxKind {
+function isAccessKind(value: unknown): value is AccessKind {
   return typeof value === "string" && Object.keys(KINDS).includes(value);
 }
 
-/** Reads the document a broker request names. A kind the path's extension
+/** Reads the document a request names. A kind the path's extension
  * doesn't match is refused: a request can't borrow one kind's rules for a
  * file of another. Given its `graph`, read already, the document is that
  * graph and the file isn't read again. */
-export async function readSandboxDocument(
+export async function readFlowDocument(
   spaceRoot: string,
   kind: unknown,
   relativePath: unknown,
   graph?: FlowGraph,
-): Promise<SandboxDocument> {
-  if (!isSandboxKind(kind)) throw new SandboxRequestError(400, "Unknown sandbox kind");
-  if (typeof relativePath !== "string" || !relativePath) throw new SandboxRequestError(400, "Missing path");
+): Promise<FlowDocument> {
+  if (!isAccessKind(kind)) throw new FlowRequestError(400, "Unknown document kind");
+  if (typeof relativePath !== "string" || !relativePath) throw new FlowRequestError(400, "Missing path");
   const row = KINDS[kind];
-  if (!row.isFile(relativePath)) throw new SandboxRequestError(400, `Not a ${kind} document: ${relativePath}`);
+  if (!row.isFile(relativePath)) throw new FlowRequestError(400, `Not a ${kind} document: ${relativePath}`);
   const filePath = resolveWithinSpace(spaceRoot, relativePath);
   const docPath = grantPath(spaceRoot, filePath);
   const saved = graph ?? (await row.read(filePath));
@@ -316,7 +316,7 @@ export async function readSandboxDocument(
  * Compared as addresses, so a request finds its declaration however either
  * spells the path, and a library's file only matches a declaration naming
  * that library. */
-function declaredFor(doc: SandboxDocument, type: string, target: RootedPath): SandboxCapability | undefined {
+function declaredFor(doc: FlowDocument, type: string, target: RootedPath): DeclaredCapability | undefined {
   const address = formatDeclaredPath(target);
   const folder = target.path === "" ? undefined : formatDeclaredPath(folderOf(target));
   return doc.capabilities.find(
@@ -325,7 +325,7 @@ function declaredFor(doc: SandboxDocument, type: string, target: RootedPath): Sa
 }
 
 /** The declared read `target` falls under, if any: the file or its folder. */
-export function findReadCapability(doc: SandboxDocument, target: RootedPath): SandboxCapability | undefined {
+export function findReadCapability(doc: FlowDocument, target: RootedPath): DeclaredCapability | undefined {
   return declaredFor(doc, "readFile", target);
 }
 
@@ -346,7 +346,7 @@ async function readClip(filePath: string, mediaType: string, shown: string): Pro
     const digest = await fileDigest(filePath);
     return { mediaType, digest, width, height, duration, frameRate, variableFrameRate };
   } catch (error) {
-    if (error instanceof UnreadableVideoFormat) throw new SandboxRequestError(400, `"${shown}": ${error.message}`);
+    if (error instanceof UnreadableVideoFormat) throw new FlowRequestError(400, `"${shown}": ${error.message}`);
     throw error;
   }
 }
@@ -358,7 +358,7 @@ async function imageValue(mediaType: RasterImageMediaType, data: Uint8Array, sho
     const bytes = Buffer.from(picture.data.buffer, picture.data.byteOffset, picture.data.byteLength);
     return { mediaType: picture.mediaType, data: bytes.toString("base64") };
   } catch (error) {
-    throw new SandboxRequestError(400, `"${shown}": ${error instanceof Error ? error.message : error}`);
+    throw new FlowRequestError(400, `"${shown}": ${error instanceof Error ? error.message : error}`);
   }
 }
 
@@ -378,7 +378,7 @@ async function resultImage(name: string, data: Buffer): Promise<{ mediaType: str
  * Only raster images, audio and video are read from a library. Listing a
  * library for display gives no authority to hand its documents to a run.
  */
-export async function readSandboxTarget(spaceRoot: string, resolvedTargetPath: string): Promise<SandboxReadResult> {
+export async function readFlowTarget(spaceRoot: string, resolvedTargetPath: string): Promise<FlowReadResult> {
   const { filePath, rooted } = resolveHeldPath(spaceRoot, resolvedTargetPath, "read");
   const inLibrary = isLibraryRoot(rooted.root);
 
@@ -403,13 +403,13 @@ export async function readSandboxTarget(spaceRoot: string, resolvedTargetPath: s
       return { kind: "table", columns: table.columns, rows: table.rows };
     }
 
-    if (inLibrary) throw new SandboxRequestError(400, notReadableFromLibrary(resolvedTargetPath));
+    if (inLibrary) throw new FlowRequestError(400, notReadableFromLibrary(resolvedTargetPath));
     return { kind: "text", content: await readSpaceFile(spaceRoot, rooted.path) };
   } catch (error) {
     // A graph keeps a path after its file moves or goes, and the raw ENOENT
     // names the absolute path on disk rather than the one the graph stores.
     if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      throw new SandboxRequestError(404, noFileAt(resolvedTargetPath));
+      throw new FlowRequestError(404, noFileAt(resolvedTargetPath));
     }
     throw error;
   }
@@ -417,29 +417,29 @@ export async function readSandboxTarget(spaceRoot: string, resolvedTargetPath: s
 
 // ── Performing a granted capability ─────────────────────────────────────
 //
-// The enforcement half, kept here rather than inside the /api/sandbox/*
+// The enforcement half, kept here rather than inside the /api/flow/*
 // route closures so a second caller can't get a second copy of it: the
 // headless Flow runner (flowRun.ts) calls these rather than re-deriving the
 // checks, since server-side enforcement only holds while there is one
 // implementation of it.
 
-async function requireGranted(spaceRoot: string, doc: SandboxDocument, key: string): Promise<void> {
+async function requireGranted(spaceRoot: string, doc: FlowDocument, key: string): Promise<void> {
   checkGrant(doc, key, await isCapabilityGranted(spaceRoot, doc.subject, key));
 }
 
-function checkGrant(doc: SandboxDocument, key: string, granted: boolean): void {
+function checkGrant(doc: FlowDocument, key: string, granted: boolean): void {
   if (!granted) {
-    throw new SandboxRequestError(403, `${doc.label} hasn't been granted "${key}"`);
+    throw new FlowRequestError(403, `${doc.label} hasn't been granted "${key}"`);
   }
 }
 
 /** Where a path a request names leads, read from the document's folder as
  * the document's own paths are, before any capability is matched. */
-function resolveDeclared(doc: SandboxDocument, declaredPath: string): RootedPath {
+function resolveDeclared(doc: FlowDocument, declaredPath: string): RootedPath {
   try {
     return resolveDeclaredPath(dirnameOf(doc.path), declaredPath);
   } catch (error) {
-    throw new SandboxRequestError(400, error instanceof Error ? error.message : String(error));
+    throw new FlowRequestError(400, error instanceof Error ? error.message : String(error));
   }
 }
 
@@ -447,10 +447,10 @@ function resolveDeclared(doc: SandboxDocument, declaredPath: string): RootedPath
  * could bring it on. It is no declaration: its key is as good as a user's
  * allowing it. */
 function wiredRequest(
-  doc: SandboxDocument,
+  doc: FlowDocument,
   access: WiredAccess | GenerationUse | "class" | "documents",
   target: RootedPath,
-): SandboxCapability | undefined {
+): DeclaredCapability | undefined {
   const capability = wiredCapability(doc.wired, access, formatDeclaredPath(target));
   return capability && { key: flowCapabilityKey(capability), type: capability.type, path: capability.path };
 }
@@ -460,21 +460,21 @@ function folderOf(target: RootedPath): RootedPath {
 }
 
 /** Refuses a write of `target` the document doesn't declare, or hasn't been
- * granted: every write the sandbox makes asks here, by the same match. A
+ * granted: every write made for a document asks here, by the same match. A
  * wired path asks for its file, or for its folder when a node writes into
  * one, so either key allows the write once granted. */
-async function requireWrite(spaceRoot: string, doc: SandboxDocument, target: RootedPath, asked: string): Promise<void> {
+async function requireWrite(spaceRoot: string, doc: FlowDocument, target: RootedPath, asked: string): Promise<void> {
   const candidates = [
     declaredFor(doc, "writeDocument", target),
     wiredRequest(doc, "write", target),
     target.path === "" ? undefined : wiredRequest(doc, "write", folderOf(target)),
   ].filter((capability) => capability !== undefined);
-  if (candidates.length === 0) throw new SandboxRequestError(400, `${doc.label} doesn't declare a write of "${asked}"`);
+  if (candidates.length === 0) throw new FlowRequestError(400, `${doc.label} doesn't declare a write of "${asked}"`);
   for (const capability of candidates) {
     if (await isCapabilityGranted(spaceRoot, doc.subject, capability.key)) return;
   }
   if (await columnGrantCovers(spaceRoot, doc, "writeColumn", target)) return;
-  throw new SandboxRequestError(403, `${doc.label} hasn't been granted "${candidates[0].key}"`);
+  throw new FlowRequestError(403, `${doc.label} hasn't been granted "${candidates[0].key}"`);
 }
 
 /** Whether a granted column grant reaches `target`: the Table's column names
@@ -483,7 +483,7 @@ async function requireWrite(spaceRoot: string, doc: SandboxDocument, target: Roo
  * a value changed since the run read the row reaches only what it says now. */
 async function columnGrantCovers(
   spaceRoot: string,
-  doc: SandboxDocument,
+  doc: FlowDocument,
   type: "readColumn" | "writeColumn",
   target: RootedPath,
 ): Promise<boolean> {
@@ -518,7 +518,7 @@ async function columnGrantCovers(
 /** Whether a granted Class grant reaches `target`: a Class whose notes a
  * Load Class hands a node holds it as the request comes, read on disk, so a
  * note that left the Class since the run read it is reached no more. */
-async function classGrantCovers(spaceRoot: string, doc: SandboxDocument, target: RootedPath): Promise<boolean> {
+async function classGrantCovers(spaceRoot: string, doc: FlowDocument, target: RootedPath): Promise<boolean> {
   if (target.root !== "space") return false;
   const wanted = formatRootedPath(target);
   for (const address of doc.classNotes) {
@@ -536,10 +536,7 @@ async function classGrantCovers(spaceRoot: string, doc: SandboxDocument, target:
 /** A column grant a Button's rows may ask for: a column the graph's Button
  * zones use with that access, in a Table of the space, by its address in
  * its one spelling. */
-function rowColumnOf(
-  doc: SandboxDocument,
-  key: string,
-): FlowReadColumnCapability | FlowWriteColumnCapability | undefined {
+function rowColumnOf(doc: FlowDocument, key: string): FlowReadColumnCapability | FlowWriteColumnCapability | undefined {
   const capability = columnCapabilityOfKey(key);
   const access = capability?.type === "readColumn" ? "read" : "write";
   if (!capability || !doc.rowColumns.some((use) => use.access === access && use.column === capability.column)) {
@@ -553,7 +550,7 @@ function rowColumnOf(
 /** Whether the document may be asked to grant `key`: a capability it
  * declares, or a wired path its pins could bring. The consent routes check
  * this, so a tampered client can't record or clear one it never asked for. */
-export function declaresCapability(doc: SandboxDocument, key: string): boolean {
+export function declaresCapability(doc: FlowDocument, key: string): boolean {
   return (
     doc.capabilities.some((candidate) => candidate.key === key) ||
     wiredCapabilityOfKey(doc.wired, key) !== undefined ||
@@ -564,7 +561,7 @@ export function declaresCapability(doc: SandboxDocument, key: string): boolean {
 
 /** Whether `key` is a folder grant the document has a use for: it declares a
  * read under that folder, or a wire or a text could name a file there. */
-function readsUnderFolder(doc: SandboxDocument, key: string): boolean {
+function readsUnderFolder(doc: FlowDocument, key: string): boolean {
   if (!readFolderOfKey(key)) return false;
   if (doc.wired.has("read") || doc.wired.has("referenceMedia")) return true;
   const folder = new Set([key]);
@@ -572,20 +569,20 @@ function readsUnderFolder(doc: SandboxDocument, key: string): boolean {
 }
 
 /** Reads a target the document declares, or one a wire chose, and has been
- * granted. Throws SandboxRequestError when it allows no such read, or allows
+ * granted. Throws FlowRequestError when it allows no such read, or allows
  * one that nobody has approved. */
-export async function performSandboxRead(
+export async function performFlowRead(
   spaceRoot: string,
-  doc: SandboxDocument,
+  doc: FlowDocument,
   targetPath: string,
   run?: string,
   pictures: CanvasPictureStore = createDiskCanvasPictureStore(),
-): Promise<SandboxReadResult> {
+): Promise<FlowReadResult> {
   const target = await requireReadable(spaceRoot, doc, targetPath);
   const canvas = target.root === "space" && isCanvasFile(target.path);
   const { read, layers } = canvas
     ? await readCanvasPicture(spaceRoot, doc, target, pictures)
-    : { read: await readSandboxTarget(spaceRoot, formatRootedPath(target)), layers: [] };
+    : { read: await readFlowTarget(spaceRoot, formatRootedPath(target)), layers: [] };
   if (run !== undefined) {
     for (const path of [formatRootedPath(target), ...layers]) {
       await recordRead(spaceIdOf(spaceRoot), { flow: doc.path, run, path });
@@ -596,7 +593,7 @@ export async function performSandboxRead(
 
 // The target a read names, once the document declares the read, or a wire
 // chose it, and it is granted.
-async function requireReadable(spaceRoot: string, doc: SandboxDocument, targetPath: string): Promise<RootedPath> {
+async function requireReadable(spaceRoot: string, doc: FlowDocument, targetPath: string): Promise<RootedPath> {
   const target = resolveDeclared(doc, targetPath);
   const declared = findReadCapability(doc, target);
   if (declared) await requireGranted(spaceRoot, doc, declared.key);
@@ -605,27 +602,27 @@ async function requireReadable(spaceRoot: string, doc: SandboxDocument, targetPa
     !(await classGrantCovers(spaceRoot, doc, target))
   ) {
     const wired = wiredRequest(doc, "read", target);
-    if (!wired) throw new SandboxRequestError(400, `${doc.label} doesn't declare a read of "${targetPath}"`);
+    if (!wired) throw new FlowRequestError(400, `${doc.label} doesn't declare a read of "${targetPath}"`);
     await requireGranted(spaceRoot, doc, wired.key);
   }
   return target;
 }
 
 /** A canvas's picture with `replacements` drawn in place of their layers,
- * for this run alone: read as performSandboxRead reads the canvas, except
+ * for this run alone: read as performFlowRead reads the canvas, except
  * that a replaced image layer's own image is never read, so it needs no
  * grant. */
-export async function performSandboxCanvasPicture(
+export async function performFlowCanvasPicture(
   spaceRoot: string,
-  doc: SandboxDocument,
+  doc: FlowDocument,
   targetPath: string,
   replacements: readonly CanvasReplacement[],
   run?: string,
   pictures: CanvasPictureStore = createDiskCanvasPictureStore(),
-): Promise<SandboxReadResult> {
+): Promise<FlowReadResult> {
   const target = await requireReadable(spaceRoot, doc, targetPath);
   if (target.root !== "space" || !isCanvasFile(target.path)) {
-    throw new SandboxRequestError(400, `"${targetPath}" isn't a canvas`);
+    throw new FlowRequestError(400, `"${targetPath}" isn't a canvas`);
   }
   const { read, layers } = await readCanvasPicture(spaceRoot, doc, target, pictures, replacements);
   if (run !== undefined) {
@@ -641,23 +638,23 @@ export async function performSandboxCanvasPicture(
  * an image nobody allowed. Answers the picture and the images it read. */
 async function readCanvasPicture(
   spaceRoot: string,
-  doc: SandboxDocument,
+  doc: FlowDocument,
   target: RootedPath,
   pictures: CanvasPictureStore,
   replacements: readonly CanvasReplacement[] = [],
-): Promise<{ read: SandboxReadResult; layers: string[] }> {
+): Promise<{ read: FlowReadResult; layers: string[] }> {
   const shown = formatRootedPath(target);
   try {
     const granted = (key: string) => isCapabilityGranted(spaceRoot, doc.subject, key);
     const allow = (layer: CanvasLayerRead) => requireLayer(doc, layer, shown, granted);
     const drawn = await drawCanvasFor(spaceRoot, shown, allow, pictures, replacements);
-    if (!drawn) throw new SandboxRequestError(400, `"${shown}" isn't a canvas this version of Pragma can read`);
+    if (!drawn) throw new FlowRequestError(400, `"${shown}" isn't a canvas this version of Pragma can read`);
     const image = await imageValue("image/png", drawn.data, shown);
     return { read: { kind: "image", ...image, metadata: drawn.metadata }, layers: drawn.images };
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new SandboxRequestError(404, noFileAt(shown));
-    if (error instanceof UndrawableCanvas) throw new SandboxRequestError(400, `"${shown}": ${error.message}`);
-    if (error instanceof RefusedReplacement) throw new SandboxRequestError(400, error.message);
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new FlowRequestError(404, noFileAt(shown));
+    if (error instanceof UndrawableCanvas) throw new FlowRequestError(400, `"${shown}": ${error.message}`);
+    if (error instanceof RefusedReplacement) throw new FlowRequestError(400, error.message);
     throw error;
   }
 }
@@ -666,7 +663,7 @@ async function readCanvasPicture(
  * key of the scope it sits in, which covers every image there, or by a
  * granted read that covers the image itself. */
 export async function requireLayer(
-  doc: SandboxDocument,
+  doc: FlowDocument,
   layer: CanvasLayerRead,
   canvas: string,
   granted: (key: string) => boolean | Promise<boolean>,
@@ -676,16 +673,13 @@ export async function requireLayer(
   if (await granted(flowCapabilityKey({ type: "readFile", path: layer.path }))) return;
   const declared = findReadCapability(doc, parseRootedPath(layer.path));
   if (declared && (await granted(declared.key))) return;
-  throw new SandboxRequestError(
-    403,
-    `${doc.label} hasn't been granted "${key}" for layer "${layer.name}" of "${canvas}"`,
-  );
+  throw new FlowRequestError(403, `${doc.label} hasn't been granted "${key}" for layer "${layer.name}" of "${canvas}"`);
 }
 
 /** Whether `key` lets the document's canvases draw from a scope one of them
  * draws an image in now, or, with a pin a wire could bring a canvas on, from
  * any scope: a key the consent routes accept beside the declared ones. */
-export async function declaresCanvasLayer(spaceRoot: string, doc: SandboxDocument, key: string): Promise<boolean> {
+export async function declaresCanvasLayer(spaceRoot: string, doc: FlowDocument, key: string): Promise<boolean> {
   if (!key.startsWith("readLayers:")) return false;
   const scope = key.slice("readLayers:".length);
   if (doc.wired.has("read")) return isDeclaredAddress(scope);
@@ -710,11 +704,11 @@ export async function readGrantedClass(spaceRoot: string, classPath: string): Pr
   try {
     text = await readSpaceFile(spaceRoot, rooted.path);
   } catch {
-    throw new SandboxRequestError(404, noFileAt(classPath));
+    throw new FlowRequestError(404, noFileAt(classPath));
   }
   const file = parseClassFile(text);
   // Character references can spell the visibility key without its literal text.
-  if (isPrivateMetadata(file?.metadata)) throw new SandboxRequestError(404, noFileAt(classPath));
+  if (isPrivateMetadata(file?.metadata)) throw new FlowRequestError(404, noFileAt(classPath));
   return { path: rooted.path, file };
 }
 
@@ -722,9 +716,9 @@ export async function readGrantedClass(spaceRoot: string, classPath: string): Pr
  * chose, and has been granted, as `query` keeps them. Only the Class itself
  * is matched, never its folder: a grant reads one Class's notes. Each note
  * handed on is recorded as a read of the run. */
-export async function performSandboxClassRows(
+export async function performFlowClassRows(
   spaceRoot: string,
-  doc: SandboxDocument,
+  doc: FlowDocument,
   targetPath: string,
   query: ClassQuery,
   run?: string,
@@ -734,10 +728,10 @@ export async function performSandboxClassRows(
   const asked =
     doc.capabilities.find((capability) => capability.type === "readClass" && capability.path === address) ??
     wiredRequest(doc, "class", target);
-  if (!asked) throw new SandboxRequestError(400, `${doc.label} doesn't declare a read of the Class "${targetPath}"`);
+  if (!asked) throw new FlowRequestError(400, `${doc.label} doesn't declare a read of the Class "${targetPath}"`);
   await requireGranted(spaceRoot, doc, asked.key);
   if (target.root !== "space" || !isClassFile(target.path)) {
-    throw new SandboxRequestError(400, `"${targetPath}" isn't a Class of the space`);
+    throw new FlowRequestError(400, `"${targetPath}" isn't a Class of the space`);
   }
   const granted = await readGrantedClass(spaceRoot, target.path);
   const { paths, ...result } = await queryClassRows(spaceRoot, granted, query);
@@ -754,27 +748,27 @@ export async function performSandboxClassRows(
  * grant alone: one for a folder above it reaches nothing here. A private
  * document is never named, though it still counts when a name is matched,
  * so leaving it out never makes another document match in its place. */
-export async function performSandboxMatchDocuments(
+export async function performFlowMatchDocuments(
   spaceRoot: string,
-  doc: SandboxDocument,
+  doc: FlowDocument,
   targetPath: string,
   text: string,
-): Promise<SandboxMatchDocumentsResponse> {
+): Promise<FlowMatchDocumentsResponse> {
   const target = resolveDeclared(doc, targetPath);
   const address = formatDeclaredPath(target);
   const asked =
     doc.capabilities.find((capability) => capability.type === "readDocuments" && capability.path === address) ??
     wiredRequest(doc, "documents", target);
   if (!asked) {
-    throw new SandboxRequestError(400, `${doc.label} doesn't declare a read of the documents under "${targetPath}"`);
+    throw new FlowRequestError(400, `${doc.label} doesn't declare a read of the documents under "${targetPath}"`);
   }
   await requireGranted(spaceRoot, doc, asked.key);
-  if (target.root !== "space") throw new SandboxRequestError(400, `"${targetPath}" isn't a folder of the space`);
+  if (target.root !== "space") throw new FlowRequestError(400, `"${targetPath}" isn't a folder of the space`);
   const shown = formatRootPath(target, true);
   const { filePath: folder } = resolveHeldPath(spaceRoot, formatRootedPath(target), "read");
   const found = await contentFiles.stat(folder).catch(() => undefined);
-  if (!found) throw new SandboxRequestError(404, noFileAt(shown));
-  if (!found.isDirectory()) throw new SandboxRequestError(400, `"${formatRootPath(target)}" isn't a folder`);
+  if (!found) throw new FlowRequestError(404, noFileAt(shown));
+  if (!found.isDirectory()) throw new FlowRequestError(400, `"${formatRootPath(target)}" isn't a folder`);
   const { files } = await walkSpace(folder, "skip");
   const index = createGlossaryIndex(
     files.map((file) => (target.path === "" ? file : `${target.path}/${file}`)),
@@ -790,27 +784,27 @@ export async function performSandboxMatchDocuments(
 
 /** The saved node chooses the collection. A grant for a different folder
  * or Class in the same graph cannot be used to substitute it. */
-export async function performSandboxReferenceNotes(
+export async function performFlowReferenceNotes(
   spaceRoot: string,
-  doc: SandboxDocument,
+  doc: FlowDocument,
   node: string,
   query: ReferenceQuery,
   run?: string,
 ): Promise<ReferenceSelection> {
   const source = doc.referenceSources.get(node);
-  if (!source) throw new SandboxRequestError(400, "No reference source on this node");
+  if (!source) throw new FlowRequestError(400, "No reference source on this node");
   const target = resolveDeclared(doc, source.path);
   const address = formatDeclaredPath(target);
   await requireGranted(spaceRoot, doc, `${source.type}:${address}`);
   const byClass = source.type === "readClass";
   if (target.root !== "space" || (byClass && !isClassFile(target.path))) {
-    throw new SandboxRequestError(400, "Choose a folder or Class in the space");
+    throw new FlowRequestError(400, "Choose a folder or Class in the space");
   }
   const { filePath } = resolveHeldPath(spaceRoot, target.path, "read");
   const found = await contentFiles.stat(filePath).catch(() => undefined);
-  if (!found) throw new SandboxRequestError(404, noFileAt(source.path));
+  if (!found) throw new FlowRequestError(404, noFileAt(source.path));
   if (byClass ? !found.isFile() : !found.isDirectory()) {
-    throw new SandboxRequestError(400, `Expected a ${byClass ? "Class" : "folder"} at "${source.path}"`);
+    throw new FlowRequestError(400, `Expected a ${byClass ? "Class" : "folder"} at "${source.path}"`);
   }
   const collection = byClass ? await readGrantedClass(spaceRoot, target.path) : target.path;
   const result = await readReferenceNotes(spaceRoot, collection, query);
@@ -830,9 +824,9 @@ export async function performSandboxReferenceNotes(
  * granted: a plain utf8 write with no format enforcement, deliberately, since
  * a write to a granted path is the same overwrite as the document's own
  * save. */
-export async function performSandboxWrite(
+export async function performFlowWrite(
   spaceRoot: string,
-  doc: SandboxDocument,
+  doc: FlowDocument,
   targetPath: string,
   content: string,
 ): Promise<void> {
@@ -845,7 +839,7 @@ export async function performSandboxWrite(
   // A missing folder is refused, never made: a mistyped path would leave a
   // stray one behind.
   if (!(await contentFiles.stat(path.dirname(filePath)).catch(() => undefined))?.isDirectory()) {
-    throw new SandboxRequestError(400, `"${formatRootPath(folderOf(target), true)}" isn't a folder`);
+    throw new FlowRequestError(400, `"${formatRootPath(folderOf(target), true)}" isn't a folder`);
   }
   await writeDocument(spaceRoot, filePath, content, { source: "flow", sourceRef: doc.path });
   await recordGrantedWrite(spaceRoot, filePath, rooted, content);
@@ -870,9 +864,9 @@ async function recordGrantedWrite(
  * granted: at its end, or where its body starts. Under the lock an editor
  * save takes, as Add Row's append is, and a gone note is refused rather than
  * read as an empty one. */
-export async function performSandboxAddToNote(
+export async function performFlowAddToNote(
   spaceRoot: string,
-  doc: SandboxDocument,
+  doc: FlowDocument,
   targetPath: string,
   text: string,
   mode: AffixMode,
@@ -880,12 +874,12 @@ export async function performSandboxAddToNote(
   const resolved = resolveDeclared(doc, targetPath);
   await requireWrite(spaceRoot, doc, resolved, targetPath);
   const target = formatRootedPath(resolved);
-  if (!isMarkdownFile(target)) throw new SandboxRequestError(400, `"${targetPath}" isn't a markdown note`);
+  if (!isMarkdownFile(target)) throw new FlowRequestError(400, `"${targetPath}" isn't a markdown note`);
   const { filePath, rooted } = resolveHeldPath(spaceRoot, target, "write");
 
   await withFileLock(filePath, async () => {
     const before = await contentFiles.readText(filePath).catch(() => undefined);
-    if (before === undefined) throw new SandboxRequestError(400, noFileAt(target));
+    if (before === undefined) throw new FlowRequestError(400, noFileAt(target));
     const content = addTextToNote(before, text, mode);
     if (content === before) return;
     await writeDocument(spaceRoot, filePath, content, { source: "flow", sourceRef: doc.path });
@@ -897,7 +891,7 @@ export async function performSandboxAddToNote(
 // snapshot and never overwrites a save made between its read and write.
 async function changeGrantedTable(
   spaceRoot: string,
-  doc: SandboxDocument,
+  doc: FlowDocument,
   targetPath: string,
   kind: "row" | "table",
   change: (prepared: PreparedTable, context: TableWriteContext) => TableFile,
@@ -905,24 +899,24 @@ async function changeGrantedTable(
   const resolved = resolveDeclared(doc, targetPath);
   await requireWrite(spaceRoot, doc, resolved, targetPath);
   const target = formatRootedPath(resolved);
-  if (!isTableFile(target)) throw new SandboxRequestError(400, `"${targetPath}" isn't a table`);
+  if (!isTableFile(target)) throw new FlowRequestError(400, `"${targetPath}" isn't a table`);
   const { filePath, rooted } = resolveHeldPath(spaceRoot, target, "write");
   if (kind === "table" && !(await contentFiles.stat(path.dirname(filePath)).catch(() => undefined))?.isDirectory()) {
-    throw new SandboxRequestError(400, `"${formatRootPath(folderOf(resolved), true)}" isn't a folder`);
+    throw new FlowRequestError(400, `"${formatRootPath(folderOf(resolved), true)}" isn't a folder`);
   }
   const written = formatRootedPath(rooted);
   return withFileLock(filePath, async () => {
     // Only a whole write may create a missing file. Treating a failed
     // read as blank could erase the title, metadata and links.
     const original = await contentFiles.readText(filePath).catch((error: unknown) => {
-      if (kind === "row") throw new SandboxRequestError(400, noFileAt(target));
+      if (kind === "row") throw new FlowRequestError(400, noFileAt(target));
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return "";
       throw error;
     });
     const table = parseTableFile(original);
     if (!table) {
       const noun = kind === "row" ? "Table" : "file";
-      throw new SandboxRequestError(400, `"${targetPath}" is a ${noun} this version of Pragma can't fully read`);
+      throw new FlowRequestError(400, `"${targetPath}" is a ${noun} this version of Pragma can't fully read`);
     }
     let next: TableFile;
     try {
@@ -937,7 +931,7 @@ async function changeGrantedTable(
         },
       });
     } catch (error) {
-      if (error instanceof RefusedTableChange) throw new SandboxRequestError(400, error.message);
+      if (error instanceof RefusedTableChange) throw new FlowRequestError(400, error.message);
       throw error;
     }
     if (next === table) return { path: written };
@@ -948,27 +942,27 @@ async function changeGrantedTable(
   });
 }
 
-export async function performSandboxAddRow(
+export async function performFlowAddRow(
   spaceRoot: string,
-  doc: SandboxDocument,
+  doc: FlowDocument,
   targetPath: string,
   values: Record<string, string>,
 ): Promise<AddRowResponse> {
   return changeGrantedTable(spaceRoot, doc, targetPath, "row", (table, context) => addRow(table, values, context));
 }
 
-export async function performSandboxUpdateRow(
+export async function performFlowUpdateRow(
   spaceRoot: string,
-  doc: SandboxDocument,
+  doc: FlowDocument,
   targetPath: string,
   request: RowUpdate,
 ): Promise<UpdateRowResponse> {
   return changeGrantedTable(spaceRoot, doc, targetPath, "row", (table, context) => updateRow(table, request, context));
 }
 
-export async function performSandboxWriteTable(
+export async function performFlowWriteTable(
   spaceRoot: string,
-  doc: SandboxDocument,
+  doc: FlowDocument,
   targetPath: string,
   shape: TableShape,
   rows: readonly Record<string, string>[],
@@ -981,9 +975,9 @@ export async function performSandboxWriteTable(
 /** One `generateText` grant covers generate-options too: a different response
  * shape off the same model-call trust boundary, not a separate grantable
  * capability. */
-async function requireGenerate(spaceRoot: string, doc: SandboxDocument): Promise<void> {
+async function requireGenerate(spaceRoot: string, doc: FlowDocument): Promise<void> {
   if (!doc.capabilities.some((candidate) => candidate.type === "generateText")) {
-    throw new SandboxRequestError(400, `${doc.label} doesn't declare the generateText capability`);
+    throw new FlowRequestError(400, `${doc.label} doesn't declare the generateText capability`);
   }
   await requireGranted(spaceRoot, doc, "generateText");
 }
@@ -1003,19 +997,19 @@ interface RequestContext {
  * only its folder. */
 async function placeRequested(
   spaceRoot: string,
-  doc: SandboxDocument,
+  doc: FlowDocument,
   address: unknown,
 ): Promise<{ plan: PreparedContext; place: ContextPlace; key: string }> {
-  if (typeof address !== "string" || !address.trim()) throw new SandboxRequestError(400, "context must be a path");
+  if (typeof address !== "string" || !address.trim()) throw new FlowRequestError(400, "context must be a path");
   const target = resolveDeclared(doc, address);
   if (isLibraryRoot(target.root)) {
-    throw new SandboxRequestError(400, `"${address}" is in a library, which has no context to send`);
+    throw new FlowRequestError(400, `"${address}" is in a library, which has no context to send`);
   }
   const plan = prepareContext(await listRootPaths(spaceRoot));
   const place = placeContext(plan, target.path);
-  if (!place) throw new SandboxRequestError(404, noFileAt(formatRootPath(target)));
+  if (!place) throw new FlowRequestError(404, noFileAt(formatRootPath(target)));
   const capability = wiredCapability(doc.wired, "context", formatDeclaredPath({ root: "space", path: place.scope }));
-  if (!capability) throw new SandboxRequestError(400, `${doc.label} has no context pin with a wire`);
+  if (!capability) throw new FlowRequestError(400, `${doc.label} has no context pin with a wire`);
   return { plan, place, key: flowCapabilityKey(capability) };
 }
 
@@ -1026,7 +1020,7 @@ async function placeRequested(
  * present to ask, the rest is left out and said. */
 async function requestContext(
   spaceRoot: string,
-  doc: SandboxDocument,
+  doc: FlowDocument,
   body: GenerateRequestBody,
 ): Promise<RequestContext | undefined> {
   if (body.context === undefined) return undefined;
@@ -1056,9 +1050,9 @@ async function requestContext(
 /** Every scope a generation's `context` would send from, its path's own
  * first, so a run can ask for those not yet allowed, in one prompt, before
  * its call. Answered only to a Flow that may generate. */
-export async function performSandboxContextScopes(
+export async function performFlowContextScopes(
   spaceRoot: string,
-  doc: SandboxDocument,
+  doc: FlowDocument,
   context: unknown,
 ): Promise<ContextScopesResponse> {
   await requireGenerate(spaceRoot, doc);
@@ -1098,14 +1092,14 @@ function contextSent(context: RequestContext): ContextSent {
 // refused, naming the ones there are, rather than run at another.
 function requireEffort(effort: unknown): void {
   if (effort !== undefined && !isEffortLevel(effort)) {
-    throw new SandboxRequestError(400, `effort must be one of ${EFFORT_LEVELS.join(", ")}`);
+    throw new FlowRequestError(400, `effort must be one of ${EFFORT_LEVELS.join(", ")}`);
   }
 }
 
 function requireImages(images: GenerateRequestBody["images"]): void {
   for (const [key, image] of Object.entries(images ?? {})) {
     if (!isInlineImage(image?.mediaType, image?.data)) {
-      throw new SandboxRequestError(400, `images.${key} must be a JPEG, PNG, GIF or WebP image as base64`);
+      throw new FlowRequestError(400, `images.${key} must be a JPEG, PNG, GIF or WebP image as base64`);
     }
   }
 }
@@ -1117,7 +1111,7 @@ type TextResponse = GenerateResponse | GenerateOptionsResponse | GenerateObjects
 // nothing did.
 function logText(
   spaceRoot: string,
-  doc: SandboxDocument,
+  doc: FlowDocument,
   body: GenerateRequestBody & { numOptions?: number; numObjects?: number },
   media: "text" | "options" | "objects",
   timing: { started: number; contextPrepMs?: number },
@@ -1164,14 +1158,14 @@ function logText(
 
 function requireDefault(expected: string, actual: string | undefined) {
   if (expected !== (actual ?? ""))
-    throw new SandboxRequestError(409, "The default text model changed. Check the model and run the Flow again.");
+    throw new FlowRequestError(409, "The default text model changed. Check the model and run the Flow again.");
 }
 
 // What every text generation checks before its call, and the files its
 // context pin sends with it, looked further among when it can.
 async function performTextGeneration<B extends GenerateRequestBody, T extends TextResponse>(
   spaceRoot: string,
-  doc: SandboxDocument,
+  doc: FlowDocument,
   body: B,
   media: "text" | "options" | "objects",
   run: (request: B, files?: ContextFile[], look?: ContextLook) => Promise<T>,
@@ -1180,25 +1174,25 @@ async function performTextGeneration<B extends GenerateRequestBody, T extends Te
   requireEffort(body.effort);
   requireImages(body.images);
   if (body.model !== undefined && typeof body.model !== "string")
-    throw new SandboxRequestError(400, "Choose a text model.");
+    throw new FlowRequestError(400, "Choose a text model.");
   // Pin the choice before checking its grants. A settings change while
   // preparing context must never redirect the call to another provider.
   const call = textCallOf(body.model || undefined, body.effort);
   if (body.expectedDefault !== undefined) {
-    if (body.model) throw new SandboxRequestError(400, "Choose a model or use the default.");
+    if (body.model) throw new FlowRequestError(400, "Choose a model or use the default.");
     requireDefault(body.expectedDefault, call.model);
   }
   body = { ...body, ...call };
   if (isAgentModelRef(body.model)) {
     const choice = flowAgentOf(body.model);
-    if (!choice) throw new SandboxRequestError(400, "Choose a supported text model for this Flow.");
-    if (media !== "text") throw new SandboxRequestError(400, AGENT_FLOW_NODE_ONLY);
+    if (!choice) throw new FlowRequestError(400, "Choose a supported text model for this Flow.");
+    if (media !== "text") throw new FlowRequestError(400, AGENT_FLOW_NODE_ONLY);
     if (body.context !== undefined || body.effort !== undefined)
-      throw new SandboxRequestError(400, AGENT_FLOW_UNSUPPORTED_SETTINGS);
+      throw new FlowRequestError(400, AGENT_FLOW_UNSUPPORTED_SETTINGS);
     if (typeof body.instruction !== "string" || !body.instruction.trim())
-      throw new SandboxRequestError(400, `Enter a prompt for ${choice.name}.`);
+      throw new FlowRequestError(400, `Enter a prompt for ${choice.name}.`);
     if (!declaresCapability(doc, choice.grant))
-      throw new SandboxRequestError(400, `${doc.label} doesn't declare the ${choice.grant} capability`);
+      throw new FlowRequestError(400, `${doc.label} doesn't declare the ${choice.grant} capability`);
     await requireGranted(spaceRoot, doc, choice.grant);
   }
   const preparing = performance.now();
@@ -1238,13 +1232,13 @@ async function agentFlowImages(
 ): Promise<Record<string, AgentImage>> {
   if (images === undefined) return {};
   if (!images || typeof images !== "object" || Array.isArray(images))
-    throw new SandboxRequestError(400, "Expected images keyed by pin.");
+    throw new FlowRequestError(400, "Expected images keyed by pin.");
   const slots = IMAGE_REFERENCE_SLOTS;
   const keys = slotNumbers(slots)
     .map(slots.portId)
     .filter((key) => Object.hasOwn(images, key));
   if (keys.length !== Object.keys(images).length)
-    throw new SandboxRequestError(400, `Use image pins from image_1 to image_${slots.max}.`);
+    throw new FlowRequestError(400, `Use image pins from image_1 to image_${slots.max}.`);
   const prepared: Record<string, AgentImage> = {};
   try {
     checkAgentImageBudget(Object.values(images));
@@ -1254,15 +1248,15 @@ async function agentFlowImages(
       prepared[key] = await agentImage(`@${key}`, mediaType as RasterImageMediaType, data);
     }
   } catch (error) {
-    if (error instanceof WorkAreaError && error.code === "invalid") throw new SandboxRequestError(400, error.message);
+    if (error instanceof WorkAreaError && error.code === "invalid") throw new FlowRequestError(400, error.message);
     throw error;
   }
   return prepared;
 }
 
-export async function performSandboxGenerate(
+export async function performFlowGenerate(
   spaceRoot: string,
-  doc: SandboxDocument,
+  doc: FlowDocument,
   body: GenerateRequestBody,
   signal?: AbortSignal,
   completionFor?: (agent: FlowAgent) => AgentFlowCompletion | undefined,
@@ -1272,7 +1266,7 @@ export async function performSandboxGenerate(
     if (!choice) return runGenerate(request, signal, files, look);
     const complete = completionFor?.(choice.agent);
     if (!complete || !signal || !request.model)
-      throw new SandboxRequestError(
+      throw new FlowRequestError(
         400,
         `Connect ${choice.name} in AI Models and run this Flow in the local editor, or choose a built-in model.`,
       );
@@ -1288,9 +1282,9 @@ export async function performSandboxGenerate(
         async authorize() {
           // Another generation may have held the agent while the user
           // revoked access or changed the Flow.
-          const live = await readSandboxDocument(spaceRoot, doc.kind, doc.path);
+          const live = await readFlowDocument(spaceRoot, doc.kind, doc.path);
           if (live.subject.contentHash !== doc.subject.contentHash)
-            throw new SandboxRequestError(403, "The Flow changed. Run it again.");
+            throw new FlowRequestError(403, "The Flow changed. Run it again.");
           await requireGenerate(spaceRoot, live);
           await requireGranted(spaceRoot, live, choice.grant);
           if (request.expectedDefault !== undefined) requireDefault(request.expectedDefault, defaultTextModel());
@@ -1300,9 +1294,9 @@ export async function performSandboxGenerate(
   });
 }
 
-export async function performSandboxGenerateOptions(
+export async function performFlowGenerateOptions(
   spaceRoot: string,
-  doc: SandboxDocument,
+  doc: FlowDocument,
   body: GenerateOptionsRequestBody,
   signal?: AbortSignal,
 ): Promise<GenerateOptionsResponse> {
@@ -1313,15 +1307,15 @@ export async function performSandboxGenerateOptions(
 
 // A count that isn't a whole number from 1 is refused: the node sends none
 // rather than one it couldn't mean.
-export async function performSandboxGenerateObjects(
+export async function performFlowGenerateObjects(
   spaceRoot: string,
-  doc: SandboxDocument,
+  doc: FlowDocument,
   body: GenerateObjectsRequestBody,
   signal?: AbortSignal,
 ): Promise<GenerateObjectsResponse> {
   const count = body.numObjects;
   if (count !== undefined && !(Number.isInteger(count) && count >= 1)) {
-    throw new SandboxRequestError(400, "numObjects must be a whole number from 1");
+    throw new FlowRequestError(400, "numObjects must be a whole number from 1");
   }
   return performTextGeneration(spaceRoot, doc, body, "objects", (request, files, look) =>
     runGenerateObjects(request, signal, files, look),
@@ -1345,7 +1339,7 @@ const VIDEO_NAME_EXTENSION = /\.(mp4|m4v|webm|mov)$/i;
 // a file path, and as the request names it.
 async function resultsFolder(
   spaceRoot: string,
-  doc: SandboxDocument,
+  doc: FlowDocument,
   declared: string,
   type: GenerationUse,
 ): Promise<{ folderPath: string; folder: string; rooted: string }> {
@@ -1356,13 +1350,13 @@ async function resultsFolder(
     wiredRequest(doc, type, target);
   if (!capability) {
     const what = type === "generateImage" ? "image" : "video";
-    throw new SandboxRequestError(400, `${doc.label} doesn't declare ${what} generation into "${declared}"`);
+    throw new FlowRequestError(400, `${doc.label} doesn't declare ${what} generation into "${declared}"`);
   }
   await requireGranted(spaceRoot, doc, capability.key);
   const rooted = formatRootedPath(target);
   const { filePath: folderPath } = resolveHeldPath(spaceRoot, rooted, "write");
   const folderStat = await contentFiles.stat(folderPath).catch(() => undefined);
-  if (!folderStat?.isDirectory()) throw new SandboxRequestError(400, `"${declared}" isn't a folder`);
+  if (!folderStat?.isDirectory()) throw new FlowRequestError(400, `"${declared}" isn't a folder`);
   return { folderPath, folder: declared.replace(/\/+$/, ""), rooted };
 }
 
@@ -1377,7 +1371,7 @@ function keptForRequest<T extends { pin: number }>(...args: Parameters<typeof ke
   try {
     return keptReferences(...args);
   } catch (error) {
-    if (error instanceof ReferencesRefused) throw new SandboxRequestError(400, error.message);
+    if (error instanceof ReferencesRefused) throw new FlowRequestError(400, error.message);
     throw error;
   }
 }
@@ -1453,7 +1447,7 @@ const VIDEO_REFERENCE_BYTES_MAX = 256 * 1024 * 1024;
  * against the digest its read gave. */
 async function readClipReferences(
   spaceRoot: string,
-  doc: SandboxDocument,
+  doc: FlowDocument,
   videos: readonly VideoReferencePayload[],
   audio: readonly VideoReferencePayload[],
 ): Promise<Array<{ mediaType: string; data: Uint8Array }>> {
@@ -1462,17 +1456,17 @@ async function readClipReferences(
   for (const [index, clip] of [...videos, ...audio].entries()) {
     const target = resolveDeclared(doc, clip.path);
     const capability = findReadCapability(doc, target) ?? wiredRequest(doc, "read", target);
-    if (!capability) throw new SandboxRequestError(400, `${doc.label} doesn't declare a read of "${clip.path}"`);
+    if (!capability) throw new FlowRequestError(400, `${doc.label} doesn't declare a read of "${clip.path}"`);
     await requireGranted(spaceRoot, doc, capability.key);
     const { filePath } = resolveHeldPath(spaceRoot, formatRootedPath(target), "read");
     const video = index < videos.length;
     const mediaType = video ? videoMediaTypeForPath(filePath) : audioMediaTypeForPath(filePath);
     if (!mediaType)
-      throw new SandboxRequestError(400, video ? notAVideo(clip.path) : `"${clip.path}" is not an audio file`);
+      throw new FlowRequestError(400, video ? notAVideo(clip.path) : `"${clip.path}" is not an audio file`);
     const size = await contentFiles.stat(filePath).then(
       (found) => found.size,
       (error: NodeJS.ErrnoException) => {
-        throw error.code === "ENOENT" ? new SandboxRequestError(404, noFileAt(clip.path)) : error;
+        throw error.code === "ENOENT" ? new FlowRequestError(404, noFileAt(clip.path)) : error;
       },
     );
     total += size;
@@ -1480,7 +1474,7 @@ async function readClipReferences(
   }
   if (total > VIDEO_REFERENCE_BYTES_MAX) {
     const mib = (bytes: number) => `${Math.ceil(bytes / (1024 * 1024))} MiB`;
-    throw new SandboxRequestError(
+    throw new FlowRequestError(
       400,
       `The reference clips come to ${mib(total)}, over the ${mib(VIDEO_REFERENCE_BYTES_MAX)} one generation can send`,
     );
@@ -1490,7 +1484,7 @@ async function readClipReferences(
     const data = await contentFiles.readBytes(filePath);
     const digest = createHash("sha256").update(data).digest("hex");
     if (digest !== clip.digest) {
-      throw new SandboxRequestError(
+      throw new FlowRequestError(
         400,
         `"${clip.path}" changed after the Flow read it. Run again to send the new version`,
       );
@@ -1562,9 +1556,9 @@ export type StartedImage =
  *
  * A model whose provider makes each image as a job has the job recorded and
  * followed, as a clip's is; any other makes it within the request. */
-export async function startSandboxGenerateImage(
+export async function startFlowGenerateImage(
   spaceRoot: string,
-  doc: SandboxDocument,
+  doc: FlowDocument,
   body: GenerateImageRequestBody,
   signal?: AbortSignal,
   // Tests stand a mock model, and a runner over a mock store, in for the configured ones.
@@ -1573,14 +1567,14 @@ export async function startSandboxGenerateImage(
 ): Promise<StartedImage> {
   const { folderPath, folder, rooted } = await resultsFolder(spaceRoot, doc, body.folder, "generateImage");
   if (body.resolution !== undefined && !isImageResolution(body.resolution)) {
-    throw new SandboxRequestError(400, `Resolution "${body.resolution}" isn't a size name, such as 2k`);
+    throw new FlowRequestError(400, `Resolution "${body.resolution}" isn't a size name, such as 2k`);
   }
 
   let resolved: ResolvedImageModel;
   try {
     resolved = resolve(body.model);
   } catch (error) {
-    throw new SandboxRequestError(400, error instanceof Error ? error.message : String(error));
+    throw new FlowRequestError(400, error instanceof Error ? error.message : String(error));
   }
   const model = `${resolved.providerId}/${resolved.modelId}`;
   const support = modelSupport(resolved.modelId, resolved.host);
@@ -1686,7 +1680,7 @@ export async function startSandboxGenerateImage(
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       await logged(take, { outcome: "failed", error: message, warnings, ms: Date.now() - calledAt });
-      throw new SandboxRequestError(502, message);
+      throw new FlowRequestError(502, message);
     }
     const extension = extensionForMediaType(result.mediaType, RASTER_IMAGE_EXTENSIONS) ?? "png";
     const written = await saveResult(folderPath, start, digest, take, async (base) => {
@@ -1741,15 +1735,15 @@ async function imageResponse(
 
 /** Generates an image, or finds it, waiting for a job in-process: a headless
  * run's call. The editor's route answers once a job is recorded instead. */
-export async function performSandboxGenerateImage(
+export async function performFlowGenerateImage(
   spaceRoot: string,
-  doc: SandboxDocument,
+  doc: FlowDocument,
   body: GenerateImageRequestBody,
   signal?: AbortSignal,
   resolve: (ref: string | undefined) => ResolvedImageModel = resolveImageModel,
   runner: JobRunner = jobRunner(),
 ): Promise<GenerateImageResponse> {
-  const started = await startSandboxGenerateImage(spaceRoot, doc, body, signal, resolve, runner);
+  const started = await startFlowGenerateImage(spaceRoot, doc, body, signal, resolve, runner);
   if ("found" in started) return started.found;
   return imageResponse(spaceRoot, started, await collectJob(runner, started, signal, "image"));
 }
@@ -1774,7 +1768,7 @@ async function beginOrJoin(
       job = begun.job;
       resumed = begun.joined;
     } catch (error) {
-      throw new SandboxRequestError(502, error instanceof Error ? error.message : String(error));
+      throw new FlowRequestError(502, error instanceof Error ? error.message : String(error));
     }
   }
   runner.follow(job);
@@ -1802,14 +1796,14 @@ async function collectJob(
   } catch (error) {
     if (signal?.aborted) {
       const reason = signal.reason instanceof Error ? signal.reason.message : "the request stopped";
-      throw new SandboxRequestError(
+      throw new FlowRequestError(
         502,
         `Stopped waiting for the ${noun}: ${reason}. It is still being made, and Pragma saves it into ${started.folder}/ when it's done.`,
       );
     }
-    throw new SandboxRequestError(502, error instanceof Error ? error.message : String(error));
+    throw new FlowRequestError(502, error instanceof Error ? error.message : String(error));
   }
-  if (outcome.file === undefined) throw new SandboxRequestError(502, outcome.error);
+  if (outcome.file === undefined) throw new FlowRequestError(502, outcome.error);
   return outcome.file;
 }
 
@@ -1828,9 +1822,9 @@ export type StartedVideo =
  * and the host saves its clip whether or not the request still waits, so a
  * stopped run, a closed page or a restart never loses it; a request asking
  * for the same inputs joins the job instead of paying again. */
-export async function startSandboxGenerateVideo(
+export async function startFlowGenerateVideo(
   spaceRoot: string,
-  doc: SandboxDocument,
+  doc: FlowDocument,
   body: GenerateVideoRequestBody,
   // Tests stand a runner over a mock model and store in for the configured ones.
   runner: JobRunner = jobRunner(),
@@ -1841,7 +1835,7 @@ export async function startSandboxGenerateVideo(
   try {
     resolved = runner.model(body.model);
   } catch (error) {
-    throw new SandboxRequestError(400, error instanceof Error ? error.message : String(error));
+    throw new FlowRequestError(400, error instanceof Error ? error.message : String(error));
   }
   const bytes = (frame: GenerateVideoRequestBody["startFrame"]) =>
     frame ? new Uint8Array(Buffer.from(frame.data, "base64")) : undefined;
@@ -1850,7 +1844,7 @@ export async function startSandboxGenerateVideo(
   const clipsGiven = body.videoReferences ?? [];
   const audioGiven = body.audioReferences ?? [];
   if ((startFrame || endFrame) && (body.references?.length || clipsGiven.length || audioGiven.length)) {
-    throw new SandboxRequestError(400, "A video generation takes frames or references, not both");
+    throw new FlowRequestError(400, "A video generation takes frames or references, not both");
   }
   const duration = body.duration && /^\d+$/.test(body.duration) ? Number(body.duration) : undefined;
   const shortSide = body.resolution ? resolutionShortSide(body.resolution) : undefined;
@@ -2012,14 +2006,14 @@ function videoResponse(
 /** Generates a clip, or finds it, and waits for it in-process: a headless
  * run's call. The editor's route answers once the job is recorded instead,
  * and its run waits through /api/jobs. */
-export async function performSandboxGenerateVideo(
+export async function performFlowGenerateVideo(
   spaceRoot: string,
-  doc: SandboxDocument,
+  doc: FlowDocument,
   body: GenerateVideoRequestBody,
   signal?: AbortSignal,
   runner: JobRunner = jobRunner(),
 ): Promise<GenerateVideoResponse> {
-  const started = await startSandboxGenerateVideo(spaceRoot, doc, body, runner);
+  const started = await startFlowGenerateVideo(spaceRoot, doc, body, runner);
   if ("found" in started) return started.found;
   return videoResponse(started, await collectJob(runner, started, signal, "clip"));
 }

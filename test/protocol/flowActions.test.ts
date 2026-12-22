@@ -23,10 +23,10 @@ async function templateFlow(name: string) {
   return flow;
 }
 
-// The sandbox's reads, answered by the path each asks for, so a read of
+// The access port's reads, answered by the path each asks for, so a read of
 // anything else fails the run.
 function answerReads(run: NodeExecutionContext, files: Record<string, string | TableFile>) {
-  vi.mocked(run.sandbox.read).mockImplementation(async (_kind, _flowPath, target) => {
+  vi.mocked(run.access.read).mockImplementation(async (_kind, _flowPath, target) => {
     const file = files[target];
     if (file === undefined) throw new Error(`Read ${target}`);
     return typeof file === "string"
@@ -231,7 +231,7 @@ function click(
 describe("a Button's click", () => {
   const context = (hasSelection: boolean): NodeExecutionContext => ({
     flowPath: "toolkit.flow.html",
-    sandbox: {
+    access: {
       read: vi.fn(),
       write: vi.fn(),
       addRow: vi.fn(),
@@ -311,7 +311,7 @@ describe("a Button's click", () => {
       const tablePath = `${folder}/queries.table.html`;
       const addRow = vi.fn(async () => ({ path: tablePath }));
       const generate = vi.fn(async () => ({ reply: question, model: "test-model" }));
-      run.sandbox = { ...run.sandbox, addRow, generate };
+      run.access = { ...run.access, addRow, generate };
       run.document = {
         path: `${folder}/brochure.md`,
         hasSelection: true,
@@ -334,7 +334,7 @@ describe("a Button's click", () => {
         wired: true,
       });
       expect(generate).toHaveBeenCalledTimes(1);
-      expect(run.sandbox.read).not.toHaveBeenCalled();
+      expect(run.access.read).not.toHaveBeenCalled();
       expect(run.document.showResult).toHaveBeenCalledWith([`Added the query to /${tablePath}`]);
     },
   );
@@ -358,12 +358,12 @@ describe("a Button's click", () => {
         [`space:${folder}/glossary.table.html`]: await templateTable("glossary.table.html"),
         [`space:${folder}/memory.table.html`]: await templateTable("memory.table.html"),
       });
-      vi.mocked(run.sandbox.generate).mockResolvedValueOnce({ reply: "Primavera", model: "test-model" });
+      vi.mocked(run.access.generate).mockResolvedValueOnce({ reply: "Primavera", model: "test-model" });
 
       const result = await click(flow.graph, button.nodeId, run);
 
       expect([...result.errors]).toEqual([]);
-      const [[, , request]] = vi.mocked(run.sandbox.generate).mock.calls;
+      const [[, , request]] = vi.mocked(run.access.generate).mock.calls;
       for (const text of [guide, GUEST_LINE, SLOGAN_ENTRY, "Passage:\nSpring"])
         expect(request.instruction).toContain(text);
       expect(run.document?.replaceSelection).toHaveBeenCalledWith(["Primavera"]);
@@ -383,12 +383,12 @@ describe("a Button's click", () => {
       "space:clients/New/glossary.table.html": await templateTable("glossary.table.html"),
       "space:clients/New/memory.table.html": { ...(await templateTable("memory.table.html")), rows: [] },
     });
-    vi.mocked(run.sandbox.generate).mockResolvedValueOnce({ reply: "Primavera", model: "test-model" });
+    vi.mocked(run.access.generate).mockResolvedValueOnce({ reply: "Primavera", model: "test-model" });
 
     const result = await click(flow.graph, button.nodeId, run);
 
     expect([...result.errors]).toEqual([]);
-    const [[, , request]] = vi.mocked(run.sandbox.generate).mock.calls;
+    const [[, , request]] = vi.mocked(run.access.generate).mock.calls;
     expect(request.instruction).toContain(GUEST_LINE);
     expect(request.instruction).toContain("Translation memory:\n\nPassage:\nSpring");
     expect(run.document?.replaceSelection).toHaveBeenCalledWith(["Primavera"]);
@@ -405,7 +405,7 @@ describe("a Button's click", () => {
       "space:clients/Lodge/style-guide.md": "Use usted.",
       "space:clients/Lodge/glossary.table.html": await templateTable("glossary.table.html"),
     });
-    vi.mocked(run.sandbox.generate).mockResolvedValueOnce({
+    vi.mocked(run.access.generate).mockResolvedValueOnce({
       reply: "Follows the glossary and style guide.",
       model: "m",
     });
@@ -413,7 +413,7 @@ describe("a Button's click", () => {
     const result = await click(flow.graph, button.nodeId, run);
 
     expect([...result.errors]).toEqual([]);
-    const [[, , request]] = vi.mocked(run.sandbox.generate).mock.calls;
+    const [[, , request]] = vi.mocked(run.access.generate).mock.calls;
     expect(request.instruction).toContain(GUEST_LINE);
     expect(request.instruction).not.toContain("Translation memory");
   });
@@ -449,9 +449,9 @@ describe("a Button's click", () => {
       "../memory.table.html": await templateTable("memory.table.html"),
     });
     const drafts = ["La primavera llega temprano.", "Las tarifas empiezan en US$120."];
-    const generate = vi.mocked(run.sandbox.generate);
+    const generate = vi.mocked(run.access.generate);
     for (const reply of drafts) generate.mockResolvedValueOnce({ reply, model: "test-model" });
-    const updateRow = vi.mocked(run.sandbox.updateRow);
+    const updateRow = vi.mocked(run.access.updateRow);
     updateRow.mockResolvedValue({ path: "clients/Lodge/passages.table.html" });
 
     const result = await click(flow.graph, button.nodeId, run);
@@ -460,7 +460,7 @@ describe("a Button's click", () => {
     // Each read once for the whole batch, beside the Table.
     expect(
       vi
-        .mocked(run.sandbox.read)
+        .mocked(run.access.read)
         .mock.calls.map(([, , target]) => target)
         .sort(),
     ).toEqual(["../glossary.table.html", "../memory.table.html", "../style-guide.md"]);
@@ -515,14 +515,14 @@ describe("a Button's click", () => {
       replaceSelection: vi.fn(),
       showResult: vi.fn(),
     };
-    vi.mocked(run.sandbox.addRow).mockResolvedValue({ path: "clients/Lodge/memory.table.html" });
+    vi.mocked(run.access.addRow).mockResolvedValue({ path: "clients/Lodge/memory.table.html" });
 
     const result = await click(flow.graph, button.nodeId, run);
 
     expect([...result.errors]).toEqual([]);
     expect(rootPathOf(run.flowPath, "../memory.table.html")).toBe("/clients/Lodge/memory.table.html");
     expect(
-      vi.mocked(run.sandbox.addRow).mock.calls.map(([, flowPath, target, cells]) => [flowPath, target, cells]),
+      vi.mocked(run.access.addRow).mock.calls.map(([, flowPath, target, cells]) => [flowPath, target, cells]),
     ).toEqual(
       approved.map((row) => [
         run.flowPath,
@@ -530,14 +530,14 @@ describe("a Button's click", () => {
         { source: row.values.source, translation: row.values.translation },
       ]),
     );
-    expect(run.sandbox.generate).not.toHaveBeenCalled();
+    expect(run.access.generate).not.toHaveBeenCalled();
   });
 });
 
 describe("the template query sheet's glossary button", () => {
   const context = (): NodeExecutionContext => ({
     flowPath: "",
-    sandbox: {
+    access: {
       read: vi.fn(),
       write: vi.fn(),
       addRow: vi.fn(),
@@ -592,11 +592,11 @@ describe("the template query sheet's glossary button", () => {
       };
       const guide = "From US English into Latin American Spanish (es-419).";
       answerReads(run, { "../style-guide.md": guide });
-      const generate = vi.mocked(run.sandbox.generate);
+      const generate = vi.mocked(run.access.generate);
       generate.mockResolvedValueOnce({ reply: "terrace", model: "test-model" });
       generate.mockResolvedValueOnce({ reply: "terraza", model: "test-model" });
-      vi.mocked(run.sandbox.addRow).mockResolvedValue({ path: `${folder}/glossary.table.html` });
-      const updateRow = vi.mocked(run.sandbox.updateRow);
+      vi.mocked(run.access.addRow).mockResolvedValue({ path: `${folder}/glossary.table.html` });
+      const updateRow = vi.mocked(run.access.updateRow);
       updateRow.mockResolvedValue({ path: `${folder}/queries.table.html` });
 
       const result = await click(flow.graph, button.nodeId, run);
@@ -609,13 +609,13 @@ describe("the template query sheet's glossary button", () => {
       for (const text of [question, answer]) expect(termAsk).toContain(text);
       expect(termAsk).not.toContain(guide);
       for (const text of [guide, "Term:\nterrace", question, answer]) expect(translationAsk).toContain(text);
-      expect(run.sandbox.addRow).toHaveBeenCalledExactlyOnceWith("flow", run.flowPath, "../glossary.table.html", {
+      expect(run.access.addRow).toHaveBeenCalledExactlyOnceWith("flow", run.flowPath, "../glossary.table.html", {
         source: "terrace",
         translation: "terraza",
         note: answer,
       });
       expect(rootPathOf(run.flowPath, "../glossary.table.html")).toBe(`/${folder}/glossary.table.html`);
-      expect(run.sandbox.addToNote).not.toHaveBeenCalled();
+      expect(run.access.addToNote).not.toHaveBeenCalled();
       // Found at its place as it was read, and handed the glossary's path,
       // which also makes it wait for the glossary write.
       expect(updateRow).toHaveBeenCalledExactlyOnceWith("flow", run.flowPath, `space:${folder}/queries.table.html`, {
@@ -638,7 +638,7 @@ describe("a click on an old toolkit", () => {
     };
     const result = await click(old, "go", {
       flowPath: "toolkit.flow.html",
-      sandbox: {} as NodeExecutionContext["sandbox"],
+      access: {} as NodeExecutionContext["access"],
       decodeImageDimensions: async () => ({ width: 1, height: 1 }),
       pickedImages: new Map(),
       ensureCapability: async () => true,

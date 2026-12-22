@@ -3,12 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { GET_FIELD_SLOTS } from "../../../src/protocol/flowNodes.ts";
 import type { RootedPath } from "../../../src/protocol/rootedPath.ts";
 import type { FlowNodeInstance } from "../../../src/protocol/types.ts";
-import {
-  ApiError,
-  fetchCanvasLayers,
-  type SandboxReadResult,
-  type SpaceTreeNode,
-} from "../../../web/core/apiClient.ts";
+import { ApiError, type FlowReadResult, fetchCanvasLayers, type SpaceTreeNode } from "../../../web/core/apiClient.ts";
 import { DRAGGED_ENTRY_TYPE } from "../../../web/core/paths.ts";
 import type { WritePathOptions } from "../../../web/core/spaceTree.ts";
 import { createPickers, type PickerDeps, type Pickers } from "../../../web/flow/pickers.ts";
@@ -43,7 +38,7 @@ function node(type: string, config: Record<string, unknown> = {}): FlowNodeInsta
   return { id: `${type}-1`, type, position: { x: 0, y: 0 }, config } as FlowNodeInstance;
 }
 
-const table: SandboxReadResult = {
+const table: FlowReadResult = {
   kind: "table",
   columns: [
     { id: "name", label: "Name", type: "text" },
@@ -161,7 +156,7 @@ describe("pickers", () => {
             ({
               kind: "text",
               content: "---\nstatus: draft\n---\n# The *Opening*\n\nOne two three.",
-            }) as SandboxReadResult,
+            }) as FlowReadResult,
         ),
       });
       const el = pickers.createLoadNotePicker(node("loadNote", { notePath: "scenes/act-1/opening.md" })).el;
@@ -277,7 +272,7 @@ describe("pickers", () => {
     chipClear(deps, chipOf(pickers.createAppletPicker(applet, vi.fn()).el))();
     expect(applet.config).toEqual({});
 
-    const read = vi.fn(async (): Promise<SandboxReadResult> => {
+    const read = vi.fn(async (): Promise<FlowReadResult> => {
       throw new ApiError('No file at "gone.md"', 404);
     });
     const gone = setup({ read });
@@ -302,7 +297,7 @@ describe("pickers", () => {
     expect(deps.remount).not.toHaveBeenCalled();
     expect(chip.classList.contains("loaded")).toBe(false);
 
-    const image: SandboxReadResult = { kind: "image", mediaType: "image/png", data: "AAAA" };
+    const image: FlowReadResult = { kind: "image", mediaType: "image/png", data: "AAAA" };
     const loaded = setup({ read: vi.fn(async () => image) });
     const picture = node("loadImage", { imagePath: "art/a.png" });
     const el = loaded.pickers.createDropzone(picture).el;
@@ -359,7 +354,7 @@ describe("pickers", () => {
 
   it("a missing chip goes back to normal, and its error line clears, once a file is dropped on it", async () => {
     const read = vi.fn(
-      async (): Promise<SandboxReadResult> => Promise.reject(new ApiError('No file at "notes/gone.md"', 404)),
+      async (): Promise<FlowReadResult> => Promise.reject(new ApiError('No file at "notes/gone.md"', 404)),
     );
     const { deps, pickers } = setup({ read });
     const el = pickers.createLoadNotePicker(node("loadNote", { notePath: "notes/gone.md" })).el;
@@ -391,7 +386,7 @@ describe("pickers", () => {
     expect([...selectOf(el).options].map((o) => o.textContent)).toEqual(["None (uniform)", "Weight"]);
 
     const textOnly = setup({
-      read: vi.fn(async () => ({ ...table, columns: [table.columns[0]] }) as SandboxReadResult),
+      read: vi.fn(async () => ({ ...table, columns: [table.columns[0]] }) as FlowReadResult),
     });
     const el2 = textOnly.pickers.createLoadRandomRowPicker(
       node("loadRandomRow", { tablePath: "t.table.html", weightColumn: "weight" }),
@@ -535,7 +530,7 @@ describe("pickers", () => {
   });
 
   it("the image dropzone loads a space image through a checked save and the gate, and takes a dropped file", async () => {
-    const image: SandboxReadResult = { kind: "image", mediaType: "image/png", data: "AAAA" };
+    const image: FlowReadResult = { kind: "image", mediaType: "image/png", data: "AAAA" };
     const { deps, pickers } = setup({ read: vi.fn(async () => image) });
     const flowNode = node("loadImage");
     const el = pickers.createDropzone(flowNode).el;
@@ -578,7 +573,7 @@ describe("pickers", () => {
       { name: "Sun", path: "space:art/sun.png", scope: "space:" },
       { name: "Sky", path: "space:sky.png", scope: "space:" },
     ]);
-    const image: SandboxReadResult = { kind: "image", mediaType: "image/png", data: "AAAA" };
+    const image: FlowReadResult = { kind: "image", mediaType: "image/png", data: "AAAA" };
     const { deps, pickers } = setup({ read: vi.fn(async () => image) });
     const flowNode = node("loadImage");
     const zone = pictureOf(pickers.createDropzone(flowNode).el);
@@ -654,7 +649,7 @@ describe("pickers", () => {
   // picture's right-click chooses another or clears an optional image that
   // would otherwise go with every run.
   it("the image zone's right-click offers Choose image… and Clear while it shows a picture", async () => {
-    const image: SandboxReadResult = { kind: "image", mediaType: "image/png", data: "AAAA" };
+    const image: FlowReadResult = { kind: "image", mediaType: "image/png", data: "AAAA" };
     const { deps, pickers } = setup({ read: vi.fn(async () => image) });
     const flowNode = node("loadImage", { imagePath: "pic.png" });
     const el = pickers.createDropzone(flowNode).el;
@@ -679,7 +674,7 @@ describe("pickers", () => {
   it("the image's chip takes a drop as the zone does, refusing one on the chip and keeping the picture", async () => {
     vi.useFakeTimers();
     try {
-      const image: SandboxReadResult = { kind: "image", mediaType: "image/png", data: "AAAA" };
+      const image: FlowReadResult = { kind: "image", mediaType: "image/png", data: "AAAA" };
       const { pickers } = setup({ read: vi.fn(async () => image) });
       const flowNode = node("loadImage", { imagePath: "refs/pic.png" });
       const el = pickers.createDropzone(flowNode).el;
@@ -712,7 +707,7 @@ describe("pickers", () => {
   });
 
   it("a drag over the image's picture has its chip say what a drop does, as Load Video's clip does", async () => {
-    const image: SandboxReadResult = { kind: "image", mediaType: "image/png", data: "AAAA" };
+    const image: FlowReadResult = { kind: "image", mediaType: "image/png", data: "AAAA" };
     const { pickers } = setup({ read: vi.fn(async () => image) });
     const el = pickers.createDropzone(node("loadImage", { imagePath: "refs/pic.png" })).el;
     await tick();
@@ -782,8 +777,8 @@ describe("pickers", () => {
   });
 
   it("the image's chip reports a path with nothing at it as the other loaders do, dropping the old picture", async () => {
-    const image: SandboxReadResult = { kind: "image", mediaType: "image/png", data: "AAAA" };
-    const read = vi.fn(async (): Promise<SandboxReadResult> => image);
+    const image: FlowReadResult = { kind: "image", mediaType: "image/png", data: "AAAA" };
+    const read = vi.fn(async (): Promise<FlowReadResult> => image);
     const { deps, pickers } = setup({ read });
     const el = pickers.createDropzone(node("loadImage", { imagePath: "refs/pic.png" })).el;
     await tick();
@@ -855,7 +850,7 @@ describe("pickers", () => {
   // prompt, and the right-click's Choose image…, open the computer's picker.
   // A picture from the computer has no file, so its click does nothing.
   it("the image zone's click previews its picture's file, or opens the picker from the prompt", async () => {
-    const image: SandboxReadResult = { kind: "image", mediaType: "image/png", data: "AAAA" };
+    const image: FlowReadResult = { kind: "image", mediaType: "image/png", data: "AAAA" };
     const { deps, pickers } = setup({ read: vi.fn(async () => image) });
     const el = pickers.createDropzone(node("loadImage", { imagePath: "lib:footage/sunset.png" })).el;
     const input = el.querySelector<HTMLInputElement>("input[type=file]") as HTMLInputElement;
@@ -890,7 +885,7 @@ describe("pickers", () => {
   // Load Image's path pins sit on its chip, so its card is measured once the
   // chip has shown or gone, never while it is about to.
   it("has the image card measured with its chip in place", async () => {
-    const image: SandboxReadResult = { kind: "image", mediaType: "image/png", data: "AAAA" };
+    const image: FlowReadResult = { kind: "image", mediaType: "image/png", data: "AAAA" };
     const { deps, pickers } = setup({ read: vi.fn(async () => image) });
     const picker = pickers.createDropzone(node("loadImage"));
     const chip = chipOf(picker.el);
@@ -925,7 +920,7 @@ describe("pickers", () => {
   });
 
   it("the image dropzone asks before reading an image that only text named, not Pragma's own drag", async () => {
-    const image: SandboxReadResult = { kind: "image", mediaType: "image/png", data: "AAAA" };
+    const image: FlowReadResult = { kind: "image", mediaType: "image/png", data: "AAAA" };
     const { deps, pickers } = setup({ read: vi.fn(async () => image) });
     const zone = pictureOf(pickers.createDropzone(node("loadImage")).el);
     drop(zone, "journal/private.png", true);
@@ -950,7 +945,7 @@ describe("pickers", () => {
   });
 
   it("the image dropzone takes a library image, storing the rooted path and asking to read that address", async () => {
-    const image: SandboxReadResult = { kind: "image", mediaType: "image/png", data: "AAAA" };
+    const image: FlowReadResult = { kind: "image", mediaType: "image/png", data: "AAAA" };
     const { deps, pickers } = setup({ read: vi.fn(async () => image) });
     const flowNode = node("loadImage");
     const zone = pictureOf(pickers.createDropzone(flowNode).el);
@@ -1114,7 +1109,7 @@ describe("a loader's dot values", () => {
       duration: 6.006,
       frameRate: 24,
       variableFrameRate: false,
-    } as SandboxReadResult;
+    } as FlowReadResult;
     const { deps, pickers } = setup({ read: vi.fn(async () => clip) });
     const flowNode = node("loadVideo", { videoPath: "shots/take.mp4" });
     pickers.createVideoPicker(flowNode);
@@ -1144,7 +1139,7 @@ describe("a loader's dot values", () => {
       duration: 10,
       frameRate: 29.97,
       variableFrameRate: true,
-    } as SandboxReadResult;
+    } as FlowReadResult;
     const { pickers } = setup({ read: vi.fn(async () => clip) });
     const picker = pickers.createVideoPicker(node("loadVideo", { videoPath: "shots/phone.mp4" }));
     await vi.waitFor(() => expect(picker.el.querySelector(".thumbnail-hud")).toBeTruthy());
@@ -1194,7 +1189,7 @@ describe("a loader's dot values", () => {
   });
 
   it("gives a Load Image's dots its picture's facts once the picture decodes", async () => {
-    const picture = { kind: "image", mediaType: "image/png", data: "iVBORw0KGgo=" } as SandboxReadResult;
+    const picture = { kind: "image", mediaType: "image/png", data: "iVBORw0KGgo=" } as FlowReadResult;
     const { deps, pickers } = setup({ read: vi.fn(async () => picture) });
     const flowNode = node("loadImage", { imagePath: "art/door.png" });
     const picker = pickers.createDropzone(flowNode);

@@ -1,20 +1,20 @@
 // The browser's backing for a flow executor's environment seam
 // (src/protocol/flowExecutors.ts). The executors are isomorphic; these are
-// the things they cannot be: HTTP to the sandbox routes, an image decoder,
+// the things they cannot be: HTTP to the Flow access routes, an image decoder,
 // and the space's scopes. A headless runner supplies its own instead.
 import type {
+  AccessKind,
   GenerateImageRequestBody,
   GenerateImageResponse,
   GenerateVideoRequestBody,
   GenerateVideoResponse,
   JobView,
-  SandboxKind,
 } from "../../src/protocol/api.ts";
 import { readClock } from "../../src/protocol/datePlaceholders.ts";
 import {
   describeContextSent,
+  type FlowAccess,
   type NodeExecutionContext,
-  type SandboxPort,
   type TextGeneration,
 } from "../../src/protocol/flowExecutors.ts";
 import type { ClassQuery } from "../../src/protocol/loadClassNode.ts";
@@ -25,23 +25,23 @@ import type { FlowCapabilityDeclaration } from "../../src/protocol/types.ts";
 import {
   fetchCanvasLayers,
   fetchFileRaw,
-  sandboxAddRow,
-  sandboxAddToNote,
-  sandboxCanvasPicture,
-  sandboxClassRows,
-  sandboxContextScopes,
-  sandboxDependencies,
-  sandboxGenerate,
-  sandboxGenerateImage,
-  sandboxGenerateObjects,
-  sandboxGenerateOptions,
-  sandboxGenerateVideo,
-  sandboxMatchDocuments,
-  sandboxRead,
-  sandboxReferenceNotes,
-  sandboxUpdateRow,
-  sandboxWrite,
-  sandboxWriteTable,
+  requestFlowAddRow,
+  requestFlowAddToNote,
+  requestFlowCanvasPicture,
+  requestFlowClassRows,
+  requestFlowContextScopes,
+  requestFlowDependencies,
+  requestFlowGenerate,
+  requestFlowGenerateImage,
+  requestFlowGenerateObjects,
+  requestFlowGenerateOptions,
+  requestFlowGenerateVideo,
+  requestFlowMatchDocuments,
+  requestFlowRead,
+  requestFlowReferenceNotes,
+  requestFlowUpdateRow,
+  requestFlowWrite,
+  requestFlowWriteTable,
 } from "../core/apiClient.ts";
 import { scopesOf } from "../core/spaceTree.ts";
 import { bytesToBase64 } from "../lib/base64.ts";
@@ -58,13 +58,13 @@ import { fitImagesForModel } from "./modelImages.ts";
 // The start is never aborted with the run: the job may be paid for by the
 // time the host answers, and its id is what lets a cancelled run cancel it.
 async function generateVideo(
-  kind: SandboxKind,
+  kind: AccessKind,
   path: string,
   body: GenerateVideoRequestBody,
   signal?: AbortSignal,
   jobStarting?: JobStarting,
 ): Promise<GenerateVideoResponse> {
-  const started = await answered((startId) => sandboxGenerateVideo(kind, path, { ...body, startId }), jobStarting);
+  const started = await answered((startId) => requestFlowGenerateVideo(kind, path, { ...body, startId }), jobStarting);
   if (!("job" in started)) return started;
   const job = await savedJob(path, started.job, signal, "clip", body.folder);
   return {
@@ -82,13 +82,13 @@ async function generateVideo(
 // An image a provider makes within the request comes back in it; one it
 // makes as a job is waited on as a clip is, then read from where it saved.
 async function generateImage(
-  kind: SandboxKind,
+  kind: AccessKind,
   path: string,
   body: GenerateImageRequestBody,
   signal?: AbortSignal,
   jobStarting?: JobStarting,
 ): Promise<GenerateImageResponse> {
-  const started = await answered((startId) => sandboxGenerateImage(kind, path, { ...body, startId }), jobStarting);
+  const started = await answered((startId) => requestFlowGenerateImage(kind, path, { ...body, startId }), jobStarting);
   if (!("job" in started)) return started;
   const job = await savedJob(path, started.job, signal, "image", body.folder);
   const file = await fetchFileRaw(job.file ?? job.result);
@@ -153,22 +153,22 @@ async function answered<T>(send: (startId?: string) => Promise<T>, jobStarting: 
   }
 }
 
-const browserSandbox: SandboxPort = {
-  read: sandboxRead,
-  canvasPicture: sandboxCanvasPicture,
-  classRows: sandboxClassRows,
-  matchDocuments: sandboxMatchDocuments,
-  referenceNotes: sandboxReferenceNotes,
-  write: sandboxWrite,
-  addRow: sandboxAddRow,
-  updateRow: sandboxUpdateRow,
-  writeTable: sandboxWriteTable,
-  addToNote: sandboxAddToNote,
-  generate: async (kind, path, body, signal) => sandboxGenerate(kind, path, await fitImagesForModel(body), signal),
+const browserAccess: FlowAccess = {
+  read: requestFlowRead,
+  canvasPicture: requestFlowCanvasPicture,
+  classRows: requestFlowClassRows,
+  matchDocuments: requestFlowMatchDocuments,
+  referenceNotes: requestFlowReferenceNotes,
+  write: requestFlowWrite,
+  addRow: requestFlowAddRow,
+  updateRow: requestFlowUpdateRow,
+  writeTable: requestFlowWriteTable,
+  addToNote: requestFlowAddToNote,
+  generate: async (kind, path, body, signal) => requestFlowGenerate(kind, path, await fitImagesForModel(body), signal),
   generateOptions: async (kind, path, body, signal) =>
-    sandboxGenerateOptions(kind, path, await fitImagesForModel(body), signal),
+    requestFlowGenerateOptions(kind, path, await fitImagesForModel(body), signal),
   generateObjects: async (kind, path, body, signal) =>
-    sandboxGenerateObjects(kind, path, await fitImagesForModel(body), signal),
+    requestFlowGenerateObjects(kind, path, await fitImagesForModel(body), signal),
   generateImage,
   generateVideo,
   // A canvas that can't be read here asks for nothing: the read that follows
@@ -226,7 +226,7 @@ function recordGeneration(record: GenerationRecord, nodeId: string, generation: 
 export function createFlowContext(
   flow: Omit<
     NodeExecutionContext,
-    "sandbox" | "decodeImageDimensions" | "scopes" | "clock" | "generated" | "ensureContext"
+    "access" | "decodeImageDimensions" | "scopes" | "clock" | "generated" | "ensureContext"
   > & {
     jobStarting?: JobStarting;
     generations: GenerationRecord;
@@ -243,29 +243,29 @@ export function createFlowContext(
     ensureCapabilities,
     checkDependencies: async (checks) => {
       // A column supplied by a toolkit's open Table has no saved target.
-      // Its grant stays with the broker and the runtime wire.
+      // Its grant stays with the permissions and the runtime wire.
       const ids = new Set(
         checks.filter(({ file, capability }) => file || !("path" in capability)).map(({ node }) => node.id),
       );
       return ids.size
-        ? sandboxDependencies(context.flowPath, [...ids], [...context.pickedImages.keys()], context.signal)
+        ? requestFlowDependencies(context.flowPath, [...ids], [...context.pickedImages.keys()], context.signal)
         : [];
     },
     ensureContext: async (address) => {
-      const { scopes } = await sandboxContextScopes("flow", context.flowPath, address, context.signal);
+      const { scopes } = await requestFlowContextScopes("flow", context.flowPath, address, context.signal);
       return ensureCapabilities(scopes.map((path) => ({ type: "sendContext", path })));
     },
     generated: (nodeId, generation) => recordGeneration(generations, nodeId, generation),
-    sandbox: {
-      ...browserSandbox,
-      read: (kind, path, targetPath) => sandboxRead(kind, path, targetPath, run),
+    access: {
+      ...browserAccess,
+      read: (kind, path, targetPath) => requestFlowRead(kind, path, targetPath, run),
       canvasPicture: (kind, path, targetPath, replacements) =>
-        sandboxCanvasPicture(kind, path, targetPath, replacements, run),
-      classRows: (kind, path, targetPath, query) => sandboxClassRows(kind, path, targetPath, query, run),
-      referenceNotes: (kind, path, node, query) => sandboxReferenceNotes(kind, path, node, query, run),
-      generate: (kind, path, body, signal) => browserSandbox.generate(kind, path, traced(body), signal),
-      generateOptions: (kind, path, body, signal) => browserSandbox.generateOptions(kind, path, traced(body), signal),
-      generateObjects: (kind, path, body, signal) => browserSandbox.generateObjects(kind, path, traced(body), signal),
+        requestFlowCanvasPicture(kind, path, targetPath, replacements, run),
+      classRows: (kind, path, targetPath, query) => requestFlowClassRows(kind, path, targetPath, query, run),
+      referenceNotes: (kind, path, node, query) => requestFlowReferenceNotes(kind, path, node, query, run),
+      generate: (kind, path, body, signal) => browserAccess.generate(kind, path, traced(body), signal),
+      generateOptions: (kind, path, body, signal) => browserAccess.generateOptions(kind, path, traced(body), signal),
+      generateObjects: (kind, path, body, signal) => browserAccess.generateObjects(kind, path, traced(body), signal),
       generateImage: (kind, path, body, signal) => generateImage(kind, path, traced(body), signal, jobStarting),
       generateVideo: (kind, path, body, signal) => generateVideo(kind, path, traced(body), signal, jobStarting),
     },
@@ -281,15 +281,15 @@ export function editorReads(flowPath: () => string | undefined) {
   return {
     read: async (targetPath: string) => {
       const path = flowPath();
-      return path === undefined ? undefined : sandboxRead("flow", path, targetPath);
+      return path === undefined ? undefined : requestFlowRead("flow", path, targetPath);
     },
     classRows: async (targetPath: string, query: ClassQuery) => {
       const path = flowPath();
-      return path === undefined ? undefined : sandboxClassRows("flow", path, targetPath, query);
+      return path === undefined ? undefined : requestFlowClassRows("flow", path, targetPath, query);
     },
     referenceFields: async (node: string) => {
       const path = flowPath();
-      return path === undefined ? undefined : sandboxReferenceNotes("flow", path, node, { text: "" });
+      return path === undefined ? undefined : requestFlowReferenceNotes("flow", path, node, { text: "" });
     },
   };
 }

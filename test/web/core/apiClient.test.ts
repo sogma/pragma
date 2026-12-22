@@ -25,8 +25,8 @@ import {
   postSwitchSpace,
   postUploadFile,
   putFile,
+  requestFlowGenerate,
   SaveConflictError,
-  sandboxGenerate,
 } from "../../../web/core/apiClient.ts";
 import { documentLockOf, onDocumentLocks } from "../../../web/core/documentLocks.ts";
 import { onWritten } from "../../../web/core/written.ts";
@@ -569,7 +569,7 @@ describe("postChat", () => {
   });
 });
 
-describe("sandboxGenerate", () => {
+describe("requestFlowGenerate", () => {
   let fetchMock: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
@@ -581,14 +581,14 @@ describe("sandboxGenerate", () => {
     vi.unstubAllGlobals();
   });
 
-  it("posts the kind, the document path, and the request to /api/sandbox/generate", async () => {
+  it("posts the kind, the document path, and the request to /api/flow/generate", async () => {
     fetchMock.mockResolvedValue(new Response(JSON.stringify({ reply: "r", model: "m" })));
     const body = { instruction: "x", values: { a: "1" }, images: {}, model: "anthropic/c" };
-    await expect(sandboxGenerate("flow", "tools/rewrite.flow.html", body)).resolves.toEqual({
+    await expect(requestFlowGenerate("flow", "tools/rewrite.flow.html", body)).resolves.toEqual({
       reply: "r",
       model: "m",
     });
-    expect(fetchMock.mock.calls[0][0]).toBe("/api/sandbox/generate");
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/flow/generate");
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
       kind: "flow",
       path: "tools/rewrite.flow.html",
@@ -602,14 +602,14 @@ describe("sandboxGenerate", () => {
   it("throws the server's message on failure", async () => {
     fetchMock.mockResolvedValue(new Response(JSON.stringify({ message: "generation failed" }), { status: 500 }));
     const body = { instruction: "x", values: {}, images: {}, model: undefined };
-    await expect(sandboxGenerate("flow", "a.flow.html", body)).rejects.toThrow("generation failed");
+    await expect(requestFlowGenerate("flow", "a.flow.html", body)).rejects.toThrow("generation failed");
   });
 
   it("keeps a refused generation's setting on the error the call throws", async () => {
     const need = { kind: "defaultModel", output: "text" };
     fetchMock.mockResolvedValue(new Response(JSON.stringify({ message: "No model selected.", need }), { status: 500 }));
     const body = { instruction: "x", values: {}, images: {}, model: undefined };
-    const refused = await sandboxGenerate("flow", "a.flow.html", body).catch((error: unknown) => error);
+    const refused = await requestFlowGenerate("flow", "a.flow.html", body).catch((error: unknown) => error);
     expect(refused).toBeInstanceOf(ApiError);
     expect(setupNeedOf(refused)).toEqual(need);
   });
@@ -617,14 +617,14 @@ describe("sandboxGenerate", () => {
   it("falls back to a generic message when the error body isn't JSON", async () => {
     fetchMock.mockResolvedValue(new Response("plain text failure", { status: 500 }));
     const body = { instruction: "x", values: {}, images: {}, model: undefined };
-    await expect(sandboxGenerate("flow", "a.flow.html", body)).rejects.toThrow("plain text failure");
+    await expect(requestFlowGenerate("flow", "a.flow.html", body)).rejects.toThrow("plain text failure");
   });
 
   it("hands the run's signal to the request, so a Stop closes it", async () => {
     fetchMock.mockResolvedValue(new Response(JSON.stringify({ reply: "r", model: "m" })));
     const stop = new AbortController();
     const body = { instruction: "x", values: {}, images: {}, model: undefined };
-    await sandboxGenerate("flow", "a.flow.html", body, stop.signal);
+    await requestFlowGenerate("flow", "a.flow.html", body, stop.signal);
     expect(fetchMock.mock.calls[0][1].signal).toBe(stop.signal);
   });
 });

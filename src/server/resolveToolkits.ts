@@ -9,7 +9,7 @@ export interface ToolkitCandidate {
   // toolkit is here at all, for a human inspecting the space.
   classPath: string;
   // Space-relative, e.g. "tools/lyrics.flow.html" — what the client's
-  // /api/sandbox/* broker calls send back as `path`.
+  // /api/flow/* calls send back as `path`.
   path: string;
 }
 

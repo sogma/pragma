@@ -37,7 +37,7 @@ beforeEach(() => {
 });
 
 function post(route: string, fields: Record<string, unknown>) {
-  return app.request(`/api/sandbox/${route}`, {
+  return app.request(`/api/flow/${route}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ kind: "flow", path: flow, ...fields }),

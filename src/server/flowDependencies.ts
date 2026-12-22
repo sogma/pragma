@@ -15,15 +15,15 @@ import { parseTableFile } from "../protocol/tableLibrary.ts";
 import { flowCapabilityKey, noFileAt } from "../protocol/types.ts";
 import { canvasLayerReads, findCanvasInText } from "./canvasPicture.ts";
 import { contentFiles } from "./contentFiles.ts";
-import { grantedCapabilities } from "./grants.ts";
-import { inspectHeldWrite, PathAccessError, resolveHeldPath } from "./rootedFiles.ts";
 import {
   declaresCapability,
+  type FlowDocument,
+  FlowRequestError,
   readGrantedClass,
   requireLayer,
-  type SandboxDocument,
-  SandboxRequestError,
-} from "./sandbox.ts";
+} from "./flowAccess.ts";
+import { grantedCapabilities } from "./grants.ts";
+import { inspectHeldWrite, PathAccessError, resolveHeldPath } from "./rootedFiles.ts";
 import { readSpaceFile } from "./spaceFiles.ts";
 
 function denied({ capability, declared }: FlowDependency): string {
@@ -58,7 +58,7 @@ async function inspect(
   const shown = formatRootedPath(file.target);
   if (file.kind === "class") {
     const granted = await readGrantedClass(spaceRoot, shown);
-    if (!granted.file) throw new SandboxRequestError(400, `"${shown}" isn't a readable Class`);
+    if (!granted.file) throw new FlowRequestError(400, `"${shown}" isn't a readable Class`);
     return { kind: "class", file: granted.file };
   }
   const { filePath, rooted, rootDir } = write
@@ -69,36 +69,36 @@ async function inspect(
     case "newNote": {
       const folder = file.kind === "newNote" ? path.dirname(filePath) : filePath;
       if (!(await contentFiles.stat(folder).catch(() => undefined))?.isDirectory()) {
-        throw new SandboxRequestError(
+        throw new FlowRequestError(
           400,
           file.kind === "newNote" ? `No folder for "${shown}"` : `"${shown}" isn't a folder`,
         );
       }
       if (file.kind === "newNote" && (await contentFiles.stat(filePath).catch(() => undefined))?.isDirectory()) {
-        throw new SandboxRequestError(400, `"${shown}" is a folder`);
+        throw new FlowRequestError(400, `"${shown}" is a folder`);
       }
       break;
     }
     case "image":
     case "video":
-      if (!(await contentFiles.stat(filePath)).isFile()) throw new SandboxRequestError(404, noFileAt(shown));
+      if (!(await contentFiles.stat(filePath)).isFile()) throw new FlowRequestError(404, noFileAt(shown));
       break;
     case "note":
       if (write) {
-        if (!(await contentFiles.stat(filePath)).isFile()) throw new SandboxRequestError(404, noFileAt(shown));
+        if (!(await contentFiles.stat(filePath)).isFile()) throw new FlowRequestError(404, noFileAt(shown));
       } else await readSpaceFile(rootDir, rooted.path);
       break;
     case "table": {
       const table = parseTableFile(await readSpaceFile(rootDir, rooted.path));
-      if (isPrivateMetadata(table?.metadata)) throw new SandboxRequestError(404, noFileAt(shown));
-      if (!table) throw new SandboxRequestError(400, `"${shown}" isn't a readable Table`);
+      if (isPrivateMetadata(table?.metadata)) throw new FlowRequestError(404, noFileAt(shown));
+      if (!table) throw new FlowRequestError(400, `"${shown}" isn't a readable Table`);
       return { kind: "table", table };
     }
     case "canvas": {
       const text = await readSpaceFile(rootDir, rooted.path);
       const canvas = await findCanvasInText(spaceRoot, shown, text);
-      if (isPrivateMetadata(canvas?.canvas.metadata)) throw new SandboxRequestError(404, noFileAt(shown));
-      if (!canvas) throw new SandboxRequestError(400, `"${shown}" isn't a readable canvas`);
+      if (isPrivateMetadata(canvas?.canvas.metadata)) throw new FlowRequestError(404, noFileAt(shown));
+      if (!canvas) throw new FlowRequestError(400, `"${shown}" isn't a readable canvas`);
       return { kind: "canvas", canvas: canvas.canvas, layers: canvasLayerReads(spaceRoot, canvas) };
     }
   }
@@ -108,7 +108,7 @@ async function inspect(
  * check only. Executors still authorize and reopen files at the point of use. */
 export async function checkFlowDependencies(
   spaceRoot: string,
-  doc: SandboxDocument,
+  doc: FlowDocument,
   checks: readonly FlowDependency[],
   signal?: AbortSignal,
   graph = doc.graph,
@@ -155,7 +155,7 @@ export async function checkFlowDependencies(
       }
     } catch (error) {
       const message =
-        error instanceof SandboxRequestError || error instanceof PathAccessError ? error.message : noFileAt(shown);
+        error instanceof FlowRequestError || error instanceof PathAccessError ? error.message : noFileAt(shown);
       problems.push({ nodeId, message });
     }
   }
@@ -163,10 +163,10 @@ export async function checkFlowDependencies(
 }
 
 /** A browser names nodes only. The saved graph determines every file,
- * grant, column and layer the broker can inspect for them. */
+ * grant, column and layer this can inspect for them. */
 export async function checkSavedDependencies(
   spaceRoot: string,
-  doc: SandboxDocument,
+  doc: FlowDocument,
   nodeIds: string[],
   signal: AbortSignal,
   picked?: string[],

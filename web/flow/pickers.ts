@@ -43,7 +43,7 @@ import {
   videoMediaTypeForPath,
 } from "../../src/protocol/types.ts";
 import { TABLE_SHAPE_KEYS } from "../../src/protocol/writeTableNode.ts";
-import { ApiError, type SandboxReadResult, type SpaceTreeNode } from "../core/apiClient.ts";
+import { ApiError, type FlowReadResult, type SpaceTreeNode } from "../core/apiClient.ts";
 import {
   desktopFiles,
   isEntryDrop,
@@ -56,8 +56,8 @@ import { pathNames } from "../core/spaceTree.ts";
 import { countText, formatFrameRate } from "../lib/dom.ts";
 import type { ChipTarget } from "../lib/fileChip.ts";
 import { createPathLabel } from "../lib/pathLabel.ts";
-import type { RunAsk } from "../services/capabilityBroker.ts";
 import type { ContextMenuService, MenuItem } from "../services/menus.ts";
+import type { RunAsk } from "../services/permissions.ts";
 import type { LocalPicture } from "../services/stagePreview.ts";
 import { appendSelectOptions, createSelectControl, fillPickSelect } from "./controls.ts";
 import { flowPickPath, flowStoredPath, flowTreePath } from "./flowPaths.ts";
@@ -79,7 +79,7 @@ export interface PickerDeps {
   ensureCapabilities(capabilities: readonly FlowCapabilityDeclaration[]): Promise<RunAsk>;
   // Reads a space document for the mounted flow; undefined when none is.
   // Rejects with the server's ApiError, a 404 when nothing is at the path.
-  read(targetPath: string): Promise<SandboxReadResult | undefined>;
+  read(targetPath: string): Promise<FlowReadResult | undefined>;
   // loadImage's picked bytes plus the File's own name, keyed by node id —
   // ephemeral, shared with the executor.
   pickedImages: Map<string, { mediaType: string; data: string; name: string }>;
@@ -694,7 +694,7 @@ export function createPickers(deps: PickerDeps): Pickers {
   }
 
   // loadImage's card. Only a tree drag fills the path box and persists
-  // `config.imagePath`, read through the gated broker for the preview and
+  // `config.imagePath`, fetched through a granted read for the preview and
   // again at Run; an OS pick or drop stays ephemeral and clears any stored
   // path, or the card would preview the new image while Run read the old.
   //
@@ -795,7 +795,7 @@ export function createPickers(deps: PickerDeps): Pickers {
       reader.readAsDataURL(inline);
     }
 
-    // Reads a persisted or freshly dragged path through the gated broker the
+    // Reads a persisted or freshly dragged path through the granted read the
     // executor uses. The declaration comes from the shared flowNodes.ts
     // helper so the key requested here is the one the saved graph derives;
     // deriving it locally would let the two disagree, which reads as an
@@ -1325,7 +1325,7 @@ export function createPickers(deps: PickerDeps): Pickers {
   }
 
   // loadNote's config: the drag-only drop target, accepting only `.md` —
-  // narrower than /api/sandbox/read's "text" fallback, which would also
+  // narrower than /api/flow/read's "text" fallback, which would also
   // return an applet or flow file's source (see flowNodes.ts's loadNote
   // entry). A table or image drop is pointed at its dedicated node.
   function createLoadNotePicker(node: FlowNodeInstance): PathPicker {

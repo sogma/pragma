@@ -18,7 +18,7 @@ import type { FlowCapabilityDeclaration, FlowNodeInstance } from "../../src/prot
 const PNG_BASE64 =
   "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFElEQVR4nGP8z4AATAxEgFGFdFAIAB3+AR+WvKZ6AAAAAElFTkSuQmCC";
 
-const sandboxRead = vi.fn();
+const requestFlowRead = vi.fn();
 
 // Both environment-specific calls arrive through the context, so there is
 // no module to mock and no browser to stand up — the executors themselves are
@@ -26,8 +26,8 @@ const sandboxRead = vi.fn();
 function context(overrides: Partial<NodeExecutionContext> = {}): NodeExecutionContext {
   return {
     flowPath: "picture.flow.html",
-    sandbox: {
-      read: sandboxRead,
+    access: {
+      read: requestFlowRead,
       write: vi.fn(),
       addRow: vi.fn(),
       updateRow: vi.fn(),
@@ -57,8 +57,8 @@ function loadImageNode(imagePath: string): FlowNodeInstance {
 }
 
 beforeEach(() => {
-  sandboxRead.mockReset();
-  sandboxRead.mockResolvedValue({ kind: "image", mediaType: "image/png", data: PNG_BASE64 });
+  requestFlowRead.mockReset();
+  requestFlowRead.mockResolvedValue({ kind: "image", mediaType: "image/png", data: PNG_BASE64 });
 });
 
 // The grant a Run asks for has to be the one the saved graph declares, or
@@ -82,9 +82,9 @@ describe("the Load Image executor's capability", () => {
     });
   });
 
-  it("reads the stored path through the broker unchanged, and names the image from it", async () => {
+  it("reads the stored path through the access port unchanged, and names the image from it", async () => {
     const outputs = await NODE_EXECUTORS.loadImage(loadImageNode("lib:footage/stills/sunset.png"), {}, context());
-    expect(sandboxRead).toHaveBeenCalledWith("flow", "picture.flow.html", "lib:footage/stills/sunset.png");
+    expect(requestFlowRead).toHaveBeenCalledWith("flow", "picture.flow.html", "lib:footage/stills/sunset.png");
     expect(outputs.name).toEqual({ type: "text", value: "sunset" });
     expect(outputs.width).toEqual({ type: "number", value: 2 });
     expect(outputs.aspect_ratio).toEqual({ type: "text", value: "1:1" });
@@ -104,7 +104,7 @@ describe("the Load Image executor's capability", () => {
     await expect(NODE_EXECUTORS.loadImage(loadImageNode("lib:footage/x.png"), {}, denied)).rejects.toThrow(
       /Permission denied/,
     );
-    expect(sandboxRead).not.toHaveBeenCalled();
+    expect(requestFlowRead).not.toHaveBeenCalled();
   });
 });
 
@@ -118,7 +118,7 @@ describe("Load Image on a canvas", () => {
   ];
   const withLayers = (overrides: Partial<NodeExecutionContext> = {}) => {
     const base = context(overrides);
-    return { ...base, sandbox: { ...base.sandbox, canvasLayers: vi.fn(async () => layers) } };
+    return { ...base, access: { ...base.access, canvasLayers: vi.fn(async () => layers) } };
   };
 
   it("asks for each scope its layers sit in, once, naming the canvas, then reads the picture", async () => {
@@ -133,7 +133,7 @@ describe("Load Image on a canvas", () => {
       { type: "readLayers", path: "space:art", layerOf: "space:art/poster.canvas.html" },
       { type: "readLayers", path: "space:", layerOf: "space:art/poster.canvas.html" },
     ]);
-    expect(sandboxRead).toHaveBeenCalledWith("flow", "picture.flow.html", "art/poster.canvas.html");
+    expect(requestFlowRead).toHaveBeenCalledWith("flow", "picture.flow.html", "art/poster.canvas.html");
     expect(outputs.name).toEqual({ type: "text", value: "poster" });
   });
 
@@ -144,14 +144,14 @@ describe("Load Image on a canvas", () => {
     ).rejects.toThrow(
       'Permission denied to draw the layers "Sun", "Moon" of "art/poster.canvas.html" from "space:art"',
     );
-    expect(sandboxRead).not.toHaveBeenCalled();
+    expect(requestFlowRead).not.toHaveBeenCalled();
   });
 
   it("asks nothing of a host that can't list layers, leaving the read to refuse", async () => {
     const ensureCapability = vi.fn(async (_capability: FlowCapabilityDeclaration) => true);
     await NODE_EXECUTORS.loadImage(loadImageNode("art/poster.canvas.html"), {}, context({ ensureCapability }));
     expect(ensureCapability).toHaveBeenCalledTimes(1);
-    expect(sandboxRead).toHaveBeenCalled();
+    expect(requestFlowRead).toHaveBeenCalled();
   });
 
   it("refuses a library's canvas before anything is asked", async () => {
@@ -190,7 +190,7 @@ describe("Load Canvas", () => {
     const base = context(overrides);
     return {
       ...base,
-      sandbox: { ...base.sandbox, canvasLayers: vi.fn(async () => layers), canvasPicture: picture },
+      access: { ...base.access, canvasLayers: vi.fn(async () => layers), canvasPicture: picture },
     };
   };
   const image = { type: "image" as const, mediaType: "image/png", data: "R0lG" };
@@ -215,7 +215,7 @@ describe("Load Canvas", () => {
       { type: "readFile", path: "art/poster.canvas.html" },
       { type: "readLayers", path: "space:", layerOf: "space:art/poster.canvas.html" },
     ]);
-    expect(sandboxRead).not.toHaveBeenCalled();
+    expect(requestFlowRead).not.toHaveBeenCalled();
     expect([outputs.name, outputs.width, outputs.path]).toEqual([
       { type: "text", value: "poster" },
       { type: "number", value: 2 },
@@ -226,7 +226,7 @@ describe("Load Canvas", () => {
   it("still asks for a replaced image's LUT and stops if its scope is denied", async () => {
     const ensureCapability = vi.fn(async (capability: FlowCapabilityDeclaration) => capability.type !== "readLayers");
     const host = withHost({ ensureCapability });
-    host.sandbox.canvasLayers.mockResolvedValue([
+    host.access.canvasLayers.mockResolvedValue([
       layers[0],
       { name: "Sun", path: "space:looks/warm.cube", scope: "space:looks", id: SUN },
     ]);
@@ -244,7 +244,7 @@ describe("Load Canvas", () => {
   it("reads the saved picture with no pin wired and gives an empty object for a canvas without properties", async () => {
     const outputs = await NODE_EXECUTORS.loadCanvas(loadCanvasNode(), {}, withHost());
     expect(outputs.properties).toEqual({ type: "object", value: {} });
-    expect(sandboxRead).toHaveBeenCalledWith("flow", "picture.flow.html", "art/poster.canvas.html");
+    expect(requestFlowRead).toHaveBeenCalledWith("flow", "picture.flow.html", "art/poster.canvas.html");
     expect(picture).not.toHaveBeenCalled();
   });
 
@@ -259,7 +259,7 @@ describe("Load Canvas", () => {
       "Drag a canvas from the tree onto this node",
     );
     expect(picture).not.toHaveBeenCalled();
-    expect(sandboxRead).not.toHaveBeenCalled();
+    expect(requestFlowRead).not.toHaveBeenCalled();
   });
 });
 
@@ -283,11 +283,11 @@ describe("the Load Video node", () => {
     config,
   });
 
-  beforeEach(() => sandboxRead.mockResolvedValue(CLIP));
+  beforeEach(() => requestFlowRead.mockResolvedValue(CLIP));
 
   it("hands the clip on by reference, with its facts, from the root", async () => {
     const outputs = await NODE_EXECUTORS.loadVideo(videoNode({ videoPath: "shots/take.mp4" }), {}, context());
-    expect(sandboxRead).toHaveBeenCalledWith("flow", "picture.flow.html", "shots/take.mp4");
+    expect(requestFlowRead).toHaveBeenCalledWith("flow", "picture.flow.html", "shots/take.mp4");
     const { kind: _kind, ...facts } = CLIP;
     expect(outputs).toEqual({
       video: { type: "video", path: "/shots/take.mp4", ...facts },
@@ -329,7 +329,7 @@ describe("the Load Video node", () => {
   });
 
   it("leaves out each fact the clip's header doesn't give", async () => {
-    sandboxRead.mockResolvedValue({ ...CLIP, width: null, height: null, duration: null, frameRate: null });
+    requestFlowRead.mockResolvedValue({ ...CLIP, width: null, height: null, duration: null, frameRate: null });
     const outputs = await NODE_EXECUTORS.loadVideo(videoNode({ videoPath: "shots/take.mp4" }), {}, context());
     expect(Object.keys(outputs).sort()).toEqual(["name", "path", "video"]);
     expect(outputs.video).toMatchObject({ width: null, duration: null });
@@ -341,7 +341,7 @@ describe("the Load Video node", () => {
       NODE_EXECUTORS.loadVideo(videoNode({ videoPath: "art/still.png" }), {}, context({ ensureCapability })),
     ).rejects.toThrow('"art/still.png" is not a video clip');
     expect(ensureCapability).not.toHaveBeenCalled();
-    expect(sandboxRead).not.toHaveBeenCalled();
+    expect(requestFlowRead).not.toHaveBeenCalled();
   });
 
   it("refuses to read on a denied grant", async () => {
@@ -349,7 +349,7 @@ describe("the Load Video node", () => {
     await expect(NODE_EXECUTORS.loadVideo(videoNode({ videoPath: "shots/take.mp4" }), {}, denied)).rejects.toThrow(
       /Permission denied/,
     );
-    expect(sandboxRead).not.toHaveBeenCalled();
+    expect(requestFlowRead).not.toHaveBeenCalled();
   });
 
   it("fails with nothing picked, unless it's optional, when it gives nothing at all", async () => {
@@ -372,7 +372,7 @@ describe("Load Image and Load Folder Image refuse a vector image", () => {
       /is a vector image, not a raster image/,
     );
     expect(ensureCapability).not.toHaveBeenCalled();
-    expect(sandboxRead).not.toHaveBeenCalled();
+    expect(requestFlowRead).not.toHaveBeenCalled();
   });
 
   it("fails Load Folder Image's selected SVG the same way", async () => {
@@ -396,7 +396,7 @@ describe("the Load Note executor's outputs", () => {
   }
 
   async function outputsFor(content: string, notePath = "scenes/opening.md") {
-    sandboxRead.mockResolvedValue({ kind: "text", content });
+    requestFlowRead.mockResolvedValue({ kind: "text", content });
     return NODE_EXECUTORS.loadNote(loadNoteNode(notePath), {}, context());
   }
 
@@ -421,7 +421,7 @@ describe("the Load Note executor's outputs", () => {
   // `space:` is the root the path is written from, not part of the name.
   it("names a note or image at the space root by its file name alone", async () => {
     expect((await outputsFor("Just prose.", "space:ideas.md")).title).toEqual({ type: "text", value: "ideas" });
-    sandboxRead.mockResolvedValue({ kind: "image", mediaType: "image/png", data: PNG_BASE64 });
+    requestFlowRead.mockResolvedValue({ kind: "image", mediaType: "image/png", data: PNG_BASE64 });
     const image = await NODE_EXECUTORS.loadImage(
       { id: "loadImage-1", type: "loadImage", position: { x: 0, y: 0 }, config: { imagePath: "space:door.png" } },
       {},
@@ -516,7 +516,7 @@ describe("the Generate Options node", () => {
     const outputs = await NODE_EXECUTORS.generateOptions(
       optionsNode(),
       prompt,
-      context({ sandbox: { ...context().sandbox, generateOptions } }),
+      context({ access: { ...context().access, generateOptions } }),
     );
     expect(generateOptions).toHaveBeenCalledWith(
       "flow",
@@ -533,9 +533,9 @@ describe("the Generate Options node", () => {
       counts.push(body.numOptions);
       return { options: [], model: "m" };
     });
-    const sandbox = { ...context().sandbox, generateOptions };
+    const access = { ...context().access, generateOptions };
     for (const count of ["4", "99", "lots", "0"]) {
-      await NODE_EXECUTORS.generateOptions(optionsNode(count), prompt, context({ sandbox }));
+      await NODE_EXECUTORS.generateOptions(optionsNode(count), prompt, context({ access }));
     }
     expect(counts).toEqual([4, 20, 10, 10]);
   });
@@ -556,7 +556,7 @@ describe("the Generate Objects node", () => {
     const outputs = await NODE_EXECUTORS.generateObjects(
       objectsNode(),
       prompt,
-      context({ sandbox: { ...context().sandbox, generateObjects } }),
+      context({ access: { ...context().access, generateObjects } }),
     );
     expect(generateObjects).toHaveBeenCalledWith(
       "flow",
@@ -573,9 +573,9 @@ describe("the Generate Objects node", () => {
       counts.push(body.numObjects);
       return { objects: [], model: "m" };
     });
-    const sandbox = { ...context().sandbox, generateObjects };
+    const access = { ...context().access, generateObjects };
     for (const count of [undefined, "", "4", "500", "lots", "0"]) {
-      await NODE_EXECUTORS.generateObjects(objectsNode(count), prompt, context({ sandbox }));
+      await NODE_EXECUTORS.generateObjects(objectsNode(count), prompt, context({ access }));
     }
     expect(counts).toEqual([undefined, undefined, 4, 100, undefined, undefined]);
   });
@@ -587,7 +587,7 @@ describe("the Generate Objects node", () => {
       NODE_EXECUTORS.generateObjects(
         objectsNode(),
         prompt,
-        context({ ensureCapability, sandbox: { ...context().sandbox, generateObjects } }),
+        context({ ensureCapability, access: { ...context().access, generateObjects } }),
       ),
     ).rejects.toThrow("Permission denied to run an AI generation");
     expect(ensureCapability).toHaveBeenCalledWith({ type: "generateText" });
@@ -732,7 +732,7 @@ describe("Load Row's pick", () => {
     );
 
   beforeEach(() => {
-    sandboxRead.mockResolvedValue({
+    requestFlowRead.mockResolvedValue({
       kind: "table",
       columns: [
         { id: "scene", label: "Scene", type: "text" },
@@ -779,7 +779,7 @@ describe("Load Random Row's pick", () => {
     (await pick(overrides, weightColumn)).selected;
 
   beforeEach(() => {
-    sandboxRead.mockResolvedValue({
+    requestFlowRead.mockResolvedValue({
       kind: "table",
       columns: [
         { id: "scene", label: "Scene", type: "text" },
@@ -805,7 +805,7 @@ describe("Load Random Row's pick", () => {
   });
 
   it("keeps a picked row's table index when weighting skips earlier rows", async () => {
-    sandboxRead.mockResolvedValue({
+    requestFlowRead.mockResolvedValue({
       kind: "table",
       columns: [
         { id: "scene", label: "Scene", type: "text" },
@@ -855,7 +855,7 @@ describe("Load Table and Chart", () => {
     NODE_EXECUTORS.chart(node("chart", config), rows(value), context());
 
   it("loads every row keyed by column id, as Load Row keys its one row", async () => {
-    sandboxRead.mockResolvedValue({
+    requestFlowRead.mockResolvedValue({
       kind: "table",
       columns: [
         { id: "scene", label: "Scene", type: "text" },
@@ -878,7 +878,7 @@ describe("Load Table and Chart", () => {
         { scene: "Two", takes: "" },
       ],
     });
-    expect(sandboxRead).toHaveBeenCalledWith("flow", "picture.flow.html", "takes.table.html");
+    expect(requestFlowRead).toHaveBeenCalledWith("flow", "picture.flow.html", "takes.table.html");
     const handed = outputs.rows.type === "object" ? (outputs.rows.value as object[]) : [];
     expect(handed.map(rowPlace)).toEqual([
       { table: "space:takes.table.html", index: 0, id: "r1" },
@@ -889,7 +889,7 @@ describe("Load Table and Chart", () => {
   it("keeps only unique row ids without scanning the table for every row", async () => {
     let reads = 0;
     const ids = ["copy", undefined, ...Array.from({ length: 64 }, (_, index) => `r${index}`), "copy"];
-    sandboxRead.mockResolvedValue({
+    requestFlowRead.mockResolvedValue({
       kind: "table",
       columns: [{ id: "scene", label: "Scene", type: "text" }],
       rows: ids.map((id, index) => ({
@@ -915,7 +915,7 @@ describe("Load Table and Chart", () => {
   // A Table names a file from its own folder; a node hands it on from the
   // root, so it names the same file wherever it is wired.
   it("hands on a media or path value from the root, and one that names nothing as written", async () => {
-    sandboxRead.mockResolvedValue({
+    requestFlowRead.mockResolvedValue({
       kind: "table",
       columns: [
         { id: "still", label: "Still", type: "media" },
@@ -942,7 +942,7 @@ describe("Load Table and Chart", () => {
   });
 
   it("hands a picked row's path on from the root", async () => {
-    sandboxRead.mockResolvedValue({
+    requestFlowRead.mockResolvedValue({
       kind: "table",
       columns: [{ id: "ref", label: "Ref", type: "path" }],
       rows: [{ values: { ref: "a.md" } }],
@@ -962,7 +962,7 @@ describe("Load Table and Chart", () => {
   it("loads no rows, rather than failing, before a table is chosen", async () => {
     const outputs = await NODE_EXECUTORS.loadTableRows(node("loadTableRows", {}), {}, context());
     expect(outputs.rows).toEqual({ type: "object", value: [] });
-    expect(sandboxRead).not.toHaveBeenCalled();
+    expect(requestFlowRead).not.toHaveBeenCalled();
   });
 
   describe("loadClass", () => {
@@ -992,7 +992,7 @@ describe("Load Table and Chart", () => {
           limit: "1",
         }),
         { filter_2: { type: "number", value: 160 }, filter_3: { type: "text", value: "calm, cold ," } },
-        context({ ensureCapability, sandbox: { ...base.sandbox, classRows } }),
+        context({ ensureCapability, access: { ...base.access, classRows } }),
       );
       expect(ensureCapability).toHaveBeenCalledWith({ type: "readClass", path: "tools/world-elements.class.html" });
       expect(classRows).toHaveBeenCalledWith("flow", "picture.flow.html", "tools/world-elements.class.html", {
@@ -1025,12 +1025,12 @@ describe("Load Table and Chart", () => {
         await NODE_EXECUTORS.loadClass(
           loadClass({ classPath: "c.class.html" }),
           {},
-          context({ sandbox: { ...base.sandbox, classRows } }),
+          context({ access: { ...base.access, classRows } }),
         ),
       ).toEqual(empty);
       classRows.mockClear();
       expect(
-        await NODE_EXECUTORS.loadClass(loadClass({}), {}, context({ sandbox: { ...base.sandbox, classRows } })),
+        await NODE_EXECUTORS.loadClass(loadClass({}), {}, context({ access: { ...base.access, classRows } })),
       ).toEqual(empty);
       expect(classRows).not.toHaveBeenCalled();
     });
@@ -1043,7 +1043,7 @@ describe("Load Table and Chart", () => {
         NODE_EXECUTORS.loadClass(
           loadClass({ classPath: "stored.class.html" }),
           { path: { type: "text", value: "/tools/wired.class.html" } },
-          context({ ensureCapability, sandbox: { ...base.sandbox, classRows } }),
+          context({ ensureCapability, access: { ...base.access, classRows } }),
         ),
       ).rejects.toThrow('Permission denied to read "space:tools/wired.class.html"');
       expect(ensureCapability).toHaveBeenCalledWith({
@@ -1076,7 +1076,7 @@ describe("Load Table and Chart", () => {
       const outputs = await NODE_EXECUTORS.matchDocuments(
         matchDocuments({ folderPath: "story/world", text: "LINA at Vostok Station, {{$date}}" }),
         {},
-        context({ ensureCapability, sandbox: { ...base.sandbox, matchDocuments: found } }),
+        context({ ensureCapability, access: { ...base.access, matchDocuments: found } }),
       );
       expect(ensureCapability).toHaveBeenCalledWith({ type: "readDocuments", path: "story/world" });
       expect(found).toHaveBeenCalledWith(
@@ -1110,7 +1110,7 @@ describe("Load Table and Chart", () => {
         NODE_EXECUTORS.matchDocuments(
           matchDocuments({ folderPath: "stored" }),
           { folder: { type: "text", value: "/story/world/" }, text: { type: "text", value: "Lina" } },
-          context({ ensureCapability, sandbox: { ...base.sandbox, matchDocuments: found } }),
+          context({ ensureCapability, access: { ...base.access, matchDocuments: found } }),
         ),
       ).rejects.toThrow('Permission denied to read the documents under "space:story/world"');
       expect(ensureCapability).toHaveBeenCalledWith({
@@ -1148,7 +1148,7 @@ describe("Load Table and Chart", () => {
         }),
       );
       const ensureCapabilities = vi.fn(async () => allow);
-      const ctx = context({ sandbox: { ...context().sandbox, referenceNotes }, ensureCapabilities });
+      const ctx = context({ access: { ...context().access, referenceNotes }, ensureCapabilities });
       return { ctx, referenceNotes, ensureCapabilities };
     }
 
@@ -1197,7 +1197,7 @@ describe("Load Table and Chart", () => {
         type: "prompt",
         text: "2026-11-09 · {{at}} · Lina {{notes}}\n@image_1 = Lina — Face\n\n@image_2 = Lina — Outfit",
       });
-      expect(sandboxRead).toHaveBeenCalledTimes(2);
+      expect(requestFlowRead).toHaveBeenCalledTimes(2);
     });
 
     it("includes filenames on request without changing the captions or attached pictures", async () => {
@@ -1229,7 +1229,7 @@ describe("Load Table and Chart", () => {
 
     it("numbers entries per media type while keeping the note's order in the ledger", async () => {
       const { ctx } = setup("![Voice](a.mp3) ![Turn](b.mp4) ![Song](c.wav) ![Face](d.png)");
-      sandboxRead
+      requestFlowRead
         .mockResolvedValueOnce({ kind: "audio", mediaType: "audio/mpeg", digest: "a".repeat(64) })
         .mockResolvedValueOnce({ kind: "video", mediaType: "video/mp4", digest: "b".repeat(64) })
         .mockResolvedValueOnce({ kind: "audio", mediaType: "audio/wav", digest: "c".repeat(64) });
@@ -1469,7 +1469,7 @@ describe("Load Table and Chart", () => {
         ].join("\n"),
         images: [{ path: "/world/boots.png" }, { path: "/world/coat.png" }, { path: "/world/face.png" }],
       });
-      expect(sandboxRead).toHaveBeenCalledTimes(3);
+      expect(requestFlowRead).toHaveBeenCalledTimes(3);
     });
 
     it("attaches the paths alone without a folder or Class, and runs when there are none", async () => {
@@ -1501,7 +1501,7 @@ describe("Load Table and Chart", () => {
         await expect(NODE_EXECUTORS.resolveReferences(node(), {}, clips.ctx)).rejects.toThrow("at most 10");
         expect(clips.ensureCapabilities).not.toHaveBeenCalled();
       }
-      expect(sandboxRead).not.toHaveBeenCalled();
+      expect(requestFlowRead).not.toHaveBeenCalled();
     });
   });
 
@@ -1813,7 +1813,7 @@ describe("a Load node's path", () => {
   const inFilm = () => context({ flowPath: "film/picture.flow.html" });
 
   it("names a stored note from the root, a wired one as it resolved, and none as blank", async () => {
-    sandboxRead.mockResolvedValue({ kind: "text", content: "# A" });
+    requestFlowRead.mockResolvedValue({ kind: "text", content: "# A" });
     const stored = loader("loadNote", { notePath: "scenes/a.md" });
     expect((await NODE_EXECUTORS.loadNote(stored, {}, inFilm())).path).toEqual(text("/film/scenes/a.md"));
     const wired = { path: text("../notes/b.md") };
@@ -1822,10 +1822,10 @@ describe("a Load node's path", () => {
   });
 
   it("names a folder loader's pick, not its folder", async () => {
-    sandboxRead.mockResolvedValue({ kind: "text", content: "# A" });
+    requestFlowRead.mockResolvedValue({ kind: "text", content: "# A" });
     const note = loader("loadFolderNote", { folderPath: "scenes/", notePath: "scenes/a.md" });
     expect((await NODE_EXECUTORS.loadFolderNote(note, {}, inFilm())).path).toEqual(text("/film/scenes/a.md"));
-    sandboxRead.mockResolvedValue({ kind: "image", mediaType: "image/png", data: PNG_BASE64 });
+    requestFlowRead.mockResolvedValue({ kind: "image", mediaType: "image/png", data: PNG_BASE64 });
     const image = loader("loadFolderImage", { folderPath: "art/", imagePath: "art/a.png" });
     expect((await NODE_EXECUTORS.loadFolderImage(image, {}, inFilm())).path).toEqual(text("/film/art/a.png"));
   });
@@ -1838,7 +1838,7 @@ describe("a Load node's path", () => {
   });
 
   it("names the Table its rows came from, and none before one is chosen", async () => {
-    sandboxRead.mockResolvedValue({
+    requestFlowRead.mockResolvedValue({
       kind: "table",
       columns: [{ id: "c1", label: "Scene", type: "text" }],
       rows: [{ id: "r1", values: { c1: "One" } }],
@@ -1863,8 +1863,8 @@ describe("Write Note", () => {
   it("writes its text over the note, behind writeDocument on that note, and passes the note on", async () => {
     const write = vi.fn(async () => undefined);
     const ensureCapability = vi.fn(async () => true);
-    const sandbox = {
-      read: sandboxRead,
+    const access = {
+      read: requestFlowRead,
       write,
       addRow: vi.fn(),
       updateRow: vi.fn(),
@@ -1881,7 +1881,7 @@ describe("Write Note", () => {
     const outputs = await NODE_EXECUTORS.writeNote(
       writeNode({ notePath: "notes/log.md" }),
       text,
-      context({ sandbox, ensureCapability }),
+      context({ access, ensureCapability }),
     );
     expect(outputs).toEqual({ path: { type: "text", value: "/notes/log.md" } });
     expect(ensureCapability).toHaveBeenCalledWith({ type: "writeDocument", path: "notes/log.md" });
@@ -1890,8 +1890,8 @@ describe("Write Note", () => {
 
   it("writes nothing on a denied grant", async () => {
     const write = vi.fn(async () => undefined);
-    const sandbox = {
-      read: sandboxRead,
+    const access = {
+      read: requestFlowRead,
       write,
       addRow: vi.fn(),
       updateRow: vi.fn(),
@@ -1905,7 +1905,7 @@ describe("Write Note", () => {
       matchDocuments: vi.fn(),
       generateVideo: vi.fn(),
     };
-    const denied = context({ sandbox, ensureCapability: vi.fn(async () => false) });
+    const denied = context({ access, ensureCapability: vi.fn(async () => false) });
     await expect(NODE_EXECUTORS.writeNote(writeNode({ notePath: "notes/log.md" }), text, denied)).rejects.toThrow(
       'Permission denied to write "notes/log.md"',
     );
@@ -1933,7 +1933,7 @@ describe("Write Folder Note", () => {
     config,
   });
   const writing = (write = vi.fn(async () => undefined)) => ({
-    read: sandboxRead,
+    read: requestFlowRead,
     write,
     addRow: vi.fn(),
     updateRow: vi.fn(),
@@ -1955,7 +1955,7 @@ describe("Write Folder Note", () => {
     const outputs = await NODE_EXECUTORS.writeFolderNote(
       folderNode({ folderPath: "shots/", name: "Tent" }),
       { text: say("# Shots\n") },
-      context({ sandbox: writing(write), ensureCapability }),
+      context({ access: writing(write), ensureCapability }),
     );
     expect(ensureCapability).toHaveBeenCalledWith({ type: "writeDocument", path: "shots/" });
     expect(write).toHaveBeenCalledWith("flow", "picture.flow.html", "space:shots/Tent.md", "# Shots\n");
@@ -1968,7 +1968,7 @@ describe("Write Folder Note", () => {
     await NODE_EXECUTORS.writeFolderNote(
       folderNode({ name: "Unused" }),
       { path: say("/film/shots/"), name: say("Tent"), text: say("x") },
-      context({ sandbox: writing(write), ensureCapability }),
+      context({ access: writing(write), ensureCapability }),
     );
     expect(ensureCapability).toHaveBeenCalledWith({ type: "writeDocument", path: "space:film/shots", wired: true });
     expect(write).toHaveBeenCalledWith("flow", "picture.flow.html", "space:film/shots/Tent.md", "x");
@@ -1984,7 +1984,7 @@ describe("Write Folder Note", () => {
       await NODE_EXECUTORS.writeFolderNote(
         folderNode({ folderPath: "shots/" }),
         { name: say(name), text: say("x") },
-        context({ sandbox: writing(write) }),
+        context({ access: writing(write) }),
       );
       expect(write, name).toHaveBeenLastCalledWith("flow", "picture.flow.html", written, "x");
     }
@@ -1996,7 +1996,7 @@ describe("Write Folder Note", () => {
       NODE_EXECUTORS.writeFolderNote(
         folderNode(config),
         inputs,
-        context({ sandbox: writing(write), ensureCapability: vi.fn(async () => allowed) }),
+        context({ access: writing(write), ensureCapability: vi.fn(async () => allowed) }),
       );
     await expect(run({ name: "Tent" }, { text: say("x") })).rejects.toThrow(
       "Drag the folder to write into onto this node",
@@ -2033,7 +2033,7 @@ describe("Write Table", () => {
   const say = (value: string) => ({ type: "text" as const, value });
   const rows = (value: unknown) => ({ type: "object" as const, value });
   const writing = (writeTable = vi.fn(async (_k, _p, target: string) => ({ path: target.replace("space:", "") }))) => ({
-    ...context().sandbox,
+    ...context().access,
     writeTable,
   });
 
@@ -2049,7 +2049,7 @@ describe("Write Table", () => {
           { name: "111B", extra: null },
         ]),
       },
-      context({ sandbox: writing(writeTable), ensureCapability, wrote }),
+      context({ access: writing(writeTable), ensureCapability, wrote }),
     );
     expect(ensureCapability).toHaveBeenCalledWith({ type: "writeDocument", path: "shots/" });
     expect(writeTable).toHaveBeenCalledWith(
@@ -2069,7 +2069,7 @@ describe("Write Table", () => {
     await NODE_EXECUTORS.writeTable(
       tableNode({ name: "Unused" }),
       { path: say("/film/shots/"), name: say("Act 1/Tent.table.html"), rows: rows([]) },
-      context({ sandbox: writing(writeTable), ensureCapability }),
+      context({ access: writing(writeTable), ensureCapability }),
     );
     expect(ensureCapability).toHaveBeenCalledWith({ type: "writeDocument", path: "space:film/shots", wired: true });
     expect(writeTable.mock.calls[0][2]).toBe("space:film/shots/Act 1-Tent.table.html");
@@ -2081,7 +2081,7 @@ describe("Write Table", () => {
       NODE_EXECUTORS.writeTable(
         tableNode(config),
         inputs,
-        context({ sandbox: writing(writeTable), ensureCapability: vi.fn(async () => allowed) }),
+        context({ access: writing(writeTable), ensureCapability: vi.fn(async () => allowed) }),
       );
     const some = { rows: rows([{ name: "111A" }]) };
     await expect(run({ name: "Tent" }, some)).rejects.toThrow("Drag the folder to write into onto this node");
@@ -2115,8 +2115,8 @@ describe("Add to Note", () => {
     config: { notePath: "notes/log.md", ...config },
   });
   const text = { text: { type: "text" as const, value: "- shipped" } };
-  const sandboxWith = (addToNote: NodeExecutionContext["sandbox"]["addToNote"]) => ({
-    ...context().sandbox,
+  const accessWith = (addToNote: NodeExecutionContext["access"]["addToNote"]) => ({
+    ...context().access,
     addToNote,
   });
 
@@ -2126,7 +2126,7 @@ describe("Add to Note", () => {
     const outputs = await NODE_EXECUTORS.addToNote(
       addNode({ affixMode: "prepend" }),
       text,
-      context({ sandbox: sandboxWith(addToNote), ensureCapability }),
+      context({ access: accessWith(addToNote), ensureCapability }),
     );
     expect(outputs).toEqual({ path: { type: "text", value: "/notes/log.md" } });
     expect(ensureCapability).toHaveBeenCalledWith({ type: "writeDocument", path: "notes/log.md" });
@@ -2134,15 +2134,15 @@ describe("Add to Note", () => {
   });
 
   it("appends when its affixMode is blank or unknown", async () => {
-    const addToNote = vi.fn(async (..._args: Parameters<NodeExecutionContext["sandbox"]["addToNote"]>) => undefined);
-    await NODE_EXECUTORS.addToNote(addNode({}), text, context({ sandbox: sandboxWith(addToNote) }));
-    await NODE_EXECUTORS.addToNote(addNode({ affixMode: "after" }), text, context({ sandbox: sandboxWith(addToNote) }));
+    const addToNote = vi.fn(async (..._args: Parameters<NodeExecutionContext["access"]["addToNote"]>) => undefined);
+    await NODE_EXECUTORS.addToNote(addNode({}), text, context({ access: accessWith(addToNote) }));
+    await NODE_EXECUTORS.addToNote(addNode({ affixMode: "after" }), text, context({ access: accessWith(addToNote) }));
     expect(addToNote.mock.calls.map((call) => call[4])).toEqual(["append", "append"]);
   });
 
   it("adds nothing on a denied grant", async () => {
     const addToNote = vi.fn(async () => undefined);
-    const denied = context({ sandbox: sandboxWith(addToNote), ensureCapability: vi.fn(async () => false) });
+    const denied = context({ access: accessWith(addToNote), ensureCapability: vi.fn(async () => false) });
     await expect(NODE_EXECUTORS.addToNote(addNode({}), text, denied)).rejects.toThrow(
       'Permission denied to write "notes/log.md"',
     );
@@ -2203,7 +2203,7 @@ describe("Make Object", () => {
     const outputs = await NODE_EXECUTORS.makeObject(
       objectNode({ values: { prompt: "Shot on {{$date:%Y}}", keep: "false" } }),
       {},
-      context({ sandbox: { ...context().sandbox, read } }),
+      context({ access: { ...context().access, read } }),
     );
     expect(outputs.object).toEqual({ type: "object", value: { prompt: "Shot on 2026", keep: false } });
     expect(read).not.toHaveBeenCalled();
@@ -2223,8 +2223,8 @@ describe("Add Row", () => {
     position: { x: 0, y: 0 },
     config: { tablePath: "renders/log.table.html", ...config },
   });
-  const sandboxWith = (addRow: NodeExecutionContext["sandbox"]["addRow"]) => ({
-    read: sandboxRead,
+  const accessWith = (addRow: NodeExecutionContext["access"]["addRow"]) => ({
+    read: requestFlowRead,
     write: vi.fn(),
     addRow,
     updateRow: vi.fn(),
@@ -2258,7 +2258,7 @@ describe("Add Row", () => {
         prompt: { type: "text", value: "from the pin" },
         keep: { type: "boolean", value: true },
       },
-      context({ sandbox: sandboxWith(addRow) }),
+      context({ access: accessWith(addRow) }),
     );
     expect(addRow).toHaveBeenCalledWith("flow", "picture.flow.html", "renders/log.table.html", {
       prompt: "from the pin",
@@ -2275,7 +2275,7 @@ describe("Add Row", () => {
     const outputs = await NODE_EXECUTORS.addRow(
       rowNode({}),
       { row: row({ prompt: "a red door", image: "renders/red-door-1a2b3c.png", keep: true, width: 1024, gone: null }) },
-      context({ sandbox: sandboxWith(addRow), ensureCapability, wrote }),
+      context({ access: accessWith(addRow), ensureCapability, wrote }),
     );
     expect(outputs).toEqual({ path: { type: "text", value: "/renders/log.table.html" } });
     expect(ensureCapability).toHaveBeenCalledWith({ type: "writeDocument", path: "renders/log.table.html" });
@@ -2296,7 +2296,7 @@ describe("Add Row", () => {
     const outputs = await NODE_EXECUTORS.addRow(
       rowNode({ tablePath: "log.table.html" }),
       {},
-      context({ sandbox: sandboxWith(addRow), wrote, flowPath: "projects/shoot/picture.flow.html" }),
+      context({ access: accessWith(addRow), wrote, flowPath: "projects/shoot/picture.flow.html" }),
     );
     expect(outputs).toEqual({ path: { type: "text", value: "/projects/shoot/log.table.html" } });
     expect(addRow).toHaveBeenCalledWith("flow", "projects/shoot/picture.flow.html", "log.table.html", {});
@@ -2305,11 +2305,11 @@ describe("Add Row", () => {
 
   it("adds nothing on a denied grant, or for a row no Table can hold", async () => {
     const addRow = vi.fn();
-    const denied = context({ sandbox: sandboxWith(addRow), ensureCapability: vi.fn(async () => false) });
+    const denied = context({ access: accessWith(addRow), ensureCapability: vi.fn(async () => false) });
     await expect(NODE_EXECUTORS.addRow(rowNode({}), {}, denied)).rejects.toThrow(
       'Permission denied to write "renders/log.table.html"',
     );
-    const granted = context({ sandbox: sandboxWith(addRow) });
+    const granted = context({ access: accessWith(addRow) });
     await expect(NODE_EXECUTORS.addRow(rowNode({}), { row: row({ tags: ["a"] }) }, granted)).rejects.toThrow(
       'Field "tags" is a list, not a single value',
     );
@@ -2333,8 +2333,8 @@ describe("Update Row", () => {
     position: { x: 0, y: 0 },
     config: { tablePath: "renders/log.table.html", ...config },
   });
-  const sandboxWith = (updateRow: NodeExecutionContext["sandbox"]["updateRow"]) => ({
-    read: sandboxRead,
+  const accessWith = (updateRow: NodeExecutionContext["access"]["updateRow"]) => ({
+    read: requestFlowRead,
     write: vi.fn(),
     addRow: vi.fn(),
     updateRow,
@@ -2369,7 +2369,7 @@ describe("Update Row", () => {
         values: object({ keep: true, status: "Draft" }),
         frame: { type: "text", value: "renders/12a.png" },
       },
-      context({ sandbox: sandboxWith(updateRow), wrote }),
+      context({ access: accessWith(updateRow), wrote }),
     );
     expect(updateRow).toHaveBeenCalledWith("flow", "picture.flow.html", "renders/log.table.html", {
       match: { shot: "12A", take: "3", approved: "false" },
@@ -2382,14 +2382,14 @@ describe("Update Row", () => {
   // However the Flow names the Table, the place and id are sent only for a
   // row read from the one it writes.
   it("sends the place and id of a row read from the Table it writes, and none for another's", async () => {
-    const updateRow = vi.fn<NodeExecutionContext["sandbox"]["updateRow"]>(async () => ({
+    const updateRow = vi.fn<NodeExecutionContext["access"]["updateRow"]>(async () => ({
       path: "renders/log.table.html",
     }));
     const ours = { shot: "12A" };
     placeRow(ours, "space:renders/log.table.html", 4, "r_0000002a");
     const theirs = { shot: "12A" };
     placeRow(theirs, "space:renders/other.table.html", 4);
-    const run = context({ sandbox: sandboxWith(updateRow) });
+    const run = context({ access: accessWith(updateRow) });
     const set = updateNode({ columns, values: { status: "Framed" } });
     await NODE_EXECUTORS.updateRow(set, { row: object(ours) }, run);
     await NODE_EXECUTORS.updateRow(set, { row: object(theirs) }, run);
@@ -2402,11 +2402,11 @@ describe("Update Row", () => {
   });
 
   it("asks for unchanged rows only when the node says so", async () => {
-    const updateRow = vi.fn<NodeExecutionContext["sandbox"]["updateRow"]>(async () => ({
+    const updateRow = vi.fn<NodeExecutionContext["access"]["updateRow"]>(async () => ({
       path: "renders/log.table.html",
     }));
     const set = updateNode({ columns, values: { status: "Framed" }, onlyUnchanged: "true" });
-    await NODE_EXECUTORS.updateRow(set, { row: object({ shot: "12A" }) }, context({ sandbox: sandboxWith(updateRow) }));
+    await NODE_EXECUTORS.updateRow(set, { row: object({ shot: "12A" }) }, context({ access: accessWith(updateRow) }));
     expect(updateRow.mock.calls[0][3]).toEqual({
       match: { shot: "12A" },
       values: { status: "Framed" },
@@ -2416,7 +2416,7 @@ describe("Update Row", () => {
 
   it("changes nothing with no row to change, nothing to set, or a denied grant", async () => {
     const updateRow = vi.fn();
-    const granted = context({ sandbox: sandboxWith(updateRow) });
+    const granted = context({ access: accessWith(updateRow) });
     const row = { row: object({ shot: "12A" }) };
     await expect(NODE_EXECUTORS.updateRow(updateNode({ columns }), {}, granted)).rejects.toThrow(
       "No row to change: wire one into its row input",
@@ -2427,7 +2427,7 @@ describe("Update Row", () => {
     await expect(NODE_EXECUTORS.updateRow(updateNode({ columns, values: { note: "" } }), row, granted)).rejects.toThrow(
       "Nothing to set: give a column a value, wired or typed",
     );
-    const denied = context({ sandbox: sandboxWith(updateRow), ensureCapability: vi.fn(async () => false) });
+    const denied = context({ access: accessWith(updateRow), ensureCapability: vi.fn(async () => false) });
     await expect(NODE_EXECUTORS.updateRow(updateNode({ columns, values: { note: "x" } }), row, denied)).rejects.toThrow(
       'Permission denied to write "renders/log.table.html"',
     );
@@ -2476,8 +2476,8 @@ describe("the Generate Image node", () => {
         prefix: { type: "text", value: " shot-12 " },
       },
       context({
-        sandbox: {
-          read: sandboxRead,
+        access: {
+          read: requestFlowRead,
           write: vi.fn(),
           addRow: vi.fn(),
           updateRow: vi.fn(),
@@ -2557,7 +2557,7 @@ describe("the Generate Image node", () => {
     await NODE_EXECUTORS.generateImage(
       imageNode({ prefix: "shot_{{$date:%y%m%d}}" }),
       prompt,
-      context({ sandbox: { ...context().sandbox, generateImage } }),
+      context({ access: { ...context().access, generateImage } }),
     );
     expect(generateImage).toHaveBeenCalledWith(
       "flow",
@@ -2571,9 +2571,9 @@ describe("the Generate Image node", () => {
   // number: the host finds the newest for the inputs it is sent.
   it("asks for a new take on a Run and on its own Generate, and for its newest when a Generate holds it", async () => {
     const generateImage = vi.fn(async (..._args: unknown[]) => answer);
-    const sandbox = { ...context().sandbox, generateImage };
+    const access = { ...context().access, generateImage };
     const asked = async (regenerating?: string) => {
-      await NODE_EXECUTORS.generateImage(imageNode(), prompt, context({ sandbox, regenerating }));
+      await NODE_EXECUTORS.generateImage(imageNode(), prompt, context({ access, regenerating }));
       return generateImage.mock.lastCall?.[2];
     };
     expect(await asked()).toMatchObject({ take: "new" });
@@ -2588,8 +2588,8 @@ describe("the Generate Image node", () => {
       imageNode(),
       prompt,
       context({
-        sandbox: {
-          read: sandboxRead,
+        access: {
+          read: requestFlowRead,
           write: vi.fn(),
           addRow: vi.fn(),
           updateRow: vi.fn(),
@@ -2621,8 +2621,8 @@ describe("the Generate Image node", () => {
         image_14: outfit,
       },
       context({
-        sandbox: {
-          read: sandboxRead,
+        access: {
+          read: requestFlowRead,
           write: vi.fn(),
           addRow: vi.fn(),
           updateRow: vi.fn(),
@@ -2675,8 +2675,8 @@ describe("the Generate Image node", () => {
       imageNode(),
       { prompt: { type: "prompt", text: "@image_1 climbs @image_2", images: [keeper, tower] } },
       context({
-        sandbox: {
-          read: sandboxRead,
+        access: {
+          read: requestFlowRead,
           write: vi.fn(),
           addRow: vi.fn(),
           updateRow: vi.fn(),
@@ -2714,7 +2714,7 @@ describe("the Generate Image node", () => {
     await NODE_EXECUTORS.generateImage(
       imageNode(),
       { prompt: { type: "prompt", text: "@image_1 by @image_3", images: [keeper] }, image_2: picture },
-      context({ sandbox: { ...context().sandbox, read: sandboxRead, generateImage } }),
+      context({ access: { ...context().access, read: requestFlowRead, generateImage } }),
     );
     expect(generateImage).toHaveBeenCalledWith(
       "flow",
@@ -2756,8 +2756,8 @@ describe("the Generate Image node", () => {
       imageNode(),
       { ...prompt, aspect_ratio: { type: "text", value: "1.85:1" } },
       context({
-        sandbox: {
-          read: sandboxRead,
+        access: {
+          read: requestFlowRead,
           write: vi.fn(),
           addRow: vi.fn(),
           updateRow: vi.fn(),
@@ -2839,8 +2839,8 @@ describe("the Prompt node's images", () => {
   it("hands its text and images on by prompt, each read under its own grant", async () => {
     const read = reading();
     const ensureCapability = vi.fn(async () => true);
-    const sandbox = { ...context().sandbox, read };
-    const outputs = await NODE_EXECUTORS.prompt(held, {}, context({ sandbox, ensureCapability }), new Set(["prompt"]));
+    const access = { ...context().access, read };
+    const outputs = await NODE_EXECUTORS.prompt(held, {}, context({ access, ensureCapability }), new Set(["prompt"]));
     expect(ensureCapability.mock.calls).toEqual([
       [{ type: "readFile", path: "art/keeper.png" }],
       [{ type: "readFile", path: "lib:stills/tower.jpg" }],
@@ -2860,8 +2860,8 @@ describe("the Prompt node's images", () => {
   it("writes each image in its text output as an embed, reading none while only text is wired", async () => {
     const read = reading();
     const ensureCapability = vi.fn(async () => true);
-    const sandbox = { ...context().sandbox, read };
-    const outputs = await NODE_EXECUTORS.prompt(held, {}, context({ sandbox, ensureCapability }), new Set(["text"]));
+    const access = { ...context().access, read };
+    const outputs = await NODE_EXECUTORS.prompt(held, {}, context({ access, ensureCapability }), new Set(["text"]));
     expect(outputs.text).toEqual({
       type: "text",
       value: "![keeper](/art/keeper.png) climbs ![tower](lib:stills/tower.jpg)",
@@ -2894,7 +2894,7 @@ describe("the Prompt node's images", () => {
     // An image a Generate Text was given on a pin: read from no file.
     const still = { mediaType: "image/png", data: PNG_BASE64, pin: 1 };
     const brought = { type: "prompt" as const, text: "@image_1 waits by @image_2", images: [keeper, still] };
-    const sandbox = () => ({ ...context().sandbox, read: reading() });
+    const access = () => ({ ...context().access, read: reading() });
 
     it("takes a wired text in place of its own, as written", async () => {
       const outputs = await NODE_EXECUTORS.prompt(
@@ -2911,7 +2911,7 @@ describe("the Prompt node's images", () => {
       const outputs = await NODE_EXECUTORS.prompt(
         tower,
         { prompt: brought },
-        context({ sandbox: sandbox() }),
+        context({ access: access() }),
         new Set(["prompt", "text"]),
       );
       expect(outputs.prompt).toEqual({
@@ -2928,7 +2928,7 @@ describe("the Prompt node's images", () => {
       const outputs = await NODE_EXECUTORS.prompt(
         lamp,
         { prompt: brought },
-        context({ sandbox: sandbox() }),
+        context({ access: access() }),
         new Set(["prompt"]),
       );
       expect(outputs.prompt).toMatchObject({ text: "@image_3 lights @image_1; @image_4 stays" });
@@ -2953,8 +2953,8 @@ describe("the Generate Text node's images", () => {
       textNode,
       { prompt: { type: "text", value: "Compare @image_2 with @image_12" }, image_2: picture, image_12: picture },
       context({
-        sandbox: {
-          read: sandboxRead,
+        access: {
+          read: requestFlowRead,
           write: vi.fn(),
           addRow: vi.fn(),
           updateRow: vi.fn(),
@@ -3003,8 +3003,8 @@ describe("the Generate Text node's images", () => {
       textNode,
       { prompt: { type: "prompt", text: "Compare @image_1 with @image_2", images: [image, image] } },
       context({
-        sandbox: {
-          read: sandboxRead,
+        access: {
+          read: requestFlowRead,
           write: vi.fn(),
           addRow: vi.fn(),
           updateRow: vi.fn(),
@@ -3035,9 +3035,9 @@ describe("the Generate Text node's images", () => {
 describe("a Generate node's details", () => {
   it("records the model that ran and the effort it ran at, null for the model's own", async () => {
     const node = (type: string): FlowNodeInstance => ({ id: "gen-1", type, position: { x: 0, y: 0 }, config: {} });
-    const sandbox = {
-      ...context().sandbox,
-      read: sandboxRead,
+    const access = {
+      ...context().access,
+      read: requestFlowRead,
       generate: vi.fn(async () => ({ reply: "Shot 1", model: "openai/gpt-5", effort: "high" as const })),
       generateOptions: vi.fn(async () => ({ options: ["a"], model: "openai/gpt-5" })),
       generateObjects: vi.fn(async () => ({
@@ -3048,7 +3048,7 @@ describe("a Generate node's details", () => {
     };
     const prompt = { prompt: { type: "prompt" as const, text: "Go", images: [] } };
     const details = async (type: "generateText" | "generateOptions" | "generateObjects") =>
-      (await NODE_EXECUTORS[type](node(type), prompt, context({ sandbox }))).details;
+      (await NODE_EXECUTORS[type](node(type), prompt, context({ access }))).details;
     expect(await details("generateText")).toEqual({ type: "object", value: { model: "openai/gpt-5", effort: "high" } });
     expect(await details("generateOptions")).toEqual({
       type: "object",
@@ -3078,7 +3078,7 @@ describe("a Generate node's details", () => {
     const outputs = await NODE_EXECUTORS.generateImage(
       image,
       { prompt: { type: "prompt", text: "A lighthouse", images: [] } },
-      context({ sandbox: { ...context().sandbox, read: sandboxRead, generateImage } }),
+      context({ access: { ...context().access, read: requestFlowRead, generateImage } }),
     );
     expect(outputs.details).toEqual({
       type: "object",
@@ -3100,8 +3100,8 @@ describe("a Generate node's details", () => {
 describe("what Generate Text hands on by prompt", () => {
   const textNode: FlowNodeInstance = { id: "text-1", type: "generateText", position: { x: 0, y: 0 }, config: {} };
   const answering = (reply: string) => ({
-    ...context().sandbox,
-    read: sandboxRead,
+    ...context().access,
+    read: requestFlowRead,
     generate: vi.fn(async () => ({ reply, model: "m" })),
   });
   const keeper = { mediaType: "image/png", data: PNG_BASE64, path: "/art/keeper.png" };
@@ -3111,7 +3111,7 @@ describe("what Generate Text hands on by prompt", () => {
     const outputs = await NODE_EXECUTORS.generateText(
       textNode,
       { prompt: { type: "prompt", text: "Write a shot for @image_1", images: [keeper, keeper] } },
-      context({ sandbox: answering("@image_2 waits as @image_1 climbs") }),
+      context({ access: answering("@image_2 waits as @image_1 climbs") }),
     );
     expect(outputs.prompt).toEqual({
       type: "prompt",
@@ -3126,7 +3126,7 @@ describe("what Generate Text hands on by prompt", () => {
     const outputs = await NODE_EXECUTORS.generateText(
       textNode,
       { prompt: { type: "text", value: "Compare them" }, image_2: picture, image_12: picture },
-      context({ sandbox: answering("@image_12 is darker than @image_2") }),
+      context({ access: answering("@image_12 is darker than @image_2") }),
     );
     expect(outputs.prompt).toEqual({
       type: "prompt",
@@ -3145,7 +3145,7 @@ describe("what Generate Text hands on by prompt", () => {
     const outputs = await NODE_EXECUTORS.generateText(
       textNode,
       { prompt: { type: "prompt", text: "Place @image_1 by @image_3", images: [keeper] }, image_2: picture },
-      context({ sandbox: { ...answering(""), generate } }),
+      context({ access: { ...answering(""), generate } }),
     );
     expect(generate.mock.calls[0]).toEqual([
       "flow",
@@ -3174,9 +3174,9 @@ describe("what Generate Text hands on by prompt", () => {
       mediaType: "image/png" as const,
       data: "LINA",
     };
-    const sandbox = {
-      ...context().sandbox,
-      read: sandboxRead,
+    const access = {
+      ...context().access,
+      read: requestFlowRead,
       generate: vi.fn(async () => ({ reply: "@image_3 waits as @image_1 climbs", model: "m", pictures: [picture] })),
     };
     const outputs = await NODE_EXECUTORS.generateText(
@@ -3185,7 +3185,7 @@ describe("what Generate Text hands on by prompt", () => {
         prompt: { type: "text", value: "Write the shot" },
         image_1: { type: "image", mediaType: "image/png", data: PNG_BASE64 },
       },
-      context({ sandbox }),
+      context({ access }),
     );
     expect(outputs.prompt).toEqual({
       type: "prompt",
@@ -3201,7 +3201,7 @@ describe("what Generate Text hands on by prompt", () => {
     const outputs = await NODE_EXECUTORS.generateText(
       textNode,
       { prompt: { type: "text", value: "Name a kite." } },
-      context({ sandbox: answering("Skylark") }),
+      context({ access: answering("Skylark") }),
     );
     expect(outputs.prompt).toEqual({ type: "prompt", text: "Skylark", images: [] });
   });
@@ -3211,8 +3211,8 @@ describe("what Generate Text hands on by prompt", () => {
 describe("a text generation as it settles", () => {
   const textNode: FlowNodeInstance = { id: "text-1", type: "generateText", position: { x: 0, y: 0 }, config: {} };
   const prompt = { prompt: { type: "text" as const, value: "Name a kite." } };
-  const withGenerate = (generate: NodeExecutionContext["sandbox"]["generate"]) => ({
-    read: sandboxRead,
+  const withGenerate = (generate: NodeExecutionContext["access"]["generate"]) => ({
+    read: requestFlowRead,
     write: vi.fn(),
     addRow: vi.fn(),
     updateRow: vi.fn(),
@@ -3229,7 +3229,7 @@ describe("a text generation as it settles", () => {
 
   it("hands on the host's answer, the indicator lit around the call alone", async () => {
     const generated = vi.fn();
-    const run = context({ generated, sandbox: withGenerate(vi.fn(async () => ({ reply: "Hawk", model: "m" }))) });
+    const run = context({ generated, access: withGenerate(vi.fn(async () => ({ reply: "Hawk", model: "m" }))) });
     vi.mocked(run.beginLlmActivity).mockImplementation(() => expect(generated).not.toHaveBeenCalled());
     await NODE_EXECUTORS.generateText(textNode, prompt, run);
     expect(generated).toHaveBeenCalledWith("text-1", { failed: false, result: { reply: "Hawk", model: "m" } });
@@ -3240,7 +3240,7 @@ describe("a text generation as it settles", () => {
   it("hands on what a failed call failed with, and still fails the node", async () => {
     const generated = vi.fn();
     const refused = new Error("The model refused.");
-    const run = context({ generated, sandbox: withGenerate(vi.fn(async () => Promise.reject(refused))) });
+    const run = context({ generated, access: withGenerate(vi.fn(async () => Promise.reject(refused))) });
     await expect(NODE_EXECUTORS.generateText(textNode, prompt, run)).rejects.toBe(refused);
     expect(generated).toHaveBeenCalledWith("text-1", { failed: true, error: refused });
     expect(run.endLlmActivity).toHaveBeenCalledTimes(1);
@@ -3251,7 +3251,7 @@ describe("a text generation as it settles", () => {
       reply: "Hawk",
       model: "m",
     }));
-    const run = context({ sandbox: withGenerate(generate) });
+    const run = context({ access: withGenerate(generate) });
     await NODE_EXECUTORS.generateText({ ...textNode, config: { effort: "high" } }, prompt, run);
     await NODE_EXECUTORS.generateText(textNode, prompt, run);
     expect(generate.mock.calls[0][2]).toMatchObject({ effort: "high" });
@@ -3265,7 +3265,7 @@ describe("a text generation as it settles", () => {
       stop.abort();
       throw new DOMException("The operation was aborted.", "AbortError");
     });
-    const run = context({ generated, signal: stop.signal, sandbox: withGenerate(generate) });
+    const run = context({ generated, signal: stop.signal, access: withGenerate(generate) });
     await expect(NODE_EXECUTORS.generateText(textNode, prompt, run)).rejects.toThrow("aborted");
     expect(generated).not.toHaveBeenCalled();
   });
@@ -3289,7 +3289,7 @@ describe("the Generate Video node", () => {
     warnings: ["aspect_ratio: asked for 21:9, used 16:9 (closest supported aspect ratio)"],
     quote: { amount: 2.4, unit: "credits" },
   };
-  const sandbox = (generateVideo: NodeExecutionContext["sandbox"]["generateVideo"]) => ({
+  const access = (generateVideo: NodeExecutionContext["access"]["generateVideo"]) => ({
     read: vi.fn(),
     write: vi.fn(),
     addRow: vi.fn(),
@@ -3319,7 +3319,7 @@ describe("the Generate Video node", () => {
         prefix: "shot-12",
       }),
       { ...prompt, start_frame: frame, end_frame: { ...frame, mediaType: "image/jpeg" } },
-      context({ sandbox: sandbox(generateVideo), ensureCapability, report, spent }),
+      context({ access: access(generateVideo), ensureCapability, report, spent }),
     );
 
     expect(ensureCapability).toHaveBeenCalledWith({ type: "generateVideo", path: "clips" });
@@ -3378,7 +3378,7 @@ describe("the Generate Video node", () => {
     await NODE_EXECUTORS.generateVideo(
       videoNode(),
       { prompt: { type: "text", value: "@image_3 walks past @image_1" }, image_1: frame, image_3: frame },
-      context({ sandbox: sandbox(generateVideo) }),
+      context({ access: access(generateVideo) }),
     );
     expect(generateVideo).toHaveBeenCalledWith(
       "flow",
@@ -3411,7 +3411,7 @@ describe("the Generate Video node", () => {
     const generateVideo = vi.fn(async () => answer);
     const image = { mediaType: "image/png", data: PNG_BASE64 };
     const carried = { type: "prompt" as const, text: "@image_1 walks in", images: [image] };
-    await NODE_EXECUTORS.generateVideo(videoNode(), { prompt: carried }, context({ sandbox: sandbox(generateVideo) }));
+    await NODE_EXECUTORS.generateVideo(videoNode(), { prompt: carried }, context({ access: access(generateVideo) }));
     expect(generateVideo).toHaveBeenCalledWith(
       "flow",
       "picture.flow.html",
@@ -3425,7 +3425,7 @@ describe("the Generate Video node", () => {
 
   it("passes mixed references through Prompt and numbers wired clips after the prompt's own", async () => {
     const generateVideo = vi.fn(async () => answer);
-    const ctx = context({ sandbox: sandbox(generateVideo) });
+    const ctx = context({ access: access(generateVideo) });
     const note = "/world/Lina.md";
     const audio = { note, mediaType: "audio/mpeg", digest: "a".repeat(64), path: "lib:studio/voice #1.mp3" };
     const video = { note, mediaType: "video/mp4", digest: "b".repeat(64), path: "/world/turn.mp4" };
@@ -3498,7 +3498,7 @@ describe("the Generate Video node", () => {
   it("sends no frame it wasn't given, and says when it collected a clip an earlier run started", async () => {
     const report = vi.fn();
     const generateVideo = vi.fn(async () => ({ ...answer, resumed: true, warnings: [] }));
-    await NODE_EXECUTORS.generateVideo(videoNode(), prompt, context({ sandbox: sandbox(generateVideo), report }));
+    await NODE_EXECUTORS.generateVideo(videoNode(), prompt, context({ access: access(generateVideo), report }));
     expect(generateVideo).toHaveBeenCalledWith(
       "flow",
       "picture.flow.html",
@@ -3514,11 +3514,7 @@ describe("the Generate Video node", () => {
   it("asks for a new take on its own Generate, and for its newest when a Generate holds it", async () => {
     const generateVideo = vi.fn(async (..._args: unknown[]) => answer);
     const asked = async (regenerating: string) => {
-      await NODE_EXECUTORS.generateVideo(
-        videoNode(),
-        prompt,
-        context({ sandbox: sandbox(generateVideo), regenerating }),
-      );
+      await NODE_EXECUTORS.generateVideo(videoNode(), prompt, context({ access: access(generateVideo), regenerating }));
       return generateVideo.mock.lastCall?.[2];
     };
     expect(await asked("clip-1")).toMatchObject({ take: "new" });
@@ -3528,7 +3524,7 @@ describe("the Generate Video node", () => {
   it("sends the node's model settings, and none when it keeps none", async () => {
     const generateVideo = vi.fn(async () => ({ ...answer, warnings: [] }));
     const run = (config: Record<string, unknown>) =>
-      NODE_EXECUTORS.generateVideo(videoNode(config), prompt, context({ sandbox: sandbox(generateVideo) }));
+      NODE_EXECUTORS.generateVideo(videoNode(config), prompt, context({ access: access(generateVideo) }));
     await run({ modelSettings: { mode: "pro", generate_audio: false, cfg_scale: 0.5, junk: { deep: 1 } } });
     await run({});
     const sent = (generateVideo.mock.calls as unknown as Array<[string, string, GenerateVideoRequestBody]>).map(
@@ -3545,7 +3541,7 @@ describe("the Generate Video node", () => {
       NODE_EXECUTORS.generateVideo(
         videoNode({ modelSettings: { mode: "video_edit" } }),
         prompt,
-        context({ sandbox: sandbox(generateVideo), ensureCapability }),
+        context({ access: access(generateVideo), ensureCapability }),
       ),
     ).rejects.toThrow('Mode "video_edit" needs a clip on a video reference');
     expect(ensureCapability).not.toHaveBeenCalled();
@@ -3559,7 +3555,7 @@ describe("the Generate Video node", () => {
     await NODE_EXECUTORS.generateVideo(
       videoNode({ aspect_ratio: "", duration: "" }),
       { ...prompt, resolution: blank },
-      context({ sandbox: sandbox(generateVideo) }),
+      context({ access: access(generateVideo) }),
     );
     expect(generateVideo).toHaveBeenCalledWith(
       "flow",
@@ -3576,7 +3572,7 @@ describe("the Generate Video node", () => {
     await NODE_EXECUTORS.generateVideo(
       videoNode({ duration: "4" }),
       { ...prompt, duration: { type: "number", value: 30 } },
-      context({ sandbox: sandbox(generateVideo) }),
+      context({ access: access(generateVideo) }),
     );
     expect(generateVideo).toHaveBeenCalledWith(
       "flow",
@@ -3588,7 +3584,7 @@ describe("the Generate Video node", () => {
       NODE_EXECUTORS.generateVideo(
         videoNode(),
         { ...prompt, duration: { type: "number", value: 7.5 } },
-        context({ sandbox: sandbox(generateVideo) }),
+        context({ access: access(generateVideo) }),
       ),
     ).rejects.toThrow('Duration "7.5" isn\'t a whole number of seconds, such as 5');
     expect(generateVideo).toHaveBeenCalledTimes(1);
@@ -3597,17 +3593,13 @@ describe("the Generate Video node", () => {
   it("says when a clip was found again rather than generated", async () => {
     const report = vi.fn();
     const generateVideo = vi.fn(async () => ({ ...answer, reused: true, warnings: [], quote: undefined }));
-    await NODE_EXECUTORS.generateVideo(videoNode(), prompt, context({ sandbox: sandbox(generateVideo), report }));
+    await NODE_EXECUTORS.generateVideo(videoNode(), prompt, context({ access: access(generateVideo), report }));
     expect(report).toHaveBeenCalledWith("clip-1", [`Reused ${answer.path}: these inputs were generated before.`]);
   });
 
   it("refuses to run without its folder, a prompt, a readable ratio, resolution or duration, or the grant", async () => {
     const run = (node: FlowNodeInstance, overrides: Partial<NodeExecutionContext> = {}) =>
-      NODE_EXECUTORS.generateVideo(
-        node,
-        prompt,
-        context({ sandbox: sandbox(vi.fn(async () => answer)), ...overrides }),
-      );
+      NODE_EXECUTORS.generateVideo(node, prompt, context({ access: access(vi.fn(async () => answer)), ...overrides }));
     await expect(run(videoNode({ outputFolderPath: "" }))).rejects.toThrow(
       "Drag the folder for results onto this node",
     );
@@ -3711,7 +3703,7 @@ describe("dates in typed text", () => {
       NODE_EXECUTORS.generateImage(
         nodeOf("generateImage", { outputFolderPath: "art", prefix: "{{$date}}_hero" }),
         { prompt: textOf("a lighthouse"), ...inputs },
-        context({ sandbox: { ...context().sandbox, generateImage } }),
+        context({ access: { ...context().access, generateImage } }),
       );
     await run({});
     expect(generateImage.mock.lastCall?.[2]).toMatchObject({ prefix: "2026-11-09_hero" });

@@ -74,7 +74,7 @@ describe("API contract: what a job's start carries", () => {
 
   // Starts a job through a route, and finds it as the Tools tab lists it.
   async function start(route: string, fields: Record<string, unknown>): Promise<JobView | undefined> {
-    const response = await fetch(`${testServer.baseUrl}/api/sandbox/${route}`, {
+    const response = await fetch(`${testServer.baseUrl}/api/flow/${route}`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ kind: "flow", path: FLOW, folder: "renders", take: "new", ...fields }),
@@ -90,7 +90,7 @@ describe("API contract: what a job's start carries", () => {
   // A take is asked for by name, never a number a node kept.
   it("refuses a generation that asks for no take, or a numbered one", async () => {
     for (const take of [undefined, "2"]) {
-      const response = await fetch(`${testServer.baseUrl}/api/sandbox/generate-image`, {
+      const response = await fetch(`${testServer.baseUrl}/api/flow/generate-image`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ kind: "flow", path: FLOW, folder: "renders", prompt: "A kite", references: [], take }),

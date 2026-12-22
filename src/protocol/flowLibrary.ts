@@ -3,7 +3,7 @@
 // stay with the host, which reaches a run through its context, so nothing
 // this module reaches may import the server, the UI or a Node-only module
 // (test/protocol/flowLibrary.test.ts enforces it).
-export type { SandboxReadResult } from "./api.ts";
+export type { FlowReadResult } from "./api.ts";
 export {
   analyzeFlow,
   type FlowAnalysis,
@@ -21,11 +21,11 @@ export {
 } from "./flowDependencies.ts";
 export {
   type DocumentPort,
+  type FlowAccess,
   NeedsUserError,
   type NodeExecutionContext,
   type NodeExecutor,
   type PortValue,
-  type SandboxPort,
 } from "./flowExecutors.ts";
 export { capabilityDigest, emptyFlowFile, parseFlowFile } from "./flowFile.ts";
 export { serializeFlowFile } from "./flowHtml.ts";

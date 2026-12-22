@@ -4,10 +4,10 @@ import type { PortValue } from "../../../src/protocol/flowExecutors.ts";
 import type { FlowGraph, FlowNodeInstance } from "../../../src/protocol/types.ts";
 import {
   type FlowFileResponse,
-  sandboxCanvasPicture,
-  sandboxGenerate,
-  sandboxRead,
-  sandboxWrite,
+  requestFlowCanvasPicture,
+  requestFlowGenerate,
+  requestFlowRead,
+  requestFlowWrite,
 } from "../../../web/core/apiClient.ts";
 import { createLiveRefresh, REFRESH_DELAY_MS } from "../../../web/flow/liveRefresh.ts";
 import { createRunMemory } from "../../../web/flow/runMemory.ts";
@@ -18,10 +18,10 @@ import { fakeFileWork } from "../support/fakeFileWork.ts";
 
 vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
   ...(await importOriginal<object>()),
-  sandboxGenerate: vi.fn(),
-  sandboxWrite: vi.fn(),
-  sandboxRead: vi.fn(),
-  sandboxCanvasPicture: vi.fn(),
+  requestFlowGenerate: vi.fn(),
+  requestFlowWrite: vi.fn(),
+  requestFlowRead: vi.fn(),
+  requestFlowCanvasPicture: vi.fn(),
   fetchCanvasLayers: vi.fn(async () => []),
 }));
 
@@ -138,7 +138,8 @@ const textOf = (graph: FlowGraph, value: string) => {
 
 beforeEach(() => {
   vi.useFakeTimers();
-  for (const call of [sandboxGenerate, sandboxWrite, sandboxRead, sandboxCanvasPicture]) vi.mocked(call).mockReset();
+  for (const call of [requestFlowGenerate, requestFlowWrite, requestFlowRead, requestFlowCanvasPicture])
+    vi.mocked(call).mockReset();
   // jsdom loads no picture, so its size never comes.
   vi.stubGlobal(
     "Image",
@@ -237,8 +238,8 @@ describe("a refresh", () => {
     remember({ "gen-3": say("A red kite.") });
     await edit((live) => textOf(live, "Describe a boat"));
     expect(values.get("show-4")).toBe("A red kite.");
-    expect(sandboxGenerate).not.toHaveBeenCalled();
-    expect(sandboxWrite).not.toHaveBeenCalled();
+    expect(requestFlowGenerate).not.toHaveBeenCalled();
+    expect(requestFlowWrite).not.toHaveBeenCalled();
   });
 
   it("goes one at a time, and ends on the newest edit", async () => {
@@ -247,7 +248,7 @@ describe("a refresh", () => {
       edges: [wire("text-1", "text", "canvas-2", "l_00000001.text")],
     };
     const drawn: ((data: string) => void)[] = [];
-    vi.mocked(sandboxCanvasPicture).mockImplementation(
+    vi.mocked(requestFlowCanvasPicture).mockImplementation(
       () =>
         new Promise((resolve) => {
           drawn.push((data) => resolve({ kind: "image", mediaType: "image/png", data }));
@@ -261,7 +262,7 @@ describe("a refresh", () => {
     drawn[0]("first");
     await settle();
     expect(values.get("canvas-2")).toMatchObject({ data: "first" });
-    expect(vi.mocked(sandboxCanvasPicture).mock.calls.map((call) => call[3][0].text)).toEqual(["one", "three"]);
+    expect(vi.mocked(requestFlowCanvasPicture).mock.calls.map((call) => call[3][0].text)).toEqual(["one", "three"]);
     // One spinner over both, an edit waiting out its pause included.
     textOf(state.graph, "four");
     refresh.changed();
@@ -292,11 +293,11 @@ describe("a refresh that can't show a value", () => {
   };
 
   it("says a grant is missing on the node that needs it, asking nobody, and tries again once it's given", async () => {
-    vi.mocked(sandboxRead).mockResolvedValue({ kind: "text", content: "Once." });
+    vi.mocked(requestFlowRead).mockResolvedValue({ kind: "text", content: "Once." });
     const { grantedCapabilities, notes, open, refresh, values } = setUp(graph());
     await open();
     expect([...notes]).toEqual([["note-1", "Needs permission. Run asks for it."]]);
-    expect(sandboxRead).not.toHaveBeenCalled();
+    expect(requestFlowRead).not.toHaveBeenCalled();
     expect(values.get("show-4")).toBe("a kite");
 
     grantedCapabilities.add("readFile:space:flows/a.md");
@@ -307,7 +308,7 @@ describe("a refresh that can't show a value", () => {
   });
 
   it("says why a node failed on its own card, and empties what it feeds", async () => {
-    vi.mocked(sandboxRead).mockRejectedValue(new Error("No file at flows/a.md"));
+    vi.mocked(requestFlowRead).mockRejectedValue(new Error("No file at flows/a.md"));
     const { notes, open, remember, values } = setUp(graph(), ["readFile:space:flows/a.md"]);
     remember({});
     values.set("show-2", "from an earlier run");
@@ -383,7 +384,7 @@ describe("a refresh beside a run", () => {
       edges: [wire("text-1", "text", "canvas-2", "l_00000001.text")],
     };
     const drawn: ((data: string) => void)[] = [];
-    vi.mocked(sandboxCanvasPicture).mockImplementation(
+    vi.mocked(requestFlowCanvasPicture).mockImplementation(
       () =>
         new Promise((resolve) => {
           drawn.push((data) => resolve({ kind: "image", mediaType: "image/png", data }));

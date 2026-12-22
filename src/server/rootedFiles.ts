@@ -36,7 +36,7 @@ export function absent(filePath: string): Error {
 export { linkBelow, namedEntryPath };
 
 /** A refusal with the status it should become. Same shape and reasoning as
- * sandbox.ts's SandboxRequestError: the layer that knows *why* access was
+ * flowAccess.ts's FlowRequestError: the layer that knows *why* access was
  * refused is the layer that knows which status says so, and a route that
  * flattens every failure to 500 can't tell a caller whether to fix the path,
  * the library, or the request. */

@@ -7,17 +7,17 @@ import { type CanvasLayer, newCanvasHtml, parseCanvasFile } from "../../src/prot
 import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
 import type { FlowEdgeInstance, FlowNodeInstance } from "../../src/protocol/types.ts";
 import { createDiskCanvasPictureStore } from "../../src/server/canvasPictureStore.ts";
+import {
+  declaresCanvasLayer,
+  type FlowDocument,
+  FlowRequestError,
+  performFlowCanvasPicture,
+  performFlowRead,
+  readFlowDocument,
+} from "../../src/server/flowAccess.ts";
 import { checkSavedDependencies } from "../../src/server/flowDependencies.ts";
 import { grantCapability, grantedCapabilities, revokeCapability } from "../../src/server/grants.ts";
 import { createSpaceApiRoutes } from "../../src/server/routes.ts";
-import {
-  declaresCanvasLayer,
-  performSandboxCanvasPicture,
-  performSandboxRead,
-  readSandboxDocument,
-  type SandboxDocument,
-  SandboxRequestError,
-} from "../../src/server/sandbox.ts";
 import { isolateConfig, tempDir, tempSpace } from "../support/isolation.ts";
 import { giveSpaceLibraries } from "../support/libraries.ts";
 
@@ -64,14 +64,14 @@ const node = (id: string, type: string, config: Record<string, unknown>): FlowNo
 
 async function flowReading(nodes: FlowNodeInstance[], edges: FlowEdgeInstance[] = []) {
   await put(space, "poster.flow.html", serializeFlowFile({ version: "1.0", name: "Poster", graph: { nodes, edges } }));
-  return readSandboxDocument(space, "flow", "poster.flow.html");
+  return readFlowDocument(space, "flow", "poster.flow.html");
 }
 
 async function refusal(promise: Promise<unknown>): Promise<{ status?: number; message: string }> {
   try {
     await promise;
   } catch (error) {
-    if (error instanceof SandboxRequestError) return { status: error.status, message: error.message };
+    if (error instanceof FlowRequestError) return { status: error.status, message: error.message };
     throw error;
   }
   throw new Error("The read was allowed");
@@ -83,7 +83,7 @@ const CANVAS = "readFile:space:art/poster.canvas.html";
 // `art/` opens a scope of its own, so Sun sits in it and Sky in the space's.
 beforeEach(async () => {
   configDir = isolateConfig();
-  space = tempSpace("pragma-sandbox-canvas-");
+  space = tempSpace("pragma-access-canvas-");
   await put(space, "art/AGENTS.md", "---\npragma:\n---\n");
   await put(space, "art/sun.png", await solid("#ff0000"));
   await put(space, "art/moon.png", await solid("#ffffff"));
@@ -93,9 +93,9 @@ beforeEach(async () => {
 
 describe("a Flow's read of a canvas", () => {
   const pictures = () => createDiskCanvasPictureStore(tempDir("pragma-canvas-pictures-"));
-  const read = (flow: SandboxDocument, store = pictures()) =>
-    performSandboxRead(space, flow, "space:art/poster.canvas.html", undefined, store);
-  async function grant(flow: SandboxDocument, keys: string[]) {
+  const read = (flow: FlowDocument, store = pictures()) =>
+    performFlowRead(space, flow, "space:art/poster.canvas.html", undefined, store);
+  async function grant(flow: FlowDocument, keys: string[]) {
     for (const key of keys) await grantCapability(space, flow.subject, key);
   }
 
@@ -204,13 +204,13 @@ describe("a Flow's read of a canvas", () => {
   });
 
   it("refuses a canvas in a library, which hands a Flow only its raster images and clips", async () => {
-    const library = tempDir("pragma-sandbox-canvas-library-");
+    const library = tempDir("pragma-access-canvas-library-");
     giveSpaceLibraries(configDir, space, [{ id: "art", label: "Art", path: library, access: "read-only" }]);
     await put(library, "poster.canvas.html", poster([SUN]));
     const flow = await flowReading([node("load", "loadImage", { imagePath: "lib:art/poster.canvas.html" })]);
     await grant(flow, ["readFile:lib:art/poster.canvas.html"]);
     expect(
-      (await refusal(performSandboxRead(space, flow, "lib:art/poster.canvas.html", undefined, pictures()))).status,
+      (await refusal(performFlowRead(space, flow, "lib:art/poster.canvas.html", undefined, pictures()))).status,
     ).toBe(400);
   });
 });
@@ -238,7 +238,7 @@ describe("a canvas layers grant", () => {
     const flow = await flowReading([LOAD_POSTER]);
     const app = createSpaceApiRoutes(space, undefined, { ownMachine: true });
     const consent = (name: string, capabilityKey: string) =>
-      app.request(`/api/sandbox/${name}`, {
+      app.request(`/api/flow/${name}`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ kind: "flow", path: "poster.flow.html", capabilityKey }),
@@ -258,7 +258,7 @@ describe("a canvas layers grant", () => {
 describe("a Load Canvas's picture with layers replaced", () => {
   const pictures = () => createDiskCanvasPictureStore(tempDir("pragma-canvas-pictures-"));
   const POSTER = "space:art/poster.canvas.html";
-  const pixels = async (picture: Awaited<ReturnType<typeof performSandboxRead>>) => {
+  const pixels = async (picture: Awaited<ReturnType<typeof performFlowRead>>) => {
     if (picture.kind !== "image") throw new Error(`read as ${picture.kind}`);
     return sharp(Buffer.from(picture.data, "base64")).raw().toBuffer();
   };
@@ -318,7 +318,7 @@ describe("a Load Canvas's picture with layers replaced", () => {
       const flow = await granted([CANVAS]);
       const { Sun } = await idsOf("art/poster.canvas.html");
       const image = { mediaType: "image/png", data: (await solid("#00ff00", 8, 4)).toString("base64") };
-      const result = await performSandboxCanvasPicture(space, flow, POSTER, [{ id: Sun, name: "Sun", image }]);
+      const result = await performFlowCanvasPicture(space, flow, POSTER, [{ id: Sun, name: "Sun", image }]);
       const raw = await pixels(result);
       for (let y = 0; y < 6; y++) {
         for (let x = 0; x < 6; x++) {
@@ -340,7 +340,7 @@ describe("a Load Canvas's picture with layers replaced", () => {
     const image = { mediaType: "image/png", data: (await green()).toString("base64") };
     const { Sun } = await idsOf("art/poster.canvas.html");
 
-    const replaced = await performSandboxCanvasPicture(
+    const replaced = await performFlowCanvasPicture(
       space,
       flow,
       POSTER,
@@ -348,7 +348,7 @@ describe("a Load Canvas's picture with layers replaced", () => {
       undefined,
       createDiskCanvasPictureStore(store),
     );
-    const copy = await performSandboxRead(space, flow, "space:art/copy.canvas.html", undefined, pictures());
+    const copy = await performFlowRead(space, flow, "space:art/copy.canvas.html", undefined, pictures());
     expect(await pixels(replaced)).toEqual(await pixels(copy));
     expect(await readFile(path.join(space, "art/poster.canvas.html"), "utf8")).toBe(before);
     expect(await readdir(store)).toEqual([]);
@@ -377,9 +377,9 @@ describe("a Load Canvas's picture with layers replaced", () => {
     await put(space, "art/copy.canvas.html", titled("W"));
     const flow = await granted(ALL);
     const { Title } = await idsOf("art/poster.canvas.html");
-    const replaced = await performSandboxCanvasPicture(space, flow, POSTER, [{ id: Title, name: "Title", text: "W" }]);
-    const copy = await performSandboxRead(space, flow, "space:art/copy.canvas.html", undefined, pictures());
-    const original = await performSandboxRead(space, flow, POSTER, undefined, pictures());
+    const replaced = await performFlowCanvasPicture(space, flow, POSTER, [{ id: Title, name: "Title", text: "W" }]);
+    const copy = await performFlowRead(space, flow, "space:art/copy.canvas.html", undefined, pictures());
+    const original = await performFlowRead(space, flow, POSTER, undefined, pictures());
     expect(replaced).toMatchObject({ metadata });
     expect(await pixels(replaced)).toEqual(await pixels(copy));
     expect(await pixels(replaced)).not.toEqual(await pixels(original));
@@ -389,10 +389,8 @@ describe("a Load Canvas's picture with layers replaced", () => {
     const flow = await granted([CANVAS, "readLayers:space:"]);
     const { Sun } = await idsOf("art/poster.canvas.html");
     const image = { mediaType: "image/png", data: (await green()).toString("base64") };
-    expect((await performSandboxCanvasPicture(space, flow, POSTER, [{ id: Sun, name: "Sun", image }])).kind).toBe(
-      "image",
-    );
-    expect((await refusal(performSandboxCanvasPicture(space, flow, POSTER, []))).message).toContain(
+    expect((await performFlowCanvasPicture(space, flow, POSTER, [{ id: Sun, name: "Sun", image }])).kind).toBe("image");
+    expect((await refusal(performFlowCanvasPicture(space, flow, POSTER, []))).message).toContain(
       '"readLayers:space:art" for layer "Sun"',
     );
   });
@@ -402,7 +400,7 @@ describe("a Load Canvas's picture with layers replaced", () => {
     const { Sun } = await idsOf("art/poster.canvas.html");
     const image = { mediaType: "image/png", data: (await green()).toString("base64") };
     const refused = async (replacement: CanvasReplacement) =>
-      refusal(performSandboxCanvasPicture(space, flow, POSTER, [replacement]));
+      refusal(performFlowCanvasPicture(space, flow, POSTER, [replacement]));
 
     expect(await refused({ id: "l_00000000", name: "Gone", image })).toEqual({
       status: 400,

@@ -16,13 +16,13 @@ import type { GenerationSpend } from "../../src/protocol/flowExecutors.ts";
 import { newNodeId, nextIdSuffix, wireId } from "../../src/protocol/flowIds.ts";
 import { FLOW_NODE_REGISTRY, nodePorts } from "../../src/protocol/flowNodes.ts";
 import type { FlowEdgeInstance, FlowGraph, FlowNodeInstance, FlowPortType } from "../../src/protocol/types.ts";
-import { type FlowFileResponse, fetchFile, sandboxGrant, sandboxRevoke } from "../core/apiClient.ts";
+import { type FlowFileResponse, fetchFile, requestFlowGrant, requestFlowRevoke } from "../core/apiClient.ts";
 import { findDirectoryChildren } from "../core/spaceTree.ts";
 import { lockMessage } from "../lib/dom.ts";
-import { createCapabilityBroker } from "../services/capabilityBroker.ts";
 import type { DialogService } from "../services/dialog.ts";
 import type { FileWork } from "../services/fileWork.ts";
 import type { ModelConsole } from "../services/modelConsole.ts";
+import { createPermissions } from "../services/permissions.ts";
 import { injectAppletNodeRuntime } from "../services/sandboxHost.ts";
 import type { SaveSource } from "../services/saveQueue.ts";
 import { type AppMode, createAppMode } from "./appMode.ts";
@@ -34,7 +34,7 @@ import { createFlowFocus } from "./flowFocus.ts";
 import { createFlowHistory, planRestore, type RecordedGraph } from "./flowHistory.ts";
 import { createFlowMenus } from "./flowMenus.ts";
 import { flowTreePath } from "./flowPaths.ts";
-import { flowBrokerSubject, flowCapabilityAsks } from "./flowPermissions.ts";
+import { flowCapabilityAsks, flowPermissionSubject } from "./flowPermissions.ts";
 import { createFlowRun, type FlowRunHost, type FlowRunInfo } from "./flowRun.ts";
 import { createFlowSaves, type FlowSaves, type FlowSavesDeps } from "./flowSaves.ts";
 import { createFlowViewport } from "./flowViewport.ts";
@@ -167,14 +167,14 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Flow
   let fromHandle: HandleBounds | null = null;
   let nextNodeSuffix = 1;
   // The Flow's consent prompt, permissions panel and dialogs
-  // (capabilityBroker.ts), on the view's host. A second first-use prompt
+  // (permissions.ts), on the view's host. A second first-use prompt
   // queues behind the one showing, and an open dialog closes with its Flow.
-  const broker = createCapabilityBroker({
+  const permissions = createPermissions({
     ...deps,
-    grant: (...asked) => sandboxGrant(...asked).then(() => flowRun.refresh.retry()),
-    revoke: sandboxRevoke,
+    grant: (...asked) => requestFlowGrant(...asked).then(() => flowRun.refresh.retry()),
+    revoke: requestFlowRevoke,
   });
-  const asks = flowCapabilityAsks(broker, () => activeFlow?.file.path);
+  const asks = flowCapabilityAsks(permissions, () => activeFlow?.file.path);
 
   // Every save goes through the check against dropped nodes (flowSaves.ts).
   // Under review a save writes the live graph, never the drawing, so the
@@ -643,7 +643,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Flow
   const graphHasKeys = (): boolean => !locked() && keys.focused();
 
   // ---- Capabilities ----
-  const subjectFor = (flow: NonNullable<typeof activeFlow>) => flowBrokerSubject(flow, () => graph);
+  const subjectFor = (flow: NonNullable<typeof activeFlow>) => flowPermissionSubject(flow, () => graph);
 
   return {
     render(file: FlowFileResponse, local?: { viewport?: Viewport; appMode?: boolean }): void {
@@ -651,7 +651,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Flow
       activeFlow = { file, grantedCapabilities: new Set(file.grantedCapabilities) };
       elements.lockNotice.textContent = file.locked ? lockMessage(file.locked, file.version) : "";
       elements.lockNotice.hidden = !locked();
-      broker.mount(subjectFor(activeFlow), elements.host);
+      permissions.mount(subjectFor(activeFlow), elements.host);
       // Every graph-level field the file has, never a list of them: one left
       // off a list shows all session and is dropped by the next save.
       //
@@ -677,7 +677,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Flow
     clear(): void {
       clearGraph();
       activeFlow = undefined;
-      broker.unmount();
+      permissions.unmount();
       history.closed();
     },
     isActive: () => activeFlow !== undefined,
@@ -686,7 +686,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Flow
     setMetadata: (metadata) => saves.setMetadata(metadata),
     run: () => flowRun.run(),
     setRunCount: (count) => appMode.setRunCount(count),
-    showPermissionsPanel: () => broker.showPermissions(),
+    showPermissionsPanel: () => permissions.showPanel(),
     hasTransient: () => selection.id !== null,
     dismissTransient: () => selection.select(null),
     selectedNode: () => (appMode.isActive() || selection.id === null ? undefined : flowNodeById.get(selection.id)),
