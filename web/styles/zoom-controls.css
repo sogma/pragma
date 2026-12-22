@@ -7,8 +7,17 @@
   z-index: var(--z-pane-toolbar);
 }
 
-.zoom-controls .number-box {
+/* Let the toolbar show through. Keep the border less specific than the
+   number box's focus ring so keyboard focus stays visible. */
+:where(.zoom-controls) .number-box {
   font-size: var(--control-font-size);
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.zoom-controls .number-box:hover:not(:focus-within) {
+  background-color: var(--bg-hover);
 }
 
 /* Reserve four digits and the wider percent sign so the drag handle
