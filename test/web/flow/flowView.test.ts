@@ -376,7 +376,7 @@ describe("flowView default view", () => {
 });
 
 describe("flowView live cards", () => {
-  it("fills a Show Text on opening and after an edit, with no run, and saves only the edit", async () => {
+  it("fills a Show Text and an empty Prompt on opening and after an edit, with no run, and saves only the edit", async () => {
     const elements = createFlowElements();
     const scheduleSave = vi.fn();
     const flushSave = vi.fn(async () => true);
@@ -392,24 +392,32 @@ describe("flowView live cards", () => {
       problems: { onGraphChange: vi.fn(), fileMissing: vi.fn() },
     } as unknown as Parameters<typeof createFlowView>[1]);
     const show: FlowNodeInstance = { id: "show-2", type: "showText", position: { x: 300, y: 0 }, config: {} };
+    const prompt: FlowNodeInstance = { id: "ask-3", type: "prompt", position: { x: 600, y: 0 }, config: {} };
+    const between: FlowNodeInstance = { id: "ask-4", type: "prompt", position: { x: 300, y: 300 }, config: {} };
     const text: FlowNodeInstance = { id: "text-1", type: "text", position: { x: 0, y: 0 }, config: { text: "one" } };
     view.render(
       flowFile(
         "flows/live.flow.html",
-        [text, show],
-        [{ id: "e1", source: "text-1", sourcePort: "text", target: "show-2", targetPort: "text" }],
+        [text, show, between, prompt],
+        [
+          { id: "e1", source: "text-1", sourcePort: "text", target: "show-2", targetPort: "text" },
+          { id: "e2", source: "text-1", sourcePort: "text", target: "ask-4", targetPort: "text" },
+          { id: "e3", source: "ask-4", sourcePort: "prompt", target: "ask-3", targetPort: "prompt" },
+        ],
       ),
     );
     const inCard = (id: string, selector: string) =>
       elements.pane.querySelector<HTMLElement>(`[data-node-id="${id}"] ${selector}`) as HTMLElement;
     const shown = () => (inCard("show-2", "textarea") as HTMLTextAreaElement).value;
-    await vi.waitFor(() => expect(shown()).toBe("one"));
+    const received = () => inCard("ask-3", ".flow-prompt-received")?.textContent;
+    await vi.waitFor(() => expect([shown(), received()]).toEqual(["one", "one"]));
     expect(scheduleSave).not.toHaveBeenCalled();
 
     const editor = EditorView.findFromDOM(inCard("text-1", ".cm-editor"));
     editor?.dispatch({ changes: { from: 0, to: 3, insert: "two" } });
-    await vi.waitFor(() => expect(shown()).toBe("two"));
+    await vi.waitFor(() => expect([shown(), received()]).toEqual(["two", "two"]));
     expect(scheduleSave).toHaveBeenCalledOnce();
+    expect(prompt.config).toEqual({});
     expect(onRunsChange).not.toHaveBeenCalled();
   });
 });

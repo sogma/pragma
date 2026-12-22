@@ -1052,6 +1052,8 @@ describe("flowRun For Each zones", () => {
     const [shown, ids] = vi.mocked(deps.cards.showRunResult).mock.calls[0] ?? [];
     expect(ids).toEqual(["field-3", "ask-7", "gen-4"]);
     expect(shown?.outputs.get("gen-4")?.text).toEqual({ type: "text", value: "one" });
+    // What feeds the zone from outside comes along, for a card that shows it.
+    expect(shown?.outputs.get("rows-1")?.rows).toBeDefined();
     expect(lastView(deps)?.shown).toBe(0);
   });
 

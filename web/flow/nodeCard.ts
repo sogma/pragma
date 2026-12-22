@@ -11,7 +11,7 @@ import { ADD_ROW_NODE_TYPE, addRowColumns } from "../../src/protocol/addRowNode.
 import { APPLET_NODE_TYPE } from "../../src/protocol/appletNode.ts";
 import { columnPinsConfig, recordColumns } from "../../src/protocol/columnPins.ts";
 import { placeholderPattern } from "../../src/protocol/datePlaceholders.ts";
-import type { PortValue } from "../../src/protocol/flowExecutors.ts";
+import { type PortValue, promptOf } from "../../src/protocol/flowExecutors.ts";
 import { nodeLabel } from "../../src/protocol/flowInputs.ts";
 import {
   affixModeOf,
@@ -343,6 +343,9 @@ function buildMentionDecorations(view: EditorView): DecorationSet {
   }
   return builder.finish();
 }
+
+// What an empty Prompt, Note or Text box says.
+const TEXT_HINT = "Text";
 
 const mentionHighlighter = ViewPlugin.fromClass(
   class {
@@ -685,6 +688,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     for (const [id, view] of chartViews) if (included(id)) view.show(undefined);
     for (const [id, show] of outputPreviews) if (included(id)) show(undefined);
     for (const [id, view] of generationViews) if (included(id)) view.show(undefined, []);
+    for (const [id, images] of promptImageViews) if (included(id)) images.showReceived(undefined);
   }
 
   function showError(nodeId: string, message: string | undefined, skipped = false, need?: SetupNeed): void {
@@ -2316,6 +2320,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       openChipMenu: deps.menus.openChipMenu,
       previewResult: deps.previewResult,
       changed: () => deps.onLayoutChange(node.id),
+      hint: TEXT_HINT,
       refuse: (message) => showError(node.id, message),
       fileMissing: (message) => {
         showError(node.id, message);
@@ -2345,7 +2350,8 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
         extensions: [
           minimalSetup,
           EditorView.lineWrapping,
-          placeholder("Text"),
+          // A Prompt's says what it received instead (promptImages.ts).
+          node.type === "prompt" ? [] : placeholder(TEXT_HINT),
           mentionHighlighter,
           selectedTextMark,
           spelling.of([]),
@@ -3145,7 +3151,14 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       for (const id of resultEls.keys()) if (included(id)) showError(id, undefined);
       emptyResults(included);
     },
-    refreshes: (nodeId) => textboxEls.has(nodeId) || chartViews.has(nodeId) || canvasCards.has(nodeId),
+    // A Prompt shows what its `prompt` wire brings, so with no such wire it
+    // is refreshed only to clear what the last one brought.
+    refreshes: (nodeId) =>
+      textboxEls.has(nodeId) ||
+      chartViews.has(nodeId) ||
+      canvasCards.has(nodeId) ||
+      promptImageViews.get(nodeId)?.hasReceived() === true ||
+      (promptImageViews.has(nodeId) && wiresAt(nodeId, "prompt", "target").length > 0),
     emptyResults: (nodeIds) => emptyResults((id) => nodeIds.includes(id)),
     showNote(nodeId, message) {
       // A loader says in red that its file is gone, in these words.
@@ -3187,6 +3200,11 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
         report.hidden = lines.length === 0;
         report.textContent = lines.join("\n");
         deps.onLayoutChange(id);
+      }
+      for (const [id, images] of promptImageViews) {
+        if (!included(id) || (!outcome.outputs.has(id) && !outcome.errors.has(id))) continue;
+        const { prompt } = runInputs(deps.graph(), outcome, id);
+        images.showReceived(prompt && promptOf(prompt));
       }
       for (const [id, frame] of appletFrames) {
         if (!included(id)) continue;

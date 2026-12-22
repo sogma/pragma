@@ -495,9 +495,13 @@ export function createFlowRun(deps: FlowRunDeps): FlowRun {
         if (!item || !owns(forEach)) return;
         pinned.set(forEach, index);
         if (showing(state.flowPath)) {
-          const members = [...(zones.get(forEach)?.members ?? [])];
+          const members = zones.get(forEach)?.members ?? new Set<string>();
           const none = { needs: new Map(), fingerprints: new Map(), skipped: new Map() };
-          deps.cards.showRunResult({ outputs: item.outputs, errors: item.errors, ...none, reports }, members);
+          // A card that shows what is wired into it reads the node it came
+          // from, which can sit outside the zone.
+          const outside = [...(latest?.outputs ?? [])].filter(([id]) => !members.has(id));
+          const outputs = new Map([...outside, ...item.outputs]);
+          deps.cards.showRunResult({ outputs, errors: item.errors, ...none, reports }, [...members]);
         }
         showZones(latest);
       };

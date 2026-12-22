@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { EditorView } from "@codemirror/view";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { PortValue } from "../../../src/protocol/flowExecutors.ts";
 import { FLOW_NODE_REGISTRY } from "../../../src/protocol/flowNodes.ts";
 import { MEDIA_FORMAT } from "../../../src/protocol/resolveReferencesNode.ts";
 import type { FlowEdgeInstance, FlowGraph, FlowNodeInstance, FlowPort } from "../../../src/protocol/types.ts";
@@ -2839,6 +2840,119 @@ describe("a Prompt's images", () => {
     cards.showRunResult({ outputs: new Map(), errors: new Map([["prompt-1", denied]]) });
     const line = el.querySelector(".flow-node-error") as HTMLElement;
     expect([line.hidden, line.textContent]).toEqual([false, denied]);
+  });
+});
+
+describe("what a Prompt's wire brought", () => {
+  const LINA = "/world/Lina.md";
+  const prompt = {
+    type: "prompt" as const,
+    text: "GOAL: @image_1 walks\n@audio_1",
+    images: [
+      { mediaType: "image/png", data: "AAAA", path: "lib:film/boards/160A.png" },
+      { mediaType: "image/png", data: "BBBB", path: "/cast/lina.png", note: LINA },
+      { mediaType: "image/png", data: "CCCC" },
+    ],
+    videos: [{ path: "/cast/walk.mp4", mediaType: "video/mp4", digest: "d" }],
+    audio: [{ path: "/cast/voice.mp3", mediaType: "audio/mpeg", digest: "e" }],
+  };
+  const wire = { id: "e1", source: "refs", sourcePort: "prompt", target: "prompt-1", targetPort: "prompt" };
+  const captions = (el: HTMLElement) =>
+    [...el.querySelectorAll(".flow-prompt-image figcaption")].map((caption) => caption.textContent);
+  const received = (el: HTMLElement) => el.querySelector<HTMLElement>(".flow-prompt-received");
+  const editorOf = (el: HTMLElement) => EditorView.findFromDOM(el.querySelector(".cm-editor") as HTMLElement);
+  const type = (el: HTMLElement, insert: string) => {
+    const editor = editorOf(el);
+    editor?.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert } });
+  };
+  const ran = (own: PortValue = prompt) => ({
+    outputs: new Map([
+      ["refs", { prompt }],
+      ["prompt-1", { prompt: own }],
+    ]),
+    errors: new Map<string, string>(),
+  });
+
+  function build(config: Record<string, unknown> = {}, edges = [wire]) {
+    const env = setup(edges);
+    const flowNode = node("prompt", config);
+    env.graph.nodes.push(flowNode);
+    return { ...env, flowNode, el: env.cards.build(flowNode) };
+  }
+
+  it("fills an empty box with the text, its mentions drawn as their files, and never saves it", () => {
+    const { cards, deps, flowNode, el } = build();
+    expect(el.querySelector(".cm-placeholder")?.textContent).toBe("Text");
+    cards.showRunResult(ran());
+    expect(received(el)?.textContent).toBe("GOAL: 160A walks\nvoice");
+    expect(el.querySelector(".cm-content")?.getAttribute("aria-placeholder")).toBe(prompt.text);
+    el.querySelector<HTMLElement>(".flow-prompt-received .flow-prompt-chip")?.click();
+    expect(deps.previewResult).toHaveBeenCalledWith("lib:film/boards/160A.png");
+    expect(flowNode.config).toEqual({});
+    expect(deps.persistGraph).not.toHaveBeenCalled();
+    expect(deps.onLayoutChange).toHaveBeenCalledWith("prompt-1");
+  });
+
+  // Typed text replaces the text alone: a run still hands on the media.
+  it("gives way to typed text and comes back once it is gone, the media shown throughout", () => {
+    const { cards, el } = build();
+    cards.showRunResult(ran());
+    type(el, "My own words");
+    expect(received(el)).toBeNull();
+    expect(captions(el)).toEqual(["image_1", "image_2", "image_3", "video_1", "audio_1"]);
+    type(el, "");
+    expect(received(el)?.textContent).toContain("GOAL:");
+  });
+
+  it("numbers the media as typed text names it, after the Prompt's own, with no Remove", async () => {
+    const { cards, deps, el } = build({ imagePaths: ["art/keeper.png"] });
+    cards.showRunResult(ran());
+    expect(captions(el)).toEqual(["image_1", "image_2", "image_3", "image_4", "video_1", "audio_1"]);
+    const [, , lina, generated, clip] = [...el.querySelectorAll<HTMLElement>(".flow-prompt-image")];
+    expect(lina.dataset.tooltip).toBe("cast/lina.png");
+    lina.click();
+    clip.click();
+    // One no file holds has nothing to open.
+    generated.click();
+    contextMenuOn(generated);
+    expect(vi.mocked(deps.previewResult).mock.calls).toEqual([["cast/lina.png"], ["cast/walk.mp4"]]);
+    expect(deps.menus.openChipMenu).not.toHaveBeenCalled();
+    contextMenuOn(lina);
+    expect(vi.mocked(deps.menus.openChipMenu).mock.calls[0][2]).toEqual({ file: "cast/lina.png" });
+  });
+
+  it("clears as a run starts, and shows what arrived even when the node then fails", () => {
+    const { cards, el } = build();
+    cards.showRunResult(ran());
+    cards.clearRunState();
+    expect([received(el), captions(el)]).toEqual([null, []]);
+    expect(el.querySelector(".cm-placeholder")?.textContent).toBe("Text");
+    cards.showRunResult({ outputs: new Map([["refs", { prompt }]]), errors: new Map([["prompt-1", "Too many"]]) });
+    expect(received(el)?.textContent).toContain("GOAL:");
+  });
+
+  it("keeps its hint for a prompt that brings media and no text", () => {
+    const { cards, el } = build();
+    const blank = new Map([
+      ["refs", { prompt: { ...prompt, text: " " } }],
+      ["prompt-1", {}],
+    ]);
+    cards.showRunResult({ outputs: blank, errors: new Map() });
+    expect(el.querySelector(".cm-placeholder")?.textContent).toBe("Text");
+    expect(captions(el)).toHaveLength(5);
+  });
+
+  it("is refreshed on an edit only while its prompt pin is wired, or until what it brought is cleared", () => {
+    const text = { id: "e2", source: "t", sourcePort: "text", target: "prompt-1", targetPort: "text" };
+    const { cards, graph } = build({}, [text]);
+    expect(cards.refreshes("prompt-1")).toBe(false);
+    graph.edges.push(wire);
+    expect(cards.refreshes("prompt-1")).toBe(true);
+    cards.showRunResult(ran());
+    graph.edges.pop();
+    expect(cards.refreshes("prompt-1")).toBe(true);
+    cards.showRunResult(ran());
+    expect(cards.refreshes("prompt-1")).toBe(false);
   });
 });
 

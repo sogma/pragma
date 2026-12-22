@@ -1,7 +1,9 @@
 // A Prompt's own images on its card and in App mode (docs/flow-nodes.md,
 // prompt): the thumbnails above its text, each of their mentions drawn as
-// its picture, and a tree drop onto the text that adds one.
+// its picture, and a tree drop onto the text that adds one. On its card, also
+// what the prompt wired into it brought.
 import {
+  Compartment,
   type EditorState,
   type Extension,
   RangeSetBuilder,
@@ -14,11 +16,12 @@ import {
   type DecorationSet,
   dropCursor,
   EditorView,
+  placeholder,
   ViewPlugin,
   type ViewUpdate,
   WidgetType,
 } from "@codemirror/view";
-import type { PromptValue } from "../../src/protocol/flowExecutors.ts";
+import type { PromptClip, PromptValue } from "../../src/protocol/flowExecutors.ts";
 import {
   IMAGE_REFERENCE_SLOTS,
   IMAGE_REFERENCES_MAX,
@@ -56,6 +59,8 @@ export interface PromptImagesDeps {
   refuse?(message: string): void;
   // An image found gone, in the run's words, or found again.
   fileMissing?(message: string | undefined): void;
+  // What the empty text box says until it has a received text to show.
+  hint?: string;
 }
 
 export interface PromptImages {
@@ -63,6 +68,12 @@ export interface PromptImages {
   strip: HTMLElement;
   // For the Prompt's text editor: mentions drawn as pictures, and the drop.
   editor: Extension;
+  // Shows what the wired prompt brought: its media after the Prompt's own,
+  // which typed text doesn't replace, and its text while the box is empty.
+  // Never written to the node: typed text wins over what is wired in, so a
+  // text filled in here would stand for every later run's.
+  showReceived(prompt: PromptValue | undefined): void;
+  hasReceived(): boolean;
   dispose(): void;
 }
 
@@ -191,6 +202,23 @@ export function renderPromptText(prompt: PromptValue, open?: (path: string) => v
   return nodes;
 }
 
+// A received path as the tree spells it, which has no leading slash.
+const receivedPath = (path: string): string => path.replace(/^\//, "");
+
+// The text a wired prompt brought, where an empty box shows its hint, so it
+// gives way to the first character typed and is back once the box is empty.
+function receivedText(prompt: PromptValue, open?: (path: string) => void): Extension {
+  return [
+    placeholder(() => {
+      const text = document.createElement("span");
+      text.className = "flow-prompt-received";
+      text.append(...renderPromptText(prompt, open));
+      return text;
+    }),
+    EditorView.contentAttributes.of({ "aria-placeholder": prompt.text }),
+  ];
+}
+
 // A picture once read, else the image glyph in its place.
 function pictureOf(image: HeldImage): HTMLElement {
   if (!image.src) {
@@ -249,6 +277,8 @@ export function createPromptImages(node: FlowNodeInstance, deps: PromptImagesDep
   // Pictures by stored path, read once: a drop or a removal draws again.
   const read = new Map<string, HeldImage>();
   let view: EditorView | undefined;
+  let received: PromptValue | undefined;
+  const emptyBox = new Compartment();
   let disposed = false;
   // Takes back only a message it handed on: the card shows it in the line a
   // run's failure takes, and a run's own failure stays until the next run.
@@ -270,31 +300,73 @@ export function createPromptImages(node: FlowNodeInstance, deps: PromptImagesDep
       open: deps.previewResult ? () => deps.previewResult?.(shown(path)) : undefined,
     }));
 
-  function render(): void {
-    strip.replaceChildren(
-      ...promptImagePaths(node.config).map((path, index) => {
-        const held = read.get(path) ?? { name: promptImageName(path) };
-        const figure = document.createElement("figure");
-        figure.className = "flow-prompt-image";
-        figure.classList.toggle("missing", held.missing !== undefined);
-        figure.dataset.tooltip = held.missing ?? shown(path);
-        figure.appendChild(pictureOf(held));
-        const caption = document.createElement("figcaption");
-        caption.textContent = IMAGE_REFERENCE_SLOTS.portId(index + 1);
-        figure.appendChild(caption);
-        if (deps.previewResult) figure.addEventListener("click", () => deps.previewResult?.(shown(path)));
-        if (deps.openChipMenu) {
-          figure.addEventListener("contextmenu", (event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            const target = { file: shown(path), remove: () => remove(index + 1) };
-            deps.openChipMenu?.(event.clientX, event.clientY, target);
-          });
-        }
-        return figure;
+  // One thumbnail, captioned as a typed text mentions it. A received image
+  // with no file, such as one just generated, offers no preview and no menu.
+  function thumbnail(held: HeldImage, name: string, menu: { remove?: () => void } = {}): HTMLElement {
+    const { path } = held;
+    const figure = document.createElement("figure");
+    figure.className = "flow-prompt-image";
+    figure.classList.toggle("missing", held.missing !== undefined);
+    figure.dataset.tooltip = held.missing ?? path ?? held.name;
+    figure.appendChild(pictureOf(held));
+    const caption = document.createElement("figcaption");
+    caption.textContent = name;
+    figure.appendChild(caption);
+    if (path === undefined) return figure;
+    if (deps.previewResult) {
+      figure.classList.add("is-previewable");
+      figure.addEventListener("click", () => deps.previewResult?.(path));
+    }
+    if (deps.openChipMenu) {
+      figure.addEventListener("contextmenu", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        deps.openChipMenu?.(event.clientX, event.clientY, { file: path, ...menu });
+      });
+    }
+    return figure;
+  }
+
+  function receivedThumbnails(own: number): HTMLElement[] {
+    if (!received) return [];
+    const { images, videos = [], audio = [] } = received;
+    const clips = (kind: "video" | "audio", list: readonly PromptClip[]) =>
+      list.map(({ path }, index) =>
+        thumbnail({ clip: kind, name: promptImageName(path), path: receivedPath(path) }, `${kind}_${index + 1}`),
+      );
+    return [
+      ...images.map(({ path, mediaType, data }, index) => {
+        const name = IMAGE_REFERENCE_SLOTS.portId(own + index + 1);
+        const src = `data:${mediaType};base64,${data}`;
+        return thumbnail(path ? { name: promptImageName(path), path: receivedPath(path), src } : { name, src }, name);
       }),
+      ...clips("video", videos),
+      ...clips("audio", audio),
+    ];
+  }
+
+  function render(): void {
+    const own = heldImages();
+    strip.replaceChildren(
+      ...own.map((held, index) =>
+        thumbnail(held, IMAGE_REFERENCE_SLOTS.portId(index + 1), { remove: () => remove(index + 1) }),
+      ),
+      ...receivedThumbnails(own.length),
     );
-    view?.dispatch({ effects: setHeld.of(heldImages()) });
+    view?.dispatch({ effects: setHeld.of(own) });
+  }
+
+  const emptyBoxShows = (): Extension => {
+    if (!received?.text.trim()) return deps.hint ? placeholder(deps.hint) : [];
+    return receivedText(received, deps.previewResult && ((path) => deps.previewResult?.(receivedPath(path))));
+  };
+
+  function showReceived(prompt: PromptValue | undefined): void {
+    if (!prompt && !received) return;
+    received = prompt;
+    view?.dispatch({ effects: emptyBox.reconfigure(emptyBoxShows()) });
+    render();
+    deps.changed?.();
   }
 
   // Through the grant a run asks for, so a drop's Allow is the run's too.
@@ -380,6 +452,7 @@ export function createPromptImages(node: FlowNodeInstance, deps: PromptImagesDep
 
   const editor: Extension = [
     heldField.init(heldImages),
+    emptyBox.of(emptyBoxShows()),
     chipPlugin,
     atomicChips,
     dropCursor(),
@@ -408,6 +481,8 @@ export function createPromptImages(node: FlowNodeInstance, deps: PromptImagesDep
   return {
     strip,
     editor,
+    showReceived,
+    hasReceived: () => received !== undefined,
     dispose: () => {
       disposed = true;
     },

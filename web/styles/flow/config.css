@@ -307,7 +307,7 @@
 }
 
 /* A chip opens its image's preview, as its thumbnail does. */
-.flow-prompt-chip.is-previewable {
+:is(.flow-prompt-chip, .flow-prompt-image).is-previewable {
   cursor: pointer;
 }
 
