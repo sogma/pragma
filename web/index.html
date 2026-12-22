@@ -707,6 +707,16 @@
                   <div class="settings-card">
                     <div class="field-row">
                       <div class="field-row-text">
+                        <div class="field-row-title">Default chat model</div>
+                      </div>
+                      <button id="setting-default-chat-model" type="button" class="form-input settings-select settings-wide-picker picker model-picker" aria-haspopup="true" aria-expanded="false" disabled>
+                        <span class="provider-mark" aria-hidden="true"></span>
+                        <span class="picker-name"></span>
+                        <span class="picker-chevron" aria-hidden="true"></span>
+                      </button>
+                    </div>
+                    <div class="field-row">
+                      <div class="field-row-text">
                         <div class="field-row-title">Default text model</div>
                       </div>
                       <button id="setting-default-model" type="button" class="form-input settings-select settings-wide-picker picker model-picker" aria-haspopup="true" aria-expanded="false">
@@ -737,7 +747,7 @@
                       </button>
                     </div>
                   </div>
-                  <p class="settings-group-note">These defaults apply to built-in chat and Flows across all spaces. Choose Claude Code or Codex in the model menu when you start a new thread.</p>
+                  <p class="settings-group-note">The chat default applies to new threads in this space. Flows use the text, image and video defaults across all spaces.</p>
                   <p id="setting-default-models-error" class="inline-error settings-group-note" hidden></p>
                 </div>
                 <div class="settings-group">

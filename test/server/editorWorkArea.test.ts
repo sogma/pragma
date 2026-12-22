@@ -196,7 +196,11 @@ describe("editor reads and saves with the default sandbox", () => {
     const staged = await changes(app, plan);
     expect(staged.space).not.toBe(before.space);
     expect(staged.sandbox).toBe("default");
-    expect(await changes(kept, plan)).toEqual({ space: "unchanged", files: { [plan]: original.revision } });
+    expect(await changes(kept, plan)).toEqual({
+      space: "unchanged",
+      chatDefault: { space: set.spaceId, choice: null },
+      files: { [plan]: original.revision },
+    });
     expect(staged.files).toEqual({ [plan]: working.revision });
     expect((await write(app, plan, "stale window", original.revision)).status).toBe(409);
     expect((await write(app, plan, "no base")).status).toBe(409);

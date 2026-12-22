@@ -96,7 +96,7 @@ describe("modelMenuItems", () => {
     expect(items.slice(0, 4)).toMatchObject([
       { label: "Default", detail: "claude-sonnet-5" },
       { label: "Claude Code", pill: "ACP", icon: true, data: { vendor: "anthropic" } },
-      { label: "Default model", detail: "Claude account", icon: true },
+      { label: "Default", detail: "Claude account", icon: true },
       { label: "Anthropic", pill: "API" },
     ]);
     expect(items[1].run).toBeUndefined();
@@ -137,9 +137,9 @@ describe("modelMenuItems", () => {
     };
     const rows = (query: string) => modelMenuItems(list, menu, query);
     const labels = (query: string) => rows(query).map((item) => item.label);
-    expect(labels("ACP")).toEqual(["Codex", "Default model · Account choice", "Best quality", "Quick"]);
+    expect(labels("ACP")).toEqual(["Codex", "Default (Account choice)", "Best quality", "Quick"]);
     expect(labels("subscription")).toEqual(labels("ChatGPT account"));
-    expect(labels("account choice")).toEqual(["Codex", "Default model · Account choice"]);
+    expect(labels("account choice")).toEqual(["Codex", "Default (Account choice)"]);
     expect(labels("QUALITY")).toEqual(["Codex", "Best quality"]);
     expect(labels("family/fast")).toEqual(["Codex", "Quick"]);
     const items = rows("codex");
@@ -176,6 +176,23 @@ describe("modelMenuItems", () => {
     expect(items.some((item) => item.command === "settings.open")).toBe(false);
     const unlisted = items.find((item) => item.label === "gone/model (not configured)");
     expect(unlisted?.checked?.(context, undefined)).toBe(true);
+  });
+
+  it("offers a named fallback when a saved chat choice is unavailable", () => {
+    const menu: ModelMenu = {
+      stored: "retired/model",
+      pick: vi.fn(),
+      defaultRow: { label: "Default text model", fallback: "lmstudio/qwen/q" },
+      disableUnlisted: true,
+    };
+    const items = modelMenuItems(list, menu, "text");
+    expect(items).toMatchObject([{ label: "Default text model", detail: "qwen/q" }]);
+    const stale = modelMenuItems(list, menu, "retired")[0];
+    expect(stale.checked?.(context, undefined)).toBe(true);
+    expect(stale.disabled?.(context, undefined)).toBe(true);
+    stale.run?.(context, undefined);
+    items[0].run?.(context, undefined);
+    expect(menu.pick).toHaveBeenCalledExactlyOnceWith("");
   });
 
   it("says a server's list couldn't be read, under its heading, with the reason on hover", () => {

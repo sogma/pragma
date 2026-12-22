@@ -32,6 +32,7 @@ import type {
   ChatAllowRequestBody,
   ChatAllowResponse,
   ChatCloseRequestBody,
+  ChatDefault,
   ChatDeleteRequestBody,
   ChatFileResponse,
   ChatImageRequestBody,
@@ -2052,7 +2053,7 @@ function chatViewQuery(context: ChatViewContext, beside: ChatViewContext | undef
 /** `beside` is the tab the other editor group shows, when it names a file. */
 export async function postChat(
   context: ChatViewContext,
-  turn: Pick<ChatRequestBody, "chat" | "scope" | "message" | "attached">,
+  turn: Pick<ChatRequestBody, "chat" | "scope" | "message" | "attached" | "keepModel">,
   models: Pick<ChatRequestBody, "model" | "effort" | "mode"> = {},
   beside?: ChatViewContext,
 ): Promise<ChatResponse> {
@@ -2269,6 +2270,14 @@ export async function postDefaultModel(model: string): Promise<void> {
     method: "POST",
     body: { model } satisfies DefaultModelRequestBody,
     fallback: "Couldn't save the default text model",
+  });
+}
+
+export async function postChatDefault(body: ChatDefault): Promise<void> {
+  await requestVoid("/api/models/chat-default", {
+    method: "POST",
+    body,
+    fallback: "Couldn't save the default chat model",
   });
 }
 

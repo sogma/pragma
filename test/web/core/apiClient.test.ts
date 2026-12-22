@@ -14,6 +14,7 @@ import {
   postAgentSetup,
   postCanvasImport,
   postChat,
+  postChatDefault,
   postChatStop,
   postCreateEntry,
   postDiscoverProviderModels,
@@ -374,6 +375,18 @@ describe("postChat", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it("saves chat defaults separately from the global text model and reports rejected choices", async () => {
+    const selection = { space: "spc_test", choice: { agent: "claude-subscription", agentModel: "opus" } } as const;
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
+    await postChatDefault(selection);
+    const [url, request] = fetchMock.mock.calls[0];
+    expect(url).toBe("/api/models/chat-default");
+    expect(request.method).toBe("POST");
+    expect(JSON.parse(request.body)).toEqual(selection);
+    fetchMock.mockResolvedValueOnce(jsonResponse({ message: "No such model" }, { status: 409 }));
+    await expect(postChatDefault(selection)).rejects.toThrow("No such model");
   });
 
   it("maps each view kind to its own query param", async () => {

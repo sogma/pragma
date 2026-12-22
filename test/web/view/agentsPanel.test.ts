@@ -116,7 +116,7 @@ describe("Settings → AI Models, local apps", () => {
     });
     const { deps } = await panel("claude");
     expect(find("#agent-models").hidden).toBe(false);
-    expect(modelPills().map((pill) => pill.textContent)).toEqual(["Default · Balanced", "Fast", "Balanced"]);
+    expect(modelPills().map((pill) => pill.textContent)).toEqual(["Default (Balanced)", "Fast", "Balanced"]);
     expect(modelPills().every((pill) => pill.getAttribute("aria-pressed") === "true")).toBe(true);
     expect(modelPills()[0].disabled).toBe(true);
     modelPills()[0].click();
@@ -229,7 +229,7 @@ describe("Settings → AI Models, local apps", () => {
     pending.resolve({ phase: "done", modelList: { models: [] } });
     await tick();
     expect(search().value).toBe("");
-    expect(modelPills().map((pill) => pill.textContent)).toEqual(["Default · Balanced", "Fast", "Balanced"]);
+    expect(modelPills().map((pill) => pill.textContent)).toEqual(["Default (Balanced)", "Fast", "Balanced"]);
     expect(setup).toHaveBeenCalledOnce();
   });
 
@@ -574,7 +574,7 @@ describe("Settings → AI Models, local apps", () => {
     expect(find("#agents-sandbox").textContent).toContain("sandbox is on");
     expect(setup).toHaveBeenCalledTimes(5);
     expect(setup).toHaveBeenLastCalledWith({ action: "discover-models", agent: "claude", space: "space" });
-    expect(modelPills()[0].textContent).toBe("Default · Balanced");
+    expect(modelPills()[0].textContent).toBe("Default (Balanced)");
     expect(find("#agents-status").hidden).toBe(false);
   });
 

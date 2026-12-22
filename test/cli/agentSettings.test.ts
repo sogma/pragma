@@ -246,7 +246,11 @@ describe("local agent setup", () => {
     const f = fixture();
     const { agents } = await f.settings();
     expect(agents.claude).toMatchObject({ state: "available", executable: join(f.home, "claude") });
-    expect(await f.changes()).toEqual({ space: "stable", agentSetup: true });
+    expect(await f.changes()).toEqual({
+      space: "stable",
+      agentSetup: true,
+      chatDefault: { space: f.space, choice: null },
+    });
     await (await f.connect("claude", agents.codex.approval)).finish("failed");
     f.binary.fingerprint = "replacement";
     await (await f.connect("claude", agents.claude.approval)).finish("failed");
@@ -273,7 +277,10 @@ describe("local agent setup", () => {
       symlinkSync(f.root, alias);
       saveGlobalConfig(rememberSpace(loadGlobalConfig(), alias));
       f.served.switchTo(alias);
-      expect(await f.changes()).toEqual({ space: "stable" });
+      expect(await f.changes()).toEqual({
+        space: "stable",
+        chatDefault: { space: findSpaceId(loadGlobalConfig(), alias), choice: null },
+      });
       expect((await f.routes().request("/api/agents")).status).toBe(404);
     },
   );

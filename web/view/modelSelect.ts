@@ -2,7 +2,7 @@
 // built-in model and effort intact when switching away.
 
 import type { AgentModelList } from "../../src/protocol/agentSetup.ts";
-import { type ChatMode, effortFor } from "../../src/protocol/api.ts";
+import { type ChatMode, type ChatModelChoice, effortFor } from "../../src/protocol/api.ts";
 import type { ChatRequestBody } from "../core/apiClient.ts";
 import { agentDefaultName, CHAT_AGENTS, type ChatAgent } from "../core/chatAgents.ts";
 import { must } from "../lib/dom.ts";
@@ -12,6 +12,7 @@ import {
   createModelPickerButton,
   type ModelKind,
   type ModelList,
+  type ModelMenu,
   NONE_LABEL,
   providerAndModelOf,
   renderModelLabel,
@@ -24,6 +25,7 @@ import { createScopeChatModels } from "../services/chatModels.ts";
 import type { ContextMenuService } from "../services/menus.ts";
 import type { ModelLists } from "../services/modelLists.ts";
 import type { Setting } from "../services/settings.ts";
+import type { SpaceChanges } from "../services/spaceChanges.ts";
 
 // The settings these pickers read and write; main.ts hands in the settings
 // module itself.
@@ -42,29 +44,73 @@ export interface ModelPickerDeps {
   settings: ComposerSettings;
   contextMenu: ContextMenuService;
   modelLists: ModelLists;
+  spaceChanges: Pick<SpaceChanges, "chatAgents" | "agentModels" | "chatDefault">;
 }
 
-interface ThreadModels {
+interface AgentSelection {
   agent?: ChatAgent;
   agentModel?: string;
   agentModels?: Partial<Record<ChatAgent, AgentModelList>>;
-  sandbox?(): boolean;
   available: readonly ChatAgent[];
+}
+
+interface ThreadModels extends AgentSelection {
+  model?: string;
+  sandbox?(): boolean;
   // Only commit a provider pick once the thread can use it.
   choose(agent: ChatAgent | undefined, commit?: () => void, agentModel?: string): void;
 }
 
-function agentChoices(thread: ThreadModels, agent: ChatAgent) {
-  const list = thread.agentModels?.[agent];
-  const selected = thread.agent === agent ? thread.agentModel : undefined;
+function agentChoices(selection: AgentSelection, agent: ChatAgent) {
+  const disconnected = !selection.available.includes(agent);
+  const list = disconnected ? undefined : selection.agentModels?.[agent];
+  const selected = selection.agent === agent ? selection.agentModel : undefined;
   const defaultName = agentDefaultName(list);
   const models = list?.models.filter(({ id }) => !list.enabled || list.enabled.includes(id)) ?? [];
-  if (selected === undefined) return { defaultName, models, name: defaultName };
+  if (selected === undefined) return { defaultName, models, name: defaultName, unavailable: disconnected };
   const chosen = models.find(({ id }) => id === selected);
   if (chosen) return { defaultName, models, name: chosen.name };
-  // Changing Settings cannot silently switch a saved thread to another model.
+  // Retain a disabled selection until the user picks its replacement.
   const name = list?.models.find(({ id }) => id === selected)?.name ?? selected;
   return { defaultName, models: [...models, { id: selected, name, unavailable: true }], name, unavailable: true };
+}
+
+function agentConnections(
+  selection: AgentSelection,
+  choose: (agent: ChatAgent, model?: string) => void,
+): ModelMenu["connections"] {
+  const { available, agent } = selection;
+  const agents = agent && !available.includes(agent) ? [...available, agent] : available;
+  return agents.map((value) => {
+    const { name, vendor, billing, connection } = CHAT_AGENTS[value];
+    const { models, defaultName } = agentChoices(selection, value);
+    return {
+      id: `acp/${value}`,
+      label: name,
+      vendor,
+      connection: "acp",
+      detail: billing,
+      tooltip: `${name} · ${billing} · Agent Client Protocol${connection === "subscription" ? " · Subscription" : ""}`,
+      models,
+      defaultName,
+      disconnected: !available.includes(value),
+      checked: (model) => agent === value && selection.agentModel === model,
+      run: (model) => choose(value, model),
+    };
+  });
+}
+
+function renderAgent(button: HTMLButtonElement, role: string, selection: AgentSelection, agent: ChatAgent) {
+  const { name, vendor, billing } = CHAT_AGENTS[agent];
+  const choice = agentChoices(selection, agent);
+  const model = selection.agentModel === undefined ? connectionDefaultLabel(choice.name) : choice.name;
+  renderModelLabel(button, {
+    role,
+    name: choice.name ?? name,
+    vendor,
+    tooltip: `${name} · ${billing} · ${model}${choice.unavailable ? " (unavailable)" : ""}`,
+    unlisted: choice.unavailable,
+  });
 }
 
 /** What a chat turn names: chat's model, blank to run on the default, the
@@ -103,6 +149,7 @@ const DEFAULTS: Record<ModelKind, { button: string; role: string; empty: string 
   },
 };
 const KINDS: ModelKind[] = ["text", "image", "video"];
+const CHAT_DEFAULT_ROLE = "Default chat model";
 
 // Each mode as its chip and its menu row name it. The descriptions say what
 // connected (MCP) tools do too: Suggesting doesn't hold those back, and the
@@ -124,12 +171,14 @@ const CHAT_MODE_TEXT: Record<ChatMode, { label: string; description: string }> =
 
 export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
   const { settings, modelLists } = deps;
+  const { chatAgents, agentModels, chatDefault } = deps.spaceChanges;
   const scoped = createScopeChatModels();
   const chatModelButton = must<HTMLButtonElement>("#chat-model-button", deps.chatComposer);
   wirePickerKeys(chatModelButton);
   let thread: ThreadModels | undefined;
   const chatModeButton = must<HTMLButtonElement>("#chat-mode-button", deps.chatComposer);
   const chatInput = must<HTMLElement>("#chat-input", deps.chatComposer);
+  const chatDefaultButton = must<HTMLButtonElement>("#setting-default-chat-model", deps.settingsModels);
   const defaultButtons: Record<ModelKind, HTMLButtonElement> = {
     text: must<HTMLButtonElement>(DEFAULTS.text.button, deps.settingsModels),
     image: must<HTMLButtonElement>(DEFAULTS.image.button, deps.settingsModels),
@@ -138,8 +187,10 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
   const defaultsError = must<HTMLElement>("#setting-default-models-error", deps.settingsModels);
   const listOf = (kind: ModelKind): ModelList => modelLists.get(kind) ?? { models: [], providers: [] };
   const levelsOf = (ref: string) => modelLists.get("text")?.models.find((model) => model.id === ref)?.effortLevels;
-  // The levels of the model chat sends, which its slider offers.
-  const chatLevels = () => levelsOf(scoped.model.get() || modelLists.defaultOf("text"));
+  // Blank follows the text default. An explicit thread choice must survive
+  // a late response with the scope's own model.
+  const chatModel = () => thread?.model ?? scoped.model.get();
+  const chatLevels = () => levelsOf(chatModel() || modelLists.defaultOf("text"));
   const chatEffortLevel = () => effortFor(scoped.effort.get(), chatLevels());
 
   // Every image card's picker names the one pick, so each is redrawn as it
@@ -196,19 +247,10 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
 
   function renderChatModel(): void {
     if (thread?.agent) {
-      const { name, vendor, billing } = CHAT_AGENTS[thread.agent];
-      const choice = agentChoices(thread, thread.agent);
-      const model = thread.agentModel === undefined ? connectionDefaultLabel(choice.name) : choice.name;
-      renderModelLabel(chatModelButton, {
-        role: "Chat model",
-        name: choice.name ?? name,
-        vendor,
-        tooltip: `${name} · ${billing} · ${model}${choice.unavailable ? " (unavailable)" : ""}`,
-        unlisted: choice.unavailable,
-      });
+      renderAgent(chatModelButton, "Chat model", thread, thread.agent);
       return;
     }
-    const stored = scoped.model.get();
+    const stored = chatModel();
     renderModelPicker(chatModelButton, stored || modelLists.defaultOf("text"), modelLists.get("text"), {
       role: "Chat model",
       none: thread?.available.length || listOf("text").models.length ? "Choose model" : "No model",
@@ -217,8 +259,45 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
     });
   }
 
+  function spaceSelection(choice: ChatModelChoice | null): AgentSelection {
+    return {
+      ...(choice && "agent" in choice && choice),
+      available: chatAgents.get(),
+      agentModels: agentModels.get(),
+    };
+  }
+
+  function renderChatDefault() {
+    const saved = chatDefault.get();
+    chatDefaultButton.disabled = !saved;
+    if (!saved) {
+      renderModelLabel(chatDefaultButton, {
+        role: CHAT_DEFAULT_ROLE,
+        name: saved === undefined ? "Loading…" : "Unavailable",
+      });
+      return;
+    }
+    const { choice } = saved;
+    if (!choice) {
+      const fallback = modelLists.defaultOf("text");
+      renderModelLabel(chatDefaultButton, {
+        role: CHAT_DEFAULT_ROLE,
+        name: DEFAULTS.text.role,
+        tooltip: fallback ? providerAndModelOf(fallback, modelLists.get("text")) : undefined,
+      });
+    } else if ("agent" in choice) {
+      renderAgent(chatDefaultButton, CHAT_DEFAULT_ROLE, spaceSelection(choice), choice.agent);
+    } else {
+      renderModelPicker(chatDefaultButton, choice.model, modelLists.get("text"), {
+        role: CHAT_DEFAULT_ROLE,
+        none: NONE_LABEL,
+      });
+    }
+  }
+
   function renderPickers(): void {
     renderChatModel();
+    renderChatDefault();
     for (const kind of KINDS) {
       renderModelPicker(defaultButtons[kind], modelLists.defaultOf(kind), modelLists.get(kind), {
         role: DEFAULTS[kind].role,
@@ -252,26 +331,15 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
     const levels = current?.agent ? undefined : chatLevels();
     const list = listOf("text");
     const fallback = modelLists.defaultOf("text");
-    const connections = current?.available.map((value) => {
-      const { name, vendor, billing, connection } = CHAT_AGENTS[value];
-      const { models, defaultName } = agentChoices(current, value);
-      return {
-        id: `acp/${value}`,
-        label: name,
-        vendor,
-        connection: "acp" as const,
-        detail: billing,
-        tooltip: `${name} · ${billing} · Agent Client Protocol${connection === "subscription" ? " · Subscription" : ""}`,
-        models,
-        defaultName,
-        checked: (model?: string) => current.agent === value && current.agentModel === model,
-        run: (model?: string) =>
-          model === undefined ? current.choose(value) : current.choose(value, undefined, model),
-      };
-    });
+    const label = chatDefault.get()?.choice ? DEFAULTS.text.role : undefined;
     const menu = {
-      connections,
-      stored: current?.agent ? undefined : scoped.model.get(),
+      connections:
+        current &&
+        agentConnections(current, (agent, model) =>
+          model === undefined ? current.choose(agent) : current.choose(agent, undefined, model),
+        ),
+      stored: current?.agent ? undefined : chatModel(),
+      disableUnlisted: !!current?.model,
       pick: (ref: string) => {
         const commit = () => {
           scoped.model.set(ref);
@@ -280,16 +348,13 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
         if (current) current.choose(undefined, commit);
         else commit();
       },
-      defaultRow: fallback || scoped.model.get() ? { fallback } : undefined,
+      defaultRow: fallback || chatModel() ? { fallback, label } : undefined,
       settingsRow: manage,
       slider: levels?.length ? effortSlider(levels, scoped.effort.get(), (pick) => scoped.effort.set(pick)) : undefined,
     };
     toggleModelMenu(deps.contextMenu, chatModelButton, list, menu, { ariaLabel: "Chat model" });
   });
 
-  // The defaults are config.json's, not this browser's: a run with no one
-  // present uses them too. A failed save keeps the default it had and says
-  // why under the rows.
   async function saveDefault(save: () => Promise<void>): Promise<void> {
     defaultsError.hidden = true;
     try {
@@ -299,6 +364,37 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
       defaultsError.hidden = false;
     }
   }
+  wirePickerKeys(chatDefaultButton);
+  chatDefaultButton.addEventListener("click", () => {
+    const saved = chatDefault.get();
+    if (!saved) return;
+    const { choice } = saved;
+    const list = listOf("text");
+    const save = (next: ChatModelChoice | null) => {
+      if (chatDefault.get()?.space === saved.space) void saveDefault(() => chatDefault.set(next));
+    };
+    const menu: ModelMenu = {
+      stored: !choice ? "" : "model" in choice ? choice.model : undefined,
+      disableUnlisted: true,
+      pick: (model) => save(model ? { model } : null),
+      connections: agentConnections(spaceSelection(choice), (agent, agentModel) =>
+        save(agentModel === undefined ? { agent } : { agent, agentModel }),
+      ),
+      defaultRow: { label: DEFAULTS.text.role, fallback: modelLists.defaultOf("text") },
+      ...(!chatAgents.get().length && !list.models.length && { settingsRow: manage }),
+    };
+    toggleModelMenu(deps.contextMenu, chatDefaultButton, list, menu, {
+      ariaLabel: CHAT_DEFAULT_ROLE,
+      align: "end",
+    });
+  });
+  function refreshChatDefault() {
+    if (deps.contextMenu.isOpen(chatDefaultButton)) deps.contextMenu.close();
+    renderChatDefault();
+  }
+  chatDefault.subscribe(refreshChatDefault);
+  chatAgents.subscribe(refreshChatDefault);
+  agentModels.subscribe(refreshChatDefault);
   for (const kind of KINDS) {
     const button = defaultButtons[kind];
     wirePickerKeys(button);
@@ -377,12 +473,14 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
     mode: () => settings.chatMode.get(),
     // An ACP default works without a catalog. An explicit model must be
     // enabled before the thread can send another message with it.
-    needsPick: () =>
-      thread?.agent
-        ? !!agentChoices(thread, thread.agent).unavailable
-        : !scoped.model.get() && modelLists.get("text")?.defaultModel === null,
+    needsPick() {
+      if (thread?.agent) return !!agentChoices(thread, thread.agent).unavailable;
+      const list = modelLists.get("text");
+      if (thread?.model) return !list?.models.some(({ id }) => id === thread?.model);
+      return !chatModel() && list?.defaultModel === null;
+    },
     request: () => ({
-      model: scoped.model.get(),
+      model: chatModel(),
       effort: chatEffortLevel(),
       mode: settings.chatMode.get(),
     }),

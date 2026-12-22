@@ -417,6 +417,7 @@ async function main(): Promise<void> {
   const openConnections = () => settingsView.openConnections();
   const chatPick = wireModelPickers({
     openConnections,
+    spaceChanges,
     settingsModels: must<HTMLElement>('.settings-category[data-settings-category="models"]'),
     chatComposer: must<HTMLFormElement>("#chat-form"),
     settings,
@@ -775,13 +776,8 @@ async function main(): Promise<void> {
 
   const chat = wireChat({
     chatPick,
-    onViewChange: spaceChanges.onViewChange,
-    chatAgents: spaceChanges.chatAgents,
-    agentModels: spaceChanges.agentModels,
-    agentSetup: spaceChanges.agentSetup,
+    ...spaceChanges,
     openConnections,
-    turns: spaceChanges.turns,
-    reviews: spaceChanges.reviews,
     promptSuggestions: services.promptSuggestions,
     screen: () => chatScreen(workspace, tabs.activePath, editorArea.focusedSelection()),
     flushPendingSave,

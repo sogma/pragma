@@ -98,7 +98,12 @@ describe("Settings' categories", () => {
       "Preferences",
     ]);
     const controls = [
-      ["#setting-default-model", "#setting-default-image-model", "#setting-default-video-model"],
+      [
+        "#setting-default-chat-model",
+        "#setting-default-model",
+        "#setting-default-image-model",
+        "#setting-default-video-model",
+      ],
       ["#agents-list", "#providers-list", "#providers-add"],
       ["#setting-prompt-suggestions", "#setting-keep-generation-log", "#setting-clear-generation-log"],
     ];

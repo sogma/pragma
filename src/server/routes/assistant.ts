@@ -1,7 +1,13 @@
 import type { Context, Hono } from "hono";
 import { z } from "zod";
-import { loadGlobalConfig, saveGlobalConfig, suggestsNextPrompt } from "../../config/loadConfig.ts";
-import { isAgentModelId } from "../../protocol/agentSetup.ts";
+import {
+  findSpaceId,
+  loadGlobalConfig,
+  resolveProviders,
+  saveGlobalConfig,
+  suggestsNextPrompt,
+} from "../../config/loadConfig.ts";
+import { hasAgentModel, isAgentModelId } from "../../protocol/agentSetup.ts";
 import {
   besideParam,
   CHAT_MODES,
@@ -9,6 +15,7 @@ import {
   type ChatAllowResponse,
   type ChatAttachment,
   type ChatCloseRequestBody,
+  type ChatDefault,
   type ChatDeleteRequestBody,
   type ChatFileResponse,
   type ChatImageRequestBody,
@@ -316,11 +323,12 @@ async function loggedTurn(
   return response;
 }
 
-function checkAcpRequest(c: Context, action: string) {
+function checkChatRequest(c: Context, action: string, local = true) {
   const url = new URL(c.req.url);
   const origin = c.req.header("origin");
   const site = c.req.header("sec-fetch-site");
-  if ((origin !== undefined && origin !== url.origin) || site === "cross-site" || site === "same-site")
+  // For a proxied remote host the dispatcher checks the external origin.
+  if ((local && origin !== undefined && origin !== url.origin) || site === "cross-site" || site === "same-site")
     return c.text("Cross-origin request blocked", 403);
   if (c.req.header("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json")
     return c.text(`${action} requires JSON.`, 415);
@@ -333,6 +341,15 @@ function acpHost({ claudeCode, codex }: RouteContext, agent: NonNullable<ChatReq
 }
 
 const stopRequest = z.strictObject({ chat: z.string().refine(isChatId), turn: z.uuidv4() });
+
+const chatDefault: z.ZodType<ChatDefault> = z.strictObject({
+  space: z.string().min(1),
+  choice: z.union([
+    z.null(),
+    z.strictObject({ model: z.string().min(1) }),
+    z.strictObject({ agent: z.string().refine(isChatAgent), agentModel: z.string().refine(isAgentModelId).optional() }),
+  ]),
+});
 
 const hintText = z.string().refine((s) => s.isWellFormed() && !s.includes("\0"));
 const editorHint = z
@@ -351,7 +368,7 @@ async function acpTurn(c: Context, body: ChatRequestBody, routes: RouteContext) 
   if (!isChatAgent(body.agent)) return c.text("Unknown agent.", 400);
   const { spaceRoot, editorSandbox } = routes;
   const label = body.agent === "codex" ? "Codex" : "Claude Code";
-  const rejected = checkAcpRequest(c, `A ${label} turn`);
+  const rejected = checkChatRequest(c, `A ${label} turn`);
   if (rejected) return rejected;
   const { chat, scope, message, mode, agentModel } = body;
   const editor = editorHint.safeParse(body.editor);
@@ -400,7 +417,7 @@ export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
   if (editorSandbox) mountChatReviewRoutes(app, spaceRoot, editorSandbox);
   if (editorSandbox && (routes.claudeCode || routes.codex)) {
     app.post("/api/chats/stop", async (c) => {
-      const rejected = checkAcpRequest(c, "Stopping a turn");
+      const rejected = checkChatRequest(c, "Stopping a turn");
       if (rejected) return rejected;
       const parsed = stopRequest.safeParse(await c.req.json().catch(() => undefined));
       if (!parsed.success) return c.text("Stop needs a thread and a turn ID.", 400);
@@ -643,6 +660,36 @@ export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
     const title = typeof body.title === "string" ? body.title.trim() : "";
     if (!isChatId(body.id) || !title) return c.text("A chat is renamed by id, to a title with words in it.", 400);
     return (await renameChat(spaceRoot, body.id, title, sandboxId)) ? c.body(null, 204) : c.text("No such chat", 404);
+  });
+
+  app.all("/api/models/chat-default", async (c) => {
+    if (c.req.method !== "POST") return c.body(null, 405);
+    const rejected = checkChatRequest(c, "Setting the default chat model", routes.ownMachine);
+    if (rejected) return rejected;
+    const parsed = chatDefault.safeParse(await c.req.json().catch(() => undefined));
+    if (!parsed.success) return c.json({ message: "Choose a chat model for this space." }, 400);
+    const { space, choice } = parsed.data;
+    const config = loadGlobalConfig();
+    const record = config.spaces?.[space];
+    if (!record || findSpaceId(config, spaceRoot) !== space)
+      return c.json({ message: "The space changed. Reopen Settings." }, 409);
+    if (choice && "agent" in choice) {
+      const host = acpHost(routes, choice.agent);
+      if (editorSandbox?.spaceId !== space || !host?.available(spaceRoot, editorSandbox))
+        return c.json({ message: "This provider is unavailable in this space." }, 403);
+      if (choice.agentModel && !hasAgentModel(host.modelList?.(), choice.agentModel))
+        return c.json({ message: "Choose an enabled model or refresh the provider’s models." }, 409);
+    } else if (choice) {
+      const listed = resolveProviders(config).some((p) =>
+        p.textModels.some((model) => `${p.id}/${model}` === choice.model),
+      );
+      if (!listed) return c.json({ message: "Choose an enabled text model." }, 400);
+    }
+    saveGlobalConfig({
+      ...config,
+      spaces: { ...config.spaces, [space]: { ...record, defaultChatModel: choice ?? undefined } },
+    });
+    return c.body(null, 204);
   });
 
   app.all("/api/chats/settings", async (c) => {

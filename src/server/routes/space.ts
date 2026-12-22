@@ -485,8 +485,11 @@ export function mountSpaceRoutes(
 
     const view = editorSelection(c);
     const version = changes.version(spaceRoot);
+    const config = loadGlobalConfig();
+    const space = findSpaceId(config, spaceRoot);
     const response: SpaceChangesResponse = {
       space: view?.stamp(version) ?? version,
+      chatDefault: space ? { space, choice: config.spaces?.[space]?.defaultChatModel ?? null } : undefined,
       ...(agentSetup && { agentSetup: true }),
       sandbox: view?.sandbox,
       reviews: view?.reviews(),

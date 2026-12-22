@@ -355,14 +355,17 @@ describe("the built-in thread sandbox", () => {
   });
 
   it("offers decisions only to a local sandbox host and never accepts path subsets or guessed bindings", async () => {
-    const { app, mount, root, start } = fixture();
+    const { app, mount, root, start, spaceId } = fixture();
     const ordinary = mount(false);
     await runChatTurn(root, { chat: B, scope: "", message: "Original" }, async () => ({ reply: "Hello" }), { title });
     await start();
     for (const other of [ordinary, mount(true, false)]) {
       expect((await other.request(`/api/chats/review?id=${A}`)).status).toBe(404);
       expect((await post(other, "chats/review", {})).status).toBe(404);
-      expect(await get(other, "space/changes")).toEqual({ space: "stable" });
+      expect(await get(other, "space/changes")).toEqual({
+        space: "stable",
+        chatDefault: { space: spaceId, choice: null },
+      });
     }
     expect((await ask(app, B)).status).toBe(409);
     expect((await ask(ordinary, A)).status).toBe(409);

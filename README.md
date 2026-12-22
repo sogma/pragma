@@ -66,7 +66,9 @@ The [getting-started guide](templates/space/projects/getting-started/README.md),
 
 **Chat with Claude Code or Codex.** Open Settings → AI Models → **Add provider** and select the app. If it’s missing, follow the installation guide on the computer running Pragma, then choose **Check again**. Review the permissions, choose **Connect** and sign in if prompted. Open the app under **AI Providers** to refresh its models or choose which ones appear in chat.
 
-Start a thread and pick a model under the app’s name, or choose **Default model** to follow the app’s default. You can switch models within the same app. Each thread remembers the choice sent with its last message. Flows still use provider models.
+Choose **Settings → AI Models → Default chat model** to start new threads in this space with Claude Code, Codex or a built-in provider. Under an app’s name, choose **Default** to follow the app’s own choice or select a specific model. The name in parentheses shows which model the app uses by default. You can change models in the Assistant. Changing the chat default leaves existing conversations and Flows alone.
+
+Choose **Default text model** in the chat default menu to return to the project’s built-in model choice or, if none is set, the global text default. Library chats use their own built-in choices.
 
 When you send a message, Pragma shares the paths of readable documents and folders in the focused and adjacent panes, including a selected file. It can also share a short excerpt around selected text or details of a selected Flow node. The app can read the full document through Pragma’s tools.
 

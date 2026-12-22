@@ -17,10 +17,8 @@ export interface ModelList {
   failures?: { server: string; message: string }[];
 }
 
-// The menu row that picks "" to follow the default, and what the button's
-// tooltip calls that default. The row is a noun like its checked neighbours,
-// the menu already saying which kind. Callers name only the kind: wording
-// passed in per picker drifted apart once already.
+// A chat default can follow the text default. Other pickers follow their
+// own kind, which the menu already names.
 const DEFAULT_ROW = "Default";
 const DEFAULT_NAMES: Record<ModelKind, string> = {
   text: "Default model",
@@ -34,10 +32,10 @@ export const NONE_LABEL = "None";
 // Only the label truncates. A long model name in the trailing
 // detail would push the word “Default” and the check out of view.
 export function connectionDefaultLabel(name?: string): string {
-  return name ? `${DEFAULT_NAMES.text} · ${name}` : DEFAULT_NAMES.text;
+  return name ? `${DEFAULT_ROW} (${name})` : DEFAULT_ROW;
 }
 
-// ACP model IDs belong to a thread. They can contain slashes and must
+// ACP model IDs belong to one connection. They can contain slashes and must
 // never be interpreted as built-in provider/model references.
 interface ModelConnection {
   id: string;
@@ -46,6 +44,7 @@ interface ModelConnection {
   connection: "acp";
   detail: string;
   tooltip: string;
+  disconnected?: boolean;
   defaultName?: string;
   models?: { id: string; name: string; unavailable?: boolean }[];
   checked(model?: string): boolean;
@@ -57,9 +56,11 @@ export interface ModelMenu {
   // A blank ref follows the default. A connection owns its own checkmark.
   stored: string | undefined;
   pick(ref: string): void;
+  // Re-selecting a missing chat default must not turn it into a scope pick.
+  disableUnlisted?: boolean;
   connections?: ModelConnection[];
   // The row that picks "" to follow the default, `fallback`.
-  defaultRow?: { fallback: string };
+  defaultRow?: { fallback: string; label?: string };
   // Settings' defaults: the row that picks none, after which every call must
   // name its own model.
   noneRow?: boolean;
@@ -93,10 +94,10 @@ export function modelMenuItems(list: ModelList, menu: ModelMenu, query = ""): Me
     data: { vendor: provider.vendor ?? "" },
   });
   const items: MenuItem[] = [];
-  if (menu.defaultRow && matches(DEFAULT_ROW)) {
-    const { fallback } = menu.defaultRow;
+  if (menu.defaultRow) {
+    const { fallback, label = DEFAULT_ROW } = menu.defaultRow;
     const detail = list.models.find((model) => model.id === fallback)?.model ?? (fallback || NONE_LABEL);
-    items.push(pick(DEFAULT_ROW, "", { group: "default", detail }));
+    if (matches(label)) items.push(pick(label, "", { group: "default", detail }));
   }
   // Offered once there is something to choose between: with no models and
   // nothing stored, the menu's `empty` line says how to get one instead.
@@ -105,10 +106,10 @@ export function modelMenuItems(list: ModelList, menu: ModelMenu, query = ""): Me
   }
   for (const provider of menu.connections ?? []) {
     const title = heading(provider);
-    const { detail, tooltip, defaultName } = provider;
+    const { detail, tooltip, defaultName, disconnected } = provider;
     const all = matches(provider.label, title.pill ?? "", detail, tooltip);
     const label = connectionDefaultLabel(defaultName);
-    const showDefault = all || matches(label);
+    const showDefault = (!disconnected || provider.checked()) && (all || matches(label));
     const models = provider.models?.filter(({ name, id }) => all || matches(name, id)) ?? [];
     if (!showDefault && !models.length) continue;
     items.push(title);
@@ -116,11 +117,14 @@ export function modelMenuItems(list: ModelList, menu: ModelMenu, query = ""): Me
     if (showDefault) {
       items.push({
         ...row,
-        label,
+        label: disconnected ? `${label} (unavailable)` : label,
         detail: defaultName ? undefined : detail,
         tooltip: `${tooltip} · ${label}`,
         checked: () => provider.checked(),
-        run: () => provider.run(),
+        disabled: () => !!disconnected,
+        run: () => {
+          if (!disconnected) provider.run();
+        },
       });
     }
     for (const { id, name, unavailable } of models) {
@@ -158,7 +162,12 @@ export function modelMenuItems(list: ModelList, menu: ModelMenu, query = ""): Me
     });
   }
   if (menu.stored && !list.models.some((model) => model.id === menu.stored) && matches(menu.stored)) {
-    items.push(pick(`${menu.stored} (not configured)`, menu.stored, { group: "unlisted" }));
+    items.push(
+      pick(`${menu.stored} (not configured)`, menu.stored, {
+        group: "unlisted",
+        ...(menu.disableUnlisted && { disabled: () => true, run: () => {} }),
+      }),
+    );
   }
   if (menu.settingsRow && !needle) {
     const action =

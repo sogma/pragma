@@ -40,7 +40,7 @@ export type ChatEvent =
   | { type: "allowed" | "disallowed"; at: number; folder: string }
   | { type: "titled"; at: number; title: string; by?: "model" }
   | { type: "closed" | "reopened"; at: number }
-  | { type: "asked"; at: number; text: string; attached?: ChatAttachment[]; agentModel?: string }
+  | { type: "asked"; at: number; text: string; attached?: ChatAttachment[]; agentModel?: string; model?: string }
   | ({ type: "answered"; at: number } & Pick<
       ChatResponse,
       | "reply"
@@ -211,6 +211,7 @@ export function parseChatEvent(line: string): ChatEvent | undefined {
         type: "asked",
         at,
         text: value.text,
+        ...(typeof value.model === "string" && value.model && { model: value.model }),
         ...(isAgentModelId(value.agentModel) && { agentModel: value.agentModel }),
         ...(isChatAttachments(value.attached) && value.attached.length > 0 && { attached: value.attached }),
       };
@@ -353,6 +354,7 @@ export function summarizeChat(id: string, events: readonly ChatEvent[]): ChatSum
   let updated = 0;
   let asked: string | undefined;
   let agentModel: string | undefined;
+  let model: string | undefined;
   let given: string | undefined;
   let modelTitle: string | undefined;
   for (const event of events) {
@@ -374,6 +376,7 @@ export function summarizeChat(id: string, events: readonly ChatEvent[]): ChatSum
       case "asked":
         asked ??= event.text;
         agentModel = event.agentModel;
+        model = event.model;
         updated = Math.max(updated, event.at);
         break;
       default:
@@ -388,6 +391,7 @@ export function summarizeChat(id: string, events: readonly ChatEvent[]): ChatSum
     id,
     ...(agent && { agent }),
     ...(agent && agentModel && { agentModel }),
+    ...(!agent && model && { model }),
     scope: chatScope(events),
     title: given ?? modelTitle ?? firstLine(asked),
     created,

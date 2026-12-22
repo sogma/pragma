@@ -199,6 +199,7 @@ export interface SpaceChangesResponse {
   claudeSubscription?: true;
   codex?: true;
   agentModels?: Partial<Record<NonNullable<ChatSummary["agent"]>, AgentModelList>>;
+  chatDefault?: ChatDefault;
   turns?: ChatTurnProgress[];
   reviews?: ChatReviewSummary[];
   library?: string;
@@ -1651,6 +1652,15 @@ export interface DefaultModelRequestBody {
   model: string;
 }
 
+export type ChatModelChoice = { model: string } | { agent: NonNullable<ChatSummary["agent"]>; agentModel?: string };
+
+/** POST /api/models/chat-default and the current space's choice in its
+ * changes feed. Null follows the global text default for new chats. */
+export interface ChatDefault {
+  space: string;
+  choice: ChatModelChoice | null;
+}
+
 // POST /api/models/default-effort: the text default's effort, a level or ""
 // for the model's own. Kept whatever the default model is: a model that
 // takes no levels runs at its own.
@@ -2102,6 +2112,7 @@ export interface ChatSummary {
   id: string;
   agent?: "claude-code" | "claude-subscription" | "codex";
   agentModel?: string;
+  model?: string;
   scope: string;
   title: string;
   created: number;
@@ -3336,6 +3347,9 @@ export interface ChatRequestBody {
   // The chat panel's own model pick, a "<providerId>/<model>" ref. Blank runs
   // on config.json's default, and with none set is a `no_model` error.
   model?: string;
+  // Retain a chat-specific default when reopening the thread. Ordinary
+  // built-in picks stay with their scope.
+  keepModel?: true;
   // One of the model's own effort levels; absent leaves the model at its own
   // default. A level the model doesn't take is refused, never dropped.
   effort?: EffortLevel;

@@ -72,6 +72,18 @@ function answering(reply: string | ChatResponse, seen: ChatMessage[][] = []) {
 }
 
 describe("a chat's turns", () => {
+  it("remembers a chat-specific built-in pick until the thread resumes using its scope's model", async () => {
+    const root = space();
+    const pick = { chat: A, scope: "", model: "provider/model", message: "one" };
+    await runChatTurn(root, { ...pick, keepModel: true }, answering("First"), { title: untitled });
+    expect((await openChat(root, A))?.chat.model).toBe(pick.model);
+    expect((await listChats(root))[0].model).toBe(pick.model);
+    await runChatTurn(root, { ...pick, model: "another/model", message: "two" }, answering("Second"), {
+      title: untitled,
+    });
+    expect((await openChat(root, A))?.chat).not.toHaveProperty("model");
+  });
+
   it("starts a chat with its first turn, kept in a file of its own in the space's host folder", async () => {
     const root = space();
     await scoped(root, "projects/a");

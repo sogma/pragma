@@ -3,7 +3,14 @@ import { existsSync, statSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
-import type { Access, EffortLevel, LibraryEntry, ProviderKind, PublisherKind } from "../protocol/api.ts";
+import type {
+  Access,
+  ChatModelChoice,
+  EffortLevel,
+  LibraryEntry,
+  ProviderKind,
+  PublisherKind,
+} from "../protocol/api.ts";
 import { withFileLock } from "./fileLock.ts";
 import { readHostStateFile, writeHostStateFile } from "./hostStateFile.ts";
 
@@ -130,6 +137,7 @@ export interface ApiToken {
 export interface SpaceRecord {
   path: string;
   label?: string;
+  defaultChatModel?: ChatModelChoice;
   // Whether git may run in this space: undefined until the user is asked,
   // false once they decline. Here rather than in the space, because a space
   // cannot vouch for itself — see docs/architecture.md's Space identity and

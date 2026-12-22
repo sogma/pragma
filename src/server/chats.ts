@@ -335,7 +335,9 @@ export async function runChatTurn(
     message,
     attached,
     agentModel,
-  }: Pick<ChatRequestBody, "chat" | "scope" | "message" | "attached" | "agentModel">,
+    model,
+    keepModel,
+  }: Pick<ChatRequestBody, "chat" | "scope" | "message" | "attached" | "agentModel" | "model" | "keepModel">,
   run: (log: ChatTurnLog) => Promise<ChatResponse>,
   {
     title,
@@ -380,6 +382,7 @@ export async function runChatTurn(
       text: message,
       ...(attached?.length && { attached }),
       ...(agent && agentModel && { agentModel }),
+      ...(!agent && keepModel === true && typeof model === "string" && model && { model }),
     };
     await store.append(spaceId, chat, [...started, asked]);
     const images: ChatImages = {
