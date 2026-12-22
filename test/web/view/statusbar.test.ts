@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
+import type { ChatReviewSummary } from "../../../src/protocol/api.ts";
 import type { LibraryRow } from "../../../web/core/apiClient.ts";
 import { setLibraryPermissions } from "../../../web/core/libraries.ts";
 import { must } from "../../../web/lib/dom.ts";
+import { createChatReviews } from "../../../web/services/chatReviews.ts";
 import { createAppIndicators, createStatusbar, PATH_FOLDER_MENU } from "../../../web/view/statusbar.ts";
 
 vi.mock("../../../web/core/apiClient.ts", () => ({
@@ -34,6 +36,7 @@ function setup() {
     showNotices: vi.fn(),
     openFolder: vi.fn(),
     contextMenu: menu,
+    reviews: createChatReviews(vi.fn()),
   };
   const saves = { retrySaves: vi.fn(), reviewConflicts: vi.fn() };
   const indicators = createAppIndicators(saves);
@@ -185,6 +188,102 @@ describe("the status bar's path", () => {
     statusbar.setPath(".trash/gone.md");
     expect(folders(path)).toEqual([]);
     expect(path.textContent).toBe(".trash/gone.md");
+  });
+});
+
+describe("the status bar's path while a thread's changes wait", () => {
+  const thread = (...changes: ChatReviewSummary["changes"]): ChatReviewSummary[] => [
+    { id: "thread", setId: "set", version: 1, changes, jobs: 0, recoveries: 0 },
+  ];
+  // Each piece of the path that shows a kind of change.
+  const colored = (path: HTMLElement) =>
+    [...path.querySelectorAll<HTMLElement>("[data-pending]")].map((piece) => [
+      piece.textContent,
+      piece.dataset.pending,
+    ]);
+  const mark = (path: HTMLElement) => path.parentElement?.querySelector<HTMLButtonElement>(".pending-mark") ?? null;
+
+  it("colors a new file's name, its folders plain, and opens the review from a mark left of the path", () => {
+    const { statusbar, path, deps } = setup();
+    const open = vi.fn();
+    deps.reviews.onOpen(open);
+    deps.reviews.update(thread({ path: "notes/tides/moon.md", kind: "create" }));
+    statusbar.setPath("notes/tides/moon.md");
+    expect(colored(path)).toEqual([["moon.md", "create"]]);
+    expect(mark(path)?.nextElementSibling).toBe(path);
+    expect([mark(path)?.getAttribute("aria-label"), mark(path)?.tabIndex]).toEqual(["New: review changes", 0]);
+    expect(path.textContent).toBe("notes/tides/moon.md");
+    mark(path)?.click();
+    expect(open).toHaveBeenCalledWith("thread", "notes/tides/moon.md");
+    expect(deps.openFolder).not.toHaveBeenCalled();
+  });
+
+  it("starts the color at a new folder, separator and all", () => {
+    const { statusbar, path, deps } = setup();
+    deps.reviews.update(
+      thread({ path: "notes/tides", kind: "folder" }, { path: "notes/tides/moon.md", kind: "create" }),
+    );
+    statusbar.setPath("notes/tides/moon.md");
+    expect(colored(path)).toEqual([
+      ["tides/", "create"],
+      ["moon.md", "create"],
+    ]);
+    statusbar.setPath("notes/tides");
+    expect(colored(path)).toEqual([["tides", "create"]]);
+    expect(mark(path)).not.toBeNull();
+  });
+
+  it("follows the changes in place, so the folder holding the keyboard keeps it", () => {
+    const { statusbar, path, deps } = setup();
+    document.body.append(statusbar.element);
+    statusbar.setDeclared(true);
+    statusbar.setPath("notes/moon.md");
+    expect([colored(path), mark(path)]).toEqual([[], null]);
+    const [folder] = folders(path);
+    folder.focus();
+
+    deps.reviews.update(thread({ path: "notes/moon.md", kind: "edit" }));
+    expect(colored(path)).toEqual([["moon.md", "edit"]]);
+    deps.reviews.update(thread({ path: "notes/moon.md", kind: "delete" }));
+    expect(colored(path)).toEqual([["moon.md", "delete"]]);
+    expect(statusbar.element.querySelectorAll(".pending-mark")).toHaveLength(1);
+    expect(mark(path)?.getAttribute("aria-label")).toBe("Deleted: review changes");
+
+    deps.reviews.update([]);
+    expect([colored(path), mark(path)]).toEqual([[], null]);
+    expect(document.activeElement).toBe(folder);
+    statusbar.element.remove();
+  });
+
+  it("leaves another file's path plain", () => {
+    const { statusbar, path, deps } = setup();
+    deps.reviews.update(thread({ path: "notes/moon.md", kind: "create" }));
+    statusbar.setPath("notes/sun.md");
+    expect([colored(path), mark(path)]).toEqual([[], null]);
+    statusbar.setPath("notes/moon.md");
+    expect(mark(path)).not.toBeNull();
+    statusbar.setPath("notes/sun.md");
+    expect([colored(path), mark(path)]).toEqual([[], null]);
+  });
+
+  // Both files are new, so nothing about the mark but its file changes.
+  it("opens the review at the file it names now, not the one before it", () => {
+    const { statusbar, path, deps } = setup();
+    const open = vi.fn();
+    deps.reviews.onOpen(open);
+    deps.reviews.update(thread({ path: "a.md", kind: "create" }, { path: "b.md", kind: "create" }));
+    statusbar.setPath("a.md");
+    statusbar.setPath("b.md");
+    mark(path)?.click();
+    expect(open).toHaveBeenCalledWith("thread", "b.md");
+  });
+
+  it("stops following once disposed", () => {
+    const { statusbar, path, deps } = setup();
+    statusbar.setPath("notes/moon.md");
+    statusbar.dispose();
+    deps.reviews.update(thread({ path: "notes/moon.md", kind: "edit" }));
+    expect(colored(path)).toEqual([]);
   });
 });
 

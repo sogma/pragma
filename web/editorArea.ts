@@ -91,7 +91,13 @@ import { proposalPane } from "./view/panes/proposalPane.ts";
 import { isTablePane } from "./view/panes/tablePane.ts";
 import { trashPane } from "./view/panes/trashPane.ts";
 import { versionPane } from "./view/panes/versionPane.ts";
-import { type AppIndicators, createStatusbar, PATH_FOLDER_MENU, type Statusbar } from "./view/statusbar.ts";
+import {
+  type AppIndicators,
+  createStatusbar,
+  PATH_FOLDER_MENU,
+  type Statusbar,
+  type StatusbarDeps,
+} from "./view/statusbar.ts";
 import { installTabPreview } from "./view/tabPreview.ts";
 import { TOOLKIT_FILE_MENU } from "./view/toolkitPanel.ts";
 
@@ -118,6 +124,8 @@ export interface EditorAreaDeps {
   notices: Pick<FileNotices, "subscribe" | "reveal" | "begin" | "add">;
   // The work going in each file, on the bar of every group it's open in.
   fileWork: FileWork;
+  // What threads have changed and nobody has kept, on each status bar's path.
+  reviews: StatusbarDeps["reviews"];
   inspector: Pick<Inspector, "setPane" | "show">;
   tabs: Tabs;
   // Where the divider between two groups was left.
@@ -460,6 +468,7 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
           void tabs.openFolder(path, place);
         },
         contextMenu: deps.contextMenu,
+        reviews: deps.reviews,
       },
       deps.indicators,
     );

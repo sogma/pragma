@@ -23,6 +23,7 @@ import { buildSpinner } from "../lib/dom.ts";
 import { Emitter } from "../lib/emitter.ts";
 import { flash, unflash } from "../lib/flash.ts";
 import { listenForOpens, type OpenPlace } from "../lib/openPlace.ts";
+import type { ChatReviews } from "../services/chatReviews.ts";
 import type { ReadoutAction } from "../services/editorPanes.ts";
 import type { NoticesByPath } from "../services/fileNotices.ts";
 import type { WorkByPath } from "../services/fileWork.ts";
@@ -61,6 +62,8 @@ export interface StatusbarDeps {
    * bar's group's tab unless `place` asks otherwise. */
   openFolder(path: string, place?: OpenPlace): void;
   contextMenu: ContextMenuService;
+  /** What threads have changed and nobody has kept, which the path colors. */
+  reviews: Pick<ChatReviews, "kind" | "mark" | "subscribe">;
 }
 
 export interface Statusbar {
@@ -230,6 +233,9 @@ export function createStatusbar(deps: StatusbarDeps, indicators: AppIndicators):
   // Each folder above the named entry, with the separator after it, so a
   // folder the width drops takes its separator along.
   let steps: HTMLElement[] = [];
+  // The pieces of the path that name an entry, the shown one last.
+  let entries: { path: string; element: HTMLElement }[] = [];
+  let mark: HTMLButtonElement | undefined;
   // Its "…/" comes from the stylesheet, so a copy of the path never holds
   // an ellipsis.
   const more = element("span", "editor-statusbar-path-more");
@@ -395,16 +401,18 @@ export function createStatusbar(deps: StatusbarDeps, indicators: AppIndicators):
       // An unparseable path still names a file to someone; show it verbatim,
       // with no folder to open, rather than blanking the bar over a breadcrumb.
     }
-    const folders: (Node | string)[] = [];
-    if (rooted && isLibraryRoot(rooted.root)) folders.push(libraryRoot(rooted.root.library));
+    const folders: { shown: Node | string; path?: string }[] = [];
+    if (rooted && isLibraryRoot(rooted.root)) folders.push({ shown: libraryRoot(rooted.root.library) });
 
     const within = skill ?? rooted?.path ?? filePath;
     const dir = dirnameOf(within);
     const names = dir ? dir.split("/") : [];
     names.forEach((name, index) => {
       const folder = names.slice(0, index + 1).join("/");
-      folders.push(rooted ? folderButton(formatRootedPath({ root: rooted.root, path: folder }), name) : name);
+      const path = rooted && formatRootedPath({ root: rooted.root, path: folder });
+      folders.push(path === undefined ? { shown: name } : { shown: folderButton(path, name), path });
     });
+    entries = [];
     let named: Node | string | undefined;
     if (within) {
       // An element, not a bare text node: the fit measures the path's last
@@ -414,21 +422,52 @@ export function createStatusbar(deps: StatusbarDeps, indicators: AppIndicators):
       named = name;
     } else {
       // A library's top folder, shown as itself, ends at the library's name.
-      named = folders.pop();
+      named = folders.pop()?.shown;
     }
-    steps = folders.map((folder) => {
+    steps = folders.map(({ shown, path }) => {
       const step = element("span", "editor-statusbar-path-step");
       const separator = element("span", "editor-statusbar-path-separator");
       separator.textContent = "/";
-      step.append(folder, separator);
+      step.append(shown, separator);
+      if (path !== undefined) entries.push({ path, element: step });
       return step;
     });
+    if (named instanceof HTMLElement && within) entries.push({ path: filePath, element: named });
     elements.path.replaceChildren(...steps, ...(named === undefined ? [] : [named]));
     // The title keeps the real path, scheme included: it's what a copy-paste
     // or a bug report needs, and the only place the raw form still shows.
     elements.path.dataset.tooltip = filePath;
     drawNotices();
+    drawPending();
     fitPath();
+  }
+
+  // Each piece in the color of its own change, so the color starts where the
+  // path leaves the space. A folder that only holds changes stays plain: the
+  // tree says so with a dot, and a color here would call the folder new.
+  //
+  // Drawn in place: a working thread reports often, and a redraw would drop
+  // a selection in the path and the keyboard's place in it.
+  function drawPending(): void {
+    for (const { path, element } of entries) {
+      const kind = deps.reviews.kind(path);
+      if (kind) element.dataset.pending = kind;
+      else delete element.dataset.pending;
+    }
+    const shown = entries.at(-1);
+    const kind = shown && deps.reviews.kind(shown.path);
+    if (mark?.dataset.path === shown?.path && mark?.dataset.pending === kind) return;
+    mark?.remove();
+    mark = undefined;
+    if (!shown || !kind) return;
+    mark = deps.reviews.mark(shown.path, kind);
+    mark.dataset.path = shown.path;
+    mark.dataset.pending = kind;
+    // A tab stop, as the folders beside it are.
+    mark.tabIndex = 0;
+    // Beside the path, not in it: a narrow bar folds the path's start, and
+    // clips it.
+    elements.path.before(mark);
   }
 
   function skillPathOf(address: string): string | undefined {
@@ -482,6 +521,7 @@ export function createStatusbar(deps: StatusbarDeps, indicators: AppIndicators):
     });
   }
   const stopFailing = indicators.failing.subscribe(applyVisibility);
+  const stopReviews = deps.reviews.subscribe(drawPending);
 
   return {
     element: elements.root,
@@ -551,6 +591,7 @@ export function createStatusbar(deps: StatusbarDeps, indicators: AppIndicators):
     },
     dispose() {
       stopFailing();
+      stopReviews();
       stopNames();
       resizes.disconnect();
       cancelAnimationFrame(fitFrame);

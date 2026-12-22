@@ -231,6 +231,7 @@ async function setup(split = splitSetting(), dialog = {} as DialogService) {
     indicators,
     notices,
     fileWork,
+    reviews: documentPaneDeps.reviews,
     inspector,
     tabs,
     split,
