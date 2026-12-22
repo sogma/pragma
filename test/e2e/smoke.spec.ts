@@ -1,6 +1,6 @@
 import type { Locator } from "@playwright/test";
 import { expect, test } from "./fixtures.ts";
-import { dragRow, openFolder, treeRow } from "./tree.ts";
+import { dragRow, foldFolder, openFolder, treeRow } from "./tree.ts";
 
 test("loads a space, opens a markdown document, and edits it", async ({ page }) => {
   await page.goto("/");
@@ -84,7 +84,7 @@ test("reveals a tab's file in the space from its tab's menu", async ({ page }) =
   await expect(page.locator(".editor-tab.active .editor-tab-label")).toHaveText("sample-scene");
 
   const row = page.locator(`#tree-nodes .node-label[data-path="${path}"]`);
-  await (await treeRow(page, "projects/getting-started")).click();
+  await foldFolder(page, "projects/getting-started");
   await expect(row).toHaveCount(0);
   await page.locator('#rail .rail-icon[data-view="bookmarks"]').click();
   await expect(page.locator("#tree-nodes")).toBeHidden();
