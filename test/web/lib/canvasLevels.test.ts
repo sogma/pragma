@@ -23,7 +23,9 @@ function setup(levels: Levels = {}, editable = true) {
     return button;
   };
   const pointer = (type: string, x: number, target: HTMLElement = tracks[0]) =>
-    target.dispatchEvent(new PointerEvent(type, { button: 0, clientX: x + 20, bubbles: true, cancelable: true }));
+    target.dispatchEvent(
+      new PointerEvent(type, { pointerId: 1, button: 0, clientX: x + 20, bubbles: true, cancelable: true }),
+    );
   return { edits, editor, tracks, input, slider, channel, pointer };
 }
 

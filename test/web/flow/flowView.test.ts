@@ -296,9 +296,10 @@ describe("flowView default view", () => {
   it("zooms the graph live from 25% to 200% as the toolbar icon is dragged", async () => {
     const { elements, onViewportChange, scheduleSave, view } = viewportView();
     view.render(file());
+    document.body.append(elements.canvasToolbar);
     const mark = elements.canvasToolbar.querySelector(".field-mark") as HTMLElement;
     const pointer = (type: string, clientX: number) =>
-      mark.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, clientX }));
+      mark.dispatchEvent(new PointerEvent(type, { pointerId: 1, bubbles: true, button: 0, clientX }));
     pointer("pointerdown", 200);
     pointer("pointermove", 0);
     expect(elements.viewport.style.transform).toContain("scale(0.25)");
@@ -308,6 +309,7 @@ describe("flowView default view", () => {
     await tick();
     expect(onViewportChange).toHaveBeenLastCalledWith({ x: 0, y: 0, zoom: 2 });
     expect(scheduleSave).not.toHaveBeenCalled();
+    elements.canvasToolbar.remove();
   });
 
   it("reports a zoom and an App mode switch without saving, and an edit keeps the file's view", async () => {

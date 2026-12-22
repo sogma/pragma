@@ -85,7 +85,9 @@ function volumeSlider(player: { element: HTMLElement }) {
   const track = player.element.querySelector(".video-player-volume-track") as HTMLElement;
   track.getBoundingClientRect = () => ({ left: 0, width: 3, top: 100, height: 80 }) as DOMRect;
   const pointer = (type: string, y: number) =>
-    slider.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, button: 0, clientY: y }));
+    slider.dispatchEvent(
+      new PointerEvent(type, { pointerId: 1, bubbles: true, cancelable: true, button: 0, clientY: y }),
+    );
   return { slider, pointer };
 }
 
@@ -301,7 +303,9 @@ describe("createVideoPlayer", () => {
     const seek = player.element.querySelector(".video-player-seek") as HTMLElement;
     seek.getBoundingClientRect = () => ({ left: 100, width: 200, top: 0, height: 32 }) as DOMRect;
     const pointer = (type: string, x: number) =>
-      seek.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, button: 0, clientX: x }));
+      seek.dispatchEvent(
+        new PointerEvent(type, { pointerId: 1, bubbles: true, cancelable: true, button: 0, clientX: x }),
+      );
 
     pointer("pointerdown", 150);
     expect(video.currentTime).toBe(16);

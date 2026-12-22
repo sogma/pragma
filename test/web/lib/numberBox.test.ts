@@ -34,7 +34,9 @@ const type = (input: HTMLInputElement, text: string) => {
 const key = (input: HTMLInputElement, name: string, init: KeyboardEventInit = {}) =>
   input.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true, ...init }));
 const pointer = (target: HTMLElement, type: string, clientX: number, init: PointerEventInit = {}) =>
-  target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, button: 0, clientX, ...init }));
+  target.dispatchEvent(
+    new PointerEvent(type, { pointerId: 1, bubbles: true, cancelable: true, button: 0, clientX, ...init }),
+  );
 
 describe("createNumberBox", () => {
   it("names the field by its label, shows the label's mark, and its name as the mark's tooltip", () => {

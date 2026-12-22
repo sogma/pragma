@@ -21,7 +21,7 @@ function controls(range = { min: 0.25, max: 2, logarithmic: false }) {
     input: part<HTMLInputElement>(".number-box-input"),
     fit: part<HTMLButtonElement>(".zoom-controls-fit"),
     pointer: (type: string, clientX: number, shiftKey = false) =>
-      mark.dispatchEvent(new PointerEvent(type, { bubbles: true, clientX, shiftKey })),
+      mark.dispatchEvent(new PointerEvent(type, { pointerId: 1, bubbles: true, clientX, shiftKey })),
   };
 }
 

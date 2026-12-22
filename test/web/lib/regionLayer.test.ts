@@ -25,7 +25,9 @@ function setUp(start: PictureRegion[] = []) {
 // A press at one point and a let go at another, on `target`.
 function drag(target: Element, from: [number, number], to: [number, number]): void {
   const at = (type: string, [clientX, clientY]: [number, number]) =>
-    target.dispatchEvent(new PointerEvent(type, { clientX, clientY, button: 0, bubbles: true, cancelable: true }));
+    target.dispatchEvent(
+      new PointerEvent(type, { pointerId: 1, clientX, clientY, button: 0, bubbles: true, cancelable: true }),
+    );
   at("pointerdown", from);
   at("pointermove", to);
   at("pointerup", to);

@@ -17,7 +17,7 @@ function setup(curves: Curves = {}, editable = true) {
   graph.getBoundingClientRect = () => new DOMRect(20, 30, 255, 255);
   const pointer = (type: string, x: number, y: number, target = graph) =>
     target.dispatchEvent(
-      new PointerEvent(type, { bubbles: true, cancelable: true, clientX: x + 20, clientY: 285 - y }),
+      new PointerEvent(type, { pointerId: 1, bubbles: true, cancelable: true, clientX: x + 20, clientY: 285 - y }),
     );
   const point = (i: number) => graph.querySelectorAll<HTMLButtonElement>(".canvas-curves-point")[i];
   const button = (label: string) => {

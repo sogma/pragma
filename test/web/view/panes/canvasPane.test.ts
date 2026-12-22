@@ -291,7 +291,7 @@ function fileDrag(pane: CanvasPane, files: File[], entry?: string, type = "drop"
 function pressRow(pane: { controls?: HTMLElement }, index: number): void {
   pane.controls
     ?.querySelectorAll<HTMLElement>(".canvas-layer-row")
-    [index]?.dispatchEvent(new PointerEvent("pointerdown", { button: 0, bubbles: true }));
+    [index]?.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 1, button: 0, bubbles: true }));
   window.dispatchEvent(new PointerEvent("pointerup"));
 }
 
@@ -461,10 +461,10 @@ describe("an open canvas", () => {
     const mark = pane.element.querySelector(".zoom-controls .field-mark") as HTMLElement;
     const viewport = pane.element.querySelector(".canvas-viewport") as HTMLElement;
     const scale = () => Number(viewport.style.getPropertyValue("--canvas-zoom"));
-    mark.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, clientX: 100 }));
-    mark.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 200 }));
+    mark.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 1, bubbles: true, clientX: 100 }));
+    mark.dispatchEvent(new PointerEvent("pointermove", { pointerId: 1, bubbles: true, clientX: 200 }));
     expect(scale()).toBe(2);
-    mark.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, clientX: 200 }));
+    mark.dispatchEvent(new PointerEvent("pointerup", { pointerId: 1, bubbles: true, clientX: 200 }));
     mark.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
     expect(scale()).toBe(1);
     expect(saved()).toBeUndefined();
@@ -479,7 +479,7 @@ describe("an open canvas", () => {
       vi.spyOn(row, "getBoundingClientRect").mockReturnValue(new DOMRect(0, index * 40, 200, 40));
     }
     const pointer = (type: string, target: EventTarget, clientY: number) =>
-      target.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, clientY }));
+      target.dispatchEvent(new PointerEvent(type, { pointerId: 1, bubbles: true, button: 0, clientY }));
 
     pointer("pointerdown", list[0], 20);
     pointer("pointermove", window, 100);
@@ -499,7 +499,7 @@ describe("an open canvas", () => {
       vi.spyOn(row, "getBoundingClientRect").mockReturnValue(new DOMRect(0, index * 40, 200, 40));
     }
     const pointer = (type: string, target: EventTarget, clientY: number) =>
-      target.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, clientY }));
+      target.dispatchEvent(new PointerEvent(type, { pointerId: 1, bubbles: true, button: 0, clientY }));
 
     pointer("pointerdown", list[0], 20);
     pointer("pointermove", window, 100);
@@ -518,7 +518,7 @@ describe("an open canvas", () => {
       vi.spyOn(row, "getBoundingClientRect").mockReturnValue(new DOMRect(0, index * 40, 200, 40));
     }
     const pointer = (type: string, target: EventTarget, clientY: number) =>
-      target.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, clientY }));
+      target.dispatchEvent(new PointerEvent(type, { pointerId: 1, bubbles: true, button: 0, clientY }));
 
     pointer("pointerdown", list[0], 20);
     pointer("pointermove", window, 100);
@@ -1099,7 +1099,7 @@ describe("groups and blend modes", () => {
     await open();
     const strip = pane.controls?.querySelector<HTMLElement>(".canvas-layer-strip");
     const rowEls = () => [...(pane.controls?.querySelectorAll<HTMLElement>(".canvas-layer-row") ?? [])];
-    rowEls()[1].dispatchEvent(new PointerEvent("pointerdown", { button: 0, bubbles: true }));
+    rowEls()[1].dispatchEvent(new PointerEvent("pointerdown", { pointerId: 1, button: 0, bubbles: true }));
     window.dispatchEvent(new PointerEvent("pointerup"));
     expect(strip?.classList.contains("flash")).toBe(false);
     pane.controls?.querySelector<HTMLButtonElement>(".canvas-layer-settings-head .canvas-section-toggle")?.click();
@@ -1203,7 +1203,7 @@ describe("groups and blend modes", () => {
     ).toEqual(["Rotation", "Linked"]);
     pane.controls
       ?.querySelectorAll<HTMLElement>(".canvas-layer-row")[1]
-      ?.dispatchEvent(new PointerEvent("pointerdown", { button: 0, bubbles: true }));
+      ?.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 1, button: 0, bubbles: true }));
     window.dispatchEvent(new PointerEvent("pointerup"));
     expect(rows()[1][0]).toBe("Under");
     expect(strip?.querySelector<HTMLInputElement>('input[type="text"][aria-label="Opacity"]')?.value).toBe("100%");
@@ -1223,7 +1223,7 @@ describe("groups and blend modes", () => {
   it("folds a group, its layers out of the list through an edit, selecting it if they held the selection", async () => {
     const { open, pane } = setup(nested(), BOTH);
     await open();
-    rowsAt(pane)[1].dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 }));
+    rowsAt(pane)[1].dispatchEvent(new PointerEvent("pointerdown", { pointerId: 1, bubbles: true, button: 0 }));
     window.dispatchEvent(new PointerEvent("pointerup"));
     expect(heading(pane)).toBe("Layer");
 
@@ -1245,7 +1245,7 @@ describe("groups and blend modes", () => {
         vi.spyOn(row, "getBoundingClientRect").mockReturnValue(new DOMRect(0, index * 40, 200, 40));
       }
       const pointer = (type: string, target: EventTarget, clientX: number, clientY: number) =>
-        target.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, clientX, clientY }));
+        target.dispatchEvent(new PointerEvent(type, { pointerId: 1, bubbles: true, button: 0, clientX, clientY }));
       pointer("pointerdown", rows[from], 100, from * 40 + 20);
       pointer("pointermove", window, x, y);
       pointer("pointerup", window, x, y);
@@ -1298,8 +1298,10 @@ describe("scaling a layer", () => {
   }
 
   function drag(handle: Element, by: { x: number; y: number }, shiftKey = false) {
-    handle.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: 0, clientY: 0 }));
-    window.dispatchEvent(new PointerEvent("pointermove", { clientX: by.x, clientY: by.y, shiftKey }));
+    handle.dispatchEvent(
+      new PointerEvent("pointerdown", { pointerId: 1, bubbles: true, button: 0, clientX: 0, clientY: 0 }),
+    );
+    window.dispatchEvent(new PointerEvent("pointermove", { pointerId: 1, clientX: by.x, clientY: by.y, shiftKey }));
     window.dispatchEvent(new PointerEvent("pointerup"));
   }
 
@@ -1325,9 +1327,11 @@ describe("scaling a layer", () => {
     const turn = handle(pane, "rotate");
     const selection = pane.element.querySelector(".canvas-selection") as HTMLElement;
     const start = () =>
-      turn.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: 50, clientY: -14 }));
+      turn.dispatchEvent(
+        new PointerEvent("pointerdown", { pointerId: 1, bubbles: true, button: 0, clientX: 50, clientY: -14 }),
+      );
     const move = (shiftKey: boolean) =>
-      window.dispatchEvent(new PointerEvent("pointermove", { clientX: 94, clientY: 33, shiftKey }));
+      window.dispatchEvent(new PointerEvent("pointermove", { pointerId: 1, clientX: 94, clientY: 33, shiftKey }));
     start();
     move(false);
     expect(selection.style.transform).toBe("rotate(93.9deg)");
@@ -1402,7 +1406,7 @@ describe("scaling a layer", () => {
     const { pane, deps, saved, stage } = await opened();
     const fitting = () => picker(pane, "Scaling");
     const pick = (name: string) => {
-      fitting().dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+      fitting().dispatchEvent(new PointerEvent("pointerdown", { pointerId: 1, bubbles: true }));
       const choices = menu(deps, fitting());
       expect(choices.map((choice) => choice.label)).toEqual(["Crop", "Fit", "Fill", "Stretch"]);
       row(choices, name).run();
@@ -1448,7 +1452,7 @@ describe("scaling a layer", () => {
   it("keeps a proportional corner drag locked when Fit has a fractional height", async () => {
     const { pane, deps, saved, stage } = await opened();
     const button = picker(pane, "Scaling");
-    button.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    button.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 1, bubbles: true }));
     row(menu(deps, button), "Fit").run();
     drag(handle(pane, "bottom-right"), { x: 50, y: 0 });
     expect(saved()).toContain('data-scale-x="150" data-scale-y="150"');
@@ -1564,8 +1568,10 @@ describe("scaling a text box", () => {
   });
 
   function drag(handle: Element, by: { x: number; y: number }) {
-    handle.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: 0, clientY: 0 }));
-    window.dispatchEvent(new PointerEvent("pointermove", { clientX: by.x, clientY: by.y }));
+    handle.dispatchEvent(
+      new PointerEvent("pointerdown", { pointerId: 1, bubbles: true, button: 0, clientX: 0, clientY: 0 }),
+    );
+    window.dispatchEvent(new PointerEvent("pointermove", { pointerId: 1, clientX: by.x, clientY: by.y }));
     window.dispatchEvent(new PointerEvent("pointerup"));
   }
 
@@ -1924,7 +1930,7 @@ describe("canvas settings", () => {
     const row = [...(pane.controls?.querySelectorAll<HTMLElement>(".canvas-layer-row") ?? [])].find(
       (one) => one.querySelector(".canvas-layer-name")?.textContent === "Placed",
     );
-    row?.dispatchEvent(new PointerEvent("pointerdown", { button: 0, bubbles: true }));
+    row?.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 1, button: 0, bubbles: true }));
     window.dispatchEvent(new PointerEvent("pointerup"));
     pane.changeSize();
     expect(sizeDialog(group)?.selection()).toBe("Placed · 60 × 40");
@@ -2265,7 +2271,7 @@ describe("text layers", () => {
     const mark = control<HTMLInputElement>(pane, "Size").parentElement?.querySelector<HTMLElement>(".field-mark");
     if (!mark) throw new Error("no Size label");
     const pointer = (type: string, clientX: number) =>
-      mark.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, button: 0, clientX }));
+      mark.dispatchEvent(new PointerEvent(type, { pointerId: 1, bubbles: true, cancelable: true, button: 0, clientX }));
     pointer("pointerdown", 100);
     pointer("pointermove", 120);
     expect(stage()[0].getAttribute("style")).toContain("font-size: 50px");
@@ -2395,7 +2401,7 @@ describe("adjustment layers", () => {
   const pick = (pane: Pane, index: number) => {
     pane.controls
       ?.querySelectorAll<HTMLElement>(".canvas-layer-row")
-      [index]?.dispatchEvent(new PointerEvent("pointerdown", { button: 0, bubbles: true }));
+      [index]?.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 1, button: 0, bubbles: true }));
     window.dispatchEvent(new PointerEvent("pointerup"));
   };
   const addAdjustment = (pane: Pane, deps: { contextMenu: { open: Mock } }, label: string) => {
@@ -2517,7 +2523,7 @@ describe("adjustment layers", () => {
     expect(changed).toContain('data-levels="rgb(0 1.25 255 0 255) g(0 0.75 255 0 255)"');
     expect(rows()[1]).toEqual(["Levels", ""]);
     const reset = control<HTMLButtonElement>(pane, "Reset all channels");
-    reset.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    reset.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 1, bubbles: true }));
     reset.click();
     expect(saved()).toBe(neutral);
     pane.keyEdit("undo");
@@ -2546,7 +2552,9 @@ describe("adjustment layers", () => {
     editor?.querySelector<HTMLButtonElement>(".canvas-curves-r")?.click();
     vi.spyOn(graph, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 255, 255));
     const point = (type: string, y: number) =>
-      graph.dispatchEvent(new PointerEvent(type, { clientX: 128, clientY: 255 - y, button: 0, bubbles: true }));
+      graph.dispatchEvent(
+        new PointerEvent(type, { pointerId: 1, clientX: 128, clientY: 255 - y, button: 0, bubbles: true }),
+      );
     point("pointerdown", 128);
     point("pointermove", 160);
     point("pointermove", 200);
@@ -2579,7 +2587,7 @@ describe("adjustment layers", () => {
     const mark = amount.parentElement?.querySelector<HTMLElement>(".field-mark");
     if (!mark) throw new Error("no Sepia label");
     const pointer = (type: string, clientX: number) =>
-      mark.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, button: 0, clientX }));
+      mark.dispatchEvent(new PointerEvent(type, { pointerId: 1, bubbles: true, cancelable: true, button: 0, clientX }));
     pointer("pointerdown", 100);
     pointer("pointermove", 80);
     expect(stage()[0].getAttribute("style")).toContain("backdrop-filter: sepia(40%)");
@@ -2763,7 +2771,7 @@ describe("LUT layers", () => {
   const pick = (pane: Pane, index: number) => {
     pane.controls
       ?.querySelectorAll<HTMLElement>(".canvas-layer-row")
-      [index]?.dispatchEvent(new PointerEvent("pointerdown", { button: 0, bubbles: true }));
+      [index]?.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 1, button: 0, bubbles: true }));
     window.dispatchEvent(new PointerEvent("pointerup"));
   };
   const picker = (pane: Pane) => pane.controls?.querySelector<HTMLButtonElement>(".canvas-lut-picker");
@@ -3232,7 +3240,9 @@ describe("selecting, deleting and taking edits back", () => {
     pane.controls?.querySelector('.canvas-layer-row[aria-selected="true"] .canvas-layer-name')?.textContent;
   const stageAt = ({ pane }: SetUp) => pane.element.querySelector(".canvas-stage") as HTMLElement;
   const press = (target: Element, x: number, y: number) =>
-    target.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: x, clientY: y }));
+    target.dispatchEvent(
+      new PointerEvent("pointerdown", { pointerId: 1, bubbles: true, button: 0, clientX: x, clientY: y }),
+    );
   const click = (target: Element, x: number, y: number) =>
     target.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: x, clientY: y }));
   // Applied as the box loses focus, which begins no action, so changes
@@ -3768,8 +3778,10 @@ describe("a locked layer", () => {
 
     setUp
       .stage()[0]
-      .dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: 10, clientY: 10 }));
-    window.dispatchEvent(new PointerEvent("pointermove", { clientX: 30, clientY: 30 }));
+      .dispatchEvent(
+        new PointerEvent("pointerdown", { pointerId: 1, bubbles: true, button: 0, clientX: 10, clientY: 10 }),
+      );
+    window.dispatchEvent(new PointerEvent("pointermove", { pointerId: 1, clientX: 30, clientY: 30 }));
     window.dispatchEvent(new PointerEvent("pointerup"));
     expect(setUp.saved()).toBeUndefined();
   });
@@ -3909,7 +3921,7 @@ describe("a layer's label color", () => {
   // page's corner, unzoomed, in jsdom.
   const pointAt = ({ pane }: SetUp, x: number, y: number, on?: Element) =>
     (on ?? pane.element.querySelector(".canvas-stage"))?.dispatchEvent(
-      new PointerEvent("pointermove", { bubbles: true, clientX: x, clientY: y }),
+      new PointerEvent("pointermove", { pointerId: 1, bubbles: true, clientX: x, clientY: y }),
     );
   // The name waits as a tooltip does, on timers faked once the canvas is open.
   const fakeTimers = () => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
@@ -3976,7 +3988,9 @@ describe("a layer's label color", () => {
     const name = nameOf(setUp);
     expect(name.hidden).toBe(false);
     const press = (target: Element | null | undefined, x: number, y: number) =>
-      target?.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: x, clientY: y }));
+      target?.dispatchEvent(
+        new PointerEvent("pointerdown", { pointerId: 1, bubbles: true, button: 0, clientX: x, clientY: y }),
+      );
     // A move goes to what is under the pointer and bubbles to the window,
     // where a drag follows it.
     const moveTo = (x: number, y: number, on?: Element) => pointAt(setUp, x, y, on);
@@ -4042,9 +4056,11 @@ describe("a drag on the stage", () => {
   const SMALL = layer({ name: "Small", src: "art/under.png", width: 10, height: 10 });
   const content = newCanvasHtml({ width: 100, height: 80, layers: [BIG, SMALL] }, PATH);
   const press = (target: Element, x: number, y: number) =>
-    target.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: x, clientY: y }));
+    target.dispatchEvent(
+      new PointerEvent("pointerdown", { pointerId: 1, bubbles: true, button: 0, clientX: x, clientY: y }),
+    );
   const moveTo = (x: number, y: number) =>
-    window.dispatchEvent(new PointerEvent("pointermove", { clientX: x, clientY: y }));
+    window.dispatchEvent(new PointerEvent("pointermove", { pointerId: 1, clientX: x, clientY: y }));
   const letGo = () => window.dispatchEvent(new PointerEvent("pointerup"));
   const placed = (item: HTMLElement) => [item.style.left, item.style.top];
   const folder = (layers: CanvasLayer[], name = "Artwork"): CanvasGroup => ({
@@ -4270,7 +4286,7 @@ describe("layer effects", () => {
   const pressEffect = (pane: Pane, name: string) =>
     effectRows(pane)
       .find((row) => row.textContent === name)
-      ?.dispatchEvent(new PointerEvent("pointerdown", { button: 0, bubbles: true }));
+      ?.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 1, button: 0, bubbles: true }));
   const selectedEffect = (pane: Pane) =>
     effectRows(pane).find((row) => row.getAttribute("aria-selected") === "true")?.textContent;
   const heading = (pane: Pane) => pane.controls?.querySelector(".canvas-layer-settings .section-label")?.textContent;
@@ -4539,7 +4555,7 @@ describe("a layer's own adjustments", () => {
   const pressPart = (pane: Pane, name: string) =>
     parts(pane)
       .find((row) => row.querySelector(".canvas-layer-part-name")?.textContent === name)
-      ?.dispatchEvent(new PointerEvent("pointerdown", { button: 0, bubbles: true }));
+      ?.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 1, button: 0, bubbles: true }));
   const chosen = (pane: Pane) =>
     parts(pane)
       .find((row) => row.getAttribute("aria-selected") === "true")

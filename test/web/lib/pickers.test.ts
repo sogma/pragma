@@ -183,7 +183,7 @@ describe("the color picker's custom section", () => {
       ?.click();
     const hue = document.querySelector<HTMLElement>(".color-picker-scrub") as HTMLElement;
     const pointer = (type: string, clientX: number) =>
-      hue.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, button: 0, clientX }));
+      hue.dispatchEvent(new PointerEvent(type, { pointerId: 1, bubbles: true, cancelable: true, button: 0, clientX }));
     pointer("pointerdown", 100);
     pointer("pointermove", 220);
     pointer("pointermove", 340);

@@ -45,9 +45,9 @@ const titles = (stack: HTMLElement) =>
 
 // Carries a header from y 0 to `clientY`, and lets go unless told not to.
 function carry(header: HTMLElement, clientY: number, release = true): void {
-  header.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientY: 0 }));
-  window.dispatchEvent(new PointerEvent("pointermove", { clientY }));
-  if (release) window.dispatchEvent(new PointerEvent("pointerup", { clientY }));
+  header.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 1, bubbles: true, button: 0, clientY: 0 }));
+  window.dispatchEvent(new PointerEvent("pointermove", { pointerId: 1, clientY }));
+  if (release) window.dispatchEvent(new PointerEvent("pointerup", { pointerId: 1, clientY }));
 }
 
 // jsdom lays nothing out, so each drag reads the heights a test gives it.
