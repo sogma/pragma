@@ -86,7 +86,7 @@ describe("Settings → Tools & Skills, MCP server form", () => {
       },
     })();
     const row = must<HTMLElement>("#mcp-server-list > .settings-open-row");
-    expect(row.textContent).toContain("Built-in assistant");
+    expect([...row.querySelectorAll(".label-pill")].map((pill) => pill.textContent)).toEqual(["Assistant"]);
     row.click();
   }
 

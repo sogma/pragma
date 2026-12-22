@@ -11,7 +11,7 @@ import {
   type SaveMcpServerRequestBody,
 } from "../core/apiClient.ts";
 import { PROVIDER_PRESET_IDS } from "../core/providerPresets.ts";
-import { buildOpenRow, countText, must, replaceRows } from "../lib/dom.ts";
+import { buildOpenRow, countText, el, labelPill, must, replaceRows } from "../lib/dom.ts";
 import { markExternalLink, openExternalLink } from "../lib/externalLinks.ts";
 import { createSettingsMessage, type SettingsMessageLevel } from "../lib/settingsMessage.ts";
 import { uniqueSlug } from "../lib/slug.ts";
@@ -410,21 +410,12 @@ export function wireMcpServersPanel(root: HTMLElement, deps: McpServersPanelDeps
       replaceRows(
         list,
         data.servers.map((row) => {
-          const meta = document.createElement("span");
-          meta.className = "settings-list-row-meta";
-          const name = document.createElement("span");
-          name.className = "settings-row-name";
-          name.textContent = row.label;
-          const uses = [row.flowsAvailable && row.flows ? "Flows" : "", row.copilot ? "Built-in assistant" : ""].filter(
-            Boolean,
-          );
-          if (uses.length > 0) {
-            const tag = document.createElement("span");
-            tag.className = "settings-row-uses";
-            tag.textContent = ` (${uses.join(", ")})`;
-            name.append(tag);
-          }
-          meta.append(name);
+          const heading = el("span", "providers-row-heading");
+          heading.append(el("span", "providers-row-name", row.label));
+          if (row.flowsAvailable && row.flows) heading.append(labelPill("Flows"));
+          if (row.copilot) heading.append(labelPill("Assistant"));
+          const meta = el("span", "settings-list-row-meta");
+          meta.append(heading);
           return buildOpenRow(row.id, [meta], () => openForm(row));
         }),
       );

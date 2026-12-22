@@ -50,10 +50,6 @@
   color: var(--text-primary);
 }
 
-.settings-row-uses {
-  color: var(--text-muted);
-}
-
 .providers-row-sub,
 .settings-row-sub {
   display: block;
