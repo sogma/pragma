@@ -73,20 +73,20 @@ function setConfirmation(label: string, found: DiscoverModelsResponse, keyed: bo
     : `${lead}. ${label} offers ${offered}: select the ones Pragma should list wherever you choose a model.`;
 }
 
-// The list shows how a provider connects. Personal account details stay
-// in the form and API keys stay on the server.
+// Only a status that needs the user, or a sign-in under way: a provider that
+// works shows just its models. A custom endpoint may serve without a key, so
+// a missing one is no problem there.
 function connectionStatus(row: ProviderRow): string | undefined {
   if (row.signIn) {
     if (row.signIn.state === "pending") return "Signing in…";
     if (row.signIn.state === "signed-out") return "Not signed in";
-    return row.signIn.planUsage ? "Connected" : "Plan access needed";
+    return row.signIn.planUsage ? undefined : "Plan access needed";
   }
   if (row.keySource === "unreadable") return "API key unavailable";
-  if (row.keySource === "stored") return "Key saved";
-  if (row.keySource === "env") return "Key from environment";
+  if (row.keySource !== "none") return undefined;
   const preset = PRESETS[row.id];
-  if (row.baseURL && preset?.baseURL !== row.baseURL) return "Custom endpoint";
-  if (!preset?.keyless) return "API key needed";
+  const customEndpoint = row.baseURL && preset?.baseURL !== row.baseURL;
+  return customEndpoint || preset?.keyless ? undefined : "API key needed";
 }
 
 export function wireProvidersPanel(root: HTMLElement, deps: ProvidersPanelDeps): () => Promise<void> {

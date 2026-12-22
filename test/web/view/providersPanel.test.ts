@@ -94,9 +94,35 @@ describe("Settings → AI Models, provider list", () => {
     expect(marks[0]?.getAttribute("aria-hidden")).toBe("true");
     expect(rows()[0].querySelector(".providers-row-name")?.textContent).toBe("Anthropic");
     expect(rows().map((row) => row.querySelector(".pill")?.textContent)).toEqual(["API", "Local", "Local"]);
-    expect(rows()[0].querySelector(".providers-row-sub")?.textContent).toBe("Key saved · 1 text model");
+    expect(rows()[0].querySelector(".providers-row-sub")?.textContent).toBe("1 text model");
     expect(rows()[1].querySelector(".providers-row-sub")?.textContent).toBe("No models");
-    expect(rows()[2].querySelector(".providers-row-sub")?.textContent).toBe("Key saved · no models");
+    expect(rows()[2].querySelector(".providers-row-sub")?.textContent).toBe("No models");
+  });
+
+  it("shows a status only on a provider that needs the user", async () => {
+    const listed: [Partial<ProviderRow>, string][] = [
+      [{ keySource: "stored" }, "1 text model"],
+      [{ keySource: "env" }, "1 text model"],
+      [{ keySource: "none", kind: "openai", baseURL: "https://models.example.com/v1" }, "1 text model"],
+      [{ keySource: "none" }, "API key needed · 1 text model"],
+      [{ keySource: "unreadable" }, "API key unavailable · 1 text model"],
+      [{ kind: "chatgpt", signIn: { state: "signed-in", planUsage: true } }, "1 text model"],
+      [{ kind: "chatgpt", signIn: { state: "signed-in", planUsage: false } }, "Plan access needed · 1 text model"],
+      [{ kind: "chatgpt", signIn: { state: "signed-out" } }, "Not signed in · 1 text model"],
+      [{ kind: "chatgpt", signIn: { state: "pending" } }, "Signing in… · 1 text model"],
+    ];
+    vi.mocked(fetchProviders).mockResolvedValue({
+      providers: listed.map(([fields], i) =>
+        row({ id: `p${i}`, label: `Provider ${i}`, kind: "anthropic", textModels: ["m"], ...fields }),
+      ),
+      store: { kind: "plain-files", encrypted: false, available: true },
+      signInAllowed: true,
+    });
+    wire();
+    await vi.waitFor(() => expect(rows()).toHaveLength(listed.length));
+    expect(rows().map((el) => el.querySelector(".providers-row-sub")?.textContent)).toEqual(
+      listed.map(([, shown]) => shown),
+    );
   });
 
   it("groups Add provider choices by connection type with Custom last", async () => {
@@ -327,7 +353,7 @@ describe("Settings → AI Models, Set", () => {
     });
     wire();
     await vi.waitFor(() => expect(rows()).toHaveLength(2));
-    expect(rows()[0].querySelector(".providers-row-sub")?.textContent).toBe("Key saved · 1 video model");
+    expect(rows()[0].querySelector(".providers-row-sub")?.textContent).toBe("1 video model");
     await setOn(0);
     expect(byId("providers-form-video-models").hidden).toBe(false);
     const pills = [...byId("providers-form-video-models-list").querySelectorAll("button")].map((pill) => [
@@ -570,7 +596,7 @@ describe("Settings → AI Models, ChatGPT plan", () => {
     listChatGpt({ state: "signed-in", email: "writer@example.com", planUsage: true });
     wire();
     await vi.waitFor(() => expect(rows()).toHaveLength(1));
-    expect(rows()[0].textContent).toContain("Connected");
+    expect(rows()[0].textContent).not.toContain("Connected");
     expect(rows()[0].textContent).not.toContain("writer@example.com");
     rows()[0].click();
 
