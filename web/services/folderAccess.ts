@@ -1,15 +1,16 @@
 // The control a permission prompt puts under the files a run asks to read:
-// allow those files alone, or a folder holding them, so the files a later
-// run names there aren't asked for (docs/protocol.md, Capabilities and
+// allow a folder holding them, so the files a later run names there aren't
+// asked for, or those files alone (docs/protocol.md, Capabilities and
 // grants).
 import { folderChoices } from "../../src/protocol/folderGrants.ts";
 import { parseRootedPath } from "../../src/protocol/rootedPath.ts";
 import { flowCapabilityKey, hasKnownKind } from "../../src/protocol/types.ts";
-import { folderTitle, treePath } from "../core/paths.ts";
+import { type EntryIcon, folderTitle, treePath } from "../core/paths.ts";
+import { entryIconAt, rootIconAt } from "../core/spaceTree.ts";
 import { el } from "../lib/dom.ts";
 import { type PickerChoice, type PickerMenus, wireChoicePicker } from "../lib/picker.ts";
 
-// The first choice's value; no folder's address is empty.
+// The files' own choice; no folder's address is empty.
 const FILES = "";
 
 interface AskedRead {
@@ -22,7 +23,7 @@ export interface FolderAccess {
   /** The reads a picked folder stands for, in the order asked. */
   readonly keys: readonly string[];
   readonly element: HTMLElement;
-  /** The folder's grant, once one is picked in place of the files. */
+  /** The folder's grant, unless the files alone are picked. */
   readonly picked: { key: string; type: string; path: string } | undefined;
   /** Closes the control's menu, and says whether it was open. */
   closeMenu(): boolean;
@@ -42,40 +43,62 @@ export function offerFolders(asked: readonly AskedRead[], contextMenu: PickerMen
     group.keys.push(key);
     group.paths.push(path);
   }
-  return [...groups.values()].map(({ keys, paths }) => folderAccess(keys, folderChoices(paths), contextMenu));
+  return [...groups.values()].map(({ keys, paths }) => folderAccess(keys, paths, contextMenu));
 }
 
-function folderAccess(keys: string[], folders: string[], contextMenu: PickerMenus): FolderAccess {
+const isWholeLibrary = (folder: string): boolean => parseRootedPath(folder).path === "";
+
+function folderIcon(folder: string): EntryIcon {
+  const path = treePath(folder);
+  return rootIconAt(path) ?? entryIconAt(path, "directory");
+}
+
+function folderAccess(keys: string[], paths: string[], contextMenu: PickerMenus): FolderAccess {
+  const folders = folderChoices(paths);
   // Spans, since a dialog's message is a paragraph, which holds no block.
   const element = el("span", "folder-access");
   const line = el("span", "folder-access-line");
   const button = el("button", "form-input settings-select");
   const note = el("span", "folder-access-note caption", "Includes subfolders and files added later.");
-  note.hidden = true;
   line.append(el("span", "", "Read access"), button);
   element.append(line, note);
 
+  // Drawn as the tree draws them: each folder over the one it holds, down to
+  // the files.
   const choices: PickerChoice[] = [
-    { value: FILES, label: keys.length === 1 ? "Only this file" : `Only these ${keys.length} files` },
-    ...folders.map((folder) => ({
+    ...folders.toReversed().map((folder, depth) => ({
       value: folder,
       label: folderTitle(folder),
-      group: "folders",
-      ...(parseRootedPath(folder).path === "" ? { pill: "Library" } : {}),
+      entryIcon: folderIcon(folder),
+      depth,
+      ...(isWholeLibrary(folder) ? { pill: "Library" } : {}),
     })),
+    {
+      value: FILES,
+      label: paths.length === 1 ? "Only this file" : `Only these ${paths.length} files`,
+      entryIcon: paths.length === 1 ? entryIconAt(treePath(paths[0]), "file") : { glyph: "file" },
+      depth: folders.length,
+    },
   ];
+  const describe = (value: string) => {
+    note.hidden = value === FILES;
+    // Two folders on the way down can share a name; the whole path tells
+    // which one this is.
+    if (value === FILES) delete button.dataset.tooltip;
+    else button.dataset.tooltip = treePath(value);
+  };
   const picker = wireChoicePicker(button, choices, {
     role: "Read access",
     contextMenu,
     align: "end",
-    pick(value) {
-      note.hidden = value === FILES;
-      // Two folders on the way up can share a name; the whole path tells
-      // which one this is.
-      if (value === FILES) delete button.dataset.tooltip;
-      else button.dataset.tooltip = treePath(value);
-    },
+    pick: describe,
   });
+  // The closest folder starts picked, so a Flow asks once for what it reads
+  // there. A whole library never does: Allow has focus as the prompt opens,
+  // and one Enter would be too little to say for that much.
+  const start = isWholeLibrary(folders[0]) ? FILES : folders[0];
+  picker.show(start);
+  describe(start);
 
   return {
     keys,

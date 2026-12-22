@@ -2,6 +2,7 @@
 // menu of the values under it, the one picked checked. Settings' dropdowns,
 // the model pickers and the screenplay font are each one, drawn here so no
 // two drift apart.
+import type { EntryIcon } from "../core/paths.ts";
 import type { ContextMenuService, MenuItem, MenuPreview, MenuSlider } from "../services/menus.ts";
 
 /** What a picker asks of the menu service: to open, close and say whether it is open. */
@@ -109,6 +110,11 @@ export interface PickerChoice {
   disabled?(): boolean;
   // Choices of one family; a line parts it from the next.
   group?: string;
+  // The entry its row stands for, drawn as every surface draws that entry.
+  entryIcon?: EntryIcon;
+  // How far in its row sits, for choices that hold one another, as a folder
+  // holds the next: a tree's step for each. Absent is the menu's edge.
+  depth?: number;
 }
 
 export interface ChoicePicker {
@@ -171,6 +177,10 @@ export function wireChoicePicker(
         ...(choice.detail ? { detail: choice.detail } : {}),
         ...(choice.disabled ? { disabled: () => choice.disabled?.() === true } : {}),
         ...(choice.group ? { group: choice.group } : {}),
+        ...(choice.entryIcon ? { icon: true, entryIcon: choice.entryIcon } : {}),
+        ...(choice.depth
+          ? { className: "context-menu-indented", style: { "--menu-depth": String(choice.depth) } }
+          : {}),
         ...(options.preview ? { preview: previewOf(options.preview, choice.value) } : {}),
         checked: () => choice.value === value,
         run: () => {

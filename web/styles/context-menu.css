@@ -157,9 +157,9 @@
 }
 
 /* A row under a heading row sits a tree's step (10px) in from it, as a
-   folder's entries do. */
+   folder's entries do, and a row further down a tree a step for each. */
 .context-menu .context-menu-indented {
-  padding-inline-start: calc(8px + 10px);
+  padding-inline-start: calc(8px + 10px * var(--menu-depth, 1));
 }
 
 /* A row standing for something gone, a look whose file is missing. */

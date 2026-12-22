@@ -164,9 +164,10 @@ const LIST_ACTIONS: Record<string, string> = {
   readDocuments: "Read",
 };
 
-// A read of a library's file is named as one, not left to the path: a prompt
-// is the one moment a user decides whether reaching outside the space is
-// meant.
+// One file's prompt names a read of a library's file as one: it is the moment
+// a user decides whether reaching outside the space is meant. A list's rows
+// leave that to the path, which opens on the library, or every row would
+// repeat it at the path's expense.
 const readsLibrary = (capability: BrokerCapability): boolean =>
   capability.type === "readFile" && capability.path !== undefined && isLibraryPath(capability.path);
 
@@ -242,9 +243,7 @@ function listRow(capability: BrokerCapability): HTMLElement {
   if (path === undefined) target.append(ROW_ACTIONS[capability.type] ?? capability.type);
   else {
     target.append(...drawnPath(capability, path));
-    action.textContent = readsLibrary(capability)
-      ? "Read from a library"
-      : (LIST_ACTIONS[capability.type] ?? capability.type);
+    action.textContent = LIST_ACTIONS[capability.type] ?? capability.type;
   }
   const row = el("span", "run-permission-row");
   row.append(target, action);
@@ -367,8 +366,8 @@ export function createCapabilityBroker(deps: CapabilityBrokerDeps): CapabilityBr
     target.grantedCapabilities.add(capability.key);
   }
 
-  // The one dialog a grant is asked for in. Files start picked, never a
-  // folder: a prompt offers no more than the run needs until the user says.
+  // The one dialog a grant is asked for in. A folder standing for the files
+  // asked is recorded first, so none of them is recorded beside it.
   async function prompt(target: BrokerSubject, asked: readonly BrokerCapability[]): Promise<boolean> {
     closeDialogs();
     const access = offerFolders(asked, deps.contextMenu);
@@ -486,11 +485,7 @@ export function createCapabilityBroker(deps: CapabilityBrokerDeps): CapabilityBr
     for (const capability of target.capabilities()) {
       const row = el("div", "field-row");
       row.append(
-        rowText(
-          readsLibrary(capability) ? "Read from a library" : (ROW_ACTIONS[capability.type] ?? capability.type),
-          rowTarget(capability.path),
-          capability.description,
-        ),
+        rowText(ROW_ACTIONS[capability.type] ?? capability.type, rowTarget(capability.path), capability.description),
       );
       if (target.grantedCapabilities.has(capability.key)) {
         const revoke = document.createElement("button");

@@ -294,11 +294,14 @@ describe("allowing a folder in place of files", () => {
   const pickers = () => [...(panel() as HTMLElement).querySelectorAll<HTMLButtonElement>(".folder-access button")];
   const menu = () => document.querySelector<HTMLElement>(".context-menu");
   const rows = () => [...(menu() as HTMLElement).querySelectorAll("button")];
-  const labels = () => rows().map((row) => row.firstChild?.textContent);
+  const nameOf = (row: HTMLElement) => row.querySelector(".context-menu-name")?.textContent;
+  const labels = () => rows().map(nameOf);
+  const depths = () => rows().map((row) => Number(row.style.getPropertyValue("--menu-depth")));
+  const icons = () => rows().map((row) => row.querySelector<HTMLElement>(".context-menu-icon")?.dataset.entryIcon);
   const note = () => (panel() as HTMLElement).querySelector<HTMLElement>(".folder-access-note");
   function pick(button: HTMLButtonElement, label: string) {
     button.click();
-    const row = rows().find((each) => each.firstChild?.textContent === label);
+    const row = rows().find((each) => nameOf(each) === label);
     if (!row) throw new Error(`no "${label}" row`);
     row.click();
   }
@@ -308,27 +311,63 @@ describe("allowing a folder in place of files", () => {
     onTestFinished(() => setLibraryPermissions([]));
   });
 
-  it("starts on the file alone, and Allow then grants only that file", async () => {
+  it("starts on the closest folder, saying what it includes, and Allow then grants that folder", async () => {
     const { broker, deps, host } = setup();
     broker.mount(subjectOf(), host);
     const pending = broker.ensure(read(RORY));
     await tick();
     expect(pickers()).toHaveLength(1);
-    expect(pickers()[0].getAttribute("aria-label")).toBe("Read access: Only this file");
+    expect(pickers()[0].getAttribute("aria-label")).toBe("Read access: Rory");
+    expect(pickers()[0].dataset.tooltip).toBe("lib:film/PREPRO/CHARACTERS/Rory");
+    expect(note()?.hidden).toBe(false);
+    expect(note()?.textContent).toBe("Includes subfolders and files added later.");
+    buttonNamed(panel() as HTMLElement, "Allow").click();
+    await expect(pending).resolves.toBe(true);
+    expect(deps.grant.mock.calls).toEqual([["flow", "a.flow.html", "readFolder:lib:film/PREPRO/CHARACTERS/Rory"]]);
+  });
+
+  it("grants the file alone once that is picked", async () => {
+    const { broker, deps, host } = setup();
+    broker.mount(subjectOf(), host);
+    const pending = broker.ensure(read(RORY));
+    await tick();
+    pick(pickers()[0], "Only this file");
     expect(note()?.hidden).toBe(true);
+    expect(pickers()[0].dataset.tooltip).toBeUndefined();
     buttonNamed(panel() as HTMLElement, "Allow").click();
     await expect(pending).resolves.toBe(true);
     expect(deps.grant.mock.calls).toEqual([["flow", "a.flow.html", `readFile:${RORY}`]]);
   });
 
-  it("offers each folder above the file up to the library, and asks for nothing under the one picked again", async () => {
+  it("starts on the files where only the whole library holds them", async () => {
+    const { broker, deps, host } = setup();
+    broker.mount(subjectOf(), host);
+    const pending = broker.ensureAll([read("lib:film/PREPRO/a.png"), read("lib:film/POST/b.png")]);
+    await tick();
+    expect(pickers().map((button) => button.getAttribute("aria-label"))).toEqual(["Read access: Only these 2 files"]);
+    expect(note()?.hidden).toBe(true);
+    pickers()[0].click();
+    expect(labels()).toEqual(["Film", "Only these 2 files"]);
+    deps.contextMenu.close();
+    buttonNamed(panel() as HTMLElement, "Allow").click();
+    await expect(pending).resolves.toMatchObject({ allowed: true });
+    expect((deps.grant.mock.calls as unknown[][]).map((call) => call[2])).toEqual([
+      "readFile:lib:film/PREPRO/a.png",
+      "readFile:lib:film/POST/b.png",
+    ]);
+  });
+
+  it("offers the folders as a tree from the library down, and asks for nothing under the one picked again", async () => {
     const { broker, deps, host } = setup();
     broker.mount(subjectOf(), host);
     const pending = broker.ensure(read(RORY));
     const queued = broker.ensure(read(COAT));
     await tick();
     pickers()[0].click();
-    expect(labels()).toEqual(["Only this file", "Rory", "CHARACTERS", "PREPRO", "Film"]);
+    expect(labels()).toEqual(["Film", "PREPRO", "CHARACTERS", "Rory", "Only this file"]);
+    expect(depths()).toEqual([0, 1, 2, 3, 4]);
+    expect(icons()).toEqual(["library", "folder", "folder", "folder", "image"]);
+    expect(rows().map((row) => row.getAttribute("aria-checked"))).toEqual(["false", "false", "false", "true", "false"]);
     deps.contextMenu.close();
     pick(pickers()[0], "PREPRO");
     expect(note()?.hidden).toBe(false);
@@ -368,13 +407,22 @@ describe("allowing a folder in place of files", () => {
       "Generate with AI",
       expect.stringContaining("top.md"),
     ]);
+    // A library's file reads as any other's does: its path opens on the library.
+    expect(list.querySelector(".path-label")?.textContent).toContain("Film");
+    expect([...list.querySelectorAll(".run-permission-action")].map((action) => action.textContent)).toEqual([
+      "Read",
+      "Read",
+      "Read",
+      "",
+      "Read",
+    ]);
     expect(pickers().map((button) => button.getAttribute("aria-label"))).toEqual([
-      "Read access: Only these 2 files",
-      "Read access: Only this file",
+      "Read access: PREPRO",
+      "Read access: notes",
     ]);
     // Only folders holding both.
     pickers()[0].click();
-    expect(labels()).toEqual(["Only these 2 files", "PREPRO", "Film"]);
+    expect(labels()).toEqual(["Film", "PREPRO", "Only these 2 files"]);
     deps.contextMenu.close();
     pick(pickers()[0], "Film");
 
@@ -382,7 +430,7 @@ describe("allowing a folder in place of files", () => {
     await expect(pending).resolves.toMatchObject({ allowed: true });
     expect((deps.grant.mock.calls as unknown[][]).map((call) => call[2])).toEqual([
       "readFolder:lib:film",
-      "readFile:space:notes/a.md",
+      "readFolder:space:notes",
       "generateText",
       "readFile:space:top.md",
     ]);
@@ -447,6 +495,14 @@ describe("showPermissions", () => {
     broker.showPermissions();
     const targets = [...(panel() as HTMLElement).querySelectorAll(".permission-target")].map((t) => t.textContent);
     expect(targets).toEqual(["Space", "Refs", "lib:refs/cast"]);
+  });
+
+  it("lists a library's file as a read of its address", () => {
+    const { broker, host } = setup();
+    const path = "lib:refs/cast/a.png";
+    broker.mount(subjectOf({ capabilities: () => [{ key: `readFile:${path}`, type: "readFile", path }] }), host);
+    broker.showPermissions();
+    expect(panel()?.querySelector(".field-row-title")?.textContent).toBe("Read lib:refs/cast/a.png");
   });
 
   it("lists every declared capability, revokes a granted one, and shows a failed revoke inline", async () => {
@@ -717,15 +773,11 @@ describe("ensureAll", () => {
     expect(buttonNamed(panel() as HTMLElement, "Allow").classList.contains("danger")).toBe(true);
 
     buttonNamed(panel() as HTMLElement, "Allow").click();
-    const keys = [
-      "readFile:space:refs/kite-01.png",
-      "generateVideo:space:renders",
-      "generateImage:space:stills",
-      "generateText",
-    ];
-    await expect(pending).resolves.toEqual({ allowed: true, asked: keys });
-    for (const key of keys) expect(deps.grant).toHaveBeenCalledWith("flow", "a.flow.html", key);
-    expect([...subject.grantedCapabilities]).toEqual(keys);
+    const others = ["generateVideo:space:renders", "generateImage:space:stills", "generateText"];
+    await expect(pending).resolves.toEqual({ allowed: true, asked: ["readFile:space:refs/kite-01.png", ...others] });
+    const granted = ["readFolder:space:refs", ...others];
+    for (const key of granted) expect(deps.grant).toHaveBeenCalledWith("flow", "a.flow.html", key);
+    expect([...subject.grantedCapabilities]).toEqual(granted);
     expect(panel()).toBeNull();
   });
 

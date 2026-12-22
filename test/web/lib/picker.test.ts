@@ -147,6 +147,38 @@ describe("wireChoicePicker", () => {
     expect(tried).toEqual(["multiply", "end"]);
   });
 
+  it("steps a choice in by its depth and draws the entry it stands for, leaving the button its name alone", () => {
+    const commands = createCommands();
+    const contextMenu = createContextMenu({
+      commands,
+      menus: createMenus(commands),
+      keybindings: createKeybindings(commands, { mac: false }),
+      context: () => context,
+    });
+    const button = document.createElement("button");
+    document.body.append(button);
+    wireChoicePicker(
+      button,
+      [
+        { value: "lib:film", label: "Film", entryIcon: { glyph: "library" }, depth: 0 },
+        { value: "lib:film/PREPRO", label: "PREPRO", entryIcon: { glyph: "folder" }, depth: 1 },
+        { value: "lib:film/PREPRO/Rory", label: "Rory", entryIcon: { glyph: "folder" }, depth: 2 },
+      ],
+      { role: "Folder", contextMenu, pick: vi.fn() },
+    );
+    button.click();
+    const rows = [...document.querySelectorAll<HTMLButtonElement>(".context-menu button")];
+    expect(rows.map((row) => row.classList.contains("context-menu-indented"))).toEqual([false, true, true]);
+    expect(rows.map((row) => row.style.getPropertyValue("--menu-depth"))).toEqual(["", "1", "2"]);
+    expect(rows.map((row) => row.querySelector<HTMLElement>(".context-menu-icon")?.dataset.entryIcon)).toEqual([
+      "library",
+      "folder",
+      "folder",
+    ]);
+    expect(button.querySelector(".picker-choice.current")?.textContent).toBe("Film");
+    contextMenu.close();
+  });
+
   it("opens its menu on ↓ or ↑, on the value picked, leaving an open one's keys to the menu", () => {
     const { button, picker, menu } = setup();
     picker.show("light");
