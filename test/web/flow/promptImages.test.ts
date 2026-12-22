@@ -13,13 +13,18 @@ describe("renderPromptText", () => {
           text: "@audio_1 @image_1 @video_1 @audio_2",
           images: [{ path: "/art/face.png", mediaType: "image/png", data: "AAAA" }],
           audio: [{ ...source, path: "lib:studio/voice.mp3", mediaType: "audio/mpeg" }],
-          videos: [{ ...source, path: "/art/walk.mp4", mediaType: "video/mp4" }],
+          videos: [{ digest: source.digest, path: "/art/walk.mp4", mediaType: "video/mp4" }],
         },
         open,
       ),
     );
     expect(host.textContent).toBe("voice face walk @audio_2");
-    for (const chip of host.querySelectorAll<HTMLElement>(".flow-prompt-chip")) chip.click();
+    const chips = [...host.querySelectorAll<HTMLElement>(".flow-prompt-chip")];
+    expect([chips[0], chips[2]].map((chip) => chip.dataset.tooltip)).toEqual([
+      "@audio_1 · Lina.md\nlib:studio/voice.mp3",
+      "@video_1\n/art/walk.mp4",
+    ]);
+    for (const chip of chips) chip.click();
     expect(open.mock.calls).toEqual([["lib:studio/voice.mp3"], ["/art/face.png"], ["/art/walk.mp4"]]);
   });
 

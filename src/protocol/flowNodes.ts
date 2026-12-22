@@ -56,7 +56,7 @@ export type GenerationUse = "generateImage" | "generateVideo";
 
 type WiredPath = WiredAccess | GenerationUse | "class" | "documents" | "context";
 
-/** A reference source can ask for individual media files even when the
+/** Resolve References can ask for individual media files even when the
  * Flow has no wired path pins. */
 export type WiredPin = WiredPath | "referenceMedia" | "textModel";
 
@@ -649,7 +649,7 @@ const matchDocuments = withPathInput(
 const resolveReferences: FlowNodeTypeDefinition = {
   type: RESOLVE_REFERENCES_NODE_TYPE,
   label: "Resolve References",
-  description: "The notes a text names, selected child notes and their media in one prompt.",
+  description: "The notes and media files a text names, with selected child notes, in one prompt.",
   category: "Data",
   keywords: [
     "world",
@@ -664,14 +664,16 @@ const resolveReferences: FlowNodeTypeDefinition = {
     "match",
     "filter",
     "children",
+    "path",
+    "attach",
   ],
-  version: "2.0",
+  version: "3.0",
   inputs: [
-    textPort("text", "Match names in this text only."),
+    textPort("text", "Match names in this text only. A media path from the root becomes its file's label."),
     {
       ...textPort(
         "template",
-        "Whole prompt, including {{media}} and {{notes:Heading}}. Right-click the unwired pin for the default. Type {{ in Text for more fields.",
+        "Whole prompt, including {{media}} and {{notes:Heading}}. Its media paths become labels too. Right-click the unwired pin for the default. Type {{ in Text for more fields.",
       ),
       required: false,
     },
@@ -682,7 +684,10 @@ const resolveReferences: FlowNodeTypeDefinition = {
   ],
   outputs: [
     promptPort("prompt", "The filled template with its numbered images, audio and video."),
-    objectPort("media", "One record per distinct media file, in prompt order."),
+    objectPort(
+      "media",
+      "One record per distinct media file, in prompt order: paths in the text, then the template, then the notes.",
+    ),
     objectPort("notes", "One record per name with the main note and its selected child notes."),
   ],
   configFields: [],
@@ -2440,8 +2445,9 @@ export function pathClasses(
   return classes;
 }
 
-/** Only an active wire or a configured reference source can ask for a
- * computed path. Neither lets the run skip the grant for that path. */
+/** Only an active wire or a Resolve References, whose text can name any
+ * media file, can ask for a computed path. Neither lets the run skip the
+ * grant for that path. */
 export function wiredPathAccess(
   graph: FlowGraph,
   definitions: FlowNodeDefinitions = FLOW_NODE_REGISTRY,
@@ -2457,7 +2463,7 @@ export function wiredPathAccess(
     if (spec && spec.access !== "show" && wiredInto(node.id, spec.portId)) access.add(spec.access);
     if (definition?.contextPort && wiredInto(node.id, definition.contextPort)) access.add("context");
     if (definition?.type === "generateText" && wiredInto(node.id, "model")) access.add("textModel");
-    if (definition?.type === RESOLVE_REFERENCES_NODE_TYPE && referenceSource(node.config)) access.add("referenceMedia");
+    if (definition?.type === RESOLVE_REFERENCES_NODE_TYPE) access.add("referenceMedia");
   }
   return access;
 }

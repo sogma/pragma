@@ -1410,11 +1410,82 @@ describe("Load Table and Chart", () => {
       expect(ensureCapabilities).not.toHaveBeenCalled();
     });
 
-    it("rejects missing sources before reading", async () => {
-      const { ctx, referenceNotes } = setup("");
-      await expect(NODE_EXECUTORS.resolveReferences(node({ folderPath: "" }), {}, ctx)).rejects.toThrow(
-        "Drag a folder or Class",
+    it("numbers paths in the text, then the template, before the media of matched notes", async () => {
+      const { ctx, referenceNotes, ensureCapabilities } = setup("![Close-up](face.png) ![Costume](coat.png)");
+      const { prompt, media } = await NODE_EXECUTORS.resolveReferences(
+        node(),
+        {
+          text: {
+            type: "text",
+            value: "Shot 1: /world/Lina/160A.png Lina waits.\nShot 2: lib:film/160B.png She turns.",
+          },
+          template: { type: "text", value: "Open on ![160C, last frame](/160C.png)\n{{media}}\n{{text}}" },
+        },
+        ctx,
       );
+      const text = "Shot 1: @image_1 Lina waits.\nShot 2: @image_2 She turns.";
+      expect(referenceNotes).toHaveBeenCalledWith("flow", "picture.flow.html", "refs", { text });
+      expect(ensureCapabilities).toHaveBeenCalledTimes(1);
+      expect(prompt).toMatchObject({
+        text: [
+          "Open on @image_3",
+          "@image_3 = 160C, last frame\n\n@image_4 = Lina — Close-up\n\n@image_5 = Lina — Costume",
+          text,
+        ].join("\n"),
+        images: [
+          { path: "/world/Lina/160A.png" },
+          { path: "lib:film/160B.png" },
+          { path: "/160C.png" },
+          { path: "/world/face.png", note: "/world/Lina.md" },
+          { path: "/world/coat.png", note: "/world/Lina.md" },
+        ],
+      });
+      expect(media).toMatchObject({
+        value: [
+          { label: "@image_1", name: "", note: "", caption: "", filename: "160A.png" },
+          { label: "@image_2", name: "", note: "", caption: "", filename: "160B.png" },
+          { label: "@image_3", name: "", note: "", caption: "160C, last frame" },
+          { label: "@image_4", name: "Lina", note: "/world/Lina.md" },
+          { label: "@image_5", name: "Lina", note: "/world/Lina.md" },
+        ],
+      });
+    });
+
+    it("attaches a file both written and shown in a note once, under the written number and the note's name", async () => {
+      const { ctx } = setup("![Face](face.png) ![Costume](coat.png) ![Red boots](boots.png)");
+      const { prompt } = await NODE_EXECUTORS.resolveReferences(
+        node(),
+        {
+          text: { type: "text", value: "Lina: /world/boots.png ![coat](/world/coat.png) ![Close-up](/world/face.png)" },
+          template: { type: "text", value: "{{text}}\n{{media}}" },
+        },
+        ctx,
+      );
+      expect(prompt).toMatchObject({
+        text: [
+          "Lina: @image_1 @image_2 @image_3",
+          "@image_1 = Lina — Red boots\n\n@image_2 = Lina — Costume\n\n@image_3 = Lina — Close-up",
+        ].join("\n"),
+        images: [{ path: "/world/boots.png" }, { path: "/world/coat.png" }, { path: "/world/face.png" }],
+      });
+      expect(sandboxRead).toHaveBeenCalledTimes(3);
+    });
+
+    it("attaches the paths alone without a folder or Class, and runs when there are none", async () => {
+      const { ctx, referenceNotes, ensureCapabilities } = setup("![](a.png)");
+      const run = (value: string) =>
+        NODE_EXECUTORS.resolveReferences(
+          node({ folderPath: "" }),
+          { text: { type: "text", value }, template: { type: "text", value: "{{text}}{{media}}{{notes}}" } },
+          ctx,
+        );
+      expect(await run("Lina: /a.png")).toMatchObject({
+        prompt: { text: "Lina: @image_1", images: [{ path: "/a.png" }] },
+        notes: { value: [] },
+      });
+      ensureCapabilities.mockClear();
+      expect(await run("Lina: ")).toMatchObject({ prompt: { text: "Lina:", images: [] }, media: { value: [] } });
+      expect(ensureCapabilities).not.toHaveBeenCalled();
       expect(referenceNotes).not.toHaveBeenCalled();
     });
 

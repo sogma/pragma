@@ -77,12 +77,13 @@ import { linkPromptMedia } from "./promptImages.ts";
 import { type MentionKind, mentionedPins, REFERENCE_LIMITS, renumberMentions } from "./referenceMentions.ts";
 import { formatRootPath, formatWrittenPath, readWrittenPath, resolveDeclaredPath } from "./relativeReference.ts";
 import {
+  collectNoteMedia,
+  createMediaList,
   DEFAULT_CHILD_LIMIT,
   MEDIA_FORMAT,
   REFERENCE_TEMPLATE,
   type ReferenceQuery,
   type ReferenceSelection,
-  referenceMedia,
   referenceProse,
   referenceSource,
   referenceValues,
@@ -129,6 +130,7 @@ import { matchTexts, UPDATE_ROW_INPUT, UPDATE_ROW_VALUES_INPUT, updateRowColumns
 import { modeConflict } from "./videoModes.ts";
 import { resolutionShortSide } from "./videoResolution.ts";
 import { recordedShape } from "./writeTableNode.ts";
+import { labelWrittenMedia } from "./writtenMedia.ts";
 
 /** The capability calls an executor makes, as a port rather than an import.
  * The editor backs these with HTTP to /api/sandbox/*; a headless runner
@@ -257,7 +259,8 @@ export interface PromptValue {
 
 export interface PromptClip {
   path: string;
-  note: string;
+  // The note that showed it, when one did.
+  note?: string;
   mediaType: string;
   digest: string;
 }
@@ -1054,16 +1057,26 @@ const matchDocuments: NodeExecutor = async (node, inputs, context) => {
 };
 
 const resolveReferences: NodeExecutor = async (node, inputs, context) => {
+  const listed = createMediaList();
+  // Labeled before any note is matched: a folder or file name inside a path
+  // would otherwise name an entity, and a path's number would hang on how
+  // many pictures the matched notes show.
+  const query: ReferenceQuery = {
+    text: labelWrittenMedia(resolveTextInput(inputs, node, "text", context), listed),
+  };
+  const template = inputs.template?.type === "text" ? labelWrittenMedia(inputs.template.value, listed) : undefined;
   const source = referenceSource(node.config);
-  if (!source) throw new Error("Drag a folder or Class onto Resolve References");
-  if (!context.sandbox.referenceNotes) throw new Error("This host can't resolve references");
-  const query: ReferenceQuery = { text: resolveTextInput(inputs, node, "text", context) };
-  if (node.config.includeChildren === true) {
-    query.children = classQueryOf({ limit: DEFAULT_CHILD_LIMIT, ...node.config }, wiredLineValues(inputs));
+  let notes: ReferenceSelection["notes"] = [];
+  if (source) {
+    if (!context.sandbox.referenceNotes) throw new Error("This host can't resolve references");
+    if (node.config.includeChildren === true) {
+      query.children = classQueryOf({ limit: DEFAULT_CHILD_LIMIT, ...node.config }, wiredLineValues(inputs));
+    }
+    if (!(await context.ensureCapability(source))) throw new Error(`Permission denied to read "${source.path}"`);
+    ({ notes } = await context.sandbox.referenceNotes("flow", context.flowPath, node.id, query));
   }
-  if (!(await context.ensureCapability(source))) throw new Error(`Permission denied to read "${source.path}"`);
-  const { notes } = await context.sandbox.referenceNotes("flow", context.flowPath, node.id, query);
-  const { references, prose } = referenceMedia(notes);
+  const prose = collectNoteMedia(notes, listed);
+  const references = listed.references();
   for (const { type, index } of references) {
     if (index > REFERENCE_LIMITS[type])
       throw new Error(`A prompt takes at most ${REFERENCE_LIMITS[type]} ${type} references.`);
@@ -1081,21 +1094,21 @@ const resolveReferences: NodeExecutor = async (node, inputs, context) => {
     context.signal?.throwIfAborted();
     const file = await context.sandbox.read("flow", context.flowPath, needs[index].path);
     if (file.kind !== type) throw new Error(`"${path}" isn't a ${type} reference`);
-    if (file.kind === "image") media.images.push({ path, note, data: file.data, mediaType: file.mediaType });
+    const from = note ? { path, note } : { path };
+    if (file.kind === "image") media.images.push({ ...from, data: file.data, mediaType: file.mediaType });
     else {
       const key = file.kind === "video" ? "videos" : "audio";
       media[key] ??= [];
-      media[key].push({ path, note, mediaType: file.mediaType, digest: file.digest });
+      media[key].push({ ...from, mediaType: file.mediaType, digest: file.digest });
     }
   }
-  const template = inputs.template?.type === "text" ? inputs.template.value : REFERENCE_TEMPLATE;
   // An emptied field runs the default its placeholder shows. A wire is used
   // as it arrives, even empty.
   const mediaFormat =
     inputs.format || configString(node, "format") ? resolveTextInput(inputs, node, "format", context) : MEDIA_FORMAT;
   const values = referenceValues(query, notes, references, mediaFormat);
   const dates = dateFill(context.clock);
-  const text = fillPlaceholders(template, (name, format) => {
+  const text = fillPlaceholders(template ?? REFERENCE_TEMPLATE, (name, format) => {
     if (name === "notes" && format) return referenceProse(query, prose, format);
     return format === undefined && Object.hasOwn(values, name) ? values[name] : dates(name, format);
   });

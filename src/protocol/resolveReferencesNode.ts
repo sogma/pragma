@@ -10,7 +10,7 @@ import { documentsNamedIn } from "./matchDocumentsNode.ts";
 import { createNameIndex } from "./nameIndex.ts";
 import type { MentionKind } from "./referenceMentions.ts";
 import { formatRootPath, readWrittenPath } from "./relativeReference.ts";
-import { basenameOf, dirnameOf } from "./rootedPath.ts";
+import { basenameOf, dirnameOf, type RootedPath } from "./rootedPath.ts";
 import {
   audioMediaTypeForPath,
   type FlowReadClassCapability,
@@ -62,6 +62,8 @@ export interface MediaReference {
   type: MentionKind;
   index: number;
   label: string;
+  /** The entity whose note shows the file, and that note's path. Both are
+   * empty for a file only a path in the text or template names. */
   name: string;
   note: string;
   path: string;
@@ -120,12 +122,50 @@ export function referenceKind(path: string): MentionKind | undefined {
   return undefined;
 }
 
-export function referenceMedia(notes: readonly ReferenceNote[]): {
-  references: MediaReference[];
-  prose: ReferenceNote[];
-} {
+// Dropping a file can supply its filename stem as the caption.
+function ownCaption({ caption, filename }: Pick<MediaReference, "caption" | "filename">): string {
+  const text = caption.trim();
+  return isNamed(text, filename) || isNamed(text, splitDocumentName(filename).stem) ? "" : text;
+}
+
+/** Every file a prompt attaches, once each, numbered per kind in the order
+ * they are added. */
+export interface MediaList {
+  /** The file's entry, new or already there, or undefined when it is no
+   * media a prompt takes. */
+  add(target: RootedPath, found: Pick<MediaReference, "name" | "note" | "caption">): MediaReference | undefined;
+  references(): MediaReference[];
+}
+
+export function createMediaList(): MediaList {
   const media = new Map<string, MediaReference>();
   const counts = { image: 0, video: 0, audio: 0 };
+  return {
+    add(target, { name, note, caption }) {
+      const type = referenceKind(target.path);
+      if (!type) return undefined;
+      const path = formatRootPath(target);
+      const key = entryNameKey(path);
+      const known = media.get(key);
+      if (known) {
+        // A path in the text says nothing of whose picture it is. The first
+        // note showing the file does.
+        if (!known.note) Object.assign(known, { name, note, caption: ownCaption(known) || caption });
+        return known;
+      }
+      const index = ++counts[type];
+      const label = `@${type}_${index}`;
+      const entry = { type, index, label, name, note, path, filename: basenameOf(path), caption };
+      media.set(key, entry);
+      return entry;
+    },
+    references: () => [...media.values()],
+  };
+}
+
+/** Adds the media `notes` show to `media`, and gives the notes with each
+ * clip's link left out of their prose. */
+export function collectNoteMedia(notes: readonly ReferenceNote[], media: MediaList): ReferenceNote[] {
   function collect(name: string, path: string, body: string): string {
     const edits = [];
     const folder = dirnameOf(path.slice(1));
@@ -138,29 +178,15 @@ export function referenceMedia(notes: readonly ReferenceNote[]): {
       // A tree drop embeds pictures but links clips. Keep a dropped
       // clip's filename out of the prose even when the file repeats.
       if (ref.link) edits.push({ ...ref.link, replacement: "" });
-      const address = formatRootPath(file.target);
-      const key = entryNameKey(address);
-      if (media.has(key)) continue;
-      const index = ++counts[type];
-      media.set(key, {
-        type,
-        index,
-        label: `@${type}_${index}`,
-        name,
-        note: path,
-        path: address,
-        filename: basenameOf(address),
-        caption: ref.caption ?? "",
-      });
+      media.add(file.target, { name, note: path, caption: ref.caption ?? "" });
     }
     return edits.length ? applyReferenceEdits(body, edits) : body;
   }
-  const prose = notes.map((note) => ({
+  return notes.map((note) => ({
     ...note,
     body: collect(note.name, note.path, note.body),
     children: note.children.map((child) => ({ ...child, body: collect(note.name, child.path, child.body) })),
   }));
-  return { references: [...media.values()], prose };
 }
 
 export function referenceChildLabel(child: ReferenceChild, sort?: ClassQuery["sort"]): string {
@@ -190,16 +216,9 @@ export function referenceProse(query: ReferenceQuery, notes: readonly ReferenceN
 }
 
 function referenceDescription(item: MediaReference): string {
-  const { filename, name } = item;
-  const caption = item.caption.trim();
-  // Dropping a file can supply its filename stem as the caption.
-  if (
-    !caption ||
-    isNamed(caption, name) ||
-    isNamed(caption, filename) ||
-    isNamed(caption, splitDocumentName(filename).stem)
-  )
-    return name;
+  const { name } = item;
+  const caption = ownCaption(item);
+  if (!name || !caption || isNamed(caption, name)) return name || caption;
   return entryNameKey(caption).startsWith(entryNameKey(`${name},`)) ? caption : `${name} — ${caption}`;
 }
 
@@ -211,9 +230,12 @@ export function referenceValues(
 ): Record<string, string> {
   // Only the label follows Generate's renumbering into the model's own
   // words, so the line offers no type or index to build one from by hand.
-  const ledger = media.map((item) => {
+  // A bare path gets no line: only the text around it says what it shows.
+  const ledger = media.flatMap((item) => {
+    const description = referenceDescription(item);
+    if (!description) return [];
     const { label, name, caption, filename } = item;
-    const fields: Record<string, string> = { label, description: referenceDescription(item), name, caption, filename };
+    const fields: Record<string, string> = { label, description, name, caption, filename };
     return fillPlaceholders(mediaFormat, (key, format) =>
       format === undefined && Object.hasOwn(fields, key) ? fields[key] : undefined,
     );

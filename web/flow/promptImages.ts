@@ -164,7 +164,7 @@ export function renderPromptText(prompt: PromptValue, open?: (path: string) => v
             name: promptImageName(clip.path),
             open: open && (() => open(clip.path)),
           },
-          `@${kind}_${pin} · ${basenameOf(clip.note)}\n${clip.path}`,
+          `@${kind}_${pin}${clip.note ? ` · ${basenameOf(clip.note)}` : ""}\n${clip.path}`,
         ),
       );
       from = end;

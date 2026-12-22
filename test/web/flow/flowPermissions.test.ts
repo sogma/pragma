@@ -78,6 +78,10 @@ describe("a Flow's capabilities in the broker's terms", () => {
       { key: "readDocuments:space:world", type: "readDocuments", path: "space:world" },
       { key: "readFile:space:world/face #1.png", type: "readFile", path: "space:world/face #1.png" },
     ]);
+    graph.nodes[0].config = {};
+    expect(flowBrokerCapabilities(graph, granted, FLOW).map(({ key }) => key)).toEqual([
+      "readFile:space:world/face #1.png",
+    ]);
     graph.nodes[0].mode = "disabled";
     expect(flowBrokerCapabilities(graph, granted, FLOW)).toEqual([]);
   });

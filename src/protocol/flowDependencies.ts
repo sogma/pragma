@@ -111,8 +111,6 @@ function missingChoice(definition: FlowNodeTypeDefinition, node: FlowNodeInstanc
   if (source === "canvas" && !node.config.canvasPath) return "Drag a canvas from the tree onto this node";
   if (source === "folderImage" && (!node.config.folderPath || !node.config.imagePath))
     return `No image selected for node "${node.id}"`;
-  if (source === "references" && !node.config.folderPath && !node.config.classPath)
-    return "Drag a folder or Class onto Resolve References";
   if (!pin || node.config[pin.configKey]) return;
   if (source === "video" && node.config.optional !== "true") return "Drag a clip from the tree onto this node";
   if (source === "folder") return `Choose a folder for ${definition.label}`;

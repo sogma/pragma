@@ -31,7 +31,7 @@ const REFERENCE_SECTION = "Reference implementation";
 const SIZE_LIMITS = {
   "architecture.md": 33_480,
   "protocol.md": 147_466,
-  "flow-nodes.md": 51_926,
+  "flow-nodes.md": 52_656,
   "publishing.md": 20_327,
   "deployment.md": 10_980,
   "README.md": 6_000,

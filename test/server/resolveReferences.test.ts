@@ -345,3 +345,33 @@ it("checks each image separately and passes the ledger and pictures on in the sa
   expect(prompt.text).toContain("Red coat");
   expect(prompt.text).not.toMatch(/Earlier|Later|Secret|A draft/);
 });
+
+it("attaches a library file its text names under that file's own grant, with no folder to match in", async () => {
+  const text = "Shot 1: lib:studio/voice #1.mp3 and /world/Lina/coat.png";
+  const doc = await flow({ text });
+  expect(doc.capabilities).toEqual([]);
+  for (const address of ["lib:studio/voice #1.mp3", "space:world/Lina/coat.png"]) {
+    expect((await runFlowHeadless(space, flowPath)).errors[0].message).toContain("Permission denied");
+    expect(declaresCapability(doc, `readFile:${address}`)).toBe(true);
+    await grantCapability(space, doc.subject, `readFile:${address}`);
+  }
+  expect(declaresCapability(doc, "readFile:space:world/Lina.md")).toBe(false);
+  const result = await runFlowHeadless(space, flowPath);
+  expect(result.errors).toEqual([]);
+  const { prompt } = result.outputs[0].values;
+  if (prompt.type !== "prompt") throw new Error("Expected a prompt");
+  expect(prompt.text).toContain("Shot 1: @audio_1 and @image_1");
+  expect(prompt.images.map((image) => Buffer.from(image.data, "base64").toString())).toEqual(["coat"]);
+  expect(prompt.audio).toMatchObject([{ path: "lib:studio/voice #1.mp3", mediaType: "audio/mpeg" }]);
+});
+
+it("matches no name inside a path, and fails naming a file that isn't there", async () => {
+  const doc = await flow({ folderPath: "../world/", text: "Kai: /world/Rory/gone.png" });
+  await grantCapability(space, doc.subject, "readDocuments:space:world");
+  await grantCapability(space, doc.subject, "readFile:space:world/Rory/gone.png");
+  expect((await runFlowHeadless(space, flowPath)).errors[0].message).toContain("world/Rory/gone.png");
+  write("world/Rory/gone.png", "found");
+  const result = await runFlowHeadless(space, flowPath);
+  expect(result.errors).toEqual([]);
+  expect(result.outputs[0].values.notes).toMatchObject({ value: [{ name: "Kai" }] });
+});

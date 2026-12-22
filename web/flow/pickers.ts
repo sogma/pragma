@@ -1672,7 +1672,7 @@ export function createPickers(deps: PickerDeps): Pickers {
     const target = loaderTarget(
       node,
       source?.type === "readDocuments" ? "folder" : "file",
-      "Drag a folder or Class here",
+      "Drag a folder or Class here to match names",
     );
     target.setPath(source?.path ?? "");
     const forget = () => {
