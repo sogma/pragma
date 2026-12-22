@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { agentModelRef } from "../../../src/protocol/agentSetup.ts";
 import { createModelConsole, type ModelConsole } from "../../../web/services/modelConsole.ts";
 

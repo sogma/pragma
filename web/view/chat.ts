@@ -209,6 +209,9 @@ interface Thread {
   // another window picks a different default.
   initial?: string;
   picked?: boolean;
+  // The agent of the thread it was started from, taken if the project turns
+  // out to have no default once its settings load.
+  carried?: { agent: ChatSummary["agent"]; agentModel?: string };
   bound: boolean;
   savedEntries: number;
   catchingUp?: { retry?: HTMLElement };
@@ -350,9 +353,10 @@ export function wireChat(deps: ChatDeps): Chat {
     if (next === undefined || thread.initial === next) return;
     if (thread.initial !== undefined && (input.value || input.disabled || !attachments.empty())) return;
     thread.initial = next;
-    const agent = agentModelOf(next);
+    const agent = next ? agentModelOf(next) : thread.carried;
     thread.agent = agent?.agent;
     thread.agentModel = agent?.agentModel;
+    if (!next && agent) thread.picked = true;
   }
 
   function awaitingDefault() {
@@ -1205,7 +1209,13 @@ export function wireChat(deps: ChatDeps): Chat {
   // user's pick, so its chat stays as the tabs change.
   function start(scope?: string): void {
     const where = scope ?? newChatScope();
-    if (canStart(where)) show(newThread(where));
+    if (canStart(where)) {
+      const thread = newThread(where);
+      if (scope === undefined && showing.agent && outsideProject() === where) {
+        thread.carried = { agent: showing.agent, agentModel: showing.agentModel };
+      }
+      show(thread);
+    }
     if (scope !== undefined) showing.held = true;
     input.focus();
   }

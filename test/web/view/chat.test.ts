@@ -3031,6 +3031,29 @@ describe("a chat per scope", () => {
     },
   );
 
+  it("keeps the thread's agent in the focused project when no default is set, once its settings load", async () => {
+    project("projects/a").state.set("loading");
+    const textDefault = new Emitter("");
+    const deps = setup("suggesting", { chatAgents: availableAgents("codex", "claude-subscription"), textDefault });
+    look("projects/b", "projects/a", "projects/b");
+    pickModel(deps, "Codex");
+    await say("My table");
+    focusFlow();
+    type("Now the Flow");
+    scopeNotice()?.querySelector("button")?.click();
+    expect(scopeName()).toBe("a");
+    expect(sendButton().disabled).toBe(true);
+    project("projects/a").state.set("ready");
+    expect(modelButton().ariaLabel).toBe("Chat model: Codex");
+    press({});
+    await vi.waitFor(() => expect(postAgentChat).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(postAgentChat).mock.calls[1][0]).toMatchObject({
+      scope: "projects/a",
+      agent: "codex",
+      message: "Now the Flow",
+    });
+  });
+
   it("protects a draft from automatic scope changes and only shows a folder warning in the sandbox", () => {
     const reviews = createChatReviews(vi.fn());
     setup("suggesting", { reviews });
