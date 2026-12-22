@@ -14,7 +14,7 @@ import type { DialogService } from "../services/dialog.ts";
 import type { FileNotices } from "../services/fileNotices.ts";
 import { fileThumbnails } from "../services/fileThumbnails.ts";
 import type { ModelLists } from "../services/modelLists.ts";
-import type { CanvasRunInfo } from "./canvasRun.ts";
+import type { FlowRunInfo } from "./flowRun.ts";
 import {
   cancelButton,
   confirmCancel,
@@ -53,8 +53,8 @@ export interface FlowJobs {
   readonly element: HTMLElement;
   show(path: string): void;
   clear(): void;
-  /** Every run this window's canvas has going, whichever Flow it is of. */
-  setRuns(runs: readonly CanvasRunInfo[]): void;
+  /** Every run this window's graph has going, whichever Flow it is of. */
+  setRuns(runs: readonly FlowRunInfo[]): void;
   dispose(): void;
 }
 
@@ -65,7 +65,7 @@ const CANCELLING_MS = 15_000;
 // A run's job: by its id once the start answered, and before then by the id
 // the start went with, which the job carries from the moment it is recorded.
 // Matched by id alone, a job starting lists on its own beside its run.
-const ofRun = (run: CanvasRunInfo, job: JobView) =>
+const ofRun = (run: FlowRunInfo, job: JobView) =>
   run.jobs.includes(job.id) || (job.startId !== undefined && run.starts.includes(job.startId));
 
 export function createFlowJobs(deps: FlowJobsDeps): FlowJobs {
@@ -79,7 +79,7 @@ export function createFlowJobs(deps: FlowJobsDeps): FlowJobs {
   // The shown Flow's jobs at the last poll, and those still going.
   let latest: readonly JobView[] = [];
   let running: JobView[] = [];
-  let runs: readonly CanvasRunInfo[] = [];
+  let runs: readonly FlowRunInfo[] = [];
   let count = 0;
   // Each Flow's Finished list, so going back to a Flow shows it again.
   const finished = new Map<string, JobView[]>();
@@ -97,7 +97,7 @@ export function createFlowJobs(deps: FlowJobsDeps): FlowJobs {
   }
 
   // A run with a job started or starting has spent its credits.
-  async function cancelRun(run: CanvasRunInfo): Promise<void> {
+  async function cancelRun(run: FlowRunInfo): Promise<void> {
     const known = run.jobs.map((id) => latest.find((each) => each.id === id));
     const spent = run.startingJob || known.some((job) => job === undefined || isLive(job));
     if (spent && !(await confirmCancel(deps.dialog.confirm, partsOf(run), jobsOf(run).find(isLive)))) return;
@@ -129,16 +129,16 @@ export function createFlowJobs(deps: FlowJobsDeps): FlowJobs {
 
   // A run's jobs the feed knows of, newest first: the first is shown on the
   // run's row while it goes.
-  function jobsOf(run: CanvasRunInfo): JobView[] {
+  function jobsOf(run: FlowRunInfo): JobView[] {
     return latest.filter((job) => ofRun(run, job)).sort((a, b) => b.startedAt - a.startedAt);
   }
 
-  function partsOf(run: CanvasRunInfo): LiveParts {
+  function partsOf(run: FlowRunInfo): LiveParts {
     const title = `Run ${run.number} · started ${versionWhen(run.startedAt)}`;
     return runParts(title, jobsOf(run).at(0), run.nodes, deps.modelLists);
   }
 
-  function runRow(run: CanvasRunInfo): HTMLElement {
+  function runRow(run: FlowRunInfo): HTMLElement {
     const el = liveRow(partsOf(run));
     el.append(cancelButton("Cancel this run", () => cancelRun(run)));
     return el;
@@ -154,7 +154,7 @@ export function createFlowJobs(deps: FlowJobsDeps): FlowJobs {
   // A selection in the list, a failure being copied, goes with the rows a
   // redraw replaces, and polls redraw every few seconds while a job runs, so
   // a redraw waits while one is there. A press outside the list ends the
-  // wait, since a press on the canvas or a button leaves the selection in
+  // wait, since a press on the graph or a button leaves the selection in
   // place; so does showing another Flow.
   function selectionInList(): boolean {
     const selection = document.getSelection();

@@ -230,7 +230,7 @@ describe("the user's own skills in the section", () => {
     const { rows, menu } = section();
     await vi.waitFor(() => expect(rows()).toHaveLength(3));
     const items = menu(rows()[1]);
-    expect(labelsOf(items)).toEqual(["file.showInFolder", "Copy path"]);
+    expect(labelsOf(items)).toEqual(["file.revealInFolder", "Copy path"]);
     expect(argsOf(items)).toEqual([
       { folder: "user:.agents/skills/outline" },
       { folder: "user:.agents/skills/outline" },
@@ -244,9 +244,9 @@ describe("the user's own skills in the section", () => {
     rows()[1].click();
     const skillFile = { file: "user:.agents/skills/outline/SKILL.md" };
     const items = menu(fileRow(body, "SKILL.md") as HTMLElement);
-    expect(labelsOf(items)).toEqual(["editor.openInNewTab", "editor.openToSide", "file.showInFolder", "Copy path"]);
+    expect(labelsOf(items)).toEqual(["editor.openInNewTab", "editor.openToSide", "file.revealInFolder", "Copy path"]);
     expect(argsOf(items)).toEqual([skillFile, skillFile, skillFile, skillFile]);
-    expect(labelsOf(menu(fileRow(body, "run.py") as HTMLElement))).toEqual(["file.showInFolder", "Copy path"]);
+    expect(labelsOf(menu(fileRow(body, "run.py") as HTMLElement))).toEqual(["file.revealInFolder", "Copy path"]);
   });
 });
 
@@ -395,7 +395,7 @@ describe("the Skills section", () => {
     const { rows, menu, tabs, flushPendingSave } = section();
     await vi.waitFor(() => expect(rows()).toHaveLength(1));
     const items = menu(rows()[0]);
-    expect(labelsOf(items)).toEqual(["Rename…", "file.showInFolder", "Copy path", "Move to trash"]);
+    expect(labelsOf(items)).toEqual(["Rename…", "file.revealInFolder", "Copy path", "Move to trash"]);
     expect(argsOf(items).slice(1, 3)).toEqual([
       { folder: ".agents/skills/review" },
       { folder: ".agents/skills/review" },
@@ -448,7 +448,7 @@ describe("the Skills section", () => {
 
     setTrash(false);
     const items = menu(rows()[0]);
-    expect(labelsOf(items)).toEqual(["Rename…", "file.showInFolder", "Copy path", "Delete"]);
+    expect(labelsOf(items)).toEqual(["Rename…", "file.revealInFolder", "Copy path", "Delete"]);
     run(items, "Delete");
     expect(confirm()).toMatchObject({ title: 'Delete "review" skill', confirmLabel: "Delete", danger: true });
     await confirm()?.action?.();

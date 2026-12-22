@@ -1,9 +1,9 @@
-/* For Each zones on the canvas (web/flow/zones.ts): a zone tinted in the
+/* For Each zones in the graph (web/flow/zones.ts): a zone tinted in the
    Flow's own cyan behind its nodes, its label on its top edge. */
 
 /* A layer of the viewport, under the cards, at its origin: each zone is
    placed in flow space, as a card is. It takes no pointer, so a zone's area
-   stays the canvas's and the wires under it stay grabbable. */
+   stays the graph's and the wires under it stay grabbable. */
 .flow-zone-layer {
   position: absolute;
   left: 0;

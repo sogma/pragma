@@ -1,5 +1,5 @@
 // A Flow's capabilities in the permission broker's terms: what its
-// Permissions panel lists, and what a run asks for. Shared by the canvas and
+// Permissions panel lists, and what a run asks for. Shared by the graph and
 // the toolkit runner, so a key is spelled one way wherever it is asked.
 import { flowAgentOf } from "../../src/protocol/agentSetup.ts";
 import type { PreparedRun } from "../../src/protocol/flowCompile.ts";

@@ -492,7 +492,7 @@ describe("postChat", () => {
     expect(url).toBe("/api/chat?path=notes%2Fa%20b.md&selection=3:7-4:2");
   });
 
-  it("sends the node a Flow's canvas has selected, by its id", async () => {
+  it("sends the node a Flow's graph has selected, by its id", async () => {
     fetchMock.mockResolvedValue(jsonResponse({ reply: "hi" }));
     await postChat({ view: "flow", path: "a b.flow.html", node: "gen text&1" }, turn("hello"));
     const [url] = fetchMock.mock.calls[0] as [string];
@@ -732,7 +732,7 @@ describe("request failures", () => {
 
   it("names the call and the status when the reply carries no message", async () => {
     fetchMock.mockResolvedValue(new Response("", { status: 500 }));
-    await expect(postResetSpaceGrants("v1")).rejects.toThrow("Failed to reset approvals: 500");
+    await expect(postResetSpaceGrants("v1")).rejects.toThrow("Failed to reset permissions: 500");
   });
 
   it("carries the status and parsed body on the thrown ApiError", async () => {

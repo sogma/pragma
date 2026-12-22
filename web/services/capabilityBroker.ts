@@ -384,7 +384,7 @@ export function createCapabilityBroker(deps: CapabilityBrokerDeps): CapabilityBr
         confirmLabel: "Allow",
         cancelLabel: "Deny",
         danger: true,
-        failureMessage: "Failed to grant capability.",
+        failureMessage: "Failed to grant permission.",
         onOpen: track,
         onEscape: closeMenus,
         action: async () => {
@@ -507,7 +507,7 @@ export function createCapabilityBroker(deps: CapabilityBrokerDeps): CapabilityBr
               if (subject === target) renderPermissions(target, list, error);
             } catch (thrown) {
               revoke.disabled = false;
-              error.textContent = thrown instanceof Error ? thrown.message : "Failed to revoke capability.";
+              error.textContent = thrown instanceof Error ? thrown.message : "Failed to revoke permission.";
               error.hidden = false;
             }
           })();

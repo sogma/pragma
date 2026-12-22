@@ -1,7 +1,7 @@
 /* A box of content on a pane or a panel: a file's search results, a chat
    reply, a gallery or Table card. One border, one radius, no shadow. A box
-   on a canvas (a Flow node, an App mode tile) draws its own, raised off the
-   canvas. */
+   in a Flow (a node, an App mode tile) draws its own, raised off the
+   ground. */
 .card {
   border: 1px solid var(--border-color);
   border-radius: var(--panel-radius);

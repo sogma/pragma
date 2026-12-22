@@ -1,4 +1,4 @@
-// The canvas's wires: a path for each wire whose two nodes are drawn, in red
+// The graph's wires: a path for each wire whose two nodes are drawn, in red
 // dashes where it joins a pin its node lacks or pins of two types, a loose end
 // for a wire naming a node the Flow doesn't have, so the wire can be seen and
 // fixed where it is (docs/architecture.md, Feedback and interaction), and the
@@ -27,7 +27,7 @@ const SVG_NS = "http://www.w3.org/2000/svg";
 // would cover, whichever pin that one hangs from.
 const LOOSE_REACH = 80;
 const LOOSE_STEP = 24;
-// A loose end's hollow pin and the gap before its label (canvas.css), and a
+// A loose end's hollow pin and the gap before its label (pane.css), and a
 // generous width per label character, so two labels judged apart never touch.
 // Estimated, not measured: measuring would lay the page out on every frame of
 // a node drag.
@@ -134,7 +134,7 @@ export function createWires(deps: WiresDeps): Wires {
       if (event.button !== 0 || !portType) return;
       deps.startConnection(event, nodeId, handleId, type, el, edge);
     });
-    // Stopped, or the pane's own handler would take it for empty canvas and
+    // Stopped, or the pane's own handler would take it for empty pane and
     // offer to add a node.
     el.addEventListener("contextmenu", (event) => {
       event.preventDefault();

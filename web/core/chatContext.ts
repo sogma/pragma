@@ -56,7 +56,7 @@ function paneView(
 }
 
 /** What the focused pane has selected, which the assistant is told of: a
- * document's text, the node a Flow's canvas has selected, or a file the pane
+ * document's text, the node a Flow's graph has selected, or a file the pane
  * points at. */
 export interface PaneSelection {
   range?: SelectedRange;

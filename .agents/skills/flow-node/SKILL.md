@@ -1,6 +1,6 @@
 ---
 name: flow-node
-description: Add, change, or review built-in Pragma Flow node types, their canvas cards, App mode controls, and execution. Use for development in this repository. Skip when composing a .flow.html document from existing nodes.
+description: Add, change, or review built-in Pragma Flow node types, their cards in the graph, App mode controls, and execution. Use for development in this repository. Skip when composing a .flow.html document from existing nodes.
 ---
 
 # Build a Pragma Flow node
@@ -45,7 +45,7 @@ at random keeps its pick on a refresh, and only Run picks again.
 - For custom UI follow the [UI controls skill](../ui-controls/SKILL.md).
   Start with the Flow pickers and steppers in `web/flow/controls.ts`.
   See `web/flow/loadClassCard.ts` for composing controls. Mark interactive
-  areas `.nodrag`, persist edits through the card and notify the canvas
+  areas `.nodrag`, persist edits through the card and notify the graph
   when layout changes so wires follow pins.
 - Inherit spacing from `web/styles/flow/ports.css` and `web/styles/flow/config.css`.
   Use theme and port type colors. Map the type to an icon from

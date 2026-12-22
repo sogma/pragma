@@ -780,7 +780,7 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
     event.preventDefault();
     const items: MenuItem[] = [
       { command: "space.reveal", group: "show" },
-      { command: "library.show", group: "show" },
+      { command: "library.reveal", group: "show" },
     ];
     if (listed)
       items.push({

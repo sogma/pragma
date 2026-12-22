@@ -1,4 +1,4 @@
-// A change the assistant made to the Flow on screen, reaching its canvas:
+// A change the assistant made to the Flow on screen, reaching its graph:
 // merged with what the user changed since the assistant read the file
 // (src/protocol/flowMerge.ts). Suggesting draws it until the user takes or
 // leaves it whole (flowReview.ts); an applied one lands as one Undo step,
@@ -31,7 +31,7 @@ export interface FlowProposals {
   /** As a document pane's: undefined when the edit isn't for the Flow
    * shown. Suggesting's change is drawn until it is decided, and a newer one
    * for the same Flow takes its place. `onLines` hears a line per node the
-   * change touches, and which one the canvas shows. */
+   * change touches, and which one the graph shows. */
   propose(
     edit: ProposedFileEdit,
     onSettled: (outcome: ProposalOutcome) => void,
@@ -44,7 +44,7 @@ export interface FlowProposals {
   /** The Flow shown changed: a change still waiting for it is drawn again. */
   shownChanged(): void;
   /** Shows a line of a change to the Flow at `path`: the drawn change's
-   * line `index`, else its node on the canvas. False when that Flow isn't
+   * line `index`, else its node in the graph. False when that Flow isn't
    * shown, or the line has nothing there to show. */
   showLine(path: string, index: number, node?: string): boolean;
 }
@@ -222,7 +222,7 @@ export function createFlowProposals(deps: FlowProposalsDeps): FlowProposals {
     return true;
   }
 
-  // Draws a waiting change, its lines kept as the canvas shows them.
+  // Draws a waiting change, its lines kept as the graph shows them.
   function draw(was: Waiting) {
     return review.draw(was.base, was.theirs, (lines) => {
       was.lines = lines.lines;

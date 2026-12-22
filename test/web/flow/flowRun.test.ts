@@ -12,13 +12,8 @@ import {
   sandboxRead,
 } from "../../../web/core/apiClient.ts";
 import type { AppModeAsk } from "../../../web/flow/appMode.ts";
-import {
-  type CanvasRunDeps,
-  type CanvasRunInfo,
-  createCanvasRun,
-  NOTHING_BESIDE,
-} from "../../../web/flow/canvasRun.ts";
 import { createFlowProblemReport } from "../../../web/flow/flowProblemReport.ts";
+import { createFlowRun, type FlowRunDeps, type FlowRunInfo, NOTHING_BESIDE } from "../../../web/flow/flowRun.ts";
 import type { ZoneView } from "../../../web/flow/zones.ts";
 import { sweep } from "../../../web/lib/sweep.ts";
 import type { RunAsk } from "../../../web/services/capabilityBroker.ts";
@@ -28,7 +23,7 @@ import type { BesideDocument } from "../../../web/services/documentBinding.ts";
 import { emptyModelLists } from "../support/emptyModelLists.ts";
 import { fakeFileWork } from "../support/fakeFileWork.ts";
 
-// Runs side by side on the canvas: each on the Flow as it was saved when it
+// Runs side by side on the graph: each on the Flow as it was saved when it
 // started, a card showing the newest run's result, a node glowing while any
 // run is in it, and an Int moving on as soon as a run has used it.
 
@@ -124,7 +119,7 @@ function setUp(graph: FlowGraph, path = "flows/a.flow.html") {
     for (const each of shown.nodes) nodeEls.set(each.id, document.createElement("div"));
   };
   draw();
-  const onRunsChange = vi.fn<(runs: readonly CanvasRunInfo[]) => void>();
+  const onRunsChange = vi.fn<(runs: readonly FlowRunInfo[]) => void>();
   const deps = {
     modelLists: emptyModelLists(),
     saveNow: vi.fn(async () => true),
@@ -168,10 +163,10 @@ function setUp(graph: FlowGraph, path = "flows/a.flow.html") {
     },
     dialog: createDialogService(),
     zones: { show: vi.fn() },
-  } satisfies CanvasRunDeps;
-  const canvasRun = createCanvasRun(deps);
+  } satisfies FlowRunDeps;
+  const flowRun = createFlowRun(deps);
   return {
-    canvasRun,
+    flowRun,
     deps,
     nodeEls,
     lastRuns: () => onRunsChange.mock.calls.at(-1)?.[0] ?? [],
@@ -186,7 +181,7 @@ function setUp(graph: FlowGraph, path = "flows/a.flow.html") {
       shown = next;
       flow = flowOf(nextPath, next);
       draw();
-      for (const id of nodeEls.keys()) canvasRun.restyle(id);
+      for (const id of nodeEls.keys()) flowRun.restyle(id);
     },
   };
 }
@@ -200,16 +195,16 @@ function shownReplies(showRunResult: ReturnType<typeof vi.fn>, id: string): unkn
     .map((output) => output.text?.value);
 }
 
-describe("canvasRun side by side", () => {
+describe("flowRun side by side", () => {
   it("starts a run per click while others go, each on the Flow as saved when it started", async () => {
     const { replies, instructions } = heldReplies();
     const graph = promptToText("a kite at dawn");
-    const { canvasRun, lastRuns } = setUp(graph);
+    const { flowRun, lastRuns } = setUp(graph);
 
-    const first = canvasRun.run();
+    const first = flowRun.run();
     await vi.waitFor(() => expect(instructions()).toHaveLength(1));
     graph.nodes[0].config.text = "a kite at dusk";
-    const second = canvasRun.run();
+    const second = flowRun.run();
     await vi.waitFor(() => expect(instructions()).toHaveLength(2));
 
     expect(instructions()).toEqual(["a kite at dawn", "a kite at dusk"]);
@@ -225,10 +220,10 @@ describe("canvasRun side by side", () => {
 
   it("shows a card the newest run's result, which an older run finishing later never replaces", async () => {
     const { replies, instructions } = heldReplies();
-    const { canvasRun, deps } = setUp(promptToText("a kite"));
-    const first = canvasRun.run();
+    const { flowRun, deps } = setUp(promptToText("a kite"));
+    const first = flowRun.run();
     await vi.waitFor(() => expect(instructions()).toHaveLength(1));
-    const second = canvasRun.run();
+    const second = flowRun.run();
     await vi.waitFor(() => expect(instructions()).toHaveLength(2));
 
     replies[1]("newest");
@@ -241,10 +236,10 @@ describe("canvasRun side by side", () => {
 
   it("keeps a node glowing while any run is in it", async () => {
     const { replies, instructions } = heldReplies();
-    const { canvasRun, nodeEls } = setUp(promptToText("a kite"));
+    const { flowRun, nodeEls } = setUp(promptToText("a kite"));
     const glowing = () => nodeEls.get("generate-2")?.classList.contains("running");
-    const first = canvasRun.run();
-    const second = canvasRun.run();
+    const first = flowRun.run();
+    const second = flowRun.run();
     await vi.waitFor(() => expect(instructions()).toHaveLength(2));
     expect(glowing()).toBe(true);
 
@@ -258,9 +253,9 @@ describe("canvasRun side by side", () => {
 
   it("sweeps a Generate node as its fresh result lands, after its card shows it", async () => {
     const { replies, instructions } = heldReplies();
-    const { canvasRun, deps, nodeEls } = setUp(promptToText("a kite"));
+    const { flowRun, deps, nodeEls } = setUp(promptToText("a kite"));
     vi.mocked(sweep).mockClear();
-    const running = canvasRun.run();
+    const running = flowRun.run();
     await vi.waitFor(() => expect(instructions()).toHaveLength(1));
     expect(sweep).not.toHaveBeenCalled();
 
@@ -278,13 +273,13 @@ describe("canvasRun side by side", () => {
     vi.mocked(sandboxGenerate).mockRejectedValue(new Error("The model is busy"));
     const failing = setUp(promptToText("a kite"));
     vi.mocked(sweep).mockClear();
-    await failing.canvasRun.run();
+    await failing.flowRun.run();
     expect(sweep).not.toHaveBeenCalled();
 
     const { replies, instructions } = heldReplies();
-    const { canvasRun } = setUp(promptToText("a kite"));
-    const older = canvasRun.run();
-    const newer = canvasRun.run();
+    const { flowRun } = setUp(promptToText("a kite"));
+    const older = flowRun.run();
+    const newer = flowRun.run();
     await vi.waitFor(() => expect(instructions()).toHaveLength(2));
     replies[1]("newer");
     await newer;
@@ -295,9 +290,9 @@ describe("canvasRun side by side", () => {
 
   it("sweeps no cancelled run", async () => {
     const { replies, instructions } = heldReplies();
-    const { canvasRun, lastRuns } = setUp(promptToText("a kite"));
+    const { flowRun, lastRuns } = setUp(promptToText("a kite"));
     vi.mocked(sweep).mockClear();
-    const running = canvasRun.run();
+    const running = flowRun.run();
     await vi.waitFor(() => expect(instructions()).toHaveLength(1));
     lastRuns()[0].cancel();
     replies[0]("too late");
@@ -308,14 +303,14 @@ describe("canvasRun side by side", () => {
   it("sweeps no result held from the last run, nor a clip found on disk", async () => {
     const { replies, instructions } = heldReplies();
     const repeat = setUp(twoGenerates("a kite"));
-    const first = repeat.canvasRun.run();
+    const first = repeat.flowRun.run();
     await vi.waitFor(() => expect(instructions()).toHaveLength(1));
     replies[0]("a red kite");
     await vi.waitFor(() => expect(instructions()).toHaveLength(2));
     replies[1]("an answer");
     await first;
     vi.mocked(sweep).mockClear();
-    const again = repeat.canvasRun.generate("answer-3");
+    const again = repeat.flowRun.generate("answer-3");
     await vi.waitFor(() => expect(instructions()).toHaveLength(3));
     replies[2]("another answer");
     await again;
@@ -327,9 +322,9 @@ describe("canvasRun side by side", () => {
     vi.mocked(sandboxGenerateVideo).mockResolvedValueOnce({ ...clip, reused: false });
     const video = setUp(promptToVideo());
     vi.mocked(sweep).mockClear();
-    await video.canvasRun.run();
+    await video.flowRun.run();
     expect(sweep).not.toHaveBeenCalled();
-    await video.canvasRun.run();
+    await video.flowRun.run();
     expect(vi.mocked(sweep).mock.calls).toEqual([[video.nodeEls.get("video-2")]]);
   });
 
@@ -339,17 +334,17 @@ describe("canvasRun side by side", () => {
     // First, so it has run by the time the run waits on the model.
     const int = node("int-3", "int", { value: "1", control: "increment" });
     graph.nodes.unshift(int);
-    const { canvasRun, deps } = setUp(graph);
+    const { flowRun, deps } = setUp(graph);
     const ints = () =>
       deps.cards.showRunResult.mock.calls
         .filter(([, ids]) => (ids as string[]).includes("int-3"))
         .map(([progress]) => (progress as { outputs: Map<string, Record<string, { value: unknown }>> }).outputs)
         .map((outputs) => outputs.get("int-3")?.int?.value);
 
-    const first = canvasRun.run();
+    const first = flowRun.run();
     await vi.waitFor(() => expect(instructions()).toHaveLength(1));
     expect(int.config.value).toBe("2");
-    const second = canvasRun.run();
+    const second = flowRun.run();
     await vi.waitFor(() => expect(instructions()).toHaveLength(2));
     expect(ints()).toEqual([1, 2]);
     expect(int.config.value).toBe("3");
@@ -361,8 +356,8 @@ describe("canvasRun side by side", () => {
 
   it("leaves the cards of a Flow opened meanwhile alone, and shows its run on that Flow's again", async () => {
     const { replies, instructions } = heldReplies();
-    const { canvasRun, deps, nodeEls, lastRuns, open } = setUp(promptToText("a kite"));
-    const first = canvasRun.run();
+    const { flowRun, deps, nodeEls, lastRuns, open } = setUp(promptToText("a kite"));
+    const first = flowRun.run();
     await vi.waitFor(() => expect(instructions()).toHaveLength(1));
     // Node ids repeat across Flows: every Flow's first Prompt is prompt-1.
     open(promptToText("another Flow"), "flows/b.flow.html");
@@ -393,7 +388,7 @@ function twoGenerates(prompt: string): FlowGraph {
   };
 }
 
-describe("canvasRun Generate", () => {
+describe("flowRun Generate", () => {
   // Answers each model call at once, with the prompt it was sent.
   const echo = () => {
     vi.mocked(sandboxGenerate).mockReset();
@@ -406,8 +401,8 @@ describe("canvasRun Generate", () => {
 
   it("runs the node and what feeds it, and nothing after it", async () => {
     const sent = echo();
-    const { canvasRun, deps } = setUp(twoGenerates("a kite"));
-    await canvasRun.generate("writer-2");
+    const { flowRun, deps } = setUp(twoGenerates("a kite"));
+    await flowRun.generate("writer-2");
     expect(sent()).toEqual(["a kite"]);
     expect(deps.cards.clearRunState).toHaveBeenCalledWith(["prompt-1", "writer-2"]);
     expect(deps.cards.showRunResult.mock.calls.some(([, ids]) => (ids as string[]).includes("show-4"))).toBe(false);
@@ -418,30 +413,30 @@ describe("canvasRun Generate", () => {
   it("makes the node anew and holds a Generate above it while what that receives repeats", async () => {
     const sent = echo();
     const graph = twoGenerates("a kite");
-    const { canvasRun } = setUp(graph);
-    await canvasRun.run();
+    const { flowRun } = setUp(graph);
+    await flowRun.run();
     expect(sent()).toEqual(["a kite", "re: a kite"]);
 
-    await canvasRun.generate("answer-3");
+    await flowRun.generate("answer-3");
     expect(sent()).toEqual(["a kite", "re: a kite", "re: a kite"]);
 
     graph.nodes[0].config.text = "a boat";
-    await canvasRun.generate("answer-3");
+    await flowRun.generate("answer-3");
     expect(sent().slice(3)).toEqual(["a boat", "re: a boat"]);
 
     // The toolbar's Run holds nothing.
-    await canvasRun.run();
+    await flowRun.run();
     expect(sent().slice(5)).toEqual(["a boat", "re: a boat"]);
   });
 
   it("reads Stop while its run goes, and a second press stops that run", async () => {
     const { replies, instructions } = heldReplies();
-    const { canvasRun, deps, lastRuns } = setUp(promptToText("a kite"));
-    const running = canvasRun.generate("generate-2");
+    const { flowRun, deps, lastRuns } = setUp(promptToText("a kite"));
+    const running = flowRun.generate("generate-2");
     await vi.waitFor(() => expect(instructions()).toHaveLength(1));
     expect(deps.cards.showGenerating).toHaveBeenLastCalledWith("generate-2", true);
 
-    await canvasRun.generate("generate-2");
+    await flowRun.generate("generate-2");
     expect(deps.cards.showGenerating).toHaveBeenLastCalledWith("generate-2", false);
     expect(lastRuns()).toEqual([]);
     expect(instructions()).toHaveLength(1);
@@ -453,11 +448,11 @@ describe("canvasRun Generate", () => {
   // A card drawn afresh, by a take written or a tab switch, reads Stop again.
   it("gives a card drawn afresh its Stop while its run goes", async () => {
     const { replies, instructions } = heldReplies();
-    const { canvasRun, deps } = setUp(promptToText("a kite"));
-    const running = canvasRun.generate("generate-2");
+    const { flowRun, deps } = setUp(promptToText("a kite"));
+    const running = flowRun.generate("generate-2");
     await vi.waitFor(() => expect(instructions()).toHaveLength(1));
     deps.cards.showGenerating.mockClear();
-    canvasRun.restyle("generate-2");
+    flowRun.restyle("generate-2");
     expect(deps.cards.showGenerating).toHaveBeenCalledExactlyOnceWith("generate-2", true);
     replies[0]("done");
     await running;
@@ -481,8 +476,8 @@ describe("canvasRun Generate", () => {
       'Show Text "show-7": Load Image\'s image is wired into text, a pin of another type.',
     ]);
 
-    const { canvasRun, deps } = setUp(graph);
-    await canvasRun.generate("writer-2");
+    const { flowRun, deps } = setUp(graph);
+    await flowRun.generate("writer-2");
     expect(sent()).toEqual(["a kite"]);
     expect(shownReplies(deps.cards.showRunResult, "writer-2")).toEqual(["re: a kite"]);
   });
@@ -491,9 +486,9 @@ describe("canvasRun Generate", () => {
     const sent = echo();
     const graph = twoGenerates("a kite");
     graph.nodes[1].mode = "disabled";
-    const { canvasRun, lastRuns } = setUp(graph);
-    await canvasRun.generate("writer-2");
-    await canvasRun.generate("answer-3");
+    const { flowRun, lastRuns } = setUp(graph);
+    await flowRun.generate("writer-2");
+    await flowRun.generate("answer-3");
     expect(sent()).toEqual([]);
     expect(lastRuns()).toEqual([]);
   });
@@ -530,13 +525,13 @@ function buttonBesideBranch(config: Record<string, unknown> = {}): FlowGraph {
   };
 }
 
-describe("canvasRun Button's Run", () => {
+describe("flowRun Button's Run", () => {
   it("runs the Button's branch on the document beside, and nothing else", async () => {
     heldReplies();
     vi.mocked(logRun).mockClear();
-    const { canvasRun, deps, showBeside } = setUp(buttonBesideBranch());
+    const { flowRun, deps, showBeside } = setUp(buttonBesideBranch());
     showBeside(noteBeside());
-    await canvasRun.generate("btn");
+    await flowRun.generate("btn");
     expect(shownReplies(deps.cards.showRunResult, "show")).toEqual(["two"]);
     expect(sandboxGenerate).not.toHaveBeenCalled();
     expect(vi.mocked(logRun).mock.calls[0][0]).toMatchObject({
@@ -548,17 +543,17 @@ describe("canvasRun Button's Run", () => {
   });
 
   it("says on its card that nothing is beside, and saves and runs nothing", async () => {
-    const { canvasRun, deps } = setUp(buttonBesideBranch());
-    await canvasRun.generate("btn");
+    const { flowRun, deps } = setUp(buttonBesideBranch());
+    await flowRun.generate("btn");
     const errors = new Map([["btn", NOTHING_BESIDE]]);
     expect(deps.cards.showRunResult).toHaveBeenCalledWith({ outputs: new Map(), errors }, ["btn"]);
     expect(deps.saveNow).not.toHaveBeenCalled();
   });
 
   it("stops at the Button when its own check fails, before asking for any grant", async () => {
-    const { canvasRun, deps, showBeside } = setUp(buttonBesideBranch({ requireSelection: "true" }));
+    const { flowRun, deps, showBeside } = setUp(buttonBesideBranch({ requireSelection: "true" }));
     showBeside(noteBeside("draft.md", 4, 4));
-    await canvasRun.generate("btn");
+    await flowRun.generate("btn");
     const errors = new Map([["btn", "Select some text first"]]);
     expect(deps.cards.showRunResult).toHaveBeenCalledWith({ outputs: new Map(), errors }, ["btn"]);
     expect(deps.ensureCapabilities).not.toHaveBeenCalled();
@@ -571,10 +566,10 @@ describe("canvasRun Button's Run", () => {
       nodes: [node("btn", "button"), node("say", "prompt"), node("gen", "generateText")],
       edges: [wire("btn", "selection", "say", "text"), wire("say", "prompt", "gen", "prompt")],
     };
-    const { canvasRun, deps, showBeside, lastRuns, besideListeners } = setUp(graph);
+    const { flowRun, deps, showBeside, lastRuns, besideListeners } = setUp(graph);
     const draft = noteBeside();
     showBeside(draft);
-    const run = canvasRun.generate("btn");
+    const run = flowRun.generate("btn");
     await vi.waitFor(() => expect(instructions()).toHaveLength(1));
     showBeside(draft);
     expect(lastRuns()).toHaveLength(1);
@@ -592,19 +587,19 @@ describe("canvasRun Button's Run", () => {
       nodes: [node("btn", "button"), node("open", "openToSide")],
       edges: [wire("btn", "path", "open", "path")],
     };
-    const { canvasRun, deps, showBeside } = setUp(graph);
+    const { flowRun, deps, showBeside } = setUp(graph);
     const draft = noteBeside();
     showBeside(draft);
-    await canvasRun.generate("btn");
+    await flowRun.generate("btn");
     expect(draft.openToSide).toHaveBeenCalledWith("draft.md");
     expect(deps.openToSide).not.toHaveBeenCalled();
   });
 
   it("leaves the toolbar's Run unbound: the Button fails, and the other branch runs", async () => {
     const { replies, instructions } = heldReplies();
-    const { canvasRun, deps, showBeside } = setUp(buttonBesideBranch());
+    const { flowRun, deps, showBeside } = setUp(buttonBesideBranch());
     showBeside(noteBeside());
-    const run = canvasRun.run();
+    const run = flowRun.run();
     await vi.waitFor(() => expect(instructions()).toHaveLength(1));
     replies[0]("a reply");
     await run;
@@ -614,7 +609,7 @@ describe("canvasRun Button's Run", () => {
   });
 });
 
-describe("canvasRun generations", () => {
+describe("flowRun generations", () => {
   it("writes each to the Console under the Flow and the node, and gives the card only its warnings", async () => {
     const context = {
       path: "/flows/scene.md",
@@ -624,9 +619,9 @@ describe("canvasRun generations", () => {
     };
     vi.mocked(sandboxGenerate).mockReset();
     vi.mocked(sandboxGenerate).mockResolvedValue({ reply: "a kite", model: "test/text", context });
-    const { canvasRun, deps } = setUp(promptToText("a kite"));
+    const { flowRun, deps } = setUp(promptToText("a kite"));
 
-    await canvasRun.run();
+    await flowRun.run();
 
     expect(deps.modelConsole.logLlmCall).toHaveBeenCalledWith("flows/a.flow.html · Generate Text (AI)", {
       failed: false,
@@ -668,9 +663,9 @@ describe("canvasRun generations", () => {
       context,
       pictures: [picture],
     });
-    const { canvasRun, deps } = setUp(promptToText("a kite"));
+    const { flowRun, deps } = setUp(promptToText("a kite"));
 
-    await canvasRun.run();
+    await flowRun.run();
 
     expect(vi.mocked(deps.modelConsole.logLlmCall).mock.calls.at(-1)?.[1]).toMatchObject({
       context: [
@@ -687,9 +682,9 @@ describe("canvasRun generations", () => {
   it("writes a failed one's error alone", async () => {
     vi.mocked(sandboxGenerate).mockReset();
     vi.mocked(sandboxGenerate).mockRejectedValue(new Error("The model refused."));
-    const { canvasRun, deps } = setUp(promptToText("a kite"));
+    const { flowRun, deps } = setUp(promptToText("a kite"));
 
-    await canvasRun.run();
+    await flowRun.run();
 
     expect(deps.modelConsole.logLlmCall).toHaveBeenCalledWith("flows/a.flow.html · Generate Text (AI)", {
       failed: true,
@@ -699,11 +694,11 @@ describe("canvasRun generations", () => {
   });
 });
 
-describe("canvasRun Cancel", () => {
+describe("flowRun Cancel", () => {
   it("ends a run at once: it leaves the list, stops glowing, and shows nothing more", async () => {
     const { replies, instructions } = heldReplies();
-    const { canvasRun, deps, nodeEls, lastRuns } = setUp(promptToText("a kite"));
-    const first = canvasRun.run();
+    const { flowRun, deps, nodeEls, lastRuns } = setUp(promptToText("a kite"));
+    const first = flowRun.run();
     await vi.waitFor(() => expect(instructions()).toHaveLength(1));
     expect(deps.fileWork.going).toHaveLength(1);
     lastRuns()[0].cancel();
@@ -718,10 +713,10 @@ describe("canvasRun Cancel", () => {
 
   it("gives a node back to the run before a cancelled one", async () => {
     const { replies, instructions } = heldReplies();
-    const { canvasRun, deps, lastRuns } = setUp(promptToText("a kite"));
-    const older = canvasRun.run();
+    const { flowRun, deps, lastRuns } = setUp(promptToText("a kite"));
+    const older = flowRun.run();
     await vi.waitFor(() => expect(instructions()).toHaveLength(1));
-    const newer = canvasRun.run();
+    const newer = flowRun.run();
     await vi.waitFor(() => expect(instructions()).toHaveLength(2));
     lastRuns()[1].cancel();
     replies[1]("cancelled");
@@ -733,12 +728,12 @@ describe("canvasRun Cancel", () => {
 
   it("leaves the nodes to an older run when cancelled before it reached them", async () => {
     const { replies, instructions } = heldReplies();
-    const { canvasRun, deps, lastRuns } = setUp(promptToText("a kite"));
-    const older = canvasRun.run();
+    const { flowRun, deps, lastRuns } = setUp(promptToText("a kite"));
+    const older = flowRun.run();
     await vi.waitFor(() => expect(instructions()).toHaveLength(1));
     let saved: (ok: boolean) => void = () => {};
     deps.saveNow.mockImplementationOnce(() => new Promise((resolve) => (saved = resolve)));
-    const newer = canvasRun.run();
+    const newer = flowRun.run();
     lastRuns()[1].cancel();
     saved(true);
     await newer;
@@ -750,8 +745,8 @@ describe("canvasRun Cancel", () => {
 
   it("tells the Tools tab the id each of its starts went with, as the start's request carries it", async () => {
     const answers = heldStarts();
-    const { canvasRun, lastRuns } = setUp(promptToVideo());
-    const running = canvasRun.run();
+    const { flowRun, lastRuns } = setUp(promptToVideo());
+    const running = flowRun.run();
     await vi.waitFor(() => expect(answers).toHaveLength(1));
     const { startId } = vi.mocked(sandboxGenerateVideo).mock.calls[0][2];
     expect(startId).toMatch(/^[0-9a-f]{32}$/);
@@ -764,8 +759,8 @@ describe("canvasRun Cancel", () => {
 
   it("cancels the job a cancelled run started, and one it hears of only afterwards", async () => {
     const answers = heldStarts();
-    const { canvasRun, lastRuns } = setUp(promptToVideo());
-    const known = canvasRun.run();
+    const { flowRun, lastRuns } = setUp(promptToVideo());
+    const known = flowRun.run();
     await vi.waitFor(() => expect(answers).toHaveLength(1));
     expect(lastRuns()[0].startingJob).toBe(true);
     answers[0]("job-1");
@@ -775,7 +770,7 @@ describe("canvasRun Cancel", () => {
     expect(cancelJob).toHaveBeenCalledWith("job-1");
     await known;
 
-    const late = canvasRun.run();
+    const late = flowRun.run();
     await vi.waitFor(() => expect(answers).toHaveLength(2));
     lastRuns()[0].cancel();
     expect(cancelJob).not.toHaveBeenCalledWith("job-2");
@@ -785,16 +780,16 @@ describe("canvasRun Cancel", () => {
   });
 });
 
-describe("canvasRun permissions", () => {
+describe("flowRun permissions", () => {
   it("checks the saved dependencies together after consent and stops every branch on a failure", async () => {
     const graph = promptToText("a kite");
     graph.nodes.push(node("shots", "loadTableRows", { tablePath: "shots.table.html" }));
-    const { canvasRun, deps } = setUp(graph);
+    const { flowRun, deps } = setUp(graph);
     const check = vi.mocked(sandboxDependencies).mockClear();
     check.mockResolvedValueOnce([{ nodeId: "shots", message: "No table at shots.table.html" }]);
     vi.mocked(sandboxGenerate).mockClear();
     vi.mocked(sandboxRead).mockClear();
-    await canvasRun.run();
+    await flowRun.run();
     expect(check).toHaveBeenCalledExactlyOnceWith(
       "flows/a.flow.html",
       ["generate-2", "shots"],
@@ -813,9 +808,9 @@ describe("canvasRun permissions", () => {
 
   it("asks for every grant the run will use together, before any node starts", async () => {
     const { replies, instructions } = heldReplies();
-    const { canvasRun, deps } = setUp(promptToText("a kite"));
+    const { flowRun, deps } = setUp(promptToText("a kite"));
 
-    const running = canvasRun.run();
+    const running = flowRun.run();
     await vi.waitFor(() => expect(instructions()).toHaveLength(1));
 
     expect(deps.ensureCapabilities).toHaveBeenCalledTimes(1);
@@ -828,13 +823,13 @@ describe("canvasRun permissions", () => {
   });
 
   it("waits for the default and asks for only that agent before the run", async () => {
-    const { canvasRun, deps } = setUp(promptToText("a kite"));
+    const { flowRun, deps } = setUp(promptToText("a kite"));
     const model = agentModelRef("codex", "vendor/model");
     const ready = Promise.withResolvers<boolean>();
     deps.modelLists.ready = () => ready.promise;
     deps.modelLists.defaultOf = () => model;
     vi.mocked(sandboxGenerate).mockReset().mockResolvedValue({ reply: "ok", model });
-    const running = canvasRun.run();
+    const running = flowRun.run();
     await vi.waitFor(() => expect(deps.saveNow).toHaveBeenCalled());
     expect(deps.ensureCapabilities).not.toHaveBeenCalled();
     ready.resolve(true);
@@ -846,14 +841,14 @@ describe("canvasRun permissions", () => {
 
   it("stops a blank choice on a failed listing but an explicit direct model needs no default", async () => {
     const graph = promptToText("a kite");
-    const { canvasRun, deps } = setUp(graph);
+    const { flowRun, deps } = setUp(graph);
     const ready = vi.fn(async () => false);
     deps.modelLists.ready = ready;
     vi.mocked(sandboxGenerate).mockReset().mockResolvedValue({ reply: "ok", model: "api/m" });
-    await canvasRun.run();
+    await flowRun.run();
     expect(sandboxGenerate).not.toHaveBeenCalled();
     graph.nodes[1].config.model = "api/m";
-    await canvasRun.run();
+    await flowRun.run();
     expect(ready).toHaveBeenCalledOnce();
     expect(vi.mocked(sandboxGenerate).mock.calls[0][2].model).toBe("api/m");
   });
@@ -865,10 +860,10 @@ describe("canvasRun permissions", () => {
     graph.nodes[1].config.model = fallback;
     graph.nodes.push(node("pick", "text", { text: chosen }));
     graph.edges.push({ id: "model", source: "pick", sourcePort: "text", target: "generate-2", targetPort: "model" });
-    const { canvasRun, deps } = setUp(graph);
+    const { flowRun, deps } = setUp(graph);
     deps.modelLists.defaultOf = () => fallback;
     vi.mocked(sandboxGenerate).mockReset().mockResolvedValue({ reply: "ok", model: chosen });
-    await canvasRun.run();
+    await flowRun.run();
     expect(deps.ensureCapabilities).toHaveBeenCalledWith([{ type: "generateText" }]);
     expect(deps.ensureCapability).toHaveBeenCalledWith({ type: "useClaudeCode" });
     expect(deps.ensureCapability).not.toHaveBeenCalledWith({ type: "useCodex" });
@@ -877,10 +872,10 @@ describe("canvasRun permissions", () => {
 
   it("runs nothing when they're refused, and marks each node whose grant was refused", async () => {
     heldReplies();
-    const { canvasRun, deps } = setUp(promptToText("a kite"));
+    const { flowRun, deps } = setUp(promptToText("a kite"));
     deps.ensureCapabilities.mockResolvedValueOnce({ allowed: false, asked: ["generateText"] });
 
-    await canvasRun.run();
+    await flowRun.run();
 
     expect(sandboxGenerate).not.toHaveBeenCalled();
     const [outcome, ids] = deps.cards.showRunResult.mock.calls.at(-1) ?? [];
@@ -891,7 +886,7 @@ describe("canvasRun permissions", () => {
   });
 });
 
-describe("canvasRun For Each zones", () => {
+describe("flowRun For Each zones", () => {
   // Three rows, each summarized by a model call, joined after the zone.
   const summaries = (): FlowGraph => ({
     nodes: [
@@ -918,13 +913,13 @@ describe("canvasRun For Each zones", () => {
       columns: [{ id: "title", type: "text", label: "Title" }],
       rows: ["A", "B", "C"].map((title) => ({ values: { title } })),
     });
-  const lastView = (deps: CanvasRunDeps) => vi.mocked(deps.zones.show).mock.calls.at(-1)?.[2] as ZoneView | undefined;
+  const lastView = (deps: FlowRunDeps) => vi.mocked(deps.zones.show).mock.calls.at(-1)?.[2] as ZoneView | undefined;
 
   it("asks on the zone's label once a row has generated, and runs the rest on Continue", async () => {
     rows();
     const { replies } = heldReplies();
-    const { canvasRun, deps, nodeEls } = setUp(summaries());
-    const running = canvasRun.run();
+    const { flowRun, deps, nodeEls } = setUp(summaries());
+    const running = flowRun.run();
     await vi.waitFor(() => expect(replies).toHaveLength(1));
     expect(nodeEls.get("join-6")?.classList.contains("flow-node-waiting")).toBe(true);
     expect(nodeEls.get("join-6")?.dataset.waits).toBe("Waits for every row");
@@ -949,15 +944,15 @@ describe("canvasRun For Each zones", () => {
     const sent = () => vi.mocked(sandboxGenerate).mock.calls.map((call) => call[2].instruction);
     vi.mocked(sandboxGenerate).mockReset();
     vi.mocked(sandboxGenerate).mockImplementation(async () => ({ reply: "ok", model: "test/text" }));
-    const { canvasRun, deps } = setUp(summaries());
-    const running = canvasRun.run();
+    const { flowRun, deps } = setUp(summaries());
+    const running = flowRun.run();
     await vi.waitFor(() => expect(lastView(deps)?.ask).toBeDefined());
     lastView(deps)?.ask?.answer(true);
     await running;
     expect(sent()).toEqual(["A", "B", "C"]);
     vi.mocked(sandboxRead).mockClear();
 
-    await canvasRun.generate("gen-4");
+    await flowRun.generate("gen-4");
     expect(sent()).toEqual(["A", "B", "C", "C"]);
     expect(sandboxRead).not.toHaveBeenCalled();
   });
@@ -967,8 +962,8 @@ describe("canvasRun For Each zones", () => {
     const sent = () => vi.mocked(sandboxGenerate).mock.calls.map((call) => call[2].instruction);
     vi.mocked(sandboxGenerate).mockReset();
     vi.mocked(sandboxGenerate).mockImplementation(async () => ({ reply: "ok", model: "test/text" }));
-    const { canvasRun, deps } = setUp(summaries());
-    const running = canvasRun.generate("gen-4");
+    const { flowRun, deps } = setUp(summaries());
+    const running = flowRun.generate("gen-4");
     await vi.waitFor(() => expect(lastView(deps)?.ask).toBeDefined());
     lastView(deps)?.ask?.answer(true);
     await running;
@@ -982,8 +977,8 @@ describe("canvasRun For Each zones", () => {
     vi.mocked(sandboxGenerate).mockReset();
     vi.mocked(sandboxGenerate).mockImplementation(async () => ({ reply: "ok", model: "test/text" }));
     const graph = summaries();
-    const { canvasRun, deps } = setUp(graph);
-    const running = canvasRun.run();
+    const { flowRun, deps } = setUp(graph);
+    const running = flowRun.run();
     await vi.waitFor(() => expect(lastView(deps)?.ask).toBeDefined());
     lastView(deps)?.ask?.answer(true);
     await running;
@@ -992,7 +987,7 @@ describe("canvasRun For Each zones", () => {
     deps.ensureCapabilities.mockClear();
 
     (graph.nodes[0] as FlowNodeInstance).mode = "disabled";
-    await canvasRun.generate("gen-4");
+    await flowRun.generate("gen-4");
     expect(sandboxGenerate).not.toHaveBeenCalled();
     expect(sandboxRead).not.toHaveBeenCalled();
     expect(deps.ensureCapabilities).not.toHaveBeenCalled();
@@ -1003,13 +998,13 @@ describe("canvasRun For Each zones", () => {
   it("stops a run waiting on the zone's label once another run of the Flow takes the zone", async () => {
     rows();
     const { replies } = heldReplies();
-    const { canvasRun, deps, lastRuns } = setUp(summaries());
-    const first = canvasRun.run();
+    const { flowRun, deps, lastRuns } = setUp(summaries());
+    const first = flowRun.run();
     await vi.waitFor(() => expect(replies).toHaveLength(1));
     replies[0]("one");
     await vi.waitFor(() => expect(lastView(deps)?.ask).toBeDefined());
 
-    const second = canvasRun.run();
+    const second = flowRun.run();
     await first;
     await vi.waitFor(() => expect(replies).toHaveLength(2));
     replies[1]("one again");
@@ -1025,8 +1020,8 @@ describe("canvasRun For Each zones", () => {
   it("ends the run at Stop, running nothing after the zone", async () => {
     rows();
     const { replies } = heldReplies();
-    const { canvasRun, deps } = setUp(summaries());
-    const running = canvasRun.run();
+    const { flowRun, deps } = setUp(summaries());
+    const running = flowRun.run();
     await vi.waitFor(() => expect(replies).toHaveLength(1));
     replies[0]("one");
     await vi.waitFor(() => expect(lastView(deps)?.ask).toBeDefined());
@@ -1041,8 +1036,8 @@ describe("canvasRun For Each zones", () => {
   it("steps the zone's cards to the row its label picks, and keeps them there", async () => {
     rows();
     const { replies } = heldReplies();
-    const { canvasRun, deps } = setUp(summaries());
-    const running = canvasRun.run();
+    const { flowRun, deps } = setUp(summaries());
+    const running = flowRun.run();
     await vi.waitFor(() => expect(replies).toHaveLength(1));
     replies[0]("one");
     await vi.waitFor(() => expect(lastView(deps)?.ask).toBeDefined());
@@ -1063,11 +1058,11 @@ describe("canvasRun For Each zones", () => {
   it("asks above App mode's results when App mode shows, and goes on with the answer", async () => {
     rows();
     const { replies } = heldReplies();
-    const { canvasRun, deps } = setUp(summaries());
+    const { flowRun, deps } = setUp(summaries());
     vi.mocked(deps.appMode.isActive).mockReturnValue(true);
     const removed = vi.fn();
     vi.mocked(deps.appMode.showAsk).mockReturnValue(removed);
-    const running = canvasRun.run();
+    const running = flowRun.run();
     await vi.waitFor(() => expect(replies).toHaveLength(1));
     replies[0]("one");
     await vi.waitFor(() => expect(deps.appMode.showAsk).toHaveBeenCalled());

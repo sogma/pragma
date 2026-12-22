@@ -122,9 +122,9 @@ export function createAppletFrame(node: FlowNodeInstance, deps: AppletFrameDeps)
     deps.onLoaded?.(file);
 
     // Every drag and wheel over the live frame is the Applet's, at any zoom,
-    // never the canvas's: an Applet may orbit or zoom on them, as a 3D stage
+    // never the graph's: an Applet may orbit or zoom on them, as a 3D stage
     // does. Nothing may cover the frame or turn its pointer events off for the
-    // canvas's sake.
+    // graph's sake.
     frame = document.createElement("iframe");
     frame.className = "flow-applet-frame";
     frame.title = file.manifest.meta?.name ?? "Applet";

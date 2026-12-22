@@ -604,7 +604,7 @@ export function readTabPlace(value: unknown): TabPlace | undefined {
   return { line, caret: { line: caretLine, column } };
 }
 
-/** Where a Flow tab left its canvas, in the graph's own `viewport` shape.
+/** Where a Flow tab left its view, in the graph's own `viewport` shape.
  * The tab opens there over the file's `viewport`, which a pan or zoom never
  * writes (docs/protocol.md, Graph shape). */
 export interface TabViewport {
@@ -1093,7 +1093,7 @@ export interface FlowFileResponse {
   // Scoped to the capability digest rather than the whole file, so a Flow's
   // grants survive edits that don't change what a run does.
   grantedCapabilities: string[];
-  // Whether the agent API may run this Flow with nobody at the canvas.
+  // Whether the agent API may run this Flow with nobody at the graph.
   runsUnattended: boolean;
   // The last day that leave was given, `YYYY-MM-DD`, passed or not. Absent
   // for a leave given until revoked, and for none.
@@ -3150,9 +3150,9 @@ export type GenerateVideoRouteResponse = GenerateVideoResponse | GenerationStart
 export type GenerateImageRouteResponse = GenerateImageResponse | GenerationStarted;
 
 /** How a Flow run was started, as the generation log names it: from the
- * canvas, App mode, a node's Generate, a toolkit button, `pragma run`, or an
+ * graph, App mode, a node's Generate, a toolkit button, `pragma run`, or an
  * agent through the agent API. */
-export type RunStart = "canvas" | "app" | "generate" | "toolkit" | "cli" | "agent";
+export type RunStart = "graph" | "app" | "generate" | "toolkit" | "cli" | "agent";
 
 /** POST /api/generations/runs: a window's run of a Flow, as it starts and as
  * it ends, for the space's generation log. `node` is the node a Generate ran

@@ -44,7 +44,7 @@ const PORT_TYPES: readonly FlowPortType[] = ["text", "image", "boolean", "object
 // one, which is not a failure.
 //
 // A pin is named by its id, as a built-in's is: a manifest's `label` is
-// ignored, so a pin never has one name on the canvas and another on the wire.
+// ignored, so a pin never has one name in the graph and another on the wire.
 function readPortList(value: unknown, direction: "inputs" | "outputs"): FlowPort[] {
   if (!Array.isArray(value)) return [];
   const ports: FlowPort[] = [];

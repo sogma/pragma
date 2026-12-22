@@ -25,9 +25,9 @@ export interface FlowElements {
   hudStats: HTMLSpanElement;
   hudPosition: HTMLSpanElement;
   appModePane: HTMLDivElement;
-  // The bottom-right viewport controls, whose box is the canvas toolbar.
+  // The bottom-right viewport controls, whose box is the viewport toolbar.
   zoom: ZoomControls;
-  canvasToolbar: HTMLDivElement;
+  viewportToolbar: HTMLDivElement;
   // The pane element the view's dialogs anchor to (the confirmation to
   // remove a node, the capability prompt, the permissions panel).
   host: HTMLElement;
@@ -42,7 +42,7 @@ function div(className: string): HTMLDivElement {
 export function createFlowElements(): FlowElements {
   const root = div("editor-flow");
 
-  // The canvas: edges drawn in an SVG under the nodes' viewport, both
+  // The graph: edges drawn in an SVG under the nodes' viewport, both
   // panned and zoomed as one.
   const pane = div("flow-pane dot-grid");
   const edges = document.createElementNS(SVG_NS, "svg");
@@ -65,8 +65,8 @@ export function createFlowElements(): FlowElements {
   connectionPath.setAttribute("class", "flow-connection-path");
   connectionLayer.append(connectionPath);
   pane.append(edges, viewport, connectionLayer);
-  // Focusable, so a click on the canvas or a card takes the keyboard there:
-  // the canvas's keys (flowKeys.ts) act only while it has focus.
+  // Focusable, so a click on the graph or a card takes the keyboard there:
+  // the graph's keys (flowKeys.ts) act only while it has focus.
   pane.tabIndex = -1;
 
   // The graph's alternate view (docs/protocol.md, App mode): a plain form
@@ -74,14 +74,14 @@ export function createFlowElements(): FlowElements {
   const appModePane = div("flow-app-pane");
   appModePane.hidden = true;
 
-  const hud = div("flow-hud canvas-stat");
+  const hud = div("flow-hud stat-box");
   const hudStats = document.createElement("span");
   hudStats.hidden = true;
   const hudPosition = document.createElement("span");
   hud.append(hudStats, hudPosition);
 
   const zoom = createZoomControls(ZOOM_FIELD_RANGE);
-  const canvasToolbar = zoom.element;
+  const viewportToolbar = zoom.element;
 
   // Hidden, and empty until a flow is open, unless that flow is locked or a
   // save of it is refused; the view fills in the text. Built here with the
@@ -90,7 +90,7 @@ export function createFlowElements(): FlowElements {
   lockNotice.className = "document-locked-notice flow-locked-notice inline-warning";
   lockNotice.hidden = true;
 
-  root.append(pane, appModePane, hud, canvasToolbar, lockNotice);
+  root.append(pane, appModePane, hud, viewportToolbar, lockNotice);
 
   return {
     root,
@@ -104,7 +104,7 @@ export function createFlowElements(): FlowElements {
     hudPosition,
     appModePane,
     zoom,
-    canvasToolbar,
+    viewportToolbar,
     host: root,
   };
 }

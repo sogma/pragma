@@ -38,6 +38,7 @@ import { hasPragmaScheme } from "../src/protocol/pragmaUrl.ts";
 import { scaffoldSpace } from "../src/protocol/scaffoldSpace.ts";
 import { type AgentEndpoint, createAgentEndpoint } from "../src/server/apiServer.ts";
 import { defaultAppTarget, shownTarget } from "../src/server/defaultApp.ts";
+import { moveCanvasStarts } from "../src/server/generationLog.ts";
 import { resumeJobs } from "../src/server/jobRunner.ts";
 import { createLaunchTokenAuth, LAUNCH_TOKEN_COOKIE } from "../src/server/launchTokenAuth.ts";
 import { listeningPort } from "../src/server/listeningPort.ts";
@@ -704,6 +705,7 @@ app.whenReady().then(async () => {
   await moveLibrariesOntoSpaces().catch((error: unknown) => {
     console.error("Libraries could not all be moved onto their spaces", error);
   });
+  await moveCanvasStarts();
   // Before any window opens, so each opens in its theme's background, and a
   // page that reads prefers-color-scheme gets the theme picked last.
   nativeTheme.themeSource = windowTheme(loadGlobalConfig());

@@ -1,5 +1,5 @@
-// The canvas's zoom: the toolbar's controls (zoomControls.ts) acting on it,
-// Fit View, and double-clicking the canvas or a node.
+// The graph's zoom: the toolbar's controls (zoomControls.ts) acting on it,
+// Fit View, and double-clicking the pane or a node.
 //
 // Programmatic zooms go through d3-zoom so the next drag or scroll starts
 // from the visible transform. A CSS change alone leaves d3's transform stale.
@@ -13,10 +13,10 @@ import {
   type Viewport,
   type XYPosition,
 } from "@xyflow/system";
-import { paneFlowPosition } from "./canvasDrop.ts";
+import { paneFlowPosition } from "./flowDrop.ts";
 import type { FlowElements } from "./flowElements.ts";
 
-// Shared between the canvas's own scroll/pinch clamping (xyflowAdapter.ts)
+// Shared between the graph's own scroll/pinch clamping (xyflowAdapter.ts)
 // and Fit View's framing below — one pair of limits, not two that could
 // silently drift apart.
 export const FLOW_MIN_ZOOM = 0.2;
@@ -35,19 +35,19 @@ function clampToSpan(value: number, start: number, end: number, size: number): n
   return Math.min(Math.max(value, Math.min(a, b)), Math.max(a, b));
 }
 
-export interface CanvasZoomDeps {
+export interface FlowZoomDeps {
   elements: FlowElements;
   panZoom: PanZoomInstance;
   nodeLookup: Map<string, InternalNodeBase>;
   transform(): Transform;
 }
 
-export interface CanvasZoom {
-  // Centers a node at the zoom the canvas has, unless it already shows whole.
+export interface FlowZoom {
+  // Centers a node at the zoom the graph has, unless it already shows whole.
   reveal(nodeId: string): void;
 }
 
-export function createCanvasZoom({ elements, panZoom, nodeLookup, transform }: CanvasZoomDeps): CanvasZoom {
+export function createFlowZoom({ elements, panZoom, nodeLookup, transform }: FlowZoomDeps): FlowZoom {
   elements.zoom.connect({
     // Animating each step would make the view lag behind the drag.
     zoom: (scale) => void panZoom.scaleTo(scale),
@@ -90,9 +90,9 @@ export function createCanvasZoom({ elements, panZoom, nodeLookup, transform }: C
     return { center, travel: Math.hypot(x - spot.x, y - spot.y) };
   }
   // A spot whose 100% view already shows a node whole, or is filled by one,
-  // stays put. Out in empty canvas the spot holds nothing to keep, so the
+  // stays put. Out in empty pane the spot holds nothing to keep, so the
   // view centers the node it would travel least to show: moving only that
-  // far would leave the node at the pane's edge with blank canvas beyond.
+  // far would leave the node at the pane's edge with nothing beyond.
   function doubleClickCenter(spot: XYPosition, width: number, height: number): XYPosition {
     let best = spot;
     let bestTravel = Infinity;
@@ -121,7 +121,7 @@ export function createCanvasZoom({ elements, panZoom, nodeLookup, transform }: C
     }
     centerAt100(nodeView(node, spot, width, height).center, width, height);
   }
-  // Double-clicking empty canvas is a round trip: out to everything, in on a
+  // Double-clicking empty pane is a round trip: out to everything, in on a
   // spot. At or above 100% it does a Fit View; below 100%, or when the view
   // is already fitted, it centers the clicked spot at 100%.
   //

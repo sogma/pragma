@@ -77,7 +77,7 @@
   font-weight: 600;
 }
 
-/* Wears .canvas-stat for the box. With nothing drawn there are no frames
+/* Wears .stat-box for the box. With nothing drawn there are no frames
    to count. */
 .graph-stat {
   position: absolute;

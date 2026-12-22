@@ -1030,30 +1030,30 @@ describe("createLibraryManager", () => {
   // down to it, and a file comes up with the folders above it open.
   it("offers Reveal in library on a library's files and folders, the top showing the library", async () => {
     const { commands, reveal, revealFolder, revealFile } = manager();
-    expect(commands.get("library.show")?.label).toBe("Reveal in library");
-    expect(commands.isEnabled("library.show", context, { folder: "lib:one", ownView: true })).toBe(true);
-    expect(commands.isEnabled("library.show", context, { folder: "lib:one/batch", ownView: true })).toBe(true);
-    expect(commands.isEnabled("library.show", context, { file: "lib:one/batch/a.png" })).toBe(true);
-    expect(commands.isEnabled("library.show", context, { folder: "notes", ownView: true })).toBe(false);
-    expect(commands.isEnabled("library.show", context, { file: "notes/a.md" })).toBe(false);
-    expect(commands.isEnabled("library.show", context, target())).toBe(false);
+    expect(commands.get("library.reveal")?.label).toBe("Reveal in library");
+    expect(commands.isEnabled("library.reveal", context, { folder: "lib:one", ownView: true })).toBe(true);
+    expect(commands.isEnabled("library.reveal", context, { folder: "lib:one/batch", ownView: true })).toBe(true);
+    expect(commands.isEnabled("library.reveal", context, { file: "lib:one/batch/a.png" })).toBe(true);
+    expect(commands.isEnabled("library.reveal", context, { folder: "notes", ownView: true })).toBe(false);
+    expect(commands.isEnabled("library.reveal", context, { file: "notes/a.md" })).toBe(false);
+    expect(commands.isEnabled("library.reveal", context, target())).toBe(false);
     // A gallery tile names its entry as a tree row does.
     const tile = (path: string, type: "file" | "directory") => ({
       root: { library: "one" },
       node: { name: path.slice(path.lastIndexOf("/") + 1), path, type },
       naming: {},
     });
-    expect(commands.isEnabled("library.show", context, tile("lib:one/batch/b.png", "file"))).toBe(true);
+    expect(commands.isEnabled("library.reveal", context, tile("lib:one/batch/b.png", "file"))).toBe(true);
     expect(
-      commands.isEnabled("library.show", context, { node: { name: "a.md", path: "notes/a.md", type: "file" } }),
+      commands.isEnabled("library.reveal", context, { node: { name: "a.md", path: "notes/a.md", type: "file" } }),
     ).toBe(false);
-    await commands.run("library.show", context, tile("lib:one/batch/b.png", "file"));
-    await commands.run("library.show", context, tile("lib:one/shots", "directory"));
+    await commands.run("library.reveal", context, tile("lib:one/batch/b.png", "file"));
+    await commands.run("library.reveal", context, tile("lib:one/shots", "directory"));
     expect(revealFile).toHaveBeenCalledWith("lib:one/batch/b.png");
     expect(revealFolder).toHaveBeenCalledWith("lib:one/shots");
-    await commands.run("library.show", context, { folder: "lib:one", ownView: true });
-    await commands.run("library.show", context, { folder: "lib:one/batch", ownView: true });
-    await commands.run("library.show", context, { file: "lib:one/batch/a.png" });
+    await commands.run("library.reveal", context, { folder: "lib:one", ownView: true });
+    await commands.run("library.reveal", context, { folder: "lib:one/batch", ownView: true });
+    await commands.run("library.reveal", context, { file: "lib:one/batch/a.png" });
     expect(reveal).toHaveBeenCalledWith("one");
     expect(revealFolder).toHaveBeenCalledWith("lib:one/batch");
     expect(revealFile).toHaveBeenCalledWith("lib:one/batch/a.png");

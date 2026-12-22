@@ -90,7 +90,7 @@
 @import "./styles/syntax.css" layer(primitives);
 @import "./styles/indent-guides.css" layer(primitives);
 @import "./styles/chart.css" layer(primitives);
-@import "./styles/flow/canvas.css" layer(components);
+@import "./styles/flow/pane.css" layer(components);
 @import "./styles/flow/nodes.css" layer(components);
 @import "./styles/flow/node-icons.css" layer(components);
 @import "./styles/flow/ports.css" layer(components);
@@ -177,7 +177,7 @@
 @import "./styles/color-picker.css" layer(primitives);
 @import "./styles/color-wheel.css" layer(primitives);
 @import "./styles/date-picker.css" layer(primitives);
-@import "./styles/canvas-stat.css" layer(primitives);
+@import "./styles/stat-box.css" layer(primitives);
 @import "./styles/corner-grip.css" layer(primitives);
 @import "./styles/dot-grid.css" layer(primitives);
 @import "./styles/frost-header.css" layer(primitives);

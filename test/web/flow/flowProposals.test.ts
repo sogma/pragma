@@ -19,7 +19,7 @@ function edit(base: FlowGraph, theirs: FlowGraph): ProposedFileEdit {
   return { path: PATH, before: text(base), newContent: text(theirs), revision: "r1" };
 }
 
-// The canvas as the proposals see it: the live graph, taking what a change
+// The graph as the proposals see it: the live graph, taking what a change
 // gives as the adapter does, a card for each node, and the graph a review
 // shows in its place, held from edits until the review ends.
 function setup(live: FlowGraph, { locked = false, shown = PATH } = {}) {
@@ -83,7 +83,7 @@ describe("flowProposals", () => {
   const base: FlowGraph = { nodes: [node("a", { text_1: "" }), node("b")], edges: [] };
   const theirs: FlowGraph = { nodes: [node("a", { text_1: "hi" }), node("b"), node("c")], edges: [] };
 
-  it("lands the change on the canvas, flashes its nodes and tells the status bar", () => {
+  it("lands the change on the graph, flashes its nodes and tells the status bar", () => {
     const { canvas, proposals, announce, flashed } = setup(base);
     const { shown, outcome } = propose(proposals, edit(base, theirs));
     expect(shown).toBe(2);
@@ -138,7 +138,7 @@ describe("flowProposals", () => {
     expect(outcome.note).toBeUndefined();
   });
 
-  it("says nothing changed when the canvas already reads as the change", () => {
+  it("says nothing changed when the graph already reads as the change", () => {
     const { proposals, announce } = setup(theirs);
     const { shown, outcome } = propose(proposals, edit(base, theirs));
     expect(shown).toBe(0);
@@ -191,7 +191,7 @@ describe("flowProposals in Suggesting", () => {
     expect(proposals.decideProposal(PATH, true)).toBe(false);
   });
 
-  it("leaves the canvas as it was when the user rejects it", () => {
+  it("leaves the graph as it was when the user rejects it", () => {
     const { bar, canvas, proposals, announce } = setup(base);
     const outcomes: ProposalOutcome[] = [];
     proposals.propose(edit(base, theirs), (outcome) => outcomes.push(outcome));

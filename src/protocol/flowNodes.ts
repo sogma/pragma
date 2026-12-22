@@ -188,7 +188,7 @@ export interface FlowNodeTypeDefinition {
   version: string;
   inputs: FlowPort[];
   outputs: FlowPort[];
-  // Ports the node's config shapes, so a run and the canvas type edges
+  // Ports the node's config shapes, so a run and the graph type edges
   // without reading a file: those a file gives, an Applet's manifest or a
   // Table's columns, from what the config keeps of it, where `inputs` and
   // `outputs` stay empty; or a type's own, retyped by a setting, where they
@@ -734,7 +734,7 @@ const chart: FlowNodeTypeDefinition = {
   configKeys: ["chartType", "x", "y"],
 };
 
-/** An Applet from the space, run in a sandboxed frame on the canvas. Its
+/** An Applet from the space, run in a sandboxed frame in the graph. Its
  * ports are its file's, so they live in its config, not here; it declares
  * no capability, since everything it gives a run is what it last reported,
  * saved in that same config (appletNode.ts). A placed node shows its
@@ -1548,7 +1548,7 @@ const numberToText: FlowNodeTypeDefinition = {
   configKeys: ["digits"],
 };
 
-/** A canvas annotation: `prompt`'s editable textbox (special-cased on
+/** A graph annotation: `prompt`'s editable textbox (special-cased on
  * `type === "comment"`, same `config.text`) with no ports. Its executor is a
  * no-op, but it must exist — a run fails any node type without one. */
 const comment: FlowNodeTypeDefinition = {
@@ -1887,7 +1887,7 @@ const replaceSelection: FlowNodeTypeDefinition = {
 };
 
 /** Shows its input where the run started: under the button when a toolkit
- * started it, on its card on the canvas. Passes it on as `text`, so a run
+ * started it, on its card in the graph. Passes it on as `text`, so a run
  * from outside the app gets it as an exposed output. An ending. */
 const showResult: FlowNodeTypeDefinition = {
   type: "showResult",

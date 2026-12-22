@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { loadGlobalConfig } from "../../src/config/loadConfig.ts";
 import {
+  moveCanvasStarts,
   recordCall,
   recordJobEnd,
   recordRun,
@@ -48,6 +49,20 @@ describe("traceOf", () => {
   it("keeps a short id and leaves out anything else", () => {
     expect(traceOf({ run: "r-1", node: "gen-1" })).toEqual({ run: "r-1", node: "gen-1" });
     expect(traceOf({ run: "../x", node: 3 })).toEqual({});
+  });
+});
+
+describe("moveCanvasStarts", () => {
+  it("renames a run's canvas start to graph, and leaves every other line", async () => {
+    const at = Date.now();
+    const kept = [
+      { id: "1", spaceId, at, kind: "run", run: "r1", event: "start", started: "canvas" },
+      { id: "2", spaceId, at, kind: "run", run: "r2", event: "start", started: "app" },
+      { id: "3", spaceId, at, kind: "call", run: "r1", prompt: "canvas", started: "canvas" },
+    ];
+    for (const line of kept) await generationStore().append(line);
+    await moveCanvasStarts();
+    expect(await lines()).toEqual([{ ...kept[0], started: "graph" }, kept[1], kept[2]]);
   });
 });
 

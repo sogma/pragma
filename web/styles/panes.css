@@ -185,7 +185,7 @@
   mask: var(--icon-trash) center / contain no-repeat;
 }
 
-/* Flow pane: a .flow.html graph on an interactive canvas (docs/protocol.md,
+/* Flow pane: a .flow.html graph to pan, zoom and edit (docs/protocol.md,
    Flows). position: relative is load-bearing: the pane's scoped dialogs
    centre on it, and a result's preview fills it. It holds focus while that
    preview shows, for the preview's keys, with no ring. */

@@ -1295,13 +1295,10 @@ export interface FlowNodeInstance {
   // width and auto height" (every node before this field existed, and any
   // node never dragged by its resize handle).
   size?: { width: number; height: number };
-  // Per-instance display label (right-click the title bar → Rename) —
-  // absent means "show the type's own label" (flowNodes.ts's
-  // FlowNodeTypeDefinition.label), same fallback every node had before
-  // this field existed. Was "name" pre-2026-09-03 rename; no read-side
-  // compat for the old key — alpha stage, clean-slate over migration.
+  // Per-instance display label (right-click the title bar → Rename). Absent
+  // means the type's own label (flowNodes.ts).
   label?: string;
-  // One line for the node's users: its caption on the canvas and its Tools
+  // One line for the node's users: its caption in the graph and its Tools
   // button's tooltip. Absent means none. Display only, like label, so the
   // capability digest leaves it out.
   comment?: string;
@@ -1339,7 +1336,7 @@ export interface FlowNodeInstance {
   // never needs.
   appModeOrder?: number;
   // This node's App mode tile; absent means the host's default for it. Cells,
-  // never pixels: `size` above is the canvas card's. Like appModeOrder, it
+  // never pixels: `size` above is the graph card's. Like appModeOrder, it
   // never reorders a run's inputs or results.
   appModeSize?: AppModeSize;
 }

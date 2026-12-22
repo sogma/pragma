@@ -79,14 +79,14 @@ function missingPort(
     if (!nodePorts(node, registry).inputs.some((port) => port.id === edge.targetPort)) {
       return {
         reason: "missingInput",
-        message: `A wire goes into "${edge.targetPort}", a port this node doesn't have. Disconnect it.`,
+        message: `A wire goes into "${edge.targetPort}", a pin this node doesn't have. Disconnect it.`,
       };
     }
     const source = nodesById.get(edge.source);
     if (source && !nodePorts(source, registry).outputs.some((port) => port.id === edge.sourcePort)) {
       return {
         reason: "missingOutput",
-        message: `A wire comes from "${edge.sourcePort}", a port node "${edge.source}" doesn't have. Disconnect it.`,
+        message: `A wire comes from "${edge.sourcePort}", a pin node "${edge.source}" doesn't have. Disconnect it.`,
       };
     }
   }

@@ -1,4 +1,4 @@
-// Where the canvas is panned to and how far it is zoomed: drawn onto the
+// Where the graph is panned to and how far it is zoomed: drawn onto the
 // nodes' layer, the edges and the readouts, and reported once a gesture
 // leaves it somewhere new. Never saved here: the file keeps only the Flow's
 // default view, which a user sets on purpose (docs/protocol.md, Graph shape).
@@ -6,24 +6,24 @@ import type { PanZoomInstance, Transform, Viewport } from "@xyflow/system";
 import { roundedViewport } from "../../src/protocol/flowHtml.ts";
 import { moveDotGrid } from "../lib/dotGrid.ts";
 import { createPanZoom } from "../lib/panZoom.ts";
-import { FLOW_MAX_ZOOM, FLOW_MIN_ZOOM } from "./canvasZoom.ts";
 import type { FlowElements } from "./flowElements.ts";
+import { FLOW_MAX_ZOOM, FLOW_MIN_ZOOM } from "./flowZoom.ts";
 
 // Where a Flow with no viewport of its own opens.
 const ORIGIN: Viewport = { x: 0, y: 0, zoom: 1 };
 
-export interface CanvasView {
+export interface FlowViewport {
   readonly panZoom: PanZoomInstance;
-  // [x, y, zoom], as the canvas draws it.
+  // [x, y, zoom], as the graph is drawn.
   transform(): Transform;
   current(): Viewport;
-  // Puts the canvas at `viewport`, or the origin at 100%, as a render does:
+  // Puts the graph at `viewport`, or the origin at 100%, as a render does:
   // nothing is reported for it.
   show(viewport: Viewport | undefined): void;
   differsFrom(viewport: Viewport | undefined): boolean;
 }
 
-export function createCanvasView(elements: FlowElements, onMove: (viewport: Viewport) => void): CanvasView {
+export function createFlowViewport(elements: FlowElements, onMove: (viewport: Viewport) => void): FlowViewport {
   let transform: Transform = [0, 0, 1];
   // The viewport last reported or shown. d3-zoom also ends a gesture on a
   // plain click and on a show's own sync, and those must report nothing.

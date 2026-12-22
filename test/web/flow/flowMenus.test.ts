@@ -47,7 +47,7 @@ function setup(overrides: Partial<FlowMenuDeps> = {}) {
 }
 
 describe("flowMenus: the pane's own right-click", () => {
-  it("opens Add Node where empty canvas is clicked, and leaves a card's parts and text fields alone", () => {
+  it("opens Add Node where empty pane is clicked, and leaves a card's parts and text fields alone", () => {
     const { deps, opened } = setup();
     const card = document.createElement("div");
     card.className = "flow-node";

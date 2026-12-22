@@ -1,6 +1,6 @@
-// An assistant change drawn on the canvas, for the user to take or leave
+// An assistant change drawn on the graph, for the user to take or leave
 // whole: Changes marks what it adds, removes and changes over the live graph,
-// Result shows the graph Accept leaves. The canvas takes no edit while the
+// Result shows the graph Accept leaves. The graph takes no edit while the
 // change waits, so what is drawn is what Accept lands.
 
 import { nodeLabel } from "../../src/protocol/flowInputs.ts";
@@ -283,7 +283,7 @@ export function createFlowReview(deps: FlowReviewDeps): FlowReview {
       else keptOnCard = true;
     }
     // Above the card, out of its layout: a line inside it would move its pins
-    // from where the canvas measured them.
+    // from where the view measured them.
     const tags = el("div", "flow-review-tags");
     for (const tag of marks.tags) {
       card.classList.add(`flow-review-${tag}`);
@@ -304,7 +304,7 @@ export function createFlowReview(deps: FlowReviewDeps): FlowReview {
     for (const path of elements.edgeGroup.querySelectorAll<SVGElement>(".edge-path")) markWire(path);
   }
 
-  // The canvas builds a card again on its own, and draws every wire again
+  // The view builds a card again on its own, and draws every wire again
   // on any change of layout: each comes back unmarked.
   const redrawn = new MutationObserver(markAll);
 

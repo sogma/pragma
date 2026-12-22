@@ -133,30 +133,30 @@ describe("showing the open file in the file manager", () => {
 
   it("shows the focused tab's file, named for the system's file manager", async () => {
     const { commands, bridge } = registered("darwin");
-    expect(commands.get("file.showInFolder")?.label).toBe("Reveal in Finder");
-    await commands.run("file.showInFolder", on({ kind: "image", path: "pictures/cat.png" }));
+    expect(commands.get("file.revealInFolder")?.label).toBe("Reveal in Finder");
+    await commands.run("file.revealInFolder", on({ kind: "image", path: "pictures/cat.png" }));
     expect(bridge.showInFolder).toHaveBeenCalledWith("pictures/cat.png");
   });
 
   it("shows the file or folder a menu names, whatever the focused tab", async () => {
     const { commands, bridge } = registered("linux");
     const blank = on({ kind: "empty" });
-    expect(commands.isEnabled("file.showInFolder", blank, { file: "notes/a.md" })).toBe(true);
-    await commands.run("file.showInFolder", blank, { folder: "notes" });
+    expect(commands.isEnabled("file.revealInFolder", blank, { file: "notes/a.md" })).toBe(true);
+    await commands.run("file.revealInFolder", blank, { folder: "notes" });
     expect(bridge.showInFolder).toHaveBeenCalledWith("notes");
-    expect(commands.isEnabled("file.showInFolder", blank, { file: "lib:photos/cat.png" })).toBe(false);
+    expect(commands.isEnabled("file.revealInFolder", blank, { file: "lib:photos/cat.png" })).toBe(false);
   });
 
   it("doesn't apply to a library's file or a tab without one", () => {
     const { commands } = registered("linux");
-    expect(commands.get("file.showInFolder")?.label).toBe("Open containing folder");
-    expect(commands.isEnabled("file.showInFolder", on({ kind: "image", path: "lib:photos/cat.png" }))).toBe(false);
-    expect(commands.isEnabled("file.showInFolder", on({ kind: "empty" }))).toBe(false);
+    expect(commands.get("file.revealInFolder")?.label).toBe("Open containing folder");
+    expect(commands.isEnabled("file.revealInFolder", on({ kind: "image", path: "lib:photos/cat.png" }))).toBe(false);
+    expect(commands.isEnabled("file.revealInFolder", on({ kind: "empty" }))).toBe(false);
   });
 
   it("isn't offered in the browser", () => {
     const commands = createCommands();
     registerShowInFolder(undefined, { commands, menus: createMenus(commands) });
-    expect(commands.get("file.showInFolder")).toBeUndefined();
+    expect(commands.get("file.revealInFolder")).toBeUndefined();
   });
 });

@@ -2,7 +2,7 @@
 // clicked action and what it depends on, bound to the document the button
 // was clicked in. The graph is read fresh at the click, as every Flow run
 // reads it, and its grants are asked for as it starts through the toolkit
-// runner's broker, as the canvas asks through its own.
+// runner's broker, as the graph asks through its own.
 import type { FileResponse } from "../../src/protocol/api.ts";
 import { analyzeFlow, type PreparedRun, prepareRun } from "../../src/protocol/flowCompile.ts";
 import {

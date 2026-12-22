@@ -1,4 +1,4 @@
-// The Flow pane: a `.flow.html` graph on the xyflow canvas, with App mode
+// The Flow pane: a `.flow.html` graph drawn through xyflow, with App mode
 // as its alternate view. Adapts createFlowView to the EditorPane contract;
 // the pane builds its own DOM (flow/flowElements.ts), so any number can
 // exist.
@@ -20,11 +20,11 @@ import {
   type SelectedSection,
   servedPreviewSources,
 } from "../../filePreview.ts";
-import type { CanvasRunHost } from "../../flow/canvasRun.ts";
 import { createFlowElements } from "../../flow/flowElements.ts";
 import { createFlowJobs } from "../../flow/flowJobs.ts";
 import { createFlowProblemReport } from "../../flow/flowProblemReport.ts";
 import { createFlowProposals, type FlowProposals } from "../../flow/flowProposals.ts";
+import type { FlowRunHost } from "../../flow/flowRun.ts";
 import { createSelectedNodeSection } from "../../flow/selectedNodeSection.ts";
 import { createTryOn } from "../../flow/tryOn.ts";
 import { createFlowView, type FlowView, type FlowViewDeps } from "../../flow/xyflowAdapter.ts";
@@ -55,10 +55,10 @@ export interface FlowPaneDeps
       | "onSelectedNodeChange"
       | "showNodeInfo"
     >,
-    CanvasRunHost {
+    FlowRunHost {
   // How many runs and jobs of the shown Flow are going, for the toolbar.
   onRunCount: (count: number) => void;
-  // The pane wrote where the canvas was left onto its tab, once a pan or
+  // The pane wrote where the graph was left onto its tab, once a pan or
   // zoom ended.
   onPlaceChange: () => void;
   // The view shown changed: a pan, a zoom or an App mode switch.
@@ -93,7 +93,7 @@ export interface FlowPaneDeps
 export interface FlowPane extends EditorPane {
   readonly kind: "flow";
   readonly flowView: FlowView;
-  // An assistant change to the Flow shown, reaching its canvas.
+  // An assistant change to the Flow shown, reaching its graph.
   propose: FlowProposals["propose"];
   decideProposal: FlowProposals["decideProposal"];
   showProposalLine: FlowProposals["showLine"];
@@ -163,10 +163,10 @@ export function flowPane({ tabs, saveQueue, ...deps }: FlowPaneWiring): EditorPa
 type ResultPreviewDeps = Omit<FilePreviewDeps, "host" | "refocus" | "count" | "fileAt" | "openInPlace" | "shown">;
 
 // A Generate node's result, or a file the Tools tab's jobs saved, over the
-// whole pane, canvas or App mode, with the gallery's preview: the arrows
+// whole pane, graph or App mode, with the gallery's preview: the arrows
 // step through the files it was shown with, and a double-click or Enter
 // opens nothing. While it shows, the pane's box holds focus for its keys,
-// off the canvas, whose own keys would act on the node behind it.
+// off the graph, whose own keys would act on the node behind it.
 function createResultPreview(host: HTMLElement, deps: ResultPreviewDeps) {
   let files: readonly PreviewFile[] = [];
   // Where focus was as the preview opened, given back as it closes.
@@ -293,7 +293,7 @@ export function createFlowPane(deps: FlowPaneDeps): FlowPane {
   // The Flow shown. A generation names the Flow it came from instead: the
   // pane may show another by the time it settles.
   let shown: string | undefined;
-  // Its tab, which keeps where the canvas was left: the pane reads the file
+  // Its tab, which keeps where the graph was left: the pane reads the file
   // again on every switch back, outside edit and rename, and the file's
   // viewport is only where it was at the last save.
   let shownTab: Extract<Tab, { kind: "flow" }> | undefined;
@@ -371,7 +371,7 @@ export function createFlowPane(deps: FlowPaneDeps): FlowPane {
 
   function reviewing(pending: boolean) {
     elements.pane.inert = pending;
-    elements.canvasToolbar.hidden = pending;
+    elements.viewportToolbar.hidden = pending;
     elements.hud.hidden = pending;
     toolbar.hidden = pending;
   }
@@ -474,7 +474,7 @@ export function createFlowPane(deps: FlowPaneDeps): FlowPane {
       },
     },
     title: () => flowView.getFileName(),
-    // The canvas has no scroll of its own (it pans and zooms), so the title
+    // The graph has no scroll of its own (it pans and zooms), so the title
     // is a fixed banner over it. App mode is a plain scrolling form, so
     // there the title scrolls away with the cards like every other pane's.
     titleHost: () => (flowView.isAppModeActive() ? elements.appModePane : elements.root),

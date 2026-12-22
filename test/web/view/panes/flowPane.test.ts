@@ -27,7 +27,7 @@ type PaneHooks = Pick<
   | "showNodeInfo"
 >;
 
-// The canvas is xyflow's, and not what this pane adds; a stand-in keeps the
+// The graph is xyflow's, and not what this pane adds; a stand-in keeps the
 // test to the pane's own contract, and to the hooks the pane hands it.
 const canvas = vi.hoisted(() => ({
   deps: undefined as undefined | PaneHooks,
@@ -108,7 +108,7 @@ function descriptionField(pane: { properties?: HTMLElement }): HTMLTextAreaEleme
 }
 
 describe("flowPane", () => {
-  it.each(["Keep", "Discard"])("takes a pending graph off the canvas until %s", async (decision) => {
+  it.each(["Keep", "Discard"])("takes a pending graph off the graph until %s", async (decision) => {
     const queue = createSaveQueue({ putFile: vi.fn() });
     const revision = decision === "Keep" ? "rev-2" : "rev-1";
     const pending = {
@@ -229,7 +229,7 @@ describe("flowPane", () => {
     expect(notices.add).toHaveBeenCalledTimes(1);
   });
 
-  it("previews a result's file over the pane, holding its keys off the canvas and pointing the assistant and the Info tab at it until it closes", async () => {
+  it("previews a result's file over the pane, holding its keys off the graph and pointing the assistant and the Info tab at it until it closes", async () => {
     const openPath = vi.fn();
     const contextMenu = { open: vi.fn(), close: vi.fn(), isOpen: () => false };
     const pane = setup(vi.fn(), { openPath, contextMenu });
@@ -383,7 +383,7 @@ describe("flowPane", () => {
     expect(descriptionField(pane)?.value).toBe("Updates settings");
   });
 
-  it("saves an edited description through the canvas, keeping the other keys", async () => {
+  it("saves an edited description through the graph, keeping the other keys", async () => {
     const pane = setup();
     const tags = { key: "tags", values: ["settings"] };
     await pane.setInput(tab, current, file({ metadata: [DESCRIPTION, tags] }));
@@ -397,7 +397,7 @@ describe("flowPane", () => {
     ]);
   });
 
-  it("shows any other key as a property, saved through the canvas, and only shows a locked flow's", async () => {
+  it("shows any other key as a property, saved through the graph, and only shows a locked flow's", async () => {
     const pane = setup();
     await pane.setInput(tab, current, file({ metadata: [DESCRIPTION, { key: "status", values: ["draft"] }] }));
     const field = pane.properties?.querySelector<HTMLTextAreaElement>('[data-key="status"] textarea');
@@ -474,7 +474,7 @@ describe("flowPane", () => {
     expect(reportProblems).toHaveBeenLastCalledWith("flows/update.flow.html", []);
   });
 
-  it("offers Try on in the toolbar only while the canvas shows a Button, naming the document beside", async () => {
+  it("offers Try on in the toolbar only while the graph shows a Button, naming the document beside", async () => {
     let beside: { path: string } | undefined;
     const listeners = new Set<() => void>();
     const pane = setup(vi.fn(), {
@@ -536,7 +536,7 @@ describe("flowPane", () => {
     expect(reportProblems).toHaveBeenLastCalledWith("flows/update.flow.html", []);
   });
 
-  it("keeps where the canvas was left on the shown tab, and shows each tab's over its file's", async () => {
+  it("keeps where the graph was left on the shown tab, and shows each tab's over its file's", async () => {
     const onPlaceChange = vi.fn();
     const onViewChange = vi.fn();
     const pane = setup(vi.fn(), { onPlaceChange, onViewChange });
@@ -601,7 +601,7 @@ describe("flowPane", () => {
     });
   });
 
-  it("sets the default view the canvas offers, then lets this install's App mode go", async () => {
+  it("sets the default view the graph offers, then lets this install's App mode go", async () => {
     const saveAppMode = vi.fn(async () => undefined);
     const pane = setup(vi.fn(), { saveAppMode });
     await pane.setInput(tab, current, file());

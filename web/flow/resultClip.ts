@@ -43,7 +43,7 @@ export function createResultClip(
   let bars: ThumbnailHud | undefined;
   // Measured as the pointer enters, whose hover shows the bars.
   frame.addEventListener("pointerenter", () => bars?.measure());
-  // A press on the controls plays the clip; on the canvas it would drag the node.
+  // A press on the controls plays the clip; in the graph it would drag the node.
   frame.classList.add("nodrag");
   frame.hidden = true;
   let player: VideoPlayer | undefined;

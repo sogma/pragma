@@ -14,7 +14,7 @@ import { wireChoicePicker } from "../lib/picker.ts";
 import type { ContextMenuService } from "../services/menus.ts";
 import { BUTTON_ICONS } from "./buttonIcons.ts";
 
-// Shared plumbing for the canvas and App mode: the select-bearing controls,
+// Shared plumbing for the graph and App mode: the select-bearing controls,
 // a select widget's picker, and the card's color. The plumbing behind every
 // select-bearing control (a picker's dropdown, toggleText's affix picker):
 // one `.nodrag` <select> with its change listener wired once.

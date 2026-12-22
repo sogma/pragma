@@ -11,7 +11,7 @@ import {
 } from "./types.ts";
 
 /** The config of a node whose pins are a Table's columns. `columns` are the
- * Table's as the editor last read them, kept so a run and the canvas type
+ * Table's as the editor last read them, kept so a run and the graph type
  * edges without reading it. `values` are what the card's own controls hold,
  * by column id: apart from the node's own keys, since a column's id is
  * whatever the Table says. */

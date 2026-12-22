@@ -11,9 +11,9 @@ import { entryIconAt } from "../core/spaceTree.ts";
 import { createEntryIcon } from "../lib/dom.ts";
 import { showExtensions } from "../services/settings.ts";
 import { openTreePicker } from "../services/treePicker.ts";
-import type { CanvasRunHost } from "./canvasRun.ts";
+import type { FlowRunHost } from "./flowRun.ts";
 
-export interface TryOnDeps extends Pick<CanvasRunHost, "besideDocument" | "onBesideChange"> {
+export interface TryOnDeps extends Pick<FlowRunHost, "besideDocument" | "onBesideChange"> {
   // Opens a file in the group beside the Flow's, focus staying here.
   openToSide(path: string): Promise<void>;
   // Why a pick couldn't be opened.

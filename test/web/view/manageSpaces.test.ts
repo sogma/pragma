@@ -173,7 +173,7 @@ describe("manageSpaces row actions", () => {
       "fetch",
       vi.fn(async () => new Response("Not a known space", { status: 400 })),
     );
-    await commands.run("space.resetGrants", context, target);
+    await commands.run("space.resetPermissions", context, target);
     expect(content.querySelector(".manage-spaces-error")?.textContent).toBe("Not a known space");
     vi.unstubAllGlobals();
   });
@@ -184,7 +184,7 @@ describe("manageSpaces row actions", () => {
       "fetch",
       vi.fn(async () => new Response("Not a known space", { status: 400 })),
     );
-    await commands.run("space.resetGrants", context, target);
+    await commands.run("space.resetPermissions", context, target);
     const row = content.querySelector<HTMLElement>(".manage-spaces-error");
     expect(row?.hidden).toBe(false);
     await commands.run("space.trust", context, { ...target, trusted: false } as ListItemTarget);

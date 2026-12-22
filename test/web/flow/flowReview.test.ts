@@ -87,7 +87,7 @@ function setup(live: FlowGraph = base) {
     [...elements.viewport.querySelectorAll<HTMLElement>(":scope > .flow-node")]
       .map((each) => each.dataset.nodeId)
       .sort();
-  // A press on a card selects it, and the canvas takes the keyboard: the
+  // A press on a card selects it, and the graph takes the keyboard: the
   // right button, since a left press starts a drag, which jsdom can't.
   const select = (id: string) => {
     for (const type of ["pointerdown", "mousedown"])
@@ -132,7 +132,7 @@ describe("flowReview", () => {
     expect(wires()).toEqual([["e1", ["flow-review-removed"]]]);
     expect(bar().hidden).toBe(false);
     expect(card("joinText-1")?.classList.contains("flow-review-current")).toBe(true);
-    // The fields take no edit, and neither do the canvas's keys and menus.
+    // The fields take no edit, and neither do the graph's keys and menus.
     const marks = ":scope > :not(.flow-review-tags, .flow-review-hover)";
     const fields = card("joinText-1")?.querySelectorAll<HTMLElement>(marks) ?? [];
     expect([...fields].every((child) => child.inert)).toBe(true);
@@ -185,7 +185,7 @@ describe("flowReview", () => {
 
   // The drawing isn't the Flow: what the user may still change beside the
   // canvas is saved with the graph Accept or Reject comes back to.
-  it("names who made a change from outside the canvas on its save, and only on its own", () => {
+  it("names who made a change from outside the graph on its save, and only on its own", () => {
     const { scheduleSave, view } = setup();
     const assistant = { source: "assistant", sourceRef: "anthropic/claude-x" } as const;
     view.applyChange((live) => ({ ...live, nodes: live.nodes.slice(0, 1) }), assistant);
@@ -280,7 +280,7 @@ describe("flowReview", () => {
     expect(hovers("joinText-1")).toEqual([]);
   });
 
-  it("draws nothing for a change the canvas already reads as, nor on a locked Flow", () => {
+  it("draws nothing for a change the graph already reads as, nor on a locked Flow", () => {
     const { bar, review, select, view } = setup(theirs);
     expect(review.draw(base, theirs)?.count).toBe(0);
     expect(bar().hidden).toBe(true);
@@ -294,7 +294,7 @@ describe("flowReview", () => {
     expect(bar().hidden).toBe(true);
   });
 
-  it("marks a card the canvas builds again while the change shows", async () => {
+  it("marks a card the graph builds again while the change shows", async () => {
     const { card, elements, review, tags } = setup();
     review.draw(base, theirs);
     const built = document.createElement("div");

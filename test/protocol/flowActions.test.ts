@@ -82,7 +82,7 @@ const graph: FlowGraph = {
 const ids = (part: FlowGraph) => part.nodes.map((n) => n.id).sort();
 
 describe("flowActions", () => {
-  it("makes each Button a button, top to bottom on the canvas", () => {
+  it("makes each Button a button, top to bottom on the graph", () => {
     expect(flowActions(graph)).toEqual([
       { nodeId: "tighten", label: "Tighten", nodeType: "replaceSelection" },
       { nodeId: "expand", label: "Expand", nodeType: "replaceSelection" },

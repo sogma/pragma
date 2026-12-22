@@ -2,8 +2,8 @@
 // the wires place a wire's ends off these, never off the live DOM.
 //
 // Cards placed together are measured together, after the last one is in. A
-// read between two DOM writes lays the whole canvas out again, so measuring
-// each card as it lands costs one layout of the canvas per card.
+// read between two DOM writes lays the whole graph out again, so measuring
+// each card as it lands costs one layout of the graph per card.
 import type { HandleBounds, InternalNodeBase, HandleType as XYHandleType } from "@xyflow/system";
 import { measureCard } from "./joinedPins.ts";
 

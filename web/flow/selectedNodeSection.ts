@@ -1,5 +1,5 @@
 // The Info tab's "Selected Node" section: facts about the node selected on
-// the canvas, never its values. Those are the Flow's content, and its card
+// the graph, never its values. Those are the Flow's content, and its card
 // already shows them.
 import { APPLET_NODE_TYPE, appletNodeConfig } from "../../src/protocol/appletNode.ts";
 import { FLOW_NODE_REGISTRY } from "../../src/protocol/flowNodes.ts";

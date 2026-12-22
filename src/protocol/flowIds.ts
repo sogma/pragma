@@ -1,4 +1,4 @@
-// The ids a Flow's nodes and wires get, wherever one is made: the canvas,
+// The ids a Flow's nodes and wires get, wherever one is made: the editor,
 // or a merge that lands another graph's nodes on it.
 import type { FlowEdgeInstance } from "./types.ts";
 
@@ -8,7 +8,7 @@ export function newNodeId(type: string, suffix: number): string {
 }
 
 // The count must start past every number a loaded id already ends in: an id
-// minted twice overwrites the first node in the canvas's maps, orphaning its
+// minted twice overwrites the first node in the editor's maps, orphaning its
 // card.
 export function nextIdSuffix(nodes: readonly { id: string }[]): number {
   let next = 1;

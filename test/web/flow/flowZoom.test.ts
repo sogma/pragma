@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import type { InternalNodeBase, PanZoomInstance, Transform } from "@xyflow/system";
 import { describe, expect, it, vi } from "vitest";
-import { createCanvasZoom } from "../../../web/flow/canvasZoom.ts";
 import { createFlowElements } from "../../../web/flow/flowElements.ts";
+import { createFlowZoom } from "../../../web/flow/flowZoom.ts";
 
 // An 800x600 pane whose top-left sits at (100, 50) on the page, so its
 // center is pane point (400, 300).
@@ -13,7 +13,7 @@ function mountZoom(transform: Transform, nodeLookup = new Map<string, InternalNo
     setViewport: vi.fn<PanZoomInstance["setViewport"]>(async () => true),
     scaleTo: vi.fn<PanZoomInstance["scaleTo"]>(async () => true),
   };
-  createCanvasZoom({
+  createFlowZoom({
     elements,
     panZoom: panZoom as unknown as PanZoomInstance,
     nodeLookup,
@@ -37,7 +37,7 @@ function doubleClick(target: Element, clientX: number, clientY: number): void {
   target.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, clientX, clientY }));
 }
 
-describe("double-clicking the canvas", () => {
+describe("double-clicking the graph", () => {
   it("brings the clicked spot to the pane's center at 100%", () => {
     // At 50%, panned by (40, 20): page (400, 300) is pane (300, 250), which
     // shows flow point ((300 - 40) / 0.5, (250 - 20) / 0.5) = (520, 460).
@@ -81,7 +81,7 @@ describe("double-clicking the canvas", () => {
     expect(panZoom.setViewport).toHaveBeenCalledWith({ x: 0, y: 0, zoom: 1 }, { duration: 200 });
   });
 
-  it("centers the nearest node for a spot out in empty canvas", () => {
+  it("centers the nearest node for a spot out in empty pane", () => {
     // At 20%, page (480, 70) is pane (380, 20), flow (1900, 100), whose 100%
     // view shows neither card. The nearer card spans (100, 200)-(500, 500),
     // so its center (300, 350) goes to the pane's center.

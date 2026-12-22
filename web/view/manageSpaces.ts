@@ -241,19 +241,19 @@ export function createSpaceManager(deps: SpaceManagerDeps): SpaceManager {
   });
 
   deps.commands.register({
-    id: "space.resetGrants",
-    label: "Reset approvals",
+    id: "space.resetPermissions",
+    label: "Reset permissions",
     when: (_, arg: ListItemTarget | undefined) => arg?.kind === "space",
     run: async (_, arg: ListItemTarget) => {
       const target = spaceTarget(arg);
       const confirmed = await deps.dialog.confirm({
-        title: "Reset approvals",
-        message: `Every capability approved for “${target.label}” is revoked. Flows in it will ask again the next time they need one.`,
+        title: "Reset permissions",
+        message: `Every permission given to Flows in “${target.label}” is revoked. They will ask again the next time they need one.`,
         confirmLabel: "Reset",
         danger: true,
       });
       if (!confirmed) return;
-      await runSpaceAction(() => postResetSpaceGrants(target.id), "Couldn't reset the approvals.");
+      await runSpaceAction(() => postResetSpaceGrants(target.id), "Couldn't reset the permissions.");
     },
   });
 
@@ -310,7 +310,7 @@ export function createSpaceManager(deps: SpaceManagerDeps): SpaceManager {
   deps.menus.register("listItem", [
     { command: "space.locate", glyph: "var(--icon-hard-drive)" },
     { command: "space.rename", glyph: "var(--icon-text-cursor)" },
-    { command: "space.resetGrants", glyph: "var(--icon-rotate-ccw)" },
+    { command: "space.resetPermissions", glyph: "var(--icon-rotate-ccw)" },
     { command: "space.trust", glyph: "var(--icon-shield-check)" },
     { command: "space.untrust", glyph: "var(--icon-shield-x)" },
     { command: "space.forget", group: "destructive", danger: true, glyph: "var(--icon-x)" },

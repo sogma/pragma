@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
-import { dragConsents, wireCanvasDrop } from "../../../web/flow/canvasDrop.ts";
+import { dragConsents, wireFlowDrop } from "../../../web/flow/flowDrop.ts";
 
 function drop(pane: HTMLElement, path: string): void {
   const event = new Event("drop", { bubbles: true, cancelable: true }) as DragEvent;
@@ -8,12 +8,12 @@ function drop(pane: HTMLElement, path: string): void {
   pane.dispatchEvent(event);
 }
 
-describe("a tree drop onto empty canvas", () => {
+describe("a tree drop onto empty pane", () => {
   // A vector image is not a raster image, and no Load node takes one.
   it("makes a Load Image node for a raster image, and nothing for a vector image", () => {
     const pane = document.createElement("div");
     const createNode = vi.fn();
-    wireCanvasDrop(pane, { transform: () => [0, 0, 1], flowPath: () => "story.flow.html", createNode });
+    wireFlowDrop(pane, { transform: () => [0, 0, 1], flowPath: () => "story.flow.html", createNode });
 
     drop(pane, "art/cover.png");
     expect(createNode).toHaveBeenCalledExactlyOnceWith("loadImage", expect.any(Number), expect.any(Number), {
@@ -29,7 +29,7 @@ describe("a tree drop onto empty canvas", () => {
   it("makes a Load Canvas node for a space's canvas, and nothing for a library's", () => {
     const pane = document.createElement("div");
     const createNode = vi.fn();
-    wireCanvasDrop(pane, { transform: () => [0, 0, 1], flowPath: () => "story.flow.html", createNode });
+    wireFlowDrop(pane, { transform: () => [0, 0, 1], flowPath: () => "story.flow.html", createNode });
 
     drop(pane, "art/poster.canvas.html");
     expect(createNode).toHaveBeenCalledExactlyOnceWith("loadCanvas", expect.any(Number), expect.any(Number), {
@@ -43,7 +43,7 @@ describe("a tree drop onto empty canvas", () => {
   it("makes a Load Video node for a clip, a library's included", () => {
     const pane = document.createElement("div");
     const createNode = vi.fn();
-    wireCanvasDrop(pane, { transform: () => [0, 0, 1], flowPath: () => "story.flow.html", createNode });
+    wireFlowDrop(pane, { transform: () => [0, 0, 1], flowPath: () => "story.flow.html", createNode });
 
     drop(pane, "shots/take.mov");
     expect(createNode).toHaveBeenCalledExactlyOnceWith("loadVideo", expect.any(Number), expect.any(Number), {
@@ -60,7 +60,7 @@ describe("a tree drop onto empty canvas", () => {
   it("makes a Load Class node for a space's Class, and nothing for a library's", () => {
     const pane = document.createElement("div");
     const createNode = vi.fn();
-    wireCanvasDrop(pane, { transform: () => [0, 0, 1], flowPath: () => "tools/story.flow.html", createNode });
+    wireFlowDrop(pane, { transform: () => [0, 0, 1], flowPath: () => "tools/story.flow.html", createNode });
 
     drop(pane, "tools/movie/world-elements.class.html");
     expect(createNode).toHaveBeenCalledExactlyOnceWith("loadClass", expect.any(Number), expect.any(Number), {

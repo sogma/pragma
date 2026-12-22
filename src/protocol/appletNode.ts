@@ -20,7 +20,7 @@ const MAX_SAVED_LENGTH = 2_000_000;
 
 /** An Applet node's config, all of it written by the host. `appletHash` and
  * `ports` are what the editor last read from the file, kept so a run and the
- * canvas type edges without reading it; `state` is what the Applet last
+ * graph type edges without reading it; `state` is what the Applet last
  * handed back to be restored, and `outputs` the values it last reported. */
 export interface AppletNodeConfig {
   appletPath?: string;
@@ -32,7 +32,7 @@ export interface AppletNodeConfig {
 
 /** The node without what its Applet's frame wrote into its config, `state`
  * and `outputs`: those are the Applet's own, which no Undo step and no
- * change from outside the canvas takes back or sets. */
+ * change from outside the graph takes back or sets. */
 export function withoutFrame(node: FlowNodeInstance): FlowNodeInstance {
   if (node.type !== APPLET_NODE_TYPE) return node;
   const { state, outputs, ...config } = node.config;
@@ -43,7 +43,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-// Named by id, whatever `label` the saved copy carries: the canvas draws a
+// Named by id, whatever `label` the saved copy carries: the graph draws a
 // node from this copy before it re-reads the Applet. A description that
 // isn't text is dropped, since the card shows it as one.
 function readSavedPorts(value: unknown): AppletPorts | undefined {

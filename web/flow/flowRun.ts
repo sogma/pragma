@@ -1,4 +1,4 @@
-// The canvas's Run, started from the toolbar, App mode's Run item, a node's
+// The graph's Run, started from the toolbar, App mode's Run item, a node's
 // Generate or a Button card's Run. Runs go side by side, each on a snapshot
 // of the Flow saved as it starts: it shows each node's result as that node
 // finishes, unless a newer run has reached the node, and moves on a node's
@@ -37,7 +37,7 @@ import type { FlowViewDeps } from "./xyflowAdapter.ts";
 import type { Zones, ZoneView } from "./zones.ts";
 
 /** One run going, as the Tools tab lists it. */
-export interface CanvasRunInfo {
+export interface FlowRunInfo {
   id: number;
   // Counted per Flow from 1 since the window opened.
   number: number;
@@ -52,7 +52,7 @@ export interface CanvasRunInfo {
   cancel(): void;
 }
 
-export interface CanvasRunDeps
+export interface FlowRunDeps
   extends Pick<
     FlowViewDeps,
     | "modelLists"
@@ -92,14 +92,14 @@ export interface CanvasRunDeps
   onBesideChange(listener: () => void): () => void;
 }
 
-/** What a canvas run takes from the group the Flow is open in. */
-export type CanvasRunHost = Pick<CanvasRunDeps, "openToSide" | "besideDocument" | "onBesideChange">;
+/** What a run from the graph takes from the group the Flow is open in. */
+export type FlowRunHost = Pick<FlowRunDeps, "openToSide" | "besideDocument" | "onBesideChange">;
 
 /** What a Button card's Run says with no document beside the Flow. */
 export const NOTHING_BESIDE =
   "No document selected. Open a document beside this Flow, or link this Flow from a Class to use its Buttons in a document's Tools tab.";
 
-export interface CanvasRun {
+export interface FlowRun {
   // The cards that follow an edit with no run (liveRefresh.ts), on the
   // results these runs left.
   refresh: LiveRefresh;
@@ -151,7 +151,7 @@ function downstreamOf(graph: FlowGraph, from: string): string[] {
   return [...reached];
 }
 
-export function createCanvasRun(deps: CanvasRunDeps): CanvasRun {
+export function createFlowRun(deps: FlowRunDeps): FlowRun {
   // Each Flow's runs, for the nodes a Generate or a refresh holds. Not reset
   // when the graph clears: every tab switch renders the Flow afresh, and
   // Generate after a glance at another tab still needs them.
@@ -390,7 +390,7 @@ export function createCanvasRun(deps: CanvasRunDeps): CanvasRun {
           ? "generate"
           : deps.appMode.isActive()
             ? "app"
-            : "canvas";
+            : "graph";
       void logRun({
         path: flow.file.path,
         run: logged,
@@ -429,7 +429,7 @@ export function createCanvasRun(deps: CanvasRunDeps): CanvasRun {
         document: bound?.port,
         openToSide: beside?.openToSide ?? deps.openToSide,
         // On the zone's label, where its first item's results already show;
-        // App mode keeps the canvas out of sight, so it asks above its results.
+        // App mode keeps the graph out of sight, so it asks above its results.
         // A run a newer one took the zone from stops as Stop would: the label
         // and App mode's results show the newer run, so it could ask nowhere.
         confirmRest: (ask) =>

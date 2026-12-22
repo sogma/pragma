@@ -56,8 +56,8 @@ function decide(base: unknown, theirs: unknown, live: unknown): Decision {
   return same(live, base) ? "take" : "kept";
 }
 
-// Where the canvas looks and which mode it opens in are the user's: a
-// change never moves the canvas or leaves App mode.
+// Where the graph is panned to and which mode it opens in are the user's: a
+// change never moves the view or leaves App mode.
 const VIEW_FIELDS = new Set(["nodes", "edges", "viewport", "appModeActive"]);
 const FRAME_KEYS = new Set(["state", "outputs"]);
 

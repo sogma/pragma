@@ -150,7 +150,7 @@ describe("flowView", () => {
   });
 
   // A read between two writes lays the whole canvas out again: measured as
-  // each lands, opening a Flow would cost a layout of the canvas per card.
+  // each lands, opening a Flow would cost a layout of the graph per card.
   it("measures each card of a Flow it opens once, after every card is placed", () => {
     const { elements, view } = setup();
     const nodes = ["prompt", "generateImage", "comment"].map((type, index) =>
@@ -263,7 +263,7 @@ function runnableView() {
   return { view, generate, elements, openToSide };
 }
 
-// Your view, the canvas's place and the App mode switch, is only reported:
+// Your view, the graph's place and the App mode switch, is only reported:
 // the file keeps the Flow's default view, which a user sets on purpose
 // (docs/protocol.md, Graph shape).
 describe("flowView default view", () => {
@@ -285,7 +285,7 @@ describe("flowView default view", () => {
       problems: { onGraphChange: vi.fn(), fileMissing: vi.fn() },
     } as unknown as Parameters<typeof createFlowView>[1]);
     const zoomTo = async (percent: number) => {
-      const input = elements.canvasToolbar.querySelector('input[aria-label="Zoom"]') as HTMLInputElement;
+      const input = elements.viewportToolbar.querySelector('input[aria-label="Zoom"]') as HTMLInputElement;
       input.value = String(percent);
       input.dispatchEvent(new Event("input"));
       input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
@@ -299,8 +299,8 @@ describe("flowView default view", () => {
   it("zooms the graph live from 25% to 200% as the toolbar icon is dragged", async () => {
     const { elements, onViewportChange, scheduleSave, view } = viewportView();
     view.render(file());
-    document.body.append(elements.canvasToolbar);
-    const mark = elements.canvasToolbar.querySelector(".field-mark") as HTMLElement;
+    document.body.append(elements.viewportToolbar);
+    const mark = elements.viewportToolbar.querySelector(".field-mark") as HTMLElement;
     const pointer = (type: string, clientX: number) =>
       mark.dispatchEvent(new PointerEvent(type, { pointerId: 1, bubbles: true, button: 0, clientX }));
     pointer("pointerdown", 200);
@@ -312,7 +312,7 @@ describe("flowView default view", () => {
     await tick();
     expect(onViewportChange).toHaveBeenLastCalledWith({ x: 0, y: 0, zoom: 2 });
     expect(scheduleSave).not.toHaveBeenCalled();
-    elements.canvasToolbar.remove();
+    elements.viewportToolbar.remove();
   });
 
   it("reports a zoom and an App mode switch without saving, and an edit keeps the file's view", async () => {
@@ -359,7 +359,7 @@ describe("flowView default view", () => {
     ]);
     expect(view.defaultViewDiffers()).toBe(false);
 
-    // Back on the canvas, the flag goes rather than reading false.
+    // Back on the graph, the flag goes rather than reading false.
     view.toggleAppMode();
     await view.setDefaultView();
     expect(saveNow.mock.calls.at(-1)?.[1]).not.toContain("appModeActive");
@@ -415,7 +415,7 @@ describe("flowView live cards", () => {
 });
 
 describe("flowView Open to the Side", () => {
-  it("opens the file a canvas run names beside the Flow's group", async () => {
+  it("opens the file a graph's run names beside the Flow's group", async () => {
     const { view, openToSide } = runnableView();
     const open: FlowNodeInstance = {
       id: "openToSide-1",
@@ -592,7 +592,7 @@ const commentNode = (id: string): FlowNodeInstance => ({
 // Whatever took a node out of the graph, a save without it deletes it from
 // the file. Only Remove and Undo may.
 describe("flowView saves", () => {
-  it("refuses a save missing a node Remove didn't take out, and says so on the canvas", () => {
+  it("refuses a save missing a node Remove didn't take out, and says so on the graph", () => {
     const { elements, liveGraph, scheduleSave, view } = guardedView([
       commentNode("comment-1"),
       commentNode("comment-2"),
@@ -624,7 +624,7 @@ describe("flowView saves", () => {
   });
 });
 
-// A Flow on the page, with the canvas's keys bound as the app binds them.
+// A Flow on the page, with the graph's keys bound as the app binds them.
 function keyedView(nodes: FlowNodeInstance[], edges: FlowEdgeInstance[] = []) {
   const elements = createFlowElements();
   document.body.append(elements.root);
@@ -661,7 +661,7 @@ function keyedView(nodes: FlowNodeInstance[], edges: FlowEdgeInstance[] = []) {
   view.render(flowFile("flows/keys.flow.html", nodes, edges));
 
   const card = (id: string) => elements.pane.querySelector<HTMLElement>(`.flow-node[data-node-id="${id}"]`);
-  // A press on a card selects it, and the canvas takes the keyboard. The
+  // A press on a card selects it, and the graph takes the keyboard. The
   // right button, since a left press starts a drag, which needs the event's
   // window and jsdom takes none.
   const click = (target: Element) => {
@@ -743,7 +743,7 @@ describe("Resolve References template pins", () => {
 });
 
 describe("flowView keys", () => {
-  it("keeps locked port values readable and blocks changes to rows on the canvas and in App mode", () => {
+  it("keeps locked port values readable and blocks changes to rows on the graph and in App mode", () => {
     const { card, contextMenu, elements, view } = keyedView([]);
     const node = { ...joinNode("join"), config: { text_4: "saved", separator: "," }, exposed: ["text_4"] };
     view.render({ ...flowFile("locked.flow.html", [node]), locked: "newer-format" });
@@ -816,7 +816,7 @@ describe("flowView keys", () => {
   });
 
   // The browser drops the focus of a control that leaves the page.
-  it("keeps the canvas's keys when the focused control goes with its card or its pin", () => {
+  it("keeps the graph's keys when the focused control goes with its card or its pin", () => {
     const { card, click, elements, press, savedIds } = keyedView([joinNode("joinText-1")]);
     const slots = () => card("joinText-1")?.querySelectorAll("[data-slot]").length;
     const use = (selector: string) => {
@@ -849,7 +849,7 @@ describe("flowView keys", () => {
     expect(document.activeElement).toBe(elements.pane);
   });
 
-  // The canvas would take the next Backspace typed as one for the node.
+  // The graph would take the next Backspace typed as one for the node.
   it("takes no focus from a text field whose card an outside change redraws", () => {
     const { card, click, elements, view } = keyedView([joinNode("joinText-1")]);
     const before = card("joinText-1") as HTMLElement;
@@ -920,9 +920,9 @@ describe("flowView keys", () => {
     expect(card("joinText-1")?.classList.contains("selected")).toBe(false);
   });
 
-  // What the assistant is told of and Info shows: the canvas's selection,
-  // which a press outside the canvas, such as in the thread, leaves alone.
-  it("reports the selected node until Escape or a press on empty canvas, and none in App mode", () => {
+  // What the assistant is told of and Info shows: the graph's selection,
+  // which a press outside the graph, such as in the thread, leaves alone.
+  it("reports the selected node until Escape or a press on empty pane, and none in App mode", () => {
     const { card, click, elements, onSelectedNodeChange, view } = keyedView([
       joinNode("joinText-1"),
       showNode("showText-2"),
@@ -1156,7 +1156,7 @@ describe('a wire dropped on a "+"', () => {
   });
 
   // The drag itself is the browser's (test/e2e/flowWires.spec.ts); this is
-  // what it asks of the canvas on the way and hands over at the end.
+  // what it asks of the graph on the way and hands over at the end.
   function dragging(nodes: FlowNodeInstance[], from: [string, string], edges: FlowEdgeInstance[] = []) {
     const pointerDown = vi.spyOn(XYHandle, "onPointerDown").mockImplementation(() => {});
     onTestFinished(() => pointerDown.mockRestore());

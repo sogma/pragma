@@ -189,7 +189,7 @@ describe("systemTarget", () => {
   });
 });
 
-// A user skill is edited in its folder, which Show in folder reaches; nothing
+// A user skill is edited in its folder, which the file manager reaches; nothing
 // hands one to the default app.
 describe("shownTarget", () => {
   it("finds a user skill's folder or file while the setting is on, and a space path as systemTarget does", async () => {

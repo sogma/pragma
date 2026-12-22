@@ -65,7 +65,7 @@ test("a wire dropped on Join Text's + adds a text there, and misses it for a nea
   await expect(card("join").locator("[data-slot]")).toHaveCount(3);
 
   // Each press on the card leaves the focus on a control the Undo redraws or
-  // the click removes, and the next key must still reach the canvas.
+  // the click removes, and the next key must still reach the graph.
   const slots = card("join").locator("[data-slot]");
   await plus.click();
   await plus.click();

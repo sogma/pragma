@@ -3,6 +3,7 @@ import type { Command } from "commander";
 import { setCredentialHost } from "../../config/credentials.ts";
 import { loadGlobalConfig } from "../../config/loadConfig.ts";
 import { isSourceCheckout } from "../../server/builtApp.ts";
+import { moveCanvasStarts } from "../../server/generationLog.ts";
 import { resumeJobs } from "../../server/jobRunner.ts";
 import type { AcpHost, ClaudeCodeHost } from "../../server/routes/shared.ts";
 import { startScheduledTasks } from "../../server/scheduledTasks.ts";
@@ -59,6 +60,7 @@ export function registerDevCommand(program: Command): void {
       const target = await openHostSpace(loadGlobalConfig(), spacePathArg, false);
       if (!target) return;
       await moveLibraries();
+      await moveCanvasStarts();
       const served = createServedSpace(target);
       let codex: AcpHost | undefined;
       let claudeCode: ClaudeCodeHost | undefined;

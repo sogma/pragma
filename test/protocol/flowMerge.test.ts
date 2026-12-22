@@ -290,7 +290,7 @@ describe("mergeFlowChange", () => {
     });
   });
 
-  it("merges the graph's own fields, but never where the canvas looks or which mode it opens in", () => {
+  it("merges the graph's own fields, but never where the graph looks or which mode it opens in", () => {
     const base = graph([], [], { viewport: { x: 0, y: 0, zoom: 1 }, runAppModeOrder: 0 });
     const theirs = graph([], [], { viewport: { x: 9, y: 9, zoom: 2 }, appModeActive: true, runAppModeOrder: 3 });
     const { graph: merged, changes } = mergeFlowChange(base, theirs, base);

@@ -1,5 +1,5 @@
 // The single clicked-on node, cleared on Escape or a click on empty pane.
-// Deliberately not @xyflow/system's selection primitives: the canvas's
+// Deliberately not @xyflow/system's selection primitives: the view's
 // XYDrag store sets selectNodesOnDrag: false and stubs unselectNodesAndEdges
 // out, and a plain id plus a CSS class avoids reverse-engineering another
 // undocumented internal.
@@ -10,7 +10,7 @@ export interface NodeSelection {
   /** Moves the selection, and its card's `selected` class, to a node, or
    * to none. */
   select(nodeId: string | null): void;
-  /** A node leaving the canvas leaves the selection; its card goes too, so
+  /** A node leaving the graph leaves the selection; its card goes too, so
    * no class is moved. */
   forget(nodeId: string): void;
 }
@@ -36,7 +36,7 @@ export function createNodeSelection(
     "mousedown",
     (event) => {
       const target = event.target as HTMLElement;
-      // Only a press inside the canvas moves the selection. A toolbar, a
+      // Only a press inside the graph moves the selection. A toolbar, a
       // popover, the sidebar, the chat or a floating menu (all mounted
       // outside the pane) leave it alone, so the assistant still hears which
       // node is selected while the user types to it.

@@ -27,20 +27,20 @@ import { injectAppletNodeRuntime } from "../services/sandboxHost.ts";
 import type { SaveSource } from "../services/saveQueue.ts";
 import { type AppMode, createAppMode } from "./appMode.ts";
 import { editorReads } from "./browserEnvironment.ts";
-import { dragConsents, type NodeConfig, wireCanvasDrop } from "./canvasDrop.ts";
-import { createCanvasKeys } from "./canvasKeys.ts";
-import { type CanvasRunHost, type CanvasRunInfo, createCanvasRun } from "./canvasRun.ts";
-import { createCanvasView } from "./canvasView.ts";
-import { createCanvasZoom } from "./canvasZoom.ts";
 import { createCardMeasures } from "./cardMeasures.ts";
+import { dragConsents, type NodeConfig, wireFlowDrop } from "./flowDrop.ts";
 import type { FlowElements } from "./flowElements.ts";
+import { createFlowFocus } from "./flowFocus.ts";
 import { createFlowHistory, planRestore, type RecordedGraph } from "./flowHistory.ts";
 import { createFlowMenus } from "./flowMenus.ts";
 import { flowTreePath } from "./flowPaths.ts";
 import { flowBrokerSubject, flowCapabilityAsks } from "./flowPermissions.ts";
+import { createFlowRun, type FlowRunHost, type FlowRunInfo } from "./flowRun.ts";
 import { createFlowSaves, type FlowSaves, type FlowSavesDeps } from "./flowSaves.ts";
+import { createFlowViewport } from "./flowViewport.ts";
+import { createFlowZoom } from "./flowZoom.ts";
 import { createModelFields, type ModelFieldsDeps } from "./modelOptions.ts";
-import { canvasNode, freshNode, placeInputCard } from "./newNodes.ts";
+import { freshNode, placeInputCard, unmeasuredNode } from "./newNodes.ts";
 import { createNodeCards, markLeftOut, type NodeCardDeps } from "./nodeCard.ts";
 import { wireNodeClipboard } from "./nodeClipboard.ts";
 import { createNodeSelection } from "./nodeSelection.ts";
@@ -48,7 +48,7 @@ import { createWireDrop } from "./wireDrop.ts";
 import { createWires } from "./wires.ts";
 import { createZones, pairOf, withEnd } from "./zones.ts";
 
-export type CanvasEdit = "undo" | "redo" | "remove" | "disable" | "unusedPins" | "clone";
+export type FlowEdit = "undo" | "redo" | "remove" | "disable" | "unusedPins" | "clone";
 
 export interface FlowViewDeps extends ModelFieldsDeps {
   dialog: DialogService;
@@ -64,7 +64,7 @@ export interface FlowViewDeps extends ModelFieldsDeps {
   // Called after every (re-)render, once the flow's name (if any) is in
   // hand, so the group re-places its title bar, same as the table pane.
   onRendered: () => void;
-  // Where a pan or zoom left the canvas, and the App mode switch: your view,
+  // Where a pan or zoom left the graph, and the App mode switch: your view,
   // reported for this install to keep, never saved to the file.
   onViewportChange: (viewport: Viewport) => void;
   onAppModeChange: (appMode: boolean) => void;
@@ -83,7 +83,7 @@ export interface FlowViewDeps extends ModelFieldsDeps {
   // Console records each, while the card shows only the last run's.
   spent: (flowPath: string, spend: GenerationSpend) => void;
   // Every Flow's runs going, as each changes, and App mode's count showing them.
-  onRunsChange: (runs: readonly CanvasRunInfo[]) => void;
+  onRunsChange: (runs: readonly FlowRunInfo[]) => void;
   showRuns: () => void;
   previewResult: NodeCardDeps["previewResult"];
   // The context the Flow's tab is seen in, whose folder a result clip's
@@ -92,7 +92,7 @@ export interface FlowViewDeps extends ModelFieldsDeps {
 }
 
 export interface FlowView {
-  // `local` is your view of the file, where its tab left the canvas and the
+  // `local` is your view of the file, where its tab left the graph and the
   // App mode this install keeps, each shown over the file's own.
   render(file: FlowFileResponse, local?: { viewport?: Viewport; appMode?: boolean }): void;
   clear(): void;
@@ -120,28 +120,28 @@ export interface FlowView {
   // Escape clears the node selection.
   hasTransient(): boolean;
   dismissTransient(): void;
-  // The node selected on the canvas, which the assistant is told of and the
-  // Info tab shows. None while App mode hides the canvas.
+  // The node selected in the graph, which the assistant is told of and the
+  // Info tab shows. None while App mode hides the graph.
   selectedNode(): FlowNodeInstance | undefined;
-  // The canvas's keys (flowKeys.ts): Undo, Redo, and removing or disabling the
-  // selected node. Each applies only while focus is on the canvas, not a field.
-  canEdit(edit: CanvasEdit): boolean;
-  edit(edit: CanvasEdit): void;
-  // A change from outside the canvas, as one Undo step whose save names `source`:
+  // The graph's keys (flowKeys.ts): Undo, Redo, and removing or disabling the
+  // selected node. Each applies only while focus is on the graph, not a field.
+  canEdit(edit: FlowEdit): boolean;
+  edit(edit: FlowEdit): void;
+  // A change from outside the view, as one Undo step whose save names `source`:
   // `change` maps the live graph to the one to show. Gives the graph left, or none on a locked Flow.
   applyChange(change: (live: FlowGraph) => RecordedGraph | undefined, source?: SaveSource): FlowGraph | undefined;
-  // A change shown for review in place of the live graph: the canvas takes no
+  // A change shown for review in place of the live graph: the view takes no
   // edit and saves nothing until a call with no change brings the live graph
   // back. Gives the live graph, or none on a locked Flow.
   review(change?: (live: FlowGraph) => FlowGraph | undefined): FlowGraph | undefined;
-  // Pans the canvas to center a node, at the zoom it has.
+  // Pans the graph to center a node, at the zoom it has.
   reveal(nodeId: string): void;
 }
 
-// Owns the open Flow's live graph, the canvas drawing it and the grant
+// Owns the open Flow's live graph, the pane drawing it and the grant
 // prompts Run depends on, as tablePane.ts does for a Table. Every change
 // schedules the debounced save a Table edit uses: there is no Save.
-export function createFlowView(elements: FlowElements, deps: FlowViewDeps & CanvasRunHost): FlowView {
+export function createFlowView(elements: FlowElements, deps: FlowViewDeps & FlowRunHost): FlowView {
   let graph: FlowGraph = { nodes: [], edges: [] };
   let activeFlow: { file: FlowFileResponse; grantedCapabilities: Set<string> } | undefined;
   const flowPath = (): string => activeFlow?.file.path ?? "";
@@ -156,7 +156,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
   const nodeLookup = new Map<string, InternalNodeBase>();
   const nodeEls = new Map<string, HTMLDivElement>();
   const selection = createNodeSelection(elements.pane, (nodeId) => nodeEls.get(nodeId), deps.onSelectedNodeChange);
-  const keys = createCanvasKeys(elements.pane, () => !appMode.isActive());
+  const keys = createFlowFocus(elements.pane, () => !appMode.isActive());
   const dragInstances = new Map<string, XYDragInstance>();
   // loadImage's picked bytes plus the File's own name — ephemeral, never
   // persisted (see flowExecutors.ts's NodeExecutionContext).
@@ -167,11 +167,11 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
   let fromHandle: HandleBounds | null = null;
   let nextNodeSuffix = 1;
   // The Flow's consent prompt, permissions panel and dialogs
-  // (capabilityBroker.ts), on the canvas host. A second first-use prompt
+  // (capabilityBroker.ts), on the view's host. A second first-use prompt
   // queues behind the one showing, and an open dialog closes with its Flow.
   const broker = createCapabilityBroker({
     ...deps,
-    grant: (...asked) => sandboxGrant(...asked).then(() => canvasRun.refresh.retry()),
+    grant: (...asked) => sandboxGrant(...asked).then(() => flowRun.refresh.retry()),
     revoke: sandboxRevoke,
   });
   const asks = flowCapabilityAsks(broker, () => activeFlow?.file.path);
@@ -193,7 +193,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
   const persistGraph = (source?: SaveSource): void => {
     if (!held) saves.persist(source);
     if (!locked()) history.changed(graph);
-    canvasRun.refresh.changed();
+    flowRun.refresh.changed();
     deps.onSelectedNodeChange();
   };
   const saveGraphNow = saves.saveNow;
@@ -216,7 +216,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
       nodeOrigin: [0, 0] as [number, number],
       multiSelectionActive: false,
       domNode: elements.pane,
-      transform: canvasView.transform(),
+      transform: viewport.transform(),
       autoPanOnNodeDrag: false,
       nodesDraggable: !locked(),
       selectNodesOnDrag: false,
@@ -244,9 +244,9 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
     };
   }
 
-  const canvasView = createCanvasView(elements, (viewport) => deps.onViewportChange(viewport));
-  const zoom = createCanvasZoom({ elements, panZoom: canvasView.panZoom, nodeLookup, transform: canvasView.transform });
-  wireCanvasDrop(elements.pane, { transform: canvasView.transform, flowPath, createNode });
+  const viewport = createFlowViewport(elements, (moved) => deps.onViewportChange(moved));
+  const zoom = createFlowZoom({ elements, panZoom: viewport.panZoom, nodeLookup, transform: viewport.transform });
+  wireFlowDrop(elements.pane, { transform: viewport.transform, flowPath, createNode });
 
   function renderNodePosition(id: string): void {
     const internal = nodeLookup.get(id);
@@ -258,7 +258,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
   const measures = createCardMeasures({
     nodeLookup,
     nodeEls,
-    scale: () => canvasView.transform()[2],
+    scale: () => viewport.transform()[2],
     collapsed: (id) => !!flowNodeById.get(id)?.collapsed,
   });
 
@@ -286,7 +286,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
   };
   const wireDrop = createWireDrop({ graph: () => graph, portTypeOf, addPin: (...args) => cards.addPin(...args) });
   const renderConnectionLine = (): void => {
-    wires.drawConnection(connectionState, canvasView.transform());
+    wires.drawConnection(connectionState, viewport.transform());
     wireDrop.light(connectionState);
     elements.pane.classList.toggle("connecting", connectionState.inProgress);
   };
@@ -364,7 +364,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
       },
       isValidConnection: ({ source, sourceHandle = null, target, targetHandle = null }) =>
         wireDrop.takes({ source, sourceHandle, target, targetHandle }),
-      getTransform: canvasView.transform,
+      getTransform: viewport.transform,
       getFromHandle: () => fromHandle,
     });
   }
@@ -373,7 +373,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
   // Copy, Cut, Paste and Clone (nodeClipboard.ts).
   const clipboard = wireNodeClipboard({
     pane: elements.pane,
-    transform: canvasView.transform,
+    transform: viewport.transform,
     graph: () => graph,
     flowPath,
     selection,
@@ -389,13 +389,13 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
     },
     remove: removeNode,
   });
-  // The canvas's right-click menus (flowMenus.ts), over this view's graph,
+  // The graph's right-click menus (flowMenus.ts), over this view's graph,
   // node map and persistence. `cards` is a getter because the node cards,
   // created below, take these menus as their own deps.
   const menus = createFlowMenus({
     contextMenu: deps.contextMenu,
     pane: elements.pane,
-    transform: canvasView.transform,
+    transform: viewport.transform,
     locked,
     graph: () => graph,
     cards: () => cards,
@@ -422,23 +422,23 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
     ensureCapabilities: asks.ensureAll,
     ...reads,
     pickedImages,
-    imagePicked: () => canvasRun.refresh.changed(),
+    imagePicked: () => flowRun.refresh.changed(),
     directoryChildren: findDirectoryChildren,
     flowPath,
     modelFields: createModelFields(deps),
     contextMenu: deps.contextMenu,
-    generate: (nodeId: string) => void canvasRun.generate(nodeId),
+    generate: (nodeId: string) => void flowRun.generate(nodeId),
     loadFile: (stored: string) => fetchFile(flowTreePath(flowPath(), stored)),
     injectAppletRuntime: injectAppletNodeRuntime,
     previewResult: deps.previewResult,
     viewContext: deps.viewContext,
   };
 
-  // The node cards (nodeCard.ts), over those and the canvas and its menus;
-  // the canvas places and connects what they build.
+  // The node cards (nodeCard.ts), over those and the graph and its menus;
+  // this view places and connects what they build.
   const cards = createNodeCards({
     ...nodeDeps,
-    zoom: () => canvasView.transform()[2],
+    zoom: () => viewport.transform()[2],
     startConnection,
     onLayoutChange: (nodeId) => {
       measures.measure(nodeId);
@@ -450,19 +450,19 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
     fileMissing: deps.problems.fileMissing,
   });
 
-  // The published-form counterpart to the canvas (appMode.ts), over the
+  // The published-form counterpart to the graph (appMode.ts), over the
   // same, plus the graph run, a card remount and the chips' menu.
   const appMode = createAppMode({
     ...nodeDeps,
     elements,
-    run: () => canvasRun.run(),
+    run: () => flowRun.run(),
     showRuns: deps.showRuns,
     remountNodes,
     openChipMenu: menus.openChipMenu,
   });
 
-  // Run (canvasRun.ts), over the open Flow, its cards and form, and its saves.
-  const canvasRun = createCanvasRun({
+  // Run (flowRun.ts), over the open Flow, its cards and form, and its saves.
+  const flowRun = createFlowRun({
     ...deps,
     flow: () => activeFlow,
     locked,
@@ -499,15 +499,15 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
   function mountNode(flowNode: FlowNodeInstance): InternalNodeBase {
     flowNodeById.set(flowNode.id, flowNode);
 
-    const internal = canvasNode(flowNode);
+    const internal = unmeasuredNode(flowNode);
     nodeLookup.set(flowNode.id, internal);
 
     const el = cards.build(flowNode);
     el.style.transform = `translate(${flowNode.position.x}px, ${flowNode.position.y}px)`;
     elements.viewport.appendChild(el);
     nodeEls.set(flowNode.id, el);
-    canvasRun.restyle(flowNode.id);
-    canvasRun.refresh.drawn(flowNode.id);
+    flowRun.restyle(flowNode.id);
+    flowRun.refresh.drawn(flowNode.id);
     measures.measure(flowNode.id);
 
     const dragInstance = XYDrag({ getStoreItems });
@@ -553,7 +553,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
   }
 
   function clearGraph(): void {
-    canvasRun.refresh.stop();
+    flowRun.refresh.stop();
     held = undefined;
     elements.lockNotice.hidden = true;
     selection.select(null);
@@ -573,7 +573,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
     appMode.setActive(false);
   }
 
-  // Takes a node's card off the canvas with every per-node map entry (the
+  // Takes a node's card off the graph with every per-node map entry (the
   // nodeId:portId-keyed ones need a prefix scan, not a single delete), and
   // tells the save check the node is gone.
   function unmountNode(nodeId: string): void {
@@ -613,7 +613,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
     }
   }
 
-  // Undo, Redo and an outside change: the canvas at a recorded graph, rebuilding changed cards only (flowHistory.ts).
+  // Undo, Redo and an outside change: the view at a recorded graph, rebuilding changed cards only (flowHistory.ts).
   function restore(target: RecordedGraph | undefined, source?: SaveSource): void {
     if (!target) return;
     const plan = planRestore(graph, target);
@@ -640,7 +640,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
     persistGraph(source);
   }
 
-  const canvasHasKeys = (): boolean => !locked() && keys.focused();
+  const graphHasKeys = (): boolean => !locked() && keys.focused();
 
   // ---- Capabilities ----
   const subjectFor = (flow: NonNullable<typeof activeFlow>) => flowBrokerSubject(flow, () => graph);
@@ -666,7 +666,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
         for (const node of file.graph.nodes) mountNode(node);
         for (const node of file.graph.nodes) cards.syncWiring(node);
       });
-      canvasView.show(local?.viewport ?? file.graph.viewport);
+      viewport.show(local?.viewport ?? file.graph.viewport);
       nextNodeSuffix = Math.max(nextNodeSuffix, nextIdSuffix(file.graph.nodes));
       renderEdges();
       // After every node has mounted and the edges are drawn: building the
@@ -684,14 +684,14 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
     getFileName: () => activeFlow?.file.name,
     setDisplayName: (name) => saves.rename(name),
     setMetadata: (metadata) => saves.setMetadata(metadata),
-    run: () => canvasRun.run(),
+    run: () => flowRun.run(),
     setRunCount: (count) => appMode.setRunCount(count),
     showPermissionsPanel: () => broker.showPermissions(),
     hasTransient: () => selection.id !== null,
     dismissTransient: () => selection.select(null),
     selectedNode: () => (appMode.isActive() || selection.id === null ? undefined : flowNodeById.get(selection.id)),
     canEdit(edit) {
-      if (!canvasHasKeys()) return false;
+      if (!graphHasKeys()) return false;
       if (edit !== "undo" && edit !== "redo") return selection.id !== null;
       return edit === "undo" ? history.canUndo() : history.canRedo();
     },
@@ -725,7 +725,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
     toggleAppMode(): void {
       if (!activeFlow) return;
       appMode.setActive(!appMode.isActive());
-      canvasRun.refresh.retry();
+      flowRun.refresh.retry();
       deps.onAppModeChange(appMode.isActive());
       deps.onSelectedNodeChange();
     },
@@ -734,11 +734,11 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
     defaultViewDiffers: () =>
       activeFlow !== undefined &&
       !locked() &&
-      (canvasView.differsFrom(graph.viewport) || appMode.isActive() !== (graph.appModeActive === true)),
+      (viewport.differsFrom(graph.viewport) || appMode.isActive() !== (graph.appModeActive === true)),
     setDefaultView() {
       if (!activeFlow || locked()) return Promise.resolve(false);
-      if (canvasView.differsFrom(graph.viewport)) graph.viewport = canvasView.current();
-      // Only a change of meaning is written: an absent flag already means the canvas.
+      if (viewport.differsFrom(graph.viewport)) graph.viewport = viewport.current();
+      // Only a change of meaning is written: an absent flag already means the graph.
       if (appMode.isActive() !== (graph.appModeActive === true)) {
         if (appMode.isActive()) graph.appModeActive = true;
         else delete graph.appModeActive;

@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { JobView, VideoModelsResponse } from "../../../src/protocol/api.ts";
-import type { CanvasRunInfo } from "../../../web/flow/canvasRun.ts";
 import { createFlowJobs, type FlowJobs } from "../../../web/flow/flowJobs.ts";
+import type { FlowRunInfo } from "../../../web/flow/flowRun.ts";
 import { createJobsFeed } from "../../../web/flow/jobsFeed.ts";
 import type { ConfirmOptions } from "../../../web/services/dialog.ts";
 import type { ModelLists } from "../../../web/services/modelLists.ts";
@@ -91,7 +91,7 @@ function setUp(answer: JobView[], modelLists: ModelLists = emptyModelLists(), pi
   };
 }
 
-const run = (id: number, fields: Partial<CanvasRunInfo> = {}): CanvasRunInfo => ({
+const run = (id: number, fields: Partial<FlowRunInfo> = {}): FlowRunInfo => ({
   id,
   number: id,
   flowPath: "v.flow.html",

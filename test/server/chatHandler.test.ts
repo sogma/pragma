@@ -567,10 +567,10 @@ describe("runChatOn", () => {
     expect((await runChatOn(swapped, spaceRoot, focused, [], "swap the column")).changes).toHaveLength(1);
   });
 
-  // The change reaches the canvas, merged with the user's edits. The pane
+  // The change reaches the graph, merged with the user's edits. The pane
   // saves the name and metadata from its own copy, so a change to them is
   // refused.
-  it("takes an edit to an open Flow for its canvas in either mode, and refuses one to its name", async () => {
+  it("takes an edit to an open Flow for its graph in either mode, and refuses one to its name", async () => {
     const flowPath = path.join(spaceRoot, "pipeline.flow.html");
     const at = { x: 0, y: 0 };
     const flow = (text: string, name = "Pipeline") =>
@@ -1554,7 +1554,7 @@ describe("runChatOn", () => {
     return String(model.doStreamCalls[0].prompt[0].content);
   }
 
-  it("quotes the node selected on a Flow's canvas without its layout, with its wires and spec section", async () => {
+  it("quotes the node selected on a Flow's graph without its layout, with its wires and spec section", async () => {
     const system = await promptWithNodeSelected(
       {
         nodes: [

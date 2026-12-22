@@ -1960,7 +1960,7 @@ export function createPickers(deps: PickerDeps): Pickers {
     picture.alt = "The generated image";
     picture.hidden = true;
     // The picture is the run's copy; the preview shows the file it was saved
-    // as. A press that drags the node is no click: the canvas swallows it.
+    // as. A press that drags the node is no click: the graph swallows it.
     let file: string | undefined;
     picture.addEventListener("click", () => {
       if (file) deps.previewResult(file);

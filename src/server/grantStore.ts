@@ -16,7 +16,7 @@ import { globalGrantsPath } from "../config/loadConfig.ts";
 export interface GrantRecord {
   contentHash: string;
   capabilities: Record<string, boolean>;
-  // A flow's leave to run with nobody at the canvas: `true` until revoked,
+  // A flow's leave to run with nobody at the graph: `true` until revoked,
   // or the last day it holds, `YYYY-MM-DD` in local time. A sibling of
   // `capabilities`, never a key in it: not what a run may touch, but whether
   // one may start unwatched.

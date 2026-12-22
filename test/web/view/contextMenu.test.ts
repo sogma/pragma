@@ -980,7 +980,7 @@ describe("contextMenu", () => {
   });
 
   // A right-click menu has no anchor: a pick from it hands the keyboard back
-  // to the surface it was opened over, such as a Flow canvas for its Undo.
+  // to the surface it was opened over, such as a Flow graph for its Undo.
   it("a menu opened at a point gives focus back to what had it before", () => {
     const { contextMenu, ran } = setup();
     const canvas = document.createElement("div");

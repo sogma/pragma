@@ -3,6 +3,7 @@ import { remoteAccessPassphrase, setCredentialHost } from "../../config/credenti
 import { loadGlobalConfig } from "../../config/loadConfig.ts";
 import { type AuthCheck, alwaysAuthorized } from "../../server/auth.ts";
 import { BUILT_APP, builtAppProblem } from "../../server/builtApp.ts";
+import { moveCanvasStarts } from "../../server/generationLog.ts";
 import { resumeJobs } from "../../server/jobRunner.ts";
 import { createPassphraseAuth } from "../../server/passphraseAuth.ts";
 import { createProductionServer } from "../../server/productionServer.ts";
@@ -69,6 +70,7 @@ export function registerStartCommand(program: Command): void {
       const target = await openHostSpace(config, spacePathArg, remote);
       if (!target) return;
       await moveLibraries();
+      await moveCanvasStarts();
       const served = createServedSpace(target);
       const agentEndpoint = await openAgentEndpoint(served);
 

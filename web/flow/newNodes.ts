@@ -1,7 +1,7 @@
 import { type InternalNodeBase, nodeToRect } from "@xyflow/system";
 import type { FlowNodeTypeDefinition } from "../../src/protocol/flowNodes.ts";
 import type { FlowNodeInstance } from "../../src/protocol/types.ts";
-import type { NodeConfig } from "./canvasDrop.ts";
+import type { NodeConfig } from "./flowDrop.ts";
 
 export const NODE_WIDTH = 240;
 
@@ -20,7 +20,7 @@ export function freshNode(
   return { id, type: definition.type, typeVersion: definition.version, position, config };
 }
 
-export function canvasNode({ id, position }: FlowNodeInstance): InternalNodeBase {
+export function unmeasuredNode({ id, position }: FlowNodeInstance): InternalNodeBase {
   const userNode = { id, position, data: {} };
   return {
     ...userNode,

@@ -285,7 +285,7 @@ export interface MenuPlace {
 }
 
 // The one component that draws menus (view/contextMenu.ts), as its users
-// see it: a pane or the flow canvas opens a menu here and never builds one.
+// see it: a pane or a Flow's graph opens a menu here and never builds one.
 export interface ContextMenuService {
   open(options: MenuOpenOptions): void;
   close(): void;

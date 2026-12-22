@@ -88,7 +88,7 @@ const RESULT_TILES: Partial<Record<FlowPortType, AppModeField["kind"]>> = { imag
 
 // Lowest-first; a missing order sorts last, and the stable sort keeps those
 // in graph order with Run after them — "fields, then submit". A node whose
-// type isn't registered is left out: the canvas doesn't mount it either, so
+// type isn't registered is left out: the graph doesn't mount it either, so
 // here it could only be an empty card nobody can find to unexpose.
 function appModeItems(graph: FlowGraph): AppModeItem[] {
   const order = (item: AppModeItem) =>
@@ -135,7 +135,7 @@ export function placeExposedNode(graph: FlowGraph, node: FlowNodeInstance): void
 }
 
 export interface AppModeDeps {
-  elements: Pick<FlowElements, "pane" | "hud" | "canvasToolbar" | "appModePane">;
+  elements: Pick<FlowElements, "pane" | "hud" | "viewportToolbar" | "appModePane">;
   fileLocked(): boolean;
   // The live graph — read fresh, since the view replaces it on clear.
   graph(): FlowGraph;
@@ -616,7 +616,7 @@ export function createAppMode(deps: AppModeDeps): AppMode {
   // The card's own pickers over App mode's deps, so they register in none of
   // the card's maps. An edit through one marks its card for a remount on
   // leaving. A right-click offers the field's own actions, never Expose,
-  // which is the canvas's: every field here is exposed already.
+  // which is the graph's: every field here is exposed already.
   function pickersFor(node: FlowNodeInstance, remount: () => void = () => {}): Pickers {
     return createPickers({
       persistGraph: () => persistAppModeEdit(node.id),
@@ -896,7 +896,7 @@ export function createAppMode(deps: AppModeDeps): AppMode {
       empty.className = "flow-app-empty";
       empty.textContent = items.some((item) => item.kind === "node")
         ? "Everything exposed is left out of a run: disabled, or fed by a disabled node."
-        : "Nothing exposed yet. Right-click a port, config field, or picker in the graph and choose Expose to add it here.";
+        : "Nothing exposed yet. Right-click a pin, config field, or picker in the graph and choose Expose to add it here.";
       deps.elements.appModePane.appendChild(empty);
       formEl = empty;
       renderAsk();
@@ -1027,7 +1027,7 @@ export function createAppMode(deps: AppModeDeps): AppMode {
     // shape). Which view shows is this install's.
     deps.elements.pane.hidden = active;
     deps.elements.hud.hidden = active;
-    deps.elements.canvasToolbar.hidden = active;
+    deps.elements.viewportToolbar.hidden = active;
     deps.elements.appModePane.hidden = !active;
     if (active) {
       buildAppModeForm();

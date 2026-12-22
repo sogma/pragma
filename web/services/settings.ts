@@ -262,7 +262,7 @@ export const editorLayout: EditorLayout = {
 
 export const showConsole = createBooleanSetting("pragma:show-console", (stored) => stored === "true");
 
-// Frames per second and the longest frame, on the Flow canvas and in the
+// Frames per second and the longest frame, on a Flow's graph and in the
 // Graph tab (Settings → Advanced → Show stats).
 export const showStats = createBooleanSetting("pragma:show-stats", (stored) => stored === "true");
 

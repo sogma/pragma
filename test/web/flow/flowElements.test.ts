@@ -17,9 +17,9 @@ describe("createFlowElements", () => {
     expect(elements.pane.lastElementChild?.getAttribute("class")).toBe("flow-connection-layer");
     expect(elements.viewport.className).toBe("flow-viewport");
     expect(elements.appModePane.hidden).toBe(true);
-    expect(elements.canvasToolbar).toBe(elements.zoom.element);
-    expect(elements.root.contains(elements.canvasToolbar)).toBe(true);
-    const zoom = elements.canvasToolbar.querySelector<HTMLInputElement>('input[aria-label="Zoom"]');
+    expect(elements.viewportToolbar).toBe(elements.zoom.element);
+    expect(elements.root.contains(elements.viewportToolbar)).toBe(true);
+    const zoom = elements.viewportToolbar.querySelector<HTMLInputElement>('input[aria-label="Zoom"]');
     expect(zoom?.value).toBe("100%");
     expect(elements.host).toBe(elements.root);
   });

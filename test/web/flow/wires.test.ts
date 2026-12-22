@@ -141,7 +141,7 @@ describe("wires: loose ends", () => {
 });
 
 // What the graph gets wrong, drawn where it is (flowProblems.ts).
-describe("wires: problems on the canvas", () => {
+describe("wires: problems on the graph", () => {
   const card = (elements: { viewport: HTMLElement }, id: string) =>
     elements.viewport.querySelector<HTMLElement>(`.flow-node[data-node-id="${id}"]`) as HTMLElement;
   const footLine = (el: HTMLElement) => el.querySelector(".flow-node-problem .inline-warning")?.textContent;

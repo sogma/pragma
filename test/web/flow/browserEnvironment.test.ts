@@ -175,7 +175,7 @@ describe("the browser's flow environment", () => {
     expect(heard).toEqual(["j1"]);
   });
 
-  // Every Flow run, from the canvas or a toolkit button, generates through
+  // Every Flow run, from the graph or a toolkit button, generates through
   // this port. A blank model runs on the default, which the server holds, so
   // nothing is added on the way.
   it("sends a generation as the node built it", async () => {

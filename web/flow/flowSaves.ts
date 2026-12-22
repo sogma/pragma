@@ -4,7 +4,7 @@
 // The check: a save keeps every node the file was opened or last saved with,
 // unless Remove or Undo took it out. A save that doesn't was composed from a
 // graph that lost nodes some other way, and writing it would delete them from
-// the file, so it is refused and the canvas says so.
+// the file, so it is refused and the view says so.
 import { roundFlowGeometry, serializeFlowFile } from "../../src/protocol/flowHtml.ts";
 import type { FlowGraph, MetadataEntry } from "../../src/protocol/types.ts";
 import type { FlowFileResponse } from "../core/apiClient.ts";

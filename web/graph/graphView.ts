@@ -76,7 +76,7 @@ export function createGraphTab(deps: GraphTabDeps): InspectorTab {
   options.className = "popover graph-options";
   options.hidden = true;
   const stats = document.createElement("div");
-  stats.className = "canvas-stat graph-stat";
+  stats.className = "stat-box graph-stat";
   host.append(status, stats);
   bindFrameStats(stats, showStats);
   panel.append(host, optionsButton, options);

@@ -1,7 +1,7 @@
 // Where wires meet on a card whose own pins are hidden, a collapsed card's
 // title or a folded settings group's summary: a small pin per wire, stacked
 // along the card's edge in its type's color, each its own wire's end. The
-// canvas measures them as it measures pins, ahead of the hidden ones.
+// view measures them as it measures pins, ahead of the hidden ones.
 import {
   getHandleBounds,
   type HandleBounds,
@@ -37,7 +37,7 @@ function shows(pin: Element): boolean {
   return typeof pin.checkVisibility !== "function" || pin.checkVisibility();
 }
 
-/** A card's pins as the canvas places wire ends: its joined pins first, then
+/** A card's pins as the view places wire ends: its joined pins first, then
  * each of its own that shows, so a wire never ends on a hidden pin. */
 export function measureHandles(
   el: HTMLDivElement,

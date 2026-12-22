@@ -1,7 +1,7 @@
-// The Flow canvas's right-click menus: empty pane (add a node), a pin, an
+// The Flow graph's right-click menus: empty pane (add a node), a pin, an
 // exposable field, a node's title bar, and a Load node's chip.
 //
-// The canvas (xyflowAdapter.ts) owns the graph and the node DOM; this owns
+// The view (xyflowAdapter.ts) owns the graph and the node DOM; this owns
 // what a right-click offers over them and calls back. services/menus.ts
 // draws the rows and owns placement, dismissal and Escape.
 import type { Transform } from "@xyflow/system";
@@ -10,7 +10,7 @@ import type { FlowEdgeInstance, FlowGraph, FlowNodeInstance, FlowPortType } from
 import { type ChipTarget, openChipMenu as openFileChipMenu } from "../lib/fileChip.ts";
 import type { ContextMenuService, MenuItem } from "../services/menus.ts";
 import { openAddNodeMenu } from "./addNodeMenu.ts";
-import { type NodeConfig, paneFlowPosition } from "./canvasDrop.ts";
+import { type NodeConfig, paneFlowPosition } from "./flowDrop.ts";
 
 // The visibility corrections a disconnect leaves behind — the subset of
 // nodeCard.ts's surface these menus need. A getter rather than the object,
@@ -25,7 +25,7 @@ export interface FlowMenuCards {
 
 export interface FlowMenuDeps {
   contextMenu: ContextMenuService;
-  // The canvas, whose empty right-click opens Add Node where it lands.
+  // The graph's pane, whose empty right-click opens Add Node where it lands.
   pane: HTMLElement;
   transform: () => Transform;
   // A flow whose format this build can't write: every menu that would start
@@ -82,7 +82,7 @@ export interface FlowMenus {
 
 export function createFlowMenus(deps: FlowMenuDeps): FlowMenus {
   // A read-only row naming a pin's type, colored by the type-<port type>
-  // class the pin itself carries on the canvas (web/styles/value-types.css),
+  // class the pin itself carries in the graph (web/styles/value-types.css),
   // so the label and the pin always agree.
   function pinTypeRow(portType: FlowPortType): MenuItem {
     return { label: portType.toUpperCase(), className: `pin-type-label type-${portType}` };
@@ -101,7 +101,7 @@ export function createFlowMenus(deps: FlowMenuDeps): FlowMenus {
     // cards included — a native menu over a card reads as a bug.
     event.preventDefault();
     // The title bar and pins have their own menus and the rest of a card
-    // has none; this pane-level listener only ever handles empty canvas.
+    // has none; this pane-level listener only ever handles empty pane.
     if ((event.target as HTMLElement).closest(".flow-node")) return;
     const position = paneFlowPosition(deps.pane, deps.transform(), event);
     openContextMenu(event.clientX, event.clientY, position.x, position.y);

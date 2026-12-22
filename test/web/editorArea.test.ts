@@ -523,7 +523,7 @@ describe("editor area", () => {
       run: vi.fn(),
     });
     commands.register({
-      id: "library.show",
+      id: "library.reveal",
       label: "Reveal in library",
       when: (_, arg) => inLibrary(arg),
       run: vi.fn(),
@@ -546,7 +546,7 @@ describe("editor area", () => {
       ["Open", "gallery.openFolder"],
       ["Open in new tab", "gallery.openFolderInNewTab"],
       ["Open to the side", "gallery.openFolderToSide"],
-      ["Reveal in library", "library.show"],
+      ["Reveal in library", "library.reveal"],
     ]);
   });
 
@@ -599,14 +599,14 @@ describe("editor area", () => {
     commands.register({ id: "tree.rename", label: "Rename…", when: isRow, run: vi.fn() });
     commands.register({ id: "tree.delete", label: "Delete", when: isRow, run: vi.fn() });
     commands.register({ id: "space.reveal", label: "Reveal in space", run: vi.fn() });
-    commands.register({ id: "library.show", label: "Reveal in library", when: () => false, run: vi.fn() });
+    commands.register({ id: "library.reveal", label: "Reveal in library", when: () => false, run: vi.fn() });
     commands.register({
       id: "history.reveal",
       label: "Open history",
       when: (_, arg) => typeof arg === "object" && arg !== null && "file" in arg,
       run: vi.fn(),
     });
-    commands.register({ id: "file.showInFolder", label: "Reveal in File Explorer", run: vi.fn() });
+    commands.register({ id: "file.revealInFolder", label: "Reveal in File Explorer", run: vi.fn() });
     installCopyPath({
       commands,
       systemPath: async (path) => `/home/you/space/${path}`,
@@ -865,7 +865,7 @@ describe("editor area", () => {
       ["tree.rename", row("a.md", "file")],
       ["space.reveal", { file: "a.md" }],
       ["history.reveal", { file: "a.md" }],
-      ["file.showInFolder", { file: "a.md" }],
+      ["file.revealInFolder", { file: "a.md" }],
       ["Copy path", { file: "a.md" }],
       ["tree.delete", row("a.md", "file")],
     ]);
@@ -873,7 +873,7 @@ describe("editor area", () => {
     expect(fileGroup(gallery)).toEqual([
       ["tree.rename", row("shots", "directory")],
       ["space.reveal", { folder: "shots" }],
-      ["file.showInFolder", { folder: "shots" }],
+      ["file.revealInFolder", { folder: "shots" }],
       ["Copy path", { folder: "shots" }],
     ]);
   });
@@ -964,7 +964,7 @@ describe("editor area", () => {
     });
     const reveal = vi.fn();
     commands.register({ id: "space.reveal", label: "Reveal in space", run: reveal });
-    commands.register({ id: "library.show", label: "Reveal in library", when: () => false, run: vi.fn() });
+    commands.register({ id: "library.reveal", label: "Reveal in library", when: () => false, run: vi.fn() });
     installCopyPath({
       commands,
       systemPath: async (path) => `/home/you/space/${path}`,
@@ -1349,7 +1349,7 @@ describe("editor area", () => {
     expect(toggle?.getAttribute("aria-pressed")).toBe("false");
 
     const reveal = vi.spyOn(area.focusedDocumentPane() as DocumentPane, "revealMention");
-    await commands.run("editor.showInEditor", context, { file: "b.md" });
+    await commands.run("editor.revealInEditor", context, { file: "b.md" });
     expect(toggle?.getAttribute("aria-pressed")).toBe("true");
     expect(reveal).toHaveBeenCalledWith("b.md");
   });
@@ -1370,7 +1370,7 @@ describe("editor area", () => {
     expect(toggle?.getAttribute("aria-pressed")).toBe("false");
 
     const reveal = vi.spyOn(area.focusedDocumentPane() as DocumentPane, "revealMention");
-    await commands.run("editor.showLinkingMention", context, linking);
+    await commands.run("editor.revealLinkingMention", context, linking);
     expect(workspace.activeTab()).toMatchObject({ path: "b.md" });
     expect(toggle?.getAttribute("aria-pressed")).toBe("true");
     expect(reveal).toHaveBeenCalledWith("a.md");
@@ -1389,7 +1389,7 @@ describe("editor area", () => {
     ]);
 
     const reveal = vi.spyOn(area.focusedDocumentPane() as DocumentPane, "revealLink");
-    await commands.run("editor.showInLinks", context, target);
+    await commands.run("editor.revealInLinks", context, target);
     expect(inspector.show).toHaveBeenCalledWith("links");
     expect(reveal).toHaveBeenCalledWith("b.md");
     expect(document.activeElement?.closest(".cm-editor")).not.toBeNull();

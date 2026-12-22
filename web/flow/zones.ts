@@ -1,9 +1,9 @@
-// For Each zones on the canvas (docs/protocol.md, For Each zones): each zone
+// For Each zones in the graph (docs/protocol.md, For Each zones): each zone
 // drawn behind its nodes, from its For Each's card to its End's, with a label
 // on its top edge carrying what a run of it shows, its stepper and its ask.
 //
 // The layer sits inside the viewport, under the cards, and takes no pointer:
-// a zone's area stays the canvas's to pan and right-click, and the wires
+// a zone's area stays the graph's to pan and right-click, and the wires
 // under it stay grabbable. Only the label's controls take clicks.
 import type { InternalNodeBase } from "@xyflow/system";
 import { FLOW_NODE_REGISTRY } from "../../src/protocol/flowNodes.ts";

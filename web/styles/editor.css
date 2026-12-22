@@ -196,8 +196,8 @@
   padding: 0 64px 0 16px;
 }
 
-/* A flow canvas has no reading column for the title to line up with — center
-   it across the full pane width instead, like a banner over the graph. */
+/* A Flow's graph has no reading column for the title to line up with — center
+   it across the full pane width instead, like a banner over it. */
 .editor-flow > .editor-title-bar > .editor-title-inner {
   max-width: none;
   margin: 0;

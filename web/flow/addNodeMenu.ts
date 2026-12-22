@@ -1,6 +1,6 @@
-// The canvas's right-click add-node palette: a pure mapping from
-// FLOW_NODE_REGISTRY to menu rows that reads no graph state, mutates
-// nothing, and reaches the canvas only through the callback it's handed.
+// The graph's right-click add-node palette: a pure mapping from
+// FLOW_NODE_REGISTRY to menu rows that reads no state of it, mutates
+// nothing, and reaches the graph only through the callback it's handed.
 //
 // A leaf keys the same per-type icon rule a placed node's title-bar dot
 // uses (`[data-node-type="X"] .context-menu-icon`, web/styles/flow/nodes.css),

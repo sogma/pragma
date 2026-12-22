@@ -36,7 +36,7 @@ const reader = (scope = "") =>
   });
 
 const flowRun = async (flow: string, run: string, calls: { node: string; failed?: boolean }[]) => {
-  await recordRun(spaceId, { flow, run, event: "start", started: "canvas" });
+  await recordRun(spaceId, { flow, run, event: "start", started: "graph" });
   for (const { node, failed } of calls) {
     await recordCall(spaceId, {
       media: "text",
@@ -102,7 +102,7 @@ describe("readGenerations", () => {
       type: "run",
       run: "r1",
       flow: "names.flow.html",
-      started: "canvas",
+      started: "graph",
       outcome: "finished",
       reads: ["cast/lina.md"],
       calls: [

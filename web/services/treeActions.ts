@@ -939,7 +939,7 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
   // A tile's entry has a row to bring up; a row is already in view.
   const revealItems = (group: string, when: (context: CommandContext, arg: unknown) => boolean): MenuItem[] => [
     { command: "space.reveal", group, glyph: "var(--icon-space)", when: (c, arg) => onTile(arg) && when(c, arg) },
-    { command: "library.show", group, glyph: "var(--icon-library)", when: (c, arg) => onTile(arg) && when(c, arg) },
+    { command: "library.reveal", group, glyph: "var(--icon-library)", when: (c, arg) => onTile(arg) && when(c, arg) },
   ];
   const showAssets = (node?: SpaceTreeNode | null): MenuItem[] =>
     node?.canvasAssets

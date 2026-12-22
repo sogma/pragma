@@ -1,4 +1,4 @@
-/* Wears .canvas-stat for the box: the frame stats, when on, over the
+/* Wears .stat-box for the box: the frame stats, when on, over the
    viewport's position. */
 .flow-hud {
   position: absolute;
@@ -13,7 +13,7 @@
   display: contents;
 }
 
-/* The Try on chip and the line between it and Run, while the canvas shows
+/* The Try on chip and the line between it and Run, while the graph shows
    a Button to try. */
 .flow-try-on {
   display: flex;

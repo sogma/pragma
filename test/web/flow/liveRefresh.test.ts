@@ -117,7 +117,7 @@ function setUp(graph: FlowGraph, granted: string[] = []) {
       refresh.changed();
       await settle();
     },
-    // A run that gave `outputs`, as canvasRun.ts reports one.
+    // A run that gave `outputs`, as flowRun.ts reports one.
     remember(outputs: Record<string, Record<string, PortValue>>) {
       const none = { errors: new Map(), reasons: new Map(), needs: new Map() };
       memoryOf(PATH).record({

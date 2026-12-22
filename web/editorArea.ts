@@ -750,7 +750,7 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
   });
   // Reveals the focused pane's row: a right-click focused that pane's group.
   deps.commands.register({
-    id: "editor.showInLinks",
+    id: "editor.revealInLinks",
     label: "Reveal in links",
     when: (_, arg) => fileOf(arg) !== undefined && focusedDocumentPane() !== undefined,
     run: (_, arg) => {
@@ -766,7 +766,7 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
   // From a Links row, which is the focused pane's. Reading view has no text
   // to select, so it gives way to editing; a read-only tab never can.
   deps.commands.register({
-    id: "editor.showInEditor",
+    id: "editor.revealInEditor",
     label: "Reveal in editor",
     when: (context, arg) =>
       fileOf(arg) !== undefined && focusedDocumentPane() !== undefined && !isReadOnlyTab(context.tab),
@@ -782,7 +782,7 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
   // From a Backlinks row: the linking note opens in place of the document
   // that listed it, with its first mention of that document selected.
   deps.commands.register({
-    id: "editor.showLinkingMention",
+    id: "editor.revealLinkingMention",
     label: "Reveal in editor",
     when: (_, arg) => fileOf(arg) !== undefined && targetOf(arg) !== undefined,
     run: async (_, arg) => {
@@ -825,17 +825,17 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
   deps.menus.register(LINKED_FILE_MENU, [
     ...linkOpens,
     { command: "editor.editToSide", group: "open", glyph: FILE_PEN },
-    { command: "editor.showInEditor", group: "links", glyph: REVEAL_TEXT },
+    { command: "editor.revealInEditor", group: "links", glyph: REVEAL_TEXT },
   ]);
   deps.menus.register(LINKED_FROM_MENU, [
     ...linkOpens,
     { command: "editor.editToSide", group: "open", glyph: FILE_PEN },
-    { command: "editor.showLinkingMention", group: "links", glyph: REVEAL_TEXT },
+    { command: "editor.revealLinkingMention", group: "links", glyph: REVEAL_TEXT },
   ]);
   deps.menus.register(LINKED_NAME_MENU, [
     ...clicking(nameClicks(NEW_TAB_CLICKS), nameClicks(SIDE_CLICKS)),
     { command: "editor.editToSide", group: "open", glyph: FILE_PEN },
-    { command: "editor.showInLinks", group: "links", glyph: "var(--icon-link)" },
+    { command: "editor.revealInLinks", group: "links", glyph: "var(--icon-link)" },
   ]);
   deps.menus.register(CHAT_LINK_MENU, clicking(NEW_TAB_CLICKS_WHERE_CLICK_DOES));
   // A click on an embedded image opens nothing, so its menu names no clicks.
@@ -859,7 +859,7 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
     ...opens,
     { command: "editor.editToSide", group: "open", glyph: FILE_PEN },
     { command: "space.reveal", group: "show", glyph: SPACE },
-    { command: "library.show", group: "show", glyph: LIBRARY },
+    { command: "library.reveal", group: "show", glyph: LIBRARY },
     copyPathItem({ group: "copy", icons: true }),
     { command: CLEAR_CHIP, group: "clear", glyph: CLOSE },
     { command: REMOVE_CHIP, group: "clear", glyph: CLOSE },
@@ -871,7 +871,7 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
     { command: "bookmarks.add", group: "file", glyph: BOOKMARK },
     { command: "bookmarks.edit", group: "file", glyph: BOOKMARK },
     { command: "space.reveal", group: "file", glyph: SPACE },
-    { command: "library.show", group: "file", glyph: LIBRARY },
+    { command: "library.reveal", group: "file", glyph: LIBRARY },
     copyPathItem({ group: "file", icons: true }),
   ];
   // In the file's own tab, Open and Open in new tab would leave it where it
@@ -901,7 +901,7 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
   deps.menus.register(PATH_FOLDER_MENU, [
     { command: "gallery.openFolderInNewTab", group: "open", glyph: TAB, clicks: NEW_TAB_CLICKS },
     { command: "gallery.openFolderToSide", group: "open", glyph: SIDE, clicks: SIDE_CLICKS },
-    { command: "library.show", group: "library", glyph: LIBRARY },
+    { command: "library.reveal", group: "library", glyph: LIBRARY },
   ]);
   deps.keybindings.register({ key: "Mod+\\", command: "editor.split" });
   const runsApplet = (context: CommandContext) => context.tab.kind === "applet";
@@ -1116,7 +1116,7 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
     if (tab?.kind === "skill") {
       return [
         isUserSkillAddress(tab.address)
-          ? { command: "file.showInFolder", arg: { file: tab.address }, group: "file", glyph: FOLDER }
+          ? { command: "file.revealInFolder", arg: { file: tab.address }, group: "file", glyph: FOLDER }
           : { command: "history.reveal", arg: { file: tab.address }, group: "file", glyph: HISTORY },
         copyPathItem({ group: "file", arg: { file: tab.address }, icons: true }),
       ];
@@ -1131,9 +1131,9 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
       { command: "bookmarks.add", arg: target, group: "file", glyph: BOOKMARK },
       { command: "bookmarks.edit", arg: target, group: "file", glyph: BOOKMARK },
       { command: "space.reveal", arg: entry, group: "file", glyph: SPACE },
-      { command: "library.show", arg: entry, group: "file", glyph: LIBRARY },
+      { command: "library.reveal", arg: entry, group: "file", glyph: LIBRARY },
       { command: "history.reveal", arg: entry, group: "file", glyph: HISTORY },
-      { command: "file.showInFolder", arg: entry, group: "file", glyph: FOLDER },
+      { command: "file.revealInFolder", arg: entry, group: "file", glyph: FOLDER },
       // The space's own top has no path to copy.
       ...(tab.path ? [copyPathItem({ group: "file", arg: entry, icons: true })] : []),
       ...(row?.type === "file" ? [removalOf(tab.path, host, true)] : []),

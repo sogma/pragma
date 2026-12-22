@@ -1,4 +1,4 @@
-import { appendFileSync, readdirSync, statSync } from "node:fs";
+import { appendFileSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import { localDay } from "../../src/protocol/localDay.ts";
@@ -58,6 +58,23 @@ describe("createFileGenerationStore", () => {
     expect((await store.read("spc_1", 0)).map((each) => each.id)).toEqual(["a", "b"]);
   });
 
+  it("puts a changed line in place and keeps every other byte, a torn line's included", async () => {
+    const store = createFileGenerationStore(dirOf);
+    const file = path.join(dirOf("spc_1"), `${localDay(new Date(noon))}.jsonl`);
+    await store.append(line("a", noon, { model: "old" }));
+    appendFileSync(file, '{"id":"torn","spa\n{ "id": "b",  "spaceId": "spc_1", "at": 1, "kind": "call" }\n');
+    const before = readFileSync(file, "utf8");
+    await store.rewrite("spc_1", (each) => each);
+    expect(readFileSync(file, "utf8")).toBe(before);
+    await store.rewrite("spc_1", (each) => (each.model === "old" ? { ...each, model: "new" } : each));
+    expect(readFileSync(file, "utf8")).toBe(before.replace('"old"', '"new"'));
+  });
+
+  it("makes nothing for a space with no log when lines are rewritten", async () => {
+    await createFileGenerationStore(dirOf).rewrite("spc_1", (each) => each);
+    expect(readdirSync(root)).toEqual([]);
+  });
+
   it("lets every day before the cutoff's go", async () => {
     const store = createFileGenerationStore(dirOf);
     for (const days of [9, 8, 7, 1, 0]) await store.append(line(`d${days}`, noon - days * DAY));
@@ -78,9 +95,13 @@ describe("createFileGenerationStore", () => {
   });
 
   it.skipIf(process.platform === "win32")("keeps the log readable by its owner alone", async () => {
-    await createFileGenerationStore(dirOf).append(line("a", noon));
+    const store = createFileGenerationStore(dirOf);
+    await store.append(line("a", noon));
     expect(statSync(dirOf("spc_1")).mode & 0o777).toBe(0o700);
     const [file] = readdirSync(dirOf("spc_1"));
-    expect(statSync(path.join(dirOf("spc_1"), file)).mode & 0o777).toBe(0o600);
+    const mode = () => statSync(path.join(dirOf("spc_1"), file)).mode & 0o777;
+    expect(mode()).toBe(0o600);
+    await store.rewrite("spc_1", (each) => ({ ...each, model: "m" }));
+    expect(mode()).toBe(0o600);
   });
 });

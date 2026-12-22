@@ -216,7 +216,7 @@ describe("a turn's changes in Suggesting", () => {
     await set.start();
     button(set, "cast/Mara.md", "decline")?.click();
     await vi.waitFor(() => expect(footer(set, "Accept the rest")).toBeDefined());
-    // The pair every proposal is decided with, as the canvas and a note draw it.
+    // The pair every proposal is decided with, as the graph and a note draw it.
     expect(footer(set, "Accept the rest")?.classList.contains("proposal-action-accept")).toBe(true);
     expect(footer(set, "Reject the rest")?.classList.contains("proposal-action-reject")).toBe(true);
     footer(set, "Accept the rest")?.click();
@@ -410,8 +410,8 @@ describe("a turn's changes in Suggesting", () => {
   });
 });
 
-// A Flow open on the canvas, as its pane draws a change: a line per node,
-// decided whole from the card or the canvas.
+// A Flow open on the graph, as its pane draws a change: a line per node,
+// decided whole from the card or the graph.
 describe("a Flow's change on the card", () => {
   const FLOW: TurnChange = { kind: "edit", path: "story.flow.html", before: "a\n", newContent: "b\n", revision: "r1" };
   const LINES: ProposalLine[] = [
@@ -430,7 +430,7 @@ describe("a Flow's change on the card", () => {
       (each) => each.textContent,
     );
 
-  // The canvas's side: it draws the change, tells its lines, and settles
+  // The graph's side: it draws the change, tells its lines, and settles
   // as the user decides.
   function canvas() {
     let settle: ((outcome: ProposalOutcome) => void) | undefined;
@@ -463,7 +463,7 @@ describe("a Flow's change on the card", () => {
     return { propose, decideProposal, showProposalLine };
   }
 
-  it("lists the change's nodes under the Flow's row, each showing its change on the canvas", async () => {
+  it("lists the change's nodes under the Flow's row, each showing its change on the graph", async () => {
     const surface = canvas();
     const { set, deps } = setup([FLOW], "suggesting", surface);
     await set.start();

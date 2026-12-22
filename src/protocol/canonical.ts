@@ -1,6 +1,6 @@
 // A value's canonical form, and a short digest of it, shared by the
 // capability digest and a run's fingerprints. Isomorphic, unlike the Flow
-// file module: the canvas runs Flows in the browser.
+// file module: the editor runs Flows in the browser.
 
 // Recursive key-sorted projection, so a digest depends on a value's content
 // and never on the order a key happens to sit in. A node's `config` is an

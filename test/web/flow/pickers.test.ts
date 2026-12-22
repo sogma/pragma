@@ -245,7 +245,7 @@ describe("pickers", () => {
     contextMenuOn(chipOf(pickers.createFolderPicker(node("loadFolderNote", { folderPath: "notes" })).el));
     expect(deps.openChipMenu).toHaveBeenLastCalledWith(5, 6, { folder: "notes", clear });
 
-    // An empty target names nothing, so the canvas's own handling stands.
+    // An empty target names nothing, so the graph's own handling stands.
     const empty = chipOf(pickers.createLoadTableRowsPicker(node("loadTableRows")).el);
     expect(contextMenuOn(empty)).toBe(true);
     expect(deps.openChipMenu).toHaveBeenCalledTimes(3);

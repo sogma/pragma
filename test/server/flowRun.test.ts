@@ -63,7 +63,7 @@ function writeFlow(exposed?: { nodeId: string; ports: string[] }): void {
 
 // A flow's grants are pinned to its capability digest (protocol.md's Grant
 // storage), so a test that grants has to name the digest of the graph it
-// just wrote, exactly as the canvas does.
+// just wrote, exactly as the graph does.
 async function grantOnDisk(capabilityKey: string): Promise<void> {
   const { graph } = await readFlowFile(path.join(space, FLOW_PATH));
   await grantCapability(space, { path: FLOW_PATH, contentHash: capabilityDigest(graph) }, capabilityKey);
@@ -106,7 +106,7 @@ describe("runFlowHeadless", () => {
 
   // The policy: consult the space's existing grants, never prompt, never
   // auto-grant. A headless runner can only exercise what a human already
-  // approved at the canvas — it can never widen what a flow may do.
+  // approved at the graph — it can never widen what a flow may do.
   it("refuses a capability the flow has not been granted, naming what it wanted", async () => {
     const outcome = await runFlowHeadless(space, FLOW_PATH);
 
@@ -240,7 +240,7 @@ describe("runFlowHeadless", () => {
   });
 
   // Nobody is there to ask, so a path a wire chose runs only once a user
-  // allowed that one file at the canvas.
+  // allowed that one file at the graph.
   it("reads a path a wire brings, from the Flow's folder, only once that file is granted", async () => {
     mkdirSync(path.join(space, "tools"));
     writeFileSync(
@@ -340,7 +340,7 @@ describe("an unattended run in flight", () => {
   });
 });
 
-// The canvas's grant-checked write, through the same code: a Prompt's text,
+// The graph's grant-checked write, through the same code: a Prompt's text,
 // passed by the caller, written over a note.
 describe("a headless run with a Write Note", () => {
   beforeEach(() => {
@@ -374,7 +374,7 @@ describe("a headless run with a Write Note", () => {
   });
 });
 
-// The canvas's locked append, through the same code: a Prompt's text, passed
+// The graph's locked append, through the same code: a Prompt's text, passed
 // by the caller, added to the end of a note.
 describe("a headless run with an Add to Note", () => {
   beforeEach(() => {
@@ -404,7 +404,7 @@ describe("a headless run with an Add to Note", () => {
   });
 });
 
-// The same grant-checked append the canvas makes: a Prompt's text, passed by
+// The same grant-checked append the graph makes: a Prompt's text, passed by
 // the caller, as a new row's cell.
 describe("a headless run with an Add Row", () => {
   beforeEach(() => {
@@ -587,7 +587,7 @@ describe("a headless run with a For Each sum", () => {
   });
 });
 
-// Saved in the file, so a run with nobody at the canvas leaves out what the
+// Saved in the file, so a run with nobody at the graph leaves out what the
 // canvas does: the read is never asked for, and nothing it fed is a result.
 describe("a headless run with a disabled node", () => {
   it("runs neither it nor what it feeds, and asks for nothing", async () => {
@@ -635,7 +635,7 @@ describe("a headless run of the template space's Story Expander", () => {
     await template.remove();
   });
 
-  // Granted as the canvas would ask, with no model set up: everything ahead
+  // Granted as the graph would ask, with no model set up: everything ahead
   // of the generation runs, and the generation names what it lacks.
   it("builds its prompt from the Table row and the Applet's dials", async () => {
     const { spaceRoot } = template;

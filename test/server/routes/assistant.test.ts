@@ -337,7 +337,7 @@ describe("the chat route", () => {
   });
 
   // A selection is the focused tab's: the tab beside is named, never quoted.
-  it("quotes the node selected on the focused Flow's canvas, never on the Flow beside", async () => {
+  it("quotes the node selected on the focused Flow's graph, never on the Flow beside", async () => {
     const graph = {
       nodes: [{ id: "prompt-1", type: "prompt", position: { x: 0, y: 0 }, config: { text: "hello there" } }],
       edges: [],

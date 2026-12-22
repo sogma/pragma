@@ -99,7 +99,7 @@ export function registerShowInFolder(
     return path === undefined || isLibraryPath(path) ? undefined : path;
   };
   deps.commands.register({
-    id: "file.showInFolder",
+    id: "file.revealInFolder",
     label: showInFolderLabel(bridge.platform),
     when: (context, arg) => shownPath(context, arg) !== undefined,
     run: (context, arg) => {
@@ -107,7 +107,7 @@ export function registerShowInFolder(
       if (path !== undefined) void bridge.showInFolder(path);
     },
   });
-  deps.menus.register(COMMAND_PALETTE, [{ command: "file.showInFolder" }]);
+  deps.menus.register(COMMAND_PALETTE, [{ command: "file.revealInFolder" }]);
 }
 
 // A user skill's tab, which has no path, by its address: Pragma only reads

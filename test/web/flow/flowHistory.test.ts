@@ -13,7 +13,7 @@ function wire(source: string, target: string, targetPort = "text_1"): FlowEdgeIn
   return { id: `e-${source}-${target}-${targetPort}`, source, sourcePort: "text", target, targetPort };
 }
 
-// The live graph is edited in place, as the canvas edits it.
+// The live graph is edited in place, as the graph edits it.
 function setup(graph: FlowGraph) {
   const root = document.createElement("div");
   const history = createFlowHistory(root);
@@ -73,7 +73,7 @@ describe("flowHistory steps", () => {
     expect(history.canUndo()).toBe(false);
   });
 
-  it("makes a change from outside the canvas a step of its own, which typing never joins", () => {
+  it("makes a change from outside the graph a step of its own, which typing never joins", () => {
     const a = node("a", { text_1: "" });
     const graph: FlowGraph = { nodes: [a], edges: [] };
     const { history, type } = setup(graph);
@@ -87,7 +87,7 @@ describe("flowHistory steps", () => {
     expect(history.undo()?.nodes[0].config.text_1).toBe("");
   });
 
-  it("records no step for where the canvas looks or which mode it shows", () => {
+  it("records no step for where the graph looks or which mode it shows", () => {
     const graph: FlowGraph = { nodes: [node("a")], edges: [] };
     const { history, press } = setup(graph);
     press();

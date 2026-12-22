@@ -1252,15 +1252,15 @@ describe("Reveal on a tile's menu", () => {
   it("offers Reveal in space and Reveal in library on a gallery tile, never on a tree row", () => {
     const { commands, menus } = harness();
     commands.register({ id: "space.reveal", label: "Reveal in space", run: () => undefined });
-    commands.register({ id: "library.show", label: "Reveal in library", run: () => undefined });
+    commands.register({ id: "library.reveal", label: "Reveal in library", run: () => undefined });
     const reveals = (target: TreeTarget) =>
       menus
         .resolve("tree", emptyContext, target)
         .map((item) => item.command)
-        .filter((command) => command === "space.reveal" || command === "library.show");
+        .filter((command) => command === "space.reveal" || command === "library.reveal");
     const naming = {} as NonNullable<TreeTarget["naming"]>;
-    expect(reveals({ node: file("notes/a.md"), naming })).toEqual(["space.reveal", "library.show"]);
-    expect(reveals({ node: folder("notes"), naming })).toEqual(["space.reveal", "library.show"]);
+    expect(reveals({ node: file("notes/a.md"), naming })).toEqual(["space.reveal", "library.reveal"]);
+    expect(reveals({ node: folder("notes"), naming })).toEqual(["space.reveal", "library.reveal"]);
     expect(reveals({ node: file("notes/a.md") })).toEqual([]);
     expect(reveals({ node: folder("notes") })).toEqual([]);
 
@@ -1274,12 +1274,12 @@ describe("Reveal on a tile's menu", () => {
     expect(group({ node: file("notes/a.md"), naming }).slice(-3)).toEqual([
       "bookmarks.add",
       "space.reveal",
-      "library.show",
+      "library.reveal",
     ]);
     expect(group({ node: folder("notes"), naming }).slice(-3)).toEqual([
       "bookmarks.add",
       "space.reveal",
-      "library.show",
+      "library.reveal",
     ]);
   });
 });
@@ -1311,7 +1311,7 @@ describe("Icons on the tree's menu", () => {
     "gallery.openFolderInNewTab",
     "gallery.openFolderToSide",
     "space.reveal",
-    "library.show",
+    "library.reveal",
     "tree.zoomIn",
     "tree.context",
     "search.inFolder",

@@ -220,6 +220,18 @@ export function recordJobEnd(job: JobRecord): Promise<void> {
   );
 }
 
+/** Renames a run's start kept as "canvas" to "graph", before a host serves.
+ * A failure is said on the console and leaves the lines for the next start. */
+export async function moveCanvasStarts(): Promise<void> {
+  for (const spaceId of Object.keys(loadGlobalConfig().spaces ?? {})) {
+    await generationStore()
+      .rewrite(spaceId, (line) =>
+        line.kind === "run" && line.started === "canvas" ? { ...line, started: "graph" satisfies RunStart } : line,
+      )
+      .catch((error: unknown) => console.error("Couldn't update the generation log:", error));
+  }
+}
+
 /** Lets each registered space's days past the week go. */
 export async function pruneGenerationLogs(): Promise<void> {
   const before = Date.now() - GENERATION_KEEP_MS;

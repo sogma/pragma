@@ -7,6 +7,7 @@ import path from "node:path";
 import { withHostStateLock } from "../config/hostStateFile.ts";
 import { globalGenerationsDir } from "../config/loadConfig.ts";
 import { localDay } from "../protocol/localDay.ts";
+import { writeFileAtomic } from "./spaceFiles.ts";
 
 /** One line of the log, as a row: its id, its space, when, what kind of
  * line it is, and that kind's own fields. */
@@ -26,6 +27,9 @@ export interface GenerationStore {
   /** The space's lines from `since` on, oldest first, lines of the same
    * moment in the order they were added. */
   read(spaceId: string, since: number): Promise<GenerationLine[]>;
+  /** Puts `change`'s line in place of each line it returns another for. A
+   * line it hands back, or one that can't be read, stays byte for byte. */
+  rewrite(spaceId: string, change: (line: GenerationLine) => GenerationLine): Promise<void>;
   /** Removes every line kept on a day before `before`'s. */
   prune(spaceId: string, before: number): Promise<void>;
   /** Removes every line the space has. */
@@ -103,6 +107,28 @@ export function createFileGenerationStore(dirOf: (spaceId: string) => string = g
         }
       }
       return lines.sort((a, b) => a.at - b.at);
+    },
+    async rewrite(spaceId, change) {
+      const dir = dirOf(spaceId);
+      if ((await days(dir)).length === 0) return;
+      const changed = (raw: string): string => {
+        try {
+          const parsed: unknown = JSON.parse(raw);
+          if (!isLine(parsed)) return raw;
+          const next = change(parsed);
+          return next === parsed ? raw : JSON.stringify(next);
+        } catch {
+          return raw;
+        }
+      };
+      await withHostStateLock(dir, async () => {
+        for (const day of await days(dir)) {
+          const file = path.join(dir, `${day}.jsonl`);
+          const text = await readFile(file, "utf8");
+          const next = text.split("\n").map(changed).join("\n");
+          if (next !== text) await writeFileAtomic(file, next, { mode: 0o600 });
+        }
+      });
     },
     async prune(spaceId, before) {
       const dir = dirOf(spaceId);

@@ -35,7 +35,7 @@ function setup(nodes: FlowNodeInstance[], overrides: Partial<AppModeDeps> = {}) 
   const graph: FlowGraph = { nodes, edges: [] };
   const opened: MenuOpenOptions[] = [];
   const el = () => document.createElement("div");
-  const elements = { pane: el(), hud: el(), canvasToolbar: el(), appModePane: el() };
+  const elements = { pane: el(), hud: el(), viewportToolbar: el(), appModePane: el() };
   document.body.append(elements.appModePane);
   const deps: AppModeDeps = {
     elements,
@@ -75,7 +75,7 @@ describe("appMode", () => {
     expect(appMode.isActive()).toBe(true);
     // The graph keeps the Flow's default view: a switch never writes it.
     expect(graph.appModeActive).toBeUndefined();
-    expect([elements.pane.hidden, elements.hud.hidden, elements.canvasToolbar.hidden]).toEqual([true, true, true]);
+    expect([elements.pane.hidden, elements.hud.hidden, elements.viewportToolbar.hidden]).toEqual([true, true, true]);
     expect(elements.appModePane.hidden).toBe(false);
     expect(elements.appModePane.querySelector(".flow-app-empty")?.textContent).toMatch(/Nothing exposed yet/);
 
@@ -549,7 +549,7 @@ describe("appMode", () => {
     expect(pictureZone(elements.appModePane).textContent).toBe("Click or drop an image");
   });
 
-  // Expose is the canvas's, and every field here is exposed already, so a
+  // Expose is the graph's, and every field here is exposed already, so a
   // right-click offers only the picture's own actions.
   it("an exposed image picker's right-click offers Choose image and Clear, and no Expose", async () => {
     const image: SandboxReadResult = { kind: "image", mediaType: "image/png", data: "AAAA" };

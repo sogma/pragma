@@ -1,11 +1,11 @@
-// Running a Flow without the canvas. The scheduler and the node executors
+// Running a Flow without the editor. The scheduler and the node executors
 // are protocol code shared with the editor (src/protocol/flowRuntime.ts,
 // flowExecutors.ts); this supplies the half of a run context the browser
 // otherwise fills in (docs/protocol.md, Flows → Execution).
 //
 // Nothing here relaxes a permission. The capability calls go through the
 // same sandbox.ts checks the /api/sandbox/* routes use, so a headless run is
-// checked by the same code a canvas run is.
+// checked by the same code an editor's run is.
 
 import { randomUUID } from "node:crypto";
 import { readClock } from "../protocol/datePlaceholders.ts";
@@ -106,7 +106,7 @@ function describeLimit(ms: number): string {
  *
  * Grants are consulted, never requested: there is no one to prompt, so a
  * capability not already granted is refused and the executor that needed it
- * fails naming it. Approvals are created only by a human at the canvas,
+ * fails naming it. Approvals are created only by a human at the graph,
  * which keeps a headless runner unable to widen what a flow may do. */
 export async function runFlowHeadless(
   spaceRoot: string,
@@ -196,7 +196,7 @@ export async function runFlowHeadless(
     },
     // Read from the image's own header rather than an <img>, by its signature
     // as an <img> reads it, so a loadImage node with a persisted path runs
-    // here exactly as it does on the canvas.
+    // here exactly as it does in the editor.
     decodeImageDimensions: async (_mediaType, data) => readImageDimensions(bytesReader(Buffer.from(data, "base64"))),
     // A picker's ephemeral bytes never exist here. A loadImage node with a
     // persisted `imagePath` runs unchanged; one without it fails naming the
@@ -230,7 +230,7 @@ export async function runFlowHeadless(
     await recordRun(spaceId, { flow: doc.path, run, event: "end", outcome: ended, errors });
   }
   const outcome = summarize(graph, result);
-  // Nothing watches a headless run: there is no canvas lighting up nodes and
+  // Nothing watches a headless run: there is no graph lighting up nodes and
   // no status bar counting the model calls it made. Recorded here rather than
   // at each caller so a new one cannot forget to.
   recordActivity(
@@ -299,7 +299,7 @@ function summarize(graph: FlowGraph, result: RunResult): FlowRunOutcome {
     .filter((entry): entry is FlowRunOutcome["results"][number] => entry.value !== undefined);
 
   // No fallback when nothing is exposed. Inferring results from the graph's
-  // shape — everything nothing consumes — promotes canvas debris to an
+  // shape — everything nothing consumes — promotes the graph's debris to an
   // answer, and a caller can't tell the guess from the real thing. Say so
   // rather than invent, as architecture.md's Compatibility section rules.
   // `--all` is how you see every node's value.

@@ -29,7 +29,7 @@
    One class only: .running and .selected must outrank it, so their border wins.
 
    The fade is over --bg-secondary, not --bg-primary: .flow-pane has no
-   background of its own, so a card in the base token blends into the canvas.
+   background of its own, so a card in the base token blends into the graph.
    --bg-secondary gives a subtler lift than --bg-inset. */
 .flow-node:not(.tinted) {
   --node-color: var(--border-color);
@@ -126,7 +126,7 @@
 
 /* A node a run leaves out: a disabled one greyed and tagged, one a disabled
    node feeds dimmed. Opacity on the whole card, so its pins fade with it and
-   meet the wires' dashes (canvas.css). */
+   meet the wires' dashes (pane.css). */
 .flow-node.disabled {
   opacity: 0.4;
 }
@@ -206,7 +206,7 @@
   cursor: text;
 }
 
-/* The canvas card's collapse toggle, wrapped around its title icon: the
+/* The graph card's collapse toggle, wrapped around its title icon: the
    icon is a mask, which would clip a hover background of its own. The
    negative margin keeps the hover square out of the layout, so the title bar
    stays its height and the name stays put.
@@ -252,7 +252,7 @@
    A collapsed card shrinks to its title, so the caption keeps the width the
    card has open, which nodeCard.ts records.
 
-   It takes no pointer: a press on it reaches the canvas beneath, so only the
+   It takes no pointer: a press on it reaches the graph beneath, so only the
    card's box drags or selects the node. */
 .flow-node-comment {
   position: absolute;

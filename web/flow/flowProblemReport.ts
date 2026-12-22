@@ -1,7 +1,7 @@
 // What's wrong with the open Flow, reported to its pane (docs/architecture.md,
 // Feedback and interaction): what its graph says that a run can't do as
 // written (flowProblems.ts), and each file a node names that its card found
-// gone, which the run would fail on. The canvas feeds both: its saves after
+// gone, which the run would fail on. The view feeds both: its saves after
 // every change, its cards as they check their files.
 import { FLOW_NODE_REGISTRY } from "../../src/protocol/flowNodes.ts";
 import { flowProblems, nodeName, problemLine } from "../../src/protocol/flowProblems.ts";

@@ -1,4 +1,4 @@
-// The paths a Flow's nodes store, as the canvas reads and writes them: read
+// The paths a Flow's nodes store, as the editor reads and writes them: read
 // from the Flow's folder as a run reads them, and an entry dropped on a node
 // written from there by the one writing rule every document follows.
 import { resolveDeclaredPath } from "../../src/protocol/relativeReference.ts";

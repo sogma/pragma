@@ -733,7 +733,7 @@ export function createLibraryManager(deps: LibraryManagerDeps): LibraryManager {
   });
 
   deps.commands.register({
-    id: "library.show",
+    id: "library.reveal",
     label: "Reveal in library",
     when: (_, arg) => libraryEntryOf(arg) !== undefined,
     run: (_, arg) => {

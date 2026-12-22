@@ -167,7 +167,7 @@ function openable(label: HTMLElement, open: (place?: OpenPlace) => void): void {
 
 const PRIVATE = "Private: kept from every model";
 const UNTRUSTED = "The assistant uses these skills only once you trust this space.";
-const SHOW_IN_FOLDER = "file.showInFolder";
+const REVEAL_IN_FOLDER = "file.revealInFolder";
 
 export function createSkillsSection(deps: SkillsSectionDeps): SkillsSection {
   const body = el("div", "skills-section");
@@ -379,10 +379,11 @@ export function createSkillsSection(deps: SkillsSectionDeps): SkillsSection {
     ];
   }
 
-  // Only the desktop app has Show in folder; elsewhere the menu drops it.
+  // Only the desktop app can reveal a file in its folder; elsewhere the menu
+  // drops the row.
   function folderActions(address: string): MenuItem[] {
     return [
-      { command: SHOW_IN_FOLDER, arg: { folder: address }, group: "file" },
+      { command: REVEAL_IN_FOLDER, arg: { folder: address }, group: "file" },
       copyPathItem({ group: "file", arg: { folder: address } }),
     ];
   }
@@ -397,7 +398,7 @@ export function createSkillsSection(deps: SkillsSectionDeps): SkillsSection {
           { command: "editor.openToSide", arg: file, group: "open", clicks: SIDE_CLICKS, keys: SIDE_KEYS },
         ]
       : [];
-    if (user) items.push({ command: SHOW_IN_FOLDER, arg: file, group: "file" });
+    if (user) items.push({ command: REVEAL_IN_FOLDER, arg: file, group: "file" });
     else if (opens) items.push({ command: "history.reveal", arg: file, group: "file" });
     return [...items, copyPathItem({ group: "file", arg: file })];
   }

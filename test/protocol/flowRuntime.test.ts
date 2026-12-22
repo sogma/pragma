@@ -223,12 +223,12 @@ describe("a wire naming a missing port", () => {
   // As after a port is renamed: the saved edge still names the old id.
   it("fails the node it goes into, naming the port, rather than running it unwired", async () => {
     const into = await runFlow(promptThenShow("text", "txt"), context());
-    expect(into.errors.get("show-1")).toBe('A wire goes into "txt", a port this node doesn\'t have. Disconnect it.');
+    expect(into.errors.get("show-1")).toBe('A wire goes into "txt", a pin this node doesn\'t have. Disconnect it.');
     expect(into.outputs.has("show-1")).toBe(false);
 
     const from = await runFlow(promptThenShow("reply", "text"), context());
     expect(from.errors.get("show-1")).toBe(
-      'A wire comes from "reply", a port node "prompt-1" doesn\'t have. Disconnect it.',
+      'A wire comes from "reply", a pin node "prompt-1" doesn\'t have. Disconnect it.',
     );
   });
 });
@@ -291,7 +291,7 @@ describe("the finish hook", () => {
 });
 
 describe("holding a result", () => {
-  // A Prompt feeding a Generate Text feeding a Show Text, as the canvas
+  // A Prompt feeding a Generate Text feeding a Show Text, as the graph
   // would run it.
   function promptToGenerate(text: string): FlowGraph {
     return {

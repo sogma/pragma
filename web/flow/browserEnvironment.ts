@@ -220,8 +220,8 @@ function recordGeneration(record: GenerationRecord, nodeId: string, generation: 
 }
 
 /** A run's context, with the environment half filled in. The caller supplies
- * only what is specific to *this* flow and *this* canvas; everything an
- * executor needs from the browser itself comes from here, so the canvas never
+ * only what is specific to *this* Flow and *this* view of it; everything an
+ * executor needs from the browser itself comes from here, so the view never
  * restates it. */
 export function createFlowContext(
   flow: Omit<
@@ -315,7 +315,7 @@ export function confirmRestDialog(
 }
 
 // Reads the pixel dimensions out of the image bytes themselves, the same way
-// the canvas's own dropzone preview does, rather than trusting OS or space
+// the graph's own dropzone preview does, rather than trusting OS or space
 // file metadata that either source could lack or lie about.
 export function decodeImageDimensions(mediaType: string, data: string): Promise<{ width: number; height: number }> {
   return new Promise((resolve, reject) => {

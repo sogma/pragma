@@ -260,7 +260,7 @@ describe("the Bookmarks view", () => {
       run: vi.fn(),
     });
     commands.register({
-      id: "library.show",
+      id: "library.reveal",
       label: "Reveal in library",
       when: (_, arg) => inLibrary(arg),
       run: vi.fn(),

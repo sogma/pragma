@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createCardMeasures } from "../../../web/flow/cardMeasures.ts";
 
 // A card is measured from its rect, and cards placed together only once the
-// last of them is in, since each read between writes lays the canvas out.
+// last of them is in, since each read between writes lays the graph out.
 
 function setup(ids: string[]) {
   const nodeLookup = new Map<string, InternalNodeBase>();
@@ -25,7 +25,7 @@ function setup(ids: string[]) {
 }
 
 describe("cardMeasures", () => {
-  it("measures a card at once, at the canvas's scale", () => {
+  it("measures a card at once, at the graph's scale", () => {
     const { measures, nodeLookup, reads } = setup(["a"]);
     measures.measure("a");
     expect(reads).toEqual(["a"]);

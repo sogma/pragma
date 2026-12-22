@@ -97,7 +97,7 @@ function barMenus(deps: MenuBarDeps, spaces: () => RecentSpaces): BarMenu[] {
         { command: "tree.rename", label: "Rename File…", group: "file" },
         { command: "bookmarks.add", when: unless("bookmarks.edit"), group: "file" },
         { command: "bookmarks.edit", when: applies("bookmarks.edit"), group: "file" },
-        { command: "file.showInFolder", group: "file" },
+        { command: "file.revealInFolder", group: "file" },
         { command: "tree.delete", label: () => removalLabel(files.moveToTrash.get()), group: "file" },
         { command: "tab.close", label: "Close Tab", group: "close" },
         // Off Mod+W, which closes a tab, as in a browser.

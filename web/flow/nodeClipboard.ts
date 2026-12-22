@@ -1,4 +1,4 @@
-// Copy, Cut, Paste and Clone on the Flow canvas. A copy is the selected
+// Copy, Cut, Paste and Clone on the Flow graph. A copy is the selected
 // node, a For Each with its End, and the wires between them, as text holding
 // the Flow format's own node and wire entries: pasted into a note or the thread
 // it reads as the nodes, and a paste takes only text marked as such a copy.
@@ -10,7 +10,7 @@ import { FOR_EACH_END_TYPE, FOR_EACH_PAIR_KEY, FOR_EACH_TYPE } from "../../src/p
 import { resolveDeclaredPath } from "../../src/protocol/relativeReference.ts";
 import { dirnameOf, type RootedPath } from "../../src/protocol/rootedPath.ts";
 import type { FlowEdgeInstance, FlowGraph, FlowNodeInstance } from "../../src/protocol/types.ts";
-import { paneFlowPosition } from "./canvasDrop.ts";
+import { paneFlowPosition } from "./flowDrop.ts";
 import { flowStoredPath } from "./flowPaths.ts";
 import type { NodeSelection } from "./nodeSelection.ts";
 import { pairOf } from "./zones.ts";
@@ -163,7 +163,7 @@ export interface NodeClipboardDeps {
   graph(): FlowGraph;
   flowPath(): string;
   selection: Pick<NodeSelection, "id" | "select">;
-  // Focus is on the canvas, not a field, and App mode is off: Copy goes
+  // Focus is on the graph, not a field, and App mode is off: Copy goes
   // ahead in a locked Flow, which only Cut, Paste and Clone change.
   focused(): boolean;
   locked(): boolean;
@@ -173,7 +173,7 @@ export interface NodeClipboardDeps {
 }
 
 /** Copy, Cut and Paste are the page's clipboard events, which the keys and
- * the Edit menu's rows both fire. Text selected on the canvas, as in a
+ * the Edit menu's rows both fire. Text selected in the graph, as in a
  * result box, is copied as text. */
 export function wireNodeClipboard(deps: NodeClipboardDeps): { clone(nodeId: string): void } {
   let pointer: { clientX: number; clientY: number } | undefined;
@@ -198,8 +198,8 @@ export function wireNodeClipboard(deps: NodeClipboardDeps): { clone(nodeId: stri
     event.preventDefault();
     if (cut) deps.remove(nodeId);
   }
-  // Under the pointer while it is over the canvas, else at the middle of the
-  // canvas, as for a paste from the Edit menu.
+  // Under the pointer while it is over the graph, else at the middle of the
+  // pane, as for a paste from the Edit menu.
   function pastePoint(): { x: number; y: number } {
     const rect = deps.pane.getBoundingClientRect();
     const middle = { clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2 };

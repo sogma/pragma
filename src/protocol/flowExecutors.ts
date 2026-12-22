@@ -210,7 +210,7 @@ export interface SandboxPort {
 
 /** The document a user started the run from, fixed at the moment they did:
  * a later edit neither changes what a node reads nor moves where a
- * replacement lands. Only a toolkit button binds one; a run from the canvas
+ * replacement lands. Only a toolkit button binds one; a run from the graph
  * or from outside the app has none. */
 export interface DocumentPort {
   readonly path: string;
@@ -355,7 +355,7 @@ export interface NodeExecutionContext {
    * changed. Absent where no one reads them. */
   report?: (nodeId: string, lines: string[]) => void;
   /** Each image or video generation as it settles, reused or paid for, for
-   * the record a user reads afterwards: the canvas's Console, a headless
+   * the record a user reads afterwards: the editor's Console, a headless
    * run's activity entry. */
   spent?: (nodeId: string, spend: GenerationSpend) => void;
   /** Each text generation as it settles, answered or failed, for the
@@ -1127,7 +1127,7 @@ const resolveReferences: NodeExecutor = async (node, inputs, context) => {
 };
 
 // Drawing is the editor's; what can be checked without drawing fails here,
-// so a run with no canvas fails the same way one with a canvas does. A column
+// so a run with no editor fails the same way one with an editor does. A column
 // the rows lack names the ones they have, as Get Field does.
 const chart: NodeExecutor = async (node, inputs) => {
   const input = inputs.rows;
@@ -1942,7 +1942,7 @@ const writeTable: NodeExecutor = async (node, inputs, context) => {
   return { path: outputPath(context, tablePath) };
 };
 
-// A canvas annotation, not a computation — no ports, so nothing to read and
+// A graph annotation, not a computation — no ports, so nothing to read and
 // nowhere for a result to go. Still needs an entry here (the runner errors
 // on any node type missing one), just one that does nothing. See
 // FLOW_NODE_REGISTRY's comment entry.

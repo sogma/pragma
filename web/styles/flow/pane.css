@@ -9,7 +9,7 @@
   cursor: grabbing;
 }
 
-/* The canvas takes focus so its keys (Delete, Undo) reach it; the selected
+/* The graph takes focus so its keys (Delete, Undo) reach it; the selected
    card's highlight shows what they act on, never a ring round the pane. A
    key pressed after a click would otherwise turn :focus-visible on. */
 .flow-pane:focus {
@@ -112,10 +112,10 @@
   transform-origin: 0 0;
 }
 
-/* The Flow canvas's placement for that notice. .flow-pane covers the pane
+/* The Flow pane's placement for that notice. .flow-pane covers the pane
    absolutely, so this needs a z-index to paint above the graph, but it stays
    in flow, so it lands under the centred title bar rather than over it. Width
-   capped so a wide pane doesn't stretch one sentence across the canvas.
+   capped so a wide pane doesn't stretch one sentence across the graph.
 
    Nodes pass under it, so its see-through fill goes over the panel's colour:
    without it a node shows through the sentence. */

@@ -18,7 +18,7 @@ function escapeScriptContent(json: string): string {
   return json.replace(/<\/script/gi, "<\\/script");
 }
 
-// Steps per unit a file keeps: whole canvas units, and zoom to hundredths.
+// Steps per unit a file keeps: whole graph units, and zoom to hundredths.
 // A drag leaves fractions that would rewrite both numbers at every move.
 const POINT = { x: 1, y: 1 };
 const SIZE = { width: 1, height: 1 };

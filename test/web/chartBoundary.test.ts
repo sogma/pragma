@@ -1,5 +1,5 @@
 // The chart library stays behind one adapter, as the graph library does
-// behind the Flow canvas's (docs/architecture.md's Frontend layers): every other
+// behind the Flow graph's (docs/architecture.md's Frontend layers): every other
 // module speaks ChartSpec, so a library change touches that file alone.
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";

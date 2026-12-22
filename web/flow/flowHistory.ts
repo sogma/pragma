@@ -1,4 +1,4 @@
-// Undo and Redo for the Flow canvas: each Flow's recorded graphs, and how
+// Undo and Redo for a Flow's graph: each Flow's recorded graphs, and how
 // the live graph becomes one of them.
 //
 // A step is what one user action changed. A pointer press, a key or a drop
@@ -17,8 +17,8 @@ import { missingPortIds } from "../../src/protocol/flowProblems.ts";
 import { graphSlots } from "../../src/protocol/flowSlots.ts";
 import type { FlowEdgeInstance, FlowGraph, FlowNodeInstance } from "../../src/protocol/types.ts";
 
-// What a step covers: the graph but where the canvas looks and which mode it
-// shows. An Undo never pans the canvas or leaves App mode.
+// What a step covers: the graph but where it is panned to and which mode it
+// shows. An Undo never pans the view or leaves App mode.
 export type RecordedGraph = Omit<FlowGraph, "viewport" | "appModeActive">;
 
 // A graph as written, to restore it key for key, and canonical, to compare
@@ -47,7 +47,7 @@ interface Track {
   fresh: boolean;
   // The field the open step typed into, while more typing there joins it.
   typing?: string;
-  // The next change comes from outside the canvas.
+  // The next change comes from outside the view.
   landing?: boolean;
 }
 
@@ -169,7 +169,7 @@ export interface FlowHistory {
   changed(graph: FlowGraph): void;
   // A change no step takes back, such as the take a Generate made.
   settled(graph: FlowGraph): void;
-  // The next change comes from outside the canvas, such as the assistant's: a
+  // The next change comes from outside the view, such as the assistant's: a
   // step of its own, which typing into a field it changed never joins.
   landing(): void;
   canUndo(): boolean;

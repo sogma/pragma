@@ -481,7 +481,7 @@ export function registerEditorChromeCommands(deps: EditorChromeCommandDeps): voi
     run: () => deps.activeFlowView()?.showPermissionsPanel(),
   });
   commands.register({
-    id: "applet.toggleCode",
+    id: "applet.toggleSourceMode",
     label: "Source mode",
     when: (context) => context.tab.kind === "applet" || context.tab.kind === "applet-source",
     run: (context) => {
@@ -581,7 +581,7 @@ export function registerEditorChromeCommands(deps: EditorChromeCommandDeps): voi
     { command: "flow.permissions", glyph: glyph("key") },
     ...defaultViewItem(context),
     {
-      command: "applet.toggleCode",
+      command: "applet.toggleSourceMode",
       checked: (context) => context.tab.kind === "applet-source",
       glyph: glyph("source-mode"),
     },
@@ -605,7 +605,7 @@ export function registerEditorChromeCommands(deps: EditorChromeCommandDeps): voi
     { command: "document.find", label: "Find in document…" },
     { command: "document.replace", label: "Replace in document…" },
     { command: "data.design", label: "Toggle Design mode" },
-    { command: "applet.toggleCode", label: "Applet: Toggle Source mode" },
+    { command: "applet.toggleSourceMode", label: "Applet: Toggle Source mode" },
     { command: "flow.appMode", label: "Flow: Toggle App mode" },
     { command: "flow.rename", label: "Flow: Title…" },
     { command: "flow.permissions", label: "Flow: Permissions…" },

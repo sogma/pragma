@@ -94,14 +94,16 @@ export function foldersToMake(dir: string): { make: string[] } | { blocked: stri
  *
  * Bytes as well as text: passing "utf8" for a dropped image would re-encode
  * the binary into mojibake. Bytes may also stream in, for a download too big
- * to hold. */
+ * to hold. `mode` is set on the new file, since the rename drops the old
+ * one's. */
 export async function writeFileAtomic(
   filePath: string,
   content: string | Uint8Array | AsyncIterable<Uint8Array>,
+  options: { mode?: number } = {},
 ): Promise<void> {
   const tempPath = atomicTempPath(filePath);
   try {
-    await writeFile(tempPath, content, typeof content === "string" ? "utf8" : null);
+    await writeFile(tempPath, content, { encoding: typeof content === "string" ? "utf8" : null, mode: options.mode });
     await rename(tempPath, filePath);
   } catch (error) {
     await rm(tempPath, { force: true }).catch(() => {});

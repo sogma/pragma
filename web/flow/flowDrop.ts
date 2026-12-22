@@ -1,5 +1,5 @@
-// Dropping a space document onto empty canvas, and the pane-coordinate math
-// every canvas gesture that places something needs. The canvas itself
+// Dropping a space document onto empty pane, and the pane-coordinate math
+// every gesture that places something in the graph needs. The Flow view
 // (xyflowAdapter) owns the graph; this owns only "where in flow space did
 // that pointer land" and "what does dropping this file mean."
 
@@ -23,7 +23,7 @@ import { draggedPathInFlight, readDraggedPath } from "../core/paths.ts";
 import { flowStoredPath } from "./flowPaths.ts";
 
 // [x offset, y offset, zoom] — @xyflow/system's Transform, taken structurally
-// so this module doesn't depend on the canvas library for three numbers.
+// so this module doesn't depend on the graph library for three numbers.
 type PaneTransform = readonly [number, number, number];
 
 /** Where a point on screen over the pane lands in flow coordinates — the
@@ -71,7 +71,7 @@ export function dragConsents(node: Pick<FlowNodeInstance, "type" | "config">): F
 /** A node's config bag, as node creation seeds it and a picker later edits it. */
 export type NodeConfig = Record<string, unknown>;
 
-export interface CanvasDropDeps {
+export interface FlowDropDeps {
   // Read per-event, not captured: the viewport moves under these listeners.
   transform(): PaneTransform;
   // The open Flow's path, which the dropped path is written from, as a
@@ -84,7 +84,7 @@ export interface CanvasDropDeps {
   createNode(type: string, x: number, y: number, seed: NodeConfig): void;
 }
 
-/** Dragging a document out of the space tree onto empty canvas drops in the
+/** Dragging a document out of the space tree onto empty pane drops in the
  * Load node for its kind with the path filled; over a card, its own picker
  * stays the target.
  *
@@ -92,7 +92,7 @@ export interface CanvasDropDeps {
  * the payload unreadable until the drop — that is what gives an unsupported
  * file a "no drop" cursor. The drop reads the real payload, so a stale
  * in-flight value can only cost a wrong cursor. */
-export function wireCanvasDrop(pane: HTMLElement, deps: CanvasDropDeps): void {
+export function wireFlowDrop(pane: HTMLElement, deps: FlowDropDeps): void {
   pane.addEventListener("dragover", (event) => {
     if ((event.target as HTMLElement).closest(".flow-node")) return;
     const dragged = draggedPathInFlight();

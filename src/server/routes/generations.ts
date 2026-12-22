@@ -10,7 +10,7 @@ import { generationStore } from "../generationStore.ts";
 import { readSandboxDocument, SandboxRequestError } from "../sandbox.ts";
 import type { Incoming, RouteContext } from "./shared.ts";
 
-const WINDOW_STARTS: readonly RunStart[] = ["canvas", "app", "generate", "toolkit"];
+const WINDOW_STARTS: readonly RunStart[] = ["graph", "app", "generate", "toolkit"];
 const OUTCOMES = ["finished", "failed", "cancelled"] as const;
 
 const shortText = (value: unknown, limit: number): value is string =>

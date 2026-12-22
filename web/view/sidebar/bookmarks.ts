@@ -768,7 +768,7 @@ export function createBookmarksView(deps: BookmarksViewDeps): SidebarView {
       },
     },
     { command: "space.reveal", group: "show", glyph: "var(--icon-space)" },
-    { command: "library.show", group: "show", glyph: "var(--icon-library)" },
+    { command: "library.reveal", group: "show", glyph: "var(--icon-library)" },
     { command: "tree.zoomIn", group: "show", glyph: "var(--icon-focus)", clicks: ["Alt+Click"] },
     { command: "bookmarks.remove", group: "remove", glyph: "var(--icon-bookmark-minus)" },
   ]);

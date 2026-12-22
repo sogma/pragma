@@ -97,7 +97,7 @@ function record(
 }
 
 /** Drops every approval recorded for a space, by **id** rather than path —
- * the Manage Spaces actions that need this (Reset approvals, Forget) act on a
+ * the Manage Spaces actions that need this (Reset permissions, Forget) act on a
  * registry entry whose folder may have been moved or deleted, so there is no
  * path to resolve. */
 export async function clearSpaceGrants(spaceId: string): Promise<void> {
@@ -165,7 +165,7 @@ export async function remapGrantHash(
   return moved !== undefined;
 }
 
-/** `subject`'s leave to run with nobody at the canvas, on `now`'s day —
+/** `subject`'s leave to run with nobody at the graph, on `now`'s day —
  * none with no entry at the subject's current hash. A last day holds through
  * its end. One that names no real day holds nothing, so a hand-edited typo
  * fails closed. */
@@ -180,7 +180,7 @@ export async function unattendedStanding(
   return { allowed: localDay(now) <= recorded, until: recorded };
 }
 
-/** Whether `subject` may run with nobody at the canvas on `now`'s day. */
+/** Whether `subject` may run with nobody at the graph on `now`'s day. */
 export async function isUnattendedGranted(spaceRoot: string, subject: GrantSubject, now?: Date): Promise<boolean> {
   return (await unattendedStanding(spaceRoot, subject, now)).allowed;
 }

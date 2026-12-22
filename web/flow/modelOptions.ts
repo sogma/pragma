@@ -92,7 +92,7 @@ export function effortFieldOf(node: FlowNodeInstance, persist: () => void): Effo
   };
 }
 
-// The canvas and App mode must save the model and drop an unsupported
+// The graph and App mode must save the model and drop an unsupported
 // effort in one edit so undo restores both.
 export function createNodeModelField(
   fields: ModelFields,

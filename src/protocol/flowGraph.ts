@@ -1,5 +1,5 @@
 // A Flow's graph as its file's graph block holds it. Isomorphic, unlike the
-// Flow file module: the canvas reads the graphs of a change made to the Flow
+// Flow file module: the editor reads the graphs of a change made to the Flow
 // it shows, and must read them as the server read the file it opened.
 import type { AppModeSize, FlowEdgeInstance, FlowGraph, FlowNodeInstance } from "./types.ts";
 import { normalizeHexColor } from "./types.ts";

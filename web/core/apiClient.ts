@@ -373,7 +373,7 @@ export interface ActiveTitle {
 
 // What's open in one tab, and what each kind caches. A "document" tab's
 // `state` and scroll places stay unset until it is first switched away from,
-// and a "flow" tab's viewport until its canvas first moves; the
+// and a "flow" tab's viewport until its graph first moves; the
 // `{ kind, path }` kinds stay deliberately thin, re-derived on activation.
 export type Tab = (
   | {
@@ -894,7 +894,7 @@ export async function postResetSpaceGrants(id: string): Promise<void> {
   await requestVoid("/api/space/grants/reset", {
     method: "POST",
     body: { id } satisfies SpaceIdRequestBody,
-    fallback: "Failed to reset approvals",
+    fallback: "Failed to reset permissions",
   });
 }
 

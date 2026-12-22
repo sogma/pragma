@@ -1,4 +1,4 @@
-/* An assistant change drawn on the canvas for the user to take or leave
+/* An assistant change drawn on the graph for the user to take or leave
    whole: the marks on the cards, fields and wires it touches. Its controls
    are a change bar (edit-proposal.css). */
 
@@ -8,7 +8,7 @@
 }
 
 /* Above the card, out of its layout: a mark inside it would move the pins
-   from where the canvas measured them. */
+   from where the view measured them. */
 .flow-review-tags {
   position: absolute;
   left: 0;

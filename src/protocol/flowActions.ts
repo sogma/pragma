@@ -20,7 +20,7 @@ export interface FlowAction {
   comment?: string;
   nodeType: string;
   buttonIcon?: string;
-  /** The node's own color; a category's color is the canvas's to draw. */
+  /** The node's own color; a category's color is the graph's to draw. */
   color?: string;
 }
 
@@ -54,7 +54,7 @@ export function buttonGlyphType(
   return "button";
 }
 
-/** One button per Button node, top to bottom as the nodes sit on the canvas,
+/** One button per Button node, top to bottom as the nodes sit in the graph,
  * then left to right. A repeated button label gets a number from its
  * second use on, so no two buttons read the same. A node a run leaves out
  * gives none: its click could run nothing. */

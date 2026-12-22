@@ -40,7 +40,7 @@ export function createPickedPicture(src: string, file: PickedFile): { el: HTMLEl
   bars.hidden = false;
   const el = mediaFrame(img, bars, "flow-picture");
   // The picture's own box counts, as the bars' size rules read it, so the
-  // canvas's zoom leaves the scale as it is. Measured again as the bars are
+  // graph's zoom leaves the scale as it is. Measured again as the bars are
   // about to show, since a card or a tile is resized with the pointer
   // elsewhere.
   const measure = () => {

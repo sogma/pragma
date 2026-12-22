@@ -108,7 +108,7 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
     // Focus inside the menu (its search box, a clicked row) goes back to the
     // anchor it opened under, or for a menu opened at a point to what had it
     // before, an anchor standing for it or not: left to fall to the page, it
-    // would strand a keyboard user in a dialog, and take a Flow canvas's Undo
+    // would strand a keyboard user in a dialog, and take a Flow graph's Undo
     // or a media tab's keys away after a pick from its menu.
     const refocus = element.contains(document.activeElement);
     element.remove();
@@ -248,7 +248,7 @@ export function createContextMenu(deps: ContextMenuDeps): ContextMenu {
         fill(row, item);
         // The value selects for copying. Focusable, so the click selecting it
         // keeps focus in the menu, which hands it back on close: dropped to
-        // the page instead, it would leave a Flow canvas without its Undo.
+        // the page instead, it would leave a Flow's graph without its Undo.
         const value = row.querySelector<HTMLElement>(":scope > .context-menu-detail");
         if (value) value.tabIndex = -1;
       } else {

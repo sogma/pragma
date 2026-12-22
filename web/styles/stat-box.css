@@ -1,6 +1,6 @@
-/* A canvas's readout box: the Flow's position and the frame stats
-   (Settings → Advanced → Show stats). The look only; each canvas places it. */
-.canvas-stat {
+/* A drawn view's readout box: the Flow's position and the frame stats
+   (Settings → Advanced → Show stats). The look only; each view places it. */
+.stat-box {
   font-size: var(--small-font-size);
   font-family: var(--font-monospace);
   color: var(--text-muted);

@@ -11,7 +11,7 @@ const node = (id: string, type: string, config: Record<string, unknown> = {}): F
   config,
 });
 
-// Each node's card where the canvas measured it: x, y, width, height.
+// Each node's card where the graph measured it: x, y, width, height.
 function lookupOf(boxes: Record<string, [number, number, number, number]>): Map<string, InternalNodeBase> {
   return new Map(
     Object.entries(boxes).map(([id, [x, y, width, height]]) => [
@@ -69,7 +69,7 @@ const buttonNamed = (root: HTMLElement, name: string) =>
     (button) => button.getAttribute("aria-label") === name,
   ) as HTMLButtonElement;
 
-describe("a zone on the canvas", () => {
+describe("a zone on the graph", () => {
   it("is drawn under the cards, from its For Each's card to its End's, around the nodes between", () => {
     const { zone } = setUp(zoneGraph());
     expect(zone().parentElement?.className).toBe("flow-zone-layer");

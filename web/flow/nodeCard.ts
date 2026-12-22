@@ -1,5 +1,5 @@
-// A node's card on the canvas — everything inside the card element. The
-// canvas (xyflowAdapter.ts) positions, drags, measures, and connects the
+// A node's card in the graph — everything inside the card element. The
+// view (xyflowAdapter.ts) positions, drags, measures, and connects the
 // cards, and supplies through deps the few things a card needs from it.
 // The per-node registrations a run and an edge change consult live here
 // too, keyed by node id (and port id where a node has several).
@@ -382,7 +382,7 @@ export interface NodeCardDeps {
   // started.
   generate(nodeId: string): void;
   zoom(): number;
-  // A left-drag from a pin starts drawing a connection on the canvas.
+  // A left-drag from a pin starts drawing a connection in the graph.
   startConnection(event: MouseEvent, nodeId: string, handleId: string, type: XYHandleType, el: HTMLElement): void;
   // The card's size changed (collapse, resize, a row added or removed):
   // re-measure it and redraw its edges.
@@ -567,7 +567,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
   // A field's row, and whether the field holds what a new node starts with.
   const fieldDefaults = new WeakMap<HTMLElement, () => boolean>();
   // Per node, what marks its card's unused pins again; `measure` lets one
-  // that changed what shows tell the canvas.
+  // that changed what shows tell the view.
   const unusedSyncers = new Map<string, (measure: boolean) => void>();
 
   // Every edit a card makes. An edit can put a field back to its new-node
@@ -878,7 +878,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     describePin(port, label);
     // A plain input marked optional (FlowPort.required === false, e.g.
     // generate's image_1-image_5) fades like a widget input's unconnected pin.
-    // Always starts unconnected: the canvas's correction pass and live edge
+    // Always starts unconnected: the view's correction pass and live edge
     // events sync it from there.
     if (type === "target" && port.required === false) {
       handle.classList.add("unconnected");

@@ -96,9 +96,9 @@ export async function systemTarget(spaceRoot: string, input: string): Promise<Sy
   }
 }
 
-/** What Show in folder shows: a space path's file or folder, or a skill's,
- * a user skill being one Pragma only reads and so sends there to be edited.
- * Never handed to the default app. */
+/** What the system's file manager shows: a space path's file or folder, or a
+ * skill's, a user skill being one Pragma only reads and so sends there to be
+ * edited. Never handed to the default app. */
 export async function shownTarget(spaceRoot: string, input: string): Promise<SystemTarget> {
   if (!isSkillAddress(input)) return systemTarget(spaceRoot, input);
   try {

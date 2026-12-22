@@ -91,7 +91,7 @@ describe("the menu bar", () => {
     ]);
   });
 
-  it("gives Undo to the Flow canvas while it has an edit to undo, and to macOS otherwise", async () => {
+  it("gives Undo to the Flow graph while it has an edit to undo, and to macOS otherwise", async () => {
     const { commands, keybindings, menuBar, menu } = setup();
     let canvasCanUndo = false;
     commands.register({ id: "flow.undo", label: "Undo", when: () => canvasCanUndo, run: vi.fn() });
@@ -105,7 +105,7 @@ describe("the menu bar", () => {
     expect(menu("Edit")[0]).toEqual({ label: "Undo", command: "flow.undo", enabled: true, chord: "Meta+Z" });
   });
 
-  it("gives Undo and Redo to a canvas while it has a step to take, ahead of the Flow canvas", async () => {
+  it("gives Undo and Redo to a canvas while it has a step to take, ahead of the Flow graph", async () => {
     const { commands, keybindings, menuBar, menu } = setup();
     let steps = false;
     for (const [id, word, key] of [
