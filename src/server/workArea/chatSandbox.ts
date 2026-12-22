@@ -4,7 +4,7 @@ import { isCopilotRulesFile } from "../../protocol/copilotRules.ts";
 import { copyName, entryNameKey } from "../../protocol/entryName.ts";
 import { basenameOf, isLibraryPath, isWithinAddress } from "../../protocol/rootedPath.ts";
 import { isFlowFile, rasterImageMediaTypeForPath, splitDocumentName } from "../../protocol/types.ts";
-import { type ChatEvent, chatAllowances, chatScope } from "../chatLog.ts";
+import { type ChatEvent, chatAllowances, chatImageNames, chatScope } from "../chatLog.ts";
 import { chatStore, isChatImageName, readChatInView } from "../chatStore.ts";
 import { contentFiles } from "../contentFiles.ts";
 import { resolveRootedPath } from "../rootedFiles.ts";
@@ -30,6 +30,18 @@ export function scopeFolder(root: string, input: string): string {
   return resolved.rooted.path;
 }
 
+export function chatReadFolders(root: string, events: readonly ChatEvent[]) {
+  const scope = scopeFolder(root, chatScope(events));
+  const allowed = chatAllowances(events).filter((folder) => {
+    try {
+      return !isLibraryPath(folder) && scopeFolder(root, folder) === folder;
+    } catch {
+      return false;
+    }
+  });
+  return [scope, ...allowed];
+}
+
 // The stored thread selects its scope. Re-read it with the staging lock held
 // so a permission withdrawal during a model call also applies to its result.
 export async function openChatSandbox(root: string, host: EditorSandbox, id: string, discard = false) {
@@ -40,17 +52,9 @@ export async function openChatSandbox(root: string, host: EditorSandbox, id: str
     current = undefined;
     const events = await boundChat(host, id);
     if (discard) return;
-    const scope = scopeFolder(root, chatScope(events));
-    origin ??= scope;
-    check(scope === origin, "denied", "The thread folder changed.");
-    const allowed = chatAllowances(events).filter((folder) => {
-      try {
-        return !isLibraryPath(folder) && scopeFolder(root, folder) === folder;
-      } catch {
-        return false;
-      }
-    });
-    const folders = [scope, ...allowed];
+    const folders = chatReadFolders(root, events);
+    origin ??= folders[0];
+    check(folders[0] === origin, "denied", "The thread folder changed.");
     initial ??= folders;
     const permitted = initial.filter((folder) => folders.includes(folder));
     current = { read: permitted, edit: permitted };
@@ -126,26 +130,22 @@ export async function decideChat(
   return host.withAgentTurn(id, decide, needsLease);
 }
 
-// The paid generation stays in chat storage. Saving a copy is a separate,
-// replayable output. A retry must never spend another credit or change sets.
+// The original stays in chat storage. Only images recorded in the thread
+// can be copied, and a retry must never create a second pending copy.
 export async function stageChatImage(
   root: string,
   host: EditorSandbox,
   { id, image, folder }: ChatImageSaveRequestBody,
 ) {
-  check(isChatImageName(image), "invalid", "Expected a generated image.");
+  check(isChatImageName(image), "invalid", "Expected a chat image.");
   const events = await boundChat(host, id);
-  check(
-    events.some((event) => event.type === "image" && event.name === image),
-    "unavailable",
-    "No such generated image",
-  );
+  check(chatImageNames(events).includes(image), "unavailable", "No such chat image");
   const { backend, thread, authorize } = await openChatSandbox(root, host, id);
   const set = backend.begin(thread);
   const parent = scopeFolder(root, folder);
   authorize(parent ? `${parent}/${image}` : image);
-  const data = await chatStore().readFile(host.spaceId, id, image);
-  check(data, "unavailable", "No such generated image");
+  const data = await chatStore().readFile(host.spaceId, id, image, { sandboxId: host.sandboxId });
+  check(data, "unavailable", "No such chat image");
   const inputs = createHash("sha256")
     .update(JSON.stringify([set, image, parent]))
     .update(data.data)

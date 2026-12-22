@@ -8,6 +8,7 @@ import {
   type FlowNodeInputWidget,
   type FlowNodeInputWidgetType,
   type FrameKind,
+  IMAGE_REFERENCES_MAX,
 } from "../../src/protocol/flowNodes.ts";
 import type { FlowNodeInstance } from "../../src/protocol/types.ts";
 import { CHAT_AGENTS } from "../core/chatAgents.ts";
@@ -201,7 +202,7 @@ export function createModelFields({ contextMenu, modelLists, spaceChanges }: Mod
       return button;
     },
     imageReferences(kind, ref) {
-      if (kind === "text" && claudeFlowModel(ref) !== undefined) return 0;
+      if (kind === "text" && claudeFlowModel(ref) !== undefined) return IMAGE_REFERENCES_MAX;
       return listed(kind, ref)?.references?.image;
     },
     videoReferences(kind, ref) {

@@ -7,7 +7,7 @@
 // enforcement is what gates a capability.
 
 import { ADD_ROW_INPUT, addRowColumns, cellText, cellTexts } from "./addRowNode.ts";
-import { CLAUDE_FLOW_NODE_ONLY, CLAUDE_FLOW_TEXT_ONLY, claudeFlowModel } from "./agentSetup.ts";
+import { CLAUDE_FLOW_NODE_ONLY, CLAUDE_FLOW_UNSUPPORTED_SETTINGS, claudeFlowModel } from "./agentSetup.ts";
 import type {
   AddRowResponse,
   CanvasLayerRead,
@@ -1470,7 +1470,12 @@ async function generationRequest(
   const effort = configString(node, EFFORT_KEY) as EffortLevel;
   if (claudeCode) {
     if (node.type !== "generateText") throw new Error(CLAUDE_FLOW_NODE_ONLY);
-    if (references.length || inputs.context || effort) throw new Error(CLAUDE_FLOW_TEXT_ONLY);
+    if (inputs.context || effort) throw new Error(CLAUDE_FLOW_UNSUPPORTED_SETTINGS);
+    if (references.some(({ pin }) => pin > IMAGE_REFERENCE_SLOTS.max)) {
+      throw new Error(
+        `The prompt's images push a reference past @image_${IMAGE_REFERENCE_SLOTS.max}. Move the wired images to earlier pins.`,
+      );
+    }
   }
   const granted = await context.ensureCapability({ type: "generateText" });
   if (!granted) throw new Error("Permission denied to run an AI generation");

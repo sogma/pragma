@@ -2,6 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { claudeFlowRef } from "../../../src/protocol/agentSetup.ts";
 import type { SpaceChangesResponse } from "../../../src/protocol/api.ts";
+import { IMAGE_REFERENCES_MAX } from "../../../src/protocol/flowNodes.ts";
 import { fetchImageModels, fetchModels, postDefaultImageModel, postDefaultModel } from "../../../web/core/apiClient.ts";
 import { createModelFields, createNodeModelField, effortFieldOf } from "../../../web/flow/modelOptions.ts";
 import { Emitter } from "../../../web/lib/emitter.ts";
@@ -122,7 +123,7 @@ describe("createModelFields", () => {
     expect(persist).toHaveBeenCalledOnce();
     expect(nameOf(button)).toBe("Opus 5.6");
     expect(fields.name("text", config.model)).toBe("Opus 5.6");
-    expect(fields.imageReferences("text", config.model)).toBe(0);
+    expect(fields.imageReferences("text", config.model)).toBe(IMAGE_REFERENCES_MAX);
     button.click();
     expect(opened.at(-1)?.slider).toBeUndefined();
     expect(checked()).toMatchObject([{ label: "Opus 5.6" }]);

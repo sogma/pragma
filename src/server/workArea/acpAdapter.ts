@@ -14,9 +14,11 @@ import {
 } from "@agentclientprotocol/sdk";
 import type { AgentModelCatalog } from "../../protocol/agentSetup.ts";
 import type { ChatRequestBody } from "../../protocol/api.ts";
+import { isAgentCommand } from "../../protocol/chatFiles.ts";
+import { isInlineImage } from "../../protocol/types.ts";
 import { pragmaVersion } from "../version.ts";
 import { modelCatalog, selectModel } from "./acpModels.ts";
-import type { AgentAdapter, AgentOutcome, AgentRequest } from "./agentHost.ts";
+import type { AgentAdapter, AgentImage, AgentOutcome, AgentRequest } from "./agentHost.ts";
 import type { ChatActivity } from "./chatProgress.ts";
 import { createCodexPermissions } from "./codexPermissions.ts";
 import { openPrivateMcp } from "./privateMcp.ts";
@@ -72,7 +74,7 @@ function hasSubscription(status: AuthStatusResponse) {
   );
 }
 
-function claudeOptions(names: string[], completion = false) {
+function claudeOptions(names: string[], completion = false, withImages = false) {
   return {
     claudeCode: {
       options: {
@@ -83,10 +85,12 @@ function claudeOptions(names: string[], completion = false) {
         promptSuggestions: false,
         // Claude can expand @paths even with no tools. Deliver settings at
         // initialization so older CLIs that ignore verbatim prompts fail startup.
-        ...(completion && {
+        ...((completion || withImages) && {
           verbatimPrompts: true,
           settings: { disableAllHooks: true, autoMemoryEnabled: false },
           settingsDelivery: "initialize",
+        }),
+        ...(completion && {
           allowDangerouslySkipPermissions: false,
           persistSession: false,
           maxTurns: 1,
@@ -199,7 +203,12 @@ export function createAcpAdapter(
   return { run: (turn) => run(kind, launch, turn, remember) };
 }
 
-export async function completeClaudeText(launch: AcpLaunch, prompt: string, signal: AbortSignal): Promise<string> {
+export async function completeClaudeText(
+  launch: AcpLaunch,
+  prompt: string,
+  signal: AbortSignal,
+  images?: readonly AgentImage[],
+): Promise<string> {
   signal.throwIfAborted();
   validateLaunch(launch);
   if (!launch.account) throw new Error("A connected Claude subscription is required.");
@@ -207,6 +216,7 @@ export async function completeClaudeText(launch: AcpLaunch, prompt: string, sign
   const result = await run("claude-subscription", launch, {
     // A Flow value beginning with a slash must never run an agent command.
     prompt: /^\s*\//.test(prompt) ? `Generate text for this request.\n\n${prompt}` : prompt,
+    images,
     signal,
     progress: (text) => chunks.push(text),
   });
@@ -220,7 +230,7 @@ export async function completeClaudeText(launch: AcpLaunch, prompt: string, sign
 async function run(
   kind: AcpAgent,
   launch: AcpLaunch,
-  turn: AgentRequest | Pick<AgentRequest, "prompt" | "signal" | "progress">,
+  turn: AgentRequest | Pick<AgentRequest, "prompt" | "images" | "signal" | "progress">,
   remember?: (id: string) => Promise<void>,
 ): Promise<AgentOutcome> {
   const editor = "invoke" in turn ? turn : undefined;
@@ -232,6 +242,11 @@ async function run(
   const forbidden = editor ? undefined : new AbortController();
   const signal = AbortSignal.any(forbidden ? [turn.signal, timeout, forbidden.signal] : [turn.signal, timeout]);
   if (turn.signal.aborted) return { status: "cancelled", sessionId };
+  const command = isAgentCommand(turn.prompt);
+  const images = turn.images ?? [];
+  if (command && images.length) return failed("Remove images before sending a slash command.");
+  if (images.some(({ data, mediaType }) => !data || !isInlineImage(mediaType, data)))
+    return failed("An image attachment is missing or unsupported.");
   const tools =
     editor &&
     (await openPrivateMcp(
@@ -285,6 +300,8 @@ async function run(
       const init = await initialize(agent);
       if (init.protocolVersion !== PROTOCOL_VERSION || (tools && !init.agentCapabilities?.mcpCapabilities?.http))
         return failed(tools ? "The agent requires ACP v1 and HTTP MCP support." : "The agent requires ACP v1.");
+      if (images.length && init.agentCapabilities?.promptCapabilities?.image !== true)
+        return failed("This agent does not support image attachments.");
       if (kind === "claude-subscription" && !init.agentCapabilities?.auth?.status)
         return failed("The agent cannot confirm a Claude subscription.");
       if ((!editor || kind === "codex") && !init.agentCapabilities?.sessionCapabilities?.title)
@@ -292,7 +309,9 @@ async function run(
       const setup: NewSessionRequest = {
         cwd: launch.sessionCwd,
         mcpServers: tools ? [tools.server] : [],
-        ...(kind !== "codex" && { _meta: claudeOptions(tools ? Object.keys(tools.inputs) : [], !tools) }),
+        ...(kind !== "codex" && {
+          _meta: claudeOptions(tools ? Object.keys(tools.inputs) : [], !tools, images.length > 0),
+        }),
       };
       if (sessionId !== undefined && !init.agentCapabilities?.loadSession)
         return failed("The agent cannot reload this session.");
@@ -353,12 +372,12 @@ async function run(
         sessionId = id;
       }
       signal.throwIfAborted();
-      // Agent slash commands can require a single text block. Appending
-      // editor data can turn a local command into a model request.
-      const command = /^\s*\/[\w:-]+(?:\s|$)/.test(turn.prompt);
       const context = !editor || command ? undefined : await launch.editorContext?.();
       signal.throwIfAborted();
-      const prompt: PromptRequest["prompt"] = [{ type: "text", text: turn.prompt }];
+      const prompt: PromptRequest["prompt"] = [];
+      for (const { label, mediaType, data } of images)
+        prompt.push({ type: "text", text: label }, { type: "image", mimeType: mediaType, data });
+      prompt.push({ type: "text", text: turn.prompt });
       if (context) prompt.push({ type: "text", text: `\n\n${context}` });
       prompting = true;
       launch.prompting?.(true);
@@ -384,6 +403,13 @@ async function run(
     if (timeout.aborted)
       return failed(editor ? "The agent timed out. Review any pending edits." : "Claude Code timed out.");
     if (error instanceof RequestError && error.code === -32000) return failed("The agent requires authentication.");
+    if (
+      images.length &&
+      error instanceof RequestError &&
+      error.code === -32600 &&
+      error.data === "The current model does not support image input"
+    )
+      return failed("Choose a model with image support or remove the images.");
     if (loading) return failed("Could not reload the agent session.");
     if (!editor && !sessionId)
       return failed("Could not start text generation. Update Claude Code and reconnect in Settings.");

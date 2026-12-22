@@ -9,6 +9,7 @@ const sessionId = "agent-session";
 let promptId: number | undefined;
 let loaded = false;
 let completion = false;
+let verbatim = false;
 let accountChecks = 0;
 let server: { url: string; headers: { name: string; value: string }[] };
 
@@ -98,6 +99,7 @@ for await (const line of createInterface({ input: process.stdin })) {
         protocolVersion: mode === "wrongVersion" ? 2 : 1,
         agentCapabilities: {
           loadSession: mode !== "noLoad",
+          ...(mode !== "noImageCapability" && { promptCapabilities: { image: mode !== "codexNoImages" } }),
           mcpCapabilities: { http: mode !== "noHttp" },
           auth: mode === "noStatus" || mode === "codexNoStatus" ? undefined : { status: {} },
           sessionCapabilities: {
@@ -170,6 +172,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       continue;
     }
     const options = params._meta.claudeCode.options;
+    verbatim = options.verbatimPrompts === true && options.settingsDelivery === "initialize";
     assert.deepEqual(options.tools, []);
     assert.deepEqual(options.settingSources, []);
     assert.equal(options.strictMcpConfig, true);
@@ -247,11 +250,20 @@ for await (const line of createInterface({ input: process.stdin })) {
     assert.equal(params.sessionId, sessionId);
     if (process.argv[4] === "--record-prompts")
       appendFileSync("prompts", `${JSON.stringify({ loaded, prompt: params.prompt })}\n`);
-    const [{ text }] = params.prompt;
+    const count = params.prompt.filter((block: { type: string }) => block.type === "image").length;
+    const { text } = params.prompt[count * 2];
+    if (count && !codex && !completion) assert(verbatim);
+    if (count && mode === "codexTextModel") {
+      send({
+        id,
+        error: { code: -32600, message: "private error", data: "The current model does not support image input" },
+      });
+      continue;
+    }
     promptId = id;
     update("other", "different-session");
     if (completion) {
-      assert.deepEqual(params.prompt, [{ type: "text", text }]);
+      assert.deepEqual(params.prompt.slice(count * 2), [{ type: "text", text }]);
       assert(!/^\s*\//.test(text));
       const thought = { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "private thought" } };
       send({ method: "session/update", params: { sessionId, update: thought } });

@@ -376,7 +376,7 @@ The node sends the prompt to the wired or selected `model`, using the host defau
 
 A wired `context` sends a path's [context](protocol.md#context-of-a-path) before the prompt and allows further searches with permission per scope. The host reports files sent and searches made. A higher `effort` may extend searches. Blank uses the model's own effort. The host maps `low`, `medium`, `high` or `xhigh` to the nearest supported level, omits effort if none exist and rejects unknown levels.
 
-Only Generate Text accepts `/acp/claude-subscription/<id>`, where `<id>` is an enabled model or `default` for the connected account's choice. Each call in the local editor uses a fresh Claude Code session without tools or chat history. Images, context, explicit effort and unavailable connections or models fail the call.
+Only Generate Text accepts `/acp/claude-subscription/<id>`, where `<id>` is an enabled model or `default` for the connected account's choice. Each local editor call sends the prompt and images inline to a fresh Claude Code session without tools or chat history. Images may total 32 MB, up to 20 MB each. Wired `context`, explicit effort and unavailable connections or models fail the call.
 
 [Result reuse](protocol.md#run-result-reuse) requires unchanged inputs, config and effective defaults. Claude Code and calls with wired `context` always run afresh.
 

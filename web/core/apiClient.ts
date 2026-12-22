@@ -2074,9 +2074,10 @@ export function postAgentChat(
     mode,
     agent,
     agentModel,
+    agentImages,
     editor,
   }: Required<Pick<ChatRequestBody, "chat" | "scope" | "message" | "mode" | "agent">> &
-    Pick<ChatRequestBody, "editor" | "agentModel">,
+    Pick<ChatRequestBody, "editor" | "agentModel" | "agentImages">,
   signal: AbortSignal,
 ): Promise<ChatResponse> {
   const { focused, beside, selection, node, selectedFile } = editor ?? {};
@@ -2090,6 +2091,7 @@ export function postAgentChat(
       mode,
       agent,
       agentModel,
+      agentImages: agentImages?.map(({ name, data, regions }) => ({ name, data, regions })),
       editor: hasPath ? { focused, beside, selection, node, selectedFile } : undefined,
     } satisfies ChatRequestBody,
     signal,
@@ -2210,6 +2212,22 @@ export async function postChatFile(chat: string, file: File): Promise<string> {
 /** An image a chat keeps, as an `<img>` src. */
 export function chatImageUrl(chat: string, name: string): string {
   return `/api/chats/images?id=${encodeURIComponent(chat)}&name=${encodeURIComponent(name)}`;
+}
+
+/** Editor previews can include private pixels. Only the host can authorize
+ * each layer of a flattened picture for a thread. */
+export async function fetchAgentPicture(
+  { chat, scope, agent }: Required<Pick<ChatRequestBody, "chat" | "scope" | "agent">>,
+  source: { path: string } | { file: string },
+  signal: AbortSignal,
+): Promise<Blob> {
+  const url =
+    "file" in source
+      ? chatImageUrl(chat, source.file)
+      : `/api/chat/picture?${new URLSearchParams({ chat, scope, agent, path: source.path })}`;
+  const response = await fetch(url, { signal, cache: "no-store", redirect: "error" });
+  if (!response.ok) throw await readError(response, { fallback: "Couldn't attach this picture" });
+  return response.blob();
 }
 
 /** The size in bytes of an image a chat keeps, from its headers alone;

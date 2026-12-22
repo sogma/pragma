@@ -116,7 +116,7 @@ const CONTEXT_NOTE =
   "Each run may send the model provider files from here: the notes the connected document names and the pictures shown in what it sends. For a document inside, it also sends the AGENTS.md, the README nearest the document and any other file the model searches and reads here. Private files are never sent.";
 const PROMPT_NOTES: Record<string, string> = {
   useClaudeCode:
-    "Claude Code runs with your computer account’s permissions. Pragma gives it no editor tools. Each prompt uses your Claude subscription and may incur extra charges. A loop can send many prompts.",
+    "Claude Code runs with your computer account’s permissions. Pragma gives it no editor tools. Anthropic receives the prompt and any attached images. Each prompt uses your Claude subscription and may incur extra charges. A loop can send many prompts.",
   generateImage: GENERATION_NOTE,
   generateVideo: GENERATION_NOTE,
   sendContext: CONTEXT_NOTE,

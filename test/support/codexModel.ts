@@ -227,7 +227,7 @@ export function codexModel() {
   return { requests, results, respond, websocket, prepareReview };
 }
 
-export async function mockCodex(socketPath: string) {
+export async function mockCodex(endpoint: string | number) {
   const model = codexModel();
   const server = createServer(async (req, res) => {
     if (req.method !== "POST" || req.url !== "/v1/responses") return res.writeHead(404).end();
@@ -241,9 +241,10 @@ export async function mockCodex(socketPath: string) {
       res.writeHead(400).end("Invalid fixture request");
     }
   });
-  server.listen(socketPath);
+  if (typeof endpoint === "number") server.listen(endpoint, "127.0.0.1");
+  else server.listen(endpoint);
   await once(server, "listening");
-  chmodSync(socketPath, 0o600);
+  if (typeof endpoint === "string") chmodSync(endpoint, 0o600);
   return {
     ...model,
     async close() {

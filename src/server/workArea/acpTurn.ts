@@ -4,6 +4,7 @@ import { chatStore } from "../chatStore.ts";
 import { registeredSpaceId, requireChatView, runChatTurn } from "../chats.ts";
 import { type AcpAgent, type AcpLaunch, createAcpAdapter } from "./acpAdapter.ts";
 import { createAgentHost } from "./agentHost.ts";
+import type { AgentSnapshot } from "./agentImages.ts";
 import { type ChatActivity, startChatActivity } from "./chatProgress.ts";
 import { boundChat, openChatSandbox } from "./chatSandbox.ts";
 import { readEditorContext, type SandboxEditor } from "./editorContext.ts";
@@ -13,6 +14,7 @@ import { check } from "./spaceSnapshot.ts";
 
 export type AcpTurnInput = Pick<ChatRequestBody, "chat" | "scope" | "message" | "mode" | "agentModel"> & {
   editor?: SandboxEditor;
+  images?: AgentSnapshot[];
   stop?: () => void;
 };
 
@@ -37,7 +39,7 @@ export async function runAcpTurn(
   root: string,
   host: EditorSandbox,
   launch: AcpLaunch | (() => Promise<AcpLaunch>),
-  { chat, scope, message, mode, agentModel, editor, stop }: AcpTurnInput,
+  { chat, scope, message, mode, agentModel, images, editor, stop }: AcpTurnInput,
   signal: AbortSignal,
   agent: AcpAgent,
 ) {
@@ -97,6 +99,7 @@ export async function runAcpTurn(
             const outcome = await runner.prompt({
               turnId: randomUUID(),
               prompt: message,
+              images: images?.map(({ image }) => image),
               signal,
               grants() {
                 const current = active.grants();
@@ -117,7 +120,7 @@ export async function runAcpTurn(
             activity.settle();
           }
         },
-        { title: async () => undefined, sandboxId, agent: binding },
+        { title: async () => undefined, sandboxId, agent: binding, uploads: images },
       );
     } finally {
       activity?.finish();

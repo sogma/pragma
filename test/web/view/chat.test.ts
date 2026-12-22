@@ -8,6 +8,7 @@ import {
   ApiError,
   chatImageSize,
   type FileResponse,
+  fetchAgentPicture,
   fetchChat,
   fetchChatReview,
   fetchChats,
@@ -82,6 +83,7 @@ vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
   postCloseChat: vi.fn(async () => {}),
   postChatImage: vi.fn(),
   postChatFile: vi.fn(),
+  fetchAgentPicture: vi.fn(),
   postSaveChatImage: vi.fn(),
   chatImageSize: vi.fn(async () => 2_195_937),
   waitChatNamed: vi.fn(async () => false),
@@ -243,6 +245,7 @@ beforeEach(() => {
   vi.mocked(waitChatNamed).mockReset().mockResolvedValue(false);
   vi.mocked(postChatImage).mockReset();
   vi.mocked(postChatFile).mockReset();
+  vi.mocked(fetchAgentPicture).mockReset();
   vi.mocked(postSaveChatImage).mockReset();
   setup();
 });
@@ -1707,7 +1710,7 @@ describe("what a turn carries", () => {
   }
 
   it.each(["Claude Code", "Codex"])(
-    "blocks held attachments before sending to %s and rejects new drops and skill suggestions",
+    "blocks non-image attachments before sending to %s and rejects new text drops and skill suggestions",
     async (name) => {
       const deps = setup("suggesting", { chatAgents: availableAgents("claude-code", "codex") });
       dropOnComposer({ path: "cast/ada.md" });
@@ -1720,7 +1723,7 @@ describe("what a turn carries", () => {
       document.querySelector<HTMLButtonElement>(".chat-attached-remove")?.click();
       dropOnComposer({ path: "cast/mira.md" });
       expect(chips()).toEqual([]);
-      expect(note().textContent).toContain(`${name} accepts text only.`);
+      expect(note().textContent).toContain(`${name} accepts only images as attachments.`);
       vi.mocked(fetchSkills).mockClear();
       type("/");
       expect(fetchSkills).not.toHaveBeenCalled();
@@ -1949,6 +1952,181 @@ describe("what a turn carries", () => {
     afterEach(() => {
       URL.createObjectURL = createObjectURL;
       URL.revokeObjectURL = revokeObjectURL;
+    });
+
+    it.each(["claude-code", "claude-subscription", "codex"] as const)(
+      "sends a pasted screenshot and a dropped picture together to %s and previews their kept copies",
+      async (agent) => {
+        const reviews = createChatReviews(vi.fn());
+        reviews.update([]);
+        const deps = setup("suggesting", { chatAgents: availableAgents(agent), reviews });
+        pickModel(deps, agent === "codex" ? "Codex" : "Claude Code");
+        const paste = new Event("paste", { cancelable: true });
+        Object.defineProperty(paste, "clipboardData", {
+          value: { files: [new File(["fox"], "", { type: "image/png" })], types: ["Files"] },
+        });
+        input().dispatchEvent(paste);
+        expect(paste.defaultPrevented).toBe(true);
+        dropOnComposer({ files: [new File(["owl"], "owl.jpg", { type: "image/jpeg" })] });
+        expect(chips()).toEqual(["@image_1", "@image_2"]);
+        type("compare @ima");
+        expect(document.querySelectorAll(".mention-suggestions [role=option]")).toHaveLength(2);
+        vi.mocked(postAgentChat).mockResolvedValueOnce({
+          reply: "Done.",
+          attached: [{ file: "Pasted image 2.png" }, { file: "owl.jpg" }],
+        });
+        await say("compare @image_1 and @image_2.");
+        const turn = vi.mocked(postAgentChat).mock.calls[0][0];
+        expect(turn.agentImages).toEqual([
+          { name: "Pasted image.png", data: btoa("fox") },
+          { name: "owl.jpg", data: btoa("owl") },
+        ]);
+        expect(turn).not.toHaveProperty("attached");
+        expect(postChatFile).not.toHaveBeenCalled();
+        expect(postChat).not.toHaveBeenCalled();
+        expect(chips()).toEqual([]);
+        expect(URL.revokeObjectURL).toHaveBeenCalledTimes(2);
+        const sent = "#chat-messages .chat-attached.sent";
+        expect(chipNamed("Pasted image 2.png", sent)?.dataset.image).toBe("Pasted image 2.png");
+        chipNamed("owl.jpg", sent)?.click();
+        expect(shownSrc()).toBe(`/api/chats/images?id=${turn.chat}&name=owl.jpg`);
+      },
+    );
+
+    it("sends only the authorized snapshot of a space picture and a flattened canvas with its regions", async () => {
+      const deps = setup("suggesting", { chatAgents: availableAgents("codex") });
+      dropOnComposer({ path: "renders/dawn.png" });
+      pickModel(deps, "Codex");
+      dropOnComposer({ path: "renders/sketch.canvas.html" });
+      chipNamed("renders/sketch.canvas.html")?.click();
+      press("s");
+      const regions = [{ box: [0.35, 0.3, 0.3, 0.4] as [number, number, number, number] }];
+      vi.mocked(fetchAgentPicture)
+        .mockResolvedValueOnce(new Blob(["dawn"], { type: "image/png" }))
+        .mockResolvedValueOnce(new Blob(["layers"], { type: "image/png" }));
+      vi.mocked(postAgentChat).mockResolvedValueOnce({
+        reply: "Done.",
+        attached: [{ file: "dawn.png" }, { file: "sketch.png", regions }],
+      });
+      await say("Compare @image_1 to @region_1.");
+      const [turn, signal] = vi.mocked(postAgentChat).mock.calls[0];
+      const target = { chat: turn.chat, scope: turn.scope, agent: "codex" };
+      expect(vi.mocked(fetchAgentPicture).mock.calls).toEqual([
+        [target, { path: "renders/dawn.png" }, signal],
+        [target, { path: "renders/sketch.canvas.html" }, signal],
+      ]);
+      expect(turn.agentImages).toEqual([
+        { name: "dawn.png", data: btoa("dawn") },
+        { name: "sketch.png", data: btoa("layers"), regions },
+      ]);
+      expect(document.querySelector("#chat-messages .chat-attached-regions")?.textContent).toBe("1 region");
+    });
+
+    it("keeps a reopened agent image available to the same thread alone", async () => {
+      const latest = { ...kept("a", "First"), agent: "codex" as const };
+      vi.mocked(fetchChat).mockResolvedValue({
+        chat: latest,
+        entries: [{ kind: "asked", text: "describe", attached: [{ file: "fox.png" }] }],
+      });
+      setup("suggesting", { chatAgents: availableAgents("codex") });
+      await chat.open(latest);
+      const sent = chipNamed("fox.png", "#chat-messages .chat-attached.sent");
+      expect(sent?.dataset.image).toBe("fox.png");
+      const drop = (chat: string) => {
+        const data = { [CHAT_IMAGE_DRAG_TYPE]: JSON.stringify({ chat, name: "fox.png" }) };
+        form().dispatchEvent(fakeDrag("drop", { data }).event);
+      };
+      drop("b".repeat(32));
+      expect(chips()).toEqual([]);
+      drop(latest.id);
+      expect(chips()).toEqual(["@image_1"]);
+      vi.mocked(fetchAgentPicture).mockResolvedValueOnce(new Blob(["fox"], { type: "image/png" }));
+      await say("look again");
+      expect(fetchAgentPicture).toHaveBeenCalledWith(
+        { chat: latest.id, scope: "", agent: "codex" },
+        { file: "fox.png" },
+        expect.any(AbortSignal),
+      );
+      expect(vi.mocked(postAgentChat).mock.calls[0][0].agentImages).toEqual([{ name: "fox.png", data: btoa("fox") }]);
+    });
+
+    it("keeps the message and its chips through a command refusal and a denied picture read", async () => {
+      const deps = setup("suggesting", { chatAgents: availableAgents("claude-code") });
+      pickModel(deps, "Claude Code");
+      dropOnComposer({ path: "lib:footage/library.png" });
+      expect(chips()).toEqual([]);
+      dropOnComposer({ path: "sketch.canvas.html" });
+      await say("/login");
+      expect(note().textContent).toContain("agent command");
+      expect(fetchAgentPicture).not.toHaveBeenCalled();
+      vi.mocked(fetchAgentPicture).mockRejectedValueOnce(new Error("No access to one of the layers."));
+      await say("Describe this");
+      expect(note().textContent).toContain("No access");
+      expect(input().value).toBe("Describe this");
+      expect(chips()).toEqual(["@image_1"]);
+      expect(postAgentChat).not.toHaveBeenCalled();
+    });
+
+    it("doesn't send a picture prepared in a previous workspace view or clear a new draft on completion", async () => {
+      const onViewChange = vi.fn<NonNullable<ChatDeps["onViewChange"]>>();
+      const deps = setup("suggesting", { chatAgents: availableAgents("codex"), onViewChange });
+      pickModel(deps, "Codex");
+      const pending = Promise.withResolvers<Blob>();
+      vi.mocked(fetchAgentPicture).mockReturnValueOnce(pending.promise);
+      dropOnComposer({ path: "old.png" });
+      type("Describe this");
+      sendButton().click();
+      await vi.waitFor(() => expect(fetchAgentPicture).toHaveBeenCalledOnce());
+      onViewChange.mock.calls[0][0]();
+      expect(vi.mocked(fetchAgentPicture).mock.calls[0][2].aborted).toBe(true);
+      type("Different draft");
+      dropOnComposer({ path: "new.png" });
+      pending.resolve(new Blob(["old"], { type: "image/png" }));
+      await pending.promise;
+      await Promise.resolve();
+      expect(input().value).toBe("Different draft");
+      expect(chips()).toEqual(["@image_1"]);
+      expect(chipNamed("new.png")).toBeDefined();
+      expect(postAgentChat).not.toHaveBeenCalled();
+      expect(postChat).not.toHaveBeenCalled();
+    });
+
+    it("keeps the entire turn unsent if the combined pictures exceed the byte limit", async () => {
+      const deps = setup("suggesting", { chatAgents: availableAgents("codex") });
+      pickModel(deps, "Codex");
+      const files = ["a.png", "b.png"].map((name) => {
+        const file = new File(["image"], name, { type: "image/png" });
+        Object.defineProperty(file, "size", { value: 17 * 1024 * 1024 });
+        return file;
+      });
+      dropOnComposer({ files });
+      await say("Compare");
+      expect(note().textContent).toContain("32 MB");
+      expect(input().value).toBe("Compare");
+      expect(chips()).toEqual(["@image_1", "@image_2"]);
+      expect(postAgentChat).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      new ApiError("Busy", 409, { threadBusy: true }),
+      new ApiError("Missing", 409, { modelUnavailable: true }),
+      new ApiError("Unsupported", 400, { imageRejected: true }),
+      new ApiError("Unavailable", 403),
+    ])("keeps a rejected image draft ready to resend after %s", async (error) => {
+      const deps = setup("suggesting", { chatAgents: availableAgents("codex") });
+      pickModel(deps, "Codex");
+      dropOnComposer({ files: [new File(["cat"], "cat.png", { type: "image/png" })] });
+      vi.mocked(postAgentChat).mockRejectedValueOnce(error);
+      await say("  describe  ");
+      expect(input().value).toBe("  describe  ");
+      expect(chips()).toEqual(["@image_1"]);
+      expect(document.querySelector<HTMLElement>("#chat-form .chat-attached")?.hidden).toBe(false);
+      expect(URL.revokeObjectURL).not.toHaveBeenCalled();
+      expect(document.querySelector(".chat-message.user")).toBeNull();
+      await say("describe");
+      expect(vi.mocked(postAgentChat).mock.calls[1][0].agentImages).toEqual([{ name: "cat.png", data: btoa("cat") }]);
+      expect(URL.revokeObjectURL).toHaveBeenCalledOnce();
+      expect(chips()).toEqual([]);
     });
 
     it("opens a picture still on this computer, or the space's, over the open tab", () => {

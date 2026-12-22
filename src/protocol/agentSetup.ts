@@ -3,8 +3,8 @@ export type SetupAgent = "claude" | "codex";
 // The leading slash keeps these out of the provider/model namespace.
 // Everything after the prefix belongs to the agent, including slashes.
 const CLAUDE_FLOW_PREFIX = "/acp/claude-subscription/";
-export const CLAUDE_FLOW_TEXT_ONLY =
-  "Claude Code in Generate Text accepts plain text only. Remove images, context and effort, or choose another model.";
+export const CLAUDE_FLOW_UNSUPPORTED_SETTINGS =
+  "Claude Code in Generate Text doesn't support context or effort. Remove them or choose another model.";
 export const CLAUDE_FLOW_NODE_ONLY = "Claude Code is available only in Generate Text.";
 
 export function claudeFlowRef(model = "default"): string {

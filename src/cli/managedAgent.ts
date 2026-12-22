@@ -235,7 +235,7 @@ export function managedAgent(
       );
   }
 
-  const completeText: ClaudeFlowCompletion = async ({ model, prompt, signal, authorize }) => {
+  const completeText: ClaudeFlowCompletion = async ({ model, prompt, images, signal, authorize }) => {
     const active = AbortSignal.any([signal, lifetime]);
     const revision = trusted().revision;
     return exclusive(async () => {
@@ -244,7 +244,7 @@ export function managedAgent(
       if (model !== "default") checkModel(saved, model);
       await authorize();
       const launch = await prepare(saved, active, () => files().cwd);
-      return completeClaudeText({ ...launch, model }, prompt, active);
+      return completeClaudeText({ ...launch, model }, prompt, active, images);
     }, active);
   };
 

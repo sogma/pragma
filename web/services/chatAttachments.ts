@@ -12,12 +12,36 @@
 // regions, selected over it, which its chip counts and the prompt names by
 // `@` too (pictureRegions.ts). Removing a picture, or renaming or removing a
 // region, rewrites the prompt's mentions of every one whose mention moves.
-import type { ChatAttachment, LibraryRow } from "../../src/protocol/api.ts";
-import { CHAT_ATTACHMENTS_MAX, CHAT_FILE_KINDS, chatFileMaxBytes, isChatUpload } from "../../src/protocol/chatFiles.ts";
-import { attachmentMentions, type MentionedAttachment, type PictureRegion } from "../../src/protocol/pictureRegions.ts";
-import { basenameOf, formatRootedPath, isLibraryRoot, parseRootedPath } from "../../src/protocol/rootedPath.ts";
-import { isCanvasFile, rasterImageMediaTypeForPath, videoMediaTypeForPath } from "../../src/protocol/types.ts";
-import { canvasPictureUrl, chatImageUrl, postChatFile, rawFileUrl } from "../core/apiClient.ts";
+import type { AgentChatImage, ChatAttachment, ChatRequestBody, LibraryRow } from "../../src/protocol/api.ts";
+import {
+  CHAT_ATTACHMENTS_MAX,
+  CHAT_FILE_KINDS,
+  CHAT_TURN_IMAGE_MAX_BYTES,
+  chatFileMaxBytes,
+  isAgentCommand,
+  isChatUpload,
+} from "../../src/protocol/chatFiles.ts";
+import { uploadedFileName } from "../../src/protocol/entryName.ts";
+import {
+  attachmentMentions,
+  isPictureAttachment,
+  type MentionedAttachment,
+  type PictureRegion,
+} from "../../src/protocol/pictureRegions.ts";
+import {
+  basenameOf,
+  formatRootedPath,
+  isLibraryPath,
+  isLibraryRoot,
+  parseRootedPath,
+} from "../../src/protocol/rootedPath.ts";
+import {
+  isCanvasFile,
+  rasterImageMediaTypeForPath,
+  splitDocumentName,
+  videoMediaTypeForPath,
+} from "../../src/protocol/types.ts";
+import { canvasPictureUrl, chatImageUrl, fetchAgentPicture, postChatFile, rawFileUrl } from "../core/apiClient.ts";
 import { libraryRowOf } from "../core/libraries.ts";
 import {
   type ChatImageRef,
@@ -47,7 +71,7 @@ import type { LocalPicture, RegionsAt } from "./stagePreview.ts";
 type Held = (
   | { kind: "entry"; path: string; folder: boolean }
   | { kind: "desktop"; file: File; url?: string }
-  | { kind: "kept"; name: string }
+  | { kind: "kept"; chat: string; name: string }
 ) & { id: number; regions: { id: number; region: PictureRegion }[] };
 
 /** What a chip opens: its picture, over the editor, with the regions it
@@ -79,6 +103,11 @@ export function libraryPropertiesButton(open: () => void): HTMLButtonElement {
 export interface ComposerAttachments {
   /** Whether nothing is added. */
   empty(): boolean;
+  canSend(text: string): boolean;
+  agentImages(
+    turn: Required<Pick<ChatRequestBody, "chat" | "scope" | "agent">>,
+    signal: AbortSignal,
+  ): Promise<AgentChatImage[]>;
   /** Keeps each file from outside the space with the chat and answers what
    * the turn carries. A failed upload throws, the chips left as they were. */
   sendWith(chat: string): Promise<ChatAttachment[]>;
@@ -100,12 +129,21 @@ function entryRefusal(path: string, folder: boolean): { text: string; library?: 
 }
 
 // Why the copilot can't take a file from outside the space, or undefined.
-function fileRefusal(file: File): string | undefined {
+function fileRefusal(file: Pick<File, "name" | "size">): string | undefined {
   if (!isChatUpload(file.name)) return `"${file.name}" stays out: the copilot takes ${CHAT_FILE_KINDS}.`;
   const max = chatFileMaxBytes(file.name);
   if (file.size > max) return `"${file.name}" is over the ${max / (1024 * 1024)} MB the copilot takes of such a file.`;
   if (file.size === 0) return `"${file.name}" is empty.`;
   return undefined;
+}
+
+function imageData(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("Couldn't read this image."));
+    reader.onload = () => resolve(String(reader.result).split(",")[1]);
+    reader.readAsDataURL(blob);
+  });
 }
 
 // A text file's icon, a plain file's included: a chip must show something.
@@ -227,7 +265,7 @@ export function wireComposerAttachments(
   showing: () => string,
   open: AttachmentOpen,
   anchor?: () => SuggestionAnchor,
-  textOnlyAgent: () => string | undefined = () => undefined,
+  policy: () => { agent?: string; sandbox: boolean } = () => ({ sandbox: false }),
 ): ComposerAttachments {
   const held: Held[] = [];
   let nextId = 0;
@@ -257,6 +295,7 @@ export function wireComposerAttachments(
   // stay right; a gone one's lose their @. The caret keeps its place in the
   // text around it.
   function changeMentions(change: () => void): void {
+    if (input.disabled) return;
     const before = mentionsById();
     change();
     const after = mentionsById();
@@ -302,13 +341,14 @@ export function wireComposerAttachments(
     thing.kind === "entry"
       ? entryPictureUrl(thing.path)
       : thing.kind === "kept"
-        ? chatImageUrl(showing(), thing.name)
+        ? chatImageUrl(thing.chat, thing.name)
         : (thing.url ?? "");
 
   attachMentionSuggestions(
     input,
     (): MentionOffer[] => {
-      if (textOnlyAgent()) return [];
+      const { sandbox, agent } = policy();
+      if (sandbox && !agent) return [];
       const byId = mentionsById();
       return held.flatMap((thing) => {
         const image = byId.get(thing.id);
@@ -331,11 +371,24 @@ export function wireComposerAttachments(
     note.hidden = text === "";
   }
 
+  function refusal(thing: Held): string | undefined {
+    if (thing.kind === "kept" && thing.chat !== showing())
+      return "An image from another thread goes in once it's saved to a folder.";
+    const { agent, sandbox } = policy();
+    if (agent) {
+      if (thing.kind === "entry" && isLibraryPath(thing.path))
+        return "A sandbox thread can't attach a library picture.";
+      if (!isPictureAttachment(asMentioned(thing))) return `${agent} accepts only images as attachments.`;
+    } else if (sandbox) return "The review sandbox accepts text only.";
+    return undefined;
+  }
+
   function draw(): void {
     const byId = mentionsById();
     row.replaceChildren(
       ...held.map((thing) => {
         const remove = () => {
+          if (input.disabled || !held.includes(thing)) return;
           changeMentions(() => held.splice(held.indexOf(thing), 1));
           if (thing.kind === "desktop" && thing.url) URL.revokeObjectURL(thing.url);
           input.focus();
@@ -372,7 +425,7 @@ export function wireComposerAttachments(
     }
     const { box } = pictureChip(pictureUrl(thing), mention, nameOf(thing));
     if (thing.kind === "kept") {
-      const ref = { chat: showing(), name: thing.name };
+      const ref = { chat: thing.chat, name: thing.name };
       return opening(box, () => open.chatImage(ref, editingOf(thing)));
     }
     return opening(box, () => {
@@ -390,6 +443,11 @@ export function wireComposerAttachments(
 
   // False once the turn holds as many things as it carries.
   function add(thing: Held): boolean {
+    const refused = refusal(thing);
+    if (refused) {
+      say(refused);
+      return true;
+    }
     if (held.length >= CHAT_ATTACHMENTS_MAX) {
       say(`A message carries at most ${CHAT_ATTACHMENTS_MAX} things.`);
       return false;
@@ -397,7 +455,11 @@ export function wireComposerAttachments(
     const same = (other: Held) =>
       (thing.kind === "entry" && other.kind === "entry" && other.path === thing.path) ||
       (thing.kind === "kept" && other.kind === "kept" && other.name === thing.name);
-    if (!held.some(same)) held.push(thing);
+    if (!held.some(same)) {
+      if (thing.kind === "desktop" && rasterImageMediaTypeForPath(thing.file.name))
+        thing.url = URL.createObjectURL(thing.file);
+      held.push(thing);
+    }
     return true;
   }
 
@@ -409,11 +471,7 @@ export function wireComposerAttachments(
         refusals.push(refused);
         continue;
       }
-      const url = rasterImageMediaTypeForPath(file.name) ? URL.createObjectURL(file) : undefined;
-      if (!add({ kind: "desktop", id: nextId++, file, url, regions: [] })) {
-        if (url) URL.revokeObjectURL(url);
-        break;
-      }
+      if (!add({ kind: "desktop", id: nextId++, file, regions: [] })) break;
     }
     if (refusals.length > 0) say(refusals.join(" "));
     draw();
@@ -440,15 +498,13 @@ export function wireComposerAttachments(
     if (!takes(event)) return;
     // Kept from the prompt too, which would take a path as text.
     event.preventDefault();
-    const agent = textOnlyAgent();
-    if (agent) return say(`${agent} accepts text only.`);
+    if (input.disabled) return;
     say("");
     const files = desktopFiles(event);
     if (files.length > 0) return addFiles(files);
     const ours = droppedChatImage(event);
     if (ours) {
-      if (ours.chat !== showing()) return say("An image from another thread goes in once it's saved to a folder.");
-      add({ kind: "kept", id: nextId++, name: ours.name, regions: [] });
+      add({ kind: "kept", id: nextId++, chat: ours.chat, name: ours.name, regions: [] });
       return draw();
     }
     if ((event.dataTransfer?.types ?? []).includes(SELECTION_DRAG_TYPE)) {
@@ -470,8 +526,7 @@ export function wireComposerAttachments(
     const files = Array.from(event.clipboardData?.files ?? []);
     if (files.length === 0 || event.clipboardData?.types.includes("text/plain")) return;
     event.preventDefault();
-    const agent = textOnlyAgent();
-    if (agent) return say(`${agent} accepts text only.`);
+    if (input.disabled) return;
     say("");
     addFiles(files.map((file) => (file.name ? file : new File([file], pastedName(file), { type: file.type }))));
   });
@@ -480,6 +535,54 @@ export function wireComposerAttachments(
 
   return {
     empty: () => held.length === 0,
+    canSend(text) {
+      for (const thing of held) {
+        const refused = refusal(thing);
+        if (refused) {
+          say(`${refused} Remove attachments that can't be sent.`);
+          return false;
+        }
+      }
+      if (held.length && policy().agent && isAgentCommand(text)) {
+        say("Remove the images before sending an agent command.");
+        return false;
+      }
+      return true;
+    },
+    async agentImages(turn, signal) {
+      const images: AgentChatImage[] = [];
+      let total = 0;
+      for (const [at, thing] of held.entries()) {
+        signal.throwIfAborted();
+        if (thing.kind === "entry") {
+          const refused = entryRefusal(thing.path, thing.folder);
+          if (refused) throw new Error(refused.text);
+        }
+        const picture =
+          thing.kind === "desktop"
+            ? thing.file
+            : await fetchAgentPicture(
+                turn,
+                thing.kind === "entry" ? { path: thing.path } : { file: thing.name },
+                signal,
+              );
+        signal.throwIfAborted();
+        let name = uploadedFileName(nameOf(thing));
+        if (isCanvasFile(name)) name = `${splitDocumentName(name).stem}.png`;
+        else if (picture.type === "image/webp" && rasterImageMediaTypeForPath(name) === "image/avif")
+          name = `${splitDocumentName(name).stem}.webp`;
+        const refused = fileRefusal({ name, size: picture.size });
+        if (refused) throw new Error(refused);
+        total += picture.size;
+        if (total > CHAT_TURN_IMAGE_MAX_BYTES)
+          throw new Error(`Attach at most ${CHAT_TURN_IMAGE_MAX_BYTES / (1024 * 1024)} MB of images per prompt.`);
+        const data = await imageData(picture);
+        if (held[at] !== thing) throw new Error("Attachments changed during upload.");
+        const regions = thing.regions.map((each) => each.region);
+        images.push({ name, data, ...(regions.length && { regions }) });
+      }
+      return images;
+    },
     // A file that went up turns into one the chat keeps, so sending again
     // after a later one fails doesn't keep it twice.
     async sendWith(chat) {
@@ -495,7 +598,7 @@ export function wireComposerAttachments(
             const name = await postChatFile(chat, thing.file);
             if (held[at] !== thing) throw new Error("Attachments changed during upload.");
             if (thing.url) URL.revokeObjectURL(thing.url);
-            held[at] = { kind: "kept", id: thing.id, name, regions: thing.regions };
+            held[at] = { kind: "kept", id: thing.id, chat, name, regions: thing.regions };
             attached.push({ file: name, ...selected });
           }
         }

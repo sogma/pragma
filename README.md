@@ -72,6 +72,8 @@ Choose **Default text model** in the chat default menu to return to the project�
 
 When you send a message, Pragma shares the paths of readable documents and folders in the focused and adjacent panes, including a selected file. It can also share a short excerpt around selected text or details of a selected Flow node. The app can read the full document through Pragma’s tools.
 
+To ask about a picture, paste or drag it into a Claude Code or Codex conversation and type your question. Pragma keeps a copy with the thread and sends the image to the selected model. Use `@image_1`, `@image_2` and so on to refer to pictures in order. The model must accept images. You can attach up to 20 images per message, 20 MB each and 32 MB total.
+
 An empty chat follows the focused tab’s project. If the active tab falls outside an existing thread’s folders, choose **New thread** above the composer to bring your draft and selected agent into that project.
 
 Only connect apps you trust. They can run commands and change files directly, bypassing review. The first connection permanently enables the space's review sandbox for edits made through Pragma's tools. Earlier threads stay on disk and leave the thread list.

@@ -17,6 +17,15 @@ const TEXT_MEDIA_TYPES: Record<string, string> = {
 /** The most bytes a chat keeps of one image a user adds. */
 export const CHAT_IMAGE_MAX_BYTES = 20 * 1024 * 1024;
 
+/** ACP carries every image in one JSON message. Bound the decoded total
+ * before preparing the copies for the model. */
+export const CHAT_TURN_IMAGE_MAX_BYTES = 32 * 1024 * 1024;
+
+// Additional prompt blocks can turn a local slash command into a model request.
+export function isAgentCommand(message: string): boolean {
+  return /^\s*\/[\w:-]+(?:\s|$)/.test(message);
+}
+
 /** The most bytes a chat keeps of one text file a user adds. */
 export const CHAT_TEXT_MAX_BYTES = 2 * 1024 * 1024;
 

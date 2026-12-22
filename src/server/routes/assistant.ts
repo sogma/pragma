@@ -46,6 +46,7 @@ import {
   CHAT_PDF_MAX_BYTES,
   chatFileMaxBytes,
   chatPdfTextName,
+  isAgentCommand,
   isChatPdf,
 } from "../../protocol/chatFiles.ts";
 import { uploadedFileName } from "../../protocol/entryName.ts";
@@ -76,6 +77,7 @@ import {
   allowInChat,
   ChatBusyError,
   ChatImageSaveError,
+  ChatUploadError,
   cancelChatSuggestions,
   chatNamed,
   chatSuggestion,
@@ -97,11 +99,14 @@ import { type CallFacts, recordCall, spaceIdOf } from "../generationLog.ts";
 import { readLibraries } from "../libraries.ts";
 import { distillerOn } from "../readWebpage.ts";
 import { PathAccessError, resolveRootedPath, resolveWithinSpace } from "../rootedFiles.ts";
+import { type AgentSnapshot, agentSnapshots } from "../workArea/agentImages.ts";
 import { createAssistantTurn } from "../workArea/assistantTurn.ts";
 import { type ChatActivity, startChatActivity, stopAcpActivity } from "../workArea/chatProgress.ts";
 import { openChatSandbox, stageChatImage } from "../workArea/chatSandbox.ts";
 import { AgentTurnBusyError } from "../workArea/sandboxStore.ts";
+import { WorkAreaError } from "../workArea/spaceFS.ts";
 import { address } from "../workArea/spaceSnapshot.ts";
+import { chatPicture } from "./chatPicture.ts";
 import { mountChatReviewRoutes } from "./chatReview.ts";
 import { AgentModelUnavailableError, type Incoming, type RouteContext } from "./shared.ts";
 
@@ -362,8 +367,8 @@ const editorHint = z
   })
   .optional();
 
-// Only coordinates cross from the editor. The host resolves them against
-// the thread's current read grants after the agent has signed in.
+// Editor hints hold coordinates, never document contents. Explicit image
+// attachments are snapshots and grant no access to their original files.
 async function acpTurn(c: Context, body: ChatRequestBody, routes: RouteContext) {
   if (!isChatAgent(body.agent)) return c.text("Unknown agent.", 400);
   const { spaceRoot, editorSandbox } = routes;
@@ -374,7 +379,7 @@ async function acpTurn(c: Context, body: ChatRequestBody, routes: RouteContext) 
   const editor = editorHint.safeParse(body.editor);
   if (
     Object.keys(body).some(
-      (key) => !["agent", "agentModel", "chat", "scope", "message", "mode", "editor"].includes(key),
+      (key) => !["agent", "agentModel", "agentImages", "chat", "scope", "message", "mode", "editor"].includes(key),
     ) ||
     (agentModel !== undefined && !isAgentModelId(agentModel)) ||
     !editor.success ||
@@ -394,10 +399,31 @@ async function acpTurn(c: Context, body: ChatRequestBody, routes: RouteContext) 
   if (agentModel && !host.modelList) return c.text(`${label} does not offer model selection.`, 400);
   const events = await chatStore().read(editorSandbox.spaceId, chat);
   if (events?.length) requireChatAgent(events, editorSandbox.sandboxId, body.agent);
+  const controller = new AbortController();
+  const signal = AbortSignal.any([c.req.raw.signal, controller.signal]);
+  let images: AgentSnapshot[] | undefined;
+  if (body.agentImages !== undefined) {
+    if (isAgentCommand(message))
+      return c.json({ message: "Remove the images before sending an agent command.", imageRejected: true }, 400);
+    try {
+      images = await agentSnapshots(body.agentImages, signal);
+    } catch (error) {
+      if (error instanceof WorkAreaError) return c.json({ message: error.message, imageRejected: true }, 400);
+      throw error;
+    }
+  }
   try {
-    const controller = new AbortController();
-    const signal = AbortSignal.any([c.req.raw.signal, controller.signal]);
-    const input = { chat, scope, message, mode, agentModel, editor: editor.data, stop: () => controller.abort() };
+    signal.throwIfAborted();
+    const input = {
+      chat,
+      scope,
+      message,
+      mode,
+      agentModel,
+      images,
+      editor: editor.data,
+      stop: () => controller.abort(),
+    };
     const result = await host.run(spaceRoot, editorSandbox, input, signal);
     return c.json<ChatResponse>(result);
   } catch (error) {
@@ -407,6 +433,7 @@ async function acpTurn(c: Context, body: ChatRequestBody, routes: RouteContext) 
       return c.json({ message: error.message, threadBusy: true }, 409);
     if (error instanceof AgentModelUnavailableError)
       return c.json({ message: error.message, modelUnavailable: true }, 409);
+    if (error instanceof ChatUploadError) return c.json({ message: error.message, imageRejected: true }, 500);
     throw error;
   }
 }
@@ -416,6 +443,12 @@ export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
   const sandboxId = editorSandbox?.sandboxId;
   if (editorSandbox) mountChatReviewRoutes(app, spaceRoot, editorSandbox);
   if (editorSandbox && (routes.claudeCode || routes.codex)) {
+    app.get("/api/chat/picture", async (c) => {
+      const agent = c.req.query("agent");
+      if (!isChatAgent(agent) || !acpHost(routes, agent)?.available(spaceRoot, editorSandbox))
+        return c.text("This agent is unavailable.", 403);
+      return chatPicture(c, spaceRoot, editorSandbox, agent, canvasPictures);
+    });
     app.post("/api/chats/stop", async (c) => {
       const rejected = checkChatRequest(c, "Stopping a turn");
       if (rejected) return rejected;
@@ -441,6 +474,7 @@ export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
       }
       if (body.agent !== undefined || c.req.query("agent") !== undefined) return await acpTurn(c, body, routes);
       if (body.agentModel !== undefined) return c.text("Choose an agent for that model.", 400);
+      if (body.agentImages !== undefined) return c.text("Choose an agent for these images.", 400);
       const context = parseEditorContext(spaceRoot, (name) => c.req.query(name));
       const beside = parseEditorContext(spaceRoot, (name) => c.req.query(besideParam(name)));
       // Same precedence as every generation call: the chat panel's own pick,

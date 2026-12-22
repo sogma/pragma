@@ -17,6 +17,7 @@ import { parseTableFile } from "../../protocol/tableFile.ts";
 import { serializeTableFile } from "../../protocol/tableHtml.ts";
 import {
   emptyTable,
+  type GenerateImageInput,
   holdsPath,
   isFlowFile,
   isFountainFile,
@@ -59,8 +60,13 @@ export type CommandResult =
   | { kind: "approval"; path: string }
   | { kind: "refused"; code: Exclude<WorkAreaFailure, "approval">; problems?: string[] };
 
+export interface AgentImage extends GenerateImageInput {
+  label: string;
+}
+
 export interface AgentRequest {
   readonly prompt: string;
+  readonly images?: readonly AgentImage[];
   readonly sessionId?: string;
   readonly signal: AbortSignal;
   readonly writable: boolean;
@@ -90,6 +96,7 @@ export interface AgentHost {
   prompt(turn: {
     turnId: string;
     prompt: string;
+    images?: readonly AgentImage[];
     signal: AbortSignal;
     grants(thread: WorkThread): AgentGrants | undefined;
     progress?(text: string): void;
@@ -469,7 +476,7 @@ export function createAgentHost(
 ): AgentHost {
   let running = false;
   return {
-    async prompt({ turnId, prompt, signal, grants, progress }) {
+    async prompt({ turnId, prompt, images, signal, grants, progress }) {
       if (running) throw new WorkAreaError("busy", "A turn is running");
       if (signal.aborted) return { status: "cancelled" };
       let active = true;
@@ -487,6 +494,7 @@ export function createAgentHost(
       try {
         const outcome = await adapter.run({
           prompt,
+          images,
           sessionId,
           signal,
           writable: !!initial.edit?.length,

@@ -1,11 +1,14 @@
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import sharp from "sharp";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { loadGlobalConfig, rememberSpace, saveGlobalConfig } from "../../src/config/loadConfig.ts";
+import { claudeFlowRef } from "../../src/protocol/agentSetup.ts";
 import { serializeClassFile } from "../../src/protocol/classHtml.ts";
 import { capabilityDigest } from "../../src/protocol/flowFile.ts";
 import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
+import { IMAGE_REFERENCES_MAX } from "../../src/protocol/flowNodes.ts";
 import { parseRootedPath } from "../../src/protocol/rootedPath.ts";
 import { parseTableFile } from "../../src/protocol/tableFile.ts";
 import { serializeTableFile } from "../../src/protocol/tableHtml.ts";
@@ -16,11 +19,13 @@ import { installImageProcessor } from "../../src/server/imageProcessor.ts";
 import { readFlowFile } from "../../src/server/readFlowFile.ts";
 import { PathAccessError } from "../../src/server/rootedFiles.ts";
 import {
+  type ClaudeFlowCompletion,
   declaresCapability,
   findReadCapability,
   performSandboxAddRow,
   performSandboxAddToNote,
   performSandboxClassRows,
+  performSandboxGenerate,
   performSandboxMatchDocuments,
   performSandboxRead,
   performSandboxUpdateRow,
@@ -285,6 +290,76 @@ describe("reading a library", () => {
   it("refuses a library nobody registered, and a path escaping the one that is", async () => {
     await expect(readSandboxTarget(space, "lib:missing/x.png")).rejects.toBeInstanceOf(PathAccessError);
     await expect(readSandboxTarget(space, "lib:footage/../x.png")).rejects.toThrow();
+  });
+});
+
+describe("Claude Code image references", () => {
+  const model = claudeFlowRef("opus");
+  const signal = new AbortController().signal;
+  const request = { instruction: "Compare @image_2 and @image_10 in {{scene}}", model, values: { scene: "winter" } };
+  async function png(background: string) {
+    const bytes = await sharp({ create: { width: 1, height: 1, channels: 3, background } })
+      .png()
+      .toBuffer();
+    return { mediaType: "image/png", data: bytes.toString("base64") };
+  }
+  async function grantedFlow() {
+    const file = serializeFlowFile({
+      version: "1.0",
+      name: "Images",
+      graph: {
+        nodes: [{ id: "gen", type: "generateText", position: { x: 0, y: 0 }, config: { model } }],
+        edges: [],
+      },
+    });
+    writeFileSync(path.join(space, "images.flow.html"), file);
+    const doc = await readSandboxDocument(space, "flow", "images.flow.html");
+    await grantCapability(space, doc.subject, "generateText");
+    await grantCapability(space, doc.subject, "useClaudeCode");
+    return doc;
+  }
+
+  it("orders sparse image labels numerically and keeps bytes and paths out of the prompt text", async () => {
+    const doc = await grantedFlow();
+    const red = await png("red");
+    const blue = await png("blue");
+    const images = { image_10: blue, image_2: { ...red, label: "ignored", path: "private.png" } };
+    const complete: ClaudeFlowCompletion = async ({ authorize, prompt, images }) => {
+      await authorize();
+      expect(prompt).toContain("@image_2: (see attached image)\n@image_10: (see attached image)");
+      expect(prompt).toContain("Compare @image_2 and @image_10 in winter");
+      expect(prompt).not.toContain(red.data);
+      expect(prompt).not.toContain("private.png");
+      expect(images).toEqual([
+        { label: "@image_2", ...red },
+        { label: "@image_10", ...blue },
+      ]);
+      return " @image_2 ";
+    };
+    expect(await performSandboxGenerate(space, doc, { ...request, images }, signal, complete)).toEqual({
+      reply: "@image_2",
+      model,
+    });
+  });
+
+  it("rejects unknown and out-of-range pins, bad images and excessive payloads before launch", async () => {
+    const doc = await grantedFlow();
+    const valid = await png("red");
+    const complete = vi.fn<ClaudeFlowCompletion>();
+    const invalid: Record<string, typeof valid>[] = [
+      { arbitrary: valid },
+      { [`image_${IMAGE_REFERENCES_MAX + 1}`]: valid },
+      { image_2: { ...valid, data: "https://example.com/img.png" } },
+      { image_2: { ...valid, data: "AA==" } },
+      { image_2: { ...valid, mediaType: "image/jpeg" } },
+    ];
+    for (const images of invalid) {
+      expect(await statusOf(performSandboxGenerate(space, doc, { ...request, images }, signal, complete))).toBe(400);
+    }
+    const large = { ...valid, data: "A".repeat(24 * 1024 * 1024) };
+    const images = { image_2: large, image_10: large };
+    await expect(performSandboxGenerate(space, doc, { ...request, images }, signal, complete)).rejects.toThrow("32 MB");
+    expect(complete).not.toHaveBeenCalled();
   });
 });
 

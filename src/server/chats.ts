@@ -54,6 +54,7 @@ import type { ChatPages } from "./readWebpage.ts";
 import { formatWithinRoot, PathAccessError, resolveHeldPath, resolveRootedPath } from "./rootedFiles.ts";
 import { uniqueEntryName, writeFileAtomic } from "./spaceFiles.ts";
 import { scopesOnDisk } from "./tree.ts";
+import type { AgentSnapshot } from "./workArea/agentImages.ts";
 import { scopeFolder } from "./workArea/chatSandbox.ts";
 import type { EditorSandbox } from "./workArea/editorSandbox.ts";
 import { readJournal } from "./workArea/sandboxJournal.ts";
@@ -78,6 +79,8 @@ export class ChatBusyError extends Error {
     this.name = "ChatBusyError";
   }
 }
+
+export class ChatUploadError extends Error {}
 
 const threadKey = (spaceId: string, chat: string, sandboxId?: string) => `${spaceId}/${sandboxId ?? ""}/${chat}`;
 
@@ -345,9 +348,11 @@ export async function runChatTurn(
     suggestionModel,
     sandboxId,
     agent,
+    uploads,
   }: {
     sandboxId?: string;
     agent?: string;
+    uploads?: readonly AgentSnapshot[];
     title: ChatTitler;
     linkTo?: (rootedPath: string) => string | undefined;
     suggestionModel?: string;
@@ -363,7 +368,7 @@ export async function runChatTurn(
     if (events.length) requireChatView(events, sandboxId, agent);
     predictions.get(key)?.controller.abort();
     if (!events.length && sandboxId) scope = scopeFolder(spaceRoot, scope);
-    const started: ChatEvent[] =
+    let started: ChatEvent[] =
       events.length === 0
         ? [{ type: "created", at: Date.now(), scope, ...(sandboxId && { sandboxId }), ...(agent && { agent }) }]
         : [];
@@ -376,6 +381,26 @@ export async function runChatTurn(
     if (home !== kept) started.push({ type: "moved", at: Date.now(), scope: home });
     // Whoever sends in a closed chat, the page or the phone, wants it back.
     if (chatClosedAt(events) !== undefined) started.push({ type: "reopened", at: Date.now() });
+    if (uploads?.length) {
+      try {
+        // Claim the thread before writing bytes. A competing first turn can
+        // otherwise leave its attachments in another account or view.
+        if (!events.length) {
+          await store.append(spaceId, chat, started);
+          started = [];
+        }
+        attached = [];
+        for (const { name, data, regions } of uploads) {
+          const file = await store.addFile(spaceId, chat, name, data, { sandboxId });
+          attached.push({ file, ...(regions && { regions }) });
+        }
+      } catch (cause) {
+        if (cause instanceof WorkAreaError) throw cause;
+        throw new ChatUploadError("Couldn't save the images with this chat. Check available storage and try again.", {
+          cause,
+        });
+      }
+    }
     const asked: ChatEvent = {
       type: "asked",
       at: Date.now(),
@@ -437,6 +462,7 @@ export async function runChatTurn(
       ...(askedToRead && { askedToRead }),
     };
     await store.append(spaceId, chat, [answered]);
+    if (uploads?.length) response = { ...response, attached };
     if (!hasAnswer([answered])) return response;
     if (!hasAnswer(events)) {
       naming.set(

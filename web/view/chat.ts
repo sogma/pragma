@@ -9,6 +9,7 @@
 // through the same tree refresh and open a hand-driven action would.
 import { hasAgentModel } from "../../src/protocol/agentSetup.ts";
 import type {
+  AgentChatImage,
   ChatAllowance,
   ChatAttachment,
   ChatCardRow,
@@ -294,10 +295,7 @@ export function wireChat(deps: ChatDeps): Chat {
     library: openLibraryProperties,
     menu: (at, target) => openChipMenu(deps.contextMenu, at, target),
   };
-  function textOnly() {
-    if (showing.agent) return agentName(showing.agent);
-    return deps.reviews?.enabled() ? "The review sandbox" : undefined;
-  }
+  const sandboxChat = () => !!showing.agent || !!deps.reviews?.enabled();
   const attachments = wireComposerAttachments(
     form,
     input,
@@ -306,7 +304,7 @@ export function wireChat(deps: ChatDeps): Chat {
     () => showing.chat,
     openAttached,
     () => form.getBoundingClientRect(),
-    textOnly,
+    () => ({ agent: showing.agent && agentName(showing.agent), sandbox: !!deps.reviews?.enabled() }),
   );
   const atEnd = (height = messages.clientHeight) => messages.scrollHeight - height - messages.scrollTop <= 1;
   function keepEnd(following: boolean) {
@@ -503,6 +501,7 @@ export function wireChat(deps: ChatDeps): Chat {
   const threads = new Map<string, Thread>();
   const opened = new Map<string, Thread>();
   let view = 0;
+  let preparingImages: AbortController | undefined;
   // The space's kept chats, newest first, as last read.
   let chats: ChatSummary[] | undefined;
   let listing: Promise<ChatSummary[]> | undefined;
@@ -581,6 +580,7 @@ export function wireChat(deps: ChatDeps): Chat {
   deps.agentSetup?.subscribe(syncComposer);
   deps.onViewChange?.(() => {
     view++;
+    preparingImages?.abort();
     deps.contextMenu.close();
     if (waiting?.draft) input.value = waiting.draft;
     waiting?.controller?.abort();
@@ -1102,7 +1102,7 @@ export function wireChat(deps: ChatDeps): Chat {
   }
 
   function outsideProject(): string | undefined {
-    if (form.hidden || !textOnly()) return;
+    if (form.hidden || !sandboxChat()) return;
     const { focused, scopes } = deps.screen();
     if (outsideChatFolders(focused, showing.readScope ?? showing.scope, showing.allowed)) return scopes.focused;
   }
@@ -1515,18 +1515,15 @@ export function wireChat(deps: ChatDeps): Chat {
           editor: agentEditorHint(deps.screen()),
         }
       : { screen: deps.screen(), pick: deps.chatPick.request(), keepModel: thread.model !== undefined };
-    const recipient = textOnly();
-    if (recipient && !attachments.empty()) {
-      attachments.say(`${recipient} accepts text only. Remove attachments before sending.`);
-      return;
-    }
+    if (!attachments.canSend(text)) return;
     input.disabled = true;
     model.disabled = true;
     newHere.disabled = true;
     syncSendButton();
     function showQuestion(attached: ChatAttachment[]) {
       input.value = "";
-      attachments.clear();
+      if (agentImages) attachedChips.hidden = true;
+      else attachments.clear();
       thread.reopens = false;
       thread.held = true;
       const question = userMessage(thread.chat, text, attached);
@@ -1537,10 +1534,11 @@ export function wireChat(deps: ChatDeps): Chat {
     // Plain text can appear immediately. Keep chips in the composer until
     // both the upload and the save succeed so a retry can reuse them.
     let attached: ChatAttachment[] = [];
+    let agentImages: AgentChatImage[] | undefined;
     let question: HTMLElement | undefined;
     try {
       if (attachments.empty()) question = showQuestion(attached);
-      else {
+      else if (!turn.controller) {
         attached = await attachments.sendWith(thread.chat);
         if (ticket !== view) return;
       }
@@ -1550,6 +1548,14 @@ export function wireChat(deps: ChatDeps): Chat {
       if (ticket !== view) return;
       if (turn.controller && turn.agentModel && !hasAgentModel(deps.agentModels?.get()?.[turn.agent], turn.agentModel))
         throw new Error("This model is unavailable. Choose another model before sending.");
+      if (turn.controller && !attachments.empty()) {
+        preparingImages = turn.controller;
+        agentImages = await attachments.agentImages(
+          { chat: thread.chat, scope: thread.scope, agent: turn.agent },
+          turn.controller.signal,
+        );
+        if (ticket !== view) return;
+      }
     } catch (error) {
       if (ticket !== view) return;
       if (question) {
@@ -1565,10 +1571,21 @@ export function wireChat(deps: ChatDeps): Chat {
       syncNewChat();
       input.focus();
       return;
+    } finally {
+      if (preparingImages === turn.controller) preparingImages = undefined;
     }
     question ??= showQuestion(attached);
     thread.bound = true;
     if (waiting) waiting.draft = undefined;
+
+    function restoreDraft() {
+      if (showing !== thread || input.value) return false;
+      question?.remove();
+      input.value = draft;
+      thread.bound = wasBound;
+      if (agentImages) attachedChips.hidden = false;
+      return true;
+    }
 
     // The dots go as soon as either branch below has something real to show
     // in their place, rather than in `finally`, which would leave them
@@ -1580,10 +1597,8 @@ export function wireChat(deps: ChatDeps): Chat {
         turn.controller.signal.throwIfAborted();
         if (!offeredAgents(thread)?.includes(turn.agent)) {
           stopWaiting();
-          if (showing === thread && !input.value) {
-            question.remove();
-            input.value = draft;
-          } else append(thread, noteCard([`${agentName(turn.agent)} became unavailable before sending.`]));
+          if (!restoreDraft())
+            append(thread, noteCard([`${agentName(turn.agent)} became unavailable before sending.`]));
           return;
         }
         const response = await postAgentChat(
@@ -1593,12 +1608,14 @@ export function wireChat(deps: ChatDeps): Chat {
             message: text,
             mode: turn.mode,
             agent: turn.agent,
+            ...(agentImages && { agentImages }),
             ...(turn.agentModel && { agentModel: turn.agentModel }),
             ...(turn.editor && { editor: turn.editor }),
           },
           turn.controller.signal,
         );
         if (ticket !== view) return;
+        if (response.attached?.length) question.append(attachedRow(thread.chat, response.attached, openAttached));
         thread.savedEntries += 2;
         stopWaiting();
         for (const el of answerElements(response)) append(thread, el);
@@ -1634,10 +1651,9 @@ export function wireChat(deps: ChatDeps): Chat {
       const conflict = turn.controller && error instanceof ApiError && error.status === 409 ? error.body : undefined;
       const busyElsewhere = conflict?.threadBusy === true;
       stopWaiting({ busyElsewhere });
-      if ((busyElsewhere || conflict?.modelUnavailable === true) && showing === thread && !input.value) {
-        question.remove();
-        input.value = draft;
-        thread.bound = wasBound;
+      const rejected =
+        agentImages && error instanceof ApiError && (error.status === 403 || error.body?.imageRejected === true);
+      if ((busyElsewhere || conflict?.modelUnavailable === true || rejected) && restoreDraft()) {
         if (busyElsewhere && wasBound && !threadBusy()) void catchUp(thread, "conflict");
       }
       if (turn.controller?.signal.aborted) {
@@ -1648,6 +1664,7 @@ export function wireChat(deps: ChatDeps): Chat {
       append(thread, createInlineError({ message, need: setupNeedOf(error) }));
     } finally {
       if (ticket === view) {
+        if (agentImages && attachedChips.hidden) attachments.clear();
         if (thread !== showing) knownChats.markUnread(thread.chat);
         if (deps.reviews?.enabled()) deps.reviews.refresh();
         input.disabled = false;
@@ -1694,7 +1711,7 @@ export function wireChat(deps: ChatDeps): Chat {
   attachSkillSuggestions(
     input,
     {
-      enabled: () => !textOnly(),
+      enabled: () => !sandboxChat(),
       read: fetchSkills,
       trust: () =>
         deps.spaceTrust.askForOpenSpace().catch((error: unknown) => {

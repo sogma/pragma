@@ -138,7 +138,7 @@ describe.each(agents)("$agent editor routes", ({ capability, agent }) => {
     expect(launcher.run).toHaveBeenCalledOnce();
   });
 
-  it("refuses unknown agents, origin mismatches and non-text or authority fields before dispatch", async () => {
+  it("refuses unknown agents, origin mismatches and unexpected or authority fields before dispatch", async () => {
     const root = tempSpace();
     const launcher = host();
     const app = createSpaceApiRoutes(root, undefined, { ...local, [capability]: launcher });
@@ -189,6 +189,40 @@ describe.each(agents)("$agent editor routes", ({ capability, agent }) => {
     expect(launcher.run).not.toHaveBeenCalled();
     expect(builtin).not.toHaveBeenCalled();
     expect(await chats.listChats(root, "default")).toEqual([]);
+  });
+
+  it("rejects invalid attachments before recording a message or calling an agent", async () => {
+    const root = tempSpace();
+    const launcher = host();
+    const app = createSpaceApiRoutes(root, undefined, { ...local, [capability]: launcher });
+    const picture = {
+      name: "photo.png",
+      data: "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAE0lEQVQImWP4z8DwnwGM/zMwAAAf7gP9qS/A4gAAAABJRU5ErkJggg==",
+    };
+    for (const agentImages of [
+      null,
+      [],
+      [picture, { ...picture, data: "iVBORw0KGgo=" }],
+      Array(21).fill(picture),
+      [{ ...picture, data: "https://example.org/picture.png" }],
+      [{ ...picture, data: "%%%=" }],
+      [{ ...picture, name: "../photo.png" }],
+      [{ ...picture, name: "NUL.png" }],
+      [{ ...picture, name: `${"ø".repeat(128)}.png` }],
+      [{ ...picture, name: "photo.svg" }],
+      [{ ...picture, name: "photo.jpg" }],
+      [{ ...picture, path: "hidden.png" }],
+      [{ ...picture, regions: [{ box: [0, 0, 2, 1] }] }],
+    ]) {
+      const result = await post(app, { ...turn, agentImages });
+      expect(result.status).toBe(400);
+      expect(await result.json()).toMatchObject({ imageRejected: true });
+    }
+    const command = await post(app, { ...turn, message: "/help", agentImages: [picture] });
+    expect(await command.json()).toMatchObject({ imageRejected: true, message: expect.stringContaining("command") });
+    expect((await post(app, { ...input, agentImages: [picture] })).status).toBe(400);
+    expect(launcher.run).not.toHaveBeenCalled();
+    expect(await chatStore().read(chats.registeredSpaceId(root), chat)).toBeUndefined();
   });
 
   function withStandIn(...flags: string[]) {

@@ -120,7 +120,6 @@ describe("capabilityPrompt", () => {
     expect(label?.textContent).toBe("projects/pre-prod/casting");
   });
 
-  // Which provider gets the images isn't known when the grant is asked.
   it("explains Claude Code's access and subscription usage for individual and grouped grants", () => {
     const claude = { key: "useClaudeCode", type: "useClaudeCode" };
     const single = capabilityPrompt(flow("Shots"), claude);
@@ -129,6 +128,7 @@ describe("capabilityPrompt", () => {
     expect(lines(grouped.message[1])).toContain("Run Claude Code on this computer");
     expect(single.message[1]).toContain("permissions");
     expect(single.message[1]).toContain("no editor tools");
+    expect(single.message[1]).toContain("Anthropic receives the prompt and any attached images");
     expect(single.message[1]).toContain("Claude subscription");
     expect(single.message[1]).toContain("extra charges");
     expect(grouped.message[2]).toBe(single.message[1]);

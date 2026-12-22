@@ -29,6 +29,16 @@ const headers = { origin: "http://localhost", "content-type": "application/json"
 const options = { ownMachine: true, changes: { version: () => "stable" } };
 const chat = "a".repeat(32);
 const account = "1".repeat(64);
+const png =
+  "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAE0lEQVQImWP4z8DwnwGM/zMwAAAf7gP9qS/A4gAAAABJRU5ErkJggg==";
+const block = { type: "image", mimeType: "image/png", data: png };
+
+function prompts(session: string) {
+  return readFileSync(join(session, "prompts"), "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+}
 
 function fixture() {
   const config = isolateConfig();
@@ -36,13 +46,14 @@ function fixture() {
   const root = tempSpace();
   const space = findSpaceId(loadGlobalConfig(), root);
   assert(space);
-  const binary = { fingerprint: "original", missing: false, claudeMode: "normal" };
+  const binary = { fingerprint: "original", missing: false, claudeMode: "normal", record: false };
   const launch = vi.fn((agent: SetupAgent, cwd: string) => ({
     executable: process.execPath,
     args: [
       join(import.meta.dirname, "../support/acpStandIn.ts"),
       agent === "claude" ? binary.claudeMode : "codex",
       cwd,
+      ...(binary.record ? ["--record-prompts"] : []),
     ],
     cwd,
     sessionCwd: cwd,
@@ -102,11 +113,11 @@ function fixture() {
       },
     };
   };
-  const send = (agent: string, message = "First", agentModel?: unknown) =>
+  const send = (agent: string, message = "First", agentModel?: unknown, agentImages?: unknown) =>
     routes().request("/api/chat", {
       method: "POST",
       headers,
-      body: JSON.stringify({ agent, agentModel, chat, message, mode: "suggesting", scope: "" }),
+      body: JSON.stringify({ agent, agentModel, agentImages, chat, message, mode: "suggesting", scope: "" }),
     });
   return {
     root,
@@ -163,6 +174,27 @@ async function flowFixture(model = claudeFlowRef(), wired = false) {
 }
 
 describe("Claude Code in Generate Text", () => {
+  it("delivers the numbered image inline through the connected account without saving the image in the generation log", async () => {
+    const f = await flowFixture();
+    f.binary.record = true;
+    await f.grant("generateText");
+    await f.grant("useClaudeCode");
+    const instruction = "Describe @image_2";
+    const result = await f.generate({ instruction, images: { image_2: { mediaType: "image/png", data: png } } });
+    expect(result.status).toBe(200);
+    expect(prompts(f.launch.mock.calls[0][1])).toEqual([
+      {
+        loaded: false,
+        prompt: [
+          { type: "text", text: "@image_2" },
+          block,
+          { type: "text", text: expect.stringContaining(instruction) },
+        ],
+      },
+    ]);
+    expect(JSON.stringify(await generationStore().read(f.space, 0))).not.toContain(png);
+  });
+
   it("uses separate tool-free sessions for the selected model and provider default and records only Flow calls", async () => {
     const model = claudeFlowRef("opus");
     const f = await flowFixture(model);
@@ -272,6 +304,62 @@ describe("Claude Code in Generate Text", () => {
 });
 
 describe("local agent setup", () => {
+  it("lets the composer retry if saving an image failed before sending the prompt", async () => {
+    const f = fixture();
+    await (await f.connect()).finish();
+    const store = chatStore();
+    vi.spyOn(store, "addFile").mockRejectedValueOnce(new Error("ENOSPC /private/path"));
+    const send = () => f.send("claude-subscription", "Describe", undefined, [{ name: "still.png", data: png }]);
+    const failed = await send();
+    expect(failed.status).toBe(500);
+    expect(await failed.json()).toEqual({ imageRejected: true, message: expect.stringMatching(/storage/) });
+    expect((await store.read(f.space, chat))?.map(({ type }) => type)).toEqual(["created"]);
+    expect((await send()).status).toBe(200);
+    expect((await store.read(f.space, chat))?.filter(({ type }) => type === "asked")).toHaveLength(1);
+  });
+
+  it.each([
+    ["claude", "claude-subscription"],
+    ["codex", "codex"],
+  ] as const)(
+    "keeps image copies in the %s thread and sends them inline only on the attached turn",
+    async (agent, tag) => {
+      const f = fixture();
+      f.binary.record = true;
+      await (await f.connect(agent)).finish();
+      const photo = { name: "frame.png", data: png };
+      const regions = [{ label: "Car", box: [0.1, 0.2, 0.3, 0.4] }];
+      const attached = [{ file: "frame.png", regions }, { file: "frame 2.png" }];
+      const text = "Compare @car to @image_2";
+      const first = await f.send(tag, text, undefined, [{ ...photo, regions }, photo]);
+      expect(first.status).toBe(200);
+      expect(await first.json()).toEqual({ reply: text, attached });
+      const open = await (await f.routes().request(`/api/chats/open?id=${chat}`)).json();
+      expect(open.entries[0]).toMatchObject({ kind: "asked", text, attached });
+      expect(JSON.stringify(await chatStore().read(f.space, chat))).not.toContain(png);
+      for (const { file } of attached) {
+        const kept = await f.routes().request(`/api/chats/images?id=${chat}&name=${encodeURIComponent(file)}`);
+        expect(kept.status).toBe(200);
+        expect(Buffer.from(await kept.arrayBuffer()).toString("base64")).toBe(png);
+        expect(existsSync(join(f.root, file))).toBe(false);
+      }
+      expect((await f.send(tag, "More")).status).toBe(200);
+      expect(prompts(f.launch.mock.calls[0][1])).toEqual([
+        {
+          loaded: false,
+          prompt: [
+            { type: "text", text: expect.stringMatching(/^@image_1\n.*@car \[0\.100, 0\.200, 0\.300, 0\.400\]/) },
+            block,
+            { type: "text", text: "@image_2" },
+            block,
+            { type: "text", text },
+          ],
+        },
+        { loaded: true, prompt: [{ type: "text", text: "More" }] },
+      ]);
+    },
+  );
+
   it.each([
     ["claude", "claude-subscription", "default", "opus"],
     ["codex", "codex", "gpt-6.3-astra", "gpt-6-luna"],
@@ -611,7 +699,9 @@ describe("local agent setup", () => {
     expect(await refused.text()).toContain("Reconnect in Settings → AI Models.");
     expect((await f.settings()).agents.claude.state).toBe("expired");
     await (await f.connect()).finish();
-    expect((await f.send("claude-subscription")).status).toBe(409);
+    const image = { name: "private.png", data: png };
+    expect((await f.send("claude-subscription", "Look", undefined, [image])).status).toBe(409);
+    expect(await chatStore().readFile(f.space, chat, image.name)).toBeUndefined();
     expect(await chatStore().read(f.space, chat)).toEqual(stored);
   });
 

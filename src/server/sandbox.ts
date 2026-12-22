@@ -12,7 +12,7 @@ import path from "node:path";
 import { findSpaceId, loadGlobalConfig } from "../config/loadConfig.ts";
 import {
   CLAUDE_FLOW_NODE_ONLY,
-  CLAUDE_FLOW_TEXT_ONLY,
+  CLAUDE_FLOW_UNSUPPORTED_SETTINGS,
   claudeFlowModel,
   isAgentModelId,
 } from "../protocol/agentSetup.ts";
@@ -54,7 +54,7 @@ import {
   prepareContext,
   readContext,
 } from "../protocol/contextLibrary.ts";
-import { dispatchPlainText, generationEffort, substituteVariables } from "../protocol/dispatchAction.ts";
+import { dispatchAgentText, generationEffort, substituteVariables } from "../protocol/dispatchAction.ts";
 import { columnAddresses } from "../protocol/flowExecutors.ts";
 import { capabilityDigest } from "../protocol/flowFile.ts";
 import type { AffixMode, FrameKind } from "../protocol/flowNodes.ts";
@@ -62,6 +62,7 @@ import {
   columnCapabilityOfKey,
   computeFlowCapabilities,
   type GenerationUse,
+  IMAGE_REFERENCE_SLOTS,
   modelSettingValues,
   nodesLeftOut,
   pathClasses,
@@ -73,6 +74,7 @@ import {
   wiredCapabilityOfKey,
   wiredPathAccess,
 } from "../protocol/flowNodes.ts";
+import { slotNumbers } from "../protocol/flowSlots.ts";
 import { createGlossaryIndex, resolveGlossaryName } from "../protocol/glossaryNames.ts";
 import { callImageModel } from "../protocol/imageGeneration.ts";
 import { isImageResolution } from "../protocol/imageResolution.ts";
@@ -167,6 +169,9 @@ import { readSpaceFile, withFileLock, writeFileAtomic } from "./spaceFiles.ts";
 import { walkSpace } from "./spaceWalk.ts";
 import { isPrivateFile, listRootPaths, rootScopesOnDisk } from "./tree.ts";
 import { readClipHeader, UnreadableVideoFormat } from "./videoFormat.ts";
+import type { AgentImage } from "./workArea/agentHost.ts";
+import { agentImage, checkAgentImageBudget } from "./workArea/agentImages.ts";
+import { WorkAreaError } from "./workArea/spaceFS.ts";
 
 // One declared capability, kind-agnostic: its grant key, plus the type and
 // target address the read and write routes match a request against.
@@ -1161,8 +1166,8 @@ async function performTextGeneration<T extends TextResponse>(
   if (agentModel !== undefined) {
     if (media !== "text") throw new SandboxRequestError(400, CLAUDE_FLOW_NODE_ONLY);
     if (!isAgentModelId(agentModel)) throw new SandboxRequestError(400, "Choose a Claude Code model.");
-    if (body.context !== undefined || body.effort !== undefined || Object.keys(body.images ?? {}).length)
-      throw new SandboxRequestError(400, CLAUDE_FLOW_TEXT_ONLY);
+    if (body.context !== undefined || body.effort !== undefined)
+      throw new SandboxRequestError(400, CLAUDE_FLOW_UNSUPPORTED_SETTINGS);
     if (typeof body.instruction !== "string" || !body.instruction.trim())
       throw new SandboxRequestError(400, "Enter a prompt for Claude Code.");
     if (!declaresCapability(doc, "useClaudeCode"))
@@ -1191,9 +1196,40 @@ async function performTextGeneration<T extends TextResponse>(
 export type ClaudeFlowCompletion = (request: {
   model: string;
   prompt: string;
+  images?: readonly AgentImage[];
   signal: AbortSignal;
   authorize(): Promise<void>;
 }) => Promise<string>;
+
+// Derive labels from the Flow's numbered pins in pin order. A request's
+// arbitrary keys must never become text blocks in the agent prompt.
+async function claudeFlowImages(
+  images: GenerateRequestBody["images"],
+  signal: AbortSignal,
+): Promise<Record<string, AgentImage>> {
+  if (images === undefined) return {};
+  if (!images || typeof images !== "object" || Array.isArray(images))
+    throw new SandboxRequestError(400, "Expected images keyed by pin.");
+  const slots = IMAGE_REFERENCE_SLOTS;
+  const keys = slotNumbers(slots)
+    .map(slots.portId)
+    .filter((key) => Object.hasOwn(images, key));
+  if (keys.length !== Object.keys(images).length)
+    throw new SandboxRequestError(400, `Use image pins from image_1 to image_${slots.max}.`);
+  const prepared: Record<string, AgentImage> = {};
+  try {
+    checkAgentImageBudget(Object.values(images));
+    for (const key of keys) {
+      signal.throwIfAborted();
+      const { mediaType, data } = images[key];
+      prepared[key] = await agentImage(`@${key}`, mediaType as RasterImageMediaType, data);
+    }
+  } catch (error) {
+    if (error instanceof WorkAreaError && error.code === "invalid") throw new SandboxRequestError(400, error.message);
+    throw error;
+  }
+  return prepared;
+}
 
 export async function performSandboxGenerate(
   spaceRoot: string,
@@ -1202,16 +1238,19 @@ export async function performSandboxGenerate(
   signal?: AbortSignal,
   complete?: ClaudeFlowCompletion,
 ): Promise<GenerateResponse> {
-  return performTextGeneration(spaceRoot, doc, body, "text", (files, look) => {
+  return performTextGeneration(spaceRoot, doc, body, "text", async (files, look) => {
     const model = claudeFlowModel(body.model ?? "");
     if (model === undefined) return runGenerate(body, signal, files, look);
     if (!complete || !signal || !body.model)
       throw new SandboxRequestError(400, "Connect Claude Code in AI Models and run this Flow in the local editor.");
-    const envelope = { instruction: body.instruction, values: body.values ?? {} };
-    return dispatchPlainText(envelope, body.model, (prompt) =>
+    const images = await claudeFlowImages(body.images, signal);
+    signal.throwIfAborted();
+    const envelope = { instruction: body.instruction, values: body.values ?? {}, images };
+    return dispatchAgentText(envelope, body.model, (prompt) =>
       complete({
         model,
         prompt,
+        ...(Object.keys(images).length && { images: Object.values(images) }),
         signal,
         async authorize() {
           // Another generation may have held the agent while the user

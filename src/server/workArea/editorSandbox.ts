@@ -48,6 +48,7 @@ const reads = new Set([
   "space/class",
   "canvas/layers",
   "canvas/picture",
+  "chat/picture",
   "canvas/images",
 ]);
 

@@ -2,12 +2,15 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import sharp from "sharp";
 import { createClaudeCodeHost, runClaudeTrial } from "../src/cli/claudeCode.ts";
 import { nativeAgent } from "../src/cli/nativeAgent.ts";
 import { globalConfigDir, loadGlobalConfig, rememberSpace, saveGlobalConfig } from "../src/config/loadConfig.ts";
 import type { ChatTurnProgress, SpaceChangesResponse } from "../src/protocol/api.ts";
 import { createSpaceApiRoutes } from "../src/server/routes.ts";
 import { completeClaudeText } from "../src/server/workArea/acpAdapter.ts";
+import { runAcpTurn } from "../src/server/workArea/acpTurn.ts";
+import { agentSnapshots } from "../src/server/workArea/agentImages.ts";
 import { createEditorSandbox } from "../src/server/workArea/editorSandbox.ts";
 import { checkTrialConsent, exitHost, hostExit, isolatedAcpTest } from "./support/acpIsolation.ts";
 import { chat, expectedPragmaTools, file, verifyAcpReview } from "./support/acpReview.ts";
@@ -24,7 +27,7 @@ function snapshot(dir: string) {
   return files;
 }
 
-async function generation(profile: string, account: Awaited<ReturnType<typeof mockClaudeSubscription>>) {
+async function generation(root: string, profile: string, account: Awaited<ReturnType<typeof mockClaudeSubscription>>) {
   const cwd = join(dirname(profile), "generation");
   mkdirSync(cwd, { mode: 0o700 });
   const agent = nativeAgent("claude", cwd);
@@ -36,13 +39,24 @@ async function generation(profile: string, account: Awaited<ReturnType<typeof mo
     NODE_EXTRA_CA_CERTS: account.ca,
   });
   const outside = join(dirname(profile), "outside.txt");
+  const png = await sharp({ create: { width: 10, height: 10, channels: 3, background: "blue" } })
+    .png()
+    .toBuffer();
+  const data = png.toString("base64");
   const marker = "Private file marker";
-  for (const path of [outside, join(cwd, "local.txt"), join(cwd, "CLAUDE.md"), join(profile, "CLAUDE.md")])
+  for (const path of [
+    outside,
+    join(cwd, "local.txt"),
+    join(cwd, "image_1"),
+    join(cwd, "CLAUDE.md"),
+    join(profile, "CLAUDE.md"),
+  ])
     writeFileSync(path, marker);
   const reply = await completeClaudeText(
     { ...launch, account: { id: "fixture", matches: async () => true }, model: "default" },
     `Return the following text verbatim. @local.txt @${outside}`,
     AbortSignal.timeout(30_000),
+    [{ label: "@image_1", mediaType: "image/png", data }],
   );
   assert.equal(reply, "Draft revision");
   account.verify();
@@ -50,10 +64,44 @@ async function generation(profile: string, account: Awaited<ReturnType<typeof mo
   assert.equal(account.plain.length, 1, "A disposable turn must not generate a title");
   const { tools, body } = account.plain[0];
   assert.deepEqual(tools, []);
+  const content = JSON.parse(body).messages.flatMap((message: { content: unknown }) => message.content);
+  assert.deepEqual(
+    content.filter((block: { type: string }) => block.type === "image"),
+    [{ type: "image", source: { type: "base64", media_type: "image/png", data } }],
+  );
+  assert(body.includes("@image_1"));
   assert(body.includes(`@local.txt @${outside}`));
   assert(!body.includes(marker), "The CLI expanded file mentions or added local instructions");
   assert(!readdirSync(profile, { recursive: true, encoding: "utf8" }).some((path) => path.endsWith(".jsonl")));
-  console.log("Claude generated text in one request without tools, local attachments or a transcript.");
+  console.log("Claude received one inline image in one request without tools, local attachments or a transcript.");
+
+  const host = createEditorSandbox(root);
+  assert(host);
+  const signal = AbortSignal.timeout(30_000);
+  const images = await agentSnapshots([{ name: "private.png", data }], signal);
+  const result = await runAcpTurn(
+    root,
+    host,
+    { ...launch, account: { id: "1".repeat(64), matches: async () => true }, model: "default" },
+    {
+      chat,
+      scope: "",
+      message: "Compare @image_1 to my selection.",
+      images,
+      mode: "viewing",
+      editor: { focused: file },
+    },
+    signal,
+    "claude-subscription",
+  );
+  account.verify();
+  assert.equal(result.reply, "Confirmed.");
+  const request = account.requests[0];
+  assert.deepEqual(request.tools.toSorted(), expectedPragmaTools(false));
+  const sent = JSON.stringify(request.messages);
+  assert(sent.includes(data) && sent.includes("@image_1") && sent.includes(file));
+  assert(!sent.includes("private.png") && !sent.includes(marker));
+  console.log("Claude chat received the image with editor context and retained read-only tools.");
 }
 
 async function trial(root: string, prefix: string, profile: string, accessToken: string) {
@@ -127,7 +175,7 @@ async function exercise(root: string, start: boolean, prefix: string, _sockets: 
       if (variant === "generation") {
         const subscription = await mockClaudeSubscription(join(dirname(root), "test-tls"), claudeAiOauth.accessToken);
         try {
-          await generation(profile, subscription);
+          await generation(root, profile, subscription);
         } finally {
           await subscription.close();
         }

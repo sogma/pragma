@@ -3,6 +3,7 @@ import { formatWrittenPaths, WRITTEN_HEADER } from "../../../src/protocol/api.ts
 import { setupNeedOf } from "../../../src/protocol/setupNeed.ts";
 import {
   ApiError,
+  fetchAgentPicture,
   fetchAgentSettings,
   fetchFile,
   fetchLibraryFolder,
@@ -423,6 +424,30 @@ describe("postChat", () => {
     const request = { ...body, model: "provider/text" };
     await postAgentChat(request, new AbortController().signal);
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual(body);
+  });
+
+  it("keeps paths in the authorized local read, sending only image data and names with an ACP turn", async () => {
+    const target = { chat, scope: "Act 1", agent: "claude-subscription" as const };
+    const { signal } = new AbortController();
+    const image = { name: "dawn.png", data: btoa("pixels") };
+    fetchMock
+      .mockResolvedValueOnce(new Response("pixels"))
+      .mockResolvedValueOnce(new Response("copy"))
+      .mockResolvedValueOnce(jsonResponse({ reply: "Done.", attached: [{ file: "dawn 2.png" }] }));
+    const entry = { path: "Act 1/dawn.canvas.html" };
+    await fetchAgentPicture(target, entry, signal);
+    await fetchAgentPicture(target, { file: "dawn 2.png" }, signal);
+    const body = { ...target, message: "Compare", mode: "viewing" as const };
+    const agentImages = [{ ...image, ...entry }];
+    const response = await postAgentChat({ ...body, agentImages }, signal);
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      `/api/chat/picture?chat=${chat}&scope=Act+1&agent=claude-subscription&path=Act+1%2Fdawn.canvas.html`,
+      `/api/chats/images?id=${chat}&name=dawn%202.png`,
+      "/api/chat",
+    ]);
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ cache: "no-store", redirect: "error", signal });
+    expect(JSON.parse(fetchMock.mock.calls[2][1].body)).toEqual({ ...body, agentImages: [image] });
+    expect(response.attached).toEqual([{ file: "dawn 2.png" }]);
   });
 
   it.each(["claude-code", "claude-subscription", "codex"] as const)(

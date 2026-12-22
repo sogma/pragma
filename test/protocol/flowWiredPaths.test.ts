@@ -5,6 +5,7 @@ import { NODE_EXECUTORS, type NodeExecutionContext, type PortValue } from "../..
 import {
   FLOW_NODE_REGISTRY,
   flowPermissionRows,
+  IMAGE_REFERENCES_MAX,
   nodePorts,
   wiredCapability,
   wiredCapabilityOfKey,
@@ -777,15 +778,70 @@ describe("Claude Code in Generate Text", () => {
     expect(asked(ensureCapability)).toEqual([{ type: "generateText" }]);
   });
 
-  it("rejects images, context and effort before requesting any file access", async () => {
+  it("sends carried images and sparse image pins in order without paths, then renumbers the reply", async () => {
+    const ensureCapability = vi.fn(async () => true);
+    const ctx = context({ ensureCapability });
+    ctx.sandbox.generate = vi.fn(async () => ({ reply: "Pick @image_4", model }));
+    const first = { mediaType: "image/png", data: "AA==" };
+    const second = { mediaType: "image/jpeg", data: "AQ==" };
+    const instruction = "Compare @image_1 and @image_4";
+    const carried = { ...first, path: "private/name.png" };
+    const result = await NODE_EXECUTORS.generateText(
+      node("generateText", { model }),
+      {
+        prompt: { type: "prompt", text: instruction, images: [carried] },
+        image_3: { type: "image", ...second },
+      },
+      ctx,
+    );
+    expect(asked(ensureCapability)).toEqual(both);
+    expect(ctx.sandbox.generate).toHaveBeenCalledWith(
+      "flow",
+      ctx.flowPath,
+      {
+        instruction,
+        values: {},
+        model,
+        node: "generateText-1",
+        images: { image_1: first, image_4: second },
+      },
+      undefined,
+    );
+    expect(result.text).toEqual(text("Pick @image_4"));
+    expect(result.prompt).toEqual({
+      type: "prompt",
+      text: "Pick @image_2",
+      images: [carried, { ...second, pin: 3 }],
+    });
+  });
+
+  it("refuses missing mentions and shifted image pins beyond the limit before asking for permission", async () => {
+    const ctx = context();
+    const gen = node("generateText", { model });
+    const image = { mediaType: "image/png", data: "AA==" };
+    await expect(NODE_EXECUTORS.generateText(gen, { prompt: text("Describe @image_2") }, ctx)).rejects.toThrow(
+      "@image_2",
+    );
+    await expect(
+      NODE_EXECUTORS.generateText(
+        gen,
+        {
+          prompt: { type: "prompt", text: "Compare", images: [image] },
+          [`image_${IMAGE_REFERENCES_MAX}`]: { type: "image", ...image },
+        },
+        ctx,
+      ),
+    ).rejects.toThrow("earlier pins");
+    expect(ctx.ensureCapability).not.toHaveBeenCalled();
+    expect(ctx.sandbox.generate).not.toHaveBeenCalled();
+  });
+
+  it("rejects context and effort before requesting any file access", async () => {
     const ctx = context({ ensureContext: vi.fn() });
     const run = (extra: Record<string, PortValue>, effort?: string) =>
       NODE_EXECUTORS.generateText(node("generateText", { model, effort }), { prompt, ...extra }, ctx);
-    await expect(run({ context: text("secret.md") })).rejects.toThrow("plain text only");
-    await expect(run({ image_1: { type: "image", mediaType: "image/png", data: "AA==" } })).rejects.toThrow(
-      "plain text only",
-    );
-    await expect(run({}, "high")).rejects.toThrow("plain text only");
+    await expect(run({ context: text("secret.md") })).rejects.toThrow("context or effort");
+    await expect(run({}, "high")).rejects.toThrow("context or effort");
     expect(ctx.ensureContext).not.toHaveBeenCalled();
     expect(ctx.sandbox.generate).not.toHaveBeenCalled();
   });

@@ -8,7 +8,7 @@ import {
   createAcpAdapter,
   discoverAcpModels,
 } from "../../src/server/workArea/acpAdapter.ts";
-import { createAgentHost } from "../../src/server/workArea/agentHost.ts";
+import { type AgentImage, createAgentHost } from "../../src/server/workArea/agentHost.ts";
 import { createWorkingTree, emptyTree } from "../../src/server/workArea/workingTree.ts";
 
 import { tempDir } from "../support/isolation.ts";
@@ -37,9 +37,10 @@ function fixture(
   const host = createAgentHost(backend, thread, adapter);
   const controller = new AbortController();
   const chunks: string[] = [];
-  const send = (prompt = "First") =>
+  const send = (prompt = "First", images?: readonly AgentImage[]) =>
     host.prompt({
       prompt,
+      images,
       turnId: prompt,
       signal: controller.signal,
       grants: () => ({ read: [""], edit: mode === "readonly" ? undefined : [""] }),
@@ -77,6 +78,98 @@ function accountFixture(mode: string, agent: "claude-subscription" | "codex", ma
 
 const first = ["initialize", "session/new", "session/prompt"];
 const completed = { status: "completed", sessionId: "agent-session" };
+
+describe("ACP image prompts", () => {
+  const images: AgentImage[] = [
+    { label: "@image_1", mediaType: "image/png", data: "AQ==" },
+    { label: "@image_3", mediaType: "image/webp", data: "Ag==" },
+  ];
+  const blocks = [
+    { type: "text", text: "@image_1" },
+    { type: "image", mimeType: "image/png", data: "AQ==" },
+    { type: "text", text: "@image_3" },
+    { type: "image", mimeType: "image/webp", data: "Ag==" },
+    { type: "text", text: "Compare" },
+  ];
+
+  function recorded(launch: AcpLaunch) {
+    launch.args = [...launch.args, "--record-prompts"];
+    return () =>
+      readFileSync(join(launch.cwd, "prompts"), "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+  }
+
+  it.each(["claude-subscription", "codex"] as const)(
+    "sends ordered inline images with the editor hint to %s and excludes them from the next prompt",
+    async (kind) => {
+      const { launch, send } = accountFixture(kind, kind);
+      const prompts = recorded(launch);
+      launch.editorContext = async () => "Open tab";
+      expect(await send("Compare", images)).toEqual(completed);
+      expect(await send("Next")).toEqual(completed);
+      const hint = { type: "text", text: "\n\nOpen tab" };
+      expect(prompts()).toEqual([
+        { loaded: false, prompt: [...blocks, hint] },
+        { loaded: true, prompt: [{ type: "text", text: "Next" }, hint] },
+      ]);
+    },
+  );
+
+  it("sends each named image in a single tool-free Claude generation", async () => {
+    const { launch, controller } = accountFixture("normal", "claude-subscription");
+    const prompts = recorded(launch);
+    expect(await completeClaudeText(launch, "Compare", controller.signal, images)).toBe("Compare");
+    expect(prompts()).toEqual([{ loaded: false, prompt: blocks }]);
+  });
+
+  it("fails a generation before creating a session when Claude omits image support", async () => {
+    const { launch, controller, events } = accountFixture("noImageCapability", "claude-subscription");
+    await expect(completeClaudeText(launch, "Compare", controller.signal, images)).rejects.toThrow("image attachments");
+    expect(events()).toEqual(["initialize"]);
+  });
+
+  it.each(["noImageCapability", "codexNoImages"])(
+    "requires explicit image support before opening a session for %s",
+    async (mode) => {
+      const { launch, send, sessions, events } = accountFixture(
+        mode,
+        mode.startsWith("codex") ? "codex" : "claude-subscription",
+      );
+      launch.editorContext = vi.fn();
+      expect(await send("Compare", images)).toMatchObject({
+        status: "failed",
+        reason: expect.stringContaining("image attachments"),
+      });
+      expect(events()).toEqual(["initialize"]);
+      expect(sessions).toEqual([]);
+      expect(launch.editorContext).not.toHaveBeenCalled();
+      expect(await send()).toEqual(completed);
+    },
+  );
+
+  it("never retries without the images when the selected model refuses them", async () => {
+    const { send, events } = accountFixture("codexTextModel", "codex");
+    expect(await send("Compare", images)).toMatchObject({
+      status: "failed",
+      reason: expect.stringContaining("image support"),
+    });
+    expect(events().filter((event) => event === "session/prompt")).toHaveLength(1);
+  });
+
+  it("refuses commands, missing data and remote URLs before launching", async () => {
+    const { send, launch } = accountFixture("normal", "claude-subscription");
+    expect(await send("  /login", images)).toMatchObject({
+      status: "failed",
+      reason: expect.stringContaining("slash command"),
+    });
+    for (const data of ["", "https://example.invalid/a.png"]) {
+      expect(await send("Compare", [{ ...images[0], data }])).toMatchObject({ status: "failed" });
+    }
+    expect(existsSync(join(launch.cwd, "events"))).toBe(false);
+  });
+});
 
 describe("Claude Code text generation", () => {
   function completion(mode: string, matches = async () => true) {

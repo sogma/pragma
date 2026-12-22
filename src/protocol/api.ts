@@ -2011,6 +2011,8 @@ export type TurnChange = ProposedChange & { needs?: number[]; outside?: string }
 
 export interface ChatResponse {
   reply: string;
+  // Names assigned to image snapshots kept with an agent turn.
+  attached?: ChatAttachment[];
   // Only the live reply can request a prediction. A restored transcript
   // never triggers a model call.
   suggestionId?: string;
@@ -3327,8 +3329,17 @@ export interface ChatEditorHint {
   node?: string;
 }
 
+/** Image bytes travel with the agent turn so a draft upload can never
+ * create files in a thread belonging to another view or account. */
+export interface AgentChatImage {
+  name: string;
+  data: string;
+  regions?: PictureRegion[];
+}
+
 export interface ChatRequestBody {
   agent?: ChatSummary["agent"];
+  agentImages?: AgentChatImage[];
   // An ACP option value, scoped to this agent. Omit to follow its default.
   agentModel?: string;
   editor?: ChatEditorHint;
