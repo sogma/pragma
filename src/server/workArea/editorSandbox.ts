@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import type { Context, MiddlewareHandler } from "hono";
 import { findSpaceId, loadGlobalConfig } from "../../config/loadConfig.ts";
-import type { ChatReviewOriginalResponse, PutFileRequestBody, PutFileResponse } from "../../protocol/api.ts";
+import type { PutFileRequestBody, PutFileResponse, ThreadReviewOriginalResponse } from "../../protocol/api.ts";
 import { dirnameOf, isLibraryPath } from "../../protocol/rootedPath.ts";
 import { fileKindForPath, isCanvasFile } from "../../protocol/types.ts";
 import { companionDir } from "../canvasCompanion.ts";
@@ -236,7 +236,7 @@ export function createEditorSandbox(spaceRoot: string) {
     sandboxId: selected,
     inspectAgentTurn: store.inspectAgentTurn,
     withAgentTurn: store.withAgentTurn,
-    agentHome: (chat: string, cli: "claude" | "codex") => store.locked(async () => store.agentHome(chat, cli)),
+    agentHome: (thread: string, cli: "claude" | "codex") => store.locked(async () => store.agentHome(thread, cli)),
     async backend(checkAccess: () => Promise<void>) {
       return openSandboxBackend({
         spaceRoot,
@@ -252,7 +252,7 @@ export function createEditorSandbox(spaceRoot: string) {
       return store.locked(async () => threadReview(journal(), id, (entry) => store.read(selected, fileHash(entry))));
     },
     original(id: string, path: string) {
-      return store.locked(async (): Promise<ChatReviewOriginalResponse> => {
+      return store.locked(async (): Promise<ThreadReviewOriginalResponse> => {
         const { setId, base } = threadOriginal(journal(), id, path);
         const file = contentFiles.path(spaceRoot, path);
         const kept = contentFiles.exists(file) && contentFiles.lstatSync(file).isFile();

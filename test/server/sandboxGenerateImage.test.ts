@@ -527,7 +527,7 @@ describe("an image a provider makes as a job", () => {
       now: Date.now,
       spaceRoot: (spaceId) => loadGlobalConfig().spaces?.[spaceId]?.path,
       keepChatImage: async () => {
-        throw new Error("no chats here");
+        throw new Error("no threads here");
       },
     });
     return { records, starts, resolveJobs, runner, checks: () => checks };

@@ -21,7 +21,7 @@ function held(context: string, model: string, effort: string): ContextChatModel 
 
 beforeEach(() => kept.clear());
 
-describe("the chat's model", () => {
+describe("the thread's model", () => {
   it("names the showing scope's pick, and follows it as it arrives", () => {
     held("", "anthropic/claude-opus-5", "high");
     const film = held("film", "", "");

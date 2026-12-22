@@ -1,17 +1,17 @@
 import type { Context } from "hono";
-import { type ChatSummary, isChatId } from "../../protocol/api.ts";
+import { isThreadId, type ThreadSummary } from "../../protocol/api.ts";
 import { CHAT_IMAGE_MAX_BYTES } from "../../protocol/chatFiles.ts";
 import { isHiddenPath } from "../../protocol/relativeReference.ts";
 import { isWithinAddress } from "../../protocol/rootedPath.ts";
 import { isCanvasFile, rasterImageMediaTypeForPath } from "../../protocol/types.ts";
 import { drawCanvasFor } from "../canvasPicture.ts";
 import type { CanvasPictureStore } from "../canvasPictureStore.ts";
-import { chatStore } from "../chatStore.ts";
-import { requireChatAgent } from "../chats.ts";
 import { PrivateDocumentError, readRasterImageWithin } from "../spaceFiles.ts";
-import { chatReadFolders, scopeFolder } from "../workArea/chatSandbox.ts";
+import { threadStore } from "../threadStore.ts";
+import { requireChatAgent } from "../threads.ts";
 import type { EditorSandbox } from "../workArea/editorSandbox.ts";
 import { address, check } from "../workArea/spaceSnapshot.ts";
+import { scopeFolder, threadReadFolders } from "../workArea/threadSandbox.ts";
 
 // The editor can preview private canvases. Prepare the snapshot separately
 // through the model reader, checking each drawn asset before rendering.
@@ -19,19 +19,19 @@ export async function chatPicture(
   c: Context,
   root: string,
   sandbox: EditorSandbox,
-  agent: NonNullable<ChatSummary["agent"]>,
+  agent: NonNullable<ThreadSummary["agent"]>,
   pictures: CanvasPictureStore,
 ) {
   const site = c.req.header("sec-fetch-site");
   const origin = c.req.header("origin");
   if ((site && site !== "same-origin") || (origin && origin !== new URL(c.req.url).origin))
     return c.text("Cross-origin request blocked", 403);
-  const { chat, scope, path } = c.req.query();
-  if (!isChatId(chat) || scope === undefined || !path || address(path) !== path || address(scope) !== scope)
+  const { thread, scope, path } = c.req.query();
+  if (!isThreadId(thread) || scope === undefined || !path || address(path) !== path || address(scope) !== scope)
     return c.text("A picture needs a thread, a folder and a path.", 400);
-  const events = await chatStore().read(sandbox.spaceId, chat);
+  const events = await threadStore().read(sandbox.spaceId, thread);
   if (events?.length) requireChatAgent(events, sandbox.sandboxId, agent);
-  const folders = events?.length ? chatReadFolders(root, events) : [scopeFolder(root, scope)];
+  const folders = events?.length ? threadReadFolders(root, events) : [scopeFolder(root, scope)];
   const authorize = (entry: string) => {
     const target = address(entry);
     check(

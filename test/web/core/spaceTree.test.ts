@@ -556,7 +556,7 @@ describe("listedAsGone", () => {
   });
 });
 
-// Whether a chat held on a folder gives way: only once the listing says the
+// Whether a thread held on a folder gives way: only once the listing says the
 // folder opens no scope.
 describe("listedAsNoScope", () => {
   afterEach(() => {

@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ChatReviewResponse, ChatReviewSummary } from "../../../src/protocol/api.ts";
-import { createChatList } from "../../../web/services/chatList.ts";
-import { createChatReviewPanel } from "../../../web/services/chatReviewPanel.ts";
-import { createChatReviews } from "../../../web/services/chatReviews.ts";
+import type { ThreadReviewResponse, ThreadReviewSummary } from "../../../src/protocol/api.ts";
 import type { SaveQueueState } from "../../../web/services/saveQueue.ts";
+import { createThreadList } from "../../../web/services/threadList.ts";
+import { createThreadReviewPanel } from "../../../web/services/threadReviewPanel.ts";
+import { createThreadReviews } from "../../../web/services/threadReviews.ts";
 
-const summary: ChatReviewSummary = {
+const summary: ThreadReviewSummary = {
   id: "one",
   setId: "set",
   version: 5,
@@ -14,7 +14,7 @@ const summary: ChatReviewSummary = {
   jobs: 0,
   recoveries: 0,
 };
-const detail: ChatReviewResponse = {
+const detail: ThreadReviewResponse = {
   ...summary,
   changes: [{ path: "Plan.md", actors: ["agent", "user"], kind: "edit", before: "Draft", after: "Final" }],
   pendingJobs: [],
@@ -26,13 +26,13 @@ const reply = (data: unknown) => new Response(JSON.stringify(data));
 function setup() {
   vi.stubGlobal("fetch", fetch.mockReset());
   const refresh = vi.fn();
-  const reviews = createChatReviews(refresh);
-  const list = createChatList();
+  const reviews = createThreadReviews(refresh);
+  const list = createThreadList();
   list.setShowing("one");
   const openThread = vi.fn(async (id: string) => list.setShowing(id));
   const flushPendingSave = vi.fn<() => Promise<SaveQueueState | undefined>>().mockResolvedValue(undefined);
   const confirm = vi.fn(async () => true);
-  const panel = createChatReviewPanel({
+  const panel = createThreadReviewPanel({
     list,
     reviews,
     agentName: () => "Assistant",
@@ -59,11 +59,11 @@ describe("the showing thread's review", () => {
     expect(fetch).not.toHaveBeenCalled();
     fetch.mockResolvedValueOnce(reply(detail)).mockResolvedValueOnce(new Response(null, { status: 204 }));
     reviews.mark("Plan.md", "edit").click();
-    await vi.waitFor(() => expect(panel.querySelector(".chat-review-add")?.textContent).toContain("Final"));
+    await vi.waitFor(() => expect(panel.querySelector(".thread-review-add")?.textContent).toContain("Final"));
     expect(openThread).toHaveBeenCalledWith("one");
-    expect(fetch.mock.calls[0][0]).toBe("/api/chats/review?id=one");
+    expect(fetch.mock.calls[0][0]).toBe("/api/threads/review?id=one");
     expect(panel.textContent).toContain("Assistant · You");
-    expect(panel.querySelector(".chat-review-remove")?.textContent).toContain("Draft");
+    expect(panel.querySelector(".thread-review-remove")?.textContent).toContain("Draft");
     const keep = button("Keep");
     keep?.click();
     keep?.click();
@@ -71,7 +71,7 @@ describe("the showing thread's review", () => {
     expect(flushPendingSave).toHaveBeenCalledOnce();
     expect(fetch).toHaveBeenCalledTimes(2);
     expect(fetch.mock.calls[1]).toMatchObject([
-      "/api/chats/review",
+      "/api/threads/review",
       {
         method: "POST",
         body: JSON.stringify({ id: "one", setId: "set", version: 5, action: "keep" }),
@@ -119,7 +119,7 @@ describe("the showing thread's review", () => {
     reviews.update([retained]);
     await vi.waitFor(() => expect(panel.textContent).toContain("My draft"));
     expect(panel.querySelectorAll("a[download]")[1]?.getAttribute("href")).toBe(
-      "/api/chats/recovery?id=one&revision=r%262",
+      "/api/threads/recovery?id=one&revision=r%262",
     );
     expect(panel.querySelectorAll('[aria-label="Copy to clipboard"]')).toHaveLength(1);
     expect(button("Keep")).toBeUndefined();

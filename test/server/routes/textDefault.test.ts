@@ -2,9 +2,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { loadGlobalConfig, saveGlobalConfig } from "../../../src/config/loadConfig.ts";
 import { agentModelRef } from "../../../src/protocol/agentSetup.ts";
 import type { SpaceChangesResponse } from "../../../src/protocol/api.ts";
-import { registeredSpaceId } from "../../../src/server/chats.ts";
 import { createSpaceApiRoutes, type SpaceApp, spaceRoutes } from "../../../src/server/routes.ts";
 import { createServedSpace } from "../../../src/server/servedSpace.ts";
+import { registeredSpaceId } from "../../../src/server/threads.ts";
 import { isolateConfig, tempSpace } from "../../support/isolation.ts";
 
 const route = "/api/models/default";
@@ -117,7 +117,7 @@ describe("global default text model", () => {
         const response = await app.request("/api/chat", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ model, scope: "", message: "Hi", chat: "a".repeat(32) }),
+          body: JSON.stringify({ model, scope: "", message: "Hi", thread: "a".repeat(32) }),
         });
         expect(response.status).toBe(400);
         expect(await response.text()).toContain("built-in model");

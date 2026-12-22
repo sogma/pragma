@@ -1,9 +1,9 @@
 import {
-  type ChatReviewChange,
-  type ChatReviewChangeKind,
-  type ChatReviewResponse,
-  type ChatReviewSummary,
-  isChatId,
+  isThreadId,
+  type ThreadReviewChange,
+  type ThreadReviewChangeKind,
+  type ThreadReviewResponse,
+  type ThreadReviewSummary,
 } from "../../protocol/api.ts";
 import { fileKindForPath } from "../../protocol/types.ts";
 import type { Journal } from "./sandboxJournal.ts";
@@ -16,13 +16,13 @@ function isTextDocument(path: string): boolean {
   return ["note", "screenplay", "table", "flow", "class", "canvas"].includes(fileKindForPath(path) ?? "");
 }
 
-function changeKind({ base, after }: EntryChange): ChatReviewChangeKind {
+function changeKind({ base, after }: EntryChange): ThreadReviewChangeKind {
   if (!after) return "delete";
   if (after.kind === "directory") return "folder";
   return base ? "edit" : "create";
 }
 
-function summary(id: string, state?: Pending): ChatReviewSummary {
+function summary(id: string, state?: Pending): ThreadReviewSummary {
   return {
     id,
     setId: state?.set.setId,
@@ -35,13 +35,13 @@ function summary(id: string, state?: Pending): ChatReviewSummary {
 
 // The editor follows the journal even after a decision. A retained manual
 // version belongs to its original thread, including after a new set opens.
-export function threadReviews({ tree, recovery }: Journal): ChatReviewSummary[] {
-  const reviews = new Map<string, ChatReviewSummary>();
+export function threadReviews({ tree, recovery }: Journal): ThreadReviewSummary[] {
+  const reviews = new Map<string, ThreadReviewSummary>();
   for (const [id, state] of tree.pending) {
-    if (isChatId(id) && state.set.sandboxId === DEFAULT_SANDBOX) reviews.set(id, summary(id, state));
+    if (isThreadId(id) && state.set.sandboxId === DEFAULT_SANDBOX) reviews.set(id, summary(id, state));
   }
   for (const { threadId: id, sandboxId } of recovery) {
-    if (!isChatId(id) || sandboxId !== DEFAULT_SANDBOX) continue;
+    if (!isThreadId(id) || sandboxId !== DEFAULT_SANDBOX) continue;
     const item = reviews.get(id) ?? summary(id);
     item.recoveries++;
     reviews.set(id, item);
@@ -64,11 +64,11 @@ export function threadOriginal(log: Journal, id: string, path: string): { setId:
   return { setId: state.set.setId, base: change.base?.kind === "file" ? change.base : undefined };
 }
 
-export function threadReview(log: Journal, id: string, read: (file: SpaceEntry) => Uint8Array): ChatReviewResponse {
+export function threadReview(log: Journal, id: string, read: (file: SpaceEntry) => Uint8Array): ThreadReviewResponse {
   const state = log.tree.pending.get(id);
   check(!state || state.set.sandboxId === DEFAULT_SANDBOX, "unavailable", "Unknown review");
   const item = summary(id, state);
-  const actors = new Map<string, Set<ChatReviewChange["actors"][number]>>();
+  const actors = new Map<string, Set<ThreadReviewChange["actors"][number]>>();
   for (const operation of state?.operations ?? []) {
     for (const change of operation.changes) {
       const held = actors.get(change.path) ?? new Set();
@@ -85,7 +85,7 @@ export function threadReview(log: Journal, id: string, read: (file: SpaceEntry) 
     budget -= entry.size;
     return new TextDecoder().decode(read(entry));
   }
-  const changes: ChatReviewChange[] = Array.from(state?.changes.values() ?? [], (change) => ({
+  const changes: ThreadReviewChange[] = Array.from(state?.changes.values() ?? [], (change) => ({
     path: change.path,
     kind: changeKind(change),
     actors: [...(actors.get(change.path) ?? [])],

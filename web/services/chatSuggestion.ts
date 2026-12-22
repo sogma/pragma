@@ -46,12 +46,12 @@ export function wireChatSuggestion(
     label.textContent = "";
   }
 
-  async function request(chat: string, suggestionId: string): Promise<void> {
+  async function request(thread: string, suggestionId: string): Promise<void> {
     dismiss();
     if (!available()) return;
     const controller = new AbortController();
     pending = controller;
-    const text = await postChatSuggestion(chat, suggestionId, controller.signal).catch(() => undefined);
+    const text = await postChatSuggestion(thread, suggestionId, controller.signal).catch(() => undefined);
     if (controller.signal.aborted) return;
     pending = undefined;
     if (!text || !available()) return;

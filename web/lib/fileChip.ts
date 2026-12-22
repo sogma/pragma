@@ -1,5 +1,5 @@
 // The one menu every chip naming a file or folder opens: a Flow node's path,
-// a prompt's image, a chat's attachment, a path boxed in running text. Its
+// a prompt's image, a thread's attachment, a path boxed in running text. Its
 // rows are the editor's (editorArea.ts); this names what it opens on.
 //
 // A chip names its entry as the space tree spells it. One that can be taken

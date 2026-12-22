@@ -1,4 +1,4 @@
-/* A slider pinned under the list (chat's effort). margin-top: auto keeps it
+/* A slider pinned under the list (the chat's effort). margin-top: auto keeps it
    on the bottom edge of a menu that opened above its anchor, which keeps its
    height while a search shortens the list. */
 .context-menu-slider {

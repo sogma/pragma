@@ -9,7 +9,7 @@ import { globalJobsDir } from "../config/loadConfig.ts";
 import type { ChatImageReference, GenerationCost, JobSettings } from "../protocol/api.ts";
 import { isHiddenName } from "../protocol/entryName.ts";
 import type { VideoOperation } from "../protocol/videoGeneration.ts";
-import { isChatImageReferences } from "./chatLog.ts";
+import { isChatImageReferences } from "./threadLog.ts";
 
 // One list, which reading a record checks too: a stage missing there reads
 // as no record at all.
@@ -17,9 +17,9 @@ const JOB_STAGES = ["starting", "running", "saved", "failed", "cancelled"] as co
 export type JobStage = (typeof JOB_STAGES)[number];
 export type JobKind = "video" | "image";
 
-/** A chat's image job: the chat its result is kept with, the card that
+/** A thread's image job: the thread its result is kept with, the card that
  * asked for it, and the prompt and references it was asked with. */
-export interface JobChat {
+export interface JobThread {
   id: string;
   card: string;
   prompt: string;
@@ -42,11 +42,11 @@ export interface JobRecord {
   document: string;
   startId?: string;
   // Where the result goes, as a rooted path resolved in the space at save
-  // time, and the folder as the node names it, for messages. A chat's job
-  // keeps its result with `chat` instead, and names no folder.
+  // time, and the folder as the node names it, for messages. A thread's job
+  // keeps its result with `thread` instead, and names no folder.
   folder: string;
   folderName: string;
-  chat?: JobChat;
+  thread?: JobThread;
   // How the result's name begins: the prefix with its dates filled, and the
   // prefix as typed, placeholders and all, "" when blank
   // (generatedResults.ts's ResultStart).
@@ -107,12 +107,12 @@ export function jobSummary(prompt: string): string {
   return line.length > 120 ? `${line.slice(0, 119)}…` : line;
 }
 
-const isJobChat = (chat: Partial<JobChat> | undefined): boolean =>
-  chat === undefined ||
-  (typeof chat?.id === "string" &&
-    typeof chat.card === "string" &&
-    typeof chat.prompt === "string" &&
-    (chat.references === undefined || isChatImageReferences(chat.references)));
+const isJobThread = (thread: Partial<JobThread> | undefined): boolean =>
+  thread === undefined ||
+  (typeof thread?.id === "string" &&
+    typeof thread.card === "string" &&
+    typeof thread.prompt === "string" &&
+    (thread.references === undefined || isChatImageReferences(thread.references)));
 
 function isJobRecord(value: unknown): value is JobRecord {
   const job = value as Partial<JobRecord> | null;
@@ -128,7 +128,7 @@ function isJobRecord(value: unknown): value is JobRecord {
     typeof job.model === "string" &&
     typeof job.startedAt === "number" &&
     (JOB_STAGES as readonly string[]).includes(job.stage ?? "") &&
-    isJobChat(job.chat)
+    isJobThread(job.thread)
   );
 }
 

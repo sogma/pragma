@@ -1,5 +1,5 @@
 // The assistant's read_webpage tool. Without asking, it reads only a link the
-// user wrote in this chat: a link the model builds, or finds on a page,
+// user wrote in this thread: a link the model builds, or finds on a page,
 // could carry what it has read out in its address, to a server the user
 // never chose. Any other link is refused and shown to the user to add.
 import { tool } from "ai";
@@ -18,14 +18,14 @@ export type Distiller = (
   signal?: AbortSignal,
 ) => Promise<string>;
 
-/** What the tool reaches of the chat it reads for. */
+/** What the tool reaches of the thread it reads for. */
 export interface ChatPages {
-  /** The user's own messages in the chat, this turn's included. */
+  /** The user's own messages in the thread, this turn's included. */
   userTexts: readonly string[];
   /** The pages earlier turns read, oldest first. */
   read: readonly ReadPage[];
   readFile(name: string): Promise<string | undefined>;
-  /** Keeps a page with the chat, under `name` or the next free name like
+  /** Keeps a page with the thread, under `name` or the next free name like
    * it, which it returns. */
   keepFile(name: string, text: string): Promise<string>;
   distill: Distiller;
@@ -64,7 +64,7 @@ export function readWebpageTool(pages: ChatPages, fetchPage = fetchWebpage) {
   const readPages: ReadPage[] = [];
   const askedToRead: string[] = [];
   const links = userLinks(pages.userTexts);
-  // The newest copy the chat keeps of each page, by its link.
+  // The newest copy the thread keeps of each page, by its link.
   const copies = new Map<string, ReadPage>();
   for (const page of pages.read) copies.set(page.url, page);
 
@@ -74,7 +74,7 @@ export function readWebpageTool(pages: ChatPages, fetchPage = fetchWebpage) {
     if (!links.has(url)) {
       if (!askedToRead.includes(link)) askedToRead.push(link);
       return (
-        `Pragma didn't read ${link}: without asking, the assistant reads only links the user wrote in this chat. ` +
+        `Pragma didn't read ${link}: without asking, the assistant reads only links the user wrote in this thread. ` +
         "The user is shown this link with a button that adds it to their message: if you need the page, say so."
       );
     }
@@ -112,7 +112,7 @@ export function readWebpageTool(pages: ChatPages, fetchPage = fetchWebpage) {
     }
     const answered: ReadPage = { ...page, query, answer };
     readPages.push(answered);
-    const cutNote = cut ? "\n(The page was longer than a chat keeps: Pragma kept its first 2 MB.)" : "";
+    const cutNote = cut ? "\n(The page was longer than a thread keeps: Pragma kept its first 2 MB.)" : "";
     return `${pageAnswerText(answered, markdown)}${cutNote}`;
   }
 
@@ -120,8 +120,8 @@ export function readWebpageTool(pages: ChatPages, fetchPage = fetchWebpage) {
     description:
       "Read web pages by their links, for what answers your query. A short page comes back whole; from a longer " +
       "one you get the passages that answer the query, or a summary when the query asks for one. Pass each link " +
-      "exactly as the user wrote it in this chat: any other link is refused, and the user is asked to add it. " +
-      "The chat keeps each page it reads, so asking again with another query reads the kept copy.",
+      "exactly as the user wrote it in this thread: any other link is refused, and the user is asked to add it. " +
+      "The thread keeps each page it reads, so asking again with another query reads the kept copy.",
     inputSchema: z.object({
       urls: z.array(z.string()).min(1).max(5).describe("The pages' links, each exactly as the user wrote it"),
       query: z
@@ -131,7 +131,7 @@ export function readWebpageTool(pages: ChatPages, fetchPage = fetchWebpage) {
         .boolean()
         .optional()
         .describe(
-          "Download the pages again instead of reading the chat's copies, when the user wants them as they are now",
+          "Download the pages again instead of reading the thread's copies, when the user wants them as they are now",
         ),
     }),
     execute: async ({ urls, query, fresh }, { abortSignal }) => {
@@ -217,9 +217,9 @@ function inParts(markdown: string): string[] {
   return parts;
 }
 
-/** The distilling call on the turn's model at its lowest effort, as a chat's
+/** The distilling call on the turn's model at its lowest effort, as a thread's
  * title is made, each one kept in the generation log. */
-export function distillerOn(modelRef: string, origin: { spaceRoot: string; chat: string; scope: string }): Distiller {
+export function distillerOn(modelRef: string, origin: { spaceRoot: string; thread: string; scope: string }): Distiller {
   return async ({ system, content, about }, signal) => {
     const model = await openModel(resolveModel(modelRef));
     const effort = model.effortLevels[0];
@@ -228,7 +228,7 @@ export function distillerOn(modelRef: string, origin: { spaceRoot: string; chat:
     const log = (facts: { outcome: "answered" | "failed"; reply?: string; error?: string }) =>
       recordCall(spaceIdOf(origin.spaceRoot), {
         media: "text",
-        chat: origin.chat,
+        thread: origin.thread,
         scope: origin.scope,
         model: modelRef,
         ...(effort && { effort }),

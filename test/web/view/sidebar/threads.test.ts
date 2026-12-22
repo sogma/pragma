@@ -1,24 +1,24 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ChatSummary, SpaceTreeNode } from "../../../../src/protocol/api.ts";
+import type { SpaceTreeNode, ThreadSummary } from "../../../../src/protocol/api.ts";
 import { basenameOf } from "../../../../src/protocol/rootedPath.ts";
-import { CHAT_ROW_MENU, createChatList } from "../../../../web/services/chatList.ts";
 import { type CommandContext, createCommands } from "../../../../web/services/commands.ts";
 import type { RailStatus } from "../../../../web/services/sidebarViews.ts";
 import { spaceChanges } from "../../../../web/services/spaceChanges.ts";
+import { createThreadList, THREAD_ROW_MENU } from "../../../../web/services/threadList.ts";
 import { createThreadsView } from "../../../../web/view/sidebar/threads.ts";
 import { listSpace, unlistSpace } from "../../support/spaceListing.ts";
 
 const HOUR = 60 * 60 * 1000;
 
-function summary(id: string, title: string, scope: string, hoursAgo = 0): ChatSummary {
+function summary(id: string, title: string, scope: string, hoursAgo = 0): ThreadSummary {
   const updated = Date.now() - hoursAgo * HOUR;
   return { id, scope, title, created: updated, updated };
 }
 
-function shown(chats: ChatSummary[]) {
-  const list = createChatList();
-  list.setChats(chats);
+function shown(threads: ThreadSummary[]) {
+  const list = createThreadList();
+  list.setThreads(threads);
   const chat = {
     open: vi.fn(async () => {}),
     start: vi.fn(),
@@ -77,7 +77,7 @@ describe("the Threads view", () => {
     expect(opener("Pending").querySelector('[aria-label="Unread reply"]')).toBeTruthy();
     expect(opener("Recovered").querySelector('[aria-label="Recovered edits"]')).toBeTruthy();
     spaceChanges.reviews.update(undefined);
-    expect(document.querySelector(".chat-review-mark")).toBeNull();
+    expect(document.querySelector(".thread-review-mark")).toBeNull();
   });
 
   it("lists each context's threads newest first under its name, the context with the latest thread first", () => {
@@ -154,7 +154,7 @@ describe("the Threads view", () => {
     const { list } = shown([summary("a1", "Cold open", "projects/a", 1)]);
     expect(row("Cold open").querySelector(".threads-row-time")).not.toBeNull();
 
-    list.setWorking({ chat: "fresh", scope: "projects/b" });
+    list.setWorking({ thread: "fresh", scope: "projects/b" });
     expect(groups()).toEqual([
       ["b", ["New thread"]],
       ["a", ["Cold open"]],
@@ -198,7 +198,7 @@ describe("the Threads view", () => {
 
     row("Cold open").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 5 }));
     expect(contextMenu.open).toHaveBeenCalledWith(
-      expect.objectContaining({ menu: CHAT_ROW_MENU, arg: kept, ariaLabel: "Cold open" }),
+      expect.objectContaining({ menu: THREAD_ROW_MENU, arg: kept, ariaLabel: "Cold open" }),
     );
   });
 
@@ -389,7 +389,7 @@ describe("Show threads, on a tree row", () => {
     expect(document.querySelector(".flash")).toBeNull();
 
     // The read redraws every group: the flash lands on the header drawn after.
-    list.setChats([summary("a1", "Cold open", "projects/a", 1), summary("b1", "Post", "projects/b", 2)]);
+    list.setThreads([summary("a1", "Cold open", "projects/a", 1), summary("b1", "Post", "projects/b", 2)]);
     read();
     await ran;
     expect(search().value).toBe("");

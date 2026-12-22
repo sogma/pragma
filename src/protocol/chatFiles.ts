@@ -1,5 +1,5 @@
-// The files a chat keeps besides its log: the images made in it and the files
-// a user adds to a turn from outside the space. A chat keeps a raster
+// The files a thread keeps besides its log: the images made in it and the files
+// a user adds to a turn from outside the space. A thread keeps a raster
 // image, which the assistant looks at, or a text file it reads: Markdown, plain
 // text, CSV or HTML. Read alike by the host that keeps one and the composer
 // that refuses any other kind before it is sent.
@@ -14,7 +14,7 @@ const TEXT_MEDIA_TYPES: Record<string, string> = {
   ".html": "text/html",
 };
 
-/** The most bytes a chat keeps of one image a user adds. */
+/** The most bytes a thread keeps of one image a user adds. */
 export const CHAT_IMAGE_MAX_BYTES = 20 * 1024 * 1024;
 
 /** ACP carries every image in one JSON message. Bound the decoded total
@@ -26,7 +26,7 @@ export function isAgentCommand(message: string): boolean {
   return /^\s*\/[\w:-]+(?:\s|$)/.test(message);
 }
 
-/** The most bytes a chat keeps of one text file a user adds. */
+/** The most bytes a thread keeps of one text file a user adds. */
 export const CHAT_TEXT_MAX_BYTES = 2 * 1024 * 1024;
 
 /** The most bytes of a PDF a user adds that are read for its text. */
@@ -43,25 +43,25 @@ function textMediaType(name: string): string | undefined {
   return dot === -1 ? undefined : TEXT_MEDIA_TYPES[name.slice(dot).toLowerCase()];
 }
 
-/** Whether a chat keeps a file of this name as text, for the assistant to
+/** Whether a thread keeps a file of this name as text, for the assistant to
  * read. */
 export function isChatTextFile(name: string): boolean {
   return textMediaType(name) !== undefined;
 }
 
-/** The media type a chat keeps a file of this name as, or undefined for a
+/** The media type a thread keeps a file of this name as, or undefined for a
  * kind it keeps none of. */
 export function chatFileMediaType(name: string): string | undefined {
   return rasterImageMediaTypeForPath(name) ?? textMediaType(name);
 }
 
-/** Whether a file of this name is a PDF, which a chat keeps as its text. */
+/** Whether a file of this name is a PDF, which a thread keeps as its text. */
 export function isChatPdf(name: string): boolean {
   return pdfMediaTypeForPath(name) !== undefined;
 }
 
 /** Whether the assistant takes a file of this name from outside the space:
- * one a chat keeps, or a PDF. */
+ * one a thread keeps, or a PDF. */
 export function isChatUpload(name: string): boolean {
   return chatFileMediaType(name) !== undefined || isChatPdf(name);
 }
@@ -72,7 +72,7 @@ export function chatFileMaxBytes(name: string): number {
   return isChatTextFile(name) ? CHAT_TEXT_MAX_BYTES : CHAT_IMAGE_MAX_BYTES;
 }
 
-/** The name a chat keeps a PDF's text under, the PDF's own with `.md`. */
+/** The name a thread keeps a PDF's text under, the PDF's own with `.md`. */
 export function chatPdfTextName(name: string): string {
   return `${name}.md`;
 }

@@ -30,8 +30,8 @@ import { parseFrontmatter } from "../../src/protocol/frontmatter.ts";
 import { localDayAfter } from "../../src/protocol/localDay.ts";
 import { serializeTableFile } from "../../src/protocol/tableHtml.ts";
 import { encodeWaveform } from "../../src/protocol/waveform.ts";
-import { keepChatImage } from "../../src/server/chats.ts";
 import { createLaunchTokenAuth, LAUNCH_TOKEN_COOKIE } from "../../src/server/launchTokenAuth.ts";
+import { keepChatImage } from "../../src/server/threads.ts";
 import { tempDir } from "../support/isolation.ts";
 import { type GivenLibrary, giveSpaceLibraries } from "../support/libraries.ts";
 import { pdfOf } from "../support/pdf.ts";
@@ -42,8 +42,8 @@ import { isoVideo, visualEntry } from "../support/videoFixtures.ts";
 // extension and passes the bytes through.
 const PDF_BYTES = Buffer.from("%PDF-1.4\n%%EOF\n", "latin1");
 
-// A turn names its chat; each test starts one of its own.
-const newChat = () => randomBytes(16).toString("hex");
+// A turn names its thread; each test starts one of its own.
+const newThreadId = () => randomBytes(16).toString("hex");
 
 // An extended WebP's header and nothing after it: the thumbnail route reads
 // a stored image's type and size, never its pixels.
@@ -3380,7 +3380,7 @@ describe("API contract — libraries", () => {
     const res = await fetch(`${testServer.baseUrl}/api/chat?folderPath=`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ chat: newChat(), scope: "", message: "hi" }),
+      body: JSON.stringify({ thread: newThreadId(), scope: "", message: "hi" }),
     });
     expect(res.status).toBe(400);
     expect(await res.json()).toMatchObject({ need: { kind: "defaultModel", output: "text" } });
@@ -3394,7 +3394,7 @@ describe("API contract — libraries", () => {
       const res = await fetch(`${testServer.baseUrl}/api/chat${query}`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ chat: newChat(), scope: "", message: "hi" }),
+        body: JSON.stringify({ thread: newThreadId(), scope: "", message: "hi" }),
       });
       expect(res.status).toBe(400);
       expect(await res.json()).toMatchObject({ need: { kind: "defaultModel", output: "text" } });
@@ -3414,7 +3414,7 @@ describe("API contract — libraries", () => {
       expect((await post("/api/providers", { id: "anthropic", kind: "anthropic" })).status).toBe(204);
       vi.stubEnv("ANTHROPIC_API_KEY", "");
       const res = await post("/api/chat?folderPath=", {
-        chat: newChat(),
+        thread: newThreadId(),
         scope: "",
         message: "hi",
         model: "anthropic/claude-sonnet-5",
@@ -3442,7 +3442,7 @@ describe("API contract — libraries", () => {
     expect((await post("/api/providers", local)).status).toBe(204);
     try {
       const res = await post("/api/chat?folderPath=", {
-        chat: newChat(),
+        thread: newThreadId(),
         scope: "",
         message: "hi",
         model: "nolevels/qwen",
@@ -3456,8 +3456,8 @@ describe("API contract — libraries", () => {
   });
 
   // A turn is kept before the model is asked, so one refused for a missing
-  // setting still shows in its chat, with the setting that fixes it.
-  it("keeps a chat from its first turn, refused or not, and opens, records, renames and deletes it", async () => {
+  // setting still shows in its thread, with the setting that fixes it.
+  it("keeps a thread from its first turn, refused or not, and opens, records, renames and deletes it", async () => {
     const post = (route: string, body: Record<string, unknown>) =>
       fetch(`${testServer.baseUrl}${route}`, {
         method: "POST",
@@ -3465,21 +3465,21 @@ describe("API contract — libraries", () => {
         body: JSON.stringify(body),
       });
     const get = (route: string) => fetch(`${testServer.baseUrl}${route}`);
-    // A chat is listed in its folder's scope only while the folder opens one.
+    // A thread is listed in its folder's scope only while the folder opens one.
     await mkdir(path.join(testServer.spaceRoot, "notes"), { recursive: true });
     await writeFile(path.join(testServer.spaceRoot, "notes", "AGENTS.md"), "---\npragma:\n---\n");
-    const chat = newChat();
-    expect((await post("/api/chat?folderPath=", { chat, scope: "notes", message: "Plan act two\nmore" })).status).toBe(
-      400,
-    );
-    expect((await (await get("/api/chats")).json()).chats).toContainEqual(
-      expect.objectContaining({ id: chat, scope: "notes", title: "Plan act two" }),
+    const thread = newThreadId();
+    expect(
+      (await post("/api/chat?folderPath=", { thread, scope: "notes", message: "Plan act two\nmore" })).status,
+    ).toBe(400);
+    expect((await (await get("/api/threads")).json()).threads).toContainEqual(
+      expect.objectContaining({ id: thread, scope: "notes", title: "Plan act two" }),
     );
 
     const card = { id: "c1", text: ["Created ", { path: "a.md", after: "." }] };
-    expect((await post("/api/chats/record", { id: chat, card, note: "(The user created it.)" })).status).toBe(204);
-    expect(await (await get(`/api/chats/open?id=${chat}`)).json()).toMatchObject({
-      chat: { id: chat, scope: "notes" },
+    expect((await post("/api/threads/record", { id: thread, card, note: "(The user created it.)" })).status).toBe(204);
+    expect(await (await get(`/api/threads/open?id=${thread}`)).json()).toMatchObject({
+      thread: { id: thread, scope: "notes" },
       entries: [
         { kind: "asked", text: "Plan act two\nmore" },
         { kind: "failed", need: { kind: "defaultModel", output: "text" } },
@@ -3487,21 +3487,21 @@ describe("API contract — libraries", () => {
       ],
     });
 
-    expect(await (await get(`/api/chats/named?id=${chat}`)).json()).toEqual({ waited: false });
-    expect((await post("/api/chats/rename", { id: chat, title: "  Act two " })).status).toBe(204);
-    const titles = (await (await get("/api/chats")).json()).chats.map((each: { title: string }) => each.title);
+    expect(await (await get(`/api/threads/named?id=${thread}`)).json()).toEqual({ waited: false });
+    expect((await post("/api/threads/rename", { id: thread, title: "  Act two " })).status).toBe(204);
+    const titles = (await (await get("/api/threads")).json()).threads.map((each: { title: string }) => each.title);
     expect(titles).toContain("Act two");
-    expect((await post("/api/chats/close", { id: chat, closed: true })).status).toBe(204);
+    expect((await post("/api/threads/close", { id: thread, closed: true })).status).toBe(204);
     const listed = async () =>
-      (await (await get("/api/chats")).json()).chats.find((each: { id: string }) => each.id === chat);
+      (await (await get("/api/threads")).json()).threads.find((each: { id: string }) => each.id === thread);
     expect((await listed()).closed).toEqual(expect.any(Number));
-    expect((await post("/api/chats/close", { id: chat, closed: false })).status).toBe(204);
+    expect((await post("/api/threads/close", { id: thread, closed: false })).status).toBe(204);
     expect((await listed()).closed).toBeUndefined();
-    expect((await post("/api/chats/delete", { id: chat })).status).toBe(204);
-    expect((await get(`/api/chats/open?id=${chat}`)).status).toBe(404);
+    expect((await post("/api/threads/delete", { id: thread })).status).toBe(204);
+    expect((await get(`/api/threads/open?id=${thread}`)).status).toBe(404);
   });
 
-  it("lets the page allow a chat a folder besides its own, and take it back", async () => {
+  it("lets the page allow a thread a folder besides its own, and take it back", async () => {
     const post = (route: string, body: Record<string, unknown>) =>
       fetch(`${testServer.baseUrl}${route}`, {
         method: "POST",
@@ -3509,45 +3509,45 @@ describe("API contract — libraries", () => {
         body: JSON.stringify(body),
       });
     await mkdir(path.join(testServer.spaceRoot, "research"), { recursive: true });
-    const chat = newChat();
-    await post("/api/chat?folderPath=", { chat, scope: "", message: "hi" });
+    const thread = newThreadId();
+    await post("/api/chat?folderPath=", { thread, scope: "", message: "hi" });
 
-    const allowed = await post("/api/chats/allow", { id: chat, folder: "research", allow: true });
+    const allowed = await post("/api/threads/allow", { id: thread, folder: "research", allow: true });
     expect(await allowed.json()).toEqual({ allowed: [{ folder: "research" }] });
-    const listed = (await (await fetch(`${testServer.baseUrl}/api/chats`)).json()).chats;
-    expect(listed).toContainEqual(expect.objectContaining({ id: chat, allowed: [{ folder: "research" }] }));
-    const taken = await post("/api/chats/allow", { id: chat, folder: "research", allow: false });
+    const listed = (await (await fetch(`${testServer.baseUrl}/api/threads`)).json()).threads;
+    expect(listed).toContainEqual(expect.objectContaining({ id: thread, allowed: [{ folder: "research" }] }));
+    const taken = await post("/api/threads/allow", { id: thread, folder: "research", allow: false });
     expect(await taken.json()).toEqual({ allowed: [] });
 
-    expect((await post("/api/chats/allow", { id: chat, folder: "nowhere", allow: true })).status).toBe(404);
-    expect((await post("/api/chats/allow", { id: newChat(), folder: "research", allow: true })).status).toBe(404);
-    expect((await post("/api/chats/allow", { id: chat, folder: "research" })).status).toBe(400);
+    expect((await post("/api/threads/allow", { id: thread, folder: "nowhere", allow: true })).status).toBe(404);
+    expect((await post("/api/threads/allow", { id: newThreadId(), folder: "research", allow: true })).status).toBe(404);
+    expect((await post("/api/threads/allow", { id: thread, folder: "research" })).status).toBe(400);
   });
 
-  it("refuses a chat named by anything but its id, and a record or title with nothing in it", async () => {
+  it("refuses a thread named by anything but its id, and a record or title with nothing in it", async () => {
     const post = (route: string, body: Record<string, unknown>) =>
       fetch(`${testServer.baseUrl}${route}`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(body),
       });
-    expect((await post("/api/chat?folderPath=", { chat: "../x", scope: "", message: "hi" })).status).toBe(400);
-    expect((await post("/api/chat?folderPath=", { chat: newChat(), message: "hi" })).status).toBe(400);
-    expect((await fetch(`${testServer.baseUrl}/api/chats/open?id=..%2Fconfig`)).status).toBe(404);
-    expect((await post("/api/chats/record", { id: newChat(), note: "(n)" })).status).toBe(404);
-    expect((await post("/api/chats/record", { id: newChat(), card: { id: "c", text: [{ at: "x" }] } })).status).toBe(
-      400,
-    );
-    expect((await post("/api/chats/rename", { id: newChat(), title: "  " })).status).toBe(400);
-    expect((await fetch(`${testServer.baseUrl}/api/chats/named?id=x`)).status).toBe(400);
-    expect((await post("/api/chats/delete", { id: "x" })).status).toBe(400);
-    expect((await post("/api/chats/close", { id: newChat() })).status).toBe(400);
-    expect((await post("/api/chats/close", { id: newChat(), closed: true })).status).toBe(404);
+    expect((await post("/api/chat?folderPath=", { thread: "../x", scope: "", message: "hi" })).status).toBe(400);
+    expect((await post("/api/chat?folderPath=", { thread: newThreadId(), message: "hi" })).status).toBe(400);
+    expect((await fetch(`${testServer.baseUrl}/api/threads/open?id=..%2Fconfig`)).status).toBe(404);
+    expect((await post("/api/threads/record", { id: newThreadId(), note: "(n)" })).status).toBe(404);
+    expect(
+      (await post("/api/threads/record", { id: newThreadId(), card: { id: "c", text: [{ at: "x" }] } })).status,
+    ).toBe(400);
+    expect((await post("/api/threads/rename", { id: newThreadId(), title: "  " })).status).toBe(400);
+    expect((await fetch(`${testServer.baseUrl}/api/threads/named?id=x`)).status).toBe(400);
+    expect((await post("/api/threads/delete", { id: "x" })).status).toBe(400);
+    expect((await post("/api/threads/close", { id: newThreadId() })).status).toBe(400);
+    expect((await post("/api/threads/close", { id: newThreadId(), closed: true })).status).toBe(404);
   });
 
-  // An image is only ever made on a model, so the test keeps one in its chat
+  // An image is only ever made on a model, so the test keeps one in its thread
   // as a model's would be kept, then reads and copies it through the routes.
-  it("serves a chat's image, saves copies of it into the space, and deletes it with its chat", async () => {
+  it("serves a thread's image, saves copies of it into the space, and deletes it with its thread", async () => {
     const post = (route: string, body: Record<string, unknown>) =>
       fetch(`${testServer.baseUrl}${route}`, {
         method: "POST",
@@ -3555,18 +3555,18 @@ describe("API contract — libraries", () => {
         body: JSON.stringify(body),
       });
     const get = (route: string) => fetch(`${testServer.baseUrl}${route}`);
-    const chat = newChat();
-    await post("/api/chat?folderPath=", { chat, scope: "", message: "a fox?" });
+    const thread = newThreadId();
+    await post("/api/chat?folderPath=", { thread, scope: "", message: "a fox?" });
     const spaceId = findSpaceId(loadGlobalConfig(), testServer.spaceRoot) ?? "";
     const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
     const made = { card: "c1", model: "test/m", prompt: "a red fox, in snow" };
-    expect(await keepChatImage(spaceId, chat, made, { mediaType: "image/png", data: png })).toEqual({
+    expect(await keepChatImage(spaceId, thread, made, { mediaType: "image/png", data: png })).toEqual({
       name: "a red fox 1.png",
       model: "test/m",
       prompt: made.prompt,
     });
 
-    const served = await get(`/api/chats/images?id=${chat}&name=${encodeURIComponent("a red fox 1.png")}`);
+    const served = await get(`/api/threads/images?id=${thread}&name=${encodeURIComponent("a red fox 1.png")}`);
     expect(served.status).toBe(200);
     expect(served.headers.get("content-type")).toBe("image/png");
     expect(served.headers.get("cache-control")).toBe("private, max-age=31536000, immutable");
@@ -3574,21 +3574,21 @@ describe("API contract — libraries", () => {
     expect(new Uint8Array(await served.arrayBuffer())).toEqual(png);
     // Its headers alone give its size, for the hover bars over it.
     const headed = await fetch(
-      `${testServer.baseUrl}/api/chats/images?id=${chat}&name=${encodeURIComponent("a red fox 1.png")}`,
+      `${testServer.baseUrl}/api/threads/images?id=${thread}&name=${encodeURIComponent("a red fox 1.png")}`,
       { method: "HEAD" },
     );
     expect([headed.status, headed.headers.get("content-length")]).toEqual([200, String(png.length)]);
 
-    const saved = await post("/api/chats/images/save", { id: chat, image: "a red fox 1.png", folder: "" });
+    const saved = await post("/api/threads/images/save", { id: thread, image: "a red fox 1.png", folder: "" });
     expect(await saved.json()).toEqual({ path: "a red fox 1.png" });
     expect(readWrittenPaths(saved.headers.get(WRITTEN_HEADER))).toEqual([""]);
     expect(new Uint8Array(await readFile(path.join(testServer.spaceRoot, "a red fox 1.png")))).toEqual(png);
-    const again = await post("/api/chats/images/save", { id: chat, image: "a red fox 1.png", folder: "" });
+    const again = await post("/api/threads/images/save", { id: thread, image: "a red fox 1.png", folder: "" });
     expect(await again.json()).toEqual({ path: "a red fox 1 2.png" });
-    const missing = await post("/api/chats/images/save", { id: chat, image: "a red fox 1.png", folder: "missing" });
+    const missing = await post("/api/threads/images/save", { id: thread, image: "a red fox 1.png", folder: "missing" });
     expect([missing.status, await missing.text()]).toEqual([404, "No such folder"]);
 
-    expect(await (await get(`/api/chats/open?id=${chat}`)).json()).toMatchObject({
+    expect(await (await get(`/api/threads/open?id=${thread}`)).json()).toMatchObject({
       entries: [
         { kind: "asked" },
         { kind: "failed" },
@@ -3600,11 +3600,13 @@ describe("API contract — libraries", () => {
       ],
     });
 
-    expect((await post("/api/chats/delete", { id: chat })).status).toBe(204);
-    expect((await get(`/api/chats/images?id=${chat}&name=${encodeURIComponent("a red fox 1.png")}`)).status).toBe(404);
+    expect((await post("/api/threads/delete", { id: thread })).status).toBe(204);
+    expect((await get(`/api/threads/images?id=${thread}&name=${encodeURIComponent("a red fox 1.png")}`)).status).toBe(
+      404,
+    );
   });
 
-  it("refuses an image that names no chat, card or prompt, and makes none for a chat that's gone", async () => {
+  it("refuses an image that names no thread, card or prompt, and makes none for a thread that's gone", async () => {
     const post = (route: string, body: Record<string, unknown>) =>
       fetch(`${testServer.baseUrl}${route}`, {
         method: "POST",
@@ -3615,44 +3617,44 @@ describe("API contract — libraries", () => {
       const res = await post(route, body);
       return [res.status, await res.text()];
     };
-    const image = { id: newChat(), card: "c1", prompt: "a fox" };
-    expect(await refusal("/api/chats/images", { ...image, id: "../x" })).toEqual([
+    const image = { id: newThreadId(), card: "c1", prompt: "a fox" };
+    expect(await refusal("/api/threads/images", { ...image, id: "../x" })).toEqual([
       400,
-      "An image names its chat and card.",
+      "An image names its thread and card.",
     ]);
-    expect(await refusal("/api/chats/images", { ...image, card: "" })).toEqual([
+    expect(await refusal("/api/threads/images", { ...image, card: "" })).toEqual([
       400,
-      "An image names its chat and card.",
+      "An image names its thread and card.",
     ]);
-    expect(await refusal("/api/chats/images", { ...image, prompt: "  " })).toEqual([400, "An image needs a prompt."]);
-    expect(await refusal("/api/chats/images", { ...image, model: 5 })).toEqual([400, "model must be a string"]);
-    expect(await refusal("/api/chats/images", { ...image, aspectRatio: "7:3" })).toEqual([
+    expect(await refusal("/api/threads/images", { ...image, prompt: "  " })).toEqual([400, "An image needs a prompt."]);
+    expect(await refusal("/api/threads/images", { ...image, model: 5 })).toEqual([400, "model must be a string"]);
+    expect(await refusal("/api/threads/images", { ...image, aspectRatio: "7:3" })).toEqual([
       400,
       'Unknown aspect ratio "7:3".',
     ]);
     for (const references of [{ pin: 1, path: "a.png" }, [{ pin: 1 }], [{ pin: 1, path: "a.png", image: "b 1.png" }]]) {
-      expect(await refusal("/api/chats/images", { ...image, references })).toEqual([
+      expect(await refusal("/api/threads/images", { ...image, references })).toEqual([
         400,
-        "Each reference is a path or a chat's image, under a pin of its own.",
+        "Each reference is a path or a thread's image, under a pin of its own.",
       ]);
     }
-    expect(await refusal("/api/chats/images", image)).toEqual([404, "No such chat"]);
+    expect(await refusal("/api/threads/images", image)).toEqual([404, "No such thread"]);
 
     // With no image model to make it on, the refusal links the setting.
-    await post("/api/chat?folderPath=", { chat: image.id, scope: "", message: "a fox?" });
-    const unset = await post("/api/chats/images", image);
+    await post("/api/chat?folderPath=", { thread: image.id, scope: "", message: "a fox?" });
+    const unset = await post("/api/threads/images", image);
     expect(unset.status).toBe(400);
     expect(await unset.json()).toMatchObject({ need: { kind: "defaultModel", output: "image" } });
 
-    const get = (query: string) => fetch(`${testServer.baseUrl}/api/chats/images?${query}`);
+    const get = (query: string) => fetch(`${testServer.baseUrl}/api/threads/images?${query}`);
     expect((await get(`id=${image.id}&name=..%2Fsecret.png`)).status).toBe(404);
     expect((await get(`id=${image.id}&name=notes.md`)).status).toBe(404);
     expect((await get(`id=..&name=a.png`)).status).toBe(404);
-    expect(await refusal("/api/chats/images/save", { id: image.id, image: "a.png" })).toEqual([
+    expect(await refusal("/api/threads/images/save", { id: image.id, image: "a.png" })).toEqual([
       400,
-      "A copy names its chat, its file and the folder it goes to.",
+      "A copy names its thread, its file and the folder it goes to.",
     ]);
-    expect(await refusal("/api/chats/images/save", { id: image.id, image: "a.png", folder: "" })).toEqual([
+    expect(await refusal("/api/threads/images/save", { id: image.id, image: "a.png", folder: "" })).toEqual([
       404,
       "No such image",
     ]);
@@ -3662,7 +3664,7 @@ describe("API contract — libraries", () => {
     const res = await fetch(`${testServer.baseUrl}/api/chat?folderPath=`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ chat: newChat(), scope: "", message: "hi", model: "anthropic/claude-sonnet-5" }),
+      body: JSON.stringify({ thread: newThreadId(), scope: "", message: "hi", model: "anthropic/claude-sonnet-5" }),
     });
     expect(res.status).toBe(400);
     expect(await res.json()).toMatchObject({
@@ -3671,10 +3673,10 @@ describe("API contract — libraries", () => {
     });
   });
 
-  it("POST /api/chats/files keeps a dropped file with its chat, and a turn carries it beside an entry of the space", async () => {
-    const chat = newChat();
-    const upload = (name: string, body: string, id = chat) =>
-      fetch(`${testServer.baseUrl}/api/chats/files?id=${id}&name=${encodeURIComponent(name)}`, {
+  it("POST /api/threads/files keeps a dropped file with its thread, and a turn carries it beside an entry of the space", async () => {
+    const thread = newThreadId();
+    const upload = (name: string, body: string, id = thread) =>
+      fetch(`${testServer.baseUrl}/api/threads/files?id=${id}&name=${encodeURIComponent(name)}`, {
         method: "POST",
         body,
       });
@@ -3706,22 +3708,22 @@ describe("API contract — libraries", () => {
       fetch(`${testServer.baseUrl}/api/chat?folderPath=`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ chat, scope: "", message: "look", attached }),
+        body: JSON.stringify({ thread, scope: "", message: "look", attached }),
       });
     try {
       for (const [attached, said] of [
         [[{ path: "attach-fixture/nowhere.md" }], `"attach-fixture/nowhere.md" can't be added: it isn't there.`],
         [[{ path: ".attach-hidden/b.md" }], `".attach-hidden/b.md" can't be added: it isn't there.`],
         [[{ path: "../outside.md" }], `"../outside.md" can't be added: it isn't there.`],
-        [[{ file: "../notes.md" }], `"../notes.md" isn't a file a chat keeps.`],
-        [[{ nope: 1 }], "Each thing a turn carries is a path or a file the chat keeps."],
+        [[{ file: "../notes.md" }], `"../notes.md" isn't a file a thread keeps.`],
+        [[{ nope: 1 }], "Each thing a turn carries is a path or a file the thread keeps."],
       ] as const) {
         expect(await refused(turn(attached))).toEqual([400, said]);
       }
       // No model here to answer, but the message is kept with what it
       // carried, a folder said so by the disk.
       await turn([{ path: "attach-fixture" }, { path: "attach-fixture/a.md", folder: true }, { file: "notes.md" }]);
-      const opened = (await (await fetch(`${testServer.baseUrl}/api/chats/open?id=${chat}`)).json()) as {
+      const opened = (await (await fetch(`${testServer.baseUrl}/api/threads/open?id=${thread}`)).json()) as {
         entries: unknown[];
       };
       expect(opened.entries[0]).toEqual({
@@ -3735,14 +3737,14 @@ describe("API contract — libraries", () => {
     }
   });
 
-  it("a PDF goes into a chat as its text, dropped or attached from the space", async () => {
-    const chat = newChat();
+  it("a PDF goes into a thread as its text, dropped or attached from the space", async () => {
+    const thread = newThreadId();
     const refused = async (res: Promise<Response>) => {
       const answer = await res;
       return [answer.status, await answer.text()];
     };
     const upload = (name: string, body: Uint8Array<ArrayBuffer>) =>
-      fetch(`${testServer.baseUrl}/api/chats/files?id=${chat}&name=${encodeURIComponent(name)}`, {
+      fetch(`${testServer.baseUrl}/api/threads/files?id=${thread}&name=${encodeURIComponent(name)}`, {
         method: "POST",
         body,
       });
@@ -3762,7 +3764,7 @@ describe("API contract — libraries", () => {
       fetch(`${testServer.baseUrl}/api/chat?folderPath=`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ chat, scope: "", message: "read", attached }),
+        body: JSON.stringify({ thread, scope: "", message: "read", attached }),
       });
     try {
       expect(await refused(turn([{ path: "attach-pdf/scan.pdf" }]))).toEqual([
@@ -3771,7 +3773,7 @@ describe("API contract — libraries", () => {
       ]);
       // A name for the kept text sent by the client is never taken.
       await turn([{ path: "attach-pdf/terms.pdf", text: "Report.pdf.md" }, { file: "Report.pdf.md" }]);
-      const opened = (await (await fetch(`${testServer.baseUrl}/api/chats/open?id=${chat}`)).json()) as {
+      const opened = (await (await fetch(`${testServer.baseUrl}/api/threads/open?id=${thread}`)).json()) as {
         entries: unknown[];
       };
       expect(opened.entries[0]).toEqual({
@@ -5969,7 +5971,7 @@ describe("API contract — model providers", () => {
     expect(await defaultImageModel()).toBeNull();
   });
 
-  // A chat that names no model runs on the saved text default: asking it for
+  // A thread that names no model runs on the saved text default: asking it for
   // an effort its default doesn't take is refused naming that model, which
   // no request reaches. With None, the same turn has no model at all.
   it("saves Settings' default text model, which a turn naming none runs on, and clears it with None", async () => {
@@ -5982,7 +5984,8 @@ describe("API contract — model providers", () => {
     };
     expect((await post("/api/providers", local)).status).toBe(204);
     const defaultModel = async () => (await (await fetch(`${testServer.baseUrl}/api/models`)).json()).defaultModel;
-    const turn = () => post("/api/chat?folderPath=", { chat: newChat(), scope: "", message: "hi", effort: "high" });
+    const turn = () =>
+      post("/api/chat?folderPath=", { thread: newThreadId(), scope: "", message: "hi", effort: "high" });
 
     expect((await post("/api/models/default", { model: "deflocal/qwen" })).status).toBe(204);
     expect(await defaultModel()).toBe("deflocal/qwen");
@@ -6034,7 +6037,7 @@ describe("API contract — model providers", () => {
       expect(await defaultEffort()).toBe("high");
 
       expect((await post("/api/models/default", { model: "efflocal/qwen" })).status).toBe(204);
-      const turn = await post("/api/chat?folderPath=", { chat: newChat(), scope: "", message: "hi" });
+      const turn = await post("/api/chat?folderPath=", { thread: newThreadId(), scope: "", message: "hi" });
       expect(await turn.text()).not.toContain("effort level");
       expect(reached).toBeGreaterThan(0);
 
@@ -6096,7 +6099,7 @@ describe("API contract — model providers", () => {
       );
 
       const turn = await post("/api/chat?folderPath=", {
-        chat: newChat(),
+        thread: newThreadId(),
         scope: "",
         message: "hi",
         model: "chatgpt/gpt-6.1-sol",

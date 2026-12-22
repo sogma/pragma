@@ -868,10 +868,10 @@ export function globalHistoryDir(spaceId: string): string {
   return path.join(globalSpaceStorageDir(spaceId), "history");
 }
 
-/** Where a space's assistant chats are kept, one file each: the user's own
+/** Where a space's assistant threads are kept, one file each: the user's own
  * conversations, never inside the space, so no copy or sync of it holds them. */
-export function globalChatSessionsDir(spaceId: string): string {
-  return path.join(globalSpaceStorageDir(spaceId), "chatSessions");
+export function globalThreadsDir(spaceId: string): string {
+  return path.join(globalSpaceStorageDir(spaceId), "threads");
 }
 
 /** Where a space's generation log is kept, one file per day: what each model

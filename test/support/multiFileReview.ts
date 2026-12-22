@@ -3,15 +3,15 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type {
   BacklinksResponse,
-  ChatReviewResponse,
-  ChatSummary,
   SpaceSearchResponse,
   TextFileResponse,
+  ThreadReviewResponse,
+  ThreadSummary,
 } from "../../src/protocol/api.ts";
 import { serializeTableFile } from "../../src/protocol/tableHtml.ts";
 import { createSpaceApiRoutes, type SpaceApp } from "../../src/server/routes.ts";
 
-export const multiChat = "c".repeat(32);
+export const multiFileThread = "c".repeat(32);
 const table = "Cast.table.html";
 const scene = "Scene.fountain";
 const note = "Outline.md";
@@ -64,11 +64,11 @@ export async function verifyMultiFileReview(
   run: (
     paths: readonly string[],
     viewing: boolean,
-    submit: (agent?: ChatSummary["agent"]) => Promise<void>,
+    submit: (agent?: ThreadSummary["agent"]) => Promise<void>,
   ) => Promise<void>,
 ) {
   const kept = createSpaceApiRoutes(root, undefined, { ownMachine: true });
-  const review = (id = multiChat) => get<ChatReviewResponse>(app, `chats/review?id=${id}`);
+  const review = (id = multiFileThread) => get<ThreadReviewResponse>(app, `threads/review?id=${id}`);
   const other = await review(otherId);
   assert.equal(other.changes.length, 1);
   const [{ path: file }] = other.changes;
@@ -92,13 +92,13 @@ export async function verifyMultiFileReview(
       ? "Read the three working files again."
       : "Rename Mara to Mira in the cast, scene and outline.";
     await run(paths, viewing, async (agent) => {
-      const response = await send("chat", { agent, chat: multiChat, scope: "", message, mode });
+      const response = await send("chat", { agent, thread: multiFileThread, scope: "", message, mode });
       assert.equal(response.status, 200);
       assert.deepEqual(await response.json(), { reply: viewing ? "Confirmed." : "Ready for review." });
     });
   }
-  async function decide({ id, setId, version }: ChatReviewResponse, action: "keep" | "discard", status = 204) {
-    const response = await send("chats/review", { id, setId, version, action });
+  async function decide({ id, setId, version }: ThreadReviewResponse, action: "keep" | "discard", status = 204) {
+    const response = await send("threads/review", { id, setId, version, action });
     assert.equal(response.status, status);
   }
   function checkDisk(expected: Record<string, string>) {
@@ -160,9 +160,9 @@ export async function verifyMultiFileReview(
   const [{ revision, path, text }] = discarded.recovered;
   assert.equal(path, scene);
   assert.equal(text, manual);
-  const download = (id: string) => app.request(`/api/chats/recovery?id=${id}&revision=${revision}`);
+  const download = (id: string) => app.request(`/api/threads/recovery?id=${id}&revision=${revision}`);
   assert.equal((await download(otherId)).status, 404);
-  assert.equal(await (await download(multiChat)).text(), manual);
+  assert.equal(await (await download(multiFileThread)).text(), manual);
   assert.deepEqual(await review(otherId), other);
 
   await turn("suggesting");

@@ -75,10 +75,10 @@ import {
 } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import type {
-  ChatReviewOriginalResponse,
   ProposedFileEdit,
   SelectedRange,
   TextToolkitInfo,
+  ThreadReviewOriginalResponse,
 } from "../../../src/protocol/api.ts";
 import type { FlowAction } from "../../../src/protocol/flowActions.ts";
 import { opensFrontmatter, splitFrontmatter } from "../../../src/protocol/frontmatter.ts";
@@ -96,9 +96,9 @@ import {
   type Backlink,
   type BacklinkMention,
   type FileResponse,
-  fetchChatReviewOriginal,
   fetchPropertyValues,
   fetchSkillFile,
+  fetchThreadReviewOriginal,
   getBacklinks,
   type Passage,
   postPropertyType,
@@ -159,7 +159,6 @@ import { renderFrontmatter } from "../../markdownRender.ts";
 import { installLinkPreview } from "../../notePreview.ts";
 import { selectedText } from "../../pageFind.ts";
 import { comparedSet, compareWithSpace, sandboxDiff } from "../../sandboxDiff.ts";
-import type { ChatReviews } from "../../services/chatReviews.ts";
 import { contextSettingsCard, settingId } from "../../services/contextSettings.ts";
 import { type DialogService, dialogsOver } from "../../services/dialog.ts";
 import type { DocumentEvent, DocumentModel, DocumentsService } from "../../services/documents.ts";
@@ -183,6 +182,7 @@ import {
   spellcheck,
 } from "../../services/settings.ts";
 import type { PlacedOpenOptions } from "../../services/tabs.ts";
+import type { ThreadReviews } from "../../services/threadReviews.ts";
 import type { createLinksList } from "../linksList.ts";
 import type { createPropertyEditor } from "../propertyEditor.ts";
 
@@ -238,7 +238,7 @@ export interface DocumentPaneDeps {
   // Where a previewed Table's picture that has gone says why.
   dialog: DialogService;
   // The thread whose pending set in the sandbox changes the open page.
-  reviews: Pick<ChatReviews, "owner" | "thread" | "subscribe">;
+  reviews: Pick<ThreadReviews, "owner" | "thread" | "subscribe">;
   // The properties section's row editor, injected because a view never
   // imports another view.
   createPropertyEditor: typeof createPropertyEditor;
@@ -1222,7 +1222,7 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
   // it, which marks what the page changes. A set keeps the copy it first
   // changed, so it is asked for once per set, and again with `fresh` for
   // whether the space's own has moved on since.
-  let original: (ChatReviewOriginalResponse & { path: string }) | undefined;
+  let original: (ThreadReviewOriginalResponse & { path: string }) | undefined;
   let originalAsks = 0;
 
   function syncOriginal(fresh = false): void {
@@ -1240,7 +1240,7 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
       if (!fresh) return;
     } else if (comparedSet(view.state) !== setId) compareWithSpace(view, undefined);
     const ask = ++originalAsks;
-    fetchChatReviewOriginal(thread, path).then(
+    fetchThreadReviewOriginal(thread, path).then(
       (answer) => {
         if (ask !== originalAsks || current?.path !== path) return;
         original = { ...answer, path };

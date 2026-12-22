@@ -233,7 +233,7 @@ describe("each context's chat model", () => {
 
     chat.model.set("");
     expect(api.sent.at(-1)).toEqual({ context: "chat", chatModel: "" });
-    expect(contextChatModel("other chat").model.get()).toBe("");
+    expect(contextChatModel("other thread").model.get()).toBe("");
   });
 
   it("sends an effort that is no level as the model's own", () => {

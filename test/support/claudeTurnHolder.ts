@@ -9,7 +9,7 @@ async function pause(at: string): Promise<never> {
   process.exit(0);
 }
 
-const [root, chat, cwd] = process.argv.slice(2);
+const [root, thread, cwd] = process.argv.slice(2);
 const host = createEditorSandbox(root);
 if (!host) throw new Error("Missing editor sandbox");
 if (cwd) {
@@ -40,7 +40,7 @@ await runAcpTurn(
       bindFd: 1,
     };
   },
-  { chat, scope: "", message: "First" },
+  { thread, scope: "", message: "First" },
   new AbortController().signal,
   "claude-code",
 );

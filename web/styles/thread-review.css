@@ -1,4 +1,4 @@
-.chat-review-mark {
+.thread-review-mark {
   flex: none;
   display: inline-flex;
   align-items: center;
@@ -8,7 +8,7 @@
   color: var(--color-accent);
 }
 
-.chat-review-mark::before {
+.thread-review-mark::before {
   content: "";
   width: 14px;
   height: 14px;
@@ -16,7 +16,7 @@
   background-color: currentColor;
 }
 
-.chat-review {
+.thread-review {
   max-height: 45%;
   margin: 0 8px 6px;
   border: 1px solid var(--border-color);
@@ -27,48 +27,48 @@
   overflow-wrap: anywhere;
 }
 
-.chat-review summary {
+.thread-review summary {
   cursor: pointer;
   padding: 6px 8px;
 }
 
-.chat-review-group > summary {
+.thread-review-group > summary {
   position: sticky;
   top: 0;
   background-color: var(--bg-primary);
   font-weight: 600;
 }
 
-.chat-review summary:hover {
+.thread-review summary:hover {
   background-color: var(--bg-hover);
 }
 
-.chat-review-body {
+.thread-review-body {
   padding: 0 8px 8px;
 }
 
-.chat-review-row {
+.thread-review-row {
   border-top: 1px solid var(--border-color);
   margin: 0 -8px;
   padding: 0 8px;
 }
 
-.chat-review-row > summary {
+.thread-review-row > summary {
   margin: 0 -8px;
 }
 
-.chat-review-row .caption {
+.thread-review-row .caption {
   display: block;
   margin-inline-start: 14px;
 }
 
-.chat-review-download {
+.thread-review-download {
   display: inline-block;
   margin: 4px 8px 6px 0;
   color: var(--color-accent);
 }
 
-.chat-review-text {
+.thread-review-text {
   margin: 0 0 8px;
   padding: 6px;
   white-space: pre-wrap;
@@ -79,15 +79,15 @@
   border-radius: var(--control-radius);
 }
 
-.chat-review-add {
+.thread-review-add {
   background: var(--diff-add-bg);
 }
 
-.chat-review-remove {
+.thread-review-remove {
   background: var(--diff-del-bg);
 }
 
-.chat-review-actions {
+.thread-review-actions {
   display: flex;
   align-items: center;
   justify-content: flex-end;
@@ -96,10 +96,10 @@
   margin-top: 8px;
 }
 
-.chat-review-actions .caption {
+.thread-review-actions .caption {
   margin-inline-end: auto;
 }
 
-.chat-review-body > .section-label {
+.thread-review-body > .section-label {
   padding: 8px 0 4px;
 }

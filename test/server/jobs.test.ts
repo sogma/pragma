@@ -78,12 +78,14 @@ describe("createFileJobStore", () => {
     expect(await store.get("one")).toMatchObject({ problem: "a", file: "b.mp4" });
   });
 
-  it("reads back a chat's job with the references it was asked with, and skips one whose references aren't", async () => {
-    const chat = { id: "a".repeat(32), card: "c1", prompt: "@image_1 at night" };
+  it("reads back a thread's job with the references it was asked with, and skips one whose references aren't", async () => {
+    const thread = { id: "a".repeat(32), card: "c1", prompt: "@image_1 at night" };
     const store = createFileJobStore(dir);
-    const asked = job("fox", { kind: "image", chat: { ...chat, references: [{ pin: 1, path: "art/fox.png" }] } });
+    const asked = job("fox", { kind: "image", thread: { ...thread, references: [{ pin: 1, path: "art/fox.png" }] } });
     await store.add(asked);
-    await store.add(job("bad", { kind: "image", chat: { ...chat, references: [{ pin: 0, path: "art/fox.png" }] } }));
+    await store.add(
+      job("bad", { kind: "image", thread: { ...thread, references: [{ pin: 0, path: "art/fox.png" }] } }),
+    );
     expect(await createFileJobStore(dir).list()).toEqual([asked]);
   });
 

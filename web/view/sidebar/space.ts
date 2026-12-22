@@ -1377,7 +1377,7 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
   // with, or undefined when it unpublishes nothing. Cheap where it can be: a
   // synchronous site-root lookup on the loaded tree decides whether fetching
   // the file is worth it, so removing something outside any site never
-  // fetches. Shared by the delete dialog and chat's Undo, so they agree.
+  // fetches. Shared by the delete dialog and the chat's Undo, so they agree.
   async function unpublishWarningFor(node: SpaceTreeNode, trash: boolean): Promise<string | undefined> {
     if (spaceTree.findSiteRoot(node.path) === undefined) return undefined;
     if (node.type === "directory") {

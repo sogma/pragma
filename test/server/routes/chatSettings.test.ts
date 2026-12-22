@@ -3,7 +3,7 @@ import { loadGlobalConfig, saveGlobalConfig } from "../../../src/config/loadConf
 import { createSpaceApiRoutes } from "../../../src/server/routes.ts";
 import { isolateConfig, tempSpace } from "../../support/isolation.ts";
 
-const route = "/api/chats/settings";
+const route = "/api/chat/settings";
 const space = () => createSpaceApiRoutes(tempSpace(), undefined, { ownMachine: true });
 const post = (body: string) => ({ method: "POST", headers: { "content-type": "application/json" }, body });
 

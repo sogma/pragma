@@ -29,31 +29,17 @@ import type {
   CanvasReplacement,
   CanvasTextOutlinesRequestBody,
   CanvasTextOutlinesResponse,
-  ChatAllowance,
-  ChatAllowRequestBody,
-  ChatAllowResponse,
-  ChatCloseRequestBody,
-  ChatDeleteRequestBody,
   ChatFileResponse,
   ChatImageRequestBody,
   ChatImageResponse,
   ChatImageSaveRequestBody,
   ChatImageSaveResponse,
-  ChatListResponse,
-  ChatLogResponse,
-  ChatNamedResponse,
-  ChatRecordRequestBody,
-  ChatRenameRequestBody,
   ChatRequestBody,
   ChatResponse,
-  ChatReviewOriginalResponse,
-  ChatReviewRequestBody,
-  ChatReviewResponse,
   ChatSettings,
   ChatStopRequestBody,
   ChatSuggestionRequestBody,
   ChatSuggestionResponse,
-  ChatSummary,
   ClassRowsResponse,
   ClipFactsResponse,
   ClipHeaderResponse,
@@ -238,6 +224,20 @@ import type {
   TabPlace,
   TabViewport,
   TemplateNameResponse,
+  ThreadAllowance,
+  ThreadAllowRequestBody,
+  ThreadAllowResponse,
+  ThreadCloseRequestBody,
+  ThreadDeleteRequestBody,
+  ThreadListResponse,
+  ThreadLogResponse,
+  ThreadNamedResponse,
+  ThreadRecordRequestBody,
+  ThreadRenameRequestBody,
+  ThreadReviewOriginalResponse,
+  ThreadReviewRequestBody,
+  ThreadReviewResponse,
+  ThreadSummary,
   ThumbnailUsageResponse,
   TrashEntry,
   TrashFileResponse,
@@ -419,7 +419,7 @@ export type Tab = (
   // runs out in a week anyway.
   | { kind: "version"; path: string; version: HistoryVersion }
   // One change an assistant turn proposed or made to the file at `path`, its
-  // chat's card behind it. Carried on the tab and never persisted, as the
+  // thread's card behind it. Carried on the tab and never persisted, as the
   // card's buttons live only in this session.
   | { kind: "proposal"; path: string; change: ChangeView }
   // A skill's Markdown file, by its address. That names an entry no tree
@@ -1210,11 +1210,11 @@ export async function postClearGenerationLog(): Promise<void> {
 }
 
 export async function fetchChatSettings(): Promise<ChatSettings> {
-  return request<ChatSettings>("/api/chats/settings", { fallback: "Couldn't read the prompt suggestions setting" });
+  return request<ChatSettings>("/api/chat/settings", { fallback: "Couldn't read the prompt suggestions setting" });
 }
 
 export async function postChatSettings(promptSuggestions: boolean): Promise<void> {
-  await requestVoid("/api/chats/settings", {
+  await requestVoid("/api/chat/settings", {
     method: "POST",
     body: { promptSuggestions } satisfies ChatSettings,
     fallback: "Couldn't save the prompt suggestions setting",
@@ -2053,7 +2053,7 @@ function chatViewQuery(context: ChatViewContext, beside: ChatViewContext | undef
 /** `beside` is the tab the other editor group shows, when it names a file. */
 export async function postChat(
   context: ChatViewContext,
-  turn: Pick<ChatRequestBody, "chat" | "scope" | "message" | "attached" | "keepModel">,
+  turn: Pick<ChatRequestBody, "thread" | "scope" | "message" | "attached" | "keepModel">,
   models: Pick<ChatRequestBody, "model" | "effort" | "mode"> = {},
   beside?: ChatViewContext,
 ): Promise<ChatResponse> {
@@ -2068,7 +2068,7 @@ export async function postChat(
  * goes through the tools the host grants to this thread. */
 export function postAgentChat(
   {
-    chat,
+    thread,
     scope,
     message,
     mode,
@@ -2076,7 +2076,7 @@ export function postAgentChat(
     agentModel,
     agentImages,
     editor,
-  }: Required<Pick<ChatRequestBody, "chat" | "scope" | "message" | "mode" | "agent">> &
+  }: Required<Pick<ChatRequestBody, "thread" | "scope" | "message" | "mode" | "agent">> &
     Pick<ChatRequestBody, "editor" | "agentModel" | "agentImages">,
   signal: AbortSignal,
 ): Promise<ChatResponse> {
@@ -2085,7 +2085,7 @@ export function postAgentChat(
   return request("/api/chat", {
     method: "POST",
     body: {
-      chat,
+      thread,
       scope,
       message,
       mode,
@@ -2099,42 +2099,48 @@ export function postAgentChat(
   });
 }
 
-export function postChatStop({ chat, turn }: ChatStopRequestBody): Promise<void> {
-  return requestVoid("/api/chats/stop", { method: "POST", body: { chat, turn }, fallback: "Could not stop the turn." });
+export function postChatStop({ thread, turn }: ChatStopRequestBody): Promise<void> {
+  return requestVoid("/api/threads/stop", {
+    method: "POST",
+    body: { thread, turn },
+    fallback: "Could not stop the turn.",
+  });
 }
 
-export async function fetchChats(): Promise<ChatSummary[]> {
-  const { chats } = await request<ChatListResponse>("/api/chats", { fallback: "Failed to load chats" });
-  return chats;
+export async function fetchThreads(): Promise<ThreadSummary[]> {
+  const { threads } = await request<ThreadListResponse>("/api/threads", { fallback: "Failed to load threads" });
+  return threads;
 }
 
-export async function fetchChat(id: string): Promise<ChatLogResponse> {
-  return request<ChatLogResponse>(`/api/chats/open?id=${encodeURIComponent(id)}`, {
+export async function fetchThread(id: string): Promise<ThreadLogResponse> {
+  return request<ThreadLogResponse>(`/api/threads/open?id=${encodeURIComponent(id)}`, {
     fallback: "Failed to open the thread",
   });
 }
 
-export function fetchChatReview(id: string): Promise<ChatReviewResponse> {
-  return request(`/api/chats/review?id=${encodeURIComponent(id)}`, { fallback: "Couldn't load the thread's changes" });
+export function fetchThreadReview(id: string): Promise<ThreadReviewResponse> {
+  return request(`/api/threads/review?id=${encodeURIComponent(id)}`, {
+    fallback: "Couldn't load the thread's changes",
+  });
 }
 
-export function fetchChatReviewOriginal(id: string, path: string): Promise<ChatReviewOriginalResponse> {
+export function fetchThreadReviewOriginal(id: string, path: string): Promise<ThreadReviewOriginalResponse> {
   const query = new URLSearchParams({ id, path });
-  return request(`/api/chats/review/original?${query}`, { fallback: "Couldn't load the space's copy" });
+  return request(`/api/threads/review/original?${query}`, { fallback: "Couldn't load the space's copy" });
 }
 
-export function postChatReview(body: ChatReviewRequestBody): Promise<void> {
-  return requestVoid("/api/chats/review", { method: "POST", body, fallback: "Couldn't decide the thread's changes" });
+export function postThreadReview(body: ThreadReviewRequestBody): Promise<void> {
+  return requestVoid("/api/threads/review", { method: "POST", body, fallback: "Couldn't decide the thread's changes" });
 }
 
-export function chatRecoveryUrl(id: string, revision: string): string {
-  return `/api/chats/recovery?${new URLSearchParams({ id, revision })}`;
+export function threadRecoveryUrl(id: string, revision: string): string {
+  return `/api/threads/recovery?${new URLSearchParams({ id, revision })}`;
 }
 
-/** Settles once the model has named the chat after its first reply, true for
+/** Settles once the model has named the thread after its first reply, true for
  * having waited; at once, false, when it isn't naming it. */
-export async function waitChatNamed(id: string): Promise<boolean> {
-  const { waited } = await request<ChatNamedResponse>(`/api/chats/named?id=${encodeURIComponent(id)}`, {
+export async function waitThreadNamed(id: string): Promise<boolean> {
+  const { waited } = await request<ThreadNamedResponse>(`/api/threads/named?id=${encodeURIComponent(id)}`, {
     fallback: "Failed to wait for the thread's title",
   });
   return waited;
@@ -2145,7 +2151,7 @@ export async function postChatSuggestion(
   suggestionId: string,
   signal: AbortSignal,
 ): Promise<string | undefined> {
-  const { suggestion } = await request<ChatSuggestionResponse>("/api/chats/suggest", {
+  const { suggestion } = await request<ChatSuggestionResponse>("/api/threads/suggest", {
     method: "POST",
     body: { id, suggestionId } satisfies ChatSuggestionRequestBody,
     signal,
@@ -2154,50 +2160,50 @@ export async function postChatSuggestion(
   return suggestion;
 }
 
-export async function postChatRecord(record: ChatRecordRequestBody): Promise<void> {
-  await requestVoid("/api/chats/record", { method: "POST", body: record, fallback: "Failed to keep the chat" });
+export async function postThreadRecord(record: ThreadRecordRequestBody): Promise<void> {
+  await requestVoid("/api/threads/record", { method: "POST", body: record, fallback: "Failed to keep the thread" });
 }
 
-export async function postRenameChat(id: string, title: string): Promise<void> {
-  await requestVoid("/api/chats/rename", {
+export async function postRenameThread(id: string, title: string): Promise<void> {
+  await requestVoid("/api/threads/rename", {
     method: "POST",
-    body: { id, title } satisfies ChatRenameRequestBody,
+    body: { id, title } satisfies ThreadRenameRequestBody,
     fallback: "Failed to rename the thread",
   });
 }
 
-/** Lets a chat change a folder besides its own, or takes that back: the
- * chat's allowances after. */
-export async function postChatAllow(id: string, folder: string, allow: boolean): Promise<ChatAllowance[]> {
-  const { allowed } = await request<ChatAllowResponse>("/api/chats/allow", {
+/** Lets a thread change a folder besides its own, or takes that back: the
+ * thread's allowances after. */
+export async function postThreadAllow(id: string, folder: string, allow: boolean): Promise<ThreadAllowance[]> {
+  const { allowed } = await request<ThreadAllowResponse>("/api/threads/allow", {
     method: "POST",
-    body: { id, folder, allow } satisfies ChatAllowRequestBody,
+    body: { id, folder, allow } satisfies ThreadAllowRequestBody,
     fallback: allow ? "Failed to let the thread change the folder" : "Failed to take the folder back",
   });
   return allowed;
 }
 
-/** Closes a chat, or reopens it. */
-export async function postCloseChat(id: string, closed: boolean): Promise<void> {
-  await requestVoid("/api/chats/close", {
+/** Closes a thread, or reopens it. */
+export async function postCloseThread(id: string, closed: boolean): Promise<void> {
+  await requestVoid("/api/threads/close", {
     method: "POST",
-    body: { id, closed } satisfies ChatCloseRequestBody,
+    body: { id, closed } satisfies ThreadCloseRequestBody,
     fallback: closed ? "Failed to close the thread" : "Failed to reopen the thread",
   });
 }
 
-export async function postDeleteChat(id: string): Promise<void> {
-  await requestVoid("/api/chats/delete", {
+export async function postDeleteThread(id: string): Promise<void> {
+  await requestVoid("/api/threads/delete", {
     method: "POST",
-    body: { id } satisfies ChatDeleteRequestBody,
+    body: { id } satisfies ThreadDeleteRequestBody,
     fallback: "Failed to delete the thread",
   });
 }
 
-/** Makes the image a chat's card asks for, kept with the chat. `signal`
+/** Makes the image a thread's card asks for, kept with the thread. `signal`
  * stops the wait, never the making. */
 export async function postChatImage(body: ChatImageRequestBody, signal?: AbortSignal): Promise<ChatImageResponse> {
-  return request<ChatImageResponse>("/api/chats/images", {
+  return request<ChatImageResponse>("/api/threads/images", {
     method: "POST",
     body,
     fallback: "Failed to generate the image",
@@ -2205,48 +2211,48 @@ export async function postChatImage(body: ChatImageRequestBody, signal?: AbortSi
   });
 }
 
-/** Keeps a file the user added with a chat, answering with the name the
- * chat keeps it under. */
-export async function postChatFile(chat: string, file: File): Promise<string> {
-  const query = new URLSearchParams({ id: chat, name: file.name });
-  const response = await fetch(`/api/chats/files?${query}`, { method: "POST", body: file });
+/** Keeps a file the user added with a thread, answering with the name the
+ * thread keeps it under. */
+export async function postChatFile(thread: string, file: File): Promise<string> {
+  const query = new URLSearchParams({ id: thread, name: file.name });
+  const response = await fetch(`/api/threads/files?${query}`, { method: "POST", body: file });
   if (!response.ok) throw await readError(response, { fallback: `Couldn't add "${file.name}"` });
   return ((await response.json()) as ChatFileResponse).name;
 }
 
-/** An image a chat keeps, as an `<img>` src. */
-export function chatImageUrl(chat: string, name: string): string {
-  return `/api/chats/images?id=${encodeURIComponent(chat)}&name=${encodeURIComponent(name)}`;
+/** An image a thread keeps, as an `<img>` src. */
+export function chatImageUrl(thread: string, name: string): string {
+  return `/api/threads/images?id=${encodeURIComponent(thread)}&name=${encodeURIComponent(name)}`;
 }
 
 /** Editor previews can include private pixels. Only the host can authorize
  * each layer of a flattened picture for a thread. */
 export async function fetchAgentPicture(
-  { chat, scope, agent }: Required<Pick<ChatRequestBody, "chat" | "scope" | "agent">>,
+  { thread, scope, agent }: Required<Pick<ChatRequestBody, "thread" | "scope" | "agent">>,
   source: { path: string } | { file: string },
   signal: AbortSignal,
 ): Promise<Blob> {
   const url =
     "file" in source
-      ? chatImageUrl(chat, source.file)
-      : `/api/chat/picture?${new URLSearchParams({ chat, scope, agent, path: source.path })}`;
+      ? chatImageUrl(thread, source.file)
+      : `/api/chat/picture?${new URLSearchParams({ thread, scope, agent, path: source.path })}`;
   const response = await fetch(url, { signal, cache: "no-store", redirect: "error" });
   if (!response.ok) throw await readError(response, { fallback: "Couldn't attach this picture" });
   return response.blob();
 }
 
-/** The size in bytes of an image a chat keeps, from its headers alone;
+/** The size in bytes of an image a thread keeps, from its headers alone;
  * undefined when the host doesn't say. */
-export async function chatImageSize(chat: string, name: string): Promise<number | undefined> {
-  const response = await fetch(chatImageUrl(chat, name), { method: "HEAD" });
+export async function chatImageSize(thread: string, name: string): Promise<number | undefined> {
+  const response = await fetch(chatImageUrl(thread, name), { method: "HEAD" });
   const length = response.ok ? Number(response.headers.get("content-length")) : Number.NaN;
   return Number.isFinite(length) && length > 0 ? length : undefined;
 }
 
-/** Copies an image a chat keeps into a folder, answering with the copy's
+/** Copies an image a thread keeps into a folder, answering with the copy's
  * path. Without a `name`, the image's own steps around a taken one. */
 export async function postSaveChatImage(body: ChatImageSaveRequestBody): Promise<ChatImageSaveResponse> {
-  return request<ChatImageSaveResponse>("/api/chats/images/save", {
+  return request<ChatImageSaveResponse>("/api/threads/images/save", {
     method: "POST",
     body,
     fallback: "Failed to save the image",

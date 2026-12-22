@@ -1,15 +1,15 @@
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { ChatLogResponse, ChatReviewResponse, SpaceChangesResponse } from "../../src/protocol/api.ts";
-import { chatStore } from "../../src/server/chatStore.ts";
-import { registeredSpaceId } from "../../src/server/chats.ts";
+import type { SpaceChangesResponse, ThreadLogResponse, ThreadReviewResponse } from "../../src/protocol/api.ts";
 import type { AcpHost } from "../../src/server/routes/shared.ts";
 import { createSpaceApiRoutes, type SpaceApp } from "../../src/server/routes.ts";
+import { threadStore } from "../../src/server/threadStore.ts";
+import { registeredSpaceId } from "../../src/server/threads.ts";
 import type { EditorSandbox } from "../../src/server/workArea/editorSandbox.ts";
 import type { Receipt } from "../../src/server/workArea/stagingBackend.ts";
 
-export const interruptedChats = ["d".repeat(32), "e".repeat(32)];
+export const interruptedThreads = ["d".repeat(32), "e".repeat(32)];
 const scope = "Project";
 const extra = "Extra";
 const brief = "Project/Brief.md";
@@ -73,10 +73,10 @@ function mount(root: string, agent: "claude-code" | "codex", host: AcpHost) {
 async function checkPartialTurn(app: SpaceApp, id: string) {
   const { turns } = await get<SpaceChangesResponse>(app, "space/changes");
   assert.equal(turns?.length, 1);
-  assert.equal(turns[0].chat, id);
+  assert.equal(turns[0].thread, id);
   assert.equal(turns[0].read, 2);
   assert.equal(turns[0].staged, 1);
-  const running = await get<ChatLogResponse>(app, `chats/open?id=${id}`);
+  const running = await get<ThreadLogResponse>(app, `threads/open?id=${id}`);
   assert.equal(running.agentBusy, true);
   assert.equal(running.entries.at(-1)?.kind, "asked");
   assert(!running.entries.some((entry) => entry.kind === "asked" && entry.interrupted));
@@ -95,10 +95,10 @@ export async function verifyHostExit(
   const second = "Two.md";
   const snapshot = join(dirname(root), "before-exit.json");
   const app = mount(root, agent, launcher);
-  const open = () => get<ChatLogResponse>(app, `chats/open?id=${id}`);
-  const review = () => get<ChatReviewResponse>(app, `chats/review?id=${id}`);
-  const events = () => chatStore().read(registeredSpaceId(root), id);
-  const input = { agent, chat: id, scope: "" };
+  const open = () => get<ThreadLogResponse>(app, `threads/open?id=${id}`);
+  const review = () => get<ThreadReviewResponse>(app, `threads/review?id=${id}`);
+  const events = () => threadStore().read(registeredSpaceId(root), id);
+  const input = { agent, thread: id, scope: "" };
   if (exit) {
     for (const path of [first, second]) writeFileSync(join(root, path), "Mara");
     const paused = pauseWrite(launcher, second);
@@ -119,8 +119,8 @@ export async function verifyHostExit(
     exit();
   }
 
-  const { entries, chat, agentBusy } = await open();
-  assert.equal(chat.agent, agent);
+  const { entries, thread, agentBusy } = await open();
+  assert.equal(thread.agent, agent);
   assert.equal(agentBusy, undefined);
   assert.deepEqual(entries, [{ kind: "asked", text: "Rename Mara in both notes.", interrupted: true }]);
   assert.deepEqual((await get<SpaceChangesResponse>(app, "space/changes")).turns, []);
@@ -151,7 +151,7 @@ export async function verifyHostExit(
     ["created", "asked", "agentSession", "asked", "answered"],
   );
   assert.deepEqual(await review(), saved);
-  const keep = await post(app, "chats/review", { id, setId: saved.setId, version: saved.version, action: "keep" });
+  const keep = await post(app, "threads/review", { id, setId: saved.setId, version: saved.version, action: "keep" });
   assert.equal(keep.status, 204);
   assert.equal(readFileSync(join(root, first), "utf8"), "Mira");
   assert.equal(readFileSync(join(root, second), "utf8"), "Mara");
@@ -173,27 +173,27 @@ export async function verifyInterruptedReview(
     }
     writeFileSync(join(root, brief), "Read the project notes.");
   }
-  for (const id of interruptedChats) {
-    const revoke = id === interruptedChats[0];
+  for (const id of interruptedThreads) {
+    const revoke = id === interruptedThreads[0];
     const folder = revoke ? extra : scope;
     const first = `${folder}/One.md`;
     const second = `${folder}/Two.md`;
     const observer = mount(root, agent, launcher);
-    const review = () => get<ChatReviewResponse>(observer, `chats/review?id=${id}`);
-    const open = () => get<ChatLogResponse>(observer, `chats/open?id=${id}`);
+    const review = () => get<ThreadReviewResponse>(observer, `threads/review?id=${id}`);
+    const open = () => get<ThreadLogResponse>(observer, `threads/open?id=${id}`);
     const allow = async (allow: boolean) => {
-      const response = await post(observer, "chats/allow", { id, folder, allow });
+      const response = await post(observer, "threads/allow", { id, folder, allow });
       assert.equal(response.status, 200);
     };
-    const decide = async ({ setId, version }: ChatReviewResponse, action: "keep" | "discard", status: number) => {
-      const result = await post(observer, "chats/review", { id, setId, version, action });
+    const decide = async ({ setId, version }: ThreadReviewResponse, action: "keep" | "discard", status: number) => {
+      const result = await post(observer, "threads/review", { id, setId, version, action });
       assert.equal(result.status, status);
     };
     async function read(path: string) {
       prepare([path], true);
       const response = await post(observer, "chat", {
         agent,
-        chat: id,
+        thread: id,
         scope,
         mode: "viewing",
         message: `Read ${path}`,
@@ -211,14 +211,14 @@ export async function verifyInterruptedReview(
       prepare([first, second], false);
       const pending = post(editor, "chat", {
         agent,
-        chat: id,
+        thread: id,
         scope,
         mode: "suggesting",
         message: `Rename Mara in both notes in ${folder}.`,
       });
       const { write } = await paused.waitForWrite(pending);
       try {
-        const { chat, turn } = await checkPartialTurn(observer, id);
+        const { thread, turn } = await checkPartialTurn(observer, id);
         const partial = await review();
         assert.deepEqual(
           partial.changes.map((change) => change.path),
@@ -227,7 +227,7 @@ export async function verifyInterruptedReview(
         await decide(partial, "keep", 409);
         await decide(partial, "discard", 409);
         if (revoke) await allow(false);
-        else assert.equal((await post(observer, "chats/stop", { chat, turn })).status, 204);
+        else assert.equal((await post(observer, "threads/stop", { thread, turn })).status, 204);
       } finally {
         paused.resume();
       }
@@ -243,17 +243,17 @@ export async function verifyInterruptedReview(
     assert.equal(readFileSync(join(root, first), "utf8"), "Mara");
     assert.equal(readFileSync(join(root, second), "utf8"), "Mara");
     assert.deepEqual((await get<SpaceChangesResponse>(observer, "space/changes")).turns, []);
-    const { entries, chat, agentBusy } = await open();
+    const { entries, thread, agentBusy } = await open();
     assert.equal(agentBusy, undefined);
     assert(!entries.some((entry) => entry.kind === "asked" && entry.interrupted));
-    assert.deepEqual(chat.allowed ?? [], []);
+    assert.deepEqual(thread.allowed ?? [], []);
     assert.deepEqual(
       entries.map((entry) => entry.kind),
       revoke ? ["asked", "answered", "asked", "answered"] : ["asked", "failed"],
     );
     if (!revoke) assert.deepEqual(entries.at(-1), { kind: "failed", message: "The agent turn was cancelled." });
     const sessions = async () => {
-      const events = await chatStore().read(registeredSpaceId(root), id);
+      const events = await threadStore().read(registeredSpaceId(root), id);
       return events?.filter((event) => event.type === "agentSession");
     };
     const binding = await sessions();

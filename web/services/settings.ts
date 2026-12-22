@@ -348,7 +348,7 @@ function createPdfZoomSetting(key: string): Setting<PdfZoom> {
 
 export const pdfZoom = createPdfZoomSetting("pragma:pdf-zoom");
 
-// The image model a chat's image card last generated on, which the next card
+// The image model a thread's image card last generated on, which the next card
 // starts on: a "<providerId>/<model>" ref, or "" to follow the default image
 // model.
 const CHAT_IMAGE_MODEL_KEY = "pragma:chat-image-model";

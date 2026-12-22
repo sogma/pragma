@@ -1,7 +1,7 @@
 import type { AgentModelCatalog } from "../../src/protocol/agentSetup.ts";
-import type { ChatSummary, ProviderConnection } from "../../src/protocol/api.ts";
+import type { ProviderConnection, ThreadSummary } from "../../src/protocol/api.ts";
 
-export type ChatAgent = NonNullable<ChatSummary["agent"]>;
+export type ChatAgent = NonNullable<ThreadSummary["agent"]>;
 
 export const CHAT_AGENTS = {
   "claude-code": { name: "Claude Code", vendor: "anthropic", billing: "API billing", connection: "api" },
@@ -14,7 +14,7 @@ export const CHAT_AGENTS = {
   codex: { name: "Codex", vendor: "chatgpt", billing: "ChatGPT account", connection: "subscription" },
 } satisfies Record<ChatAgent, { name: string; vendor: string; billing: string; connection: ProviderConnection }>;
 
-export function agentName(agent: ChatSummary["agent"]): string {
+export function agentName(agent: ThreadSummary["agent"]): string {
   return agent ? CHAT_AGENTS[agent].name : "Assistant";
 }
 

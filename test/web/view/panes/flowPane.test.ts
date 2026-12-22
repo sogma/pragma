@@ -4,11 +4,11 @@ import { serializeFlowFile } from "../../../../src/protocol/flowHtml.ts";
 import type { FlowNodeInstance } from "../../../../src/protocol/types.ts";
 import { ApiError, type FlowFileResponse, type Tab } from "../../../../web/core/apiClient.ts";
 import type { FlowViewDeps } from "../../../../web/flow/xyflowAdapter.ts";
-import { createChatReviews } from "../../../../web/services/chatReviews.ts";
 import { createDialogService } from "../../../../web/services/dialog.ts";
 import { createOutsideEdits } from "../../../../web/services/outsideEdits.ts";
 import { createSaveQueue } from "../../../../web/services/saveQueue.ts";
 import { createSpaceChanges } from "../../../../web/services/spaceChanges.ts";
+import { createThreadReviews } from "../../../../web/services/threadReviews.ts";
 import { MEDIA_MENU } from "../../../../web/services/videoMenu.ts";
 import { createFlowPane } from "../../../../web/view/panes/flowPane.ts";
 import { emptyModelLists } from "../../support/emptyModelLists.ts";
@@ -79,7 +79,7 @@ function file(overrides: Partial<FlowFileResponse> = {}): FlowFileResponse {
 function setup(reportProblems = vi.fn(), hooks: Record<string, unknown> = {}) {
   return createFlowPane({
     loadFile: vi.fn(),
-    reviews: createChatReviews(vi.fn()),
+    reviews: createThreadReviews(vi.fn()),
     noteRevision: vi.fn(),
     pendingContent: () => undefined,
     reportProblems,
@@ -112,7 +112,7 @@ describe("flowPane", () => {
     const queue = createSaveQueue({ putFile: vi.fn() });
     const revision = decision === "Keep" ? "rev-2" : "rev-1";
     const pending = {
-      id: "chat",
+      id: "thread",
       setId: "set",
       version: 1,
       changes: [{ path: tab.path, kind: "edit" as const }],

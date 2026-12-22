@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { findSpaceId, loadGlobalConfig } from "../config/loadConfig.ts";
-import { ChatBusyError } from "../server/chats.ts";
 import type { AcpHost } from "../server/routes/shared.ts";
+import { ThreadBusyError } from "../server/threads.ts";
 import { runAcpTurn } from "../server/workArea/acpTurn.ts";
 import type { EditorSandbox } from "../server/workArea/editorSandbox.ts";
 import { rootIdentity } from "../server/workArea/sandboxBackend.ts";
@@ -37,7 +37,7 @@ export async function createCodexHost(
     } catch (error) {
       // A stopped turn already has a terminal result in the thread.
       // Replacing it with the request's abort reason would report a 500.
-      if (error instanceof WorkAreaError || error instanceof ChatBusyError) throw error;
+      if (error instanceof WorkAreaError || error instanceof ThreadBusyError) throw error;
       signal.throwIfAborted();
       throw new WorkAreaError("unavailable", "Check the Codex adapter, native CLI and Bubblewrap installation.");
     }
@@ -69,7 +69,7 @@ export async function createCodexHost(
           return await runAcpTurn(
             root,
             host,
-            async () => launch(await host.agentHome(input.chat, "codex"), sockets),
+            async () => launch(await host.agentHome(input.thread, "codex"), sockets),
             input,
             signal,
             "codex",

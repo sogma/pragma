@@ -51,7 +51,9 @@ function viewOf(job: JobRecord, config: PragmaGlobalConfig): JobView {
 export function mountJobRoutes(app: Hono, { spaceRoot }: RouteContext): void {
   const spaceJobs = async () => {
     const spaceId = findSpaceId(loadGlobalConfig(), spaceRoot);
-    return spaceId === undefined ? [] : (await jobStore().list()).filter((job) => job.spaceId === spaceId && !job.chat);
+    return spaceId === undefined
+      ? []
+      : (await jobStore().list()).filter((job) => job.spaceId === spaceId && !job.thread);
   };
   // A cancelled job a window has listed stays a record of its spend, and is
   // never listed again.

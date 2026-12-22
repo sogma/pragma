@@ -2,7 +2,7 @@
 // the error shapes.
 import type { Context } from "hono";
 import type { AgentModelList } from "../../protocol/agentSetup.ts";
-import type { ChatResponse, ChatSummary, ErrorBody } from "../../protocol/api.ts";
+import type { ChatResponse, ErrorBody, ThreadSummary } from "../../protocol/api.ts";
 import { setupNeedOf } from "../../protocol/setupNeed.ts";
 import type { AgentEndpoint } from "../apiServer.ts";
 import type { ContextSourceRegistry } from "../assistantContext.ts";
@@ -96,7 +96,7 @@ export function checkAgentRequest(c: Context, action: string) {
   if (url.search) return c.text("Unexpected query parameters.", 400);
 }
 
-export function acpHost({ claudeCode, codex }: RouteContext, agent: NonNullable<ChatSummary["agent"]>) {
+export function acpHost({ claudeCode, codex }: RouteContext, agent: NonNullable<ThreadSummary["agent"]>) {
   const claudeAgent = claudeCode?.subscription ? "claude-subscription" : "claude-code";
   return agent === "codex" ? codex : agent === claudeAgent ? claudeCode : undefined;
 }

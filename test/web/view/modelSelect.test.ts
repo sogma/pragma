@@ -176,7 +176,7 @@ describe("wireModelPickers", () => {
   });
 
   // `defaultModel` is the text default the server holds when the pickers
-  // load, and `chatModel` and `chatEffort` the space's own chat's.
+  // load, and `chatModel` and `chatEffort` the space's own thread's.
   function wire(
     chatModel: string,
     defaultModel: string,
@@ -237,7 +237,7 @@ describe("wireModelPickers", () => {
       opened,
       chatPick,
       openConnections,
-      // Picks `label` in chat's model menu, as a click on the chip opens it.
+      // Picks `label` in thread's model menu, as a click on the chip opens it.
       pickChat(label: string) {
         chip.click();
         pickRow(opened.at(-1)?.items, label);
@@ -304,7 +304,7 @@ describe("wireModelPickers", () => {
     expect(document.activeElement?.id).toBe("chat-input");
   });
 
-  it("offers connected account models for a chat without any configured direct providers", async () => {
+  it("offers connected account models for a thread without any configured direct providers", async () => {
     vi.mocked(fetchModels).mockResolvedValue({ models: [], providers: [], defaultModel: null, defaultEffort: null });
     const { chatPick, modelLists, chip, name, defaultButton, opened, openConnections } = wire("", "");
     const choose = vi.fn();
@@ -792,7 +792,7 @@ describe("wireModelPickers", () => {
     expect(chatPick.request().effort).toBeUndefined();
   });
 
-  it("pins an effort slider under chat's menu for a model that takes levels, and none without one", async () => {
+  it("pins an effort slider under thread's menu for a model that takes levels, and none without one", async () => {
     const { chip, defaultButton, effort, modelLists, opened, pickChat } = wire("gemini/gemini-pro-latest", "");
     await modelLists.refresh();
     chip.click();
@@ -812,7 +812,7 @@ describe("wireModelPickers", () => {
     expect(opened.at(-1)?.slider).toBeUndefined();
   });
 
-  // The effort is the install's, kept with the text default: a chat that
+  // The effort is the install's, kept with the text default: a thread that
   // follows the default model and picks none runs at it, which the host fills in.
   it("pins an effort slider under the text default's menu, and names its level wherever the default is followed", async () => {
     const { chip, defaultButton, defaultsError, effort, modelLists, opened, chatPick, pickChat } = wire(
@@ -833,7 +833,8 @@ describe("wireModelPickers", () => {
     expect(effort(chip)?.textContent).toBe("· Extra high");
     expect(chatPick.request().effort).toBeUndefined();
 
-    // The chat's own pick wins; on a model of its own, the chat runs it at its own.
+    // The thread's own pick wins; on a model of its own, the thread runs it at
+    // its own.
     chip.click();
     opened.at(-1)?.slider?.change("low");
     expect(effort(chip)?.textContent).toBe("· Low");

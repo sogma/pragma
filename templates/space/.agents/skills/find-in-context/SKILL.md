@@ -10,7 +10,7 @@ The user has a thought and wants to know where it belongs. Find the notes it is 
 ## Steps
 
 1. Read the thought and name, to yourself, what it is about: its subject, the claim it makes, and the words someone would have used for it in an older note.
-2. Search the folder you were pointed at, or this chat's folder when none was named, its subfolders included. Search by those words and by their synonyms, then read the notes that come up. A title or a tag alone is not enough to judge by.
+2. Search the folder you were pointed at, or this thread's folder when none was named, its subfolders included. Search by those words and by their synonyms, then read the notes that come up. A title or a tag alone is not enough to judge by.
 3. Follow the links of the closest notes one step, since a note on the same idea often links to it.
 4. Leave out a note marked private, and never quote one.
 

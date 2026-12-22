@@ -80,7 +80,7 @@ function cut(text: string): string {
 }
 
 /** What read_skill answers: the file, cut at `limit`, or why it can't be
- * read. `read` says whether the skill was read, for the chat to show, and
+ * read. `read` says whether the skill was read, for the thread to show, and
  * `whole` is the file as read when none of it was cut, for an edit to it. */
 export async function readSkillForAssistant(
   spaceRoot: string,

@@ -6,15 +6,15 @@ import { loadGlobalConfig } from "../../src/config/loadConfig.ts";
 import type { ImageCallOptions, ImageCheck, ProviderImageJobs } from "../../src/protocol/imageGeneration.ts";
 import { SetupError } from "../../src/protocol/setupNeed.ts";
 import { ChatImageError, makeChatImage } from "../../src/server/chatImages.ts";
-import { keepChatImage, openChat, runChatTurn } from "../../src/server/chats.ts";
 import { createJobRunner } from "../../src/server/jobRunner.ts";
 import type { JobRecord } from "../../src/server/jobs.ts";
 import type { ResolvedImageModel } from "../../src/server/mediaModels.ts";
+import { keepChatImage, openThread, runChatTurn } from "../../src/server/threads.ts";
 import { isolateConfig, tempSpace } from "../support/isolation.ts";
 import { memoryJobStore } from "../support/memoryJobStore.ts";
 
 // A chat card's Generate: one image on the model it names, kept with the
-// chat. Mock models stand in for the configured providers, and a runner over
+// thread. Mock models stand in for the configured providers, and a runner over
 // a store the test holds for the jobs one makes its images as.
 
 const A = "a".repeat(32);
@@ -27,7 +27,7 @@ beforeEach(async () => {
   isolateConfig();
   space = tempSpace("pragma-chat-images-");
   calls = [];
-  await runChatTurn(space, { chat: A, scope: "", message: "a fox?" }, async () => ({ reply: "Here's a card." }), {
+  await runChatTurn(space, { thread: A, scope: "", message: "a fox?" }, async () => ({ reply: "Here's a card." }), {
     title: async () => undefined,
   });
 });
@@ -62,7 +62,7 @@ async function refusal(promise: Promise<unknown>): Promise<unknown> {
 }
 
 // A provider whose images are jobs, done once `ready` says so, with a runner
-// that keeps them with the chat as the host's does.
+// that keeps them with the thread as the host's does.
 function jobProvider(check: () => Promise<ImageCheck>) {
   const records = new Map<string, JobRecord>();
   const store = memoryJobStore(records);
@@ -84,12 +84,12 @@ function jobProvider(check: () => Promise<ImageCheck>) {
     sleep: () => new Promise((wake) => setTimeout(wake, 1)),
     now: Date.now,
     spaceRoot: (spaceId) => loadGlobalConfig().spaces?.[spaceId]?.path,
-    keepChatImage: async ({ spaceId, model, chat }, image) =>
+    keepChatImage: async ({ spaceId, model, thread }, image) =>
       (
         await keepChatImage(
           spaceId,
-          chat.id,
-          { card: chat.card, model, prompt: chat.prompt, references: chat.references },
+          thread.id,
+          { card: thread.card, model, prompt: thread.prompt, references: thread.references },
           image,
         )
       )?.name,
@@ -103,12 +103,12 @@ const made = async (): Promise<ImageCheck> => ({
 });
 
 async function cardImages(): Promise<unknown> {
-  const entries = (await openChat(space, A))?.entries ?? [];
+  const entries = (await openThread(space, A))?.entries ?? [];
   return entries.flatMap((entry) => (entry.kind === "card" ? (entry.images ?? []) : []));
 }
 
 describe("makeChatImage", () => {
-  it("makes one image on the model the card names, at its ratio, and keeps it with the chat", async () => {
+  it("makes one image on the model the card names, at its ratio, and keeps it with the thread", async () => {
     const refs: (string | undefined)[] = [];
     const result = await makeChatImage(space, request, undefined, {
       resolve: (ref) => {
@@ -127,7 +127,7 @@ describe("makeChatImage", () => {
     expect(readdirSync(space)).toEqual([]);
   });
 
-  it("follows a job model's image to the chat, and drops the job once it has the image", async () => {
+  it("follows a job model's image to the thread, and drops the job once it has the image", async () => {
     const { records, starts, seams } = jobProvider(made);
     const result = await makeChatImage(space, request, undefined, seams);
     expect(result).toEqual({
@@ -158,7 +158,7 @@ describe("makeChatImage", () => {
     expect(await cardImages()).toEqual([]);
   });
 
-  it("keeps a job's image with the chat after the request stops waiting", async () => {
+  it("keeps a job's image with the thread after the request stops waiting", async () => {
     let ready = false;
     const { records, seams } = jobProvider(async () => (ready ? made() : { status: "running" }));
     const stop = new AbortController();
@@ -173,11 +173,11 @@ describe("makeChatImage", () => {
     await expect.poll(cardImages).toEqual([{ name: "a red fox 1.png", model: "test/m", prompt: request.prompt }]);
   });
 
-  it("asks for no image for a chat that's gone", async () => {
+  it("asks for no image for a thread that's gone", async () => {
     const other = { ...request, id: "b".repeat(32) };
     expect(await refusal(makeChatImage(space, other, undefined, { resolve: () => direct() }))).toEqual([
       404,
-      "No such chat",
+      "No such thread",
     ]);
     expect(calls).toEqual([]);
   });
@@ -199,7 +199,7 @@ describe("makeChatImage", () => {
 
   const resolveAs = (modelId: string) => (): ResolvedImageModel => ({ ...direct(), modelId });
 
-  // A space's image, and one made in the chat first.
+  // A space's image, and one made in the thread first.
   async function twoReferences() {
     mkdirSync(path.join(space, "art"));
     writeFileSync(path.join(space, "art", "fox.png"), PNG);
@@ -211,7 +211,7 @@ describe("makeChatImage", () => {
     ];
   }
 
-  it("sends a card's references, a space's image and the chat's own, naming them in the model's words", async () => {
+  it("sends a card's references, a space's image and the thread's own, naming them in the model's words", async () => {
     const references = await twoReferences();
     const prompt = "The fox of @image_1 under the sky of @image_3";
     // OpenAI's prompting guide names each input "image 1" and on.

@@ -1,10 +1,10 @@
 // What a user adds to an assistant turn besides its words: an entry dragged
 // from the space, a file dropped from the desktop or pasted, or one of the
-// chat's own images. Each shows as a chip above the prompt until the turn is
+// thread's own images. Each shows as a chip above the prompt until the turn is
 // sent, and under the message once it is. A picture's chip opens it over the
-// open tab, as a chat's made images open.
+// open tab, as a thread's made images open.
 //
-// A file from outside the space is kept with the chat, never in the space,
+// A file from outside the space is kept with the thread, never in the space,
 // and goes up only as the turn is sent, so a chip taken off costs nothing.
 //
 // The prompt names a picture by `@image_1` on, its chip showing that mention
@@ -65,13 +65,13 @@ import type { SuggestionAnchor } from "../lib/suggestionList.ts";
 import type { LocalPicture, RegionsAt } from "./stagePreview.ts";
 
 // A chip's thing before the turn goes: an entry, a file still on this
-// computer with its picture's address while it shows, or a file the chat
+// computer with its picture's address while it shows, or a file the thread
 // keeps; a picture's regions with it. Each, and each region, by an id that
 // outlives a change, its mention following it.
 type Held = (
   | { kind: "entry"; path: string; folder: boolean }
   | { kind: "desktop"; file: File; url?: string }
-  | { kind: "kept"; chat: string; name: string }
+  | { kind: "kept"; thread: string; name: string }
 ) & { id: number; regions: { id: number; region: PictureRegion }[] };
 
 /** What a chip opens: its picture, over the editor, with the regions it
@@ -79,7 +79,7 @@ type Held = (
  * right-click. And what a refusal opens: the Properties of a library the
  * assistant can't see. */
 export interface AttachmentOpen {
-  /** One the chat keeps. */
+  /** One the thread keeps. */
   chatImage(image: ChatImageRef, regions?: RegionEditing): void;
   /** An entry of the space. */
   entry(path: string, regions?: RegionEditing): void;
@@ -105,12 +105,12 @@ export interface ComposerAttachments {
   empty(): boolean;
   canSend(text: string): boolean;
   agentImages(
-    turn: Required<Pick<ChatRequestBody, "chat" | "scope" | "agent">>,
+    turn: Required<Pick<ChatRequestBody, "thread" | "scope" | "agent">>,
     signal: AbortSignal,
   ): Promise<AgentChatImage[]>;
-  /** Keeps each file from outside the space with the chat and answers what
+  /** Keeps each file from outside the space with the thread and answers what
    * the turn carries. A failed upload throws, the chips left as they were. */
-  sendWith(chat: string): Promise<ChatAttachment[]>;
+  sendWith(thread: string): Promise<ChatAttachment[]>;
   /** Takes every chip off, as a sent turn does. */
   clear(): void;
   /** Says why something didn't go, under the chips. */
@@ -219,9 +219,9 @@ function entryChip(
   return box;
 }
 
-// A file the chat keeps: an image's picture, or a text file's icon and name.
+// A file the thread keeps: an image's picture, or a text file's icon and name.
 // Either is copied into a folder by a drop on a tree. An image's chip carries
-// its name for the chat's list of images it shows.
+// its name for the thread's list of images it shows.
 function keptChip(ref: ChatImageRef, mention: string | undefined, open: (image: ChatImageRef) => void): HTMLElement {
   if (mention === undefined) {
     const box = chip("chat-attached-file", fileIcon(ref.name), el("span", "chat-attached-name", ref.name));
@@ -231,7 +231,7 @@ function keptChip(ref: ChatImageRef, mention: string | undefined, open: (image: 
     });
     return box;
   }
-  const { box, picture } = pictureChip(chatImageUrl(ref.chat, ref.name), mention, ref.name);
+  const { box, picture } = pictureChip(chatImageUrl(ref.thread, ref.name), mention, ref.name);
   picture.addEventListener("dragstart", (event) => {
     if (event.dataTransfer) writeChatImageDrag(event.dataTransfer, ref, picture.src);
   });
@@ -241,7 +241,7 @@ function keptChip(ref: ChatImageRef, mention: string | undefined, open: (image: 
 
 /** What a sent message carried, as the row under its words. */
 export function attachedRow(
-  chat: string,
+  thread: string,
   attached: readonly ChatAttachment[],
   open: Pick<AttachmentOpen, "chatImage" | "entry" | "menu">,
 ): HTMLElement {
@@ -251,7 +251,7 @@ export function attachedRow(
     const image = mentions[at]?.image;
     const box =
       "file" in each
-        ? keptChip({ chat, name: each.file }, image, (picture) => open.chatImage(picture))
+        ? keptChip({ thread, name: each.file }, image, (picture) => open.chatImage(picture))
         : entryChip(each.path, each.folder === true, image, open);
     row.append(regionCount(box, each.regions?.length ?? 0));
   }
@@ -344,7 +344,7 @@ export function wireComposerAttachments(
     thing.kind === "entry"
       ? entryPictureUrl(thing.path)
       : thing.kind === "kept"
-        ? chatImageUrl(thing.chat, thing.name)
+        ? chatImageUrl(thing.thread, thing.name)
         : (thing.url ?? "");
 
   attachMentionSuggestions(
@@ -375,7 +375,7 @@ export function wireComposerAttachments(
   }
 
   function refusal(thing: Held): string | undefined {
-    if (thing.kind === "kept" && thing.chat !== showing())
+    if (thing.kind === "kept" && thing.thread !== showing())
       return "An image from another thread goes in once it's saved to a folder.";
     const { agent, sandbox } = policy();
     if (agent) {
@@ -428,7 +428,7 @@ export function wireComposerAttachments(
     }
     const { box } = pictureChip(pictureUrl(thing), mention, nameOf(thing));
     if (thing.kind === "kept") {
-      const ref = { chat: thing.chat, name: thing.name };
+      const ref = { thread: thing.thread, name: thing.name };
       return opening(box, () => open.chatImage(ref, editingOf(thing)));
     }
     return opening(box, () => {
@@ -480,7 +480,7 @@ export function wireComposerAttachments(
     draw();
   }
 
-  // A drop the composer takes: an entry, a chat's image, or files from the
+  // A drop the composer takes: an entry, a thread's image, or files from the
   // desktop. Anything else, plain text dragged in, falls through to the
   // prompt.
   const takes = (event: DragEvent) => carriesEntries(event) || carriesChatImage(event) || carriesDesktopFiles(event);
@@ -507,7 +507,7 @@ export function wireComposerAttachments(
     if (files.length > 0) return addFiles(files);
     const ours = droppedChatImage(event);
     if (ours) {
-      add({ kind: "kept", id: nextId++, chat: ours.chat, name: ours.name, regions: [] });
+      add({ kind: "kept", id: nextId++, thread: ours.thread, name: ours.name, regions: [] });
       return draw();
     }
     if ((event.dataTransfer?.types ?? []).includes(SELECTION_DRAG_TYPE)) {
@@ -586,9 +586,9 @@ export function wireComposerAttachments(
       }
       return images;
     },
-    // A file that went up turns into one the chat keeps, so sending again
+    // A file that went up turns into one the thread keeps, so sending again
     // after a later one fails doesn't keep it twice.
-    async sendWith(chat) {
+    async sendWith(thread) {
       const attached: ChatAttachment[] = [];
       try {
         for (const [at, thing] of held.entries()) {
@@ -598,10 +598,10 @@ export function wireComposerAttachments(
             attached.push({ path: thing.path, ...(thing.folder && { folder: true as const }), ...selected });
           else if (thing.kind === "kept") attached.push({ file: thing.name, ...selected });
           else {
-            const name = await postChatFile(chat, thing.file);
+            const name = await postChatFile(thread, thing.file);
             if (held[at] !== thing) throw new Error("Attachments changed during upload.");
             if (thing.url) URL.revokeObjectURL(thing.url);
-            held[at] = { kind: "kept", id: thing.id, chat, name, regions: thing.regions };
+            held[at] = { kind: "kept", id: thing.id, thread, name, regions: thing.regions };
             attached.push({ file: name, ...selected });
           }
         }

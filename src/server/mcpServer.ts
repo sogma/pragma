@@ -151,9 +151,9 @@ function createSpaceMcpServer(
   // The generation log, read as the agent API reads the space: no assistant
   // calls, and no prompt that used a file this surface won't show.
   {
-    const { name, title, description, input } = generationsTool(spaceRoot, agentReader(spaceRoot), { chats: false });
+    const { name, title, description, input } = generationsTool(spaceRoot, agentReader(spaceRoot), { threads: false });
     server.registerTool(name, { title, description, inputSchema: input }, async (args) =>
-      text(await generationsTool(spaceRoot, agentReader(spaceRoot), { chats: false }).run(args)),
+      text(await generationsTool(spaceRoot, agentReader(spaceRoot), { threads: false }).run(args)),
     );
   }
 

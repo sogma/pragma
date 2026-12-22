@@ -107,13 +107,13 @@ async function shownCall(call: LoggedCall, reader: SpaceReader, tainted: boolean
   return tainted || hidden ? withoutText(shown) : shown;
 }
 
-/** The space's runs and calls a reader may see, newest first. `chats` lets
+/** The space's runs and calls a reader may see, newest first. `threads` lets
  * the assistant's own calls be asked for. */
 export async function readGenerations(
   spaceId: string,
   reader: SpaceReader,
   query: GenerationsQuery,
-  chats: boolean,
+  threads: boolean,
 ): Promise<LoggedEntry[]> {
   const lines = await generationStore().read(spaceId, Date.now() - GENERATION_KEEP_MS);
   const moves = lines.flatMap((line, index) => (line.kind === "moved" ? [[index, line] as const] : []));
@@ -164,14 +164,14 @@ export async function readGenerations(
   const failed = (call: LoggedCall) => call.outcome === "failed" || call.outcome === "cancelled";
   const entries: LoggedEntry[] = [];
   if (query.assistant) {
-    if (!chats) return [];
+    if (!threads) return [];
     for (const call of loose) {
-      if (call.chat === undefined || !(await reader.sees(call.scope ?? "", true))) continue;
+      if (call.thread === undefined || !(await reader.sees(call.scope ?? "", true))) continue;
       if (query.failed && !failed(call)) continue;
       entries.push({ type: "call", ...(await shownCall(call, reader, false)) });
     }
   } else {
-    const flowCalls = loose.filter((call) => call.flow !== undefined && call.chat === undefined);
+    const flowCalls = loose.filter((call) => call.flow !== undefined && call.thread === undefined);
     const all: LoggedRun[] = [
       ...runs.values(),
       ...flowCalls.map((call) => ({
@@ -266,8 +266,8 @@ function startWords(run: LoggedRun): string {
 }
 
 function callLines(call: LoggedCall, indent: string): string[] {
-  const head = call.chat
-    ? `${call.media === "turn" ? "Assistant turn" : "Assistant image"} at ${when(call.at)}, chat ${call.chat}${call.scope ? ` in \`${call.scope}\`` : ""}`
+  const head = call.thread
+    ? `${call.media === "turn" ? "Assistant turn" : "Assistant image"} at ${when(call.at)}, thread ${call.thread}${call.scope ? ` in \`${call.scope}\`` : ""}`
     : `${call.node ?? "A node"}, ${NODE_NAMES[call.media]}`;
   const facts = [
     call.model ? `on ${call.model}${call.effort ? ` at ${call.effort} effort` : ""}` : "",
@@ -337,11 +337,11 @@ export function describeGenerations(entries: readonly LoggedEntry[], query: Gene
   return answer;
 }
 
-/** The log's tool, for the assistant (`chats`, its own calls too) and agents. */
+/** The log's tool, for the assistant (`threads`, its own calls too) and agents. */
 export function generationsTool(
   spaceRoot: string,
   reader: SpaceReader,
-  { chats, answer }: { chats: boolean; answer?: number },
+  { threads, answer }: { threads: boolean; answer?: number },
 ): SpaceTool {
   return {
     name: "read_generations",
@@ -351,12 +351,14 @@ export function generationsTool(
       "how each run started and ended, each generation's prompt, values, settings, files sent, reply or files " +
       "made, warnings, errors, cost and time, and the files the run read. Use it to find why a Flow gave what it " +
       "gave before changing it. Pass a Flow's path for its runs alone, and a node id for that node's calls." +
-      (chats ? " Pass assistant as true for the assistant's own calls instead: its turns and the images it made." : ""),
+      (threads
+        ? " Pass assistant as true for the assistant's own calls instead: its turns and the images it made."
+        : ""),
     input: {
       flow: z.string().optional().describe("A Flow's path, as the list gives it; leave it out for every Flow"),
       node: z.string().optional().describe("A node's id in that Flow, for its calls alone"),
       failed: z.boolean().optional().describe("True for only runs and calls that failed"),
-      ...(chats ? { assistant: z.boolean().optional().describe("True for the assistant's own calls") } : {}),
+      ...(threads ? { assistant: z.boolean().optional().describe("True for the assistant's own calls") } : {}),
       limit: z
         .number()
         .int()
@@ -373,10 +375,10 @@ export function generationsTool(
         ...(typeof input.flow === "string" && input.flow.trim() ? { flow: input.flow } : {}),
         ...(typeof input.node === "string" && input.node.trim() ? { node: input.node.trim() } : {}),
         ...(input.failed === true ? { failed: true } : {}),
-        ...(chats && input.assistant === true ? { assistant: true } : {}),
+        ...(threads && input.assistant === true ? { assistant: true } : {}),
         ...(typeof input.limit === "number" ? { limit: input.limit } : {}),
       };
-      return describeGenerations(await readGenerations(spaceId, reader, query, chats), query, answer);
+      return describeGenerations(await readGenerations(spaceId, reader, query, threads), query, answer);
     },
   };
 }

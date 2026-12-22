@@ -1,6 +1,6 @@
-// A chat's image card: the assistant's prompt for the user to change, the
+// A thread's image card: the assistant's prompt for the user to change, the
 // images it is made from, the image model, the aspect ratio and Generate,
-// each image made a tile under them. A reopened chat's card keeps its tiles
+// each image made a tile under them. A reopened thread's card keeps its tiles
 // but not Generate.
 //
 // A tile is copied into a folder by a drop on a tree; a drop outside the
@@ -37,8 +37,8 @@ import { createPathLabel } from "../lib/pathLabel.ts";
 import { wireChoicePicker } from "../lib/picker.ts";
 import { startJuggle } from "../lib/typingJuggle.ts";
 import { onChatImageCopied } from "./chatImageCopies.ts";
-import type { ChatReviews } from "./chatReviews.ts";
 import type { ContextMenuService } from "./menus.ts";
+import type { ThreadReviews } from "./threadReviews.ts";
 
 /** A card's image model picker, which the composer's pickers make, so every
  * card names the one pick. */
@@ -58,7 +58,7 @@ export interface ImageModelPick {
 }
 
 export interface ChatImageCardsDeps {
-  reviews?: ChatReviews;
+  reviews?: ThreadReviews;
   imageModel(): ImageModelPick;
   /** Writes a made image's model, by its ref, into `el`. */
   nameModel(el: HTMLElement, ref: string): void;
@@ -72,9 +72,9 @@ export interface ChatImageCardsDeps {
   openFiles(paths: readonly string[], index: number): void;
 }
 
-/** Where a card stands: its chat, and the scope it was asked in. */
+/** Where a card stands: its thread, and the scope it was asked in. */
 export interface ImageCardPlace {
-  chat: string;
+  thread: string;
   scope: string;
 }
 
@@ -87,7 +87,7 @@ export interface ProposedImageCard extends ImageCardPlace {
 
 export interface ChatImageCards {
   proposed(place: ProposedImageCard, image: ProposedImage): HTMLElement;
-  /** A reopened chat's card: its words, and the images made from it. */
+  /** A reopened thread's card: its words, and the images made from it. */
   kept(place: ImageCardPlace, text: ChatSentence, images: readonly ChatImage[]): HTMLElement;
 }
 
@@ -109,7 +109,7 @@ function part(className: string, text = ""): HTMLDivElement {
   return node;
 }
 
-/** An image of the chat by its name: it is in no folder a path could show. */
+/** An image of the thread by its name: it is in no folder a path could show. */
 export function chatImageName(name: string): HTMLElement {
   const el = document.createElement("span");
   el.className = "chat-looked-at-name";
@@ -130,7 +130,7 @@ const mention = (pin: number) => `@image_${pin}`;
 // A fresh image flashes white and develops to its colors. It holds at the
 // white until its pixels are there, so the start never plays over an empty
 // box nor shows the finished picture for a frame. A tile drawn again, a
-// reopened chat's, comes in as it is.
+// reopened thread's, comes in as it is.
 function develop(tile: HTMLElement): void {
   const picture = tile.querySelector<HTMLImageElement>(".chat-image-picture");
   if (!picture) return;
@@ -155,10 +155,10 @@ function overLimit(model: ReturnType<ImageModelPick["takes"]>, pins: readonly nu
 
 export function createChatImageCards(deps: ChatImageCardsDeps): ChatImageCards {
   // Each tile's copies by its image, so a copy saved from any tree is listed
-  // there; a tile gone with its chat is let go.
+  // there; a tile gone with its thread is let go.
   const copyLists = new Map<string, Set<WeakRef<HTMLElement>>>();
   const savedPaths = new WeakMap<HTMLElement, string[]>();
-  const keyOf = (image: ChatImageRef) => `${image.chat}/${image.name}`;
+  const keyOf = (image: ChatImageRef) => `${image.thread}/${image.name}`;
   onChatImageCopied((image, path, pending) => {
     const lists = copyLists.get(keyOf(image));
     for (const held of lists ?? []) {
@@ -174,7 +174,7 @@ export function createChatImageCards(deps: ChatImageCardsDeps): ChatImageCards {
         if (reviews) {
           let seen = false;
           const stop = reviews.subscribe(() => {
-            if (reviews.owner(path) === image.chat) seen = true;
+            if (reviews.owner(path) === image.thread) seen = true;
             else if (seen) {
               row.remove();
               stop();
@@ -192,13 +192,13 @@ export function createChatImageCards(deps: ChatImageCardsDeps): ChatImageCards {
   });
 
   function tile(place: ImageCardPlace, image: ChatImage, warnings: readonly string[] = []): HTMLElement {
-    const ref: ChatImageRef = { chat: place.chat, name: image.name };
+    const ref: ChatImageRef = { thread: place.thread, name: image.name };
     const figure = document.createElement("figure");
     figure.className = "chat-image";
     figure.dataset.image = image.name;
     const picture = document.createElement("img");
     picture.className = "chat-image-picture";
-    picture.src = chatImageUrl(place.chat, image.name);
+    picture.src = chatImageUrl(place.thread, image.name);
     picture.alt = image.prompt;
     picture.draggable = true;
     picture.addEventListener("dragstart", (event) => {
@@ -249,7 +249,7 @@ export function createChatImageCards(deps: ChatImageCardsDeps): ChatImageCards {
       if (asked) return;
       asked = true;
       const shown = bars;
-      chatImageSize(ref.chat, ref.name).then(
+      chatImageSize(ref.thread, ref.name).then(
         (size) => {
           if (size === undefined) return;
           facts.size = size;
@@ -300,11 +300,11 @@ export function createChatImageCards(deps: ChatImageCardsDeps): ChatImageCards {
       box.dataset.tooltip = named;
       const picture = document.createElement("img");
       picture.className = "chat-image-ref-picture";
-      picture.src = "image" in reference ? chatImageUrl(place.chat, reference.image) : rawFileUrl(reference.path);
+      picture.src = "image" in reference ? chatImageUrl(place.thread, reference.image) : rawFileUrl(reference.path);
       picture.alt = named;
       picture.draggable = false;
       picture.addEventListener("click", () => {
-        if ("image" in reference) return deps.open({ chat: place.chat, name: reference.image });
+        if ("image" in reference) return deps.open({ thread: place.thread, name: reference.image });
         const paths = held
           .map((each) => each.reference)
           .sort((a, b) => a.pin - b.pin)
@@ -472,9 +472,9 @@ export function createChatImageCards(deps: ChatImageCardsDeps): ChatImageCards {
       actions.remove();
     });
 
-    // An image dragged from a tree, or one of this chat's, joins the
-    // references. A chat's image can't be told apart during the drag, so one
-    // from another chat is turned down at the drop.
+    // An image dragged from a tree, or one of this thread's, joins the
+    // references. A thread's image can't be told apart during the drag, so one
+    // from another thread is turned down at the drop.
     const takesDrag = (event: DragEvent): boolean => {
       if (closed) return false;
       if (carriesChatImage(event)) return true;
@@ -514,7 +514,7 @@ export function createChatImageCards(deps: ChatImageCardsDeps): ChatImageCards {
       const ours = droppedChatImage(event);
       const dragged = ours ? undefined : readDraggedPath(event);
       const path = dragged && formatRootedPath(dragged);
-      if (ours && ours.chat !== place.chat)
+      if (ours && ours.thread !== place.thread)
         return fail("An image from another thread goes in once it's saved to a folder.");
       const reference = ours ? { image: ours.name } : path && rasterImageMediaTypeForPath(path) ? { path } : undefined;
       const slot = slotUnder(event);
@@ -536,7 +536,7 @@ export function createChatImageCards(deps: ChatImageCardsDeps): ChatImageCards {
         let result: ChatImageResponse;
         try {
           result = await postChatImage({
-            id: place.chat,
+            id: place.thread,
             card: place.card,
             prompt: prompt.value.trim(),
             ...(model.ref() && { model: model.ref() }),

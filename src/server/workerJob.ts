@@ -6,12 +6,12 @@ import { parentPort, type ResourceLimits, Worker } from "node:worker_threads";
 // The key a job's answer travels under. A thread's port carries other
 // messages too: run under `node --watch`, as `pragma dev` is, each module the
 // thread loads is reported on it, and the first message is one of those.
-const ANSWER = "threadJobAnswer";
+const ANSWER = "workerJobAnswer";
 
 /** Runs the worker module at `url` on `job`, resolving with the one answer
  * it sends. `name` says what stopped in the error of a thread that exits
  * without answering. */
-export function runThreadJob<Reply>(
+export function runWorkerJob<Reply>(
   url: URL,
   job: unknown,
   { signal, name, resourceLimits }: { signal: AbortSignal; name: string; resourceLimits?: ResourceLimits },
@@ -36,6 +36,6 @@ export function runThreadJob<Reply>(
 }
 
 /** Sends the answer of the job this thread runs. */
-export function answerThreadJob(reply: unknown): void {
+export function answerWorkerJob(reply: unknown): void {
   parentPort?.postMessage({ [ANSWER]: reply });
 }

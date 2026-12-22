@@ -2,7 +2,7 @@
 // and is stopped.
 import { workerData } from "node:worker_threads";
 import { PdfPasswordError, type PdfTextJob, type PdfTextReply } from "./pdfText.ts";
-import { answerThreadJob } from "./threadJob.ts";
+import { answerWorkerJob } from "./workerJob.ts";
 
 // The PDF library warns as it loads that it can't draw pages, which reading
 // text never needs, on every PDF. Nothing else runs in this thread, so its warnings are
@@ -23,4 +23,4 @@ try {
       ? { error: error.message, password: true }
       : { error: error instanceof Error ? error.message : String(error) };
 }
-answerThreadJob(reply);
+answerWorkerJob(reply);

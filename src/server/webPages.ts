@@ -13,7 +13,7 @@ export interface WebPage {
   /** The page's title, or "" when it names none. */
   title: string;
   markdown: string;
-  /** Whether the Markdown was cut at the most a chat keeps of a text file. */
+  /** Whether the Markdown was cut at the most a thread keeps of a text file. */
   cut: boolean;
 }
 

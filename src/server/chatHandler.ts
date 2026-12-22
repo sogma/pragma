@@ -78,9 +78,7 @@ import {
 } from "./assistantSkills.ts";
 import { drawCanvasFor } from "./canvasPicture.ts";
 import { type CanvasPictureStore, createDiskCanvasPictureStore } from "./canvasPictureStore.ts";
-import { attachedPdf, attachedText, inTheMessage, REGION_BOXES, regionsInWords } from "./chatLog.ts";
 import { describeSelectedNode, describeSelection, sliceLines } from "./chatSelection.ts";
-import type { ChatImages } from "./chats.ts";
 import { checkProposal, type ProposedEntries } from "./checkProposal.ts";
 import { contentFiles } from "./contentFiles.ts";
 import { generationsTool } from "./generationsTool.ts";
@@ -119,6 +117,8 @@ import {
 } from "./spaceFiles.ts";
 import { createSpaceReader, toolSet } from "./spaceReader.ts";
 import { readStructure } from "./structure.ts";
+import { attachedPdf, attachedText, inTheMessage, REGION_BOXES, regionsInWords } from "./threadLog.ts";
+import type { ChatImages } from "./threads.ts";
 import { fileVersion, type ThumbnailFacts, type ThumbnailStore, thumbnailMediaType } from "./thumbnailStore.ts";
 import { buildTree, filterPrivateNodes, isPrivateFile, rootScopesOnDisk, scopesOnDisk, spaceListing } from "./tree.ts";
 import type { AssistantTurn } from "./workArea/assistantTurn.ts";
@@ -652,8 +652,8 @@ function describeLibraries(rows: readonly LibraryRow[], linkTo: LinkTo, changes:
       "tools that read the space, passing its address, `lib:<id>/`, or a path inside it." +
       (writable
         ? " propose_create_document and propose_edit_file take a library's paths where you may change it. A " +
-          "change in a library past this chat's own folder waits for the user, in Editing too, unless they've " +
-          "let this chat change that folder: propose it all the same, and say in your reply that it waits."
+          "change in a library past this thread's own folder waits for the user, in Editing too, unless they've " +
+          "let this thread change that folder: propose it all the same, and say in your reply that it waits."
         : ""),
     "",
     ...lines,
@@ -666,8 +666,8 @@ interface ScopeRules {
   content: string;
 }
 
-// The rules each scope around a chat's gives, outermost first, past the
-// space root's own, which every chat reads: a library chat's start at its
+// The rules each scope around a thread's gives, outermost first, past the
+// space root's own, which every thread reads: a library thread's start at its
 // library's top.
 async function scopeRules(spaceRoot: string, scope: string): Promise<ScopeRules[]> {
   let folders: string[];
@@ -698,13 +698,13 @@ async function rulesAround(spaceRoot: string, folders: readonly string[]): Promi
 }
 
 /** Assembles the assistant's orientation: what's open in the editor, the
- * operating rules of the space and of each scope around the chat's folders
+ * operating rules of the space and of each scope around the thread's folders
  * (their AGENTS.md), the nearest project README and the space's libraries.
  * This lets the assistant answer "what project is this" without first guessing
  * it should go looking.
  *
  * A library's file has no project around it. Each module's context source
- * adds its own section after the README. A pane outside the chat's folders
+ * adds its own section after the README. A pane outside the thread's folders
  * takes a change as Suggesting's are taken. */
 async function buildSpaceContext(
   spaceRoot: string,
@@ -932,9 +932,9 @@ export interface ExternalTools {
 }
 
 /** How one turn runs: the model's effort, what the assistant may change
- * (absent is "suggesting"), the folder whose chat it is (absent is the
+ * (absent is "suggesting"), the folder whose thread it is (absent is the
  * space's) and the folders the user let it change besides, what the other
- * editor group shows, the file the focused pane points at, the chat's images
+ * editor group shows, the file the focused pane points at, the thread's images
  * and added pictures, what this turn adds and the text of each text file. */
 /** What a turn's model calls came to: its steps, the tokens they took in
  * and wrote, and why the last one stopped. */
@@ -958,7 +958,7 @@ export interface ChatTurn {
   addedPictures?: readonly string[];
   attached?: readonly ChatAttachment[];
   fileText?: (name: string) => string | undefined;
-  /** The chat's web pages; without them the assistant reads none. */
+  /** The thread's web pages; without them the assistant reads none. */
   pages?: ChatPages;
   /** Told what the turn's calls came to, once its model has answered. */
   counted?: (counts: TurnCounts) => void;
@@ -1138,11 +1138,11 @@ export async function runChatOn(
     const access = assistantAccessOf(libraries, address);
     return access === "space" || access === "read-write";
   };
-  // A chat changes what its scope's folder holds, a scope inside it
+  // A thread changes what its scope's folder holds, a scope inside it
   // included, and what the folders the user let it change hold. A
-  // library's Assistant setting caps every chat, an allowance there included.
-  const libraryChat = isLibraryPath(scope);
-  if (libraryChat && assistantAccessOf(libraries, scope) === "none") {
+  // library's Assistant setting caps every thread, an allowance there included.
+  const libraryThread = isLibraryPath(scope);
+  if (libraryThread && assistantAccessOf(libraries, scope) === "none") {
     throw new Error("The assistant can't see this library: its Assistant setting, in its Properties, is None.");
   }
   const allowed = allowances.filter(mayChange);
@@ -1170,11 +1170,11 @@ export async function runChatOn(
     return waitReasons(turn, mode === "editing" ? "editing" : "suggesting")[at];
   };
   const writesNow = (target: string): boolean => editing && waitsFor(target) === undefined;
-  // The rules of the scopes around the chat's folders, which the prompt
+  // The rules of the scopes around the thread's folders, which the prompt
   // carries, and so every folder whose rules the model has been told.
   const promptRules = await rulesAround(spaceRoot, [scope, ...allowed]);
   const toldRules = new Set(promptRules.map((rules) => addressKey(rules.folder)));
-  // Why the change staged for `target` waits. One outside the chat's
+  // Why the change staged for `target` waits. One outside the thread's
   // folders names the scope the user may allow, with the rules around it
   // the model hasn't been told yet.
   async function waitsWhy(target: string): Promise<string> {
@@ -1189,8 +1189,8 @@ export async function runChatOn(
     const unread = (await scopeRules(spaceRoot, outside)).filter((rules) => !toldRules.has(addressKey(rules.folder)));
     for (const rules of unread) toldRules.add(addressKey(rules.folder));
     return (
-      ` It's outside what this chat may change, in ${outside === "" ? "the space's own scope" : `the scope \`${outside}\``}, ` +
-      `so it waits for the user${editing ? ", in Editing too" : ""}: they may accept it, and may let this chat ` +
+      ` It's outside what this thread may change, in ${outside === "" ? "the space's own scope" : `the scope \`${outside}\``}, ` +
+      `so it waits for the user${editing ? ", in Editing too" : ""}: they may accept it, and may let this thread ` +
       `change ${outside === "" ? "the whole space" : `\`${outside}\``} from now on. Say so in your reply.` +
       unread
         .map(
@@ -1263,7 +1263,7 @@ export async function runChatOn(
   const openAddress = context.view === "none" ? undefined : addressOf(spaceRoot, context);
   // Whether the open document's own tools may change it: a library the
   // assistant may only read keeps them to reading.
-  // Any chat may propose a change to a skill, which waits all the same.
+  // Any thread may propose a change to a skill, which waits all the same.
   const openOutsideScope =
     changes && openAddress !== undefined && outsideOf(openAddress) !== undefined && !isSpaceSkillAddress(openAddress);
   const changesOpen = changes && openAddress !== undefined && mayChange(openAddress) && !openOutsideScope;
@@ -1506,23 +1506,25 @@ export async function runChatOn(
     });
   }
 
-  // An image made in this chat is the chat's, not the space's, so it is
-  // seen by the name the chat keeps it under rather than by a path.
+  // An image made in this thread is the thread's, not the space's, so it is
+  // seen by the name the thread keeps it under rather than by a path.
   const lookedAtChatImages: string[] = [];
   const chatImageNames = chatImages?.names ?? [];
   if (chatImages && chatImageNames.length > 0) {
     const kept = chatImages;
     imageTools.look_at_chat_image = tool({
       description:
-        "See an image generated in this chat, by the name it's kept under. Each call sends you the whole " +
+        "See an image generated in this thread, by the name it's kept under. Each call sends you the whole " +
         "image, so call it only when the answer depends on what the image depicts. You see it for this " +
         "turn alone: for a later question about what it depicts, look again.",
       inputSchema: z.object({
-        name: z.enum(chatImageNames as [string, ...string[]]).describe("The image's name, as the chat's notes give it"),
+        name: z
+          .enum(chatImageNames as [string, ...string[]])
+          .describe("The image's name, as the thread's notes give it"),
       }),
       execute: async ({ name }) => {
         const keptImage = await kept.read(name);
-        if (!keptImage) throw new Error(`This chat keeps no image named "${name}".`);
+        if (!keptImage) throw new Error(`This thread keeps no image named "${name}".`);
         const image = await pictureForModel(keptImage);
         if (!lookedAtChatImages.includes(name)) lookedAtChatImages.push(name);
         if (!imagesInToolResults) {
@@ -1614,10 +1616,10 @@ export async function runChatOn(
   const readOnlyLibrary = (address: string) =>
     `The library "${libraryRowOf(libraries, address)?.label}" lets you read it, not change it: ` +
     "describe the change for the user to make instead.";
-  const insideScope = scope === "" ? "" : "; one outside what this chat may change waits for the user";
+  const insideScope = scope === "" ? "" : "; one outside what this thread may change waits for the user";
   // Where a path leads, as the create route resolves it: what the scope
   // check measures, so no spelling of `..` or a separator passes for a path
-  // inside the chat's folder.
+  // inside the thread's folder.
   const resolvedAddress = (written: string) => {
     try {
       const resolved = resolveRootedPath(spaceRoot, written, "read");
@@ -1723,8 +1725,8 @@ export async function runChatOn(
         .describe(
           (scope === ""
             ? 'Space-relative directory the new entry goes in ("" for the space root)'
-            : `${libraryChat ? "`lib:<id>/…` or space-relative" : "Space-relative"} directory the new entry goes in${insideScope}`) +
-            (writesLibraries && !libraryChat ? ", or `lib:<id>/…` for one in a library you may change" : "") +
+            : `${libraryThread ? "`lib:<id>/…` or space-relative" : "Space-relative"} directory the new entry goes in${insideScope}`) +
+            (writesLibraries && !libraryThread ? ", or `lib:<id>/…` for one in a library you may change" : "") +
             (changesSkills ? ", or `.agents/skills/<skill>` for a skill's Markdown file" : ""),
         ),
       name: z.string().describe('File or directory name, e.g. "aria.md" or "characters"'),
@@ -1890,7 +1892,7 @@ export async function runChatOn(
   };
 
   // A skill's file changes only by a proposal the user accepts, from any
-  // chat, since a skill is the whole space's; only its Markdown files do, so
+  // thread, since a skill is the whole space's; only its Markdown files do, so
   // a script keeps what it is.
   const proposeSkillEdit = async (written: string, newContent: string): Promise<string> => {
     const done = editing ? "changed" : "proposed";
@@ -1988,8 +1990,8 @@ export async function runChatOn(
       path: z
         .string()
         .describe(
-          `${libraryChat ? "`lib:<id>/…` or space-relative" : "Space-relative"} path of the existing file to edit${insideScope}` +
-            (writesLibraries && !libraryChat ? ", or `lib:<id>/…` for one in a library you may change" : "") +
+          `${libraryThread ? "`lib:<id>/…` or space-relative" : "Space-relative"} path of the existing file to edit${insideScope}` +
+            (writesLibraries && !libraryThread ? ", or `lib:<id>/…` for one in a library you may change" : "") +
             (changesSkills ? ", or `.agents/skills/<skill>/<file>` for a skill's" : ""),
         ),
       newContent: z.string().describe("The complete new text of the file"),
@@ -2081,8 +2083,8 @@ export async function runChatOn(
   });
 
   // A reference the assistant names is one it could look at: an image on the
-  // user's screen, one this chat keeps, or one the user added to the
-  // chat on any turn, unless its library has since shut the assistant out.
+  // user's screen, one this thread keeps, or one the user added to the
+  // thread on any turn, unless its library has since shut the assistant out.
   // The user adds others on the card, where every reference shows before
   // anything is sent.
   const addedPaths = addedPictures.filter((each) => assistantAccessOf(libraries, each) !== "none");
@@ -2102,7 +2104,7 @@ export async function runChatOn(
   const referenceable = (reference: { path?: string; chatImage?: string }): { path: string } | { image: string } => {
     if (reference.chatImage !== undefined && reference.path === undefined) {
       if (!chatImageNames.includes(reference.chatImage)) {
-        throw new Error(`This chat keeps no image named "${reference.chatImage}".`);
+        throw new Error(`This thread keeps no image named "${reference.chatImage}".`);
       }
       return { image: reference.chatImage };
     }
@@ -2115,7 +2117,7 @@ export async function runChatOn(
     if (!shown) {
       const passable = [...new Set([...onScreenImages.map((view) => view.path), ...addedPaths])];
       throw new Error(
-        `\`${reference.path}\` isn't an image the user has on screen or added to this chat.` +
+        `\`${reference.path}\` isn't an image the user has on screen or added to this thread.` +
           (passable.length ? ` Pass one of these exactly as written: ${pathList(passable)}.` : "") +
           (gallery ? " Any image in the gallery the user is viewing counts as on screen." : ""),
       );
@@ -2130,15 +2132,15 @@ export async function runChatOn(
     description:
       "Offer to generate an image the user asks for. This makes nothing by itself: it shows the user " +
       "a card with your prompt, which they can change, where they pick the image model and the aspect " +
-      "ratio and decide whether to generate it. The image is kept with this chat, not in the space, until " +
+      "ratio and decide whether to generate it. The image is kept with this thread, not in the space, until " +
       "the user saves a copy. Call it at most once per turn, then say in your reply what the image is " +
       "meant to show. Never say an image was made until the user has generated it. To make it from " +
-      "images the user has on screen, added to this chat or generated in it, a new take on one or a " +
+      "images the user has on screen, added to this thread or generated in it, a new take on one or a " +
       "mix of several, pass them as `references`; the prompt names the first as @image_1, the second as " +
       "@image_2 and so on, whatever the user's message called them. The user can remove references " +
       "on the card and add others." +
       (addedPaths.length
-        ? ` The pictures the user added to this chat, to pass by \`path\` exactly as written: ${pathList(addedPaths)}.`
+        ? ` The pictures the user added to this thread, to pass by \`path\` exactly as written: ${pathList(addedPaths)}.`
         : ""),
     inputSchema: z.object({
       prompt: z.string().describe("What the image shows, written as a prompt for an image model"),
@@ -2152,11 +2154,11 @@ export async function runChatOn(
             path: z
               .string()
               .optional()
-              .describe("An image the user has on screen or added to this chat, by its path as named above"),
+              .describe("An image the user has on screen or added to this thread, by its path as named above"),
             chatImage: z
               .string()
               .optional()
-              .describe("An image this chat keeps, generated in it or added from the computer, by its name"),
+              .describe("An image this thread keeps, generated in it or added from the computer, by its name"),
           }),
         )
         .max(IMAGE_REFERENCES_MAX)
@@ -2183,7 +2185,7 @@ export async function runChatOn(
   // never has to choose to: a document whole, as read_space_file reads it,
   // which an edit to it is then based on; a folder as its list; an image
   // with the message, as one the assistant looked at; a PDF as the text the
-  // chat keeps of it.
+  // thread keeps of it.
   const added: string[] = [];
   const addedImages: Array<{ caption: string; mediaType: string; data: Uint8Array }> = [];
   const readTool = readerTools.find((each) => each.name === "read_space_file");
@@ -2216,19 +2218,19 @@ export async function runChatOn(
         const text = fileText(each.file);
         added.push(
           text === undefined
-            ? `(The user added ${name}, which this chat doesn't keep.)`
-            : attachedText(`The file ${name} the user added to this chat:`, text),
+            ? `(The user added ${name}, which this thread doesn't keep.)`
+            : attachedText(`The file ${name} the user added to this thread:`, text),
         );
         continue;
       }
       const image = await chatImages?.read(each.file).catch((error: Error) => error);
       if (!image || image instanceof Error) {
-        const why = image ? `couldn't be read: ${image.message}` : "this chat doesn't keep";
+        const why = image ? `couldn't be read: ${image.message}` : "this thread doesn't keep";
         added.push(`(The user added the image ${name}${inMessage}, which ${why}.)`);
         continue;
       }
       if (!lookedAtChatImages.includes(each.file)) lookedAtChatImages.push(each.file);
-      await addImage(`The image ${name} the user added to this chat${inMessage}:`, image);
+      await addImage(`The image ${name} the user added to this thread${inMessage}:`, image);
       continue;
     }
     const link = itsLink(linkTo, each.path, each.folder);
@@ -2308,7 +2310,7 @@ export async function runChatOn(
           (!changesOpen
             ? "document, which you can read with read_current_document." +
               (openOutsideScope
-                ? " It's outside what this chat may change, so edit_current_document isn't offered: propose a " +
+                ? " It's outside what this thread may change, so edit_current_document isn't offered: propose a " +
                   "change to it with propose_edit_file, and it waits for the user."
                 : "")
             : editing
@@ -2349,9 +2351,9 @@ export async function runChatOn(
       ? (allowedNames[0] ?? "")
       : `${allowedNames.slice(0, -1).join(", ")} and ${allowedNames[allowedNames.length - 1]}`;
   const allowedWords = wholeSpace
-    ? `The user let this chat change anything in the space${allowedNames.length > 0 ? `, and files in ${allowedList}` : ""}. `
+    ? `The user let this thread change anything in the space${allowedNames.length > 0 ? `, and files in ${allowedList}` : ""}. `
     : allowedNames.length > 0
-      ? `The user let this chat change files in ${allowedList} too. `
+      ? `The user let this thread change files in ${allowedList} too. `
       : "";
   const systemCreation = !changes
     ? ""
@@ -2368,8 +2370,8 @@ export async function runChatOn(
       "generate it there." +
       (scope === ""
         ? ""
-        : ` This chat belongs to the folder \`${scope}\`.${itsLink(linkTo, scope, true)} ` +
-          (libraryChat && !mayChange(scope)
+        : ` This thread belongs to the folder \`${scope}\`.${itsLink(linkTo, scope, true)} ` +
+          (libraryThread && !mayChange(scope)
             ? "Its library lets you read its files but not change them. "
             : "You can create and change files inside it. ") +
           allowedWords +
@@ -2378,8 +2380,8 @@ export async function runChatOn(
             ? ""
             : ` A change anywhere else in the space waits for the user${editing ? ", in Editing too" : ""}: ` +
               "propose it all the same, rather than asking first, and say in your reply that it waits. The user " +
-              "may accept it, and may let this chat change that scope from now on.") +
-          (changesSkills ? " Any chat may propose a new skill, or a change to one of yours." : ""));
+              "may accept it, and may let this thread change that scope from now on.") +
+          (changesSkills ? " Any thread may propose a new skill, or a change to one of yours." : ""));
 
   const systemSearch =
     " Use search_space_files for exact wording. To find earlier decisions, give search_space_passages " +
@@ -2389,7 +2391,7 @@ export async function runChatOn(
   // Names no link syntax: the links given are the format's only source.
   const systemLinks =
     " When your reply names a file or folder in the space, write its link so the user can open it " +
-    "from the chat: copy it exactly as a tool result gives it after `link`, or as this prompt gives it, " +
+    "from the thread: copy it exactly as a tool result gives it after `link`, or as this prompt gives it, " +
     "and never write a link yourself. Name anything you have no link for by its path in backticks.";
 
   // The mode the user picked, stated once so a refusal or an applied change
@@ -2406,11 +2408,11 @@ export async function runChatOn(
 
   // External (MCP) tools are connected per turn and closed after it, on
   // every path — see mcpTools.ts. A server that can't be reached is dropped
-  // for the turn with a note in the prompt, never a failed chat.
+  // for the turn with a note in the prompt, never a failed turn.
   const mcp = await collectMcpTools(external.servers, external.connect, { readOnly: !changes });
   const systemExternal = describeExternalTools(mcp.described, mcp.failures, !changes);
 
-  // Offered in every mode: a page read is kept with the chat, never in the
+  // Offered in every mode: a page read is kept with the thread, never in the
   // space.
   const web = pages && readWebpageTool(pages);
   const systemWeb = web
@@ -2427,7 +2429,10 @@ export async function runChatOn(
         {
           ...documentTools,
           ...imageTools,
-          ...toolSet([...readerTools, generationsTool(spaceRoot, reader, { chats: true, answer: CHAT_ANSWER_LIMIT })]),
+          ...toolSet([
+            ...readerTools,
+            generationsTool(spaceRoot, reader, { threads: true, answer: CHAT_ANSWER_LIMIT }),
+          ]),
           ...specTools,
           ...skillTools,
           ...(web && { read_webpage: web.read_webpage }),

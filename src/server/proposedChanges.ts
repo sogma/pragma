@@ -16,7 +16,7 @@ export function addressKey(address: string): string {
   return address.split("/").filter(Boolean).map(entryNameKey).join("/");
 }
 
-/** A change as staged, marked when it falls outside the chat's folders. */
+/** A change as staged, marked when it falls outside the thread's folders. */
 export type StagedChange = ProposedChange & Pick<TurnChange, "outside">;
 
 export interface StagedChanges {

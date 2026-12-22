@@ -4,17 +4,17 @@ import { join } from "node:path";
 import { afterEach, assert, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import * as providers from "../../src/protocol/modelProvider.ts";
 import * as assistant from "../../src/server/chatHandler.ts";
-import { chatStore } from "../../src/server/chatStore.ts";
-import * as chats from "../../src/server/chats.ts";
 import { createProductionServer } from "../../src/server/productionServer.ts";
 import type { AcpHost } from "../../src/server/routes/shared.ts";
 import { createSpaceApiRoutes, type SpaceApp, spaceRoutes } from "../../src/server/routes.ts";
 import { createServedSpace } from "../../src/server/servedSpace.ts";
+import { threadStore } from "../../src/server/threadStore.ts";
+import * as threads from "../../src/server/threads.ts";
 import { runAcpTurn } from "../../src/server/workArea/acpTurn.ts";
 import { isolateConfig, tempDir, tempSpace } from "../support/isolation.ts";
 
-const chat = "a".repeat(32);
-const input = { chat, scope: "", message: "First", mode: "viewing" };
+const thread = "a".repeat(32);
+const input = { thread, scope: "", message: "First", mode: "viewing" };
 const local = { ownMachine: true, editorSandbox: true, changes: { version: () => "stable" } };
 
 beforeEach(() => {
@@ -66,7 +66,7 @@ describe.each(agents)("$agent editor routes", ({ capability, agent }) => {
     }
     expect(launcher.available).not.toHaveBeenCalled();
     expect(launcher.run).not.toHaveBeenCalled();
-    expect(await chats.listChats(root, "default")).toEqual([]);
+    expect(await threads.listThreads(root, "default")).toEqual([]);
   });
 
   it("checks availability on a fresh mount and after a stale browser saw the capability", async () => {
@@ -89,7 +89,7 @@ describe.each(agents)("$agent editor routes", ({ capability, agent }) => {
     expect(await (await post(app(), turn)).json()).toEqual({ reply: "Done" });
     expect(launcher.run).toHaveBeenCalledWith(
       other,
-      expect.objectContaining({ spaceId: chats.registeredSpaceId(other), sandboxId: "default" }),
+      expect.objectContaining({ spaceId: threads.registeredSpaceId(other), sandboxId: "default" }),
       { ...input, stop: expect.any(Function) },
       expect.any(AbortSignal),
     );
@@ -149,7 +149,7 @@ describe.each(agents)("$agent editor routes", ({ capability, agent }) => {
       { account: "spoof" },
       { profile: "/tmp" },
       { agent: null },
-      { chat: "wrong" },
+      { thread: "wrong" },
       { mode: undefined },
       { mode: "admin" },
       { message: [] },
@@ -188,7 +188,7 @@ describe.each(agents)("$agent editor routes", ({ capability, agent }) => {
     }
     expect(launcher.run).not.toHaveBeenCalled();
     expect(builtin).not.toHaveBeenCalled();
-    expect(await chats.listChats(root, "default")).toEqual([]);
+    expect(await threads.listThreads(root, "default")).toEqual([]);
   });
 
   it("rejects invalid attachments before recording a message or calling an agent", async () => {
@@ -222,7 +222,7 @@ describe.each(agents)("$agent editor routes", ({ capability, agent }) => {
     expect(await command.json()).toMatchObject({ imageRejected: true, message: expect.stringContaining("command") });
     expect((await post(app, { ...input, agentImages: [picture] })).status).toBe(400);
     expect(launcher.run).not.toHaveBeenCalled();
-    expect(await chatStore().read(chats.registeredSpaceId(root), chat)).toBeUndefined();
+    expect(await threadStore().read(threads.registeredSpaceId(root), thread)).toBeUndefined();
   });
 
   function withStandIn(...flags: string[]) {
@@ -256,7 +256,7 @@ describe.each(agents)("$agent editor routes", ({ capability, agent }) => {
     return { app, root, cwd };
   }
 
-  it("refreshes editor context on resume without changing the question in the prompt or chat log", async () => {
+  it("refreshes editor context on resume without changing the question in the prompt or thread log", async () => {
     const { app, root, cwd } = withStandIn("--record-prompts");
     writeFileSync(join(root, "Draft.md"), "blue sky\nunselected");
     writeFileSync(join(root, "Outline.md"), "gold sun");
@@ -297,7 +297,7 @@ describe.each(agents)("$agent editor routes", ({ capability, agent }) => {
     expect(next).not.toMatch(/Draft\.md|blue sky|Private\.md|secret/);
     expect(last).toContain("Draft.md");
     expect(last).not.toMatch(/Outline\.md|Private\.md|secret|blue sky|gold sun/);
-    const log = await chatStore().read(chats.registeredSpaceId(root), chat);
+    const log = await threadStore().read(threads.registeredSpaceId(root), thread);
     expect(log?.filter((event) => event.type === "asked")).toEqual(
       requests.map(({ message }) => ({ type: "asked", at: expect.any(Number), text: message })),
     );
@@ -307,16 +307,16 @@ describe.each(agents)("$agent editor routes", ({ capability, agent }) => {
     const { app } = withStandIn();
     const models = vi.spyOn(providers, "textCallOf");
     const builtin = vi.spyOn(assistant, "runChat");
-    const titles = vi.spyOn(chats, "titleWith");
+    const titles = vi.spyOn(threads, "titleWith");
     const response = await post(app, turn, "", { origin: "http://localhost" });
     expect(await response.json()).toEqual({ reply: "First" });
     expect(models).not.toHaveBeenCalled();
     expect(builtin).not.toHaveBeenCalled();
     expect(titles).not.toHaveBeenCalled();
-    const listed = await get(app, "chats");
-    const opened = await get(app, `chats/open?id=${chat}`);
-    expect(listed.chats).toEqual([opened.chat]);
-    expect(opened.chat).toMatchObject({ id: chat, agent: turn.agent });
+    const listed = await get(app, "threads");
+    const opened = await get(app, `threads/open?id=${thread}`);
+    expect(listed.threads).toEqual([opened.thread]);
+    expect(opened.thread).toMatchObject({ id: thread, agent: turn.agent });
     expect(JSON.stringify(opened)).not.toMatch(/agent-session|sessionId|sandboxId|Bearer|codex-account|[a-f0-9]{64}/);
     expect((await post(app, input)).status).toBe(409);
     expect(builtin).not.toHaveBeenCalled();
@@ -363,13 +363,13 @@ describe("Selecting a thread agent", () => {
     for (const [i, agent] of cases.entries()) {
       const id = String(i).repeat(32);
       const sandboxId = agent === binding ? "other" : "default";
-      await chatStore().append(chats.registeredSpaceId(root), id, [
+      await threadStore().append(threads.registeredSpaceId(root), id, [
         { type: "created", at: 1, scope: "", agent, sandboxId },
         { type: "asked", at: 2, text: "Earlier" },
       ]);
-      if (sandboxId === "other") expect((await app.request(`/api/chats/open?id=${id}`)).status).toBe(404);
-      else expect((await get(app, `chats/open?id=${id}`)).chat.agent).not.toBe("codex");
-      expect((await post(app, { ...input, chat: id, agent: "codex" })).status).toBe(409);
+      if (sandboxId === "other") expect((await app.request(`/api/threads/open?id=${id}`)).status).toBe(404);
+      else expect((await get(app, `threads/open?id=${id}`)).thread.agent).not.toBe("codex");
+      expect((await post(app, { ...input, thread: id, agent: "codex" })).status).toBe(409);
     }
     expect(codex.run).not.toHaveBeenCalled();
     expect(claudeCode.run).not.toHaveBeenCalled();
@@ -389,15 +389,15 @@ describe("Selecting a thread agent", () => {
       const changes = await get(app);
       expect(changes).toHaveProperty(subscription ? "claudeSubscription" : "claudeCode", true);
       expect(changes).not.toHaveProperty(subscription ? "claudeCode" : "claudeSubscription");
-      expect(await chats.listChats(root, "default")).toEqual([]);
-      await chatStore().append(chats.registeredSpaceId(root), chat, [
+      expect(await threads.listThreads(root, "default")).toEqual([]);
+      await threadStore().append(threads.registeredSpaceId(root), thread, [
         { type: "created", at: 1, scope: "", agent: other, sandboxId: "default" },
         { type: "asked", at: 2, text: "Earlier" },
       ]);
       expect((await post(app, { ...input, agent: selected })).status).toBe(409);
       expect(claudeCode.run).not.toHaveBeenCalled();
       expect(builtin).not.toHaveBeenCalled();
-      expect((await post(app, { ...input, chat: "b".repeat(32), agent: selected })).status).toBe(200);
+      expect((await post(app, { ...input, thread: "b".repeat(32), agent: selected })).status).toBe(200);
       expect(claudeCode.run).toHaveBeenCalledOnce();
     },
   );
@@ -407,11 +407,11 @@ describe("Selecting a thread agent", () => {
     const claudeCode = host();
     const app = createSpaceApiRoutes(root, undefined, { ...local, claudeCode });
     const id = "b".repeat(32);
-    await chatStore().append(chats.registeredSpaceId(root), id, [
+    await threadStore().append(threads.registeredSpaceId(root), id, [
       { type: "created", at: 1, scope: "", agent: "unknown", sandboxId: "default" },
       { type: "asked", at: 2, text: "Hello" },
     ]);
-    expect((await get(app, `chats/open?id=${id}`)).chat).not.toHaveProperty("agent");
+    expect((await get(app, `threads/open?id=${id}`)).thread).not.toHaveProperty("agent");
     const builtin = vi.spyOn(assistant, "runChat").mockResolvedValue({ reply: "Built in" });
     expect(await (await post(app, input, "?folderPath=")).json()).toEqual({ reply: "Built in" });
     expect(builtin).toHaveBeenCalledOnce();

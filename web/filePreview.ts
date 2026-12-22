@@ -323,7 +323,7 @@ export interface FilePreviewDeps extends PreviewSources {
   /** The regions selected on the picture at `index`, when it carries any
    * the preview may edit: one going with an unsent assistant turn. */
   regions?(index: number): RegionEditing | undefined;
-  /** For pictures kept outside every root, as a chat keeps its images, named
+  /** For pictures kept outside every root, as a thread keeps its images, named
    * by their names: what a drag of one carries. They have no ⋮, whose menu
    * acts on a path. Left out, each file is a root's entry. */
   outsideRoots?: { drag(file: PreviewFile, transfer: DataTransfer): void };

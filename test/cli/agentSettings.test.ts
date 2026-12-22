@@ -14,20 +14,20 @@ import {
   agentModelRef,
   type SetupAgent,
 } from "../../src/protocol/agentSetup.ts";
-import type { ChatReviewResponse, SpaceChangesResponse } from "../../src/protocol/api.ts";
+import type { SpaceChangesResponse, ThreadReviewResponse } from "../../src/protocol/api.ts";
 import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
-import { chatStore } from "../../src/server/chatStore.ts";
 import { generationStore } from "../../src/server/generationStore.ts";
 import { spaceRoutes } from "../../src/server/routes.ts";
 import { performSandboxGenerate, readSandboxDocument } from "../../src/server/sandbox.ts";
 import { createServedSpace } from "../../src/server/servedSpace.ts";
 import { forgetSpaceStorage } from "../../src/server/spaceStorage.ts";
+import { threadStore } from "../../src/server/threadStore.ts";
 import { agentFiles } from "../../src/server/workArea/sandboxStore.ts";
 import { isolateConfig, tempDir, tempSpace } from "../support/isolation.ts";
 
 const headers = { origin: "http://localhost", "content-type": "application/json", "sec-fetch-site": "same-origin" };
 const options = { ownMachine: true, changes: { version: () => "stable" } };
-const chat = "a".repeat(32);
+const thread = "a".repeat(32);
 const account = "1".repeat(64);
 const png =
   "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAE0lEQVQImWP4z8DwnwGM/zMwAAAf7gP9qS/A4gAAAABJRU5ErkJggg==";
@@ -117,7 +117,7 @@ function fixture() {
     routes().request("/api/chat", {
       method: "POST",
       headers,
-      body: JSON.stringify({ agent, agentModel, agentImages, chat, message, mode: "suggesting", scope: "" }),
+      body: JSON.stringify({ agent, agentModel, agentImages, thread, message, mode: "suggesting", scope: "" }),
     });
   return {
     root,
@@ -242,7 +242,7 @@ describe("connected text defaults", () => {
       expect(await second.json()).toMatchObject({ model: ref });
       expect(prompts(cwd).map(({ loaded }) => loaded)).toEqual([false, false]);
       expect(readFileSync(join(cwd, "models"), "utf8")).toContain(pick);
-      expect(await (await f.routes().request("/api/chats")).json()).toEqual({ chats: [] });
+      expect(await (await f.routes().request("/api/threads")).json()).toEqual({ threads: [] });
       await f.run({ action: "select-models", agent, enabled: [] });
       const unavailable = await f.generate();
       expect(unavailable.ok).toBe(false);
@@ -321,7 +321,7 @@ describe("Claude Code in Generate Text", () => {
     expect(events.match(/session\/prompt/g)).toHaveLength(2);
     expect(events).not.toContain("session/load");
     expect(readFileSync(join(cwd, "models"), "utf8")).toBe("opus\n");
-    expect(await (await f.routes().request("/api/chats")).json()).toEqual({ chats: [] });
+    expect(await (await f.routes().request("/api/threads")).json()).toEqual({ threads: [] });
     expect(await generationStore().read(f.space, 0)).toEqual(
       expect.arrayContaining([expect.objectContaining({ flow: f.path, node: "gen", outcome: "answered", model })]),
     );
@@ -415,15 +415,15 @@ describe("local agent setup", () => {
   it("lets the composer retry if saving an image failed before sending the prompt", async () => {
     const f = fixture();
     await (await f.connect()).finish();
-    const store = chatStore();
+    const store = threadStore();
     vi.spyOn(store, "addFile").mockRejectedValueOnce(new Error("ENOSPC /private/path"));
     const send = () => f.send("claude-subscription", "Describe", undefined, [{ name: "still.png", data: png }]);
     const failed = await send();
     expect(failed.status).toBe(500);
     expect(await failed.json()).toEqual({ imageRejected: true, message: expect.stringMatching(/storage/) });
-    expect((await store.read(f.space, chat))?.map(({ type }) => type)).toEqual(["created"]);
+    expect((await store.read(f.space, thread))?.map(({ type }) => type)).toEqual(["created"]);
     expect((await send()).status).toBe(200);
-    expect((await store.read(f.space, chat))?.filter(({ type }) => type === "asked")).toHaveLength(1);
+    expect((await store.read(f.space, thread))?.filter(({ type }) => type === "asked")).toHaveLength(1);
   });
 
   it.each([
@@ -442,11 +442,11 @@ describe("local agent setup", () => {
       const first = await f.send(tag, text, undefined, [{ ...photo, regions }, photo]);
       expect(first.status).toBe(200);
       expect(await first.json()).toEqual({ reply: text, attached });
-      const open = await (await f.routes().request(`/api/chats/open?id=${chat}`)).json();
+      const open = await (await f.routes().request(`/api/threads/open?id=${thread}`)).json();
       expect(open.entries[0]).toMatchObject({ kind: "asked", text, attached });
-      expect(JSON.stringify(await chatStore().read(f.space, chat))).not.toContain(png);
+      expect(JSON.stringify(await threadStore().read(f.space, thread))).not.toContain(png);
       for (const { file } of attached) {
-        const kept = await f.routes().request(`/api/chats/images?id=${chat}&name=${encodeURIComponent(file)}`);
+        const kept = await f.routes().request(`/api/threads/images?id=${thread}&name=${encodeURIComponent(file)}`);
         expect(kept.status).toBe(200);
         expect(Buffer.from(await kept.arrayBuffer()).toString("base64")).toBe(png);
         expect(existsSync(join(f.root, file))).toBe(false);
@@ -490,7 +490,7 @@ describe("local agent setup", () => {
       const discovery = readFileSync(join(f.launch.mock.calls[0][1], "events"), "utf8");
       expect(discovery).toContain("session/options");
       expect(discovery).not.toContain("session/prompt");
-      expect(await chatStore().read(f.space, chat)).toBeUndefined();
+      expect(await threadStore().read(f.space, thread)).toBeUndefined();
       expect((await select(["unlisted"])).phase).toBe("failed");
       expect((await select([pick, pick])).phase).toBe("failed");
       expect((await select([])).modelList?.enabled).toEqual([]);
@@ -501,15 +501,15 @@ describe("local agent setup", () => {
       for (const invalid of ["", 1, "\0", {}, " ", "x".repeat(257)])
         expect((await f.send(tag, "Blocked", invalid)).status).toBe(400);
       expect(f.launch).toHaveBeenCalledOnce();
-      expect(await chatStore().read(f.space, chat)).toBeUndefined();
+      expect(await threadStore().read(f.space, thread)).toBeUndefined();
       expect((await select([pick])).modelList?.enabled).toEqual([pick]);
       expect((await discover()).modelList?.enabled).toEqual([pick]);
       const list = { ...modelList, enabled: [pick] };
       expect((await f.settings()).agents[agent].modelList).toEqual(list);
       expect((await f.changes()).agentModels).toEqual({ [tag]: list });
       expect((await f.send(tag, "First", pick)).status).toBe(200);
-      const open = async () => (await f.routes().request(`/api/chats/open?id=${chat}`)).json();
-      expect((await open()).chat).toMatchObject({ agent: tag, agentModel: pick });
+      const open = async () => (await f.routes().request(`/api/threads/open?id=${thread}`)).json();
+      expect((await open()).thread).toMatchObject({ agent: tag, agentModel: pick });
       expect((await f.changes()).agentModels).toEqual({ [tag]: list });
       f.served.switchTo(tempSpace());
       expect((await f.changes()).agentModels).toBeUndefined();
@@ -519,7 +519,7 @@ describe("local agent setup", () => {
       const session = f.launch.mock.calls.at(-1)?.[1];
       assert(session);
       expect(readFileSync(join(session, "models"), "utf8").trim().split("\n")).toEqual([pick, defaultId]);
-      expect((await open()).chat).not.toHaveProperty("agentModel");
+      expect((await open()).thread).not.toHaveProperty("agentModel");
       expect((await f.run({ action: "disconnect", agent })).phase).toBe("done");
       expect((await f.changes()).agentModels).toBeUndefined();
       expect((await f.settings()).agents[agent].modelList).toBeUndefined();
@@ -668,13 +668,13 @@ describe("local agent setup", () => {
     expect(await f.changes()).toMatchObject({ sandbox: "default" });
     expect(JSON.parse(readFileSync(receipt, "utf8"))).toEqual({ revision: expect.any(String) });
     if (agent === "claude") {
-      const review: ChatReviewResponse = await (await f.routes().request(`/api/chats/review?id=${chat}`)).json();
+      const review: ThreadReviewResponse = await (await f.routes().request(`/api/threads/review?id=${thread}`)).json();
       expect(review.changes).toHaveLength(2);
       const { setId, version } = review;
-      const decision = await f.routes().request("/api/chats/review", {
+      const decision = await f.routes().request("/api/threads/review", {
         method: "POST",
         headers,
-        body: JSON.stringify({ id: chat, setId, version, action: "keep" }),
+        body: JSON.stringify({ id: thread, setId, version, action: "keep" }),
       });
       expect(decision.status).toBe(204);
       expect(readFileSync(join(f.root, "First.md"), "utf8")).toBe("draft");
@@ -801,7 +801,7 @@ describe("local agent setup", () => {
     const f = fixture();
     await (await f.connect()).finish();
     expect((await f.send("claude-subscription")).status).toBe(200);
-    const stored = await chatStore().read(f.space, chat);
+    const stored = await threadStore().read(f.space, thread);
     expect(JSON.stringify(stored)).not.toContain(account);
     f.verify.mockResolvedValue("2".repeat(64));
     const refused = await f.send("claude-subscription");
@@ -811,27 +811,27 @@ describe("local agent setup", () => {
     await (await f.connect()).finish();
     const image = { name: "private.png", data: png };
     expect((await f.send("claude-subscription", "Look", undefined, [image])).status).toBe(409);
-    expect(await chatStore().readFile(f.space, chat, image.name)).toBeUndefined();
-    expect(await chatStore().read(f.space, chat)).toEqual(stored);
+    expect(await threadStore().readFile(f.space, thread, image.name)).toBeUndefined();
+    expect(await threadStore().read(f.space, thread)).toEqual(stored);
   });
 
   it("switches history on first connection without rewriting a thread or reusing its ID", async () => {
     const f = fixture();
-    await chatStore().append(f.space, chat, [
+    await threadStore().append(f.space, thread, [
       { type: "created", scope: "", at: 1 },
       { type: "asked", at: 2, text: "Original" },
     ]);
-    const original = await chatStore().read(f.space, chat);
-    const list = async () => (await f.routes().request("/api/chats")).json();
-    const open = () => f.routes().request(`/api/chats/open?id=${chat}`);
-    expect(await list()).toMatchObject({ chats: [{ id: chat }] });
+    const original = await threadStore().read(f.space, thread);
+    const list = async () => (await f.routes().request("/api/threads")).json();
+    const open = () => f.routes().request(`/api/threads/open?id=${thread}`);
+    expect(await list()).toMatchObject({ threads: [{ id: thread }] });
     expect((await open()).status).toBe(200);
     await (await f.connect()).finish();
-    expect(await list()).toEqual({ chats: [] });
+    expect(await list()).toEqual({ threads: [] });
     expect((await open()).status).toBe(404);
     expect((await f.send("claude-subscription")).status).toBe(409);
     expect(f.launch).not.toHaveBeenCalled();
-    expect(await chatStore().read(f.space, chat)).toEqual(original);
+    expect(await threadStore().read(f.space, thread)).toEqual(original);
   });
 
   it("accepts only local, same-origin requests with fixed choices and no caller-supplied paths", async () => {

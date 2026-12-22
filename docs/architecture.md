@@ -136,8 +136,8 @@ For a missing folder, Electron and local servers may choose the most recent surv
 | Space layout | Host state keyed by space id: tabs, groups, modes, focus, folds and entry layouts. Unreadable layouts reset; absent groups open root `README.md`. |
 | Browser preferences | Settings service or format module. Panel dimensions belong to the browser. |
 | Document versions | Host history keyed by space id, unavailable to agent/assistant tools. |
-| Assistant chats | Host state keyed by space id, one log per chat and the images made in it, never in the space. |
-| Generations | Host state keyed by space id: one line per model call and the run or chat it came from, readable by assistant and agent tools, never read back to decide anything. |
+| Assistant threads | Host state keyed by space id, one log each and the images made in it, never in the space. |
+| Generations | Host state keyed by space id: one line per model call and the run or thread it came from, readable by assistant and agent tools, never read back to decide anything. |
 
 Every host-state/cache store has an interface and default file implementation. Only its implementation names config/cache paths; human-edited `config.json` is the exception. Host state a space owns lives in that space's own host folder, so removing the space removes all of it.
 
@@ -155,7 +155,7 @@ Derived data is rebuildable host cache outside every root. The browser decodes t
 
 Each root's index trusts content only while mtime, size and inode match. Root-wide queries refresh and check the whole root; others check one file. Links resolve against that listing. A host with other storage installs its own index before anything asks.
 
-Async jobs are recorded at submission and resume at startup without resubmission. Unless canceled, results save into the approved folder, or the chat that asked, even after the initiating run ends.
+Async jobs are recorded at submission and resume at startup without resubmission. Unless canceled, results save into the approved folder, or the thread that asked, even after the initiating run ends.
 
 ## Document writes and reference integrity
 
@@ -195,7 +195,7 @@ A list that belongs with the space's files, such as its trash, tags or presets, 
 
 One or two editor groups each own their tabs, pane instances, chrome and viewing modes. Focus determines command targets, inspector content, toolkits and assistant context. A command reaches the palette only by contribution and runs there with no argument, acting on the focused group's active tab. An inspector tab hears each change of the focused tab and is told when it shows and hides, so one that draws continuously stops while hidden.
 
-A tab's context is the scope its file sits in: its instructions and settings, its chat and that chat's model, its look, and anything new kept per place belong to that scope, never to a folder or a tab.
+A tab's context is the scope its file sits in: its instructions and settings, its thread and that thread's model, its look, and anything new kept per place belong to that scope, never to a folder or a tab.
 
 ### Files and views
 
@@ -240,7 +240,7 @@ External harnesses use Pragma's MCP server to read the space and run permitted F
 
 The assistant runs a bounded server-side tool loop through the provider interface. Context follows the visible pane. Non-document contexts omit document-scoped tools; the other group's file is named, never quoted automatically. Selections are hints in file coordinates. Only `look_at_image` and `look_at_gallery` send image bytes, for that turn alone; history remains text.
 
-Chats belong to scopes. Outside its scope's folder, a chat's change waits for the user, in Editing too, unless the user has allowed that chat there; a library's Assistant level caps every chat. Replies and proposals remain with their originating chat. Project context is the nearest ancestor `README.md`. Module context uses the privacy doorway and size limits; failed contributions are omitted. Every path the assistant is handed comes with the link the protocol's writer makes for it from the space root, so the model copies links rather than writing them; a new tool or context that names a file does the same.
+Threads belong to scopes. Outside its scope's folder, a thread's change waits for the user, in Editing too, unless the user has allowed that thread there; a library's Assistant level caps every thread. Replies and proposals stay in their thread. Project context is the nearest ancestor `README.md`. Module context uses the privacy doorway and size limits; failed contributions are omitted. Every path the assistant is handed comes with the link the protocol's writer makes for it from the space root, so the model copies links rather than writing them; a new tool or context that names a file does the same.
 
 The server's tool list enforces modes: Viewing excludes native proposals and permits only external tools claiming to be read-only; Suggesting offers proposals; Editing applies them on reply. An assistant change to its instructions, an `AGENTS.md` or a skill's files, named in any case, is always a proposal: Editing draws it for the user to accept, as Suggesting does.
 
@@ -248,7 +248,7 @@ The server's tool list enforces modes: Viewing excludes native proposals and per
 
 The assistant cannot edit beneath an open Flow or Table's working copy in either group. Proposed Flows, Tables, Classes and Applets are validated before display; added problems return to the model. The host fills structural metadata by the panes' rules. Naming a path never grants access.
 
-**Pragma downloads a page for the assistant only from the user's own links.** Pages come through one server step, and without asking only from a link written in the user's messages in the chat; a link the model builds or finds in a page, file or note is shown to the user to add. A new tool that reaches the web keeps this rule.
+**Pragma downloads a page for the assistant only from the user's own links.** Pages come through one server step, and without asking only from a link written in the user's messages in the thread; a link the model builds or finds in a page, file or note is shown to the user to add. A new tool that reaches the web keeps this rule.
 
 ### The assistant as an MCP client
 

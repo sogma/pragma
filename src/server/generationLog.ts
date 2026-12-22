@@ -27,7 +27,7 @@ export type CallMedia = "text" | "options" | "objects" | "image" | "video" | "tu
 
 export type CallOutcome = "answered" | "failed" | "reused" | "started" | "joined";
 
-/** One model call: where it came from (a Flow's run and node, or a chat and
+/** One model call: where it came from (a Flow's run and node, or a thread and
  * its scope), what was sent and what came back. A job's call is kept as it
  * starts, and its end as a line of its own naming the job. */
 export interface CallFacts {
@@ -35,7 +35,7 @@ export interface CallFacts {
   flow?: string;
   run?: string;
   node?: string;
-  chat?: string;
+  thread?: string;
   scope?: string;
   model: string;
   effort?: string;
@@ -214,7 +214,7 @@ export function recordJobEnd(job: JobRecord): Promise<void> {
       job: job.id,
       outcome: job.stage,
       output,
-      chat: job.chat?.id,
+      thread: job.thread?.id,
       error: job.error === undefined ? undefined : cut(withoutSecrets(job.error), ITEM_LIMIT * 2),
     }),
   );

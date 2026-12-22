@@ -1,19 +1,19 @@
-import type { ChatReviewChange, ChatReviewResponse, ChatReviewSummary } from "../../src/protocol/api.ts";
-import { chatRecoveryUrl, fetchChatReview, postChatReview } from "../core/apiClient.ts";
+import type { ThreadReviewChange, ThreadReviewResponse, ThreadReviewSummary } from "../../src/protocol/api.ts";
+import { fetchThreadReview, postThreadReview, threadRecoveryUrl } from "../core/apiClient.ts";
 import { buildCopyButton, countText, el } from "../lib/dom.ts";
 import { createInlineError } from "../lib/inlineError.ts";
 import { diffLines } from "../lineDiff.ts";
-import type { ChatList } from "./chatList.ts";
-import { type ChatReviews, sameReview } from "./chatReviews.ts";
 import type { ChatTurns } from "./chatTurns.ts";
 import type { DialogService } from "./dialog.ts";
 import { describeUnsaved, type SaveQueueState } from "./saveQueue.ts";
+import type { ThreadList } from "./threadList.ts";
+import { sameReview, type ThreadReviews } from "./threadReviews.ts";
 
 interface ReviewDeps {
-  reviews: ChatReviews;
+  reviews: ThreadReviews;
   turns?: ChatTurns;
   agentName(): string;
-  list: ChatList;
+  list: ThreadList;
   dialog: Pick<DialogService, "confirm">;
   flushPendingSave(): Promise<SaveQueueState | undefined>;
   openThread(id: string): Promise<void>;
@@ -22,27 +22,27 @@ interface ReviewDeps {
 const actorNames = { user: "You", job: "Background job" };
 const kinds = { create: "Added", edit: "Edited", delete: "Deleted", folder: "New folder" };
 
-function preview({ kind, before, after }: ChatReviewChange): HTMLElement {
+function preview({ kind, before, after }: ThreadReviewChange): HTMLElement {
   if ((kind !== "create" && before === undefined) || (kind !== "delete" && after === undefined)) {
     return el("div", "caption", "No text preview available");
   }
-  const block = el("pre", "chat-review-text");
+  const block = el("pre", "thread-review-text");
   // Keep long files selectable without a DOM node or diff operation per line.
   if ((before?.length ?? 0) + (after?.length ?? 0) > 128 * 1024) {
-    if (before !== undefined) block.append(el("span", "chat-review-remove", `Before\n${before}\n`));
-    if (after !== undefined) block.append(el("span", "chat-review-add", `After\n${after}`));
+    if (before !== undefined) block.append(el("span", "thread-review-remove", `Before\n${before}\n`));
+    if (after !== undefined) block.append(el("span", "thread-review-add", `After\n${after}`));
     return block;
   }
   const signs = { add: "+ ", remove: "− ", equal: "  " };
   for (const line of diffLines(before ?? "", after ?? "")) {
-    block.append(el("span", `chat-review-${line.type}`, `${signs[line.type]}${line.text}\n`));
+    block.append(el("span", `thread-review-${line.type}`, `${signs[line.type]}${line.text}\n`));
   }
   if (!block.childNodes.length) block.textContent = "Empty file";
   return block;
 }
 
-function changeRow(change: ChatReviewChange, agent: string): HTMLDetailsElement {
-  const row = el("details", "chat-review-row");
+function changeRow(change: ThreadReviewChange, agent: string): HTMLDetailsElement {
+  const row = el("details", "thread-review-row");
   const name = el("summary", "", change.path);
   const actors = change.actors.map((actor) => (actor === "agent" ? agent : actorNames[actor]));
   name.append(el("span", "caption", [kinds[change.kind], ...actors].join(" · ")));
@@ -55,10 +55,14 @@ function changeRow(change: ChatReviewChange, agent: string): HTMLDetailsElement 
   return row;
 }
 
-function recoveredRow(id: string, { path, revision, text }: ChatReviewResponse["recovered"][number], version: number) {
-  const row = el("details", "chat-review-row");
-  const download = el("a", "chat-review-download", "Download");
-  download.href = chatRecoveryUrl(id, revision);
+function recoveredRow(
+  id: string,
+  { path, revision, text }: ThreadReviewResponse["recovered"][number],
+  version: number,
+) {
+  const row = el("details", "thread-review-row");
+  const download = el("a", "thread-review-download", "Download");
+  download.href = threadRecoveryUrl(id, revision);
   download.download = "";
   const name = el("summary", "", path);
   name.append(el("span", "caption", `Version ${version}`));
@@ -66,12 +70,12 @@ function recoveredRow(id: string, { path, revision, text }: ChatReviewResponse["
   if (text !== undefined)
     row.append(
       buildCopyButton("", () => text),
-      el("pre", "chat-review-text", text),
+      el("pre", "thread-review-text", text),
     );
   return row;
 }
 
-function label(review: ChatReviewSummary) {
+function label(review: ThreadReviewSummary) {
   const parts: string[] = [];
   if (review.setId) parts.push(countText(review.changes.length, "pending change"));
   if (review.jobs) parts.push(countText(review.jobs, "running job"));
@@ -81,7 +85,7 @@ function label(review: ChatReviewSummary) {
 
 /** Only the showing thread has a live decision. A poll or thread switch
  * takes the old controls away, even while confirmation or a save is pending. */
-export function createChatReviewPanel({
+export function createThreadReviewPanel({
   reviews,
   turns,
   agentName,
@@ -90,10 +94,10 @@ export function createChatReviewPanel({
   flushPendingSave,
   openThread,
 }: ReviewDeps): HTMLElement {
-  const panel = el("section", "chat-review");
+  const panel = el("section", "thread-review");
   panel.hidden = true;
   panel.setAttribute("aria-label", "Thread changes");
-  let showing: ChatReviewSummary | undefined;
+  let showing: ThreadReviewSummary | undefined;
   let reveal: ((path: string) => void) | undefined;
   let syncActions: (() => void) | undefined;
 
@@ -111,9 +115,9 @@ export function createChatReviewPanel({
     panel.replaceChildren();
     panel.hidden = !next;
     if (!next) return;
-    const group = el("details", "chat-review-group");
+    const group = el("details", "thread-review-group");
     group.open = open ?? !!next.setId;
-    const body = el("div", "chat-review-body");
+    const body = el("div", "thread-review-body");
     group.append(el("summary", "", label(next)), body);
     panel.append(group);
     let requested: string | undefined;
@@ -131,7 +135,7 @@ export function createChatReviewPanel({
     const load = async () => {
       body.textContent = "Loading changes…";
       try {
-        const detail = await fetchChatReview(next.id);
+        const detail = await fetchThreadReview(next.id);
         if (group.parentNode !== panel) return;
         if (!sameReview(detail, next)) {
           reviews.refresh();
@@ -170,9 +174,9 @@ export function createChatReviewPanel({
     else group.addEventListener("toggle", () => void load(), { once: true });
   }
 
-  function actions(body: HTMLElement, detail: ChatReviewResponse, setId: string) {
+  function actions(body: HTMLElement, detail: ThreadReviewResponse, setId: string) {
     const { id, version, jobs } = detail;
-    const bar = el("div", "chat-review-actions");
+    const bar = el("div", "thread-review-actions");
     const keep = el("button", "btn primary", "Keep");
     const discard = el("button", "btn", "Discard");
     const notice = el("div");
@@ -180,7 +184,7 @@ export function createChatReviewPanel({
     bar.append(el("span", "caption", "All staged edits"), discard, keep);
     body.append(notice, bar);
     let busy = false;
-    const working = () => list.get().working?.chat === id || !!turns?.busy(id);
+    const working = () => list.get().working?.thread === id || !!turns?.busy(id);
     const sync = () => {
       discard.disabled = busy || working();
       keep.disabled = discard.disabled || jobs > 0;
@@ -208,7 +212,7 @@ export function createChatReviewPanel({
         const dirty = await flushPendingSave();
         if (dirty) throw new Error(describeUnsaved(dirty, "deciding these changes"));
         if (!panel.contains(bar) || working()) return;
-        await postChatReview({ id, setId, version, action });
+        await postThreadReview({ id, setId, version, action });
         bar.replaceChildren(el("span", "caption", action === "keep" ? "Changes kept" : "Changes discarded"));
         reviews.refresh();
       } catch (error) {

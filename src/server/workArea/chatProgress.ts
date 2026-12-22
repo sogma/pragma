@@ -32,11 +32,11 @@ export function chatTurns(root: string, view: View | undefined, includeAcp: bool
 export function stopAcpActivity(
   root: string,
   view: View,
-  { chat, turn }: ChatStopRequestBody,
+  { thread, turn }: ChatStopRequestBody,
   available: (agent: AcpAgent) => boolean,
 ) {
   for (const { progress, agent, stop } of activities(root, view)) {
-    if (progress.chat !== chat || progress.turn !== turn) continue;
+    if (progress.thread !== thread || progress.turn !== turn) continue;
     if (!agent || !stop || !available(agent)) return false;
     if (progress.phase !== "stopping") stop();
     return true;
@@ -49,13 +49,13 @@ export type ChatActivity = ReturnType<typeof startChatActivity>;
 export function startChatActivity(
   root: string,
   view: View | undefined,
-  chat: string,
+  thread: string,
   signal: AbortSignal,
   agent?: AcpAgent,
   stop?: () => void,
 ) {
   const progress: ChatTurnProgress = {
-    chat,
+    thread,
     turn: randomUUID(),
     phase: agent ? "starting" : "working",
     listed: 0,

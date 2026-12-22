@@ -2,7 +2,7 @@
 // through this interface and never a library itself; only the default
 // implementation imports one. A host with another reader installs it before
 // any PDF is read.
-import { runThreadJob } from "./threadJob.ts";
+import { runWorkerJob } from "./workerJob.ts";
 
 export interface PdfText {
   /** Each page's text, in order, through the page on which the text passed
@@ -62,7 +62,7 @@ function workerPdfTextReader(): PdfTextReader {
   return {
     async read(data, { maxChars, signal }) {
       const job: PdfTextJob = { data, maxChars };
-      const reply = await runThreadJob<PdfTextReply>(WORKER_URL, job, {
+      const reply = await runWorkerJob<PdfTextReply>(WORKER_URL, job, {
         signal,
         name: "PDF reader",
         resourceLimits: { maxOldGenerationSizeMb: HEAP_MB },

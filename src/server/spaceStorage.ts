@@ -2,10 +2,10 @@
 // the list leaves nothing of itself behind (docs/architecture.md, Space
 // identity and state ownership).
 import { removeSpaceStorage } from "../config/loadConfig.ts";
-import { chatStore } from "./chatStore.ts";
 import { grantStore } from "./grantStore.ts";
 import { historyStore } from "./historyStore.ts";
 import { layoutStore } from "./layoutStore.ts";
+import { threadStore } from "./threadStore.ts";
 import { readJournal } from "./workArea/sandboxJournal.ts";
 import { withSandboxRecords } from "./workArea/sandboxStore.ts";
 import { WorkAreaError } from "./workArea/spaceFS.ts";
@@ -23,7 +23,7 @@ export async function forgetSpaceStorage(spaceId: string, unregister?: () => voi
 
       unregister?.();
       await Promise.all([
-        chatStore().clear(spaceId),
+        threadStore().clear(spaceId),
         grantStore().clear(spaceId),
         historyStore().clear(spaceId),
         layoutStore().clear(spaceId),

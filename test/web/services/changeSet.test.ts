@@ -64,7 +64,7 @@ function setup(
     revealCreatedEntry: vi.fn(async () => {}),
     trashEntry: vi.fn(async () => ({})),
     tabs: { openEntryBeside: vi.fn(async () => {}), openProposal: vi.fn(async () => {}) },
-    chatTitle: () => "Set up the cast list",
+    threadTitle: () => "Set up the cast list",
     keep: vi.fn(),
     allow: vi.fn(async () => {}),
     ...overrides,
@@ -541,7 +541,7 @@ describe("a Flow's change on the card", () => {
     expect(surface.propose).not.toHaveBeenCalledWith(expect.anything(), expect.anything(), true);
   });
 
-  it("keeps the lines of a reopened chat's card, with nothing to click", () => {
+  it("keeps the lines of a reopened thread's card, with nothing to click", () => {
     const list = keptChangeRows([
       {
         path: "story.flow.html",
@@ -933,7 +933,7 @@ describe("a turn's changes in Editing", () => {
 });
 
 describe("a change's tab", () => {
-  it("says so once its chat is deleted", async () => {
+  it("says so once its thread is deleted", async () => {
     const { set, deps } = setup(CAST, "suggesting");
     await set.start();
     item(set, "cast/Mara.md").querySelector<HTMLButtonElement>(".chat-change-open")?.click();
@@ -946,7 +946,7 @@ describe("a change's tab", () => {
   });
 });
 
-describe("a change outside the chat's context", () => {
+describe("a change outside the thread's context", () => {
   const OUTSIDE: TurnChange[] = [
     {
       kind: "create",
@@ -987,7 +987,7 @@ describe("a change outside the chat's context", () => {
     expect(button(set, "projects/kai/a.md", "apply")).not.toBeNull();
   });
 
-  it("lets the chat change the scope, accepting the card's changes in it and no other", async () => {
+  it("lets the thread change the scope, accepting the card's changes in it and no other", async () => {
     const { set, deps } = setup(OUTSIDE, "editing");
     await set.start();
     const allow = allowButton(set, "projects/kai/a.md");
@@ -1005,11 +1005,11 @@ describe("a change outside the chat's context", () => {
     expect(outsideLine(set, "projects/kai/a.md")).toBeNull();
     expect(outsideLine(set, "notes.md")).not.toBeNull();
     expect(vi.mocked(deps.keep).mock.lastCall?.[2]).toContain(
-      '(The user let this chat change "projects/kai" from now on.)',
+      '(The user let this thread change "projects/kai" from now on.)',
     );
   });
 
-  it("accepts nothing when the chat can't be let change the scope", async () => {
+  it("accepts nothing when the thread can't be let change the scope", async () => {
     const alert = vi.spyOn(window, "alert").mockImplementation(() => {});
     const allow = vi.fn(async () => {
       throw new Error("No such folder");

@@ -105,14 +105,14 @@
 }
 
 .chat-attached-remove,
-.chat-allowed-remove {
+.thread-allowed-remove {
   flex: none;
   width: 18px;
   height: 18px;
 }
 
 .chat-attached-remove::before,
-.chat-allowed-remove::before {
+.thread-allowed-remove::before {
   content: "";
   width: 12px;
   height: 12px;
@@ -121,7 +121,7 @@
 }
 
 /* A refusal, with the button that would lift it at the end when there is
-   one, as the line a library's chat gives way to. */
+   one, as the line a library's thread gives way to. */
 .chat-attached-note {
   display: flex;
   align-items: center;
@@ -195,7 +195,7 @@
   cursor: default;
 }
 
-.chat-scope-notice {
+.thread-scope-notice {
   flex: none;
   display: flex;
   align-items: center;
@@ -204,7 +204,7 @@
   margin: 0 12px 6px;
 }
 
-.chat-scope-notice .btn {
+.thread-scope-notice .btn {
   flex: none;
 }
 

@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
-import type { ChatReviewResponse } from "../../src/protocol/api.ts";
-import { chatStore } from "../../src/server/chatStore.ts";
+import type { ThreadReviewResponse } from "../../src/protocol/api.ts";
 import type { SpaceApp } from "../../src/server/routes.ts";
+import { threadStore } from "../../src/server/threadStore.ts";
 import type { EditorSandbox } from "../../src/server/workArea/editorSandbox.ts";
 
-export const chat = "a".repeat(32);
+export const thread = "a".repeat(32);
 export const file = "Draft.md";
 
 export function expectedPragmaTools(writable: boolean) {
@@ -26,14 +26,14 @@ export async function verifyAcpReview(
   missingSession: () => Promise<void>,
 ) {
   const disk = join(root, file);
-  const events = await chatStore().read(host.spaceId, chat);
+  const events = await threadStore().read(host.spaceId, thread);
   const agent = events?.find((event) => event.type === "created")?.agent;
   if (cli === "codex-account") assert.match(agent ?? "", /^codex-account:[0-9a-f]{64}$/);
   else assert.equal(agent, cli === "claude" ? "claude-code" : "codex");
   assert.equal(events?.filter((event) => event.type === "agentSession").length, 1);
-  const response = await app.request(`/api/chats/review?id=${chat}`);
+  const response = await app.request(`/api/threads/review?id=${thread}`);
   assert.equal(response.status, 200);
-  const review: ChatReviewResponse = await response.json();
+  const review: ThreadReviewResponse = await response.json();
   assert.deepEqual(review.changes, [
     {
       path: file,
@@ -58,18 +58,18 @@ export async function verifyAcpReview(
     console.log("The agent staged an edit and the editor saved a manual revision.");
     return;
   }
-  const home = await host.agentHome(chat, cli === "claude" ? "claude" : "codex");
+  const home = await host.agentHome(thread, cli === "claude" ? "claude" : "codex");
   renameSync(home, `${home}.offline`);
   await missingSession();
-  assert.deepEqual(await host.review(chat), review);
+  assert.deepEqual(await host.review(thread), review);
   console.log("A missing session stopped the next prompt and preserved the review.");
-  const keep = await app.request("/api/chats/review", {
+  const keep = await app.request("/api/threads/review", {
     method: "POST",
     headers,
-    body: JSON.stringify({ id: chat, action: "keep", setId: review.setId, version: review.version }),
+    body: JSON.stringify({ id: thread, action: "keep", setId: review.setId, version: review.version }),
   });
   assert.equal(keep.status, 204);
   assert.equal(readFileSync(disk, "utf8"), "Mira by hand");
-  assert.equal((await host.review(chat)).changes.length, 0);
+  assert.equal((await host.review(thread)).changes.length, 0);
   console.log("A fresh host and agent reopened the session read-only. Keep wrote the reviewed text.");
 }

@@ -932,9 +932,9 @@ export function mountSpaceRoutes(
 
   // The guides and look a context's media show on this install, its row
   // cards' mode, its galleries' layout, its new canvases' mode, the model and
-  // effort its chats run on, and a change to any of them. The guides and look are kept as the client sent them, which
-  // reads what it doesn't know as none; the cap keeps a stray body out of the
-  // layout.
+  // effort its threads run on, and a change to any of them. The guides and
+  // look are kept as the client sent them, which reads what it doesn't know as
+  // none; the cap keeps a stray body out of the layout.
   app.all("/api/space/context-picks", async (c) => {
     if (c.req.method === "GET") {
       const asked = c.req.query("context");

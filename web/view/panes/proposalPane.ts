@@ -1,6 +1,6 @@
 // One change an assistant turn proposed or made, read-only as a version is: the
 // file's text before it in red, after it in green, a new file's all green.
-// Its toolbar decides it as the change's row on the chat's card does, so a
+// Its toolbar decides it as the change's row on the thread's card does, so a
 // decision in either place shows in both.
 import type { Tab } from "../../core/apiClient.ts";
 import type { ChangeAction, ChangeLook, ChangeView } from "../../core/changeView.ts";

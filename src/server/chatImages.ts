@@ -1,17 +1,14 @@
 // A chat image card's Generate: one image made on the model the card names
-// and kept with its chat, never in the space, so it asks for no permission.
-// A model whose provider makes images as jobs has its job recorded and
-// followed as a Flow's is (docs/architecture.md, Space identity and state
-// ownership), so an image started before Pragma closes still reaches its chat.
+// and kept with its thread, never in the space, so it asks for no permission.
+// An image a provider makes as a job is recorded and followed as a Flow's is
+// (docs/architecture.md, Space identity and state ownership), so one started
+// before Pragma closes still reaches its thread.
 import { randomBytes } from "node:crypto";
 import type { ChatImageReference, ChatImageRequestBody, ChatImageResponse } from "../protocol/api.ts";
 import { callImageModel, type ImageResult } from "../protocol/imageGeneration.ts";
 import { isImageResolution } from "../protocol/imageResolution.ts";
 import { SetupError } from "../protocol/setupNeed.ts";
 import { imageJobSettings } from "../protocol/videoGeneration.ts";
-import { chatScope } from "./chatLog.ts";
-import { chatStore } from "./chatStore.ts";
-import { chatImageStem, keepChatImage, readChatPicture, registeredSpaceId, requireChatView } from "./chats.ts";
 import { type CallFacts, recordCall } from "./generationLog.ts";
 import { type JobOutcome, type JobRunner, jobRunner } from "./jobRunner.ts";
 import { type JobRecord, type JobStore, jobStore, jobSummary } from "./jobs.ts";
@@ -19,9 +16,12 @@ import { type ResolvedImageModel, resolveImageModel } from "./mediaModels.ts";
 import { modelSupport } from "./modelSupport.ts";
 import { keptReferences, ReferencesRefused } from "./referenceImages.ts";
 import { readRasterImage } from "./spaceFiles.ts";
+import { threadScope } from "./threadLog.ts";
+import { threadStore } from "./threadStore.ts";
+import { chatImageStem, keepChatImage, readChatPicture, registeredSpaceId, requireThreadView } from "./threads.ts";
 
 /** Why no image came, with the status that says what to fix: 404 for a
- * chat that's gone, 400 for the request or the model's ref, 502 for the
+ * thread that's gone, 400 for the request or the model's ref, 502 for the
  * provider. */
 export class ChatImageError extends Error {
   readonly status: 400 | 404 | 502;
@@ -51,18 +51,18 @@ function failed(error: unknown, status: 400 | 502): never {
 type ReadReference = ChatImageReference & { mediaType: string; data: Uint8Array };
 
 // A card's references as sent: a space's image read as the assistant reads
-// one, a chat's image only from this chat.
+// one, a thread's image only from this thread.
 async function readReferences(
   spaceRoot: string,
   spaceId: string,
-  chat: string,
+  thread: string,
   references: readonly ChatImageReference[],
 ): Promise<ReadReference[]> {
   return Promise.all(
     references.map(async (reference) => {
       const named = `@image_${reference.pin}`;
       if ("image" in reference) {
-        const image = await readChatPicture(spaceId, chat, reference.image).catch((error: Error) => {
+        const image = await readChatPicture(spaceId, thread, reference.image).catch((error: Error) => {
           throw new ChatImageError(`${named}: ${error.message}.`, 400);
         });
         if (!image) throw new ChatImageError(`${named}: this thread keeps no image named "${reference.image}".`, 400);
@@ -78,10 +78,18 @@ async function readReferences(
   );
 }
 
-/** Makes one image from a chat's card and keeps it with the chat. */
+/** Makes one image from a thread's card and keeps it with the thread. */
 export async function makeChatImage(
   spaceRoot: string,
-  { id: chat, card, prompt: asked, model: ref, aspectRatio, resolution, references: given = [] }: ChatImageRequestBody,
+  {
+    id: thread,
+    card,
+    prompt: asked,
+    model: ref,
+    aspectRatio,
+    resolution,
+    references: given = [],
+  }: ChatImageRequestBody,
   signal?: AbortSignal,
   {
     resolve = resolveImageModel,
@@ -92,9 +100,9 @@ export async function makeChatImage(
 ): Promise<ChatImageResponse> {
   const spaceId = registeredSpaceId(spaceRoot);
   // Asked before anything is paid for.
-  const events = await chatStore().read(spaceId, chat);
-  if (events === undefined) throw new ChatImageError("No such chat", 404);
-  requireChatView(events, sandboxId);
+  const events = await threadStore().read(spaceId, thread);
+  if (events === undefined) throw new ChatImageError("No such thread", 404);
+  requireThreadView(events, sandboxId);
   if (sandboxId && given.length) throw new ChatImageError("A sandbox image uses its confirmed prompt only.", 400);
   if (resolution !== undefined && !isImageResolution(resolution)) {
     throw new ChatImageError(`Resolution "${resolution}" isn't a size name, such as 2k`, 400);
@@ -107,7 +115,7 @@ export async function makeChatImage(
   }
   const model = `${resolved.providerId}/${resolved.modelId}`;
   const ratio = aspectRatio as `${number}:${number}` | undefined;
-  const read = await readReferences(spaceRoot, spaceId, chat, given);
+  const read = await readReferences(spaceRoot, spaceId, thread, given);
   const support = modelSupport(resolved.modelId, resolved.host);
   let sent: ReturnType<typeof keptReferences<ReadReference>>;
   try {
@@ -124,8 +132,8 @@ export async function makeChatImage(
   const logged = (facts: Pick<CallFacts, "outcome"> & Partial<CallFacts>) =>
     recordCall(spaceId, {
       media: "image",
-      chat,
-      scope: chatScope(events),
+      thread,
+      scope: threadScope(events),
       model,
       prompt,
       settings: {
@@ -157,7 +165,7 @@ export async function makeChatImage(
           model,
           summary: jobSummary(asked),
           settings: imageJobSettings(aspectRatio, resolution),
-          chat: { id: chat, card, prompt: asked, ...(madeFrom.length && { references: madeFrom }) },
+          thread: { id: thread, card, prompt: asked, ...(madeFrom.length && { references: madeFrom }) },
         },
         () => maker.start({ prompt, references, aspectRatio: ratio, resolution }),
       ));
@@ -184,7 +192,7 @@ export async function makeChatImage(
         502,
       );
     }
-    // This request had the outcome, and no list shows a chat's job.
+    // This request had the outcome, and no list shows a thread's job.
     await jobs.remove(job.id);
     if (outcome.file === undefined) throw new ChatImageError(outcome.error, 502);
     return {
@@ -202,11 +210,11 @@ export async function makeChatImage(
   }
   const image = await keepChatImage(
     spaceId,
-    chat,
+    thread,
     { card, model, prompt: asked, references: madeFrom },
     { mediaType: result.mediaType, data: result.data },
   );
-  if (!image) throw new ChatImageError("No such chat", 404);
+  if (!image) throw new ChatImageError("No such thread", 404);
   await logged({
     outcome: "answered",
     outputs: [image.name],

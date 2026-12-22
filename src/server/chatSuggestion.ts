@@ -4,7 +4,7 @@ import { recordCall } from "./generationLog.ts";
 
 export interface SuggestionInput {
   spaceId: string;
-  chat: string;
+  thread: string;
   scope: string;
   model: string;
   messages: readonly ChatMessage[];
@@ -37,7 +37,7 @@ function suggestion(text: string): string | undefined {
 }
 
 export async function suggestNextPrompt(
-  { spaceId, chat, scope, model, messages }: SuggestionInput,
+  { spaceId, thread, scope, model, messages }: SuggestionInput,
   signal: AbortSignal,
 ): Promise<string | undefined> {
   if (signal.aborted) return undefined;
@@ -63,7 +63,7 @@ export async function suggestNextPrompt(
       // Provider errors can quote the draft or conversation too.
       await recordCall(spaceId, {
         media: "text",
-        chat,
+        thread,
         scope,
         model,
         effort,

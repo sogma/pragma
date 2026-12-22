@@ -140,7 +140,7 @@ beforeEach(async () => {
     now: Date.now,
     spaceRoot: (spaceId) => loadGlobalConfig().spaces?.[spaceId]?.path,
     keepChatImage: async () => {
-      throw new Error("no chats here");
+      throw new Error("no threads here");
     },
   });
 });
@@ -262,7 +262,7 @@ describe("performSandboxGenerateVideo", () => {
       now: Date.now,
       spaceRoot: (spaceId) => loadGlobalConfig().spaces?.[spaceId]?.path,
       keepChatImage: async () => {
-        throw new Error("no chats here");
+        throw new Error("no threads here");
       },
     });
     const reference = (pin: number) => ({ pin, mediaType: "image/png", data: PNG_BASE64 });
@@ -529,7 +529,7 @@ describe("video references", () => {
       now: Date.now,
       spaceRoot: (spaceId) => loadGlobalConfig().spaces?.[spaceId]?.path,
       keepChatImage: async () => {
-        throw new Error("no chats here");
+        throw new Error("no threads here");
       },
     });
   const send = (fields: Partial<GenerateVideoRequestBody>, modelId = "seedance_2_0") =>

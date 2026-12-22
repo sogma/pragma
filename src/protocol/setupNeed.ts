@@ -29,7 +29,7 @@ export class SetupError extends Error {
 const OUTPUTS: readonly unknown[] = ["text", "image", "video"];
 
 /** Checked field by field, since a need also arrives in a reply's body and
- * is read back from a kept chat. */
+ * is read back from a kept thread. */
 export function isSetupNeed(value: unknown): value is SetupNeed {
   if (typeof value !== "object" || value === null) return false;
   const need = value as Record<string, unknown>;

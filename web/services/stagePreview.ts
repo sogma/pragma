@@ -3,8 +3,8 @@
 // stepping through the files it was shown with. It covers every group and
 // their tab strips, as what it shows belongs to none of them.
 //
-// A chat's images are no root's entries, so the preview names each by its
-// name, gives it no ⋮, and drags it as the chat's own. A picture still on
+// A thread's images are no root's entries, so the preview names each by its
+// name, gives it no ⋮, and drags it as the thread's own. A picture still on
 // this computer drags nowhere: nothing keeps it yet.
 import { basenameOf } from "../../src/protocol/rootedPath.ts";
 import { chatImageUrl } from "../core/apiClient.ts";
@@ -40,7 +40,7 @@ export interface StagePreview {
    * `paths`, each a root's entry, seen in `context`. */
   showFiles(paths: readonly string[], index: number, context?: string, regions?: RegionsAt): void;
   /** Shows `images[index]` over the editor, the arrows stepping through
-   * `images`, all of one chat. */
+   * `images`, all of one thread. */
   showChatImages(images: readonly ChatImageRef[], index: number, context?: string, regions?: RegionsAt): void;
   /** Shows `pictures[index]` over the editor, the arrows stepping through
    * `pictures`, each still on this computer. */
@@ -49,7 +49,7 @@ export interface StagePreview {
   closeIfShowing(file: StageFile): boolean;
 }
 
-/** One thing the preview shows: a root's entry by its path, one of a chat's
+/** One thing the preview shows: a root's entry by its path, one of a thread's
  * images, or a picture still on this computer by its address. */
 export type StageFile = { path: string } | ChatImageRef | { url: string };
 
@@ -60,12 +60,12 @@ export interface LocalPicture {
   url: string;
 }
 
-type Source = "files" | "chat" | "pictures";
+type Source = "files" | "thread" | "pictures";
 
 export function createStagePreview(deps: StagePreviewDeps): StagePreview {
-  const lists: Record<Source, readonly PreviewFile[]> = { files: [], chat: [], pictures: [] };
+  const lists: Record<Source, readonly PreviewFile[]> = { files: [], thread: [], pictures: [] };
   const regionsOf: Partial<Record<Source, RegionsAt>> = {};
-  let chat = "";
+  let thread = "";
   // Each local picture's address, by the path its list gives it: its place
   // there before its name, as two pasted pictures can share a name, and the
   // name last, as its extension says what the preview shows.
@@ -136,12 +136,12 @@ export function createStagePreview(deps: StagePreviewDeps): StagePreview {
         if (back?.isConnected && back !== document.body) back.focus({ preventScroll: true });
         else box.blur();
       },
-      ...(source === "chat"
+      ...(source === "thread"
         ? {
-            rawFileUrl: (name: string) => chatImageUrl(chat, name),
+            rawFileUrl: (name: string) => chatImageUrl(thread, name),
             outsideRoots: {
               drag: (file: PreviewFile, transfer: DataTransfer) =>
-                writeChatImageDrag(transfer, { chat, name: file.path }, chatImageUrl(chat, file.path)),
+                writeChatImageDrag(transfer, { thread, name: file.path }, chatImageUrl(thread, file.path)),
             },
           }
         : source === "pictures"
@@ -190,9 +190,9 @@ export function createStagePreview(deps: StagePreviewDeps): StagePreview {
       );
     },
     showChatImages(images, index, seenIn = deps.context(), regions) {
-      chat = images[0]?.chat ?? "";
+      thread = images[0]?.thread ?? "";
       show(
-        "chat",
+        "thread",
         images.map((image) => ({ path: image.name, name: image.name })),
         index,
         seenIn,
@@ -213,8 +213,8 @@ export function createStagePreview(deps: StagePreviewDeps): StagePreview {
       const file = index === undefined ? undefined : lists[shownSource][index];
       if (!shown || !file) return false;
       const showing =
-        "chat" in asked
-          ? shownSource === "chat" && chat === asked.chat && file.path === asked.name
+        "thread" in asked
+          ? shownSource === "thread" && thread === asked.thread && file.path === asked.name
           : "url" in asked
             ? shownSource === "pictures" && pictureUrls.get(file.path) === asked.url
             : shownSource === "files" && file.path === asked.path;

@@ -153,10 +153,10 @@ describe("readGenerations", () => {
     expect(await readGenerations(spaceId, reader(), { limit: 1 }, false)).toMatchObject([{ run: "r2" }]);
   });
 
-  it("gives the assistant's own calls only where chats may be read", async () => {
+  it("gives the assistant's own calls only where threads may be read", async () => {
     await recordCall(spaceId, {
       media: "turn",
-      chat: "c1",
+      thread: "c1",
       scope: "",
       model: "test/m",
       outcome: "answered",
@@ -165,7 +165,7 @@ describe("readGenerations", () => {
     await flowRun("names.flow.html", "r1", [{ node: "gen-1" }]);
 
     expect(await readGenerations(spaceId, reader(), { assistant: true }, true)).toMatchObject([
-      { type: "call", chat: "c1", steps: 2 },
+      { type: "call", thread: "c1", steps: 2 },
     ]);
     expect(await readGenerations(spaceId, reader(), { assistant: true }, false)).toEqual([]);
     expect(await readGenerations(spaceId, reader(), {}, true)).toMatchObject([{ type: "run", run: "r1" }]);
@@ -175,7 +175,7 @@ describe("readGenerations", () => {
 describe("the read_generations tool", () => {
   it("tells a run's start, calls and end as lines a model reads", async () => {
     await flowRun("names.flow.html", "r1", [{ node: "gen-1" }, { node: "gen-2", failed: true }]);
-    const answer = await generationsTool(space, reader(), { chats: false }).run({ flow: "names.flow.html" });
+    const answer = await generationsTool(space, reader(), { threads: false }).run({ flow: "names.flow.html" });
 
     expect(answer).toMatch(/^Run at \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}, started from the graph; failed after/);
     expect(answer).toContain("  gen-1, Generate Text: on test/m, answered");
@@ -187,13 +187,13 @@ describe("the read_generations tool", () => {
   it("says the log is off, and reads nothing kept from before, while it's off", async () => {
     await flowRun("names.flow.html", "r1", [{ node: "gen-1" }]);
     saveGlobalConfig({ ...loadGlobalConfig(), keepGenerationLog: false });
-    expect(await generationsTool(space, reader(), { chats: true }).run({})).toBe(
+    expect(await generationsTool(space, reader(), { threads: true }).run({})).toBe(
       "The generation log is off, so no runs are kept to read. Turn on Log generations in Settings → AI Models.",
     );
   });
 
   it("says when the log holds nothing the reader can see", async () => {
-    const tool = generationsTool(space, reader(), { chats: false });
+    const tool = generationsTool(space, reader(), { threads: false });
     expect(await tool.run({ failed: true })).toBe(
       "The generation log holds no failed Flow runs from the last 7 days that you can see.",
     );

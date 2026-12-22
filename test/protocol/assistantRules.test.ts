@@ -48,7 +48,7 @@ describe("waitReasons", () => {
     expect(waitReasons(turn, "editing")).toEqual([undefined, "instructions", "needs", "needs"]);
   });
 
-  it("holds a change outside the chat's folders in Editing, the space's own scope included, and what needs it", () => {
+  it("holds a change outside the thread's folders in Editing, the space's own scope included, and what needs it", () => {
     const turn = [{ ...create("kai", "x.md"), outside: "kai" }, edit("a.md", [0]), { ...edit("b.md"), outside: "" }];
     expect(waitReasons(turn, "editing")).toEqual(["outside", "needs", "outside"]);
     expect(waitReasons([edit("c.md")], "editing")).toEqual([undefined]);

@@ -1,5 +1,5 @@
 /* What a thread has changed and nobody has kept or discarded
-   (services/chatReviews.ts): the color and glyph of each kind of change, and
+   (services/threadReviews.ts): the color and glyph of each kind of change, and
    where the tree, the tabs and the status bar wear them. */
 
 /* On whatever carries the kind: a tree row, a folder's dot, a tab or a piece

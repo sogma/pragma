@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { agentModelRef } from "../../../src/protocol/agentSetup.ts";
-import type { ChatLogResponse, ChatMode, ChatResponse, ChatSummary } from "../../../src/protocol/api.ts";
+import type { ChatMode, ChatResponse, ThreadLogResponse, ThreadSummary } from "../../../src/protocol/api.ts";
 import { parseRootedPath } from "../../../src/protocol/rootedPath.ts";
 import { SetupError } from "../../../src/protocol/setupNeed.ts";
 import { wikilinkFromRoot } from "../../../src/protocol/wikilink.ts";
@@ -10,25 +10,25 @@ import {
   chatImageSize,
   type FileResponse,
   fetchAgentPicture,
-  fetchChat,
-  fetchChatReview,
-  fetchChats,
   fetchSkills,
+  fetchThread,
+  fetchThreadReview,
+  fetchThreads,
   postAgentChat,
   postChat,
-  postChatAllow,
   postChatFile,
   postChatImage,
-  postChatRecord,
   postChatStop,
   postChatSuggestion,
-  postCloseChat,
+  postCloseThread,
   postCreateEntry,
-  postDeleteChat,
-  postRenameChat,
+  postDeleteThread,
+  postRenameThread,
   postSaveChatImage,
+  postThreadAllow,
+  postThreadRecord,
   putFile,
-  waitChatNamed,
+  waitThreadNamed,
 } from "../../../web/core/apiClient.ts";
 import type { ChatAgent } from "../../../web/core/chatAgents.ts";
 import type { ChatScreen } from "../../../web/core/chatContext.ts";
@@ -42,14 +42,14 @@ import { chipRemoveOf, FILE_CHIP_MENU } from "../../../web/lib/fileChip.ts";
 import { installTextMenu } from "../../../web/lib/textMenu.ts";
 import type { ImageModelPick } from "../../../web/services/chatImageCards.ts";
 import { saveChatImageCopy } from "../../../web/services/chatImageCopies.ts";
-import { CHAT_ROW_MENU, createChatList } from "../../../web/services/chatList.ts";
-import { createChatReviews } from "../../../web/services/chatReviews.ts";
 import { createChatTurns } from "../../../web/services/chatTurns.ts";
 import { type ConfirmOptions, createDialogService } from "../../../web/services/dialog.ts";
 import { createFormats } from "../../../web/services/formats.ts";
 import type { MenuContribution, MenuItem } from "../../../web/services/menus.ts";
 import { rightSidebarHidden } from "../../../web/services/settings.ts";
 import { createStagePreview } from "../../../web/services/stagePreview.ts";
+import { createThreadList, THREAD_ROW_MENU } from "../../../web/services/threadList.ts";
+import { createThreadReviews } from "../../../web/services/threadReviews.ts";
 import { CHAT_LINK_MENU, type Chat, type ChatDeps, wireChat } from "../../../web/view/chat.ts";
 import { wireModelPickers } from "../../../web/view/modelSelect.ts";
 import { fakeDrag } from "../support/drag.ts";
@@ -72,28 +72,28 @@ vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
   postChatSuggestion: vi.fn(),
   postCreateEntry: vi.fn(),
   putFile: vi.fn(),
-  fetchChats: vi.fn(async () => []),
-  fetchChat: vi.fn(),
-  fetchChatReview: vi.fn(),
+  fetchThreads: vi.fn(async () => []),
+  fetchThread: vi.fn(),
+  fetchThreadReview: vi.fn(),
   fetchSkills: vi.fn(async () => ({ version: "1", trusted: true, skills: [] })),
   fetchLibraries: vi.fn(async () => ({ libraries: [] })),
-  postChatRecord: vi.fn(async () => {}),
-  postChatAllow: vi.fn(async () => []),
-  postRenameChat: vi.fn(async () => {}),
-  postDeleteChat: vi.fn(async () => {}),
-  postCloseChat: vi.fn(async () => {}),
+  postThreadRecord: vi.fn(async () => {}),
+  postThreadAllow: vi.fn(async () => []),
+  postRenameThread: vi.fn(async () => {}),
+  postDeleteThread: vi.fn(async () => {}),
+  postCloseThread: vi.fn(async () => {}),
   postChatImage: vi.fn(),
   postChatFile: vi.fn(),
   fetchAgentPicture: vi.fn(),
   postSaveChatImage: vi.fn(),
   chatImageSize: vi.fn(async () => 2_195_937),
-  waitChatNamed: vi.fn(async () => false),
+  waitThreadNamed: vi.fn(async () => false),
 }));
 
-// The menus the chat registers, by id.
+// The menus the thread registers, by id.
 let menus: Map<string, MenuContribution>;
 
-// What the user sees, as a test sets it, and the chat following it.
+// What the user sees, as a test sets it, and the thread following it.
 let screen: ChatScreen;
 let chat: Chat;
 
@@ -154,7 +154,7 @@ function testChatPick(mode: ChatMode = "suggesting"): ChatDeps["chatPick"] {
 }
 
 function setup(mode: ChatMode = "suggesting", overrides: Partial<ChatDeps> & { textDefault?: Emitter<string> } = {}) {
-  const { chat: panel, models } = chatMarkup();
+  const { thread: panel, models } = chatMarkup();
   const host = document.createElement("div");
   host.id = "pane-host";
   document.body.replaceChildren(panel, host);
@@ -208,7 +208,7 @@ function setup(mode: ChatMode = "suggesting", overrides: Partial<ChatDeps> & { t
     spaceTrust: { askForOpenSpace: vi.fn(async () => {}) },
     commands: { run: vi.fn(async () => true) },
     commandContext: () => ({ tab: { kind: "empty" }, pane: undefined }),
-    list: createChatList(),
+    list: createThreadList(),
     ...overrides,
   };
   if (deps.chatAgents) {
@@ -251,14 +251,14 @@ beforeEach(() => {
   vi.mocked(postChatSuggestion).mockReset().mockResolvedValue(undefined);
   vi.mocked(postCreateEntry).mockReset();
   vi.mocked(putFile).mockReset();
-  vi.mocked(fetchChats).mockReset().mockResolvedValue([]);
-  vi.mocked(fetchChat).mockReset();
-  vi.mocked(postChatRecord).mockClear();
-  vi.mocked(postChatAllow).mockReset().mockResolvedValue([]);
-  vi.mocked(postRenameChat).mockClear();
-  vi.mocked(postDeleteChat).mockClear();
-  vi.mocked(postCloseChat).mockClear();
-  vi.mocked(waitChatNamed).mockReset().mockResolvedValue(false);
+  vi.mocked(fetchThreads).mockReset().mockResolvedValue([]);
+  vi.mocked(fetchThread).mockReset();
+  vi.mocked(postThreadRecord).mockClear();
+  vi.mocked(postThreadAllow).mockReset().mockResolvedValue([]);
+  vi.mocked(postRenameThread).mockClear();
+  vi.mocked(postDeleteThread).mockClear();
+  vi.mocked(postCloseThread).mockClear();
+  vi.mocked(waitThreadNamed).mockReset().mockResolvedValue(false);
   vi.mocked(postChatImage).mockReset();
   vi.mocked(postChatFile).mockReset();
   vi.mocked(fetchAgentPicture).mockReset();
@@ -288,8 +288,8 @@ const observerStop = () =>
     ...document.querySelectorAll<HTMLButtonElement>('#right-sidebar-chat button[aria-label^="Stop "]:not(#chat-send)'),
   ].find((button) => !button.closest("[hidden]"));
 const noActivity = { listed: 0, read: 0, staged: 0 };
-const working = (chat: string, turn = "first") => ({
-  chat,
+const working = (thread: string, turn = "first") => ({
+  thread,
   turn,
   phase: "working" as const,
   listed: 1,
@@ -316,7 +316,7 @@ function pickModel(deps: ChatDeps, label = "Claude Code"): void {
 
 function withViews(overrides: Partial<ChatDeps> = {}) {
   const onViewChange = vi.fn<NonNullable<ChatDeps["onViewChange"]>>();
-  const list = createChatList();
+  const list = createThreadList();
   setup("editing", { ...overrides, onViewChange, list });
   return { list, switchView: onViewChange.mock.calls[0][0] };
 }
@@ -324,7 +324,7 @@ function withViews(overrides: Partial<ChatDeps> = {}) {
 describe("changing the workspace view", () => {
   it("starts fresh and preserves plain text without restoring a cached thread or sending it", async () => {
     const thread = kept("c", "Scene");
-    vi.mocked(fetchChat).mockResolvedValueOnce({ chat: thread, entries: [{ kind: "asked", text: "Past prompt" }] });
+    vi.mocked(fetchThread).mockResolvedValueOnce({ thread, entries: [{ kind: "asked", text: "Past prompt" }] });
     const { list, switchView } = withViews();
     await chat.open(thread);
     expect(transcript()).toEqual(["Past prompt"]);
@@ -338,27 +338,27 @@ describe("changing the workspace view", () => {
     expect(postChat).not.toHaveBeenCalled();
     press({});
     await vi.waitFor(() => expect(postChat).toHaveBeenCalledOnce());
-    expect(chatSent(0)).toBe(list.get().showing);
+    expect(threadSent(0)).toBe(list.get().showing);
   });
 
   it("ignores a late list and open from the previous view", async () => {
     const previous = kept("a", "Outside");
     const next = kept("b", "Inside");
-    const listing = Promise.withResolvers<ChatSummary[]>();
-    const opening = Promise.withResolvers<ChatLogResponse>();
-    vi.mocked(fetchChats).mockReturnValueOnce(listing.promise).mockResolvedValue([next]);
-    vi.mocked(fetchChat).mockReturnValueOnce(opening.promise);
+    const listing = Promise.withResolvers<ThreadSummary[]>();
+    const opening = Promise.withResolvers<ThreadLogResponse>();
+    vi.mocked(fetchThreads).mockReturnValueOnce(listing.promise).mockResolvedValue([next]);
+    vi.mocked(fetchThread).mockReturnValueOnce(opening.promise);
     const { list, switchView } = withViews();
     const old = chat.open(previous);
     switchView();
-    await vi.waitFor(() => expect(list.get().chats).toEqual([next]));
+    await vi.waitFor(() => expect(list.get().threads).toEqual([next]));
     listing.resolve([previous]);
-    opening.resolve({ chat: previous, entries: [{ kind: "asked", text: "Outside" }] });
+    opening.resolve({ thread: previous, entries: [{ kind: "asked", text: "Outside" }] });
     await old;
     expect(transcript()).toEqual([]);
     expect(recentRows()).toEqual(["Inside"]);
-    expect(list.get().chats).toEqual([next]);
-    expect(fetchChat).toHaveBeenCalledOnce();
+    expect(list.get().threads).toEqual([next]);
+    expect(fetchThread).toHaveBeenCalledOnce();
   });
 
   it("leaves a prompt awaiting save unsent and editable", async () => {
@@ -397,7 +397,7 @@ describe("changing the workspace view", () => {
     });
     await before.promise;
     expect(input().disabled).toBe(true);
-    expect(list.get().working?.chat).toBe(chatSent(1));
+    expect(list.get().working?.thread).toBe(threadSent(1));
     after.resolve({ reply: "Inside" });
     await vi.waitFor(() => expect(transcript()).toEqual(["Next", "Inside"]));
     expect(list.get().unread.size).toBe(0);
@@ -424,14 +424,14 @@ describe("the global text default in chat", () => {
     expect(first).toMatchObject(claude);
     textDefault.set(codex);
     await sendTurn();
-    expect(vi.mocked(postAgentChat).mock.calls[1][0]).toMatchObject({ ...claude, chat: first.chat });
-    newChatButton().click();
+    expect(vi.mocked(postAgentChat).mock.calls[1][0]).toMatchObject({ ...claude, thread: first.thread });
+    newThreadButton().click();
     expect(modelButton().ariaLabel).toBe("Chat model: Codex");
     await sendTurn();
     const next = vi.mocked(postAgentChat).mock.calls[2][0];
     expect(next.agent).toBe("codex");
     expect(next.agentModel).toBeUndefined();
-    expect(next.chat).not.toBe(first.chat);
+    expect(next.thread).not.toBe(first.thread);
     expect(postChat).not.toHaveBeenCalled();
   });
 
@@ -462,7 +462,7 @@ describe("the global text default in chat", () => {
     expect(modelButton().ariaLabel).toBe("Chat model: Text");
     await sendTurn();
     expect(vi.mocked(postChat).mock.calls[0][2]?.model).toBe("local/text");
-    newChatButton().click();
+    newThreadButton().click();
     expect(modelButton().ariaLabel).toBe("Chat model: Text");
     const [row] = modelChoices(deps);
     expect(row).toMatchObject({ label: "Default (Opus)", detail: "Claude Code" });
@@ -541,13 +541,13 @@ describe("the global text default in chat", () => {
     type("do not redirect");
     textDefault.set(opus);
     expect(modelButton().ariaLabel).toBe("Chat model: Text");
-    expect(newChatButton().disabled).toBe(false);
+    expect(newThreadButton().disabled).toBe(false);
     type("");
     expect(modelButton().ariaLabel).toBe("Chat model: Opus");
-    expect(newChatButton().disabled).toBe(true);
+    expect(newThreadButton().disabled).toBe(true);
     type("carry this over");
     textDefault.set(codex);
-    newChatButton().click();
+    newThreadButton().click();
     expect(modelButton().ariaLabel).toBe("Chat model: Codex");
     expect(input().value).toBe("carry this over");
   });
@@ -563,7 +563,7 @@ describe("the global text default in chat", () => {
     expect(postChat).toHaveBeenCalledOnce();
     expect(postAgentChat).not.toHaveBeenCalled();
     const pinned = { ...kept("b", "Pinned"), model: "local/text" };
-    vi.mocked(fetchChat).mockResolvedValueOnce({ chat: pinned, entries: [] });
+    vi.mocked(fetchThread).mockResolvedValueOnce({ thread: pinned, entries: [] });
     await chat.open(pinned);
     expect(deps.chatPick.request().model).toBe("local/text");
     await sendTurn();
@@ -591,8 +591,8 @@ describe("the global text default in chat", () => {
 
   it("lets a project's latest conversation reopen over a global default and keeps agents out of libraries", async () => {
     const old = kept("a", "Existing", "projects/a");
-    vi.mocked(fetchChats).mockResolvedValue([old]);
-    vi.mocked(fetchChat).mockResolvedValueOnce({ chat: old, entries: [{ kind: "asked", text: "previous" }] });
+    vi.mocked(fetchThreads).mockResolvedValue([old]);
+    vi.mocked(fetchThread).mockResolvedValueOnce({ thread: old, entries: [{ kind: "asked", text: "previous" }] });
     const deps = setup("viewing", { ...available(), textDefault: new Emitter(opus) });
     look("projects/a", "projects/a");
     await vi.waitFor(() => expect(transcript()).toEqual(["previous"]));
@@ -635,8 +635,8 @@ describe("a thread's agent", () => {
   it("restores a saved ACP choice and preserves the draft when the provider disables it", async () => {
     const models = [{ id: "fast", name: "Fast" }];
     const agentModels = new Emitter({ codex: { models, enabled: ["fast"] } });
-    const thread: ChatSummary = { ...kept("c", "Scene"), agent: "codex", agentModel: "fast" };
-    vi.mocked(fetchChat).mockResolvedValue({ chat: thread, entries: [{ kind: "asked", text: "Past prompt" }] });
+    const thread: ThreadSummary = { ...kept("c", "Scene"), agent: "codex", agentModel: "fast" };
+    vi.mocked(fetchThread).mockResolvedValue({ thread, entries: [{ kind: "asked", text: "Past prompt" }] });
     const deps = setup("viewing", { chatAgents: availableAgents("codex"), agentModels });
     await chat.open(thread);
     expect(modelButton().ariaLabel).toBe("Chat model: Fast");
@@ -651,7 +651,7 @@ describe("a thread's agent", () => {
     press({});
     await vi.waitFor(() => expect(postAgentChat).toHaveBeenCalledOnce());
     expect(vi.mocked(postAgentChat).mock.calls[0][0]).toMatchObject({
-      chat: thread.id,
+      thread: thread.id,
       agentModel: "fast",
       message: "Draft",
     });
@@ -713,15 +713,15 @@ describe("a thread's agent", () => {
   it.each(["Text", "Claude Code", "Codex", "typing"])(
     "ignores a late load of the last Claude thread after %s",
     async (action) => {
-      const latest: ChatSummary = { ...kept("a", "Old scene"), agent: "claude-code" };
-      const pending = Promise.withResolvers<ChatLogResponse>();
-      vi.mocked(fetchChats).mockResolvedValue([latest]);
-      vi.mocked(fetchChat).mockReturnValueOnce(pending.promise);
+      const latest: ThreadSummary = { ...kept("a", "Old scene"), agent: "claude-code" };
+      const pending = Promise.withResolvers<ThreadLogResponse>();
+      vi.mocked(fetchThreads).mockResolvedValue([latest]);
+      vi.mocked(fetchThread).mockReturnValueOnce(pending.promise);
       const deps = setup("suggesting", { chatAgents: availableAgents("claude-code", "codex") });
-      await vi.waitFor(() => expect(fetchChat).toHaveBeenCalledWith(latest.id));
+      await vi.waitFor(() => expect(fetchThread).toHaveBeenCalledWith(latest.id));
       if (action === "typing") type("My unsent draft");
       else pickModel(deps, action);
-      pending.resolve({ chat: latest, entries: [{ kind: "asked", text: "Old question" }] });
+      pending.resolve({ thread: latest, entries: [{ kind: "asked", text: "Old question" }] });
       await pending.promise;
       await Promise.resolve();
       expect(transcript()).toEqual([]);
@@ -753,7 +753,7 @@ describe("a thread's agent", () => {
   it("asks before switching a used thread, carrying the unsent draft only on confirmation", async () => {
     const deps = setup("suggesting", { chatAgents: availableAgents("codex") });
     await sendTurn();
-    const first = vi.mocked(postChat).mock.calls[0][1].chat;
+    const first = vi.mocked(postChat).mock.calls[0][1].thread;
     const confirm = vi.spyOn(deps.dialog, "confirm").mockResolvedValueOnce(false).mockResolvedValueOnce(true);
     type("my draft");
     pickModel(deps, "Codex");
@@ -829,15 +829,15 @@ describe("a thread's agent", () => {
       vi.mocked(postAgentChat).mockResolvedValueOnce({ reply: "Done", suggestionId: "ignored" });
       await sendTurn();
       const [turn] = vi.mocked(postAgentChat).mock.calls[0];
-      expect(turn).toEqual({ chat: expect.any(String), scope: "", message: "go", mode, agent: "claude-code" });
+      expect(turn).toEqual({ thread: expect.any(String), scope: "", message: "go", mode, agent: "claude-code" });
       expect(modelButton().disabled).toBe(false);
       await sendTurn();
-      expect(vi.mocked(postAgentChat).mock.calls[1][0].chat).toBe(turn.chat);
+      expect(vi.mocked(postAgentChat).mock.calls[1][0].thread).toBe(turn.thread);
       expect(pick).not.toHaveBeenCalled();
       expect(postChat).not.toHaveBeenCalled();
       expect(postChatSuggestion).not.toHaveBeenCalled();
-      expect(waitChatNamed).not.toHaveBeenCalled();
-      newChatButton().click();
+      expect(waitThreadNamed).not.toHaveBeenCalled();
+      newThreadButton().click();
       expect(modelButton().hidden).toBe(false);
       expect(modeButton?.ariaLabel).toBe(`Assistant mode: ${label}`);
       expect(modeButton?.dataset.tooltip).toBeUndefined();
@@ -862,7 +862,7 @@ describe("a thread's agent", () => {
     await sendTurn();
     const turns = vi.mocked(postAgentChat).mock.calls.map(([turn]) => turn);
     expect(turns[0]).toEqual({
-      chat: expect.any(String),
+      thread: expect.any(String),
       scope: "",
       message: "go",
       mode: "suggesting",
@@ -898,12 +898,12 @@ describe("a thread's agent", () => {
     expect(modelButton().disabled).toBe(false);
     await sendTurn();
     const [first, second] = vi.mocked(postAgentChat).mock.calls.map(([turn]) => turn);
-    expect(first).toEqual({ chat: expect.any(String), scope: "", message: "go", mode: "editing", agent: "codex" });
+    expect(first).toEqual({ thread: expect.any(String), scope: "", message: "go", mode: "editing", agent: "codex" });
     expect(second).toEqual(first);
     expect(pick).not.toHaveBeenCalled();
     expect(postChat).not.toHaveBeenCalled();
     expect(postChatSuggestion).not.toHaveBeenCalled();
-    expect(waitChatNamed).not.toHaveBeenCalled();
+    expect(waitThreadNamed).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -925,7 +925,7 @@ describe("a thread's agent", () => {
     expect(transcript()).toEqual([]);
     expect(postAgentChat).not.toHaveBeenCalled();
     expect(postChat).not.toHaveBeenCalled();
-    newChatButton().click();
+    newThreadButton().click();
     expect(input().value).toBe("  my draft  ");
     expect(input().form?.hidden).toBe(false);
     expect(modelButton().getAttribute("aria-label")).toBe("Chat model: Text");
@@ -939,9 +939,12 @@ describe("a thread's agent", () => {
     "keeps restored %s threads reviewable but unavailable with different billing",
     async (agent, other, label, name) => {
       const chatAgents = availableAgents(other);
-      const reviews = createChatReviews(vi.fn());
-      const restored: ChatSummary = { ...kept("a", "Scene"), agent };
-      vi.mocked(fetchChat).mockResolvedValue({ chat: restored, entries: [{ kind: "asked", text: "Read the scene" }] });
+      const reviews = createThreadReviews(vi.fn());
+      const restored: ThreadSummary = { ...kept("a", "Scene"), agent };
+      vi.mocked(fetchThread).mockResolvedValue({
+        thread: restored,
+        entries: [{ kind: "asked", text: "Read the scene" }],
+      });
       const summary = {
         id: restored.id,
         setId: "set",
@@ -951,7 +954,7 @@ describe("a thread's agent", () => {
         recoveries: 0,
       };
       reviews.update([summary]);
-      vi.mocked(fetchChatReview).mockResolvedValueOnce({
+      vi.mocked(fetchThreadReview).mockResolvedValueOnce({
         ...summary,
         changes: [{ path: "Scene.md", kind: "edit", actors: ["agent"] }],
         pendingJobs: [],
@@ -959,8 +962,8 @@ describe("a thread's agent", () => {
       });
       setup("viewing", { chatAgents, reviews });
       await chat.open(restored);
-      await vi.waitFor(() => expect(document.querySelector(".chat-review")?.textContent).toContain("Scene.md"));
-      expect(document.querySelector(".chat-review")?.textContent).toContain(`Edited · ${name}`);
+      await vi.waitFor(() => expect(document.querySelector(".thread-review")?.textContent).toContain("Scene.md"));
+      expect(document.querySelector(".thread-review")?.textContent).toContain(`Edited · ${name}`);
       expect(transcript()).toEqual(["Read the scene"]);
       expect(document.querySelector<HTMLElement>(".chat-agent-unavailable")?.hidden).toBe(false);
       expect(document.querySelector(".chat-agent-unavailable")?.textContent).toContain(
@@ -979,7 +982,7 @@ describe("a thread's agent", () => {
       expect(modelButton().disabled).toBe(false);
       expect(modelButton().hidden).toBe(false);
       await sendTurn();
-      expect(vi.mocked(postAgentChat).mock.calls[0][0]).toMatchObject({ chat: restored.id, agent });
+      expect(vi.mocked(postAgentChat).mock.calls[0][0]).toMatchObject({ thread: restored.id, agent });
     },
   );
 
@@ -996,7 +999,7 @@ describe("a thread's agent", () => {
     type("please edit");
     press({});
     await vi.waitFor(() => expect(postAgentChat).toHaveBeenCalledOnce());
-    const progress = { ...working(vi.mocked(postAgentChat).mock.calls[0][0].chat), ...noActivity };
+    const progress = { ...working(vi.mocked(postAgentChat).mock.calls[0][0].thread), ...noActivity };
     expect(dots().hidden).toBe(false);
     turns.beginPoll()([progress]);
     expect(dots().hidden).toBe(false);
@@ -1022,10 +1025,10 @@ describe("a thread's agent", () => {
 describe("reopening an agent thread", () => {
   it("marks the interrupted question once, in place, even after a later answer", async () => {
     const turns = createChatTurns();
-    const thread: ChatSummary = { ...kept("c", "Scene"), agent: "codex" };
-    vi.mocked(fetchChats).mockResolvedValue([thread]);
-    vi.mocked(fetchChat).mockResolvedValueOnce({
-      chat: thread,
+    const thread: ThreadSummary = { ...kept("c", "Scene"), agent: "codex" };
+    vi.mocked(fetchThreads).mockResolvedValue([thread]);
+    vi.mocked(fetchThread).mockResolvedValueOnce({
+      thread,
       entries: [
         { kind: "asked", text: "Edit the scene", interrupted: true },
         { kind: "asked", text: "What changed?" },
@@ -1042,15 +1045,15 @@ describe("reopening an agent thread", () => {
       ]),
     );
     turns.beginPoll()([]);
-    expect(fetchChat).toHaveBeenCalledOnce();
+    expect(fetchThread).toHaveBeenCalledOnce();
     expect(turnProgress().hidden).toBe(true);
     expect(postAgentChat).not.toHaveBeenCalled();
   });
 
   it.each(["answered", "interrupted"])("protects a draft and review until another host's turn is %s", async (end) => {
     const turns = createChatTurns();
-    const reviews = createChatReviews(vi.fn());
-    const thread: ChatSummary = { ...kept("b", "Scene"), agent: "codex" };
+    const reviews = createThreadReviews(vi.fn());
+    const thread: ThreadSummary = { ...kept("b", "Scene"), agent: "codex" };
     const question = { kind: "asked" as const, text: "Edit the scene" };
     const summary = {
       id: thread.id,
@@ -1061,16 +1064,16 @@ describe("reopening an agent thread", () => {
       recoveries: 0,
     };
     reviews.update([summary]);
-    vi.mocked(fetchChatReview).mockResolvedValueOnce({
+    vi.mocked(fetchThreadReview).mockResolvedValueOnce({
       ...summary,
       changes: [{ path: "Scene.md", kind: "edit", actors: ["agent"] }],
       pendingJobs: [],
       recovered: [],
     });
-    vi.mocked(fetchChat).mockResolvedValueOnce({ chat: thread, entries: [question], agentBusy: true });
+    vi.mocked(fetchThread).mockResolvedValueOnce({ thread, entries: [question], agentBusy: true });
     setup("viewing", { chatAgents: availableAgents("codex"), turns, reviews });
     await chat.open(thread);
-    const controls = () => [...document.querySelectorAll<HTMLButtonElement>(".chat-review-actions button")];
+    const controls = () => [...document.querySelectorAll<HTMLButtonElement>(".thread-review-actions button")];
     await vi.waitFor(() => expect(controls()).toHaveLength(2));
     expect(controls().every((button) => button.disabled)).toBe(true);
     expect(turnProgress().hidden).toBe(false);
@@ -1082,8 +1085,8 @@ describe("reopening an agent thread", () => {
     expect(sendButton().getAttribute("aria-label")).toBe("Send");
     expect(sendButton().disabled).toBe(true);
     press({});
-    const final = Promise.withResolvers<ChatLogResponse>();
-    vi.mocked(fetchChat).mockReturnValueOnce(final.promise);
+    const final = Promise.withResolvers<ThreadLogResponse>();
+    vi.mocked(fetchThread).mockReturnValueOnce(final.promise);
     turns.beginPoll()([]);
     turns.beginPoll()([]);
     expect(sendButton().disabled).toBe(true);
@@ -1091,14 +1094,14 @@ describe("reopening an agent thread", () => {
     type("My revised follow-up");
     input().setSelectionRange(2, 7);
     final.resolve({
-      chat: thread,
+      thread,
       entries:
         end === "answered" ? [question, { kind: "answered", reply: "Done." }] : [{ ...question, interrupted: true }],
     });
     const result = end === "answered" ? "Done." : expect.stringContaining("This turn was interrupted.");
     await vi.waitFor(() => expect(transcript()).toEqual([question.text, result]));
     turns.beginPoll()([]);
-    expect(fetchChat).toHaveBeenCalledTimes(2);
+    expect(fetchThread).toHaveBeenCalledTimes(2);
     expect(turnProgress().hidden).toBe(true);
     expect(controls().every((button) => !button.disabled)).toBe(true);
     expect(sendButton().disabled).toBe(false);
@@ -1110,14 +1113,14 @@ describe("reopening an agent thread", () => {
 
   it("checks a cached thread on reopen and follows consecutive turns from another host", async () => {
     const turns = createChatTurns();
-    const thread: ChatSummary = { ...kept("a", "Scene"), agent: "codex" };
+    const thread: ThreadSummary = { ...kept("a", "Scene"), agent: "codex" };
     const first = { kind: "asked" as const, text: "Read the scene" };
     const next = [first, { kind: "answered" as const, reply: "Read." }, { kind: "asked" as const, text: "Revise it" }];
-    vi.mocked(fetchChat)
-      .mockResolvedValueOnce({ chat: thread, entries: [] })
-      .mockResolvedValueOnce({ chat: thread, entries: [first], agentBusy: true })
-      .mockResolvedValueOnce({ chat: thread, entries: next, agentBusy: true })
-      .mockResolvedValueOnce({ chat: thread, entries: [...next, { kind: "answered", reply: "Done." }] });
+    vi.mocked(fetchThread)
+      .mockResolvedValueOnce({ thread, entries: [] })
+      .mockResolvedValueOnce({ thread, entries: [first], agentBusy: true })
+      .mockResolvedValueOnce({ thread, entries: next, agentBusy: true })
+      .mockResolvedValueOnce({ thread, entries: [...next, { kind: "answered", reply: "Done." }] });
     setup("viewing", { chatAgents: availableAgents("codex"), turns });
     await chat.open(thread);
     chat.start();
@@ -1134,39 +1137,39 @@ describe("reopening an agent thread", () => {
 
   it("keeps watching when the thread lock outlasts local progress", async () => {
     const turns = createChatTurns();
-    const thread: ChatSummary = { ...kept("d", "Scene"), agent: "claude-code" };
+    const thread: ThreadSummary = { ...kept("d", "Scene"), agent: "claude-code" };
     const question = { kind: "asked" as const, text: "Show the outline" };
-    const busy = { chat: thread, entries: [question], agentBusy: true as const };
-    vi.mocked(fetchChat)
-      .mockResolvedValueOnce({ chat: thread, entries: [] })
+    const busy = { thread, entries: [question], agentBusy: true as const };
+    vi.mocked(fetchThread)
+      .mockResolvedValueOnce({ thread, entries: [] })
       .mockResolvedValueOnce(busy)
-      .mockResolvedValueOnce({ chat: thread, entries: [question, { kind: "answered", reply: "Here it is." }] });
+      .mockResolvedValueOnce({ thread, entries: [question, { kind: "answered", reply: "Here it is." }] });
     setup("viewing", { chatAgents: availableAgents("claude-code"), turns });
     await chat.open(thread);
     turns.beginPoll()([working(thread.id)]);
     expect(dots().hidden).toBe(false);
     expect(turnProgress().textContent).toBe("1 listing · 2 reads · 1 staged change");
-    expect(fetchChat).toHaveBeenCalledOnce();
+    expect(fetchThread).toHaveBeenCalledOnce();
     turns.beginPoll()([]);
     await vi.waitFor(() => expect(transcript()).toEqual([question.text]));
-    expect(fetchChat).toHaveBeenCalledTimes(2);
+    expect(fetchThread).toHaveBeenCalledTimes(2);
     expect(dots().hidden).toBe(true);
     expect(turnProgress().textContent).toBe("This thread is busy in another window.");
     turns.beginPoll()([]);
     await vi.waitFor(() => expect(transcript()).toEqual([question.text, "Here it is."]));
     turns.beginPoll()([]);
-    expect(fetchChat).toHaveBeenCalledTimes(3);
+    expect(fetchThread).toHaveBeenCalledTimes(3);
     expect(postAgentChat).not.toHaveBeenCalled();
   });
 
   it("retries a missed owner check on the next poll without sending anything", async () => {
     const turns = createChatTurns();
-    const thread: ChatSummary = { ...kept("f", "Scene"), agent: "codex" };
+    const thread: ThreadSummary = { ...kept("f", "Scene"), agent: "codex" };
     const question = { kind: "asked" as const, text: "Read the scene" };
-    vi.mocked(fetchChat)
-      .mockResolvedValueOnce({ chat: thread, entries: [question], agentBusy: true })
+    vi.mocked(fetchThread)
+      .mockResolvedValueOnce({ thread, entries: [question], agentBusy: true })
       .mockRejectedValueOnce(new Error("offline"))
-      .mockResolvedValueOnce({ chat: thread, entries: [question, { kind: "answered", reply: "Read." }] });
+      .mockResolvedValueOnce({ thread, entries: [question, { kind: "answered", reply: "Read." }] });
     setup("viewing", { chatAgents: availableAgents("codex"), turns });
     await chat.open(thread);
     type("follow up");
@@ -1178,15 +1181,15 @@ describe("reopening an agent thread", () => {
     });
     expect(sendButton().disabled).toBe(false);
     expect(input().value).toBe("follow up");
-    expect(fetchChat).toHaveBeenCalledTimes(3);
+    expect(fetchThread).toHaveBeenCalledTimes(3);
     expect(postAgentChat).not.toHaveBeenCalled();
   });
 
   it.each([true, false])("checks ownership after a rejected send on an open thread (held: %s)", async (held) => {
     const turns = createChatTurns();
-    const thread: ChatSummary = { ...kept("b", "Scene"), agent: "codex" };
-    const log: ChatLogResponse = { chat: thread, entries: [{ kind: "answered", reply: "Ready." }] };
-    vi.mocked(fetchChat)
+    const thread: ThreadSummary = { ...kept("b", "Scene"), agent: "codex" };
+    const log: ThreadLogResponse = { thread, entries: [{ kind: "answered", reply: "Ready." }] };
+    vi.mocked(fetchThread)
       .mockResolvedValueOnce(log)
       .mockResolvedValueOnce(
         held
@@ -1197,7 +1200,7 @@ describe("reopening an agent thread", () => {
     await chat.open(thread);
     vi.mocked(postAgentChat).mockRejectedValueOnce(new ApiError("Busy login", 409, { threadBusy: true }));
     await say("  my draft  ");
-    await vi.waitFor(() => expect(fetchChat).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(fetchThread).toHaveBeenCalledTimes(2));
     expect(input().value).toBe("  my draft  ");
     expect(sendButton().disabled).toBe(held);
     if (held) expect(transcript()).toEqual(["Ready.", "From another host"]);
@@ -1212,7 +1215,7 @@ describe("stopping an observed turn", () => {
     const chatAgents = availableAgents(agent);
     const thread = { ...kept("a", "Scene"), agent };
     const question = { kind: "asked" as const, text: "Edit the scene" };
-    vi.mocked(fetchChat).mockResolvedValueOnce({ chat: thread, entries: [question], agentBusy: true });
+    vi.mocked(fetchThread).mockResolvedValueOnce({ thread, entries: [question], agentBusy: true });
     setup("viewing", { chatAgents, turns });
     await chat.open(thread);
     const progress = { ...working(thread.id), ...noActivity };
@@ -1237,7 +1240,7 @@ describe("stopping an observed turn", () => {
     observerStop()?.click();
     expect(dots().hidden).toBe(true);
     expect(turnProgress().textContent).toContain(`Stopping ${label}`);
-    expect(postChatStop).toHaveBeenCalledWith({ chat: thread.id, turn: progress.turn });
+    expect(postChatStop).toHaveBeenCalledWith({ thread: thread.id, turn: progress.turn });
     turns.beginPoll()([progress]);
     expect(observerStop()?.disabled).toBe(true);
     expect(dots().hidden).toBe(true);
@@ -1250,9 +1253,9 @@ describe("stopping an observed turn", () => {
     press({});
     expect(input().value).toBe("My draft");
     expect(postChatStop).toHaveBeenCalledOnce();
-    expect(fetchChat).toHaveBeenCalledOnce();
+    expect(fetchThread).toHaveBeenCalledOnce();
     const message = "The agent turn was cancelled.";
-    vi.mocked(fetchChat).mockResolvedValueOnce({ chat: thread, entries: [question, { kind: "failed", message }] });
+    vi.mocked(fetchThread).mockResolvedValueOnce({ thread, entries: [question, { kind: "failed", message }] });
     turns.beginPoll()([]);
     await vi.waitFor(() => expect(document.querySelector("#chat-messages")?.textContent).toContain(message));
     expect(observerStop()).toBeUndefined();
@@ -1284,7 +1287,7 @@ describe("stopping an observed turn", () => {
       const pending = Promise.withResolvers<void>();
       vi.mocked(postChatStop).mockReturnValueOnce(pending.promise);
       observerStop()?.click();
-      expect(postChatStop).toHaveBeenCalledWith({ chat: thread.id, turn: "second" });
+      expect(postChatStop).toHaveBeenCalledWith({ thread: thread.id, turn: "second" });
       turns.beginPoll()([working(thread.id, "third")]);
       if (result === "success") pending.resolve();
       else pending.reject(new ApiError("Turn ended", 409));
@@ -1292,7 +1295,7 @@ describe("stopping an observed turn", () => {
       expect(document.querySelector("#right-sidebar-chat")?.textContent).not.toContain("Could not stop");
       expect(observerStop()?.disabled).toBe(false);
       observerStop()?.click();
-      expect(postChatStop).toHaveBeenLastCalledWith({ chat: thread.id, turn: "third" });
+      expect(postChatStop).toHaveBeenLastCalledWith({ thread: thread.id, turn: "third" });
     },
   );
 
@@ -1330,9 +1333,9 @@ describe("stopping an observed turn", () => {
 describe("Claude Code turn progress", () => {
   it("keeps the draft and the other window's progress when a send races the first poll", async () => {
     const turns = createChatTurns();
-    const thread: ChatSummary = { ...kept("a", "Scene"), agent: "claude-code" };
+    const thread: ThreadSummary = { ...kept("a", "Scene"), agent: "claude-code" };
     setup("suggesting", { chatAgents: availableAgents("claude-code"), turns });
-    vi.mocked(fetchChat).mockResolvedValueOnce({ chat: thread, entries: [] });
+    vi.mocked(fetchThread).mockResolvedValueOnce({ thread, entries: [] });
     await chat.open(thread);
     vi.mocked(postAgentChat).mockImplementationOnce(async () => {
       turns.beginPoll()([working(thread.id)]);
@@ -1367,8 +1370,8 @@ describe("Claude Code turn progress", () => {
     type("look around");
     press({});
     await vi.waitFor(() => expect(postAgentChat).toHaveBeenCalledOnce());
-    const chatId = vi.mocked(postAgentChat).mock.calls[0][0].chat;
-    const current = working(chatId);
+    const threadId = vi.mocked(postAgentChat).mock.calls[0][0].thread;
+    const current = working(threadId);
     turns.suspend();
     turns.beginPoll()([working("another")]);
     expect(turnProgress().hidden).toBe(true);
@@ -1392,13 +1395,13 @@ describe("Claude Code turn progress", () => {
     expect(turnProgress().hidden).toBe(true);
     expect(dots().hidden).toBe(true);
     expect(transcript()).toEqual(["look around", "Finished."]);
-    expect(fetchChat).not.toHaveBeenCalled();
+    expect(fetchThread).not.toHaveBeenCalled();
   });
 
   it("picks up a whole turn and its review missed while hidden without sending or replacing the draft", async () => {
     const turns = createChatTurns();
-    const reviews = createChatReviews(vi.fn());
-    const thread: ChatSummary = { ...kept("a", "Scene"), agent: "codex" };
+    const reviews = createThreadReviews(vi.fn());
+    const thread: ThreadSummary = { ...kept("a", "Scene"), agent: "codex" };
     const first = { kind: "answered" as const, reply: "First reply." };
     const summary = {
       id: thread.id,
@@ -1408,33 +1411,33 @@ describe("Claude Code turn progress", () => {
       jobs: 0,
       recoveries: 0,
     };
-    vi.mocked(fetchChatReview).mockResolvedValueOnce({
+    vi.mocked(fetchThreadReview).mockResolvedValueOnce({
       ...summary,
       changes: [{ path: "Scene.md", kind: "edit", actors: ["agent"] }],
       pendingJobs: [],
       recovered: [],
     });
-    vi.mocked(fetchChat).mockResolvedValueOnce({ chat: thread, entries: [first] });
+    vi.mocked(fetchThread).mockResolvedValueOnce({ thread, entries: [first] });
     setup("viewing", { chatAgents: availableAgents("codex"), turns, reviews });
     await chat.open(thread);
     turns.beginPoll()([]);
     input().focus();
     type("my draft");
     turns.suspend();
-    const latest = Promise.withResolvers<ChatLogResponse>();
-    vi.mocked(fetchChat).mockReturnValueOnce(latest.promise);
+    const latest = Promise.withResolvers<ThreadLogResponse>();
+    vi.mocked(fetchThread).mockReturnValueOnce(latest.promise);
     turns.beginPoll()([]);
     reviews.update([summary]);
     type("my revised draft");
     input().setSelectionRange(3, 10);
     latest.resolve({
-      chat: thread,
+      thread,
       entries: [first, { kind: "asked", text: "Revise" }, { kind: "answered", reply: "Ready." }],
     });
     await vi.waitFor(() => expect(transcript()).toEqual(["First reply.", "Revise", "Ready."]));
     turns.beginPoll()([]);
-    expect(fetchChat).toHaveBeenCalledTimes(2);
-    expect(document.querySelectorAll(".chat-review-actions button:enabled")).toHaveLength(2);
+    expect(fetchThread).toHaveBeenCalledTimes(2);
+    expect(document.querySelectorAll(".thread-review-actions button:enabled")).toHaveLength(2);
     expect(observerStop()).toBeUndefined();
     expect(sendButton().disabled).toBe(false);
     expect(document.activeElement).toBe(input());
@@ -1445,29 +1448,29 @@ describe("Claude Code turn progress", () => {
 
   it("refreshes the thread list without opening another window's thread over a new draft", async () => {
     const turns = createChatTurns();
-    const late = Promise.withResolvers<ChatSummary[]>();
-    vi.mocked(fetchChats).mockReturnValueOnce(late.promise);
+    const late = Promise.withResolvers<ThreadSummary[]>();
+    vi.mocked(fetchThreads).mockReturnValueOnce(late.promise);
     const deps = setup("viewing", { chatAgents: availableAgents("claude-code"), turns });
     pickModel(deps);
     type("a new question");
     turns.suspend();
-    const other: ChatSummary = { ...kept("b", "Other"), agent: "claude-code" };
-    vi.mocked(fetchChats).mockResolvedValueOnce([other]);
+    const other: ThreadSummary = { ...kept("b", "Other"), agent: "claude-code" };
+    vi.mocked(fetchThreads).mockResolvedValueOnce([other]);
     turns.beginPoll()([]);
-    await vi.waitFor(() => expect(deps.list?.get().chats).toEqual([other]));
+    await vi.waitFor(() => expect(deps.list?.get().threads).toEqual([other]));
     late.resolve([]);
     await late.promise;
-    expect(deps.list?.get().chats).toEqual([other]);
+    expect(deps.list?.get().threads).toEqual([other]);
     expect(input().value).toBe("a new question");
-    expect(fetchChat).not.toHaveBeenCalled();
+    expect(fetchThread).not.toHaveBeenCalled();
     expect(postAgentChat).not.toHaveBeenCalled();
   });
 
   it("keeps a local refusal when returning to an unchanged log, even after repeated failed reads", async () => {
     const turns = createChatTurns();
-    const thread: ChatSummary = { ...kept("a", "Scene"), agent: "codex" };
-    const log: ChatLogResponse = { chat: thread, entries: [{ kind: "answered", reply: "Ready." }] };
-    vi.mocked(fetchChat).mockResolvedValue(log);
+    const thread: ThreadSummary = { ...kept("a", "Scene"), agent: "codex" };
+    const log: ThreadLogResponse = { thread, entries: [{ kind: "answered", reply: "Ready." }] };
+    vi.mocked(fetchThread).mockResolvedValue(log);
     setup("viewing", { chatAgents: availableAgents("codex"), turns });
     await chat.open(thread);
     vi.mocked(postAgentChat).mockRejectedValueOnce(new ApiError("Sign in again.", 403));
@@ -1475,12 +1478,12 @@ describe("Claude Code turn progress", () => {
     const retries = () => document.querySelectorAll<HTMLButtonElement>("#chat-messages [role=alert] button");
     for (let i = 0; i < 2; i++) {
       turns.suspend();
-      vi.mocked(fetchChat).mockRejectedValueOnce(new Error("offline"));
+      vi.mocked(fetchThread).mockRejectedValueOnce(new Error("offline"));
       turns.beginPoll()([]);
       await vi.waitFor(() => expect(retries()).toHaveLength(1));
     }
     retries()[0].click();
-    await vi.waitFor(() => expect(fetchChat).toHaveBeenCalledTimes(4));
+    await vi.waitFor(() => expect(fetchThread).toHaveBeenCalledTimes(4));
     expect(retries()).toHaveLength(0);
     expect(transcript()).toEqual(["Ready.", "Make changes"]);
     expect(document.querySelector("#chat-messages [role=alert]")?.textContent).toContain("Sign in again.");
@@ -1489,10 +1492,10 @@ describe("Claude Code turn progress", () => {
 
   it("withdraws an observed Stop while away and reads the finished turn only once", async () => {
     const turns = createChatTurns();
-    const thread: ChatSummary = { ...kept("a", "Scene"), agent: "claude-subscription" };
-    vi.mocked(fetchChat)
-      .mockResolvedValueOnce({ chat: thread, entries: [] })
-      .mockResolvedValueOnce({ chat: thread, entries: [{ kind: "answered", reply: "Done." }] });
+    const thread: ThreadSummary = { ...kept("a", "Scene"), agent: "claude-subscription" };
+    vi.mocked(fetchThread)
+      .mockResolvedValueOnce({ thread, entries: [] })
+      .mockResolvedValueOnce({ thread, entries: [{ kind: "answered", reply: "Done." }] });
     setup("viewing", { chatAgents: availableAgents("claude-subscription"), turns });
     await chat.open(thread);
     type("next");
@@ -1506,15 +1509,15 @@ describe("Claude Code turn progress", () => {
     expect(postChatStop).not.toHaveBeenCalled();
     turns.beginPoll()([]);
     await vi.waitFor(() => expect(transcript()).toEqual(["Done."]));
-    expect(fetchChat).toHaveBeenCalledTimes(2);
+    expect(fetchThread).toHaveBeenCalledTimes(2);
     expect(sendButton().disabled).toBe(false);
     expect(observerStop()).toBeUndefined();
   });
 
   it("protects a busy thread in another window, then loads its final log without stealing a draft", async () => {
     const turns = createChatTurns();
-    const reviews = createChatReviews(vi.fn());
-    const thread: ChatSummary = { ...kept("a", "Scene"), agent: "claude-subscription" };
+    const reviews = createThreadReviews(vi.fn());
+    const thread: ThreadSummary = { ...kept("a", "Scene"), agent: "claude-subscription" };
     const question = { kind: "asked" as const, text: "Draft the opening" };
     const summary = {
       id: thread.id,
@@ -1525,17 +1528,17 @@ describe("Claude Code turn progress", () => {
       recoveries: 0,
     };
     reviews.update([summary]);
-    vi.mocked(fetchChatReview).mockResolvedValueOnce({
+    vi.mocked(fetchThreadReview).mockResolvedValueOnce({
       ...summary,
       changes: [{ path: "Scene.md", kind: "edit", actors: ["agent"] }],
       pendingJobs: [],
       recovered: [],
     });
-    vi.mocked(fetchChat).mockResolvedValueOnce({ chat: thread, entries: [question] });
+    vi.mocked(fetchThread).mockResolvedValueOnce({ thread, entries: [question] });
     turns.beginPoll()([working(thread.id)]);
     setup("viewing", { chatAgents: availableAgents("claude-subscription"), turns, reviews });
     await chat.open(thread);
-    const controls = () => [...document.querySelectorAll<HTMLButtonElement>(".chat-review-actions button")];
+    const controls = () => [...document.querySelectorAll<HTMLButtonElement>(".thread-review-actions button")];
     await vi.waitFor(() => expect(controls()).toHaveLength(2));
     expect(controls().every((button) => button.disabled)).toBe(true);
     expect(turnProgress().hidden).toBe(false);
@@ -1551,18 +1554,18 @@ describe("Claude Code turn progress", () => {
     turns.beginPoll()([{ ...working(thread.id), phase: "stopping" }]);
     expect(turnProgress().textContent).toContain("Stopping Claude Code");
     expect(dots().hidden).toBe(true);
-    const final = Promise.withResolvers<ChatLogResponse>();
-    vi.mocked(fetchChat).mockReturnValueOnce(final.promise);
+    const final = Promise.withResolvers<ThreadLogResponse>();
+    vi.mocked(fetchThread).mockReturnValueOnce(final.promise);
     turns.beginPoll()([]);
     turns.beginPoll()([]);
     type("my follow-up, revised");
     input().setSelectionRange(2, 7);
     final.resolve({
-      chat: thread,
+      thread,
       entries: [question, { kind: "answered", reply: "Opening ready." }],
     });
     await vi.waitFor(() => expect(transcript()).toEqual(["Draft the opening", "Opening ready."]));
-    expect(fetchChat).toHaveBeenCalledTimes(2);
+    expect(fetchThread).toHaveBeenCalledTimes(2);
     expect(turnProgress().hidden).toBe(true);
     expect(controls().every((button) => !button.disabled)).toBe(true);
     expect(sendButton().disabled).toBe(false);
@@ -1574,12 +1577,12 @@ describe("Claude Code turn progress", () => {
 
   it("retries a failed final log read without resending or clearing a draft", async () => {
     const turns = createChatTurns();
-    const thread: ChatSummary = { ...kept("e", "Scene"), agent: "claude-code" };
+    const thread: ThreadSummary = { ...kept("e", "Scene"), agent: "claude-code" };
     setup("viewing", { chatAgents: availableAgents("claude-code"), turns });
-    vi.mocked(fetchChat)
-      .mockResolvedValueOnce({ chat: thread, entries: [] })
+    vi.mocked(fetchThread)
+      .mockResolvedValueOnce({ thread, entries: [] })
       .mockRejectedValueOnce(new Error("offline"))
-      .mockResolvedValueOnce({ chat: thread, entries: [{ kind: "answered", reply: "Done." }] });
+      .mockResolvedValueOnce({ thread, entries: [{ kind: "answered", reply: "Done." }] });
     await chat.open(thread);
     turns.beginPoll()([working(thread.id)]);
     type("next question");
@@ -1595,9 +1598,9 @@ describe("Claude Code turn progress", () => {
 
   it("keeps a late observer refresh from replacing a newer local turn or another thread", async () => {
     const turns = createChatTurns();
-    const owner: ChatSummary = { ...kept("x", "Owner"), agent: "claude-code" };
+    const owner: ThreadSummary = { ...kept("x", "Owner"), agent: "claude-code" };
     setup("viewing", { chatAgents: availableAgents("claude-code"), turns });
-    vi.mocked(fetchChat).mockResolvedValueOnce({ chat: owner, entries: [] });
+    vi.mocked(fetchThread).mockResolvedValueOnce({ thread: owner, entries: [] });
     await chat.open(owner);
     turns.beginPoll()([working(owner.id)]);
     expect(dots().hidden).toBe(false);
@@ -1606,13 +1609,13 @@ describe("Claude Code turn progress", () => {
     expect(turnProgress().hidden).toBe(true);
     expect(dots().hidden).toBe(true);
     expect(sendButton().disabled).toBe(false);
-    const late = Promise.withResolvers<ChatLogResponse>();
-    vi.mocked(fetchChat).mockReturnValueOnce(late.promise);
+    const late = Promise.withResolvers<ThreadLogResponse>();
+    vi.mocked(fetchThread).mockReturnValueOnce(late.promise);
     turns.beginPoll()([]);
     expect(input().value).toBe("different draft");
     await chat.open(owner);
     await sendTurn();
-    late.resolve({ chat: owner, entries: [{ kind: "answered", reply: "Old answer" }] });
+    late.resolve({ thread: owner, entries: [{ kind: "answered", reply: "Old answer" }] });
     await late.promise;
     await Promise.resolve();
     expect(transcript()).toEqual(["go", "Ready for review."]);
@@ -1648,7 +1651,7 @@ describe("the chat composer", () => {
     const save = Promise.withResolvers<undefined>();
     const first = { model: "local/one", effort: "high", mode: "viewing" } as const;
     const other = kept("b", "Other", "B");
-    vi.mocked(fetchChat).mockResolvedValueOnce({ chat: other, entries: [] });
+    vi.mocked(fetchThread).mockResolvedValueOnce({ thread: other, entries: [] });
     const request = vi.fn<ChatDeps["chatPick"]["request"]>().mockReturnValue(first);
     setup("viewing", { chatPick: { ...testChatPick(), request }, flushPendingSave: () => save.promise });
     screen = { ...screen, focused: { view: "document", path: "A/one.md" } };
@@ -1690,8 +1693,8 @@ describe("the chat composer", () => {
   it("keeps another window's turn active when a save fails before sending", async () => {
     const save = Promise.withResolvers<undefined>();
     const turns = createChatTurns();
-    const thread: ChatSummary = { ...kept("b", "Scene"), agent: "codex" };
-    vi.mocked(fetchChat).mockResolvedValueOnce({ chat: thread, entries: [] });
+    const thread: ThreadSummary = { ...kept("b", "Scene"), agent: "codex" };
+    vi.mocked(fetchThread).mockResolvedValueOnce({ thread, entries: [] });
     setup("viewing", { chatAgents: availableAgents("codex"), turns, flushPendingSave: () => save.promise });
     await chat.open(thread);
     type("Read the scene");
@@ -1747,7 +1750,7 @@ describe("next prompt suggestions", () => {
   it.each(["Tab", "ArrowRight", "click"])("inserts an editable draft with %s and waits for Send", async (key) => {
     vi.mocked(postChatSuggestion).mockResolvedValueOnce(suggestion);
     await predict();
-    expect(postChatSuggestion).toHaveBeenCalledExactlyOnceWith(chatSent(0), response.suggestionId, expect.anything());
+    expect(postChatSuggestion).toHaveBeenCalledExactlyOnceWith(threadSent(0), response.suggestionId, expect.anything());
     expect(transcript()).toEqual(["Review the scene", response.reply]);
     expect(input().placeholder).toBe("");
     expect(hint().textContent).toBe(suggestion);
@@ -1862,7 +1865,7 @@ describe("what a turn carries", () => {
   );
 
   it("keeps an unsent draft intact and refuses attachments before a built-in sandbox turn", async () => {
-    const reviews = createChatReviews(vi.fn());
+    const reviews = createThreadReviews(vi.fn());
     setup("suggesting", { reviews });
     dropOnComposer({ path: "cast/ada.md" });
     reviews.update([]);
@@ -1915,7 +1918,7 @@ describe("what a turn carries", () => {
     expect(input().value).toBe("Read this");
     expect(chips()).toEqual(["cast/ada.md"]);
     expect(note().textContent).toContain("cast/ada.md couldn't be saved (Disk full)");
-    expect(newChatButton().disabled).toBe(true);
+    expect(newThreadButton().disabled).toBe(true);
     press({});
     await vi.waitFor(() => expect(postChat).toHaveBeenCalledOnce());
     expect(vi.mocked(postChat).mock.calls[0][1]).toMatchObject({
@@ -1961,7 +1964,7 @@ describe("what a turn carries", () => {
     setLibraryPermissions([]);
   });
 
-  it("keeps a desktop file with the chat as the turn goes, and refuses a kind it can't keep", async () => {
+  it("keeps a desktop file with the thread as the turn goes, and refuses a kind it can't keep", async () => {
     const notes = new File(["# Notes"], "notes.md", { type: "text/markdown" });
     const archive = new File(["zip"], "old.zip", { type: "application/zip" });
     expect(dropOnComposer({ files: [notes, archive] })).toBe(true);
@@ -1971,7 +1974,7 @@ describe("what a turn carries", () => {
 
     vi.mocked(postChatFile).mockResolvedValueOnce("notes 2.md");
     await sendTurn();
-    expect(postChatFile).toHaveBeenCalledWith(chatSent(0), notes);
+    expect(postChatFile).toHaveBeenCalledWith(threadSent(0), notes);
     expect(vi.mocked(postChat).mock.calls[0]?.[1]).toMatchObject({ attached: [{ file: "notes 2.md" }] });
   });
 
@@ -2015,11 +2018,11 @@ describe("what a turn carries", () => {
     expect(vi.mocked(postChat).mock.calls[0]?.[1]).toMatchObject({ attached: [{ file: "a.txt" }, { file: "b.csv" }] });
   });
 
-  it("shows a reopened chat's message with what it carried", async () => {
+  it("shows a reopened thread's message with what it carried", async () => {
     const latest = kept("a", "Act two");
-    vi.mocked(fetchChats).mockResolvedValue([latest]);
-    vi.mocked(fetchChat).mockResolvedValue({
-      chat: latest,
+    vi.mocked(fetchThreads).mockResolvedValue([latest]);
+    vi.mocked(fetchThread).mockResolvedValue({
+      thread: latest,
       entries: [{ kind: "asked", text: "read these", attached: [{ path: "cast/ada.md" }, { file: "notes.md" }] }],
     });
     setup();
@@ -2087,7 +2090,7 @@ describe("what a turn carries", () => {
     it.each(["claude-code", "claude-subscription", "codex"] as const)(
       "sends a pasted screenshot and a dropped picture together to %s and previews their kept copies",
       async (agent) => {
-        const reviews = createChatReviews(vi.fn());
+        const reviews = createThreadReviews(vi.fn());
         reviews.update([]);
         const deps = setup("suggesting", { chatAgents: availableAgents(agent), reviews });
         pickModel(deps, agent === "codex" ? "Codex" : "Claude Code");
@@ -2119,7 +2122,7 @@ describe("what a turn carries", () => {
         const sent = "#chat-messages .chat-attached.sent";
         expect(chipNamed("Pasted image 2.png", sent)?.dataset.image).toBe("Pasted image 2.png");
         chipNamed("owl.jpg", sent)?.click();
-        expect(shownSrc()).toBe(`/api/chats/images?id=${turn.chat}&name=owl.jpg`);
+        expect(shownSrc()).toBe(`/api/threads/images?id=${turn.thread}&name=owl.jpg`);
       },
     );
 
@@ -2140,7 +2143,7 @@ describe("what a turn carries", () => {
       });
       await say("Compare @image_1 to @region_1.");
       const [turn, signal] = vi.mocked(postAgentChat).mock.calls[0];
-      const target = { chat: turn.chat, scope: turn.scope, agent: "codex" };
+      const target = { thread: turn.thread, scope: turn.scope, agent: "codex" };
       expect(vi.mocked(fetchAgentPicture).mock.calls).toEqual([
         [target, { path: "renders/dawn.png" }, signal],
         [target, { path: "renders/sketch.canvas.html" }, signal],
@@ -2154,16 +2157,16 @@ describe("what a turn carries", () => {
 
     it("keeps a reopened agent image available to the same thread alone", async () => {
       const latest = { ...kept("a", "First"), agent: "codex" as const };
-      vi.mocked(fetchChat).mockResolvedValue({
-        chat: latest,
+      vi.mocked(fetchThread).mockResolvedValue({
+        thread: latest,
         entries: [{ kind: "asked", text: "describe", attached: [{ file: "fox.png" }] }],
       });
       setup("suggesting", { chatAgents: availableAgents("codex") });
       await chat.open(latest);
       const sent = chipNamed("fox.png", "#chat-messages .chat-attached.sent");
       expect(sent?.dataset.image).toBe("fox.png");
-      const drop = (chat: string) => {
-        const data = { [CHAT_IMAGE_DRAG_TYPE]: JSON.stringify({ chat, name: "fox.png" }) };
+      const drop = (thread: string) => {
+        const data = { [CHAT_IMAGE_DRAG_TYPE]: JSON.stringify({ thread, name: "fox.png" }) };
         form().dispatchEvent(fakeDrag("drop", { data }).event);
       };
       drop("b".repeat(32));
@@ -2173,7 +2176,7 @@ describe("what a turn carries", () => {
       vi.mocked(fetchAgentPicture).mockResolvedValueOnce(new Blob(["fox"], { type: "image/png" }));
       await say("look again");
       expect(fetchAgentPicture).toHaveBeenCalledWith(
-        { chat: latest.id, scope: "", agent: "codex" },
+        { thread: latest.id, scope: "", agent: "codex" },
         { file: "fox.png" },
         expect.any(AbortSignal),
       );
@@ -2312,9 +2315,9 @@ describe("what a turn carries", () => {
 
     it("names a sent message's pictures as it named them", async () => {
       const latest = kept("a", "Act two");
-      vi.mocked(fetchChats).mockResolvedValue([latest]);
-      vi.mocked(fetchChat).mockResolvedValue({
-        chat: latest,
+      vi.mocked(fetchThreads).mockResolvedValue([latest]);
+      vi.mocked(fetchThread).mockResolvedValue({
+        thread: latest,
         entries: [
           {
             kind: "asked",
@@ -2335,11 +2338,11 @@ describe("what a turn carries", () => {
       ]);
     });
 
-    it("steps a sent picture through every image the chat shows", async () => {
+    it("steps a sent picture through every image the thread shows", async () => {
       const latest = kept("a", "Act two");
-      vi.mocked(fetchChats).mockResolvedValue([latest]);
-      vi.mocked(fetchChat).mockResolvedValue({
-        chat: latest,
+      vi.mocked(fetchThreads).mockResolvedValue([latest]);
+      vi.mocked(fetchThread).mockResolvedValue({
+        thread: latest,
         entries: [
           { kind: "asked", text: "this one", attached: [{ file: "fox.png" }, { path: "renders/dawn.png" }] },
           { kind: "asked", text: "and these", attached: [{ file: "owl.png" }, { file: "fox.png" }] },
@@ -2426,7 +2429,7 @@ describe("what a turn carries", () => {
       });
     });
 
-    it("shows a picture in the chat's scope, whatever tab is focused", () => {
+    it("shows a picture in the thread's scope, whatever tab is focused", () => {
       const stagePreview = {
         showFiles: vi.fn(),
         showChatImages: vi.fn(),
@@ -2452,7 +2455,7 @@ describe("what a turn carries", () => {
   });
 });
 
-describe("a library's chat", () => {
+describe("a library's thread", () => {
   const footage = { id: "footage", label: "Footage", access: "read-only", path: "/f", missing: false } as const;
 
   it.each([
@@ -2466,8 +2469,8 @@ describe("a library's chat", () => {
     look(scope, scope);
     expect(input().form?.hidden).toBe(false);
     expect(modelChoices(deps).map((item) => item.label)).toEqual(["Default", "Local", "Text", "Manage AI Models…"]);
-    const restored: ChatSummary = { ...kept("a", "Scene", scope), agent };
-    vi.mocked(fetchChat).mockResolvedValue({ chat: restored, entries: [] });
+    const restored: ThreadSummary = { ...kept("a", "Scene", scope), agent };
+    vi.mocked(fetchThread).mockResolvedValue({ thread: restored, entries: [] });
     await chat.open(restored);
     expect(document.querySelector(".chat-agent-unavailable")?.textContent).toContain("in a library");
     expect(input().form?.hidden).toBe(true);
@@ -2554,7 +2557,7 @@ async function sendTurn(): Promise<void> {
 
 const allApplied = (count: number): ProposalOutcome => ({ accepted: count, rejected: 0, dropped: 0, replaced: false });
 
-// A turn's changes as the chat shows them: what each change does on its card
+// A turn's changes as the thread shows them: what each change does on its card
 // is test/web/view/changeSet.test.ts's.
 describe("a turn's changes", () => {
   const changes: NonNullable<ChatResponse["changes"]> = [
@@ -2614,10 +2617,10 @@ describe("a turn's changes", () => {
     expect(cardRows()).toEqual(["b.md 2 in the editor"]);
   });
 
-  it("opens a change in a tab of its own, named by its chat", async () => {
+  it("opens a change in a tab of its own, named by its thread", async () => {
     const deps = setup();
-    vi.mocked(fetchChats).mockImplementation(async () => [
-      { ...kept("a", "Mara's sheet"), id: vi.mocked(postChat).mock.calls[0]?.[1].chat ?? "" },
+    vi.mocked(fetchThreads).mockImplementation(async () => [
+      { ...kept("a", "Mara's sheet"), id: vi.mocked(postChat).mock.calls[0]?.[1].thread ?? "" },
     ]);
     vi.mocked(postChat).mockResolvedValueOnce({ reply: "Here they are.", changes });
     await sendTurn();
@@ -2718,7 +2721,7 @@ describe("a turn about the screen", () => {
     save.resolve(undefined);
     await vi.waitFor(() => expect(postAgentChat).toHaveBeenCalledOnce());
     expect(vi.mocked(postAgentChat).mock.calls[0][0]).toStrictEqual({
-      chat: expect.any(String),
+      thread: expect.any(String),
       scope: "",
       message: "Read the selection",
       agent,
@@ -2865,28 +2868,28 @@ async function say(text: string): Promise<void> {
 }
 
 const transcript = () => [...document.querySelectorAll("#chat-messages .chat-message")].map((el) => el.textContent);
-const scopeName = () => document.querySelector(".chat-scope-name")?.textContent;
-const scopeNotice = () => document.querySelector<HTMLElement>(".chat-scope-notice");
-const newChatButton = () => document.querySelector(".chat-new") as HTMLButtonElement;
-const chatSent = (call: number) => vi.mocked(postChat).mock.calls[call]?.[1].chat;
+const scopeName = () => document.querySelector(".thread-scope-name")?.textContent;
+const scopeNotice = () => document.querySelector<HTMLElement>(".thread-scope-notice");
+const newThreadButton = () => document.querySelector(".thread-new") as HTMLButtonElement;
+const threadSent = (call: number) => vi.mocked(postChat).mock.calls[call]?.[1].thread;
 
-// Every chat a turn was sent from, listed as the host lists kept chats.
-const sentChats = (): ChatSummary[] =>
-  vi.mocked(postChat).mock.calls.map(([, turn]) => ({ ...kept("x", turn.message, turn.scope), id: turn.chat }));
+// Every thread a turn was sent from, listed as the host lists kept threads.
+const sentThreads = (): ThreadSummary[] =>
+  vi.mocked(postChat).mock.calls.map(([, turn]) => ({ ...kept("x", turn.message, turn.scope), id: turn.thread }));
 
-// Opens the Threads list and picks the chat titled `title`, or reads the list
+// Opens the Threads list and picks the thread titled `title`, or reads the list
 // without picking.
-async function chatsList(deps: ChatDeps, title?: string): Promise<MenuItem[]> {
+async function threadsList(deps: ChatDeps, title?: string): Promise<MenuItem[]> {
   vi.mocked(deps.contextMenu.open).mockClear();
-  document.querySelector<HTMLButtonElement>(".chat-list")?.click();
+  document.querySelector<HTMLButtonElement>(".thread-list")?.click();
   await vi.waitFor(() => expect(deps.contextMenu.open).toHaveBeenCalled());
   const items = (vi.mocked(deps.contextMenu.open).mock.lastCall?.[0].items ?? []) as MenuItem[];
   if (title !== undefined) await items.find((item) => item.label === title)?.run?.({} as never, undefined);
   return items;
 }
 
-describe("a chat per scope", () => {
-  it("follows the focused tab with an empty chat even when the previous project is still visible", () => {
+describe("a thread per scope", () => {
+  it("follows the focused tab with an empty thread even when the previous project is still visible", () => {
     expect(scopeName()).toBe("Space");
     look("projects/a", "projects/a");
     expect(scopeName()).toBe("a");
@@ -2898,31 +2901,31 @@ describe("a chat per scope", () => {
     expect(scopeName()).toBe("Space");
   });
 
-  it("keeps a chat the user sent from wherever the tabs go, New thread starting one in the focused tab's scope", async () => {
+  it("keeps a thread the user sent from wherever the tabs go, New thread starting one in the focused tab's scope", async () => {
     look("projects/a", "projects/a");
     await say("about a");
 
     look("projects/b", "projects/b");
     expect(scopeName()).toBe("a");
     expect(transcript()).toEqual(["about a", "Noted."]);
-    expect(newChatButton().getAttribute("aria-label")).toBe("New thread in b");
+    expect(newThreadButton().getAttribute("aria-label")).toBe("New thread in b");
 
-    newChatButton().click();
+    newThreadButton().click();
     expect(scopeName()).toBe("b");
     expect(transcript()).toEqual([]);
-    expect(newChatButton().getAttribute("aria-label")).toBe("New thread");
-    expect(newChatButton().disabled).toBe(true);
+    expect(newThreadButton().getAttribute("aria-label")).toBe("New thread");
+    expect(newThreadButton().disabled).toBe(true);
 
-    // The empty chat follows the tabs back to the one held.
+    // The empty thread follows the tabs back to the one held.
     look("projects/a", "projects/a");
     expect(scopeName()).toBe("a");
     expect(transcript()).toEqual(["about a", "Noted."]);
   });
 
-  it("keeps a chat picked from the Threads list wherever the tabs go, and lets one reopened on its own follow", async () => {
+  it("keeps a thread picked from the Threads list wherever the tabs go, and lets one reopened on its own follow", async () => {
     const latest = kept("a", "Act two", "projects/a");
-    vi.mocked(fetchChats).mockResolvedValue([latest]);
-    vi.mocked(fetchChat).mockResolvedValue({ chat: latest, entries: [{ kind: "asked", text: "hi" }] });
+    vi.mocked(fetchThreads).mockResolvedValue([latest]);
+    vi.mocked(fetchThread).mockResolvedValue({ thread: latest, entries: [{ kind: "asked", text: "hi" }] });
     const deps = setup();
     look("projects/a", "projects/a");
     await vi.waitFor(() => expect(transcript()).toEqual(["hi"]));
@@ -2930,7 +2933,7 @@ describe("a chat per scope", () => {
     expect(scopeName()).toBe("b");
 
     look("projects/a", "projects/a");
-    document.querySelector<HTMLButtonElement>(".chat-list")?.click();
+    document.querySelector<HTMLButtonElement>(".thread-list")?.click();
     await vi.waitFor(() => expect(deps.contextMenu.open).toHaveBeenCalled());
     const items = (vi.mocked(deps.contextMenu.open).mock.lastCall?.[0].items ?? []) as MenuItem[];
     await items.find((item) => item.label === "Act two")?.run?.({} as never, undefined);
@@ -2939,7 +2942,7 @@ describe("a chat per scope", () => {
     expect(transcript()).toEqual(["hi"]);
   });
 
-  it("has the chips name the model of the scope whose chat shows", () => {
+  it("has the chips name the model of the scope whose thread shows", () => {
     const follow = vi.fn();
     setup("suggesting", {
       chatPick: { ...testChatPick(), follow },
@@ -2950,29 +2953,29 @@ describe("a chat per scope", () => {
     expect([...new Set(follow.mock.calls.map(([scope]) => scope))]).toEqual(["", "projects/a", "projects/b"]);
   });
 
-  it("keeps the chat showing while the focused tab is in no scope, New thread starting in the chat's own", async () => {
+  it("keeps the thread showing while the focused tab is in no scope, New thread starting in the thread's own", async () => {
     look("projects/a", "projects/a");
     await say("about a");
     look(undefined);
     expect(scopeName()).toBe("a");
-    expect(newChatButton().getAttribute("aria-label")).toBe("New thread");
+    expect(newThreadButton().getAttribute("aria-label")).toBe("New thread");
 
-    newChatButton().click();
+    newThreadButton().click();
     expect(scopeName()).toBe("a");
     expect(transcript()).toEqual([]);
   });
 
-  it("sends each turn by its own chat and scope, never the conversation", async () => {
-    vi.mocked(fetchChats).mockImplementation(async () => sentChats());
+  it("sends each turn by its own thread and scope, never the conversation", async () => {
+    vi.mocked(fetchThreads).mockImplementation(async () => sentThreads());
     const deps = setup();
     look("projects/a", "projects/a");
     await say("about a");
     look("projects/b", "projects/b");
-    newChatButton().click();
+    newThreadButton().click();
     await say("about b");
     look("projects/a", "projects/a");
     // Each names its own context.
-    const items = await chatsList(deps, "about a");
+    const items = await threadsList(deps, "about a");
     expect(items.map((item) => [item.label, item.detail?.split(" · ")[0]])).toEqual([
       ["about a", "a"],
       ["about b", "b"],
@@ -2986,9 +2989,9 @@ describe("a chat per scope", () => {
       ["projects/b", "about b"],
       ["projects/a", "more on a"],
     ]);
-    expect(sent[0].chat).toMatch(/^[0-9a-f]{32}$/);
-    expect(sent[2].chat).toBe(sent[0].chat);
-    expect(sent[1].chat).not.toBe(sent[0].chat);
+    expect(sent[0].thread).toMatch(/^[0-9a-f]{32}$/);
+    expect(sent[2].thread).toBe(sent[0].thread);
+    expect(sent[1].thread).not.toBe(sent[0].thread);
   });
 
   function focusFlow() {
@@ -3000,7 +3003,7 @@ describe("a chat per scope", () => {
     look("projects/a", "projects/a", "projects/b");
   }
 
-  it("keeps the selected agent when an empty chat follows focus from a side Table to the main Flow", async () => {
+  it("keeps the selected agent when an empty thread follows focus from a side Table to the main Flow", async () => {
     const deps = setup("suggesting", { chatAgents: availableAgents("claude-subscription") });
     look("projects/b", "projects/a", "projects/b");
     pickModel(deps);
@@ -3049,8 +3052,8 @@ describe("a chat per scope", () => {
       expect(scopeNotice()?.hidden).toBe(false);
       expect(scopeNotice()?.textContent).toContain("can’t access the active tab");
       expect(input().disabled).toBe(false);
-      expect(postChatAllow).not.toHaveBeenCalled();
-      expect(newChatButton().getAttribute("aria-label")).toBe("New thread in a");
+      expect(postThreadAllow).not.toHaveBeenCalled();
+      expect(newThreadButton().getAttribute("aria-label")).toBe("New thread in a");
       type("Now the Flow");
       scopeNotice()?.querySelector("button")?.click();
       expect(scopeName()).toBe("a");
@@ -3064,13 +3067,13 @@ describe("a chat per scope", () => {
         const [, second, pick] = vi.mocked(postChat).mock.calls[0];
         expect(second).toMatchObject({ scope: "projects/a", message: "Now the Flow" });
         expect(pick?.model).toBe("local/text");
-        expect(second.chat).not.toBe(first.chat);
+        expect(second.thread).not.toBe(first.thread);
         expect(postAgentChat).toHaveBeenCalledOnce();
       } else {
         await vi.waitFor(() => expect(postAgentChat).toHaveBeenCalledTimes(2));
         const second = vi.mocked(postAgentChat).mock.calls[1][0];
         expect(second).toMatchObject({ scope: "projects/a", agent: "claude-subscription", message: "Now the Flow" });
-        expect(second.chat).not.toBe(first.chat);
+        expect(second.thread).not.toBe(first.thread);
       }
       expect(first.scope).toBe("projects/b");
     },
@@ -3100,7 +3103,7 @@ describe("a chat per scope", () => {
   });
 
   it("protects a draft from automatic scope changes and only shows a folder warning in the sandbox", () => {
-    const reviews = createChatReviews(vi.fn());
+    const reviews = createThreadReviews(vi.fn());
     setup("suggesting", { reviews });
     look("projects/b", "projects/b");
     type("Unsent draft");
@@ -3116,38 +3119,38 @@ describe("a chat per scope", () => {
   });
 
   it("uses a restored thread’s original folder and live allowances even when listed under the space", async () => {
-    const reviews = createChatReviews(vi.fn());
+    const reviews = createThreadReviews(vi.fn());
     reviews.update([]);
-    const chatInfo = { ...kept("b", "Table"), formerScope: "projects/b", allowed: [{ folder: "projects/a" }] };
-    vi.mocked(fetchChats).mockResolvedValue([chatInfo]);
-    vi.mocked(fetchChat).mockResolvedValue({ chat: chatInfo, entries: [] });
+    const threadInfo = { ...kept("b", "Table"), formerScope: "projects/b", allowed: [{ folder: "projects/a" }] };
+    vi.mocked(fetchThreads).mockResolvedValue([threadInfo]);
+    vi.mocked(fetchThread).mockResolvedValue({ thread: threadInfo, entries: [] });
     setup("viewing", { reviews });
-    await chat.open(chatInfo);
+    await chat.open(threadInfo);
     focusFlow();
     expect(scopeNotice()?.hidden).toBe(true);
-    vi.mocked(postChatAllow).mockResolvedValueOnce([]);
-    document.querySelector<HTMLButtonElement>(".chat-allowed-remove")?.click();
+    vi.mocked(postThreadAllow).mockResolvedValueOnce([]);
+    document.querySelector<HTMLButtonElement>(".thread-allowed-remove")?.click();
     await vi.waitFor(() => expect(scopeNotice()?.hidden).toBe(false));
     expect(scopeName()).toBe("Space");
   });
 
-  it("starts the scope's chat over with New thread, offered once there is something to clear", async () => {
+  it("starts the scope's thread over with New thread, offered once there is something to clear", async () => {
     look("projects/a", "projects/a");
-    expect(newChatButton().disabled).toBe(true);
+    expect(newThreadButton().disabled).toBe(true);
     await say("about a");
-    expect(newChatButton().disabled).toBe(false);
+    expect(newThreadButton().disabled).toBe(false);
 
-    newChatButton().click();
+    newThreadButton().click();
     expect(transcript()).toEqual([]);
-    expect(newChatButton().disabled).toBe(true);
+    expect(newThreadButton().disabled).toBe(true);
     await say("again");
-    expect(chatSent(1)).not.toBe(chatSent(0));
+    expect(threadSent(1)).not.toBe(threadSent(0));
   });
 
   it("keeps built-in activity beside the dots only in the thread awaiting the reply", async () => {
     const other = kept("b", "About b", "projects/b");
-    vi.mocked(fetchChats).mockImplementation(async () => [other, ...sentChats()]);
-    vi.mocked(fetchChat).mockResolvedValue({ chat: other, entries: [{ kind: "asked", text: "b?" }] });
+    vi.mocked(fetchThreads).mockImplementation(async () => [other, ...sentThreads()]);
+    vi.mocked(fetchThread).mockResolvedValue({ thread: other, entries: [{ kind: "asked", text: "b?" }] });
     const turns = createChatTurns();
     const deps = setup("suggesting", { turns });
     let reply: (response: ChatResponse) => void = () => {};
@@ -3160,7 +3163,7 @@ describe("a chat per scope", () => {
     expect(dots().hidden).toBe(false);
     expect(transcript()).toEqual(["about a"]);
     await vi.waitFor(() => expect(postChat).toHaveBeenCalledOnce());
-    const progress = working(chatSent(0));
+    const progress = working(threadSent(0));
     turns.beginPoll()([{ ...progress, ...noActivity }]);
     expect(turnProgress().hidden).toBe(true);
     turns.beginPoll()([progress]);
@@ -3170,11 +3173,11 @@ describe("a chat per scope", () => {
     expect(observerStop()).toBeUndefined();
     expect(sendButton().getAttribute("aria-label")).toBe("Send");
 
-    await chatsList(deps, "About b");
+    await threadsList(deps, "About b");
     await vi.waitFor(() => expect(transcript()).toEqual(["b?"]));
     expect(dots().hidden).toBe(true);
     expect(turnProgress().hidden).toBe(true);
-    await chatsList(deps, "about a");
+    await threadsList(deps, "about a");
     expect(dots().hidden).toBe(false);
     expect(turnProgress().hidden).toBe(false);
 
@@ -3182,31 +3185,31 @@ describe("a chat per scope", () => {
     reply({ reply: "Noted." });
     await vi.waitFor(() => expect(input().disabled).toBe(false));
     late([progress]);
-    expect(turns.busy(progress.chat)).toBe(false);
+    expect(turns.busy(progress.thread)).toBe(false);
     expect(turnProgress().hidden).toBe(true);
     expect(dots().hidden).toBe(true);
     expect(transcript()).toEqual(["about a", "Noted."]);
   });
 
-  it("tells the Threads view which chat shows, which works, and which a reply reached out of sight", async () => {
+  it("tells the Threads view which thread shows, which works, and which a reply reached out of sight", async () => {
     const other = kept("b", "About b", "projects/b");
-    vi.mocked(fetchChats).mockImplementation(async () => [other, ...sentChats()]);
-    vi.mocked(fetchChat).mockResolvedValue({ chat: other, entries: [{ kind: "asked", text: "b?" }] });
-    const list = createChatList();
+    vi.mocked(fetchThreads).mockImplementation(async () => [other, ...sentThreads()]);
+    vi.mocked(fetchThread).mockResolvedValue({ thread: other, entries: [{ kind: "asked", text: "b?" }] });
+    const list = createThreadList();
     const deps = setup("suggesting", { list });
     let reply: (response: ChatResponse) => void = () => {};
     vi.mocked(postChat).mockImplementationOnce(() => new Promise((resolve) => (reply = resolve)));
-    await vi.waitFor(() => expect(list.get().chats).toEqual([other]));
+    await vi.waitFor(() => expect(list.get().threads).toEqual([other]));
 
     look("projects/a", "projects/a");
     const sentFrom = list.get().showing;
     type("about a");
     press({});
-    expect(list.get().working).toEqual({ chat: sentFrom, scope: "projects/a" });
+    expect(list.get().working).toEqual({ thread: sentFrom, scope: "projects/a" });
     // Not kept yet, so listed as started until a read lists it.
-    expect(list.get().started.map(({ chat }) => chat)).toEqual([sentFrom]);
+    expect(list.get().started.map(({ thread }) => thread)).toEqual([sentFrom]);
 
-    await chatsList(deps, "About b");
+    await threadsList(deps, "About b");
     await vi.waitFor(() => expect(list.get().showing).toBe(other.id));
     await vi.waitFor(() => expect(postChat).toHaveBeenCalledTimes(1));
     reply({ reply: "Noted.", suggestionId: "unseen-reply" });
@@ -3214,7 +3217,7 @@ describe("a chat per scope", () => {
     expect(list.get().working).toBeUndefined();
     expect([...list.get().unread]).toEqual([sentFrom]);
     await vi.waitFor(() => expect(list.get().started).toEqual([]));
-    expect(list.get().chats.map(({ id }) => id)).toEqual([other.id, sentFrom]);
+    expect(list.get().threads.map(({ id }) => id)).toEqual([other.id, sentFrom]);
 
     document.querySelector(".chat-header")?.classList.remove("flash");
     await chat.open({ id: sentFrom, scope: "projects/a" });
@@ -3225,8 +3228,8 @@ describe("a chat per scope", () => {
     expect(document.querySelector(".chat-header")?.classList.contains("flash")).toBe(true);
   });
 
-  it("starts a chat in the context the Threads view names, held there as the tabs move", async () => {
-    const list = createChatList();
+  it("starts a thread in the context the Threads view names, held there as the tabs move", async () => {
+    const list = createThreadList();
     setup("suggesting", { list });
     look("projects/a", "projects/a");
     await say("about a");
@@ -3239,7 +3242,7 @@ describe("a chat per scope", () => {
     look("projects/a", "projects/a");
     expect(scopeName()).toBe("b");
 
-    // An empty chat already showing there is the new one.
+    // An empty thread already showing there is the new one.
     chat.start("projects/b");
     expect(list.get().showing).toBe(started);
     // With no scope, where New thread starts one.
@@ -3247,8 +3250,8 @@ describe("a chat per scope", () => {
     expect(scopeName()).toBe("a");
   });
 
-  it("brings the right sidebar up for a chat the Threads view shows", async () => {
-    const list = createChatList();
+  it("brings the right sidebar up for a thread the Threads view shows", async () => {
+    const list = createThreadList();
     const deps = setup("suggesting", { list });
     const toggles = () => vi.mocked(deps.commands.run).mock.calls.filter(([id]) => id === "rightSidebar.toggle");
     chat.start("projects/b");
@@ -3264,11 +3267,11 @@ describe("a chat per scope", () => {
     }
   });
 
-  it("lands a reply, and what the user decides in the editor, in the chat the turn was sent from", async () => {
+  it("lands a reply, and what the user decides in the editor, in the thread the turn was sent from", async () => {
     let settle: (outcome: ProposalOutcome) => void = () => {};
     const other = kept("b", "About b", "projects/b");
-    vi.mocked(fetchChats).mockImplementation(async () => [other, ...sentChats()]);
-    vi.mocked(fetchChat).mockResolvedValue({ chat: other, entries: [{ kind: "asked", text: "b?" }] });
+    vi.mocked(fetchThreads).mockImplementation(async () => [other, ...sentThreads()]);
+    vi.mocked(fetchThread).mockResolvedValue({ thread: other, entries: [{ kind: "asked", text: "b?" }] });
     const deps = setup("suggesting", {
       proposals: {
         propose: (_edit, onSettled) => {
@@ -3287,20 +3290,20 @@ describe("a chat per scope", () => {
     type("tighten it");
     press({});
     await vi.waitFor(() => expect(postChat).toHaveBeenCalledTimes(1));
-    await chatsList(deps, "About b");
+    await threadsList(deps, "About b");
     await vi.waitFor(() => expect(transcript()).toEqual(["b?"]));
     reply({ reply: "Tightened.", changes: [{ kind: "edit", ...edit }] });
     await vi.waitFor(() => expect(input().disabled).toBe(false));
     expect(transcript()).toEqual(["b?"]);
 
     settle(allApplied(1));
-    await chatsList(deps, "tighten it");
+    await threadsList(deps, "tighten it");
     expect(transcript()).toEqual(["tighten it", "Tightened.", "Applied the change.projects/a/x.mdApplied"]);
     await say("thanks");
-    // Kept in the chat the turn was sent from, before its next turn.
-    const [shown, decided] = vi.mocked(postChatRecord).mock.calls.map(([record]) => record);
+    // Kept in the thread the turn was sent from, before its next turn.
+    const [shown, decided] = vi.mocked(postThreadRecord).mock.calls.map(([record]) => record);
     expect(decided).toEqual({
-      id: chatSent(0),
+      id: threadSent(0),
       card: {
         id: shown.card?.id,
         text: ["Applied the change."],
@@ -3308,23 +3311,24 @@ describe("a chat per scope", () => {
       },
       note: '(The user accepted every proposed change to "projects/a/x.md".)',
     });
-    expect(chatSent(1)).toBe(chatSent(0));
-    expect(vi.mocked(postChatRecord).mock.invocationCallOrder[1]).toBeLessThan(
+    expect(threadSent(1)).toBe(threadSent(0));
+    expect(vi.mocked(postThreadRecord).mock.invocationCallOrder[1]).toBeLessThan(
       vi.mocked(postChat).mock.invocationCallOrder[1],
     );
   });
 });
 
-// A kept chat as the list has it, last used `daysAgo` days back.
-function kept(id: string, title: string, scope = "", daysAgo = 0): ChatSummary {
+// A kept thread as the list has it, last used `daysAgo` days back.
+function kept(id: string, title: string, scope = "", daysAgo = 0): ThreadSummary {
   const updated = Date.now() - daysAgo * 24 * 60 * 60 * 1000;
   return { id: id.repeat(32).slice(0, 32), scope, title, created: updated, updated };
 }
 
-const recentRows = () => [...document.querySelectorAll<HTMLElement>(".chat-recent-title")].map((el) => el.textContent);
+const recentRows = () =>
+  [...document.querySelectorAll<HTMLElement>(".thread-recent-title")].map((el) => el.textContent);
 const cardButtons = () => document.querySelectorAll("#chat-messages .chat-message.confirm button");
 
-describe("a kept chat", () => {
+describe("a kept thread", () => {
   it("keeps a pending card's words as not decided, then its outcome in their place", async () => {
     vi.mocked(postChat).mockResolvedValueOnce({
       reply: "Here's a fix.",
@@ -3333,11 +3337,11 @@ describe("a kept chat", () => {
     await sendTurn();
     vi.mocked(putFile).mockResolvedValueOnce({ revision: "r2" });
     cardButton("Accept")?.click();
-    await vi.waitFor(() => expect(postChatRecord).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(postThreadRecord).toHaveBeenCalledTimes(2));
 
-    const [asked, applied] = vi.mocked(postChatRecord).mock.calls.map(([record]) => record);
+    const [asked, applied] = vi.mocked(postThreadRecord).mock.calls.map(([record]) => record);
     expect(asked).toEqual({
-      id: chatSent(0),
+      id: threadSent(0),
       card: {
         id: expect.any(String),
         text: ["Proposed a change, not decided."],
@@ -3352,11 +3356,11 @@ describe("a kept chat", () => {
     expect(applied.note).toBe(`(The user applied your edit to "b.md"; it's saved with the new text.)`);
   });
 
-  it("reopens the scope's latest chat as it was left, each card in its last words with no buttons", async () => {
+  it("reopens the scope's latest thread as it was left, each card in its last words with no buttons", async () => {
     const latest = kept("a", "Act two");
-    vi.mocked(fetchChats).mockResolvedValue([latest, kept("b", "Older", "", 3), kept("c", "Elsewhere", "notes")]);
-    const log: ChatLogResponse = {
-      chat: latest,
+    vi.mocked(fetchThreads).mockResolvedValue([latest, kept("b", "Older", "", 3), kept("c", "Elsewhere", "notes")]);
+    const log: ThreadLogResponse = {
+      thread: latest,
       entries: [
         { kind: "asked", text: "make it" },
         { kind: "answered", reply: "Proposed.", lookedAt: ["logo.png"] },
@@ -3373,7 +3377,7 @@ describe("a kept chat", () => {
         { kind: "card", text: ["It failed."], failure: true },
       ],
     };
-    vi.mocked(fetchChat).mockResolvedValue(log);
+    vi.mocked(fetchThread).mockResolvedValue(log);
     setup();
 
     await vi.waitFor(() =>
@@ -3385,47 +3389,47 @@ describe("a kept chat", () => {
         "Applied 1 of the 2 changes.castCreatedoutline.mdNot applied",
       ]),
     );
-    expect(fetchChat).toHaveBeenCalledWith(latest.id);
+    expect(fetchThread).toHaveBeenCalledWith(latest.id);
     expect(cardButtons()).toHaveLength(0);
     const failures = [...document.querySelectorAll("#chat-messages .inline-error")].map((el) => el.textContent);
     expect(failures).toEqual(["No model selected.Go to AI Models settings", "It failed."]);
 
     await say("more");
-    expect(chatSent(0)).toBe(latest.id);
+    expect(threadSent(0)).toBe(latest.id);
   });
 
-  it("leaves a scope's first chat alone once the user has sent from it", async () => {
-    let list: (chats: ChatSummary[]) => void = () => {};
-    vi.mocked(fetchChats).mockImplementation(() => new Promise((resolve) => (list = resolve)));
+  it("leaves a scope's first thread alone once the user has sent from it", async () => {
+    let list: (threads: ThreadSummary[]) => void = () => {};
+    vi.mocked(fetchThreads).mockImplementation(() => new Promise((resolve) => (list = resolve)));
     setup();
     await say("first");
     list([kept("a", "Act two")]);
-    await vi.waitFor(() => expect(fetchChats).toHaveBeenCalled());
-    expect(fetchChat).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(fetchThreads).toHaveBeenCalled());
+    expect(fetchThread).not.toHaveBeenCalled();
     expect(transcript()).toEqual(["first", "Noted."]);
   });
 
-  it("lists the scope's latest chats in an empty chat by how long ago, the rest behind Show all", async () => {
-    const chats = ["1", "2", "3", "4", "5", "6"].map((id) => kept(id, `Chat ${id}`, "", Number(id)));
-    vi.mocked(fetchChats).mockResolvedValue([...chats, kept("7", "Elsewhere", "notes")]);
-    vi.mocked(fetchChat).mockImplementation(async (id) => ({
-      chat: chats.find((chat) => chat.id === id) ?? chats[0],
+  it("lists the scope's latest threads in an empty thread by how long ago, the rest behind Show all", async () => {
+    const threads = ["1", "2", "3", "4", "5", "6"].map((id) => kept(id, `Thread ${id}`, "", Number(id)));
+    vi.mocked(fetchThreads).mockResolvedValue([...threads, kept("7", "Elsewhere", "notes")]);
+    vi.mocked(fetchThread).mockImplementation(async (id) => ({
+      thread: threads.find((thread) => thread.id === id) ?? threads[0],
       entries: [{ kind: "asked", text: `said in ${id.slice(0, 1)}` }],
     }));
     const deps = setup();
     await vi.waitFor(() => expect(transcript()).toEqual(["said in 1"]));
     expect(recentRows()).toEqual([]);
 
-    newChatButton().click();
-    expect(recentRows()).toEqual(["Chat 1", "Chat 2", "Chat 3", "Chat 4", "Chat 5"]);
-    const times = [...document.querySelectorAll(".chat-recent-when")].map((when) => when.textContent);
+    newThreadButton().click();
+    expect(recentRows()).toEqual(["Thread 1", "Thread 2", "Thread 3", "Thread 4", "Thread 5"]);
+    const times = [...document.querySelectorAll(".thread-recent-when")].map((when) => when.textContent);
     expect(times).toEqual(["1d", "2d", "3d", "4d", "5d"]);
-    expect(document.querySelector(".chat-recent-all")?.textContent).toBe("Show all");
+    expect(document.querySelector(".thread-recent-all")?.textContent).toBe("Show all");
     // The rest are in the Threads view, on this context.
-    document.querySelector<HTMLElement>(".chat-recent-all")?.click();
+    document.querySelector<HTMLElement>(".thread-recent-all")?.click();
     expect(deps.commands.run).toHaveBeenCalledWith("threads.show", expect.anything(), { scope: "" });
 
-    document.querySelectorAll<HTMLElement>(".chat-recent-row")[2]?.click();
+    document.querySelectorAll<HTMLElement>(".thread-recent-row")[2]?.click();
     await vi.waitFor(() => expect(transcript()).toEqual(["said in 3"]));
     expect(recentRows()).toEqual([]);
   });
@@ -3433,17 +3437,17 @@ describe("a kept chat", () => {
   it("lists the threads that moved last, whatever their context, each naming its own, All threads at the foot", async () => {
     const today = kept("a", "Act two");
     const older = Array.from({ length: 9 }, (_, at) => kept(String(at + 1), `Older ${at + 1}`, "notes", at + 2));
-    vi.mocked(fetchChats).mockResolvedValue([
+    vi.mocked(fetchThreads).mockResolvedValue([
       today,
       kept("s", "Shot list", "projects/shoot", 1),
       { ...kept("c", "Closed", "", 1), closed: Date.now() },
       ...older,
     ]);
-    vi.mocked(fetchChat).mockResolvedValue({ chat: today, entries: [{ kind: "asked", text: "hi" }] });
+    vi.mocked(fetchThread).mockResolvedValue({ thread: today, entries: [{ kind: "asked", text: "hi" }] });
     const deps = setup();
     await vi.waitFor(() => expect(transcript()).toEqual(["hi"]));
 
-    document.querySelector<HTMLButtonElement>(".chat-list")?.click();
+    document.querySelector<HTMLButtonElement>(".thread-list")?.click();
     await vi.waitFor(() => expect(deps.contextMenu.open).toHaveBeenCalled());
     const options = vi.mocked(deps.contextMenu.open).mock.lastCall?.[0];
     expect(options?.search).toBeUndefined();
@@ -3462,7 +3466,7 @@ describe("a kept chat", () => {
     ]);
     const checked = items.filter((item) => item.checked?.({} as never, undefined)).map((item) => item.label);
     expect(checked).toEqual(["Act two"]);
-    expect(items[0]?.rightClickMenu).toEqual({ menu: CHAT_ROW_MENU, arg: today });
+    expect(items[0]?.rightClickMenu).toEqual({ menu: THREAD_ROW_MENU, arg: today });
 
     // All threads is the Threads view, on the showing thread's context.
     const all = items.at(-1);
@@ -3473,15 +3477,15 @@ describe("a kept chat", () => {
 
   it("marks a thread with an unread reply, and one at work with a spinner in its time's place", async () => {
     const today = kept("a", "Act two");
-    vi.mocked(fetchChats).mockResolvedValue([today, kept("n", "Notes", "notes", 1), kept("m", "Mara", "mara", 2)]);
-    vi.mocked(fetchChat).mockResolvedValue({ chat: today, entries: [{ kind: "asked", text: "hi" }] });
-    const list = createChatList();
+    vi.mocked(fetchThreads).mockResolvedValue([today, kept("n", "Notes", "notes", 1), kept("m", "Mara", "mara", 2)]);
+    vi.mocked(fetchThread).mockResolvedValue({ thread: today, entries: [{ kind: "asked", text: "hi" }] });
+    const list = createThreadList();
     const deps = setup("suggesting", { list });
     await vi.waitFor(() => expect(transcript()).toEqual(["hi"]));
     list.markUnread(kept("n", "").id);
-    list.setWorking({ chat: kept("m", "").id, scope: "mara" });
+    list.setWorking({ thread: kept("m", "").id, scope: "mara" });
 
-    const items = await chatsList(deps);
+    const items = await threadsList(deps);
     expect(items.slice(0, 3).map((item) => [item.label, item.mark, item.busy, item.detail])).toEqual([
       ["Act two", undefined, undefined, expect.stringMatching(/^Space · /)],
       ["Notes", "Unread reply", undefined, "notes · 1d"],
@@ -3491,7 +3495,7 @@ describe("a kept chat", () => {
 
   it("says there is no thread yet, All threads still offered", async () => {
     const deps = setup();
-    const items = await chatsList(deps);
+    const items = await threadsList(deps);
     expect(items.map((item) => [item.label, item.run === undefined])).toEqual([
       ["No threads yet", true],
       ["All threads", false],
@@ -3500,18 +3504,18 @@ describe("a kept chat", () => {
 
   it("gives the space's root and a library's top their own icons, in the header and the Threads list", async () => {
     const today = kept("a", "Act two");
-    vi.mocked(fetchChats).mockResolvedValue([
+    vi.mocked(fetchThreads).mockResolvedValue([
       today,
       kept("f", "Takes", "lib:footage", 1),
       kept("d", "Day one", "lib:footage/day1", 2),
       kept("n", "Notes", "notes", 3),
     ]);
-    vi.mocked(fetchChat).mockResolvedValue({ chat: today, entries: [{ kind: "asked", text: "hi" }] });
+    vi.mocked(fetchThread).mockResolvedValue({ thread: today, entries: [{ kind: "asked", text: "hi" }] });
     const deps = setup("suggesting");
     await vi.waitFor(() => expect(transcript()).toEqual(["hi"]));
-    expect(document.querySelector<HTMLElement>(".chat-scope > span")?.dataset.entryIcon).toBe("space-color");
+    expect(document.querySelector<HTMLElement>(".thread-scope > span")?.dataset.entryIcon).toBe("space-color");
 
-    document.querySelector<HTMLButtonElement>(".chat-list")?.click();
+    document.querySelector<HTMLButtonElement>(".thread-list")?.click();
     await vi.waitFor(() => expect(deps.contextMenu.open).toHaveBeenCalled());
     const items = (vi.mocked(deps.contextMenu.open).mock.lastCall?.[0]?.items ?? []) as MenuItem[];
     expect(items.map((item) => item.entryIcon?.glyph)).toEqual([
@@ -3523,94 +3527,94 @@ describe("a kept chat", () => {
     ]);
   });
 
-  it("shows the chat's title after its scope's name once it has one, and the model's once it names the chat", async () => {
+  it("shows the thread's title after its scope's name once it has one, and the model's once it names the thread", async () => {
     let title = "go";
-    vi.mocked(fetchChats).mockImplementation(async () => {
+    vi.mocked(fetchThreads).mockImplementation(async () => {
       const sent = vi.mocked(postChat).mock.lastCall?.[1];
-      return sent?.chat ? [{ ...kept("a", title), id: sent.chat }] : [];
+      return sent?.thread ? [{ ...kept("a", title), id: sent.thread }] : [];
     });
     let named = (_waited: boolean) => {};
-    vi.mocked(waitChatNamed).mockReturnValueOnce(
+    vi.mocked(waitThreadNamed).mockReturnValueOnce(
       new Promise((resolve) => {
         named = resolve;
       }),
     );
     setup("suggesting");
-    const chatTitle = () => document.querySelector<HTMLElement>(".chat-title");
-    await vi.waitFor(() => expect(fetchChats).toHaveBeenCalled());
-    expect(chatTitle()?.hidden).toBe(true);
+    const threadTitle = () => document.querySelector<HTMLElement>(".thread-title");
+    await vi.waitFor(() => expect(fetchThreads).toHaveBeenCalled());
+    expect(threadTitle()?.hidden).toBe(true);
 
     await sendTurn();
-    await vi.waitFor(() => expect(chatTitle()?.hidden).toBe(false));
+    await vi.waitFor(() => expect(threadTitle()?.hidden).toBe(false));
     expect(scopeName()).toBe("Space");
-    expect(document.querySelector(".chat-title-text")?.textContent).toBe("go");
-    expect(chatTitle()?.dataset.tooltip).toBe("go");
-    expect(waitChatNamed).toHaveBeenCalledWith(vi.mocked(postChat).mock.lastCall?.[1].chat);
+    expect(document.querySelector(".thread-title-text")?.textContent).toBe("go");
+    expect(threadTitle()?.dataset.tooltip).toBe("go");
+    expect(waitThreadNamed).toHaveBeenCalledWith(vi.mocked(postChat).mock.lastCall?.[1].thread);
 
     title = "Getting going";
     named(true);
-    await vi.waitFor(() => expect(document.querySelector(".chat-title-text")?.textContent).toBe("Getting going"));
+    await vi.waitFor(() => expect(document.querySelector(".thread-title-text")?.textContent).toBe("Getting going"));
 
     // A turn the model names nothing after reads the list only once.
-    const reads = vi.mocked(fetchChats).mock.calls.length;
+    const reads = vi.mocked(fetchThreads).mock.calls.length;
     await sendTurn();
-    await vi.waitFor(() => expect(waitChatNamed).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(waitThreadNamed).toHaveBeenCalledTimes(2));
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(vi.mocked(fetchChats).mock.calls.length).toBe(reads + 1);
+    expect(vi.mocked(fetchThreads).mock.calls.length).toBe(reads + 1);
 
-    newChatButton().click();
-    expect(chatTitle()?.hidden).toBe(true);
+    newThreadButton().click();
+    expect(threadTitle()?.hidden).toBe(true);
   });
 
-  it("opens another context's chat there, New thread offering the focused tab's scope", async () => {
+  it("opens another context's thread there, New thread offering the focused tab's scope", async () => {
     const other = kept("n", "Notes", "notes");
-    vi.mocked(fetchChats).mockResolvedValue([other]);
-    vi.mocked(fetchChat).mockResolvedValue({ chat: other, entries: [{ kind: "asked", text: "about notes" }] });
+    vi.mocked(fetchThreads).mockResolvedValue([other]);
+    vi.mocked(fetchThread).mockResolvedValue({ thread: other, entries: [{ kind: "asked", text: "about notes" }] });
     const deps = setup();
     look("projects/a", "projects/a");
 
-    document.querySelector<HTMLButtonElement>(".chat-list")?.click();
+    document.querySelector<HTMLButtonElement>(".thread-list")?.click();
     await vi.waitFor(() => expect(deps.contextMenu.open).toHaveBeenCalled());
     const items = (vi.mocked(deps.contextMenu.open).mock.lastCall?.[0].items ?? []) as MenuItem[];
     await items.find((item) => item.label === "Notes")?.run?.({} as never, undefined);
     await vi.waitFor(() => expect(transcript()).toEqual(["about notes"]));
     expect(scopeName()).toBe("notes");
-    expect(newChatButton().getAttribute("aria-label")).toBe("New thread in a");
+    expect(newThreadButton().getAttribute("aria-label")).toBe("New thread in a");
 
     look("projects/b", "projects/b");
     expect(scopeName()).toBe("notes");
   });
 
-  it("lists a chat from a folder gone since with the scope's own, saying where it began, and never reopens it", async () => {
+  it("lists a thread from a folder gone since with the scope's own, saying where it began, and never reopens it", async () => {
     const orphan = { ...kept("o", "Old a"), formerScope: "projects/a" };
     const own = kept("b", "Root chat", "", 1);
-    vi.mocked(fetchChats).mockResolvedValue([orphan, own]);
-    vi.mocked(fetchChat).mockResolvedValue({ chat: own, entries: [{ kind: "asked", text: "hi" }] });
+    vi.mocked(fetchThreads).mockResolvedValue([orphan, own]);
+    vi.mocked(fetchThread).mockResolvedValue({ thread: own, entries: [{ kind: "asked", text: "hi" }] });
     const deps = setup();
     await vi.waitFor(() => expect(transcript()).toEqual(["hi"]));
-    expect(fetchChat).toHaveBeenCalledTimes(1);
-    expect(fetchChat).toHaveBeenCalledWith(own.id);
+    expect(fetchThread).toHaveBeenCalledTimes(1);
+    expect(fetchThread).toHaveBeenCalledWith(own.id);
 
-    newChatButton().click();
+    newThreadButton().click();
     expect(recentRows()).toEqual(["Old a", "Root chat"]);
-    const from = [...document.querySelectorAll(".chat-recent-row")].map((row) =>
-      row.querySelector(".chat-recent-from"),
+    const from = [...document.querySelectorAll(".thread-recent-row")].map((row) =>
+      row.querySelector(".thread-recent-from"),
     );
     expect(from.map((el) => el?.textContent)).toEqual(["from a", undefined]);
 
-    document.querySelector<HTMLButtonElement>(".chat-list")?.click();
+    document.querySelector<HTMLButtonElement>(".thread-list")?.click();
     await vi.waitFor(() => expect(deps.contextMenu.open).toHaveBeenCalled());
     const items = (vi.mocked(deps.contextMenu.open).mock.lastCall?.[0].items ?? []) as MenuItem[];
     expect(items.find((item) => item.label === "Old a")?.detail).toMatch(/^Space · from a · /);
     expect(items.find((item) => item.label === "Root chat")?.detail).toBe("Space · 1d");
   });
 
-  it("shows a chat opened before its folder went in the scope it is listed in now", async () => {
+  it("shows a thread opened before its folder went in the scope it is listed in now", async () => {
     setup();
     look("projects/a", "projects/a");
     await say("about a");
-    const id = chatSent(0) ?? "";
-    vi.mocked(fetchChats).mockResolvedValue([{ ...kept("a", "about a"), id, formerScope: "projects/a" }]);
+    const id = threadSent(0) ?? "";
+    vi.mocked(fetchThreads).mockResolvedValue([{ ...kept("a", "about a"), id, formerScope: "projects/a" }]);
     // The listing says the folder opens no scope now.
     vi.stubGlobal(
       "fetch",
@@ -3621,46 +3625,46 @@ describe("a kept chat", () => {
     await refreshSpaceTree();
     vi.unstubAllGlobals();
 
-    // The folder's tab closed with it; the space's chat reads the list again.
+    // The folder's tab closed with it; the space's thread reads the list again.
     look("", "");
     expect(scopeName()).toBe("Space");
     await vi.waitFor(() => expect(recentRows()).toEqual(["about a"]));
-    document.querySelector<HTMLElement>(".chat-recent-row")?.click();
+    document.querySelector<HTMLElement>(".thread-recent-row")?.click();
     await vi.waitFor(() => expect(transcript()).toEqual(["about a", "Noted."]));
     expect(scopeName()).toBe("Space");
     look("", "");
     expect(transcript()).toEqual(["about a", "Noted."]);
   });
 
-  it("renames a chat, and deletes the one showing, a new chat in its place", async () => {
+  it("renames a thread, and deletes the one showing, a new thread in its place", async () => {
     const today = kept("a", "Act two");
-    vi.mocked(fetchChats).mockResolvedValue([today]);
-    vi.mocked(fetchChat).mockResolvedValue({ chat: today, entries: [{ kind: "asked", text: "hi" }] });
+    vi.mocked(fetchThreads).mockResolvedValue([today]);
+    vi.mocked(fetchThread).mockResolvedValue({ thread: today, entries: [{ kind: "asked", text: "hi" }] });
     const dialog = createDialogService();
     const confirm = vi.fn(async (_options: ConfirmOptions) => true);
     setup("suggesting", { dialog: { ...dialog, prompt: vi.fn(async () => " Act three "), confirm } });
     await vi.waitFor(() => expect(transcript()).toEqual(["hi"]));
-    const row = (label: string) => (menus.get(CHAT_ROW_MENU) as MenuItem[]).find((item) => item.label === label);
-    expect((menus.get(CHAT_ROW_MENU) as MenuItem[]).filter((item) => item.glyph === undefined)).toEqual([]);
+    const row = (label: string) => (menus.get(THREAD_ROW_MENU) as MenuItem[]).find((item) => item.label === label);
+    expect((menus.get(THREAD_ROW_MENU) as MenuItem[]).filter((item) => item.glyph === undefined)).toEqual([]);
 
     await row("Rename…")?.run?.({} as never, today);
-    expect(postRenameChat).toHaveBeenCalledWith(today.id, "Act three");
+    expect(postRenameThread).toHaveBeenCalledWith(today.id, "Act three");
     await row("Delete…")?.run?.({} as never, today);
-    expect(postDeleteChat).toHaveBeenCalledWith(today.id);
+    expect(postDeleteThread).toHaveBeenCalledWith(today.id);
     expect(confirm.mock.lastCall?.[0].message).toContain("everything said in it and the images made in it.");
     expect(transcript()).toEqual([]);
     await say("fresh");
-    expect(chatSent(0)).not.toBe(today.id);
+    expect(threadSent(0)).not.toBe(today.id);
   });
 
   it("closes the thread showing, a new one in its place, and lists no closed one but in the Threads view", async () => {
     const today = kept("a", "Act two");
     const earlier = { ...kept("b", "Act one", "", 1), closed: Date.now() };
-    vi.mocked(fetchChats).mockResolvedValue([today, earlier]);
-    vi.mocked(fetchChat).mockResolvedValue({ chat: today, entries: [{ kind: "asked", text: "hi" }] });
+    vi.mocked(fetchThreads).mockResolvedValue([today, earlier]);
+    vi.mocked(fetchThread).mockResolvedValue({ thread: today, entries: [{ kind: "asked", text: "hi" }] });
     const deps = setup("suggesting");
     await vi.waitFor(() => expect(transcript()).toEqual(["hi"]));
-    const row = (label: string) => (menus.get(CHAT_ROW_MENU) as MenuItem[]).find((item) => item.label === label);
+    const row = (label: string) => (menus.get(THREAD_ROW_MENU) as MenuItem[]).find((item) => item.label === label);
     expect([row("Close")?.when?.({} as never, today), row("Reopen")?.when?.({} as never, today)]).toEqual([
       true,
       false,
@@ -3670,40 +3674,40 @@ describe("a kept chat", () => {
       true,
     ]);
 
-    vi.mocked(fetchChats).mockResolvedValue([{ ...today, closed: Date.now() }, earlier]);
+    vi.mocked(fetchThreads).mockResolvedValue([{ ...today, closed: Date.now() }, earlier]);
     await row("Close")?.run?.({} as never, today);
-    expect(postCloseChat).toHaveBeenCalledWith(today.id, true);
+    expect(postCloseThread).toHaveBeenCalledWith(today.id, true);
     expect(transcript()).toEqual([]);
     expect(recentRows()).toEqual([]);
-    document.querySelector<HTMLButtonElement>(".chat-list")?.click();
+    document.querySelector<HTMLButtonElement>(".thread-list")?.click();
     await vi.waitFor(() => expect(deps.contextMenu.open).toHaveBeenCalled());
     const items = (vi.mocked(deps.contextMenu.open).mock.lastCall?.[0]?.items ?? []) as MenuItem[];
     expect(items.map((item) => item.label)).not.toContain("Act two");
     expect(items.map((item) => item.label)).not.toContain("Act one");
 
     await row("Reopen")?.run?.({} as never, earlier);
-    expect(postCloseChat).toHaveBeenLastCalledWith(earlier.id, false);
+    expect(postCloseThread).toHaveBeenLastCalledWith(earlier.id, false);
   });
 
   it("never reopens a closed thread as its scope's latest", async () => {
-    vi.mocked(fetchChats).mockResolvedValue([{ ...kept("a", "Act two"), closed: Date.now() }]);
+    vi.mocked(fetchThreads).mockResolvedValue([{ ...kept("a", "Act two"), closed: Date.now() }]);
     setup("suggesting");
-    await vi.waitFor(() => expect(fetchChats).toHaveBeenCalled());
+    await vi.waitFor(() => expect(fetchThreads).toHaveBeenCalled());
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(fetchChat).not.toHaveBeenCalled();
+    expect(fetchThread).not.toHaveBeenCalled();
     expect(transcript()).toEqual([]);
   });
 });
 
-describe("the folders a chat may change besides its own", () => {
+describe("the folders a thread may change besides its own", () => {
   const allowedNames = () =>
-    [...document.querySelectorAll<HTMLElement>(".chat-allowed-name")].map((el) => [
+    [...document.querySelectorAll<HTMLElement>(".thread-allowed-name")].map((el) => [
       el.textContent,
       el.classList.contains("is-gone"),
     ]);
-  const allowedLine = () => document.querySelector<HTMLElement>(".chat-allowed");
+  const allowedLine = () => document.querySelector<HTMLElement>(".thread-allowed");
 
-  it("lists one under the header once the user lets the chat change it from a card, and takes it back", async () => {
+  it("lists one under the header once the user lets the thread change it from a card, and takes it back", async () => {
     look("projects/a", "projects/a");
     expect(allowedLine()?.hidden).toBe(true);
     vi.mocked(postChat).mockResolvedValueOnce({
@@ -3720,30 +3724,30 @@ describe("the folders a chat may change besides its own", () => {
       ],
     });
     vi.mocked(postCreateEntry).mockResolvedValue({ path: "projects/kai/x.md", type: "file" });
-    vi.mocked(postChatAllow).mockResolvedValueOnce([{ folder: "projects/kai" }]);
+    vi.mocked(postThreadAllow).mockResolvedValueOnce([{ folder: "projects/kai" }]);
     await say("go");
 
     document.querySelector<HTMLButtonElement>(".chat-change-allow")?.click();
     await vi.waitFor(() => expect(allowedLine()?.hidden).toBe(false));
-    expect(postChatAllow).toHaveBeenCalledWith(chatSent(0), "projects/kai", true);
-    expect(allowedLine()?.querySelector(".chat-allowed-label")?.textContent).toBe("Can also change");
+    expect(postThreadAllow).toHaveBeenCalledWith(threadSent(0), "projects/kai", true);
+    expect(allowedLine()?.querySelector(".thread-allowed-label")?.textContent).toBe("Can also change");
     expect(allowedNames()).toEqual([["kai", false]]);
     expect(postCreateEntry).toHaveBeenCalledWith("projects/kai", "x.md", "file", "# X\n");
 
-    const remove = document.querySelector<HTMLButtonElement>(".chat-allowed-remove");
+    const remove = document.querySelector<HTMLButtonElement>(".thread-allowed-remove");
     expect(remove?.dataset.tooltip).toBe("Take back: changes in kai wait for you again");
     remove?.click();
     await vi.waitFor(() => expect(allowedLine()?.hidden).toBe(true));
-    expect(postChatAllow).toHaveBeenLastCalledWith(chatSent(0), "projects/kai", false);
+    expect(postThreadAllow).toHaveBeenLastCalledWith(threadSent(0), "projects/kai", false);
   });
 
-  it("shows a kept chat's, one whose folder is gone struck through", async () => {
+  it("shows a kept thread's, one whose folder is gone struck through", async () => {
     const latest = {
       ...kept("a", "Act two", "projects/a"),
       allowed: [{ folder: "projects/kai" }, { folder: "", gone: true as const }, { folder: "lib:footage/day1" }],
     };
-    vi.mocked(fetchChats).mockResolvedValue([latest]);
-    vi.mocked(fetchChat).mockResolvedValue({ chat: latest, entries: [{ kind: "asked", text: "hi" }] });
+    vi.mocked(fetchThreads).mockResolvedValue([latest]);
+    vi.mocked(fetchThread).mockResolvedValue({ thread: latest, entries: [{ kind: "asked", text: "hi" }] });
     setLibraryPermissions([
       { id: "footage", label: "Footage", access: "read-write", path: "/f", missing: false, assistant: "read-write" },
     ]);
@@ -3757,7 +3761,7 @@ describe("the folders a chat may change besides its own", () => {
         ["day1", false],
       ]),
     );
-    const names = [...document.querySelectorAll<HTMLElement>(".chat-allowed-name")];
+    const names = [...document.querySelectorAll<HTMLElement>(".thread-allowed-name")];
     expect(names.map((name) => name.dataset.tooltip)).toEqual([
       "projects/kai",
       "Space is gone, so this covers nothing until it's back",
@@ -3766,7 +3770,7 @@ describe("the folders a chat may change besides its own", () => {
   });
 });
 
-describe("a deleted chat", () => {
+describe("a deleted thread", () => {
   it("tells its change's open tab that it is gone", async () => {
     const deps = setup("suggesting", { dialog: { ...createDialogService(), confirm: vi.fn(async () => true) } });
     vi.mocked(postChat).mockResolvedValueOnce({
@@ -3776,8 +3780,8 @@ describe("a deleted chat", () => {
     await sendTurn();
     lastCard()?.querySelector<HTMLButtonElement>(".chat-change-open")?.click();
     const view = vi.mocked(deps.tabs.openProposal).mock.lastCall?.[0];
-    const id = chatSent(0) ?? "";
-    const row = (menus.get(CHAT_ROW_MENU) as MenuItem[]).find((item) => item.label === "Delete…");
+    const id = threadSent(0) ?? "";
+    const row = (menus.get(THREAD_ROW_MENU) as MenuItem[]).find((item) => item.label === "Delete…");
     await row?.run?.({} as never, { ...kept("a", "A"), id });
     expect(view?.look().gone).toBe(true);
   });
@@ -3790,7 +3794,7 @@ describe("an image card", () => {
   };
   const promptField = () => lastCard()?.querySelector<HTMLTextAreaElement>(".chat-image-prompt");
   const tiles = () => [...(lastCard()?.querySelectorAll<HTMLElement>(".chat-image") ?? [])];
-  const records = () => vi.mocked(postChatRecord).mock.calls.map(([record]) => record);
+  const records = () => vi.mocked(postThreadRecord).mock.calls.map(([record]) => record);
   const made = (name: string) => ({ image: { name, model: "gemini/nano", prompt: "a fox at dusk" }, warnings: [] });
 
   it("offers the assistant's prompt to change, and generates on the pick at the ratio proposed", async () => {
@@ -3812,7 +3816,7 @@ describe("an image card", () => {
     cardButton("Generate")?.click();
     await vi.waitFor(() => expect(cardLabel()).toBe("Generated 1 image."));
     expect(postChatImage).toHaveBeenCalledWith({
-      id: chatSent(0),
+      id: threadSent(0),
       card: card?.id,
       prompt: "a fox at dusk",
       model: "gemini/nano",
@@ -3820,7 +3824,7 @@ describe("an image card", () => {
     });
     const picture = tiles()[0]?.querySelector("img");
     expect(picture?.getAttribute("src")).toBe(
-      `/api/chats/images?id=${chatSent(0)}&name=${encodeURIComponent("a fox at dusk 1.png")}`,
+      `/api/threads/images?id=${threadSent(0)}&name=${encodeURIComponent("a fox at dusk 1.png")}`,
     );
     expect(picture?.alt).toBe("a fox at dusk");
     expect(lastCard()?.querySelector(".inline-error")).toBeNull();
@@ -3908,7 +3912,7 @@ describe("an image card", () => {
     });
   });
 
-  it("drags an image as a copy of the chat's own, named as kept for a drop outside", async () => {
+  it("drags an image as a copy of the thread's own, named as kept for a drop outside", async () => {
     vi.mocked(postChat).mockResolvedValueOnce(proposal);
     await sendTurn();
     vi.mocked(postChatImage).mockResolvedValueOnce(made("a fox at dusk 1.png"));
@@ -3919,7 +3923,7 @@ describe("an image card", () => {
     const { event, written } = fakeDrag("dragstart");
     picture.dispatchEvent(event);
     expect(JSON.parse(written.get(CHAT_IMAGE_DRAG_TYPE) ?? "")).toEqual({
-      chat: chatSent(0),
+      thread: threadSent(0),
       name: "a fox at dusk 1.png",
     });
     expect(written.get("DownloadURL")).toBe(`image/png:a fox at dusk 1.png:${picture.src}`);
@@ -3934,32 +3938,32 @@ describe("an image card", () => {
     await vi.waitFor(() => expect(tiles()).toHaveLength(1));
 
     vi.mocked(postSaveChatImage).mockResolvedValueOnce({ path: "art/a fox at dusk 1.png" });
-    await saveChatImageCopy({ chat: chatSent(0) as string, name: "a fox at dusk 1.png" }, "art");
+    await saveChatImageCopy({ thread: threadSent(0) as string, name: "a fox at dusk 1.png" }, "art");
     const saved = () => tiles()[0].querySelectorAll(".chat-image-copies .chat-paths-list > .path-label");
     expect(tiles()[0].querySelector(".chat-image-copies .chat-paths-words")?.textContent).toBe("Saved as:");
     expect([...saved()].map((label) => label.textContent)).toEqual(["art/a fox at dusk 1.png"]);
-    // Another chat's image of the same name is not this one.
+    // Another thread's image of the same name is not this one.
     vi.mocked(postSaveChatImage).mockResolvedValueOnce({ path: "a fox at dusk 1.png" });
-    await saveChatImageCopy({ chat: "e".repeat(32), name: "a fox at dusk 1.png" }, "");
+    await saveChatImageCopy({ thread: "e".repeat(32), name: "a fox at dusk 1.png" }, "");
     expect(saved()).toHaveLength(1);
     vi.mocked(postSaveChatImage).mockResolvedValueOnce({ path: "art/b/a fox at dusk 1.png" });
-    await saveChatImageCopy({ chat: chatSent(0) as string, name: "a fox at dusk 1.png" }, "art/b");
+    await saveChatImageCopy({ thread: threadSent(0) as string, name: "a fox at dusk 1.png" }, "art/b");
     expect(saved()).toHaveLength(2);
     expect(tiles()[0].querySelector(".chat-image-copies .chat-paths")?.classList.contains("is-list")).toBe(true);
   });
 
   it("labels a dropped image as pending only until its review closes", async () => {
-    const reviews = createChatReviews(vi.fn());
+    const reviews = createThreadReviews(vi.fn());
     setup("editing", { reviews });
     vi.mocked(postChat).mockResolvedValueOnce(proposal);
     await sendTurn();
     vi.mocked(postChatImage).mockResolvedValueOnce(made("a fox.png"));
     cardButton("Generate")?.click();
     await vi.waitFor(() => expect(tiles()).toHaveLength(1));
-    const id = chatSent(0) as string;
+    const id = threadSent(0) as string;
     const path = "art/a fox.png";
     vi.mocked(postSaveChatImage).mockResolvedValueOnce({ path, pending: true });
-    await saveChatImageCopy({ chat: id, name: "a fox.png" }, "art");
+    await saveChatImageCopy({ thread: id, name: "a fox.png" }, "art");
     const copies = tiles()[0].querySelector(".chat-image-copies");
     expect(copies?.textContent).toBe("Pending reviewart/a fox.png");
     const summary = {
@@ -3970,14 +3974,14 @@ describe("an image card", () => {
       jobs: 0,
       recoveries: 0,
     };
-    vi.mocked(fetchChatReview).mockResolvedValueOnce({
+    vi.mocked(fetchThreadReview).mockResolvedValueOnce({
       ...summary,
       changes: [{ path, kind: "create", actors: ["job"] }],
       pendingJobs: [],
       recovered: [],
     });
     reviews.update([summary]);
-    await vi.waitFor(() => expect(document.querySelector(".chat-review")?.textContent).toContain(path));
+    await vi.waitFor(() => expect(document.querySelector(".thread-review")?.textContent).toContain(path));
     reviews.update([]);
     expect(copies?.textContent).toBe("");
   });
@@ -4001,9 +4005,9 @@ describe("an image card", () => {
   const removeButton = (pin: number) =>
     lastCard()?.querySelector<HTMLButtonElement>(`button[aria-label="Remove @image_${pin}"]`);
   // An image's drag over the card and its drop: a tree row's by its path, or
-  // a chat's image by its chat and name.
+  // a thread's image by its thread and name.
   function dropOnCard(
-    carried: { path: string } | { chat: string; name: string },
+    carried: { path: string } | { thread: string; name: string },
     on: HTMLElement = lastCard() as HTMLElement,
   ): { taken: boolean } {
     const card = on;
@@ -4026,7 +4030,7 @@ describe("an image card", () => {
     const pictures = [...(lastCard()?.querySelectorAll<HTMLImageElement>(".chat-image-ref-picture") ?? [])];
     expect(pictures.map((picture) => picture.getAttribute("src"))).toEqual([
       `/api/file/raw?path=${encodeURIComponent("art/fox.png")}`,
-      `/api/chats/images?id=${chatSent(0)}&name=${encodeURIComponent("a fox 1.png")}`,
+      `/api/threads/images?id=${threadSent(0)}&name=${encodeURIComponent("a fox 1.png")}`,
     ]);
 
     removeButton(1)?.click();
@@ -4037,7 +4041,7 @@ describe("an image card", () => {
     expect(vi.mocked(postChatImage).mock.calls[0][0].references).toEqual([{ pin: 2, image: "a fox 1.png" }]);
   });
 
-  it("opens a reference's picture in the preview, a space's with the card's others, a chat's with the chat's", async () => {
+  it("opens a reference's picture in the preview, a space's with the card's others, a thread's with the thread's", async () => {
     const stagePreview = {
       showFiles: vi.fn(),
       showChatImages: vi.fn(),
@@ -4057,7 +4061,7 @@ describe("an image card", () => {
     expect(stagePreview.showFiles).toHaveBeenCalledWith(["art/fox.png", "art/owl.png"], 1, "");
     picture(2)?.click();
     expect(stagePreview.showChatImages).toHaveBeenCalledWith(
-      [{ chat: chatSent(0), name: "a fox 1.png" }],
+      [{ thread: threadSent(0), name: "a fox 1.png" }],
       0,
       "",
       expect.any(Function),
@@ -4078,9 +4082,9 @@ describe("an image card", () => {
     vi.mocked(postChatImage).mockResolvedValueOnce(made("by night 1.png"));
     cardButton("Generate")?.click();
     await vi.waitFor(() => expect(tiles()).toHaveLength(1));
-    dropOnCard({ chat: chatSent(0) as string, name: "by night 1.png" });
+    dropOnCard({ thread: threadSent(0) as string, name: "by night 1.png" });
     expect(pins()).toEqual(["@image_1", "@image_3", "@image_4"]);
-    dropOnCard({ chat: "e".repeat(32), name: "elsewhere 1.png" });
+    dropOnCard({ thread: "e".repeat(32), name: "elsewhere 1.png" });
     expect(pins()).toHaveLength(3);
     expect(lastCard()?.querySelector(".inline-error")?.textContent).toBe(
       "An image from another thread goes in once it's saved to a folder.",
@@ -4232,7 +4236,7 @@ describe("an image card", () => {
     frame.dispatchEvent(new Event("pointerenter"));
     await vi.waitFor(() => expect(frame.querySelector(".thumbnail-hud-bar.is-bottom")?.textContent).toBe("2.1 MB"));
     expect(chatImageSize).toHaveBeenCalledTimes(1);
-    expect(chatImageSize).toHaveBeenCalledWith(chatSent(0), "a fox at dusk 1.png");
+    expect(chatImageSize).toHaveBeenCalledWith(threadSent(0), "a fox at dusk 1.png");
   });
 
   it("names the model under a fresh image, and leaves what it was made from to the card", async () => {
@@ -4249,7 +4253,7 @@ describe("an image card", () => {
     expect(tiles()[0].textContent).not.toContain("Made from");
   });
 
-  it("shows a clicked image over the open tab, the arrows stepping through every image the chat shows", async () => {
+  it("shows a clicked image over the open tab, the arrows stepping through every image the thread shows", async () => {
     vi.mocked(postChat).mockResolvedValueOnce(withReferences);
     await sendTurn();
     vi.mocked(postChatImage).mockResolvedValueOnce(made("by night 1.png"));
@@ -4263,7 +4267,7 @@ describe("an image card", () => {
     const host = document.getElementById("pane-host") as HTMLElement;
     const box = host.querySelector<HTMLElement>(":scope > .stage-preview");
     const shownSrc = () => box?.querySelector(".file-preview-frame img")?.getAttribute("src");
-    expect(shownSrc()).toBe(`/api/chats/images?id=${chatSent(0)}&name=${encodeURIComponent("by night 2.png")}`);
+    expect(shownSrc()).toBe(`/api/threads/images?id=${threadSent(0)}&name=${encodeURIComponent("by night 2.png")}`);
     expect(document.activeElement).toBe(box);
     // Named by its name, with no ⋮: the image is no file of a root.
     expect(box?.querySelector(".media-hud-name")?.textContent).toBe("by night 2.png");
@@ -4272,11 +4276,14 @@ describe("an image card", () => {
     const press = (key: string) =>
       box?.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
     press("ArrowLeft");
-    expect(shownSrc()).toBe(`/api/chats/images?id=${chatSent(0)}&name=${encodeURIComponent("by night 1.png")}`);
-    // Dragged out of the preview, it is the chat's own image.
+    expect(shownSrc()).toBe(`/api/threads/images?id=${threadSent(0)}&name=${encodeURIComponent("by night 1.png")}`);
+    // Dragged out of the preview, it is the thread's own image.
     const { event, written } = fakeDrag("dragstart");
     box?.querySelector(".file-preview-frame img")?.dispatchEvent(event);
-    expect(JSON.parse(written.get(CHAT_IMAGE_DRAG_TYPE) ?? "")).toEqual({ chat: chatSent(0), name: "by night 1.png" });
+    expect(JSON.parse(written.get(CHAT_IMAGE_DRAG_TYPE) ?? "")).toEqual({
+      thread: threadSent(0),
+      name: "by night 1.png",
+    });
 
     press("Escape");
     expect(box?.querySelector<HTMLElement>(".file-preview")?.hidden).toBe(true);
@@ -4293,7 +4300,7 @@ describe("an image card", () => {
     cardButton("Generate again")?.click();
     await vi.waitFor(() => expect(tiles()).toHaveLength(2));
     const box = document.querySelector<HTMLElement>("#pane-host > .stage-preview");
-    // One view to each kind of file, a chat's images and a space's entries.
+    // One view to each kind of file, a thread's images and a space's entries.
     const shownView = () => box?.querySelector<HTMLElement>(".file-preview:not([hidden])");
     const open = () => shownView() != null;
     const shownName = () => shownView()?.querySelector(".media-hud-name")?.textContent;
@@ -4322,10 +4329,10 @@ describe("an image card", () => {
 
   it("reopens a card with its images and their copies, and nothing to generate", async () => {
     const latest = kept("a", "Fox");
-    vi.mocked(fetchChats).mockResolvedValue([latest]);
+    vi.mocked(fetchThreads).mockResolvedValue([latest]);
     const image = { name: "fox 1.png", model: "gemini/nano", prompt: "a fox", saved: ["art/fox 1.png"] };
-    vi.mocked(fetchChat).mockResolvedValue({
-      chat: latest,
+    vi.mocked(fetchThread).mockResolvedValue({
+      thread: latest,
       entries: [
         { kind: "asked", text: "a fox?" },
         { kind: "answered", reply: "Here." },
@@ -4338,7 +4345,7 @@ describe("an image card", () => {
     const reopened = document.querySelector(".chat-image-card") as HTMLElement;
     expect(reopened.firstElementChild?.textContent).toBe("Generated 1 image.");
     expect(reopened.querySelector("img")?.getAttribute("src")).toBe(
-      `/api/chats/images?id=${latest.id}&name=${encodeURIComponent("fox 1.png")}`,
+      `/api/threads/images?id=${latest.id}&name=${encodeURIComponent("fox 1.png")}`,
     );
     expect(reopened.querySelector(".chat-image-copies")?.textContent).toBe("Saved as:art/fox 1.png");
     expect(reopened.querySelector(".chat-image-picture")?.classList.contains("developing")).toBe(false);

@@ -1,6 +1,6 @@
 // What the assistant is handed of the web pages it read: the same words on the
 // turn that read a page and on every later turn, which gets them from the
-// chat's log, so the chat reads the same text all its life.
+// thread's log, so the thread reads the same text all its life.
 import type { ReadPage } from "../protocol/api.ts";
 
 /** A page shorter than this goes to the assistant whole; from a longer one it
@@ -48,7 +48,7 @@ export function pageAnswerText(page: ReadPage, markdown?: string): string {
 // Enough of a long page for the assistant to know what else it could ask of it.
 function pageCard(page: ReadPage, markdown: string): string {
   const title = page.title ? `"${page.title}" ` : "";
-  const facts = `The page ${title}is ${markdown.length.toLocaleString("en-US")} characters, kept with this chat as "${page.file}". To learn more from it, read it again with another query.`;
+  const facts = `The page ${title}is ${markdown.length.toLocaleString("en-US")} characters, kept with this thread as "${page.file}". To learn more from it, read it again with another query.`;
   const headings = markdownHeadings(markdown);
   if (headings.length === 0) return facts;
   const more = headings.length > CARD_HEADINGS ? `\n(and ${headings.length - CARD_HEADINGS} more)` : "";
@@ -72,7 +72,7 @@ function markdownHeadings(markdown: string): string[] {
 }
 
 /** A turn's pages as a later turn is handed them, each long page's card once
- * in the chat: `carded` holds the files already given one. */
+ * in the thread: `carded` holds the files already given one. */
 export function pagesHandedBack(
   pages: readonly ReadPage[],
   fileText: (name: string) => string | undefined,
@@ -82,7 +82,7 @@ export function pagesHandedBack(
     const markdown = fileText(page.file);
     if (page.answer === undefined) {
       return markdown === undefined
-        ? `(The page at ${page.url} was read here, but the chat no longer keeps it.)`
+        ? `(The page at ${page.url} was read here, but the thread no longer keeps it.)`
         : wholePageText(page, markdown);
     }
     const card = markdown !== undefined && !carded.has(page.file);

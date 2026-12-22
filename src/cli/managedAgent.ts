@@ -269,7 +269,7 @@ export function managedAgent(
         const saved = trusted();
         const pick = input.agentModel;
         checkModel(saved, pick);
-        const launch = await prepare(saved, signal, () => sandbox.agentHome(input.chat, agent));
+        const launch = await prepare(saved, signal, () => sandbox.agentHome(input.thread, agent));
         return runAcpTurn(root, sandbox, { ...launch, model: pick ?? "default" }, input, signal, kind);
       });
     },

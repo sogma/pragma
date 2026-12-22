@@ -14,13 +14,13 @@ import type { NamingSurface } from "../../web/lib/inlineEdit.ts";
 import { LINKS_POPOVER_MENU } from "../../web/lib/linksPopover.ts";
 import { PREVIEW_OPEN_MENU } from "../../web/notePreview.ts";
 import { ROW_CARD_MENU } from "../../web/rowCard.ts";
-import { createChatReviews } from "../../web/services/chatReviews.ts";
 import type { CommandContext, CommandRegistry } from "../../web/services/commands.ts";
 import type { DialogService } from "../../web/services/dialog.ts";
 import type { EditorPane, PaneGroup } from "../../web/services/editorPanes.ts";
 import { COMMAND_PALETTE, type ResolvedMenuItem } from "../../web/services/menus.ts";
 import type { SaveQueue } from "../../web/services/saveQueue.ts";
 import type { Setting } from "../../web/services/settings.ts";
+import { createThreadReviews } from "../../web/services/threadReviews.ts";
 import { MEDIA_MENU } from "../../web/services/videoMenu.ts";
 import { CHAT_LINK_MENU } from "../../web/view/chat.ts";
 import type { ContextMenu } from "../../web/view/contextMenu.ts";
@@ -162,7 +162,7 @@ async function setup(split = splitSetting(), dialog = {} as DialogService) {
   const documentPaneDeps = {
     documents,
     saveQueue: queue,
-    reviews: createChatReviews(vi.fn()),
+    reviews: createThreadReviews(vi.fn()),
     loadFile,
     formats: testFormats(),
     treeOrder: (paths: readonly string[]) => [...paths],

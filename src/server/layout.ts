@@ -161,7 +161,7 @@ export async function updateFrameFolders(
 }
 
 /** What this install keeps for each context: its media's guides and look,
- * its row cards' mode, and its chats' model and effort. */
+ * its row cards' mode, and its threads' model and effort. */
 export async function readContextPicks(spaceRoot: string): Promise<Record<string, ContextPicks>> {
   const id = spaceIdOf(spaceRoot);
   return id === undefined ? {} : layoutStore().contextPicks(id);

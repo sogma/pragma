@@ -61,11 +61,11 @@ export interface ChangeSetDeps {
    * queued, or undefined when the user kept it. */
   trashEntry(path: string): Promise<{ unpublishNote?: string } | undefined>;
   tabs: Pick<Tabs, "openEntryBeside" | "openProposal">;
-  /** The chat's title as last read, which names it on a change's tab. */
-  chatTitle(): string | undefined;
+  /** The thread's title as last read, which names it on a change's tab. */
+  threadTitle(): string | undefined;
   /** Keeps what the card says now, and tells the assistant `note` with it. */
   keep(text: ChatSentence, rows: ChatCardRow[], note?: string): void;
-  /** Lets the chat change `folder` from now on, as the user said. */
+  /** Lets the thread change `folder` from now on, as the user said. */
   allow(folder: string): Promise<void>;
 }
 
@@ -74,7 +74,7 @@ export interface ChangeSet {
   /** Editing writes each change; Suggesting draws an edit to a document on
    * screen over it. Either keeps the card. */
   start(): Promise<void>;
-  /** Its chat is gone: a change's open tab says so. */
+  /** Its thread is gone: a change's open tab says so. */
   close(): void;
 }
 
@@ -251,13 +251,13 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
     };
   }
 
-  // ---- a change outside the chat's folders ------------------------------
+  // ---- a change outside the thread's folders ------------------------------
 
   // The scope a change asks for, while the user has yet to decide it.
   const asks = (row: Row) => (decides(row) ? row.change.outside : undefined);
   const scopeWords = (folder: string) => (folder === "" ? "the whole space" : folderTitle(folder));
 
-  // What letting the chat change a row's scope accepts: every change on the
+  // What letting the thread change a row's scope accepts: every change on the
   // card still to decide in that scope, with what each needs.
   function allowTakes(row: Row): Row[] {
     const folder = asks(row);
@@ -276,11 +276,11 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
     if (folder === undefined) return;
     const taken = allowTakes(row);
     await deps.allow(folder);
-    noted(`(The user let this chat change ${folder === "" ? "the whole space" : `"${folder}"`} from now on.)`);
+    noted(`(The user let this thread change ${folder === "" ? "the whole space" : `"${folder}"`} from now on.)`);
     for (const each of taken) if (decides(each)) await apply(each, rows.length === 1);
   }
 
-  // Under a row the user has yet to decide outside the chat's folders.
+  // Under a row the user has yet to decide outside the thread's folders.
   function outsideLine(row: Row): HTMLElement | undefined {
     const folder = asks(row);
     if (folder === undefined) return undefined;
@@ -448,7 +448,7 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
           : "Edited by the assistant";
     return {
       who,
-      when: deps.chatTitle() ?? "This thread",
+      when: deps.threadTitle() ?? "This thread",
       outcome,
       related,
       actions,
@@ -1091,7 +1091,7 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
   };
 }
 
-/** A kept card's rows, as a reopened chat draws them: what each said last,
+/** A kept card's rows, as a reopened thread draws them: what each said last,
  * with nothing to open or decide. */
 export function keptChangeRows(rows: readonly ChatCardRow[]): HTMLElement {
   const list = el("ul", "chat-changes-list");

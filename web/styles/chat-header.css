@@ -1,6 +1,6 @@
-/* Whose chat shows: its scope and title, the Threads list, and New thread,
-   with a line under them while the chat may change folders besides its own
-   (chat-allow.css). It lies frosted over the transcript (frost-header.css),
+/* Which thread shows: its scope and title, the Threads list, and New thread,
+   with a line under them while the thread may change folders besides its own
+   (thread-allow.css). It lies frosted over the transcript (frost-header.css),
    its lift waiting out the gap above the first message (chat.css). */
 .chat-header {
   --frost-header-gap: var(--chat-header-gap);
@@ -22,13 +22,13 @@
   animation: inherit;
 }
 
-.chat-header.flash :is(.chat-title-separator, .chat-list, .chat-new) {
+.chat-header.flash :is(.thread-title-separator, .thread-list, .thread-new) {
   color: inherit;
 }
 
 /* The scope's own margin, not the buttons', takes the free space while the
-   chat has no title, so the buttons sit at the right. */
-.chat-scope {
+   thread has no title, so the buttons sit at the right. */
+.thread-scope {
   min-width: 0;
   min-height: var(--chat-header-row);
   display: flex;
@@ -37,7 +37,7 @@
   margin-inline-end: auto;
 }
 
-.chat-scope-name {
+.thread-scope-name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -45,32 +45,32 @@
 
 /* The title takes the room the row has left, so it never wraps the row nor
    squeezes the scope's name: it ends in an ellipsis as the room runs out. */
-.chat-title {
+.thread-title {
   flex: 1 1 0;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  container: chat-title / inline-size;
+  container: thread-title / inline-size;
 }
 
-.chat-title-separator {
+.thread-title-separator {
   margin-inline-end: 4px;
   color: var(--text-muted);
 }
 
 /* Room for a letter or two at most: no title rather than a stub of one. */
-@container chat-title (width < 4em) {
-  .chat-title-separator,
-  .chat-title-text {
+@container thread-title (width < 4em) {
+  .thread-title-separator,
+  .thread-title-text {
     display: none;
   }
 }
 
 /* The header's buttons share one pill, as wide as tall, so it closes to a
    circle. */
-.chat-list,
-.chat-new {
+.thread-list,
+.thread-new {
   flex: none;
   width: 24px;
   height: 24px;
@@ -78,33 +78,33 @@
   border-radius: var(--pill-radius);
 }
 
-.chat-list-icon,
-.chat-new-icon {
+.thread-list-icon,
+.thread-new-icon {
   width: 16px;
   height: 16px;
   background-color: currentColor;
   mask: var(--icon-plus) center / contain no-repeat;
 }
 
-.chat-list-icon {
+.thread-list-icon {
   mask-image: var(--icon-message);
 }
 
 /* A long title ends in an ellipsis rather than widening the menu past the
    panel; its context and time stay whole. */
-.context-menu.chat-list-menu {
+.context-menu.thread-list-menu {
   max-width: 320px;
 }
 
 /* An unread reply's dot is a notice, so the accent, as in the Threads view.
    Set on the row, not the menu, so the row's own ink under the pointer
    still wins. */
-.chat-list-menu button {
+.thread-list-menu button {
   --menu-mark: var(--row-ink, var(--color-accent));
 }
 
 /* The space's artwork keeps its own colors on the checked row: the row's
    icon ink would fill the box behind the picture. */
-.chat-list-menu button[aria-checked="true"] [data-entry-icon="space-color"] {
+.thread-list-menu button[aria-checked="true"] [data-entry-icon="space-color"] {
   background-color: transparent;
 }

@@ -163,7 +163,7 @@ test("a fresh agent thread follows the focused Flow and a used thread warns when
     editor: { focused: flow, beside: "README.md" },
   });
   await expect(page.locator(".chat-message.assistant")).toContainText("Seen.");
-  const notice = page.locator(".chat-scope-notice");
+  const notice = page.locator(".thread-scope-notice");
   await expect(notice).toBeHidden();
   await panes.nth(1).locator(".cm-content").click();
   await expect(notice).toContainText("can’t access the active tab");

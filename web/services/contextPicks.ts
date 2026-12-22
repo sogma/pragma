@@ -44,7 +44,7 @@ export interface ContextCanvasMode {
   read: Promise<void>;
 }
 
-/** The model `context`'s chats run on, a "<providerId>/<model>" ref, and the
+/** The model `context`'s threads run on, a "<providerId>/<model>" ref, and the
  * effort it runs at, a level; each blank for the default's. */
 export interface ContextChatModel {
   model: Setting<string>;

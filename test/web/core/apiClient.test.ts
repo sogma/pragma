@@ -365,8 +365,8 @@ describe("agent setup", () => {
 });
 
 describe("postChat", () => {
-  const chat = "0123456789abcdef0123456789abcdef";
-  const turn = (message: string) => ({ chat, scope: "", message });
+  const thread = "0123456789abcdef0123456789abcdef";
+  const turn = (message: string) => ({ thread, scope: "", message });
   let fetchMock: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
@@ -427,7 +427,7 @@ describe("postChat", () => {
   });
 
   it("keeps paths in the authorized local read, sending only image data and names with an ACP turn", async () => {
-    const target = { chat, scope: "Act 1", agent: "claude-subscription" as const };
+    const target = { thread, scope: "Act 1", agent: "claude-subscription" as const };
     const { signal } = new AbortController();
     const image = { name: "dawn.png", data: btoa("pixels") };
     fetchMock
@@ -441,8 +441,8 @@ describe("postChat", () => {
     const agentImages = [{ ...image, ...entry }];
     const response = await postAgentChat({ ...body, agentImages }, signal);
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
-      `/api/chat/picture?chat=${chat}&scope=Act+1&agent=claude-subscription&path=Act+1%2Fdawn.canvas.html`,
-      `/api/chats/images?id=${chat}&name=dawn%202.png`,
+      `/api/chat/picture?thread=${thread}&scope=Act+1&agent=claude-subscription&path=Act+1%2Fdawn.canvas.html`,
+      `/api/threads/images?id=${thread}&name=dawn%202.png`,
       "/api/chat",
     ]);
     expect(fetchMock.mock.calls[0][1]).toMatchObject({ cache: "no-store", redirect: "error", signal });
@@ -471,12 +471,12 @@ describe("postChat", () => {
   );
 
   it("sends only the observed IDs for Stop and leaves a stale request rejected", async () => {
-    const target = { chat, turn: crypto.randomUUID() };
+    const target = { thread, turn: crypto.randomUUID() };
     const observation = { ...target, phase: "working", read: 2, staged: 1 };
     fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
     await postChatStop(observation);
     const [url, init] = fetchMock.mock.calls[0];
-    expect(url).toBe("/api/chats/stop");
+    expect(url).toBe("/api/threads/stop");
     expect(init.method).toBe("POST");
     expect(JSON.parse(init.body)).toEqual(target);
     fetchMock.mockResolvedValueOnce(new Response("This turn can no longer be stopped.", { status: 409 }));
@@ -540,11 +540,11 @@ describe("postChat", () => {
     expect(url).toBe("/api/chat");
   });
 
-  it("sends the turn by its chat, with the chat model pick, and never the conversation", async () => {
+  it("sends the turn by its thread, with the chat model pick, and never the conversation", async () => {
     fetchMock.mockResolvedValue(jsonResponse({ reply: "hi" }));
     await postChat({ view: "document", path: "a.md" }, turn("hello"), { model: "lm/q" });
     const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
-    expect(JSON.parse(init.body as string)).toEqual({ chat, scope: "", message: "hello", model: "lm/q" });
+    expect(JSON.parse(init.body as string)).toEqual({ thread, scope: "", message: "hello", model: "lm/q" });
   });
 
   it("keeps the setting a refused turn names, beside its message", async () => {

@@ -62,7 +62,7 @@ function mentionStem(label: string | undefined): string {
 }
 
 /** A turn's attachment, as far as its mentions go: an entry by its path, a
- * folder said so, or a file the chat keeps by its name. */
+ * folder said so, or a file the thread keeps by its name. */
 export interface MentionedAttachment {
   path?: string;
   folder?: true;

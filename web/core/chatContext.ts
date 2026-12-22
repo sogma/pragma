@@ -1,5 +1,5 @@
 import { isSpaceSkillAddress } from "../../src/protocol/agentsAddress.ts";
-import type { ChatAllowance, ChatEditorHint, SelectedRange } from "../../src/protocol/api.ts";
+import type { ChatEditorHint, SelectedRange, ThreadAllowance } from "../../src/protocol/api.ts";
 import { isAssistantRulesFile } from "../../src/protocol/assistantRules.ts";
 import { illegalEntryNameReason } from "../../src/protocol/entryName.ts";
 import { isWithinAddress, parseRootedPath } from "../../src/protocol/rootedPath.ts";
@@ -16,7 +16,7 @@ import { activeTabOf, type EditorGroup } from "./workspace.ts";
 // document and overwrite a file's binary bytes with text.
 //
 // A tab with no file of its own is "none", never undefined: the turn is
-// still sent, so the chat never swallows a message without a word.
+// still sent, so the thread never swallows a message without a word.
 export function chatViewContext(
   activeTab: Tab,
   activePath: string | undefined,
@@ -77,7 +77,7 @@ export interface ScopesOnScreen {
   shown: readonly string[];
 }
 
-/** What the user sees, as the chat reads it: the focused group's tab, the
+/** What the user sees, as the assistant is told it: the focused group's tab, the
  * other group's while it shows another file the assistant is told of, and the
  * scopes shown. */
 export interface ChatScreen {
@@ -123,7 +123,11 @@ function tabPath(tab: ChatScreen["focused"]): string | undefined {
 
 // Compare the actual path. A parent project can cover a nested scope,
 // and an allowance can cover only part of another project.
-export function outsideChatFolders(tab: ChatViewContext, scope: string, allowed: readonly ChatAllowance[]): boolean {
+export function outsideThreadFolders(
+  tab: ChatViewContext,
+  scope: string,
+  allowed: readonly ThreadAllowance[],
+): boolean {
   const path = tabPath(tab);
   return (
     path !== undefined &&
@@ -149,10 +153,10 @@ export function agentEditorHint({ focused, beside }: ChatScreen): ChatEditorHint
   return Object.keys(editor).length ? editor : undefined;
 }
 
-/** A fresh chat follows focus so its first turn has the focused scope's
- * grants. A restored conversation stays while its scope is visible, and
+/** A fresh thread follows focus so its first turn has the focused scope's
+ * grants. A restored thread stays while its scope is visible, and
  * one the user holds stays even after its scope leaves the screen. */
-export function chatScopeFor(
+export function threadScopeFor(
   showing: string,
   { focused, shown }: ScopesOnScreen,
   { held, bound }: { held: boolean; bound: boolean },

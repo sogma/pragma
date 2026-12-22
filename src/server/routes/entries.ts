@@ -46,7 +46,6 @@ import { isCanvasFile, isMarkdownFile, rawFileTypeForPath } from "../../protocol
 import { companionDir } from "../canvasCompanion.ts";
 import { copyCanvasPair, freeCanvasName, moveCanvasPair, withCompanion } from "../canvasEntries.ts";
 import { trashCanvas } from "../canvasTrash.ts";
-import { moveChats } from "../chats.ts";
 import { contentFiles } from "../contentFiles.ts";
 import { followMove, isAtOrUnder, movedContexts } from "../contextMemory.ts";
 import { documentIndex } from "../documentIndex.ts";
@@ -95,6 +94,7 @@ import {
   structurePlaceOf,
   writeStructure,
 } from "../structure.ts";
+import { moveThreads } from "../threads.ts";
 import { listedEntries, spaceListing } from "../tree.ts";
 import { writeKeptEntries } from "../workArea/editorSandbox.ts";
 import { recordWrite } from "../writtenPaths.ts";
@@ -155,7 +155,7 @@ export function mountEntryRoutes(app: Hono, { spaceRoot, editorSandbox }: RouteC
   };
 
   // And what each context keeps: its media's guides and look, its row cards'
-  // mode, its chats' model.
+  // mode, its threads' model.
   const keepContextPicks = async (change: Parameters<typeof updateContextPicks>[1]): Promise<void> => {
     try {
       await updateContextPicks(spaceRoot, change);
@@ -411,7 +411,7 @@ export function mountEntryRoutes(app: Hono, { spaceRoot, editorSandbox }: RouteC
     if (companion) {
       await keepSpaceBookmarks(spaceRoot, (file) => bookmarksAfterMove(file, companion.from, companion.to));
       await keepLocalSorts((sorts) => movedLocalSorts(sorts, companion.from, companion.to));
-      await moveChats(spaceRoot, companion.from, companion.to);
+      await moveThreads(spaceRoot, companion.from, companion.to);
       await recordMove(spaceIdOf(spaceRoot), companion.from, companion.to);
     }
     await keepLocalSorts((sorts) =>
@@ -443,9 +443,9 @@ export function mountEntryRoutes(app: Hono, { spaceRoot, editorSandbox }: RouteC
       presetsAfterMove(file, formatWithinRoot(from, fromPath), formatWithinRoot(to, toPath)),
     );
 
-    // A folder's chats follow it, in any root, and so do the generation
+    // A folder's threads follow it, in any root, and so do the generation
     // log's lines, read under the entry's new path.
-    await moveChats(spaceRoot, formatWithinRoot(from, fromPath), formatWithinRoot(to, toPath));
+    await moveThreads(spaceRoot, formatWithinRoot(from, fromPath), formatWithinRoot(to, toPath));
     await recordMove(spaceIdOf(spaceRoot), formatWithinRoot(from, fromPath), formatWithinRoot(to, toPath));
 
     // A library has no space-wide link rewriting, but a paired move may

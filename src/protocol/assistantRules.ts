@@ -19,7 +19,7 @@ function isSkillPath(path: string): boolean {
 }
 
 /** Why a change waits for the user to decide it: it falls outside the
- * chat's folders, it is an `AGENTS.md` or a skill's file, it needs a change
+ * thread's folders, it is an `AGENTS.md` or a skill's file, it needs a change
  * that waits, or the mode is Suggesting. The first that holds is the one
  * given, so a change waits in Editing exactly when it has a reason other
  * than the mode. */

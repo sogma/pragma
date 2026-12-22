@@ -1,6 +1,6 @@
 // Copy, Cut, Paste and Clone on the Flow canvas. A copy is the selected
 // node, a For Each with its End, and the wires between them, as text holding
-// the Flow format's own node and wire entries: pasted into a note or the chat
+// the Flow format's own node and wire entries: pasted into a note or the thread
 // it reads as the nodes, and a paste takes only text marked as such a copy.
 
 import { readGraph } from "../../src/protocol/flowGraph.ts";

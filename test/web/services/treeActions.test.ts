@@ -385,25 +385,25 @@ describe("dropping", () => {
     expect(vi.mocked(importDroppedFiles).mock.calls[0][1]).toBe("notes");
   });
 
-  // A picture dragged out of a chat carries the browser's copy of its bytes
+  // A picture dragged out of a thread carries the browser's copy of its bytes
   // too, which is never what lands.
-  const chatImage = { chat: "c".repeat(32), name: "red fox 1.png" };
+  const chatImage = { thread: "c".repeat(32), name: "red fox 1.png" };
   const imageDrop = (type = "drop") =>
     fakeDrag(type, {
       data: { [CHAT_IMAGE_DRAG_TYPE]: JSON.stringify(chatImage) },
       files: [new File(["x"], "images.png")],
     }).event;
 
-  it("saves a chat's image dropped on a folder as a copy there", async () => {
+  it("saves a thread's image dropped on a folder as a copy there", async () => {
     const { actions, tree } = harness();
     actions.editing().onDrop(imageDrop(), note, "before");
     await vi.waitFor(() => expect(tree.refresh).toHaveBeenCalled());
-    expect(postSaveChatImage).toHaveBeenCalledWith({ id: chatImage.chat, image: chatImage.name, folder: "notes" });
+    expect(postSaveChatImage).toHaveBeenCalledWith({ id: chatImage.thread, image: chatImage.name, folder: "notes" });
     expect(tree.expand).toHaveBeenCalledWith("notes");
     expect(importDroppedFiles).not.toHaveBeenCalled();
   });
 
-  it("takes a chat's image as a copy on a tree's open space and on a library's", async () => {
+  it("takes a thread's image as a copy on a tree's open space and on a library's", async () => {
     const { actions, libraryTree } = harness();
     const over = imageDrop("dragover");
     actions.acceptDrag(over);
@@ -412,13 +412,13 @@ describe("dropping", () => {
     actions.dropInto(imageDrop(), "lib:one/batch");
     await vi.waitFor(() => expect(libraryTree.refresh).toHaveBeenCalled());
     expect(postSaveChatImage).toHaveBeenCalledWith({
-      id: chatImage.chat,
+      id: chatImage.thread,
       image: chatImage.name,
       folder: "lib:one/batch",
     });
   });
 
-  it("says why a chat's image wasn't saved", async () => {
+  it("says why a thread's image wasn't saved", async () => {
     vi.mocked(postSaveChatImage).mockRejectedValueOnce(new Error("No such image"));
     const { actions, tree } = harness();
     actions.dropInto(imageDrop(), "notes");
@@ -885,7 +885,7 @@ describe("deleting", () => {
     expect(item.label).toBe("Move 3 Items to trash");
   });
 
-  it("moves to the Trash for chat's Undo, asking only when the owner warns or links break", async () => {
+  it("moves to the Trash for thread's Undo, asking only when the owner warns or links break", async () => {
     const plain = harness();
     expect(await plain.actions.trash("notes/a.md")).toEqual({ unpublishNote: undefined });
     expect(plain.confirm).not.toHaveBeenCalled();

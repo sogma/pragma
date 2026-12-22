@@ -104,7 +104,7 @@ describe("a change's tab", () => {
     expect(pane.toolbar?.querySelector(".icon-button")?.getAttribute("aria-label")).toBe("Copy the new file's text");
   });
 
-  it("says its chat is gone, with nothing left to do", async () => {
+  it("says its thread is gone, with nothing left to do", async () => {
     const { view, set } = fakeChange(LOOK);
     const { pane } = await show(view);
     set({ ...LOOK, gone: true });

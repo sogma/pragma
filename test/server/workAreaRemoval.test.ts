@@ -8,9 +8,9 @@ import {
   loadGlobalConfig,
   saveGlobalConfig,
 } from "../../src/config/loadConfig.ts";
-import { chatStore } from "../../src/server/chatStore.ts";
-import { deleteChat } from "../../src/server/chats.ts";
 import { createSpaceApiRoutes } from "../../src/server/routes.ts";
+import { threadStore } from "../../src/server/threadStore.ts";
+import { deleteThread } from "../../src/server/threads.ts";
 import { openSandboxBackend } from "../../src/server/workArea/sandboxBackend.ts";
 import { isolateConfig, tempSpace } from "../support/isolation.ts";
 
@@ -30,7 +30,7 @@ async function fixture(sandboxId = "default") {
   saveGlobalConfig({ ...config, apiTokens: [record] });
   const registration = loadGlobalConfig();
   for (const id of [thread, other]) {
-    await chatStore().append(spaceId, id, [
+    await threadStore().append(spaceId, id, [
       { type: "created", scope: "", at: 1 },
       { type: "asked", text: "Make a draft", at: 2 },
     ]);
@@ -48,10 +48,10 @@ async function fixture(sandboxId = "default") {
       body: JSON.stringify({ id: spaceId }),
     });
   const protectedWork = async () => {
-    await expect(deleteChat(spaceRoot, thread)).rejects.toMatchObject({ code: "conflict" });
+    await expect(deleteThread(spaceRoot, thread)).rejects.toMatchObject({ code: "conflict" });
     expect((await forget()).status).toBe(409);
     expect(loadGlobalConfig()).toEqual(registration);
-    expect(await chatStore().read(spaceId, thread)).toHaveLength(2);
+    expect(await threadStore().read(spaceId, thread)).toHaveLength(2);
   };
   return { spaceRoot, spaceId, options, backend, set, call, stage, forget, protectedWork };
 }
@@ -61,11 +61,11 @@ describe("removing registered work", () => {
     const { spaceRoot, spaceId, backend, set, stage, forget, protectedWork } = await fixture("alternate");
     await stage();
     await protectedWork();
-    await deleteChat(spaceRoot, other);
-    expect(await chatStore().read(spaceId, other)).toBeUndefined();
+    await deleteThread(spaceRoot, other);
+    expect(await threadStore().read(spaceId, other)).toBeUndefined();
     await backend.decide(backend.review(set), "keep", allow);
-    await deleteChat(spaceRoot, thread);
-    expect(await chatStore().read(spaceId, thread)).toBeUndefined();
+    await deleteThread(spaceRoot, thread);
+    expect(await threadStore().read(spaceId, thread)).toBeUndefined();
     expect((await forget()).status).toBe(204);
     const config = loadGlobalConfig();
     expect(config.spaces?.[spaceId]).toBeUndefined();
@@ -110,8 +110,8 @@ describe("removing registered work", () => {
     await backend.save(set.sandboxId, name, file.revision, "manual");
     await backend.decide(backend.review(set), "discard", allow);
     await protectedWork();
-    await deleteChat(spaceRoot, other);
-    expect(await chatStore().read(spaceId, other)).toBeUndefined();
+    await deleteThread(spaceRoot, other);
+    expect(await threadStore().read(spaceId, other)).toBeUndefined();
     const reopened = await openSandboxBackend(options);
     const [recovery] = reopened.recoveries();
     expect(Buffer.from(reopened.readVersion(recovery)).toString()).toBe("manual");
@@ -124,7 +124,7 @@ describe("removing registered work", () => {
     writeFileSync(path.join(folder, "files", name), "outside");
     await backend.refresh();
     await backend.decide(backend.review(set), "discard", allow);
-    await deleteChat(spaceRoot, thread);
+    await deleteThread(spaceRoot, thread);
     expect((await forget()).status).toBe(409);
     expect(findSpaceId(loadGlobalConfig(), spaceRoot)).toBe(spaceId);
     const [copy] = readdirSync(path.join(folder, "recovery"));

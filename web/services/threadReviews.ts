@@ -1,15 +1,15 @@
-import type { ChatReviewSummary } from "../../src/protocol/api.ts";
+import type { ThreadReviewSummary } from "../../src/protocol/api.ts";
 import { dirnameOf } from "../../src/protocol/rootedPath.ts";
 import { iconButton } from "../lib/dom.ts";
 import { Emitter } from "../lib/emitter.ts";
 
-export type ChatReviews = ReturnType<typeof createChatReviews>;
+export type ThreadReviews = ReturnType<typeof createThreadReviews>;
 
 /** How a pending entry differs from the space's own, and what its mark says. */
 export type PendingKind = "create" | "edit" | "delete";
 const LABELS: Record<PendingKind, string> = { create: "New", edit: "Edited", delete: "Deleted" };
 
-export function sameReview(a: ChatReviewSummary, b: ChatReviewSummary): boolean {
+export function sameReview(a: ThreadReviewSummary, b: ThreadReviewSummary): boolean {
   return (
     a.id === b.id &&
     a.setId === b.setId &&
@@ -23,8 +23,8 @@ export function sameReview(a: ChatReviewSummary, b: ChatReviewSummary): boolean 
 
 /** A pending path has one owner in the editor's sandbox. Recoverable versions
  * belong to a thread too, but never mark a kept page as pending. */
-export function createChatReviews(refresh: () => void) {
-  const summaries = new Emitter<ReadonlyMap<string, ChatReviewSummary> | undefined>(undefined);
+export function createThreadReviews(refresh: () => void) {
+  const summaries = new Emitter<ReadonlyMap<string, ThreadReviewSummary> | undefined>(undefined);
   const owners = new Map<string, string>();
   const kinds = new Map<string, PendingKind>();
   // Every folder at or above a change, with the one kind its changes share.
@@ -39,9 +39,9 @@ export function createChatReviews(refresh: () => void) {
     owner: (path: string) => owners.get(path),
     kind: (path: string) => kinds.get(path),
     inFolder: (path: string) => folders.get(path),
-    update(next: ChatReviewSummary[] | undefined) {
+    update(next: ThreadReviewSummary[] | undefined) {
       const current = summaries.get();
-      const updated = next && new Map<string, ChatReviewSummary>();
+      const updated = next && new Map<string, ThreadReviewSummary>();
       let changed = current?.size !== next?.length;
       for (const review of next ?? []) {
         const previous = current?.get(review.id);

@@ -1,4 +1,4 @@
-// The model lists every picker reads: the text list behind chat's chip,
+// The model lists every picker reads: the text list behind the chat's chip,
 // Settings' text default and a Flow's text fields; the image and video lists
 // behind Settings' defaults of those kinds and a Flow's fields. Each carries
 // its kind's default, config.json's, and the text list that default's effort.

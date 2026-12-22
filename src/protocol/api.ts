@@ -168,7 +168,7 @@ export interface SpaceListResponse {
  * fresh turn ID so observers can distinguish consecutive prompts without
  * exposing the agent session, messages or tool arguments. */
 export interface ChatTurnProgress {
-  chat: string;
+  thread: string;
   turn: string;
   phase: "starting" | "working" | "replying" | "stopping";
   listed: number;
@@ -176,8 +176,8 @@ export interface ChatTurnProgress {
   staged: number;
 }
 
-/** POST /api/chats/stop targets a single observation on this host. */
-export type ChatStopRequestBody = Pick<ChatTurnProgress, "chat" | "turn">;
+/** POST /api/threads/stop targets a single observation on this host. */
+export type ChatStopRequestBody = Pick<ChatTurnProgress, "thread" | "turn">;
 
 // GET /api/space/changes: each tree's version. Equal versions mean nothing
 // the tree lists changed in between. `library` answers only when one is
@@ -199,12 +199,12 @@ export interface SpaceChangesResponse {
   claudeSubscription?: true;
   flowAgents?: FlowAgent[];
   codex?: true;
-  agentModels?: Partial<Record<NonNullable<ChatSummary["agent"]>, AgentModelList>>;
+  agentModels?: Partial<Record<NonNullable<ThreadSummary["agent"]>, AgentModelList>>;
   agentSpace?: string;
   textDefault?: string | null;
   textDefaultEffort?: EffortLevel | null;
   turns?: ChatTurnProgress[];
-  reviews?: ChatReviewSummary[];
+  reviews?: ThreadReviewSummary[];
   library?: string;
   files?: Record<string, string | null>;
   skills?: string;
@@ -2000,7 +2000,7 @@ export type ProposedChange = ({ kind: "create" } & ProposedCreate) | ({ kind: "e
 /** A change as a turn hands it back. `needs` lists, by their places in the
  * turn's changes, the ones it needs written first: a Table a Flow names, the
  * folder a new file goes in. Absent when it needs none. `outside` marks one
- * outside every folder the chat may change, naming the scope it falls in,
+ * outside every folder the thread may change, naming the scope it falls in,
  * "" for the space's own: it waits for the user, who may allow that scope. */
 export type TurnChange = ProposedChange & { needs?: number[]; outside?: string };
 
@@ -2022,7 +2022,7 @@ export interface ChatResponse {
   // The images the assistant looked at this turn, by space path: each one was
   // sent to the model, which the user is told under the reply.
   lookedAt?: string[];
-  // The same for images made in this chat, by name.
+  // The same for images made in this thread, by name.
   lookedAtChatImages?: string[];
   // The skills the assistant read this turn, by folder name, which the user
   // is told under the reply.
@@ -2034,13 +2034,13 @@ export interface ChatResponse {
   // under the reply and later turns are handed again.
   readPages?: ReadPage[];
   // The links the assistant asked to read that the user never wrote in the
-  // chat, each shown to the user to add.
+  // thread, each shown to the user to add.
   askedToRead?: string[];
   // Set, with `reply` empty, when the turn ended without a reply.
   unanswered?: ChatUnanswered;
 }
 
-/** A web page the assistant read, kept with the chat as `file`, from the link
+/** A web page the assistant read, kept with the thread as `file`, from the link
  * it asked for, at `readAt` (ms since the epoch). A short page went to it
  * whole; from a longer one, only the `answer` to its `query`. */
 export interface ReadPage {
@@ -2062,7 +2062,7 @@ export interface ProposedImage {
 
 /** An image another is made from, numbered as the prompt's `@image_N` names
  * it: an image of the space or a library by its rooted path, or one made
- * earlier in the same chat by its name. */
+ * earlier in the same thread by its name. */
 export type ChatImageReference = { pin: number; path: string } | { pin: number; image: string };
 
 /** Why a turn ended without a reply: a model call spent its whole output
@@ -2076,11 +2076,11 @@ export type ChatUnanswered =
   | { reason: "stepLimit"; steps: number }
   | { reason: "empty" };
 
-// ---- /api/chats
+// ---- /api/threads
 
-/** A chat id: 32 lowercase hex digits, minted by the client that starts the
- * chat, so a turn that fails still belongs to a chat it can name. */
-export function isChatId(value: unknown): value is string {
+/** A thread id: 32 lowercase hex digits, minted by the client that starts the
+ * thread, so a turn that fails still belongs to a thread it can name. */
+export function isThreadId(value: unknown): value is string {
   return typeof value === "string" && /^[0-9a-f]{32}$/.test(value);
 }
 
@@ -2088,18 +2088,18 @@ export function isClaudeAgent(value: unknown): value is "claude-code" | "claude-
   return value === "claude-code" || value === "claude-subscription";
 }
 
-export function isChatAgent(value: unknown): value is NonNullable<ChatSummary["agent"]> {
+export function isChatAgent(value: unknown): value is NonNullable<ThreadSummary["agent"]> {
   return isClaudeAgent(value) || value === "codex";
 }
 
-/** A chat as the Threads list shows it. `scope` is the folder whose chat it is,
+/** A thread as the Threads list shows it. `scope` is the folder whose thread it is,
  * "" for the space's own; `title` is the one given, else the first message's
  * first line. Times are milliseconds since the epoch. `formerScope` is set
- * for a chat whose folder no longer opens a scope: that folder, `scope` then
+ * for a thread whose folder no longer opens a scope: that folder, `scope` then
  * being the scope that holds it now.
  *
  * `allowed` lists the folders the user let it change besides, oldest first. */
-export interface ChatSummary {
+export interface ThreadSummary {
   id: string;
   agent?: "claude-code" | "claude-subscription" | "codex";
   agentModel?: string;
@@ -2109,15 +2109,15 @@ export interface ChatSummary {
   created: number;
   updated: number;
   formerScope?: string;
-  allowed?: ChatAllowance[];
+  allowed?: ThreadAllowance[];
   /** When the user closed it, absent while it's open. */
   closed?: number;
 }
 
-/** A folder a chat may change besides its scope's, the folders in it
+/** A folder a thread may change besides its scope's, the folders in it
  * included. `gone` once the folder isn't there: it then covers nothing, and
  * covers its tree again if the folder comes back. */
-export interface ChatAllowance {
+export interface ThreadAllowance {
   folder: string;
   gone?: true;
 }
@@ -2140,7 +2140,7 @@ export function isChatSentence(value: unknown): value is ChatSentence {
 
 /** One row of a turn's change card as kept: the entry it changes, a folder
  * marked so, what the row last said of the change ("Created", "Not
- * applied") and how that went, the color a reopened chat draws it in. A
+ * applied") and how that went, the color a reopened thread draws it in. A
  * Flow's row keeps a line for each node the change touched. */
 export interface ChatCardRow {
   path: string;
@@ -2200,8 +2200,8 @@ export function isChatCardRows(value: unknown): value is ChatCardRow[] {
   );
 }
 
-/** An image made in a chat and kept with it, never in the space: its name
- * among the chat's images, the model that made it, the prompt and the
+/** An image made in a thread and kept with it, never in the space: its name
+ * among the thread's images, the model that made it, the prompt and the
  * references it was made from, and the rooted paths the user saved copies
  * of it at. */
 export interface ChatImage {
@@ -2212,10 +2212,10 @@ export interface ChatImage {
   saved?: string[];
 }
 
-/** What a reopened chat shows, in order: each message, each reply or why
+/** What a reopened thread shows, in order: each message, each reply or why
  * there was none, each turn that failed, and each card in its last words,
  * with the images made from it. */
-export type ChatEntry =
+export type ThreadEntry =
   | { kind: "asked"; text: string; attached?: ChatAttachment[]; interrupted?: true }
   | ({ kind: "answered" } & Pick<
       ChatResponse,
@@ -2231,49 +2231,49 @@ export type ChatEntry =
   | { kind: "failed"; message: string; need?: SetupNeed }
   | { kind: "card"; text: ChatSentence; failure?: true; rows?: ChatCardRow[]; images?: ChatImage[] };
 
-export interface ChatListResponse {
-  chats: ChatSummary[];
+export interface ThreadListResponse {
+  threads: ThreadSummary[];
 }
 
-// /api/chats/open?id=
-export interface ChatLogResponse {
-  chat: ChatSummary;
-  entries: ChatEntry[];
+// /api/threads/open?id=
+export interface ThreadLogResponse {
+  thread: ThreadSummary;
+  entries: ThreadEntry[];
   /** An unanswered prompt still has a thread owner. Only the owning
    * process can report tool progress. */
   agentBusy?: true;
 }
 
 /** A thread can retain recoverable manual edits after its pending set closes. */
-export interface ChatReviewSummary {
+export interface ThreadReviewSummary {
   id: string;
   setId?: string;
   version: number;
-  changes: { path: string; kind: ChatReviewChangeKind }[];
+  changes: { path: string; kind: ThreadReviewChangeKind }[];
   jobs: number;
   recoveries: number;
 }
 
 /** What Keep would do to the space; `folder` adds one. */
-export type ChatReviewChangeKind = "create" | "edit" | "delete" | "folder";
+export type ThreadReviewChangeKind = "create" | "edit" | "delete" | "folder";
 
-export interface ChatReviewChange {
+export interface ThreadReviewChange {
   path: string;
-  kind: ChatReviewChangeKind;
+  kind: ThreadReviewChangeKind;
   actors: ("agent" | "user" | "job")[];
   before?: string;
   after?: string;
 }
 
-export interface ChatReviewResponse extends ChatReviewSummary {
-  changes: ChatReviewChange[];
+export interface ThreadReviewResponse extends ThreadReviewSummary {
+  changes: ThreadReviewChange[];
   pendingJobs: string[];
   recovered: { path: string; revision: string; text?: string }[];
 }
 
-/** /api/chats/review/original?id=&path=: the space's copy of one document a
+/** /api/threads/review/original?id=&path=: the space's copy of one document a
  * thread's pending set changes, taken as the set first changed it. */
-export interface ChatReviewOriginalResponse {
+export interface ThreadReviewOriginalResponse {
   setId: string;
   /** Null for a document the set adds. */
   text: string | null;
@@ -2283,24 +2283,24 @@ export interface ChatReviewOriginalResponse {
 
 /** The host resolves the sandbox and the full set from the thread.
  * A decision cannot supply a subset of paths or bypass a later edit. */
-export interface ChatReviewRequestBody {
+export interface ThreadReviewRequestBody {
   id: string;
   setId: string;
   version: number;
   action: "keep" | "discard";
 }
 
-/** /api/chats/record: a card's words as they stand now, its earlier words
+/** /api/threads/record: a card's words as they stand now, its earlier words
  * replaced in place, and what the assistant is told of the user's decision. */
-export interface ChatRecordRequestBody {
+export interface ThreadRecordRequestBody {
   id: string;
   card?: { id: string; text: ChatSentence; failure?: true; rows?: ChatCardRow[] };
   note?: string;
 }
 
-// /api/chats/named?id=: whether the model was naming the chat, so its title
+// /api/threads/named?id=: whether the model was naming the thread, so its title
 // may have changed.
-export interface ChatNamedResponse {
+export interface ThreadNamedResponse {
   waited: boolean;
 }
 
@@ -2313,36 +2313,36 @@ export interface ChatSuggestionResponse {
   suggestion?: string;
 }
 
-export interface ChatRenameRequestBody {
+export interface ThreadRenameRequestBody {
   id: string;
   title: string;
 }
 
-/** Closes a chat, or reopens it with `closed: false`. */
-export interface ChatCloseRequestBody {
+/** Closes a thread, or reopens it with `closed: false`. */
+export interface ThreadCloseRequestBody {
   id: string;
   closed: boolean;
 }
 
-export interface ChatDeleteRequestBody {
+export interface ThreadDeleteRequestBody {
   id: string;
 }
 
-/** POST /api/chats/allow: lets a chat change a folder besides its own, in
+/** POST /api/threads/allow: lets a thread change a folder besides its own, in
  * the space or a library whose Assistant setting is Read & write, or with
- * `allow: false` takes that back. Answers the chat's allowances as they
+ * `allow: false` takes that back. Answers the thread's allowances as they
  * stand after. */
-export interface ChatAllowRequestBody {
+export interface ThreadAllowRequestBody {
   id: string;
   folder: string;
   allow: boolean;
 }
 
-export interface ChatAllowResponse {
-  allowed: ChatAllowance[];
+export interface ThreadAllowResponse {
+  allowed: ThreadAllowance[];
 }
 
-/** POST /api/chats/images: makes an image for a chat's card, on `model`, a
+/** POST /api/threads/images: makes an image for a thread's card, on `model`, a
  * "<providerId>/<model>" ref or blank for the default image model. */
 export interface ChatImageRequestBody {
   id: string;
@@ -2354,15 +2354,15 @@ export interface ChatImageRequestBody {
   references?: ChatImageReference[];
 }
 
-/** The image made and kept with the chat, and what its model changed or
- * ignored, said for a user to read. GET /api/chats/images?id=&name= serves
+/** The image made and kept with the thread, and what its model changed or
+ * ignored, said for a user to read. GET /api/threads/images?id=&name= serves
  * its bytes. */
 export interface ChatImageResponse {
   image: ChatImage;
   warnings: string[];
 }
 
-/** POST /api/chats/images/save: copies a chat's image into `folder`, a rooted
+/** POST /api/threads/images/save: copies a thread's image into `folder`, a rooted
  * path, under its own name or, when that is taken, the name stepped around it. */
 export interface ChatImageSaveRequestBody {
   id: string;
@@ -2770,7 +2770,7 @@ export function isCanvasMode(value: unknown): value is CanvasMode {
 
 // GET /api/space/context-picks?context=: the guides and look this install
 // keeps for a context's media, its row cards' mode, its galleries' layout,
-// the mode a new canvas starts in, and the model and effort its chats run
+// the mode a new canvas starts in, and the model and effort its threads run
 // on, each null where none was kept.
 //
 // The guides and look are the client's own shapes, which it reads as none
@@ -3349,15 +3349,15 @@ export interface AgentChatImage {
 }
 
 export interface ChatRequestBody {
-  agent?: ChatSummary["agent"];
+  agent?: ThreadSummary["agent"];
   agentImages?: AgentChatImage[];
   // An ACP option value, scoped to this agent. Omit to follow its default.
   agentModel?: string;
   editor?: ChatEditorHint;
-  // The chat the turn belongs to, started by its first turn in `scope`, the
-  // folder whose chat it is ("" for the space's own). The host keeps the
-  // conversation, so a turn sends only its own message.
-  chat: string;
+  // The thread the turn belongs to, started by its first turn in `scope`, the
+  // folder whose thread it is ("" for the space's own). The host keeps the
+  // thread, so a turn sends only its own message.
+  thread: string;
   scope: string;
   message: string;
   // The chat panel's own model pick, a "<providerId>/<model>" ref. Blank runs
@@ -3377,14 +3377,14 @@ export interface ChatRequestBody {
 }
 
 /** Something the user adds to a turn: an entry of the space or a library,
- * by its rooted path, or a file the chat keeps, by its name there. A picture
+ * by its rooted path, or a file the thread keeps, by its name there. A picture
  * carries the regions the user selected on it, if any; a PDF from the space,
- * `text`, the file the chat keeps its text in, read as it was added. */
+ * `text`, the file the thread keeps its text in, read as it was added. */
 export type ChatAttachment =
   | { path: string; folder?: true; regions?: PictureRegion[]; text?: string }
   | { file: string; regions?: PictureRegion[] };
 
-/** POST /api/chats/files?id=&name=: the name the chat keeps the file under,
+/** POST /api/threads/files?id=&name=: the name the thread keeps the file under,
  * its own stepped around one taken. */
 export interface ChatFileResponse {
   name: string;

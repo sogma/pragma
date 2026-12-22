@@ -23,13 +23,13 @@ import { buildSpinner } from "../lib/dom.ts";
 import { Emitter } from "../lib/emitter.ts";
 import { flash, unflash } from "../lib/flash.ts";
 import { listenForOpens, type OpenPlace } from "../lib/openPlace.ts";
-import type { ChatReviews } from "../services/chatReviews.ts";
 import type { ReadoutAction } from "../services/editorPanes.ts";
 import type { NoticesByPath } from "../services/fileNotices.ts";
 import type { WorkByPath } from "../services/fileWork.ts";
 import type { ContextMenuService } from "../services/menus.ts";
 import type { ConsoleEntryLevel } from "../services/modelConsole.ts";
 import type { SaveQueueState } from "../services/saveQueue.ts";
+import type { ThreadReviews } from "../services/threadReviews.ts";
 
 /** The menu a right-click on a folder in the path opens. Its argument is
  * `{ folder }`, the folder's rooted path. */
@@ -63,7 +63,7 @@ export interface StatusbarDeps {
   openFolder(path: string, place?: OpenPlace): void;
   contextMenu: ContextMenuService;
   /** What threads have changed and nobody has kept, which the path colors. */
-  reviews: Pick<ChatReviews, "kind" | "mark" | "subscribe">;
+  reviews: Pick<ThreadReviews, "kind" | "mark" | "subscribe">;
 }
 
 export interface Statusbar {

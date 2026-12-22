@@ -17,8 +17,8 @@ export interface ChangeView {
   watch(listener: () => void): () => void;
 }
 
-/** What the change's tab shows now. `gone` once its chat no longer holds
- * the card, as when the chat is deleted. */
+/** What the change's tab shows now. `gone` once its thread no longer holds
+ * the card, as when the thread is deleted. */
 export interface ChangeLook {
   who: string;
   when: string;

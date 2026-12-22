@@ -1,4 +1,4 @@
-/* A chat's image card: the prompt in a field of its own, the images it is
+/* A thread's image card: the prompt in a field of its own, the images it is
    made from, the image model and the aspect ratio as the composer's chips
    (chat-composer.css), and each image made in a tile under those. */
 .chat-image-prompt {
@@ -53,7 +53,7 @@
 }
 
 /* The whole image, centered, as wide as the card lets it, never wider than
-   its pixels nor taller than most of the chat. Its box holds its hover bars
+   its pixels nor taller than most of the panel. Its box holds its hover bars
    (thumbnail-hud.css) and rounds them with it. Once the picture has loaded
    the box takes its shape from the picture's ratio and width, since the bars
    size from the box and never from what it holds. */

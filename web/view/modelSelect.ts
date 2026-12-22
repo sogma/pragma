@@ -57,7 +57,7 @@ interface ThreadModels extends AgentSelection {
   choose(agent: ChatAgent | undefined, commit?: () => void, agentModel?: string, followDefault?: () => boolean): void;
 }
 
-/** What a chat turn names: chat's model, blank to run on the default, the
+/** What a chat turn names: the chat model, blank to run on the default, the
  * effort that model runs at, and what the assistant may change. */
 export interface ChatPick {
   mode(): ChatMode;
@@ -148,7 +148,7 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
   const chatEffortLevel = () => effortFor(scoped.effort.get(), chatLevels());
 
   // Every image card's picker names the one pick, so each is redrawn as it
-  // changes; one gone with its chat is let go. So is each made image's
+  // changes; one gone with its thread is let go. So is each made image's
   // model, named once the list that names it arrives.
   const imageButtons = new Set<WeakRef<HTMLButtonElement>>();
   const modelNames = new Set<WeakRef<HTMLElement>>();
@@ -213,7 +213,7 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
       renderModelLabel(chatModelButton, {
         role: "Chat model",
         name: "Choose model",
-        tooltip: "Choose a compatible model for this conversation.",
+        tooltip: "Choose a compatible model for this thread.",
         unlisted: true,
       });
       return;

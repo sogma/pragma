@@ -168,7 +168,7 @@ export async function createClaudeCodeHost(
           host,
           async () => {
             active.throwIfAborted();
-            const home = await host.agentHome(input.chat, "claude");
+            const home = await host.agentHome(input.thread, "claude");
             sockets = await mkdtemp("/tmp/pragma-claude-");
             const socket = join(sockets, "messages.sock");
             if (subscription) {

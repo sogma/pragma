@@ -182,7 +182,7 @@ await isolatedAcpTest("codex", async (root, start, prefix, sockets) => {
       runAcpTurn(
         root,
         host,
-        async () => runtime.launch(await host.agentHome(input.chat, "codex"), sockets),
+        async () => runtime.launch(await host.agentHome(input.thread, "codex"), sockets),
         input,
         signal,
         "codex",

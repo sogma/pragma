@@ -5,21 +5,12 @@ import { isAgentModelId, isAgentModelRef } from "../../protocol/agentSetup.ts";
 import {
   besideParam,
   CHAT_MODES,
-  type ChatAllowRequestBody,
-  type ChatAllowResponse,
   type ChatAttachment,
-  type ChatCloseRequestBody,
-  type ChatDeleteRequestBody,
   type ChatFileResponse,
   type ChatImageRequestBody,
   type ChatImageResponse,
   type ChatImageSaveRequestBody,
   type ChatImageSaveResponse,
-  type ChatListResponse,
-  type ChatLogResponse,
-  type ChatNamedResponse,
-  type ChatRecordRequestBody,
-  type ChatRenameRequestBody,
   type ChatRequestBody,
   type ChatResponse,
   type ChatSettings,
@@ -29,9 +20,18 @@ import {
   type ErrorBody,
   isChatAgent,
   isChatCardRows,
-  isChatId,
   isChatSentence,
+  isThreadId,
   type SelectedRange,
+  type ThreadAllowRequestBody,
+  type ThreadAllowResponse,
+  type ThreadCloseRequestBody,
+  type ThreadDeleteRequestBody,
+  type ThreadListResponse,
+  type ThreadLogResponse,
+  type ThreadNamedResponse,
+  type ThreadRecordRequestBody,
+  type ThreadRenameRequestBody,
 } from "../../protocol/api.ts";
 import { IMAGE_ASPECT_RATIOS } from "../../protocol/aspectRatio.ts";
 import {
@@ -63,45 +63,45 @@ import {
   type TurnCounts,
 } from "../chatHandler.ts";
 import { ChatImageError, makeChatImage } from "../chatImages.ts";
-import { isChatAttachments, isChatImageReferences } from "../chatLog.ts";
 import { keepChatPdf, UnreadablePdf } from "../chatPdfs.ts";
-import { chatStore, isChatFileName, isChatImageName } from "../chatStore.ts";
-import {
-  allowInChat,
-  ChatBusyError,
-  ChatImageSaveError,
-  ChatUploadError,
-  cancelChatSuggestions,
-  chatNamed,
-  chatSuggestion,
-  closeChat,
-  deleteChat,
-  keepChatFile,
-  listChats,
-  openChat,
-  readChatImage,
-  recordInChat,
-  renameChat,
-  requireChatAgent,
-  runChatTurn,
-  saveChatImage,
-  titleWith,
-} from "../chats.ts";
 import { contentFiles } from "../contentFiles.ts";
 import { type CallFacts, recordCall, spaceIdOf } from "../generationLog.ts";
 import { readLibraries } from "../libraries.ts";
 import { distillerOn } from "../readWebpage.ts";
 import { PathAccessError, resolveRootedPath, resolveWithinSpace } from "../rootedFiles.ts";
+import { isChatAttachments, isChatImageReferences } from "../threadLog.ts";
+import { isChatFileName, isChatImageName, threadStore } from "../threadStore.ts";
+import {
+  allowInThread,
+  ChatImageSaveError,
+  ChatUploadError,
+  cancelChatSuggestions,
+  chatSuggestion,
+  closeThread,
+  deleteThread,
+  keepChatFile,
+  listThreads,
+  openThread,
+  readChatImage,
+  recordInThread,
+  renameThread,
+  requireChatAgent,
+  runChatTurn,
+  saveChatImage,
+  ThreadBusyError,
+  threadNamed,
+  titleWith,
+} from "../threads.ts";
 import { type AgentSnapshot, agentSnapshots } from "../workArea/agentImages.ts";
 import { createAssistantTurn } from "../workArea/assistantTurn.ts";
 import { type ChatActivity, startChatActivity, stopAcpActivity } from "../workArea/chatProgress.ts";
-import { openChatSandbox, stageChatImage } from "../workArea/chatSandbox.ts";
 import { AgentTurnBusyError } from "../workArea/sandboxStore.ts";
 import { WorkAreaError } from "../workArea/spaceFS.ts";
 import { address } from "../workArea/spaceSnapshot.ts";
+import { openThreadSandbox, stageChatImage } from "../workArea/threadSandbox.ts";
 import { chatPicture } from "./chatPicture.ts";
-import { mountChatReviewRoutes } from "./chatReview.ts";
 import { AgentModelUnavailableError, acpHost, checkAgentRequest, type Incoming, type RouteContext } from "./shared.ts";
+import { mountThreadReviewRoutes } from "./threadReview.ts";
 
 // The range the user has selected, when the editor sent one.
 // Dropped rather than rejected when it doesn't parse: the selection is a
@@ -139,7 +139,7 @@ function isClosedLibraryPath(spaceRoot: string, named: string): boolean {
 // A path the editor sent, against whichever root it names, as its pane
 // resolves it, with the address the assistant names it by. One that isn't
 // there to see, a hidden one included, leaves the assistant nothing on screen
-// rather than failing the chat.
+// rather than failing the thread.
 function shownFile(spaceRoot: string, named: string): { filePath: string; path: string } | undefined {
   if (isClosedLibraryPath(spaceRoot, named)) return undefined;
   try {
@@ -168,7 +168,7 @@ function parseSelectedFile(spaceRoot: string, query: (name: string) => string | 
 // The editor pane shows one thing at a time, so every view's own parameter
 // wins over `path`, which may be a stale one left over from whatever was
 // open before. A request naming none is a turn with no file open — sent,
-// never refused, so the chat answers whatever the editor is showing. A
+// never refused, so the thread answers whatever the editor is showing. A
 // library's file counts only in a library the assistant may read.
 function parseEditorContext(spaceRoot: string, query: (name: string) => string | undefined): EditorContext {
   const folderPath = query("folderPath");
@@ -207,10 +207,10 @@ function parseEditorContext(spaceRoot: string, query: (name: string) => string |
 // Each is rebuilt, so a field left out here never reaches the assistant: a
 // picture's regions are copied across, and a folder named like a picture
 // drops them. A PDF is read here, before the turn is recorded, and carries
-// the name of the file in `chat` that keeps its text.
+// the name of the file in `thread` that keeps its text.
 async function attachedEntries(
   spaceRoot: string,
-  chat: string,
+  thread: string,
   given: readonly ChatAttachment[],
   signal: AbortSignal,
 ): Promise<ChatAttachment[] | string> {
@@ -218,7 +218,7 @@ async function attachedEntries(
   for (const each of given) {
     const selected = each.regions ? { regions: each.regions } : {};
     if ("file" in each) {
-      if (!isChatFileName(each.file)) return `"${each.file}" isn't a file a chat keeps.`;
+      if (!isChatFileName(each.file)) return `"${each.file}" isn't a file a thread keeps.`;
       entries.push({ file: each.file, ...selected });
       continue;
     }
@@ -243,7 +243,7 @@ async function attachedEntries(
         return `"${name}" is over the ${CHAT_PDF_MAX_BYTES / (1024 * 1024)} MB the assistant takes of a PDF.`;
       }
       try {
-        const text = await keepChatPdf(spaceRoot, chat, name, await contentFiles.readBytes(found.filePath), signal);
+        const text = await keepChatPdf(spaceRoot, thread, name, await contentFiles.readBytes(found.filePath), signal);
         entries.push({ path: found.path, text });
       } catch (error) {
         if (error instanceof UnreadablePdf) return error.message;
@@ -279,19 +279,19 @@ function setupRefusal(c: Context, error: unknown): Response | undefined {
 }
 
 // An assistant turn as the generation log keeps it: how its calls went and what
-// they came to. Its words stay in the chat's own log.
+// they came to. Its words stay in the thread's own log.
 async function loggedTurn(
   spaceRoot: string,
   turn: Promise<ChatResponse>,
   counts: () => TurnCounts | undefined,
-  origin: { chat: string; scope: string; model: string; effort?: EffortLevel },
+  origin: { thread: string; scope: string; model: string; effort?: EffortLevel },
 ): Promise<ChatResponse> {
   const calledAt = Date.now();
   const logged = (facts: Pick<CallFacts, "outcome"> & Partial<CallFacts>) => {
     const counted = counts();
     return recordCall(spaceIdOf(spaceRoot), {
       media: "turn",
-      chat: origin.chat,
+      thread: origin.thread,
       scope: origin.scope,
       model: origin.model,
       ...(origin.effort ? { effort: origin.effort } : {}),
@@ -321,7 +321,7 @@ async function loggedTurn(
   return response;
 }
 
-const stopRequest = z.strictObject({ chat: z.string().refine(isChatId), turn: z.uuidv4() });
+const stopRequest = z.strictObject({ thread: z.string().refine(isThreadId), turn: z.uuidv4() });
 
 const hintText = z.string().refine((s) => s.isWellFormed() && !s.includes("\0"));
 const editorHint = z
@@ -342,11 +342,11 @@ async function acpTurn(c: Context, body: ChatRequestBody, routes: RouteContext) 
   const label = body.agent === "codex" ? "Codex" : "Claude Code";
   const rejected = checkAgentRequest(c, `A ${label} turn`);
   if (rejected) return rejected;
-  const { chat, scope, message, mode, agentModel } = body;
+  const { thread, scope, message, mode, agentModel } = body;
   const editor = editorHint.safeParse(body.editor);
   if (
     Object.keys(body).some(
-      (key) => !["agent", "agentModel", "agentImages", "chat", "scope", "message", "mode", "editor"].includes(key),
+      (key) => !["agent", "agentModel", "agentImages", "thread", "scope", "message", "mode", "editor"].includes(key),
     ) ||
     (agentModel !== undefined && !isAgentModelId(agentModel)) ||
     !editor.success ||
@@ -364,7 +364,7 @@ async function acpTurn(c: Context, body: ChatRequestBody, routes: RouteContext) 
   if (!editorSandbox || !host?.available(spaceRoot, editorSandbox))
     return c.text(`${label} is unavailable in this space.`, 403);
   if (agentModel && !host.modelList) return c.text(`${label} does not offer model selection.`, 400);
-  const events = await chatStore().read(editorSandbox.spaceId, chat);
+  const events = await threadStore().read(editorSandbox.spaceId, thread);
   if (events?.length) requireChatAgent(events, editorSandbox.sandboxId, body.agent);
   const controller = new AbortController();
   const signal = AbortSignal.any([c.req.raw.signal, controller.signal]);
@@ -382,7 +382,7 @@ async function acpTurn(c: Context, body: ChatRequestBody, routes: RouteContext) 
   try {
     signal.throwIfAborted();
     const input = {
-      chat,
+      thread,
       scope,
       message,
       mode,
@@ -396,7 +396,7 @@ async function acpTurn(c: Context, body: ChatRequestBody, routes: RouteContext) 
   } catch (error) {
     // Other conflicts can follow a paid prompt. Only a rejected start
     // tells the composer that this text is still an unsent draft.
-    if (error instanceof AgentTurnBusyError || error instanceof ChatBusyError)
+    if (error instanceof AgentTurnBusyError || error instanceof ThreadBusyError)
       return c.json({ message: error.message, threadBusy: true }, 409);
     if (error instanceof AgentModelUnavailableError)
       return c.json({ message: error.message, modelUnavailable: true }, 409);
@@ -408,7 +408,7 @@ async function acpTurn(c: Context, body: ChatRequestBody, routes: RouteContext) 
 export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
   const { spaceRoot, contextSources, thumbnails, canvasPictures, editorSandbox } = routes;
   const sandboxId = editorSandbox?.sandboxId;
-  if (editorSandbox) mountChatReviewRoutes(app, spaceRoot, editorSandbox);
+  if (editorSandbox) mountThreadReviewRoutes(app, spaceRoot, editorSandbox);
   if (editorSandbox && (routes.claudeCode || routes.codex)) {
     app.get("/api/chat/picture", async (c) => {
       const agent = c.req.query("agent");
@@ -416,7 +416,7 @@ export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
         return c.text("This agent is unavailable.", 403);
       return chatPicture(c, spaceRoot, editorSandbox, agent, canvasPictures);
     });
-    app.post("/api/chats/stop", async (c) => {
+    app.post("/api/threads/stop", async (c) => {
       const rejected = checkAgentRequest(c, "Stopping a turn");
       if (rejected) return rejected;
       const parsed = stopRequest.safeParse(await c.req.json().catch(() => undefined));
@@ -435,7 +435,7 @@ export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
 
     try {
       const body = await c.req.json<ChatRequestBody>().catch(() => undefined);
-      if (!body || !isChatId(body.chat)) return c.text("A turn names its chat by id.", 400);
+      if (!body || !isThreadId(body.thread)) return c.text("A turn names its thread by id.", 400);
       if (typeof body.scope !== "string" || typeof body.message !== "string") {
         return c.text("A turn names its scope and its message.", 400);
       }
@@ -449,16 +449,19 @@ export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
       // never guessed.
       const { model, effort } = textCallOf(body.model || undefined, body.effort);
       if (isAgentModelRef(model))
-        return c.text("Choose a built-in model for this thread or start a new chat with the connected provider.", 400);
+        return c.text(
+          "Choose a built-in model for this thread or start a new thread with the connected provider.",
+          400,
+        );
       if (body.mode !== undefined && !CHAT_MODES.includes(body.mode)) {
         return c.text(`Unknown assistant mode "${body.mode}".`, 400);
       }
       if (body.attached !== undefined && !isChatAttachments(body.attached)) {
-        return c.text("Each thing a turn carries is a path or a file the chat keeps.", 400);
+        return c.text("Each thing a turn carries is a path or a file the thread keeps.", 400);
       }
       if (editorSandbox && body.attached?.length)
         return c.text("A sandbox turn can read space documents by path. Remove the attachments to continue.", 400);
-      const attached = await attachedEntries(spaceRoot, body.chat, body.attached ?? [], c.req.raw.signal);
+      const attached = await attachedEntries(spaceRoot, body.thread, body.attached ?? [], c.req.raw.signal);
       if (typeof attached === "string") return c.text(attached, 400);
       const selected = parseSelectedFile(spaceRoot, (name) => c.req.query(name));
       // Read only for a history naming a saved copy, since each read looks
@@ -473,8 +476,8 @@ export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
         spaceRoot,
         { ...body, attached },
         async ({ history, images, addedPictures, fileText, pages, scope, allowed }) => {
-          const managed = editorSandbox ? await openChatSandbox(spaceRoot, editorSandbox, body.chat) : undefined;
-          activity = startChatActivity(spaceRoot, editorSandbox, body.chat, c.req.raw.signal);
+          const managed = editorSandbox ? await openThreadSandbox(spaceRoot, editorSandbox, body.thread) : undefined;
+          activity = startChatActivity(spaceRoot, editorSandbox, body.thread, c.req.raw.signal);
           let counts: TurnCounts | undefined;
           const turn = runChat(spaceRoot, context, history, body.message, model, {
             ...(managed && {
@@ -491,7 +494,9 @@ export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
             addedPictures,
             attached,
             fileText,
-            ...(model && { pages: { ...pages, distill: distillerOn(model, { spaceRoot, chat: body.chat, scope }) } }),
+            ...(model && {
+              pages: { ...pages, distill: distillerOn(model, { spaceRoot, thread: body.thread, scope }) },
+            }),
             contextSources,
             thumbnails,
             canvasPictures,
@@ -501,7 +506,7 @@ export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
           });
           return model === undefined
             ? turn
-            : loggedTurn(spaceRoot, turn, () => counts, { chat: body.chat, scope, model, effort });
+            : loggedTurn(spaceRoot, turn, () => counts, { thread: body.thread, scope, model, effort });
         },
         { title: titleWith(model), linkTo, suggestionModel: model, sandboxId },
       ).finally(() => activity?.finish());
@@ -511,17 +516,17 @@ export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
       if (setup) return setup;
       if (error instanceof UnresolvedModelError) return c.text(error.message, 400);
       if (error instanceof EffortLevelError) return c.text(error.message, 400);
-      if (error instanceof ChatBusyError) return c.text(error.message, 409);
+      if (error instanceof ThreadBusyError) return c.text(error.message, 409);
       throw error;
     }
   });
 
   // A card's Generate: waits for the image, which a closed window's request
   // stops waiting for, never making.
-  app.post("/api/chats/images", async (c) => {
+  app.post("/api/threads/images", async (c) => {
     const { id, card, prompt, model, aspectRatio, resolution, references } =
       (await c.req.json()) as Incoming<ChatImageRequestBody>;
-    if (!isChatId(id) || typeof card !== "string" || !card) return c.text("An image names its chat and card.", 400);
+    if (!isThreadId(id) || typeof card !== "string" || !card) return c.text("An image names its thread and card.", 400);
     if (typeof prompt !== "string" || !prompt.trim()) return c.text("An image needs a prompt.", 400);
     if (model !== undefined && typeof model !== "string") return c.text("model must be a string", 400);
     if (aspectRatio !== undefined && !IMAGE_ASPECT_RATIOS.some((ratio) => ratio === aspectRatio)) {
@@ -529,7 +534,7 @@ export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
     }
     if (resolution !== undefined && typeof resolution !== "string") return c.text("resolution must be a string", 400);
     if (references !== undefined && !isChatImageReferences(references)) {
-      return c.text("Each reference is a path or a chat's image, under a pin of its own.", 400);
+      return c.text("Each reference is a path or a thread's image, under a pin of its own.", 400);
     }
     try {
       const made = await makeChatImage(
@@ -555,15 +560,15 @@ export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
     }
   });
 
-  // A file the user drops or pastes into the composer, kept with the chat
+  // A file the user drops or pastes into the composer, kept with the thread
   // as the turn that carries it is sent, a PDF as its text. The extension
   // decides, as an upload to the space's does, and the bytes are never
   // sniffed.
-  app.post("/api/chats/files", async (c) => {
+  app.post("/api/threads/files", async (c) => {
     const id = c.req.query("id");
     if (editorSandbox) return c.text("Sandbox turns take space documents by path.", 400);
     const name = uploadedFileName(c.req.query("name") ?? "");
-    if (!isChatId(id)) return c.text("A file names its chat.", 400);
+    if (!isThreadId(id)) return c.text("A file names its thread.", 400);
     const pdf = isChatPdf(name);
     if (!isChatFileName(pdf ? chatPdfTextName(name) : name))
       return c.text(`The assistant takes ${CHAT_FILE_KINDS}.`, 415);
@@ -580,14 +585,14 @@ export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
     }
   });
 
-  // A name is never reused within its chat, nor a chat's id, so a copy the
+  // A name is never reused within its thread, nor a thread's id, so a copy the
   // browser keeps stays right. Its length is said outright, so a HEAD, which
   // answers through this route with no body, still gives an image's size.
-  app.get("/api/chats/images", async (c) => {
+  app.get("/api/threads/images", async (c) => {
     const id = c.req.query("id");
     const name = c.req.query("name");
     const image =
-      isChatId(id) && isChatImageName(name) ? await readChatImage(spaceRoot, id, name, sandboxId) : undefined;
+      isThreadId(id) && isChatImageName(name) ? await readChatImage(spaceRoot, id, name, sandboxId) : undefined;
     if (!image) return c.text("No such image", 404);
     return c.body(new Uint8Array(image.data), 200, {
       "content-type": image.mediaType,
@@ -597,10 +602,10 @@ export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
     });
   });
 
-  app.post("/api/chats/images/save", async (c) => {
+  app.post("/api/threads/images/save", async (c) => {
     const { id, image, folder } = (await c.req.json()) as Incoming<ChatImageSaveRequestBody>;
-    if (!isChatId(id) || !isChatFileName(image) || typeof folder !== "string") {
-      return c.text("A copy names its chat, its file and the folder it goes to.", 400);
+    if (!isThreadId(id) || !isChatFileName(image) || typeof folder !== "string") {
+      return c.text("A copy names its thread, its file and the folder it goes to.", 400);
     }
     try {
       if (editorSandbox) {
@@ -617,34 +622,36 @@ export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
     }
   });
 
-  app.get("/api/chats", async (c) => c.json<ChatListResponse>({ chats: await listChats(spaceRoot, sandboxId) }));
+  app.get("/api/threads", async (c) =>
+    c.json<ThreadListResponse>({ threads: await listThreads(spaceRoot, sandboxId) }),
+  );
 
-  app.get("/api/chats/open", async (c) => {
+  app.get("/api/threads/open", async (c) => {
     const id = c.req.query("id");
-    const chat = isChatId(id) ? await openChat(spaceRoot, id, editorSandbox) : undefined;
-    return chat ? c.json<ChatLogResponse>(chat) : c.text("No such chat", 404);
+    const thread = isThreadId(id) ? await openThread(spaceRoot, id, editorSandbox) : undefined;
+    return thread ? c.json<ThreadLogResponse>(thread) : c.text("No such thread", 404);
   });
 
-  // Answers once the model has named the chat after its first reply, so the
+  // Answers once the model has named the thread after its first reply, so the
   // page can read the list again for its title.
-  app.get("/api/chats/named", async (c) => {
+  app.get("/api/threads/named", async (c) => {
     const id = c.req.query("id");
-    if (!isChatId(id)) return c.text("A chat is waited on by id.", 400);
-    return c.json<ChatNamedResponse>({ waited: await chatNamed(spaceRoot, id, sandboxId) });
+    if (!isThreadId(id)) return c.text("A thread is waited on by id.", 400);
+    return c.json<ThreadNamedResponse>({ waited: await threadNamed(spaceRoot, id, sandboxId) });
   });
 
-  app.post("/api/chats/suggest", async (c) => {
+  app.post("/api/threads/suggest", async (c) => {
     const body = await c.req.json<Incoming<ChatSuggestionRequestBody>>().catch(() => null);
-    if (!isChatId(body?.id) || typeof body.suggestionId !== "string" || !body.suggestionId) {
-      return c.text("A suggestion needs its chat and reply.", 400);
+    if (!isThreadId(body?.id) || typeof body.suggestionId !== "string" || !body.suggestionId) {
+      return c.text("A suggestion needs its thread and reply.", 400);
     }
     const { id, suggestionId } = body;
     const suggestion = await chatSuggestion(spaceRoot, { id, suggestionId }, c.req.raw.signal, sandboxId);
     return c.json<ChatSuggestionResponse>({ suggestion });
   });
 
-  app.post("/api/chats/record", async (c) => {
-    const body = (await c.req.json()) as ChatRecordRequestBody;
+  app.post("/api/threads/record", async (c) => {
+    const body = (await c.req.json()) as ThreadRecordRequestBody;
     const { card, note } = body;
     const cardOk =
       card === undefined ||
@@ -652,20 +659,22 @@ export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
         card.id !== "" &&
         isChatSentence(card.text) &&
         (card.rows === undefined || isChatCardRows(card.rows)));
-    if (!isChatId(body.id) || !cardOk || (note !== undefined && typeof note !== "string")) {
-      return c.text("A record names its chat and holds a card or a note.", 400);
+    if (!isThreadId(body.id) || !cardOk || (note !== undefined && typeof note !== "string")) {
+      return c.text("A record names its thread and holds a card or a note.", 400);
     }
-    return (await recordInChat(spaceRoot, body, sandboxId)) ? c.body(null, 204) : c.text("No such chat", 404);
+    return (await recordInThread(spaceRoot, body, sandboxId)) ? c.body(null, 204) : c.text("No such thread", 404);
   });
 
-  app.post("/api/chats/rename", async (c) => {
-    const body = (await c.req.json()) as ChatRenameRequestBody;
+  app.post("/api/threads/rename", async (c) => {
+    const body = (await c.req.json()) as ThreadRenameRequestBody;
     const title = typeof body.title === "string" ? body.title.trim() : "";
-    if (!isChatId(body.id) || !title) return c.text("A chat is renamed by id, to a title with words in it.", 400);
-    return (await renameChat(spaceRoot, body.id, title, sandboxId)) ? c.body(null, 204) : c.text("No such chat", 404);
+    if (!isThreadId(body.id) || !title) return c.text("A thread is renamed by id, to a title with words in it.", 400);
+    return (await renameThread(spaceRoot, body.id, title, sandboxId))
+      ? c.body(null, 204)
+      : c.text("No such thread", 404);
   });
 
-  app.all("/api/chats/settings", async (c) => {
+  app.all("/api/chat/settings", async (c) => {
     if (c.req.method === "GET") {
       return c.json<ChatSettings>({ promptSuggestions: suggestsNextPrompt(loadGlobalConfig()) });
     }
@@ -678,35 +687,39 @@ export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
   });
 
   // Only the page reaches this, never the assistant's tools nor an agent's
-  // token, so what a chat may change is the user's word alone.
-  app.post("/api/chats/allow", async (c) => {
-    const body = (await c.req.json()) as Incoming<ChatAllowRequestBody>;
-    if (!isChatId(body.id) || typeof body.folder !== "string" || typeof body.allow !== "boolean") {
-      return c.text("An allowance names its chat, a folder and whether it's given.", 400);
+  // token, so what a thread may change is the user's word alone.
+  app.post("/api/threads/allow", async (c) => {
+    const body = (await c.req.json()) as Incoming<ThreadAllowRequestBody>;
+    if (!isThreadId(body.id) || typeof body.folder !== "string" || typeof body.allow !== "boolean") {
+      return c.text("An allowance names its thread, a folder and whether it's given.", 400);
     }
     try {
-      const allowed = await allowInChat(spaceRoot, { id: body.id, folder: body.folder, allow: body.allow }, sandboxId);
-      return allowed ? c.json<ChatAllowResponse>({ allowed }) : c.text("No such chat", 404);
+      const allowed = await allowInThread(
+        spaceRoot,
+        { id: body.id, folder: body.folder, allow: body.allow },
+        sandboxId,
+      );
+      return allowed ? c.json<ThreadAllowResponse>({ allowed }) : c.text("No such thread", 404);
     } catch (error) {
       if (error instanceof PathAccessError) return c.text(error.message, error.status);
       throw error;
     }
   });
 
-  app.post("/api/chats/close", async (c) => {
-    const body = (await c.req.json()) as Incoming<ChatCloseRequestBody>;
-    if (!isChatId(body.id) || typeof body.closed !== "boolean") {
-      return c.text("A chat is closed or reopened by id.", 400);
+  app.post("/api/threads/close", async (c) => {
+    const body = (await c.req.json()) as Incoming<ThreadCloseRequestBody>;
+    if (!isThreadId(body.id) || typeof body.closed !== "boolean") {
+      return c.text("A thread is closed or reopened by id.", 400);
     }
-    return (await closeChat(spaceRoot, body.id, body.closed, sandboxId))
+    return (await closeThread(spaceRoot, body.id, body.closed, sandboxId))
       ? c.body(null, 204)
-      : c.text("No such chat", 404);
+      : c.text("No such thread", 404);
   });
 
-  app.post("/api/chats/delete", async (c) => {
-    const body = (await c.req.json()) as ChatDeleteRequestBody;
-    if (!isChatId(body.id)) return c.text("A chat is deleted by id.", 400);
-    await deleteChat(spaceRoot, body.id, sandboxId);
+  app.post("/api/threads/delete", async (c) => {
+    const body = (await c.req.json()) as ThreadDeleteRequestBody;
+    if (!isThreadId(body.id)) return c.text("A thread is deleted by id.", 400);
+    await deleteThread(spaceRoot, body.id, sandboxId);
     return c.body(null, 204);
   });
 }

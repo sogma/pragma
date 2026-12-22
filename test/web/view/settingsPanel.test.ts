@@ -99,7 +99,7 @@ describe("Settings' categories", () => {
     ]);
     expect(models.querySelectorAll(".settings-wide-picker")).toHaveLength(3);
     expect(models.querySelector(".settings-group-note")?.textContent).toContain(
-      "New chats and Flows share these defaults across spaces",
+      "New threads and Flows share these defaults across spaces",
     );
     const controls = [
       ["#setting-default-model", "#setting-default-image-model", "#setting-default-video-model"],

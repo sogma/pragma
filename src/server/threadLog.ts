@@ -1,19 +1,19 @@
-// A chat as kept: one event a line, appended and never rewritten, so a write
-// cut short loses at most its own line. What the Threads list, a reopened chat
-// and the model's next turn each see is folded from these events here, and
-// nowhere else, so a store keeps events alone.
+// A thread as kept: one event a line, appended and never rewritten, so a write
+// cut short loses at most its own line. What the Threads list, a reopened
+// thread and the model's next turn each see is folded from these events here,
+// and nowhere else, so a store keeps events alone.
 import { isAgentModelId } from "../protocol/agentSetup.ts";
 import type {
   ChatAttachment,
   ChatCardRow,
-  ChatEntry,
   ChatImage,
   ChatImageReference,
   ChatMessage,
   ChatResponse,
   ChatSentence,
-  ChatSummary,
   ChatUnanswered,
+  ThreadEntry,
+  ThreadSummary,
 } from "../protocol/api.ts";
 import { isChatCardRows, isChatSentence, isClaudeAgent } from "../protocol/api.ts";
 import { CHAT_ATTACHMENTS_MAX, isChatPdf, isChatTextFile } from "../protocol/chatFiles.ts";
@@ -24,16 +24,16 @@ import { isSetupNeed, type SetupNeed } from "../protocol/setupNeed.ts";
 import { rasterImageMediaTypeForPath } from "../protocol/types.ts";
 import { isReadPages, pagesHandedBack } from "./readPages.ts";
 
-/** One line of a chat's log. `at` is when it happened, in milliseconds since
+/** One line of a thread's log. `at` is when it happened, in milliseconds since
  * the epoch. A card's latest words replace its earlier ones where the card
  * first appeared; a note goes to the model at the end of the reply before it.
  * A title the user gives wins over the model's, whichever came last. An
  * image made from a card, and a copy of one saved, reach the model as notes.
  *
- * `allowed` and `disallowed` give and take back a folder the chat may change
+ * `allowed` and `disallowed` give and take back a folder the thread may change
  * besides its own; a move of that folder takes back the old path and allows
  * the new one. */
-export type ChatEvent =
+export type ThreadEvent =
   | { type: "created"; at: number; scope: string; sandboxId?: string; agent?: string }
   | { type: "agentSession"; at: number; sessionId: string }
   | { type: "moved"; at: number; scope: string }
@@ -82,7 +82,7 @@ function isUnanswered(value: unknown): value is ChatUnanswered {
 }
 
 /** Whether `value` lists an image's references: each a space path or a
- * chat's image, under a pin a prompt can name, no pin twice. */
+ * thread's image, under a pin a prompt can name, no pin twice. */
 export function isChatImageReferences(value: unknown): value is ChatImageReference[] {
   if (!Array.isArray(value) || value.length > IMAGE_REFERENCES_MAX) return false;
   const pins = new Set<number>();
@@ -97,8 +97,8 @@ export function isChatImageReferences(value: unknown): value is ChatImageReferen
 }
 
 /** Whether `value` lists what a turn carries: each an entry by its path, a
- * folder said so, or a file the chat keeps by its name. Only a picture
- * carries regions, and only a PDF of the space the text file the chat keeps
+ * folder said so, or a file the thread keeps by its name. Only a picture
+ * carries regions, and only a PDF of the space the text file the thread keeps
  * of it. */
 export function isChatAttachments(value: unknown): value is ChatAttachment[] {
   if (!Array.isArray(value) || value.length > CHAT_ATTACHMENTS_MAX) return false;
@@ -157,10 +157,11 @@ export function attachedText(heading: string, text: string): string {
   return `${heading}\n<attached>\n${shown}\n</attached>${rest}`;
 }
 
-/** A PDF of the space as a turn hands it to the model: the text the chat
+/** A PDF of the space as a turn hands it to the model: the text the thread
  * keeps of it, under its path and `link`, a sentence giving its link or "". */
 export function attachedPdf(path: string, link: string, text: string | undefined): string {
-  if (text === undefined) return `(The user attached the PDF \`${path}\`.${link} This chat no longer keeps its text.)`;
+  if (text === undefined)
+    return `(The user attached the PDF \`${path}\`.${link} This thread no longer keeps its text.)`;
   return attachedText(
     `The user attached the PDF \`${path}\`.${link} Its text, as read when it was attached, with a heading for each page:`,
     text,
@@ -169,7 +170,7 @@ export function attachedPdf(path: string, link: string, text: string | undefined
 
 /** One line read back as the event it names, or undefined for a line that
  * doesn't parse or names no event: such a line is skipped, never fatal. */
-export function parseChatEvent(line: string): ChatEvent | undefined {
+export function parseThreadEvent(line: string): ThreadEvent | undefined {
   let value: unknown;
   try {
     value = JSON.parse(line);
@@ -277,14 +278,14 @@ export function parseChatEvent(line: string): ChatEvent | undefined {
   }
 }
 
-export function parseChatLog(text: string): ChatEvent[] {
+export function parseThreadLog(text: string): ThreadEvent[] {
   return text.split("\n").flatMap((line) => {
-    const event = line.trim() ? parseChatEvent(line) : undefined;
+    const event = line.trim() ? parseThreadEvent(line) : undefined;
     return event ? [event] : [];
   });
 }
 
-export function formatChatEvents(events: readonly ChatEvent[]): string {
+export function formatThreadEvents(events: readonly ThreadEvent[]): string {
   return events.map((event) => `${JSON.stringify(event)}\n`).join("");
 }
 
@@ -293,7 +294,7 @@ export function clipTitle(text: string): string {
   return text.length > TITLE_LENGTH ? `${text.slice(0, TITLE_LENGTH - 1).trimEnd()}…` : text;
 }
 
-/** What the list calls a chat that has no title: its first message's first
+/** What the list calls a thread that has no title: its first message's first
  * line with words on it. */
 function firstLine(text: string): string {
   return clipTitle(
@@ -304,10 +305,10 @@ function firstLine(text: string): string {
   );
 }
 
-/** The folder whose chat it is, where it began or was last moved to: "" for
+/** The folder whose thread it is, where it began or was last moved to: "" for
  * the space's own. */
-/** When the user last closed the chat, undefined while it's open. */
-export function chatClosedAt(events: readonly ChatEvent[]): number | undefined {
+/** When the user last closed the thread, undefined while it's open. */
+export function threadClosedAt(events: readonly ThreadEvent[]): number | undefined {
   let closed: number | undefined;
   for (const event of events) {
     if (event.type === "closed") closed = event.at;
@@ -316,27 +317,27 @@ export function chatClosedAt(events: readonly ChatEvent[]): number | undefined {
   return closed;
 }
 
-export function chatSandboxId(events: readonly ChatEvent[]): string | undefined {
+export function threadSandboxId(events: readonly ThreadEvent[]): string | undefined {
   return events.find((event) => event.type === "created")?.sandboxId;
 }
 
 // Keep the per-thread account digest and session out of the public record.
-export function chatAgent(events: readonly ChatEvent[]): ChatSummary["agent"] {
+export function chatAgent(events: readonly ThreadEvent[]): ThreadSummary["agent"] {
   const binding = events.find((event) => event.type === "created")?.agent;
   if (binding && /^codex-account:[0-9a-f]{64}$/.test(binding)) return "codex";
   if (binding && /^claude-subscription-account:[0-9a-f]{64}$/.test(binding)) return "claude-subscription";
   return isClaudeAgent(binding) ? binding : undefined;
 }
 
-export function chatScope(events: readonly ChatEvent[]): string {
+export function threadScope(events: readonly ThreadEvent[]): string {
   let scope = "";
   for (const event of events) if (event.type === "created" || event.type === "moved") scope = event.scope;
   return scope;
 }
 
-/** The folders the user let the chat change besides its own, oldest
+/** The folders the user let the thread change besides its own, oldest
  * first, whether or not each is there now. */
-export function chatAllowances(events: readonly ChatEvent[]): string[] {
+export function threadAllowances(events: readonly ThreadEvent[]): string[] {
   const folders: string[] = [];
   for (const event of events) {
     if (event.type !== "allowed" && event.type !== "disallowed") continue;
@@ -347,9 +348,9 @@ export function chatAllowances(events: readonly ChatEvent[]): string[] {
   return folders;
 }
 
-/** The chat as the list shows it, or undefined for one never asked anything,
+/** The thread as the list shows it, or undefined for one never asked anything,
  * which the list leaves out. */
-export function summarizeChat(id: string, events: readonly ChatEvent[]): ChatSummary | undefined {
+export function summarizeThread(id: string, events: readonly ThreadEvent[]): ThreadSummary | undefined {
   let created: number | undefined;
   let updated = 0;
   let asked: string | undefined;
@@ -360,7 +361,7 @@ export function summarizeChat(id: string, events: readonly ChatEvent[]): ChatSum
   for (const event of events) {
     created ??= event.at;
     switch (event.type) {
-      // Closing is no activity: a reopened chat goes back where it was.
+      // Closing is no activity: a reopened thread goes back where it was.
       case "created":
       case "agentSession":
       case "moved":
@@ -384,15 +385,15 @@ export function summarizeChat(id: string, events: readonly ChatEvent[]): ChatSum
     }
   }
   if (asked === undefined || created === undefined) return undefined;
-  const allowed = chatAllowances(events).map((folder) => ({ folder }));
-  const closed = chatClosedAt(events);
+  const allowed = threadAllowances(events).map((folder) => ({ folder }));
+  const closed = threadClosedAt(events);
   const agent = chatAgent(events);
   return {
     id,
     ...(agent && { agent }),
     ...(agent && agentModel && { agentModel }),
     ...(!agent && model && { model }),
-    scope: chatScope(events),
+    scope: threadScope(events),
     title: given ?? modelTitle ?? firstLine(asked),
     created,
     updated,
@@ -401,13 +402,13 @@ export function summarizeChat(id: string, events: readonly ChatEvent[]): ChatSum
   };
 }
 
-type CardEntry = Extract<ChatEntry, { kind: "card" }>;
+type CardEntry = Extract<ThreadEntry, { kind: "card" }>;
 
-/** The chat as a reopened one shows it. A card keeps its first place, in the
+/** The thread as a reopened one shows it. A card keeps its first place, in the
  * words it last had, with the images made from it, each with the places it
  * was saved to. */
-export function chatEntries(events: readonly ChatEvent[]): ChatEntry[] {
-  const entries: ChatEntry[] = [];
+export function threadEntries(events: readonly ThreadEvent[]): ThreadEntry[] {
+  const entries: ThreadEntry[] = [];
   const cards = new Map<string, number>();
   const made = new Map<string, ChatImage[]>();
   const named = new Map<string, ChatImage>();
@@ -463,25 +464,25 @@ export function chatEntries(events: readonly ChatEvent[]): ChatEntry[] {
   return entries;
 }
 
-// The files the user added to the chat, by name, in the order added.
-const addedFiles = (events: readonly ChatEvent[]): string[] =>
+// The files the user added to the thread, by name, in the order added.
+const addedFiles = (events: readonly ThreadEvent[]): string[] =>
   events.flatMap((event) =>
     event.type === "asked" ? (event.attached ?? []).flatMap((each) => ("file" in each ? [each.file] : [])) : [],
   );
 
-/** The names of the images the chat keeps, made in it or added to it, in
+/** The names of the images the thread keeps, made in it or added to it, in
  * the order they came. */
-export function chatImageNames(events: readonly ChatEvent[]): string[] {
+export function chatImageNames(events: readonly ThreadEvent[]): string[] {
   return events.flatMap((event) => {
     if (event.type === "image") return [event.name];
     return addedFiles([event]).filter((name) => !isChatTextFile(name));
   });
 }
 
-/** The names of the text files added to the chat, of those keeping the text
+/** The names of the text files added to the thread, of those keeping the text
  * of the space's PDFs added to it, and of the web pages read in it, which the
  * model is handed again on every turn. */
-export function chatTextFileNames(events: readonly ChatEvent[]): string[] {
+export function chatTextFileNames(events: readonly ThreadEvent[]): string[] {
   const pages = events.flatMap((event) => (event.type === "answered" ? (event.readPages ?? []) : []));
   const pdfs = events.flatMap((event) =>
     event.type === "asked"
@@ -491,9 +492,9 @@ export function chatTextFileNames(events: readonly ChatEvent[]): string[] {
   return [...addedFiles(events).filter(isChatTextFile), ...pdfs, ...pages.map((page) => page.file)];
 }
 
-/** The pictures added to the chat from the space or a library, by rooted
+/** The pictures added to the thread from the space or a library, by rooted
  * path, each once, in the order they came. */
-export function chatAddedPictures(events: readonly ChatEvent[]): string[] {
+export function chatAddedPictures(events: readonly ThreadEvent[]): string[] {
   const paths = events.flatMap((event) =>
     event.type === "asked"
       ? (event.attached ?? []).flatMap((each) =>
@@ -506,14 +507,14 @@ export function chatAddedPictures(events: readonly ChatEvent[]): string[] {
 
 // The references an image was made from, as the note on it names them: by
 // the pin its prompt names, each with its path and link, or its name in the
-// chat.
+// thread.
 function madeFrom(
   references: readonly ChatImageReference[] | undefined,
   linkTo: (rootedPath: string) => string | undefined,
 ): string {
   if (!references?.length) return "";
   const named = references.map((reference) => {
-    if ("image" in reference) return `@image_${reference.pin}, "${reference.image}" from this chat`;
+    if ("image" in reference) return `@image_${reference.pin}, "${reference.image}" from this thread`;
     const link = linkTo(reference.path);
     return `@image_${reference.pin}, \`${reference.path}\`${link ? ` (${link})` : ""}`;
   });
@@ -544,12 +545,12 @@ function attachedLater(
       return `(The user attached ${what}${what && " "}\`${each.path}\`${named}.${link ? ` Its link is ${link}.` : ""}${selected})`;
     }
     if (!isChatTextFile(each.file)) {
-      return `(The user added the image "${each.file}" to this chat${named}. It's kept with this chat, not in the space.${selected})`;
+      return `(The user added the image "${each.file}" to this thread${named}. It's kept with this thread, not in the space.${selected})`;
     }
     const text = fileText(each.file);
     return text === undefined
-      ? `(The user added "${each.file}" to this chat, which no longer keeps it.)`
-      : attachedText(`The file "${each.file}" the user added to this chat:`, text);
+      ? `(The user added "${each.file}" to this thread, which no longer keeps it.)`
+      : attachedText(`The file "${each.file}" the user added to this thread:`, text);
   });
 }
 
@@ -563,7 +564,7 @@ function attachedLater(
  * for its path, as every path the assistant is handed does. An added text
  * file is handed again as `fileText` reads it. */
 export function modelHistory(
-  events: readonly ChatEvent[],
+  events: readonly ThreadEvent[],
   linkTo: (rootedPath: string) => string | undefined = () => undefined,
   fileText: (name: string) => string | undefined = () => undefined,
 ): ChatMessage[] {
@@ -600,7 +601,7 @@ export function modelHistory(
       case "image":
         note(
           `(The user generated an image on ${event.model} from the prompt "${event.prompt}"` +
-            `${madeFrom(event.references, linkTo)}. It's kept with this chat as "${event.name}", not in the space.)`,
+            `${madeFrom(event.references, linkTo)}. It's kept with this thread as "${event.name}", not in the space.)`,
         );
         break;
       case "saved": {
@@ -613,15 +614,15 @@ export function modelHistory(
   return history;
 }
 
-/** Whether the chat has had a reply worth naming it by, which the model's
+/** Whether the thread has had a reply worth naming it by, which the model's
  * title waits for. */
-export function hasAnswer(events: readonly ChatEvent[]): boolean {
+export function hasAnswer(events: readonly ThreadEvent[]): boolean {
   return events.some((event) => event.type === "answered" && !event.unanswered && event.reply.trim() !== "");
 }
 
 // Predictions need conversational text alone. The full history also includes
 // attached documents, tool results and notes about the user's decisions.
-export function recentChatMessages(events: readonly ChatEvent[]): ChatMessage[] {
+export function recentChatMessages(events: readonly ThreadEvent[]): ChatMessage[] {
   const messages: ChatMessage[] = [];
   let reply: string | undefined;
   for (let i = events.length - 1; i >= 0 && messages.length < 4; i--) {

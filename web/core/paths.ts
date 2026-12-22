@@ -485,18 +485,18 @@ export const TRASH_DRAG_TYPE = "application/x-pragma-trash-entry";
  * only on a tree, whose host was handed the rows as the drag started. */
 export const SELECTION_DRAG_TYPE = "application/x-pragma-selection";
 
-/** What a chat's image carries beside the browser's own copy of the picture:
- * its chat and name, as JSON. The image is in no root a path can name, so
+/** What a thread's image carries beside the browser's own copy of the picture:
+ * its thread and name, as JSON. The image is in no root a path can name, so
  * only a tree takes it, saving a copy there; a note or a field refuses it. */
 export const CHAT_IMAGE_DRAG_TYPE = "application/x-pragma-chat-image";
 
-/** A chat's image, by its chat's id and the name the chat keeps it under. */
+/** A thread's image, by its thread's id and the name the thread keeps it under. */
 export interface ChatImageRef {
-  chat: string;
+  thread: string;
   name: string;
 }
 
-/** Puts a chat's image on a drag, served at `url`: its chat and name for a
+/** Puts a thread's image on a drag, served at `url`: its thread and name for a
  * tree, and for a drop outside the window the browser's copy under the
  * image's own name instead of one taken from its address. */
 export function writeChatImageDrag(transfer: DataTransfer, image: ChatImageRef, url: string): void {
@@ -513,22 +513,22 @@ function writeDownloadDrag(transfer: DataTransfer, name: string, url: string): v
   transfer.setData("DownloadURL", `${type}:${name.replaceAll(":", "-")}:${new URL(url, document.baseURI).href}`);
 }
 
-/** What a target that takes paths says to a chat's image dropped on it. */
+/** What a target that takes paths says to a thread's image dropped on it. */
 export const CHAT_IMAGE_NOT_SAVED = "Save the image to a folder first: drag it onto the file tree.";
 
-/** Whether a drag carries a chat's image, told by its types alone, as
+/** Whether a drag carries a thread's image, told by its types alone, as
  * `dragover` has to. */
 export function carriesChatImage(event: DragEvent): boolean {
   return (event.dataTransfer?.types ?? []).includes(CHAT_IMAGE_DRAG_TYPE);
 }
 
-/** The chat's image a drop carries, or undefined. */
+/** The thread's image a drop carries, or undefined. */
 export function droppedChatImage(event: DragEvent): ChatImageRef | undefined {
   const text = event.dataTransfer?.getData(CHAT_IMAGE_DRAG_TYPE);
   if (!text) return undefined;
   try {
-    const { chat, name } = JSON.parse(text) as Partial<ChatImageRef>;
-    return typeof chat === "string" && typeof name === "string" ? { chat, name } : undefined;
+    const { thread, name } = JSON.parse(text) as Partial<ChatImageRef>;
+    return typeof thread === "string" && typeof name === "string" ? { thread, name } : undefined;
   } catch {
     return undefined;
   }
@@ -558,7 +558,7 @@ export function readDraggedPath(event: DragEvent): RootedPath | undefined {
 }
 
 /** Whether a drag brings files from outside Pragma, told by its types alone,
- * as `dragover` has to. A dragged picture of an entry or of a chat's image
+ * as `dragover` has to. A dragged picture of an entry or of a thread's image
  * carries the browser's copy of its bytes beside it, and the drop is the
  * entry's or the image's: that copy is never a file to import. */
 export function carriesDesktopFiles(event: DragEvent): boolean {
@@ -579,7 +579,7 @@ export function treeTakesDrag(event: DragEvent, confined: boolean): boolean {
 }
 
 /** What a drop on a tree does: copies in what comes from outside the tree,
- * a desktop file or a chat's image, and moves an entry. A chat's image is
+ * a desktop file or a thread's image, and moves an entry. A thread's image is
  * dragged as a copy, so a move would leave the drop refused. */
 export function treeDropEffect(event: DragEvent): "copy" | "move" {
   return carriesDesktopFiles(event) || carriesChatImage(event) ? "copy" : "move";

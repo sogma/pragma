@@ -6,7 +6,7 @@ import type { ChatResponse } from "../../src/protocol/api.ts";
 import { createSpaceApiRoutes } from "../../src/server/routes.ts";
 import type { AcpTurnInput } from "../../src/server/workArea/acpTurn.ts";
 import { createEditorSandbox, type EditorSandbox } from "../../src/server/workArea/editorSandbox.ts";
-import { chat, expectedPragmaTools, file, verifyAcpReview } from "./acpReview.ts";
+import { expectedPragmaTools, file, thread, verifyAcpReview } from "./acpReview.ts";
 import { type codexModel, isGeneration } from "./codexModel.ts";
 
 export type CodexTestTurn = (host: EditorSandbox, input: AcpTurnInput, signal: AbortSignal) => Promise<ChatResponse>;
@@ -32,7 +32,7 @@ export async function verifyCodexReview(
   const turn = (message: string) =>
     run(
       host,
-      { chat, scope: "", message, editor, mode: start ? "suggesting" : "viewing" },
+      { thread, scope: "", message, editor, mode: start ? "suggesting" : "viewing" },
       AbortSignal.timeout(30_000),
     );
   const result = await turn(start ? "Use Pragma tools to replace my selection with Mira." : "VERIFY_AGAIN");

@@ -5,7 +5,7 @@ import { createFormats } from "../../../web/services/formats.ts";
 import { createStagePreview } from "../../../web/services/stagePreview.ts";
 
 // Files a side panel shows over the editor, its groups and their tab strips
-// as one: a root's entries, each with its ⋮, a chat's images, each named by
+// as one: a root's entries, each with its ⋮, a thread's images, each named by
 // its name, or pictures still on this computer; one shown at a time.
 
 afterEach(() => {
@@ -57,7 +57,7 @@ describe("createStagePreview", () => {
   it("closes what it shows when it shows something else", () => {
     const { preview, boxes, shown } = setUp();
     preview.showFiles(["renders/dawn.png"], 0);
-    preview.showChatImages([{ chat: "c1", name: "fox.png" }], 0);
+    preview.showChatImages([{ thread: "c1", name: "fox.png" }], 0);
     expect(shown()).toEqual([false, true]);
     expect(boxes()[0].querySelector(".media-hud-more")).toBeNull();
 
@@ -72,13 +72,13 @@ describe("createStagePreview", () => {
 
     preview.showFiles(["renders/dawn.png", "renders/dusk.png"], 0);
     expect(preview.closeIfShowing({ path: "renders/dusk.png" })).toBe(false);
-    expect(preview.closeIfShowing({ chat: "c1", name: "renders/dawn.png" })).toBe(false);
+    expect(preview.closeIfShowing({ thread: "c1", name: "renders/dawn.png" })).toBe(false);
     expect(preview.closeIfShowing({ path: "renders/dawn.png" })).toBe(true);
     expect(shown()).toEqual([false]);
 
-    preview.showChatImages([{ chat: "c1", name: "fox.png" }], 0);
-    expect(preview.closeIfShowing({ chat: "c2", name: "fox.png" })).toBe(false);
-    expect(preview.closeIfShowing({ chat: "c1", name: "fox.png" })).toBe(true);
+    preview.showChatImages([{ thread: "c1", name: "fox.png" }], 0);
+    expect(preview.closeIfShowing({ thread: "c2", name: "fox.png" })).toBe(false);
+    expect(preview.closeIfShowing({ thread: "c1", name: "fox.png" })).toBe(true);
 
     preview.showPictures([{ name: "a.png", url: "blob:a" }], 0);
     expect(preview.closeIfShowing({ url: "blob:b" })).toBe(false);

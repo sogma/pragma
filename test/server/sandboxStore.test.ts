@@ -14,7 +14,7 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { assert, describe, expect, it } from "vitest";
-import { globalChatSessionsDir, globalSpaceStorageDir } from "../../src/config/loadConfig.ts";
+import { globalSpaceStorageDir, globalThreadsDir } from "../../src/config/loadConfig.ts";
 import type { ByteSource } from "../../src/server/workArea/byteSource.ts";
 import {
   assertAgentRuntime,
@@ -59,27 +59,27 @@ describe("sandbox storage", () => {
     isolateConfig();
     const space = tempDir();
     const id = "spc_1234abcd";
-    const chat = "a".repeat(32);
+    const thread = "a".repeat(32);
     const other = "b".repeat(32);
     const libraries: string[] = [];
     const store = createSandboxStore(id, space, undefined, libraries);
     const home = (thread: string) => store.locked(async () => store.agentHome(thread, "claude"));
     await expect(home("../escape")).rejects.toMatchObject({ code: "invalid" });
-    const location = await home(chat);
+    const location = await home(thread);
     writeFileSync(path.join(location, "session"), "private");
-    expect(await home(chat)).toBe(location);
-    const codex = await store.locked(async () => store.agentHome(chat, "codex"));
+    expect(await home(thread)).toBe(location);
+    const codex = await store.locked(async () => store.agentHome(thread, "codex"));
     expect(codex).not.toBe(location);
     expect(readdirSync(codex)).toEqual([]);
     expect(readdirSync(await home(other))).toEqual([]);
     expect(readdirSync(space)).toEqual([]);
     for (const library of [path.dirname(location), path.join(location, "missing")]) {
       libraries[0] = library;
-      await expect(home(chat)).rejects.toMatchObject({ code: "storage" });
+      await expect(home(thread)).rejects.toMatchObject({ code: "storage" });
     }
     libraries.length = 0;
     const redirected = "c".repeat(32);
-    symlinkSync(space, path.join(globalChatSessionsDir(id), redirected), "junction");
+    symlinkSync(space, path.join(globalThreadsDir(id), redirected), "junction");
     await expect(home(redirected)).rejects.toMatchObject({ code: "storage" });
     expect(readdirSync(space)).toEqual([]);
   });

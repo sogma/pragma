@@ -128,7 +128,7 @@ export function isWithin(folder: string, path: string): boolean {
 }
 
 /** The same for addresses, which name their root: the space's top, "",
- * holds no library's entry, so letting a chat change the whole space never
+ * holds no library's entry, so letting a thread change the whole space never
  * lets it into a library. */
 export function isWithinAddress(folder: string, address: string): boolean {
   return folder === "" ? !isLibraryPath(address) : isWithin(folder, address);

@@ -13,7 +13,7 @@ import { runAcpTurn } from "../src/server/workArea/acpTurn.ts";
 import { agentSnapshots } from "../src/server/workArea/agentImages.ts";
 import { createEditorSandbox } from "../src/server/workArea/editorSandbox.ts";
 import { checkTrialConsent, exitHost, hostExit, isolatedAcpTest } from "./support/acpIsolation.ts";
-import { chat, expectedPragmaTools, file, verifyAcpReview } from "./support/acpReview.ts";
+import { expectedPragmaTools, file, thread, verifyAcpReview } from "./support/acpReview.ts";
 import { mockAnthropic, mockClaudeSubscription } from "./support/claudeModel.ts";
 import { verifyHostExit, verifyInterruptedReview } from "./support/interruptedReview.ts";
 import { verifyMultiFileReview } from "./support/multiFileReview.ts";
@@ -85,7 +85,7 @@ async function generation(root: string, profile: string, account: Awaited<Return
     host,
     { ...launch, account: { id: "1".repeat(64), matches: async () => true }, model: "default" },
     {
-      chat,
+      thread,
       scope: "",
       message: "Compare @image_1 to my selection.",
       images,
@@ -102,7 +102,7 @@ async function generation(root: string, profile: string, account: Awaited<Return
   const sent = JSON.stringify(request.messages);
   assert(sent.includes(data) && sent.includes("@image_1") && sent.includes(file));
   assert(!sent.includes("private.png") && !sent.includes(marker));
-  console.log("Claude chat received the image with editor context and retained read-only tools.");
+  console.log("Claude thread received the image with editor context and retained read-only tools.");
 }
 
 async function trial(root: string, prefix: string, profile: string, accessToken: string) {
@@ -192,7 +192,7 @@ async function exercise(root: string, start: boolean, prefix: string, _sockets: 
         account.run(
           root,
           host,
-          { chat: "b".repeat(32), scope: "", message: "Stop before sending." },
+          { thread: "b".repeat(32), scope: "", message: "Stop before sending." },
           new AbortController().signal,
         ),
         /Sign in/,
@@ -237,7 +237,7 @@ async function exercise(root: string, start: boolean, prefix: string, _sockets: 
         headers,
         body: JSON.stringify({
           agent: "claude-code",
-          chat,
+          thread,
           scope: "",
           message,
           editor: { focused: file, selection: start ? "1:1-1:5" : "1:1-1:13" },
@@ -251,7 +251,7 @@ async function exercise(root: string, start: boolean, prefix: string, _sockets: 
     const { reply } = await response.json();
     assert.equal(reply, start ? "Ready for review." : "Confirmed.");
     const turnId = snapshots[0][0].turn;
-    const progress = { chat, turn: turnId, phase: "working", listed: 0, read: 0, staged: 0 };
+    const progress = { thread, turn: turnId, phase: "working", listed: 0, read: 0, staged: 0 };
     const steps = [[progress], [{ ...progress, read: 1 }]];
     if (start) steps.push([{ ...progress, read: 1, staged: 1 }]);
     assert.deepEqual(snapshots, steps);
@@ -265,7 +265,7 @@ async function exercise(root: string, start: boolean, prefix: string, _sockets: 
     assert.equal(model.results.length, start ? 2 : 1);
     assert.match(JSON.stringify(model.results[0].content), start ? /Mara/ : /Mira by hand/);
 
-    await verifyMultiFileReview(root, start, app, chat, async (paths, viewing, submit) => {
+    await verifyMultiFileReview(root, start, app, thread, async (paths, viewing, submit) => {
       const first = model.results.length;
       const before = model.requests.length;
       model.prepare(paths);

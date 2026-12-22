@@ -3,7 +3,7 @@
 import { workerData } from "node:worker_threads";
 import { convertWithDefuddle } from "./defuddlePageConverter.ts";
 import type { PageConverterJob, PageConverterReply } from "./pageConverter.ts";
-import { answerThreadJob } from "./threadJob.ts";
+import { answerWorkerJob } from "./workerJob.ts";
 
 const { html, url, rough } = workerData as PageConverterJob;
 let reply: PageConverterReply;
@@ -12,4 +12,4 @@ try {
 } catch (error) {
   reply = { error: error instanceof Error ? error.message : String(error) };
 }
-answerThreadJob(reply);
+answerWorkerJob(reply);

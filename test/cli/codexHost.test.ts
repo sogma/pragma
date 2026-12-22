@@ -6,15 +6,15 @@ import * as tunnel from "../../src/cli/acpTunnel.ts";
 import { createCodexHost } from "../../src/cli/codexHost.ts";
 import * as identity from "../../src/cli/codexIdentity.ts";
 import * as login from "../../src/cli/codexProfile.ts";
-import { globalChatSessionsDir, loadGlobalConfig, saveGlobalConfig } from "../../src/config/loadConfig.ts";
-import { chatStore } from "../../src/server/chatStore.ts";
+import { globalThreadsDir, loadGlobalConfig, saveGlobalConfig } from "../../src/config/loadConfig.ts";
 import { createSpaceApiRoutes } from "../../src/server/routes.ts";
+import { threadStore } from "../../src/server/threadStore.ts";
 import * as acp from "../../src/server/workArea/acpAdapter.ts";
 import { createEditorSandbox } from "../../src/server/workArea/editorSandbox.ts";
 import { verifyInterruptedReview } from "../support/interruptedReview.ts";
 import { isolateConfig, tempDir, tempSpace } from "../support/isolation.ts";
 
-const input = { chat: "a".repeat(32), scope: "", message: "First", mode: "viewing" } as const;
+const input = { thread: "a".repeat(32), scope: "", message: "First", mode: "viewing" } as const;
 const active = new AbortController().signal;
 
 function fixture() {
@@ -75,7 +75,7 @@ describe.skipIf(process.platform !== "linux")("Codex dev host", () => {
       expect(await host.run(root, sandbox, { ...input, message }, active)).toEqual({ reply: message });
       const [sessions, sockets] = launch.mock.calls.at(-1) ?? [];
       assert(sockets);
-      expect(sessions).toBe(join(globalChatSessionsDir(sandbox.spaceId), input.chat, ".codex-home"));
+      expect(sessions).toBe(join(globalThreadsDir(sandbox.spaceId), input.thread, ".codex-home"));
       expect(open).toHaveBeenLastCalledWith("codex", join(sockets, "messages.sock"), active, transport.dial);
       expect(existsSync(sockets)).toBe(false);
     }
@@ -125,7 +125,7 @@ describe.skipIf(process.platform !== "linux")("Codex dev host", () => {
     const host = await start();
     identify.mockResolvedValue("2".repeat(64));
     await expect(host.run(root, sandbox, input, active)).rejects.toMatchObject({ code: "conflict" });
-    expect(await chatStore().read(sandbox.spaceId, input.chat)).toBeUndefined();
+    expect(await threadStore().read(sandbox.spaceId, input.thread)).toBeUndefined();
     expect(launch).not.toHaveBeenCalled();
     expect(open).not.toHaveBeenCalled();
     expect(bundles.some((path) => existsSync(path))).toBe(false);
@@ -146,7 +146,7 @@ describe.skipIf(process.platform !== "linux")("Codex dev host", () => {
       expect(rejected.status).toBe(409);
       expect(await rejected.json()).toMatchObject({ threadBusy: true });
       expect(launch).not.toHaveBeenCalled();
-      expect(await chatStore().read(sandbox.spaceId, input.chat)).toBeUndefined();
+      expect(await threadStore().read(sandbox.spaceId, input.thread)).toBeUndefined();
     });
     expect((await send()).status).toBe(200);
     expect(launch).toHaveBeenCalledOnce();

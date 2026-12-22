@@ -66,15 +66,15 @@ The [getting-started guide](templates/space/projects/getting-started/README.md),
 
 **Chat with Claude Code or Codex.** Open Settings → AI Models → **Add provider** and select the app. If it’s missing, follow the installation guide on the computer running Pragma, then choose **Check again**. Review the permissions, choose **Connect** and sign in if prompted. Open the app under **AI Providers** to refresh its models or choose which ones appear in chat.
 
-Choose **Settings → AI Models → Default text model** to set one preference across spaces for new chats and Flows. Under Claude Code or Codex, choose **Default** to follow the app’s own choice or select a specific model. The name in parentheses shows the app’s current default. Each space needs its own connection. A project’s chat choice or a model selected in a Flow takes precedence. Existing chats stay with their original provider type.
+Choose **Settings → AI Models → Default text model** to set one preference across spaces for new threads and Flows. Under Claude Code or Codex, choose **Default** to follow the app’s own choice or select a specific model. The name in parentheses shows the app’s current default. Each space needs its own connection. A project’s chat choice or a model selected in a Flow takes precedence. Existing threads stay with their original provider type.
 
-In the local editor, **Generate Text** can use Claude Code and Codex with a separate permission for each. Each call starts a fresh session without tools or chat history. Choose a built-in model for library chats, Generate Options, Generate Objects, wired context, explicit effort or unattended runs. Pragma asks you to choose a compatible model if the default cannot handle the request.
+In the local editor, **Generate Text** can use Claude Code and Codex with a separate permission for each. Each call starts a fresh session without tools or chat history. Choose a built-in model for library threads, Generate Options, Generate Objects, wired context, explicit effort or unattended runs. Pragma asks you to choose a compatible model if the default cannot handle the request.
 
 When you send a message, Pragma shares the paths of readable documents and folders in the focused and adjacent panes, including a selected file. It can also share a short excerpt around selected text or details of a selected Flow node. The app can read the full document through Pragma’s tools.
 
-To ask about a picture, paste or drag it into a Claude Code or Codex conversation and type your question. Pragma keeps a copy with the thread and sends the image to the selected model. Use `@image_1`, `@image_2` and so on to refer to pictures in order. The model must accept images. You can attach up to 20 images per message, 20 MB each and 32 MB total.
+To ask about a picture, paste or drag it into a Claude Code or Codex thread and type your question. Pragma keeps a copy with it and sends the image to the selected model. Use `@image_1`, `@image_2` and so on to refer to pictures in order. The model must accept images. You can attach up to 20 images per message, 20 MB each and 32 MB total.
 
-An empty chat follows the focused tab’s project. If the active tab falls outside an existing thread’s folders, choose **New thread** above the composer to bring your draft and selected agent into that project.
+An empty thread follows the focused tab’s project. If the active tab falls outside an existing thread’s folders, choose **New thread** above the composer to bring your draft and selected agent into that project.
 
 Only connect apps you trust. They can run commands and change files directly, bypassing review. The first connection permanently enables the space's review sandbox for edits made through Pragma's tools. Earlier threads stay on disk and leave the thread list.
 

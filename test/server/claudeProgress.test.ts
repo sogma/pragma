@@ -2,16 +2,16 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, assert, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { SpaceChangesResponse } from "../../src/protocol/api.ts";
-import { chatStore } from "../../src/server/chatStore.ts";
-import { registeredSpaceId } from "../../src/server/chats.ts";
 import type { ClaudeCodeHost } from "../../src/server/routes/shared.ts";
 import { createSpaceApiRoutes, type SpaceApp } from "../../src/server/routes.ts";
+import { threadStore } from "../../src/server/threadStore.ts";
+import { registeredSpaceId } from "../../src/server/threads.ts";
 import { runAcpTurn } from "../../src/server/workArea/acpTurn.ts";
 import { chatTurns, startChatActivity, stopAcpActivity } from "../../src/server/workArea/chatProgress.ts";
 import { isolateConfig, tempDir, tempSpace } from "../support/isolation.ts";
 
-const chat = "a".repeat(32);
-const initial = { chat, turn: expect.any(String), phase: "starting", listed: 0, read: 0, staged: 0 };
+const thread = "a".repeat(32);
+const initial = { thread, turn: expect.any(String), phase: "starting", listed: 0, read: 0, staged: 0 };
 const local = { ownMachine: true, editorSandbox: true, changes: { version: () => "stable" } };
 
 async function changes(app: SpaceApp): Promise<SpaceChangesResponse> {
@@ -21,7 +21,7 @@ async function changes(app: SpaceApp): Promise<SpaceChangesResponse> {
 }
 
 async function stop(app: SpaceApp, body: unknown, query = "", headers: Record<string, string> = {}) {
-  const response = await app.request(`/api/chats/stop${query}`, {
+  const response = await app.request(`/api/threads/stop${query}`, {
     method: "POST",
     headers: { "content-type": "application/json", ...headers },
     body: JSON.stringify(body),
@@ -67,21 +67,21 @@ function fixture(mode: string) {
     app.request("/api/chat", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ agent: "claude-code", chat, scope: "", message: "Private prompt", mode: "suggesting" }),
+      body: JSON.stringify({ agent: "claude-code", thread, scope: "", message: "Private prompt", mode: "suggesting" }),
       signal: controller.signal,
     });
   const turns = async () => (await changes(app)).turns;
-  const append = chatStore().append.bind(chatStore());
-  const writes = vi.spyOn(chatStore(), "append");
+  const append = threadStore().append.bind(threadStore());
+  const writes = vi.spyOn(threadStore(), "append");
   function pauseCommit() {
     const terminal = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
-    writes.mockImplementation(async (spaceId, chat, events) => {
+    writes.mockImplementation(async (spaceId, thread, events) => {
       if (events.some((e) => e.type === "answered" || e.type === "failed")) {
         terminal.resolve();
         await release.promise;
       }
-      return append(spaceId, chat, events);
+      return append(spaceId, thread, events);
     });
     onTestFinished(() => release.resolve());
     return { terminal, release };
@@ -102,7 +102,7 @@ describe("local Claude activity in space changes", () => {
     const { root, cwd, turns, available, claudeCode, post, launch, pauseCommit } = fixture("progress");
     const { terminal, release } = pauseCommit();
     const spaceId = registeredSpaceId(root);
-    await chatStore().append(spaceId, chat, [
+    await threadStore().append(spaceId, thread, [
       { type: "created", scope: "", at: 1, agent: "claude-code", sandboxId: "default" },
       { type: "asked", text: "Earlier prompt", at: 2 },
       { type: "agentSession", sessionId: "agent-session", at: 3 },
@@ -130,14 +130,14 @@ describe("local Claude activity in space changes", () => {
     writeFileSync(join(cwd, "reply"), "");
     await terminal.promise;
     const observer = createSpaceApiRoutes(root, undefined, { ...local, claudeCode });
-    expect(await stop(observer, { chat, turn: first.turn })).toBe(409);
+    expect(await stop(observer, { thread, turn: first.turn })).toBe(409);
     expect(await turns()).toEqual([{ ...working, phase: "replying" }]);
     release.resolve();
     expect(await (await pending).json()).toEqual({ reply: "Private prompt" });
     expect(await turns()).toEqual([]);
   });
 
-  it("stays stopping during cancellation until the failure reaches the chat log", async () => {
+  it("stays stopping during cancellation until the failure reaches the thread log", async () => {
     const { turns, controller, post, launch, pauseCommit } = fixture("cancel");
     const { terminal, release } = pauseCommit();
     launch.resolve();
@@ -159,7 +159,7 @@ describe("local Claude activity in space changes", () => {
     const signal = await launching.promise;
     const first = (await turns())?.[0];
     assert(first);
-    const target = { chat, turn: first.turn };
+    const target = { thread, turn: first.turn };
     expect(await stop(observer, target)).toBe(204);
     expect(signal.aborted).toBe(true);
     expect(controller.signal.aborted).toBe(false);
@@ -178,11 +178,11 @@ describe("local Claude activity in space changes", () => {
     assert(second);
     expect(second.turn).not.toBe(first.turn);
     expect(await stop(observer, target)).toBe(409);
-    expect(await stop(observer, { chat: "b".repeat(32), turn: second.turn })).toBe(409);
+    expect(await stop(observer, { thread: "b".repeat(32), turn: second.turn })).toBe(409);
     expect(await turns()).toEqual([second]);
-    expect(await stop(observer, { chat, turn: second.turn })).toBe(204);
+    expect(await stop(observer, { thread, turn: second.turn })).toBe(204);
     await terminal.promise;
-    expect(await stop(observer, { chat, turn: second.turn })).toBe(204);
+    expect(await stop(observer, { thread, turn: second.turn })).toBe(204);
     expect(await turns()).toEqual([{ ...second, phase: "stopping" }]);
     expect(
       readFileSync(join(cwd, "events"), "utf8")
@@ -192,7 +192,7 @@ describe("local Claude activity in space changes", () => {
     release.resolve();
     expect((await retry).status).toBe(409);
     expect(await turns()).toEqual([]);
-    const events = await chatStore().read(registeredSpaceId(root), chat);
+    const events = await threadStore().read(registeredSpaceId(root), thread);
     expect(events?.map((event) => event.type)).toEqual([
       "created",
       "asked",
@@ -210,16 +210,16 @@ describe("local Claude activity in space changes", () => {
     const signal = await launching.promise;
     const active = (await changes(app)).turns?.[0];
     assert(active);
-    const target = { chat, turn: active.turn };
+    const target = { thread, turn: active.turn };
     for (const body of [
       null,
-      { chat },
-      { ...target, chat: "bad" },
-      { chat, turn: "bad" },
+      { thread },
+      { ...target, thread: "bad" },
+      { thread, turn: "bad" },
       { ...target, agent: "codex" },
     ])
       expect(await stop(app, body)).toBe(400);
-    expect(await stop(app, target, "?chat=other")).toBe(400);
+    expect(await stop(app, target, "?thread=other")).toBe(400);
     expect(await stop(app, undefined)).toBe(400);
     expect(await stop(app, target, "", { "content-type": "text/plain" })).toBe(415);
     expect(await stop(app, target, "", { origin: "https://other.example" })).toBe(403);
@@ -264,7 +264,7 @@ describe("local Claude activity in space changes", () => {
   it("keeps snapshots independent across root, space, sandbox and repeated receipts", () => {
     const view = { spaceId: "space", sandboxId: "default" };
     const cancel = vi.fn();
-    const activity = startChatActivity("root", view, chat, new AbortController().signal, "claude-code", cancel);
+    const activity = startChatActivity("root", view, thread, new AbortController().signal, "claude-code", cancel);
     try {
       const receipt = { operationId: "op", version: 1, paths: ["Draft.md"] };
       const captured = chatTurns("root", view, true);
@@ -274,7 +274,7 @@ describe("local Claude activity in space changes", () => {
       expect(chatTurns("other", view, true)).toEqual([]);
       expect(chatTurns("root", { ...view, spaceId: "other" }, true)).toEqual([]);
       expect(chatTurns("root", { ...view, sandboxId: "other" }, true)).toEqual([]);
-      const target = { chat, turn: captured[0].turn };
+      const target = { thread, turn: captured[0].turn };
       expect(stopAcpActivity("other", view, target, () => true)).toBe(false);
       expect(stopAcpActivity("root", { ...view, spaceId: "other" }, target, () => true)).toBe(false);
       expect(stopAcpActivity("root", { ...view, sandboxId: "other" }, target, () => true)).toBe(false);

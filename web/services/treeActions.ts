@@ -187,9 +187,10 @@ export interface TreeActions {
   revealCreated(created: CreateEntryResponse): Promise<void>;
   confirmDelete(nodes: readonly SpaceTreeNode[]): Promise<void>;
   /** Moves `path` to the Trash for an action whose own click was the
-   * confirmation: chat's Undo of something the assistant created. It asks first
-   * only when the move would also unpublish or break links, since the click
-   * named the Trash, not those, and resolves undefined when the user says no. */
+   * confirmation: the chat's Undo of something the assistant created. It asks
+   * first only when the move would also unpublish or break links, since the
+   * click named the Trash, not those, and resolves undefined when the user
+   * says no. */
   trash(path: string): Promise<{ unpublishNote?: string } | undefined>;
   /** The empty area below the rows, which takes a drop into `folder`. */
   acceptDrag(event: DragEvent): void;
@@ -378,7 +379,7 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
   // `shown` says whether the user can see where the new file landed: the
   // tree drew a row for it, or another surface drew the name field. Only the
   // user's own create opens in Edit mode: one the assistant made leaves the
-  // keyboard in the chat.
+  // keyboard in the thread.
   async function revealCreated(
     created: CreateEntryResponse,
     edit: boolean,
@@ -659,7 +660,7 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
     if (problems) window.alert(problems);
   }
 
-  // A chat's image dropped on a folder: a copy saved there, its own name
+  // A thread's image dropped on a folder: a copy saved there, its own name
   // stepped around a taken one, as a desktop file's is.
   async function saveDroppedImage(host: TreeHost, image: ChatImageRef, folder: string): Promise<void> {
     host.expand(folder);
@@ -736,7 +737,7 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
     void moveEntries(host, dragged, destinationParentPath);
   }
 
-  // By the rule the rows follow: the tree's own drags, files and a chat's
+  // By the rule the rows follow: the tree's own drags, files and a thread's
   // images.
   function acceptDrag(event: DragEvent): void {
     if (!treeTakesDrag(event, false)) return;
@@ -1089,7 +1090,7 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
   }
 
   // What removing `nodes` asks before they go, the same from the delete
-  // dialog and from chat's Undo. With `files` uncounted, it says what goes
+  // dialog and from the chat's Undo. With `files` uncounted, it says what goes
   // without a number.
   function removalPrompt(
     host: TreeHost,

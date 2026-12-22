@@ -1,7 +1,7 @@
 // The right sidebar's chat panel: the assistant conversation, plus the card
 // that gates the files a turn proposes to create or edit, or in Editing mode
 // reports each change made with its Undo.
-// The host keeps each chat; the panel shows one per scope, and draws a kept
+// The host keeps each thread; the panel shows one per scope, and draws a kept
 // one again from what the host kept, each card in its last words.
 //
 // It deliberately does not own the space: the turn's document and what
@@ -10,19 +10,19 @@
 import { agentModelOf, hasAgentModel } from "../../src/protocol/agentSetup.ts";
 import type {
   AgentChatImage,
-  ChatAllowance,
   ChatAttachment,
   ChatCardRow,
-  ChatEntry,
-  ChatLogResponse,
-  ChatRecordRequestBody,
   ChatResponse,
   ChatSentence,
-  ChatSummary,
   ChatTurnProgress,
   CreateEntryResponse,
   LibraryRow,
   ProposedImage,
+  ThreadAllowance,
+  ThreadEntry,
+  ThreadLogResponse,
+  ThreadRecordRequestBody,
+  ThreadSummary,
   TurnChange,
 } from "../../src/protocol/api.ts";
 import { unansweredReason } from "../../src/protocol/chatUnanswered.ts";
@@ -32,21 +32,21 @@ import {
   ApiError,
   type ChatMessage,
   type FileResponse,
-  fetchChat,
-  fetchChats,
   fetchSkills,
+  fetchThread,
+  fetchThreads,
   postAgentChat,
   postChat,
-  postChatAllow,
-  postChatRecord,
   postChatStop,
-  postCloseChat,
-  postDeleteChat,
-  postRenameChat,
-  waitChatNamed,
+  postCloseThread,
+  postDeleteThread,
+  postRenameThread,
+  postThreadAllow,
+  postThreadRecord,
+  waitThreadNamed,
 } from "../core/apiClient.ts";
 import { agentName, CHAT_AGENTS } from "../core/chatAgents.ts";
-import { agentEditorHint, type ChatScreen, chatScopeFor, outsideChatFolders } from "../core/chatContext.ts";
+import { agentEditorHint, type ChatScreen, outsideThreadFolders, threadScopeFor } from "../core/chatContext.ts";
 import { ensureLibraryPermissions, libraryRowOf, onLibraryRows } from "../core/libraries.ts";
 import { type ChatImageRef, folderTitle, linkedEntry, pathTitle } from "../core/paths.ts";
 import { listedAsNoScope, pathNames, readingResolvers, readingResolversIn } from "../core/spaceTree.ts";
@@ -77,9 +77,6 @@ import {
   wireComposerAttachments,
 } from "../services/chatAttachments.ts";
 import { chatImageName, createChatImageCards } from "../services/chatImageCards.ts";
-import { CHAT_ROW_MENU, type ChatList, cameFrom, chatList, contextNames, scopeIconAt } from "../services/chatList.ts";
-import { createChatReviewPanel } from "../services/chatReviewPanel.ts";
-import type { ChatReviews } from "../services/chatReviews.ts";
 import { wireChatSuggestion } from "../services/chatSuggestion.ts";
 import { turnCounts } from "../services/chatTurns.ts";
 import { askedToReadRows, readPagesRow } from "../services/chatWebPages.ts";
@@ -92,6 +89,16 @@ import { rightSidebarHidden, type Setting } from "../services/settings.ts";
 import type { SpaceChanges } from "../services/spaceChanges.ts";
 import type { StagePreview } from "../services/stagePreview.ts";
 import type { Tabs } from "../services/tabs.ts";
+import {
+  cameFrom,
+  contextNames,
+  scopeIconAt,
+  THREAD_ROW_MENU,
+  type ThreadList,
+  threadList,
+} from "../services/threadList.ts";
+import { createThreadReviewPanel } from "../services/threadReviewPanel.ts";
+import type { ThreadReviews } from "../services/threadReviews.ts";
 import type { ChatPick } from "./modelSelect.ts";
 
 /** The menu above the text menu's items on a link in a reply: its ways to
@@ -112,11 +119,11 @@ function galleryLookRow({ folder, images }: { folder: string; images: number }):
   return labeledPaths(count, [createPathLabel(folder, pathNames, { compact: true, type: "directory" })]);
 }
 
-// How many of the scope's chats an empty chat lists before Show all.
-const RECENT_CHATS = 5;
+// How many of the scope's threads an empty thread lists before Show all.
+const RECENT_THREADS = 5;
 
 // How many threads, of every context, the header's Threads menu lists.
-const RECENT_THREADS = 10;
+const MENU_THREADS = 10;
 
 // The transcript's glide to a message that lands: the Find card's curve
 // (--card-slide, find-card.css) over a longer run.
@@ -134,12 +141,12 @@ export interface ChatDeps {
   turns?: SpaceChanges["turns"];
   promptSuggestions: Setting<boolean>;
   /** What the user sees: what the next turn is about, and which scope's
-   * chat shows. */
+   * thread shows. */
   screen(): ChatScreen;
   /** Settles unsaved edits so the server reads the document as it looks on
    * screen, not as it was last written. */
   flushPendingSave(): Promise<SaveQueueState | undefined>;
-  reviews?: ChatReviews;
+  reviews?: ThreadReviews;
   /** Where an edit to a document on screen is drawn, to be decided there. */
   proposals: ProposalSurface;
   /** Refreshes the tree and opens the new entry there, exactly as the tree's
@@ -160,49 +167,49 @@ export interface ChatDeps {
   /** Moves an entry the assistant created to the Trash, for its Undo: what a
    * failed unpublish left queued, or undefined when the user kept it. */
   trashEntry(path: string): Promise<{ unpublishNote?: string } | undefined>;
-  /** Shows a chat's image over the open tab, at a size the chat has no
+  /** Shows a thread's image over the open tab, at a size the panel has no
    * room for. */
   stagePreview: Pick<StagePreview, "showFiles" | "showChatImages" | "showPictures" | "closeIfShowing">;
   /** Asks whether to trust the open space, from the `/` list's Trust space
    * row. */
   spaceTrust: { askForOpenSpace(): Promise<void> };
-  /** Runs a library's Properties, from a chat its assistant may not see,
+  /** Runs a library's Properties, from a thread its assistant may not see,
    * shows the Threads view from the Threads list, and brings the right sidebar
-   * up for a chat shown from outside it. */
+   * up for a thread shown from outside it. */
   commands: Pick<CommandRegistry, "run">;
   commandContext(): CommandContext;
-  /** Kept current with the chats this panel knows of, for the Threads view:
+  /** Kept current with the threads this panel knows of, for the Threads view:
    * the app's own, unless a test hands in another. */
-  list?: ChatList;
+  list?: ThreadList;
 }
 
-/** The chat, kept on the scope the screen calls for. */
+/** The chat panel, kept on the scope the screen calls for. */
 export interface Chat {
-  /** Shows the chat of the scope the screen now calls for. */
+  /** Shows the thread of the scope the screen now calls for. */
   follow(): void;
-  /** Shows a chat of the space's, which stays whatever the tabs show,
+  /** Shows a thread of the space's, which stays whatever the tabs show,
    * bringing the right sidebar up. */
-  open(chat: Pick<ChatSummary, "id" | "scope">): Promise<void>;
-  /** Shows a new chat ready to type in, in `scope`, held as an opened one is;
+  open(summary: Pick<ThreadSummary, "id" | "scope">): Promise<void>;
+  /** Shows a new thread ready to type in, in `scope`, held as an opened one is;
    * with none, where New thread starts one. Brings the right sidebar up. */
   start(scope?: string): void;
-  /** Reads the space's chats again, for one kept by another window or the
+  /** Reads the space's threads again, for one kept by another window or the
    * phone. Settles once the list has them, or the read failed. */
   refresh(): Promise<void>;
-  /** Closes a kept chat, or reopens it with `closed` false. */
-  close(chat: Pick<ChatSummary, "id" | "scope">, closed: boolean): Promise<void>;
+  /** Closes a kept thread, or reopens it with `closed` false. */
+  close(summary: Pick<ThreadSummary, "id" | "scope">, closed: boolean): Promise<void>;
 }
 
-// One chat of a scope. A turn keeps the chat it was sent from: its reply,
+// One thread of a scope. A turn keeps the thread it was sent from: its reply,
 // its cards and the notes on what the user decided, in a card or in the
-// editor, land there, whichever chat shows by then.
+// editor, land there, whichever thread shows by then.
 interface Thread {
-  // Where the host places the chat, which a turn or a gone folder can change.
+  // Where the host places the thread, which a turn or a gone folder can change.
   scope: string;
   // A thread can be listed under a parent without gaining access to it.
   readScope?: string;
-  readonly chat: string;
-  agent?: ChatSummary["agent"];
+  readonly id: string;
+  agent?: ThreadSummary["agent"];
   agentModel?: string;
   model?: string;
   // A draft keeps the destination the user saw while typing, even if
@@ -211,27 +218,27 @@ interface Thread {
   picked?: boolean;
   // The agent of the thread it was started from, taken if the project turns
   // out to have no default once its settings load.
-  carried?: { agent: ChatSummary["agent"]; agentModel?: string };
+  carried?: { agent: ThreadSummary["agent"]; agentModel?: string };
   bound: boolean;
   savedEntries: number;
   catchingUp?: { retry?: HTMLElement };
-  // Kept whole while another chat shows, so its cards' buttons still work.
+  // Kept whole while another thread shows, so its cards' buttons still work.
   readonly transcript: HTMLDivElement;
   scrollTop: number;
   // Its writes to the host, one after another, so a card's words are kept
-  // before the next turn reads the chat.
+  // before the next turn reads the thread.
   kept: Promise<void>;
-  // A scope's first chat this session, which gives way to the scope's latest
-  // kept chat unless something lands in it first.
+  // A scope's first thread this session, which gives way to the scope's latest
+  // kept thread unless something lands in it first.
   reopens: boolean | "loading";
   // Whether the user sent from it or picked it, so it stays whatever the
   // tabs show.
   held: boolean;
-  // Its turns' change cards, whose open tabs learn when the chat is deleted.
+  // Its turns' change cards, whose open tabs learn when the thread is deleted.
   readonly changeSets: ChangeSet[];
   // The folders the user let it change besides its own, as the host last
   // said.
-  allowed: ChatAllowance[];
+  allowed: ThreadAllowance[];
 }
 
 function newThread(scope: string, reopens = false): Thread {
@@ -239,7 +246,7 @@ function newThread(scope: string, reopens = false): Thread {
   transcript.className = "chat-thread";
   return {
     scope,
-    chat: randomId(),
+    id: randomId(),
     bound: false,
     savedEntries: 0,
     transcript,
@@ -263,12 +270,12 @@ export function wireChat(deps: ChatDeps): Chat {
   attachedChips.hidden = true;
   attachedNote.hidden = true;
   input.before(attachedChips, attachedNote);
-  // Every image the chat shows, made or attached, each once in the order it
+  // Every image the thread shows, made or attached, each once in the order it
   // first shows, for the arrows to step through. Each picture is seen in the
-  // chat's scope, whatever tab is focused. The one going with the turn, when
+  // thread's scope, whatever tab is focused. The one going with the turn, when
   // opened from its chip, takes its regions there.
   //
-  // The preview leaves the chat in view, so a click on what it already shows
+  // The preview leaves the thread in view, so a click on what it already shows
   // closes it, as Space does there; a click on anything else shows that.
   const preview = deps.stagePreview;
   const openChatImage = (image: ChatImageRef, regions?: RegionEditing) => {
@@ -277,7 +284,7 @@ export function wireChat(deps: ChatDeps): Chat {
     const names = [...new Set([...shown].map((each) => each.dataset.image ?? ""))];
     if (!names.includes(image.name)) names.splice(0, names.length, image.name);
     preview.showChatImages(
-      names.map((name) => ({ chat: image.chat, name })),
+      names.map((name) => ({ thread: image.thread, name })),
       names.indexOf(image.name),
       showing.scope,
       (index) => (names[index] === image.name ? regions : undefined),
@@ -296,13 +303,13 @@ export function wireChat(deps: ChatDeps): Chat {
     library: openLibraryProperties,
     menu: (at, target) => openChipMenu(deps.contextMenu, at, target),
   };
-  const sandboxChat = () => !!showing.agent || !!deps.reviews?.enabled();
+  const sandboxThread = () => !!showing.agent || !!deps.reviews?.enabled();
   const attachments = wireComposerAttachments(
     form,
     input,
     attachedChips,
     attachedNote,
-    () => showing.chat,
+    () => showing.id,
     openAttached,
     () => form.getBoundingClientRect(),
     () => ({ agent: showing.agent && agentName(showing.agent), sandbox: !!deps.reviews?.enabled() }),
@@ -318,7 +325,7 @@ export function wireChat(deps: ChatDeps): Chat {
     keepEnd(following);
   });
 
-  // A library's chat whose assistant may not see that library: the composer
+  // A library's thread whose assistant may not see that library: the composer
   // gives way to a line saying so, beside the way to change it. The server
   // refuses such a turn anyway.
   const unseen = el("div", "chat-unseen");
@@ -397,7 +404,7 @@ export function wireChat(deps: ChatDeps): Chat {
             confirmLabel: "Start new thread",
           });
           if (!confirmed || !current() || followDefault?.() === false) return;
-          start(value && isLibraryPath(newChatScope()) ? draft.scope : undefined);
+          start(value && isLibraryPath(newThreadScope()) ? draft.scope : undefined);
         }
         showing.reopens = false;
         showing.picked = !followDefault;
@@ -452,41 +459,41 @@ export function wireChat(deps: ChatDeps): Chat {
 
   const header = createFrostHeader(messages, "chat-header");
   const scopeLabel = document.createElement("span");
-  scopeLabel.className = "chat-scope";
+  scopeLabel.className = "thread-scope";
   const scopeIcon = document.createElement("span");
   const scopeName = document.createElement("span");
-  scopeName.className = "chat-scope-name";
+  scopeName.className = "thread-scope-name";
   scopeLabel.append(scopeIcon, scopeName);
-  // The chat's title after its scope's name, once it has one.
-  const chatTitle = el("span", "chat-title");
-  const titleSeparator = el("span", "chat-title-separator");
+  // The thread's title after its scope's name, once it has one.
+  const threadTitle = el("span", "thread-title");
+  const titleSeparator = el("span", "thread-title-separator");
   titleSeparator.textContent = "/";
   titleSeparator.setAttribute("aria-hidden", "true");
-  const titleText = el("span", "chat-title-text");
-  chatTitle.append(titleSeparator, titleText);
-  const chatsButton = document.createElement("button");
-  chatsButton.type = "button";
-  chatsButton.className = "icon-button chat-list";
-  chatsButton.setAttribute("aria-label", "Threads");
-  const chatsIcon = document.createElement("span");
-  chatsIcon.className = "chat-list-icon";
-  chatsIcon.setAttribute("aria-hidden", "true");
-  chatsButton.append(chatsIcon);
-  const newChatButton = document.createElement("button");
-  newChatButton.type = "button";
-  newChatButton.className = "icon-button chat-new";
-  newChatButton.setAttribute("aria-label", "New thread");
-  const newChatIcon = document.createElement("span");
-  newChatIcon.className = "chat-new-icon";
-  newChatIcon.setAttribute("aria-hidden", "true");
-  newChatButton.append(newChatIcon);
-  // A line under the rest, while the chat may change folders besides its own.
-  const allowedLine = el("div", "chat-allowed");
-  header.append(scopeLabel, chatTitle, chatsButton, newChatButton, allowedLine);
+  const titleText = el("span", "thread-title-text");
+  threadTitle.append(titleSeparator, titleText);
+  const threadsButton = document.createElement("button");
+  threadsButton.type = "button";
+  threadsButton.className = "icon-button thread-list";
+  threadsButton.setAttribute("aria-label", "Threads");
+  const threadsIcon = document.createElement("span");
+  threadsIcon.className = "thread-list-icon";
+  threadsIcon.setAttribute("aria-hidden", "true");
+  threadsButton.append(threadsIcon);
+  const newThreadButton = document.createElement("button");
+  newThreadButton.type = "button";
+  newThreadButton.className = "icon-button thread-new";
+  newThreadButton.setAttribute("aria-label", "New thread");
+  const newThreadIcon = document.createElement("span");
+  newThreadIcon.className = "thread-new-icon";
+  newThreadIcon.setAttribute("aria-hidden", "true");
+  newThreadButton.append(newThreadIcon);
+  // A line under the rest, while the thread may change folders besides its own.
+  const allowedLine = el("div", "thread-allowed");
+  header.append(scopeLabel, threadTitle, threadsButton, newThreadButton, allowedLine);
 
-  // An empty chat's list of the scope's latest chats, under the transcript.
+  // An empty thread's list of the scope's latest threads, under the transcript.
   const recent = document.createElement("div");
-  recent.className = "chat-recent";
+  recent.className = "thread-recent";
   // Each recent thread by how long ago it last moved, counting up while shown.
   const recentClock = createSinceClock(() => recent.isConnected && !recent.hidden);
 
@@ -502,17 +509,17 @@ export function wireChat(deps: ChatDeps): Chat {
     },
   });
 
-  // The chat each scope shows, and every chat shown this session by id, so
+  // The thread each scope shows, and every thread shown this session by id, so
   // one opened again is the same one, its turn still landing there.
   const threads = new Map<string, Thread>();
   const opened = new Map<string, Thread>();
   let view = 0;
   let preparingImages: AbortController | undefined;
-  // The space's kept chats, newest first, as last read.
-  let chats: ChatSummary[] | undefined;
-  let listing: Promise<ChatSummary[]> | undefined;
-  const knownChats = deps.list ?? chatList;
-  // Until the screen is first read, the space's own chat.
+  // The space's kept threads, newest first, as last read.
+  let summaries: ThreadSummary[] | undefined;
+  let listing: Promise<ThreadSummary[]> | undefined;
+  const knownThreads = deps.list ?? threadList;
+  // Until the screen is first read, the space's own thread.
   let showing = threadOf("");
   // The transcript's glide to its end while one runs.
   let glide: { clock: Animation; to: number; frame: number } | undefined;
@@ -521,7 +528,7 @@ export function wireChat(deps: ChatDeps): Chat {
   // window. Keep one animation across polls and changes of phase.
   let stopJuggle: (() => void) | undefined;
   messages.replaceChildren(showing.transcript, recent);
-  knownChats.setShowing(showing.chat);
+  knownThreads.setShowing(showing.id);
   if (deps.reviews) {
     // Review rows can arrive after the reply and shrink its viewport.
     // Follow the last message only if the reader was already there.
@@ -533,16 +540,16 @@ export function wireChat(deps: ChatDeps): Chat {
       }).observe(messages);
     }
     form.before(
-      createChatReviewPanel({
+      createThreadReviewPanel({
         reviews: deps.reviews,
         turns: deps.turns,
         agentName: () => agentName(showing.agent),
-        list: knownChats,
+        list: knownThreads,
         dialog: deps.dialog,
         flushPendingSave: deps.flushPendingSave,
         async openThread(id) {
           bringUp();
-          const scope = opened.get(id)?.scope ?? chats?.find((chat) => chat.id === id)?.scope ?? "";
+          const scope = opened.get(id)?.scope ?? summaries?.find((summary) => summary.id === id)?.scope ?? "";
           await openKept({ id, scope });
         },
       }),
@@ -553,7 +560,7 @@ export function wireChat(deps: ChatDeps): Chat {
   progress.setAttribute("role", "status");
   status.append(progress);
   progress.hidden = true;
-  const scopeNotice = el("div", "chat-scope-notice");
+  const scopeNotice = el("div", "thread-scope-notice");
   const scopeText = el("span", "caption", "This thread can’t access the active tab.");
   scopeText.setAttribute("role", "status");
   const newHere = el("button", "btn", "New thread");
@@ -568,7 +575,7 @@ export function wireChat(deps: ChatDeps): Chat {
   deps.turns?.subscribe((turns) => {
     for (const [id, previous] of previousTurns) {
       if (turns.get(id)?.turn !== previous.turn) stops.delete(previous.turn);
-      if (turns.has(id) || waiting?.thread.chat === id) continue;
+      if (turns.has(id) || waiting?.thread.id === id) continue;
       const thread = opened.get(id);
       if (thread?.agent) void catchUp(thread);
     }
@@ -578,9 +585,9 @@ export function wireChat(deps: ChatDeps): Chat {
   deps.turns?.onResume((previous) => {
     // A whole turn can fall between two idle polls. Observed turns and
     // owners already have their own final read.
-    if (previous.has(showing.chat) || threadBusy() || waiting?.thread === showing) return;
+    if (previous.has(showing.id) || threadBusy() || waiting?.thread === showing) return;
     if (showing.agent && showing.bound) void catchUp(showing, "resume");
-    else if (deps.chatAgents?.get().length) void readChats();
+    else if (deps.chatAgents?.get().length) void readThreads();
   });
   renderHeader();
   deps.agentSetup?.subscribe(syncComposer);
@@ -594,20 +601,20 @@ export function wireChat(deps: ChatDeps): Chat {
     input.disabled = false;
     attachments.clear();
     for (const thread of opened.values()) {
-      deps.turns?.observe(thread.chat);
+      deps.turns?.observe(thread.id);
       for (const set of thread.changeSets) set.close();
     }
     threads.clear();
     opened.clear();
-    chats = undefined;
-    knownChats.reset();
+    summaries = undefined;
+    knownThreads.reset();
     show(newThread(showing.scope));
-    void readChats();
+    void readThreads();
   });
   function refreshAgentChoices() {
     if (deps.contextMenu.isOpen(model)) deps.contextMenu.close();
     syncComposer();
-    syncNewChat();
+    syncNewThread();
     syncTyping();
   }
   deps.chatAgents?.subscribe(refreshAgentChoices);
@@ -615,23 +622,23 @@ export function wireChat(deps: ChatDeps): Chat {
   deps.chatPick.onDefaultChange(refreshAgentChoices);
   onLibraryRows(syncComposer);
   void ensureLibraryPermissions();
-  void readChats();
+  void readThreads();
   void reopenLatest(showing);
 
   function threadOf(scope: string): Thread {
     const thread = threads.get(scope) ?? newThread(scope, true);
     threads.set(scope, thread);
-    opened.set(thread.chat, thread);
+    opened.set(thread.id, thread);
     return thread;
   }
 
-  function observeOwner(thread: Thread, log: ChatLogResponse) {
+  function observeOwner(thread: Thread, log: ThreadLogResponse) {
     if (!thread.agent) return;
     const recheck = () => {
-      if (!thread.catchingUp && opened.get(thread.chat) === thread && waiting?.thread !== thread)
+      if (!thread.catchingUp && opened.get(thread.id) === thread && waiting?.thread !== thread)
         void catchUp(thread, "owner");
     };
-    deps.turns?.observe(thread.chat, log.agentBusy ? recheck : undefined);
+    deps.turns?.observe(thread.id, log.agentBusy ? recheck : undefined);
   }
 
   // The other window owns the request. Refresh only the persisted messages,
@@ -642,19 +649,19 @@ export function wireChat(deps: ChatDeps): Chat {
     thread.catchingUp = ticket;
     const end = thread === showing && atEnd() ? messages.scrollTop : undefined;
     const current = () =>
-      thread.catchingUp === ticket && !deps.turns?.get(thread.chat) && opened.get(thread.chat) === thread;
-    let log: ChatLogResponse | undefined;
+      thread.catchingUp === ticket && !deps.turns?.get(thread.id) && opened.get(thread.id) === thread;
+    let log: ThreadLogResponse | undefined;
     try {
-      log = await fetchChat(thread.chat);
+      log = await fetchThread(thread.id);
     } catch (error) {
       // A missed poll must not strand a busy thread behind a Retry button.
       if (!current()) return;
       if (reason === "resume" && error instanceof ApiError && error.status === 404) {
         thread.catchingUp = undefined;
-        void readChats();
+        void readThreads();
         return;
       }
-      if (deps.turns?.busy(thread.chat) && (!(error instanceof ApiError) || error.status >= 500)) {
+      if (deps.turns?.busy(thread.id) && (!(error instanceof ApiError) || error.status >= 500)) {
         thread.catchingUp = undefined;
         return;
       }
@@ -666,7 +673,7 @@ export function wireChat(deps: ChatDeps): Chat {
       thread.catchingUp = undefined;
       return;
     }
-    if (!log || log.chat.id !== thread.chat || log.chat.agent !== thread.agent) {
+    if (!log || log.thread.id !== thread.id || log.thread.agent !== thread.agent) {
       const error = createInlineError({ message: `Couldn’t load the latest reply from ${agentName(thread.agent)}.` });
       const retry = el("button", "btn", "Retry");
       retry.type = "button";
@@ -682,18 +689,18 @@ export function wireChat(deps: ChatDeps): Chat {
     thread.catchingUp = undefined;
     if (reason === "owner" && log.agentBusy && log.entries.length === thread.savedEntries) return;
     observeOwner(thread, log);
-    void readChats();
+    void readThreads();
     // A refusal before the turn was saved exists only in this window.
     // An idle check with no new entries must leave that feedback intact.
     if (reason === "resume" && log.entries.length === thread.savedEntries) return;
-    if (log.entries.length > thread.savedEntries && thread.agentModel !== log.chat.agentModel) {
-      thread.agentModel = log.chat.agentModel;
+    if (log.entries.length > thread.savedEntries && thread.agentModel !== log.thread.agentModel) {
+      thread.agentModel = log.thread.agentModel;
       if (thread === showing) refreshAgentChoices();
     }
     thread.savedEntries = log.entries.length;
     const following = thread === showing && (atEnd() || messages.scrollTop === end);
-    thread.transcript.replaceChildren(...log.entries.flatMap((entry) => entryElements(log.chat, entry)));
-    if (thread !== showing) knownChats.markUnread(thread.chat);
+    thread.transcript.replaceChildren(...log.entries.flatMap((entry) => entryElements(log.thread, entry)));
+    if (thread !== showing) knownThreads.markUnread(thread.id);
     else if (following) glideToEnd();
   }
 
@@ -702,17 +709,17 @@ export function wireChat(deps: ChatDeps): Chat {
       suggestion.dismiss();
       if (deps.contextMenu.isOpen(model)) deps.contextMenu.close();
     }
-    // A glide cut short by the switch leaves its chat where it was going.
+    // A glide cut short by the switch leaves its thread where it was going.
     if (glide) messages.scrollTop = glide.to;
     stopGlide();
     showing.scrollTop = messages.scrollTop;
     // Another scope's list is read again: a folder deleted or moved since
-    // has taken its chats elsewhere.
-    if (thread.scope !== showing.scope) void readChats();
+    // has taken its threads elsewhere.
+    if (thread.scope !== showing.scope) void readThreads();
     showing = thread;
     threads.set(thread.scope, thread);
-    opened.set(thread.chat, thread);
-    knownChats.setShowing(thread.chat);
+    opened.set(thread.id, thread);
+    knownThreads.setShowing(thread.id);
     messages.replaceChildren(thread.transcript, recent);
     messages.scrollTop = thread.scrollTop;
     renderHeader();
@@ -721,42 +728,42 @@ export function wireChat(deps: ChatDeps): Chat {
     if (thread.reopens === true) void reopenLatest(thread);
   }
 
-  function readChats(): Promise<ChatSummary[]> {
-    const request = fetchChats()
+  function readThreads(): Promise<ThreadSummary[]> {
+    const request = fetchThreads()
       .then((list) => {
         if (listing !== request) return [];
-        chats = list;
-        knownChats.setChats(list);
+        summaries = list;
+        knownThreads.setThreads(list);
         // A move or a deleted folder changes what an allowance covers.
-        for (const chat of list) {
-          const thread = opened.get(chat.id);
+        for (const summary of list) {
+          const thread = opened.get(summary.id);
           if (thread) {
-            thread.allowed = chat.allowed ?? [];
-            thread.readScope = chat.formerScope ?? chat.scope;
+            thread.allowed = summary.allowed ?? [];
+            thread.readScope = summary.formerScope ?? summary.scope;
           }
         }
         renderHeader();
         renderRecent();
         return list;
       })
-      .catch(() => chats ?? []);
+      .catch(() => summaries ?? []);
     listing = request;
     return request;
   }
 
-  // A closed chat is listed only in the Threads view's Closed section.
-  const scopeChats = (scope: string) =>
-    (chats ?? []).filter((chat) => chat.scope === scope && chat.closed === undefined);
+  // A closed thread is listed only in the Threads view's Closed section.
+  const scopeThreads = (scope: string) =>
+    (summaries ?? []).filter((summary) => summary.scope === scope && summary.closed === undefined);
 
-  // The scope's latest kept chat takes the place of its first one, once read,
-  // unless the user has started that one or moved on by then. A chat placed
+  // The scope's latest kept thread takes the place of its first one, once read,
+  // unless the user has started that one or moved on by then. A thread placed
   // here from a folder gone since is listed, never reopened.
   async function reopenLatest(thread: Thread): Promise<void> {
     thread.reopens = "loading";
-    const latest = (chats ?? (await (listing ?? readChats()))).find(
-      (chat) => chat.scope === thread.scope && chat.formerScope === undefined && chat.closed === undefined,
+    const latest = (summaries ?? (await (listing ?? readThreads()))).find(
+      (summary) => summary.scope === thread.scope && summary.formerScope === undefined && summary.closed === undefined,
     );
-    const log = thread.reopens && latest && (await fetchChat(latest.id).catch(() => undefined));
+    const log = thread.reopens && latest && (await fetchThread(latest.id).catch(() => undefined));
     if (!thread.reopens) return;
     thread.reopens = false;
     if (!log || thread.transcript.childElementCount > 0 || threads.get(thread.scope) !== thread) return;
@@ -766,20 +773,20 @@ export function wireChat(deps: ChatDeps): Chat {
     else threads.set(reopened.scope, reopened);
   }
 
-  // A kept chat drawn again: each card in its last words, with no buttons.
-  function restored(log: ChatLogResponse): Thread {
-    const { chat, entries } = log;
+  // A kept thread drawn again: each card in its last words, with no buttons.
+  function restored(log: ThreadLogResponse): Thread {
+    const { thread: summary, entries } = log;
     const transcript = document.createElement("div");
     transcript.className = "chat-thread";
-    transcript.append(...entries.flatMap((entry) => entryElements(chat, entry)));
+    transcript.append(...entries.flatMap((entry) => entryElements(summary, entry)));
     // Past the end, which the browser takes as the end.
     const thread: Thread = {
-      scope: chat.scope,
-      readScope: chat.formerScope ?? chat.scope,
-      chat: chat.id,
-      agent: chat.agent,
-      agentModel: chat.agentModel,
-      model: chat.model,
+      scope: summary.scope,
+      readScope: summary.formerScope ?? summary.scope,
+      id: summary.id,
+      agent: summary.agent,
+      agentModel: summary.agentModel,
+      model: summary.model,
       bound: true,
       savedEntries: entries.length,
       transcript,
@@ -788,16 +795,16 @@ export function wireChat(deps: ChatDeps): Chat {
       reopens: false,
       held: false,
       changeSets: [],
-      allowed: chat.allowed ?? [],
+      allowed: summary.allowed ?? [],
     };
     observeOwner(thread, log);
     return thread;
   }
 
-  function entryElements(chat: ChatSummary, entry: ChatEntry): HTMLElement[] {
+  function entryElements(summary: ThreadSummary, entry: ThreadEntry): HTMLElement[] {
     switch (entry.kind) {
       case "asked": {
-        const question = userMessage(chat.id, entry.text, entry.attached ?? []);
+        const question = userMessage(summary.id, entry.text, entry.attached ?? []);
         return entry.interrupted
           ? [
               question,
@@ -810,17 +817,18 @@ export function wireChat(deps: ChatDeps): Chat {
       case "failed":
         return [createInlineError({ message: entry.message, need: entry.need })];
       case "card":
-        if (entry.images) return [imageCards.kept({ chat: chat.id, scope: chat.scope }, entry.text, entry.images)];
+        if (entry.images)
+          return [imageCards.kept({ thread: summary.id, scope: summary.scope }, entry.text, entry.images)];
         if (entry.rows) return [keptChangeCard(entry.text, entry.rows)];
         return [entry.failure ? failureCard(entry.text) : noteCard(entry.text)];
     }
   }
 
-  async function openKept(chat: Pick<ChatSummary, "id" | "scope">): Promise<void> {
-    const open = opened.get(chat.id);
+  async function openKept(summary: Pick<ThreadSummary, "id" | "scope">): Promise<void> {
+    const open = opened.get(summary.id);
     if (open) {
       if (threads.get(open.scope) === open) threads.delete(open.scope);
-      open.scope = chat.scope;
+      open.scope = summary.scope;
       open.held = true;
       show(open);
       if (open.agent && !open.catchingUp && !threadBusy() && waiting?.thread !== open) void catchUp(open);
@@ -828,7 +836,7 @@ export function wireChat(deps: ChatDeps): Chat {
     }
     const ticket = view;
     try {
-      const log = await fetchChat(chat.id);
+      const log = await fetchThread(summary.id);
       if (ticket !== view) return;
       const picked = restored(log);
       picked.held = true;
@@ -839,9 +847,9 @@ export function wireChat(deps: ChatDeps): Chat {
     }
   }
 
-  // An empty chat lists the scope's latest chats, the rest a click away.
+  // An empty thread lists the scope's latest threads, the rest a click away.
   function renderRecent(): void {
-    const list = scopeChats(showing.scope);
+    const list = scopeThreads(showing.scope);
     recent.hidden = showing.transcript.childElementCount > 0 || list.length === 0;
     if (recent.hidden) {
       recent.replaceChildren();
@@ -850,40 +858,40 @@ export function wireChat(deps: ChatDeps): Chat {
     }
     const times: SinceTime[] = [];
     const heading = document.createElement("div");
-    heading.className = "section-label chat-recent-heading";
+    heading.className = "section-label thread-recent-heading";
     heading.textContent = "Recent threads";
-    const rows = list.slice(0, RECENT_CHATS).map((chat) => {
+    const rows = list.slice(0, RECENT_THREADS).map((summary) => {
       const row = document.createElement("button");
       row.type = "button";
-      row.className = "list-item chat-recent-row";
+      row.className = "list-item thread-recent-row";
       const title = document.createElement("span");
-      title.className = "list-item-title chat-recent-title";
-      title.textContent = chat.title;
+      title.className = "list-item-title thread-recent-title";
+      title.textContent = summary.title;
       const when = document.createElement("span");
-      when.className = "caption chat-recent-when";
-      times.push({ span: when, at: chat.updated });
+      when.className = "caption thread-recent-when";
+      times.push({ span: when, at: summary.updated });
       row.append(title);
-      if (chat.formerScope !== undefined)
-        row.append(el("span", "caption chat-recent-from", cameFrom(chat.formerScope)));
+      if (summary.formerScope !== undefined)
+        row.append(el("span", "caption thread-recent-from", cameFrom(summary.formerScope)));
       row.append(when);
-      row.addEventListener("click", () => void openKept(chat));
+      row.addEventListener("click", () => void openKept(summary));
       row.addEventListener("contextmenu", (event) => {
         event.preventDefault();
         deps.contextMenu.open({
-          menu: CHAT_ROW_MENU,
-          arg: chat,
+          menu: THREAD_ROW_MENU,
+          arg: summary,
           at: { x: event.clientX, y: event.clientY },
-          ariaLabel: chat.title,
+          ariaLabel: summary.title,
         });
       });
       return row;
     });
     recent.replaceChildren(heading, ...rows);
     recentClock.show(times);
-    if (list.length > RECENT_CHATS) {
+    if (list.length > RECENT_THREADS) {
       const all = document.createElement("button");
       all.type = "button";
-      all.className = "flat-button chat-recent-all";
+      all.className = "flat-button thread-recent-all";
       all.textContent = "Show all";
       all.addEventListener("click", showAllThreads);
       recent.append(all);
@@ -899,24 +907,24 @@ export function wireChat(deps: ChatDeps): Chat {
   // context's icon and naming it, the one showing checked, each row's
   // right-click its own menu. The Threads view lists them all by context.
   function recentThreadRows(): MenuItem[] {
-    const listed = (chats ?? []).filter((chat) => chat.closed === undefined).slice(0, RECENT_THREADS);
-    const names = contextNames([...new Set(listed.map((chat) => chat.scope))]);
-    const { working, unread } = knownChats.get();
-    const rows = listed.map((chat): MenuItem => {
-      const busy = working?.chat === chat.id;
-      const from = chat.formerScope === undefined ? undefined : cameFrom(chat.formerScope);
+    const listed = (summaries ?? []).filter((summary) => summary.closed === undefined).slice(0, MENU_THREADS);
+    const names = contextNames([...new Set(listed.map((summary) => summary.scope))]);
+    const { working, unread } = knownThreads.get();
+    const rows = listed.map((summary): MenuItem => {
+      const busy = working?.thread === summary.id;
+      const from = summary.formerScope === undefined ? undefined : cameFrom(summary.formerScope);
       return {
-        label: chat.title,
+        label: summary.title,
         group: "recent",
-        entryIcon: scopeIconAt(chat.scope),
-        detail: [names.get(chat.scope), from, busy ? undefined : timeSince(chat.updated).text]
+        entryIcon: scopeIconAt(summary.scope),
+        detail: [names.get(summary.scope), from, busy ? undefined : timeSince(summary.updated).text]
           .filter(Boolean)
           .join(" · "),
-        mark: unread.has(chat.id) ? "Unread reply" : undefined,
+        mark: unread.has(summary.id) ? "Unread reply" : undefined,
         busy: busy ? "Working" : undefined,
-        checked: () => showing.chat === chat.id,
-        run: () => openKept(chat),
-        rightClickMenu: { menu: CHAT_ROW_MENU, arg: chat },
+        checked: () => showing.id === summary.id,
+        run: () => openKept(summary),
+        rightClickMenu: { menu: THREAD_ROW_MENU, arg: summary },
       };
     });
     if (rows.length === 0) rows.push({ label: "No threads yet", group: "recent" });
@@ -924,104 +932,104 @@ export function wireChat(deps: ChatDeps): Chat {
     return rows;
   }
 
-  const chatsMenu: PickerMenu = {
+  const threadsMenu: PickerMenu = {
     items: recentThreadRows,
     ariaLabel: "Recent threads",
     align: "end",
-    className: "chat-list-menu",
+    className: "thread-list-menu",
   };
 
-  async function toggleChats(): Promise<void> {
-    if (deps.contextMenu.isOpen(chatsButton)) return deps.contextMenu.close();
-    await readChats();
-    togglePickerMenu(deps.contextMenu, chatsButton, chatsMenu);
+  async function toggleThreads(): Promise<void> {
+    if (deps.contextMenu.isOpen(threadsButton)) return deps.contextMenu.close();
+    await readThreads();
+    togglePickerMenu(deps.contextMenu, threadsButton, threadsMenu);
   }
 
-  chatsButton.addEventListener("click", () => void toggleChats());
+  threadsButton.addEventListener("click", () => void toggleThreads());
 
-  async function renameKept(chat: ChatSummary): Promise<void> {
-    const title = await deps.dialog.prompt({ title: "Rename thread", value: chat.title, submitLabel: "Rename" });
+  async function renameKept(summary: ThreadSummary): Promise<void> {
+    const title = await deps.dialog.prompt({ title: "Rename thread", value: summary.title, submitLabel: "Rename" });
     if (title === null || !title.trim()) return;
     try {
-      await postRenameChat(chat.id, title.trim());
+      await postRenameThread(summary.id, title.trim());
     } catch (error) {
       window.alert(error instanceof Error ? error.message : "Couldn't rename the thread.");
     }
-    await readChats();
+    await readThreads();
   }
 
-  // A chat showing when deleted gives way to a new one in its scope.
-  async function deleteKept(chat: ChatSummary): Promise<void> {
+  // A thread showing when deleted gives way to a new one in its scope.
+  async function deleteKept(summary: ThreadSummary): Promise<void> {
     const confirmed = await deps.dialog.confirm({
       title: "Delete thread",
-      message: `“${chat.title}” is deleted from this computer, with everything said in it and the images made in it.`,
+      message: `“${summary.title}” is deleted from this computer, with everything said in it and the images made in it.`,
       confirmLabel: "Delete",
       danger: true,
     });
     if (!confirmed) return;
     try {
-      await postDeleteChat(chat.id);
+      await postDeleteThread(summary.id);
     } catch (error) {
       window.alert(error instanceof Error ? error.message : "Couldn't delete the thread.");
       return;
     }
-    for (const set of opened.get(chat.id)?.changeSets ?? []) set.close();
-    opened.delete(chat.id);
-    deps.turns?.observe(chat.id);
-    if (threads.get(chat.scope)?.chat === chat.id) {
-      const fresh = newThread(chat.scope);
-      if (showing.chat === chat.id) show(fresh);
-      else threads.set(chat.scope, fresh);
+    for (const set of opened.get(summary.id)?.changeSets ?? []) set.close();
+    opened.delete(summary.id);
+    deps.turns?.observe(summary.id);
+    if (threads.get(summary.scope)?.id === summary.id) {
+      const fresh = newThread(summary.scope);
+      if (showing.id === summary.id) show(fresh);
+      else threads.set(summary.scope, fresh);
     }
-    await readChats();
+    await readThreads();
   }
 
-  // A chat closed while it is its scope's gives way to a new one there, as a
+  // A thread closed while it is its scope's gives way to a new one there, as a
   // deleted one does, so the tabs never bring it back.
-  async function closeKept(chat: Pick<ChatSummary, "id" | "scope">, closed: boolean): Promise<void> {
+  async function closeKept(summary: Pick<ThreadSummary, "id" | "scope">, closed: boolean): Promise<void> {
     try {
-      await postCloseChat(chat.id, closed);
+      await postCloseThread(summary.id, closed);
     } catch (error) {
       const fallback = closed ? "Couldn't close the thread." : "Couldn't reopen the thread.";
       window.alert(error instanceof Error ? error.message : fallback);
       return;
     }
-    if (closed && threads.get(chat.scope)?.chat === chat.id) {
-      const fresh = newThread(chat.scope);
-      if (showing.chat === chat.id) show(fresh);
-      else threads.set(chat.scope, fresh);
+    if (closed && threads.get(summary.scope)?.id === summary.id) {
+      const fresh = newThread(summary.scope);
+      if (showing.id === summary.id) show(fresh);
+      else threads.set(summary.scope, fresh);
     }
-    await readChats();
+    await readThreads();
   }
 
-  const chatOf = (arg: unknown) => arg as ChatSummary;
-  deps.menus.register(CHAT_ROW_MENU, [
-    { label: "Rename…", group: "edit", glyph: "var(--icon-text-cursor)", run: (_, arg) => renameKept(chatOf(arg)) },
+  const rowThread = (arg: unknown) => arg as ThreadSummary;
+  deps.menus.register(THREAD_ROW_MENU, [
+    { label: "Rename…", group: "edit", glyph: "var(--icon-text-cursor)", run: (_, arg) => renameKept(rowThread(arg)) },
     {
       label: "Close",
       group: "close",
       glyph: "var(--icon-archive)",
-      when: (_, arg) => chatOf(arg).closed === undefined,
-      run: (_, arg) => closeKept(chatOf(arg), true),
+      when: (_, arg) => rowThread(arg).closed === undefined,
+      run: (_, arg) => closeKept(rowThread(arg), true),
     },
     {
       label: "Reopen",
       group: "close",
       glyph: "var(--icon-archive-restore)",
-      when: (_, arg) => chatOf(arg).closed !== undefined,
-      run: (_, arg) => closeKept(chatOf(arg), false),
+      when: (_, arg) => rowThread(arg).closed !== undefined,
+      run: (_, arg) => closeKept(rowThread(arg), false),
     },
     {
       label: "Delete…",
       group: "remove",
       danger: true,
       glyph: "var(--icon-trash)",
-      run: (_, arg) => deleteKept(chatOf(arg)),
+      run: (_, arg) => deleteKept(rowThread(arg)),
     },
   ]);
 
   function threadBusy() {
-    return showing.agent && deps.turns?.busy(showing.chat);
+    return showing.agent && deps.turns?.busy(showing.id);
   }
 
   function syncObserverStop(target: ChatTurnProgress | undefined, stopping: boolean) {
@@ -1030,7 +1038,7 @@ export function wireChat(deps: ChatDeps): Chat {
       observerStop = undefined;
     }
     if (!target) return;
-    const { chat, turn } = target;
+    const { thread, turn } = target;
     if (!observerStop) {
       // Bind the click to the rendered turn. A poll can replace it
       // between a pointer press and the click reaching the panel.
@@ -1042,7 +1050,7 @@ export function wireChat(deps: ChatDeps): Chat {
         stops.set(turn, "pending");
         syncTyping();
         try {
-          await postChatStop({ chat, turn });
+          await postChatStop({ thread, turn });
         } catch {
           if (!stops.has(turn)) return;
           stops.set(turn, "failed");
@@ -1060,7 +1068,7 @@ export function wireChat(deps: ChatDeps): Chat {
     const local = waiting?.thread === showing ? waiting : undefined;
     const stopped = local?.controller?.signal.aborted;
     // Only ACP threads can follow a turn started in another window.
-    const turn = !stopped && (local || showing.agent) ? deps.turns?.get(showing.chat) : undefined;
+    const turn = !stopped && (local || showing.agent) ? deps.turns?.get(showing.id) : undefined;
     const observed = turn && !local && offeredAgents(showing) ? turn : undefined;
     const stop = observed && stops.get(observed.turn);
     const stopping = stop === "pending" || turn?.phase === "stopping";
@@ -1085,9 +1093,9 @@ export function wireChat(deps: ChatDeps): Chat {
 
   function follow(): void {
     const { scopes } = deps.screen();
-    // Never move an unsent message into a different conversation on focus.
+    // Never move an unsent message into a different thread on focus.
     const drafting = !!input.value || !attachments.empty();
-    const next = chatScopeFor(showing.scope, scopes, {
+    const next = threadScopeFor(showing.scope, scopes, {
       held: drafting || (showing.held && !listedAsNoScope(showing.scope)),
       bound: showing.bound,
     });
@@ -1108,9 +1116,9 @@ export function wireChat(deps: ChatDeps): Chat {
   }
 
   function outsideProject(): string | undefined {
-    if (form.hidden || !sandboxChat()) return;
+    if (form.hidden || !sandboxThread()) return;
     const { focused, scopes } = deps.screen();
-    if (outsideChatFolders(focused, showing.readScope ?? showing.scope, showing.allowed)) return scopes.focused;
+    if (outsideThreadFolders(focused, showing.readScope ?? showing.scope, showing.allowed)) return scopes.focused;
   }
 
   function syncScopeNotice(): void {
@@ -1128,13 +1136,13 @@ export function wireChat(deps: ChatDeps): Chat {
     scopeName.textContent = folderTitle(showing.scope);
     if (showing.scope) scopeLabel.dataset.tooltip = showing.scope;
     else delete scopeLabel.dataset.tooltip;
-    const title = chats?.find((chat) => chat.id === showing.chat)?.title ?? "";
-    chatTitle.hidden = title === "";
+    const title = summaries?.find((summary) => summary.id === showing.id)?.title ?? "";
+    threadTitle.hidden = title === "";
     titleText.textContent = title;
-    if (title) chatTitle.dataset.tooltip = title;
-    else delete chatTitle.dataset.tooltip;
+    if (title) threadTitle.dataset.tooltip = title;
+    else delete threadTitle.dataset.tooltip;
     renderAllowed();
-    syncNewChat();
+    syncNewThread();
   }
 
   // "Can also change", then each folder with its take-back. One whose folder
@@ -1148,32 +1156,32 @@ export function wireChat(deps: ChatDeps): Chat {
     }
     const parts = thread.allowed.map(({ folder, gone }) => {
       const words = folder === "" ? "the whole space" : folderTitle(folder);
-      const name = el("span", "chat-allowed-name", words);
+      const name = el("span", "thread-allowed-name", words);
       if (gone) {
         name.classList.add("is-gone");
         name.dataset.tooltip = `${pathTitle(folder)} is gone, so this covers nothing until it's back`;
       } else if (folder) name.dataset.tooltip = pathTitle(folder);
       const remove = iconButton(
-        "chat-allowed-remove",
+        "thread-allowed-remove",
         `Take back ${words}`,
         `Take back: changes in ${words} wait for you again`,
       );
       remove.addEventListener("click", () => void takeBack(thread, folder));
-      const part = el("span", "chat-allowed-folder");
+      const part = el("span", "thread-allowed-folder");
       part.append(name, remove);
       return part;
     });
-    allowedLine.replaceChildren(el("span", "chat-allowed-label", "Can also change"), ...parts);
+    allowedLine.replaceChildren(el("span", "thread-allowed-label", "Can also change"), ...parts);
   }
 
   async function allowIn(thread: Thread, folder: string): Promise<void> {
-    thread.allowed = await postChatAllow(thread.chat, folder, true);
+    thread.allowed = await postThreadAllow(thread.id, folder, true);
     if (thread === showing) renderHeader();
   }
 
   async function takeBack(thread: Thread, folder: string): Promise<void> {
     try {
-      thread.allowed = await postChatAllow(thread.chat, folder, false);
+      thread.allowed = await postThreadAllow(thread.id, folder, false);
     } catch (error) {
       window.alert(error instanceof Error ? error.message : "Couldn't take it back.");
       return;
@@ -1181,18 +1189,19 @@ export function wireChat(deps: ChatDeps): Chat {
     if (thread === showing) renderHeader();
   }
 
-  // Where New thread starts one: the focused tab's scope, else the chat's own.
-  function newChatScope(): string {
+  // Where New thread starts one: the focused tab's scope, else the thread's
+  // own.
+  function newThreadScope(): string {
     return deps.screen().scopes.focused ?? showing.scope;
   }
 
-  // Offered while it would change something, a chat to clear or another
+  // Offered while it would change something, a thread to clear or another
   // scope to start in, and never while a reply is on its way. Its name says
   // which scope when that is another.
-  function syncNewChat(): void {
-    const scope = newChatScope();
-    newChatButton.disabled = input.disabled || !canStart(scope);
-    newChatButton.setAttribute(
+  function syncNewThread(): void {
+    const scope = newThreadScope();
+    newThreadButton.disabled = input.disabled || !canStart(scope);
+    newThreadButton.setAttribute(
       "aria-label",
       scope === showing.scope ? "New thread" : `New thread in ${folderTitle(scope)}`,
     );
@@ -1204,11 +1213,11 @@ export function wireChat(deps: ChatDeps): Chat {
     return followsDefault(showing) && showing.initial !== deps.chatPick.defaultFor(scope);
   }
 
-  // A turn still bound to the old chat lands there, out of sight. An empty
-  // chat already showing in the scope is the new one. A scope named is the
-  // user's pick, so its chat stays as the tabs change.
+  // A turn still bound to the old thread lands there, out of sight. An empty
+  // thread already showing in the scope is the new one. A scope named is the
+  // user's pick, so its thread stays as the tabs change.
   function start(scope?: string): void {
-    const where = scope ?? newChatScope();
+    const where = scope ?? newThreadScope();
     if (canStart(where)) {
       const thread = newThread(where);
       if (scope === undefined && showing.agent && outsideProject() === where) {
@@ -1219,7 +1228,7 @@ export function wireChat(deps: ChatDeps): Chat {
     if (scope !== undefined) showing.held = true;
     input.focus();
   }
-  newChatButton.addEventListener("click", () => start());
+  newThreadButton.addEventListener("click", () => start());
 
   function append(thread: Thread, el: HTMLElement): void {
     thread.transcript.appendChild(el);
@@ -1228,14 +1237,14 @@ export function wireChat(deps: ChatDeps): Chat {
       glideToEnd();
       renderRecent();
     }
-    syncNewChat();
+    syncNewThread();
   }
 
   // Keeps what a card says now, its earlier words replaced where the card
   // first stood, and what the assistant is told of it. One that isn't kept
-  // costs only how a reopened chat reads, never the turn.
-  function keep(thread: Thread, record: Omit<ChatRecordRequestBody, "id">): void {
-    thread.kept = thread.kept.then(() => postChatRecord({ id: thread.chat, ...record }).catch(() => undefined));
+  // costs only how a reopened thread reads, never the turn.
+  function keep(thread: Thread, record: Omit<ThreadRecordRequestBody, "id">): void {
+    thread.kept = thread.kept.then(() => postThreadRecord({ id: thread.id, ...record }).catch(() => undefined));
   }
 
   // A card's keeper: each call keeps the card's words as they now stand.
@@ -1313,8 +1322,8 @@ export function wireChat(deps: ChatDeps): Chat {
   });
 
   // A message plays its arrival only as it lands: the mark comes off once its
-  // animations end or are cut short, so showing its chat again, which puts the
-  // whole transcript back, doesn't replay them.
+  // animations end or are cut short, so showing its thread again, which puts
+  // the whole transcript back, doesn't replay them.
   function arrive(el: HTMLElement): void {
     el.classList.add("chat-arriving");
     const animations = el.getAnimations?.({ subtree: true }) ?? [];
@@ -1324,9 +1333,9 @@ export function wireChat(deps: ChatDeps): Chat {
   }
 
   // The user's message, with what it carried under its words.
-  function userMessage(chat: string, text: string, attached: readonly ChatAttachment[]): HTMLElement {
+  function userMessage(threadId: string, text: string, attached: readonly ChatAttachment[]): HTMLElement {
     const message = messageElement({ role: "user", content: text });
-    if (attached.length > 0) message.append(attachedRow(chat, attached, openAttached));
+    if (attached.length > 0) message.append(attachedRow(threadId, attached, openAttached));
     return message;
   }
 
@@ -1410,7 +1419,7 @@ export function wireChat(deps: ChatDeps): Chat {
   // a click spends money, so Editing shows the card too.
   function appendImageCard(thread: Thread, image: ProposedImage): void {
     const card = randomId();
-    const place = { chat: thread.chat, scope: thread.scope, card, keep: cardKeeper(thread, card) };
+    const place = { thread: thread.id, scope: thread.scope, card, keep: cardKeeper(thread, card) };
     append(thread, imageCards.proposed(place, image));
   }
 
@@ -1424,7 +1433,7 @@ export function wireChat(deps: ChatDeps): Chat {
         revealCreatedEntry: deps.revealCreatedEntry,
         trashEntry: deps.trashEntry,
         tabs: deps.tabs,
-        chatTitle: () => chats?.find((chat) => chat.id === thread.chat)?.title,
+        threadTitle: () => summaries?.find((summary) => summary.id === thread.id)?.title,
         keep: (text, rows, note) => keep(thread, { card: { id: card, text, rows }, ...(note && { note }) }),
         allow: (folder) => allowIn(thread, folder),
       },
@@ -1483,14 +1492,14 @@ export function wireChat(deps: ChatDeps): Chat {
     thread.catchingUp?.retry?.remove();
     thread.catchingUp = undefined;
     waiting = { thread, controller, draft };
-    knownChats.setWorking({ chat: thread.chat, scope: thread.scope });
+    knownThreads.setWorking({ thread: thread.id, scope: thread.scope });
     syncTyping();
   }
 
   function stopWaiting({ busyElsewhere = false } = {}): void {
-    if (waiting && waiting.draft === undefined && !busyElsewhere) deps.turns?.finish(waiting.thread.chat);
+    if (waiting && waiting.draft === undefined && !busyElsewhere) deps.turns?.finish(waiting.thread.id);
     waiting = undefined;
-    knownChats.setWorking(undefined);
+    knownThreads.setWorking(undefined);
     syncTyping();
   }
 
@@ -1529,7 +1538,7 @@ export function wireChat(deps: ChatDeps): Chat {
       else attachments.clear();
       thread.reopens = false;
       thread.held = true;
-      const question = userMessage(thread.chat, text, attached);
+      const question = userMessage(thread.id, text, attached);
       append(thread, question);
       startWaiting(thread, draft, turn.controller);
       return question;
@@ -1542,7 +1551,7 @@ export function wireChat(deps: ChatDeps): Chat {
     try {
       if (attachments.empty()) question = showQuestion(attached);
       else if (!turn.controller) {
-        attached = await attachments.sendWith(thread.chat);
+        attached = await attachments.sendWith(thread.id);
         if (ticket !== view) return;
       }
       const dirty = await deps.flushPendingSave();
@@ -1554,7 +1563,7 @@ export function wireChat(deps: ChatDeps): Chat {
       if (turn.controller && !attachments.empty()) {
         preparingImages = turn.controller;
         agentImages = await attachments.agentImages(
-          { chat: thread.chat, scope: thread.scope, agent: turn.agent },
+          { thread: thread.id, scope: thread.scope, agent: turn.agent },
           turn.controller.signal,
         );
         if (ticket !== view) return;
@@ -1565,13 +1574,13 @@ export function wireChat(deps: ChatDeps): Chat {
         stopWaiting();
         question.remove();
         input.value = draft;
-        void readChats();
+        void readThreads();
       }
       attachments.say(error instanceof Error ? error.message : "Couldn't send the message.");
       input.disabled = false;
       syncComposer();
       syncSendButton();
-      syncNewChat();
+      syncNewThread();
       input.focus();
       return;
     } finally {
@@ -1606,7 +1615,7 @@ export function wireChat(deps: ChatDeps): Chat {
         }
         const response = await postAgentChat(
           {
-            chat: thread.chat,
+            thread: thread.id,
             scope: thread.scope,
             message: text,
             mode: turn.mode,
@@ -1618,7 +1627,7 @@ export function wireChat(deps: ChatDeps): Chat {
           turn.controller.signal,
         );
         if (ticket !== view) return;
-        if (response.attached?.length) question.append(attachedRow(thread.chat, response.attached, openAttached));
+        if (response.attached?.length) question.append(attachedRow(thread.id, response.attached, openAttached));
         thread.savedEntries += 2;
         stopWaiting();
         for (const el of answerElements(response)) append(thread, el);
@@ -1628,7 +1637,7 @@ export function wireChat(deps: ChatDeps): Chat {
       const response = await postChat(
         turn.screen.focused,
         {
-          chat: thread.chat,
+          thread: thread.id,
           scope: thread.scope,
           message: text,
           ...(attached.length > 0 && { attached }),
@@ -1668,19 +1677,20 @@ export function wireChat(deps: ChatDeps): Chat {
     } finally {
       if (ticket === view) {
         if (agentImages && attachedChips.hidden) attachments.clear();
-        if (thread !== showing) knownChats.markUnread(thread.chat);
+        if (thread !== showing) knownThreads.markUnread(thread.id);
         if (deps.reviews?.enabled()) deps.reviews.refresh();
         input.disabled = false;
         syncComposer();
         syncSendButton();
-        syncNewChat();
+        syncNewThread();
         input.focus();
-        if (thread === showing && suggestionId) void suggestion.request(thread.chat, suggestionId);
-        void readChats();
-        // The model names a chat after its first reply, out of the turn's way.
+        if (thread === showing && suggestionId) void suggestion.request(thread.id, suggestionId);
+        void readThreads();
+        // The model names a thread after its first reply, out of the turn's
+        // way.
         if (!turn.controller)
-          void waitChatNamed(thread.chat).then(
-            (waited) => waited && void readChats(),
+          void waitThreadNamed(thread.id).then(
+            (waited) => waited && void readThreads(),
             () => undefined,
           );
       }
@@ -1715,7 +1725,7 @@ export function wireChat(deps: ChatDeps): Chat {
   attachSkillSuggestions(
     input,
     {
-      enabled: () => !sandboxChat(),
+      enabled: () => !sandboxThread(),
       read: fetchSkills,
       trust: () =>
         deps.spaceTrust.askForOpenSpace().catch((error: unknown) => {
@@ -1738,25 +1748,25 @@ export function wireChat(deps: ChatDeps): Chat {
     if (!(event.target instanceof Element) || !event.target.closest('button, [role="button"]')) input.focus();
   });
 
-  // A chat shown from outside the right sidebar, as the Threads view shows one,
-  // must be seen: brought up, and its header flashed once it shows there.
+  // A thread shown from outside the right sidebar, as the Threads view shows
+  // one, must be seen: brought up, and its header flashed once it shows there.
   function bringUp(): void {
     if (rightSidebarHidden.get()) void deps.commands.run("rightSidebar.toggle", deps.commandContext());
   }
 
   return {
     follow,
-    open: async (chat) => {
+    open: async (summary) => {
       bringUp();
-      await openKept(chat);
-      if (showing.chat === chat.id) flash(header);
+      await openKept(summary);
+      if (showing.id === summary.id) flash(header);
     },
     start: (scope) => {
       bringUp();
       start(scope);
     },
     refresh: async () => {
-      await readChats();
+      await readThreads();
     },
     close: closeKept,
   };

@@ -219,7 +219,7 @@ describe("a link's preview", () => {
     expect(preview()).toBeNull();
   });
 
-  // Only a scroll that moves the link takes it down: a chat writing an
+  // Only a scroll that moves the link takes it down: a thread writing an
   // answer scrolls too.
   it("goes when what holds the link scrolls, not when another scroller does", async () => {
     install();
@@ -556,7 +556,7 @@ describe("a link's preview", () => {
       expect(page()?.style.width).toBe(asStyled("width", `${(1200 - 8 - 708) / 0.75}px`));
     });
 
-    // The chat's column, against the window's right edge: the page runs left
+    // The thread's column, against the window's right edge: the page runs left
     // over what lies beside it, at its full share.
     it("runs left from the area's right edge for an area that runs that way", async () => {
       window.innerWidth = 1200;

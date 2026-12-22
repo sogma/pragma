@@ -50,7 +50,7 @@ function rightClick(target: Element): MouseEvent {
 const menu = () => document.querySelector<HTMLElement>(".context-menu");
 const rows = () => [...(menu()?.querySelectorAll<HTMLElement>("[role=menuitem]") ?? [])].map((row) => row.textContent);
 
-// A note in the chat: text that selects, with a path chip in it.
+// A note in the thread: text that selects, with a path chip in it.
 function note(...parts: (string | Node)[]): HTMLElement {
   const element = document.createElement("p");
   element.dataset.select = "text";

@@ -423,8 +423,8 @@ describe("the files a drag brings from the desktop", () => {
     expect([treeTakesDrag(desktop(), false), treeTakesDrag(picture(), false)]).toEqual([true, true]);
   });
 
-  it("are never a chat's image, which a tree takes as a copy of the chat's own", () => {
-    const ref = { chat: "c".repeat(32), name: "fox 1.png" };
+  it("are never a thread's image, which a tree takes as a copy of the thread's own", () => {
+    const ref = { thread: "c".repeat(32), name: "fox 1.png" };
     const image = () => fakeDrag("drop", { data: { [CHAT_IMAGE_DRAG_TYPE]: JSON.stringify(ref) }, files: [png] }).event;
     expect([carriesDesktopFiles(image()), desktopFiles(image()), carriesChatImage(image())]).toEqual([false, [], true]);
     expect(droppedChatImage(image())).toEqual(ref);

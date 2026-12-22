@@ -8,18 +8,18 @@ import { createCodexHost } from "../src/cli/codexHost.ts";
 import { runCodexTrial } from "../src/cli/codexTrial.ts";
 import { loadGlobalConfig, rememberSpace, saveGlobalConfig } from "../src/config/loadConfig.ts";
 import type { SpaceChangesResponse } from "../src/protocol/api.ts";
-import { chatStore } from "../src/server/chatStore.ts";
 import { createSpaceApiRoutes } from "../src/server/routes.ts";
+import { threadStore } from "../src/server/threadStore.ts";
 import { discoverAcpModels } from "../src/server/workArea/acpAdapter.ts";
 import { runAcpTurn } from "../src/server/workArea/acpTurn.ts";
 import { createEditorSandbox } from "../src/server/workArea/editorSandbox.ts";
 import { checkTrialConsent, exitHost, hostExit, isolatedAcpTest } from "./support/acpIsolation.ts";
-import { chat, expectedPragmaTools, file, verifyAcpReview } from "./support/acpReview.ts";
+import { expectedPragmaTools, file, thread, verifyAcpReview } from "./support/acpReview.ts";
 import { mockCodexAccount } from "./support/codexAccount.ts";
 import { isGeneration } from "./support/codexModel.ts";
 import { type CodexTestTurn, verifyCodexReview } from "./support/codexReview.ts";
-import { interruptedChats, verifyHostExit, verifyInterruptedReview } from "./support/interruptedReview.ts";
-import { multiChat, verifyMultiFileReview } from "./support/multiFileReview.ts";
+import { interruptedThreads, verifyHostExit, verifyInterruptedReview } from "./support/interruptedReview.ts";
+import { multiFileThread, verifyMultiFileReview } from "./support/multiFileReview.ts";
 
 async function editor(
   root: string,
@@ -64,34 +64,34 @@ async function editor(
     assert.equal(response.status, 200);
     return response.json();
   }
-  const turn = (message: string, id = chat) =>
+  const turn = (message: string, id = thread) =>
     app.request("/api/chat", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ agent: "codex", chat: id, scope: "", message, mode: start ? "suggesting" : "viewing" }),
+      body: JSON.stringify({ agent: "codex", thread: id, scope: "", message, mode: start ? "suggesting" : "viewing" }),
       signal: AbortSignal.any([AbortSignal.timeout(30_000), ...(stop ? [stop.signal] : [])]),
     });
   assert.equal((await changes()).codex, true);
   if (!start) {
-    const events = await chatStore().read(host.spaceId, chat);
+    const events = await threadStore().read(host.spaceId, thread);
     await account.checkSwitches(async () => {
       assert.equal((await turn("Do not resume.")).status, 409);
-      assert.deepEqual(await chatStore().read(host.spaceId, chat), events);
+      assert.deepEqual(await threadStore().read(host.spaceId, thread), events);
     });
   }
   const response = await turn(start ? "Replace Mara with Mira in Draft.md through Pragma tools." : "VERIFY_AGAIN");
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), { reply: start ? "Ready for review." : "Confirmed." });
-  const opened = await (await app.request(`/api/chats/open?id=${chat}`)).json();
-  const listed = await (await app.request("/api/chats")).json();
-  assert.equal(opened.chat.agent, "codex");
-  const expected = [opened.chat];
-  for (const id of start ? [] : [multiChat, ...interruptedChats].reverse()) {
-    const other = await (await app.request(`/api/chats/open?id=${id}`)).json();
-    assert.equal(other.chat.agent, "codex");
-    expected.push(other.chat);
+  const opened = await (await app.request(`/api/threads/open?id=${thread}`)).json();
+  const listed = await (await app.request("/api/threads")).json();
+  assert.equal(opened.thread.agent, "codex");
+  const expected = [opened.thread];
+  for (const id of start ? [] : [multiFileThread, ...interruptedThreads].reverse()) {
+    const other = await (await app.request(`/api/threads/open?id=${id}`)).json();
+    assert.equal(other.thread.agent, "codex");
+    expected.push(other.thread);
   }
-  assert.deepEqual(listed.chats, expected);
+  assert.deepEqual(listed.threads, expected);
   assert.doesNotMatch(JSON.stringify([opened, listed]), /codex-account:|sessionId|sandboxId/);
   assert.equal(requests.length, start ? 3 : 2);
   assert(requests[0].tools.includes("functions__exec"));
@@ -99,7 +99,7 @@ async function editor(
   assert.match(results[0].output, start ? /Mara/ : /Mira by hand/);
   if (start) assert.match(results[1].output, /Staged/);
   else assert(results[0].output.includes(`tools=[${expectedPragmaTools(false).join(",")}]`));
-  await verifyMultiFileReview(root, start, app, chat, async (paths, viewing, submit) => {
+  await verifyMultiFileReview(root, start, app, thread, async (paths, viewing, submit) => {
     const first = results.length;
     const before = requests.length;
     account.model.prepareReview(paths, viewing);
@@ -250,7 +250,7 @@ await isolatedAcpTest(
         runtime.withLogin(root, account.profile, signal, async (launch) => {
           const tunnel = await openAcpTunnel("codex", join(sockets, "messages.sock"), signal, account.dial);
           try {
-            const ready = launch(await host.agentHome(input.chat, "codex"), sockets);
+            const ready = launch(await host.agentHome(input.thread, "codex"), sockets);
             const model = input.agentModel ?? "default";
             if (start && !defaultId) {
               const catalog = await discoverAcpModels("codex", ready, signal);
@@ -267,13 +267,13 @@ await isolatedAcpTest(
       if (!start) {
         const host = createEditorSandbox(root);
         assert(host);
-        const events = await chatStore().read(host.spaceId, chat);
-        const review = await host.review(chat);
+        const events = await threadStore().read(host.spaceId, thread);
+        const review = await host.review(thread);
         await account.checkSwitches(async () => {
-          const input = { chat, scope: "", message: "Do not resume." };
+          const input = { thread, scope: "", message: "Do not resume." };
           await assert.rejects(run(host, input, AbortSignal.timeout(15_000)), { code: "conflict" });
-          assert.deepEqual(await chatStore().read(host.spaceId, chat), events);
-          assert.deepEqual(await host.review(chat), review);
+          assert.deepEqual(await threadStore().read(host.spaceId, thread), events);
+          assert.deepEqual(await host.review(thread), review);
         });
         console.log("Another user and another workspace were both blocked before connecting.");
       }
@@ -285,7 +285,7 @@ await isolatedAcpTest(
         const host = createEditorSandbox(root);
         assert(host);
         const before = account.model.requests.length;
-        const input = { chat, scope: "", message: "VERIFY_AGAIN", mode: "viewing" as const };
+        const input = { thread, scope: "", message: "VERIFY_AGAIN", mode: "viewing" as const };
         assert.equal((await run(host, input, AbortSignal.timeout(30_000))).reply, "Confirmed.");
         const reset = account.model.requests.slice(before).filter(isGeneration);
         assert(reset.length && reset.every((request) => request.model === defaultId));

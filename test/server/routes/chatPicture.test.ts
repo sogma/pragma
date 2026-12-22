@@ -3,17 +3,17 @@ import { join } from "node:path";
 import sharp from "sharp";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { newCanvasHtml } from "../../../src/protocol/canvasFile.ts";
-import { chatStore } from "../../../src/server/chatStore.ts";
-import { registeredSpaceId } from "../../../src/server/chats.ts";
 import { createSpaceApiRoutes } from "../../../src/server/routes.ts";
+import { threadStore } from "../../../src/server/threadStore.ts";
+import { registeredSpaceId } from "../../../src/server/threads.ts";
 import { openSandboxBackend } from "../../../src/server/workArea/sandboxBackend.ts";
 import { isolateConfig, tempDir, tempSpace } from "../../support/isolation.ts";
 import { giveSpaceLibraries } from "../../support/libraries.ts";
 
-const chat = "a".repeat(32);
+const thread = "a".repeat(32);
 const agent = "claude-code";
 const poster = "art/poster.canvas.html";
-const url = (path: string, scope = "art") => `/api/chat/picture?${new URLSearchParams({ chat, agent, path, scope })}`;
+const url = (path: string, scope = "art") => `/api/chat/picture?${new URLSearchParams({ thread, agent, path, scope })}`;
 const local = { ownMachine: true, editorSandbox: true, changes: { version: () => "stable" } };
 const host = { available: () => true, run: vi.fn() };
 let config: string;
@@ -67,7 +67,7 @@ describe("ACP picture snapshots", () => {
     const response = await app.request(target);
     expect(response.headers.get("cache-control")).toBe("no-store");
     expect(Buffer.from(await response.arrayBuffer())).toEqual(pixels);
-    expect(await chatStore().read(registeredSpaceId(root), chat)).toBeUndefined();
+    expect(await threadStore().read(registeredSpaceId(root), thread)).toBeUndefined();
     expect(host.run).not.toHaveBeenCalled();
   });
 
@@ -76,13 +76,15 @@ describe("ACP picture snapshots", () => {
     const spaceId = registeredSpaceId(root);
     const read = () => app.request(url(poster, ""));
     canvas("../elsewhere/source.png");
-    await chatStore().append(spaceId, chat, [{ type: "created", at: 1, scope: "art", agent, sandboxId: "default" }]);
+    await threadStore().append(spaceId, thread, [
+      { type: "created", at: 1, scope: "art", agent, sandboxId: "default" },
+    ]);
     expect((await read()).status).toBe(403);
-    await chatStore().append(spaceId, chat, [{ type: "allowed", at: 2, folder: "elsewhere" }]);
+    await threadStore().append(spaceId, thread, [{ type: "allowed", at: 2, folder: "elsewhere" }]);
     const picture = await read();
     expect(picture.status).toBe(200);
     expect(picture.headers.get("content-type")).toBe("image/png");
-    await chatStore().append(spaceId, chat, [{ type: "disallowed", at: 3, folder: "elsewhere" }]);
+    await threadStore().append(spaceId, thread, [{ type: "disallowed", at: 3, folder: "elsewhere" }]);
     expect((await read()).status).toBe(403);
     canvas("source.png", true);
     expect((await read()).status).toBe(404);
@@ -102,7 +104,7 @@ describe("ACP picture snapshots", () => {
   it("reads a pending output in the working view without keeping it", async () => {
     const app = mount();
     const backend = await openSandboxBackend({ spaceRoot: root, spaceId: registeredSpaceId(root) });
-    const set = backend.begin(backend.thread(chat));
+    const set = backend.begin(backend.thread(thread));
     const job = { set, turnId: "turn", callId: "call", jobId: "job", inputs: "approved", path: "art/output.png" };
     await backend.reserveJob(job, () => undefined);
     await backend.settleJob(job, pixels, () => undefined);

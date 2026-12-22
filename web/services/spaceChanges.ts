@@ -10,8 +10,8 @@ import { fetchSpaceChanges } from "../core/apiClient.ts";
 import type { ChatAgent } from "../core/chatAgents.ts";
 import * as spaceTree from "../core/spaceTree.ts";
 import { Emitter } from "../lib/emitter.ts";
-import { type ChatReviews, createChatReviews } from "./chatReviews.ts";
 import { type ChatTurns, createChatTurns } from "./chatTurns.ts";
+import { createThreadReviews, type ThreadReviews } from "./threadReviews.ts";
 
 const ASK_EVERY_MS = 3000;
 
@@ -30,7 +30,7 @@ export interface SpaceChanges {
   readonly agentModels: Pick<Emitter<SpaceChangesResponse["agentModels"]>, "get" | "subscribe">;
   readonly agentSetup: Pick<Emitter<boolean>, "get" | "subscribe">;
   readonly turns: ChatTurns;
-  readonly reviews: ChatReviews;
+  readonly reviews: ThreadReviews;
   /** Calls `onChanged` whenever the space's version moves past the one its
    * tree was last read at. Returns the way to stop following. */
   followSpace(onChanged: () => void): () => void;
@@ -87,7 +87,7 @@ export function createSpaceChanges(deps: SpaceChangesDeps): SpaceChanges {
   const agentModels = new Emitter<SpaceChangesResponse["agentModels"]>(undefined);
   const agentSetup = new Emitter(false);
   const turns = createChatTurns();
-  const reviews = createChatReviews(() => void ask());
+  const reviews = createThreadReviews(() => void ask());
   const space = new Set<Follower>();
   const libraries = new Map<string, Set<Follower>>();
   const files = new Set<FileFollower>();

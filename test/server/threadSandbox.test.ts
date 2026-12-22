@@ -4,20 +4,20 @@ import type { Tool, ToolSet } from "ai";
 import { afterEach, assert, beforeEach, describe, expect, it, vi } from "vitest";
 import { findSpaceId, loadGlobalConfig } from "../../src/config/loadConfig.ts";
 import type {
-  ChatReviewOriginalResponse,
-  ChatReviewResponse,
   SpaceChangesResponse,
   TextFileResponse,
+  ThreadReviewOriginalResponse,
+  ThreadReviewResponse,
 } from "../../src/protocol/api.ts";
 import { parseFlowFile } from "../../src/protocol/flowFile.ts";
 import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
 import { serializeTableFile } from "../../src/protocol/tableHtml.ts";
 import * as chat from "../../src/server/chatHandler.ts";
-import { chatStore } from "../../src/server/chatStore.ts";
-import { keepChatImage, runChatTurn } from "../../src/server/chats.ts";
 import { contentFiles } from "../../src/server/contentFiles.ts";
 import { historyVersions } from "../../src/server/history.ts";
 import { createSpaceApiRoutes, type SpaceApp } from "../../src/server/routes.ts";
+import { threadStore } from "../../src/server/threadStore.ts";
+import { keepChatImage, runChatTurn } from "../../src/server/threads.ts";
 import { agentSnapshots } from "../../src/server/workArea/agentImages.ts";
 import { openSandboxBackend } from "../../src/server/workArea/sandboxBackend.ts";
 import { avif, decoded } from "../support/avif.ts";
@@ -47,7 +47,7 @@ function fixture() {
   const mount = (editorSandbox = true, ownMachine = true) =>
     createSpaceApiRoutes(root, undefined, { editorSandbox, ownMachine, changes: { version: () => "stable" } });
   const start = (id = A, scope = "Notes") =>
-    runChatTurn(root, { chat: id, scope, message: "Revise" }, async () => ({ reply: "Ready" }), {
+    runChatTurn(root, { thread: id, scope, message: "Revise" }, async () => ({ reply: "Ready" }), {
       title,
       sandboxId: "default",
     });
@@ -66,10 +66,11 @@ async function get<T>(app: SpaceApp, route: string): Promise<T> {
   expect(response.status, route).toBe(200);
   return response.json();
 }
-const details = (app: SpaceApp, id = A) => get<ChatReviewResponse>(app, `chats/review?id=${id}`);
-const ask = (app: SpaceApp, id = A, scope = "Notes") => post(app, "chat", { chat: id, scope, message: "Rename Mara" });
-const decide = (app: SpaceApp, { id, setId, version }: ChatReviewResponse, action: "keep" | "discard") =>
-  post(app, "chats/review", { id, setId, version, action });
+const details = (app: SpaceApp, id = A) => get<ThreadReviewResponse>(app, `threads/review?id=${id}`);
+const ask = (app: SpaceApp, id = A, scope = "Notes") =>
+  post(app, "chat", { thread: id, scope, message: "Rename Mara" });
+const decide = (app: SpaceApp, { id, setId, version }: ThreadReviewResponse, action: "keep" | "discard") =>
+  post(app, "threads/review", { id, setId, version, action });
 const read = (app: SpaceApp, name = note) => get<TextFileResponse>(app, `file?path=${encodeURIComponent(name)}`);
 
 function model(run: (tools: ToolSet) => Promise<void>, reply = "Changes ready for review.") {
@@ -170,8 +171,8 @@ describe("the built-in thread sandbox", () => {
     const { root, spaceId, app, start, mount } = fixture();
     const ordinary = mount(false);
     await start();
-    await runChatTurn(root, { chat: B, scope: "", message: "Original" }, async () => ({ reply: "Hello" }), { title });
-    await chatStore().append(spaceId, "c".repeat(32), [
+    await runChatTurn(root, { thread: B, scope: "", message: "Original" }, async () => ({ reply: "Hello" }), { title });
+    await threadStore().append(spaceId, "c".repeat(32), [
       { type: "created", scope: "", at: 1, sandboxId: "other", agent: "claude-code" },
       { type: "asked", text: "Elsewhere", at: 2 },
     ]);
@@ -179,20 +180,23 @@ describe("the built-in thread sandbox", () => {
       [app, A, B],
       [ordinary, B, A],
     ] as const) {
-      const before = await chatStore().read(spaceId, other);
-      const name = await chatStore().addImage(spaceId, other, "scene", {
+      const before = await threadStore().read(spaceId, other);
+      const name = await threadStore().addImage(spaceId, other, "scene", {
         mediaType: "image/png",
         data: Buffer.from("picture"),
       });
-      expect(await get(view, "chats")).toMatchObject({ chats: [{ id: own }] });
-      expect(await get(view, `chats/open?id=${own}`)).toMatchObject({ chat: { id: own } });
-      expect((await view.request(`/api/chats/open?id=${other}`)).status).toBe(404);
-      const image = `/api/chats/images?id=${other}&name=${encodeURIComponent(name)}`;
+      expect(await get(view, "threads")).toMatchObject({ threads: [{ id: own }] });
+      expect(await get(view, `threads/open?id=${own}`)).toMatchObject({ thread: { id: own } });
+      expect((await view.request(`/api/threads/open?id=${other}`)).status).toBe(404);
+      const image = `/api/threads/images?id=${other}&name=${encodeURIComponent(name)}`;
       expect((await view.request(image)).status).toBe(404);
       expect((await (view === app ? ordinary : app).request(image)).status).toBe(200);
-      const upload = await view.request(`/api/chats/files?id=${other}&name=extra.md`, { method: "POST", body: "file" });
+      const upload = await view.request(`/api/threads/files?id=${other}&name=extra.md`, {
+        method: "POST",
+        body: "file",
+      });
       expect(upload.ok).toBe(false);
-      expect(await chatStore().readFile(spaceId, other, "extra.md")).toBeUndefined();
+      expect(await threadStore().readFile(spaceId, other, "extra.md")).toBeUndefined();
       for (const [what, body] of [
         ["rename", { title: "Changed" }],
         ["record", { note: "Changed" }],
@@ -200,20 +204,20 @@ describe("the built-in thread sandbox", () => {
         ["close", { closed: true }],
         ["delete", {}],
       ] as const) {
-        expect((await post(view, `chats/${what}`, { id: other, ...body })).status, what).toBe(404);
+        expect((await post(view, `threads/${what}`, { id: other, ...body })).status, what).toBe(404);
       }
-      expect(await chatStore().read(spaceId, other)).toEqual(before);
+      expect(await threadStore().read(spaceId, other)).toEqual(before);
     }
   });
 
   it("binds a fresh ID to only one view when two built-in turns race", async () => {
     const { spaceId } = fixture();
     const start = (sandboxId?: string) =>
-      chatStore().append(spaceId, A, [{ type: "created", at: 1, scope: "", sandboxId }]);
+      threadStore().append(spaceId, A, [{ type: "created", at: 1, scope: "", sandboxId }]);
     const results = await Promise.allSettled([start(), start("default")]);
     expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
     expect(results.find((result) => result.status === "rejected")).toMatchObject({ reason: { code: "conflict" } });
-    expect(await chatStore().read(spaceId, A)).toHaveLength(1);
+    expect(await threadStore().read(spaceId, A)).toHaveLength(1);
   });
 
   it("can discard, ask again and keep after a download outside the thread adds a Windows sidecar", async () => {
@@ -319,8 +323,8 @@ describe("the built-in thread sandbox", () => {
     });
     expect((await ask(app)).status).toBe(200);
     const { setId } = await details(app);
-    const route = (name: string, id = A) => `chats/review/original?id=${id}&path=${encodeURIComponent(name)}`;
-    const original = (name: string) => get<ChatReviewOriginalResponse>(app, route(name));
+    const route = (name: string, id = A) => `threads/review/original?id=${id}&path=${encodeURIComponent(name)}`;
+    const original = (name: string) => get<ThreadReviewOriginalResponse>(app, route(name));
     expect(await original(note)).toEqual({ setId, text: "Mara", outdated: false });
     expect(await original(added)).toEqual({ setId, text: null, outdated: false });
 
@@ -341,7 +345,7 @@ describe("the built-in thread sandbox", () => {
       [route("../secret.md"), 404],
       [route(note, B), 404],
       [route(note, "c".repeat(32)), 404],
-      [`chats/review/original?id=${A}`, 400],
+      [`threads/review/original?id=${A}`, 400],
     ] as const) {
       expect((await app.request(`/api/${asked}`)).status, asked).toBe(status);
     }
@@ -369,18 +373,18 @@ describe("the built-in thread sandbox", () => {
     const recovered = await details(reopened);
     expect(recovered).toMatchObject({ recoveries: 1, changes: [], recovered: [{ text: "My Mira", path: note }] });
     const copy = (id: string) =>
-      reopened.request(`/api/chats/recovery?id=${id}&revision=${recovered.recovered[0].revision}`);
+      reopened.request(`/api/threads/recovery?id=${id}&revision=${recovered.recovered[0].revision}`);
     expect((await copy(B)).status).toBe(404);
     const response = await copy(A);
     expect(response.headers.get("content-disposition")).toContain("attachment");
     expect(await response.text()).toBe("My Mira");
-    expect((await post(reopened, "chats/delete", { id: A })).status).toBe(409);
+    expect((await post(reopened, "threads/delete", { id: A })).status).toBe(409);
   });
 
   it("takes scope and grants from the bound thread and checks withdrawal again at Keep", async () => {
     const { app, start } = fixture();
     await start();
-    const allow = (allow: boolean) => post(app, "chats/allow", { id: A, folder: "Other", allow });
+    const allow = (allow: boolean) => post(app, "threads/allow", { id: A, folder: "Other", allow });
     const create = (tools: ToolSet) =>
       invoke(tools, "propose_create_document", { path: "Other/Copy.md", content: "Draft" });
     let step = 0;
@@ -409,11 +413,11 @@ describe("the built-in thread sandbox", () => {
   it("offers decisions only to a local sandbox host and never accepts path subsets or guessed bindings", async () => {
     const { app, mount, root, start } = fixture();
     const ordinary = mount(false);
-    await runChatTurn(root, { chat: B, scope: "", message: "Original" }, async () => ({ reply: "Hello" }), { title });
+    await runChatTurn(root, { thread: B, scope: "", message: "Original" }, async () => ({ reply: "Hello" }), { title });
     await start();
     for (const other of [ordinary, mount(true, false)]) {
-      expect((await other.request(`/api/chats/review?id=${A}`)).status).toBe(404);
-      expect((await post(other, "chats/review", {})).status).toBe(404);
+      expect((await other.request(`/api/threads/review?id=${A}`)).status).toBe(404);
+      expect((await post(other, "threads/review", {})).status).toBe(404);
       expect(await get(other, "space/changes")).toEqual({
         space: "stable",
         textDefault: null,
@@ -422,31 +426,36 @@ describe("the built-in thread sandbox", () => {
     }
     expect((await ask(app, B)).status).toBe(409);
     expect((await ask(ordinary, A)).status).toBe(409);
-    expect((await app.request(`/api/chats/review?id=${B}`)).status).toBe(404);
+    expect((await app.request(`/api/threads/review?id=${B}`)).status).toBe(404);
     const decision = { id: A, setId: "guessed", version: 1, action: "keep" };
-    expect((await post(app, "chats/review", decision)).status).toBe(409);
+    expect((await post(app, "threads/review", decision)).status).toBe(409);
     for (const body of [
       { ...decision, paths: [note] },
       { ...decision, sandboxId: "alternate" },
       { ...decision, action: "merge" },
       { ...decision, version: 0 },
     ])
-      expect((await post(app, "chats/review", body)).status).toBe(400);
+      expect((await post(app, "threads/review", body)).status).toBe(400);
   });
 
   it("rejects attachments and image references before sending anything to a provider", async () => {
     const { app, start, mount } = fixture();
     await start();
     const turn = model(async () => {});
-    const attached = await post(app, "chat", { chat: A, scope: "Notes", message: "Read", attached: [{ path: note }] });
+    const attached = await post(app, "chat", {
+      thread: A,
+      scope: "Notes",
+      message: "Read",
+      attached: [{ path: note }],
+    });
     expect(attached.status).toBe(400);
     expect(await attached.text()).toContain("Remove the attachments");
     expect(turn).not.toHaveBeenCalled();
     const request = { id: A, card: "image", prompt: "Frame", references: [{ pin: 1, path: "Other/Portrait.png" }] };
-    const image = await post(app, "chats/images", request);
+    const image = await post(app, "threads/images", request);
     expect(image.status).toBe(400);
     expect(await image.text()).toContain("confirmed prompt only");
-    expect((await post(mount(false), "chats/images", request)).status).toBe(409);
+    expect((await post(mount(false), "threads/images", request)).status).toBe(409);
   });
 
   it("rejects an old set ID even with the new set's version and identical edits", async () => {
@@ -473,14 +482,14 @@ describe("the built-in thread sandbox", () => {
     );
     expect(uploads[0].image.mediaType).toBe("image/webp");
     expect(await decoded(Buffer.from(uploads[0].image.data, "base64"))).toMatchObject({ format: "webp" });
-    await runChatTurn(root, { chat: A, scope: "Notes", message: "Describe" }, async () => ({ reply: "Ready" }), {
+    await runChatTurn(root, { thread: A, scope: "Notes", message: "Describe" }, async () => ({ reply: "Ready" }), {
       title,
       sandboxId: "default",
       agent: "claude-code",
       uploads,
     });
-    const save = (image: string, folder = "Notes") => post(app, "chats/images/save", { id: A, image, folder });
-    await chatStore().addFile(spaceId, A, "other.avif", bytes, { sandboxId: "default" });
+    const save = (image: string, folder = "Notes") => post(app, "threads/images/save", { id: A, image, folder });
+    await threadStore().addFile(spaceId, A, "other.avif", bytes, { sandboxId: "default" });
     expect((await save("other.avif")).ok).toBe(false);
     expect((await save("still.avif", "Other")).status).toBe(403);
     expect(await (await save("still.avif")).json()).toEqual({ path: "Notes/still.avif", pending: true });
@@ -499,10 +508,10 @@ describe("the built-in thread sandbox", () => {
       { mediaType: "image/png", data: new Uint8Array([1, 2, 3]) },
     );
     assert(image);
-    const direct = await post(mount(false), "chats/images/save", { id: A, image: image.name, folder: "Notes" });
+    const direct = await post(mount(false), "threads/images/save", { id: A, image: image.name, folder: "Notes" });
     expect(direct.status).toBe(409);
     expect(existsSync(path.join(root, "Notes", image.name))).toBe(false);
-    const save = (folder: string) => post(app, "chats/images/save", { id: A, image: image.name, folder });
+    const save = (folder: string) => post(app, "threads/images/save", { id: A, image: image.name, folder });
     expect((await save("Other")).status).toBe(403);
     const first = await save("Notes");
     expect(first.status).toBe(200);
@@ -532,6 +541,6 @@ describe("the built-in thread sandbox", () => {
       code: "closed",
     });
     expect(existsSync(path.join(root, job.path))).toBe(false);
-    expect((await chatStore().read(spaceId, A))?.[0]).toMatchObject({ sandboxId: "default" });
+    expect((await threadStore().read(spaceId, A))?.[0]).toMatchObject({ sandboxId: "default" });
   });
 });

@@ -31,7 +31,6 @@ import { createFlowView, type FlowView, type FlowViewDeps } from "../../flow/xyf
 import { flash } from "../../lib/flash.ts";
 import { bindFrameStats } from "../../lib/frameStats.ts";
 import type { OpenPlace } from "../../lib/openPlace.ts";
-import type { ChatReviews } from "../../services/chatReviews.ts";
 import type { EditorPane, EditorPaneDescriptor } from "../../services/editorPanes.ts";
 import type { FileNotices } from "../../services/fileNotices.ts";
 import type { FormatRegistry } from "../../services/formats.ts";
@@ -40,6 +39,7 @@ import type { SaveQueue } from "../../services/saveQueue.ts";
 import { showStats } from "../../services/settings.ts";
 import type { LocalPicture } from "../../services/stagePreview.ts";
 import type { Tabs } from "../../services/tabs.ts";
+import type { ThreadReviews } from "../../services/threadReviews.ts";
 import type { MetadataProperties } from "../metadataProperties.ts";
 
 export interface FlowPaneDeps
@@ -70,7 +70,7 @@ export interface FlowPaneDeps
   // What a change from outside the pane did, on the group's status bar.
   announce: (text: string) => void;
   loadFile: (path: string) => Promise<FileResponse>;
-  reviews: Pick<ChatReviews, "owner" | "subscribe">;
+  reviews: Pick<ThreadReviews, "owner" | "subscribe">;
   // The base the pane's next save names (see services/saveQueue.ts).
   noteRevision: (path: string, revision: string) => void;
   /** What is queued or held for `path` and not yet on disk. */

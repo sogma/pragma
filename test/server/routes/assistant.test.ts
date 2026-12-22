@@ -3,11 +3,11 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type {
-  ChatLogResponse,
   ChatResponse,
-  ChatReviewResponse,
   ChatTurnProgress,
   SpaceChangesResponse,
+  ThreadLogResponse,
+  ThreadReviewResponse,
 } from "../../../src/protocol/api.ts";
 import { serializeFlowFile } from "../../../src/protocol/flowHtml.ts";
 import { suggestNextPrompt } from "../../../src/server/chatSuggestion.ts";
@@ -48,14 +48,14 @@ beforeEach(() => {
   resolvedTo.maxTokens = undefined;
 });
 
-// A turn names its chat; each starts one of its own.
-const newChat = () => randomBytes(16).toString("hex");
+// A turn names its thread; each starts one of its own.
+const newThreadId = () => randomBytes(16).toString("hex");
 
 const answering = (text: string) => scriptedAssistant([], text);
 
 it.each([false, true])("proposes a video for each selected Table row with editor sandbox %s", async (editorSandbox) => {
   const app = createSpaceApiRoutes(spaceRoot, undefined, { ownMachine: true, editorSandbox });
-  const chat = newChat();
+  const thread = newThreadId();
   const name = "Scenes.flow.html";
   const file = path.join(spaceRoot, name);
   const node = (type: string, column: number, config = {}) => ({
@@ -105,7 +105,7 @@ it.each([false, true])("proposes a video for each selected Table row with editor
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
-      chat,
+      thread,
       scope: "",
       model: "mock/model",
       mode: "suggesting",
@@ -123,13 +123,13 @@ it.each([false, true])("proposes a video for each selected Table row with editor
   }
   expect(result.changes).toBeUndefined();
   const remounted = createSpaceApiRoutes(spaceRoot, undefined, { ownMachine: true, editorSandbox });
-  const review = (await (await remounted.request(`/api/chats/review?id=${chat}`)).json()) as ChatReviewResponse;
+  const review = (await (await remounted.request(`/api/threads/review?id=${thread}`)).json()) as ThreadReviewResponse;
   expect(review.changes).toMatchObject([{ path: name, before, after: newContent }]);
   expect((await remounted.request(`/api/file?path=${name}`)).status).toBe(409);
-  const kept = await remounted.request("/api/chats/review", {
+  const kept = await remounted.request("/api/threads/review", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ id: chat, setId: review.setId, version: review.version, action: "keep" }),
+    body: JSON.stringify({ id: thread, setId: review.setId, version: review.version, action: "keep" }),
   });
   expect(kept.status).toBe(204);
   expect(readFileSync(file, "utf8")).toBe(newContent);
@@ -139,11 +139,11 @@ it.each([false, true])("proposes a video for each selected Table row with editor
 describe("built-in chat activity in space changes", () => {
   const mount = (root: string, editorSandbox: boolean) =>
     createSpaceApiRoutes(root, undefined, { ownMachine: true, editorSandbox, changes: { version: () => "stable" } });
-  const ask = (app: SpaceApp, chat: string) =>
+  const ask = (app: SpaceApp, thread: string) =>
     app.request("/api/chat", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ chat, scope: "", message: "Revise the draft", model: "mock/model", mode: "suggesting" }),
+      body: JSON.stringify({ thread, scope: "", message: "Revise the draft", model: "mock/model", mode: "suggesting" }),
     });
   async function turns(app: SpaceApp) {
     const response = await app.request("/api/space/changes");
@@ -157,7 +157,7 @@ describe("built-in chat activity in space changes", () => {
       const app = mount(spaceRoot, sandbox);
       const otherSpace = mount(tempSpace(), sandbox);
       const otherView = mount(spaceRoot, !sandbox);
-      const chat = newChat();
+      const thread = newThreadId();
       const name = "Draft.md";
       writeFileSync(path.join(spaceRoot, name), "Original.");
       const seen: ChatTurnProgress[][] = [];
@@ -173,10 +173,10 @@ describe("built-in chat activity in space changes", () => {
         { name: "propose_edit_file", input: { path: name, newContent: "Revised." }, before: poll },
         read,
       ]);
-      expect((await ask(app, chat)).status).toBe(200);
+      expect((await ask(app, thread)).status).toBe(200);
       const turn = seen[0]?.[0]?.turn;
       expect(turn).toEqual(expect.any(String));
-      const initial = { chat, turn, phase: "working", listed: 0, read: 0, staged: 0 };
+      const initial = { thread, turn, phase: "working", listed: 0, read: 0, staged: 0 };
       expect(seen).toEqual([
         [initial],
         [{ ...initial, listed: 1 }],
@@ -190,7 +190,7 @@ describe("built-in chat activity in space changes", () => {
 
   it.each([false, true])("clears a failed turn with editor sandbox %s", async (sandbox) => {
     const app = mount(spaceRoot, sandbox);
-    const chat = newChat();
+    const thread = newThreadId();
     let active: ChatTurnProgress[] = [];
     const model = answering("Unused");
     vi.spyOn(model, "doStream").mockImplementation(async () => {
@@ -198,10 +198,10 @@ describe("built-in chat activity in space changes", () => {
       throw new Error("provider failure");
     });
     resolvedTo.model = model;
-    const response = await ask(app, chat);
+    const response = await ask(app, thread);
     expect(response.status).toBe(500);
     expect(await response.text()).toContain("provider failure");
-    expect(active).toMatchObject([{ chat, phase: "working" }]);
+    expect(active).toMatchObject([{ thread, phase: "working" }]);
     expect(await turns(app)).toEqual([]);
   });
 });
@@ -209,7 +209,7 @@ describe("built-in chat activity in space changes", () => {
 describe("next prompt suggestions", () => {
   function conversation() {
     const app = createSpaceApiRoutes(spaceRoot, undefined, { ownMachine: true });
-    const chat = newChat();
+    const thread = newThreadId();
     vi.mocked(suggestNextPrompt).mockClear().mockResolvedValue("Which claims need sources?");
     const post = async (url: string, body: unknown, status = 200) => {
       const response = await app.request(url, {
@@ -222,19 +222,19 @@ describe("next prompt suggestions", () => {
     };
     const send = async (message: string, reply: string, model = "mock/model") => {
       resolvedTo.model = answering(reply);
-      const response = await post("/api/chat", { chat, scope: "", message, model });
+      const response = await post("/api/chat", { thread, scope: "", message, model });
       return (await response.json()) as ChatResponse;
     };
     const suggest = async (suggestionId: string | undefined) =>
-      (await post("/api/chats/suggest", { id: chat, suggestionId })).json();
-    return { app, chat, post, send, suggest };
+      (await post("/api/threads/suggest", { id: thread, suggestionId })).json();
+    return { app, thread, post, send, suggest };
   }
 
   it("predicts once for the latest turn, from its model and the last two exchanges alone", async () => {
-    const { app, chat, post, send, suggest } = conversation();
+    const { app, thread, post, send, suggest } = conversation();
     await send("Start a draft", "Draft started.");
     const previous = await send("Review it", "Two claims need evidence.");
-    await post("/api/chats/record", { id: chat, note: "The user accepted the change to draft.md." }, 204);
+    await post("/api/threads/record", { id: thread, note: "The user accepted the change to draft.md." }, 204);
     const latest = await send("What else?", "The ending is unclear.", "mock/reviewer");
     expect(latest).toMatchObject({ reply: "The ending is unclear.", suggestionId: expect.any(String) });
     expect(await suggest(previous.suggestionId)).toEqual({});
@@ -242,12 +242,12 @@ describe("next prompt suggestions", () => {
 
     expect(await suggest(latest.suggestionId)).toEqual({ suggestion: "Which claims need sources?" });
     expect(await suggest(latest.suggestionId)).toEqual({});
-    const log = (await (await app.request(`/api/chats/open?id=${chat}`)).json()) as ChatLogResponse;
+    const log = (await (await app.request(`/api/threads/open?id=${thread}`)).json()) as ThreadLogResponse;
     expect(log.entries.at(-1)).toEqual({ kind: "answered", reply: latest.reply });
     expect(suggestNextPrompt).toHaveBeenCalledOnce();
     expect(vi.mocked(suggestNextPrompt).mock.calls[0][0]).toEqual({
       spaceId: expect.any(String),
-      chat,
+      thread,
       scope: "",
       model: "mock/reviewer",
       messages: [
@@ -262,7 +262,7 @@ describe("next prompt suggestions", () => {
   it("honors an opt-out even for a reply already shown", async () => {
     const { send, post, suggest } = conversation();
     const first = await send("Review this", "Check the sources.");
-    await post("/api/chats/settings", { promptSuggestions: false }, 204);
+    await post("/api/chat/settings", { promptSuggestions: false }, 204);
     expect(await suggest(first.suggestionId)).toEqual({});
     expect(await send("What else?", "Nothing else.")).not.toHaveProperty("suggestionId");
     expect(suggestNextPrompt).not.toHaveBeenCalled();
@@ -283,11 +283,11 @@ describe("next prompt suggestions", () => {
     expect(suggestNextPrompt).toHaveBeenCalledOnce();
   });
 
-  it("requires both a valid chat id and a suggestion id", async () => {
-    const { chat, post, send } = conversation();
+  it("requires both a valid thread id and a suggestion id", async () => {
+    const { thread, post, send } = conversation();
     const { suggestionId } = await send("Review this", "Check the sources.");
-    await post("/api/chats/suggest", { id: "invalid", suggestionId }, 400);
-    await post("/api/chats/suggest", { id: chat }, 400);
+    await post("/api/threads/suggest", { id: "invalid", suggestionId }, 400);
+    await post("/api/threads/suggest", { id: thread }, 400);
     expect(suggestNextPrompt).not.toHaveBeenCalled();
   });
 });
@@ -302,7 +302,7 @@ describe("the chat route", () => {
       const res = await app.request("/api/chat", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ chat: newChat(), scope: "", message: "hi", model: "mock/model" }),
+        body: JSON.stringify({ thread: newThreadId(), scope: "", message: "hi", model: "mock/model" }),
       });
       expect(res.status).toBe(200);
       return model.doStreamCalls[0].maxOutputTokens;
@@ -327,7 +327,7 @@ describe("the chat route", () => {
     const res = await app.request("/api/chat?path=knowledge/orders.md", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ chat: newChat(), scope: "", message: "hi", model: "mock/model" }),
+      body: JSON.stringify({ thread: newThreadId(), scope: "", message: "hi", model: "mock/model" }),
     });
 
     expect(res.status).toBe(200);
@@ -350,7 +350,7 @@ describe("the chat route", () => {
       const res = await app.request(`/api/chat?${query}`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ chat: newChat(), scope: "", message: "hi", model: "mock/model" }),
+        body: JSON.stringify({ thread: newThreadId(), scope: "", message: "hi", model: "mock/model" }),
       });
       expect(res.status).toBe(200);
       return String(model.doStreamCalls[0].prompt[0].content);
@@ -384,7 +384,7 @@ describe("the chat route", () => {
       const res = await app.request(`/api/chat?${query}`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ chat: newChat(), scope: "", message: "hi", model: "mock/model" }),
+        body: JSON.stringify({ thread: newThreadId(), scope: "", message: "hi", model: "mock/model" }),
       });
       expect(res.status, query).toBe(200);
       return String(model.doStreamCalls[0].prompt[0].content);
@@ -426,7 +426,7 @@ describe("the chat route", () => {
       const res = await app.request(`/api/chat?${param}=${encodeURIComponent(libraryPath)}`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ chat: newChat(), scope: "", message: "hi", model: "mock/model" }),
+        body: JSON.stringify({ thread: newThreadId(), scope: "", message: "hi", model: "mock/model" }),
       });
       expect(res.status).toBe(200);
       return String(model.doStreamCalls[0].prompt[0].content);
@@ -456,7 +456,7 @@ describe("the chat route", () => {
 
   // The route rebuilds each attachment, so the handler's own tests can't
   // see a field it drops.
-  it("carries a picture's regions to the model and the chat's log, and drops a folder's", async () => {
+  it("carries a picture's regions to the model and the thread's log, and drops a folder's", async () => {
     const named = (text: string) => ({ mediaType: "image/png" as const, data: new TextEncoder().encode(text) });
     const fakeProcessor: ImageProcessor = {
       crop: async (_picture, box) => named(`crop ${box.join(" ")}`),
@@ -470,8 +470,11 @@ describe("the chat route", () => {
       writeFileSync(path.join(spaceRoot, "frame.png"), "frame");
       mkdirSync(path.join(spaceRoot, "stills.png"));
       const app = createSpaceApiRoutes(spaceRoot, undefined, { ownMachine: true });
-      const chat = newChat();
-      const upload = await app.request(`/api/chats/files?id=${chat}&name=photo.png`, { method: "POST", body: "photo" });
+      const thread = newThreadId();
+      const upload = await app.request(`/api/threads/files?id=${thread}&name=photo.png`, {
+        method: "POST",
+        body: "photo",
+      });
       expect(upload.status).toBe(200);
       const { name: photo } = (await upload.json()) as { name: string };
       const car = [{ label: "Car", box: [0.5, 0.5, 0.25, 0.25] }];
@@ -483,7 +486,7 @@ describe("the chat route", () => {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          chat,
+          thread,
           scope: "",
           message: "what are @car and @sign?",
           model: "mock/model",
@@ -505,7 +508,7 @@ describe("the chat route", () => {
       expect(read).toContain("crop 0.5 0.5 0.25 0.25");
       expect(read).toContain("marked @sign");
       expect(read).toContain("crop 0.1 0.2 0.3 0.4");
-      const log = (await (await app.request(`/api/chats/open?id=${chat}`)).json()) as ChatLogResponse;
+      const log = (await (await app.request(`/api/threads/open?id=${thread}`)).json()) as ThreadLogResponse;
       const asked = log.entries.find((entry) => entry.kind === "asked");
       expect(asked?.kind === "asked" && asked.attached).toEqual([
         { path: "frame.png", regions: car },

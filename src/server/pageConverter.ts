@@ -2,7 +2,7 @@
 // converter through this interface and never a library itself; only the
 // default implementation imports one. A host with another converter installs
 // it before any page is read.
-import { runThreadJob } from "./threadJob.ts";
+import { runWorkerJob } from "./workerJob.ts";
 
 export interface ConvertedPage {
   /** The page's title, or "" when it names none. */
@@ -50,7 +50,7 @@ function workerPageConverter(): PageConverter {
   return {
     async convert(html, url, { rough, signal }) {
       const job: PageConverterJob = { html, url, rough };
-      const reply = await runThreadJob<PageConverterReply>(WORKER_URL, job, { signal, name: "page converter" });
+      const reply = await runWorkerJob<PageConverterReply>(WORKER_URL, job, { signal, name: "page converter" });
       if ("page" in reply) return reply.page;
       throw new Error(reply.error);
     },

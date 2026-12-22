@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
-import type { ChatReviewSummary } from "../../../src/protocol/api.ts";
+import type { ThreadReviewSummary } from "../../../src/protocol/api.ts";
 import type { LibraryRow } from "../../../web/core/apiClient.ts";
 import { setLibraryPermissions } from "../../../web/core/libraries.ts";
 import { must } from "../../../web/lib/dom.ts";
-import { createChatReviews } from "../../../web/services/chatReviews.ts";
+import { createThreadReviews } from "../../../web/services/threadReviews.ts";
 import { createAppIndicators, createStatusbar, PATH_FOLDER_MENU } from "../../../web/view/statusbar.ts";
 
 vi.mock("../../../web/core/apiClient.ts", () => ({
@@ -36,7 +36,7 @@ function setup() {
     showNotices: vi.fn(),
     openFolder: vi.fn(),
     contextMenu: menu,
-    reviews: createChatReviews(vi.fn()),
+    reviews: createThreadReviews(vi.fn()),
   };
   const saves = { retrySaves: vi.fn(), reviewConflicts: vi.fn() };
   const indicators = createAppIndicators(saves);
@@ -192,7 +192,7 @@ describe("the status bar's path", () => {
 });
 
 describe("the status bar's path while a thread's changes wait", () => {
-  const thread = (...changes: ChatReviewSummary["changes"]): ChatReviewSummary[] => [
+  const thread = (...changes: ThreadReviewSummary["changes"]): ThreadReviewSummary[] => [
     { id: "thread", setId: "set", version: 1, changes, jobs: 0, recoveries: 0 },
   ];
   // Each piece of the path that shows a kind of change.

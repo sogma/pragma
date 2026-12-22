@@ -1,9 +1,9 @@
 /* A stacking context of its own, so what lies over the transcript (the
-   header, and the fade and dots at its end) stays inside the chat, under the
+   header, and the fade and dots at its end) stays inside the panel, under the
    resize strips at its edges (right-sidebar.css). */
 #right-sidebar-chat {
   --chat-header-row: 32px;
-  --chat-allowed-height: 24px;
+  --thread-allowed-height: 24px;
   --chat-header-height: var(--chat-header-row);
   --chat-header-gap: 8px;
   --chat-message-gap: 10px;
@@ -17,7 +17,7 @@
 }
 
 /* Give the fade's room to the activity row while it's visible. Scrolling
-   back through a long chat must keep old messages clear of the counts. */
+   back through a long thread must keep old messages clear of the counts. */
 #right-sidebar-chat:has(#chat-messages-end > :not([hidden])) {
   --chat-end-overlap: 0px;
 }
@@ -36,8 +36,8 @@
   color: var(--text-secondary);
 }
 
-/* One chat's transcript: its messages lay out as the panel's own, so the
-   first one's auto margin still anchors a short chat to the bottom. */
+/* One thread's transcript: its messages lay out as the panel's own, so the
+   first one's auto margin still anchors a short thread to the bottom. */
 .chat-thread {
   display: contents;
 }
@@ -49,7 +49,7 @@
   user-select: text;
 }
 
-/* Bottom-anchors a short conversation without justify-content: flex-end,
+/* Bottom-anchors a short thread without justify-content: flex-end,
    which with overflow-y: auto on a flex column stops content overflowing past
    the start edge from counting toward scrollHeight, leaving it unreachable.
    margin-top: auto on the first message consumes leftover space instead and
@@ -216,7 +216,7 @@
 }
 
 /* What the model's turn adds lands on the Find card's timing, fading in as
-   it rises 4px. The view marks a message only as it lands, so a chat shown
+   it rises 4px. The view marks a message only as it lands, so a thread shown
    again doesn't replay it. */
 .chat-arriving:is(.assistant, .confirm) {
   animation: chat-arrive var(--card-slide) both;
@@ -313,37 +313,37 @@
   font-size: inherit;
 }
 
-/* An empty chat's list of its scope's latest chats, at the foot of the
+/* An empty thread's list of its scope's latest threads, at the foot of the
    transcript where its first message would be. */
-.chat-recent {
+.thread-recent {
   margin-top: auto;
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
 
-.chat-recent-heading {
+.thread-recent-heading {
   padding: 0 10px 4px;
 }
 
-.chat-recent-row {
+.thread-recent-row {
   padding-block: 6px;
 }
 
-.chat-recent-title {
+.thread-recent-title {
   flex: 1;
   min-width: 0;
   font-weight: normal;
 }
 
 /* It counts up, a second at a time at first, so its digits keep one width. */
-.chat-recent-when {
+.thread-recent-when {
   flex: none;
   font-variant-numeric: tabular-nums;
 }
 
 /* A long folder name gives way before the title does. */
-.chat-recent-from {
+.thread-recent-from {
   flex: 0 1 auto;
   max-width: 40%;
   overflow: hidden;
@@ -351,7 +351,7 @@
   white-space: nowrap;
 }
 
-.chat-recent-all {
+.thread-recent-all {
   align-self: flex-start;
   padding: 4px 10px;
   border-radius: var(--control-radius);

@@ -10,7 +10,7 @@ const reading = (read: PdfTextReader["read"]) => installPdfTextReader({ read });
 
 afterEach(() => installPdfTextReader(real));
 
-describe("a PDF read for a chat", () => {
+describe("a PDF read for a thread", () => {
   it("keeps each page's text under its heading, and says which pages have none", async () => {
     const pdf = pdfOf([["Clause one", "Clause (two)"], [], ["  Signed  "]]);
     expect(await pdfAsMarkdown(pdf, "terms.pdf", open())).toBe(
@@ -65,7 +65,7 @@ describe("a PDF read for a chat", () => {
     await expect(read).rejects.toThrow("The turn stopped.");
   });
 
-  it("keeps no more text than a chat keeps of a file, and says on which page it stops", async () => {
+  it("keeps no more text than a thread keeps of a file, and says on which page it stops", async () => {
     const page = "word ".repeat(200_000).trim();
     reading(async () => ({ pages: [page, page, page], pageCount: 40 }));
     const markdown = await pdfAsMarkdown(pdfOf([["x"]]), "book.pdf", open());

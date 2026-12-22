@@ -375,7 +375,7 @@ export interface GalleryPaneDeps {
   /** Copies files dropped from outside Pragma into `dir`, as a tree drop
    * does, with its progress dialog. */
   importFiles(files: readonly File[], dir: string): Promise<DroppedImportResult>;
-  /** Saves a copy of a chat's image in `folder`, answering with its path. */
+  /** Saves a copy of a thread's image in `folder`, answering with its path. */
   saveChatImage(image: ChatImageRef, folder: string): Promise<string>;
   /** The rooted paths of the entries a drag in flight carries: a tree's rows,
    * a tile, a bookmark. */
@@ -1237,7 +1237,7 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
   });
   canvas.addEventListener("dragend", () => mark(undefined));
 
-  // Files from outside Pragma and a chat's image are copied, and entries
+  // Files from outside Pragma and a thread's image are copied, and entries
   // moved, into the folder tile under the pointer, else into this folder.
   // Held on the scroll region, not the canvas: an empty folder's canvas has
   // no height to drop on. Nothing opens after; the first tile to land is

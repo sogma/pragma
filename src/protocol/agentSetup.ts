@@ -1,7 +1,7 @@
-import { type ChatSummary, isChatAgent } from "./api.ts";
+import { isChatAgent, type ThreadSummary } from "./api.ts";
 
 export type SetupAgent = "claude" | "codex";
-type Agent = NonNullable<ChatSummary["agent"]>;
+type Agent = NonNullable<ThreadSummary["agent"]>;
 export type FlowAgent = Exclude<Agent, "claude-code">;
 
 // The leading slash keeps these out of the provider/model namespace.

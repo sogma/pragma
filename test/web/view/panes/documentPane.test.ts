@@ -7,9 +7,9 @@ import {
   type AppletFileResponse,
   type Backlink,
   type FileResponse,
-  fetchChatReviewOriginal,
   fetchRelatedPassages,
   fetchSkillFile,
+  fetchThreadReviewOriginal,
   getBacklinks,
   type PassageResults,
   type Tab,
@@ -21,7 +21,6 @@ import { acceptAll, proposeReplacement } from "../../../../web/editProposal.ts";
 import { EMBEDDED_IMAGE_MENU } from "../../../../web/lib/embeddedImageMenu.ts";
 import type { TagSource } from "../../../../web/lib/tagSuggestions.ts";
 import { installTextMenu } from "../../../../web/lib/textMenu.ts";
-import { createChatReviews } from "../../../../web/services/chatReviews.ts";
 import type { CommandContext } from "../../../../web/services/commands.ts";
 import { createDialogService } from "../../../../web/services/dialog.ts";
 import { createDocuments } from "../../../../web/services/documents.ts";
@@ -29,6 +28,7 @@ import { createFormats, type FormatRegistry } from "../../../../web/services/for
 import type { MenuItem } from "../../../../web/services/menus.ts";
 import type { SaveQueue } from "../../../../web/services/saveQueue.ts";
 import type { EditorLayout, Setting } from "../../../../web/services/settings.ts";
+import { createThreadReviews } from "../../../../web/services/threadReviews.ts";
 import { createLinksList } from "../../../../web/view/linksList.ts";
 import {
   appletSourcePane,
@@ -100,7 +100,7 @@ vi.mock("../../../../web/core/apiClient.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../../web/core/apiClient.ts")>()),
   getBacklinks: vi.fn(async () => []),
   fetchRelatedPassages: vi.fn(),
-  fetchChatReviewOriginal: vi.fn(),
+  fetchThreadReviewOriginal: vi.fn(),
   fetchSkillFile: vi.fn(async (address: string) => ({
     address,
     content: "---\nname: review\ndescription: Reviews a draft.\n---\n\nRead it twice.\n",
@@ -142,7 +142,7 @@ function setup(kind: DocumentPaneKind = "document", onDisk: FileResponse = noteF
   const documents = createDocuments({ queue, fetchFile: loadFile });
   let readingView = false;
   let sourceMode = false;
-  const reviews = createChatReviews(vi.fn());
+  const reviews = createThreadReviews(vi.fn());
   const deps = {
     documents,
     saveQueue: queue,
@@ -2010,7 +2010,7 @@ describe("a page pending in the sandbox", () => {
     jobs: 0,
     recoveries: 0,
   };
-  const original = vi.mocked(fetchChatReviewOriginal);
+  const original = vi.mocked(fetchThreadReviewOriginal);
   const WAS = "---\ntags:\n  - a\nmood: low\n---\n\n# Ballad\n\nfirst verse\n";
 
   beforeEach(() => {

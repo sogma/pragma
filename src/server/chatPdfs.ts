@@ -1,11 +1,11 @@
 // A PDF the user adds to an assistant turn, from the space or from outside it,
-// is read for its text once, as the turn is sent, and the chat keeps that
+// is read for its text once, as the turn is sent, and the thread keeps that
 // text as Markdown with a heading for each page, never the PDF. Every later
-// turn hands the model the text again, as it does any text file the chat
+// turn hands the model the text again, as it does any text file the thread
 // keeps.
 import { CHAT_TEXT_MAX_BYTES, chatPdfTextName } from "../protocol/chatFiles.ts";
-import { keepChatFile } from "./chats.ts";
 import { PdfPasswordError, type PdfText, pdfTextReader } from "./pdfText.ts";
+import { keepChatFile } from "./threads.ts";
 
 /** How long one PDF may take to read. */
 export const PDF_READ_MS = 30_000;
@@ -20,10 +20,10 @@ export class UnreadablePdf extends Error {
 
 const encoder = new TextEncoder();
 
-// Room under the chat's cap for the line saying where the text stops.
+// Room under the thread's cap for the line saying where the text stops.
 const CLOSING_BYTES = 200;
 
-/** The text of the PDF `data`, as the chat keeps it. Rejects with an
+/** The text of the PDF `data`, as the thread keeps it. Rejects with an
  * UnreadablePdf naming the PDF by `name`, and with the reason once `signal`
  * aborts. `readMs` is for tests. */
 export async function pdfAsMarkdown(
@@ -54,17 +54,17 @@ export async function pdfAsMarkdown(
   return markdownOf(pages, read.pageCount);
 }
 
-/** Reads a PDF and keeps its text with the chat, resolving with the name
+/** Reads a PDF and keeps its text with the thread, resolving with the name
  * the text took there. */
 export async function keepChatPdf(
   spaceRoot: string,
-  chat: string,
+  thread: string,
   name: string,
   data: Uint8Array,
   signal: AbortSignal,
 ): Promise<string> {
   const markdown = await pdfAsMarkdown(data, name, signal);
-  return keepChatFile(spaceRoot, chat, chatPdfTextName(name), encoder.encode(markdown));
+  return keepChatFile(spaceRoot, thread, chatPdfTextName(name), encoder.encode(markdown));
 }
 
 // A page's text without control characters, trailing spaces or runs of
@@ -77,7 +77,7 @@ function tidy(text: string): string {
     .trim();
 }
 
-// The pages under their headings, as many as fit the chat's cap on a text
+// The pages under their headings, as many as fit the thread's cap on a text
 // file, the last cut within itself when even the first doesn't fit.
 function markdownOf(pages: readonly string[], pageCount: number): string {
   const budget = CHAT_TEXT_MAX_BYTES - CLOSING_BYTES;

@@ -4,11 +4,11 @@
 // one model, two view states.
 import { afterEach, describe, expect, it, type Mock, vi } from "vitest";
 import type { FileResponse, Tab, TextFileResponse } from "../../../web/core/apiClient.ts";
-import { createChatReviews } from "../../../web/services/chatReviews.ts";
 import { createDialogService } from "../../../web/services/dialog.ts";
 import { createDocuments } from "../../../web/services/documents.ts";
 import { createEditorPanes, type EditorPane } from "../../../web/services/editorPanes.ts";
 import type { SaveQueue } from "../../../web/services/saveQueue.ts";
+import { createThreadReviews } from "../../../web/services/threadReviews.ts";
 import { createEditorGroupView } from "../../../web/view/editorGroup.ts";
 import { createLinksList } from "../../../web/view/linksList.ts";
 import { documentPane, isDocumentPane } from "../../../web/view/panes/documentPane.ts";
@@ -90,7 +90,7 @@ function setup() {
     documentPane({
       documents,
       saveQueue: queue,
-      reviews: createChatReviews(vi.fn()),
+      reviews: createThreadReviews(vi.fn()),
       layout: testLayout(),
       loadFile,
       formats: testFormats(),

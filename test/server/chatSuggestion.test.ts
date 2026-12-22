@@ -13,7 +13,7 @@ vi.mock("../../src/server/generationLog.ts", () => ({ recordCall: vi.fn() }));
 const turn = {
   spaceId: "space",
   scope: "drafts",
-  chat: "chat",
+  thread: "thread",
   model: "local/writer",
   messages: [
     { role: "user", content: "¿Qué le falta a esta escena?" },
@@ -38,7 +38,7 @@ describe("next prompt suggestions", () => {
     expect(request.content).toBe(JSON.stringify(turn.messages));
     expect(recordCall).toHaveBeenCalledExactlyOnceWith(turn.spaceId, {
       media: "text",
-      chat: turn.chat,
+      thread: turn.thread,
       scope: turn.scope,
       model: turn.model,
       effort: "low",
@@ -82,7 +82,7 @@ describe("next prompt suggestions", () => {
     expect(await predict()).toBeUndefined();
   });
 
-  it("silently drops provider failures without keeping errors that could quote the chat", async () => {
+  it("silently drops provider failures without keeping errors that could quote the thread", async () => {
     complete.mockRejectedValueOnce(new Error(turn.messages[0].content));
     expect(await predict()).toBeUndefined();
     expect(recordCall).toHaveBeenCalledWith(turn.spaceId, expect.objectContaining({ outcome: "failed" }));

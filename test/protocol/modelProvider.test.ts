@@ -452,7 +452,7 @@ describe("the OpenAI text endpoints", () => {
 
   // Without the counts, a reply the context window cut short reads as one
   // that spent its whole output limit.
-  it("asks a Chat Completions endpoint for its token counts as it streams", async () => {
+  it("asks a Thread Completions endpoint for its token counts as it streams", async () => {
     const chunk = (fields: object) =>
       `data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", created: 1, model: "qwen/q", ...fields })}\n\n`;
     fetchMock.mockResolvedValue(

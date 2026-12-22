@@ -127,7 +127,7 @@ describe("flowProposals", () => {
     expect(outcome.note).toContain("`joinText-1` is `joinText-2`");
   });
 
-  it("undoes an applied change exactly when the chat sends it back reversed", () => {
+  it("undoes an applied change exactly when the thread sends it back reversed", () => {
     const { canvas, proposals, announce } = setup(base);
     const change = edit(base, theirs);
     propose(proposals, change);

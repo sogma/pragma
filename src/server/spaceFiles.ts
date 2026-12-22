@@ -509,7 +509,7 @@ export async function readNamedForPrompt(
 }
 
 /** Best-effort read of the space root's `AGENTS.md`, its name in any case:
- * loaded once per chat and folded into the system prompt, silently absent if
+ * loaded once per thread and folded into the system prompt, silently absent if
  * the space has none, and withheld if private. No other filename is read as
  * the space's rules. */
 export async function readSpaceRulesFile(spaceRoot: string): Promise<string | null> {

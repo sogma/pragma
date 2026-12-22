@@ -1,4 +1,4 @@
-// The chat's model and effort: the showing scope's, kept by the host with
+// The chat model and its effort: the showing scope's, kept by the host with
 // the scope's other picks, never this browser, since a model is named by a
 // provider this install set up.
 import { Emitter } from "../lib/emitter.ts";

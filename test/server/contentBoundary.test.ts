@@ -18,7 +18,7 @@ const HOST_ONLY = new Set([
   "protocol/scaffoldSpace.ts",
   "server/builtApp.ts",
   "server/changeFeeds.ts",
-  "server/chatStore.ts",
+  "server/threadStore.ts",
   "server/generationStore.ts",
   "server/gitHandler.ts",
   "server/historyStore.ts",

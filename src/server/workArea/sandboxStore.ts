@@ -19,13 +19,8 @@ import {
 import path from "node:path";
 import { LockBusyError, withFileLock } from "../../config/fileLock.ts";
 import { withHostStateLock, writeHostStateFile } from "../../config/hostStateFile.ts";
-import {
-  globalCacheDir,
-  globalChatSessionsDir,
-  globalConfigDir,
-  globalSpaceStorageDir,
-} from "../../config/loadConfig.ts";
-import { isChatId } from "../../protocol/api.ts";
+import { globalCacheDir, globalConfigDir, globalSpaceStorageDir, globalThreadsDir } from "../../config/loadConfig.ts";
+import { isThreadId } from "../../protocol/api.ts";
 import { entryNameKey, newEntryNameProblem } from "../../protocol/entryName.ts";
 import { type ByteSource, byteHash, byteSize, copyBytes, type FileBytes, visitBytes } from "./byteSource.ts";
 import { WorkAreaError } from "./spaceFS.ts";
@@ -270,19 +265,19 @@ async function lockTurn(file: string, hold: () => Promise<void>) {
   }
 }
 
-async function checkTurns(root: string, purpose: "inspect" | "remove", chat?: string) {
+async function checkTurns(root: string, purpose: "inspect" | "remove", thread?: string) {
   const folder = path.join(root, ".turns");
   if (!storage(() => lstatSync(folder, { throwIfNoEntry: false }))) return;
   const names = storage(() => {
     directory(folder);
-    return chat === undefined ? readdirSync(folder) : [chat];
+    return thread === undefined ? readdirSync(folder) : [thread];
   });
   for (const name of names) {
-    check(isChatId(name), "storage", "Invalid agent thread lock");
+    check(isThreadId(name), "storage", "Invalid agent thread lock");
     const file = path.join(folder, name);
     if (!storage(() => regular(file))) continue;
     await lockTurn(file, async () => {});
-    if (purpose === "remove" && chat !== undefined) storage(() => unlinkSync(file));
+    if (purpose === "remove" && thread !== undefined) storage(() => unlinkSync(file));
   }
 }
 
@@ -291,7 +286,7 @@ async function checkTurns(root: string, purpose: "inspect" | "remove", chat?: st
 export function withSandboxRecords<T>(
   spaceId: string,
   consume: (records: unknown[]) => Promise<T>,
-  removing: boolean | { chat: string } = false,
+  removing: boolean | { thread: string } = false,
 ) {
   const host = normalizedHost(globalSpaceStorageDir(spaceId));
   return lockHost(host, async () => {
@@ -318,7 +313,7 @@ export function withSandboxRecords<T>(
     });
     if (removing === true) await checkAgents(spaceId);
     if (removing)
-      await checkTurns(path.join(host, "sandboxes"), "remove", removing === true ? undefined : removing.chat);
+      await checkTurns(path.join(host, "sandboxes"), "remove", removing === true ? undefined : removing.thread);
     return consume(records);
   });
 }
@@ -406,11 +401,11 @@ export function createSandboxStore(
 
   // A previous owner can finish between the first log read and the
   // probe. Reread while the space lock excludes new owners and removal.
-  function inspectAgentTurn<T>(chat: string, read: (busy: boolean) => Promise<T>) {
-    check(isChatId(chat), "invalid", "Invalid thread ID");
+  function inspectAgentTurn<T>(thread: string, read: (busy: boolean) => Promise<T>) {
+    check(isThreadId(thread), "invalid", "Invalid thread ID");
     return withSpaceLock(async () => {
       try {
-        await checkTurns(root, "inspect", chat);
+        await checkTurns(root, "inspect", thread);
       } catch (error) {
         if (error instanceof AgentTurnBusyError) return read(true);
         throw error;
@@ -423,18 +418,18 @@ export function createSandboxStore(
   // the same space lock, which we release before running a prompt so
   // unrelated threads, tools and permission changes can still proceed.
   async function withAgentTurn<T>(
-    chat: string,
+    thread: string,
     run: () => Promise<T>,
     needsLease?: () => Promise<boolean>,
   ): Promise<T> {
-    check(isChatId(chat), "invalid", "Invalid thread ID");
+    check(isThreadId(thread), "invalid", "Invalid thread ID");
     const release = Promise.withResolvers<void>();
     const lease = await locked(async () => {
       // A review must check its binding under the removal lock so it
       // cannot recreate a lease for a thread that was just deleted.
       if (needsLease && !(await needsLease())) return;
       const file = storage(() => {
-        const file = path.join(directory(path.join(root, ".turns"), true), chat);
+        const file = path.join(directory(path.join(root, ".turns"), true), thread);
         regular(file);
         return file;
       });
@@ -642,13 +637,13 @@ export function createSandboxStore(
     locked,
     inspectAgentTurn,
     withAgentTurn,
-    agentHome(chat: string, cli: "claude" | "codex") {
+    agentHome(thread: string, cli: "claude" | "codex") {
       lockedRecords();
-      check(isChatId(chat), "invalid", "Invalid thread ID");
+      check(isThreadId(thread), "invalid", "Invalid thread ID");
       return storage(() => {
         const folder = path.join(
-          normalizedHost(globalChatSessionsDir(spaceId)),
-          chat,
+          normalizedHost(globalThreadsDir(spaceId)),
+          thread,
           cli === "codex" ? ".codex-home" : ".claude-home",
         );
         check(contains(host, folder), "storage", "The thread storage moved");

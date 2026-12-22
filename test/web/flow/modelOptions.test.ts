@@ -244,7 +244,7 @@ describe("createModelFields", () => {
     expect(button.dataset.tooltip).toBe("Default model: qwen (LM Studio)");
   });
 
-  // A Generate node's effort is set where its model is, as chat's is.
+  // A Generate node's effort is set where its model is, as thread's is.
   it("pins an effort slider under a node's menu for a model that takes levels, and names the level it runs at", async () => {
     const levels = ["low", "medium", "high", "xhigh"] as const;
     vi.mocked(fetchModels).mockResolvedValue({

@@ -12,13 +12,11 @@ import path from "node:path";
 import { loadGlobalConfig } from "../config/loadConfig.ts";
 import { extensionForMediaType, RASTER_IMAGE_EXTENSIONS, VIDEO_EXTENSIONS } from "../protocol/types.ts";
 import { checkVideoJob, type VideoData, type VideoJob, type VideoOperation } from "../protocol/videoGeneration.ts";
-import type { ChatImageData } from "./chatStore.ts";
-import { keepChatImage } from "./chats.ts";
 import { contentFiles } from "./contentFiles.ts";
 import { fetchPublic, fetchPublicToFile } from "./fetchPublic.ts";
 import { findResult, saveResult } from "./generatedResults.ts";
 import { recordJobEnd } from "./generationLog.ts";
-import { type JobChat, type JobRecord, type JobStore, jobStore } from "./jobs.ts";
+import { type JobRecord, type JobStore, type JobThread, jobStore } from "./jobs.ts";
 import {
   type ResolvedImageModel,
   type ResolvedVideoModel,
@@ -27,6 +25,8 @@ import {
 } from "./mediaModels.ts";
 import { resolveHeldPath } from "./rootedFiles.ts";
 import { withFileLock, writeFileAtomic } from "./spaceFiles.ts";
+import type { ChatImageData } from "./threadStore.ts";
+import { keepChatImage } from "./threads.ts";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -87,7 +87,7 @@ export type JobInputs = Pick<JobRecord, "spaceId" | "folder" | "digest">;
  * hears so, and the runner tries again. */
 export class UnsavedResult extends Error {}
 
-// A result with nowhere left to keep it, its chat deleted: the job ends
+// A result with nowhere left to keep it, its thread deleted: the job ends
 // without it rather than trying again.
 class Unkept extends Error {}
 
@@ -129,9 +129,9 @@ export interface JobRunnerDeps {
   sleep(ms: number): Promise<void>;
   now(): number;
   spaceRoot(spaceId: string): string | undefined;
-  /** Keeps a chat's image with its chat, resolving with the name it took,
-   * or undefined when the chat is gone. */
-  keepChatImage(job: JobRecord & { chat: JobChat }, image: ChatImageData): Promise<string | undefined>;
+  /** Keeps a thread's image with its thread, resolving with the name it took,
+   * or undefined when the thread is gone. */
+  keepChatImage(job: JobRecord & { thread: JobThread }, image: ChatImageData): Promise<string | undefined>;
   /** Told once a job ends, saved, failed or cancelled, as recorded. */
   ended?(job: JobRecord): Promise<void>;
 }
@@ -203,9 +203,9 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
     waiters.clear();
   }
 
-  // A chat's image, kept with the chat once: a record another process has
+  // A thread's image, kept with the thread once: a record another process has
   // already ended as saved names the image it kept.
-  async function keepWithChat(job: JobRecord & { chat: JobChat }, result: VideoData): Promise<{ file: string }> {
+  async function keepWithThread(job: JobRecord & { thread: JobThread }, result: VideoData): Promise<{ file: string }> {
     const stored = await deps.store().get(job.id);
     if (stored?.stage === "saved" && stored.file !== undefined) return { file: stored.file };
     const { noun, maxBytes, extensions } = KINDS[job.kind];
@@ -225,7 +225,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 
   // The saved file's name, and its path when this call wrote it.
   async function save(job: JobRecord, result: VideoData): Promise<{ file: string; written?: string }> {
-    if (job.chat) return keepWithChat({ ...job, chat: job.chat }, result);
+    if (job.thread) return keepWithThread({ ...job, thread: job.thread }, result);
     const kind = KINDS[job.kind];
     const spaceRoot = deps.spaceRoot(job.spaceId);
     if (spaceRoot === undefined) throw new Error("Its space is no longer registered here.");
@@ -524,12 +524,12 @@ export function jobRunner(): JobRunner {
     now: Date.now,
     spaceRoot: (spaceId) => loadGlobalConfig().spaces?.[spaceId]?.path,
     ended: recordJobEnd,
-    keepChatImage: async ({ spaceId, model, chat }, image) =>
+    keepChatImage: async ({ spaceId, model, thread }, image) =>
       (
         await keepChatImage(
           spaceId,
-          chat.id,
-          { card: chat.card, model, prompt: chat.prompt, references: chat.references },
+          thread.id,
+          { card: thread.card, model, prompt: thread.prompt, references: thread.references },
           image,
         )
       )?.name,

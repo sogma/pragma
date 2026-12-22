@@ -1811,13 +1811,13 @@ describe("the gallery pane", () => {
       expect(pane.selectedFile?.()?.path).toBe("lib:footage/day 2");
     });
 
-    it("saves a copy of a chat's image dropped on it", async () => {
+    it("saves a copy of a thread's image dropped on it", async () => {
       const listFolder = vi.fn(async () => ({ entries: [file("a.png")], order: BY_NAME }));
       const saveChatImage = vi.fn(async () => "lib:footage/copy.png");
       const { pane, scroller } = setup([], { listFolder, saveChatImage });
       await open(pane);
       listFolder.mockResolvedValue({ entries: [file("a.png"), file("copy.png")], order: BY_NAME });
-      const image = { chat: "c1", name: "copy.png" };
+      const image = { thread: "c1", name: "copy.png" };
       const { over } = dropOn(scroller, { data: { [CHAT_IMAGE_DRAG_TYPE]: JSON.stringify(image) } });
       expect(over.dataTransfer?.dropEffect).toBe("copy");
       expect(saveChatImage).toHaveBeenCalledWith(image, "lib:footage");

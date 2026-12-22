@@ -41,7 +41,7 @@ type MapChange<T> = (current: Record<string, T>) => Record<string, T> | undefine
 
 /** What a context keeps. Its guides and look are as the client sent them:
  * it reads what it doesn't know as none. Its card mode, gallery layout,
- * canvas mode and its chats' model and effort are read here, a blank model
+ * canvas mode and its threads' model and effort are read here, a blank model
  * or effort being the default's. */
 export interface ContextPicks {
   guides?: unknown;

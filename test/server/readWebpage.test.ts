@@ -1,16 +1,16 @@
 import { describe, expect, it } from "vitest";
 import type { ReadPage } from "../../src/protocol/api.ts";
-import { type ChatEvent, chatTextFileNames, modelHistory, parseChatEvent } from "../../src/server/chatLog.ts";
 import { WHOLE_PAGE_CHARS } from "../../src/server/readPages.ts";
 import { type ChatPages, readWebpageTool } from "../../src/server/readWebpage.ts";
+import { chatTextFileNames, modelHistory, parseThreadEvent, type ThreadEvent } from "../../src/server/threadLog.ts";
 import { UnreadablePage, type WebPage } from "../../src/server/webPages.ts";
 
-// The assistant's read_webpage tool, on a chat kept in memory, with the
+// The assistant's read_webpage tool, on a thread kept in memory, with the
 // download and the distilling call stood in for.
 
 type Distilled = { system: string; content: string };
 
-function chat(userTexts: string[], read: ReadPage[] = [], files = new Map<string, string>()) {
+function thread(userTexts: string[], read: ReadPage[] = [], files = new Map<string, string>()) {
   const distilled: Distilled[] = [];
   let answer = (_call: Distilled) => "## Prices\n\nPro is $9 a month.";
   const pages: ChatPages = {
@@ -67,7 +67,7 @@ const longPage = (chars: number) => {
 
 describe("read_webpage", () => {
   it("reads the user's link without asking, past a trailing period and a different fragment", async () => {
-    const { pages, files } = chat(["Look at https://site.example/pricing.", "And https://site.example/docs#intro"]);
+    const { pages, files } = thread(["Look at https://site.example/pricing.", "And https://site.example/docs#intro"]);
     const { fetched, fetchPage } = site({
       "https://site.example/pricing": { title: "Plans", markdown: SHORT },
       "https://site.example/docs": { title: "Docs", markdown: "Docs text." },
@@ -90,7 +90,7 @@ describe("read_webpage", () => {
   });
 
   it("refuses the user's link with a query added, and a link found on a page, until the user adds it", async () => {
-    const { pages } = chat(["Read https://site.example/pricing"]);
+    const { pages } = thread(["Read https://site.example/pricing"]);
     const { fetched, fetchPage } = site({
       "https://site.example/pricing": { title: "Plans", markdown: "See https://other.example/offer for more." },
       "https://other.example/offer": { title: "Offer", markdown: "The offer." },
@@ -107,14 +107,14 @@ describe("read_webpage", () => {
     expect(web.askedToRead).toEqual(["https://site.example/pricing?q=the-user's-notes", "https://other.example/offer"]);
 
     // Attached, the link is in the user's next message.
-    const next = chat(["Read https://site.example/pricing", "https://other.example/offer"]);
+    const next = thread(["Read https://site.example/pricing", "https://other.example/offer"]);
     const attached = readWebpageTool(next.pages, fetchPage);
     expect(await read(attached, { urls: ["https://other.example/offer"], query: "offer" })).toContain("The offer.");
     expect(attached.askedToRead).toEqual([]);
   });
 
   it("hands a page under 10,000 characters back whole, and draws the answer from a longer one", async () => {
-    const { pages, distilled } = chat(["https://site.example/short https://site.example/long"]);
+    const { pages, distilled } = thread(["https://site.example/short https://site.example/long"]);
     const { fetchPage } = site({
       "https://site.example/short": { title: "Short", markdown: longPage(WHOLE_PAGE_CHARS - 1) },
       "https://site.example/long": { title: "Long", markdown: longPage(WHOLE_PAGE_CHARS) },
@@ -131,7 +131,7 @@ describe("read_webpage", () => {
     );
     expect(long).not.toContain("Filler words.");
     expect(long).toContain('for the query "What does Pro cost?":\n\n## Prices\n\nPro is $9 a month.');
-    expect(long).toContain('The page "Long" is 10,000 characters, kept with this chat as "Long.md".');
+    expect(long).toContain('The page "Long" is 10,000 characters, kept with this thread as "Long.md".');
     expect(long).toContain("Its headings:\n- Plans\n  - Prices\n  - Terms");
     expect(long).not.toContain("not a heading");
     expect(web.readPages[1]).toMatchObject({
@@ -142,7 +142,7 @@ describe("read_webpage", () => {
   });
 
   it("passes on a page that doesn't answer, and a summary labeled as one", async () => {
-    const { pages, answerWith, distilled } = chat(["https://site.example/long"]);
+    const { pages, answerWith, distilled } = thread(["https://site.example/long"]);
     const { fetchPage } = site({ "https://site.example/long": { title: "Long", markdown: longPage(20_000) } });
     const web = readWebpageTool(pages, fetchPage);
     answerWith(() => "The page doesn't answer what the office's hours are.");
@@ -157,7 +157,7 @@ describe("read_webpage", () => {
   });
 
   it("reads a page past one call in parts, joining summaries but not passages that fit", async () => {
-    const { pages, answerWith, distilled } = chat(["https://site.example/huge"]);
+    const { pages, answerWith, distilled } = thread(["https://site.example/huge"]);
     const { fetchPage } = site({ "https://site.example/huge": { title: "Huge", markdown: longPage(120_000) } });
     const web = readWebpageTool(pages, fetchPage);
     answerWith(({ content }) =>
@@ -179,9 +179,9 @@ describe("read_webpage", () => {
     expect(summary).toContain("Summary: the whole page.");
   });
 
-  it("asks again of the copy the chat keeps, and downloads again only when fresh", async () => {
+  it("asks again of the copy the thread keeps, and downloads again only when fresh", async () => {
     const kept: ReadPage = { file: "Plans.md", url: "https://site.example/pricing", title: "Plans", readAt: 1_000 };
-    const { pages, files } = chat(["https://site.example/pricing"], [kept], new Map([["Plans.md", SHORT]]));
+    const { pages, files } = thread(["https://site.example/pricing"], [kept], new Map([["Plans.md", SHORT]]));
     const { fetched, fetchPage } = site({ "https://site.example/pricing": { title: "Plans", markdown: "Changed." } });
     const web = readWebpageTool(pages, fetchPage);
     expect(await read(web, { urls: ["https://site.example/pricing"], query: "plans" })).toContain(SHORT);
@@ -197,7 +197,7 @@ describe("read_webpage", () => {
   });
 
   it("tells the assistant why a page couldn't be read", async () => {
-    const { pages } = chat(["https://site.example/gone"]);
+    const { pages } = thread(["https://site.example/gone"]);
     const web = readWebpageTool(pages, site({}).fetchPage);
     expect(await read(web, { urls: ["https://site.example/gone"], query: "x" })).toBe(
       "Couldn't read https://site.example/gone: The site has no page at this address (it answered 404).",
@@ -216,7 +216,7 @@ describe("pages read, on later turns", () => {
     query: "price",
     answer: "Pro is $9.",
   };
-  const events: ChatEvent[] = [
+  const events: ThreadEvent[] = [
     { type: "asked", at: 1, text: "Read https://site.example/pricing and https://site.example/long" },
     { type: "answered", at: 2, reply: "Pro is $9.", readPages: [short, answered] },
     { type: "asked", at: 3, text: "And the terms?" },
@@ -244,7 +244,7 @@ describe("pages read, on later turns", () => {
 
   it("are kept by the log's parser, which drops a list it can't read and keeps the reply", () => {
     const line = JSON.stringify({ ...events[1], askedToRead: ["https://other.example/"] });
-    expect(parseChatEvent(line)).toEqual({ ...events[1], askedToRead: ["https://other.example/"] });
+    expect(parseThreadEvent(line)).toEqual({ ...events[1], askedToRead: ["https://other.example/"] });
     const broken = JSON.stringify({
       type: "answered",
       at: 2,
@@ -252,6 +252,6 @@ describe("pages read, on later turns", () => {
       readPages: [{ file: 3 }],
       askedToRead: "x",
     });
-    expect(parseChatEvent(broken)).toEqual({ type: "answered", at: 2, reply: "Hi." });
+    expect(parseThreadEvent(broken)).toEqual({ type: "answered", at: 2, reply: "Hi." });
   });
 });

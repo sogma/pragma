@@ -205,7 +205,7 @@
   color: var(--text-primary);
 }
 
-/* A toolbar action's solid blue: Run, Restore, Sync, the chat's send. Never
+/* A toolbar action's solid blue: Run, Restore, Sync, the chat's Send. Never
    a dialog's or form's default button, which is .btn.primary. The fill and
    the label's colour only; each keeps its own shape, and after .icon-button
    so its fill wins there too. */

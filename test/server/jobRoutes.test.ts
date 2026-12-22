@@ -49,8 +49,8 @@ afterEach(() => {
 
 describe("/api/jobs", () => {
   it("keeps a thread's image job out of document job lists and controls", async () => {
-    const chat = { id: "c".repeat(32), card: "image", prompt: "A red cup" };
-    await store.add(job("a", { kind: "image", document: "", chat }));
+    const thread = { id: "c".repeat(32), card: "image", prompt: "A red cup" };
+    await store.add(job("a", { kind: "image", document: "", thread }));
     expect(await (await app.request("/api/jobs?waiting=a")).json()).toEqual({ jobs: [] });
     expect((await store.get("a"))?.watchedUntil).toBeUndefined();
     const cancel = await app.request("/api/jobs/cancel", { method: "POST", body: JSON.stringify({ id: "a" }) });

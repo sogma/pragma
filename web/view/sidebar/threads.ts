@@ -1,8 +1,8 @@
 // The Threads view: every assistant thread the space keeps, under its context,
 // newest first.
-// What it draws is the chat panel's (services/chatList.ts); a row shows its
+// What it draws is the chat panel's (services/threadList.ts); a row shows its
 // thread in the right sidebar, and its right-click opens the Threads list's row
-// menu. The interface says thread; the code and the host keep "chat".
+// menu.
 //
 // A closed thread leaves its context for the Closed section at the foot,
 // most recently closed first, until it is reopened: by its row's button or
@@ -10,7 +10,7 @@
 //
 // Which contexts are folded and which show all their threads is this
 // session's alone.
-import type { ChatSummary } from "../../../src/protocol/api.ts";
+import type { ThreadSummary } from "../../../src/protocol/api.ts";
 import { dirnameOf } from "../../../src/protocol/rootedPath.ts";
 import { isAgentsFile } from "../../../src/protocol/scopes.ts";
 import type { SpaceTreeNode } from "../../core/apiClient.ts";
@@ -21,20 +21,20 @@ import { Emitter } from "../../lib/emitter.ts";
 import { flash } from "../../lib/flash.ts";
 import { createSectionAction, createSectionStack } from "../../lib/sectionStack.ts";
 import { createSinceClock, type SinceTime } from "../../lib/sinceClock.ts";
-import {
-  CHAT_ROW_MENU,
-  type ChatList,
-  type ChatListState,
-  cameFrom,
-  chatList,
-  contextNames,
-  scopeIconAt,
-} from "../../services/chatList.ts";
 import type { CommandRegistry } from "../../services/commands.ts";
 import type { ContextMenuService } from "../../services/menus.ts";
 import { closedThreadsHeight, closedThreadsOpen } from "../../services/settings.ts";
 import type { RailStatus, SidebarView } from "../../services/sidebarViews.ts";
 import { spaceChanges } from "../../services/spaceChanges.ts";
+import {
+  cameFrom,
+  contextNames,
+  scopeIconAt,
+  THREAD_ROW_MENU,
+  type ThreadList,
+  type ThreadListState,
+  threadList,
+} from "../../services/threadList.ts";
 import type { Chat } from "../chat.ts";
 
 export const THREADS_VIEW_ID = "threads";
@@ -59,7 +59,7 @@ export interface ThreadsViewDeps {
   // Brings the view up, the sidebar with it.
   show(): void;
   // The app's own, unless a test hands in another.
-  list?: Pick<ChatList, "get" | "subscribe">;
+  list?: Pick<ThreadList, "get" | "subscribe">;
 }
 
 // A thread as a row lists it: a kept one with its summary, or one a turn was
@@ -70,18 +70,20 @@ interface Row {
   scope: string;
   title: string;
   at: number;
-  summary?: ChatSummary;
+  summary?: ThreadSummary;
 }
 
-function rowsOf({ started, chats }: ChatListState): Row[] {
+function rowsOf({ started, threads }: ThreadListState): Row[] {
   return [
-    ...started.map(({ chat, scope, at }) => ({ id: chat, scope, title: "New thread", at })),
-    ...chats.flatMap((summary) => (summary.closed === undefined ? [{ ...summary, at: summary.updated, summary }] : [])),
+    ...started.map(({ thread, scope, at }) => ({ id: thread, scope, title: "New thread", at })),
+    ...threads.flatMap((summary) =>
+      summary.closed === undefined ? [{ ...summary, at: summary.updated, summary }] : [],
+    ),
   ];
 }
 
-function closedOf({ chats }: ChatListState): Row[] {
-  return chats
+function closedOf({ threads }: ThreadListState): Row[] {
+  return threads
     .flatMap((summary) => (summary.closed === undefined ? [] : [{ ...summary, at: summary.closed, summary }]))
     .sort((a, b) => b.at - a.at);
 }
@@ -124,7 +126,7 @@ export function createThreadsView(deps: ThreadsViewDeps): SidebarView {
   const [closedSection] = stack.sections;
   panel.append(titleRow, search, list, stack.element);
 
-  const known = deps.list ?? chatList;
+  const known = deps.list ?? threadList;
   const folded = new Set<string>();
   const showingAll = new Set<string>();
   const status = new Emitter<RailStatus>({});
@@ -194,7 +196,7 @@ export function createThreadsView(deps: ThreadsViewDeps): SidebarView {
     scope: string,
     name: string,
     rows: readonly Row[],
-    state: ChatListState,
+    state: ThreadListState,
     searching: boolean,
   ): HTMLElement {
     const open = searching || !folded.has(scope);
@@ -267,7 +269,7 @@ export function createThreadsView(deps: ThreadsViewDeps): SidebarView {
   // Working, a spinner stands where its time would. A closed one, listed out
   // of its context, leads with that context's icon. A kept one's close or
   // reopen button sits beside the row's own, a button holding none.
-  function rowElement(row: Row, state: ChatListState, context?: string): HTMLElement {
+  function rowElement(row: Row, state: ThreadListState, context?: string): HTMLElement {
     const element = el("div", "threads-row");
     const button = el("button", "threads-row-open");
     button.type = "button";
@@ -286,7 +288,7 @@ export function createThreadsView(deps: ThreadsViewDeps): SidebarView {
     button.append(el("span", "threads-row-title", row.title));
     const review = spaceChanges.reviews.thread(row.id);
     if (review) {
-      const mark = el("span", "chat-review-mark");
+      const mark = el("span", "thread-review-mark");
       mark.setAttribute("role", "img");
       mark.setAttribute("aria-label", review.setId ? "Pending changes" : "Recovered edits");
       mark.dataset.tooltip = review.setId ? "Pending changes" : "Recovered edits";
@@ -302,7 +304,7 @@ export function createThreadsView(deps: ThreadsViewDeps): SidebarView {
       dot.setAttribute("aria-label", "Unread reply");
       button.append(dot);
     }
-    if (state.working?.chat === row.id) {
+    if (state.working?.thread === row.id) {
       const spinner = buildSpinner();
       spinner.classList.add("threads-row-working");
       spinner.removeAttribute("aria-hidden");
@@ -330,7 +332,7 @@ export function createThreadsView(deps: ThreadsViewDeps): SidebarView {
       element.addEventListener("contextmenu", (event) => {
         event.preventDefault();
         deps.contextMenu.open({
-          menu: CHAT_ROW_MENU,
+          menu: THREAD_ROW_MENU,
           arg: summary,
           at: { x: event.clientX, y: event.clientY },
           ariaLabel: summary.title,
@@ -352,7 +354,7 @@ export function createThreadsView(deps: ThreadsViewDeps): SidebarView {
 
   // An open thread carried onto the Closed section closes; a closed one
   // carried onto the list above reopens. Neither takes the other's.
-  let carried: ChatSummary | undefined;
+  let carried: ThreadSummary | undefined;
   function takeDrops(target: HTMLElement, closing: boolean): void {
     const takes = () => carried !== undefined && (carried.closed === undefined) === closing;
     target.addEventListener("dragover", (event) => {
