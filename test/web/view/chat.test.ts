@@ -982,7 +982,8 @@ describe("stopping an observed turn", () => {
     vi.mocked(postChatStop).mockRejectedValueOnce(new Error("offline"));
     observerStop()?.click();
     await vi.waitFor(() => expect(document.querySelector("#assistant-chat")?.textContent).toContain("Could not stop"));
-    turns.beginPoll()([progress]);
+    turns.beginPoll()([{ ...progress, read: 12 }]);
+    expect(turnProgress().textContent).toBe("Could not stop the turn. Try again. · 12 reads");
     expect(observerStop()?.disabled).toBe(false);
     observerStop()?.click();
     expect(postChatStop).toHaveBeenCalledTimes(2);

@@ -163,7 +163,7 @@
 }
 
 /* The dots start where a reply's text does, past the transcript's padding,
-   a card's border and its padding. Leave room for the counts to wrap. */
+   a card's border and its padding. */
 #chat-messages-end {
   position: relative;
   z-index: 1;
@@ -203,7 +203,10 @@
 
 .chat-turn-progress {
   font-variant-numeric: tabular-nums;
-  text-wrap: balance;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .chat-turn-stop {

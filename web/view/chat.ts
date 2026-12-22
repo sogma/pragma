@@ -1002,8 +1002,8 @@ export function wireChat(deps: ChatDeps): Chat {
     syncObserverStop(observed, stopping);
     const text = [
       stopping && `Stopping ${agentName(showing.agent)}`,
-      turn && turnCounts(turn),
       stop === "failed" && !stopping && "Could not stop the turn. Try again.",
+      turn && turnCounts(turn),
       !turn && !local && threadBusy() && "This thread is busy in another window.",
     ]
       .filter(Boolean)
