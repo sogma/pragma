@@ -1,7 +1,7 @@
 import { Readable } from "node:stream";
 import type { Hono } from "hono";
 import { z } from "zod";
-import { type ChatReviewResponse, isChatId } from "../../protocol/api.ts";
+import { type ChatReviewOriginalResponse, type ChatReviewResponse, isChatId } from "../../protocol/api.ts";
 import { boundChat, decideChat } from "../workArea/chatSandbox.ts";
 import type { EditorSandbox } from "../workArea/editorSandbox.ts";
 
@@ -19,6 +19,14 @@ export function mountChatReviewRoutes(app: Hono, root: string, host: EditorSandb
     await boundChat(host, id);
     c.header("cache-control", "no-store");
     return c.json<ChatReviewResponse>(await host.review(id));
+  });
+  app.get("/api/chats/review/original", async (c) => {
+    const id = c.req.query("id");
+    const path = c.req.query("path");
+    if (!isChatId(id) || !path) return c.text("An original needs a thread and a path.", 400);
+    await boundChat(host, id);
+    c.header("cache-control", "no-store");
+    return c.json<ChatReviewOriginalResponse>(await host.original(id, path));
   });
   app.post("/api/chats/review", async (c) => {
     const parsed = decision.safeParse(await c.req.json().catch(() => undefined));

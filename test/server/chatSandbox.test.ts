@@ -3,7 +3,12 @@ import path from "node:path";
 import type { Tool, ToolSet } from "ai";
 import { afterEach, assert, beforeEach, describe, expect, it, vi } from "vitest";
 import { findSpaceId, loadGlobalConfig } from "../../src/config/loadConfig.ts";
-import type { ChatReviewResponse, SpaceChangesResponse, TextFileResponse } from "../../src/protocol/api.ts";
+import type {
+  ChatReviewOriginalResponse,
+  ChatReviewResponse,
+  SpaceChangesResponse,
+  TextFileResponse,
+} from "../../src/protocol/api.ts";
 import { parseFlowFile } from "../../src/protocol/flowFile.ts";
 import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
 import { serializeTableFile } from "../../src/protocol/tableHtml.ts";
@@ -303,6 +308,45 @@ describe("the built-in thread sandbox", () => {
     expect((await decide(app, review, "discard")).status).toBe(409);
     expect((await read(app, other)).content).toBe("Mira");
     expect(existsSync(path.join(root, other))).toBe(false);
+  });
+
+  it("serves a pending document as the thread first found it, and says once the space's copy moves on", async () => {
+    const { app, root, start } = fixture();
+    const added = "Notes/New.md";
+    model(async (tools) => {
+      await edit(tools);
+      expect(await invoke(tools, "propose_create_document", { path: added, content: "Fresh" })).toContain("Staged");
+    });
+    expect((await ask(app)).status).toBe(200);
+    const { setId } = await details(app);
+    const route = (name: string, id = A) => `chats/review/original?id=${id}&path=${encodeURIComponent(name)}`;
+    const original = (name: string) => get<ChatReviewOriginalResponse>(app, route(name));
+    expect(await original(note)).toEqual({ setId, text: "Mara", outdated: false });
+    expect(await original(added)).toEqual({ setId, text: null, outdated: false });
+
+    // A manual edit of the pending page leaves its original as it was.
+    const { revision } = await read(app);
+    const edited = { content: "Mira!", baseRevision: revision };
+    expect((await post(app, `file?path=${encodeURIComponent(note)}`, edited, "PUT")).status).toBe(200);
+    expect(await original(note)).toEqual({ setId, text: "Mara", outdated: false });
+
+    writeFileSync(path.join(root, note), "Maura");
+    writeFileSync(path.join(root, added), "Taken");
+    expect(await original(note)).toEqual({ setId, text: "Mara", outdated: true });
+    expect(await original(added)).toEqual({ setId, text: null, outdated: true });
+
+    await start(B);
+    for (const [asked, status] of [
+      [route("Notes/AGENTS.md"), 404],
+      [route("../secret.md"), 404],
+      [route(note, B), 404],
+      [route(note, "c".repeat(32)), 404],
+      [`chats/review/original?id=${A}`, 400],
+    ] as const) {
+      expect((await app.request(`/api/${asked}`)).status, asked).toBe(status);
+    }
+    expect((await decide(app, await details(app), "discard")).status).toBe(204);
+    expect((await app.request(`/api/${route(note)}`)).status).toBe(404);
   });
 
   it("retains manual versions on Discard and restricts each download to its original thread", async () => {

@@ -74,7 +74,12 @@ import {
   ViewPlugin,
 } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
-import type { ProposedFileEdit, SelectedRange, TextToolkitInfo } from "../../../src/protocol/api.ts";
+import type {
+  ChatReviewOriginalResponse,
+  ProposedFileEdit,
+  SelectedRange,
+  TextToolkitInfo,
+} from "../../../src/protocol/api.ts";
 import type { FlowAction } from "../../../src/protocol/flowActions.ts";
 import { opensFrontmatter, splitFrontmatter } from "../../../src/protocol/frontmatter.ts";
 import { findSection, outlineOf } from "../../../src/protocol/markdownSections.ts";
@@ -91,6 +96,7 @@ import {
   type Backlink,
   type BacklinkMention,
   type FileResponse,
+  fetchChatReviewOriginal,
   fetchPropertyValues,
   fetchSkillFile,
   getBacklinks,
@@ -123,6 +129,7 @@ import { type DocumentLinks, imageFolderFor, readingResolvers } from "../../core
 import {
   abandonProposal,
   acceptAll,
+  createChangeBar,
   editProposal,
   hasProposal,
   type ProposalExtra,
@@ -151,6 +158,8 @@ import { diffWords, reviewHunks } from "../../lineDiff.ts";
 import { renderFrontmatter } from "../../markdownRender.ts";
 import { installLinkPreview } from "../../notePreview.ts";
 import { selectedText } from "../../pageFind.ts";
+import { comparedSet, compareWithSpace, sandboxDiff } from "../../sandboxDiff.ts";
+import type { ChatReviews } from "../../services/chatReviews.ts";
 import { contextSettingsCard, settingId } from "../../services/contextSettings.ts";
 import { type DialogService, dialogsOver } from "../../services/dialog.ts";
 import type { DocumentEvent, DocumentModel, DocumentsService } from "../../services/documents.ts";
@@ -228,6 +237,8 @@ export interface DocumentPaneDeps {
   contextMenu: ContextMenuService;
   // Where a previewed Table's picture that has gone says why.
   dialog: DialogService;
+  // The thread whose pending set in the sandbox changes the open page.
+  reviews: Pick<ChatReviews, "owner" | "thread" | "subscribe">;
   // The properties section's row editor, injected because a view never
   // imports another view.
   createPropertyEditor: typeof createPropertyEditor;
@@ -540,6 +551,24 @@ function splitForProposal(content: string, model: DocumentModel | undefined): Sp
   return splitDocumentProperties({ documentType: model.documentType, content: text });
 }
 
+// The properties whose values differ, in the order they first show.
+function changedProperties(was: Record<string, unknown>, next: Record<string, unknown>): string[] {
+  return [...new Set([...Object.keys(was), ...Object.keys(next)])].filter(
+    (key) => JSON.stringify(was[key]) !== JSON.stringify(next[key]),
+  );
+}
+
+// What a pending page changes outside the editor's text, in the toolbar's
+// words. The page shows its new title, so the old one is named.
+function outsideChanges(before: SplitContent, after: SplitContent): string[] {
+  const labels: string[] = [];
+  const was = before.title ?? "";
+  if (was !== (after.title ?? "")) labels.push(was ? `Title was "${was}"` : "Title added");
+  const keys = changedProperties(before.properties ?? {}, after.properties ?? {});
+  if (keys.length) labels.push(`Properties: ${keys.join(", ")}`);
+  return labels;
+}
+
 // The parts of a proposed rewrite that live outside the editor's text. Each
 // applies only what the proposal itself changed, so a property it left alone
 // keeps whatever the user set meanwhile.
@@ -551,9 +580,7 @@ function proposedExtras(model: DocumentModel, before: SplitContent, after: Split
   }
   const was = before.properties ?? {};
   const next = after.properties ?? {};
-  const keys = [...new Set([...Object.keys(was), ...Object.keys(next)])].filter(
-    (key) => JSON.stringify(was[key]) !== JSON.stringify(next[key]),
-  );
+  const keys = changedProperties(was, next);
   if (keys.length && model.properties()) {
     extras.push({
       label: `Properties: ${keys.join(", ")}`,
@@ -659,9 +686,12 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
   element.append(editSurface, reading);
   // Where find's card shows: the group mounts it left of its toolbar.
   const findHost = el("div", "find-card-host");
-  // A proposal's switch, Accept all and Reject all, in the group's toolbar.
-  const proposalControls = el("div", "edit-proposal-controls");
-  proposalControls.hidden = true;
+  // A proposal's bar, and the one for a page pending in the sandbox, which
+  // hides while a proposal is open: one shows at a time.
+  const proposalControls = createChangeBar("edit-proposal-controls");
+  const sandboxControls = createChangeBar("sandbox-diff-controls");
+  const changeBars = el("div", "editor-document-changes");
+  changeBars.append(proposalControls, sandboxControls);
 
   const readingViewCompartment = new Compartment();
   const lineNumberOffsetCompartment = new Compartment();
@@ -905,6 +935,9 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
       highlighting,
       imageInputHandlers,
       editProposal({ controls: proposalControls }),
+      kind === "document"
+        ? sandboxDiff({ controls: sandboxControls, leaveReadingView: () => deps.leaveReadingView() })
+        : [],
       editorFlash,
       EditorView.lineWrapping,
       language,
@@ -1131,12 +1164,14 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
         syncHead();
         syncLineNumberOffset();
         refreshTitle();
+        drawOriginal();
         return;
       case "properties":
         syncHead();
         syncLineNumberOffset();
         reportFrontmatter();
         markPropertiesEmpty();
+        drawOriginal();
         // This pane's own property editor already shows its own edit; any
         // other, the whole file's text included, is drawn afresh.
         if (event.origin !== propertiesSection) renderProperties();
@@ -1156,6 +1191,7 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
         syncLineNumberOffset();
         reportWordCount(view.state);
         refresh();
+        drawOriginal();
         renderLinks(true);
         return;
       }
@@ -1181,6 +1217,59 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
       container.prepend(titleBar);
     }
   }
+
+  // The space's copy of the open page while a thread's pending set changes
+  // it, which marks what the page changes. A set keeps the copy it first
+  // changed, so it is asked for once per set, and again with `fresh` for
+  // whether the space's own has moved on since.
+  let original: (ChatReviewOriginalResponse & { path: string }) | undefined;
+  let originalAsks = 0;
+
+  function syncOriginal(fresh = false): void {
+    const path = kind === "document" ? current?.path : undefined;
+    const thread = path === undefined ? undefined : deps.reviews.owner(path);
+    const setId = thread === undefined ? undefined : deps.reviews.thread(thread)?.setId;
+    if (path === undefined || thread === undefined || setId === undefined) {
+      original = undefined;
+      originalAsks++;
+      compareWithSpace(view, undefined);
+      return;
+    }
+    if (original?.path === path && original.setId === setId) {
+      drawOriginal();
+      if (!fresh) return;
+    } else if (comparedSet(view.state) !== setId) compareWithSpace(view, undefined);
+    const ask = ++originalAsks;
+    fetchChatReviewOriginal(thread, path).then(
+      (answer) => {
+        if (ask !== originalAsks || current?.path !== path) return;
+        original = { ...answer, path };
+        drawOriginal();
+      },
+      // Decided meanwhile, or unread: the next poll or change of the space asks again.
+      () => undefined,
+    );
+  }
+
+  function drawOriginal(): void {
+    const model = current?.model;
+    if (!model || original?.path !== model.path) return;
+    // A page the set adds has nothing to be compared with.
+    if (original.text === null) {
+      compareWithSpace(view, undefined);
+      return;
+    }
+    const lifting = holdsWholeFile(view.state) ? undefined : model;
+    const before = splitForProposal(original.text, lifting);
+    compareWithSpace(view, {
+      setId: original.setId,
+      text: before.body,
+      outside: lifting ? outsideChanges(before, splitForProposal(model.content(), lifting)) : [],
+      outdated: original.outdated,
+    });
+  }
+
+  if (kind === "document") store.add(deps.reviews.subscribe(() => syncOriginal()));
 
   function fillTitleBar(value: string, options: { editable: boolean; placeholder?: string }): void {
     titleBar.hidden = false;
@@ -1379,7 +1468,10 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
           : [EditorView.scrollIntoView(0, { y: "start", yMargin: view.scrollDOM.clientHeight })]),
       ],
     });
-    if (switching) syncLineNumberOffset();
+    if (switching) {
+      syncLineNumberOffset();
+      drawOriginal();
+    }
     refreshTitle();
     drawColumn();
     // After the title bar moves over: it sits above the first line on both.
@@ -1630,6 +1722,7 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
     syncLineNumberOffset();
     reportWordCount(view.state);
     refresh({ restoringTab: true });
+    syncOriginal(true);
     renderLinks(true);
     if (tab.scrollTop !== undefined) {
       view.scrollDOM.scrollTop = tab.scrollTop;
@@ -1759,8 +1852,8 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
   return {
     kind,
     element,
-    toolbar: proposalControls,
     toolbarAside: findHost,
+    toolbarChange: changeBars,
     toolbarBelow: column.element,
     // Raw code has no links or properties.
     links: kind === "document" ? links.element : undefined,
@@ -1860,6 +1953,7 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
       // save, and drawing the page again drops its selection and stops a
       // video playing in it.
       if (!reading.hidden && readingChanged()) renderReading();
+      syncOriginal(true);
       renderLinks(true);
     },
     revealLink(path) {

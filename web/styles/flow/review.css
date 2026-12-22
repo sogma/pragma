@@ -1,15 +1,8 @@
 /* A copilot change drawn on the canvas for the user to take or leave
-   whole: its controls in the group's toolbar, and the marks on the cards,
-   fields and wires the change touches. */
+   whole: the marks on the cards, fields and wires it touches. Its controls
+   are a change bar (edit-proposal.css). */
 
-/* While a change waits, its controls take the place of Run, Try on and App
-   mode: a run waits for the decision, and App mode's form takes no edit
-   until it. */
-.editor-toolbar-box:has(.edit-proposal-controls:not([hidden]))
-  :is(.flow-run-button, .flow-try-on, .editor-toolbar-app-toggle) {
-  display: none;
-}
-
+/* A Flow held for a thread's review runs nothing and has no menu. */
 .editor-toolbar-box:has(.editor-flow-toolbar[hidden]) {
   display: none;
 }

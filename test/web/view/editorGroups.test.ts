@@ -4,6 +4,7 @@
 // one model, two view states.
 import { afterEach, describe, expect, it, type Mock, vi } from "vitest";
 import type { FileResponse, Tab, TextFileResponse } from "../../../web/core/apiClient.ts";
+import { createChatReviews } from "../../../web/services/chatReviews.ts";
 import { createDialogService } from "../../../web/services/dialog.ts";
 import { createDocuments } from "../../../web/services/documents.ts";
 import { createEditorPanes, type EditorPane } from "../../../web/services/editorPanes.ts";
@@ -89,6 +90,7 @@ function setup() {
     documentPane({
       documents,
       saveQueue: queue,
+      reviews: createChatReviews(vi.fn()),
       layout: testLayout(),
       loadFile,
       formats: testFormats(),

@@ -21,7 +21,7 @@ import {
 import { Decoration, EditorView, ViewPlugin, type ViewUpdate, WidgetType } from "@codemirror/view";
 import type { ChatCardLine } from "../src/protocol/api.ts";
 import { buildProposalAction, countText, el, iconButton } from "./lib/dom.ts";
-import { createSegmented } from "./lib/segmented.ts";
+import { createSegmented, type Segmented } from "./lib/segmented.ts";
 import { diffWords, reviewHunks, type TextHunk } from "./lineDiff.ts";
 
 export interface ProposalOutcome {
@@ -200,7 +200,8 @@ function resolve(proposal: Proposal, { ids, accept }: Resolution): Proposal {
   };
 }
 
-const proposalField = StateField.define<Proposal | null>({
+/** The proposal drawn, for an extension that gives way to one. */
+export const proposalField = StateField.define<Proposal | null>({
   create: () => null,
   update(value, tr) {
     let next = value;
@@ -334,7 +335,8 @@ export type InsertLook = (text: string, state: EditorState, syntax: boolean) => 
 
 export const proposalInsertLook = Facet.define<InsertLook, InsertLook | undefined>({ combine: (looks) => looks[0] });
 
-function drawInserted(text: string, state: EditorState, look: InsertLook | undefined, syntax: boolean): Node {
+/** Text the document doesn't hold, in its format's `look`. */
+export function drawInserted(text: string, state: EditorState, look: InsertLook | undefined, syntax: boolean): Node {
   return look ? look(text, state, syntax) : document.createTextNode(text);
 }
 
@@ -544,10 +546,10 @@ const deletedMark = Decoration.mark({ class: "cm-proposal-delete" });
 // this many words: shorter, the two read side by side on one line.
 const STACK_WORDS = 8;
 
-function stacked(state: EditorState, hunk: TextHunk): boolean {
-  return (
-    hunk.rewritten === true && (state.sliceDoc(hunk.from, hunk.to).match(/[\p{L}\p{N}]+/gu)?.length ?? 0) >= STACK_WORDS
-  );
+/** Whether a change's new text starts on a line below `old`, the text it
+ * replaces. */
+export function stacksUnder(old: string, hunk: TextHunk): boolean {
+  return hunk.rewritten === true && (old.match(/[\p{L}\p{N}]+/gu)?.length ?? 0) >= STACK_WORDS;
 }
 
 const changedLine = Decoration.line({ class: "cm-proposal-changed" });
@@ -567,7 +569,13 @@ const proposalDecorations = EditorView.decorations.compute(
     for (const hunk of proposal.hunks) {
       if (drawn.has(hunk)) {
         if (hunk.to > hunk.from) ranges.push(deletedMark.range(hunk.from, hunk.to));
-        const widget = new ChangeWidget(hunk.id, hunk.insert, !choice, stacked(state, hunk), look);
+        const widget = new ChangeWidget(
+          hunk.id,
+          hunk.insert,
+          !choice,
+          stacksUnder(state.sliceDoc(hunk.from, hunk.to), hunk),
+          look,
+        );
         ranges.push(Decoration.widget({ widget, side: 1 }).range(hunk.to));
         continue;
       }
@@ -616,9 +624,19 @@ function reportSettled(update: ViewUpdate): void {
   else if (!pendingCount(now)) now.onSettled?.(now.outcome);
 }
 
+/** The box a drawn change's controls sit in, left of the toolbar's own
+ * (EditorPane.toolbarChange): they come and go with the change, and the
+ * file's own controls stay where they were. Hidden until one is drawn. */
+export function createChangeBar(className: string): HTMLElement {
+  const element = el("div", `floating-toolbar change-bar ${className}`);
+  element.hidden = true;
+  return element;
+}
+
 // Below this editor width the switch shows glyphs alone and the count goes.
 export const NARROW_WIDTH = 600;
 
+/** The rule between two groups of a change's controls. */
 function lineBetween(): HTMLElement {
   const line = el("span", "floating-toolbar-line");
   line.setAttribute("aria-hidden", "true");
@@ -649,6 +667,11 @@ const SHOWING = [
   { value: "result" as const, label: "Result", className: "edit-proposal-show-result" },
 ];
 
+/** The switch between a change's marks and the text it leaves. */
+export function createShowSwitch(onPick: (showing: ProposalShowing) => void): Segmented<ProposalShowing> {
+  return createSegmented("Show", SHOWING, onPick);
+}
+
 /** Changes and Result, Accept and Reject, for a change a pane draws for the
  * user to take or leave whole. Hidden until opened. */
 export interface WholeChangeControls {
@@ -665,14 +688,13 @@ export function wholeChangeControls(options: {
   show(showing: ProposalShowing): void;
   decide(accept: boolean): void;
 }): WholeChangeControls {
-  const element = el("div", "edit-proposal-controls");
-  element.hidden = true;
-  const show = createSegmented<ProposalShowing>("Show", SHOWING, options.show);
+  const element = createChangeBar("edit-proposal-controls whole-change-bar");
+  const show = createShowSwitch(options.show);
   const accept = buildProposalAction("Accept", "apply", "accept");
   const reject = buildProposalAction("Reject", "decline", "reject");
   accept.addEventListener("click", () => options.decide(true));
   reject.addEventListener("click", () => options.decide(false));
-  element.append(show.element, lineBetween(), accept, reject, lineBetween());
+  element.append(show.element, lineBetween(), accept, reject);
   const fitWidth = () => show.setCompact(options.sizedBy.clientWidth < NARROW_WIDTH);
   const fits = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(fitWidth);
   return {
@@ -695,7 +717,7 @@ export function wholeChangeControls(options: {
 // read-only: reading view shows a proposal but decides none of it.
 function proposalControls(controls: HTMLElement): Extension {
   return ViewPlugin.define((view) => {
-    const show = createSegmented<ProposalShowing>("Show", SHOWING, (showing) => showProposalAs(view, showing));
+    const show = createShowSwitch((showing) => showProposalAs(view, showing));
     const summary = el("span", "edit-proposal-summary");
     summary.dataset.tooltipOverflow = "";
     const prev = iconButton("edit-proposal-step edit-proposal-prev", "Previous alternative");
@@ -706,7 +728,7 @@ function proposalControls(controls: HTMLElement): Extension {
     next.addEventListener("click", () => stepAlternative(view, 1));
     accept.addEventListener("click", () => acceptAll(view));
     reject.addEventListener("click", () => rejectAll(view));
-    controls.replaceChildren(show.element, lineBetween(), summary, prev, next, accept, reject, lineBetween());
+    controls.replaceChildren(show.element, lineBetween(), summary, prev, next, accept, reject);
     // Keeps the editor's focus and selection where the user left them.
     const keepFocus = (event: Event) => event.preventDefault();
     controls.addEventListener("mousedown", keepFocus);

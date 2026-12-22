@@ -2,20 +2,21 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import type { Context, MiddlewareHandler } from "hono";
 import { findSpaceId, loadGlobalConfig } from "../../config/loadConfig.ts";
-import type { PutFileRequestBody, PutFileResponse } from "../../protocol/api.ts";
+import type { ChatReviewOriginalResponse, PutFileRequestBody, PutFileResponse } from "../../protocol/api.ts";
 import { dirnameOf, isLibraryPath } from "../../protocol/rootedPath.ts";
 import { fileKindForPath, isCanvasFile } from "../../protocol/types.ts";
 import { companionDir } from "../canvasCompanion.ts";
 import { contentFiles } from "../contentFiles.ts";
 import { readLibraries } from "../libraries.ts";
 import { resolveRootedPath } from "../rootedFiles.ts";
+import { byteHash } from "./byteSource.ts";
 import { type ContentView, createContentView, withContentView } from "./contentView.ts";
 import { openSandboxBackend, pendingFiles, rootIdentity } from "./sandboxBackend.ts";
 import { fileHash, type Journal, readJournal } from "./sandboxJournal.ts";
 import { createSandboxStore } from "./sandboxStore.ts";
 import { DEFAULT_SANDBOX } from "./spaceFS.ts";
 import { address, check } from "./spaceSnapshot.ts";
-import { retained, threadReview, threadReviews } from "./threadReview.ts";
+import { retained, threadOriginal, threadReview, threadReviews } from "./threadReview.ts";
 import { overlaps, type Pending, savePending, type TreeState } from "./workingTree.ts";
 
 const selected = DEFAULT_SANDBOX;
@@ -249,6 +250,19 @@ export function createEditorSandbox(spaceRoot: string) {
     },
     review(id: string) {
       return store.locked(async () => threadReview(journal(), id, (entry) => store.read(selected, fileHash(entry))));
+    },
+    original(id: string, path: string) {
+      return store.locked(async (): Promise<ChatReviewOriginalResponse> => {
+        const { setId, base } = threadOriginal(journal(), id, path);
+        const file = contentFiles.path(spaceRoot, path);
+        const kept = contentFiles.exists(file) && contentFiles.lstatSync(file).isFile();
+        const hash = kept ? byteHash(await contentFiles.readBytes(file)) : undefined;
+        return {
+          setId,
+          text: base ? new TextDecoder().decode(store.read(selected, fileHash(base))) : null,
+          outdated: hash !== (base && fileHash(base)),
+        };
+      });
     },
     recovery(id: string, revision: string) {
       return store.locked(async () => {

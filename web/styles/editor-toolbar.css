@@ -44,9 +44,9 @@
   display: contents;
 }
 
-/* The toolbar's row: the mounted pane's aside, then the box with the pane's
-   overlay under it. The aside gives way first in a narrow group; the box
-   never does.
+/* The toolbar's row: the mounted pane's aside and change bar, then the box
+   with the pane's overlay under it. The aside gives way first in a narrow
+   group; the box never does.
 
    pointer-events: none on the row, or its empty corners, beside a box
    shorter than the aside, would take clicks meant for the text under them. */
@@ -66,7 +66,30 @@
   pointer-events: auto;
 }
 
-.editor-toolbar-aside {
+/* What the pane floats left of the box. A change bar with no room beside
+   Find's card drops under it, clear of the box's own overlay. Nothing else
+   wraps: a closed Find leaves an empty frame, which would take a line to
+   itself. pointer-events as on the row. */
+.editor-toolbar-start {
+  flex: 0 1 auto;
+  min-width: 0;
+  display: flex;
+  justify-content: flex-end;
+  align-items: flex-start;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.editor-toolbar-start:has(.find-card):has(.change-bar:not([hidden])) {
+  flex-wrap: wrap;
+}
+
+.editor-toolbar-start > * {
+  pointer-events: auto;
+}
+
+.editor-toolbar-aside,
+.editor-toolbar-change {
   display: contents;
 }
 

@@ -33,12 +33,17 @@ const MENU_ICON =
   '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" stroke="none"><circle cx="12" cy="5" r="1.75" /><circle cx="12" cy="12" r="1.75" /><circle cx="12" cy="19" r="1.75" /></svg>';
 
 function buildToolbar() {
-  // The row the group floats over its host: the mounted pane's aside, then
-  // the toolbar's own box with the pane's overlay under it.
+  // The row the group floats over its host: the mounted pane's aside and
+  // change bar, then the toolbar's own box with the pane's overlay under it.
   const toolbar = document.createElement("div");
   toolbar.className = "editor-toolbar";
   const aside = document.createElement("div");
   aside.className = "editor-toolbar-aside";
+  const change = document.createElement("div");
+  change.className = "editor-toolbar-change";
+  const start = document.createElement("div");
+  start.className = "editor-toolbar-start";
+  start.append(aside, change);
   const end = document.createElement("div");
   end.className = "editor-toolbar-end";
   const box = document.createElement("div");
@@ -78,8 +83,8 @@ function buildToolbar() {
 
   box.append(paneControls, readingToggle.element, flowRun, appModeToggle, menuButton);
   end.append(box, below);
-  toolbar.append(aside, end);
-  return { toolbar, aside, box, below, paneControls, readingToggle, flowRun, appModeToggle, menuButton };
+  toolbar.append(start, end);
+  return { toolbar, aside, change, box, below, paneControls, readingToggle, flowRun, appModeToggle, menuButton };
 }
 
 export interface EditorChromeDeps {
@@ -275,6 +280,8 @@ export function createEditorChrome(deps: EditorChromeDeps): EditorChrome {
       else elements.paneControls.replaceChildren();
       if (pane?.toolbarAside) elements.aside.replaceChildren(pane.toolbarAside);
       else elements.aside.replaceChildren();
+      if (pane?.toolbarChange) elements.change.replaceChildren(pane.toolbarChange);
+      else elements.change.replaceChildren();
       if (pane?.toolbarBelow) elements.below.replaceChildren(pane.toolbarBelow);
       else elements.below.replaceChildren();
     },

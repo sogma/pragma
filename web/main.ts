@@ -641,7 +641,8 @@ async function main(): Promise<void> {
   // Every tab kind goes through a group, the empty tab included; each pane declares the chrome it needs and
   // its group's chrome applies it.
   const editorPanes = createEditorPanes();
-  const paneDeps = { dialog, contextMenu, menus, loadFile: fetchFile, formats, commands, commandContext };
+  const { reviews } = spaceChanges;
+  const paneDeps = { dialog, contextMenu, menus, loadFile: fetchFile, formats, commands, commandContext, reviews };
   const documentPaneDeps = {
     ...paneDeps,
     documents,
@@ -680,7 +681,6 @@ async function main(): Promise<void> {
   editorPanes.register(
     flowPane({
       ...dataPaneDeps,
-      reviews: spaceChanges.reviews,
       spaceChanges,
       modelLists,
       saveQueue,

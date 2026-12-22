@@ -45,6 +45,7 @@ import type {
   ChatRenameRequestBody,
   ChatRequestBody,
   ChatResponse,
+  ChatReviewOriginalResponse,
   ChatReviewRequestBody,
   ChatReviewResponse,
   ChatSettings,
@@ -2115,6 +2116,11 @@ export async function fetchChat(id: string): Promise<ChatLogResponse> {
 
 export function fetchChatReview(id: string): Promise<ChatReviewResponse> {
   return request(`/api/chats/review?id=${encodeURIComponent(id)}`, { fallback: "Couldn't load the thread's changes" });
+}
+
+export function fetchChatReviewOriginal(id: string, path: string): Promise<ChatReviewOriginalResponse> {
+  const query = new URLSearchParams({ id, path });
+  return request(`/api/chats/review/original?${query}`, { fallback: "Couldn't load the space's copy" });
 }
 
 export function postChatReview(body: ChatReviewRequestBody): Promise<void> {

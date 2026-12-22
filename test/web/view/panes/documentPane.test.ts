@@ -7,6 +7,7 @@ import {
   type AppletFileResponse,
   type Backlink,
   type FileResponse,
+  fetchChatReviewOriginal,
   fetchRelatedPassages,
   fetchSkillFile,
   getBacklinks,
@@ -20,6 +21,7 @@ import { acceptAll, proposeReplacement } from "../../../../web/editProposal.ts";
 import { EMBEDDED_IMAGE_MENU } from "../../../../web/lib/embeddedImageMenu.ts";
 import type { TagSource } from "../../../../web/lib/tagSuggestions.ts";
 import { installTextMenu } from "../../../../web/lib/textMenu.ts";
+import { createChatReviews } from "../../../../web/services/chatReviews.ts";
 import type { CommandContext } from "../../../../web/services/commands.ts";
 import { createDialogService } from "../../../../web/services/dialog.ts";
 import { createDocuments } from "../../../../web/services/documents.ts";
@@ -98,6 +100,7 @@ vi.mock("../../../../web/core/apiClient.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../../web/core/apiClient.ts")>()),
   getBacklinks: vi.fn(async () => []),
   fetchRelatedPassages: vi.fn(),
+  fetchChatReviewOriginal: vi.fn(),
   fetchSkillFile: vi.fn(async (address: string) => ({
     address,
     content: "---\nname: review\ndescription: Reviews a draft.\n---\n\nRead it twice.\n",
@@ -139,9 +142,11 @@ function setup(kind: DocumentPaneKind = "document", onDisk: FileResponse = noteF
   const documents = createDocuments({ queue, fetchFile: loadFile });
   let readingView = false;
   let sourceMode = false;
+  const reviews = createChatReviews(vi.fn());
   const deps = {
     documents,
     saveQueue: queue,
+    reviews,
     loadFile,
     isReadingView: () => readingView,
     // As a group does it: the mode changes, then its pane re-applies it.
@@ -194,6 +199,7 @@ function setup(kind: DocumentPaneKind = "document", onDisk: FileResponse = noteF
     queue,
     loadFile,
     deps,
+    reviews,
     setReadingView: (on: boolean) => {
       readingView = on;
     },
@@ -1071,7 +1077,7 @@ describe("documentPane", () => {
     expect(shown).toBe(3);
     expect(model.body()).toBe("first line\n");
     expect(queue.schedule).not.toHaveBeenCalled();
-    expect(pane.toolbar?.textContent).toContain('Title: "Ballad"');
+    expect(pane.toolbarChange?.textContent).toContain('Title: "Ballad"');
 
     acceptAll(pane.view);
 
@@ -1101,7 +1107,7 @@ describe("documentPane", () => {
     expect(shown).toBe(1);
     expect(model.body()).toBe("first verse\n");
     expect(onSettled).toHaveBeenCalledWith({ accepted: 1, rejected: 0, dropped: 0, replaced: false });
-    expect(pane.toolbar?.hidden).toBe(true);
+    expect(q(pane.toolbarChange as HTMLElement, ".edit-proposal-controls").hidden).toBe(true);
     undo(pane.view);
     expect(model.body()).toBe("first line\n");
   });
@@ -1205,7 +1211,7 @@ describe("documentPane", () => {
     expect(pane.propose(rewrite(noteFile().content.replace("line", "verse")), vi.fn())).toBe(1);
     expect(deps.leaveReadingView).toHaveBeenCalledOnce();
     expect(q(pane.element, ".editor-reading").hidden).toBe(true);
-    expect(pane.toolbar?.hidden).toBe(false);
+    expect(q(pane.toolbarChange as HTMLElement, ".edit-proposal-controls").hidden).toBe(false);
   });
 
   it("propose() with apply lands a rewrite on a document left in reading view", async () => {
@@ -1992,6 +1998,144 @@ describe("documentPane Source mode", () => {
       from: { anchor: expect.any(HTMLElement) },
       place: undefined,
     });
+  });
+});
+
+describe("a page pending in the sandbox", () => {
+  const PENDING = {
+    id: "thread",
+    setId: "set",
+    version: 1,
+    changes: [{ path: "notes/song.md", kind: "edit" as const }],
+    jobs: 0,
+    recoveries: 0,
+  };
+  const original = vi.mocked(fetchChatReviewOriginal);
+  const WAS = "---\ntags:\n  - a\nmood: low\n---\n\n# Ballad\n\nfirst verse\n";
+
+  beforeEach(() => {
+    original.mockReset().mockResolvedValue({ setId: "set", text: WAS, outdated: false });
+  });
+
+  // `rest` is text the page and its original share, below the change.
+  async function open(rest = "") {
+    original.mockResolvedValueOnce({ setId: "set", text: WAS + rest, outdated: false });
+    const all = setup();
+    const { pane, documents, reviews } = all;
+    documents.adopt(noteFile({ content: noteFile().content + rest }));
+    const tab = songTab();
+    await pane.setInput(tab, current);
+    reviews.update([PENDING]);
+    const controls = q(pane.toolbarChange as HTMLElement, ".sandbox-diff-controls");
+    const show = (as: "changes" | "result") => q<HTMLButtonElement>(controls, `.edit-proposal-show-${as}`).click();
+    const texts = (selector: string) => [...pane.view.dom.querySelectorAll(selector)].map((each) => each.textContent);
+    return {
+      ...all,
+      tab,
+      controls,
+      show,
+      summary: () => controls.querySelector(".edit-proposal-summary")?.textContent,
+      added: () => texts(".cm-proposal-insert"),
+      removed: () => texts(".sandbox-diff-removed"),
+    };
+  }
+
+  it("offers Changes against the space's copy, opening as Result, and takes edits that save as typed", async () => {
+    const { pane, documents, controls, show, summary, added, removed, queue } = await open("\nsecond line\n");
+    await vi.waitFor(() => expect(controls.hidden).toBe(false));
+    expect(original).toHaveBeenCalledWith("thread", "notes/song.md");
+    expect(summary()).toBe('1 change · Title was "Ballad" · Properties: mood');
+    expect(added()).toEqual([]);
+
+    show("changes");
+    expect(added()).toEqual(["line"]);
+    expect(removed()).toEqual(["verse"]);
+    expect(pane.view.state.doc.toString()).toBe("first line\n\nsecond line\n");
+    expect(queue.schedule).not.toHaveBeenCalled();
+
+    typeAtEnd(pane.view, "and more\n");
+    expect(documents.get("notes/song.md")?.body()).toBe("first line\n\nsecond line\nand more\n");
+    await vi.waitFor(() => expect(summary()).toMatch(/^2 changes/));
+    expect(added()).toEqual(["line", "and more"]);
+
+    documents.get("notes/song.md")?.setTitleText("Ballad");
+    expect(summary()).toBe("2 changes · Properties: mood");
+  });
+
+  it("goes once the thread is decided, and starts from Result for the thread's next changes", async () => {
+    const { controls, show, reviews, added } = await open();
+    await vi.waitFor(() => expect(controls.hidden).toBe(false));
+    show("changes");
+    reviews.update([{ ...PENDING, version: 2 }]);
+    expect(added()).toEqual(["line"]);
+    expect(original).toHaveBeenCalledOnce();
+
+    reviews.update([]);
+    expect(controls.hidden).toBe(true);
+    expect(added()).toEqual([]);
+
+    original.mockResolvedValue({ setId: "next", text: WAS, outdated: false });
+    reviews.update([{ ...PENDING, setId: "next" }]);
+    await vi.waitFor(() => expect(controls.hidden).toBe(false));
+    expect(added()).toEqual([]);
+  });
+
+  it("offers nothing for a page the thread adds, which has no original", async () => {
+    const { pane, controls } = await open();
+    await vi.waitFor(() => expect(controls.hidden).toBe(false));
+    original.mockResolvedValue({ setId: "set", text: null, outdated: false });
+    pane.spaceChanged();
+    await vi.waitFor(() => expect(controls.hidden).toBe(true));
+  });
+
+  it("says when the space's copy has changed since, asked again as the space changes", async () => {
+    const { pane, controls } = await open();
+    await vi.waitFor(() => expect(controls.hidden).toBe(false));
+    const outdated = q(controls, ".sandbox-diff-outdated");
+    expect(outdated.hidden).toBe(true);
+    original.mockResolvedValue({ setId: "set", text: WAS, outdated: true });
+    pane.spaceChanged();
+    await vi.waitFor(() => expect(outdated.hidden).toBe(false));
+  });
+
+  it("leaves reading view for Changes, and compares the whole file in Source mode", async () => {
+    const { pane, deps, setReadingView, setSourceMode, controls, show, summary, added, removed } = await open();
+    await vi.waitFor(() => expect(controls.hidden).toBe(false));
+    setReadingView(true);
+    pane.refresh();
+    expect(controls.hidden).toBe(false);
+    show("changes");
+    expect(deps.leaveReadingView).toHaveBeenCalledOnce();
+    expect(added()).toEqual(["line"]);
+
+    setSourceMode(true);
+    pane.refresh();
+    expect(summary()).toBe("3 changes");
+    // A line removed whole stands on a row of its own.
+    expect(removed()).toEqual(["mood: low", "Ballad", "verse"]);
+    expect(q(pane.view.dom, ".sandbox-diff-removed").classList.contains("cm-line")).toBe(true);
+  });
+
+  it("keeps Changes for a tab left and come back to, and compares nothing on another page", async () => {
+    const { pane, tab, documents, controls, show, added } = await open();
+    await vi.waitFor(() => expect(controls.hidden).toBe(false));
+    show("changes");
+    documents.adopt(noteFile({ path: "notes/other.md" }));
+    await pane.setInput({ kind: "document", path: "notes/other.md", documentType: "note" }, current);
+    expect(controls.hidden).toBe(true);
+    await pane.setInput(tab, current);
+    expect(added()).toEqual(["line"]);
+  });
+
+  it("gives way to a proposal, which has a switch of its own", async () => {
+    const { pane, controls, show } = await open();
+    await vi.waitFor(() => expect(controls.hidden).toBe(false));
+    show("changes");
+    proposeReplacement(pane.view, { base: "first line\n", from: 0, to: 5 }, ["last"]);
+    expect(controls.hidden).toBe(true);
+    expect(pane.view.dom.querySelector(".sandbox-diff-removed")).toBeNull();
+    acceptAll(pane.view);
+    expect(controls.hidden).toBe(false);
   });
 });
 

@@ -352,11 +352,11 @@ export function createFlowPane(deps: FlowPaneDeps): FlowPane {
   });
   const stats = bindFrameStats(elements.hudStats, showStats);
   const proposals = createFlowProposals({ view: flowView, shown: () => shown, elements, announce });
-  // Both before Run in the group's toolbar. Run hides while a change waits,
-  // and the chip with it (flow/review.css).
+  // Before Run in the group's toolbar. Hidden, it takes the toolbar's whole
+  // box with it (flow/review.css): a Flow held for review offers nothing.
   const toolbar = document.createElement("div");
   toolbar.className = "editor-flow-toolbar";
-  toolbar.append(proposals.controls, tryOn.element);
+  toolbar.append(tryOn.element);
   const properties = metadataProperties();
 
   function clearInput() {
@@ -417,6 +417,7 @@ export function createFlowPane(deps: FlowPaneDeps): FlowPane {
     },
     inspector,
     toolbar,
+    toolbarChange: proposals.controls,
     properties: properties.section,
     tools: jobs.element,
     flowView,

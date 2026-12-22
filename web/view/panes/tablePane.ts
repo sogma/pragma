@@ -1311,9 +1311,6 @@ export function createTablePane(deps: TablePaneDeps): TablePane {
     sizedBy: frame,
     announce: deps.announce,
   });
-  // A change's controls first: the view's own hide while it waits.
-  const toolbar = el("div", "editor-table-toolbar");
-  toolbar.append(proposals.controls, view.toolbar);
 
   // The file the view holds, whose metadata the Properties tab edits.
   let shown: TableFileResponse | undefined;
@@ -1388,8 +1385,9 @@ export function createTablePane(deps: TablePaneDeps): TablePane {
     kind: "table",
     element: frame,
     inspector: selected.section,
-    toolbar,
+    toolbar: view.toolbar,
     toolbarAside: find.host,
+    toolbarChange: proposals.controls,
     toolbarBelow: column.element,
     toolkitColumn: () => (availableToolkits(toolkits) ? deps.tableTools : undefined),
     properties: properties.section,

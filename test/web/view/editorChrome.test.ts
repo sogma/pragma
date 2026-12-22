@@ -462,20 +462,24 @@ describe("editorChrome Source mode", () => {
 });
 
 describe("editorChrome toolbar row", () => {
-  it("mounts a pane's aside left of the toolbar's box and its overlay under it, and takes both down with the pane", () => {
+  it("mounts a pane's aside and change bar left of the toolbar's box and its overlay under it, and takes them down with the pane", () => {
     const { chrome } = setup(note);
     const aside = document.createElement("div");
+    const change = document.createElement("div");
     const below = document.createElement("div");
-    chrome.mountPane({ ...fakePane(), toolbarAside: aside, toolbarBelow: below });
+    chrome.mountPane({ ...fakePane(), toolbarAside: aside, toolbarChange: change, toolbarBelow: below });
 
-    const [slot, end] = chrome.toolbar.children;
+    const [start, end] = chrome.toolbar.children;
+    const [slot, changeSlot] = start.children;
     const [box, underSlot] = end.children;
     expect(slot.firstElementChild).toBe(aside);
+    expect(changeSlot.firstElementChild).toBe(change);
     expect(box.classList.contains("floating-toolbar")).toBe(true);
     expect(underSlot.firstElementChild).toBe(below);
 
     chrome.mountPane(undefined);
     expect(slot.childElementCount).toBe(0);
+    expect(changeSlot.childElementCount).toBe(0);
     expect(underSlot.childElementCount).toBe(0);
   });
 

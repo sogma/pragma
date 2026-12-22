@@ -12,6 +12,10 @@ import { check } from "./spaceSnapshot.ts";
 import type { EntryChange } from "./stagingBackend.ts";
 import type { Pending } from "./workingTree.ts";
 
+function isTextDocument(path: string): boolean {
+  return ["note", "screenplay", "table", "flow", "class", "canvas"].includes(fileKindForPath(path) ?? "");
+}
+
 function changeKind({ base, after }: EntryChange): ChatReviewChangeKind {
   if (!after) return "delete";
   if (after.kind === "directory") return "folder";
@@ -51,6 +55,15 @@ export function retained(log: Journal, id: string) {
     .map((entry) => entry.file);
 }
 
+/** The space's copy of a pending document as its set first changed it, with
+ * no `base` for one the set adds. */
+export function threadOriginal(log: Journal, id: string, path: string): { setId: string; base?: SpaceEntry } {
+  const state = log.tree.pending.get(id);
+  const change = state?.set.sandboxId === DEFAULT_SANDBOX ? state.changes.get(path) : undefined;
+  check(state && change && isTextDocument(path), "unavailable", "No such pending document");
+  return { setId: state.set.setId, base: change.base?.kind === "file" ? change.base : undefined };
+}
+
 export function threadReview(log: Journal, id: string, read: (file: SpaceEntry) => Uint8Array): ChatReviewResponse {
   const state = log.tree.pending.get(id);
   check(!state || state.set.sandboxId === DEFAULT_SANDBOX, "unavailable", "Unknown review");
@@ -68,7 +81,7 @@ export function threadReview(log: Journal, id: string, read: (file: SpaceEntry) 
   let budget = 4 * 1024 * 1024;
   function text(entry?: SpaceEntry) {
     if (entry?.kind !== "file" || entry.size === undefined || entry.size > budget) return;
-    if (!["note", "screenplay", "table", "flow", "class", "canvas"].includes(fileKindForPath(entry.path) ?? "")) return;
+    if (!isTextDocument(entry.path)) return;
     budget -= entry.size;
     return new TextDecoder().decode(read(entry));
   }

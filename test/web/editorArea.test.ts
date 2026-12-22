@@ -14,6 +14,7 @@ import type { NamingSurface } from "../../web/lib/inlineEdit.ts";
 import { LINKS_POPOVER_MENU } from "../../web/lib/linksPopover.ts";
 import { PREVIEW_OPEN_MENU } from "../../web/notePreview.ts";
 import { ROW_CARD_MENU } from "../../web/rowCard.ts";
+import { createChatReviews } from "../../web/services/chatReviews.ts";
 import type { CommandContext, CommandRegistry } from "../../web/services/commands.ts";
 import type { DialogService } from "../../web/services/dialog.ts";
 import type { EditorPane, PaneGroup } from "../../web/services/editorPanes.ts";
@@ -161,6 +162,7 @@ async function setup(split = splitSetting(), dialog = {} as DialogService) {
   const documentPaneDeps = {
     documents,
     saveQueue: queue,
+    reviews: createChatReviews(vi.fn()),
     loadFile,
     formats: testFormats(),
     treeOrder: (paths: readonly string[]) => [...paths],

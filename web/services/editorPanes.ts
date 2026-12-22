@@ -46,6 +46,12 @@ export interface EditorPane {
   // element for the pane's life, mounted while the pane is. Absent for a
   // kind with none.
   readonly toolbarAside?: HTMLElement;
+  // The pane's change bars (createChangeBar): a box of its own between the
+  // aside and the toolbar's, for a change the pane draws over the open file.
+  // It drops under the aside when the row is too narrow for both. One
+  // element for the pane's life, mounted while the pane is. Absent for a
+  // kind that draws none.
+  readonly toolbarChange?: HTMLElement;
   // An overlay of the pane's own under the toolbar's box, its right edge on
   // the box's: one element for the pane's life, mounted while the pane is.
   // Absent for a kind with none.

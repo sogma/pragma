@@ -2271,6 +2271,16 @@ export interface ChatReviewResponse extends ChatReviewSummary {
   recovered: { path: string; revision: string; text?: string }[];
 }
 
+/** /api/chats/review/original?id=&path=: the space's copy of one document a
+ * thread's pending set changes, taken as the set first changed it. */
+export interface ChatReviewOriginalResponse {
+  setId: string;
+  /** Null for a document the set adds. */
+  text: string | null;
+  /** The space's copy differs from `text` now, so Keep refuses the set. */
+  outdated: boolean;
+}
+
 /** The host resolves the sandbox and the full set from the thread.
  * A decision cannot supply a subset of paths or bypass a later edit. */
 export interface ChatReviewRequestBody {

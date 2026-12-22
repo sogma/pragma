@@ -162,15 +162,28 @@
   opacity: 1;
 }
 
-/* While a proposal waits, its controls take the reading toggle's place in
-   the toolbar: reading view decides none of it. A note's hide in reading
-   view, which gives the toggle back. */
-.editor-toolbar-box:has(.edit-proposal-controls:not([hidden])) .editor-toolbar-reading-toggle {
-  display: none;
+/* A drawn change's controls, in a box of their own beside the toolbar's. In
+   a narrow group the summary gives way first, then the buttons wrap. */
+.change-bar {
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  min-width: 0;
 }
 
-.edit-proposal-controls {
+.change-bar > :not(.edit-proposal-summary) {
+  flex: none;
+}
+
+.editor-document-changes {
   display: contents;
+}
+
+/* A Flow's or a Table's change is taken or left whole, and the file takes no
+   edit and no run until it is: the toolbar's controls for those hide. A
+   note stays editable around its changes, so its toggle stays. */
+.editor-toolbar:has(.whole-change-bar:not([hidden]))
+  :is(.editor-toolbar-reading-toggle, .editor-toolbar-app-toggle, .flow-run-button, .flow-try-on) {
+  display: none;
 }
 
 .edit-proposal-show-changes {
@@ -182,8 +195,11 @@
 }
 
 /* What is left to decide. A long lifted title is cut, whole in its
-   tooltip. */
+   tooltip. From no width up, or its own would wrap the bar before it is
+   cut. */
 .edit-proposal-summary {
+  flex: 1 1 0;
+  min-width: 0;
   max-width: 28ch;
   padding: 0 6px 0 4px;
   overflow: hidden;
@@ -207,4 +223,30 @@
 
 .edit-proposal-next {
   --step-icon: var(--icon-chevron-right);
+}
+
+/* Lines a pending page removes, on rows of their own between the text's. */
+.cm-line.sandbox-diff-removed {
+  white-space: pre-wrap;
+}
+
+/* Beside a pending page's switch: Keep will refuse, the space's copy having
+   changed. Its tooltip says so, and a narrow pane shows the glyph alone. */
+.sandbox-diff-outdated {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px 0 4px;
+  white-space: nowrap;
+  color: var(--color-warning);
+  font-size: var(--control-font-size);
+}
+
+.sandbox-diff-outdated::before {
+  content: "";
+  flex: none;
+  width: 14px;
+  height: 14px;
+  background-color: currentColor;
+  mask: var(--icon-triangle-alert) center / contain no-repeat;
 }

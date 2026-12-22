@@ -1007,10 +1007,10 @@ describe("a copilot's change to the Table", () => {
     // A change left waiting would be drawn on the next test's Table.
     onTestFinished(() => void parts.pane.decideProposal(SHOTS.path, false));
     const button = (name: string) =>
-      [...(parts.pane.toolbar?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find(
+      [...(parts.pane.toolbarChange?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find(
         (each) => each.textContent === name,
       );
-    const controls = () => parts.pane.toolbar?.querySelector<HTMLElement>(".edit-proposal-controls");
+    const controls = () => parts.pane.toolbarChange;
     const saved = () => parseTableFile(parts.scheduleSave.mock.calls.at(-1)?.[1] ?? "");
     return { ...parts, button, controls, saved };
   }
@@ -1044,7 +1044,7 @@ describe("a copilot's change to the Table", () => {
     expect(pane.element.querySelector("input, select, textarea, .row-open, .data-table-add-row")).toBeNull();
     expect(controls()?.hidden).toBe(false);
     expect(button("Accept")).toBeDefined();
-    expect(pane.toolbar?.querySelector<HTMLElement>(".table-toolbar")?.hidden).toBe(true);
+    expect(pane.toolbar?.hidden).toBe(true);
     expect(pane.design?.available?.()).toBe(false);
     expect(pane.layout?.available().map(({ id }) => id)).toEqual(["list"]);
     expect(scheduleSave).not.toHaveBeenCalled();
