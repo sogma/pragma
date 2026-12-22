@@ -79,9 +79,13 @@
    with break-spaces, so the space at a wrap stays on the line and takes a
    cell: 60 characters need 61 cells. Every measure below has the same spare
    cell, and a transition or centred line stops one cell short, to line up
-   with the 60. */
+   with the 60.
+
+   The right margin's floor is set here too: an open Format column raises a
+   note's, and a screenplay's would then break lines the page has room for. */
 :is(#editor, .preview-page) .cm-editor.fountain-editor {
   --page-width: calc(61ch + 8px);
+  --page-end-inset: 22px;
 }
 
 /* Indents and right margins in characters, as inches × 10 from the action

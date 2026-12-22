@@ -1,12 +1,12 @@
 /* The Format column (web/formatColumn.ts), a toolbar column
    (toolbar-column.css) with a handle at its foot. */
 
-/* A full-width note's text and title stop at the column's left edge, its
+/* A note's text and title stop at the column's left edge at the least, its
    36px box and the toolbar's 20px inset in. All the way down, not only
    beside the column: the text scrolls under it, and lines that wrapped
    around it would break at other words on every scroll. */
 .editor-group:has(.editor-toolbar-below > .format-column:not([hidden])) {
-  --wide-end-inset: 56px;
+  --column-inset: 56px;
 }
 
 /* The foot's handle: a short bar across the bottom border, gray until the

@@ -68,7 +68,7 @@
 .editor-document-pane {
   --page-width: calc(var(--readable-line-length) + 8px);
   --page-start-inset: calc(var(--gutter-width, 0px) + 19px);
-  --page-end-inset: 22px;
+  --page-end-inset: var(--column-inset, 22px);
 }
 
 .editor-document-pane.hide-line-numbers,

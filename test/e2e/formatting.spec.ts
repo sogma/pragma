@@ -225,6 +225,21 @@ test("drags the Format column's foot to bring more tools in", async ({ page, req
 
 // A screenplay's column writes plain Fountain or a forcing mark from its
 // picker, and Ctrl+U reaches Underline past CodeMirror's own binding for it.
+// How far a note's text ends short of its group's right edge.
+function textRoom(page: Page): Promise<number> {
+  return page.locator(".editor-cm .cm-content").evaluate((element) => {
+    const group = element.closest(".editor-group");
+    return group ? group.getBoundingClientRect().right - element.getBoundingClientRect().right : Number.NaN;
+  });
+}
+
+// How far it runs under the open Format column, 0 or less when clear of it.
+async function underColumn(page: Page): Promise<number> {
+  const column = await page.locator(".format-column").boundingBox();
+  const text = await page.locator(".editor-cm .cm-content").boundingBox();
+  return column && text ? text.x + text.width - column.x : Number.NaN;
+}
+
 // With Readable line length off the text fills the pane, so an open column
 // would cover the ends of its lines.
 test("ends a full-width note's lines at the open Format column, in Source mode too", async ({ page, request }) => {
@@ -241,37 +256,57 @@ test("ends a full-width note's lines at the open Format column, in Source mode t
   await openFromTree(page, name);
   const column = page.locator(".format-column");
   const text = page.locator(".editor-cm .cm-content");
-  // How far the text's box ends short of the group's right edge.
-  const room = () =>
-    text.evaluate((element) => {
-      const group = element.closest(".editor-group");
-      return group ? group.getBoundingClientRect().right - element.getBoundingClientRect().right : Number.NaN;
-    });
-  const pastColumn = async () => {
-    const edge = await column.boundingBox();
-    const box = await text.boundingBox();
-    return edge && box ? box.x + box.width - edge.x : Number.NaN;
-  };
-  const closedRoom = await room();
+  const closedRoom = await textRoom(page);
 
   await page.locator('.editor-toolbar-box button[aria-label="More options"]').click();
   await page.locator(".context-menu button", { hasText: /^Format$/ }).click();
   await expect(column).toBeVisible();
-  await expect.poll(room).toBeCloseTo(closedRoom + 32, 0);
-  await expect.poll(pastColumn).toBeLessThanOrEqual(0.5);
+  await expect.poll(() => textRoom(page)).toBeCloseTo(closedRoom + 32, 0);
+  await expect.poll(() => underColumn(page)).toBeLessThanOrEqual(0.5);
   const title = await page.locator(".editor-document .editor-title-inner").boundingBox();
   const lines = await text.boundingBox();
   expect(title && lines && title.x + title.width - (lines.x + lines.width)).toBeCloseTo(0, 0);
 
   await toggleSourceMode(page);
   await expect(page.locator(".editor-document.has-title")).toHaveCount(0);
-  await expect.poll(pastColumn).toBeLessThanOrEqual(0.5);
+  await expect.poll(() => underColumn(page)).toBeLessThanOrEqual(0.5);
   await toggleSourceMode(page);
   await expect(page.locator(".editor-document.has-title")).toHaveCount(1);
 
   await column.getByRole("button", { name: "Close" }).click();
   await expect(column).toBeHidden();
-  await expect.poll(room).toBeCloseTo(closedRoom, 0);
+  await expect.poll(() => textRoom(page)).toBeCloseTo(closedRoom, 0);
+});
+
+// With it on, a pane too narrow to centre the page would hide them too, and
+// one with room for the page's margins already clears the column.
+test("ends a readable-width note's lines at the open Format column only where the pane is narrow", async ({
+  page,
+  request,
+}) => {
+  const name = `format-column-readable-${Date.now()}.md`;
+  const paragraph = "A harbor office keeps a ledger of everything the sea returns. ".repeat(12).trim();
+  const created = await request.post("/api/space/create", {
+    data: { parentPath: "", name, type: "file", content: `# Tides\n\n${paragraph}\n` },
+  });
+  expect(created.ok()).toBe(true);
+
+  await page.setViewportSize({ width: 1200, height: 800 });
+  await page.goto("/");
+  await openFromTree(page, name);
+  expect(await textRoom(page)).toBeCloseTo(22, 0);
+  await page.locator('.editor-toolbar-box button[aria-label="More options"]').click();
+  await page.locator(".context-menu button", { hasText: /^Format$/ }).click();
+  const column = page.locator(".format-column");
+  await expect(column).toBeVisible();
+  await expect.poll(() => underColumn(page)).toBeCloseTo(0, 0);
+
+  await page.setViewportSize({ width: 1800, height: 800 });
+  await expect.poll(() => underColumn(page)).toBeLessThan(-20);
+  const openRoom = await textRoom(page);
+  await column.getByRole("button", { name: "Close" }).click();
+  await expect(column).toBeHidden();
+  expect(await textRoom(page)).toBeCloseTo(openRoom, 0);
 });
 
 test("writes a screenplay's scene heading from the picker and underlines a word with Ctrl+U", async ({
