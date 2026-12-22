@@ -1,10 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
-import { once } from "node:events";
 import { lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { Parser } from "tar";
+import { entries } from "tar";
 import { fetchPublic } from "../server/fetchPublic.ts";
 import { assertAgentLocation, assertAgentRuntime } from "../server/workArea/sandboxStore.ts";
 import { check } from "../server/workArea/spaceSnapshot.ts";
@@ -58,16 +57,11 @@ async function downloadSdk(signal: AbortSignal) {
   check(digest(bytes) === archiveDigest, "denied", invalid);
   // Only the standalone module is needed. Never extract arbitrary paths,
   // install optional native binaries or run package scripts.
-  const chunks: Buffer[] = [];
-  const parser = new Parser({
-    strict: true,
-    filter: (name, entry) => name === "package/sdk.mjs" && "type" in entry && entry.type === "File",
-    onReadEntry: (entry) => entry.on("data", (chunk) => chunks.push(chunk)),
-  });
-  const done = once(parser, "end");
-  parser.end(Buffer.from(bytes));
-  await done;
-  const sdk = Buffer.concat(chunks);
+  const found: Uint8Array[] = [];
+  for await (const entry of entries(bytes, { strict: true })) {
+    if (entry.path === "package/sdk.mjs" && entry.type === "File") found.push(await entry.bytes());
+  }
+  const sdk = Buffer.concat(found);
   check(digest(sdk) === sdkDigest, "denied", invalid);
   return sdk;
 }
