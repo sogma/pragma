@@ -76,9 +76,7 @@ export interface VideoJob {
  * provider's own words for why it ended without one. A failure to ask
  * throws instead, since the job may still end well. */
 export type VideoCheck =
-  | { status: "running" }
-  | { status: "completed"; video: VideoData }
-  | { status: "failed"; error: string };
+  { status: "running" } | { status: "completed"; video: VideoData } | { status: "failed"; error: string };
 
 /** The one call that starts every video job, whatever the provider. */
 export async function startVideoJob(model: ProviderVideoModel, request: VideoRequest): Promise<VideoJob> {

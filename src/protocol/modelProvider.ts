@@ -56,8 +56,7 @@ import type { ProviderVideoModel } from "./videoGeneration.ts";
 // every other provider worth adding follows too). The AI SDK translates
 // this into each provider's wire shape.
 export type PromptContentBlock =
-  | { type: "text"; text: string }
-  | { type: "image"; mediaType: InlineImageMediaType; data: string };
+  { type: "text"; text: string } | { type: "image"; mediaType: InlineImageMediaType; data: string };
 
 // A plain string is the common case (a text-only prompt); the array form
 // carries image blocks ahead of a trailing text block.

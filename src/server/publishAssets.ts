@@ -75,8 +75,7 @@ export interface PublishImage {
 }
 
 export type CollectImagesResult =
-  | { ok: true; images: PublishImage[]; skipped: SkippedEmbed[] }
-  | { ok: false; message: string };
+  { ok: true; images: PublishImage[]; skipped: SkippedEmbed[] } | { ok: false; message: string };
 
 // `http`/`https` is already published and needs nothing. Every other
 // scheme goes to the path parser, which reads `lib:` and refuses the rest —

@@ -655,9 +655,7 @@ export interface LayoutResponse {
  * by what holds it (a column, a field, a node), since its lines are markup.
  * A PDF matches by a line of its text, on its page counted from 1. */
 export type SpaceSearchHit =
-  | { line: number; text: string }
-  | { label: string; text: string }
-  | { page: number; text: string };
+  { line: number; text: string } | { label: string; text: string } | { page: number; text: string };
 
 /** One entry's matches. `named` when its name, as the tree shows it with
  * extensions hidden, holds the query's text: those entries come first, the
@@ -1221,12 +1219,7 @@ export interface CanvasLayersResponse {
 }
 
 export type FileResponse =
-  | TextFileResponse
-  | TableFileResponse
-  | ClassFileResponse
-  | AppletFileResponse
-  | FlowFileResponse
-  | CanvasFileResponse;
+  TextFileResponse | TableFileResponse | ClassFileResponse | AppletFileResponse | FlowFileResponse | CanvasFileResponse;
 
 // GET /api/file/sha256 — the lowercase hex SHA-256 of any file's bytes, the
 // whole file regardless of size. A folder is a 400.

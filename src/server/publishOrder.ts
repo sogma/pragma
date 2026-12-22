@@ -14,8 +14,7 @@ import { readSiteFile, resolveSiteForPath } from "./sites.ts";
 import { listFolder } from "./tree.ts";
 
 export type PublishOrderResult =
-  | { ok: true; pages: number }
-  | { ok: false; message: string; status: 400 | 403 | 404 | 502 };
+  { ok: true; pages: number } | { ok: false; message: string; status: 400 | 403 | 404 | 502 };
 
 type Frontmatter = { ok: true; data: Record<string, unknown> } | { ok: false; message: string };
 

@@ -11,9 +11,7 @@ import { Emitter } from "../lib/emitter.ts";
 // on opening the panel, and (throttled) on window focus. A write in the
 // space is recounted by a read that skips the fetch, once writes settle.
 export type GitStatusState =
-  | { phase: "loading" }
-  | { phase: "ready"; status: GitStatus }
-  | { phase: "error"; message: string; last?: GitStatus };
+  { phase: "loading" } | { phase: "ready"; status: GitStatus } | { phase: "error"; message: string; last?: GitStatus };
 
 function lastKnown(state: GitStatusState): GitStatus | undefined {
   if (state.phase === "ready") return state.status;

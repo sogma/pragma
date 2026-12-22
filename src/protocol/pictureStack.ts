@@ -32,9 +32,7 @@ export interface Effects {
  * the next and rounded to bytes after the last; a 3D LUT sampled between its
  * points; or three curves indexed directly by the red, green and blue bytes. */
 export type ColorChange =
-  | { matrices: readonly (readonly (readonly number[])[])[] }
-  | { lut: Lut }
-  | { curves: CurveTables };
+  { matrices: readonly (readonly (readonly number[])[])[] } | { lut: Lut } | { curves: CurveTables };
 
 /** An SVG's text, which a stack draws at the size its layer gives. */
 export interface VectorPicture {

@@ -22,8 +22,7 @@ import { type Disposable, listen } from "./disposable.ts";
 type Field = HTMLInputElement | HTMLTextAreaElement;
 
 type Editable =
-  | { kind: "editor"; view: EditorView; editable: boolean }
-  | { kind: "field"; field: Field; editable: boolean };
+  { kind: "editor"; view: EditorView; editable: boolean } | { kind: "field"; field: Field; editable: boolean };
 
 type Surface = Editable | { kind: "text"; root: Element };
 

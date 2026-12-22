@@ -22,8 +22,7 @@ export interface SealedPart {
 }
 
 export type SaveCheck =
-  | { ok: true }
-  | { ok: false; reason: "unavailable" | "unprotected" | "timeout"; message: string };
+  { ok: true } | { ok: false; reason: "unavailable" | "unprotected" | "timeout"; message: string };
 
 export interface Protector {
   /** Whether a credential saved now would be protected; may ask the keychain. */

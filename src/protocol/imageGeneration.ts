@@ -149,9 +149,7 @@ export type ImageJob = VideoJob;
  * provider's own words for why it ended without one. A failure to ask
  * throws instead, since the job may still end well. */
 export type ImageCheck =
-  | { status: "running" }
-  | { status: "completed"; image: VideoData }
-  | { status: "failed"; error: string };
+  { status: "running" } | { status: "completed"; image: VideoData } | { status: "failed"; error: string };
 
 /**
  * An image model whose provider makes each image as a job, started once and

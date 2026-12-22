@@ -280,14 +280,7 @@ function markAction(id: Mark, label: string, key: string): FormatAction {
 }
 
 type Kind =
-  | "action"
-  | "sceneHeading"
-  | "character"
-  | "parenthetical"
-  | "dialogue"
-  | "transition"
-  | "centered"
-  | "synopsis";
+  "action" | "sceneHeading" | "character" | "parenthetical" | "dialogue" | "transition" | "centered" | "synopsis";
 
 const KIND_OF: Record<string, Kind> = {
   "fountain-action": "action",

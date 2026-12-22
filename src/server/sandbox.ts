@@ -1475,8 +1475,7 @@ async function beganOrFailed(
  * once, or the job recorded to make it, with whether an earlier request
  * started that job. */
 export type StartedImage =
-  | { found: GenerateImageResponse }
-  | { job: JobRecord; resumed: boolean; folder: string; model: string; take: number };
+  { found: GenerateImageResponse } | { job: JobRecord; resumed: boolean; folder: string; model: string; take: number };
 
 /** Generates an image into the folder the document declares and has been
  * granted, or hands back the one already there for the same inputs and take.
@@ -1744,8 +1743,7 @@ async function collectJob(
 /** A clip already in the folder for a request's inputs, or the job recorded
  * to make it, with whether an earlier request started that job. */
 export type StartedVideo =
-  | { found: GenerateVideoResponse }
-  | { job: JobRecord; resumed: boolean; folder: string; model: string; take: number };
+  { found: GenerateVideoResponse } | { job: JobRecord; resumed: boolean; folder: string; model: string; take: number };
 
 /** Finds the clip already in the folder the document declares and has been
  * granted for the same inputs and take, or starts the job that makes it: the

@@ -176,12 +176,7 @@ export interface PaneChrome {
 }
 
 export type PaneAction =
-  | "add-property"
-  | "data-design"
-  | "flow-run"
-  | "flow-app-mode"
-  | "flow-rename"
-  | "flow-permissions";
+  "add-property" | "data-design" | "flow-run" | "flow-app-mode" | "flow-rename" | "flow-permissions";
 
 export const NO_CHROME: PaneChrome = { toolbar: false, readingView: false, statusbar: false, actions: [] };
 

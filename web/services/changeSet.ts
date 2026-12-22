@@ -119,8 +119,7 @@ interface Row {
 
 // What a pointer on a button reaches: one row's action, or the footer's.
 type Reach =
-  | { action: "apply" | "decline" | "undo" | "allow"; row: number }
-  | { action: "applyAll" | "declineAll" | "undoAll" };
+  { action: "apply" | "decline" | "undo" | "allow"; row: number } | { action: "applyAll" | "declineAll" | "undoAll" };
 
 const decides = (row: Row) => row.step.at === "pending" || row.step.at === "drawn";
 const applied = (row: Row) => row.step.at === "applied";

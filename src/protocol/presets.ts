@@ -219,8 +219,7 @@ export interface LutSource {
 }
 
 export type LutEntry =
-  | { kind: "lut"; name: string; path: string }
-  | { kind: "group"; name: string; path: string; entries: LutEntry[] };
+  { kind: "lut"; name: string; path: string } | { kind: "group"; name: string; path: string; entries: LutEntry[] };
 
 /** What a LUTs folder holds: each LUT, and each folder holding any as a
  * group of them. A folder holding none is left out. */

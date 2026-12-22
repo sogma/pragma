@@ -190,8 +190,7 @@ export async function runSaveSiteSettings(
 }
 
 export type SiteImageUploadResult =
-  | { ok: true; publicId: string; preview: SiteImagePreview }
-  | { ok: false; message: string; status: 400 | 404 | 502 };
+  { ok: true; publicId: string; preview: SiteImagePreview } | { ok: false; message: string; status: 400 | 404 | 502 };
 
 /** Uploads one space image to the site's publisher for an image setting.
  * The setting is not touched: the dialog sends the returned `public_id` with the

@@ -385,8 +385,7 @@ function attemptOn(slot: CredentialSlot, endpoint: string, id: string): SignInAt
 }
 
 export type EndedSignIn =
-  | { unreadable: true }
-  | { unreadable?: undefined; details: Metadata; endpoint?: string; taken?: Taken };
+  { unreadable: true } | { unreadable?: undefined; details: Metadata; endpoint?: string; taken?: Taken };
 
 /** Takes a sign-in out of use ahead of any attempt or renewal: writes what
  * `build` makes of the record, bound where it was unless it says otherwise,

@@ -42,15 +42,7 @@ export interface SpaceFS {
 }
 
 export type WorkAreaFailure =
-  | "unavailable"
-  | "conflict"
-  | "owned"
-  | "invalid"
-  | "denied"
-  | "approval"
-  | "closed"
-  | "busy"
-  | "storage";
+  "unavailable" | "conflict" | "owned" | "invalid" | "denied" | "approval" | "closed" | "busy" | "storage";
 
 export class WorkAreaError extends Error {
   readonly code: WorkAreaFailure;

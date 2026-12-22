@@ -158,9 +158,7 @@ export function compileFlowDependencies(
 }
 
 export type FlowDependencySnapshot =
-  | { kind: "canvas"; canvas: CanvasFile }
-  | { kind: "table"; table: TableFile }
-  | { kind: "class"; file: ClassFile };
+  { kind: "canvas"; canvas: CanvasFile } | { kind: "table"; table: TableFile } | { kind: "class"; file: ClassFile };
 
 /** A host supplies only a snapshot it is allowed to read, never rows from
  * a Class query or the rendered pixels of a Canvas. */
