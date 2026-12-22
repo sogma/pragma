@@ -1889,19 +1889,12 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     const button = document.createElement("button");
     button.type = "button";
     const icon = document.createElement("span");
-    // A Generate node's or Join Text's "+" reads as one more pin, its name
-    // where a pin's goes; a variable's or a field's stays a bare icon.
-    const word = menu ? document.createElement("span") : undefined;
-    if (word) {
-      button.className = "flow-add-reference nodrag";
-      icon.className = "flow-add-reference-icon";
-      word.className = "flow-add-reference-label";
-      button.append(icon, word);
-    } else {
-      button.className = "icon-button flow-add-variable-button nodrag";
-      icon.className = "flow-add-variable-icon";
-      button.appendChild(icon);
-    }
+    // The "+" reads as one more pin, its name where a pin's goes.
+    const word = document.createElement("span");
+    button.className = "flow-add-reference nodrag";
+    icon.className = "flow-add-reference-icon";
+    word.className = "flow-add-reference-label";
+    button.append(icon, word);
     // Fill the lowest gap within this group. The next group's first
     // row bounds insertion when several kinds share the same button.
     const choice = (group: SlotRows, index: number): AddChoice[] => {
@@ -1928,7 +1921,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     const refresh = () => {
       const options = available();
       button.setAttribute("aria-label", label(options));
-      if (word && menu) word.textContent = menu.word(options);
+      word.textContent = menu ? menu.word(options) : `New ${spec.noun}`;
       const hidden = options.length === 0;
       if (row.hidden === hidden) return;
       row.hidden = hidden;
@@ -2132,10 +2125,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       }
       case "text": {
         const view = { ...group, noun: "text" };
-        appendSlotRows(node, container, [{ view, build: (index) => createTextRow(node, view, index, container) }], {
-          label: "Add text",
-          word: () => "New text",
-        });
+        appendSlotRows(node, container, [{ view, build: (index) => createTextRow(node, view, index, container) }]);
         break;
       }
       case "image":

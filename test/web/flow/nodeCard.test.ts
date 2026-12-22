@@ -140,7 +140,9 @@ describe("For Each End's slots", () => {
     const { cards, graph } = setup();
     const flowNode = node("forEachEnd", { forEach: "forEach-1" });
     const el = cards.build(flowNode);
-    (el.querySelector(".flow-add-variable-button") as HTMLElement).click();
+    const plus = el.querySelector(".flow-add-reference") as HTMLElement;
+    expect([plus.textContent, plus.getAttribute("aria-label")]).toEqual(["New value", "Add value"]);
+    plus.click();
     expect(rows(el).map(([, , output]) => output)).toEqual(["list_1", "list_2"]);
 
     flowNode.config.value2Name = "caption";
@@ -933,15 +935,17 @@ describe("nodeCard", () => {
   });
 
   it.each([
-    ["templateVariables", { var3Name: "character" }, "var"],
-    ["getField", { field3Key: "voice" }, "field"],
-  ] as const)("%s shows a named third slot and inserts the second one before it", (type, config, prefix) => {
+    ["templateVariables", { var3Name: "character" }, "var", "variable"],
+    ["getField", { field3Key: "voice" }, "field", "field"],
+  ] as const)("%s shows a named third slot and inserts the second one before it", (type, config, prefix, noun) => {
     const { cards } = setup();
     const el = cards.build(node(type, config));
     const ids = () =>
       [...el.querySelectorAll<HTMLElement>(`.handle[data-handleid^="${prefix}_"]`)].map((pin) => pin.dataset.handleid);
     expect(ids()).toEqual([`${prefix}_1`, `${prefix}_3`]);
-    (el.querySelector(".flow-add-variable-button") as HTMLElement).click();
+    const plus = el.querySelector(".flow-add-reference") as HTMLElement;
+    expect([plus.textContent, plus.getAttribute("aria-label")]).toEqual([`New ${noun}`, `Add ${noun}`]);
+    plus.click();
     expect(ids()).toEqual([`${prefix}_1`, `${prefix}_2`, `${prefix}_3`]);
   });
 
@@ -951,7 +955,7 @@ describe("nodeCard", () => {
     const el = cards.build(flowNode);
     const rows = () => [...el.querySelectorAll(".flow-port-row.has-label")];
     expect(rows()).toHaveLength(1);
-    (el.querySelector(".flow-add-variable-button") as HTMLElement).click();
+    (el.querySelector(".flow-add-reference") as HTMLElement).click();
     expect(rows()).toHaveLength(2);
     expect(flowNode.config.varSlots).toEqual([2]);
     expect(deps.onLayoutChange).toHaveBeenCalledWith("templateVariables-1");
@@ -977,7 +981,7 @@ describe("nodeCard", () => {
     const handleIds = () => rows().map((row) => (row.querySelector(".handle.source") as HTMLElement).dataset.handleid);
     expect(handleIds()).toEqual(["field_1"]);
 
-    (el.querySelector(".flow-add-variable-button") as HTMLElement).click();
+    (el.querySelector(".flow-add-reference") as HTMLElement).click();
     expect(handleIds()).toEqual(["field_1", "field_2"]);
     expect(flowNode.config.fieldSlots).toEqual([2]);
 

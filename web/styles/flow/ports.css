@@ -201,20 +201,7 @@
   padding: 4px 0 2px;
 }
 
-.flow-add-variable-button {
-  display: inline-flex;
-  width: 20px;
-  height: 20px;
-}
-
-.flow-add-variable-icon {
-  width: 13px;
-  height: 13px;
-  background-color: currentColor;
-  mask: var(--icon-plus) center / contain no-repeat;
-}
-
-/* A Generate node's "+": one more pin to the eye, its disc centred on the pin
+/* A slotted node's "+": one more pin to the eye, its disc centred on the pin
    rail as a pin's dot is and its word where a pin's name goes. Under the
    pointer the disc and the word take the accent together. */
 .flow-add-reference {
@@ -252,6 +239,17 @@
   mask: var(--icon-circle-plus) center / contain no-repeat;
 }
 
+/* Get Field's slots are outputs, so its "+" sits on the right rail. */
+.flow-node-outputs .flow-add-reference {
+  justify-content: flex-end;
+  padding: 0 14px 0 0;
+}
+
+.flow-node-outputs .flow-add-reference-icon {
+  right: -5px;
+  left: auto;
+}
+
 .flow-add-reference:hover {
   color: var(--color-accent);
 }
@@ -265,9 +263,8 @@
   font-size: var(--small-font-size);
 }
 
-/* Per-slot removal, same shape as .flow-add-variable-button at the opposite
-   end of the row. Hover tints toward --color-danger, the one cue that this is
-   destructive. */
+/* Per-slot removal. Hover tints toward --color-danger, the one cue that this
+   is destructive. */
 .flow-remove-variable-button {
   display: inline-flex;
   flex: none;
