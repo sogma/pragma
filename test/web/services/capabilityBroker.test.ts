@@ -320,7 +320,7 @@ describe("allowing a folder in place of files", () => {
     expect(pickers()[0].getAttribute("aria-label")).toBe("Read access: Rory");
     expect(pickers()[0].dataset.tooltip).toBe("lib:film/PREPRO/CHARACTERS/Rory");
     expect(note()?.hidden).toBe(false);
-    expect(note()?.textContent).toBe("Includes subfolders and files added later.");
+    expect(note()?.textContent).toBe("Includes subfolders");
     buttonNamed(panel() as HTMLElement, "Allow").click();
     await expect(pending).resolves.toBe(true);
     expect(deps.grant.mock.calls).toEqual([["flow", "a.flow.html", "readFolder:lib:film/PREPRO/CHARACTERS/Rory"]]);
@@ -371,7 +371,7 @@ describe("allowing a folder in place of files", () => {
     deps.contextMenu.close();
     pick(pickers()[0], "PREPRO");
     expect(note()?.hidden).toBe(false);
-    expect(note()?.textContent).toBe("Includes subfolders and files added later.");
+    expect(note()?.textContent).toBe("Includes subfolders");
     expect(pickers()[0].dataset.tooltip).toBe("lib:film/PREPRO");
 
     buttonNamed(panel() as HTMLElement, "Allow").click();

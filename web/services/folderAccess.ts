@@ -59,7 +59,7 @@ function folderAccess(keys: string[], paths: string[], contextMenu: PickerMenus)
   const element = el("span", "folder-access");
   const line = el("span", "folder-access-line");
   const button = el("button", "form-input settings-select");
-  const note = el("span", "folder-access-note caption", "Includes subfolders and files added later.");
+  const note = el("span", "folder-access-note caption", "Includes subfolders");
   line.append(el("span", "", "Read access"), button);
   element.append(line, note);
 
