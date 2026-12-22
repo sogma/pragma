@@ -865,12 +865,14 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
     { command: REMOVE_CHIP, group: "clear", glyph: CLOSE },
   ]);
   deps.menus.register(PREVIEW_OPEN_MENU, opens);
-  // A shown file's bookmark and where it sits, in the tab menu's order.
+  // A shown file's bookmark, where it sits and its path, in the tab menu's
+  // order.
   const previewedFileItems: MenuItem[] = [
     { command: "bookmarks.add", group: "file", glyph: BOOKMARK },
     { command: "bookmarks.edit", group: "file", glyph: BOOKMARK },
     { command: "space.reveal", group: "file", glyph: SPACE },
     { command: "library.show", group: "file", glyph: LIBRARY },
+    copyPathItem({ group: "file", icons: true }),
   ];
   // In the file's own tab, Open and Open in new tab would leave it where it
   // is, as a group holds one tab per file, so they hide there. Open to the

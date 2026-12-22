@@ -965,10 +965,15 @@ describe("editor area", () => {
     const reveal = vi.fn();
     commands.register({ id: "space.reveal", label: "Reveal in space", run: reveal });
     commands.register({ id: "library.show", label: "Reveal in library", when: () => false, run: vi.fn() });
+    installCopyPath({
+      commands,
+      systemPath: async (path) => `/home/you/space/${path}`,
+      spaceName: undefined,
+    });
     return reveal;
   };
 
-  it("offers a clip's or still's Open, Open in new tab and Open to the side, its Guides and Looks, then its Bookmark and Reveal", async () => {
+  it("offers a clip's or still's Open, Open in new tab and Open to the side, its Guides and Looks, then its Bookmark, Reveal and Copy path", async () => {
     const { tabs, workspace, area, commands, menus } = await setup();
     await tabs.openEntry("a.md");
     const reveal = fileCommands(commands);
@@ -982,9 +987,14 @@ describe("editor area", () => {
       ["Looks", "guides"],
       ["Bookmark", "file"],
       ["Reveal in space", "file"],
+      ["Copy path", "file"],
     ]);
-    await commands.run("space.reveal", context, items.at(-1)?.arg);
+    await commands.run("space.reveal", context, items.at(-2)?.arg);
     expect(reveal).toHaveBeenCalledWith(context, expect.objectContaining({ file: "b.mp4" }));
+    expect(items.at(-1)?.submenu?.map((row) => [row.label, row.command, row.arg])).toEqual([
+      ["from space folder", COPY_PATH, expect.objectContaining({ file: "b.mp4" })],
+      ["from system root", COPY_SYSTEM_PATH, expect.objectContaining({ file: "b.mp4" })],
+    ]);
     // A vector image has no pixels to grade.
     const vector = menus.resolve(MEDIA_MENU, context, { file: "logo.svg", bookmark: "logo.svg" });
     expect(vector.map((item) => item.label)).toEqual([
@@ -994,6 +1004,7 @@ describe("editor area", () => {
       "Guides",
       "Bookmark",
       "Reveal in space",
+      "Copy path",
     ]);
     // Nor does a Flow's clip, which shows no look.
     const flowClip = menus.resolve(MEDIA_MENU, context, { file: "b.mp4", bookmark: "b.mp4", looks: false });
@@ -1004,14 +1015,16 @@ describe("editor area", () => {
       "Guides",
       "Bookmark",
       "Reveal in space",
+      "Copy path",
     ]);
     // A player with a frame on screen offers to save it, under Looks with no line between.
     const playing = menus.resolve(MEDIA_MENU, context, { file: "b.mp4", bookmark: "b.mp4", frame: vi.fn() });
-    expect(playing.map((item) => [item.label, item.group]).slice(-4)).toEqual([
+    expect(playing.map((item) => [item.label, item.group]).slice(-5)).toEqual([
       ["Looks", "guides"],
       ["Save frame…", "guides"],
       ["Bookmark", "file"],
       ["Reveal in space", "file"],
+      ["Copy path", "file"],
     ]);
   });
 
@@ -1035,7 +1048,7 @@ describe("editor area", () => {
     expect(resolved({ kind: "empty" }, "b.mp4").slice(0, 2)).toEqual(["Open", "Open in new tab"]);
   });
 
-  it("offers a previewed page's Open, Open in new tab and Open to the side, then its Bookmark and Reveal", async () => {
+  it("offers a previewed page's Open, Open in new tab and Open to the side, then its Bookmark, Reveal and Copy path", async () => {
     const { tabs, workspace, area, commands, menus } = await setup();
     await tabs.openEntry("a.md");
     fileCommands(commands);
@@ -1047,6 +1060,7 @@ describe("editor area", () => {
       ["Open to the side", "open"],
       ["Bookmark", "file"],
       ["Reveal in space", "file"],
+      ["Copy path", "file"],
     ]);
 
     await commands.run("editor.openInNewTab", context, target);
