@@ -91,8 +91,8 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 22px;
-  padding: 2px 6px 0 calc(31px + var(--indent, 0px));
+  height: 18px;
+  padding: 0 6px 2px calc(31px + var(--indent, 0px));
   color: var(--text-muted);
   font-size: var(--small-font-size);
 }
@@ -136,10 +136,20 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 28px;
+  height: 24px;
   padding: 0 var(--canvas-layer-row-end) 0 calc(41px + var(--indent, 0px));
   border-radius: var(--control-radius);
   color: var(--text-primary);
+}
+
+/* What follows a list stands off it, a second list's label the further, so
+   the label reads with the rows under it. */
+.canvas-layer-part + .canvas-layer-row {
+  margin-top: 2px;
+}
+
+.canvas-layer-part + .canvas-layer-parts-label {
+  margin-top: 4px;
 }
 
 /* The guide runs under the label's mark, less half the line, as the file
