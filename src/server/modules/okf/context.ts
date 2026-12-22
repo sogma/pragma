@@ -1,9 +1,9 @@
-// The copilot's notes on Open Knowledge Format, added to its orientation
+// The assistant's notes on Open Knowledge Format, added to its orientation
 // whenever a turn starts inside a declared bundle. They describe one version
 // of the spec and change only with a Pragma release, so a bundle declaring
 // another is told so rather than refused: most of the notes still hold.
 import { localDay } from "../../../protocol/localDay.ts";
-import type { ContextSource } from "../../copilotContext.ts";
+import type { ContextSource } from "../../assistantContext.ts";
 import { type Bundle, findBundle } from "./bundle.ts";
 
 const OKF_VERSION = "0.2";

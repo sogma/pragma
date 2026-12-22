@@ -417,7 +417,7 @@ describe("a media cell's preview", () => {
     }
   });
 
-  it("points the copilot and the Info tab at the file its preview shows, and at nothing once it closes", async () => {
+  it("points the assistant and the Info tab at the file its preview shows, and at nothing once it closes", async () => {
     const { pane } = setup(shots());
     await pane.setInput({ kind: "table", path: "models.table.html" }, current);
     const info = () => [
@@ -966,7 +966,7 @@ describe("a Table's toolkits", () => {
   });
 });
 
-describe("a copilot's change to the Table", () => {
+describe("an assistant's change to the Table", () => {
   const SHOTS = file({
     path: "shots.table.html",
     name: "Shots",
@@ -1066,19 +1066,19 @@ describe("a copilot's change to the Table", () => {
     expect(changed?.dataset.tooltip).toBeUndefined();
   });
 
-  it("lands an accepted change as the copilot's save, its entries flashed", async () => {
+  it("lands an accepted change as the assistant's save, its entries flashed", async () => {
     const { pane, announce, button, controls, saved, scheduleSave } = await open();
     const settled = vi.fn();
     pane.propose(edit(), settled);
     button("Accept")?.click();
 
-    expect(scheduleSave.mock.calls.at(-1)?.[3]).toEqual({ source: "copilot", sourceRef: "anthropic/claude-test" });
+    expect(scheduleSave.mock.calls.at(-1)?.[3]).toEqual({ source: "assistant", sourceRef: "anthropic/claude-test" });
     expect(saved()?.rows.map((row) => [row.id, row.values.status])).toEqual([
       ["r_1a", "Scheduled"],
       ["r_1b", "Draft"],
       ["r_4b", "Draft"],
     ]);
-    expect(announce).toHaveBeenCalledWith("Accepted Copilot's change.");
+    expect(announce).toHaveBeenCalledWith("Accepted the assistant's change.");
     expect(settled).toHaveBeenCalledWith({ accepted: 3, rejected: 0, dropped: 0, replaced: false });
     expect(controls()?.hidden).toBe(true);
     expect(rowsShown(pane).map(([mark]) => mark)).toEqual(["", "", ""]);
@@ -1093,7 +1093,7 @@ describe("a copilot's change to the Table", () => {
     button("Reject")?.click();
 
     expect(scheduleSave).not.toHaveBeenCalled();
-    expect(announce).toHaveBeenCalledWith("Rejected Copilot's change.");
+    expect(announce).toHaveBeenCalledWith("Rejected the assistant's change.");
     expect(settled).toHaveBeenCalledWith({ accepted: 0, rejected: 3, dropped: 0, replaced: false });
     expect(rowsShown(pane).map(([, shot]) => shot)).toEqual(["1A", "1B", "2A"]);
   });
@@ -1109,7 +1109,7 @@ describe("a copilot's change to the Table", () => {
       ["1B", "Draft"],
       ["4B", "Draft"],
     ]);
-    expect(announce).toHaveBeenCalledWith("Copilot changed 2 entries and kept 1 edit of yours.");
+    expect(announce).toHaveBeenCalledWith("The assistant changed 2 entries and kept 1 edit of yours.");
     expect(settled).toHaveBeenCalledWith({
       accepted: 2,
       rejected: 0,
@@ -1150,7 +1150,7 @@ describe("a copilot's change to the Table", () => {
     const { before, newContent } = edit();
     pane.propose({ ...edit(), before: newContent, newContent: before }, vi.fn(), true);
     expect(saved()?.rows).toEqual([...SHOTS.rows, mine]);
-    expect(announce).toHaveBeenLastCalledWith("Undid Copilot's change to 3 entries.");
+    expect(announce).toHaveBeenLastCalledWith("Undid the assistant's change to 3 entries.");
   });
 
   it("draws a waiting change again when its Table is shown again, and decides it only there", async () => {

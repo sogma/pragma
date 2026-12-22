@@ -1,5 +1,5 @@
-// A change the copilot made to the Flow on screen, reaching its canvas:
-// merged with what the user changed since the copilot read the file
+// A change the assistant made to the Flow on screen, reaching its canvas:
+// merged with what the user changed since the assistant read the file
 // (src/protocol/flowMerge.ts). Suggesting draws it until the user takes or
 // leaves it whole (flowReview.ts); an applied one lands as one Undo step,
 // its nodes flashed and the status bar told.
@@ -10,7 +10,7 @@ import { readFlowHtml } from "../core/htmlFiles.ts";
 import type { ProposalLines, ProposalOutcome } from "../editProposal.ts";
 import { countText } from "../lib/dom.ts";
 import { flash } from "../lib/flash.ts";
-import { copilotSave } from "../services/saveQueue.ts";
+import { assistantSave } from "../services/saveQueue.ts";
 import type { FlowElements } from "./flowElements.ts";
 import { createFlowReview, linesOf } from "./flowReview.ts";
 import type { FlowView } from "./xyflowAdapter.ts";
@@ -156,11 +156,11 @@ export function createFlowProposals(deps: FlowProposalsDeps): FlowProposals {
 
   function told({ changes, kept }: FlowMerge, undoing: boolean, count: number): string {
     const nodes = count > 0 ? countText(count, "node") : "the Flow";
-    if (undoing) return `Undid Copilot's change to ${nodes}.`;
+    if (undoing) return `Undid the assistant's change to ${nodes}.`;
     const yours = kept.length > 0 ? ` and kept ${countText(kept.length, "edit")} of yours` : "";
     return changes.length > 0
-      ? `Copilot changed ${nodes}${yours}.`
-      : `Copilot kept ${countText(kept.length, "edit")} of yours.`;
+      ? `The assistant changed ${nodes}${yours}.`
+      : `The assistant kept ${countText(kept.length, "edit")} of yours.`;
   }
 
   // Lands the change as one Undo step: what it did, or none on a locked
@@ -171,7 +171,7 @@ export function createFlowProposals(deps: FlowProposalsDeps): FlowProposals {
       const merge = mergeFlowChange(graphs.base, graphs.theirs, live);
       Object.assign(landed, { merge, prior: structuredClone(live) });
       return merge.changes.length > 0 ? merge.graph : undefined;
-    }, copilotSave(edit.model));
+    }, assistantSave(edit.model));
     const { merge, prior } = landed;
     if (!merge) return undefined;
     if (prior && !graphs.undo) onLines?.({ lines: linesOf(merge, prior), current: -1 });
@@ -212,12 +212,12 @@ export function createFlowProposals(deps: FlowProposalsDeps): FlowProposals {
     review.end();
     was.onLines?.({ lines: was.lines, current: -1 });
     if (!accept) {
-      deps.announce("Rejected Copilot's change.");
+      deps.announce("Rejected the assistant's change.");
       was.onSettled({ accepted: 0, rejected: was.count, dropped: 0, replaced: false });
       return true;
     }
     const landed = land(was.edit, was);
-    deps.announce("Accepted Copilot's change.");
+    deps.announce("Accepted the assistant's change.");
     was.onSettled(landed?.outcome ?? { accepted: 0, rejected: 0, dropped: 0, replaced: false });
     return true;
   }

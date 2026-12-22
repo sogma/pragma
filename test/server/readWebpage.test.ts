@@ -5,7 +5,7 @@ import { WHOLE_PAGE_CHARS } from "../../src/server/readPages.ts";
 import { type ChatPages, readWebpageTool } from "../../src/server/readWebpage.ts";
 import { UnreadablePage, type WebPage } from "../../src/server/webPages.ts";
 
-// The copilot's read_webpage tool, on a chat kept in memory, with the
+// The assistant's read_webpage tool, on a chat kept in memory, with the
 // download and the distilling call stood in for.
 
 type Distilled = { system: string; content: string };
@@ -196,7 +196,7 @@ describe("read_webpage", () => {
     expect(files.get("Plans 2.md")).toBe("Changed.");
   });
 
-  it("tells the copilot why a page couldn't be read", async () => {
+  it("tells the assistant why a page couldn't be read", async () => {
     const { pages } = chat(["https://site.example/gone"]);
     const web = readWebpageTool(pages, site({}).fetchPage);
     expect(await read(web, { urls: ["https://site.example/gone"], query: "x" })).toBe(

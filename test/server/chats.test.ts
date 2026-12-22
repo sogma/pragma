@@ -182,7 +182,7 @@ describe("a chat's turns", () => {
 
     expect(seen[1]).toEqual([
       { role: "user", content: "one" },
-      { role: "assistant", content: "(The copilot stopped after 20 steps without answering.)" },
+      { role: "assistant", content: "(The assistant stopped after 20 steps without answering.)" },
       { role: "user", content: "two" },
     ]);
     expect((await openChat(root, A))?.entries).toEqual([
@@ -548,7 +548,7 @@ describe("a chat's allowances", () => {
     expect(await allowInChat(root, { id: A, folder: "", allow: true })).toEqual([{ folder: "" }]);
   });
 
-  it("allows a library's folder only while the library's Copilot setting is Read & write", async () => {
+  it("allows a library's folder only while the library's Assistant setting is Read & write", async () => {
     const root = space();
     const folder = tempDir("pragma-chats-footage-");
     await mkdir(path.join(folder, "Day1"));
@@ -556,7 +556,7 @@ describe("a chat's allowances", () => {
       path.join(root, "_libraries.json"),
       JSON.stringify({ libraries: [{ id: "footage", label: "Footage" }] }),
     );
-    const locate = (location: { access: "read-write" | "read-only"; copilot?: "read-write" | "read-only" }) => {
+    const locate = (location: { access: "read-write" | "read-only"; assistant?: "read-write" | "read-only" }) => {
       const config = loadGlobalConfig();
       const id = idOf(root);
       const entry = config.spaces?.[id];
@@ -569,12 +569,12 @@ describe("a chat's allowances", () => {
 
     locate({ access: "read-write" });
     await expect(allow("lib:footage/day1")).rejects.toMatchObject({ status: 403 });
-    locate({ access: "read-write", copilot: "read-only" });
+    locate({ access: "read-write", assistant: "read-only" });
     await expect(allow("lib:footage/day1")).rejects.toMatchObject({ status: 403 });
-    locate({ access: "read-only", copilot: "read-write" });
+    locate({ access: "read-only", assistant: "read-write" });
     await expect(allow("lib:footage/day1")).rejects.toMatchObject({ status: 403 });
 
-    locate({ access: "read-write", copilot: "read-write" });
+    locate({ access: "read-write", assistant: "read-write" });
     expect(await allow("lib:footage/day1")).toEqual([{ folder: "lib:footage/Day1" }]);
     expect(await allow("lib:footage")).toEqual([{ folder: "lib:footage/Day1" }, { folder: "lib:footage" }]);
   });

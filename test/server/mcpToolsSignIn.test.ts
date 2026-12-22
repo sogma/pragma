@@ -8,7 +8,7 @@ import { connectMcpServer, mcpServerSignIn } from "../../src/server/mcpTools.ts"
 import { isolateConfig } from "../support/isolation.ts";
 import { type OAuthStandIn, startOAuthStandIn } from "../support/oauthStandIn.ts";
 
-// The copilot's connector with a real MCP client against a stand-in server:
+// The assistant's connector with a real MCP client against a stand-in server:
 // which credential it sends, and the one refresh it allows itself on a 401.
 
 let standIn: OAuthStandIn;
@@ -28,7 +28,7 @@ beforeEach(async () => {
   standIn = await startOAuthStandIn();
   // Sign-ins rest in the global config, so it points at a throwaway directory.
   configDir = isolateConfig();
-  server = { id: "standin", label: "Stand-in", url: `${standIn.base}/mcp`, copilot: true, flows: false };
+  server = { id: "standin", label: "Stand-in", url: `${standIn.base}/mcp`, assistant: true, flows: false };
   writeFileSync(
     path.join(configDir, "config.json"),
     JSON.stringify({ mcpServers: [{ id: "standin", label: "Stand-in", url: server.url }] }),

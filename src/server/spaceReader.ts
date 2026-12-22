@@ -1,6 +1,6 @@
 // A model's reads of the space: its files listed, their text searched, a file
 // read whole or by its sections, and a file's links. A generation's look, the
-// copilot and the agent API hand their models these same tools, each with
+// assistant and the agent API hand their models these same tools, each with
 // limits of its own, so a private, hidden or outside file answers like a
 // missing one wherever a model asks. Every read goes through scopedReads.ts.
 import path from "node:path";

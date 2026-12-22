@@ -1127,7 +1127,7 @@ describe("documentPane", () => {
     expect(model.body()).toBe("first line\n");
   });
 
-  it("saves an accepted proposal as the copilot's change, on its model, or as the Flow's that proposed it", async () => {
+  it("saves an accepted proposal as the assistant's change, on its model, or as the Flow's that proposed it", async () => {
     const { pane, documents, queue } = setup();
     const model = documents.adopt(noteFile());
     await pane.setInput(songTab(), current);
@@ -1138,7 +1138,7 @@ describe("documentPane", () => {
     proposeReplacement(pane.view, line, ["verse"]);
     acceptAll(pane.view);
     expect(model.body()).toBe("first verse\n");
-    expect(lastSource()).toEqual({ source: "copilot" });
+    expect(lastSource()).toEqual({ source: "assistant" });
 
     const next = pane.view.state.doc.toString();
     const verse = { base: next, from: next.indexOf("verse"), to: next.indexOf("verse") + 5 };
@@ -1155,7 +1155,7 @@ describe("documentPane", () => {
     );
     acceptAll(pane.view);
     expect(pane.view.state.doc.toString()).toBe(chorus.replace("chorus", "refrain"));
-    expect(lastSource()).toEqual({ source: "copilot", sourceRef: "anthropic/x" });
+    expect(lastSource()).toEqual({ source: "assistant", sourceRef: "anthropic/x" });
   });
 
   it("restore() refuses with no document open", () => {
@@ -1318,7 +1318,7 @@ describe("documentPane", () => {
       expect(pane.view.state.doc.toString()).toBe(`${text}!`);
     });
 
-    // The copilot's change to a skill names the file by its address.
+    // The assistant's change to a skill names the file by its address.
     it("draws a proposal named by its address, decides it there, and saves it once accepted", async () => {
       const { pane, queue } = setup("skill");
       await pane.setInput({ kind: "skill", address: SKILL }, current);

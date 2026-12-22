@@ -94,7 +94,7 @@
   margin-bottom: calc(22px - var(--chat-message-gap));
 }
 
-/* The copilot's cards, its replies, proposals and notes, sit on the far
+/* The assistant's cards, its replies, proposals and notes, sit on the far
    side of the column's grey from your bubble's: lighter than the column in
    the dark theme, darker in the light. .card's own fill would match the
    bubble.
@@ -157,7 +157,7 @@
 
 /* Your bubble comes up beside the button, into the gutter its max-width
    leaves on the left, so it sits midway between the replies around it. A
-   card of the copilot's keeps the room, being on the button's side. */
+   card of the assistant's keeps the room, being on the button's side. */
 .chat-message.assistant:has(+ .chat-message.user) {
   margin-bottom: 0;
 }
@@ -278,13 +278,13 @@
   min-width: 0;
 }
 
-/* A web page the copilot read opens in the browser, so it wears a link's
+/* A web page the assistant read opens in the browser, so it wears a link's
    colour, as a reply's links do. */
 .chat-read-page {
   color: var(--color-accent);
 }
 
-/* A link the copilot asked for, shown whole and broken anywhere, so nothing
+/* A link the assistant asked for, shown whole and broken anywhere, so nothing
    added to it hides past the card's edge. Its Attach button reads as a word,
    boxed only under the pointer, as the change card's Allow does. */
 .chat-asked-links {

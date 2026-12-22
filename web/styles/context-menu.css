@@ -325,7 +325,7 @@
   mask-image: var(--icon-plus);
 }
 
-/* A row with a second line saying what picking it means (the copilot's
+/* A row with a second line saying what picking it means (the assistant's
    modes). The line wraps inside a fixed measure rather than widening the
    menu, and the icon and check sit level with the label, not between lines. */
 .context-menu button.has-description {

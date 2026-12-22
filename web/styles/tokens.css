@@ -251,7 +251,7 @@
   /* A panel's resize strip under the pointer and mid-drag: a fixed purple in
      both themes, deliberately not the accent. */
   --resize-handle-hover: #8a5cf5;
-  /* Added/removed text in the copilot's diff cards and the editor's
+  /* Added/removed text in the assistant's diff cards and the editor's
      proposals, opaque so a selection beneath can't tint them. The removed
      text's color follows --color-danger, so the dark block doesn't repeat
      it. */

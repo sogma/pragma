@@ -303,7 +303,7 @@ describe("the built-in thread sandbox", () => {
     expect((await decide(restarted, review, "keep")).status).toBe(204);
     expect(readFileSync(path.join(root, note), "utf8")).toBe("Mira");
     expect(readFileSync(path.join(root, create), "utf8")).toBe("Mira");
-    expect((await historyVersions(root, note))[0].source).toBe("copilot");
+    expect((await historyVersions(root, note))[0].source).toBe("assistant");
     expect((await details(restarted)).changes).toEqual([]);
     expect((await decide(app, review, "discard")).status).toBe(409);
     expect((await read(app, other)).content).toBe("Mira");

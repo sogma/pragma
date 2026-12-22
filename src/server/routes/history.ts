@@ -17,7 +17,7 @@ import type { RouteContext } from "./shared.ts";
 // Earlier versions of the space's files, a space skill's by the path its tab
 // names it by. The app's own routes, never the agent endpoint's, and read by
 // no tool: a version may hold what a note's `visibility: private` now keeps
-// from agents and the copilot.
+// from agents and the assistant.
 export function mountHistoryRoutes(app: Hono, { spaceRoot }: RouteContext): void {
   app.all("/api/history/settings", async (c) => {
     if (c.req.method === "GET") return c.json<HistorySettings>({ keepHistory: keepsHistory(loadGlobalConfig()) });

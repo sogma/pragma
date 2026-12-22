@@ -68,7 +68,7 @@ afterEach(() => {
 });
 
 describe("the `/` list", () => {
-  it("lists the skills the copilot can read, each with its description, the first highlighted", async () => {
+  it("lists the skills the assistant can read, each with its description, the first highlighted", async () => {
     const { field } = setup();
     await shown(field, "/");
     expect(names()).toEqual(["/review", "/outline", "/preview-notes"]);
@@ -197,7 +197,7 @@ describe("the `/` list with no skill to offer", () => {
   it("says so while nothing follows the `/`, and closes once a word does", async () => {
     const { field } = setup({ skills: [skill("secret", "Kept back.", { private: true })] });
     await shown(field, "/");
-    expect(names()).toEqual(["No skills the copilot can use"]);
+    expect(names()).toEqual(["No skills the assistant can use"]);
     expect(highlighted()).toBe(-1);
     type(field, "/usr");
     expect(rows()).toEqual([]);

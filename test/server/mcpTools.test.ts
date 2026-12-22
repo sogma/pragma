@@ -4,13 +4,13 @@ import { z } from "zod";
 import type { ResolvedMcpServer } from "../../src/config/loadConfig.ts";
 import { collectMcpTools, type McpConnector, mcpToolName } from "../../src/server/mcpTools.ts";
 
-// The copilot's handling of external tool sources, with a fake connector in
+// The assistant's handling of external tool sources, with a fake connector in
 // place of a real MCP client: namespacing, failure isolation, and closing
 // every connection that opened. What a real server answers is the SDK's to
 // test.
 
 function server(id: string): ResolvedMcpServer {
-  return { id, label: id, url: `http://${id}.test/mcp`, copilot: true, flows: false };
+  return { id, label: id, url: `http://${id}.test/mcp`, assistant: true, flows: false };
 }
 
 const search = tool({

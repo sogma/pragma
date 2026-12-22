@@ -15,7 +15,7 @@ export const CHAT_AGENTS = {
 } satisfies Record<ChatAgent, { name: string; vendor: string; billing: string; connection: ProviderConnection }>;
 
 export function agentName(agent: ChatSummary["agent"]): string {
-  return agent ? CHAT_AGENTS[agent].name : "Copilot";
+  return agent ? CHAT_AGENTS[agent].name : "Assistant";
 }
 
 export function agentDefaultName(list?: AgentModelCatalog) {

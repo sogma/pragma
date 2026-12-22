@@ -175,8 +175,10 @@ describe("one id namespace for providers and MCP servers", () => {
 
   it("still updates an entry that exists", () => {
     upsertMcpServerConfig({ id: "linear", url: "https://mcp.linear.app/mcp" });
-    upsertMcpServerConfig({ id: "linear", copilot: true });
-    expect(loadGlobalConfig().mcpServers).toEqual([{ id: "linear", url: "https://mcp.linear.app/mcp", copilot: true }]);
+    upsertMcpServerConfig({ id: "linear", assistant: true });
+    expect(loadGlobalConfig().mcpServers).toEqual([
+      { id: "linear", url: "https://mcp.linear.app/mcp", assistant: true },
+    ]);
   });
 });
 

@@ -16,16 +16,16 @@ import {
   type PragmaGlobalConfig,
   saveGlobalConfig,
 } from "../config/loadConfig.ts";
-import type { Access, CopilotAccess, LibraryEntry, LibraryOffer, LibraryRow } from "../protocol/api.ts";
+import type { Access, AssistantAccess, LibraryEntry, LibraryOffer, LibraryRow } from "../protocol/api.ts";
 import { BOOKMARKS_FILENAME, BOOKMARKS_FOLDER } from "../protocol/bookmarks.ts";
 import { type LibraryChange, libraryDeclarations, withLibraryChange } from "../protocol/libraries.ts";
 import { isLibraryId } from "../protocol/rootedPath.ts";
 import { contentFiles } from "./contentFiles.ts";
 import { EntryListFileError } from "./entryListFile.ts";
 import {
-  copilotAccess,
+  assistantAccess,
   isAccess,
-  isCopilotAccess,
+  isAssistantAccess,
   LIBRARIES_FILE,
   libraryLocations,
   libraryRows,
@@ -77,12 +77,12 @@ function saveLocation(spaceRoot: string, id: string, location: LibraryLocation |
   saveGlobalConfig(withLocation(loadGlobalConfig(), spaceRoot, id, location));
 }
 
-// A library's entry as it is stored: the copilot's level only where it
+// A library's entry as it is stored: the assistant's level only where it
 // allows something, and held to the library's own access, so lowering the
 // access lowers it too rather than leaving a write nobody can use.
-function locationAt(folder: string, access: Access, copilot: CopilotAccess | undefined): LibraryLocation {
-  const held = copilot === "read-write" && access !== "read-write" ? "read-only" : copilot;
-  return { path: folder, access, ...(held === "read-only" || held === "read-write" ? { copilot: held } : {}) };
+function locationAt(folder: string, access: Access, assistant: AssistantAccess | undefined): LibraryLocation {
+  const held = assistant === "read-write" && access !== "read-write" ? "read-only" : assistant;
+  return { path: folder, access, ...(held === "read-only" || held === "read-write" ? { assistant: held } : {}) };
 }
 
 /** The library `id` names among those the space declares, as the panel
@@ -126,7 +126,7 @@ export async function addSpaceLibrary(
     ...(description ? { description } : {}),
     path: folder,
     access: "read-only",
-    copilot: "none",
+    assistant: "none",
   };
   saveLocation(spaceRoot, id, { path: folder, access: library.access });
   return library;
@@ -176,7 +176,7 @@ export async function addOfferedLibrary(
 
 /** Points a library the space declares at a folder a user just picked,
  * keeping its id, which every `lib:<id>/…` path already written depends on,
- * its access and the copilot's. */
+ * its access and the assistant's. */
 export function locateSpaceLibrary(spaceRoot: string, id: string, folder: string): void {
   spaceLibrary(spaceRoot, id);
   const locations = libraryLocations(spaceRoot);
@@ -186,7 +186,7 @@ export function locateSpaceLibrary(spaceRoot: string, id: string, folder: string
   }
   const held = locations[id];
   const access = isAccess(held?.access) ? held.access : "read-only";
-  saveLocation(spaceRoot, id, locationAt(folder, access, held && copilotAccess(held)));
+  saveLocation(spaceRoot, id, locationAt(folder, access, held && assistantAccess(held)));
 }
 
 /** Sets what Pragma may do in a library this host has located. Checked
@@ -197,21 +197,21 @@ export function setSpaceLibraryAccess(spaceRoot: string, id: string, access: unk
   const row = spaceLibrary(spaceRoot, id);
   if (!isAccess(access)) throw new Error(`Not a library access: ${String(access)}`);
   if (row.path === undefined) throw new Error("Locate this library on this computer first");
-  saveLocation(spaceRoot, id, locationAt(row.path, access, row.copilot));
+  saveLocation(spaceRoot, id, locationAt(row.path, access, row.assistant));
 }
 
-/** The copilot's level above what the library itself allows. */
-export const COPILOT_ABOVE_ACCESS = "Set the library's access to Read & write first";
+/** The assistant's level above what the library itself allows. */
+export const ASSISTANT_ABOVE_ACCESS = "Set the library's access to Read & write first";
 
-/** Sets what the copilot may do in a library this host has located, never
+/** Sets what the assistant may do in a library this host has located, never
  * more than the library's own access: a user widens that first. Checked
  * against the closed set for the reason the access is. */
-export function setSpaceLibraryCopilot(spaceRoot: string, id: string, copilot: unknown): void {
+export function setSpaceLibraryAssistant(spaceRoot: string, id: string, assistant: unknown): void {
   const row = spaceLibrary(spaceRoot, id);
-  if (!isCopilotAccess(copilot)) throw new Error(`Not a copilot access: ${String(copilot)}`);
+  if (!isAssistantAccess(assistant)) throw new Error(`Not an assistant access: ${String(assistant)}`);
   if (row.path === undefined) throw new Error("Locate this library on this computer first");
-  if (copilot === "read-write" && row.access !== "read-write") throw new Error(COPILOT_ABOVE_ACCESS);
-  saveLocation(spaceRoot, id, locationAt(row.path, row.access, copilot));
+  if (assistant === "read-write" && row.access !== "read-write") throw new Error(ASSISTANT_ABOVE_ACCESS);
+  saveLocation(spaceRoot, id, locationAt(row.path, row.access, assistant));
 }
 
 /** Gives a library a new label, the id and the folder staying. A blank label

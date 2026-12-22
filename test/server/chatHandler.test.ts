@@ -12,17 +12,17 @@ import {
   rememberSpace,
   saveGlobalConfig,
 } from "../../src/config/loadConfig.ts";
-import type { ChatResponse, CopilotAccess } from "../../src/protocol/api.ts";
+import type { AssistantAccess, ChatResponse } from "../../src/protocol/api.ts";
+import { waitReasons } from "../../src/protocol/assistantRules.ts";
 import { newCanvasHtml } from "../../src/protocol/canvasFile.ts";
-import { waitReasons } from "../../src/protocol/copilotRules.ts";
 import { parseFlowFile } from "../../src/protocol/flowFile.ts";
 import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
 import { setupNeedOf } from "../../src/protocol/setupNeed.ts";
 import { serializeTableFile } from "../../src/protocol/tableHtml.ts";
 import type { FlowGraph, MetadataEntry } from "../../src/protocol/types.ts";
+import { createContextSources } from "../../src/server/assistantContext.ts";
 import { createDiskCanvasPictureStore } from "../../src/server/canvasPictureStore.ts";
 import { type EditorContext, runChat, runChatOn, type SelectedFile } from "../../src/server/chatHandler.ts";
-import { createContextSources } from "../../src/server/copilotContext.ts";
 import { type ImageProcessor, installImageProcessor } from "../../src/server/imageProcessor.ts";
 import type { McpConnector } from "../../src/server/mcpTools.ts";
 import { resolveRootedPath } from "../../src/server/rootedFiles.ts";
@@ -38,8 +38,8 @@ import { installUserFolder } from "../../src/server/userSkills.ts";
 import { isolateConfig, tempDir } from "../support/isolation.ts";
 import { giveSpaceLibraries } from "../support/libraries.ts";
 
-// The copilot's loop against the AI SDK's mock model — no provider, no
-// network. Pins the contract docs/architecture.md's Embedded copilot section
+// The assistant's loop against the AI SDK's mock model — no provider, no
+// network. Pins the contract docs/architecture.md's Embedded assistant section
 // states: the tool surface keys off the EditorContext, and every edit and
 // create is recorded as a proposal rather than written.
 
@@ -1005,7 +1005,7 @@ describe("runChatOn", () => {
         configDir = isolateConfig();
         library = tempDir("pragma-chat-library-");
         giveSpaceLibraries(configDir, spaceRoot, [
-          { id: "footage", label: "Footage", path: library, access: "read-only", copilot: "read-only" },
+          { id: "footage", label: "Footage", path: library, access: "read-only", assistant: "read-only" },
         ]);
         await mkdir(path.join(library, "shots"));
         await writeFile(path.join(library, "shots", "still.png"), PNG);
@@ -1327,7 +1327,7 @@ describe("runChatOn", () => {
       expect(result.lookedAt).toEqual(["stills/a.png"]);
     });
 
-    it("names any other file by what the copilot can do with it, and offers no look", async () => {
+    it("names any other file by what the assistant can do with it, and offers no look", async () => {
       await mkdir(path.join(spaceRoot, "stills"));
       await writeFile(path.join(spaceRoot, "draft.md"), "# Draft\n");
       await writeFile(path.join(spaceRoot, "secret.md"), "---\nvisibility: private\n---\nThe hidden plot.\n");
@@ -1726,7 +1726,7 @@ describe("runChatOn", () => {
       close,
     });
     const model = scripted([{ toolCall: { name: "mcp_linear_search", input: { q: "aria" } } }, { text: "Found it." }]);
-    const linear: ResolvedMcpServer = { id: "linear", label: "Linear", url: "http://x", copilot: true, flows: false };
+    const linear: ResolvedMcpServer = { id: "linear", label: "Linear", url: "http://x", assistant: true, flows: false };
 
     const result = await runChatOn(model, spaceRoot, { view: "document", filePath: notePath }, [], "look", {
       external: { servers: [linear], connect },
@@ -1749,7 +1749,7 @@ describe("runChatOn", () => {
       throw new Error("ECONNREFUSED");
     };
     const model = scripted([{ text: "ok" }]);
-    const down: ResolvedMcpServer = { id: "down", label: "Down", url: "http://x", copilot: true, flows: false };
+    const down: ResolvedMcpServer = { id: "down", label: "Down", url: "http://x", assistant: true, flows: false };
 
     const result = await runChatOn(model, spaceRoot, { view: "document", filePath: notePath }, [], "hi", {
       external: { servers: [down], connect },
@@ -1768,7 +1768,7 @@ describe("runChatOn", () => {
         throw new Error("boom");
       },
     });
-    const srv: ResolvedMcpServer = { id: "s", label: "S", url: "http://x", copilot: true, flows: false };
+    const srv: ResolvedMcpServer = { id: "s", label: "S", url: "http://x", assistant: true, flows: false };
     await expect(
       runChatOn(model, spaceRoot, { view: "document", filePath: notePath }, [], "hi", {
         external: { servers: [srv], connect },
@@ -1813,7 +1813,7 @@ describe("runChatOn", () => {
         name === "red fox 1.png" ? { mediaType: "image/png" as const, data: PNG } : undefined,
     };
 
-    it("passes references the copilot could look at, numbered in its order, and refuses any other", async () => {
+    it("passes references the assistant could look at, numbered in its order, and refuses any other", async () => {
       const filePath = path.join(spaceRoot, "frame.png");
       await writeFile(filePath, PNG);
       const frame: EditorContext = { view: "image", filePath, path: "frame.png" };
@@ -1960,7 +1960,7 @@ describe("runChatOn", () => {
       },
       close: async () => {},
     });
-    const web: ResolvedMcpServer = { id: "web", label: "Web", url: "http://x", copilot: true, flows: false };
+    const web: ResolvedMcpServer = { id: "web", label: "Web", url: "http://x", assistant: true, flows: false };
 
     const viewing = scripted([{ text: "ok" }]);
     await runChatOn(viewing, spaceRoot, { view: "none" }, [], "hi", {
@@ -2227,7 +2227,7 @@ describe("runChatOn", () => {
   });
 
   // A canvas reaches the model as its flattened picture, drawn only from
-  // images the copilot may see, whether the user attached it or has it on
+  // images the assistant may see, whether the user attached it or has it on
   // screen; its file, which lists its layers, is read as any file is.
   describe("a canvas", () => {
     const CANVAS = "art/poster.canvas.html";
@@ -2336,7 +2336,7 @@ describe("runChatOn", () => {
       expect(looked.lookedAt).toEqual([CANVAS]);
     });
 
-    it("refuses its picture when a layer draws from a library the copilot can't see", async () => {
+    it("refuses its picture when a layer draws from a library the assistant can't see", async () => {
       const shelf = tempDir("pragma-chat-shelf-");
       await writeFile(path.join(shelf, "moon.png"), await solid("#0000ff"));
       giveSpaceLibraries(configDir, spaceRoot, [{ id: "shelf", label: "Shelf", path: shelf, access: "read-only" }]);
@@ -2351,12 +2351,12 @@ describe("runChatOn", () => {
       const looking = look();
       const result = await runChatOn(looking, spaceRoot, open(), [], "what is it?", { canvasPictures });
       expect(JSON.stringify(looking.doStreamCalls[1].prompt.at(-1))).toContain(
-        `The canvas \`${CANVAS}\` can't be shown: its layer \\"Moon\\" draws from a library the copilot can't see.`,
+        `The canvas \`${CANVAS}\` can't be shown: its layer \\"Moon\\" draws from a library the assistant can't see.`,
       );
       expect(result.lookedAt).toBeUndefined();
 
       giveSpaceLibraries(configDir, spaceRoot, [
-        { id: "shelf", label: "Shelf", path: shelf, access: "read-only", copilot: "read-only" },
+        { id: "shelf", label: "Shelf", path: shelf, access: "read-only", assistant: "read-only" },
       ]);
       const allowed = look();
       expect((await runChatOn(allowed, spaceRoot, open(), [], "and now?", { canvasPictures })).lookedAt).toEqual([
@@ -2817,15 +2817,15 @@ describe("runChatOn", () => {
     ).rejects.toBeInstanceOf(APICallError);
   });
 
-  // A library reaches the model only as far as the user let the copilot in
+  // A library reaches the model only as far as the user let the assistant in
   // its Properties. The route keeps a file of one it may not see off screen.
   describe("a library", () => {
     let configDir: string;
     let library: string;
     const NOTE = "lib:footage/day 1/notes.md";
-    const give = (copilot: CopilotAccess) =>
+    const give = (assistant: AssistantAccess) =>
       giveSpaceLibraries(configDir, spaceRoot, [
-        { id: "footage", label: "Footage", path: library, access: "read-write", copilot },
+        { id: "footage", label: "Footage", path: library, access: "read-write", assistant },
       ]);
     const openNote = (): EditorContext => ({
       view: "document",
@@ -2842,7 +2842,7 @@ describe("runChatOn", () => {
       await writeFile(path.join(library, "secret.md"), "---\nvisibility: private\n---\nhidden\n");
     });
 
-    it("passes a picture added to the chat from it as a card's reference while the copilot may see it", async () => {
+    it("passes a picture added to the chat from it as a card's reference while the assistant may see it", async () => {
       const picture = "lib:footage/day 1/tunnel-wide.png";
       const propose = () =>
         scripted([
@@ -2918,14 +2918,14 @@ describe("runChatOn", () => {
       expect(order).toEqual([...order].sort((a, b) => a - b));
     });
 
-    it("refuses a turn in a chat of its own while its copilot can't see it", async () => {
+    it("refuses a turn in a chat of its own while its assistant can't see it", async () => {
       give("none");
       await expect(
         runChatOn(scripted([{ text: "ok" }]), spaceRoot, { view: "none" }, [], "hi", { scope: "lib:footage" }),
-      ).rejects.toThrow("The copilot can't see this library");
+      ).rejects.toThrow("The assistant can't see this library");
     });
 
-    it("lists each library the space declares, and what the copilot may do there", async () => {
+    it("lists each library the space declares, and what the assistant may do there", async () => {
       const closed = tempDir("pragma-chat-library-closed-");
       giveSpaceLibraries(configDir, spaceRoot, [
         {
@@ -2934,9 +2934,9 @@ describe("runChatOn", () => {
           description: "Raw takes",
           path: library,
           access: "read-write",
-          copilot: "read-write",
+          assistant: "read-write",
         },
-        { id: "stills", label: "Stills", path: closed, access: "read-write", copilot: "read-only" },
+        { id: "stills", label: "Stills", path: closed, access: "read-write", assistant: "read-only" },
         { id: "closed", label: "Closed", path: closed, access: "read-only" },
       ]);
       const declared = JSON.parse(await readFile(path.join(spaceRoot, "_libraries.json"), "utf8"));
@@ -2951,7 +2951,7 @@ describe("runChatOn", () => {
       expect(system).toContain('- `lib:footage/` "Footage": Raw takes. You may read it and change its files.');
       expect(system).toContain('- `lib:stills/` "Stills". You may read it, but not change it.');
       expect(system).toContain(
-        '- `lib:closed/` "Closed". You may not see it: the user can let you in the library\'s Properties, under Copilot.',
+        '- `lib:closed/` "Closed". You may not see it: the user can let you in the library\'s Properties, under Assistant.',
       );
       expect(system).toContain(
         '- `lib:elsewhere/` "Elsewhere". It isn\'t on this computer, so nothing in it can be read.',
@@ -3146,7 +3146,7 @@ describe("runChatOn", () => {
       );
     });
 
-    it("holds an allowance in a library to that library's Copilot setting", async () => {
+    it("holds an allowance in a library to that library's Assistant setting", async () => {
       give("read-only");
       const model = scripted([
         { toolCall: { name: "read_space_file", input: { path: NOTE } } },
@@ -3210,7 +3210,7 @@ describe("runChatOn", () => {
     });
   });
 
-  // A skill steers the copilot, so it reaches the copilot only in a space
+  // A skill steers the assistant, so it reaches the assistant only in a space
   // the user trusted.
   describe("the space's skills", () => {
     const folder = (): EditorContext => ({ view: "folder", dirPath: spaceRoot });
@@ -3309,7 +3309,7 @@ describe("runChatOn", () => {
     });
 
     // A skill is the whole space's, so any chat may propose a change to one;
-    // being the copilot's own instructions, it always waits for the user.
+    // being the assistant's own instructions, it always waits for the user.
     it("change by a proposal based on a whole read, from any chat, waiting in Editing too", async () => {
       trust(true);
       const SKILL = ".agents/skills/review/SKILL.md";
@@ -3377,7 +3377,7 @@ describe("runChatOn", () => {
       expect(result.changes).toBeUndefined();
     });
 
-    // A new skill is the copilot's instructions too, so it waits as an edit
+    // A new skill is the assistant's instructions too, so it waits as an edit
     // to one does; its SKILL.md comes first, and its other files need it.
     it("are proposed new, SKILL.md first, from any chat, waiting in Editing too", async () => {
       trust(true);

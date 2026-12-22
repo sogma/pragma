@@ -1,6 +1,6 @@
 // Table, Class and Flow files read in the browser as the server reads them
 // (src/protocol/tableFile.ts, classFile.ts, flowFile.ts), for text that isn't
-// on disk yet: a copilot change, or an edit still queued to save. Blank text
+// on disk yet: an assistant change, or an edit still queued to save. Blank text
 // is a new, empty file; text that isn't one is none, never an empty file,
 // since saving that back would erase the file.
 import { readClassPage } from "../../src/protocol/classReader.ts";

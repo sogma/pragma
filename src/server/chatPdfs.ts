@@ -1,4 +1,4 @@
-// A PDF the user adds to a copilot turn, from the space or from outside it,
+// A PDF the user adds to an assistant turn, from the space or from outside it,
 // is read for its text once, as the turn is sent, and the chat keeps that
 // text as Markdown with a heading for each page, never the PDF. Every later
 // turn hands the model the text again, as it does any text file the chat
@@ -10,7 +10,7 @@ import { PdfPasswordError, type PdfText, pdfTextReader } from "./pdfText.ts";
 /** How long one PDF may take to read. */
 export const PDF_READ_MS = 30_000;
 
-/** A PDF the copilot can't read, its message said to the user. */
+/** A PDF the assistant can't read, its message said to the user. */
 export class UnreadablePdf extends Error {
   constructor(message: string) {
     super(message);
@@ -43,7 +43,7 @@ export async function pdfAsMarkdown(
     if (signal.aborted) throw error;
     if (limit.aborted) throw new UnreadablePdf(`"${name}" took too long to read.`);
     if (error instanceof PdfPasswordError) {
-      throw new UnreadablePdf(`"${name}" opens only with a password, so the copilot can't read it.`);
+      throw new UnreadablePdf(`"${name}" opens only with a password, so the assistant can't read it.`);
     }
     throw new UnreadablePdf(`"${name}" couldn't be read as a PDF: ${(error as Error).message}`);
   }

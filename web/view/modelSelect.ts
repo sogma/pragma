@@ -58,7 +58,7 @@ interface ThreadModels extends AgentSelection {
 }
 
 /** What a chat turn names: chat's model, blank to run on the default, the
- * effort that model runs at, and what the copilot may change. */
+ * effort that model runs at, and what the assistant may change. */
 export interface ChatPick {
   mode(): ChatMode;
   defaultFor(scope: string): string | undefined;
@@ -379,7 +379,7 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
   modelLists.load("image");
   modelLists.load("video");
 
-  const modeScope = () => (thread?.agent ? "Pragma tool access" : "Copilot mode");
+  const modeScope = () => (thread?.agent ? "Pragma tool access" : "Assistant mode");
   function modeDescription(mode: ChatMode) {
     if (thread?.agent)
       return mode === "viewing"

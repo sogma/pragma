@@ -20,9 +20,9 @@ import { Emitter } from "../lib/emitter.ts";
 /** What wrote a save's content when it wasn't the user's typing. */
 export type SaveSource = Required<Pick<PutFileRequestBody, "source">> & Pick<PutFileRequestBody, "sourceRef">;
 
-/** A save of the copilot's change, naming the model its turn ran on. */
-export const copilotSave = (model: string | undefined): SaveSource =>
-  model === undefined ? { source: "copilot" } : { source: "copilot", sourceRef: model };
+/** A save of the assistant's change, naming the model its turn ran on. */
+export const assistantSave = (model: string | undefined): SaveSource =>
+  model === undefined ? { source: "assistant" } : { source: "assistant", sourceRef: model };
 
 /** The user declined the edit. Retrying would ask again or save a discarded change. */
 export class SaveCancelled extends Error {}
@@ -248,7 +248,7 @@ export function createSaveQueue(deps: SaveQueueDeps): SaveQueue {
       const attempts = failures.get(path);
       const wait = attempts === undefined ? delay : retryDelayFor(attempts - 1);
       const timer = setTimeout(() => void write(path), wait);
-      // A restore or a copilot edit keeps its label through the typing that
+      // A restore or an assistant edit keeps its label through the typing that
       // joins it in one save: the version that save replaces is from before it.
       pending.set(path, { content, timer, onWritten, source: source ?? existing?.source });
     },

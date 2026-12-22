@@ -19,7 +19,7 @@ describe("a reply's web pages", () => {
 
   it("shows each link asked for in full, with a button that hands it to the message", () => {
     const attach = vi.fn();
-    const asked = "https://other.example/?q=what-the-copilot-read";
+    const asked = "https://other.example/?q=what-the-assistant-read";
     const block = askedToReadRows([asked], attach);
     expect(block.querySelector(".chat-asked-link-url")?.textContent).toBe(asked);
     block.querySelector("button")?.click();

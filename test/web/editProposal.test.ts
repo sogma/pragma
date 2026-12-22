@@ -40,7 +40,7 @@ function proposal(base: string, after: string, rest: Partial<NewProposal> = {}):
   return { base, hunks: diffWords(base, after), ...rest };
 }
 
-const COPILOT: ProposedBy = { source: "copilot", sourceRef: "anthropic/claude-x" };
+const ASSISTANT: ProposedBy = { source: "assistant", sourceRef: "anthropic/claude-x" };
 
 function click(view: EditorView, selector: string, index = 0): void {
   const button = view.dom.querySelectorAll<HTMLButtonElement>(selector)[index];
@@ -308,7 +308,7 @@ describe("editProposal", () => {
     });
   });
 
-  it("marks an accepted change with who proposed it: a Flow, the copilot's model, or none", () => {
+  it("marks an accepted change with who proposed it: a Flow, the assistant's model, or none", () => {
     const marks: (ProposedBy | undefined)[] = [];
     const view = new EditorView({
       state: EditorState.create({
@@ -325,7 +325,7 @@ describe("editProposal", () => {
 
     proposeEdit(view, proposal("one two three\n", "uno two three\n"));
     acceptAll(view);
-    proposeEdit(view, proposal("uno two three\n", "uno two three!\n", { by: COPILOT }));
+    proposeEdit(view, proposal("uno two three\n", "uno two three!\n", { by: ASSISTANT }));
     acceptAll(view);
     proposeReplacement(view, { base: "uno two three!\n", from: 4, to: 7 }, ["dos"], "flows/tidy.flow.html");
     click(view, ".cm-proposal-accept");
@@ -334,6 +334,6 @@ describe("editProposal", () => {
 
     expect(view.state.doc.toString()).toBe("uno dos tres!\n");
     const flow = { source: "flow", sourceRef: "flows/tidy.flow.html" };
-    expect(marks).toEqual([undefined, COPILOT, flow, flow]);
+    expect(marks).toEqual([undefined, ASSISTANT, flow, flow]);
   });
 });

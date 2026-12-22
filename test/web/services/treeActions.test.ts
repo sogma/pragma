@@ -239,7 +239,7 @@ describe("creating", () => {
     expect(hidden.deps.openBeside).not.toHaveBeenCalled();
   });
 
-  it("opens a file the copilot made without taking it to Edit mode", async () => {
+  it("opens a file the assistant made without taking it to Edit mode", async () => {
     const { actions, deps } = harness();
     await actions.revealCreated({ path: "notes/Made.md", type: "file" });
     expect(deps.openBeside).toHaveBeenCalledWith("notes/Made.md", false);

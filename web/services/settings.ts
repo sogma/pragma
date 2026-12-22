@@ -362,7 +362,7 @@ export const chatImageModel: Setting<string> = {
   subscribe: (listener) => chatImageModelEmitter.subscribe(listener),
 };
 
-// What the copilot may do in a turn, Suggesting by default. A stored value
+// What the assistant may do in a turn, Suggesting by default. A stored value
 // this build doesn't know reads as Suggesting, never as a mode that grants
 // more.
 const CHAT_MODE_KEY = "pragma:chat-mode";

@@ -161,7 +161,7 @@ export interface DocumentsDeps {
 function saveSourceOf({ userEvent, proposedBy }: BodyChangeSource): SaveSource | undefined {
   if (userEvent === "input.restore") return { source: "restored" };
   if (userEvent !== "input.proposal") return undefined;
-  return proposedBy ?? { source: "copilot" };
+  return proposedBy ?? { source: "assistant" };
 }
 
 function heldBy(frontmatter: string | undefined): Record<string, unknown> {

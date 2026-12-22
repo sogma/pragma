@@ -560,7 +560,7 @@ function attachedLater(
  * dropped. A failed turn leaves its message standing alone.
  *
  * A saved copy's note, and a reference's, carries the link `linkTo` writes
- * for its path, as every path the copilot is handed does. An added text
+ * for its path, as every path the assistant is handed does. An added text
  * file is handed again as `fileText` reads it. */
 export function modelHistory(
   events: readonly ChatEvent[],

@@ -41,7 +41,7 @@
   mask-image: var(--icon-triangle-alert);
 }
 
-/* Above the list in a space nobody trusted: why the copilot can't use the
+/* Above the list in a space nobody trusted: why the assistant can't use the
    skills, and the one control that lets it. */
 .skills-trust {
   display: flex;

@@ -1,7 +1,7 @@
 // The right sidebar: its width drag, its header toggle, and the inspector
 // (Controls pinned first, then Tools, Links, Properties, the tabs modules
 // contribute and Info in the order the user gives them, tabbed in the app
-// header) over the copilot chat. A plain visibility toggle, unlike the
+// header) over the assistant chat. A plain visibility toggle, unlike the
 // sidebar's: no rail views compete for it.
 //
 // Following the active tab changes the inspector's view only to bring up

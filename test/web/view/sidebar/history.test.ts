@@ -83,7 +83,7 @@ describe("the History section", () => {
     await vi.waitFor(() => expect(rows()).toHaveLength(1));
     // A save since the last read kept the second file's first version.
     files.unshift({ path: "notes/b.md", latest: NOW + HOUR });
-    versions.set("notes/b.md", [{ id: "v1", time: NOW + HOUR, source: "copilot" }]);
+    versions.set("notes/b.md", [{ id: "v1", time: NOW + HOUR, source: "assistant" }]);
 
     await history.reveal("notes/b.md");
     const row = rows()[0];
@@ -91,7 +91,7 @@ describe("the History section", () => {
     expect(row.getAttribute("aria-expanded")).toBe("true");
     expect(row.classList.contains("flash")).toBe(true);
     expect([...history.body.querySelectorAll(".history-source")].map((source) => source.textContent)).toEqual([
-      "Copilot",
+      "Assistant",
     ]);
   });
 
@@ -163,7 +163,11 @@ describe("how History names a writer", () => {
   it("names who made each change", () => {
     const named = (source: HistoryVersion["source"]) => replacedBy({ id: "x", time: 0, source });
     expect(
-      ["edit", "copilot", "links", "published", "restored", "outside"].map((source) => named(source as never)),
-    ).toEqual(["You", "Copilot", "Links updated", "Published", "Restored", "Changed outside Pragma"]);
+      ["edit", "assistant", "links", "published", "restored", "outside"].map((source) => named(source as never)),
+    ).toEqual(["You", "Assistant", "Links updated", "Published", "Restored", "Changed outside Pragma"]);
+  });
+
+  it("says when a stored entry names a writer it doesn't know", () => {
+    expect(replacedBy({ id: "x", time: 0, source: "someone" as never })).toBe("Unknown");
   });
 });

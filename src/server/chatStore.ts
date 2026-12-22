@@ -1,4 +1,4 @@
-// Where a space's Copilot chats are kept: host state in the space's own host
+// Where a space's assistant chats are kept: host state in the space's own host
 // folder, never inside the space (docs/architecture.md, Space identity and
 // state ownership).
 import { appendFile, mkdir, open, readdir, readFile, rm, stat } from "node:fs/promises";

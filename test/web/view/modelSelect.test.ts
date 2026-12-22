@@ -927,15 +927,15 @@ describe("wireModelPickers", () => {
     expect(opened[0].empty).toBe("Add a provider in AI Models or connect an image server in Tools & Skills.");
   });
 
-  it("names the copilot's mode on its chip, offers each with what it does, and sends the pick", async () => {
+  it("names the assistant's mode on its chip, offers each with what it does, and sends the pick", async () => {
     const { settings, opened, chatPick } = wire("", "anthropic/claude-sonnet-5", "", "viewing");
     const modeChip = document.querySelector<HTMLButtonElement>("#chat-mode-button") as HTMLButtonElement;
     expect([modeChip.dataset.chatMode, modeChip.textContent]).toEqual(["viewing", "Viewing"]);
-    expect(modeChip.getAttribute("aria-label")).toBe("Copilot mode: Viewing");
+    expect(modeChip.getAttribute("aria-label")).toBe("Assistant mode: Viewing");
     expect(chatPick.request().mode).toBe("viewing");
 
     modeChip.click();
-    expect(opened[0]).toMatchObject({ anchor: modeChip, ariaLabel: "Copilot mode", className: "chat-mode-menu" });
+    expect(opened[0]).toMatchObject({ anchor: modeChip, ariaLabel: "Assistant mode", className: "chat-mode-menu" });
     const items = opened[0].items ?? [];
     expect(items.map((item) => item.label)).toEqual(["Viewing", "Suggesting", "Editing"]);
     expect(items[1].description).toBe(
@@ -989,7 +989,7 @@ describe("wireModelPickers", () => {
         expect(modeChip.dataset.tooltip).toBe(items.find((item) => item.label === label)?.description);
       }
       chatPick.follow("");
-      expect(modeChip.ariaLabel).toBe("Copilot mode: Viewing");
+      expect(modeChip.ariaLabel).toBe("Assistant mode: Viewing");
       expect(modeChip.dataset.tooltip).toBeUndefined();
     },
   );

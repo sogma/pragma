@@ -12,7 +12,7 @@
   cursor: text;
 }
 
-/* Stands where the composer stands while a library's copilot can't see it. */
+/* Stands where the composer stands while a library's assistant can't see it. */
 .chat-unseen {
   flex-shrink: 0;
   display: flex;
@@ -242,7 +242,7 @@
   min-width: 0;
 }
 
-/* The model chip and the copilot's mode chip, flat buttons in the toolbar,
+/* The model chip and the assistant's mode chip, flat buttons in the toolbar,
    and an image card's chips. The model chip's mark lines up with the text
    above. */
 .chat-model-chip,

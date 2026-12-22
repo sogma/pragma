@@ -67,7 +67,7 @@ All in `src/protocol/canvasFile.ts`:
 | Drawing | Where |
 | --- | --- |
 | Browser: the editor, and the file opened by itself | `layerStyle`, `textStyle`, `groupStyle`, `adjustmentStyle` and `canvasFilters` in `src/protocol/canvasFile.ts`. The editor calls these too, so the pane adds no drawing of its own. |
-| PNG: Flows, the Copilot, notes and publishing | `src/protocol/canvasCompile.ts` turns layers into the types in `src/protocol/pictureStack.ts`, which `src/server/compositing.ts` draws. |
+| PNG: Flows, the assistant, notes and publishing | `src/protocol/canvasCompile.ts` turns layers into the types in `src/protocol/pictureStack.ts`, which `src/server/compositing.ts` draws. |
 | Cached PNG | The digest in `src/server/canvasPicture.ts`. Add a line for a setting older versions leave out, or two versions share one wrong picture. |
 
 - An SVG filter's id holds every value that changes its result, because

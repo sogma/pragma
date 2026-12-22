@@ -1,5 +1,5 @@
 // docs/protocol.md and its Flow node catalog, docs/flow-nodes.md, served to
-// models a section at a time by the copilot and both encodings of the agent
+// models a section at a time by the assistant and both encodings of the agent
 // API, so one writing a Flow, Table or Applet works from the format, not
 // from an example showing only the node types and fields it happens to use.
 //
@@ -84,7 +84,7 @@ function sectionMenu(spec: ProtocolSpec): string {
     .join("; ");
 }
 
-/** The spec tool's description, one wording for the copilot and MCP alike. */
+/** The spec tool's description, one wording for the assistant and MCP alike. */
 export function specToolDescription(spec: ProtocolSpec): string {
   return (
     "Read one section of Pragma's spec: the exact file formats of Flows (.flow.html), Tables " +

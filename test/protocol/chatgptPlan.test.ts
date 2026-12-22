@@ -161,7 +161,7 @@ describe("a ChatGPT plan request", () => {
         onError: () => {},
       });
 
-    // Drained as the copilot drains a turn: the first error past the retries.
+    // Drained as the assistant drains a turn: the first error past the retries.
     async function failureOf(): Promise<unknown> {
       try {
         for await (const part of call().fullStream) if (part.type === "error") return part.error;

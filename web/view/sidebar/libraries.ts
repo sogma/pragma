@@ -20,7 +20,7 @@ import {
 } from "../../../src/protocol/rootedPath.ts";
 import {
   type Access,
-  type CopilotAccess,
+  type AssistantAccess,
   deleteLibrary,
   fetchLibraryFolder,
   fetchLibraryOffers,
@@ -28,7 +28,7 @@ import {
   type LibraryEntry,
   type LibraryOffer,
   postLibraryAccess,
-  postLibraryCopilot,
+  postLibraryAssistant,
   postLibraryDescription,
   postLibraryLabel,
   postLibraryOffer,
@@ -546,7 +546,7 @@ export function createLibrariesView(deps: LibrariesViewDeps): LibrariesView {
           description: library.description,
           path: library.path,
           access: library.access,
-          copilot: library.copilot,
+          assistant: library.assistant,
           missing: library.missing,
         }),
         // A library whose root is gone, or was never located here, doesn't
@@ -622,7 +622,7 @@ export interface LibraryManagerDeps {
   libraryOffers(): Promise<LibraryOffer[]>;
   addOfferedLibrary(offer: Pick<LibraryOffer, "space" | "id">): Promise<LibraryEntry>;
   setLibraryAccess(id: string, access: Access): Promise<void>;
-  setLibraryCopilot(id: string, copilot: CopilotAccess): Promise<void>;
+  setLibraryAssistant(id: string, assistant: AssistantAccess): Promise<void>;
   setLibraryLabel(id: string, label: string): Promise<void>;
   setLibraryDescription(id: string, description: string): Promise<void>;
   removeLibrary(id: string): Promise<void>;
@@ -782,13 +782,14 @@ export function createLibraryManager(deps: LibraryManagerDeps): LibraryManager {
     run: (_, arg: ListItemTarget) => openLibraryProperties(propertiesDeps, libraryTarget(arg)),
   });
 
-  // Properties opened on the copilot's access, for a line saying the copilot
-  // can't see the library. In no menu: a row's ⋮ offers Properties itself.
+  // Properties opened on the assistant's access, for a line saying the
+  // assistant can't see the library. In no menu: a row's ⋮ offers Properties
+  // itself.
   deps.commands.register({
-    id: "library.copilot",
-    label: "Copilot Access…",
+    id: "library.assistant",
+    label: "Assistant Access…",
     when: (_, arg: ListItemTarget | undefined) => arg?.kind === "library",
-    run: (_, arg: ListItemTarget) => openLibraryProperties(propertiesDeps, libraryTarget(arg), "copilot"),
+    run: (_, arg: ListItemTarget) => openLibraryProperties(propertiesDeps, libraryTarget(arg), "assistant"),
   });
 
   deps.commands.register({
@@ -863,7 +864,7 @@ export interface LibrariesPanelDeps
       | "libraryOffers"
       | "addOfferedLibrary"
       | "setLibraryAccess"
-      | "setLibraryCopilot"
+      | "setLibraryAssistant"
       | "setLibraryLabel"
       | "setLibraryDescription"
       | "removeLibrary"
@@ -914,7 +915,7 @@ export function createLibrariesPanel(deps: LibrariesPanelDeps): LibrariesView {
     libraryOffers: fetchLibraryOffers,
     addOfferedLibrary: postLibraryOffer,
     setLibraryAccess: postLibraryAccess,
-    setLibraryCopilot: postLibraryCopilot,
+    setLibraryAssistant: postLibraryAssistant,
     setLibraryLabel: postLibraryLabel,
     setLibraryDescription: postLibraryDescription,
     removeLibrary: deleteLibrary,

@@ -165,7 +165,7 @@
   background-color: var(--row-ink, var(--view-space));
 }
 
-/* The space as a Copilot thread's context: its artwork in its own colors,
+/* The space as an assistant thread's context: its artwork in its own colors,
    as the rail draws it, never one ink. */
 [data-entry-icon="space-color"] {
   background: var(--icon-space) center / contain no-repeat;

@@ -17,6 +17,7 @@ import type {
   ApiSettingsRequestBody,
   ApiSettingsResponse,
   AppletInfoResponse,
+  AssistantAccess,
   AudioFormatResponse,
   Backlink,
   BacklinksResponse,
@@ -59,7 +60,6 @@ import type {
   ContextPicksRequestBody,
   ContextPicksResponse,
   ContextScopesResponse,
-  CopilotAccess,
   CreateApiTokenRequestBody,
   CreateApiTokenResponse,
   CreateEntryRequestBody,
@@ -115,7 +115,7 @@ import type {
   LayoutRequestBody,
   LayoutResponse,
   LibraryAccessRequestBody,
-  LibraryCopilotRequestBody,
+  LibraryAssistantRequestBody,
   LibraryDescriptionRequestBody,
   LibraryEntry,
   LibraryLabelRequestBody,
@@ -418,7 +418,7 @@ export type Tab = (
   // Carried on the tab and never persisted: a reload drops it, as a version
   // runs out in a week anyway.
   | { kind: "version"; path: string; version: HistoryVersion }
-  // One change a copilot turn proposed or made to the file at `path`, its
+  // One change an assistant turn proposed or made to the file at `path`, its
   // chat's card behind it. Carried on the tab and never persisted, as the
   // card's buttons live only in this session.
   | { kind: "proposal"; path: string; change: ChangeView }
@@ -442,8 +442,8 @@ export type Tab = (
 export type Place = Exclude<Tab, { kind: "empty" }>;
 
 /** A tab whose content rides on the tab rather than being its file's: a
- * version, a copilot's change. Neither is its file's tab, so neither is where
- * the file opens, and neither is kept with the layout. */
+ * version, an assistant's change. Neither is its file's tab, so neither is
+ * where the file opens, and neither is kept with the layout. */
 export type CarriedTab = Extract<Tab, { kind: "version" | "proposal" }>;
 
 export function isCarriedTab(tab: Tab): tab is CarriedTab {
@@ -680,11 +680,11 @@ export async function postLibraryAccess(id: string, access: Access): Promise<voi
   });
 }
 
-export async function postLibraryCopilot(id: string, copilot: CopilotAccess): Promise<void> {
-  await requestVoid(`/api/space/libraries/${encodeURIComponent(id)}/copilot`, {
+export async function postLibraryAssistant(id: string, assistant: AssistantAccess): Promise<void> {
+  await requestVoid(`/api/space/libraries/${encodeURIComponent(id)}/assistant`, {
     method: "POST",
-    body: { copilot } satisfies LibraryCopilotRequestBody,
-    fallback: "Failed to change what the copilot may do in the library",
+    body: { assistant } satisfies LibraryAssistantRequestBody,
+    fallback: "Failed to change what the assistant may do in the library",
   });
 }
 
@@ -1992,13 +1992,13 @@ export interface SelectedFile {
   previewing: boolean;
 }
 
-// Mirrors the server's EditorContext (chatHandler.ts): the copilot's context
+// Mirrors the server's EditorContext (chatHandler.ts): the assistant's context
 // is keyed off what the editor pane is actually showing, never the
 // possibly-stale active path, which would let an open image's bytes (or a
 // file a pane renders) be handed to edit_current_document.
 //
 // `file` goes with any view, "none" included: a Class's preview shows over a
-// tab the copilot is told no file of.
+// tab the assistant is told no file of.
 export type ChatViewContext = (
   | { view: "document"; path: string; selection?: SelectedRange }
   | { view: "folder"; path: string }

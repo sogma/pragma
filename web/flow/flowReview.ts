@@ -1,4 +1,4 @@
-// A copilot change drawn on the canvas, for the user to take or leave
+// An assistant change drawn on the canvas, for the user to take or leave
 // whole: Changes marks what it adds, removes and changes over the live graph,
 // Result shows the graph Accept leaves. The canvas takes no edit while the
 // change waits, so what is drawn is what Accept lands.

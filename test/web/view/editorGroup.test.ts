@@ -529,7 +529,9 @@ describe("createEditorGroupView", () => {
       [...stripHost.querySelectorAll<HTMLElement>(".editor-tab")].map(
         (pill) => pill.querySelector<HTMLElement>(":scope > .editor-tab-lock")?.dataset.tooltip,
       );
-    setLibraryPermissions([{ id: "footage", label: "Footage", access: "read-only", missing: false, copilot: "none" }]);
+    setLibraryPermissions([
+      { id: "footage", label: "Footage", access: "read-only", missing: false, assistant: "none" },
+    ]);
     group.renderTabs(tabs, 0);
     expect(locks()).toEqual([
       undefined,
@@ -544,7 +546,9 @@ describe("createEditorGroupView", () => {
     // Between the name and the close button.
     expect(pills[1].querySelector(".editor-tab-label + .editor-tab-lock + .editor-tab-close")).not.toBeNull();
 
-    setLibraryPermissions([{ id: "footage", label: "Footage", access: "read-write", missing: false, copilot: "none" }]);
+    setLibraryPermissions([
+      { id: "footage", label: "Footage", access: "read-write", missing: false, assistant: "none" },
+    ]);
     group.renderTabs(tabs, 0);
     expect(locks()[4]).toBeUndefined();
     expect(pills[4].hasAttribute("aria-description")).toBe(false);

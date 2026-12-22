@@ -50,7 +50,7 @@ function failed(error: unknown, status: 400 | 502): never {
 
 type ReadReference = ChatImageReference & { mediaType: string; data: Uint8Array };
 
-// A card's references as sent: a space's image read as the copilot reads
+// A card's references as sent: a space's image read as the assistant reads
 // one, a chat's image only from this chat.
 async function readReferences(
   spaceRoot: string,

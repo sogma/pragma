@@ -13,7 +13,7 @@ import type {
   ProposedFileEdit,
   TurnChange,
 } from "../../src/protocol/api.ts";
-import { type WaitReason, waitReasons } from "../../src/protocol/copilotRules.ts";
+import { type WaitReason, waitReasons } from "../../src/protocol/assistantRules.ts";
 import { isWithinAddress } from "../../src/protocol/rootedPath.ts";
 import { isFlowFile, isTableFile } from "../../src/protocol/types.ts";
 import {
@@ -30,7 +30,7 @@ import type { ProposalLine, ProposalLines, ProposalOutcome } from "../editPropos
 import { buildProposalAction, countText, el, type ProposalActionLook } from "../lib/dom.ts";
 import { createPathLabel } from "../lib/pathLabel.ts";
 import { diffLines } from "../lineDiff.ts";
-import { copilotSave } from "./saveQueue.ts";
+import { assistantSave } from "./saveQueue.ts";
 import type { Tabs } from "./tabs.ts";
 
 /** Where an edit is drawn over the document it is for, as the editor area
@@ -55,7 +55,7 @@ export interface ProposalSurface {
 
 export interface ChangeSetDeps {
   proposals: ProposalSurface;
-  /** Opens a file the copilot created, as the tree's New note does. */
+  /** Opens a file the assistant created, as the tree's New note does. */
   revealCreatedEntry(created: CreateEntryResponse): Promise<void>;
   /** Moves an entry to the Trash for an Undo: what a failed unpublish left
    * queued, or undefined when the user kept it. */
@@ -63,7 +63,7 @@ export interface ChangeSetDeps {
   tabs: Pick<Tabs, "openEntryBeside" | "openProposal">;
   /** The chat's title as last read, which names it on a change's tab. */
   chatTitle(): string | undefined;
-  /** Keeps what the card says now, and tells the copilot `note` with it. */
+  /** Keeps what the card says now, and tells the assistant `note` with it. */
   keep(text: ChatSentence, rows: ChatCardRow[], note?: string): void;
   /** Lets the chat change `folder` from now on, as the user said. */
   allow(folder: string): Promise<void>;
@@ -82,7 +82,7 @@ type Mode = "suggesting" | "editing";
 
 // Where one change stands. `drawn` is over the file in the editor, decided
 // there change by change; `refused` is a write or an undo that didn't happen,
-// `unwritten` among them when the file changed since the copilot read it.
+// `unwritten` among them when the file changed since the assistant read it.
 // `whole`: a Flow's or Table's change, decided all at once, which its Undo
 // puts back to decide again.
 type Step =
@@ -306,9 +306,9 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
     if (mode !== "editing" || !decides(row)) return undefined;
     const why =
       row.waits === "instructions"
-        ? "Instructions for the Copilot, so it waits for you."
+        ? "Instructions for the assistant, so it waits for you."
         : row.waits === "skill"
-          ? "One of the Copilot's skills, so it waits for you."
+          ? "One of the assistant's skills, so it waits for you."
           : row.waits === "needs" && needsOf(row).some(decides)
             ? "Needs a change that waits for you."
             : undefined;
@@ -383,8 +383,8 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
           ? {
               text:
                 isFlowFile(row.path) || isTableFile(row.path)
-                  ? `Changed since the copilot read it, so its change is drawn ${drawnWhere(row.path)}: accept or reject it there.`
-                  : "Changed since the copilot read it, so its changes are drawn over the file: decide them there.",
+                  ? `Changed since the assistant read it, so its change is drawn ${drawnWhere(row.path)}: accept or reject it there.`
+                  : "Changed since the assistant read it, so its changes are drawn over the file: decide them there.",
               state: "changed",
             }
           : isFlowFile(row.path)
@@ -442,10 +442,10 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
         : undefined;
     const who =
       row.held || (step.at === "refused" && step.unwritten)
-        ? "Proposed by the copilot"
+        ? "Proposed by the assistant"
         : row.creates
-          ? "Created by the copilot"
-          : "Edited by the copilot";
+          ? "Created by the assistant"
+          : "Edited by the assistant";
     return {
       who,
       when: deps.chatTitle() ?? "This thread",
@@ -572,14 +572,14 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
     // the change.
     if ((isFlowFile(row.path) || isTableFile(row.path)) && editOnScreen(row)) return;
     try {
-      await putFile(row.path, row.after, fileEdit(row).revision, copilotSave(fileEdit(row).model));
+      await putFile(row.path, row.after, fileEdit(row).revision, assistantSave(fileEdit(row).model));
     } catch (error) {
       if (!(error instanceof SaveConflictError)) throw error;
       if ((await draw(row, true)) === undefined) {
         row.step = {
           at: "refused",
           said: "Not applied",
-          why: "Changed since the copilot read it, so this edit wasn't applied.",
+          why: "Changed since the assistant read it, so this edit wasn't applied.",
         };
         noted(`(Your edit to "${row.path}" wasn't applied: it changed after you read it.)`);
       }
@@ -767,19 +767,24 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
     return true;
   }
 
-  // A file that isn't open is written on the revision the copilot read, so
+  // A file that isn't open is written on the revision the assistant read, so
   // one changed since is refused rather than overwritten.
   async function writeEdit(row: Row): Promise<void> {
     if (editOnScreen(row)) return;
     try {
-      const { revision } = await putFile(row.path, row.after, fileEdit(row).revision, copilotSave(fileEdit(row).model));
+      const { revision } = await putFile(
+        row.path,
+        row.after,
+        fileEdit(row).revision,
+        assistantSave(fileEdit(row).model),
+      );
       row.step = { at: "applied", how: "written", revision };
     } catch (error) {
       if (error instanceof SaveConflictError) {
         row.step = {
           at: "refused",
           said: "Not written",
-          why: "Changed since the copilot read it, so this edit wasn't written.",
+          why: "Changed since the assistant read it, so this edit wasn't written.",
           unwritten: true,
         };
         return noted(`(Your edit to "${row.path}" wasn't written: it changed after you read it.)`);
@@ -790,7 +795,7 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
     }
   }
 
-  // The copilot was told its changes were made, so only a refusal is news.
+  // The assistant was told its changes were made, so only a refusal is news.
   async function makeEntry(row: Row): Promise<CreateEntryResponse | undefined> {
     try {
       return await create(row);
@@ -990,8 +995,8 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
     if (step.at === "drawn" && step.conflict) {
       return warning(
         isFlowFile(row.path) || isTableFile(row.path)
-          ? `Changed since the copilot read it: its change is drawn ${drawnWhere(row.path)}.`
-          : "Changed since the copilot read it: its changes are drawn over the file in the editor.",
+          ? `Changed since the assistant read it: its change is drawn ${drawnWhere(row.path)}.`
+          : "Changed since the assistant read it: its changes are drawn over the file in the editor.",
       );
     }
     if (step.at === "refused") return warning(step.why);

@@ -7,7 +7,7 @@
 // comes back from the Trash. A folder holding a SKILL.md, dropped on the
 // section from the computer or the space tree, comes in as a skill. An
 // untrusted space's skills are listed all the same, with the way to trust
-// it, since none reaches the copilot until then.
+// it, since none reaches the assistant until then.
 //
 // While Settings turns on the user's own skills, they follow in a User group,
 // the space's under Space. Pragma only reads them: their rows rename and
@@ -166,7 +166,7 @@ function openable(label: HTMLElement, open: (place?: OpenPlace) => void): void {
 }
 
 const PRIVATE = "Private: kept from every model";
-const UNTRUSTED = "The copilot uses these skills only once you trust this space.";
+const UNTRUSTED = "The assistant uses these skills only once you trust this space.";
 const SHOW_IN_FOLDER = "file.showInFolder";
 
 export function createSkillsSection(deps: SkillsSectionDeps): SkillsSection {

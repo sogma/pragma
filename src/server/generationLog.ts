@@ -1,6 +1,6 @@
 // The space's generation log: a line for each model call, for each Flow
 // run's start, end and reads, and for a moved file, kept a week for the
-// copilot and agents to read.
+// assistant and agents to read.
 //
 // Nothing in Pragma reads it back to decide what to do: reuse, retries and
 // results stay with run memory and the job store. A failed write is said on

@@ -46,7 +46,7 @@ const library = (id: string, access: LibraryRow["access"]): LibraryRow => ({
   label: id,
   path: `/${id}`,
   access,
-  copilot: "none",
+  assistant: "none",
   missing: false,
 });
 

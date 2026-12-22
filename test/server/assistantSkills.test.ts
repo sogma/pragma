@@ -3,12 +3,12 @@ import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import { loadGlobalConfig, saveGlobalConfig } from "../../src/config/loadConfig.ts";
 import {
-  type CopilotSkill,
-  copilotSkills,
+  type AssistantSkill,
+  assistantSkills,
   LISTED_DESCRIPTION_MAX,
-  readSkillForCopilot,
+  readSkillForAssistant,
   skillsSection,
-} from "../../src/server/copilotSkills.ts";
+} from "../../src/server/assistantSkills.ts";
 import { revisionOf } from "../../src/server/spaceFiles.ts";
 import { installUserFolder } from "../../src/server/userSkills.ts";
 import { isolateConfig, tempDir } from "../support/isolation.ts";
@@ -20,7 +20,7 @@ let home: string;
 // test turns it on, and the folder it reads is the test's.
 beforeEach(() => {
   isolateConfig();
-  space = tempDir("pragma-copilot-skills-");
+  space = tempDir("pragma-assistant-skills-");
   const root = tempDir("pragma-user-skills-");
   home = path.join(root, ".agents", "skills");
   mkdirSync(home, { recursive: true });
@@ -34,12 +34,12 @@ function put(relative: string, content: string | Buffer, root = space): void {
 }
 
 const turnOnUserSkills = () => saveGlobalConfig({ ...loadGlobalConfig(), userSkills: true });
-const spaceSkill = (folder: string): CopilotSkill => ({ folder, user: false });
+const spaceSkill = (folder: string): AssistantSkill => ({ folder, user: false });
 
 const skillFile = (name: string, description: string, extra = "") =>
   `---\nname: ${name}\ndescription: ${description}\n${extra}---\n\nSteps for ${name}.\n`;
 
-describe("the skills the copilot is told of", () => {
+describe("the skills the assistant is told of", () => {
   beforeEach(() => {
     put(".agents/skills/review/SKILL.md", skillFile("review", "Reviews a draft."));
     put(".agents/skills/secret/SKILL.md", skillFile("secret", "Private steps.", "visibility: private\n"));
@@ -48,12 +48,12 @@ describe("the skills the copilot is told of", () => {
   });
 
   it("are none in a space nobody trusted", async () => {
-    expect(await copilotSkills(space, false)).toEqual([]);
+    expect(await assistantSkills(space, false)).toEqual([]);
   });
 
   // A broken frontmatter reads as private, so it is left out with the rest.
   it("leave out a private skill and one with no SKILL.md", async () => {
-    expect(await copilotSkills(space, true)).toEqual([
+    expect(await assistantSkills(space, true)).toEqual([
       { folder: "review", description: "Reviews a draft.", user: false },
     ]);
   });
@@ -67,12 +67,12 @@ describe("the user's own skills", () => {
     put("kept/SKILL.md", skillFile("kept", "Private.", "visibility: private\n"), home);
   });
 
-  it("reach the copilot only while the setting is on", async () => {
-    expect(await copilotSkills(space, true)).toEqual([
+  it("reach the assistant only while the setting is on", async () => {
+    expect(await assistantSkills(space, true)).toEqual([
       { folder: "review", description: "The space's review.", user: false },
     ]);
     turnOnUserSkills();
-    expect(await copilotSkills(space, true)).toEqual([
+    expect(await assistantSkills(space, true)).toEqual([
       { folder: "review", description: "The space's review.", user: false },
       { folder: "outline", description: "Outlines a draft.", user: true },
     ]);
@@ -81,14 +81,14 @@ describe("the user's own skills", () => {
   // They are the user's, not the space's: trust is for what a space brings.
   it("reach it in a space nobody trusted, a name the space has still the space's", async () => {
     turnOnUserSkills();
-    expect(await copilotSkills(space, false)).toEqual([
+    expect(await assistantSkills(space, false)).toEqual([
       { folder: "outline", description: "Outlines a draft.", user: true },
     ]);
   });
 
   it("are read from their own folder", async () => {
     turnOnUserSkills();
-    const answer = await readSkillForCopilot(space, { folder: "outline", user: true }, undefined, 20_000);
+    const answer = await readSkillForAssistant(space, { folder: "outline", user: true }, undefined, 20_000);
     expect(answer).toMatchObject({ read: true });
     expect(answer.text).toContain("Steps for outline.");
   });
@@ -101,8 +101,8 @@ describe("the user's own skills", () => {
     put("secret.md", "Not the skill's.\n", elsewhere);
     symlinkSync(elsewhere, path.join(home, "linked"));
     symlinkSync(path.join(elsewhere, "secret.md"), path.join(elsewhere, "notes.md"));
-    expect((await copilotSkills(space, false)).map((skill) => skill.folder)).toEqual(["outline", "linked"].sort());
-    const answer = await readSkillForCopilot(space, { folder: "linked", user: true }, undefined, 20_000);
+    expect((await assistantSkills(space, false)).map((skill) => skill.folder)).toEqual(["outline", "linked"].sort());
+    const answer = await readSkillForAssistant(space, { folder: "linked", user: true }, undefined, 20_000);
     expect(answer.text).toContain("Steps for linked.");
     expect(answer.text).toContain("- secret.md");
     expect(answer.text).not.toContain("notes.md");
@@ -148,7 +148,7 @@ describe("read_skill's answer", () => {
   });
 
   it("is SKILL.md, with every other file it may read", async () => {
-    const answer = await readSkillForCopilot(space, spaceSkill("review"), undefined, 20_000);
+    const answer = await readSkillForAssistant(space, spaceSkill("review"), undefined, 20_000);
     expect(answer.read).toBe(true);
     expect(answer.text).toContain("Steps for review.");
     expect(answer.text).toContain("- assets/frame.bin\n- references/pacing.md");
@@ -157,7 +157,7 @@ describe("read_skill's answer", () => {
 
   // The whole file is what an edit to it is based on.
   it("is one of its files, by the path its list gives, with the whole of it as read", async () => {
-    const answer = await readSkillForCopilot(space, spaceSkill("review"), "references/pacing.md", 20_000);
+    const answer = await readSkillForAssistant(space, spaceSkill("review"), "references/pacing.md", 20_000);
     expect(answer).toEqual({
       text: "`references/pacing.md` from the skill `review`:\n\nPacing notes.\n",
       read: true,
@@ -167,8 +167,8 @@ describe("read_skill's answer", () => {
 
   it("is cut short at the limit, and then no edit is based on it", async () => {
     put(".agents/skills/review/references/long.md", "z".repeat(500));
-    const answer = await readSkillForCopilot(space, spaceSkill("review"), "references/long.md", 100);
-    expect(answer.text).toContain(`${"z".repeat(100)}\n\n[Cut short at the copilot's size limit.]`);
+    const answer = await readSkillForAssistant(space, spaceSkill("review"), "references/long.md", 100);
+    expect(answer.text).toContain(`${"z".repeat(100)}\n\n[Cut short at the assistant's size limit.]`);
     expect(answer.text).not.toContain("z".repeat(101));
     expect(answer.whole).toBeUndefined();
   });
@@ -185,6 +185,6 @@ describe("read_skill's answer", () => {
     ["review", "../secret/SKILL.md", '"../secret/SKILL.md" isn\'t a path in the skill "review".'],
     ["review", "assets/frame.bin", '"assets/frame.bin" in the skill "review" isn\'t text.'],
   ])("refuses %s %s", async (skill, file, refusal) => {
-    expect(await readSkillForCopilot(space, spaceSkill(skill), file, 20_000)).toEqual({ text: refusal, read: false });
+    expect(await readSkillForAssistant(space, spaceSkill(skill), file, 20_000)).toEqual({ text: refusal, read: false });
   });
 });

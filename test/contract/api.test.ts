@@ -1806,7 +1806,9 @@ describe("API contract — libraries", () => {
   it("lists registered libraries and walks one rooted at its own path", async () => {
     const list = await (await fetch(`${testServer.baseUrl}/api/space/libraries`)).json();
     expect(list).toEqual({
-      libraries: [{ id: "lib", label: "Lib", path: libraryRoot, access: "read-only", copilot: "none", missing: false }],
+      libraries: [
+        { id: "lib", label: "Lib", path: libraryRoot, access: "read-only", assistant: "none", missing: false },
+      ],
     });
 
     // Paths come back relative to the library's own root, not the space's.
@@ -2983,9 +2985,9 @@ describe("API contract — libraries", () => {
     expect(await readFile(libraryPath, "utf8")).toBe("original\n");
   });
 
-  // The copilot's level is a value from a closed set too, never above the
+  // The assistant's level is a value from a closed set too, never above the
   // library's own access, which lowering takes it down with.
-  it("changes what the copilot may do in a library, within the library's access", async () => {
+  it("changes what the assistant may do in a library, within the library's access", async () => {
     const post = (route: string, body: object) =>
       fetch(`${testServer.baseUrl}/api/space/libraries/${route}`, {
         method: "POST",
@@ -2995,25 +2997,25 @@ describe("API contract — libraries", () => {
     const levels = async () =>
       (
         (await (await fetch(`${testServer.baseUrl}/api/space/libraries`)).json()) as SpaceLibrariesResponse
-      ).libraries.map((entry) => [entry.access, entry.copilot]);
+      ).libraries.map((entry) => [entry.access, entry.assistant]);
     try {
       expect(await levels()).toEqual([["read-only", "none"]]);
-      expect((await post("lib/copilot", { copilot: "read-only" })).status).toBe(204);
+      expect((await post("lib/assistant", { assistant: "read-only" })).status).toBe(204);
       expect(await levels()).toEqual([["read-only", "read-only"]]);
-      const above = await post("lib/copilot", { copilot: "read-write" });
+      const above = await post("lib/assistant", { assistant: "read-write" });
       expect(above.status).toBe(409);
       expect(await above.text()).toBe("Set the library's access to Read & write first");
 
       expect((await post("lib/access", { access: "read-write" })).status).toBe(204);
-      expect((await post("lib/copilot", { copilot: "read-write" })).status).toBe(204);
+      expect((await post("lib/assistant", { assistant: "read-write" })).status).toBe(204);
       expect(await levels()).toEqual([["read-write", "read-write"]]);
       expect((await post("lib/access", { access: "read-only" })).status).toBe(204);
       expect(await levels()).toEqual([["read-only", "read-only"]]);
 
-      expect((await post("lib/copilot", { copilot: "all" })).status).toBe(400);
-      expect((await post("lib/copilot", {})).status).toBe(400);
-      expect((await post("nope/copilot", { copilot: "none" })).status).toBe(404);
-      const get = await fetch(`${testServer.baseUrl}/api/space/libraries/lib/copilot`);
+      expect((await post("lib/assistant", { assistant: "all" })).status).toBe(400);
+      expect((await post("lib/assistant", {})).status).toBe(400);
+      expect((await post("nope/assistant", { assistant: "none" })).status).toBe(404);
+      const get = await fetch(`${testServer.baseUrl}/api/space/libraries/lib/assistant`);
       expect(get.status).toBe(405);
     } finally {
       await registerLibraries([{ id: "lib", label: "Lib", path: libraryRoot, access: "read-only" }]);
@@ -3119,7 +3121,7 @@ describe("API contract — libraries", () => {
         id: "elsewhere",
         label: "Elsewhere",
         access: "read-only",
-        copilot: "none",
+        assistant: "none",
         missing: true,
       });
       expect((await fetch(`${testServer.baseUrl}/api/space/libraries/elsewhere/tree`)).status).toBe(404);
@@ -3370,7 +3372,7 @@ describe("API contract — libraries", () => {
     });
   });
 
-  // The copilot's refusals a setting fixes, each naming what it needs so the
+  // The assistant's refusals a setting fixes, each naming what it needs so the
   // panel can link to that setting. None reaches a provider: no model fails
   // before resolution, and a keyless provider is refused by the seam before
   // any request is built.
@@ -3686,12 +3688,12 @@ describe("API contract — libraries", () => {
     };
     expect(await refused(upload("run.exe", "MZ"))).toEqual([
       415,
-      "The copilot takes an image, a PDF, or a .md, .txt, .csv or .html file.",
+      "The assistant takes an image, a PDF, or a .md, .txt, .csv or .html file.",
     ]);
     expect(await refused(upload("empty.txt", ""))).toEqual([400, "Empty file"]);
     expect(await refused(upload("big.txt", "x".repeat(2 * 1024 * 1024 + 1)))).toEqual([
       413,
-      "The copilot takes at most 2 MB of such a file.",
+      "The assistant takes at most 2 MB of such a file.",
     ]);
     expect((await upload("a.md", "x", "../x")).status).toBe(400);
 
@@ -3799,7 +3801,7 @@ describe("API contract — libraries", () => {
     const save = await fetch(`${testServer.baseUrl}/api/mcp-servers`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ id: "linear", label: "Linear", url: "http://x/mcp", apiKey: "tok", copilot: true }),
+      body: JSON.stringify({ id: "linear", label: "Linear", url: "http://x/mcp", apiKey: "tok", assistant: true }),
     });
     expect(save.status).toBe(204);
 
@@ -3812,7 +3814,7 @@ describe("API contract — libraries", () => {
         url: "http://x/mcp",
         keySource: "stored",
         signIn: { state: "signed-out" },
-        copilot: true,
+        assistant: true,
         flows: false,
         flowsAvailable: false,
       },
@@ -3850,8 +3852,8 @@ describe("API contract — libraries", () => {
 
     const { servers } = await (await fetch(`${testServer.baseUrl}/api/mcp-servers`)).json();
     const byId = Object.fromEntries(servers.map((row: { id: string }) => [row.id, row]));
-    expect(byId.higgsfield).toMatchObject({ flows: true, flowsAvailable: true, copilot: false });
-    expect(byId.other).toMatchObject({ flows: false, flowsAvailable: false, copilot: false });
+    expect(byId.higgsfield).toMatchObject({ flows: true, flowsAvailable: true, assistant: false });
+    expect(byId.other).toMatchObject({ flows: false, flowsAvailable: false, assistant: false });
   });
 
   it("POST /api/mcp-servers keeps a server's URL fixed once added", async () => {

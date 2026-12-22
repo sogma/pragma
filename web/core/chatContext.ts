@@ -1,6 +1,6 @@
 import { isSpaceSkillAddress } from "../../src/protocol/agentsAddress.ts";
 import type { ChatAllowance, ChatEditorHint, SelectedRange } from "../../src/protocol/api.ts";
-import { isCopilotRulesFile } from "../../src/protocol/copilotRules.ts";
+import { isAssistantRulesFile } from "../../src/protocol/assistantRules.ts";
 import { illegalEntryNameReason } from "../../src/protocol/entryName.ts";
 import { isWithinAddress, parseRootedPath } from "../../src/protocol/rootedPath.ts";
 import { formatSelectedRange } from "../../src/protocol/selectedRange.ts";
@@ -9,10 +9,10 @@ import type { ChatViewContext, SelectedFile, Tab } from "./apiClient.ts";
 import { scopeOfTab } from "./tabContext.ts";
 import { activeTabOf, type EditorGroup } from "./workspace.ts";
 
-// What the copilot is told the user is looking at. `activePath` is only
+// What the assistant is told the user is looking at. `activePath` is only
 // meaningful for a document or an applet in Source mode; every other tab that shows a
 // file is named from the tab itself. Falling through to activePath for media
-// or a running applet would let the copilot's edit tool treat it as a
+// or a running applet would let the assistant's edit tool treat it as a
 // document and overwrite a file's binary bytes with text.
 //
 // A tab with no file of its own is "none", never undefined: the turn is
@@ -26,7 +26,7 @@ export function chatViewContext(
   return selection?.file ? { ...view, file: selection.file } : view;
 }
 
-// A library's tab is named as a space's is, by its address: what the copilot
+// A library's tab is named as a space's is, by its address: what the assistant
 // may see of each library is the server's to decide.
 function paneView(
   activeTab: Tab,
@@ -36,7 +36,7 @@ function paneView(
   if (activeTab.kind === "gallery") return { view: "folder", path: activeTab.path };
   if (activeTab.kind === "image") return { view: "image", path: activeTab.path };
   if (activeTab.kind === "video") return { view: "video", path: activeTab.path };
-  // No view of its own: the copilot hears of the file, which it can't read.
+  // No view of its own: the assistant hears of the file, which it can't read.
   if (activeTab.kind === "audio") return { view: "none", file: { path: activeTab.path, previewing: false } };
   if (activeTab.kind === "pdf") return { view: "pdf", path: activeTab.path };
   if (activeTab.kind === "applet") return { view: "applet", path: activeTab.path };
@@ -44,7 +44,7 @@ function paneView(
   if (activeTab.kind === "table") return { view: "table", path: activeTab.path };
   if (activeTab.kind === "canvas") return { view: "canvas", path: activeTab.path };
   // A space skill's file reads as a document, by its address; a user skill's
-  // is only read in Pragma, so the copilot is told of none.
+  // is only read in Pragma, so the assistant is told of none.
   if (activeTab.kind === "skill") {
     return isSpaceSkillAddress(activeTab.address)
       ? { view: "document", path: activeTab.address, selection: selection?.range }
@@ -55,7 +55,7 @@ function paneView(
     : { view: "none" };
 }
 
-/** What the focused pane has selected, which the copilot is told of: a
+/** What the focused pane has selected, which the assistant is told of: a
  * document's text, the node a Flow's canvas has selected, or a file the pane
  * points at. */
 export interface PaneSelection {
@@ -78,7 +78,7 @@ export interface ScopesOnScreen {
 }
 
 /** What the user sees, as the chat reads it: the focused group's tab, the
- * other group's while it shows another file the copilot is told of, and the
+ * other group's while it shows another file the assistant is told of, and the
  * scopes shown. */
 export interface ChatScreen {
   focused: ChatViewContext;
@@ -118,7 +118,7 @@ function tabPath(tab: ChatScreen["focused"]): string | undefined {
   if (tab.view === "flow" || tab.view === "table") return editorPath(tab.path) || undefined;
   if (tab.view !== "document") return;
   const path = editorPath(tab.path);
-  if (path && (isMarkdownFile(path) || isFountainFile(path)) && !isCopilotRulesFile(path)) return path;
+  if (path && (isMarkdownFile(path) || isFountainFile(path)) && !isAssistantRulesFile(path)) return path;
 }
 
 // Compare the actual path. A parent project can cover a nested scope,

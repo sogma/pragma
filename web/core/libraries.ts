@@ -37,7 +37,7 @@ export function libraryRowOf(id: string): LibraryRow | undefined {
 }
 
 /** Calls `listener` after every listing, so what shows a library's access
- * or Copilot level can draw it again. */
+ * or Assistant level can draw it again. */
 export function onLibraryRows(listener: () => void): () => void {
   rowListeners.add(listener);
   return () => rowListeners.delete(listener);

@@ -10,8 +10,8 @@ export function replacedBy(version: HistoryVersion): string {
   switch (version.source) {
     case "edit":
       return "You";
-    case "copilot":
-      return "Copilot";
+    case "assistant":
+      return "Assistant";
     case "flow":
       return version.sourceRef === undefined ? "Flow" : `Flow: ${stripExtension(basenameOf(version.sourceRef))}`;
     case "links":
@@ -22,5 +22,9 @@ export function replacedBy(version: HistoryVersion): string {
       return "Restored";
     case "outside":
       return "Changed outside Pragma";
+    // The host's record is read as stored, so it can hold a writer no list
+    // here names.
+    default:
+      return "Unknown";
   }
 }

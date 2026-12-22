@@ -1,5 +1,5 @@
 // A Markdown document's sections, by its headings, for a model to read one
-// at a time: Pragma's spec through the copilot, a long note through a
+// at a time: Pragma's spec through the assistant, a long note through a
 // generation's look. A section runs from its heading to the next heading of
 // its level or above, so it holds its subsections.
 import { documentBody } from "./frontmatter.ts";

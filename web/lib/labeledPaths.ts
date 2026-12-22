@@ -1,4 +1,4 @@
-// Words and the paths they name, as the chat shows what the copilot looked at
+// Words and the paths they name, as the chat shows what the assistant looked at
 // and where an image's copies went: one path beside the words, or several
 // listed under them, one a line. Not a sentence: in running text a path too
 // long for the rest of the line drops below the words whole (chat.css).

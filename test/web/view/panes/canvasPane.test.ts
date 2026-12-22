@@ -634,7 +634,7 @@ describe("a canvas Pragma can't fully draw", () => {
 
   it("takes no edit in a read-only library, and takes them once a listing makes it writable", async () => {
     const at = "lib:footage/poster.canvas.html";
-    const footage = { id: "footage", label: "Footage", missing: false, copilot: "none" } as const;
+    const footage = { id: "footage", label: "Footage", missing: false, assistant: "none" } as const;
     setLibraryPermissions([{ ...footage, access: "read-only" }]);
     const content = newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, at);
     const { pane, deps } = setup(content, BOTH);

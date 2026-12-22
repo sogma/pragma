@@ -1282,7 +1282,7 @@ All are narrowly scoped one-shot writes: no inserts outside the target, no multi
 Two mechanisms touch a document, deliberately unrelated:
 
 1. **Capability-gated actions** — Flows, governed by [Capabilities and grants](#capabilities-and-grants), [Execution](#execution), and [Patch](#patch). Constrained, guardrailed, one-shot, scoped to a declared or derived capability with a defined output shape.
-2. **Agent copilot** — a chat-style collaborator the user talks to about the open document. It does not go through any capability taxonomy. See `architecture.md` for how it is built.
+2. **Assistant** — a chat-style collaborator the user talks to about the open document. It does not go through any capability taxonomy. See `architecture.md` for how it is built.
 
 ## Reference implementation
 

@@ -120,7 +120,7 @@ export interface EditorPane {
   // it and leaves the group's mode as it is, and this returns true. Absent
   // for a kind with none.
   toggleOwnReading?(): boolean;
-  // The file the pane points at apart from its own, which the copilot is
+  // The file the pane points at apart from its own, which the assistant is
   // told of and may look at, and the inspector's "Selected …" section shows:
   // the one its preview shows, else a selected entry. Absent for a kind with
   // neither.

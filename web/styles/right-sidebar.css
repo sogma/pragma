@@ -47,7 +47,7 @@
 }
 
 /* The Tools tab's content sits 8px from the column's edges, in line with the
-   copilot's cards and composer below it. This tab only: the others keep the
+   assistant's cards and composer below it. This tab only: the others keep the
    panel's 10px. */
 #inspector-tools {
   padding: 8px;

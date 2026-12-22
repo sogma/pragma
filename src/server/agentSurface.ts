@@ -29,7 +29,7 @@ import {
  *
  * The tree walk already skips dot-prefixed entries, so `.trash/`, `.git/`
  * and other apps' folders never appear; documents marked `visibility: private` are then
- * dropped by the same filter the copilot's own listing uses. */
+ * dropped by the same filter the assistant's own listing uses. */
 export async function visiblePaths(spaceRoot: string): Promise<string[]> {
   const tree = await filterPrivateNodes(spaceRoot, await buildTree(spaceRoot, spaceRoot, "space", spaceListing()));
   const paths: string[] = [];

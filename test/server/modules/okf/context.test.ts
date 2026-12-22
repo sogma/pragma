@@ -6,7 +6,7 @@ import {
   type ContextSection,
   type ContextSourceRegistry,
   createContextSources,
-} from "../../../../src/server/copilotContext.ts";
+} from "../../../../src/server/assistantContext.ts";
 import { okfContext } from "../../../../src/server/modules/okf/context.ts";
 import { shippedContextSources } from "../../../../src/server/modules.ts";
 import { tempDir } from "../../../support/isolation.ts";

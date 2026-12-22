@@ -65,7 +65,7 @@ describe("Settings → Tools & Skills, MCP server form", () => {
     url: "https://mcp.higgsfield.ai/mcp",
     keySource: "none",
     signIn: { state: "signed-out" },
-    copilot: true,
+    assistant: true,
     flows: false,
     flowsAvailable: false,
   };

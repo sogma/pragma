@@ -93,32 +93,32 @@ describe("flowProposals", () => {
       ["c", undefined],
     ]);
     expect(flashed()).toEqual(["a", "c"]);
-    expect(announce).toHaveBeenCalledWith("Copilot changed 2 nodes.");
+    expect(announce).toHaveBeenCalledWith("The assistant changed 2 nodes.");
     expect(outcome).toEqual({ accepted: 2, rejected: 0, dropped: 0, replaced: false });
   });
 
-  it("saves the change as the copilot's, naming the model its turn ran on", () => {
+  it("saves the change as the assistant's, naming the model its turn ran on", () => {
     const { proposals, saves } = setup(base);
     propose(proposals, { ...edit(base, theirs), model: "anthropic/claude-x" });
     propose(proposals, edit(theirs, { ...theirs, nodes: theirs.nodes.slice(0, 2) }));
-    expect(saves).toEqual([{ source: "copilot", sourceRef: "anthropic/claude-x" }, { source: "copilot" }]);
+    expect(saves).toEqual([{ source: "assistant", sourceRef: "anthropic/claude-x" }, { source: "assistant" }]);
   });
 
-  it("keeps the user's value, and tells the copilot which", () => {
+  it("keeps the user's value, and tells the assistant which", () => {
     const live: FlowGraph = { nodes: [node("a", { text_1: "mine" }), node("b")], edges: [] };
     const { canvas, proposals, announce } = setup(live);
     const { shown, outcome } = propose(proposals, edit(base, theirs));
     expect(canvas.graph.nodes.map((each) => each.id)).toEqual(["a", "b", "c"]);
     expect(canvas.graph.nodes[0].config.text_1).toBe("mine");
     expect(shown).toBe(2);
-    expect(announce).toHaveBeenCalledWith("Copilot changed 1 node and kept 1 edit of yours.");
+    expect(announce).toHaveBeenCalledWith("The assistant changed 1 node and kept 1 edit of yours.");
     expect(outcome).toMatchObject({ accepted: 1, dropped: 1 });
     expect(outcome.note).toBe(
       `(The user had changed these in "${PATH}" since you read it, so theirs stayed: \`text_1\` on node \`a\`.)`,
     );
   });
 
-  it("tells the copilot the fresh id a new node took", () => {
+  it("tells the assistant the fresh id a new node took", () => {
     const added: FlowGraph = { nodes: [...base.nodes, node("joinText-1")], edges: [] };
     const live: FlowGraph = { nodes: [...base.nodes, node("joinText-1", { text_1: "the user's" })], edges: [] };
     const { canvas, proposals } = setup(live);
@@ -134,7 +134,7 @@ describe("flowProposals", () => {
     const { shown, outcome } = propose(proposals, { ...change, before: change.newContent, newContent: change.before });
     expect(shown).toBe(2);
     expect(canvas.graph.nodes).toEqual(base.nodes);
-    expect(announce).toHaveBeenLastCalledWith("Undid Copilot's change to 2 nodes.");
+    expect(announce).toHaveBeenLastCalledWith("Undid the assistant's change to 2 nodes.");
     expect(outcome.note).toBeUndefined();
   });
 
@@ -186,7 +186,7 @@ describe("flowProposals in Suggesting", () => {
       ["c", undefined],
     ]);
     expect(flashed()).toEqual(["a", "c"]);
-    expect(announce).toHaveBeenCalledWith("Accepted Copilot's change.");
+    expect(announce).toHaveBeenCalledWith("Accepted the assistant's change.");
     expect(outcomes).toEqual([{ accepted: 2, rejected: 0, dropped: 0, replaced: false }]);
     expect(proposals.decideProposal(PATH, true)).toBe(false);
   });
@@ -199,11 +199,11 @@ describe("flowProposals in Suggesting", () => {
     expect(proposals.decideProposal(PATH, false)).toBe(true);
     expect(canvas.graph.nodes).toEqual(base.nodes);
     expect(bar().hidden).toBe(true);
-    expect(announce).toHaveBeenCalledWith("Rejected Copilot's change.");
+    expect(announce).toHaveBeenCalledWith("Rejected the assistant's change.");
     expect(outcomes).toEqual([{ accepted: 0, rejected: 2, dropped: 0, replaced: false }]);
   });
 
-  it("keeps the user's value on Accept, and tells the copilot which", () => {
+  it("keeps the user's value on Accept, and tells the assistant which", () => {
     const live: FlowGraph = { nodes: [node("a", { text_1: "mine" }), node("b")], edges: [] };
     const { canvas, proposals } = setup(live);
     const outcomes: ProposalOutcome[] = [];

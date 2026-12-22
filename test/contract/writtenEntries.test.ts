@@ -51,7 +51,7 @@ describe("API contract — written entries", () => {
     expect(named(deleted)).toEqual(["written/c.md"]);
   });
 
-  // The copilot's Undo removes the folders a new file came with, once empty.
+  // The assistant's Undo removes the folders a new file came with, once empty.
   it("makes a new file's folders, names the outermost, and removes an empty folder past the trash", async () => {
     const created = await post("/api/space/create", { parentPath: "written/new/deeper", name: "c.md", type: "file" });
     expect(created.status).toBe(200);

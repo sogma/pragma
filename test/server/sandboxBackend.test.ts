@@ -100,7 +100,7 @@ describe("registered space decisions", () => {
     const resumed = await openSandboxBackend(options);
     expect(resumed.pendingReview("A")).toBeUndefined();
     const versions = await historyVersions(spaceRoot, "A.md");
-    expect(versions).toMatchObject([{ source: "copilot" }]);
+    expect(versions).toMatchObject([{ source: "assistant" }]);
     if (saved.length) expect(versions).toEqual(saved);
     expect(await historyVersion(spaceRoot, "A.md", versions[0].id)).toEqual({ content: "original" });
   });
@@ -126,7 +126,7 @@ describe("registered space decisions", () => {
     noticeRevision(spaceRoot, file, revisionOf("kept"));
     expect(await historyVersions(spaceRoot, "Large.md")).toEqual([]);
     expect(await historyVersions(spaceRoot, "New.md")).toEqual([]);
-    expect(await historyVersions(spaceRoot, "A.md")).toMatchObject([{ source: "copilot" }]);
+    expect(await historyVersions(spaceRoot, "A.md")).toMatchObject([{ source: "assistant" }]);
     const again = area.begin(area.thread("A"));
     await area.stage(call(again), [replace(area.working(), "A.md", "last")], allow);
     saveGlobalConfig({ ...loadGlobalConfig(), keepHistory: false });

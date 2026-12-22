@@ -1,4 +1,4 @@
-// The right sidebar's chat panel: the copilot conversation, plus the card
+// The right sidebar's chat panel: the assistant conversation, plus the card
 // that gates the files a turn proposes to create or edit, or in Editing mode
 // reports each change made with its Undo.
 // The host keeps each chat; the panel shows one per scope, and draws a kept
@@ -143,10 +143,10 @@ export interface ChatDeps {
   /** Where an edit to a document on screen is drawn, to be decided there. */
   proposals: ProposalSurface;
   /** Refreshes the tree and opens the new entry there, exactly as the tree's
-   * own New note flow does, so a copilot-created file arrives the same way a
+   * own New note flow does, so an assistant-created file arrives the same way a
    * hand-created one does. */
   revealCreatedEntry(created: CreateEntryResponse): Promise<void>;
-  /** Where a file the copilot changed opens, beside the tab, a change in a
+  /** Where a file the assistant changed opens, beside the tab, a change in a
    * tab of its own, and a link in a reply, in a new tab, so the chat and what
    * it is about both stay. */
   tabs: Pick<Tabs, "openSpacePath" | "openEntry" | "openFolder" | "openEntryBeside" | "openProposal">;
@@ -157,7 +157,7 @@ export interface ChatDeps {
   contextMenu: ContextMenuService;
   dialog: DialogService;
   menus: Pick<MenuRegistry, "register">;
-  /** Moves an entry the copilot created to the Trash, for its Undo: what a
+  /** Moves an entry the assistant created to the Trash, for its Undo: what a
    * failed unpublish left queued, or undefined when the user kept it. */
   trashEntry(path: string): Promise<{ unpublishNote?: string } | undefined>;
   /** Shows a chat's image over the open tab, at a size the chat has no
@@ -166,7 +166,7 @@ export interface ChatDeps {
   /** Asks whether to trust the open space, from the `/` list's Trust space
    * row. */
   spaceTrust: { askForOpenSpace(): Promise<void> };
-  /** Runs a library's Properties, from a chat its copilot may not see,
+  /** Runs a library's Properties, from a chat its assistant may not see,
    * shows the Threads view from the Threads list, and brings the right sidebar
    * up for a chat shown from outside it. */
   commands: Pick<CommandRegistry, "run">;
@@ -318,7 +318,7 @@ export function wireChat(deps: ChatDeps): Chat {
     keepEnd(following);
   });
 
-  // A library's chat whose copilot may not see that library: the composer
+  // A library's chat whose assistant may not see that library: the composer
   // gives way to a line saying so, beside the way to change it. The server
   // refuses such a turn anyway.
   const unseen = el("div", "chat-unseen");
@@ -326,7 +326,7 @@ export function wireChat(deps: ChatDeps): Chat {
     const row = unseenLibrary();
     if (row) openLibraryProperties(row);
   });
-  unseen.append(el("span", "", "The copilot can't see this library."), propertiesButton);
+  unseen.append(el("span", "", "The assistant can't see this library."), propertiesButton);
   form.before(unseen);
   const model = must<HTMLButtonElement>("#chat-model-button", form);
   const unavailable = el("div", "chat-unseen chat-agent-unavailable");
@@ -422,7 +422,7 @@ export function wireChat(deps: ChatDeps): Chat {
       return undefined;
     }
     const row = isLibraryRoot(root) ? libraryRowOf(root.library) : undefined;
-    return row?.copilot === "none" ? row : undefined;
+    return row?.assistant === "none" ? row : undefined;
   }
   function syncComposer(): void {
     applyDefault(showing);
@@ -430,7 +430,7 @@ export function wireChat(deps: ChatDeps): Chat {
     const selected = showing.agent && CHAT_AGENTS[showing.agent];
     model.disabled = input.disabled;
     followModels(showing);
-    input.setAttribute("aria-label", selected ? `Message ${selected.name}` : "Message the copilot");
+    input.setAttribute("aria-label", selected ? `Message ${selected.name}` : "Message the assistant");
     const disconnected = showing.agent && !deps.chatAgents?.get().includes(showing.agent);
     const blocked = !offeredAgents(showing);
     unavailable.hidden = !selected || (!blocked && !disconnected) || waiting?.thread === showing;
@@ -447,7 +447,7 @@ export function wireChat(deps: ChatDeps): Chat {
     syncScopeNotice();
   }
   function openLibraryProperties(row: LibraryRow): void {
-    void deps.commands.run("library.copilot", deps.commandContext(), { kind: "library", ...row });
+    void deps.commands.run("library.assistant", deps.commandContext(), { kind: "library", ...row });
   }
 
   const header = createFrostHeader(messages, "chat-header");
@@ -1232,7 +1232,7 @@ export function wireChat(deps: ChatDeps): Chat {
   }
 
   // Keeps what a card says now, its earlier words replaced where the card
-  // first stood, and what the copilot is told of it. One that isn't kept
+  // first stood, and what the assistant is told of it. One that isn't kept
   // costs only how a reopened chat reads, never the turn.
   function keep(thread: Thread, record: Omit<ChatRecordRequestBody, "id">): void {
     thread.kept = thread.kept.then(() => postChatRecord({ id: thread.chat, ...record }).catch(() => undefined));
@@ -1333,7 +1333,7 @@ export function wireChat(deps: ChatDeps): Chat {
   // The assistant's replies are model-generated markdown, rendered through
   // the same renderer reading view uses, minus frontmatter handling; the
   // user's own turns stay plain text. A reply's paths are read as from a
-  // document at the space root, since that is how the copilot is handed each
+  // document at the space root, since that is how the assistant is handed each
   // file's link to copy (chatHandler.ts): change one and the other breaks.
   //
   // A reply's copy button copies the Markdown as written, not the rendered
@@ -1356,7 +1356,7 @@ export function wireChat(deps: ChatDeps): Chat {
     return el;
   }
 
-  // The reply, or why there was none, each image the copilot looked at,
+  // The reply, or why there was none, each image the assistant looked at,
   // since each one went to the model, each skill it read, each web page it
   // read and each link it asked the user for.
   function answerElements(
@@ -1396,7 +1396,7 @@ export function wireChat(deps: ChatDeps): Chat {
   }
 
   // An asked-for link goes into the message as text, so once sent it is the
-  // user's own words, which is what lets the copilot read it.
+  // user's own words, which is what lets the assistant read it.
   function attachLink(link: string): void {
     suggestion.dismiss();
     const gap = input.value === "" || /\s$/.test(input.value) ? "" : " ";
@@ -1406,7 +1406,7 @@ export function wireChat(deps: ChatDeps): Chat {
     input.setSelectionRange(input.value.length, input.value.length);
   }
 
-  // The copilot's image, made only once the user generates it on the card:
+  // The assistant's image, made only once the user generates it on the card:
   // a click spends money, so Editing shows the card too.
   function appendImageCard(thread: Thread, image: ProposedImage): void {
     const card = randomId();
@@ -1453,7 +1453,7 @@ export function wireChat(deps: ChatDeps): Chat {
     return el;
   }
 
-  // A note drawn from what it holds, an image the copilot looked at included.
+  // A note drawn from what it holds, an image the assistant looked at included.
   function lookCard(...parts: (string | Node)[]): HTMLElement {
     const el = document.createElement("div");
     el.className = "card chat-message confirm";

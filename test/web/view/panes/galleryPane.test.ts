@@ -1576,7 +1576,7 @@ describe("the gallery pane", () => {
     );
   });
 
-  it("points the copilot at the selected tile, saying while the preview shows it", async () => {
+  it("points the assistant at the selected tile, saying while the preview shows it", async () => {
     const { pane } = setup([folder("day 2"), file("a.png"), file("b.png")]);
     await open(pane);
     expect(pane.selectedFile?.()).toBeUndefined();

@@ -2,7 +2,7 @@ import type { SelectedRange } from "./api.ts";
 
 // `startLine:startColumn-endLine:endColumn`, the `file:line:column` form
 // compilers print, which a model reads without being told how. The chat
-// request carries a selection in it and the copilot's prompt names one in
+// request carries a selection in it and the assistant's prompt names one in
 // it, so the two are written by this one function.
 export function formatSelectedRange({ startLine, startColumn, endLine, endColumn }: SelectedRange): string {
   return `${startLine}:${startColumn}-${endLine}:${endColumn}`;

@@ -321,7 +321,7 @@ describe("the history routes", () => {
     const root = await space({ "note.md": "one" });
     const file = path.join(root, "note.md");
     await writeDocument(root, file, "two", { source: "flow" });
-    await writeDocument(root, file, "three", { source: "copilot" });
+    await writeDocument(root, file, "three", { source: "assistant" });
     const [newest, older] = await historyVersions(root, "note.md");
     const answer = async (id: string) => (await request(root, `/api/history/version?path=note.md&id=${id}`)).json();
 
@@ -390,11 +390,11 @@ describe("the history routes", () => {
       });
 
     expect((await put("note.md", { content: "restored", source: "restored" })).status).toBe(200);
-    expect((await put("note.md", { content: "accepted", source: "copilot" })).status).toBe(200);
+    expect((await put("note.md", { content: "accepted", source: "assistant" })).status).toBe(200);
     expect((await put("note.md", { content: "made up", source: "anything" })).status).toBe(200);
     expect(await kept(root, "note.md")).toEqual([
       { text: "accepted", source: "edit" },
-      { text: "restored", source: "copilot" },
+      { text: "restored", source: "assistant" },
       { text: "typed", source: "restored" },
     ]);
 
@@ -402,7 +402,7 @@ describe("the history routes", () => {
     expect(await readFile(path.join(root, "gone", "away.md"), "utf8")).toBe("back");
   });
 
-  it("names the Flow by a Flow file's path only, and the copilot's model by a ref's shape", async () => {
+  it("names the Flow by a Flow file's path only, and the assistant's model by a ref's shape", async () => {
     const root = await space({ "note.md": "typed" });
     const put = (body: object) =>
       request(root, "/api/file?path=note.md", {
@@ -413,12 +413,12 @@ describe("the history routes", () => {
 
     expect((await put({ content: "tidied", source: "flow", sourceRef: "flows/tidy.flow.html" })).status).toBe(200);
     expect((await put({ content: "odd", source: "flow", sourceRef: "notes/plain.md" })).status).toBe(200);
-    expect((await put({ content: "drafted", source: "copilot", sourceRef: "anthropic/claude-x" })).status).toBe(200);
-    expect((await put({ content: "bare", source: "copilot", sourceRef: "claude-x" })).status).toBe(200);
+    expect((await put({ content: "drafted", source: "assistant", sourceRef: "anthropic/claude-x" })).status).toBe(200);
+    expect((await put({ content: "bare", source: "assistant", sourceRef: "claude-x" })).status).toBe(200);
     const versions = await historyVersions(root, "note.md");
     expect(versions.map(({ source, sourceRef }) => ({ source, sourceRef }))).toEqual([
-      { source: "copilot", sourceRef: undefined },
-      { source: "copilot", sourceRef: "anthropic/claude-x" },
+      { source: "assistant", sourceRef: undefined },
+      { source: "assistant", sourceRef: "anthropic/claude-x" },
       { source: "flow", sourceRef: undefined },
       { source: "flow", sourceRef: "flows/tidy.flow.html" },
     ]);

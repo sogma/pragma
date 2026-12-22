@@ -1,5 +1,5 @@
 // The space's generation log as a model or an agent reads it: each Flow run
-// with the calls and reads it made, or the copilot's own calls, newest
+// with the calls and reads it made, or the assistant's own calls, newest
 // first. A reader sees a run only where it may see the Flow, and a call's
 // prompts and replies only where it may see every file that went into them.
 import { z } from "zod";
@@ -41,8 +41,8 @@ export interface GenerationsQuery {
   flow?: string;
   node?: string;
   failed?: boolean;
-  /** The copilot's own calls in place of Flow runs. */
-  copilot?: boolean;
+  /** The assistant's own calls in place of Flow runs. */
+  assistant?: boolean;
   limit?: number;
 }
 
@@ -108,7 +108,7 @@ async function shownCall(call: LoggedCall, reader: SpaceReader, tainted: boolean
 }
 
 /** The space's runs and calls a reader may see, newest first. `chats` lets
- * the copilot's own calls be asked for. */
+ * the assistant's own calls be asked for. */
 export async function readGenerations(
   spaceId: string,
   reader: SpaceReader,
@@ -163,7 +163,7 @@ export async function readGenerations(
   const wanted = query.flow?.trim().replace(/^\/+/, "");
   const failed = (call: LoggedCall) => call.outcome === "failed" || call.outcome === "cancelled";
   const entries: LoggedEntry[] = [];
-  if (query.copilot) {
+  if (query.assistant) {
     if (!chats) return [];
     for (const call of loose) {
       if (call.chat === undefined || !(await reader.sees(call.scope ?? "", true))) continue;
@@ -233,7 +233,7 @@ const NODE_NAMES: Record<LoggedCall["media"], string> = {
   objects: "Generate Objects",
   image: "Generate Image",
   video: "Generate Video",
-  turn: "Copilot turn",
+  turn: "Assistant turn",
 };
 
 const OUTCOME_WORDS: Record<LoggedCall["outcome"], string> = {
@@ -267,7 +267,7 @@ function startWords(run: LoggedRun): string {
 
 function callLines(call: LoggedCall, indent: string): string[] {
   const head = call.chat
-    ? `${call.media === "turn" ? "Copilot turn" : "Copilot image"} at ${when(call.at)}, chat ${call.chat}${call.scope ? ` in \`${call.scope}\`` : ""}`
+    ? `${call.media === "turn" ? "Assistant turn" : "Assistant image"} at ${when(call.at)}, chat ${call.chat}${call.scope ? ` in \`${call.scope}\`` : ""}`
     : `${call.node ?? "A node"}, ${NODE_NAMES[call.media]}`;
   const facts = [
     call.model ? `on ${call.model}${call.effort ? ` at ${call.effort} effort` : ""}` : "",
@@ -318,7 +318,7 @@ function runLines(run: LoggedRun, named: boolean): string[] {
 /** Entries as a model reads them, up to `limit` characters. */
 export function describeGenerations(entries: readonly LoggedEntry[], query: GenerationsQuery, limit?: number): string {
   if (entries.length === 0) {
-    const what = query.copilot ? "copilot calls" : query.flow ? `runs of ${query.flow}` : "Flow runs";
+    const what = query.assistant ? "assistant calls" : query.flow ? `runs of ${query.flow}` : "Flow runs";
     return `The generation log holds no ${query.failed ? "failed " : ""}${what} from the last 7 days that you can see.`;
   }
   const blocks = entries.map((entry) =>
@@ -337,7 +337,7 @@ export function describeGenerations(entries: readonly LoggedEntry[], query: Gene
   return answer;
 }
 
-/** The log's tool, for the copilot (`chats`, its own calls too) and agents. */
+/** The log's tool, for the assistant (`chats`, its own calls too) and agents. */
 export function generationsTool(
   spaceRoot: string,
   reader: SpaceReader,
@@ -351,12 +351,12 @@ export function generationsTool(
       "how each run started and ended, each generation's prompt, values, settings, files sent, reply or files " +
       "made, warnings, errors, cost and time, and the files the run read. Use it to find why a Flow gave what it " +
       "gave before changing it. Pass a Flow's path for its runs alone, and a node id for that node's calls." +
-      (chats ? " Pass copilot as true for the copilot's own calls instead: its turns and the images it made." : ""),
+      (chats ? " Pass assistant as true for the assistant's own calls instead: its turns and the images it made." : ""),
     input: {
       flow: z.string().optional().describe("A Flow's path, as the list gives it; leave it out for every Flow"),
       node: z.string().optional().describe("A node's id in that Flow, for its calls alone"),
       failed: z.boolean().optional().describe("True for only runs and calls that failed"),
-      ...(chats ? { copilot: z.boolean().optional().describe("True for the copilot's own calls") } : {}),
+      ...(chats ? { assistant: z.boolean().optional().describe("True for the assistant's own calls") } : {}),
       limit: z
         .number()
         .int()
@@ -373,7 +373,7 @@ export function generationsTool(
         ...(typeof input.flow === "string" && input.flow.trim() ? { flow: input.flow } : {}),
         ...(typeof input.node === "string" && input.node.trim() ? { node: input.node.trim() } : {}),
         ...(input.failed === true ? { failed: true } : {}),
-        ...(chats && input.copilot === true ? { copilot: true } : {}),
+        ...(chats && input.assistant === true ? { assistant: true } : {}),
         ...(typeof input.limit === "number" ? { limit: input.limit } : {}),
       };
       return describeGenerations(await readGenerations(spaceId, reader, query, chats), query, answer);

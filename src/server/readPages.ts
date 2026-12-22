@@ -1,9 +1,9 @@
-// What the copilot is handed of the web pages it read: the same words on the
+// What the assistant is handed of the web pages it read: the same words on the
 // turn that read a page and on every later turn, which gets them from the
 // chat's log, so the chat reads the same text all its life.
 import type { ReadPage } from "../protocol/api.ts";
 
-/** A page shorter than this goes to the copilot whole; from a longer one it
+/** A page shorter than this goes to the assistant whole; from a longer one it
  * gets the answer to its query. */
 export const WHOLE_PAGE_CHARS = 10_000;
 
@@ -45,7 +45,7 @@ export function pageAnswerText(page: ReadPage, markdown?: string): string {
   return markdown === undefined ? answer : `${answer}\n\n${pageCard(page, markdown)}`;
 }
 
-// Enough of a long page for the copilot to know what else it could ask of it.
+// Enough of a long page for the assistant to know what else it could ask of it.
 function pageCard(page: ReadPage, markdown: string): string {
   const title = page.title ? `"${page.title}" ` : "";
   const facts = `The page ${title}is ${markdown.length.toLocaleString("en-US")} characters, kept with this chat as "${page.file}". To learn more from it, read it again with another query.`;

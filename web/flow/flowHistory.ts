@@ -169,7 +169,7 @@ export interface FlowHistory {
   changed(graph: FlowGraph): void;
   // A change no step takes back, such as the take a Generate made.
   settled(graph: FlowGraph): void;
-  // The next change comes from outside the canvas, such as the copilot's: a
+  // The next change comes from outside the canvas, such as the assistant's: a
   // step of its own, which typing into a field it changed never joins.
   landing(): void;
   canUndo(): boolean;

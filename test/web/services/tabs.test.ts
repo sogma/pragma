@@ -547,7 +547,7 @@ describe("a skill's file", () => {
     expect(workspace.focusedGroup().tabs.map((tab) => tab.kind)).toEqual(["document", "skill", "skill"]);
   });
 
-  // The change card opens a copilot's change to a skill by its path.
+  // The change card opens an assistant's change to a skill by its path.
   it("opens in its own kind of tab when asked for by path, reading no file", async () => {
     const { tabs, workspace, deps } = await setup();
     await tabs.openEntry("a.md");
@@ -944,8 +944,8 @@ describe("a version", () => {
   });
 });
 
-// A copilot's change, carried on its tab as a version is.
-describe("a copilot's change", () => {
+// An assistant's change, carried on its tab as a version is.
+describe("an assistant's change", () => {
   const change = (path: string): ChangeView => ({
     path,
     before: "",

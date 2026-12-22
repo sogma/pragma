@@ -1,6 +1,6 @@
 // The files a chat keeps besides its log: the images made in it and the files
 // a user adds to a turn from outside the space. A chat keeps a raster
-// image, which the copilot looks at, or a text file it reads: Markdown, plain
+// image, which the assistant looks at, or a text file it reads: Markdown, plain
 // text, CSV or HTML. Read alike by the host that keeps one and the composer
 // that refuses any other kind before it is sent.
 //
@@ -35,7 +35,7 @@ export const CHAT_PDF_MAX_BYTES = 32 * 1024 * 1024;
 /** The most things one turn carries. */
 export const CHAT_ATTACHMENTS_MAX = 20;
 
-/** What the composer says to a file of a kind the copilot doesn't take. */
+/** What the composer says to a file of a kind the assistant doesn't take. */
 export const CHAT_FILE_KINDS = "an image, a PDF, or a .md, .txt, .csv or .html file";
 
 function textMediaType(name: string): string | undefined {
@@ -43,7 +43,7 @@ function textMediaType(name: string): string | undefined {
   return dot === -1 ? undefined : TEXT_MEDIA_TYPES[name.slice(dot).toLowerCase()];
 }
 
-/** Whether a chat keeps a file of this name as text, for the copilot to
+/** Whether a chat keeps a file of this name as text, for the assistant to
  * read. */
 export function isChatTextFile(name: string): boolean {
   return textMediaType(name) !== undefined;
@@ -60,13 +60,13 @@ export function isChatPdf(name: string): boolean {
   return pdfMediaTypeForPath(name) !== undefined;
 }
 
-/** Whether the copilot takes a file of this name from outside the space:
+/** Whether the assistant takes a file of this name from outside the space:
  * one a chat keeps, or a PDF. */
 export function isChatUpload(name: string): boolean {
   return chatFileMediaType(name) !== undefined || isChatPdf(name);
 }
 
-/** The most bytes the copilot takes of a file of this name. */
+/** The most bytes the assistant takes of a file of this name. */
 export function chatFileMaxBytes(name: string): number {
   if (isChatPdf(name)) return CHAT_PDF_MAX_BYTES;
   return isChatTextFile(name) ? CHAT_TEXT_MAX_BYTES : CHAT_IMAGE_MAX_BYTES;

@@ -83,7 +83,7 @@ async function fixture(files: Record<string, string> = {}) {
         counted,
         external: {
           connect,
-          servers: [{ id: "test", label: "Test", url: "http://example.invalid", copilot: true, flows: false }],
+          servers: [{ id: "test", label: "Test", url: "http://example.invalid", assistant: true, flows: false }],
         },
       },
     );

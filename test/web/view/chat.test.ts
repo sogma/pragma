@@ -596,10 +596,10 @@ describe("the global text default in chat", () => {
     const deps = setup("viewing", { ...available(), textDefault: new Emitter(opus) });
     look("projects/a", "projects/a");
     await vi.waitFor(() => expect(transcript()).toEqual(["previous"]));
-    expect(input().ariaLabel).toBe("Message the copilot");
+    expect(input().ariaLabel).toBe("Message the assistant");
     chat.start("lib:footage");
     expect(modelChoices(deps).map((row) => row.label)).not.toContain("Claude Code");
-    expect(input().ariaLabel).toBe("Message the copilot");
+    expect(input().ariaLabel).toBe("Message the assistant");
     expect(modelButton().ariaLabel).toBe("Chat model: Choose model");
     await sendTurn();
     expect(postAgentChat).not.toHaveBeenCalled();
@@ -839,9 +839,9 @@ describe("a thread's agent", () => {
       expect(waitChatNamed).not.toHaveBeenCalled();
       newChatButton().click();
       expect(modelButton().hidden).toBe(false);
-      expect(modeButton?.ariaLabel).toBe(`Copilot mode: ${label}`);
+      expect(modeButton?.ariaLabel).toBe(`Assistant mode: ${label}`);
       expect(modeButton?.dataset.tooltip).toBeUndefined();
-      expect(input().ariaLabel).toBe("Message the copilot");
+      expect(input().ariaLabel).toBe("Message the assistant");
       expect(modelButton().getAttribute("aria-label")).toBe("Chat model: Text");
     },
   );
@@ -1943,20 +1943,20 @@ describe("what a turn carries", () => {
     expect(chips()).toEqual([]);
   });
 
-  it("names the library the copilot can't see, beside the way to its Properties", () => {
+  it("names the library the assistant can't see, beside the way to its Properties", () => {
     const run = vi.fn(async () => true);
     setup("suggesting", { commands: { run } });
     const footage = { id: "footage", label: "Footage", access: "read-only", path: "/f", missing: false } as const;
-    setLibraryPermissions([{ ...footage, copilot: "none" }]);
+    setLibraryPermissions([{ ...footage, assistant: "none" }]);
     dropOnComposer({ path: "lib:footage/day1/take_ 2 long generated name.png" });
     expect(chips()).toEqual([]);
-    expect(note().textContent).toBe(`The copilot can't see the library "Footage".Properties…`);
+    expect(note().textContent).toBe(`The assistant can't see the library "Footage".Properties…`);
 
     note().querySelector<HTMLButtonElement>("button")?.click();
-    expect(run).toHaveBeenCalledWith("library.copilot", expect.anything(), {
+    expect(run).toHaveBeenCalledWith("library.assistant", expect.anything(), {
       kind: "library",
       ...footage,
-      copilot: "none",
+      assistant: "none",
     });
     setLibraryPermissions([]);
   });
@@ -2462,7 +2462,7 @@ describe("a library's chat", () => {
     ["lib:footage/day1", "codex"],
   ] as const)("keeps %s unavailable to %s even with a library grant", async (scope, agent) => {
     const deps = setup("suggesting", { chatAgents: availableAgents("claude-code", "codex") });
-    setLibraryPermissions([{ ...footage, copilot: "read-only" }]);
+    setLibraryPermissions([{ ...footage, assistant: "read-only" }]);
     look(scope, scope);
     expect(input().form?.hidden).toBe(false);
     expect(modelChoices(deps).map((item) => item.label)).toEqual(["Default", "Local", "Text", "Manage AI Models…"]);
@@ -2479,10 +2479,10 @@ describe("a library's chat", () => {
     setLibraryPermissions([]);
   });
 
-  it("gives way to a line and the library's Properties while its copilot can't see the library", async () => {
+  it("gives way to a line and the library's Properties while its assistant can't see the library", async () => {
     const run = vi.fn(async () => true);
     setup("suggesting", { commands: { run } });
-    setLibraryPermissions([{ ...footage, copilot: "none" }]);
+    setLibraryPermissions([{ ...footage, assistant: "none" }]);
     screen = { focused: { view: "none" }, scopes: { focused: "lib:footage/day1", shown: ["lib:footage/day1"] } };
     chat.follow();
     const unseen = document.querySelector<HTMLElement>(".chat-unseen");
@@ -2490,12 +2490,12 @@ describe("a library's chat", () => {
     expect(document.querySelector<HTMLElement>("#chat-form")?.hidden).toBe(true);
     unseen?.querySelector("button")?.click();
     expect(run).toHaveBeenCalledWith(
-      "library.copilot",
+      "library.assistant",
       expect.anything(),
       expect.objectContaining({ kind: "library", id: "footage" }),
     );
 
-    setLibraryPermissions([{ ...footage, copilot: "read-only" }]);
+    setLibraryPermissions([{ ...footage, assistant: "read-only" }]);
     expect(unseen?.hidden).toBe(true);
     expect(document.querySelector<HTMLElement>("#chat-form")?.hidden).toBe(false);
   });
@@ -2509,7 +2509,7 @@ describe("a reply's copy button", () => {
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
   });
 
-  it("copies the reply's Markdown as the copilot wrote it, its code blocks keeping their own", async () => {
+  it("copies the reply's Markdown as the assistant wrote it, its code blocks keeping their own", async () => {
     const reply = "Try **this**:\n\n```\nnpm test\n```\n";
     vi.mocked(postChat).mockResolvedValueOnce({ reply });
     await sendTurn();
@@ -2523,7 +2523,7 @@ describe("a reply's copy button", () => {
     expect(writeText).toHaveBeenCalledWith(reply);
   });
 
-  it("is on the copilot's replies only, not the user's turns or a turn without a reply", async () => {
+  it("is on the assistant's replies only, not the user's turns or a turn without a reply", async () => {
     vi.mocked(postChat).mockResolvedValueOnce({ reply: "", unanswered: { reason: "empty" } });
     await sendTurn();
 
@@ -2574,7 +2574,7 @@ describe("a turn's changes", () => {
     vi.mocked(putFile).mockResolvedValueOnce({ revision: "r2" });
     lastCard()?.querySelectorAll<HTMLButtonElement>(".chat-change-apply")[1]?.click();
     await vi.waitFor(() => expect(cardLabel()).toBe("1 of 2 changes decided."));
-    expect(putFile).toHaveBeenCalledWith("outline.md", "# Outline\n\n[[mara]]\n", "r1", { source: "copilot" });
+    expect(putFile).toHaveBeenCalledWith("outline.md", "# Outline\n\n[[mara]]\n", "r1", { source: "assistant" });
   });
 
   it("in Editing writes each in order before the card lands, opening none, each with an Undo", async () => {
@@ -2658,7 +2658,7 @@ describe("a turn that ends without a reply", () => {
         "The thread filled the model's context window before it answered. " +
           "Start a new thread, or give a model you run yourself a longer context length.",
       ],
-      [{ reason: "stepLimit", steps: 20 }, "The copilot stopped after 20 steps without answering."],
+      [{ reason: "stepLimit", steps: 20 }, "The assistant stopped after 20 steps without answering."],
       [{ reason: "empty" }, "The model ended its turn without a reply."],
     ];
     for (const [unanswered, message] of reasons) {
@@ -2797,7 +2797,7 @@ describe("a turn about the screen", () => {
     expect(requests[3].editor).toStrictEqual({ focused: "rows.table.html" });
   });
 
-  it("says under the reply which images the copilot looked at", async () => {
+  it("says under the reply which images the assistant looked at", async () => {
     vi.mocked(postChat).mockResolvedValueOnce({ reply: "Two red dots.", lookedAt: ["shots/frame.png", "logo.png"] });
 
     await sendTurn();
@@ -2820,7 +2820,7 @@ describe("a turn about the screen", () => {
     expect(note?.querySelectorAll(".chat-paths-list > .path-label")).toHaveLength(1);
   });
 
-  it("says how many of a gallery's images the copilot looked at, and in which folder", async () => {
+  it("says how many of a gallery's images the assistant looked at, and in which folder", async () => {
     vi.mocked(postChat).mockResolvedValueOnce({
       reply: "Mostly night.",
       lookedAtGallery: { folder: "shots", images: 20 },
@@ -2842,7 +2842,7 @@ describe("a turn about the screen", () => {
     expect(note?.querySelector(".chat-paths-list")).toBeNull();
   });
 
-  it("says under the reply which of the space's skills the copilot read", async () => {
+  it("says under the reply which of the space's skills the assistant read", async () => {
     vi.mocked(postChat).mockResolvedValueOnce({ reply: "Reviewed.", usedSkills: ["review"] });
 
     await sendTurn();
@@ -3745,7 +3745,7 @@ describe("the folders a chat may change besides its own", () => {
     vi.mocked(fetchChats).mockResolvedValue([latest]);
     vi.mocked(fetchChat).mockResolvedValue({ chat: latest, entries: [{ kind: "asked", text: "hi" }] });
     setLibraryPermissions([
-      { id: "footage", label: "Footage", access: "read-write", path: "/f", missing: false, copilot: "read-write" },
+      { id: "footage", label: "Footage", access: "read-write", path: "/f", missing: false, assistant: "read-write" },
     ]);
     setup();
     look("projects/a", "projects/a");
@@ -3793,7 +3793,7 @@ describe("an image card", () => {
   const records = () => vi.mocked(postChatRecord).mock.calls.map(([record]) => record);
   const made = (name: string) => ({ image: { name, model: "gemini/nano", prompt: "a fox at dusk" }, warnings: [] });
 
-  it("offers the copilot's prompt to change, and generates on the pick at the ratio proposed", async () => {
+  it("offers the assistant's prompt to change, and generates on the pick at the ratio proposed", async () => {
     setup("suggesting", {
       chatPick: { ...testChatPick(), imageModel: () => imagePicker("gemini/nano") },
     });
@@ -3894,7 +3894,7 @@ describe("an image card", () => {
     expect(cardButton("Skip")).toBeDefined();
   });
 
-  it("records Skip with a note for the copilot, leaving the card's prompt to read", async () => {
+  it("records Skip with a note for the assistant, leaving the card's prompt to read", async () => {
     vi.mocked(postChat).mockResolvedValueOnce(proposal);
     await sendTurn();
     cardButton("Skip")?.click();
@@ -4019,7 +4019,7 @@ describe("an image card", () => {
     return { taken: over.defaultPrevented };
   }
 
-  it("shows the copilot's references by the mentions its prompt uses, and sends those left on the card", async () => {
+  it("shows the assistant's references by the mentions its prompt uses, and sends those left on the card", async () => {
     vi.mocked(postChat).mockResolvedValueOnce(withReferences);
     await sendTurn();
     expect(pins()).toEqual(["@image_1", "@image_2"]);
@@ -4355,7 +4355,7 @@ describe("links in a reply", () => {
     scopes: ["story"],
   };
   const scopes = { has: (folder: string) => folder === "story" };
-  // Each written as the copilot is handed it to copy.
+  // Each written as the assistant is handed it to copy.
   const link = (path: string, folder = false) => wikilinkFromRoot(parseRootedPath(path), scopes, folder);
   const replyLinks = () => [...document.querySelectorAll<HTMLElement>("#chat-messages .chat-message.assistant a")];
 
@@ -4371,7 +4371,7 @@ describe("links in a reply", () => {
     vi.unstubAllGlobals();
   });
 
-  it("links each file the copilot copies a link for, read as from the space root, a scope's and a folder's too", async () => {
+  it("links each file the assistant copies a link for, read as from the space root, a scope's and a folder's too", async () => {
     const links = [link("note.md"), link("story/act.fountain"), link("projects/a.md"), link("projects", true)];
     vi.mocked(postChat).mockResolvedValueOnce({ reply: `See ${links.join(", ")} and [[elsewhere]].` });
     await sendTurn();

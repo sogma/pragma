@@ -42,7 +42,7 @@ import type { ProviderVideoModel } from "./videoGeneration.ts";
 /**
  * The provider seam for pragma's "provider call" — the prompt → provider →
  * reply step every applet and Flow generation routes through;
- * the copilot takes the resolved language model and runs its own tool loop.
+ * the assistant takes the resolved language model and runs its own tool loop.
  *
  * The packages: `@ai-sdk/anthropic`; `@ai-sdk/openai` for text on OpenAI's
  * own endpoint, `@ai-sdk/openai-compatible` for its images and for any
@@ -219,7 +219,8 @@ function openAICompatible(provider: ResolvedProvider, apiKey: string | undefined
 }
 
 // OpenAI's own endpoint takes text on its Responses API: on Chat Completions
-// a reasoning model may refuse function tools, which the copilot always sends.
+// a reasoning model may refuse function tools, which the assistant always
+// sends.
 //
 // `store: false` keeps responses off OpenAI's servers; the model's reasoning
 // still rides between tool steps, encrypted.
@@ -475,7 +476,7 @@ export interface ResolvedModel {
 export interface OpenedModel extends ResolvedModel {
   provider: ModelProvider;
   // The same model `provider.complete` runs on, for a caller that needs more
-  // than one completion — the copilot's tool loop.
+  // than one completion — the assistant's tool loop.
   languageModel: ProviderLanguageModel;
 }
 

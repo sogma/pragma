@@ -1,8 +1,8 @@
 // A library's Properties: its folder on this computer, its name and
 // description, which the space holds, then what Pragma may do there and what
-// the copilot may. Built from Settings' own groups and rows, and saved as each
-// change is made, as a Settings page saves: no Save button to forget.
-import type { Access, CopilotAccess } from "../core/apiClient.ts";
+// the assistant may. Built from Settings' own groups and rows, and saved as
+// each change is made, as a Settings page saves: no Save button to forget.
+import type { Access, AssistantAccess } from "../core/apiClient.ts";
 import type { DialogService } from "../services/dialog.ts";
 import type { ContextMenuService } from "../services/menus.ts";
 import { el } from "./dom.ts";
@@ -27,7 +27,7 @@ const ACCESS_CHOICES: readonly { value: Access; label: string }[] = [
   { value: "read-only", label: "Read only" },
   { value: "read-write", label: "Read & write" },
 ];
-const COPILOT_CHOICES: readonly { value: CopilotAccess; label: string }[] = [
+const ASSISTANT_CHOICES: readonly { value: AssistantAccess; label: string }[] = [
   { value: "none", label: "None" },
   ...ACCESS_CHOICES,
 ];
@@ -40,7 +40,7 @@ export interface LibraryPropertiesDeps {
   setLibraryLabel(id: string, label: string): Promise<void>;
   setLibraryDescription(id: string, description: string): Promise<void>;
   setLibraryAccess(id: string, access: Access): Promise<void>;
-  setLibraryCopilot(id: string, copilot: CopilotAccess): Promise<void>;
+  setLibraryAssistant(id: string, assistant: AssistantAccess): Promise<void>;
   // Re-reads the Libraries panel, whose rows carry what the next open shows.
   refresh(): Promise<void>;
   // Says why a save failed once the dialog is gone and can't show it.
@@ -80,12 +80,12 @@ function folderName(folder: string): string {
 }
 
 /** Opens a library's Properties, and resolves once it has closed and every
- * change made in it is saved. `at` "copilot" lands on the copilot's access,
+ * change made in it is saved. `at` "assistant" lands on the assistant's access,
  * its picker focused and its row flashed, when the library has one here. */
 export async function openLibraryProperties(
   deps: LibraryPropertiesDeps,
   target: LibraryTarget,
-  at?: "copilot",
+  at?: "assistant",
 ): Promise<void> {
   const ids = `library-properties-${++dialogCount}`;
   const located = target.path !== undefined;
@@ -94,7 +94,7 @@ export async function openLibraryProperties(
     label: target.label,
     description: target.description ?? "",
     access: target.access,
-    copilot: target.copilot,
+    assistant: target.assistant,
   };
   let open = true;
   let changed = false;
@@ -202,12 +202,12 @@ export async function openLibraryProperties(
   const computerFailures = failures(computerGroup);
   let landing: { row: HTMLElement; control: HTMLElement } | undefined;
 
-  // What Pragma and the copilot may do need a folder on this computer, so a
+  // What Pragma and the assistant may do need a folder on this computer, so a
   // library never located here shows neither; a missing one keeps both, since
   // what was set while the drive is unplugged holds once it is back.
   if (located) {
     const accessButton = el("button", "form-input settings-select");
-    const copilotButton = el("button", "form-input settings-select");
+    const assistantButton = el("button", "form-input settings-select");
     const accessPicker = wireChoicePicker(accessButton, [...ACCESS_CHOICES], {
       role: "You",
       contextMenu: deps.contextMenu,
@@ -217,10 +217,10 @@ export async function openLibraryProperties(
         if (access === undefined || access === held.access) return;
         const before = { ...held };
         held.access = access;
-        // The server lowers a Read & write copilot with the library's access.
-        if (access === "read-only" && held.copilot === "read-write") {
-          held.copilot = "read-only";
-          copilotPicker.show(held.copilot);
+        // The server lowers a Read & write assistant with the library's access.
+        if (access === "read-only" && held.assistant === "read-write") {
+          held.assistant = "read-only";
+          assistantPicker.show(held.assistant);
         }
         void save(
           async () => {
@@ -229,41 +229,41 @@ export async function openLibraryProperties(
           },
           () => {
             held.access = before.access;
-            held.copilot = before.copilot;
+            held.assistant = before.assistant;
             accessPicker.show(held.access);
-            copilotPicker.show(held.copilot);
+            assistantPicker.show(held.assistant);
           },
           computerFailures,
         );
       },
     });
-    const copilotChoices = COPILOT_CHOICES.map((choice) =>
+    const assistantChoices = ASSISTANT_CHOICES.map((choice) =>
       choice.value === "read-write" ? { ...choice, disabled: () => held.access !== "read-write" } : choice,
     );
-    const copilotPicker = wireChoicePicker(copilotButton, copilotChoices, {
-      role: "Copilot",
+    const assistantPicker = wireChoicePicker(assistantButton, assistantChoices, {
+      role: "Assistant",
       contextMenu: deps.contextMenu,
       align: "end",
       pick: (value) => {
-        const copilot = COPILOT_CHOICES.find((choice) => choice.value === value)?.value;
-        if (copilot === undefined || copilot === held.copilot) return;
-        const before = held.copilot;
-        held.copilot = copilot;
+        const assistant = ASSISTANT_CHOICES.find((choice) => choice.value === value)?.value;
+        if (assistant === undefined || assistant === held.assistant) return;
+        const before = held.assistant;
+        held.assistant = assistant;
         void save(
           async () => {
-            await deps.setLibraryCopilot(target.id, copilot);
+            await deps.setLibraryAssistant(target.id, assistant);
             return true;
           },
           () => {
-            held.copilot = before;
-            copilotPicker.show(held.copilot);
+            held.assistant = before;
+            assistantPicker.show(held.assistant);
           },
           computerFailures,
         );
       },
     });
     accessPicker.show(held.access);
-    copilotPicker.show(held.copilot);
+    assistantPicker.show(held.assistant);
     // In a row's control box, which never shrinks, so a long description
     // wraps instead of narrowing the picker beside it.
     const control = (picker: HTMLButtonElement) => {
@@ -273,13 +273,13 @@ export async function openLibraryProperties(
     };
     const access = fieldRow("You", "You and the Flows you run. This computer only.");
     access.append(control(accessButton));
-    const copilot = fieldRow(
-      "Copilot",
+    const assistant = fieldRow(
+      "Assistant",
       "What the chat model can see or change in this library. Never more than your access.",
     );
-    copilot.append(control(copilotButton));
-    computerCard.append(access, copilot);
-    if (at === "copilot") landing = { row: copilot, control: copilotButton };
+    assistant.append(control(assistantButton));
+    computerCard.append(access, assistant);
+    if (at === "assistant") landing = { row: assistant, control: assistantButton };
   }
 
   const content = el("div", "dialog-body dialog-cards");

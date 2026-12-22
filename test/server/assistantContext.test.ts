@@ -1,7 +1,7 @@
 import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
-import { CONTEXT_SECTION_LIMIT, type ContextSource, createContextSources } from "../../src/server/copilotContext.ts";
+import { CONTEXT_SECTION_LIMIT, type ContextSource, createContextSources } from "../../src/server/assistantContext.ts";
 import { tempDir } from "../support/isolation.ts";
 
 const PRIVATE = "---\nvisibility: private\n---\n";
@@ -17,7 +17,7 @@ function echo(title: string): ContextSource {
   return { section: async (request) => ({ title, body: `from "${request.folder}"` }) };
 }
 
-describe("the copilot's context sources", () => {
+describe("the assistant's context sources", () => {
   it("hand back each section in the order the sources were registered", async () => {
     mkdirSync(path.join(dir, "notes", "act-one"), { recursive: true });
     const sources = createContextSources();
@@ -73,7 +73,7 @@ describe("the copilot's context sources", () => {
 
     const [section] = await sources.sections(dir, dir);
 
-    expect(section.body).toBe(`${"x".repeat(CONTEXT_SECTION_LIMIT)}\n\n[Cut short at the copilot's size limit.]`);
+    expect(section.body).toBe(`${"x".repeat(CONTEXT_SECTION_LIMIT)}\n\n[Cut short at the assistant's size limit.]`);
   });
 
   it("never cut between the two halves of a character", async () => {
@@ -85,7 +85,7 @@ describe("the copilot's context sources", () => {
 
     const [section] = await sources.sections(dir, dir);
 
-    expect(section.body).toBe(`${"x".repeat(CONTEXT_SECTION_LIMIT - 1)}\n\n[Cut short at the copilot's size limit.]`);
+    expect(section.body).toBe(`${"x".repeat(CONTEXT_SECTION_LIMIT - 1)}\n\n[Cut short at the assistant's size limit.]`);
   });
 });
 

@@ -1,4 +1,4 @@
-// The regions selected on a picture going with an unsent copilot turn, drawn
+// The regions selected on a picture going with an unsent assistant turn, drawn
 // over the picture in its own box as its guides are (pictureLayers.ts), and
 // the Select switch for its bar. With Select on, a drag on the picture draws
 // a region; any time, a press inside one moves it, its corners resize it and

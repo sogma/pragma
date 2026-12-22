@@ -303,7 +303,7 @@ export function createTableView(deps: TableViewDeps): TableView {
   let pending: { row: TableRow; values: Record<string, string> } | undefined;
   // Dropped as its card closed: focus goes back to Add, not to a row.
   let dropped = false;
-  // A copilot change drawn over the rows, made again from them on each draw,
+  // An assistant change drawn over the rows, made again from them on each draw,
   // and this draw's: the Table takes no edit while it shows.
   let reviewing: ((live: TableFile) => TableDrawing | undefined) | undefined;
   let drawing: TableDrawing | undefined;
@@ -1208,7 +1208,7 @@ export interface TablePaneDeps
   // The pane read the toolkits of the Table it shows: on each open, and once
   // a change to its links is written.
   toolkitsRead?: (pane: TablePane) => void;
-  // A line in the group's status bar: a copilot change landed or decided.
+  // A line in the group's status bar: an assistant change landed or decided.
   announce: (text: string) => void;
 }
 

@@ -5,7 +5,7 @@ import * as spaceTree from "../../../web/core/spaceTree.ts";
 import type { EditorGroup } from "../../../web/core/workspace.ts";
 
 // A media tab is named from the tab, never from the active path: falling
-// through to the document branch would offer the copilot's edit tool a
+// through to the document branch would offer the assistant's edit tool a
 // file's binary bytes.
 describe("chatViewContext", () => {
   it("names a PDF tab as a PDF view, whatever path was active before", () => {
@@ -15,7 +15,7 @@ describe("chatViewContext", () => {
     });
   });
 
-  it("names a canvas tab as its canvas, never a document the copilot could edit", () => {
+  it("names a canvas tab as its canvas, never a document the assistant could edit", () => {
     expect(chatViewContext({ kind: "canvas", path: "art/poster.canvas.html" }, undefined, undefined)).toEqual({
       view: "canvas",
       path: "art/poster.canvas.html",
@@ -34,7 +34,7 @@ describe("chatViewContext", () => {
   });
 
   // Undefined would leave the chat swallowing the message without a word.
-  // Whether the copilot may see a library's folder is the server's to say.
+  // Whether the assistant may see a library's folder is the server's to say.
   it("names a gallery as its folder, in the space or a library", () => {
     expect(chatViewContext({ kind: "gallery", path: "photos" }, undefined, undefined)).toEqual({
       view: "folder",
@@ -96,7 +96,8 @@ describe("chatViewContext", () => {
     expect(chatViewContext({ kind: "empty" }, undefined, undefined)).toEqual({ view: "none" });
   });
 
-  // The server drops one the copilot may not read, as in a space nobody trusted.
+  // The server drops one the assistant may not read, as in a space nobody
+  // trusted.
   it("names a space skill's tab as a document by its address, with its range, and a user skill's as none", () => {
     const range = { startLine: 3, startColumn: 1, endLine: 3, endColumn: 5 };
     const address = ".agents/skills/review/SKILL.md";
@@ -109,7 +110,7 @@ describe("chatViewContext", () => {
     expect(chatViewContext(user, "notes/old.md", undefined)).toEqual({ view: "none" });
   });
 
-  // The server drops one from a library the copilot may not see.
+  // The server drops one from a library the assistant may not see.
   it("names a library's file in its own view, by its address", () => {
     const tabs: [Tab, ChatViewContext][] = [
       [

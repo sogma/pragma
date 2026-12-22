@@ -1455,7 +1455,7 @@ describe("classPane: screenplays, Tables and media as rows", () => {
 
   // A note's media field and a picture's own file share the cards' picture
   // slot, so a preview steps from one to the other.
-  it("previews a card's picture over the Class, stepping from a note's to a file's own, pointing the copilot and the Info tab at each", async () => {
+  it("previews a card's picture over the Class, stepping from a note's to a file's own, pointing the assistant and the Info tab at each", async () => {
     const covered: ClassRow[] = [
       note("look.md", "Look", { cover: "look.png" }),
       { ...note("frame.png", "frame", {}), kind: "image", size: 2048 },

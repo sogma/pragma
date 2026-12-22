@@ -15,7 +15,7 @@ import type { JobRecord } from "../../src/server/jobs.ts";
 import { createSpaceReader } from "../../src/server/spaceReader.ts";
 import { isolateConfig, tempSpace } from "../support/isolation.ts";
 
-// The log as the copilot and agents read it: runs put back together, paths
+// The log as the assistant and agents read it: runs put back together, paths
 // followed through moves, and nothing shown that the reader couldn't read.
 
 let space: string;
@@ -153,7 +153,7 @@ describe("readGenerations", () => {
     expect(await readGenerations(spaceId, reader(), { limit: 1 }, false)).toMatchObject([{ run: "r2" }]);
   });
 
-  it("gives the copilot's own calls only where chats may be read", async () => {
+  it("gives the assistant's own calls only where chats may be read", async () => {
     await recordCall(spaceId, {
       media: "turn",
       chat: "c1",
@@ -164,10 +164,10 @@ describe("readGenerations", () => {
     });
     await flowRun("names.flow.html", "r1", [{ node: "gen-1" }]);
 
-    expect(await readGenerations(spaceId, reader(), { copilot: true }, true)).toMatchObject([
+    expect(await readGenerations(spaceId, reader(), { assistant: true }, true)).toMatchObject([
       { type: "call", chat: "c1", steps: 2 },
     ]);
-    expect(await readGenerations(spaceId, reader(), { copilot: true }, false)).toEqual([]);
+    expect(await readGenerations(spaceId, reader(), { assistant: true }, false)).toEqual([]);
     expect(await readGenerations(spaceId, reader(), {}, true)).toMatchObject([{ type: "run", run: "r1" }]);
   });
 });

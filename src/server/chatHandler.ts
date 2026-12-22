@@ -15,6 +15,7 @@ import {
   parseSkillAddress,
 } from "../protocol/agentsAddress.ts";
 import type {
+  AssistantAccess,
   CanvasLayerRead,
   ChatAttachment,
   ChatImageReference,
@@ -22,15 +23,14 @@ import type {
   ChatMode,
   ChatResponse,
   ChatUnanswered,
-  CopilotAccess,
   EffortLevel,
   LibraryRow,
   SelectedRange,
   TurnChange,
 } from "../protocol/api.ts";
 import { IMAGE_ASPECT_RATIOS } from "../protocol/aspectRatio.ts";
+import { isAssistantRulesFile, waitReasons } from "../protocol/assistantRules.ts";
 import { isChatTextFile } from "../protocol/chatFiles.ts";
-import { isCopilotRulesFile, waitReasons } from "../protocol/copilotRules.ts";
 import { createdFileName, newEntryNameProblem } from "../protocol/entryName.ts";
 import { parseFlowFile } from "../protocol/flowFile.ts";
 import { IMAGE_REFERENCES_MAX } from "../protocol/flowNodes.ts";
@@ -68,6 +68,14 @@ import {
   videoMediaTypeForPath,
 } from "../protocol/types.ts";
 import { wikilinkFromRoot } from "../protocol/wikilink.ts";
+import { CONTEXT_SECTION_LIMIT, type ContextSourceRegistry } from "./assistantContext.ts";
+import {
+  type AssistantSkill,
+  assistantSkills,
+  namedSkillsSection,
+  readSkillForAssistant,
+  skillsSection,
+} from "./assistantSkills.ts";
 import { drawCanvasFor } from "./canvasPicture.ts";
 import { type CanvasPictureStore, createDiskCanvasPictureStore } from "./canvasPictureStore.ts";
 import { attachedPdf, attachedText, inTheMessage, REGION_BOXES, regionsInWords } from "./chatLog.ts";
@@ -75,14 +83,6 @@ import { describeSelectedNode, describeSelection, sliceLines } from "./chatSelec
 import type { ChatImages } from "./chats.ts";
 import { checkProposal, type ProposedEntries } from "./checkProposal.ts";
 import { contentFiles } from "./contentFiles.ts";
-import { CONTEXT_SECTION_LIMIT, type ContextSourceRegistry } from "./copilotContext.ts";
-import {
-  type CopilotSkill,
-  copilotSkills,
-  namedSkillsSection,
-  readSkillForCopilot,
-  skillsSection,
-} from "./copilotSkills.ts";
 import { generationsTool } from "./generationsTool.ts";
 import {
   type InlinePicture,
@@ -125,7 +125,7 @@ import type { AssistantTurn } from "./workArea/assistantTurn.ts";
 import type { ChatActivity } from "./workArea/chatProgress.ts";
 import { withoutContentView } from "./workArea/contentView.ts";
 
-/** The link the copilot copies to name an entry, a folder ending in `/`;
+/** The link the assistant copies to name an entry, a folder ending in `/`;
  * undefined for a path no root of the space holds. */
 export type LinkTo = (rootedPath: string, folder?: boolean) => string | undefined;
 
@@ -254,7 +254,7 @@ const REASONING_OUTPUT_TOKENS = 64_000;
 
 // What one list, search or file's links may hold, in characters, and how
 // many lines a search shows, each held to a line. A read is never cut: the
-// copilot proposes a file's whole new text, so it reads the whole of one.
+// assistant proposes a file's whole new text, so it reads the whole of one.
 const CHAT_ANSWER_LIMIT = 20_000;
 const CHAT_SEARCH_MATCHES = 50;
 const CHAT_LINE_CHARS = 200;
@@ -284,7 +284,7 @@ type ShownPicture = { filePath: string; path: string };
 export type SelectedFile = { filePath: string; path: string; previewing: boolean };
 
 /** What the editor's center pane is showing, down to no file at all. The
- * copilot's context and tools key off this rather than a bare file path, so
+ * assistant's context and tools key off this rather than a bare file path, so
  * a stale `filePath` can't make `edit_current_document` overwrite an open
  * image's bytes with text, or rewrite a file under the pane that renders it.
  *
@@ -319,7 +319,7 @@ async function readAddressed(spaceRoot: string, address: string): Promise<string
 
 // An open skill's file reaches the model only as the skill would: in a
 // trusted space, and only a skill it may read. Any other reads as no file.
-function skillShown(spaceRoot: string, view: EditorContext, skills: readonly CopilotSkill[]): EditorContext {
+function skillShown(spaceRoot: string, view: EditorContext, skills: readonly AssistantSkill[]): EditorContext {
   if (view.view !== "document" || view.path !== undefined) return view;
   const address = addressOf(spaceRoot, view);
   if (!isSpaceSkillAddress(address)) return view;
@@ -332,14 +332,14 @@ function skillShown(spaceRoot: string, view: EditorContext, skills: readonly Cop
   }
 }
 
-/** What the copilot may do with an entry, by its address: whatever the mode
+/** What the assistant may do with an entry, by its address: whatever the mode
  * allows in the space, and in a library what that library allows here. A
  * library this computer hasn't located, or whose folder is gone, gives
  * none. */
-function copilotAccessOf(rows: readonly LibraryRow[], address: string): CopilotAccess | "space" {
+function assistantAccessOf(rows: readonly LibraryRow[], address: string): AssistantAccess | "space" {
   const row = libraryRowOf(rows, address);
   if (row === null) return "space";
-  return row === undefined || row.missing ? "none" : row.copilot;
+  return row === undefined || row.missing ? "none" : row.assistant;
 }
 
 // The library an address names: null for one in the space, or one that
@@ -428,14 +428,14 @@ function heldByPane(relative: string, before: string, after: string): string[] {
   return held.filter(Boolean);
 }
 
-/** Describes the folder a gallery shows, for the copilot: its entries in
+/** Describes the folder a gallery shows, for the assistant: its entries in
  * the folder's own order, each with its description where the folder keeps
- * a manual order, so the copilot's picture of "what's showing" matches what
+ * a manual order, so the assistant's picture of "what's showing" matches what
  * the user is looking at. A private document is left out, as it is from
  * every tree a model is handed.
  *
  * A library's folder, under the library's `rootDir`, keeps no order. */
-// A folder's entries as the copilot is told them: the folder's own order,
+// A folder's entries as the assistant is told them: the folder's own order,
 // private files left out. A gallery look numbers them the same way, so a
 // position it gives is the one in this listing.
 async function folderEntries(rootDir: string, dirPath: string, library = false) {
@@ -620,10 +620,10 @@ async function describeSelectedFile(selected: SelectedFile & { folder: boolean }
   return sentences.join(" ");
 }
 
-// What a library's file is to the copilot, said where the file is named;
+// What a library's file is to the assistant, said where the file is named;
 // nothing for a file in the space.
 function libraryNote(rows: readonly LibraryRow[], address: string): string {
-  const access = copilotAccessOf(rows, address);
+  const access = assistantAccessOf(rows, address);
   if (access === "space" || access === "none") return "";
   const label = libraryRowOf(rows, address)?.label;
   return access === "read-write"
@@ -631,7 +631,7 @@ function libraryNote(rows: readonly LibraryRow[], address: string): string {
     : ` It's in the library "${label}", which you may read but not change.`;
 }
 
-/** The libraries the space declares and what the copilot may do in each, so
+/** The libraries the space declares and what the assistant may do in each, so
  * it names them by address and can say how to open one up to it. */
 function describeLibraries(rows: readonly LibraryRow[], linkTo: LinkTo, changes: boolean): string | undefined {
   if (rows.length === 0) return undefined;
@@ -640,11 +640,11 @@ function describeLibraries(rows: readonly LibraryRow[], linkTo: LinkTo, changes:
     const link = itsLink(linkTo, `lib:${row.id}`, true);
     if (row.path === undefined) return `${named} It isn't on this computer, so nothing in it can be read.`;
     if (row.missing) return `${named} Its folder can't be reached right now.`;
-    if (row.copilot === "read-write") return `${named} You may read it and change its files.${link}`;
-    if (row.copilot === "read-only") return `${named} You may read it, but not change it.${link}`;
-    return `${named} You may not see it: the user can let you in the library's Properties, under Copilot.`;
+    if (row.assistant === "read-write") return `${named} You may read it and change its files.${link}`;
+    if (row.assistant === "read-only") return `${named} You may read it, but not change it.${link}`;
+    return `${named} You may not see it: the user can let you in the library's Properties, under Assistant.`;
   });
-  const writable = changes && rows.some((row) => row.copilot === "read-write" && !row.missing);
+  const writable = changes && rows.some((row) => row.assistant === "read-write" && !row.missing);
   return [
     "## Libraries",
     "",
@@ -697,10 +697,11 @@ async function rulesAround(spaceRoot: string, folders: readonly string[]): Promi
   return all;
 }
 
-/** Assembles the copilot's orientation: what's open in the editor, the
+/** Assembles the assistant's orientation: what's open in the editor, the
  * operating rules of the space and of each scope around the chat's folders
- * (their AGENTS.md), the nearest project README and the space's libraries. This lets the copilot answer "what project is this"
- * without first guessing it should go looking.
+ * (their AGENTS.md), the nearest project README and the space's libraries.
+ * This lets the assistant answer "what project is this" without first guessing
+ * it should go looking.
  *
  * A library's file has no project around it. Each module's context source
  * adds its own section after the README. A pane outside the chat's folders
@@ -715,7 +716,7 @@ async function buildSpaceContext(
   linkTo: LinkTo,
   libraries: readonly LibraryRow[],
   mode: ChatMode,
-  skills: readonly CopilotSkill[],
+  skills: readonly AssistantSkill[],
   scopedRules: readonly ScopeRules[],
   outside: (address: string) => boolean,
 ): Promise<string> {
@@ -922,15 +923,15 @@ function describeExternalTools(
   return lines.join("\n");
 }
 
-/** The copilot's external tool sources for one turn: every MCP server
- * switched on for the copilot, plus an injectable connector so the loop's
+/** The assistant's external tool sources for one turn: every MCP server
+ * switched on for the assistant, plus an injectable connector so the loop's
  * handling of them is testable without a server. */
 export interface ExternalTools {
   servers: ResolvedMcpServer[];
   connect?: McpConnector;
 }
 
-/** How one turn runs: the model's effort, what the copilot may change
+/** How one turn runs: the model's effort, what the assistant may change
  * (absent is "suggesting"), the folder whose chat it is (absent is the
  * space's) and the folders the user let it change besides, what the other
  * editor group shows, the file the focused pane points at, the chat's images
@@ -957,7 +958,7 @@ export interface ChatTurn {
   addedPictures?: readonly string[];
   attached?: readonly ChatAttachment[];
   fileText?: (name: string) => string | undefined;
-  /** The chat's web pages; without them the copilot reads none. */
+  /** The chat's web pages; without them the assistant reads none. */
   pages?: ChatPages;
   /** Told what the turn's calls came to, once its model has answered. */
   counted?: (counts: TurnCounts) => void;
@@ -988,7 +989,7 @@ export async function runChat(
   if (turn.effort !== undefined && !model.effortLevels.includes(turn.effort)) {
     throw new EffortLevelError(model.wireModel, turn.effort);
   }
-  const servers = turn.sandbox ? [] : resolveMcpServers(loadGlobalConfig()).filter((server) => server.copilot);
+  const servers = turn.sandbox ? [] : resolveMcpServers(loadGlobalConfig()).filter((server) => server.assistant);
   // A refused key or lapsed sign-in is named here, where the provider is known.
   const response = await runChatOn(model.languageModel, spaceRoot, context, history, message, {
     ...turn,
@@ -1127,22 +1128,22 @@ export async function runChatOn(
   const changes = mode !== "viewing";
   const editing = mode === "editing";
   const trusted = spaceTrust(loadGlobalConfig(), spaceRoot) === true;
-  const skills = await copilotSkills(spaceRoot, trusted);
+  const skills = await assistantSkills(spaceRoot, trusted);
   const context = skillShown(spaceRoot, shown, skills);
   const beside = shownBeside && skillShown(spaceRoot, shownBeside, skills);
-  // A library reaches the model only as far as it lets the copilot here,
+  // A library reaches the model only as far as it lets the assistant here,
   // read once a turn: the route already left out one it may not see.
   const libraries = libraryRows(spaceRoot).libraries;
   const mayChange = (address: string) => {
-    const access = copilotAccessOf(libraries, address);
+    const access = assistantAccessOf(libraries, address);
     return access === "space" || access === "read-write";
   };
   // A chat changes what its scope's folder holds, a scope inside it
   // included, and what the folders the user let it change hold. A
-  // library's Copilot setting caps every chat, an allowance there included.
+  // library's Assistant setting caps every chat, an allowance there included.
   const libraryChat = isLibraryPath(scope);
-  if (libraryChat && copilotAccessOf(libraries, scope) === "none") {
-    throw new Error("The copilot can't see this library: its Copilot setting, in its Properties, is None.");
+  if (libraryChat && assistantAccessOf(libraries, scope) === "none") {
+    throw new Error("The assistant can't see this library: its Assistant setting, in its Properties, is None.");
   }
   const allowed = allowances.filter(mayChange);
   const inScope = (address: string) =>
@@ -1261,7 +1262,7 @@ export async function runChatOn(
   const documentTools: ToolSet = {};
   const openAddress = context.view === "none" ? undefined : addressOf(spaceRoot, context);
   // Whether the open document's own tools may change it: a library the
-  // copilot may only read keeps them to reading.
+  // assistant may only read keeps them to reading.
   // Any chat may propose a change to a skill, which waits all the same.
   const openOutsideScope =
     changes && openAddress !== undefined && outsideOf(openAddress) !== undefined && !isSpaceSkillAddress(openAddress);
@@ -1300,7 +1301,7 @@ export async function runChatOn(
       },
     });
     if (changesOpen) {
-      const editsOpen = editing && !isCopilotRulesFile(relativePath);
+      const editsOpen = editing && !isAssistantRulesFile(relativePath);
       documentTools.edit_current_document = tool({
         description:
           (editsOpen
@@ -1388,12 +1389,12 @@ export async function runChatOn(
       ? { filePath, path: formatWithinRoot(gallery, filePath) }
       : undefined;
   // A canvas reaches the model as its flattened picture, drawn only from
-  // images the copilot may see: a layer from a library set to None refuses
+  // images the assistant may see: a layer from a library set to None refuses
   // the whole picture, which would show that library's pixels.
   const canvasForModel = async (address: string): Promise<InlinePicture> => {
     const allow = (layer: CanvasLayerRead) => {
-      if (copilotAccessOf(libraries, layer.path) !== "none") return;
-      throw new Error(`its layer "${layer.name}" draws from a library the copilot can't see`);
+      if (assistantAccessOf(libraries, layer.path) !== "none") return;
+      throw new Error(`its layer "${layer.name}" draws from a library the assistant can't see`);
     };
     const drawn = await drawCanvasFor(spaceRoot, address, allow, canvasPictures).catch((error: Error) => {
       throw (error as NodeJS.ErrnoException).code === "ENOENT" ? new Error("it isn't there") : error;
@@ -1549,8 +1550,8 @@ export async function runChatOn(
   const usedSkills: string[] = [];
   // Both ways to read a skill can supply the base for an edit. A user
   // skill is read-only even when its file was read whole.
-  const readSkill = async (skill: CopilotSkill, file?: string) => {
-    const answer = await readSkillForCopilot(spaceRoot, skill, file, CHAT_ANSWER_LIMIT);
+  const readSkill = async (skill: AssistantSkill, file?: string) => {
+    const answer = await readSkillForAssistant(spaceRoot, skill, file, CHAT_ANSWER_LIMIT);
     if (!answer.read) return answer;
     readerActivity?.read();
     if (!usedSkills.includes(skill.folder)) usedSkills.push(skill.folder);
@@ -1604,12 +1605,12 @@ export async function runChatOn(
     onRead: () => readerActivity?.read(),
     linkTo,
     libraries: libraries.flatMap((row) =>
-      row.copilot === "none" || row.missing || row.path === undefined
+      row.assistant === "none" || row.missing || row.path === undefined
         ? []
         : [{ id: row.id, label: row.label, dir: row.path }],
     ),
   });
-  // Said to a path in a library the copilot may read but not change.
+  // Said to a path in a library the assistant may read but not change.
   const readOnlyLibrary = (address: string) =>
     `The library "${libraryRowOf(libraries, address)?.label}" lets you read it, not change it: ` +
     "describe the change for the user to make instead.";
@@ -1625,13 +1626,13 @@ export async function runChatOn(
       return undefined;
     }
   };
-  const writesLibraries = changes && libraries.some((row) => row.copilot === "read-write" && !row.missing);
+  const writesLibraries = changes && libraries.some((row) => row.assistant === "read-write" && !row.missing);
 
   // Where a path the model wrote leads, as an edit names it: the file, and
   // its address. Undefined for one no root holds.
   const editTarget = (written: string): { resolved: string; relative: string } | undefined => {
     try {
-      if (copilotAccessOf(libraries, written) === "space") {
+      if (assistantAccessOf(libraries, written) === "space") {
         const resolved = resolveWithinSpace(spaceRoot, written);
         return { resolved, relative: path.relative(spaceRoot, resolved).split(path.sep).join("/") };
       }
@@ -1733,7 +1734,7 @@ export async function runChatOn(
     execute: async (input) => {
       const written = path.posix.join(input.parentPath.trim(), input.name.trim());
       if (isSpaceSkillAddress(`${written}/`)) return proposeSkillFile(written, input.type, input.content ?? "");
-      const access = copilotAccessOf(libraries, input.parentPath);
+      const access = assistantAccessOf(libraries, input.parentPath);
       if (access === "none") return `There's no folder at ${input.parentPath} in the space.`;
       if (access === "read-only") return readOnlyLibrary(input.parentPath);
       // Named as the create route will name it, so the path proposed is the
@@ -1995,7 +1996,7 @@ export async function runChatOn(
     }),
     execute: async (input) => {
       if (isSkillAddress(input.path.trim())) return proposeSkillEdit(input.path, input.newContent);
-      const access = copilotAccessOf(libraries, input.path);
+      const access = assistantAccessOf(libraries, input.path);
       if (access === "none") return `There's no file at ${input.path} in the space.`;
       if (access === "read-only") return readOnlyLibrary(input.path);
       const target = editTarget(input.path);
@@ -2079,13 +2080,13 @@ export async function runChatOn(
     },
   });
 
-  // A reference the copilot names is one it could look at: an image on the
+  // A reference the assistant names is one it could look at: an image on the
   // user's screen, one this chat keeps, or one the user added to the
-  // chat on any turn, unless its library has since shut the copilot out.
+  // chat on any turn, unless its library has since shut the assistant out.
   // The user adds others on the card, where every reference shows before
   // anything is sent.
-  const addedPaths = addedPictures.filter((each) => copilotAccessOf(libraries, each) !== "none");
-  // Named to the copilot as written, so it copies a path rather than
+  const addedPaths = addedPictures.filter((each) => assistantAccessOf(libraries, each) !== "none");
+  // Named to the assistant as written, so it copies a path rather than
   // retyping a long name.
   const pathList = (paths: readonly string[]) => paths.map((each) => `\`${each}\``).join(", ");
   const addedPicture = (filePath: string): { path: string } | undefined => {
@@ -2122,7 +2123,7 @@ export async function runChatOn(
     return { path: shown.path };
   };
 
-  // Records the image the copilot would make, for the card where the user
+  // Records the image the assistant would make, for the card where the user
   // picks the model and decides. Making one costs money, so Editing shows the
   // card too rather than making it.
   const proposeImageTool = tool({
@@ -2181,7 +2182,7 @@ export async function runChatOn(
   // What the user added to the turn is read before it starts, so the model
   // never has to choose to: a document whole, as read_space_file reads it,
   // which an edit to it is then based on; a folder as its list; an image
-  // with the message, as one the copilot looked at; a PDF as the text the
+  // with the message, as one the assistant looked at; a PDF as the text the
   // chat keeps of it.
   const added: string[] = [];
   const addedImages: Array<{ caption: string; mediaType: string; data: Uint8Array }> = [];
@@ -2247,7 +2248,7 @@ export async function runChatOn(
       if (!lookedAt.includes(each.path)) lookedAt.push(each.path);
       const caption = `The user attached the canvas \`${each.path}\`${inMessage}, as its flattened picture.${link}`;
       await addImage(`${caption} Its file lists its layers, which read_space_file reads.`, picture);
-    } else if (rasterImageMediaTypeForPath(each.path) && copilotAccessOf(libraries, each.path) !== "none") {
+    } else if (rasterImageMediaTypeForPath(each.path) && assistantAccessOf(libraries, each.path) !== "none") {
       const image = await readRasterImage(spaceRoot, each.path).catch((error: NodeJS.ErrnoException) => error);
       if (image instanceof Error) {
         const why = image.code === "ENOENT" ? "which isn't there" : `which couldn't be read: ${image.message}`;

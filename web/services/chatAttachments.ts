@@ -1,4 +1,4 @@
-// What a user adds to a copilot turn besides its words: an entry dragged
+// What a user adds to an assistant turn besides its words: an entry dragged
 // from the space, a file dropped from the desktop or pasted, or one of the
 // chat's own images. Each shows as a chip above the prompt until the turn is
 // sent, and under the message once it is. A picture's chip opens it over the
@@ -77,7 +77,7 @@ type Held = (
 /** What a chip opens: its picture, over the editor, with the regions it
  * edits there when it is going with the turn; an entry's file chip menu on a
  * right-click. And what a refusal opens: the Properties of a library the
- * copilot can't see. */
+ * assistant can't see. */
 export interface AttachmentOpen {
   /** One the chat keeps. */
   chatImage(image: ChatImageRef, regions?: RegionEditing): void;
@@ -85,14 +85,14 @@ export interface AttachmentOpen {
   entry(path: string, regions?: RegionEditing): void;
   /** Ones still on this computer, the one clicked at `index`. */
   pictures(pictures: readonly LocalPicture[], index: number, regions?: RegionsAt): void;
-  /** A library's Properties, opened on the copilot's access to it. */
+  /** A library's Properties, opened on the assistant's access to it. */
   library(row: LibraryRow): void;
   /** The file chip menu, at the right-click. */
   menu(at: { x: number; y: number }, target: ChipTarget): void;
 }
 
-/** The button beside a line saying the copilot can't see a library, which
- * opens the library's Properties on the copilot's access. */
+/** The button beside a line saying the assistant can't see a library, which
+ * opens the library's Properties on the assistant's access. */
 export function libraryPropertiesButton(open: () => void): HTMLButtonElement {
   const button = el("button", "btn", "Properties…");
   button.type = "button";
@@ -117,22 +117,25 @@ export interface ComposerAttachments {
   say(text: string): void;
 }
 
-// Why the copilot can't take an entry of the space, or undefined when it
+// Why the assistant can't take an entry of the space, or undefined when it
 // can, with the library whose Properties would let it.
 function entryRefusal(path: string, folder: boolean): { text: string; library?: LibraryRow } | undefined {
   const name = `"${basenameOf(path)}"`;
-  if (!folder && videoMediaTypeForPath(path)) return { text: `The copilot can't watch a video, so ${name} stays out.` };
+  if (!folder && videoMediaTypeForPath(path))
+    return { text: `The assistant can't watch a video, so ${name} stays out.` };
   const { root } = parseRootedPath(path);
   const library = isLibraryRoot(root) ? libraryRowOf(root.library) : undefined;
-  if (library?.copilot === "none") return { text: `The copilot can't see the library "${library.label}".`, library };
+  if (library?.assistant === "none")
+    return { text: `The assistant can't see the library "${library.label}".`, library };
   return undefined;
 }
 
-// Why the copilot can't take a file from outside the space, or undefined.
+// Why the assistant can't take a file from outside the space, or undefined.
 function fileRefusal(file: Pick<File, "name" | "size">): string | undefined {
-  if (!isChatUpload(file.name)) return `"${file.name}" stays out: the copilot takes ${CHAT_FILE_KINDS}.`;
+  if (!isChatUpload(file.name)) return `"${file.name}" stays out: the assistant takes ${CHAT_FILE_KINDS}.`;
   const max = chatFileMaxBytes(file.name);
-  if (file.size > max) return `"${file.name}" is over the ${max / (1024 * 1024)} MB the copilot takes of such a file.`;
+  if (file.size > max)
+    return `"${file.name}" is over the ${max / (1024 * 1024)} MB the assistant takes of such a file.`;
   if (file.size === 0) return `"${file.name}" is empty.`;
   return undefined;
 }

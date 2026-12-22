@@ -62,14 +62,14 @@ export interface NewProposal {
   hunks: readonly TextHunk[];
   extras?: readonly ProposalExtra[];
   onSettled?(outcome: ProposalOutcome): void;
-  // Who proposed it; absent is the copilot, on a model it wasn't told.
+  // Who proposed it; absent is the assistant, on a model it wasn't told.
   by?: ProposedBy;
 }
 
-/** Who proposed a change: a Flow by its space path, the copilot by the
+/** Who proposed a change: a Flow by its space path, the assistant by the
  * "<providerId>/<model>" ref its turn ran on. */
 export interface ProposedBy {
-  source: "flow" | "copilot";
+  source: "flow" | "assistant";
   sourceRef: string;
 }
 

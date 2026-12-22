@@ -111,7 +111,7 @@ export async function listedEntries(dir: string, treeRoot: TreeRoot, listing: Li
 
 /** Resolves a client-supplied relative path against the space root, rejecting
  * anything that escapes it (`..` traversal, absolute paths). Shared by every
- * space-touching surface — the HTTP API, the embedded copilot's tools, and
+ * space-touching surface — the HTTP API, the embedded assistant's tools, and
  * (eventually) the MCP server — so this boundary is enforced exactly once. */
 
 /** Which root is being walked. A library is not a space, so none of the

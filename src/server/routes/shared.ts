@@ -5,9 +5,9 @@ import type { AgentModelList } from "../../protocol/agentSetup.ts";
 import type { ChatResponse, ChatSummary, ErrorBody } from "../../protocol/api.ts";
 import { setupNeedOf } from "../../protocol/setupNeed.ts";
 import type { AgentEndpoint } from "../apiServer.ts";
+import type { ContextSourceRegistry } from "../assistantContext.ts";
 import type { CanvasPictureStore } from "../canvasPictureStore.ts";
 import type { ChangeFeeds } from "../changeFeeds.ts";
-import type { ContextSourceRegistry } from "../copilotContext.ts";
 import { EntryListFileError } from "../entryListFile.ts";
 import { PathAccessError } from "../rootedFiles.ts";
 import type { AgentFlowCompletion } from "../sandbox.ts";
@@ -62,7 +62,7 @@ export interface RouteContext {
   /** Whether the space's or a library's folders changed: the host's to
    * supply, since what can follow a tree depends on where it is stored. */
   changes: ChangeFeeds;
-  /** What modules add to the copilot's orientation. */
+  /** What modules add to the assistant's orientation. */
   contextSources: ContextSourceRegistry;
 }
 

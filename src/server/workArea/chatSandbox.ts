@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { ChatImageSaveRequestBody, ChatReviewRequestBody } from "../../protocol/api.ts";
-import { isCopilotRulesFile } from "../../protocol/copilotRules.ts";
+import { isAssistantRulesFile } from "../../protocol/assistantRules.ts";
 import { copyName, entryNameKey } from "../../protocol/entryName.ts";
 import { basenameOf, isLibraryPath, isWithinAddress } from "../../protocol/rootedPath.ts";
 import { isFlowFile, rasterImageMediaTypeForPath, splitDocumentName } from "../../protocol/types.ts";
@@ -62,7 +62,7 @@ export async function openChatSandbox(root: string, host: EditorSandbox, id: str
   const thread = backend.thread(id, host.sandboxId);
   function authorize(path: string): undefined {
     check(
-      current?.edit?.some((folder) => isWithinAddress(folder, path)) && !isCopilotRulesFile(path),
+      current?.edit?.some((folder) => isWithinAddress(folder, path)) && !isAssistantRulesFile(path),
       "denied",
       "The thread no longer has access to this path.",
     );

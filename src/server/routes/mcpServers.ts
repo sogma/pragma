@@ -79,7 +79,7 @@ export function mountMcpServerRoutes(app: Hono, { ownMachine }: RouteContext): v
             keySource: token.source === "env" ? "none" : token.source,
             ...(token.problem ? { keyProblem: token.problem } : {}),
             signIn: await mcpSignIns.status(mcpServerSignIn(server)),
-            copilot: server.copilot,
+            assistant: server.assistant,
             flows: server.flows,
             flowsAvailable: offersFlows(server.url),
           };
@@ -108,7 +108,7 @@ export function mountMcpServerRoutes(app: Hono, { ownMachine }: RouteContext): v
   });
 
   // A real connect-and-list against one configured server, so the form can
-  // show what the copilot will get, and learn what the server wants first.
+  // show what the assistant will get, and learn what the server wants first.
   app.all("/api/mcp-servers/connect", async (c) => {
     if (c.req.method !== "POST") return c.body(null, 405);
     let server: ReturnType<typeof resolveMcpServers>[number] | undefined;

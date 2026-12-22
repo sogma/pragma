@@ -1,6 +1,6 @@
 // What a Flow's file says that a run can't do as written, found before any
 // run: an editor reports each (docs/architecture.md, Feedback and
-// interaction), and the copilot's proposal check refuses what an edit adds.
+// interaction), and the assistant's proposal check refuses what an edit adds.
 // A problem keeps its code and the node, wire, pin or setting it is on, so a
 // check tells one it saw before from a new one however either is worded.
 import {

@@ -35,7 +35,7 @@ function setup() {
   const panel = createChatReviewPanel({
     list,
     reviews,
-    agentName: () => "Copilot",
+    agentName: () => "Assistant",
     openThread,
     dialog: { confirm },
     flushPendingSave,
@@ -62,7 +62,7 @@ describe("the showing thread's review", () => {
     await vi.waitFor(() => expect(panel.querySelector(".chat-review-add")?.textContent).toContain("Final"));
     expect(openThread).toHaveBeenCalledWith("one");
     expect(fetch.mock.calls[0][0]).toBe("/api/chats/review?id=one");
-    expect(panel.textContent).toContain("Copilot · You");
+    expect(panel.textContent).toContain("Assistant · You");
     expect(panel.querySelector(".chat-review-remove")?.textContent).toContain("Draft");
     const keep = button("Keep");
     keep?.click();

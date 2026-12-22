@@ -1,4 +1,4 @@
-// A space's Copilot chats on this install, read and written through the
+// A space's assistant chats on this install, read and written through the
 // installed chat store (chatStore.ts) by the space's id. The host keeps each
 // conversation, so a turn hands the model what the log says was said, never
 // what a client claims was.
@@ -137,7 +137,7 @@ export async function chatSuggestion(
     const { root } = parseRootedPath(turn.scope);
     if (isLibraryRoot(root)) {
       const library = readLibraries(spaceRoot).find((each) => each.id === root.library);
-      if (!library || library.copilot === "none") return undefined;
+      if (!library || library.assistant === "none") return undefined;
     }
     const active = AbortSignal.any([signal, controller.signal]);
     const text = await suggestNextPrompt(turn, active);
@@ -373,7 +373,7 @@ export async function runChatTurn(
         ? [{ type: "created", at: Date.now(), scope, ...(sandboxId && { sandboxId }), ...(agent && { agent }) }]
         : [];
     // A turn in a chat whose folder no longer opens a scope moves it to the
-    // scope it shows in, for good: its copilot may change only what its
+    // scope it shows in, for good: its assistant may change only what its
     // scope holds, and a gone folder holds nothing.
     const kept = chatScope(events);
     // A missing sandbox scope must not widen a tool grant to its parent.
@@ -686,7 +686,8 @@ export async function deleteChat(spaceRoot: string, chat: string, sandboxId?: st
 }
 
 /** Lets a chat change a folder besides its own, in the space or a library
- * the copilot may change, or takes that back. Answers its allowances after, undefined when there is no such chat. */
+ * the assistant may change, or takes that back. Answers its allowances after,
+ * undefined when there is no such chat. */
 export async function allowInChat(
   spaceRoot: string,
   { id: chat, folder, allow }: ChatAllowRequestBody,
@@ -701,13 +702,13 @@ export async function allowInChat(
   if (allow) {
     const resolved = resolveHeldPath(spaceRoot, folder, "write");
     const { root } = resolved.rooted;
-    // A library's Copilot setting caps every chat, so a folder in one the
-    // copilot may only read, or may not see, is never allowed.
+    // A library's Assistant setting caps every chat, so a folder in one the
+    // assistant may only read, or may not see, is never allowed.
     if (
       isLibraryRoot(root) &&
-      readLibraries(spaceRoot).find((each) => each.id === root.library)?.copilot !== "read-write"
+      readLibraries(spaceRoot).find((each) => each.id === root.library)?.assistant !== "read-write"
     ) {
-      throw new PathAccessError(403, "This library's Copilot setting, in its Properties, isn't Read & write.");
+      throw new PathAccessError(403, "This library's Assistant setting, in its Properties, isn't Read & write.");
     }
     named = formatWithinRoot(resolved, resolved.filePath);
     if (!there(named)) throw new PathAccessError(404, "No such folder");
@@ -772,7 +773,7 @@ export function titleWith(modelRef: string | undefined): ChatTitler {
     const { text } = await model.provider.complete({
       model: model.wireModel,
       system: TITLE_SYSTEM,
-      content: `The user asked:\n${quoted(question)}\n\nThe copilot answered:\n${quoted(reply)}`,
+      content: `The user asked:\n${quoted(question)}\n\nThe assistant answered:\n${quoted(reply)}`,
       maxTokens: 256,
       effort: model.effortLevels[0],
       signal: AbortSignal.timeout(30_000),

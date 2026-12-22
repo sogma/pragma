@@ -1,15 +1,15 @@
-// The files the copilot reads as its instructions, and which of a turn's
-// changes therefore wait for the user. The copilot's tools and its change
+// The files the assistant reads as its instructions, and which of a turn's
+// changes therefore wait for the user. The assistant's tools and its change
 // card both ask here, so what the model is told matches what the card does.
 import { AGENTS_FOLDER, SKILLS_FOLDER, SPACE_SCHEME } from "./agentsAddress.ts";
 import type { TurnChange } from "./api.ts";
 import { isNamed } from "./entryName.ts";
 import { isAgentsFile } from "./scopes.ts";
 
-/** Whether `path`, from the space root, is a file the copilot reads as its
+/** Whether `path`, from the space root, is a file the assistant reads as its
  * instructions: any folder's `AGENTS.md`, or anything of a skill's, its
  * folders named in any case. */
-export function isCopilotRulesFile(path: string): boolean {
+export function isAssistantRulesFile(path: string): boolean {
   return isAgentsFile(path) || isSkillPath(path);
 }
 
@@ -26,8 +26,8 @@ function isSkillPath(path: string): boolean {
 export type WaitReason = "outside" | "instructions" | "skill" | "needs" | "suggesting";
 
 /** Why each of a turn's changes waits, undefined for one Editing writes as
- * the reply arrives. The copilot's tools and its change card both ask here,
- * so the copilot never rewrites its own instructions, nor reaches past what
+ * the reply arrives. The assistant's tools and its change card both ask here,
+ * so the assistant never rewrites its own instructions, nor reaches past what
  * it was let change, unseen. */
 export function waitReasons(turn: readonly TurnChange[], mode: "suggesting" | "editing"): (WaitReason | undefined)[] {
   const reasons: (WaitReason | undefined)[] = [];

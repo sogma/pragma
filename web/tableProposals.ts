@@ -1,5 +1,5 @@
-// A change the copilot made to the Table on screen, reaching its pane:
-// merged with what the user changed since the copilot read the file
+// A change the assistant made to the Table on screen, reaching its pane:
+// merged with what the user changed since the assistant read the file
 // (src/protocol/tableMerge.ts). Suggesting draws it until the user takes or
 // leaves it whole (tableReview.ts); an applied one lands and is saved, its
 // entries flashed and the status bar told.
@@ -9,7 +9,7 @@ import type { TableFile, TableRow } from "../src/protocol/types.ts";
 import { readTableHtml } from "./core/htmlFiles.ts";
 import { type ProposalLines, type ProposalOutcome, type ProposalShowing, wholeChangeControls } from "./editProposal.ts";
 import { countText } from "./lib/dom.ts";
-import { copilotSave, type SaveSource } from "./services/saveQueue.ts";
+import { assistantSave, type SaveSource } from "./services/saveQueue.ts";
 import { type TableDrawing, tableDrawing } from "./tableReview.ts";
 
 /** What the proposals ask of the Table view. */
@@ -135,11 +135,11 @@ function noteFor(path: string, { changes, kept }: TableMerge): string | undefine
 
 function told({ changes, kept }: TableMerge, undoing: boolean, count: number): string {
   const entries = count > 0 ? entriesText(count) : "the Table";
-  if (undoing) return `Undid Copilot's change to ${entries}.`;
+  if (undoing) return `Undid the assistant's change to ${entries}.`;
   const yours = kept.length > 0 ? ` and kept ${countText(kept.length, "edit")} of yours` : "";
   return changes.length > 0
-    ? `Copilot changed ${entries}${yours}.`
-    : `Copilot kept ${countText(kept.length, "edit")} of yours.`;
+    ? `The assistant changed ${entries}${yours}.`
+    : `The assistant kept ${countText(kept.length, "edit")} of yours.`;
 }
 
 export function createTableProposals(deps: TableProposalsDeps): TableProposals {
@@ -191,7 +191,7 @@ export function createTableProposals(deps: TableProposalsDeps): TableProposals {
         applies.push({ path: edit.path, before: edit.before, after: edit.newContent, prior, left });
       }
       if (applies.length > KEPT_APPLIES) applies.shift();
-      deps.view.land(merge.table, copilotSave(edit.model), new Set(touched));
+      deps.view.land(merge.table, assistantSave(edit.model), new Set(touched));
     }
     const note = tables.undo ? undefined : noteFor(edit.path, merge);
     const outcome: ProposalOutcome = {
@@ -254,12 +254,12 @@ export function createTableProposals(deps: TableProposalsDeps): TableProposals {
     end();
     was.onLines?.({ lines: was.lines, current: -1 });
     if (!accept) {
-      deps.announce("Rejected Copilot's change.");
+      deps.announce("Rejected the assistant's change.");
       was.onSettled({ accepted: 0, rejected: was.lines.length, dropped: 0, replaced: false });
       return true;
     }
     const landed = land(was.edit, was);
-    deps.announce("Accepted Copilot's change.");
+    deps.announce("Accepted the assistant's change.");
     was.onSettled(landed?.outcome ?? { accepted: 0, rejected: 0, dropped: 0, replaced: false });
     return true;
   }

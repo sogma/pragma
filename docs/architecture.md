@@ -56,7 +56,7 @@ macOS menus come from the page's command registry; the main process draws them a
 
 ## Module boundaries
 
-**Specialized features are modules.** Registries expose sidebar views, panes, inspector tabs, menus, formats and copilot context. The app works with optional features unregistered. Core may know their keys, but cannot branch on them, carry their wording or depend on their implementation.
+**Specialized features are modules.** Registries expose sidebar views, panes, inspector tabs, menus, formats and assistant context. The app works with optional features unregistered. Core may know their keys, but cannot branch on them, carry their wording or depend on their implementation.
 
 Core owns shared file-kind rules; modules own feature behavior, styles and preferences; `src/protocol/` owns interoperable contracts.
 
@@ -122,7 +122,7 @@ For a missing folder, Electron and local servers may choose the most recent surv
 
 **Git runs only in a trusted space:** repository config can execute programs during status or fetch. The host registry records both trust and refusal; no git command runs without trust.
 
-**A space's skills reach a model only in a trusted space:** a skill can steer the copilot as a repository's config can steer git.
+**A space's skills reach a model only in a trusted space:** a skill can steer the assistant as a repository's config can steer git.
 
 ### State follows its owner
 
@@ -135,9 +135,9 @@ For a missing folder, Electron and local servers may choose the most recent surv
 | Credentials/sign-ins | Dedicated host records, never config: OS-keychain-encrypted on desktop, owner-only plain files on CLI. Neither reads the other's. |
 | Space layout | Host state keyed by space id: tabs, groups, modes, focus, folds and entry layouts. Unreadable layouts reset; absent groups open root `README.md`. |
 | Browser preferences | Settings service or format module. Panel dimensions belong to the browser. |
-| Document versions | Host history keyed by space id, unavailable to agent/copilot tools. |
-| Copilot chats | Host state keyed by space id, one log per chat and the images made in it, never in the space. |
-| Generations | Host state keyed by space id: one line per model call and the run or chat it came from, readable by copilot and agent tools, never read back to decide anything. |
+| Document versions | Host history keyed by space id, unavailable to agent/assistant tools. |
+| Assistant chats | Host state keyed by space id, one log per chat and the images made in it, never in the space. |
+| Generations | Host state keyed by space id: one line per model call and the run or chat it came from, readable by assistant and agent tools, never read back to decide anything. |
 
 Every host-state/cache store has an interface and default file implementation. Only its implementation names config/cache paths; human-edited `config.json` is the exception. Host state a space owns lives in that space's own host folder, so removing the space removes all of it.
 
@@ -175,7 +175,7 @@ Reads return opaque byte-derived revisions; editor saves echo them. Mismatches r
 
 Open copies check revisions alongside tree versions. With no pending edit, changed files reload and deleted files clear their tabs; pending edits face save conflicts. Text reloads map selections, folds and history through the change; other panes remount.
 
-Every server write to a space document preserves replaced text and the write source through `src/server/history.ts`. A save the user didn't type names its writer (the copilot, a Flow, a restore), so History never credits them with another's change. Class values edit row notes through shared models. Tag and bookmark changes apply one entry to the file as it stands; unparseable files are reported, never overwritten.
+Every server write to a space document preserves replaced text and the write source through `src/server/history.ts`. A save the user didn't type names its writer (the assistant, a Flow, a restore), so History never credits them with another's change. Class values edit row notes through shared models. Tag and bookmark changes apply one entry to the file as it stands; unparseable files are reported, never overwritten.
 
 ### Moves and references
 
@@ -189,11 +189,11 @@ Manual folder order is portable; gallery sorting is host layout until set as the
 
 ## Workspace and UI ownership
 
-The header spans rail, sidebar, editor and right sidebar. Dialogs overlay the frame; login is separate. Registries supply views, panes and inspector tabs. The shell owns placement; contributions own content.
+The header spans the rail, editor and both sidebars. Dialogs overlay the frame; login is separate. Registries supply views, panes and inspector tabs. The shell owns placement; contributions own content.
 
 A list that belongs with the space's files, such as its trash, tags or presets, is a section in the Space tree's section stack; a sidebar view is a separate way across the space or the install.
 
-One or two editor groups each own their tabs, pane instances, chrome and viewing modes. Focus determines command targets, inspector content, toolkits and copilot context. A command reaches the palette only by contribution and runs there with no argument, acting on the focused group's active tab. An inspector tab hears each change of the focused tab and is told when it shows and hides, so one that draws continuously stops while hidden.
+One or two editor groups each own their tabs, pane instances, chrome and viewing modes. Focus determines command targets, inspector content, toolkits and assistant context. A command reaches the palette only by contribution and runs there with no argument, acting on the focused group's active tab. An inspector tab hears each change of the focused tab and is told when it shows and hides, so one that draws continuously stops while hidden.
 
 A tab's context is the scope its file sits in: its instructions and settings, its chat and that chat's model, its look, and anything new kept per place belong to that scope, never to a folder or a tab.
 
@@ -228,7 +228,7 @@ Run memory belongs to the host, never the Flow file. The graph may provide per-F
 
 Run saves first. Every graph edit uses the pane's shared save path; dropping a node without Remove or Undo is refused and reported. Graph Undo tracks human actions in memory per Flow, excluding run outputs and Applet writes.
 
-A standalone Applet runs HTML in an opaque-origin script sandbox with the `pragma` client. Its pane handles sizing, not capability requests, and refuses capability-declaring manifests before mounting. The copilot cannot replace running HTML; its source tab remains editable.
+A standalone Applet runs HTML in an opaque-origin script sandbox with the `pragma` client. Its pane handles sizing, not capability requests, and refuses capability-declaring manifests before mounting. The assistant cannot replace running HTML; its source tab remains editable.
 
 ## Agent integrations
 
@@ -236,21 +236,21 @@ A standalone Applet runs HTML in an opaque-origin script sandbox with the `pragm
 
 External harnesses use Pragma's MCP server to read the space and run permitted Flows. Pragma owns the [tool contract](agent-api.md); harnesses own interaction, models and billing.
 
-### The embedded copilot
+### The embedded assistant
 
-The copilot runs a bounded server-side tool loop through the provider interface. Context follows the visible pane. Non-document contexts omit document-scoped tools; the other group's file is named, never quoted automatically. Selections are hints in file coordinates. Only `look_at_image` and `look_at_gallery` send image bytes, for that turn alone; history remains text.
+The assistant runs a bounded server-side tool loop through the provider interface. Context follows the visible pane. Non-document contexts omit document-scoped tools; the other group's file is named, never quoted automatically. Selections are hints in file coordinates. Only `look_at_image` and `look_at_gallery` send image bytes, for that turn alone; history remains text.
 
-Chats belong to scopes. Outside its scope's folder, a chat's change waits for the user, in Editing too, unless the user has allowed that chat there; a library's Copilot level caps every chat. Replies and proposals remain with their originating chat. Project context is the nearest ancestor `README.md`. Module context uses the privacy doorway and size limits; failed contributions are omitted. Every path the copilot is handed comes with the link the protocol's writer makes for it from the space root, so the model copies links rather than writing them; a new tool or context that names a file does the same.
+Chats belong to scopes. Outside its scope's folder, a chat's change waits for the user, in Editing too, unless the user has allowed that chat there; a library's Assistant level caps every chat. Replies and proposals remain with their originating chat. Project context is the nearest ancestor `README.md`. Module context uses the privacy doorway and size limits; failed contributions are omitted. Every path the assistant is handed comes with the link the protocol's writer makes for it from the space root, so the model copies links rather than writing them; a new tool or context that names a file does the same.
 
-The server's tool list enforces modes: Viewing excludes native proposals and permits only external tools claiming to be read-only; Suggesting offers proposals; Editing applies them on reply. A copilot change to its instructions, an `AGENTS.md` or a skill's files, named in any case, is always a proposal: Editing draws it for the user to accept, as Suggesting does.
+The server's tool list enforces modes: Viewing excludes native proposals and permits only external tools claiming to be read-only; Suggesting offers proposals; Editing applies them on reply. An assistant change to its instructions, an `AGENTS.md` or a skill's files, named in any case, is always a proposal: Editing draws it for the user to accept, as Suggesting does.
 
 **Proposals are not document text.** Autosave, publishing and readers see only accepted changes. Acceptance or Editing-mode application uses ordinary write paths and retains Undo. A pane that holds its file in memory, as a Flow's or Table's does, takes an applied proposal into its live state, as one Undo step if it has Undo, and saves it itself: nothing writes the file under it. Every write of a proposal carries the revision the model read, so a file changed since is never written over. A turn's proposals form one set: a path one of them names resolves to another before the space, and the set is written dependencies first. Proposals move with human edits; overlaps drop the affected proposal rather than overwrite the user's words. Each outcome is appended to the last assistant turn, so the model never proposes again against stale text.
 
-The copilot cannot edit beneath an open Flow or Table's working copy in either group. Proposed Flows, Tables, Classes and Applets are validated before display; added problems return to the model. The host fills structural metadata by the panes' rules. Naming a path never grants access.
+The assistant cannot edit beneath an open Flow or Table's working copy in either group. Proposed Flows, Tables, Classes and Applets are validated before display; added problems return to the model. The host fills structural metadata by the panes' rules. Naming a path never grants access.
 
-**Pragma downloads a page for the copilot only from the user's own links.** Pages come through one server step, and without asking only from a link written in the user's messages in the chat; a link the model builds or finds in a page, file or note is shown to the user to add. A new tool that reaches the web keeps this rule.
+**Pragma downloads a page for the assistant only from the user's own links.** Pages come through one server step, and without asking only from a link written in the user's messages in the chat; a link the model builds or finds in a page, file or note is shown to the user to add. A new tool that reaches the web keeps this rule.
 
-### The copilot as an MCP client
+### The assistant as an MCP client
 
 External MCP servers are separate from Pragma's own server. Off by default, they contribute namespaced tools and connect per turn. Unreachable servers are omitted with a prompt note. **External tools run outside native proposal acceptance**, subject to the turn's mode.
 
@@ -258,7 +258,7 @@ OAuth uses the user's browser and a temporary loopback listener, on desktop and 
 
 ## Model providers and configuration
 
-Flow generation and the copilot share `ModelProvider`. Flow generation has one chokepoint; the copilot shares its resolver and owns its loop. Adapters translate provider-neutral text and image blocks.
+Flow generation and the assistant share `ModelProvider`. Flow generation has one chokepoint; the assistant shares its resolver and owns its loop. Adapters translate provider-neutral text and image blocks.
 
 Providers use AI SDK text, image and video interfaces; video separates submission from status. Models must be resolved provider instances: an SDK bare string could select its hosted gateway, which Pragma reaches only as a provider the user adds. A provider that takes media only as links gets each one through Sharing, as a link that expires; without Sharing set up, such a request fails before anything is sent.
 
@@ -270,7 +270,7 @@ Host configuration applies to browser and headless callers alike. The [README](.
 - `<providerId>/<model>` is explicit; a bare text-model id must match one provider. Image/video references always name a provider or Flow-enabled MCP server, sharing one id namespace.
 - Saved keys precede vendor environment variables, which apply only without a custom base URL. Missing required keys fail before requests; local OpenAI-compatible endpoints may be keyless.
 - Default models, and the text default's effort, resolve server-side. Calls naming no model fail without a default.
-- MCP configuration independently enables copilot tools and Flow adapters. Secrets remain server-side; Settings returns no keys or tokens. A rejected key changes no configuration.
+- MCP configuration independently enables assistant tools and Flow adapters. Secrets remain server-side; Settings returns no keys or tokens. A rejected key changes no configuration.
 
 A setting the host acts on is host configuration, such as whether Delete trashes and which files the space lists; any other preference is browser-local under `pragma:`, owned by the settings service or a format module.
 
@@ -278,15 +278,15 @@ A setting the host acts on is host configuration, such as whether Delete trashes
 
 `visibility` has three protocol values: `private`, `unlisted` and `public`. Only `private` is enforced, for Markdown, Tables, Classes, Flows and Canvases: a private file never leaves this machine for a remote model provider, whichever provider that is. Malformed Markdown frontmatter counts as private. The other values create no anonymous access or per-user permissions.
 
-Private content is excluded from model-facing reads, search, ranking, selections, toolkit reads, brokered Flow reads and publishing, even when open. Private document tools are omitted from the copilot. UI search includes private files.
+Private content is excluded from model-facing reads, search, ranking, selections, toolkit reads, brokered Flow reads and publishing, even when open. Private document tools are omitted from the assistant. UI search includes private files.
 
 Server model reads pass through one privacy doorway; tools share a reader presenting private or hidden paths as missing. Toolkit reads use an equivalent doorway over live editor state. Search and ranking skip private files rather than abort.
 
-A user may run a private Flow from its graph or a toolkit, sending its prompts as part of that run. The copilot and agent API cannot list, read or run it.
+A user may run a private Flow from its graph or a toolkit, sending its prompts as part of that run. The assistant and agent API cannot list, read or run it.
 
-Libraries carry no `visibility`. Space-wide search, ranking, agent, publishing and git surfaces must not consume them wholesale; the copilot reads or writes one as this host allows. Otherwise files leave only when named by a granted Flow read or a published embed.
+Libraries carry no `visibility`. Space-wide search, ranking, agent, publishing and git surfaces must not consume them wholesale; the assistant reads or writes one as this host allows. Otherwise files leave only when named by a granted Flow read or a published embed.
 
-The exclusion is about the network boundary, not AI as such. A local-only inference path may see private content only where a feature scopes it explicitly, never by loosening the definition. An MCP server the copilot calls is a network destination too: with a remote server configured, a local model does not keep data local.
+The exclusion is about the network boundary, not AI as such. A local-only inference path may see private content only where a feature scopes it explicitly, never by loosening the definition. An MCP server the assistant calls is a network destination too: with a remote server configured, a local model does not keep data local.
 
 ## Publishing
 

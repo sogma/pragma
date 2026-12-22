@@ -10,7 +10,7 @@ export interface ChangeView {
   readonly after: string;
   /** Whether the change makes the file rather than editing it. */
   readonly creates: boolean;
-  /** Whether the copilot proposed it, in Suggesting, rather than made it. */
+  /** Whether the assistant proposed it, in Suggesting, rather than made it. */
   readonly proposed: boolean;
   look(): ChangeLook;
   /** Calls `listener` whenever the look changes; returns the unsubscribe. */

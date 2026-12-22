@@ -1,4 +1,4 @@
-// What the copilot did with web pages in a turn, shown under its reply: the
+// What the assistant did with web pages in a turn, shown under its reply: the
 // pages it read, each opening in the browser, and the links it asked to read
 // that the user never wrote, each in full, so whatever was stuffed into one
 // is plain to see, with a button that adds it to the user's message.
@@ -24,8 +24,8 @@ export function askedToReadRows(links: readonly string[], attach: (link: string)
   const block = el("div", "chat-asked-links");
   const words =
     links.length === 1
-      ? "The copilot asked to read a link you haven't written in this thread:"
-      : "The copilot asked to read links you haven't written in this thread:";
+      ? "The assistant asked to read a link you haven't written in this thread:"
+      : "The assistant asked to read links you haven't written in this thread:";
   block.append(el("div", "", words));
   for (const link of links) {
     const button = el("button", "flat-button chat-asked-link-attach", "Attach");

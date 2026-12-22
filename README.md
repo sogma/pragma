@@ -2,7 +2,7 @@
 
 Pragma is an open protocol and an open-source, local-first editor for AI-assisted work in a space you own. A space is a folder that keeps your writing, data, workflows, and sandboxed applications together as plain Markdown and HTML files, so there's no lock-in.
 
-We call Pragma a *creative operating environment* because you can shape the tools alongside the work: in a node graph, by chatting with the copilot, or in code. When a line of dialogue falls flat, you can rewrite it yourself, build a tool that suggests alternatives, or ask an agent to run that tool on other scenes. You decide what runs and curate what comes back.
+We call Pragma a *creative operating environment* because you can shape the tools alongside the work: in a node graph, by chatting with the assistant, or in code. When a line of dialogue falls flat, you can rewrite it yourself, build a tool that suggests alternatives, or ask an agent to run that tool on other scenes. You decide what runs and curate what comes back.
 
 ## What a space holds
 
@@ -23,7 +23,7 @@ Classes connect documents to tools. A Class selects documents by folder, tag, or
 - **Build a tool your agent can run.** The same Flow can be a button beside your draft or a tool you hand to an agent. Claude Code, Cursor, or another MCP client can search and read the space as a knowledge base and run the Flows you approve. Pragma's [MCP server](docs/agent-api.md) is loopback-only and token-gated, and stays off until you enable it in Settings → API Access.
 - **Bring your own models.** Use hosted models through your own account, or run them on your own computer.
 - **Work across your space.** Write in two side-by-side editor groups, follow wikilinks, browse folders as galleries, and view images, video, and PDFs. Jump with Quick Open (`Mod+P`) or the command palette (`Mod+Shift+P`).
-- **Work with a copilot.** Chat about what is on screen. By default, edits and new documents wait for your approval. Editing mode applies them immediately with Undo; Viewing mode changes nothing.
+- **Work with an assistant.** Chat about what is on screen. By default, edits and new documents wait for your approval. Editing mode applies them immediately with Undo; Viewing mode changes nothing.
 - **Keep work in git.** Commit, pull, and push a space that is already a git repository.
 - **Publish your writing.** Turn a folder of Markdown notes into a website through a service implementing the Sogma CMS API. See [publishing](docs/publishing.md).
 
@@ -121,10 +121,10 @@ Settings manages the other fields on every host:
 - `defaultTextModel`, `defaultImageModel` and `defaultVideoModel` select the model for calls that name none. Use `<providerId>/<model>` or a bare text-model ID listed by exactly one provider. For local text generation, `/acp/claude-subscription/<id>` and `/acp/codex/<id>` accept an enabled model ID or `default`. Calls fail if their default is missing or unavailable.
 - `defaultTextEffort`: `low`, `medium`, `high` or `xhigh`, the effort a call on the default text model runs at when it picks none, moved to the nearest level that model takes. Absent is the model's own.
 - `promptSuggestions` enables **Suggest next prompt** in Settings → AI Models for the built-in assistant. It defaults to on. After a reply, one extra request to the chat model can suggest a follow-up using recent messages. Press Tab or Right Arrow to edit it, or Escape to dismiss it.
-- `mcpServers`: `{ id, label?, url, copilot?, flows? }`, each a Streamable HTTP endpoint reached with a bearer token, an OAuth sign-in or neither. `copilot` gives the copilot its tools; `flows` lets Pragma's own nodes use it, offered only for a server Pragma has an adapter for.
+- `mcpServers`: `{ id, label?, url, assistant?, flows? }`, each a Streamable HTTP endpoint reached with a bearer token, an OAuth sign-in or neither. `assistant` gives the assistant its tools; `flows` lets Pragma's own nodes use it, offered only for a server Pragma has an adapter for.
 - `sharing`: `{ kind: "s3", endpoint, bucket, region?, accessKeyId }`, an S3-compatible bucket (Settings → Files → Sharing) that frames and references go through for a provider that takes them only as links. Each file is reached by a link that expires after a day and deleted when its job ends. Its secret access key rests with the API keys.
 - `moveToTrash`: whether Delete moves files to the trash (Settings → Files). On when absent.
-- `showAllFileTypes`: whether the space lists every file, to the copilot and agents too (Settings → Files). Off when absent.
+- `showAllFileTypes`: whether the space lists every file, to the assistant and agents too (Settings → Files). Off when absent.
 - `spaces` and `recentSpaceIds`: the registry of known spaces, `id → { path, label, trusted }`, which also records where each library a space declares sits on this machine, and the switcher's short list of ids.
 
 Publish targets go in `publishers`, described in [publisher configuration](docs/publishing.md#publisher-configuration).
@@ -180,7 +180,7 @@ Pragma has no telemetry or analytics. It contacts other services in these cases:
 
 - **Services you add.** Model providers, MCP servers, publishers and the git remote you sync with each need your own account or key, so you accept that service's terms before Pragma sends it anything, and those terms govern what it keeps.
 - **Content you view.** Videos and images that a document embeds from the web load from the sites that host them.
-- **Links you give the copilot.** When a message to the copilot holds a web link, Pragma downloads that page from its site, which sees the request as it would a browser's.
+- **Links you give the assistant.** When a message to the assistant holds a web link, Pragma downloads that page from its site, which sees the request as it would a browser's.
 - **Updates.** The desktop app checks for updates at launch, unless you turn off Automatic updates.
 
 ## Security

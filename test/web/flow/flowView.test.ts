@@ -920,7 +920,7 @@ describe("flowView keys", () => {
     expect(card("joinText-1")?.classList.contains("selected")).toBe(false);
   });
 
-  // What the copilot is told of and Info shows: the canvas's selection,
+  // What the assistant is told of and Info shows: the canvas's selection,
   // which a press outside the canvas, such as in the chat, leaves alone.
   it("reports the selected node until Escape or a press on empty canvas, and none in App mode", () => {
     const { card, click, elements, onSelectedNodeChange, view } = keyedView([

@@ -5,13 +5,14 @@ import type { McpServerConfig, ResolvedMcpServer } from "../config/loadConfig.ts
 import { mcpSignIns, type SignInTarget } from "./mcpSignIn.ts";
 
 /**
- * The copilot's MCP client side: the servers in config.json's `mcpServers`
+ * The assistant's MCP client side: the servers in config.json's `mcpServers`
  * switched on for it contribute tools alongside pragma's own; shares no code
  * with pragma *as* an MCP server. Every server is connected before a chat turn
  * and closed after it, whatever the outcome — leak-proof at a handshake per turn.
  *
  * A server switched on is trusted as configured: its tools run outside
- * propose-then-confirm (see docs/architecture.md's Copilot as an MCP client section).
+ * propose-then-confirm (see docs/architecture.md's Assistant as an MCP client
+ * section).
  */
 
 export interface McpConnection {

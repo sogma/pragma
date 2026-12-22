@@ -1,4 +1,4 @@
-// The Threads view: every Copilot thread the space keeps, under its context,
+// The Threads view: every assistant thread the space keeps, under its context,
 // newest first.
 // What it draws is the chat panel's (services/chatList.ts); a row shows its
 // thread in the right sidebar, and its right-click opens the Threads list's row

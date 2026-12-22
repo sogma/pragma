@@ -475,7 +475,7 @@ export async function readRasterImageWithin(
   return excess(image.data.byteLength) ?? image;
 }
 
-/** The doorway read for a file the copilot's prompt folds in on its own:
+/** The doorway read for a file the assistant's prompt folds in on its own:
  * `null` when the model may not see it, private included. Never a raw read,
  * since what this returns reaches the model. */
 async function readForPrompt(spaceRoot: string, relativePath: string): Promise<string | null> {
@@ -518,7 +518,7 @@ export async function readSpaceRulesFile(spaceRoot: string): Promise<string | nu
 }
 
 /** What the `AGENTS.md`, its name in any case, in the scope folder at the
- * rooted path `folder` gives the copilot as that scope's rules: its text past
+ * rooted path `folder` gives the assistant as that scope's rules: its text past
  * the frontmatter, which holds the scope's settings. Null when it is absent,
  * a link or withheld, or holds headings alone, as a new scope's first does. */
 export async function readScopeRulesFile(

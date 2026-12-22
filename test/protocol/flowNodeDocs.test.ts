@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { APPLET_NODE_TYPE } from "../../src/protocol/appletNode.ts";
 import { FLOW_NODE_REGISTRY, nodeCapabilities } from "../../src/protocol/flowNodes.ts";
 
-// docs/flow-nodes.md against the registry it documents. The copilot and the
+// docs/flow-nodes.md against the registry it documents. The assistant and the
 // agent API hand the doc to models that write Flows from it, so an entry
 // that drifts from the registry gets Flows written that don't load or don't
 // run. The rules each entry states in prose stay a reviewer's to check.

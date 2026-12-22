@@ -46,7 +46,7 @@ export interface HistoryChange {
 // since still names the turn that ran on it.
 export function savedBy({ source, sourceRef }: { source?: unknown; sourceRef?: unknown }): HistoryChange {
   if (source === "restored") return { source };
-  if (source === "copilot") return isModelRef(sourceRef) ? { source, sourceRef } : { source };
+  if (source === "assistant") return isModelRef(sourceRef) ? { source, sourceRef } : { source };
   if (source !== "flow") return { source: "edit" };
   return typeof sourceRef === "string" && isFlowFile(sourceRef) ? { source, sourceRef } : { source };
 }
@@ -94,7 +94,7 @@ export async function recordKeptChange(
     const id = createHash("sha256")
       .update(JSON.stringify([decisionId, spacePath]))
       .digest("hex");
-    await keepText(target, content, { source: "copilot" }, id);
+    await keepText(target, content, { source: "assistant" }, id);
   } catch {
     // A History store failure cannot undo a completed file replacement.
   }

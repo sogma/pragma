@@ -1,23 +1,23 @@
 import { describe, expect, it } from "vitest";
 import type { TurnChange } from "../../src/protocol/api.ts";
-import { isCopilotRulesFile, waitReasons } from "../../src/protocol/copilotRules.ts";
+import { isAssistantRulesFile, waitReasons } from "../../src/protocol/assistantRules.ts";
 
-describe("isCopilotRulesFile", () => {
+describe("isAssistantRulesFile", () => {
   it("is any AGENTS.md, in any case, and no other filename", () => {
-    expect(isCopilotRulesFile("AGENTS.md")).toBe(true);
-    expect(isCopilotRulesFile("notes/deep/agents.md")).toBe(true);
-    expect(isCopilotRulesFile("lib:refs/AGENTS.md")).toBe(true);
-    expect(isCopilotRulesFile("CLAUDE.md")).toBe(false);
-    expect(isCopilotRulesFile("notes/agents.md.bak")).toBe(false);
+    expect(isAssistantRulesFile("AGENTS.md")).toBe(true);
+    expect(isAssistantRulesFile("notes/deep/agents.md")).toBe(true);
+    expect(isAssistantRulesFile("lib:refs/AGENTS.md")).toBe(true);
+    expect(isAssistantRulesFile("CLAUDE.md")).toBe(false);
+    expect(isAssistantRulesFile("notes/agents.md.bak")).toBe(false);
   });
 
   it("is anything of a skill's, by its address or its folder's path in any case", () => {
-    expect(isCopilotRulesFile("space:.agents/skills/review/SKILL.md")).toBe(true);
-    expect(isCopilotRulesFile(".agents/skills/review/SKILL.md")).toBe(true);
-    expect(isCopilotRulesFile(".Agents/Skills/review/notes/tips.md")).toBe(true);
-    expect(isCopilotRulesFile(".agents/skills")).toBe(true);
-    expect(isCopilotRulesFile(".agents/other.md")).toBe(false);
-    expect(isCopilotRulesFile("notes/.agents/skills/x.md")).toBe(false);
+    expect(isAssistantRulesFile("space:.agents/skills/review/SKILL.md")).toBe(true);
+    expect(isAssistantRulesFile(".agents/skills/review/SKILL.md")).toBe(true);
+    expect(isAssistantRulesFile(".Agents/Skills/review/notes/tips.md")).toBe(true);
+    expect(isAssistantRulesFile(".agents/skills")).toBe(true);
+    expect(isAssistantRulesFile(".agents/other.md")).toBe(false);
+    expect(isAssistantRulesFile("notes/.agents/skills/x.md")).toBe(false);
   });
 });
 

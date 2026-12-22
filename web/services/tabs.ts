@@ -176,7 +176,7 @@ export interface Tabs {
    * sensible. */
   dropDeleted(path: string): void;
   /** The one dispatcher every tree-entry open goes through — a tree click, a
-   * gallery tile, a copilot reveal — so an image is handled the same way
+   * gallery tile, an assistant reveal — so an image is handled the same way
    * from each, and a failed open is reported rather than lost. Opens into
    * the focused group, unless `place` asks for a new tab or the side. */
   openEntry(filePath: string, options?: PlacedOpenOptions): Promise<void>;
@@ -190,7 +190,7 @@ export interface Tabs {
    * doesn't hold is reported. A file under another root has no row and opens
    * directly. */
   openSpacePath(path: string, options?: PlacedOpenOptions): Promise<void>;
-  /** A copilot's change in a tab of its own beside the focused group's
+  /** An assistant's change in a tab of its own beside the focused group's
    * current one, as a version opens, or its tab already open focused. */
   openProposal(change: ChangeView): Promise<void>;
   /** A folder as a gallery. A tab already showing it is focused instead;
@@ -1011,7 +1011,7 @@ export function createTabs(deps: TabsDeps): Tabs {
     let anyAffected = false;
     group.tabs.forEach((tab, index) => {
       // A deleted file's version stays open, as what brings the file back,
-      // and so does a copilot's change to it, to say what became of it.
+      // and so does an assistant's change to it, to say what became of it.
       if (tab.kind === "empty" || tab.kind === "version" || tab.kind === "proposal" || !gone(tab)) return;
       releaseModel(tab);
       group.tabs[index] = { kind: "empty", history: tab.history };
@@ -1176,7 +1176,7 @@ export function createTabs(deps: TabsDeps): Tabs {
 
     // Never into `groupId` itself: replacing the document a toolkit run is
     // bound to there would stop the run, and taking focus would move the
-    // Tools tab and the copilot off it.
+    // Tools tab and the assistant off it.
     async openBeside(path, groupId) {
       const from = workspace.groupById(groupId);
       if (!from) return;

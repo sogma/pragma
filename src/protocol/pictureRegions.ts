@@ -1,4 +1,4 @@
-// The pictures a user adds to a copilot turn, and the regions they select
+// The pictures a user adds to an assistant turn, and the regions they select
 // on one: each a box in fractions of the picture as it shows, its orientation
 // applied, and an optional label. The prompt names a picture `@image_1`, and
 // a region by its mention, the label folded to lowercase letters, digits and

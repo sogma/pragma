@@ -15,7 +15,7 @@ import {
   relabelSpaceLibrary,
   removeSpaceLibrary,
   setSpaceLibraryAccess,
-  setSpaceLibraryCopilot,
+  setSpaceLibraryAssistant,
   UnofferedLibraryError,
 } from "../../src/server/spaceLibraries.ts";
 import { isolateConfig, tempDir } from "../support/isolation.ts";
@@ -50,13 +50,13 @@ describe("a space's libraries", () => {
     register(space, { footage: { path: footage, access: "read-write" } });
     expect(libraryRows(space)).toEqual({
       libraries: [
-        { id: "footage", label: "Footage", path: footage, access: "read-write", copilot: "none", missing: false },
+        { id: "footage", label: "Footage", path: footage, access: "read-write", assistant: "none", missing: false },
         // Declared on another machine: listed with no path, and nothing writes there.
-        { id: "stills", label: "stills", access: "read-only", copilot: "none", missing: true },
+        { id: "stills", label: "stills", access: "read-only", assistant: "none", missing: true },
       ],
     });
     expect(readLibraries(space)).toEqual([
-      { id: "footage", label: "Footage", path: footage, access: "read-write", copilot: "none" },
+      { id: "footage", label: "Footage", path: footage, access: "read-write", assistant: "none" },
     ]);
   });
 
@@ -65,7 +65,7 @@ describe("a space's libraries", () => {
     declare(space, { libraries: [{ id: "gone", label: "Gone" }] });
     register(space, { gone: { path: gone, access: "read-only" } });
     expect(libraryRows(space).libraries).toEqual([
-      { id: "gone", label: "Gone", path: gone, access: "read-only", copilot: "none", missing: true },
+      { id: "gone", label: "Gone", path: gone, access: "read-only", assistant: "none", missing: true },
     ]);
   });
 
@@ -107,7 +107,7 @@ describe("adding and locating a library", () => {
       label: path.basename(footage),
       path: footage,
       access: "read-only",
-      copilot: "none",
+      assistant: "none",
     });
     expect(JSON.parse(declared(space))).toEqual({ libraries: [{ id: library.id, label: library.label }] });
     expect(locations(spaceId)).toEqual({ [library.id]: { path: footage, access: "read-only" } });
@@ -218,7 +218,7 @@ describe("offering other spaces' libraries", () => {
       label: "Stills",
       path: stills,
       access: "read-only",
-      copilot: "none",
+      assistant: "none",
     });
     // Taken here by another library, so the folder's own name gives the id.
     const reels = await addOfferedLibrary(space, { space: otherId, id: "reels" });
@@ -244,7 +244,7 @@ describe("offering other spaces' libraries", () => {
       description: "Frames from the shoot",
       path: stills,
       access: "read-only",
-      copilot: "none",
+      assistant: "none",
     });
     expect(JSON.parse(declared(space))).toEqual({
       libraries: [{ id: "stills", label: "Stills", description: "Frames from the shoot" }],
@@ -304,7 +304,7 @@ describe("offering the folders on this computer's list", () => {
       label: "Film stills",
       path: stills,
       access: "read-only",
-      copilot: "none",
+      assistant: "none",
     });
     expect(locations(spaceId)).toEqual({ "film-stills": { path: stills, access: "read-only" } });
   });
@@ -344,41 +344,41 @@ describe("changing a library", () => {
     expect(() => setSpaceLibraryAccess(space, "nope", "read-write")).toThrow(/Not one of this space's libraries/);
   });
 
-  // A library starts closed to the copilot, which never gets more than the
+  // A library starts closed to the assistant, which never gets more than the
   // library itself allows, and keeps its level through a relocate.
-  it("sets what the copilot may do in a located library, never above the library's access", () => {
+  it("sets what the assistant may do in a located library, never above the library's access", () => {
     const spaceId = register(space, { footage: { path: footage, access: "read-only" } });
-    expect(readLibraries(space)[0].copilot).toBe("none");
+    expect(readLibraries(space)[0].assistant).toBe("none");
 
-    setSpaceLibraryCopilot(space, "footage", "read-only");
-    expect(locations(spaceId)?.footage).toEqual({ path: footage, access: "read-only", copilot: "read-only" });
-    expect(() => setSpaceLibraryCopilot(space, "footage", "read-write")).toThrow(/access to Read & write first/);
+    setSpaceLibraryAssistant(space, "footage", "read-only");
+    expect(locations(spaceId)?.footage).toEqual({ path: footage, access: "read-only", assistant: "read-only" });
+    expect(() => setSpaceLibraryAssistant(space, "footage", "read-write")).toThrow(/access to Read & write first/);
     for (const value of ["rw", "NONE", "", undefined, 1]) {
-      expect(() => setSpaceLibraryCopilot(space, "footage", value)).toThrow(/Not a copilot access/);
+      expect(() => setSpaceLibraryAssistant(space, "footage", value)).toThrow(/Not an assistant access/);
     }
-    expect(() => setSpaceLibraryCopilot(space, "stills", "read-only")).toThrow(/Locate this library/);
+    expect(() => setSpaceLibraryAssistant(space, "stills", "read-only")).toThrow(/Locate this library/);
 
     setSpaceLibraryAccess(space, "footage", "read-write");
-    setSpaceLibraryCopilot(space, "footage", "read-write");
-    expect(libraryRows(space).libraries[0]).toMatchObject({ access: "read-write", copilot: "read-write" });
+    setSpaceLibraryAssistant(space, "footage", "read-write");
+    expect(libraryRows(space).libraries[0]).toMatchObject({ access: "read-write", assistant: "read-write" });
     locateSpaceLibrary(space, "footage", stills);
-    expect(locations(spaceId)?.footage).toEqual({ path: stills, access: "read-write", copilot: "read-write" });
+    expect(locations(spaceId)?.footage).toEqual({ path: stills, access: "read-write", assistant: "read-write" });
 
-    // Lowering the access lowers the copilot's with it.
+    // Lowering the access lowers the assistant's with it.
     setSpaceLibraryAccess(space, "footage", "read-only");
-    expect(locations(spaceId)?.footage).toEqual({ path: stills, access: "read-only", copilot: "read-only" });
-    setSpaceLibraryCopilot(space, "footage", "none");
+    expect(locations(spaceId)?.footage).toEqual({ path: stills, access: "read-only", assistant: "read-only" });
+    setSpaceLibraryAssistant(space, "footage", "none");
     expect(locations(spaceId)?.footage).toEqual({ path: stills, access: "read-only" });
   });
 
   // A hand-edited level above the access reads as the access allows, and one
   // nobody chose as none.
-  it("reads the copilot's level held to the library's access", () => {
+  it("reads the assistant's level held to the library's access", () => {
     register(space, {
-      footage: { path: footage, access: "read-only", copilot: "read-write" },
-      stills: { path: stills, access: "read-write", copilot: "everything" } as unknown as LibraryLocation,
+      footage: { path: footage, access: "read-only", assistant: "read-write" },
+      stills: { path: stills, access: "read-write", assistant: "everything" } as unknown as LibraryLocation,
     });
-    expect(readLibraries(space).map((entry) => entry.copilot)).toEqual(["read-only", "none"]);
+    expect(readLibraries(space).map((entry) => entry.assistant)).toEqual(["read-only", "none"]);
   });
 
   it("relabels in the space's file, a blank label going back to the folder's name or the id", async () => {

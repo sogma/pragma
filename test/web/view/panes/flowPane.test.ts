@@ -229,7 +229,7 @@ describe("flowPane", () => {
     expect(notices.add).toHaveBeenCalledTimes(1);
   });
 
-  it("previews a result's file over the pane, holding its keys off the canvas and pointing the copilot and the Info tab at it until it closes", async () => {
+  it("previews a result's file over the pane, holding its keys off the canvas and pointing the assistant and the Info tab at it until it closes", async () => {
     const openPath = vi.fn();
     const contextMenu = { open: vi.fn(), close: vi.fn(), isOpen: () => false };
     const pane = setup(vi.fn(), { openPath, contextMenu });

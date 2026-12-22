@@ -121,7 +121,7 @@ const FILE_VIEW_PARAMS = [
   ["canvasPath", "canvas"],
 ] as const;
 
-// Whether a path names a file of a library the copilot may not read, or one
+// Whether a path names a file of a library the assistant may not read, or one
 // that doesn't parse. Such a library puts nothing of its own on screen, its
 // images included: None means none.
 function isClosedLibraryPath(spaceRoot: string, named: string): boolean {
@@ -133,12 +133,12 @@ function isClosedLibraryPath(spaceRoot: string, named: string): boolean {
   }
   if (!isLibraryRoot(root)) return false;
   const library = readLibraries(spaceRoot).find((entry) => entry.id === root.library);
-  return library === undefined || library.copilot === "none";
+  return library === undefined || library.assistant === "none";
 }
 
 // A path the editor sent, against whichever root it names, as its pane
-// resolves it, with the address the copilot names it by. One that isn't
-// there to see, a hidden one included, leaves the copilot nothing on screen
+// resolves it, with the address the assistant names it by. One that isn't
+// there to see, a hidden one included, leaves the assistant nothing on screen
 // rather than failing the chat.
 function shownFile(spaceRoot: string, named: string): { filePath: string; path: string } | undefined {
   if (isClosedLibraryPath(spaceRoot, named)) return undefined;
@@ -169,7 +169,7 @@ function parseSelectedFile(spaceRoot: string, query: (name: string) => string | 
 // wins over `path`, which may be a stale one left over from whatever was
 // open before. A request naming none is a turn with no file open — sent,
 // never refused, so the chat answers whatever the editor is showing. A
-// library's file counts only in a library the copilot may read.
+// library's file counts only in a library the assistant may read.
 function parseEditorContext(spaceRoot: string, query: (name: string) => string | undefined): EditorContext {
   const folderPath = query("folderPath");
   if (folderPath !== undefined) {
@@ -201,10 +201,10 @@ function parseEditorContext(spaceRoot: string, query: (name: string) => string |
 }
 
 // What a turn carries, each entry as it stands on disk, a folder said so by
-// the disk rather than the client; or why one can't go. An entry the copilot
+// the disk rather than the client; or why one can't go. An entry the assistant
 // may not see, a hidden one included, is refused as one that isn't there.
 //
-// Each is rebuilt, so a field left out here never reaches the copilot: a
+// Each is rebuilt, so a field left out here never reaches the assistant: a
 // picture's regions are copied across, and a folder named like a picture
 // drops them. A PDF is read here, before the turn is recorded, and carries
 // the name of the file in `chat` that keeps its text.
@@ -240,7 +240,7 @@ async function attachedEntries(
       const name = basenameOf(found.path);
       if (!isChatFileName(chatPdfTextName(name))) return `"${name}" can't be added: its name is too long.`;
       if (found.size > CHAT_PDF_MAX_BYTES) {
-        return `"${name}" is over the ${CHAT_PDF_MAX_BYTES / (1024 * 1024)} MB the copilot takes of a PDF.`;
+        return `"${name}" is over the ${CHAT_PDF_MAX_BYTES / (1024 * 1024)} MB the assistant takes of a PDF.`;
       }
       try {
         const text = await keepChatPdf(spaceRoot, chat, name, await contentFiles.readBytes(found.filePath), signal);
@@ -278,7 +278,7 @@ function setupRefusal(c: Context, error: unknown): Response | undefined {
   return c.json<ErrorBody>({ message: (error as Error).message, need }, need.kind === "providerKey" ? 401 : 400);
 }
 
-// A copilot turn as the generation log keeps it: how its calls went and what
+// An assistant turn as the generation log keeps it: how its calls went and what
 // they came to. Its words stay in the chat's own log.
 async function loggedTurn(
   spaceRoot: string,
@@ -451,7 +451,7 @@ export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
       if (isAgentModelRef(model))
         return c.text("Choose a built-in model for this thread or start a new chat with the connected provider.", 400);
       if (body.mode !== undefined && !CHAT_MODES.includes(body.mode)) {
-        return c.text(`Unknown copilot mode "${body.mode}".`, 400);
+        return c.text(`Unknown assistant mode "${body.mode}".`, 400);
       }
       if (body.attached !== undefined && !isChatAttachments(body.attached)) {
         return c.text("Each thing a turn carries is a path or a file the chat keeps.", 400);
@@ -566,10 +566,10 @@ export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
     if (!isChatId(id)) return c.text("A file names its chat.", 400);
     const pdf = isChatPdf(name);
     if (!isChatFileName(pdf ? chatPdfTextName(name) : name))
-      return c.text(`The copilot takes ${CHAT_FILE_KINDS}.`, 415);
+      return c.text(`The assistant takes ${CHAT_FILE_KINDS}.`, 415);
     const max = chatFileMaxBytes(name);
     const data = await bodyUpTo(c.req.raw, max);
-    if (!data) return c.text(`The copilot takes at most ${max / (1024 * 1024)} MB of such a file.`, 413);
+    if (!data) return c.text(`The assistant takes at most ${max / (1024 * 1024)} MB of such a file.`, 413);
     if (data.length === 0) return c.text("Empty file", 400);
     if (!pdf) return c.json<ChatFileResponse>({ name: await keepChatFile(spaceRoot, id, name, data) });
     try {
@@ -677,7 +677,7 @@ export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
     return c.body(null, 204);
   });
 
-  // Only the page reaches this, never the copilot's tools nor an agent's
+  // Only the page reaches this, never the assistant's tools nor an agent's
   // token, so what a chat may change is the user's word alone.
   app.post("/api/chats/allow", async (c) => {
     const body = (await c.req.json()) as Incoming<ChatAllowRequestBody>;

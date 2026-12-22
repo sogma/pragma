@@ -43,7 +43,7 @@ const recording = (made: { fit?: InlinePicture; convert?: InlinePicture }) => {
 
 afterEach(() => installImageProcessor(createSharpImageProcessor()));
 
-describe("a picture as the copilot sends it to a model", () => {
+describe("a picture as the assistant sends it to a model", () => {
   it("goes as it is while its size and bytes are within what a model takes", async () => {
     const calls = recording({});
     const picture = await png(2576, 1400, 4 * MB);

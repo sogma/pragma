@@ -131,7 +131,7 @@ describe("a turn's changes in Suggesting", () => {
     );
   });
 
-  it("creates what a change needs before it, and tells the copilot all of it at once", async () => {
+  it("creates what a change needs before it, and tells the assistant all of it at once", async () => {
     const { set, deps } = setup(CAST, "suggesting");
     await set.start();
     const flow = button(set, "Add cast.flow.html", "apply");
@@ -222,7 +222,7 @@ describe("a turn's changes in Suggesting", () => {
     footer(set, "Accept the rest")?.click();
     await vi.waitFor(() => expect(head(set)).toBe("Applied 4 of the 5 changes."));
     expect(putFile).toHaveBeenCalledWith("outline.md", OUTLINE.kind === "edit" && OUTLINE.newContent, "r1", {
-      source: "copilot",
+      source: "assistant",
     });
     expect(set.element.querySelector(".chat-confirm-actions")?.hasAttribute("hidden")).toBe(true);
     expect(vi.mocked(deps.keep).mock.lastCall?.[1]).toEqual([
@@ -244,7 +244,7 @@ describe("a turn's changes in Suggesting", () => {
 
     const look = view.look();
     expect(look).toMatchObject({
-      who: "Proposed by the copilot",
+      who: "Proposed by the assistant",
       when: "Set up the cast list",
       related: { words: "Used by", path: "Add cast.flow.html", after: ", proposed with it" },
     });
@@ -301,7 +301,7 @@ describe("a turn's changes in Suggesting", () => {
     expect(putFile).not.toHaveBeenCalled();
   });
 
-  it("draws an edit over a file changed since the copilot read it, rather than writing over it", async () => {
+  it("draws an edit over a file changed since the assistant read it, rather than writing over it", async () => {
     let open = false;
     const proposeEdit = vi.fn<ProposalSurface["propose"]>(() => (open ? 2 : undefined));
     const { set, deps } = setup([OUTLINE], "suggesting", { propose: proposeEdit });
@@ -314,7 +314,7 @@ describe("a turn's changes in Suggesting", () => {
     await vi.waitFor(() => expect(rows(set)).toEqual([["outline.md", "2 in the editor", "changed"]]));
     expect(deps.tabs.openEntryBeside).toHaveBeenCalledWith("outline.md");
     expect(item(set, "outline.md").querySelector(".chat-change-note")?.textContent).toBe(
-      "Changed since the copilot read it: its changes are drawn over the file in the editor.",
+      "Changed since the assistant read it: its changes are drawn over the file in the editor.",
     );
   });
 
@@ -339,7 +339,7 @@ describe("a turn's changes in Suggesting", () => {
     await vi.waitFor(() => expect(rows(set)).toEqual([["cast.table.html", "4 in the Table", "changed"]]));
     expect(deps.tabs.openEntryBeside).toHaveBeenCalledWith("cast.table.html");
     expect(item(set, "cast.table.html").querySelector(".chat-change-note")?.textContent).toBe(
-      "Changed since the copilot read it: its change is drawn in the Table.",
+      "Changed since the assistant read it: its change is drawn in the Table.",
     );
     button(set, "cast.table.html", "apply")?.click();
     await vi.waitFor(() => expect(decideProposal).toHaveBeenCalledWith("cast.table.html", true));
@@ -381,7 +381,7 @@ describe("a turn's changes in Suggesting", () => {
     expect(vi.mocked(deps.keep).mock.lastCall?.[2]).toBe("(The user's `text_1` on node `a` stayed.)");
   });
 
-  it("tells the copilot what stayed the user's when a drawn Flow change is accepted", async () => {
+  it("tells the assistant what stayed the user's when a drawn Flow change is accepted", async () => {
     let settle: ((outcome: ProposalOutcome) => void) | undefined;
     const propose = vi.fn<ProposalSurface["propose"]>((_edit, onSettled) => {
       settle = onSettled;
@@ -569,7 +569,7 @@ describe("a Flow's change on the card", () => {
 });
 
 describe("a turn's changes in Editing", () => {
-  // The copilot's instructions for its scope, its name in another case.
+  // The assistant's instructions for its scope, its name in another case.
   const RULES: TurnChange = {
     kind: "edit",
     path: "notes/agents.md",
@@ -622,7 +622,7 @@ describe("a turn's changes in Editing", () => {
 
     button(set, "notes/agents.md", "apply")?.click();
     await vi.waitFor(() => expect(head(set)).toBe("Made 2 changes."));
-    expect(putFile).toHaveBeenLastCalledWith("notes/agents.md", "Be terse.\n", "r1", { source: "copilot" });
+    expect(putFile).toHaveBeenLastCalledWith("notes/agents.md", "Be terse.\n", "r1", { source: "assistant" });
     expect(button(set, "notes/agents.md", "undo")).toBeNull();
     expect(button(set, "outline.md", "undo")).not.toBeNull();
   });
@@ -643,7 +643,7 @@ describe("a turn's changes in Editing", () => {
 
     button(set, skill.path, "apply")?.click();
     await vi.waitFor(() =>
-      expect(putFile).toHaveBeenLastCalledWith(skill.path, "More steps.\n", "r2", { source: "copilot" }),
+      expect(putFile).toHaveBeenLastCalledWith(skill.path, "More steps.\n", "r2", { source: "assistant" }),
     );
   });
 
@@ -696,9 +696,9 @@ describe("a turn's changes in Editing", () => {
     const { set } = setup([rules, note, skill, OUTLINE], "editing");
     await set.start();
     const why = (path: string) => item(set, path).querySelector(".chat-change-waits")?.textContent;
-    expect(why("AGENTS.md")).toBe("Instructions for the Copilot, so it waits for you.");
+    expect(why("AGENTS.md")).toBe("Instructions for the assistant, so it waits for you.");
     expect(why("notes.md")).toBe("Needs a change that waits for you.");
-    expect(why(skill.path)).toBe("One of the Copilot's skills, so it waits for you.");
+    expect(why(skill.path)).toBe("One of the assistant's skills, so it waits for you.");
     expect(why("outline.md")).toBeUndefined();
 
     button(set, "AGENTS.md", "apply")?.click();
@@ -734,7 +734,7 @@ describe("a turn's changes in Editing", () => {
     const { set } = setup([{ ...OUTLINE, model: "anthropic/claude-x" }], "editing");
     await set.start();
     expect(putFile).toHaveBeenCalledWith("outline.md", OUTLINE.kind === "edit" && OUTLINE.newContent, "r1", {
-      source: "copilot",
+      source: "assistant",
       sourceRef: "anthropic/claude-x",
     });
   });
@@ -818,8 +818,8 @@ describe("a turn's changes in Editing", () => {
     item(set, "outline.md").querySelector<HTMLButtonElement>(".chat-change-open")?.click();
     const view = vi.mocked(deps.tabs.openProposal).mock.lastCall?.[0] as ChangeView;
     expect(view.look()).toMatchObject({
-      who: "Proposed by the copilot",
-      outcome: { text: "Changed since the copilot read it, so this edit wasn't written.", state: "changed" },
+      who: "Proposed by the assistant",
+      outcome: { text: "Changed since the assistant read it, so this edit wasn't written.", state: "changed" },
     });
     const [review] = view.look().actions;
     expect(review.label).toBe("Review in the editor");
@@ -884,7 +884,7 @@ describe("a turn's changes in Editing", () => {
     );
   });
 
-  it("tells the copilot what the surface says it kept of the user's, in place of a count", async () => {
+  it("tells the assistant what the surface says it kept of the user's, in place of a count", async () => {
     const note = "(The user had changed these since you read it, so theirs stayed: `text` on node `p`.)";
     const proposeEdit = vi.fn<ProposalSurface["propose"]>((_edit, onSettled) => {
       onSettled({ accepted: 1, rejected: 0, dropped: 1, replaced: false, note });
@@ -1001,7 +1001,7 @@ describe("a change outside the chat's context", () => {
     await vi.waitFor(() => expect(head(set)).toBe("Made 3 of 4 changes. 1 waits for you."));
     expect(deps.allow).toHaveBeenCalledWith("projects/kai");
     expect(postCreateEntry).toHaveBeenCalledWith("projects/kai", "a.md", "file", "# A\n");
-    expect(putFile).toHaveBeenLastCalledWith("projects/kai/drafts/b.md", "B\n", "r1", { source: "copilot" });
+    expect(putFile).toHaveBeenLastCalledWith("projects/kai/drafts/b.md", "B\n", "r1", { source: "assistant" });
     expect(outsideLine(set, "projects/kai/a.md")).toBeNull();
     expect(outsideLine(set, "notes.md")).not.toBeNull();
     expect(vi.mocked(deps.keep).mock.lastCall?.[2]).toContain(
@@ -1039,7 +1039,7 @@ describe("a change outside the chat's context", () => {
     await vi.waitFor(() => expect(head(set)).toBe("1 of 2 changes decided."));
     expect(deps.allow).toHaveBeenCalledWith("");
     expect(putFile).toHaveBeenCalledTimes(1);
-    expect(putFile).toHaveBeenLastCalledWith("notes.md", "N\n", "r1", { source: "copilot" });
+    expect(putFile).toHaveBeenLastCalledWith("notes.md", "N\n", "r1", { source: "assistant" });
     expect(outsideLine(set, LIBRARY.path)).not.toBeNull();
   });
 

@@ -41,7 +41,7 @@ const action = (label: string, accepts: boolean): ChangeAction => ({
 });
 
 const LOOK: ChangeLook = {
-  who: "Proposed by the copilot",
+  who: "Proposed by the assistant",
   when: "Set up the cast list",
   actions: [action("Reject", false), action("Accept", true)],
 };
@@ -63,7 +63,7 @@ describe("a change's tab", () => {
     const { view } = fakeChange(LOOK);
     const { pane, actions, lines } = await show(view);
     expect(pane.element.querySelector(".version-heading")?.textContent).toBe(
-      "Proposed by the copilot·Set up the cast list",
+      "Proposed by the assistant·Set up the cast list",
     );
     expect(lines("remove")).toEqual(["two"]);
     expect(lines("add")).toEqual(["three"]);

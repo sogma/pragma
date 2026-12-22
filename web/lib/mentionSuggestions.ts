@@ -1,4 +1,4 @@
-// The `@` list in the copilot's prompt: the pictures going with the turn and
+// The `@` list in the assistant's prompt: the pictures going with the turn and
 // the regions selected on them, each by its mention, with a look at what it
 // names. A pick writes `@<mention>` and a space in place of what was typed.
 import type { RegionBox } from "../../src/protocol/pictureRegions.ts";

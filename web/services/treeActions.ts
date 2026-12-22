@@ -187,7 +187,7 @@ export interface TreeActions {
   revealCreated(created: CreateEntryResponse): Promise<void>;
   confirmDelete(nodes: readonly SpaceTreeNode[]): Promise<void>;
   /** Moves `path` to the Trash for an action whose own click was the
-   * confirmation: chat's Undo of something the copilot created. It asks first
+   * confirmation: chat's Undo of something the assistant created. It asks first
    * only when the move would also unpublish or break links, since the click
    * named the Trash, not those, and resolves undefined when the user says no. */
   trash(path: string): Promise<{ unpublishNote?: string } | undefined>;
@@ -377,7 +377,7 @@ export function createTreeActions(deps: TreeActionsDeps): TreeActions {
 
   // `shown` says whether the user can see where the new file landed: the
   // tree drew a row for it, or another surface drew the name field. Only the
-  // user's own create opens in Edit mode: one the copilot made leaves the
+  // user's own create opens in Edit mode: one the assistant made leaves the
   // keyboard in the chat.
   async function revealCreated(
     created: CreateEntryResponse,

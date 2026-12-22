@@ -288,7 +288,7 @@ describe("ensure", () => {
 
 describe("showPermissions", () => {
   it("names a root by its name, a library's included, never by its address", () => {
-    setLibraryPermissions([{ id: "refs", label: "Refs", access: "read-only", missing: false, copilot: "none" }]);
+    setLibraryPermissions([{ id: "refs", label: "Refs", access: "read-only", missing: false, assistant: "none" }]);
     onTestFinished(() => setLibraryPermissions([]));
     const { broker, host } = setup();
     const scope = (path: string) => ({ key: `sendContext:${path}`, type: "sendContext", path });

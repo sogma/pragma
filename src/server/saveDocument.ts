@@ -18,7 +18,7 @@ import { revisionOf, writeFileAtomic } from "./spaceFiles.ts";
  * revision is minted from the bytes written, not re-read, so a write landing
  * just after this one can't be passed off as this save's result.
  *
- * Only for a save a human performed — an editor save, or the copilot's edit
+ * Only for a save a human performed — an editor save, or the assistant's edit
  * to the open document. A granted `writeDocument` owes the site the same
  * bookkeeping, but carrying a flow's grants across it is not its to do. */
 export async function saveDocument(

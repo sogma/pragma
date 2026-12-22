@@ -85,7 +85,7 @@ export async function inlinePicture(picture: Picture): Promise<InlinePicture> {
 const MODEL_LONGEST = 2576;
 const MODEL_BYTES = 5 * 1024 * 1024;
 
-/** A picture as the copilot sends it to a model to look at: as it is when its
+/** A picture as the assistant sends it to a model to look at: as it is when its
  * size and bytes are within what a model takes, otherwise shrunk to fit, and
  * converted to WebP when that is still too many bytes. One that can't be
  * worked on goes as it is. */

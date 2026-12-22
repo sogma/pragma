@@ -4,7 +4,7 @@
 // a folder's shape would hand OKF's rules to a space that never chose them.
 import { readFrontmatter } from "../../../protocol/frontmatter.ts";
 import { dirnameOf } from "../../../protocol/rootedPath.ts";
-import type { ContextRequest } from "../../copilotContext.ts";
+import type { ContextRequest } from "../../assistantContext.ts";
 
 export interface Bundle {
   /** The root folder, written with `/`, "" for the space root. */

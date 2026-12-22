@@ -1,4 +1,4 @@
-// A copilot change drawn on the Table shown, for the user to take or leave
+// An assistant change drawn on the Table shown, for the user to take or leave
 // whole: Changes marks what it adds, removes and changes over the live rows,
 // Result shows the Table Accept leaves, what it adds in green. Drawn as a
 // list that takes no edit, so what is drawn is what Accept lands.

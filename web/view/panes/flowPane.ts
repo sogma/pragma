@@ -93,7 +93,7 @@ export interface FlowPaneDeps
 export interface FlowPane extends EditorPane {
   readonly kind: "flow";
   readonly flowView: FlowView;
-  // A copilot change to the Flow shown, reaching its canvas.
+  // An assistant change to the Flow shown, reaching its canvas.
   propose: FlowProposals["propose"];
   decideProposal: FlowProposals["decideProposal"];
   showProposalLine: FlowProposals["showLine"];
@@ -380,7 +380,7 @@ export function createFlowPane(deps: FlowPaneDeps): FlowPane {
     shown = undefined;
     clearInput();
     reviewing(true);
-    elements.lockNotice.textContent = "Keep or discard the Assistant’s changes before editing or running this Flow.";
+    elements.lockNotice.textContent = "Keep or discard the assistant’s changes before editing or running this Flow.";
     elements.lockNotice.hidden = false;
     deps.onRendered();
     // No graph is mounted. A distinct revision makes the next settled

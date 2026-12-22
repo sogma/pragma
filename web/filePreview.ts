@@ -321,7 +321,7 @@ export interface FilePreviewDeps extends PreviewSources {
    * open, for a pane with no selection of its own to show there. */
   details?: SelectedSection;
   /** The regions selected on the picture at `index`, when it carries any
-   * the preview may edit: one going with an unsent copilot turn. */
+   * the preview may edit: one going with an unsent assistant turn. */
   regions?(index: number): RegionEditing | undefined;
   /** For pictures kept outside every root, as a chat keeps its images, named
    * by their names: what a drag of one carries. They have no ⋮, whose menu

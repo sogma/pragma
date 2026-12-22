@@ -48,7 +48,7 @@ Client text is often confidential: a local model such as Ollama or LM Studio, ad
 
 ## Working rules
 
-The chat copilot reads this file while a document in this folder is open, so it works by these rules too:
+The assistant reads this file while a document in this folder is open, so it works by these rules too:
 
 - Never change the client's quoted English. Translate only the copies below it.
 - Follow the glossary and style guide wherever they cover a term or a convention, reuse the translation memory's approved wording where a passage matches, and raise a query rather than guess.

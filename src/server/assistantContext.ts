@@ -1,4 +1,4 @@
-// What a module adds to the copilot's orientation, after the project README.
+// What a module adds to the assistant's orientation, after the project README.
 // A source reads the space only through the reader it is handed, which keeps
 // back whatever the model may not see, and its section is held to a size
 // limit, so no module can leak a private file into the prompt or crowd the
@@ -79,5 +79,5 @@ function withinLimit(section: ContextSection): ContextSection {
   const end = /[\uD800-\uDBFF]/.test(section.body[CONTEXT_SECTION_LIMIT - 1])
     ? CONTEXT_SECTION_LIMIT - 1
     : CONTEXT_SECTION_LIMIT;
-  return { ...section, body: `${section.body.slice(0, end)}\n\n[Cut short at the copilot's size limit.]` };
+  return { ...section, body: `${section.body.slice(0, end)}\n\n[Cut short at the assistant's size limit.]` };
 }

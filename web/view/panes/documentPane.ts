@@ -1843,7 +1843,7 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
     // Asked of the editor's lock, not the toggle, which raw code ignores; a
     // proposal with nothing in it leaves the mode alone.
     if ((hunks.length || extras.length) && view.state.readOnly) deps.leaveReadingView();
-    const by = edit.model === undefined ? undefined : { source: "copilot" as const, sourceRef: edit.model };
+    const by = edit.model === undefined ? undefined : { source: "assistant" as const, sourceRef: edit.model };
     const shown = proposeEdit(view, { base: before.body, hunks, extras, onSettled, by });
     if (apply) acceptAll(view, userEvent);
     return shown;

@@ -9,7 +9,7 @@ import type { FlowEdgeInstance, FlowGraph, FlowNodeInstance } from "../../src/pr
 import { checkProposal, type ProposedEntries } from "../../src/server/checkProposal.ts";
 import { tempDir } from "../support/isolation.ts";
 
-// What the copilot proposes, checked against a real space on disk: problems
+// What the assistant proposes, checked against a real space on disk: problems
 // come back instead of a proposal, and a Flow comes back with what the host
 // derives from the space filled in, as its editor would record it.
 
@@ -240,7 +240,7 @@ describe("checkProposal", () => {
     ).toEqual(['Prompt "a": a wire comes out of "old_output", a pin it doesn\'t have.']);
   });
 
-  // Every copilot listing leaves out private and hidden entries, so a check
+  // Every assistant listing leaves out private and hidden entries, so a check
   // must not tell the model either is there: a private file reads as absent,
   // and a hidden path is one no path names, there or not.
   it("names a path that leads nowhere, reads a private file as absent, and refuses a hidden path", async () => {
@@ -333,7 +333,7 @@ describe("checkProposal", () => {
     expect(await problemsOf("story.flow.html", wired)).toEqual([]);
   });
 
-  // The copilot's new rows get ids, as every row a host makes does; the
+  // The assistant's new rows get ids, as every row a host makes does; the
   // file's own rows stay as written, an id or none.
   describe("a Table's rows", () => {
     const columns = [{ id: "shot", label: "Shot", type: "text" as const }];

@@ -1,4 +1,4 @@
-// A Flow, Table, Class or Applet the copilot proposes, checked before the
+// A Flow, Table, Class or Applet the assistant proposes, checked before the
 // user sees it: a problem goes back to the model, which can fix it within
 // the turn, so what reaches the user opens as it says. What the host
 // derives from the space, it fills in as a Flow's editor would on opening the
@@ -209,7 +209,7 @@ interface FoundEntry extends ResolvedRootedPath {
 
 // Where a path a Flow names leads, resolved from the Flow's folder as a run
 // resolves it, or why it leads nowhere. A private document reads as absent,
-// as in every listing the copilot gets, so a check never tells the model one
+// as in every listing the assistant gets, so a check never tells the model one
 // is there; no path names a hidden entry. `folderOnly` is for a file a run
 // may create.
 async function findEntry(

@@ -537,7 +537,7 @@ describe("the Skills section", () => {
     const { trust, trustSpace, rows } = section();
     await vi.waitFor(() => expect(rows()).toHaveLength(1));
     expect(trust()?.hidden).toBe(false);
-    expect(trust()?.textContent).toContain("The copilot uses these skills only once you trust this space.");
+    expect(trust()?.textContent).toContain("The assistant uses these skills only once you trust this space.");
 
     answer = { version: "v1", trusted: true, skills: [review] };
     trust()?.querySelector("button")?.click();

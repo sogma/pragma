@@ -1,4 +1,4 @@
-// A minimal text diff: line-level for the copilot's confirm cards,
+// A minimal text diff: line-level for the assistant's confirm cards,
 // word-level for an edit proposed inline in the editor. Both sit on one LCS
 // core, generic over the element type.
 

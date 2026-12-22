@@ -531,7 +531,8 @@ export function installLinkPreview(container: HTMLElement, deps: LinkPreviewDeps
   for (const type of ["pointerdown", "wheel", "dragstart"]) {
     store.add(listen(document, type, outside, { capture: true, passive: true }));
   }
-  // Only a scroll that moves the link: the copilot's chat scrolls as it writes.
+  // Only a scroll that moves the link: the assistant's chat scrolls as it
+  // writes.
   store.add(
     listen(
       document,

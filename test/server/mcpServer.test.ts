@@ -155,7 +155,7 @@ describe("the space's MCP surface", () => {
     expect(await callText("read_space_file", { path: "hello.md" })).toContain("the secret word is banana");
   });
 
-  it("reads a note a section at a time, and gives a file's links, as the copilot's tools do", async () => {
+  it("reads a note a section at a time, and gives a file's links, as the assistant's tools do", async () => {
     writeFileSync(
       path.join(space, "look.md"),
       "# Look\n\n## Light\n\nWarm.\n\n## Camera\n\nWide.\n\n[Hello](hello.md)\n",

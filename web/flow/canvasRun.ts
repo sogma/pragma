@@ -290,7 +290,7 @@ export function createCanvasRun(deps: CanvasRunDeps): CanvasRun {
       window.alert(
         flow.file.locked
           ? `This Flow uses ${formatVersionPhrase(flow.file.version)}, so it can't be run here.`
-          : "Accept or reject Copilot's change before running the Flow.",
+          : "Accept or reject the assistant's change before running the Flow.",
       );
       return;
     }

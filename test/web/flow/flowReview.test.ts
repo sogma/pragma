@@ -38,7 +38,7 @@ const wire: FlowEdgeInstance = {
   targetPort: "text",
 };
 
-// What the copilot read, and the change it made from that: Separator set,
+// What the assistant read, and the change it made from that: Separator set,
 // the Show Text and its wire removed, a second Join Text added.
 const base: FlowGraph = { nodes: [join("joinText-1", { separator: " " }), show("showText-2")], edges: [wire] };
 const theirs: FlowGraph = { nodes: [join("joinText-1", { separator: " / " }), join("joinText-3", {}, 200)], edges: [] };
@@ -187,9 +187,9 @@ describe("flowReview", () => {
   // canvas is saved with the graph Accept or Reject comes back to.
   it("names who made a change from outside the canvas on its save, and only on its own", () => {
     const { scheduleSave, view } = setup();
-    const copilot = { source: "copilot", sourceRef: "anthropic/claude-x" } as const;
-    view.applyChange((live) => ({ ...live, nodes: live.nodes.slice(0, 1) }), copilot);
-    expect(scheduleSave.mock.lastCall?.[3]).toEqual(copilot);
+    const assistant = { source: "assistant", sourceRef: "anthropic/claude-x" } as const;
+    view.applyChange((live) => ({ ...live, nodes: live.nodes.slice(0, 1) }), assistant);
+    expect(scheduleSave.mock.lastCall?.[3]).toEqual(assistant);
     view.setMetadata([{ key: "description", values: ["Joins the prompts."] }]);
     expect(scheduleSave.mock.lastCall?.[3]).toBeUndefined();
   });

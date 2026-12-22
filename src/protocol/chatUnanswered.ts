@@ -20,7 +20,7 @@ export function unansweredReason(unanswered: ChatUnanswered): { why: string; adv
         advice: " Start a new thread, or give a model you run yourself a longer context length.",
       };
     case "stepLimit":
-      return { why: `The copilot stopped after ${unanswered.steps} steps without answering.`, advice: "" };
+      return { why: `The assistant stopped after ${unanswered.steps} steps without answering.`, advice: "" };
     case "empty":
       return { why: "The model ended its turn without a reply.", advice: "" };
   }

@@ -1,4 +1,4 @@
-// A chat's image card: the copilot's prompt for the user to change, the
+// A chat's image card: the assistant's prompt for the user to change, the
 // images it is made from, the image model, the aspect ratio and Generate,
 // each image made a tile under them. A reopened chat's card keeps its tiles
 // but not Generate.
@@ -79,7 +79,7 @@ export interface ImageCardPlace {
 }
 
 /** A proposed image's card, by its id, and the keeper of its words and of
- * the note the copilot is told. */
+ * the note the assistant is told. */
 export interface ProposedImageCard extends ImageCardPlace {
   card: string;
   keep(text: ChatSentence, note?: string): void;
@@ -117,7 +117,7 @@ export function chatImageName(name: string): HTMLElement {
   return el;
 }
 
-// Where an image's copies went, as "Looked at:" names what the copilot saw.
+// Where an image's copies went, as "Looked at:" names what the assistant saw.
 function savedRow(paths: readonly string[]): HTMLElement {
   return labeledPaths(
     "Saved as:",

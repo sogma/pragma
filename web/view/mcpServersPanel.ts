@@ -74,7 +74,7 @@ export function wireMcpServersPanel(root: HTMLElement, deps: McpServersPanelDeps
   const keyInput = must<HTMLInputElement>("#mcp-form-key", root);
   const flowsRow = must<HTMLDivElement>("#mcp-form-flows-row", root);
   const flowsSwitch = must<HTMLButtonElement>("#mcp-form-flows", root);
-  const copilotSwitch = must<HTMLButtonElement>("#mcp-form-copilot", root);
+  const assistantSwitch = must<HTMLButtonElement>("#mcp-form-assistant", root);
   const signInButton = must<HTMLButtonElement>("#mcp-form-sign-in", root);
   const setButton = must<HTMLButtonElement>("#mcp-form-set", root);
   const testButton = must<HTMLButtonElement>("#mcp-form-test", root);
@@ -90,7 +90,7 @@ export function wireMcpServersPanel(root: HTMLElement, deps: McpServersPanelDeps
   let editing = false;
   let knownIds: string[] = [];
   let providerIds: string[] = [];
-  let copilot = false;
+  let assistant = false;
   let flows = false;
   let flowsAvailable = false;
   let tokenSet = false;
@@ -151,7 +151,7 @@ export function wireMcpServersPanel(root: HTMLElement, deps: McpServersPanelDeps
 
     flowsRow.hidden = !editing || !flowsAvailable;
     flowsSwitch.setAttribute("aria-checked", String(flows));
-    copilotSwitch.setAttribute("aria-checked", String(copilot));
+    assistantSwitch.setAttribute("aria-checked", String(assistant));
 
     // A server that asked for a token has just shown it offers no sign-in.
     signInButton.hidden = !editing || signIn.state === "signed-in" || needsToken;
@@ -294,7 +294,7 @@ export function wireMcpServersPanel(root: HTMLElement, deps: McpServersPanelDeps
     savedUrl = row?.url ?? "";
     urlInput.value = savedUrl;
     nameInput.value = row?.label ?? "";
-    copilot = row?.copilot ?? false;
+    assistant = row?.assistant ?? false;
     flows = row?.flows ?? false;
     flowsAvailable = row?.flowsAvailable ?? false;
     tokenSet = row?.keySource === "stored";
@@ -325,7 +325,7 @@ export function wireMcpServersPanel(root: HTMLElement, deps: McpServersPanelDeps
 
     const label = adding ? labelFromUrl(url) : nameInput.value.trim() || formServerId;
     const id = adding ? uniqueId(label) : formServerId;
-    const payload: SaveMcpServerRequestBody = adding ? { id, label, url, copilot } : { id, label };
+    const payload: SaveMcpServerRequestBody = adding ? { id, label, url, assistant } : { id, label };
     if (key) payload.apiKey = key;
 
     setButton.disabled = true;
@@ -367,13 +367,13 @@ export function wireMcpServersPanel(root: HTMLElement, deps: McpServersPanelDeps
   }
 
   // On a saved server a switch applies at once, as Settings' other switches
-  // do; while adding, Copilot is saved with the server.
-  async function onCopilotToggle(): Promise<void> {
-    copilot = !copilot;
+  // do; while adding, the choice is saved with the server.
+  async function onAssistantToggle(): Promise<void> {
+    assistant = !assistant;
     render();
     if (!editing) return;
-    await saveSwitch({ copilot }, () => {
-      copilot = !copilot;
+    await saveSwitch({ assistant }, () => {
+      assistant = !assistant;
     });
   }
 
@@ -385,7 +385,7 @@ export function wireMcpServersPanel(root: HTMLElement, deps: McpServersPanelDeps
     });
   }
 
-  async function saveSwitch(change: { copilot?: boolean; flows?: boolean }, undo: () => void): Promise<void> {
+  async function saveSwitch(change: { assistant?: boolean; flows?: boolean }, undo: () => void): Promise<void> {
     try {
       await postSaveMcpServer({ id: formServerId, ...change });
       deps.onServersChanged();
@@ -413,7 +413,7 @@ export function wireMcpServersPanel(root: HTMLElement, deps: McpServersPanelDeps
           const heading = el("span", "providers-row-heading");
           heading.append(el("span", "providers-row-name", row.label));
           if (row.flowsAvailable && row.flows) heading.append(labelPill("Flows"));
-          if (row.copilot) heading.append(labelPill("Assistant"));
+          if (row.assistant) heading.append(labelPill("Assistant"));
           const meta = el("span", "settings-list-row-meta");
           meta.append(heading);
           return buildOpenRow(row.id, [meta], () => openForm(row));
@@ -449,7 +449,7 @@ export function wireMcpServersPanel(root: HTMLElement, deps: McpServersPanelDeps
   urlInput.addEventListener("input", render);
   nameInput.addEventListener("input", render);
   removeButton.addEventListener("click", () => void onRemove());
-  copilotSwitch.addEventListener("click", () => void onCopilotToggle());
+  assistantSwitch.addEventListener("click", () => void onAssistantToggle());
   flowsSwitch.addEventListener("click", () => void onFlowsToggle());
   addButton.addEventListener("click", () => openForm());
   testButton.addEventListener("click", () => void connect());

@@ -148,7 +148,7 @@ function createSpaceMcpServer(
     });
   }
 
-  // The generation log, read as the agent API reads the space: no copilot
+  // The generation log, read as the agent API reads the space: no assistant
   // calls, and no prompt that used a file this surface won't show.
   {
     const { name, title, description, input } = generationsTool(spaceRoot, agentReader(spaceRoot), { chats: false });

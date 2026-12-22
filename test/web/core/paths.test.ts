@@ -187,8 +187,8 @@ describe("opensFromTrash", () => {
 describe("isReadOnlyTab", () => {
   it("locks a user skill's file, a read-only library's and a trashed one, never a space skill's or a space file", () => {
     setLibraryPermissions([
-      { id: "footage", label: "Footage", access: "read-only", missing: false, copilot: "none" },
-      { id: "drafts", label: "Drafts", access: "read-write", missing: false, copilot: "none" },
+      { id: "footage", label: "Footage", access: "read-only", missing: false, assistant: "none" },
+      { id: "drafts", label: "Drafts", access: "read-write", missing: false, assistant: "none" },
     ]);
     expect(isReadOnlyTab({ kind: "skill", address: "user:.agents/skills/outline/SKILL.md" })).toBe(true);
     expect(isReadOnlyTab({ kind: "skill", address: ".agents/skills/outline/SKILL.md" })).toBe(false);

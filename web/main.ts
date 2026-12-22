@@ -754,9 +754,9 @@ async function main(): Promise<void> {
   const showTitle = wireWindowTitle(APP_NAME, tabs);
 
   // Everything outside the groups that follows the focused tab: the
-  // copilot's and toolkits' notion of the open document, the inspector, the tree
-  // highlight. Nothing here knows a kind beyond whether the tab names a text
-  // document or a directory.
+  // assistant's and toolkits' notion of the open document, the inspector, the
+  // tree highlight. Nothing here knows a kind beyond whether the tab names a
+  // text document or a directory.
   tabs.onFocus((tab) => {
     contextMenu.close();
 

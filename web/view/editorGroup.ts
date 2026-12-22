@@ -105,7 +105,7 @@ function tabLabel(tab: Tab): string {
     const name = isSpaceSkillAddress(tab.path) ? skillFileLabel(tab.path) : stripExtension(basenameOf(tab.path));
     return `${name} (${versionWhen(tab.version.time)})`;
   }
-  if (tab.kind === "proposal") return `${stripExtension(basenameOf(tab.path))} (copilot)`;
+  if (tab.kind === "proposal") return `${stripExtension(basenameOf(tab.path))} (assistant)`;
   return stripExtension(basenameOf(tab.path));
 }
 
@@ -114,7 +114,8 @@ function tabTitle(tab: Tab): string {
   if (tab.kind === "skill") return tab.address;
   if (tab.kind === "trash") return `${tab.name}, in the trash`;
   if (tab.kind === "version") return `${tab.path}, kept ${dateTimeLabel(tab.version.time)}`;
-  if (tab.kind === "proposal") return `${tab.path}, as the copilot ${tab.change.proposed ? "proposes it" : "wrote it"}`;
+  if (tab.kind === "proposal")
+    return `${tab.path}, as the assistant ${tab.change.proposed ? "proposes it" : "wrote it"}`;
   return tab.path;
 }
 

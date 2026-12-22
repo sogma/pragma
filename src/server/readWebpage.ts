@@ -1,4 +1,4 @@
-// The copilot's read_webpage tool. Without asking, it reads only a link the
+// The assistant's read_webpage tool. Without asking, it reads only a link the
 // user wrote in this chat: a link the model builds, or finds on a page,
 // could carry what it has read out in its address, to a server the user
 // never chose. Any other link is refused and shown to the user to add.
@@ -74,7 +74,7 @@ export function readWebpageTool(pages: ChatPages, fetchPage = fetchWebpage) {
     if (!links.has(url)) {
       if (!askedToRead.includes(link)) askedToRead.push(link);
       return (
-        `Pragma didn't read ${link}: without asking, the copilot reads only links the user wrote in this chat. ` +
+        `Pragma didn't read ${link}: without asking, the assistant reads only links the user wrote in this chat. ` +
         "The user is shown this link with a button that adds it to their message: if you need the page, say so."
       );
     }

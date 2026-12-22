@@ -17,7 +17,7 @@ export interface WebPage {
   cut: boolean;
 }
 
-/** A page that couldn't be read. Its message says why, in words the copilot
+/** A page that couldn't be read. Its message says why, in words the assistant
  * can pass on to the user. */
 export class UnreadablePage extends Error {
   constructor(message: string) {

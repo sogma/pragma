@@ -371,7 +371,7 @@ describe("the chat route", () => {
     const library = tempDir("pragma-assistant-library-");
     const closed = tempDir("pragma-assistant-closed-");
     giveSpaceLibraries(configDir, spaceRoot, [
-      { id: "footage", label: "Footage", path: library, access: "read-only", copilot: "read-only" },
+      { id: "footage", label: "Footage", path: library, access: "read-only", assistant: "read-only" },
       { id: "closed", label: "Closed", path: closed, access: "read-only" },
     ]);
     writeFileSync(path.join(library, "still.png"), "");
@@ -412,9 +412,9 @@ describe("the chat route", () => {
     }
   });
 
-  // None means none: a library the copilot may not see puts nothing of its
+  // None means none: a library the assistant may not see puts nothing of its
   // own on screen, its images included.
-  it("names a library's file in its own view only where the copilot may read the library", async () => {
+  it("names a library's file in its own view only where the assistant may read the library", async () => {
     const library = tempDir("pragma-assistant-library-");
     writeFileSync(path.join(library, "still.png"), "");
     writeFileSync(path.join(library, "clip.mp4"), "");
@@ -447,7 +447,7 @@ describe("the chat route", () => {
     }
 
     giveSpaceLibraries(configDir, spaceRoot, [
-      { id: "footage", label: "Footage", path: library, access: "read-only", copilot: "read-only" },
+      { id: "footage", label: "Footage", path: library, access: "read-only", assistant: "read-only" },
     ]);
     for (const [param, libraryPath, named] of views) {
       expect(await promptFor(param, libraryPath), param).toContain(named);

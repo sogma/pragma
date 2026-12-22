@@ -1,4 +1,4 @@
-/* The regions selected on a picture going with a copilot turn
+/* The regions selected on a picture going with an assistant turn
    (web/lib/regionLayer.ts), in the picture's own box as its guides are, and
    drawn in the highlight's lime, as the model's copy draws them. It shares
    the frame's one cell with the picture; contain: size keeps it from sizing

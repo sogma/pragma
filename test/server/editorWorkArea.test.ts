@@ -205,7 +205,7 @@ describe("editor reads and saves with the default sandbox", () => {
     expect(staged.files).toEqual({ [plan]: working.revision });
     expect((await write(app, plan, "stale window", original.revision)).status).toBe(409);
     expect((await write(app, plan, "no base")).status).toBe(409);
-    for (const source of ["restored", "copilot", "flow"] as const) {
+    for (const source of ["restored", "assistant", "flow"] as const) {
       expect((await write(app, plan, "attributed", working.revision, source)).status).toBe(409);
     }
 

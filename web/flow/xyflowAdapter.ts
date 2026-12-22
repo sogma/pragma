@@ -120,7 +120,7 @@ export interface FlowView {
   // Escape clears the node selection.
   hasTransient(): boolean;
   dismissTransient(): void;
-  // The node selected on the canvas, which the copilot is told of and the
+  // The node selected on the canvas, which the assistant is told of and the
   // Info tab shows. None while App mode hides the canvas.
   selectedNode(): FlowNodeInstance | undefined;
   // The canvas's keys (flowKeys.ts): Undo, Redo, and removing or disabling the

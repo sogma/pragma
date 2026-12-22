@@ -1,10 +1,10 @@
-// The chat composer's `/` list: the skills the copilot can read, narrowed by
+// The chat composer's `/` list: the skills the assistant can read, narrowed by
 // what follows the `/`. A pick writes `/name ` into the message, and the
 // server reads each skill a message names that way into its turn, so a name
 // typed by hand works the same: the list only spells it.
 //
 // It offers only what a turn would use. In a space nobody trusted none of
-// its skills reaches the copilot, so a Trust space row stands in for their
+// its skills reaches the assistant, so a Trust space row stands in for their
 // matches; the user's own skills are offered in any space, after the
 // space's, unless the space has one of the same name.
 //
@@ -24,7 +24,7 @@ export interface SkillSource {
   trust(): Promise<void>;
 }
 
-const NONE = "No skills the copilot can use";
+const NONE = "No skills the assistant can use";
 
 interface Offer {
   name: string;

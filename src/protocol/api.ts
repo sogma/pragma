@@ -482,21 +482,21 @@ export interface SpaceSiteEntry {
  * per entry, by a user. */
 export type Access = "read-only" | "read-write";
 
-/** What the copilot may do in a library: nothing at all, read it, or also
+/** What the assistant may do in a library: nothing at all, read it, or also
  * change it. Never more than the library's own access; a library starts with
  * none. */
-export type CopilotAccess = "none" | Access;
+export type AssistantAccess = "none" | Access;
 
 // A library the space declares (its `_libraries.json`), as this host finds
 // it: the folder its space's registry entry keeps, and what Pragma and the
-// copilot may do there.
+// assistant may do there.
 export interface LibraryEntry {
   id: string;
   label: string;
   description?: string;
   path: string;
   access: Access;
-  copilot: CopilotAccess;
+  assistant: AssistantAccess;
 }
 
 // One row of GET /api/space/libraries, for every library the space declares.
@@ -538,9 +538,9 @@ export interface LibraryAccessRequestBody {
   access: Access;
 }
 
-// POST /api/space/libraries/:id/copilot
-export interface LibraryCopilotRequestBody {
-  copilot: CopilotAccess;
+// POST /api/space/libraries/:id/assistant
+export interface LibraryAssistantRequestBody {
+  assistant: AssistantAccess;
 }
 
 // POST /api/space/libraries/:id/label. Blank means the folder's own name.
@@ -1557,7 +1557,7 @@ export function effortFor(
   return levels.reduce((nearest, level) => (distance(level) < distance(nearest) ? level : nearest));
 }
 
-// What the copilot may do in a turn. Viewing reads and answers; Suggesting
+// What the assistant may do in a turn. Viewing reads and answers; Suggesting
 // shows every change for the user to accept; Editing applies changes the
 // moment they arrive, each with an Undo. The server enforces a mode through
 // the tools it hands the model, never through the prompt alone.
@@ -1727,7 +1727,7 @@ export interface McpServerRow {
   keyProblem?: string;
   // A sign-in is used ahead of a stored token.
   signIn: McpSignInStatus;
-  copilot: boolean;
+  assistant: boolean;
   // Whether pragma's own nodes may use the server; `flowsAvailable` says
   // whether any node can, which decides whether the switch is offered.
   flows: boolean;
@@ -1969,7 +1969,7 @@ export interface SelectedRange {
   endColumn: number;
 }
 
-// A proposed rewrite of a whole file. `before` is the text the copilot based
+// A proposed rewrite of a whole file. `before` is the text the assistant based
 // it on, so the client diffs exactly the change it meant to make, even when
 // the file has moved on since.
 export interface ProposedFileEdit {
@@ -1984,7 +1984,7 @@ export interface ProposedFileEdit {
   model?: string;
 }
 
-// A file or folder the copilot proposes to create, under the name the
+// A file or folder the assistant proposes to create, under the name the
 // create route makes it with. `content` is present when a file should be
 // born with text (a new applet, say) rather than empty.
 export interface ProposedCreate {
@@ -2011,36 +2011,36 @@ export interface ChatResponse {
   // Only the live reply can request a prediction. A restored transcript
   // never triggers a model call.
   suggestionId?: string;
-  // The files and folders the copilot proposes to create or change, one
+  // The files and folders the assistant proposes to create or change, one
   // entry each, in the order they are written: a folder before what goes in
   // it. Nothing is written until the user accepts, or in Editing as the
   // reply arrives. An edit to a document on screen is drawn over it.
   changes?: TurnChange[];
-  // Set when the copilot proposes an image. Nothing is made until the user
+  // Set when the assistant proposes an image. Nothing is made until the user
   // picks the image model on its card and generates it there.
   proposedImage?: ProposedImage;
-  // The images the copilot looked at this turn, by space path: each one was
+  // The images the assistant looked at this turn, by space path: each one was
   // sent to the model, which the user is told under the reply.
   lookedAt?: string[];
   // The same for images made in this chat, by name.
   lookedAtChatImages?: string[];
-  // The skills the copilot read this turn, by folder name, which the user
+  // The skills the assistant read this turn, by folder name, which the user
   // is told under the reply.
   usedSkills?: string[];
-  // Set when the copilot looked at a gallery's thumbnails this turn: the
+  // Set when the assistant looked at a gallery's thumbnails this turn: the
   // folder, by space path ("" for the space's own), and how many were sent.
   lookedAtGallery?: { folder: string; images: number };
-  // The web pages the copilot read this turn, which the user is shown
+  // The web pages the assistant read this turn, which the user is shown
   // under the reply and later turns are handed again.
   readPages?: ReadPage[];
-  // The links the copilot asked to read that the user never wrote in the
+  // The links the assistant asked to read that the user never wrote in the
   // chat, each shown to the user to add.
   askedToRead?: string[];
   // Set, with `reply` empty, when the turn ended without a reply.
   unanswered?: ChatUnanswered;
 }
 
-/** A web page the copilot read, kept with the chat as `file`, from the link
+/** A web page the assistant read, kept with the chat as `file`, from the link
  * it asked for, at `readAt` (ms since the epoch). A short page went to it
  * whole; from a longer one, only the `answer` to its `query`. */
 export interface ReadPage {
@@ -2052,7 +2052,7 @@ export interface ReadPage {
   answer?: string;
 }
 
-/** An image the copilot proposes: the prompt for an image model, and the
+/** An image the assistant proposes: the prompt for an image model, and the
  * aspect ratio it asks for, one of IMAGE_ASPECT_RATIOS (aspectRatio.ts). */
 export interface ProposedImage {
   prompt: string;
@@ -2291,7 +2291,7 @@ export interface ChatReviewRequestBody {
 }
 
 /** /api/chats/record: a card's words as they stand now, its earlier words
- * replaced in place, and what the copilot is told of the user's decision. */
+ * replaced in place, and what the assistant is told of the user's decision. */
 export interface ChatRecordRequestBody {
   id: string;
   card?: { id: string; text: ChatSentence; failure?: true; rows?: ChatCardRow[] };
@@ -2329,7 +2329,7 @@ export interface ChatDeleteRequestBody {
 }
 
 /** POST /api/chats/allow: lets a chat change a folder besides its own, in
- * the space or a library whose Copilot setting is Read & write, or with
+ * the space or a library whose Assistant setting is Read & write, or with
  * `allow: false` takes that back. Answers the chat's allowances as they
  * stand after. */
 export interface ChatAllowRequestBody {
@@ -2513,7 +2513,7 @@ export interface CreateEntryRequestBody {
   parentPath: string;
   name: string;
   type: "file" | "directory";
-  // Optional seed text for a new file — the copilot's propose_create_document
+  // Optional seed text for a new file — the assistant's propose_create_document
   // sends this when it's scaffolding a file with content; the tree's own
   // "New note" button omits it and gets an empty file.
   content?: string;
@@ -2607,7 +2607,7 @@ export interface TrashSettings {
   moveToTrash: boolean;
 }
 
-// GET and POST /api/skill-settings: whether the copilot uses the user's own
+// GET and POST /api/skill-settings: whether the assistant uses the user's own
 // skills, from `~/.agents/skills/`, one answer for every browser on the host.
 export interface SkillSettings {
   userSkills: boolean;
@@ -2622,17 +2622,17 @@ export interface FileTypeSettings {
 // /api/history/* — earlier versions of the space's files, kept as host state.
 
 /** Who made the change that replaced a version's text: your own save, an
- * accepted copilot edit, a Flow's write or its accepted proposal, links
+ * accepted assistant edit, a Flow's write or its accepted proposal, links
  * updated after a move, a publish stamp, a restore, or a change made outside
  * Pragma. */
-export type HistorySource = "edit" | "copilot" | "flow" | "links" | "published" | "restored" | "outside";
+export type HistorySource = "edit" | "assistant" | "flow" | "links" | "published" | "restored" | "outside";
 
 export interface HistoryVersion {
   id: string;
   /** When it was kept, in milliseconds since the epoch. */
   time: number;
   source: HistorySource;
-  /** Which one made it: for `flow` the Flow's space path, for `copilot` the
+  /** Which one made it: for `flow` the Flow's space path, for `assistant` the
    * "<providerId>/<model>" ref its turn ran on. */
   sourceRef?: string;
 }
@@ -2835,7 +2835,7 @@ export interface PutFileRequestBody {
   baseRevision?: string;
   // What wrote `content` when it wasn't the user's own typing, which
   // History labels the change by, and as a version's `sourceRef`, which one.
-  source?: "copilot" | "restored" | "flow";
+  source?: "assistant" | "restored" | "flow";
   sourceRef?: string;
 }
 
@@ -3290,7 +3290,7 @@ export interface SaveMcpServerRequestBody {
   label?: string;
   url?: string;
   apiKey?: string;
-  copilot?: boolean;
+  assistant?: boolean;
   flows?: boolean;
 }
 

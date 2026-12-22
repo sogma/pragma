@@ -57,7 +57,7 @@ describe("library offers on this computer", () => {
       label: "Own",
       path: otherOwn,
       access: "read-only",
-      copilot: "none",
+      assistant: "none",
     });
     expect((await offers()).map((offer) => offer.id)).toEqual(["listed"]);
   });

@@ -5,7 +5,7 @@ import { newCanvasHtml } from "../../src/protocol/canvasFile.ts";
 import { createSpaceReader, type SpaceReaderOptions } from "../../src/server/spaceReader.ts";
 import { tempDir } from "../support/isolation.ts";
 
-// The reads every model surface shares, as the copilot and the agent API take
+// The reads every model surface shares, as the assistant and the agent API take
 // them: no read limit, paths relative to the space. A generation's look, with
 // its budget, is tested in contextLook.test.ts.
 
@@ -220,7 +220,7 @@ it("names a file's links, each with the link to name it by, and none it may not 
   expect(await reader({ linkTo }).links("cast/notes.md")).toBe("Links to:\ncast/lina.md (link [[cast/lina.md]])");
 });
 
-// A library the copilot may read, by its address: the same reads, inside
+// A library the assistant may read, by its address: the same reads, inside
 // the library's own folder, and only one the reader was handed.
 describe("a library", () => {
   let library: string;

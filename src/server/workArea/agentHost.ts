@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { setImmediate } from "node:timers/promises";
 import { z } from "zod";
 import type { PassageResults } from "../../protocol/api.ts";
-import { isCopilotRulesFile } from "../../protocol/copilotRules.ts";
+import { isAssistantRulesFile } from "../../protocol/assistantRules.ts";
 import { illegalEntryNameReason } from "../../protocol/entryName.ts";
 import { isPresetPath, PRESETS_FILENAME, presetFolders } from "../../protocol/presets.ts";
 import { isPrivateContent } from "../../protocol/privacy.ts";
@@ -137,7 +137,7 @@ function visibleFile(view: SpaceFS, kept: SpaceFS, target: string, access: Agent
   const content = view.readText(target);
   if (
     content.includes("\0") ||
-    (paths.some(isCopilotRulesFile) && file.revision !== kept.stat(target)?.revision) ||
+    (paths.some(isAssistantRulesFile) && file.revision !== kept.stat(target)?.revision) ||
     paths.some(
       (path) =>
         isPrivateContent(path, content) ||
@@ -150,7 +150,7 @@ function visibleFile(view: SpaceFS, kept: SpaceFS, target: string, access: Agent
 }
 
 function listedFile(view: SpaceFS, kept: SpaceFS, path: string, access: AgentGrants) {
-  if (!supportedDocument(path) || isCopilotRulesFile(path)) return;
+  if (!supportedDocument(path) || isAssistantRulesFile(path)) return;
   try {
     return visibleFile(view, kept, path, access);
   } catch (error) {
@@ -240,7 +240,7 @@ async function passages(
 function allowEdit(access: AgentGrants, paths: readonly string[]) {
   const allowed = access.edit;
   if (!allowed || paths.some(isLibraryPath)) throw new WorkAreaError("denied", "Read-only");
-  if (paths.some((path) => isCopilotRulesFile(path) || !within(allowed, path))) {
+  if (paths.some((path) => isAssistantRulesFile(path) || !within(allowed, path))) {
     throw new WorkAreaError("approval", "Needs user approval");
   }
 }
@@ -324,7 +324,7 @@ export async function prepareFlow(
   const checked = await checkFlowInView(
     {
       at(path, use) {
-        if (isLibraryPath(path) || !within(access.read, path) || isCopilotRulesFile(path)) return;
+        if (isLibraryPath(path) || !within(access.read, path) || isAssistantRulesFile(path)) return;
         const write = use === "write" || !!dependencies.get(path)?.write;
         if (write && !within(access.edit ?? [], path)) return;
         const entry = view.stat(path);

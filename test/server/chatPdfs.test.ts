@@ -48,7 +48,7 @@ describe("a PDF read for a chat", () => {
       throw new PdfPasswordError();
     });
     await expect(pdfAsMarkdown(pdfOf([["x"]]), "locked.pdf", open())).rejects.toThrow(
-      `"locked.pdf" opens only with a password, so the copilot can't read it.`,
+      `"locked.pdf" opens only with a password, so the assistant can't read it.`,
     );
   });
 

@@ -47,7 +47,7 @@ vi.mock("../../../../web/services/mediaImport.ts", async (importOriginal) => ({
 }));
 
 function library(id: string, missing = false, access: LibraryRow["access"] = "read-only"): LibraryRow {
-  return { id, label: `Library ${id}`, path: `/media/${id}`, access, copilot: "none", missing };
+  return { id, label: `Library ${id}`, path: `/media/${id}`, access, assistant: "none", missing };
 }
 
 const tree: SpaceTreeNode[] = [{ name: "a.png", path: "a.png", type: "file" } as SpaceTreeNode];
@@ -223,7 +223,7 @@ describe("createLibrariesView", () => {
       id: "one",
       label: "Library one",
       access: "read-only",
-      copilot: "none",
+      assistant: "none",
       missing: true,
     };
     const d = deps({ fetchLibraries: vi.fn(async () => ({ libraries: [unlocated] })) });
@@ -238,7 +238,7 @@ describe("createLibrariesView", () => {
       label: "Library one",
       path: undefined,
       access: "read-only",
-      copilot: "none",
+      assistant: "none",
       missing: true,
     });
     row.click();
@@ -260,7 +260,7 @@ describe("createLibrariesView", () => {
         label: "Library one",
         path: "/media/one",
         access: "read-only",
-        copilot: "none",
+        assistant: "none",
         missing: true,
       },
       {
@@ -269,7 +269,7 @@ describe("createLibrariesView", () => {
         label: "Library two",
         path: "/media/two",
         access: "read-only",
-        copilot: "none",
+        assistant: "none",
         missing: false,
       },
     ]);
@@ -816,7 +816,7 @@ describe("createLibraryManager", () => {
       label: "Library one",
       path: "/media/one",
       access: "read-only",
-      copilot: "none",
+      assistant: "none",
       missing: false,
       ...overrides,
     };
@@ -866,12 +866,12 @@ describe("createLibraryManager", () => {
         label: offer.id,
         path: `/media/${offer.id}`,
         access: "read-only",
-        copilot: "none",
+        assistant: "none",
       }),
     );
     const contextMenu = { open: vi.fn(), close: vi.fn(), isOpen: vi.fn(() => false) };
     const setLibraryAccess = vi.fn(async (_id: string, _access: string) => undefined);
-    const setLibraryCopilot = vi.fn(async (_id: string, _copilot: string) => undefined);
+    const setLibraryAssistant = vi.fn(async (_id: string, _assistant: string) => undefined);
     const removeLibrary = vi.fn(async () => undefined);
     const refresh = vi.fn(async () => undefined);
     const newFolder = vi.fn(async () => undefined);
@@ -887,7 +887,7 @@ describe("createLibraryManager", () => {
       libraryOffers,
       addOfferedLibrary,
       setLibraryAccess,
-      setLibraryCopilot,
+      setLibraryAssistant,
       setLibraryLabel,
       setLibraryDescription,
       removeLibrary,
@@ -906,7 +906,7 @@ describe("createLibraryManager", () => {
       confirm,
       prompt,
       setLibraryAccess,
-      setLibraryCopilot,
+      setLibraryAssistant,
       setLibraryLabel,
       setLibraryDescription,
       removeLibrary,
@@ -1014,7 +1014,7 @@ describe("createLibraryManager", () => {
       label: "new",
       path: "/media/new",
       access: "read-only",
-      copilot: "none",
+      assistant: "none",
     });
     await added.addLibrary();
     expect(added.reveal).toHaveBeenCalledWith("new");
@@ -1174,9 +1174,9 @@ describe("createLibraryManager", () => {
     return { options, content, field, picker, menuOf, pick, type, close };
   }
 
-  it("opens on the library's folder, name and description, then what Pragma and the copilot may do", async () => {
+  it("opens on the library's folder, name and description, then what Pragma and the assistant may do", async () => {
     const m = manager();
-    const shown = properties(m, target({ access: "read-write", copilot: "read-only", description: "Frames" }));
+    const shown = properties(m, target({ access: "read-write", assistant: "read-only", description: "Frames" }));
 
     expect((shown.options.title as Node).textContent).toBe("Properties: Library one");
     expect(iconOf(shown.options)).toBe("library");
@@ -1193,37 +1193,37 @@ describe("createLibraryManager", () => {
       "Folder/media/one",
       expect.stringMatching(/^YouYou and the Flows you run\. This computer only\./),
       expect.stringMatching(
-        /^CopilotWhat the chat model can see or change in this library\. Never more than your access\./,
+        /^AssistantWhat the chat model can see or change in this library\. Never more than your access\./,
       ),
     ]);
     expect(shown.picker("You")?.getAttribute("aria-label")).toBe("You: Read & write");
-    expect(shown.picker("Copilot")?.getAttribute("aria-label")).toBe("Copilot: Read only");
+    expect(shown.picker("Assistant")?.getAttribute("aria-label")).toBe("Assistant: Read only");
     expect(shown.menuOf("You").map((item) => item.label)).toEqual(["Read only", "Read & write"]);
-    expect(shown.menuOf("Copilot").map((item) => item.label)).toEqual(["None", "Read only", "Read & write"]);
+    expect(shown.menuOf("Assistant").map((item) => item.label)).toEqual(["None", "Read only", "Read & write"]);
     // Saved as each change is made, so nothing waits on a button.
     expect(shown.content.querySelectorAll("button")).toHaveLength(2);
     await shown.close();
     expect(m.refresh).not.toHaveBeenCalled();
   });
 
-  it("lands on the copilot's access from a line saying the copilot can't see the library", async () => {
+  it("lands on the assistant's access from a line saying the assistant can't see the library", async () => {
     const m = manager();
     const plain = properties(m, target());
     expect(plain.options.initialFocus).toBeUndefined();
     await plain.close();
 
-    const shown = properties(m, target(), "library.copilot");
-    const copilot = shown.picker("Copilot");
-    expect(shown.options.initialFocus).toBe(copilot);
-    expect(copilot?.closest(".field-row")?.classList.contains("flash")).toBe(true);
+    const shown = properties(m, target(), "library.assistant");
+    const assistant = shown.picker("Assistant");
+    expect(shown.options.initialFocus).toBe(assistant);
+    expect(assistant?.closest(".field-row")?.classList.contains("flash")).toBe(true);
     await shown.close();
 
-    const unlocated = properties(m, target({ missing: true, path: undefined }), "library.copilot");
+    const unlocated = properties(m, target({ missing: true, path: undefined }), "library.assistant");
     expect(unlocated.options.initialFocus).toBeUndefined();
     await unlocated.close();
   });
 
-  it("shows no access or copilot for a library it hasn't located", async () => {
+  it("shows no access or assistant for a library it hasn't located", async () => {
     const m = manager();
     const shown = properties(m, target({ missing: true, path: undefined }));
 
@@ -1231,7 +1231,7 @@ describe("createLibraryManager", () => {
     expect(rows).toEqual(["FolderNot located on this computer"]);
     expect(shown.content.querySelector(".settings-group-title")).toBeNull();
     expect(shown.picker("You")).toBeNull();
-    expect(shown.picker("Copilot")).toBeNull();
+    expect(shown.picker("Assistant")).toBeNull();
     expect(shown.field("Name").value).toBe("Library one");
     await shown.close();
   });
@@ -1270,36 +1270,36 @@ describe("createLibraryManager", () => {
     expect(m.setLibraryDescription).toHaveBeenCalledTimes(2);
   });
 
-  it("saves the access and the copilot's as each is picked", async () => {
+  it("saves the access and the assistant's as each is picked", async () => {
     const m = manager();
     const shown = properties(m, target());
 
     await shown.pick("You", "Read & write");
     expect(m.setLibraryAccess).toHaveBeenCalledWith("one", "read-write");
-    await shown.pick("Copilot", "Read only");
-    expect(m.setLibraryCopilot).toHaveBeenCalledWith("one", "read-only");
-    await shown.pick("Copilot", "Read only");
-    expect(m.setLibraryCopilot).toHaveBeenCalledTimes(1);
+    await shown.pick("Assistant", "Read only");
+    expect(m.setLibraryAssistant).toHaveBeenCalledWith("one", "read-only");
+    await shown.pick("Assistant", "Read only");
+    expect(m.setLibraryAssistant).toHaveBeenCalledTimes(1);
     await shown.close();
     expect(m.refresh).toHaveBeenCalledTimes(1);
   });
 
-  it("offers the copilot Read & write only under Read & write access, and lowers it with the access", async () => {
+  it("offers the assistant Read & write only under Read & write access, and lowers it with the access", async () => {
     const m = manager();
     const shown = properties(m, target());
-    const readWrite = () => shown.menuOf("Copilot").find((item) => item.label === "Read & write");
+    const readWrite = () => shown.menuOf("Assistant").find((item) => item.label === "Read & write");
 
     expect(readWrite()?.disabled?.(context, undefined)).toBe(true);
     await shown.pick("You", "Read & write");
     expect(readWrite()?.disabled?.(context, undefined)).toBe(false);
-    await shown.pick("Copilot", "Read & write");
-    expect(m.setLibraryCopilot).toHaveBeenLastCalledWith("one", "read-write");
+    await shown.pick("Assistant", "Read & write");
+    expect(m.setLibraryAssistant).toHaveBeenLastCalledWith("one", "read-write");
 
-    // The server holds a Read & write copilot to Read only with the access.
+    // The server holds a Read & write assistant to Read only with the access.
     await shown.pick("You", "Read only");
     expect(m.setLibraryAccess).toHaveBeenLastCalledWith("one", "read-only");
-    expect(shown.picker("Copilot")?.getAttribute("aria-label")).toBe("Copilot: Read only");
-    expect(m.setLibraryCopilot).toHaveBeenCalledTimes(1);
+    expect(shown.picker("Assistant")?.getAttribute("aria-label")).toBe("Assistant: Read only");
+    expect(m.setLibraryAssistant).toHaveBeenCalledTimes(1);
     await shown.close();
   });
 

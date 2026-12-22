@@ -62,7 +62,7 @@ export interface PragmaGlobalConfig {
   publishers?: PublisherConfig[];
   // MCP servers pragma connects to as a client (src/server/mcpTools.ts).
   // Global like modelProviders: a server is a connection, not a space fact.
-  // See docs/architecture.md's Copilot as an MCP client section.
+  // See docs/architecture.md's Assistant as an MCP client section.
   mcpServers?: McpServerConfig[];
   // The bucket Pragma shares files from when a provider fetches them by link
   // (Settings → Files → Sharing). Its secret rests in the credential store.
@@ -82,7 +82,7 @@ export interface PragmaGlobalConfig {
   // (Settings → Files, "Show all file types"). Absent is off.
   showAllFileTypes?: boolean;
   // Settings → Tools & Skills controls access to `~/.agents/skills/`.
-  // Other tools populate that folder, so the copilot reads it only
+  // Other tools populate that folder, so the assistant reads it only
   // when the user opts in.
   userSkills?: boolean;
   // The agent-facing API and MCP endpoint — off unless switched on, and a
@@ -146,8 +146,8 @@ export interface SpaceRecord {
 export interface LibraryLocation {
   path: string;
   access: Access;
-  // What the copilot may do there. Absent is none, never read as a default.
-  copilot?: Access;
+  // What the assistant may do there. Absent is none, never read as a default.
+  assistant?: Access;
 }
 
 // One folder on this computer's list of library folders. A space adding it
@@ -238,8 +238,8 @@ export interface McpServerConfig {
   id: string;
   label?: string;
   url?: string;
-  // Off unless switched on: the copilot runs a server's tools without asking.
-  copilot?: boolean;
+  // Off unless switched on: the assistant runs a server's tools without asking.
+  assistant?: boolean;
   // Whether pragma's own nodes may use the server, for one pragma has an
   // adapter for (src/server/mediaModels.ts).
   flows?: boolean;
@@ -250,7 +250,7 @@ export interface ResolvedMcpServer {
   id: string;
   label: string;
   url: string;
-  copilot: boolean;
+  assistant: boolean;
   flows: boolean;
 }
 
@@ -582,7 +582,7 @@ export interface McpServerUpsertInput {
   id: string;
   label?: string;
   url?: string;
-  copilot?: boolean;
+  assistant?: boolean;
   flows?: boolean;
 }
 
@@ -602,7 +602,7 @@ export function resolveMcpServers(config: PragmaGlobalConfig): ResolvedMcpServer
       id: entry.id,
       label: entry.label ?? entry.id,
       url: entry.url,
-      copilot: entry.copilot === true,
+      assistant: entry.assistant === true,
       flows: entry.flows === true,
     };
   });
@@ -624,7 +624,7 @@ export function upsertMcpServerConfig(input: McpServerUpsertInput): void {
     id: input.id,
     ...(input.label !== undefined ? { label: input.label } : {}),
     ...(input.url !== undefined ? { url: input.url || undefined } : {}),
-    ...(input.copilot !== undefined ? { copilot: input.copilot } : {}),
+    ...(input.assistant !== undefined ? { assistant: input.assistant } : {}),
     ...(input.flows !== undefined ? { flows: input.flows } : {}),
   };
   validateMcpServer(next);
@@ -868,7 +868,7 @@ export function globalHistoryDir(spaceId: string): string {
   return path.join(globalSpaceStorageDir(spaceId), "history");
 }
 
-/** Where a space's Copilot chats are kept, one file each: the user's own
+/** Where a space's assistant chats are kept, one file each: the user's own
  * conversations, never inside the space, so no copy or sync of it holds them. */
 export function globalChatSessionsDir(spaceId: string): string {
   return path.join(globalSpaceStorageDir(spaceId), "chatSessions");

@@ -27,7 +27,7 @@ import type {
   LayoutResponse,
   LayoutTab,
   LibraryAccessRequestBody,
-  LibraryCopilotRequestBody,
+  LibraryAssistantRequestBody,
   LibraryDescriptionRequestBody,
   LibraryEntry,
   LibraryLabelRequestBody,
@@ -96,7 +96,7 @@ import {
   writeFolderState,
   writeLayoutGroups,
 } from "../layout.ts";
-import { isAccess, isCopilotAccess, libraryRows, readLibraries } from "../libraries.ts";
+import { isAccess, isAssistantAccess, libraryRows, readLibraries } from "../libraries.ts";
 import { folderSortState, saveFlowAppMode, saveLocalSort, saveTableLayout } from "../localSorts.ts";
 import { notePicture } from "../notePicture.ts";
 import { formatWithinRoot, isSpaceTarget, resolveRootedPath } from "../rootedFiles.ts";
@@ -104,14 +104,14 @@ import { listSites } from "../sites.ts";
 import { skillFilePath } from "../skills.ts";
 import { currentRevision } from "../spaceFiles.ts";
 import {
+  ASSISTANT_ABOVE_ACCESS,
   addOfferedLibrary,
-  COPILOT_ABOVE_ACCESS,
   describeSpaceLibrary,
   libraryOffers,
   relabelSpaceLibrary,
   removeSpaceLibrary,
   setSpaceLibraryAccess,
-  setSpaceLibraryCopilot,
+  setSpaceLibraryAssistant,
   spaceLibrary,
   UnknownLibraryError,
   UnofferedLibraryError,
@@ -347,7 +347,7 @@ export function mountSpaceRoutes(
   });
 
   // Install-global, not per space, like the trash setting: every browser on
-  // the host lists the same files, and so does the copilot.
+  // the host lists the same files, and so does the assistant.
   app.all("/api/file-type-settings", async (c) => {
     if (c.req.method === "GET") {
       return c.json<FileTypeSettings>({ showAllFileTypes: showsAllFileTypes(loadGlobalConfig()) });
@@ -630,20 +630,20 @@ export function mountSpaceRoutes(
     }
   });
 
-  // Sets what the copilot may do in one library, as the access route sets
+  // Sets what the assistant may do in one library, as the access route sets
   // what Pragma may: an id and one of three words, never a path. A library
-  // starts at none, and the copilot never gets more than the library allows.
-  app.all("/api/space/libraries/:id/copilot", async (c) => {
+  // starts at none, and the assistant never gets more than the library allows.
+  app.all("/api/space/libraries/:id/assistant", async (c) => {
     if (c.req.method !== "POST") return c.body(null, 405);
 
     try {
       const id = c.req.param("id");
       const row = spaceLibrary(spaceRoot, id);
-      const body = (await c.req.json()) as Incoming<LibraryCopilotRequestBody>;
-      if (!isCopilotAccess(body.copilot)) return c.text("Not a copilot access", 400);
+      const body = (await c.req.json()) as Incoming<LibraryAssistantRequestBody>;
+      if (!isAssistantAccess(body.assistant)) return c.text("Not an assistant access", 400);
       if (row.path === undefined) return c.text("Locate this library on this computer first", 409);
-      if (body.copilot === "read-write" && row.access !== "read-write") return c.text(COPILOT_ABOVE_ACCESS, 409);
-      setSpaceLibraryCopilot(spaceRoot, id, body.copilot);
+      if (body.assistant === "read-write" && row.access !== "read-write") return c.text(ASSISTANT_ABOVE_ACCESS, 409);
+      setSpaceLibraryAssistant(spaceRoot, id, body.assistant);
       return c.body(null, 204);
     } catch (error) {
       return libraryRefusal(c, error);

@@ -1,4 +1,4 @@
-// What the copilot is told of the skills, and how it reads one. No space
+// What the assistant is told of the skills, and how it reads one. No space
 // skill reaches it in a space nobody trusted, since a skill can steer it,
 // and no private file ever does (docs/architecture.md's Privacy): a skill
 // whose SKILL.md is private is never named, and a private file in one is
@@ -19,21 +19,21 @@ import { listSkills } from "./skills.ts";
 import { revisionOf } from "./spaceFiles.ts";
 import { userSkillsFolder } from "./userSkills.ts";
 
-/** A skill the copilot is told of, by its folder's name, and whether it is
+/** A skill the assistant is told of, by its folder's name, and whether it is
  * one of the user's own. */
-export interface CopilotSkill {
+export interface AssistantSkill {
   readonly folder: string;
   readonly description?: string;
   readonly user: boolean;
 }
 
-/** The longest a description runs in the copilot's list: a model chooses a
+/** The longest a description runs in the assistant's list: a model chooses a
  * skill by it, and the whole of it comes with SKILL.md. */
 export const LISTED_DESCRIPTION_MAX = 200;
 
-/** The skills the copilot is told of: the space's only once it is trusted,
+/** The skills the assistant is told of: the space's only once it is trusted,
  * then the user's own while the setting is on. */
-export async function copilotSkills(spaceRoot: string, trusted: boolean): Promise<CopilotSkill[]> {
+export async function assistantSkills(spaceRoot: string, trusted: boolean): Promise<AssistantSkill[]> {
   const listed = await listSkills(spaceRoot);
   const told =
     (user: boolean) =>
@@ -50,7 +50,7 @@ export async function copilotSkills(spaceRoot: string, trusted: boolean): Promis
 }
 
 /** The prompt's section on them. Past `limit`, the list names them only. */
-export function skillsSection(skills: readonly CopilotSkill[], limit: number): string {
+export function skillsSection(skills: readonly AssistantSkill[], limit: number): string {
   const intro =
     "You have these skills: instructions for a kind of task, each with files of its own. When the " +
     "user asks for something a skill is for, read it with read_skill and follow it. Its scripts can't " +
@@ -82,9 +82,9 @@ function cut(text: string): string {
 /** What read_skill answers: the file, cut at `limit`, or why it can't be
  * read. `read` says whether the skill was read, for the chat to show, and
  * `whole` is the file as read when none of it was cut, for an edit to it. */
-export async function readSkillForCopilot(
+export async function readSkillForAssistant(
   spaceRoot: string,
-  { folder, user }: CopilotSkill,
+  { folder, user }: AssistantSkill,
   file: string | undefined,
   limit: number,
 ): Promise<{ text: string; read: boolean; whole?: { content: string; revision: string } }> {
@@ -105,8 +105,8 @@ export async function readSkillForCopilot(
   const kept = `"${wanted}" in the skill "${folder}" is private, so it can't be read here.`;
   if (entry.private) return refused(kept);
 
-  // The user's folder and its skill folders may be links (src/server/skills.ts),
-  // so a user skill's check starts at its own folder.
+  // The user's folder and its skill folders may be links
+  // (src/server/skills.ts), so a user skill's check starts at its own folder.
   const dir = user ? userSkillsFolder() : spaceSkillsFolder(spaceRoot);
   if (dir === undefined) return refused(`There's no skill "${folder}".`);
   const absolute = contentFiles.path(dir, folder, wanted);
@@ -124,7 +124,7 @@ export async function readSkillForCopilot(
   if (isPrivateContent(wanted, content)) return refused(wanted === SKILL_FILE ? privateSkill : kept);
   if (content.includes("\u0000")) return refused(`"${wanted}" in the skill "${folder}" isn't text.`);
   const cut = content.length > limit;
-  const shown = cut ? `${content.slice(0, limit)}\n\n[Cut short at the copilot's size limit.]` : content;
+  const shown = cut ? `${content.slice(0, limit)}\n\n[Cut short at the assistant's size limit.]` : content;
   const whole = cut ? {} : { whole: { content, revision: revisionOf(bytes) } };
   if (file !== undefined) {
     return { text: `\`${wanted}\` from the skill \`${folder}\`:\n\n${shown}`, read: true, ...whole };

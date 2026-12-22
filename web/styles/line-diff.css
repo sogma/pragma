@@ -1,4 +1,4 @@
-/* Diff preview in a copilot propose card. Scrolls within its own box, so a
+/* Diff preview in an assistant propose card. Scrolls within its own box, so a
    large change never stretches the chat panel. */
 .diff {
   user-select: text;

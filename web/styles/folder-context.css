@@ -35,7 +35,7 @@
   --effect-glyph: var(--icon-link);
 }
 
-.folder-context-effect-icon[data-effect="copilot"] {
+.folder-context-effect-icon[data-effect="assistant"] {
   --effect-glyph: var(--icon-message);
 }
 

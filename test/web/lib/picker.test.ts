@@ -95,7 +95,7 @@ describe("wireChoicePicker", () => {
         { value: "none", label: "None" },
         { value: "all", label: "All", disabled: () => ruledOut },
       ],
-      { role: "Copilot", contextMenu, pick },
+      { role: "Assistant", contextMenu, pick },
     );
     const row = () =>
       [...document.querySelectorAll<HTMLButtonElement>(".context-menu button")].find(

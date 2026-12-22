@@ -61,7 +61,7 @@ beforeEach(async () => {
   // The adapter looks for a sign-in first, and sign-ins rest in the global
   // config, so it points at a throwaway directory.
   isolateConfig();
-  server = { id: "higgsfield", label: "Higgsfield", url: standIn.url, copilot: false, flows: true };
+  server = { id: "higgsfield", label: "Higgsfield", url: standIn.url, assistant: false, flows: true };
   await credentialStore().set(
     { kind: "mcp-tokens", id: "higgsfield" },
     { absent: true },
