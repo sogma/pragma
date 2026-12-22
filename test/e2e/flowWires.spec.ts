@@ -63,5 +63,20 @@ test("a wire dropped on Join Text's + adds a text there, and misses it for a nea
   await page.mouse.up();
   await expect.poll(wires).toEqual(["words > text_3", "words > separator"]);
   await expect(card("join").locator("[data-slot]")).toHaveCount(3);
+
+  // Each press on the card leaves the focus on a control the Undo redraws or
+  // the click removes, and the next key must still reach the canvas.
+  const slots = card("join").locator("[data-slot]");
+  await plus.click();
+  await plus.click();
+  await expect(slots).toHaveCount(5);
+  await page.keyboard.press("Control+z");
+  await expect(slots).toHaveCount(4);
+  await page.keyboard.press("Control+z");
+  await expect(slots).toHaveCount(3);
+  await card("join").locator('[data-slot="3"] .flow-remove-variable-button').click();
+  await expect(slots).toHaveCount(2);
+  await page.keyboard.press("Control+z");
+  await expect(slots).toHaveCount(3);
   await page.locator(".editor-tab.active .editor-tab-close").click();
 });

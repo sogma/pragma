@@ -770,6 +770,54 @@ describe("flowView keys", () => {
     expect(saved()?.nodes[0].config.text_1).toBeUndefined();
   });
 
+  // The browser drops the focus of a control that leaves the page.
+  it("keeps the canvas's keys when the focused control goes with its card or its pin", () => {
+    const { card, click, elements, press, savedIds } = keyedView([joinNode("joinText-1")]);
+    const slots = () => card("joinText-1")?.querySelectorAll("[data-slot]").length;
+    const use = (selector: string) => {
+      const button = card("joinText-1")?.querySelector<HTMLButtonElement>(selector);
+      if (button) click(button);
+      button?.focus();
+      button?.click();
+    };
+    use(".flow-add-reference");
+    use(".flow-add-reference");
+    press("z", { ctrlKey: true });
+    press("z", { ctrlKey: true });
+    expect(slots()).toBe(2);
+    press("Z", { ctrlKey: true, shiftKey: true });
+    expect(slots()).toBe(3);
+
+    use('[data-slot="3"] .flow-remove-variable-button');
+    expect([slots(), document.activeElement]).toEqual([2, elements.pane]);
+    press("z", { ctrlKey: true });
+    expect(slots()).toBe(3);
+
+    use(".flow-add-reference");
+    press("Delete");
+    expect(savedIds()).toEqual([]);
+    press("z", { ctrlKey: true });
+    expect(savedIds()).toEqual(["joinText-1"]);
+
+    while (!card("joinText-1")?.querySelector<HTMLElement>(".flow-add-variable-row")?.hidden)
+      use(".flow-add-reference");
+    expect(document.activeElement).toBe(elements.pane);
+  });
+
+  // The canvas would take the next Backspace typed as one for the node.
+  it("takes no focus from a text field whose card an outside change redraws", () => {
+    const { card, click, elements, view } = keyedView([joinNode("joinText-1")]);
+    const before = card("joinText-1") as HTMLElement;
+    click(before);
+    before.querySelector<HTMLInputElement>("input.form-input")?.focus();
+    view.applyChange((live) => ({
+      ...live,
+      nodes: live.nodes.map((node) => ({ ...node, config: { ...node.config, text_1: "outside" } })),
+    }));
+    expect(card("joinText-1")).not.toBe(before);
+    expect(elements.pane.contains(document.activeElement)).toBe(false);
+  });
+
   // Run results and an Applet's live frame are the card's, so a card whose
   // node the Undo leaves alone is never built again.
   it("builds again only the card whose node the Undo changes", () => {

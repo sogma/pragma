@@ -2652,10 +2652,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     unusedCountEl.type = "button";
     unusedCountEl.className = "flow-node-unused-count nodrag";
     unusedCountEl.hidden = true;
-    unusedCountEl.addEventListener("click", (event) => {
-      event.stopPropagation();
-      deps.menus.toggleUnusedPins(flowNode.id);
-    });
+    unusedCountEl.addEventListener("click", () => deps.menus.toggleUnusedPins(flowNode.id));
     titleEl.append(collapseEl, nameEl, disabledTag, unusedCountEl);
     titleEls.set(flowNode.id, { title: titleEl, node: flowNode });
     applyNodeColor(el, nodeColor(flowNode));

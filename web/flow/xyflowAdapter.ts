@@ -18,7 +18,7 @@ import { FLOW_NODE_REGISTRY, nodePorts } from "../../src/protocol/flowNodes.ts";
 import type { FlowEdgeInstance, FlowGraph, FlowNodeInstance, FlowPortType } from "../../src/protocol/types.ts";
 import { type FlowFileResponse, fetchFile, sandboxGrant, sandboxRevoke } from "../core/apiClient.ts";
 import { findDirectoryChildren } from "../core/spaceTree.ts";
-import { lockMessage, takesTyping } from "../lib/dom.ts";
+import { lockMessage } from "../lib/dom.ts";
 import { createCapabilityBroker } from "../services/capabilityBroker.ts";
 import type { DialogService } from "../services/dialog.ts";
 import type { ContextMenuService } from "../services/menus.ts";
@@ -29,6 +29,7 @@ import type { SaveSource } from "../services/saveQueue.ts";
 import { type AppMode, createAppMode } from "./appMode.ts";
 import { editorReads } from "./browserEnvironment.ts";
 import { dragConsents, type NodeConfig, wireCanvasDrop } from "./canvasDrop.ts";
+import { createCanvasKeys } from "./canvasKeys.ts";
 import { type CanvasRunHost, type CanvasRunInfo, createCanvasRun } from "./canvasRun.ts";
 import { createCanvasView } from "./canvasView.ts";
 import { createCanvasZoom } from "./canvasZoom.ts";
@@ -155,6 +156,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
   const nodeLookup = new Map<string, InternalNodeBase>();
   const nodeEls = new Map<string, HTMLDivElement>();
   const selection = createNodeSelection(elements.pane, (nodeId) => nodeEls.get(nodeId), deps.onSelectedNodeChange);
+  const keys = createCanvasKeys(elements.pane, () => !appMode.isActive());
   const dragInstances = new Map<string, XYDragInstance>();
   // loadImage's picked bytes plus the File's own name — ephemeral, never
   // persisted (see flowExecutors.ts's NodeExecutionContext).
@@ -370,7 +372,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
     graph: () => graph,
     flowPath,
     selection,
-    focused: canvasFocused,
+    focused: keys.focused,
     locked,
     newId: (type) => newNodeId(type, nextNodeSuffix++),
     add(nodes, edges) {
@@ -476,7 +478,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
     measures.together(() => {
       for (const nodeId of nodeIds) {
         const flowNode = flowNodeById.get(nodeId);
-        nodeEls.get(nodeId)?.remove();
+        keys.remove(nodeEls.get(nodeId));
         dragInstances.get(nodeId)?.destroy();
         if (!flowNode) continue;
         mountNode(flowNode);
@@ -547,7 +549,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
     held = undefined;
     elements.lockNotice.hidden = true;
     selection.select(null);
-    for (const el of nodeEls.values()) el.remove();
+    for (const el of nodeEls.values()) keys.remove(el);
     for (const instance of dragInstances.values()) instance.destroy();
     nodeLookup.clear();
     nodeEls.clear();
@@ -568,7 +570,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
   // tells the save check the node is gone.
   function unmountNode(nodeId: string): void {
     selection.forget(nodeId);
-    nodeEls.get(nodeId)?.remove();
+    keys.remove(nodeEls.get(nodeId));
     nodeEls.delete(nodeId);
     dragInstances.get(nodeId)?.destroy();
     dragInstances.delete(nodeId);
@@ -630,13 +632,7 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Canv
     persistGraph(source);
   }
 
-  // Keys are the canvas's while focus is on it or on a card's control that
-  // takes no typing: a text field keeps its own Undo, Delete and Copy.
-  function canvasFocused(): boolean {
-    const focused = document.activeElement;
-    return !appMode.isActive() && !!focused && elements.pane.contains(focused) && !takesTyping(focused);
-  }
-  const canvasHasKeys = (): boolean => !locked() && canvasFocused();
+  const canvasHasKeys = (): boolean => !locked() && keys.focused();
 
   // ---- Capabilities ----
   const subjectFor = (flow: NonNullable<typeof activeFlow>) => flowBrokerSubject(flow, () => graph);
