@@ -11,6 +11,7 @@ import {
   type CanvasImageLayer,
   type CanvasLayer,
   type LayerAdjustment,
+  type LayerBlur,
   newCanvasHtml,
   parseCanvasFile,
 } from "../../src/protocol/canvasFile.ts";
@@ -1033,6 +1034,63 @@ test("draws strokes and shadows alike in the editor, from disk and as its PNG, a
   await noteTabs(page);
   expectNear(await inEditor(page, canvasPath, points, layers.length), wanted, "the editor");
   expectNear(await fromDisk(page, path.join(root, ...canvasPath.split("/")), points), wanted, "the file from disk");
+});
+
+test("draws blurs alike in the editor, from disk and as its PNG, one keeping its edges opaque to the canvas's border", async ({
+  page,
+  request,
+}) => {
+  const root = await spaceRoot(request);
+  const folder = `canvas-${Date.now()}`;
+  left = { folder };
+  const canvasPath = `${folder}/blurs.canvas.html`;
+  await put(root, `${folder}/paper.png`, await solid("#ffffff", 80, 80));
+  await put(root, `${folder}/red.png`, await solid("#ff0000", 20, 40));
+  await put(root, `${folder}/blue.png`, await solid("#0000ff", 20, 40));
+  const tile = (src: string, x: number, y: number): CanvasImageLayer => ({
+    name: `${src} ${x}`,
+    src,
+    x,
+    y,
+    opacity: 1,
+  });
+  const pair = (name: string, y: number, blur: LayerBlur): CanvasLayer => ({
+    kind: "group",
+    name,
+    opacity: 1,
+    isolation: "isolate",
+    blur,
+    layers: [tile("red.png", 20, y), tile("blue.png", 40, y)],
+  });
+  const layers: CanvasLayer[] = [
+    pair("Soft", 0, { radius: 4, edges: "soft" }),
+    pair("Keep", 40, { radius: 4, edges: "keep" }),
+    { name: "Paper", src: "paper.png", x: 0, y: 0, opacity: 1 },
+  ];
+  await put(root, canvasPath, newCanvasHtml({ width: 80, height: 80, layers }, canvasPath));
+  // Past each pair's side, its corner on the canvas's border, and the seam
+  // its two colors mix across.
+  const at = (x: number, y: number) => [(x + 0.5) / 80, (y + 0.5) / 80] as const;
+  const points = [at(18, 20), at(21, 0), at(39, 20), at(18, 60), at(20, 79), at(39, 60)];
+  const png = await asPng(request, canvasPath, points);
+  const [softSide, softCorner, , keepSide, keepCorner, keepSeam] = png;
+  for (const faded of [softSide, softCorner]) {
+    expect(faded[0]).toBe(255);
+    expect(faded[1]).toBeGreaterThan(60);
+    expect(faded[1]).toBeLessThan(230);
+  }
+  expect(keepSide).toEqual([255, 255, 255]);
+  expectNear([keepCorner], [RED], "the PNG");
+  expect(keepSeam[1]).toBe(0);
+  expect(keepSeam[2]).toBeGreaterThan(80);
+  await page.goto("/");
+  await noteTabs(page);
+  const agree = (seen: readonly Rgb[], where: string) => {
+    const far = seen.filter((color, index) => color.some((channel, i) => Math.abs(channel - png[index][i]) > 6));
+    expect(far, `${where} drew ${JSON.stringify(seen)} for ${JSON.stringify(png)}`).toEqual([]);
+  };
+  agree(await inEditor(page, canvasPath, points, layers.length), "the editor");
+  agree(await fromDisk(page, path.join(root, ...canvasPath.split("/")), points), "the file from disk");
 });
 
 test("draws glows alike in the editor, from disk and as its PNG", async ({ page, request }) => {

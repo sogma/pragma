@@ -239,9 +239,9 @@ export function createSharpImageProcessor(): ImageProcessor {
         const { turn } = source;
         const { opacity, blend, changes } = layer;
         let effects = layer.kind === "text" ? outlinedApart(layer.effects) : layer.effects;
-        // Stroke and spread use a square aligned with the layer, and
+        // Blur, stroke and spread use a square aligned with the layer, and
         // colors change before the turn.
-        if (turn && (changes || effects?.stroke || effects?.innerGlow || effects?.outerGlow)) {
+        if (turn && (changes || effects?.blur || effects?.stroke || effects?.innerGlow || effects?.outerGlow)) {
           const local = sourceBounds(within, turn);
           const base = await draw({ ...source, turn: undefined }, effects ? grow(local, effectNeeds(effects)) : local);
           const changed = base && changes ? await withChanges(base, changes) : base;

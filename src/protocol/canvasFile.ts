@@ -111,8 +111,23 @@ export interface LayerGlow {
   hidden?: boolean;
 }
 
+/** What a blur does at the edge of what its layer draws: `soft` spreads it
+ * past the edge, `keep` holds the layer's own coverage. */
+export const BLUR_EDGES = ["soft", "keep"] as const;
+export type BlurEdges = (typeof BLUR_EDGES)[number];
+
+/** Its layer's pixels blurred by `radius`, a Gaussian's standard deviation in
+ * pixels, before its other effects draw. */
+export interface LayerBlur {
+  radius: number;
+  edges: BlurEdges;
+  /** Switched off: drawn as nothing, its values kept. */
+  hidden?: boolean;
+}
+
 /** The effects an image, a text layer or a group draws, one of each. */
 export interface LayerEffects {
+  blur?: LayerBlur;
   stroke?: LayerStroke;
   innerGlow?: LayerGlow;
   outerGlow?: LayerGlow;
@@ -120,7 +135,7 @@ export interface LayerEffects {
 }
 
 /** Each effect, in the order a layer draws them. */
-export const EFFECT_KEYS = ["innerGlow", "stroke", "outerGlow", "shadow"] as const;
+export const EFFECT_KEYS = ["blur", "innerGlow", "stroke", "outerGlow", "shadow"] as const;
 
 /** The widest stroke, the largest blur and glow the file takes: a browser
  * draws no wider a dilation. A shadow's distance keeps to the same reach. */
@@ -377,6 +392,7 @@ const LAYER_ATTRIBUTES = new Set([
   "data-lock",
   "data-label-color",
   "data-blend",
+  "data-blur",
   "data-stroke",
   "data-inner-glow",
   "data-outer-glow",
@@ -403,6 +419,7 @@ const TEXT_ATTRIBUTES = new Set([
   "data-tracking",
   "data-color",
   "data-align",
+  "data-blur",
   "data-stroke",
   "data-inner-glow",
   "data-outer-glow",
@@ -435,6 +452,7 @@ const GROUP_ATTRIBUTES = new Set([
   "data-label-color",
   "data-blend",
   "data-isolation",
+  "data-blur",
   "data-stroke",
   "data-inner-glow",
   "data-outer-glow",
@@ -455,6 +473,7 @@ const REPLACEMENT_FIT = new RegExp(`^(?:${REPLACEMENT_FITS.join("|")})$`);
 const REPLACEMENT_ALIGN = new RegExp(`^(?:${Object.keys(REPLACEMENT_ANCHORS).join("|")})$`);
 const WHOLE = /^\d+$/;
 const POSITION = new RegExp(`^(?:${STROKE_POSITIONS.join("|")})$`);
+const EDGES = new RegExp(`^(?:${BLUR_EDGES.join("|")})$`);
 // No dot, so a Flow's pin id, the layer's id, a dot and what the pin sets,
 // splits one way only.
 const LAYER_ID = /^[A-Za-z0-9_-]{1,64}$/;
@@ -884,7 +903,7 @@ function labelColorField(tag: StartTag): { labelColor?: string } {
   return written ? { labelColor: written.toLowerCase() } : {};
 }
 
-// A layer's stroke and shadow as written, or why the host can't draw them:
+// A layer's effects as written, or why the host can't draw them:
 // each value's words in order, `hidden` last when switched off.
 function readEffects(tag: StartTag, label: string): LayerEffects | { problem: string } {
   const effects: LayerEffects = {};
@@ -897,6 +916,17 @@ function readEffects(tag: StartTag, label: string): LayerEffects | { problem: st
     const hidden = written.length === count + 1 && written[count] === "hidden";
     return written.length === count || hidden ? { said: written.slice(0, count), hidden } : null;
   };
+  const blurred = words("data-blur", 2);
+  if (blurred === null) return cant("data-blur");
+  if (blurred) {
+    const [radius, edges] = blurred.said;
+    if (!POSITIVE.test(radius) || Number(radius) > EFFECT_LIMITS.blur || !EDGES.test(edges)) return cant("data-blur");
+    effects.blur = {
+      radius: Number(radius),
+      edges: edges as BlurEdges,
+      ...(blurred.hidden ? { hidden: true } : {}),
+    };
+  }
   const stroke = words("data-stroke", 3);
   if (stroke === null) return cant("data-stroke");
   if (stroke) {
@@ -947,6 +977,11 @@ function readEffects(tag: StartTag, label: string): LayerEffects | { problem: st
     };
   }
   return effects;
+}
+
+/** A blur's `data-blur`. */
+export function blurValue(blur: LayerBlur): string {
+  return [blur.radius, blur.edges, ...(blur.hidden ? ["hidden"] : [])].join(" ");
 }
 
 /** A stroke's `data-stroke`. */
@@ -1279,7 +1314,7 @@ export function mapLayerPaths(layers: readonly CanvasLayer[], next: (path: strin
  * when marked so, and whenever its opacity, blending, adjustments or effects
  * need it to. */
 export function isIsolated(
-  group: Pick<CanvasGroup, "isolation" | "opacity" | "blend" | "stroke" | "shadow" | "adjustments">,
+  group: Pick<CanvasGroup, "isolation" | "opacity" | "blend" | keyof LayerEffects | "adjustments">,
 ): boolean {
   return (
     group.isolation === "isolate" ||
@@ -1380,7 +1415,7 @@ function imageTransform({
 export function layerStyle(
   layer: Pick<
     CanvasImageLayer,
-    "x" | "y" | "width" | "height" | "rotation" | "opacity" | "blend" | "hidden" | "stroke" | "shadow" | "adjustments"
+    "x" | "y" | "width" | "height" | "rotation" | "opacity" | "blend" | "hidden" | keyof LayerEffects | "adjustments"
   >,
   stack: number,
 ): string {
@@ -1418,17 +1453,18 @@ export function textStyle(
 }
 
 // What draws a layer's shown adjustments and effects, in order: its
-// adjustments, then a text layer's stroke outside or centered on its edge
-// as the text's own stroke, which follows its glyphs' outlines and so takes
-// the adjustments too; any other stroke as the filter its id names in the
-// filters block; then its shadow.
+// adjustments, then its blur, then a text layer's stroke outside or centered
+// on its edge as the text's own stroke, which follows its glyphs' outlines
+// and so takes the adjustments and the blur too; any other stroke as the
+// filter its id names in the filters block; then its shadow.
 //
 // `backdrop` asks for the filter that bounds an adjustment's backdrop,
 // which any filter already does.
 function effectStyle(layer: LayerEffects & LayerAdjustments, text: boolean, backdrop = false): string[] {
-  const { stroke, innerGlow, outerGlow, shadow } = shownEffects(layer) ?? {};
+  const { blur, stroke, innerGlow, outerGlow, shadow } = shownEffects(layer) ?? {};
   const parts: string[] = [];
   const filters: string[] = ownFilters(layer);
+  if (blur) filters.push(blur.edges === "soft" ? `blur(${blur.radius}px)` : `url('#${keptBlurId(blur)}')`);
   if (innerGlow) filters.push(`url('#${glowId("inner", innerGlow)}')`);
   if (stroke && text && stroke.position !== "inside") {
     const outside = stroke.position === "outside";
@@ -1494,6 +1530,24 @@ function strokeFilter(stroke: LayerStroke): string {
   const order = position === "outside" ? ["stroke", "SourceGraphic"] : ["SourceGraphic", "stroke"];
   const merge = `<feMerge>${order.map((each) => `<feMergeNode in="${each}"/>`).join("")}</feMerge>`;
   return `<filter id="${strokeId(stroke)}" filterUnits="userSpaceOnUse" x="-100000" y="-100000" width="200000" height="200000" color-interpolation-filters="sRGB">${band}${paint}${merge}</filter>`;
+}
+
+// Named by what it draws, as a stroke's is.
+function keptBlurId(blur: LayerBlur): string {
+  return `blur-keep-${blur.radius}`;
+}
+
+// The blurred color at the layer's own coverage. A blur fades to clear at
+// the layer's edge, so its alpha is raised to full first: `edgeMode` would
+// say this in one step, but a browser may ignore it. `atop` leaves the layer
+// as it was where the blurred alpha rounds to 0, where `in` would drop it.
+function keptBlurFilter(blur: LayerBlur): string {
+  const steps = [
+    `<feGaussianBlur in="SourceGraphic" stdDeviation="${blur.radius}" result="soft"/>`,
+    `<feComponentTransfer in="soft" result="full"><feFuncA type="linear" slope="255"/></feComponentTransfer>`,
+    `<feComposite in="full" in2="SourceGraphic" operator="atop"/>`,
+  ];
+  return `<filter id="${keptBlurId(blur)}" filterUnits="userSpaceOnUse" x="-100000" y="-100000" width="200000" height="200000" color-interpolation-filters="sRGB">${steps.join("")}</filter>`;
 }
 
 type GlowKind = "inner" | "outer";
@@ -1579,7 +1633,7 @@ export function fontFaces(
 export function groupStyle(
   group: Pick<
     CanvasGroup,
-    "isolation" | "opacity" | "blend" | "hidden" | "layers" | "stroke" | "shadow" | "adjustments"
+    "isolation" | "opacity" | "blend" | "hidden" | "layers" | keyof LayerEffects | "adjustments"
   >,
   stack: number | undefined,
 ): string {
@@ -1793,6 +1847,7 @@ export function canvasFilters(layers: readonly CanvasLayer[]): string | undefine
     const stroke = filtersStroke(layer);
     if (stroke) filters.set(strokeId(stroke), strokeFilter(stroke));
     const shown = layer.kind === "adjustment" ? undefined : shownEffects(layer);
+    if (shown?.blur?.edges === "keep") filters.set(keptBlurId(shown.blur), keptBlurFilter(shown.blur));
     if (shown?.innerGlow) filters.set(glowId("inner", shown.innerGlow), glowFilter("inner", shown.innerGlow));
     if (shown?.outerGlow) filters.set(glowId("outer", shown.outerGlow), glowFilter("outer", shown.outerGlow));
     for (const look of layer.kind === "adjustment" ? [] : (layer.adjustments ?? [])) {
@@ -2125,6 +2180,7 @@ function effectAttributes(
 ): [string, string | undefined, boolean][] {
   const adjust = (each: LayerAdjustments) => (each.adjustments?.length ? adjustValue(each.adjustments) : undefined);
   const adjusted = adjust(layer);
+  const blur = layer.blur && blurValue(layer.blur);
   const stroke = layer.stroke && strokeValue(layer.stroke);
   const shadow = layer.shadow && shadowValue(layer.shadow);
   const glow = (key: "innerGlow" | "outerGlow", name: string): [string, string | undefined, boolean] => {
@@ -2134,6 +2190,7 @@ function effectAttributes(
   };
   return [
     ["data-adjust", adjusted, adjusted !== (was && adjust(was))],
+    ["data-blur", blur, blur !== (was?.blur && blurValue(was.blur))],
     ["data-stroke", stroke, stroke !== (was?.stroke && strokeValue(was.stroke))],
     glow("innerGlow", "data-inner-glow"),
     glow("outerGlow", "data-outer-glow"),

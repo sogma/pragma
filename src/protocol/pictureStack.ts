@@ -1,4 +1,4 @@
-import type { BlendMode, StrokePosition, TextAlign } from "./canvasFile.ts";
+import type { BlendMode, BlurEdges, StrokePosition, TextAlign } from "./canvasFile.ts";
 import type { ImageScaling } from "./canvasTransform.ts";
 import type { CurveTables } from "./curves.ts";
 import type { Lut } from "./lutFile.ts";
@@ -18,10 +18,11 @@ export interface Glow {
   opacity: number;
 }
 
-/** Before blending, draw the inner glow, the stroke along the edge, the
- * outer glow around both, then the shadow of the whole layer. Colors
- * are `#rrggbb`. A blur is a Gaussian's standard deviation. */
+/** Before blending, blur the pixels, then draw the inner glow, the stroke
+ * along the edge, the outer glow around both, then the shadow of the whole
+ * layer. Colors are `#rrggbb`. A blur is a Gaussian's standard deviation. */
 export interface Effects {
+  blur?: { radius: number; edges: BlurEdges };
   innerGlow?: Glow;
   stroke?: { width: number; color: string; position: StrokePosition };
   outerGlow?: Glow;

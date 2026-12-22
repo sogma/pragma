@@ -565,6 +565,24 @@ describe("ratchet: image library", () => {
     expect(at(5, 1)).toEqual([0, 0, 255, 255]);
   });
 
+  it("blurs a turned layer as it would the layer unturned, keeping its edges or not", async () => {
+    const halves = sharp({ create: { width: 8, height: 8, channels: 3, background: "#ff0000" } })
+      .composite([{ input: await solid("#0000ff", 4, 8), left: 4, top: 0 }])
+      .png();
+    const picture = { mediaType: "image/png" as const, data: await halves.toBuffer() };
+    for (const edges of ["soft", "keep"] as const) {
+      const drawn = async (rotation: number) => {
+        const layer = { picture, x: 6, y: 6, rotation, opacity: 1, effects: { blur: { radius: 2, edges } } };
+        return pixelsOf((await processor.flatten({ width: 20, height: 20, layers: [layer] })).data);
+      };
+      const plain = await drawn(0);
+      const turned = await drawn(90);
+      expect(plain(9, 9)[2]).toBeGreaterThan(40);
+      expect(plain(4, 9)[3] > 0).toBe(edges === "soft");
+      for (let y = 0; y < 20; y++) for (let x = 0; x < 20; x++) expect(turned(19 - y, x)).toEqual(plain(x, y));
+    }
+  });
+
   it("changes text with a stroke drawn along its outlines, but before one drawn inside it", async () => {
     const font = { data: new Uint8Array(readFileSync("web/public/fonts/dinish/DINish-Regular.woff2")) };
     const row = async (position: "outside" | "inside") => {

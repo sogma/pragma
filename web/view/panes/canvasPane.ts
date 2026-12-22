@@ -1461,6 +1461,15 @@ export function createCanvasPane(
     return new DOMRect(left, top, right - left, bottom - top);
   }
 
+  // Whether an image, the layer itself or one in a group, reaches every edge
+  // of the canvas.
+  function coversCanvas(layer: CanvasLayer, where: LayerPath): boolean {
+    if (layer.kind === "group") return layer.layers.some((each, index) => coversCanvas(each, [...where, index]));
+    const box = isImage(layer) ? boundsOf(layer, where) : undefined;
+    const { width, height } = canvasSize();
+    return !!box && box.left <= 0 && box.top <= 0 && box.right >= width && box.bottom >= height;
+  }
+
   // What the scrollbars scroll over: what the stage draws. A fixed canvas
   // crops its layers at its edge, so a layer past it counts only by the
   // selection's outline, which shows there; an infinite canvas already
@@ -2761,6 +2770,7 @@ export function createCanvasPane(
   function effectRows(target: EffectsTarget): MenuItem[] {
     return addEffectItems(
       () => target.layer,
+      () => coversCanvas(target.layer, target.at),
       (key, effect) => {
         setFxFolded(target.layer, false);
         selectedPart = { at: target.at, part: { effect: key } };

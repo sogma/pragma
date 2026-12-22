@@ -4313,6 +4313,7 @@ describe("layer effects", () => {
     expect(heading(pane)).toBe("Stroke");
     expect(control<HTMLInputElement>(pane, "Stroke width").value).toBe("3 px");
     expect(added(pane, deps).map((item) => [item.label, item.disabled?.()])).toEqual([
+      ["Blur", false],
       ["Stroke", true],
       ["Inner glow", false],
       ["Outer glow", false],
@@ -4339,6 +4340,40 @@ describe("layer effects", () => {
     pressRow(pane, 0);
     expect(heading(pane)).toBe("Layer");
     expect(selectedEffect(pane)).toBeUndefined();
+  });
+
+  it("starts a blur keeping its edges on an image covering the canvas, soft on any other layer", async () => {
+    const small = { ...TOP, width: 2, height: 2 };
+    const photo = { ...UNDER, x: -1, y: 0, width: 6, height: 4 };
+    const pair: CanvasLayer = { kind: "group", name: "Pair", opacity: 1, isolation: "isolate", layers: [photo] };
+    const { open, pane, deps, saved, stage } = setup(
+      newCanvasHtml({ width: 4, height: 4, layers: [small, photo, pair] }, PATH),
+      BOTH,
+    );
+    await open();
+    const blurAt = (index: number) =>
+      rowMenu(pane, deps, index)
+        .find((item) => item.label === "Add Effect")
+        ?.submenu?.find((item) => item.label === "Blur")
+        ?.run();
+    const blurs = () => [...(saved() ?? "").matchAll(/data-blur="([^"]*)"/g)].map(([, value]) => value);
+    blurAt(0);
+    expect(blurs()).toEqual(["8 soft"]);
+    expect(stage()[0].getAttribute("style")).toContain("filter: blur(8px)");
+    expect(heading(pane)).toBe("Blur");
+    blurAt(1);
+    blurAt(2);
+    expect(blurs()).toEqual(["8 soft", "8 keep", "8 keep"]);
+    expect(pane.element.querySelector("filter#blur-keep-8")).not.toBeNull();
+    enter(control<HTMLInputElement>(pane, "Blur radius"), "20");
+    const edges = [...control(pane, "Blur edges").querySelectorAll("button")];
+    expect(edges.map((each) => [each.textContent, each.getAttribute("aria-pressed")])).toEqual([
+      ["Soft", "false"],
+      ["Keep", "true"],
+    ]);
+    edges[0].click();
+    expect(blurs()).toEqual(["8 soft", "8 keep", "20 soft"]);
+    expect(edges[0].getAttribute("aria-pressed")).toBe("true");
   });
 
   it("hides an effect from its eye, still listed, and removes it from the trash or with Delete", async () => {

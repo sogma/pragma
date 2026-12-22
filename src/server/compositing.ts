@@ -552,6 +552,11 @@ function boxes(blur: number): [number, number][] {
   ];
 }
 
+// How far a layer's blur draws past its pixels.
+function blurOut(blur: Effects["blur"]): number {
+  return blur?.edges === "soft" ? blurReach(blur.radius) : 0;
+}
+
 function blurReach(blur: number): number {
   if (blur <= 0) return 0;
   return boxes(blur).reduce((sum, [before, after]) => sum + Math.max(before, after), 0);
@@ -567,7 +572,7 @@ function glowExtent(glow: Glow | undefined): number {
 
 /** How far a layer's effects draw past its pixels, each way. */
 export function effectReach(effects: Effects): Margins {
-  const out = strokeOut(effects.stroke) + glowExtent(effects.outerGlow);
+  const out = blurOut(effects.blur) + strokeOut(effects.stroke) + glowExtent(effects.outerGlow);
   const { shadow } = effects;
   if (!shadow) return even(out);
   const spread = out + blurReach(shadow.blur);
@@ -582,7 +587,11 @@ export function effectReach(effects: Effects): Margins {
 /** How far past a box a layer's effects read its pixels to draw the part
  * of the layer in that box, each way. */
 export function effectNeeds(effects: Effects): Margins {
-  const reads = glowExtent(effects.innerGlow) + strokeReads(effects.stroke) + glowExtent(effects.outerGlow);
+  const reads =
+    blurReach(effects.blur?.radius ?? 0) +
+    glowExtent(effects.innerGlow) +
+    strokeReads(effects.stroke) +
+    glowExtent(effects.outerGlow);
   const { shadow } = effects;
   if (!shadow) return even(reads);
   const spread = blurReach(shadow.blur);
@@ -601,40 +610,49 @@ export async function withEffects(layer: Placed, effects: Effects, within: Rect)
   const own = rectOf(layer);
   const area = clip(grow(own, effectReach(effects)), within);
   if (!area) return undefined;
-  const { innerGlow, stroke, outerGlow, shadow } = effects;
+  const { blur, innerGlow, stroke, outerGlow, shadow } = effects;
   const shadowReads = shadow
     ? union(area, grow(shift(area, -shadow.x, -shadow.y), even(blurReach(shadow.blur))))
     : area;
   const glowReads = grow(shadowReads, even(glowExtent(outerGlow)));
   const strokeReadsFrom = grow(glowReads, even(strokeReads(stroke)));
+  // What the blurred layer covers, which the effects after it draw around.
+  const base = grow(own, even(blurOut(blur)));
   let drawn = layer;
   const step = async (span: Rect | undefined, draw: (from: Placed, span: Rect) => Promise<Placed>) => {
     if (span) drawn = await draw(drawn, span);
   };
-  if (innerGlow) await step(clip(strokeReadsFrom, own), (from, span) => withInnerGlow(from, innerGlow, span));
+  if (blur) {
+    const read = grow(strokeReadsFrom, even(glowExtent(innerGlow)));
+    await step(clip(read, base), (from, span) => withBlur(from, blur, span));
+  }
+  if (innerGlow) await step(clip(strokeReadsFrom, base), (from, span) => withInnerGlow(from, innerGlow, span));
   if (stroke) {
-    await step(clip(glowReads, grow(own, even(strokeOut(stroke)))), (from, span) => withStroke(from, stroke, span));
+    await step(clip(glowReads, grow(base, even(strokeOut(stroke)))), (from, span) => withStroke(from, stroke, span));
   }
   if (outerGlow) {
     const out = strokeOut(stroke) + glowExtent(outerGlow);
-    await step(clip(shadowReads, grow(own, even(out))), (from, span) => withOuterGlow(from, outerGlow, span));
+    await step(clip(shadowReads, grow(base, even(out))), (from, span) => withOuterGlow(from, outerGlow, span));
   }
   return shadow ? await withShadow(drawn, shadow, area) : drawn;
 }
 
 // The layer's alpha over `field`, clear where the layer isn't.
-function coverage(layer: Placed, field: Rect): Uint8Array {
+const coverage = (layer: Placed, field: Rect) => channelOver(layer, field, 3);
+
+// One of the layer's channels over `field`, 0 where the layer isn't.
+function channelOver(layer: Placed, field: Rect, channel: number): Uint8Array {
   const width = field.right - field.left;
-  const alpha = new Uint8Array(width * (field.bottom - field.top));
+  const values = new Uint8Array(width * (field.bottom - field.top));
   const reach = clip(rectOf(layer), field);
-  if (!reach) return alpha;
+  if (!reach) return values;
   const { data, width: stride } = layer.pixels;
   for (let y = reach.top; y < reach.bottom; y++) {
-    let from = ((y - layer.y) * stride + (reach.left - layer.x)) * 4 + 3;
+    let from = ((y - layer.y) * stride + (reach.left - layer.x)) * 4 + channel;
     let to = (y - field.top) * width + (reach.left - field.left);
-    for (let x = reach.left; x < reach.right; x++, from += 4) alpha[to++] = data[from];
+    for (let x = reach.left; x < reach.right; x++, from += 4) values[to++] = data[from];
   }
-  return alpha;
+  return values;
 }
 
 // The layer's pixel at canvas `x`, `y` into `out`, clear outside it.
@@ -668,6 +686,43 @@ function over(top: Uint8Array, bottom: Uint8Array, to: Uint8Array, at: number): 
   const ao = at1 + ab;
   for (let c = 0; c < 3; c++) to[at + c] = Math.round((top[c] * at1 + bottom[c] * ab) / ao);
   to[at + 3] = Math.round(ao * 255);
+}
+
+// The layer's premultiplied pixels blurred, drawn over `span`: its own
+// coverage kept or not. One channel is blurred at a time, so a large canvas
+// holds two planes of floats at once and not four.
+async function withBlur(layer: Placed, blur: NonNullable<Effects["blur"]>, span: Rect): Promise<Placed> {
+  const reach = even(blurReach(blur.radius));
+  const field = clip(grow(span, reach), grow(rectOf(layer), reach)) ?? span;
+  const width = field.right - field.left;
+  const height = field.bottom - field.top;
+  const own = coverage(layer, field);
+  const alpha = await gaussian(own, width, height, blur.radius);
+  const spanWidth = span.right - span.left;
+  const data = new Uint8Array(spanWidth * (span.bottom - span.top) * 4);
+  const keep = blur.edges === "keep";
+  for (let channel = 0; channel < 3; channel++) {
+    const plain = channelOver(layer, field, channel);
+    const plane = new Float32Array(plain.length);
+    for (let i = 0; i < plane.length; i++) plane[i] = (plain[i] * own[i]) / 255;
+    await soften(plane, width, height, blur.radius);
+    let to = channel;
+    for (let y = span.top; y < span.bottom; y++) {
+      if (y > span.top && to % (SLICE * 4) < spanWidth * 4) await handBack();
+      let at = (y - field.top) * width + (span.left - field.left);
+      for (let x = span.left; x < span.right; x++, at++, to += 4) {
+        // A browser stores the blurred alpha as a byte, and one of 0 holds
+        // no color.
+        if (alpha[at] >= 0.5) data[to] = byte(plane[at] / alpha[at]);
+        else if (keep) data[to] = plain[at];
+      }
+    }
+  }
+  for (let y = span.top, to = 3; y < span.bottom; y++) {
+    let at = (y - field.top) * width + (span.left - field.left);
+    for (let x = span.left; x < span.right; x++, at++, to += 4) data[to] = keep ? own[at] : byte(alpha[at] / 255);
+  }
+  return { pixels: { width: spanWidth, height: span.bottom - span.top, data }, x: span.left, y: span.top };
 }
 
 // The stroke's band of coverage in its color, beneath the layer outside its
@@ -855,45 +910,78 @@ function slide(
   for (let i = 0; i < n; i++) out[i] = pick(behind[i], ahead[i + window - 1]);
 }
 
-// A coverage blurred, as values from 0 to 255: along each row, then each
-// column, by the three box blurs.
+// A coverage blurred, as values from 0 to 255.
 async function gaussian(alpha: Uint8Array, width: number, height: number, blur: number): Promise<Float32Array> {
   const plane = Float32Array.from(alpha);
-  if (blur <= 0) return plane;
-  const passes = boxes(blur);
-  const longest = Math.max(width, height);
-  const line = new Float32Array(longest);
-  const spare = new Float32Array(longest);
-  const run = (n: number) => {
-    for (const [before, after] of passes) {
-      boxLine(line, spare, n, before, after);
-      line.set(spare.subarray(0, n));
-    }
-  };
-  for (let y = 0; y < height; y++) {
-    if (y > 0 && (y * width) % SLICE < width) await handBack();
-    line.set(plane.subarray(y * width, (y + 1) * width));
-    run(width);
-    plane.set(line.subarray(0, width), y * width);
-  }
-  for (let x = 0; x < width; x++) {
-    if (x > 0 && (x * height) % SLICE < height) await handBack();
-    for (let y = 0; y < height; y++) line[y] = plane[y * width + x];
-    run(height);
-    for (let y = 0; y < height; y++) plane[y * width + x] = line[y];
-  }
+  await soften(plane, width, height, blur);
   return plane;
 }
 
+// Columns blurred side by side: a cache line of them, so each read is used
+// whole.
+const STRIP = 16;
+
+// A plane blurred in place along each row, then each column, by the three
+// box blurs, clear past its edges. The lines are copied out with that clear
+// on both ends, as far as a box reads, so the blur itself never checks for
+// an end.
+async function soften(plane: Float32Array, width: number, height: number, blur: number): Promise<void> {
+  if (blur <= 0) return;
+  const passes = boxes(blur);
+  const pad = Math.max(...passes.flat()) + 1;
+  const buffers = (values: number) => [new Float32Array(values), new Float32Array(values)] as const;
+  const run = ([line, spare]: readonly [Float32Array, Float32Array], n: number, across: number) => {
+    boxLines(line, spare, n, across, pad, passes[0]);
+    boxLines(spare, line, n, across, pad, passes[1]);
+    boxLines(line, spare, n, across, pad, passes[2]);
+    return spare;
+  };
+  const rows = buffers(width + 2 * pad);
+  for (let y = 0; y < height; y++) {
+    if (y > 0 && (y * width) % SLICE < width) await handBack();
+    rows[0].set(plane.subarray(y * width, (y + 1) * width), pad);
+    plane.set(run(rows, width, 1).subarray(pad, pad + width), y * width);
+  }
+  const columns = buffers((height + 2 * pad) * STRIP);
+  for (let x = 0; x < width; x += STRIP) {
+    if (x > 0 && (x * height) % SLICE < height * STRIP) await handBack();
+    const across = Math.min(STRIP, width - x);
+    // The last strip can be narrower, which moves where its ends lie.
+    if (across < STRIP) for (const each of columns) each.fill(0);
+    const from = columns[0];
+    for (let y = 0, at = pad * across; y < height; y++) {
+      for (let c = y * width + x, end = c + across; c < end; c++) from[at++] = plane[c];
+    }
+    const to = run(columns, height, across);
+    for (let y = 0, at = pad * across; y < height; y++) {
+      for (let c = y * width + x, end = c + across; c < end; c++) plane[c] = to[at++];
+    }
+  }
+}
+
 // The mean of the values from `before` ahead of each to `after` past it,
-// clear past the line's ends.
-function boxLine(from: Float32Array, to: Float32Array, n: number, before: number, after: number): void {
+// along `across` lines of `n` values lying side by side, each with `pad`
+// clear ones at both ends.
+function boxLines(
+  from: Float32Array,
+  to: Float32Array,
+  n: number,
+  across: number,
+  pad: number,
+  [before, after]: readonly [number, number],
+): void {
   const size = before + after + 1;
-  let sum = 0;
-  for (let j = 0; j <= Math.min(after, n - 1); j++) sum += from[j];
-  for (let i = 0; i < n; i++) {
-    to[i] = sum / size;
-    if (i + after + 1 < n) sum += from[i + after + 1];
-    if (i - before >= 0) sum -= from[i - before];
+  const enters = (after + 1) * across;
+  const leaves = before * across;
+  for (let line = 0; line < across; line++) {
+    const start = pad * across + line;
+    const end = start + n * across;
+    let sum = 0;
+    for (let at = start; at < start + enters; at += across) sum += from[at];
+    for (let at = start; at < end; at += across) {
+      to[at] = sum / size;
+      sum += from[at + enters];
+      sum -= from[at - leaves];
+    }
   }
 }

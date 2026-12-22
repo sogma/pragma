@@ -9,13 +9,16 @@ import {
 import { lookMatrix } from "../../src/protocol/looks.ts";
 import type { Lut } from "../../src/protocol/lutFile.ts";
 import {
+  clip,
   composite,
   effectNeeds,
   effectReach,
+  grow,
   type PixelAdjustment,
   type PixelGroup,
   type PixelLayer,
   type Pixels,
+  withEffects,
 } from "../../src/server/compositing.ts";
 
 // Channel values as shares of 255 that land between whole steps, so a
@@ -386,6 +389,91 @@ describe("a layer's effects", () => {
       expect(alpha(10, 10 + step)).toBe(alpha(10, 10 - step));
     }
     expect(alpha(11, 10)).toBeGreaterThan(alpha(14, 10));
+  });
+
+  // A picture's pixel at x, y.
+  const at = (data: Uint8Array, width: number, x: number, y: number) => [
+    ...data.subarray((y * width + x) * 4, (y * width + x) * 4 + 4),
+  ];
+  const twoTone = (size: number): PixelLayer["pixels"] => {
+    const pixels = solid(RED, size, size);
+    for (let y = 0; y < size; y++)
+      for (let x = size / 2; x < size; x++) pixels.data.set([0, 0, 255, 255], (y * size + x) * 4);
+    return pixels;
+  };
+
+  it("blurs a layer softly past its edge, its color never darkened by the clear around it", async () => {
+    const data = await composite(40, 40, [block(10, 15, 15, { effects: { blur: { radius: 3, edges: "soft" } } })]);
+    let total = 0;
+    for (let y = 0; y < 40; y++) {
+      for (let x = 0; x < 40; x++) {
+        const [r, g, b, a] = at(data, 40, x, y);
+        total += a;
+        if (a > 0) expect([r, g, b]).toEqual([255, 0, 0]);
+      }
+    }
+    expect(Math.abs(total / 255 - 100)).toBeLessThan(1);
+    const alpha = (x: number) => at(data, 40, x, 20)[3];
+    expect(alpha(20)).toBeGreaterThan(alpha(15));
+    expect(alpha(15)).toBeGreaterThan(alpha(12));
+    expect(alpha(12)).toBeGreaterThan(0);
+  });
+
+  it("keeps a blurred layer's own coverage, mixing its colors up to an edge that stays opaque", async () => {
+    const blur = { radius: 3, edges: "keep" } as const;
+    const data = await composite(20, 20, [{ pixels: twoTone(20), x: 0, y: 0, opacity: 1, effects: { blur } }]);
+    for (let i = 3; i < data.length; i += 4) expect(data[i]).toBe(255);
+    expect(at(data, 20, 0, 0)).toEqual([255, 0, 0, 255]);
+    const [r, , b] = at(data, 20, 9, 10);
+    expect(r).toBeGreaterThan(b);
+    expect(b).toBeGreaterThan(80);
+    expect(at(data, 20, 9, 0)).toEqual(at(data, 20, 9, 10));
+    // A layer far smaller than its blur keeps its color, not vanishing.
+    const dot = await composite(3, 3, [block(1, 1, 1, { effects: { blur: { radius: 100, edges: "keep" } } })]);
+    expect(at(dot, 3, 1, 1)).toEqual(RED);
+    expect(at(dot, 3, 0, 1)).toEqual([0, 0, 0, 0]);
+  });
+
+  it("draws the other effects around what a blur leaves", async () => {
+    const kept = { blur: { radius: 2, edges: "keep" }, ...stroke(1, "outside") } as const;
+    expect(await drawn(4, 4, [block(2, 1, 1, { effects: kept })])).toEqual(["bbbb", "brrb", "brrb", "bbbb"]);
+    const shadow = { x: 0, y: 20, blur: 0, color: "#000000", opacity: 1 };
+    const soft = { blur: { radius: 2, edges: "soft" }, shadow } as const;
+    const data = await composite(20, 40, [block(6, 7, 7, { effects: soft })]);
+    for (const x of [3, 5, 10]) expect(at(data, 20, x, 30)).toEqual([0, 0, 0, at(data, 20, x, 10)[3]]);
+  });
+
+  it("draws a part of a layer as the whole does, reading and reaching as far as every effect together", async () => {
+    const glow = { size: 3, spread: 50, color: BLUE, opacity: 0.8 };
+    const effects = {
+      ...stroke(2, "center"),
+      innerGlow: glow,
+      outerGlow: glow,
+      shadow: { x: 5, y: -4, blur: 2, color: "#00ff00", opacity: 0.7 },
+    };
+    for (const edges of ["soft", "keep"] as const) {
+      const layer = { pixels: twoTone(24), x: 40, y: 40 };
+      const all = { ...effects, blur: { radius: 3, edges } };
+      const whole = await withEffects(layer, all, { left: 0, top: 0, right: 110, bottom: 110 });
+      const reach = effectReach(all);
+      expect([whole?.x, whole?.y]).toEqual([40 - reach.left, 40 - reach.top]);
+      const within = { left: 36, top: 44, right: 52, bottom: 60 };
+      const read = clip({ left: 40, top: 40, right: 64, bottom: 64 }, grow(within, effectNeeds(all)));
+      expect(read).toBeDefined();
+      if (!whole || !read) return;
+      const width = read.right - read.left;
+      const data = new Uint8Array(width * (read.bottom - read.top) * 4);
+      for (let y = read.top; y < read.bottom; y++)
+        for (let x = read.left; x < read.right; x++)
+          data.set(at(layer.pixels.data, 24, x - 40, y - 40), ((y - read.top) * width + x - read.left) * 4);
+      const cut = { pixels: { width, height: read.bottom - read.top, data }, x: read.left, y: read.top };
+      const part = await withEffects(cut, all, within);
+      for (let y = within.top; y < within.bottom; y++)
+        for (let x = within.left; x < within.right; x++)
+          expect(at(part?.pixels.data ?? data, 16, x - within.left, y - within.top)).toEqual(
+            at(whole.pixels.data, whole.pixels.width, x - whole.x, y - whole.y),
+          );
+    }
   });
 
   it("draws a group's effects around what it draws, as one picture", async () => {

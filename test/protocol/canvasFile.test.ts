@@ -1593,6 +1593,38 @@ describe("a layer's effects", () => {
     }
   });
 
+  it("writes a soft blur as a function and one keeping its edges as a filter, before the other effects", () => {
+    const soft = made([{ ...BOTTLE, blur: { radius: 12, edges: "soft" }, stroke: STROKE, shadow: SHADOW }]).html;
+    expect(soft).toContain(
+      `data-blur="12 soft" data-stroke="4 #ffffff outside" data-shadow="90 8 12 #102030 0.5" style="left: 270px; top: 300px; filter: blur(12px) url('#stroke-outside-4-ffffff') drop-shadow(`,
+    );
+    const keep = made([{ ...BOTTLE, blur: { radius: 12, edges: "keep" } }]).html;
+    expect(keep).toContain(`data-blur="12 keep" style="left: 270px; top: 300px; filter: url('#blur-keep-12');`);
+    expect(keep).toContain(
+      '<filter id="blur-keep-12" filterUnits="userSpaceOnUse" x="-100000" y="-100000" width="200000" height="200000" color-interpolation-filters="sRGB"><feGaussianBlur in="SourceGraphic" stdDeviation="12" result="soft"/><feComponentTransfer in="soft" result="full"><feFuncA type="linear" slope="255"/></feComponentTransfer><feComposite in="full" in2="SourceGraphic" operator="atop"/></filter>',
+    );
+    expect(parseCanvasFile(keep)?.layers).toEqual([{ ...BOTTLE, blur: { radius: 12, edges: "keep" }, key: 0 }]);
+    const off = made([{ ...BEACH, blur: { radius: 12, edges: "keep", hidden: true } }]).html;
+    expect(off).toContain('data-blur="12 keep hidden"');
+    expect(off).not.toContain("<filter");
+    for (const value of ["0 soft", "251 soft", "1.5 soft", "12", "12 hard", "12 soft off"]) {
+      expect(parseCanvasFile(page(`<li data-name="L" data-src="a.png" data-blur="${value}"></li>`))?.readOnly).toBe(
+        `Layer "L" sets data-blur to "${value}", which this version of Pragma can't draw.`,
+      );
+    }
+  });
+
+  it("isolates a pass-through group that is blurred, and blurs a text layer's own stroke with it", () => {
+    const blur = { radius: 3, edges: "soft" } as const;
+    const group = { opacity: 1, isolation: "pass-through" } as const;
+    expect(isIsolated(group)).toBe(false);
+    expect(isIsolated({ ...group, blur })).toBe(true);
+    const stroke = { width: 3, color: "#ff0000", position: "center" } as const;
+    expect(textStyle({ ...TEXT, blur, stroke }, 1, "sans-serif")).toContain(
+      "-webkit-text-stroke: 3px #ff0000; filter: blur(3px); z-index: 1",
+    );
+  });
+
   it("grows, shrinks or both the coverage by a stroke's width, over the layer but outside", () => {
     const filters = (position: "center" | "inside", width: number) =>
       made([{ ...BEACH, stroke: { width, color: "#000000", position } }]).html.match(/<filter [\s\S]*?<\/filter>/)?.[0];
