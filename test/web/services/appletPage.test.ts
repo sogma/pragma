@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { AppletManifest } from "../../../src/protocol/types.ts";
-import { injectAppletNodeRuntime, injectAppletRuntime } from "../../../web/services/sandboxHost.ts";
+import { injectAppletNodeRuntime, injectAppletRuntime } from "../../../web/services/appletPage.ts";
 
 function manifest(overrides: Partial<AppletManifest> = {}): AppletManifest {
   return { version: "1", ...overrides };

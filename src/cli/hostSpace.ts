@@ -84,12 +84,12 @@ export async function openHostSpace(
   if (!registered) {
     console.error(
       `${target} is not a registered space.\n\n` +
-        "--external-url never registers one itself: a space's id is what its capability approvals and " +
+        "--external-url never registers one itself: a space's id is what its permissions and " +
         "API tokens are keyed to, so adopting a path automatically would turn a moved space into a new " +
         "one. Add it to your spaces yourself:\n\n" +
         `    pragma space add ${JSON.stringify(target)}\n\n` +
         "If this space moved, point its existing entry at the new folder instead, which keeps its " +
-        "approvals (pragma space list shows the ids):\n\n" +
+        "permissions (pragma space list shows the ids):\n\n" +
         `    pragma space locate <id> ${JSON.stringify(target)}\n\n` +
         "See docs/deployment.md.",
     );

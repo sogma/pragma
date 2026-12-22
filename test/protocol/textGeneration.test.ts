@@ -1,13 +1,13 @@
 import { APICallError } from "ai";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { loadGlobalConfig, saveGlobalConfig } from "../../src/config/loadConfig.ts";
+import { setupNeedOf } from "../../src/protocol/setupNeed.ts";
 import {
   dispatchGenerate,
   dispatchGenerateObjects,
   dispatchGenerateOptions,
   generationEffort,
-} from "../../src/protocol/dispatchAction.ts";
-import { setupNeedOf } from "../../src/protocol/setupNeed.ts";
+} from "../../src/protocol/textGeneration.ts";
 import { isolateConfig } from "../support/isolation.ts";
 
 // What a generation sends, read off the provider's one completion call.

@@ -1504,7 +1504,7 @@ async function generationRequest(
     throw new Error(`Permission denied to use ${agent.name}`);
   }
 
-  // Keyed by port id: dispatchAction.ts inserts the key as the `@image_1`
+  // Keyed by port id: textGeneration.ts inserts the key as the `@image_1`
   // mention right before the image, the name a prompt types.
   const images: Record<string, { mediaType: string; data: string }> = {};
   for (const { pin, mediaType, data } of references) images[IMAGE_REFERENCE_SLOTS.portId(pin)] = { mediaType, data };

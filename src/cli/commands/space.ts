@@ -44,7 +44,7 @@ export function registerSpaceCommand(program: Command): void {
 
   space
     .command("locate <id> <folder>")
-    .description("Point a space at the folder it moved to, keeping its approvals and API tokens")
+    .description("Point a space at the folder it moved to, keeping its permissions and API tokens")
     .action((id: string, folder: string) => {
       const target = path.resolve(folder);
       const config = loadGlobalConfig();
@@ -64,7 +64,7 @@ export function registerSpaceCommand(program: Command): void {
       }
 
       saveGlobalConfig(relocated.config);
-      console.log(`${id} now points to ${target}, keeping its approvals and API tokens.`);
+      console.log(`${id} now points to ${target}, keeping its permissions and API tokens.`);
       console.log("If Pragma is serving this space, restart it to serve the new folder.");
     });
 

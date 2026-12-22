@@ -19,11 +19,11 @@ import type { FlowEdgeInstance, FlowGraph, FlowNodeInstance, FlowPortType } from
 import { type FlowFileResponse, fetchFile, requestFlowGrant, requestFlowRevoke } from "../core/apiClient.ts";
 import { findDirectoryChildren } from "../core/spaceTree.ts";
 import { lockMessage } from "../lib/dom.ts";
+import { injectAppletNodeRuntime } from "../services/appletPage.ts";
 import type { DialogService } from "../services/dialog.ts";
 import type { FileWork } from "../services/fileWork.ts";
 import type { ModelConsole } from "../services/modelConsole.ts";
 import { createPermissions } from "../services/permissions.ts";
-import { injectAppletNodeRuntime } from "../services/sandboxHost.ts";
 import type { SaveSource } from "../services/saveQueue.ts";
 import { type AppMode, createAppMode } from "./appMode.ts";
 import { editorReads } from "./browserEnvironment.ts";

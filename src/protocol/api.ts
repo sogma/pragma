@@ -26,7 +26,6 @@ import type { SizeEntry } from "./sizePresets.ts";
 import type { TagChange, TagDefinition } from "./tags.ts";
 import type { TemplateEntry } from "./templates.ts";
 import type {
-  ActionResult,
   AppletManifest,
   CardTile,
   ClassFile,
@@ -37,6 +36,7 @@ import type {
   GenerateResult,
   MetadataEntry,
   ObjectsResult,
+  OptionsResult,
   SmallCardTile,
   TableColumn,
   TableLayout,
@@ -1457,7 +1457,7 @@ export type FlowReadResult =
 
 // A generation's reply is the dispatch result itself, unwrapped.
 export type GenerateResponse = GenerateResult;
-export type GenerateOptionsResponse = ActionResult;
+export type GenerateOptionsResponse = OptionsResult;
 export type GenerateObjectsResponse = ObjectsResult;
 
 // ---- /api/providers, /api/models

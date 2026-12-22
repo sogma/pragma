@@ -3,10 +3,9 @@ import path from "node:path";
 import { APICallError } from "ai";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { loadGlobalConfig, saveGlobalConfig } from "../../src/config/loadConfig.ts";
-import { generationEffort } from "../../src/protocol/dispatchAction.ts";
 import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
+import { generationEffort } from "../../src/protocol/textGeneration.ts";
 import type { FlowGraph } from "../../src/protocol/types.ts";
-import { runGenerate, runGenerateOptions } from "../../src/server/actionHandler.ts";
 import { LOOK_REACH } from "../../src/server/contextLook.ts";
 import {
   declaresCapability,
@@ -20,18 +19,19 @@ import { spaceIdOf } from "../../src/server/generationLog.ts";
 import { generationStore } from "../../src/server/generationStore.ts";
 import { grantStore } from "../../src/server/grantStore.ts";
 import { grantCapability, revokeCapability } from "../../src/server/grants.ts";
+import { runGenerate, runGenerateOptions } from "../../src/server/textGeneration.ts";
 import { isolateConfig, tempDir, tempSpace } from "../support/isolation.ts";
 import { giveSpaceLibraries } from "../support/libraries.ts";
 
 // The model call itself is stubbed: what's checked is which files reach it,
 // and that nothing does before the scope they come from is allowed.
-vi.mock("../../src/server/actionHandler.ts", () => ({
+vi.mock("../../src/server/textGeneration.ts", () => ({
   runGenerate: vi.fn(async () => ({ reply: "Shot 1", model: "m" })),
   runGenerateOptions: vi.fn(async () => ({ options: ["a"], model: "m" })),
 }));
 // The level a pick runs at depends on the model, which the stub stands in for.
-vi.mock("../../src/protocol/dispatchAction.ts", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../../src/protocol/dispatchAction.ts")>()),
+vi.mock("../../src/protocol/textGeneration.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../src/protocol/textGeneration.ts")>()),
   generationEffort: vi.fn(() => undefined),
 }));
 

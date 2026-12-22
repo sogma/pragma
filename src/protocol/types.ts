@@ -17,7 +17,7 @@ export function isDocumentType(name: string): name is DocumentType {
 /** What an options call returns: the parsed candidates, the model that ran
  * and what went as context. One shared shape for both the text-document and
  * applet dispatch paths, since both funnel through the same options call. */
-export interface ActionResult {
+export interface OptionsResult {
   options: string[];
   // The model that actually ran, after the button/field's own `model` and
   // the default are resolved — never the possibly-empty configured value.
@@ -84,7 +84,7 @@ export interface ContextSent {
 }
 
 /** What the host's generation call returns, deliberately not an
- * ActionResult: a plain generation is closer to a deterministic tool call,
+ * OptionsResult: a plain generation is closer to a deterministic tool call,
  * the one right output from these inputs, so it returns a single `reply`.
  * Candidates to browse, for a taste call such as rewriting a line, are
  * Generate Options' list. */
@@ -1210,7 +1210,7 @@ export interface GenerateEnvelope {
 /** What an options request sends — a handful of candidates instead of one
  * reply. Not merged into GenerateEnvelope with an optional `numOptions`: that
  * field picks the system prompt and parsing path, and requiring it on its own
- * type keeps the choice visible at the call site. Result is ActionResult
+ * type keeps the choice visible at the call site. Result is OptionsResult
  * (options/model). */
 export interface GenerateOptionsEnvelope {
   instruction: string;

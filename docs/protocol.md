@@ -1299,7 +1299,7 @@ The source map below is the only part of this document that names implementation
 | Document kinds, extensions, shared types | `src/protocol/types.ts` |
 | Frontmatter and its edits, `visibility`, `tags` list key | `src/protocol/frontmatter.ts` |
 | Model resolution, provider seam | `src/protocol/modelProvider.ts`, `src/config/loadConfig.ts` |
-| Generation chokepoint, prompt assembly, options parsing | `src/protocol/dispatchAction.ts` |
+| Generation chokepoint, prompt assembly, options parsing | `src/protocol/textGeneration.ts` |
 | Table read, preparation and writes | `src/protocol/tableLibrary.ts`, `src/protocol/tableFile.ts`, `src/protocol/tableCompile.ts`, `src/protocol/tableMutations.ts`, `src/protocol/tableHtml.ts` |
 | Class queries, membership, views, new notes and links | `src/protocol/classLibrary.ts`, `src/protocol/classCompile.ts`, `src/protocol/class.ts`, `src/server/classRows.ts`, `src/server/spaceClasses.ts` |
 | Metadata, and the privacy it and frontmatter mark | `src/protocol/metadata.ts`, `src/protocol/privacy.ts` |
@@ -1323,7 +1323,7 @@ The source map below is the only part of this document that names implementation
 | Tags written in a note, and the tags a host keeps | `src/protocol/inlineTags.ts`, `src/server/documentIndex.ts` |
 | Toolkit resolution | `src/server/resolveToolkits.ts` |
 | Project context, space reads, private-document refusal | `src/server/spaceFiles.ts`, `src/server/tree.ts` |
-| Injected `pragma` clients, standard style, CSP | `web/services/sandboxHost.ts` |
+| Injected `pragma` clients, standard style, CSP | `web/services/appletPage.ts` |
 | Permission prompts and panel, the toolkit runner on them, a frame's requests | `web/services/permissions.ts`, `web/view/toolkitRunner.ts`, `web/services/frameRequests.ts` |
 | Flow editor, App mode | `web/flow/xyflowAdapter.ts`, `web/flow/appMode.ts`, `web/flow/appModeGrid.ts` |
 | Math | `src/protocol/mathSyntax.ts` |

@@ -105,7 +105,7 @@ describe("pragma space locate", () => {
     const config = loadGlobalConfig();
     expect(config.spaces).toEqual({ main: { path: moved, trusted: true } });
     expect(config.spacePath).toBe(moved);
-    expect(printed[0]).toBe(`main now points to ${moved}, keeping its approvals and API tokens.`);
+    expect(printed[0]).toBe(`main now points to ${moved}, keeping its permissions and API tokens.`);
   });
 
   it("refuses an unknown id, and a folder another space has", async () => {

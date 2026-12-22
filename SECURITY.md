@@ -23,7 +23,7 @@ The boundaries Pragma does enforce, and which reports should be about:
 ## In scope
 
 - Sandbox escape: an Applet reaching the network, the host or the space in any way not named above, or a Flow reaching the space without a granted capability, or beyond the path it was granted.
-- Bypassing the approval pin: a Flow running under approvals given before what it does, or the code of an Applet it uses, changed.
+- Bypassing the permission pin: a Flow running under permissions given before what it does, or the code of an Applet it uses, changed.
 - The agent endpoint: token or origin checks bypassed, a read-only token writing, or the endpoint reached from a web page (DNS rebinding).
 - Forging or extending a remote-access session, or reaching a space through a proxy in front of a target started without `--external-url`.
 - Any route that discloses stored secrets, or reads or writes outside the space (path traversal).

@@ -11,7 +11,6 @@ import {
 } from "./modelProvider.ts";
 import { mentionedPins } from "./referenceMentions.ts";
 import type {
-  ActionResult,
   ContextFile,
   ContextPicture,
   GenerateEnvelope,
@@ -21,6 +20,7 @@ import type {
   GenerateResult,
   ListedObject,
   ObjectsResult,
+  OptionsResult,
 } from "./types.ts";
 
 // The JSON array a list call's reply holds, from its first "[" to its last.
@@ -135,7 +135,7 @@ const OBJECTS_SYSTEM_PROMPT =
   "silently. Your entire reply must be nothing but a valid JSON array of objects.";
 
 // The candidate list a call's text holds, a multimodal call's included.
-function optionsOf({ text, model: effectiveModel, effort }: ModelCall, numOptions: number): ActionResult {
+function optionsOf({ text, model: effectiveModel, effort }: ModelCall, numOptions: number): OptionsResult {
   return { options: parseOptions(text, numOptions), model: effectiveModel, ...(effort ? { effort } : {}) };
 }
 
@@ -334,17 +334,16 @@ function withImages(
   return imageBlocks.length > 0 ? [...imageBlocks, { type: "text" as const, text: prompt }] : prompt;
 }
 
-// The generateOptions counterpart — behind /api/flow/generate-options for
-// every sandboxed kind (see actionHandler.ts). Dispatches through the
-// candidate-list path rather than the single-reply one, so callers get back
-// ready-parsed candidates instead of raw text.
+// The generateOptions counterpart — behind /api/flow/generate-options.
+// Dispatches through the candidate-list path rather than the single-reply
+// one, so callers get back ready-parsed candidates instead of raw text.
 export async function dispatchGenerateOptions(
   envelope: GenerateOptionsEnvelope,
   model: string | undefined,
   signal?: AbortSignal,
   look?: GenerationLook,
   effort?: EffortLevel,
-): Promise<ActionResult> {
+): Promise<OptionsResult> {
   const closing = optionsClosing(envelope.numOptions);
   const call = await generation(OPTIONS_SYSTEM_PROMPT, envelope, closing, model, signal, look, effort);
   return optionsOf(call, envelope.numOptions);

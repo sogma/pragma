@@ -19,7 +19,7 @@ Classes connect documents to tools. A Class selects documents by folder, tag, or
 ## What you can do
 
 - **Build visual workflows.** Connect nodes in a graph to orchestrate text, image, and video models over your documents and rows, and save the results in your space. Run a Flow from its graph or the command line.
-- **You decide what runs.** Flows ask before reading files, writing files, or calling models. Applets touch nothing on their own: what reaches one comes through a Flow. Approvals are revocable, and changing a Flow's behavior or the code of an Applet it uses withdraws them. Unattended runs require their own approval; permissions stay with the host that granted them.
+- **You decide what runs.** Flows ask before reading files, writing files, or calling models. Applets touch nothing on their own: what reaches one comes through a Flow. Permissions are revocable, and changing a Flow's behavior or the code of an Applet it uses withdraws them. Unattended runs require a permission of their own, and permissions stay with the host that granted them.
 - **Build a tool your agent can run.** The same Flow can be a button beside your draft or a tool you hand to an agent. Claude Code, Cursor, or another MCP client can search and read the space as a knowledge base and run the Flows you approve. Pragma's [MCP server](docs/agent-api.md) is loopback-only and token-gated, and stays off until you enable it in Settings → API Access.
 - **Bring your own models.** Use hosted models through your own account, or run them on your own computer.
 - **Work across your space.** Write in two side-by-side editor groups, follow wikilinks, browse folders as galleries, and view images, video, and PDFs. Jump with Quick Open (`Mod+P`) or the command palette (`Mod+Shift+P`).
@@ -29,7 +29,7 @@ Classes connect documents to tools. A Class selects documents by folder, tag, or
 
 ## For teams
 
-Pragma lets a team standardize how its work gets done. Flows, Classes, and Tables are files, so the team reviews and versions its workflows in git, and every document a Class selects gets the same tools. Approvals stay on each computer: when a teammate's change alters what a Flow does, the Flow asks again before it runs on yours. Work stays in your folders, and models run through your own accounts or on your own machines.
+Pragma lets a team standardize how its work gets done. Flows, Classes, and Tables are files, so the team reviews and versions its workflows in git, and every document a Class selects gets the same tools. Permissions stay on each computer: when a teammate's change alters what a Flow does, the Flow asks again before it runs on yours. Work stays in your folders, and models run through your own accounts or on your own machines.
 
 ## Get started
 
@@ -86,7 +86,7 @@ Run each command as `pragma <command>`, or from a clone as `npm run pragma -- <c
 |---|---|
 | `init [directory]` | Create a space with the example projects and add it to your spaces; defaults to the current directory |
 | `space add <folder>` | Add an existing folder to your spaces without changing it |
-| `space locate <id> <folder>` | Point a space at the folder it moved to, keeping its approvals and API tokens |
+| `space locate <id> <folder>` | Point a space at the folder it moved to, keeping its permissions and API tokens |
 | `space list` | List known spaces with their ids and folders |
 | `library add <folder>` | Offer a folder to every space's Add library menu, in the Libraries panel; `--label` names it |
 | `library list` | List the folders the Add library menu offers, with the spaces that use each |

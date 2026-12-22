@@ -4,14 +4,14 @@ import {
   dispatchGenerateObjects,
   dispatchGenerateOptions,
   type GenerationLook,
-} from "../protocol/dispatchAction.ts";
+} from "../protocol/textGeneration.ts";
 import type {
-  ActionResult,
   ContextFile,
   GenerateEnvelope,
   GenerateImageInput,
   GenerateResult,
   ObjectsResult,
+  OptionsResult,
 } from "../protocol/types.ts";
 
 // What every generation request sends, as the dispatch takes it.
@@ -44,7 +44,7 @@ export async function runGenerateOptions(
   signal?: AbortSignal,
   context?: ContextFile[],
   look?: GenerationLook,
-): Promise<ActionResult> {
+): Promise<OptionsResult> {
   const envelope = { ...envelopeOf(body, context), numOptions: body.numOptions };
   return dispatchGenerateOptions(envelope, body.model, signal, look, body.effort);
 }

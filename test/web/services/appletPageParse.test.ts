@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
-import { injectAppletRuntime } from "../../../web/services/sandboxHost.ts";
+import { injectAppletRuntime } from "../../../web/services/appletPage.ts";
 
 // The document a browser builds from an Applet frame's markup: where the
 // parser puts the policy, not where the string does, is what governs.

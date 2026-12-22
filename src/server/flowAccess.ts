@@ -55,7 +55,6 @@ import {
   prepareContext,
   readContext,
 } from "../protocol/contextLibrary.ts";
-import { dispatchAgentText, generationEffort, substituteVariables } from "../protocol/dispatchAction.ts";
 import { columnAddresses } from "../protocol/flowExecutors.ts";
 import { capabilityDigest } from "../protocol/flowFile.ts";
 import type { AffixMode, FrameKind } from "../protocol/flowNodes.ts";
@@ -117,6 +116,7 @@ import {
   updateRow,
   writeTable,
 } from "../protocol/tableLibrary.ts";
+import { dispatchAgentText, generationEffort, substituteVariables } from "../protocol/textGeneration.ts";
 import {
   audioMediaTypeForPath,
   type ContextFile,
@@ -145,7 +145,6 @@ import {
 } from "../protocol/types.ts";
 import { type DeclaredVideoInputs, imageJobSettings, jobSettings, startVideoJob } from "../protocol/videoGeneration.ts";
 import { resolutionName, resolutionShortSide, resolutionSize } from "../protocol/videoResolution.ts";
-import { runGenerate, runGenerateObjects, runGenerateOptions } from "./actionHandler.ts";
 import { canvasLayerReads, drawCanvasFor, findCanvas, RefusedReplacement, UndrawableCanvas } from "./canvasPicture.ts";
 import { type CanvasPictureStore, createDiskCanvasPictureStore } from "./canvasPictureStore.ts";
 import { type GrantedClass, queryClassRows, readClassRows } from "./classRows.ts";
@@ -169,6 +168,7 @@ import { resolveHeldPath, resolveWithinSpace } from "./rootedFiles.ts";
 import { recordDocumentChange } from "./saveDocument.ts";
 import { readSpaceFile, withFileLock, writeFileAtomic } from "./spaceFiles.ts";
 import { walkSpace } from "./spaceWalk.ts";
+import { runGenerate, runGenerateObjects, runGenerateOptions } from "./textGeneration.ts";
 import { isPrivateFile, listRootPaths, rootScopesOnDisk } from "./tree.ts";
 import { readClipHeader, UnreadableVideoFormat } from "./videoFormat.ts";
 import type { AgentImage } from "./workArea/agentHost.ts";

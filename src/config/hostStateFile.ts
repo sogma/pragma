@@ -30,8 +30,8 @@ export class HostStateParseError extends Error {
         "Pragma refuses to continue from a host-state file it cannot parse: writes to these files are " +
         "read-modify-writes, so treating this one as empty would persist that emptiness over everything it " +
         "holds: the space registry, provider keys, publishers and API tokens in config.json, or a space's " +
-        "recorded approvals in its grants.json. Fix the syntax error, or move the file aside to start over: a " +
-        "new registry mints new space ids, orphaning every approval and API token keyed to the old ones.",
+        "recorded permissions in its grants.json. Fix the syntax error, or move the file aside to start over: a " +
+        "new registry mints new space ids, orphaning every permission and API token keyed to the old ones.",
     );
     this.name = "HostStateParseError";
     this.filePath = filePath;

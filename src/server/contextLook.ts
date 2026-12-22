@@ -15,7 +15,7 @@ import {
   type PreparedContext,
   withPictures,
 } from "../protocol/contextLibrary.ts";
-import type { GenerationLook } from "../protocol/dispatchAction.ts";
+import type { GenerationLook } from "../protocol/textGeneration.ts";
 import { diskContextHost } from "./pathContext.ts";
 import { scopeTree } from "./scopedReads.ts";
 import { createSpaceReader, entriesOf, type ReadTrace, toolSet } from "./spaceReader.ts";

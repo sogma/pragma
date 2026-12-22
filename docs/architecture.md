@@ -34,7 +34,7 @@ HTTP hosts serve `src/server/routes.ts`, a Hono app against one space root. Rout
 
 Routes and the agent endpoint share one `ServedSpace`. Switching replaces routes without restarting the listener or changing the URL.
 
-`pragma run <flow>` executes in process through the Flow access routes' capability checks. It consults existing grants and refuses missing ones; only a human looking at the Flow can create approvals.
+`pragma run <flow>` executes in process through the Flow access routes' capability checks. It consults existing grants and refuses missing ones; only a human looking at the Flow can create them.
 
 ### Request and content isolation
 
@@ -112,11 +112,11 @@ Ratchets enforce view-import, store-path and protocol-rule boundaries, icon rule
 
 ### Identity belongs to the host
 
-A space's opaque, immutable id lives in global config and keys approvals and API tokens. Labels and paths may change. No identity marker travels with the space for clones or archives to inherit.
+A space's opaque, immutable id lives in global config and keys permissions and API tokens. Labels and paths may change. No identity marker travels with the space for clones or archives to inherit.
 
 The permanent `spaces` registry maps ids to paths, labels and trust. The capped `recentSpaceIds` list controls only the switcher; management enumerates the full registry.
 
-Only a user's folder choice through Electron or local CLI commands can register a space. Remote access requires an existing entry. Moved folders remain unknown until deliberately repointed: a host that adopted unknown paths would turn a moved space into a new one, detaching its approvals and tokens.
+Only a user's folder choice through Electron or local CLI commands can register a space. Remote access requires an existing entry. Moved folders remain unknown until deliberately repointed: a host that adopted unknown paths would turn a moved space into a new one, detaching its permissions and tokens.
 
 For a missing folder, Electron and local servers may choose the most recent surviving registered space or first-run setup. Remote access and headless runs resolve only their configured space. Recovery never registers entries.
 
@@ -128,9 +128,9 @@ For a missing folder, Electron and local servers may choose the most recent surv
 
 | State | Owner and persistence contract |
 | --- | --- |
-| Portable content | Documents, templates and declarations in the space. `.pragma/` holds only app state every machine opening the space should share, such as bookmarks: never an approval, one machine's view or a cache. |
+| Portable content | Documents, templates and declarations in the space. `.pragma/` holds only app state every machine opening the space should share, such as bookmarks: never a permission, one machine's view or a cache. |
 | Registry/configuration | Host config directory, overridable with `PRAGMA_CONFIG_DIR`. |
-| Approvals | Host state keyed by space id, in its own file apart from configuration. |
+| Permissions | Host state keyed by space id, in its own file apart from configuration. |
 | Library locations/access | Host registry; space `_libraries.json` names no folder or access. |
 | Credentials/sign-ins | Dedicated host records, never config: OS-keychain-encrypted on desktop, owner-only plain files on CLI. Neither reads the other's. |
 | Space layout | Host state keyed by space id: tabs, groups, modes, focus, folds and entry layouts. Unreadable layouts reset; absent groups open root `README.md`. |

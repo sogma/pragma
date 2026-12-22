@@ -156,7 +156,7 @@ async function locateSpace(io: Streams, cwd: string, missing: MissingSpace[]): P
   const moved = relocateSpace(loadGlobalConfig(), space.id, folder);
   if ("refused" in moved) return failed(sentence(moved.refused), io);
   saveGlobalConfig(moved.config);
-  outro(`${space.name} now points to ${folder}, keeping its approvals and API tokens.`, io);
+  outro(`${space.name} now points to ${folder}, keeping its permissions and API tokens.`, io);
   return folder;
 }
 
