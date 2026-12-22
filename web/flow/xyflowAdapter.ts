@@ -21,6 +21,7 @@ import { findDirectoryChildren } from "../core/spaceTree.ts";
 import { lockMessage } from "../lib/dom.ts";
 import { createCapabilityBroker } from "../services/capabilityBroker.ts";
 import type { DialogService } from "../services/dialog.ts";
+import type { FileWork } from "../services/fileWork.ts";
 import type { ModelConsole } from "../services/modelConsole.ts";
 import { injectAppletNodeRuntime } from "../services/sandboxHost.ts";
 import type { SaveSource } from "../services/saveQueue.ts";
@@ -74,9 +75,10 @@ export interface FlowViewDeps extends ModelFieldsDeps {
   showNodeInfo: () => void;
   // The pane's problem report: the live graph after every change, locked or not, and cards' missing files.
   problems: Pick<FlowSavesDeps, "onGraphChange"> & Pick<NodeCardDeps, "fileMissing">;
-  // The status bar's indicator while a run's model call goes, and the
-  // Console entry each text generation gets, as every Flow's does.
-  modelConsole: Pick<ModelConsole, "beginLlmActivity" | "endLlmActivity" | "logLlmCall">;
+  // The Console entry each text generation gets, as every Flow's does.
+  modelConsole: Pick<ModelConsole, "logLlmCall">;
+  // The status bar's spinner, while a run or a refresh goes.
+  fileWork: Pick<FileWork, "start">;
   // A run's paid generation, with the path of the Flow that ran it: the
   // Console records each, while the card shows only the last run's.
   spent: (flowPath: string, spend: GenerationSpend) => void;

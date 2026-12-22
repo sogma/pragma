@@ -56,6 +56,7 @@ import type { CommandContext, CommandRegistry } from "./services/commands.ts";
 import { type DialogService, dialogsOver } from "./services/dialog.ts";
 import type { EditorPane, EditorPaneRegistry, PaneGroup } from "./services/editorPanes.ts";
 import type { FileNotices } from "./services/fileNotices.ts";
+import type { FileWork } from "./services/fileWork.ts";
 import type { FormatRegistry } from "./services/formats.ts";
 import type { KeybindingRegistry } from "./services/keybindings.ts";
 import { COMMAND_PALETTE, type MenuItem, type MenuRegistry } from "./services/menus.ts";
@@ -110,11 +111,13 @@ export interface EditorAreaDeps {
   keybindings: KeybindingRegistry;
   contextMenu: ContextMenu;
   dialog(): DialogService;
-  // The save warning and model activity, which one group's status bar holds.
+  // The save warning and the sandbox's name, which one group's status bar holds.
   indicators: AppIndicators;
   // What each open file has to say for itself, each status bar counting its
   // own file's, and each pane adding its own.
   notices: Pick<FileNotices, "subscribe" | "reveal" | "begin" | "add">;
+  // The work going in each file, on the bar of every group it's open in.
+  fileWork: FileWork;
   inspector: Pick<Inspector, "setPane" | "show">;
   tabs: Tabs;
   // Where the divider between two groups was left.
@@ -388,7 +391,7 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
   const resizes = new ResizeObserver(alignStrips);
   resizes.observe(deps.stripHost);
 
-  // The save warning and model activity are the app's, not a file's, so one
+  // The save warning and the sandbox are the app's, not a file's, so one
   // bar holds them: the rightmost that shows, else the rightmost, which then
   // shows while a save is failing.
   function placeIndicators(): void {
@@ -484,6 +487,7 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
       reportReadout: (text, action) => statusbar.setReadout(text, action),
       announce: (text) => statusbar.announce(text),
       notices: deps.notices,
+      fileWork: deps.fileWork,
       placeChanged: () => tabs.placeChanged(),
       viewChanged: () => chrome.viewChanged(),
       openToSide: (path) => tabs.openBeside(path, group.id),
@@ -529,6 +533,7 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
     store.add(statusbar);
     const fade = store.add(createAwayFade(element));
     store.add(deps.notices.subscribe(statusbar.renderNotices));
+    store.add(deps.fileWork.subscribe(statusbar.renderWork));
     for (const target of [element, view.strip]) {
       store.add(listen(target, "pointerdown", () => tabs.focusGroup(group.id), { capture: true }));
       store.add(listen(target, "focusin", () => tabs.focusGroup(group.id)));
@@ -1286,6 +1291,7 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
     }
     record.stripShows = shows;
     record.view.strip.classList.toggle("unfocused", workspace.groups().length > 1 && !isFocused(group));
+    record.statusbar.setOpenPaths(group.tabs.flatMap((tab) => (isCarriedTab(tab) ? [] : (tabCopyKey(tab) ?? []))));
     const active = workspace.activeTabOf(group);
     const key = active.kind === "trash" ? trashedPath(active.name) : tabCopyKey(active);
     if (key !== undefined) record.statusbar.setPath(key);

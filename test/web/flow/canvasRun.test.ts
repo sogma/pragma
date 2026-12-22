@@ -26,6 +26,7 @@ import { createDialogService } from "../../../web/services/dialog.ts";
 import type { DocumentAccess } from "../../../web/services/documentAccess.ts";
 import type { BesideDocument } from "../../../web/services/documentBinding.ts";
 import { emptyModelLists } from "../support/emptyModelLists.ts";
+import { fakeFileWork } from "../support/fakeFileWork.ts";
 
 // Runs side by side on the canvas: each on the Flow as it was saved when it
 // started, a card showing the newest run's result, a node glowing while any
@@ -128,7 +129,8 @@ function setUp(graph: FlowGraph, path = "flows/a.flow.html") {
     modelLists: emptyModelLists(),
     saveNow: vi.fn(async () => true),
     flushSave: vi.fn(async () => true),
-    modelConsole: { beginLlmActivity: vi.fn(), endLlmActivity: vi.fn(), logLlmCall: vi.fn() },
+    modelConsole: { logLlmCall: vi.fn() },
+    fileWork: fakeFileWork(),
     spent: vi.fn(),
     documentWritten: vi.fn(),
     onRunsChange,
@@ -703,8 +705,10 @@ describe("canvasRun Cancel", () => {
     const { canvasRun, deps, nodeEls, lastRuns } = setUp(promptToText("a kite"));
     const first = canvasRun.run();
     await vi.waitFor(() => expect(instructions()).toHaveLength(1));
+    expect(deps.fileWork.going).toHaveLength(1);
     lastRuns()[0].cancel();
     expect(lastRuns()).toEqual([]);
+    expect(deps.fileWork.going).toEqual([]);
     expect(nodeEls.get("generate-2")?.classList.contains("running")).toBe(false);
 
     replies[0]("too late");

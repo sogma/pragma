@@ -24,6 +24,7 @@ import type { BrokerSubject, CapabilityBroker } from "../services/capabilityBrok
 import type { DocumentAccess } from "../services/documentAccess.ts";
 import type { TableAtClick, ToolkitSource } from "../services/documentBinding.ts";
 import type { FileNotices } from "../services/fileNotices.ts";
+import type { Work } from "../services/fileWork.ts";
 import { failedCallEntry, type ModelConsole } from "../services/modelConsole.ts";
 import type { ModelLists } from "../services/modelLists.ts";
 import { createFlowContext, type JobStarting } from "./browserEnvironment.ts";
@@ -78,7 +79,9 @@ export interface ToolkitActionDeps {
   broker: CapabilityBroker;
   modelLists: ModelLists;
   loadFile(path: string): Promise<FileResponse>;
-  modelConsole: Pick<ModelConsole, "logLlmCall" | "beginLlmActivity" | "endLlmActivity">;
+  modelConsole: Pick<ModelConsole, "logLlmCall">;
+  // The run's spinner on its document's status bar, told of each model call.
+  work: Pick<Work, "callStarted" | "callEnded">;
   // A model call that failed, as an error on the document the button ran on
   // until a button runs on it again.
   notices: Pick<FileNotices, "begin" | "add">;
@@ -287,8 +290,8 @@ export async function runToolkitAction(
           subject,
         )
       ).allowed,
-    beginLlmActivity: (model) => deps.modelConsole.beginLlmActivity(model),
-    endLlmActivity: (model) => deps.modelConsole.endLlmActivity(model),
+    beginLlmActivity: deps.work.callStarted,
+    endLlmActivity: deps.work.callEnded,
     signal,
     jobStarting: row.jobStarting,
     document,

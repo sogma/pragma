@@ -11,6 +11,7 @@ import {
 } from "../../../web/core/apiClient.ts";
 import { createLiveRefresh, REFRESH_DELAY_MS } from "../../../web/flow/liveRefresh.ts";
 import { createRunMemory } from "../../../web/flow/runMemory.ts";
+import { fakeFileWork } from "../support/fakeFileWork.ts";
 
 // Cards that follow an edit with nobody pressing Run: what they show, what
 // they never do, and how they give way to a run.
@@ -84,6 +85,7 @@ function setUp(graph: FlowGraph, granted: string[] = []) {
   const file = () => ({ path: state.path }) as FlowFileResponse;
   const pickedImages = new Map<string, { mediaType: string; data: string; name: string }>();
   const grantedCapabilities = new Set(granted);
+  const fileWork = fakeFileWork();
   const refresh = createLiveRefresh({
     flow: () => ({ file: file(), grantedCapabilities }),
     graph: () => state.graph,
@@ -92,6 +94,7 @@ function setUp(graph: FlowGraph, granted: string[] = []) {
     memory: memoryOf,
     pickedImages,
     cards,
+    fileWork,
   });
   return {
     state,
@@ -101,6 +104,7 @@ function setUp(graph: FlowGraph, granted: string[] = []) {
     flushSave,
     pickedImages,
     grantedCapabilities,
+    fileWork,
     refresh,
     memory: memoryOf(PATH),
     // The Flow opened: each card built, then left to settle.
@@ -182,7 +186,7 @@ describe("a refresh", () => {
   });
 
   it("runs nothing for an edit that changes no card's value, a drag above all", async () => {
-    const { cards, edit, flushSave, open } = setUp(typed("a kite"));
+    const { cards, edit, fileWork, flushSave, open } = setUp(typed("a kite"));
     await open();
     cards.showRunResult.mockClear();
     flushSave.mockClear();
@@ -192,6 +196,7 @@ describe("a refresh", () => {
     });
     expect(cards.showRunResult).not.toHaveBeenCalled();
     expect(flushSave).not.toHaveBeenCalled();
+    expect(fileWork.start).toHaveBeenCalledOnce();
   });
 
   it("does nothing while paused, or while the save it reads from hasn't landed", async () => {
@@ -248,7 +253,7 @@ describe("a refresh", () => {
           drawn.push((data) => resolve({ kind: "image", mediaType: "image/png", data }));
         }),
     );
-    const { edit, open, values } = setUp(canvas, ["readFile:space:flows/a.canvas.html"]);
+    const { edit, fileWork, open, refresh, state, values } = setUp(canvas, ["readFile:space:flows/a.canvas.html"]);
     await open();
     await edit((graph) => textOf(graph, "two"));
     await edit((graph) => textOf(graph, "three"));
@@ -257,9 +262,18 @@ describe("a refresh", () => {
     await settle();
     expect(values.get("canvas-2")).toMatchObject({ data: "first" });
     expect(vi.mocked(sandboxCanvasPicture).mock.calls.map((call) => call[3][0].text)).toEqual(["one", "three"]);
+    // One spinner over both, an edit waiting out its pause included.
+    textOf(state.graph, "four");
+    refresh.changed();
     drawn[1]("last");
-    await settle();
+    await vi.advanceTimersByTimeAsync(0);
     expect(values.get("canvas-2")).toMatchObject({ data: "last" });
+    expect(fileWork.going).toEqual([`Updating ${PATH} on ${PATH}`]);
+    await settle();
+    drawn[2]("after");
+    await settle();
+    expect(fileWork.start).toHaveBeenCalledOnce();
+    expect(fileWork.going).toEqual([]);
   });
 });
 

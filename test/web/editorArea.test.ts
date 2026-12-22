@@ -3,7 +3,7 @@
 // moves between groups, and what follows which one has focus.
 import { foldEffect, foldedRanges } from "@codemirror/language";
 import { EditorView } from "@codemirror/view";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { NAME_ORDER, type SortChoice } from "../../src/protocol/folderSort.ts";
 import { type FileResponse, type Tab, type TextFileResponse, tabPath } from "../../web/core/apiClient.ts";
 import { PREVIEW_PAGE_MENU } from "../../web/filePreview.ts";
@@ -136,6 +136,7 @@ async function setup(split = splitSetting(), dialog = {} as DialogService) {
   const { createLinksList } = await import("../../web/view/linksList.ts");
   const { createAppIndicators } = await import("../../web/view/statusbar.ts");
   const { createFileNotices } = await import("../../web/services/fileNotices.ts");
+  const { createFileWork } = await import("../../web/services/fileWork.ts");
 
   const queue = {
     schedule: vi.fn(),
@@ -212,6 +213,7 @@ async function setup(split = splitSetting(), dialog = {} as DialogService) {
   const inspector = { setPane: vi.fn(), show: vi.fn() };
   const indicators = createAppIndicators({ retrySaves: vi.fn(), reviewConflicts: vi.fn() });
   const notices = createFileNotices({ log: () => ({ reveal: () => true, kept: () => true }), showConsole: vi.fn() });
+  const fileWork = createFileWork({ modelLabel: (model) => model });
   const area = createEditorArea({
     root,
     saveQueue: queue,
@@ -226,6 +228,7 @@ async function setup(split = splitSetting(), dialog = {} as DialogService) {
     dialog: () => dialog,
     indicators,
     notices,
+    fileWork,
     inspector,
     tabs,
     split,
@@ -253,6 +256,7 @@ async function setup(split = splitSetting(), dialog = {} as DialogService) {
     inspector,
     indicators,
     notices,
+    fileWork,
     bars,
     barPart,
   };
@@ -1566,13 +1570,12 @@ describe("editor area", () => {
     expect(paths(workspace.groups()[1].tabs)).toEqual(["a.md"]);
   });
 
-  it("keeps the save warning and model activity in the rightmost bar that shows", async () => {
+  it("keeps the save warning in the rightmost bar that shows", async () => {
     const { tabs, workspace, columns, indicators } = await setup();
     await tabs.openEntry("a.md");
     await tabs.openToSide("b.md");
     const holder = () => columns().findIndex((column) => column.contains(indicators.save));
     expect(holder()).toBe(1);
-    expect(columns()[1].contains(indicators.activity)).toBe(true);
 
     await tabs.openNew(workspace.groups()[1].id);
     expect(holder()).toBe(0);
@@ -1583,6 +1586,25 @@ describe("editor area", () => {
     await tabs.close(workspace.groups()[1].id, 0);
     expect(columns()).toHaveLength(1);
     expect(holder()).toBe(0);
+  });
+
+  it("spins in every group a working file is open in, behind another tab too, and in no other", async () => {
+    const { tabs, workspace, barPart, fileWork } = await setup();
+    await tabs.openEntry("a.md");
+    await tabs.openToSide("b.md");
+    const spins = () => [0, 1].map((column) => barPart(column, "work")?.hidden === false);
+    const run = fileWork.start("Running", "tools/kite.flow.html", "b.md");
+    onTestFinished(() => run.end());
+    await vi.waitFor(() => expect(spins()).toEqual([false, true]));
+    expect(barPart(1, "work")?.dataset.tooltip).toBe("Running kite");
+
+    tabs.focusGroup(workspace.groups()[1].id);
+    await tabs.openNew(workspace.groups()[1].id);
+    await tabs.openEntry("lib:pool/c.md");
+    expect(paths(workspace.groups()[1].tabs)).toEqual(["b.md", "lib:pool/c.md"]);
+    expect(spins()).toEqual([false, true]);
+    await tabs.close(workspace.groups()[1].id, 0);
+    expect(spins()).toEqual([false, false]);
   });
 
   it("shows the bar holding the save warning while a save fails, even over an empty tab", async () => {

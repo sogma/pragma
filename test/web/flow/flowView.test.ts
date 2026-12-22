@@ -19,6 +19,7 @@ import { createFlowView } from "../../../web/flow/xyflowAdapter.ts";
 import { type CommandContext, createCommands } from "../../../web/services/commands.ts";
 import { createKeybindings } from "../../../web/services/keybindings.ts";
 import { emptyModelLists } from "../support/emptyModelLists.ts";
+import { fakeFileWork } from "../support/fakeFileWork.ts";
 
 vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -240,7 +241,8 @@ function runnableView() {
     problems: { onGraphChange: vi.fn(), fileMissing: vi.fn() },
     onRunsChange,
     showRuns: vi.fn(),
-    modelConsole: { beginLlmActivity: vi.fn(), endLlmActivity: vi.fn(), logLlmCall: vi.fn() },
+    modelConsole: { logLlmCall: vi.fn() },
+    fileWork: fakeFileWork(),
     spent: vi.fn(),
     documentWritten: vi.fn(),
     openToSide,
@@ -386,6 +388,7 @@ describe("flowView live cards", () => {
       modelLists: emptyModelLists(),
       onRendered: vi.fn(),
       onRunsChange,
+      fileWork: fakeFileWork(),
       problems: { onGraphChange: vi.fn(), fileMissing: vi.fn() },
     } as unknown as Parameters<typeof createFlowView>[1]);
     const show: FlowNodeInstance = { id: "show-2", type: "showText", position: { x: 300, y: 0 }, config: {} };
@@ -640,7 +643,8 @@ function keyedView(nodes: FlowNodeInstance[], edges: FlowEdgeInstance[] = []) {
     problems: { onGraphChange: vi.fn(), fileMissing: vi.fn() },
     onRunsChange: vi.fn(),
     showRuns: vi.fn(),
-    modelConsole: { beginLlmActivity: vi.fn(), endLlmActivity: vi.fn(), logLlmCall: vi.fn() },
+    modelConsole: { logLlmCall: vi.fn() },
+    fileWork: fakeFileWork(),
     spent: vi.fn(),
     documentWritten: vi.fn(),
   } as unknown as Parameters<typeof createFlowView>[1]);

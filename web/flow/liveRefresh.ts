@@ -17,6 +17,7 @@ import { LOAD_CANVAS_NODE_TYPE } from "../../src/protocol/loadCanvasNode.ts";
 import { rowPlace } from "../../src/protocol/rowPlaces.ts";
 import type { FlowCapabilityDeclaration, FlowGraph } from "../../src/protocol/types.ts";
 import type { FlowFileResponse } from "../core/apiClient.ts";
+import type { FileWork, Work } from "../services/fileWork.ts";
 import { createFlowContext } from "./browserEnvironment.ts";
 import { brokerCapability } from "./flowPermissions.ts";
 import type { NodeCards } from "./nodeCard.ts";
@@ -38,6 +39,7 @@ export interface LiveRefreshDeps {
   memory(flowPath: string): FlowRunMemory;
   pickedImages: ReadonlyMap<string, { mediaType: string; data: string; name: string }>;
   cards: Pick<NodeCards, "refreshes" | "clearRunState" | "showRunResult" | "emptyResults" | "showNote">;
+  fileWork: Pick<FileWork, "start">;
 }
 
 type OpenFlow = NonNullable<ReturnType<LiveRefreshDeps["flow"]>>;
@@ -77,6 +79,9 @@ export function createLiveRefresh(deps: LiveRefreshDeps): LiveRefresh {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let current: AbortController | undefined;
   let again = false;
+  // The status bar's spinner, on from the first pass that computes a card
+  // until none is due, so it never blinks between two while the user types.
+  let work: Work | undefined;
   // Counts edits and Flows opened, so a run can tell whether the graph is
   // still the one it started on. An Int a run moves on counts for neither.
   let edits = 0;
@@ -115,7 +120,7 @@ export function createLiveRefresh(deps: LiveRefreshDeps): LiveRefresh {
   async function pass(): Promise<void> {
     timer = undefined;
     const flow = deps.flow();
-    if (!flow || deps.paused()) return;
+    if (!flow || deps.paused()) return settle();
     if (current) {
       again = true;
       return;
@@ -131,8 +136,15 @@ export function createLiveRefresh(deps: LiveRefreshDeps): LiveRefresh {
       if (current === controller) {
         current = undefined;
         if (again) void pass();
+        else settle();
       }
     }
+  }
+
+  function settle(): void {
+    if (timer !== undefined) return;
+    work?.end();
+    work = undefined;
   }
 
   // Which cards show a value the graph no longer gives, and what each gives
@@ -163,6 +175,7 @@ export function createLiveRefresh(deps: LiveRefreshDeps): LiveRefresh {
     for (const id of emptied) shownFrom.delete(id);
     if (emptied.length > 0) deps.cards.clearRunState(emptied);
     if (due.size === 0) return;
+    work ??= deps.fileWork.start("Updating", flowPath);
 
     // The host checks each read against the Flow on disk. An edit made while
     // it is written goes with it, so the graph is read again after.
@@ -269,9 +282,11 @@ export function createLiveRefresh(deps: LiveRefreshDeps): LiveRefresh {
     stop() {
       edits++;
       clearTimeout(timer);
+      timer = undefined;
       current?.abort();
       current = undefined;
       again = false;
+      settle();
       shownFrom.clear();
     },
   };

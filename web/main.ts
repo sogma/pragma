@@ -46,6 +46,7 @@ import { createDocuments } from "./services/documents.ts";
 import { createEditorPanes, registerPaneDismiss } from "./services/editorPanes.ts";
 import { type EntryMoveDeps, moveSpaceEntries } from "./services/entryMove.ts";
 import { createFileNotices } from "./services/fileNotices.ts";
+import { createFileWork } from "./services/fileWork.ts";
 import { createFormats } from "./services/formats.ts";
 import { gitStatusStore } from "./services/gitStatus.ts";
 import { inspectorTabs } from "./services/inspectorTabs.ts";
@@ -177,16 +178,13 @@ async function main(): Promise<void> {
     reviewConflicts: () => saveConflicts.review(),
   });
   spaceChanges.sandbox.subscribe(indicators.renderSandbox);
-  const modelConsole = createModelConsole(
-    { consoleEntries, activityIndicator: indicators.activity },
-    spaceChanges.agentModels,
-  );
+  const modelConsole = createModelConsole({ consoleEntries }, spaceChanges.agentModels);
   startActivityFeed({ modelConsole, showConsole: settings.showConsole });
-  // What each open file has to say for itself, counted on its status bar.
   const fileNotices = createFileNotices({
     log: (level, kind, label, content, need) => modelConsole.logEntry(level, kind, label, content, need),
     showConsole: () => settings.showConsole.set(true),
   });
+  const fileWork = createFileWork(modelConsole);
 
   // Publish/Update (docs/publishing.md). A publish outlives the tab it started
   // from, so the panel asks for the open document's properties by path.
@@ -611,6 +609,7 @@ async function main(): Promise<void> {
     loadFile: fetchFile,
     modelConsole,
     notices: fileNotices,
+    fileWork,
     grant: sandboxGrant,
     revoke: sandboxRevoke,
   });
@@ -724,6 +723,7 @@ async function main(): Promise<void> {
     dialog: () => dialog,
     indicators,
     notices: fileNotices,
+    fileWork,
     inspector,
     tabs,
     split: settings.editorSplit,

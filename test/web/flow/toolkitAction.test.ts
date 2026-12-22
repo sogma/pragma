@@ -95,7 +95,8 @@ function setup(options: { granted?: boolean; refused?: boolean; isPrivate?: bool
     broker,
     loadFile: vi.fn(async () => file),
     modelLists: emptyModelLists(),
-    modelConsole: { logLlmCall: vi.fn(), beginLlmActivity: vi.fn(), endLlmActivity: vi.fn() },
+    modelConsole: { logLlmCall: vi.fn() },
+    work: { callStarted: vi.fn(), callEnded: vi.fn() },
     notices: { begin: vi.fn(), add: vi.fn() },
   };
   const invocation = {
@@ -290,8 +291,8 @@ describe("runToolkitAction", () => {
         model: "m",
         options: ["2"],
       });
-      expect(deps.modelConsole.beginLlmActivity).toHaveBeenCalledWith("anthropic/claude-haiku-4-5");
-      expect(deps.modelConsole.endLlmActivity).toHaveBeenCalledWith("anthropic/claude-haiku-4-5");
+      expect(deps.work.callStarted).toHaveBeenCalledWith("anthropic/claude-haiku-4-5");
+      expect(deps.work.callEnded).toHaveBeenCalledWith("anthropic/claude-haiku-4-5");
       acceptAll(view);
       expect(view.state.doc.toString()).toBe("one 2 three");
     } finally {
@@ -312,7 +313,7 @@ describe("runToolkitAction", () => {
       const grants = vi.mocked(broker.ensureAll).mock.calls[0][0].map((cap) => cap.type);
       expect(grants).toContain("useClaudeCode");
       expect(grants).not.toContain("useCodex");
-      expect(deps.modelConsole.beginLlmActivity).toHaveBeenCalledWith(model);
+      expect(deps.work.callStarted).toHaveBeenCalledWith(model);
     } finally {
       vi.unstubAllGlobals();
     }

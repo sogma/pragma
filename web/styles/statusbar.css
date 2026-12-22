@@ -74,11 +74,9 @@
   color: var(--text-muted);
 }
 
-/* LLM activity indicator, shown while an applet or a Flow has a generate call
-   in flight. It is fed by the console reporting path, which the chat copilot
-   doesn't use, so chat never lights it. It holds the spinner a run's row
-   shows (spinner.css). */
-.editor-statusbar-activity {
+/* Lit while a file open in the group has work going (statusbar.ts), with the
+   spinner a run's row shows (spinner.css). */
+.editor-statusbar-work {
   flex: 0 0 auto;
   display: flex;
   color: var(--color-accent);

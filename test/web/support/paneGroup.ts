@@ -1,5 +1,6 @@
 import { vi } from "vitest";
 import type { PaneGroup } from "../../../web/services/editorPanes.ts";
+import { fakeFileWork } from "./fakeFileWork.ts";
 
 /** A group for a pane built outside any editor group: editing, not reading,
  * and formatted, with every chrome hook a spy. */
@@ -20,6 +21,7 @@ export function fakePaneGroup(overrides: Partial<PaneGroup> = {}): PaneGroup {
     reportReadout: vi.fn(),
     announce: vi.fn(),
     notices: { begin: vi.fn(), add: vi.fn() },
+    fileWork: fakeFileWork(),
     placeChanged: vi.fn(),
     viewChanged: vi.fn(),
     openToSide: vi.fn(async () => {}),

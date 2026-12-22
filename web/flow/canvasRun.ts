@@ -23,6 +23,7 @@ import { randomId } from "../lib/randomId.ts";
 import { sweep } from "../lib/sweep.ts";
 import type { RunAsk } from "../services/capabilityBroker.ts";
 import type { BesideDocument } from "../services/documentBinding.ts";
+import type { Work } from "../services/fileWork.ts";
 import type { AppMode } from "./appMode.ts";
 import { confirmRestDialog, createFlowContext } from "./browserEnvironment.ts";
 import type { FlowHistory } from "./flowHistory.ts";
@@ -54,7 +55,15 @@ export interface CanvasRunInfo {
 export interface CanvasRunDeps
   extends Pick<
     FlowViewDeps,
-    "modelLists" | "saveNow" | "flushSave" | "modelConsole" | "spent" | "documentWritten" | "onRunsChange" | "dialog"
+    | "modelLists"
+    | "saveNow"
+    | "flushSave"
+    | "modelConsole"
+    | "fileWork"
+    | "spent"
+    | "documentWritten"
+    | "onRunsChange"
+    | "dialog"
   > {
   // The open Flow, compared by identity once a run ends: node ids repeat
   // across Flows, so a run that ended after the view moved to another moves
@@ -120,6 +129,8 @@ interface RunState {
   claimed: string[];
   controller: AbortController;
   cancelled: boolean;
+  // Its spinner on the status bar, which stops when the run counts as over.
+  work: Work;
   // The node whose Generate, or Button card's Run, started it.
   generating?: string;
   // Each zone it waits at for the user's go on the rest, by For Each id.
@@ -212,6 +223,7 @@ export function createCanvasRun(deps: CanvasRunDeps): CanvasRun {
     if (run.cancelled) return;
     run.cancelled = true;
     run.controller.abort(new Error("The run was cancelled"));
+    run.work.end();
     for (const job of run.jobs) void cancelJob(job).catch(() => undefined);
     release(run, (id) => id !== run.id);
     for (const id of run.running.keys()) glow(id);
@@ -321,6 +333,7 @@ export function createCanvasRun(deps: CanvasRunDeps): CanvasRun {
       claimed: [],
       controller: new AbortController(),
       cancelled: false,
+      work: deps.fileWork.start("Running", flow.file.path),
       ...(generating !== undefined ? { generating } : {}),
       asking: new Map(),
     };
@@ -401,8 +414,8 @@ export function createCanvasRun(deps: CanvasRunDeps): CanvasRun {
         pickedImages: new Map(deps.pickedImages),
         ensureCapability: deps.ensureCapability,
         ensureCapabilities: async (needs) => (await deps.ensureCapabilities(needs)).allowed,
-        beginLlmActivity: (model) => deps.modelConsole.beginLlmActivity(model),
-        endLlmActivity: (model) => deps.modelConsole.endLlmActivity(model),
+        beginLlmActivity: state.work.callStarted,
+        endLlmActivity: state.work.callEnded,
         report: (id, lines) => reports.set(id, lines),
         generations: {
           log: (id, outcome) => deps.modelConsole.logLlmCall(`${name} · ${state.labels.get(id) ?? id}`, outcome),
@@ -641,6 +654,7 @@ export function createCanvasRun(deps: CanvasRunDeps): CanvasRun {
         void logRun({ path: state.flowPath, run: logged, event: "end", outcome, errors }).catch(() => undefined);
       }
       active.delete(state);
+      state.work.end();
       hold.ended();
       letGo(state);
       for (const id of state.running.keys()) glow(id);

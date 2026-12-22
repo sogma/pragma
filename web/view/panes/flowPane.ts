@@ -116,6 +116,7 @@ export type FlowPaneWiring = Omit<
   | "showInfo"
   | "announce"
   | "notices"
+  | "fileWork"
   | "previewSources"
   | "openPath"
   | "openToSide"
@@ -151,6 +152,7 @@ export function flowPane({ tabs, saveQueue, ...deps }: FlowPaneWiring): EditorPa
         showInfo: () => group.showInfo(),
         announce: (text) => void group.announce(text),
         notices: group.notices,
+        fileWork: group.fileWork,
         openToSide: group.openToSide,
         besideDocument: group.besideDocument,
         onBesideChange: group.onBesideChange,

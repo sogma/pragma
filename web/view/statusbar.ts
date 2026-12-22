@@ -1,8 +1,8 @@
-// An editor group's status bar: Back and Forward, the open file's path, its
-// notices (errors, problems and the rest), and its word count. Kept in one
-// module because they share the one rule that shows or hides the strip: the
-// active pane declares whether it wants a status bar, except that a failing
-// save overrides it.
+// An editor group's status bar: Back and Forward, the open file's path, the
+// work going in the group's files, the open file's notices (errors, problems
+// and the rest), and its word count. Kept in one module because they share
+// the one rule that shows or hides the strip: the active pane declares whether
+// it wants a status bar, except that a failing save overrides it.
 //
 // One bar at a time also holds the app's own indicators, which belong to no
 // file and follow the window across editor groups.
@@ -25,6 +25,7 @@ import { flash, unflash } from "../lib/flash.ts";
 import { listenForOpens, type OpenPlace } from "../lib/openPlace.ts";
 import type { ReadoutAction } from "../services/editorPanes.ts";
 import type { NoticesByPath } from "../services/fileNotices.ts";
+import type { WorkByPath } from "../services/fileWork.ts";
 import type { ContextMenuService } from "../services/menus.ts";
 import type { ConsoleEntryLevel } from "../services/modelConsole.ts";
 import type { SaveQueueState } from "../services/saveQueue.ts";
@@ -43,8 +44,6 @@ export interface AppIndicatorsDeps {
 export interface AppIndicators {
   readonly sandbox: HTMLElement;
   renderSandbox(id: string | undefined): void;
-  /** Lit by the Console's model calls, which write its tooltip too. */
-  readonly activity: HTMLElement;
   readonly save: HTMLButtonElement;
   renderSave(state: SaveQueueState): void;
   /** Whether a save is failing or held as a conflict. */
@@ -71,6 +70,10 @@ export interface Statusbar {
   /** How many things each level says about every open file; the bar shows
    * the counts of the path it names. */
   renderNotices(notices: NoticesByPath): void;
+  /** What work each file has going; the bar spins for the files open in its
+   * group, one behind another tab included, since a run outlasts the look. */
+  renderWork(work: WorkByPath): void;
+  setOpenPaths(paths: readonly string[]): void;
   setPath(filePath: string): void;
   setWordCount(count: { words: number; chars: number }): void;
   /** Blanks the count for a tab whose pane hasn't reported one yet — every
@@ -116,11 +119,6 @@ export function createAppIndicators(deps: AppIndicatorsDeps): AppIndicators {
     sandbox.hidden = !valid;
   }
 
-  const activity = element("div", "editor-statusbar-activity");
-  activity.hidden = true;
-  activity.setAttribute("aria-hidden", "true");
-  activity.append(buildSpinner());
-
   const save = element("button", "editor-statusbar-save");
   save.type = "button";
   save.hidden = true;
@@ -162,7 +160,7 @@ export function createAppIndicators(deps: AppIndicatorsDeps): AppIndicators {
 
   save.addEventListener("click", () => (conflictsHeld ? deps.reviewConflicts() : deps.retrySaves()));
 
-  return { sandbox, renderSandbox, activity, save, renderSave, failing };
+  return { sandbox, renderSandbox, save, renderSave, failing };
 }
 
 // The notices a bar can show about its file, most severe first, each named
@@ -208,12 +206,16 @@ function buildBar() {
   const forward = navButton("editor-statusbar-forward", "Forward");
   nav.append(back, forward);
   const path = element("div", "editor-statusbar-path");
+  const work = element("div", "editor-statusbar-work");
+  work.hidden = true;
+  work.setAttribute("aria-hidden", "true");
+  work.append(buildSpinner());
   const notices = NOTICES.map(notice);
   const wordCount = element("div", "editor-statusbar-wordcount");
   const readout = element("button", "editor-statusbar-readout");
   readout.type = "button";
-  root.append(nav, path, ...notices.map((shown) => shown.button), wordCount);
-  return { root, back, forward, path, notices, wordCount, readout };
+  root.append(nav, path, work, ...notices.map((shown) => shown.button), wordCount);
+  return { root, back, forward, path, work, notices, wordCount, readout };
 }
 
 export function createStatusbar(deps: StatusbarDeps, indicators: AppIndicators): Statusbar {
@@ -223,6 +225,8 @@ export function createStatusbar(deps: StatusbarDeps, indicators: AppIndicators):
   // the same path again redraws nothing.
   let lastPath: string | undefined;
   let noticesByPath: NoticesByPath = new Map();
+  let workByPath: WorkByPath = new Map();
+  let openPaths: readonly string[] = [];
   // Each folder above the named entry, with the separator after it, so a
   // folder the width drops takes its separator along.
   let steps: HTMLElement[] = [];
@@ -440,6 +444,12 @@ export function createStatusbar(deps: StatusbarDeps, indicators: AppIndicators):
     for (const shown of elements.notices) shown.draw(counts?.[shown.level] ?? 0);
   }
 
+  function drawWork(): void {
+    const going = openPaths.flatMap((path) => workByPath.get(path) ?? []);
+    elements.work.hidden = going.length === 0;
+    elements.work.dataset.tooltip = [...new Set(going)].join("\n");
+  }
+
   function drawCount(): void {
     if (announcement === undefined && !count && readout && readoutAction) {
       elements.readout.textContent = readout;
@@ -479,6 +489,14 @@ export function createStatusbar(deps: StatusbarDeps, indicators: AppIndicators):
     renderNotices(next) {
       noticesByPath = next;
       drawNotices();
+    },
+    renderWork(next) {
+      workByPath = next;
+      drawWork();
+    },
+    setOpenPaths(paths) {
+      openPaths = paths;
+      drawWork();
     },
     setPath(filePath) {
       if (filePath === lastPath) return;
@@ -526,7 +544,7 @@ export function createStatusbar(deps: StatusbarDeps, indicators: AppIndicators):
       // Either side of the file's notices, moved only from another bar: a
       // move takes keyboard focus off the save warning.
       if (hold && indicators.save.parentElement !== elements.root) {
-        elements.notices[0].button.before(indicators.sandbox, indicators.activity);
+        elements.work.before(indicators.sandbox);
         elements.notices[elements.notices.length - 1].button.after(indicators.save);
       }
       applyVisibility();

@@ -8,6 +8,7 @@ import type { Disposable } from "../lib/disposable.ts";
 import type { CommandRegistry } from "./commands.ts";
 import type { BesideDocument } from "./documentBinding.ts";
 import type { FileNotices } from "./fileNotices.ts";
+import type { FileWork } from "./fileWork.ts";
 import type { KeybindingRegistry } from "./keybindings.ts";
 import type { Setting } from "./settings.ts";
 
@@ -217,6 +218,8 @@ export interface PaneGroup {
   // What the pane has to say about a file, counted on the status bar of
   // every group showing that file (services/fileNotices.ts).
   readonly notices: Pick<FileNotices, "begin" | "add">;
+  /** Work a pane starts in a file, shown on the bar of every group it's open in. */
+  readonly fileWork: Pick<FileWork, "start">;
   // The pane wrote where its tab is left onto the tab, for the layout.
   placeChanged(): void;
   // The view shown changed, such as a Flow's pan, zoom or App mode, so a

@@ -15,6 +15,7 @@ import {
   type ToolkitRun,
 } from "../flow/toolkitAction.ts";
 import { type CapabilityBrokerDeps, createCapabilityBroker } from "../services/capabilityBroker.ts";
+import type { FileWork } from "../services/fileWork.ts";
 
 export interface ToolkitRunnerDeps extends CapabilityBrokerDeps {
   // The Flow's graph, read fresh at each click.
@@ -22,6 +23,7 @@ export interface ToolkitRunnerDeps extends CapabilityBrokerDeps {
   modelLists: ToolkitActionDeps["modelLists"];
   modelConsole: ToolkitActionDeps["modelConsole"];
   notices: ToolkitActionDeps["notices"];
+  fileWork: Pick<FileWork, "start">;
 }
 
 /** One click's run. */
@@ -50,8 +52,11 @@ export function createToolkitRunner(deps: ToolkitRunnerDeps): ToolkitRunner {
         broker.unmount(); // closes a grant prompt the run is waiting on
       };
       going.add(stop);
-      const done = runToolkitAction(invocation, actionId, { broker, ...deps }, controller.signal, row).finally(() => {
+      const work = deps.fileWork.start("Running", invocation.flow.path, invocation.path);
+      const running = runToolkitAction(invocation, actionId, { broker, work, ...deps }, controller.signal, row);
+      const done = running.finally(() => {
         going.delete(stop);
+        work.end();
         broker.dispose();
       });
       return { done, stop };

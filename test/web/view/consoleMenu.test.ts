@@ -22,7 +22,7 @@ afterEach(() => {
 function setup() {
   const consoleEntries = document.createElement("div");
   document.body.appendChild(consoleEntries);
-  const modelConsole = createModelConsole({ consoleEntries, activityIndicator: document.createElement("div") });
+  const modelConsole = createModelConsole({ consoleEntries });
   const open = vi.fn((_options: MenuOpenOptions) => {});
   wireConsoleMenu({ consoleEntries, contextMenu: { open, close: vi.fn(), isOpen: () => false }, modelConsole });
   return { consoleEntries, modelConsole, open };

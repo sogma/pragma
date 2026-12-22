@@ -1,6 +1,4 @@
-// The Console's entries, each written once its outcome is known, and the
-// status bar's activity glyph, lit while a generate call from this page is in
-// flight.
+// The Console's entries, each written once its outcome is known.
 import { agentModelOf } from "../../src/protocol/agentSetup.ts";
 import type { EffortLevel } from "../../src/protocol/api.ts";
 import type { SetupNeed } from "../../src/protocol/setupNeed.ts";
@@ -35,7 +33,6 @@ export type LlmCallOutcome =
 
 export interface ModelConsoleElements {
   consoleEntries: HTMLElement;
-  activityIndicator: HTMLElement;
 }
 
 export interface ConsoleEntry {
@@ -67,10 +64,8 @@ export interface ModelConsole {
   // activity feed uses it, since the server has already decided how a
   // headless Flow run or an agent's request should read.
   logEntry(level: ConsoleEntryLevel, kind: string, label: string, content: string, need?: SetupNeed): ConsoleEntry;
-  // The status-bar indicator, lit around each model call a Flow makes and
-  // named by the model the call asks for, "" for the default.
-  beginLlmActivity(model: string): void;
-  endLlmActivity(model: string): void;
+  // A model as the Console names it: a connected agent's by its own name.
+  modelLabel(model: string): string;
   // The entry `target` sits in, for the Console's right-click Copy; undefined
   // off an entry (the welcome line, the empty space below).
   entryAt(target: Node): ConsoleEntryText | undefined;
@@ -81,8 +76,6 @@ export interface ModelConsole {
   // The welcome line the Console opens with.
   welcome(text: string): void;
 }
-
-const DEFAULT_LLM_ACTIVITY_TITLE = "Working on a model request…";
 
 // The one DOM-writing primitive every kind funnels through — level, kind,
 // label, content, in that display order (level first: it's the most
@@ -139,20 +132,9 @@ function revealEntry(entry: HTMLElement): boolean {
 }
 
 export function createModelConsole(
-  { consoleEntries, activityIndicator }: ModelConsoleElements,
+  { consoleEntries }: ModelConsoleElements,
   agentModels?: Pick<SpaceChanges["agentModels"], "get">,
 ): ModelConsole {
-  // The status-bar LLM activity indicator, ref-counted so overlapping
-  // generate calls (a flow with several generate nodes) keep it lit until
-  // the last settles. Applet and toolkit calls drive it through
-  // the reporter; Flow's generate executor drives it directly; chat runs its
-  // own tool loop and stays outside it, with its own typing bubble.
-
-  // One entry per in-flight call — the requested model id ("" when left to
-  // the server), so the tooltip names what's running as calls overlap and
-  // finish out of order.
-  const llmActivityModels: string[] = [];
-
   function modelLabel(ref: string) {
     const selected = agentModelOf(ref);
     if (!selected) return ref;
@@ -164,7 +146,6 @@ export function createModelConsole(
         : (list?.models.find((model) => model.id === id)?.name ?? id);
     return `${CHAT_AGENTS[agent].name} · ${name}`;
   }
-  let llmActivityShowTimer: ReturnType<typeof setTimeout> | undefined;
 
   const entryTexts = new WeakMap<Element, string>();
 
@@ -194,39 +175,6 @@ export function createModelConsole(
 
   function clear(): void {
     consoleEntries.replaceChildren();
-  }
-
-  function refreshLlmActivityTitle(): void {
-    const named = [...new Set(llmActivityModels.filter(Boolean).map(modelLabel))];
-    activityIndicator.dataset.tooltip = named.length ? `Working: ${named.join(", ")}` : DEFAULT_LLM_ACTIVITY_TITLE;
-  }
-
-  function beginLlmActivity(model: string): void {
-    llmActivityModels.push(model);
-    refreshLlmActivityTitle();
-    if (llmActivityModels.length === 1 && llmActivityShowTimer === undefined && activityIndicator.hidden) {
-      // Brief delay so a sub-second generation doesn't flash the icon on and
-      // straight back off.
-      llmActivityShowTimer = setTimeout(() => {
-        llmActivityShowTimer = undefined;
-        if (llmActivityModels.length > 0) activityIndicator.hidden = false;
-      }, 150);
-    }
-  }
-
-  function endLlmActivity(model: string): void {
-    const idx = llmActivityModels.indexOf(model);
-    if (idx !== -1) llmActivityModels.splice(idx, 1);
-    if (llmActivityModels.length > 0) {
-      refreshLlmActivityTitle();
-      return;
-    }
-    if (llmActivityShowTimer !== undefined) {
-      clearTimeout(llmActivityShowTimer);
-      llmActivityShowTimer = undefined;
-    }
-    activityIndicator.hidden = true;
-    activityIndicator.dataset.tooltip = DEFAULT_LLM_ACTIVITY_TITLE;
   }
 
   function logLlmCall(label: string, outcome: LlmCallOutcome): void {
@@ -260,5 +208,5 @@ export function createModelConsole(
     consoleEntries.append(line);
   }
 
-  return { logLlmCall, logEntry, beginLlmActivity, endLlmActivity, entryAt, allText, clear, welcome };
+  return { logLlmCall, logEntry, modelLabel, entryAt, allText, clear, welcome };
 }

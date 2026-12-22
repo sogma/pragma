@@ -10,6 +10,7 @@ import type { DocumentAccess } from "../../../web/services/documentAccess.ts";
 import { createToolkitRunner } from "../../../web/view/toolkitRunner.ts";
 import { polyfillRangeRects } from "../support/codemirrorJsdom.ts";
 import { emptyModelLists } from "../support/emptyModelLists.ts";
+import { fakeFileWork } from "../support/fakeFileWork.ts";
 
 vi.mock("../../../web/core/apiClient.ts", async (original) => ({
   ...(await original<object>()),
@@ -60,7 +61,8 @@ function setup() {
     revoke: vi.fn(async () => undefined),
     loadFile: vi.fn<(path: string) => Promise<FileResponse>>(),
     modelLists: emptyModelLists(),
-    modelConsole: { logLlmCall: vi.fn(), beginLlmActivity: vi.fn(), endLlmActivity: vi.fn() },
+    modelConsole: { logLlmCall: vi.fn() },
+    fileWork: fakeFileWork(),
     notices: { begin: vi.fn(), add: vi.fn() },
   };
   const runner = createToolkitRunner(deps);
@@ -91,7 +93,10 @@ describe("createToolkitRunner", () => {
     const { runner, deps, view, invocation } = setup();
     deps.loadFile.mockResolvedValueOnce(replacing);
 
-    const shown = await runner.start(invocation, "go").done;
+    const { done } = runner.start(invocation, "go");
+    expect(deps.fileWork.going).toEqual(["Running tools/p.flow.html on n.md"]);
+    const shown = await done;
+    expect(deps.fileWork.going).toEqual([]);
 
     expect(deps.loadFile).toHaveBeenCalledWith("tools/p.flow.html");
     expect(shown).toEqual({ lines: ["Show Text · text: hi hello"], warnings: [] });

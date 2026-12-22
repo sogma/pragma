@@ -44,6 +44,7 @@ function setup() {
     indicators,
     saves,
     path: part("path"),
+    work: part("work"),
     errors: part("errors"),
     problems: part("problems"),
     problemsLabel: part("problems-label"),
@@ -399,6 +400,25 @@ describe("the status bar's navigation", () => {
   });
 });
 
+describe("the work going in the group's files", () => {
+  it("spins as a run's row does for any file open in the group, naming each", () => {
+    const { statusbar, work } = setup();
+    expect(work.querySelector(":scope > svg.spinner")).not.toBeNull();
+    statusbar.setOpenPaths(["a.flow.html", "b.flow.html", "c.md"]);
+    expect(work.hidden).toBe(true);
+    statusbar.renderWork(
+      new Map([
+        ["a.flow.html", "Running a"],
+        ["b.flow.html", "Updating b"],
+        ["elsewhere.flow.html", "Running elsewhere"],
+      ]),
+    );
+    expect([work.hidden, work.dataset.tooltip]).toEqual([false, "Running a\nUpdating b"]);
+    statusbar.setOpenPaths(["c.md"]);
+    expect(work.hidden).toBe(true);
+  });
+});
+
 describe("the app's indicators", () => {
   it("sit either side of the file's notices in the bar holding them, and move to the next holder", () => {
     const { statusbar, indicators, deps } = setup();
@@ -408,7 +428,7 @@ describe("the app's indicators", () => {
       "editor-statusbar-nav",
       "editor-statusbar-path",
       "editor-statusbar-sandbox",
-      "editor-statusbar-activity",
+      "editor-statusbar-work",
       "editor-statusbar-errors",
       "editor-statusbar-problems",
       "editor-statusbar-notices",
@@ -421,7 +441,6 @@ describe("the app's indicators", () => {
     statusbar.holdIndicators(false);
     expect(statusbar.element.contains(indicators.save)).toBe(false);
     expect(other.element.contains(indicators.save)).toBe(true);
-    expect(other.element.contains(indicators.activity)).toBe(true);
     expect(other.element.contains(indicators.sandbox)).toBe(true);
   });
 
@@ -440,11 +459,6 @@ describe("the app's indicators", () => {
     expect([sandbox.hidden, sandbox.textContent]).toEqual([true, ""]);
     renderSandbox("/host/sandboxes/default");
     expect([sandbox.hidden, sandbox.textContent]).toEqual([true, ""]);
-  });
-
-  it("draws model activity as the spinner a run's row shows", () => {
-    const { indicators } = setup();
-    expect(indicators.activity.querySelector(":scope > svg.spinner")).not.toBeNull();
   });
 
   it("shows the bar holding them while a save is failing, whatever its pane declares, and no other", () => {

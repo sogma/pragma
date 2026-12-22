@@ -9,29 +9,21 @@ import { createModelConsole, type ModelConsole } from "../../../web/services/mod
 // itself.
 Element.prototype.scrollIntoView ??= () => {};
 
-const DEFAULT_TITLE = "Working on a model request…";
-
-function setup(): { modelConsole: ModelConsole; consoleEntries: HTMLElement; activityIndicator: HTMLElement } {
+function setup(): { modelConsole: ModelConsole; consoleEntries: HTMLElement } {
   const consoleEntries = document.createElement("div");
-  const activityIndicator = document.createElement("div");
-  activityIndicator.hidden = true;
-  activityIndicator.dataset.tooltip = DEFAULT_TITLE;
-  return { modelConsole: createModelConsole({ consoleEntries, activityIndicator }), consoleEntries, activityIndicator };
+  return { modelConsole: createModelConsole({ consoleEntries }), consoleEntries };
 }
 
 describe("logLlmCall", () => {
-  it("names the Claude Code selection in the activity tooltip and the generation log", () => {
-    const { consoleEntries, activityIndicator } = setup();
+  it("names a connected agent's model as its own list does, in the generation log and to a caller", () => {
+    const { consoleEntries } = setup();
     const modelConsole = createModelConsole(
-      { consoleEntries, activityIndicator },
+      { consoleEntries },
       {
         get: () => ({ "claude-subscription": { models: [{ id: "opus", name: "Opus 5.6" }], defaultId: "opus" } }),
       },
     );
-    const model = agentModelRef("claude-subscription", "opus");
-    modelConsole.beginLlmActivity(model);
-    expect(activityIndicator.dataset.tooltip).toContain("Claude Code · Opus 5.6");
-    modelConsole.endLlmActivity(model);
+    expect(modelConsole.modelLabel(agentModelRef("claude-subscription", "opus"))).toBe("Claude Code · Opus 5.6");
     modelConsole.logLlmCall("Generate Text", {
       failed: false,
       model: agentModelRef("claude-subscription"),
@@ -146,55 +138,6 @@ describe("logEntry", () => {
     expect(logged.kept()).toBe(false);
     expect(logged.reveal()).toBe(false);
     consoleEntries.remove();
-  });
-});
-
-describe("activity indicator timing", () => {
-  beforeEach(() => {
-    vi.useFakeTimers();
-  });
-
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
-  it("does not show the indicator for a call that settles before 150ms", async () => {
-    const { modelConsole, activityIndicator } = setup();
-    modelConsole.beginLlmActivity("m");
-    modelConsole.endLlmActivity("m");
-    expect(activityIndicator.hidden).toBe(true);
-    // Ending the activity cleared the pending show-timer before it could fire.
-    await vi.advanceTimersByTimeAsync(200);
-    expect(activityIndicator.hidden).toBe(true);
-  });
-
-  it("shows the indicator once a call has been going for 150ms", async () => {
-    const { modelConsole, activityIndicator } = setup();
-    modelConsole.beginLlmActivity("m");
-    await vi.advanceTimersByTimeAsync(150);
-    expect(activityIndicator.hidden).toBe(false);
-    expect(activityIndicator.dataset.tooltip).toBe("Working: m");
-
-    modelConsole.endLlmActivity("m");
-    expect(activityIndicator.hidden).toBe(true);
-    expect(activityIndicator.dataset.tooltip).toBe(DEFAULT_TITLE);
-  });
-
-  it("keeps the indicator's tooltip naming the remaining call when one of two overlapping calls finishes", async () => {
-    const { modelConsole, activityIndicator } = setup();
-    modelConsole.beginLlmActivity("model-a");
-    modelConsole.beginLlmActivity("model-b");
-    await vi.advanceTimersByTimeAsync(150);
-    expect(activityIndicator.hidden).toBe(false);
-    expect(activityIndicator.dataset.tooltip).toBe("Working: model-a, model-b");
-
-    modelConsole.endLlmActivity("model-a");
-    expect(activityIndicator.hidden).toBe(false);
-    expect(activityIndicator.dataset.tooltip).toBe("Working: model-b");
-
-    modelConsole.endLlmActivity("model-b");
-    expect(activityIndicator.hidden).toBe(true);
-    expect(activityIndicator.dataset.tooltip).toBe(DEFAULT_TITLE);
   });
 });
 
