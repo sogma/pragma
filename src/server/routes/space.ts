@@ -501,10 +501,17 @@ export function mountSpaceRoutes(
     if (files) response.files = await fileRevisions(spaceRoot, files, view);
     if (c.req.query("skills") !== undefined) response.skills = await skillsShownVersion(spaceRoot);
     if (editorSandbox && claudeCode?.available(spaceRoot, editorSandbox)) {
-      if (claudeCode.subscription) response.claudeSubscription = true;
-      else response.claudeCode = true;
+      if (claudeCode.subscription) {
+        response.claudeSubscription = true;
+        const models = claudeCode.modelList?.();
+        if (models) response.agentModels = { "claude-subscription": models };
+      } else response.claudeCode = true;
     }
-    if (editorSandbox && codex?.available(spaceRoot, editorSandbox)) response.codex = true;
+    if (editorSandbox && codex?.available(spaceRoot, editorSandbox)) {
+      response.codex = true;
+      const models = codex.modelList?.();
+      if (models) response.agentModels = { ...response.agentModels, codex: models };
+    }
     const includeAcp = !!(response.claudeCode || response.claudeSubscription || response.codex);
     const turns = chatTurns(spaceRoot, editorSandbox, includeAcp);
     if (includeAcp || turns.length) response.turns = turns;

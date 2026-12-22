@@ -7,6 +7,7 @@
 // It deliberately does not own the space: the turn's document and what
 // happens on accept arrive as dependencies, so an accepted proposal lands
 // through the same tree refresh and open a hand-driven action would.
+import { hasAgentModel } from "../../src/protocol/agentSetup.ts";
 import type {
   ChatAllowance,
   ChatAttachment,
@@ -126,6 +127,7 @@ export interface ChatDeps {
   chatPick: ChatPick;
   onViewChange?: SpaceChanges["onViewChange"];
   chatAgents?: SpaceChanges["chatAgents"];
+  agentModels?: SpaceChanges["agentModels"];
   agentSetup?: SpaceChanges["agentSetup"];
   openConnections?(): void;
   turns?: SpaceChanges["turns"];
@@ -200,6 +202,7 @@ interface Thread {
   readScope?: string;
   readonly chat: string;
   agent?: ChatSummary["agent"];
+  agentModel?: string;
   bound: boolean;
   savedEntries: number;
   catchingUp?: { retry?: HTMLElement };
@@ -336,13 +339,22 @@ export function wireChat(deps: ChatDeps): Chat {
   function followModels(draft: Thread): void {
     const offered = offeredAgents(draft);
     const selected = draft.agent;
+    const agentModels = deps.agentModels?.get();
+    const agentModel = draft.agentModel;
     const current = () =>
-      showing === draft && !input.disabled && draft.agent === selected && offeredAgents(draft) === offered;
+      showing === draft &&
+      !input.disabled &&
+      draft.agent === selected &&
+      offeredAgents(draft) === offered &&
+      draft.agentModel === agentModel &&
+      deps.agentModels?.get() === agentModels;
     deps.chatPick.follow(draft.scope, {
       available: offered ?? [],
       agent: selected,
+      agentModels,
+      agentModel,
       sandbox: deps.reviews?.enabled,
-      async choose(value, commit) {
+      async choose(value, commit, model) {
         if (!current() || (value && !offered?.includes(value))) return;
         // An existing thread keeps its transcript and billing route. A
         // provider choice must wait for the new thread too.
@@ -358,6 +370,7 @@ export function wireChat(deps: ChatDeps): Chat {
         }
         showing.reopens = false;
         showing.agent = value;
+        showing.agentModel = model;
         suggestion.dismiss();
         attachments.say("");
         renderHeader();
@@ -549,11 +562,13 @@ export function wireChat(deps: ChatDeps): Chat {
     show(newThread(showing.scope));
     void readChats();
   });
-  deps.chatAgents?.subscribe(() => {
+  function refreshAgentChoices() {
     if (deps.contextMenu.isOpen(model)) deps.contextMenu.close();
     syncComposer();
     syncTyping();
-  });
+  }
+  deps.chatAgents?.subscribe(refreshAgentChoices);
+  deps.agentModels?.subscribe(refreshAgentChoices);
   onLibraryRows(syncComposer);
   void ensureLibraryPermissions();
   void readChats();
@@ -627,6 +642,10 @@ export function wireChat(deps: ChatDeps): Chat {
     // A refusal before the turn was saved exists only in this window.
     // An idle check with no new entries must leave that feedback intact.
     if (reason === "resume" && log.entries.length === thread.savedEntries) return;
+    if (log.entries.length > thread.savedEntries && thread.agentModel !== log.chat.agentModel) {
+      thread.agentModel = log.chat.agentModel;
+      if (thread === showing) refreshAgentChoices();
+    }
     thread.savedEntries = log.entries.length;
     const following = thread === showing && (atEnd() || messages.scrollTop === end);
     thread.transcript.replaceChildren(...log.entries.flatMap((entry) => entryElements(log.chat, entry)));
@@ -715,6 +734,7 @@ export function wireChat(deps: ChatDeps): Chat {
       readScope: chat.formerScope ?? chat.scope,
       chat: chat.id,
       agent: chat.agent,
+      agentModel: chat.agentModel,
       bound: true,
       savedEntries: entries.length,
       transcript,
@@ -1034,6 +1054,7 @@ export function wireChat(deps: ChatDeps): Chat {
     if (!showing.bound && showing.agent && !isLibraryPath(next)) {
       if (target.bound || target.held) target = newThread(next);
       target.agent = showing.agent;
+      target.agentModel = showing.agentModel;
       target.reopens = false;
     }
     show(target);
@@ -1137,7 +1158,10 @@ export function wireChat(deps: ChatDeps): Chat {
     const where = scope ?? newChatScope();
     if (where !== showing.scope || showing.bound || showing.agent) {
       const thread = newThread(where);
-      if (scope === undefined && outsideProject() === where) thread.agent = showing.agent;
+      if (scope === undefined && outsideProject() === where) {
+        thread.agent = showing.agent;
+        thread.agentModel = showing.agentModel;
+      }
       show(thread);
     }
     if (scope !== undefined) showing.held = true;
@@ -1436,6 +1460,7 @@ export function wireChat(deps: ChatDeps): Chat {
     const turn = thread.agent
       ? {
           agent: thread.agent,
+          agentModel: thread.agentModel,
           controller: new AbortController(),
           mode: deps.chatPick.mode(),
           editor: agentEditorHint(deps.screen()),
@@ -1474,6 +1499,8 @@ export function wireChat(deps: ChatDeps): Chat {
       if (dirty) throw new Error(describeUnsaved(dirty, "sending this message"));
       await thread.kept;
       if (ticket !== view) return;
+      if (turn.controller && turn.agentModel && !hasAgentModel(deps.agentModels?.get()?.[turn.agent], turn.agentModel))
+        throw new Error("This model is unavailable. Choose another model before sending.");
     } catch (error) {
       if (ticket !== view) return;
       if (question) {
@@ -1517,6 +1544,7 @@ export function wireChat(deps: ChatDeps): Chat {
             message: text,
             mode: turn.mode,
             agent: turn.agent,
+            ...(turn.agentModel && { agentModel: turn.agentModel }),
             ...(turn.editor && { editor: turn.editor }),
           },
           turn.controller.signal,
@@ -1548,13 +1576,14 @@ export function wireChat(deps: ChatDeps): Chat {
       if (ticket !== view) return;
       // A send can race the first poll that sees another window's turn.
       // Leave that turn active and return the unsent text to this draft.
-      const busyElsewhere =
-        !!turn.controller && error instanceof ApiError && error.status === 409 && error.body?.threadBusy === true;
+      const conflict = turn.controller && error instanceof ApiError && error.status === 409 ? error.body : undefined;
+      const busyElsewhere = conflict?.threadBusy === true;
       stopWaiting({ busyElsewhere });
-      if (busyElsewhere && showing === thread && !input.value) {
+      if ((busyElsewhere || conflict?.modelUnavailable === true) && showing === thread && !input.value) {
         question.remove();
         input.value = draft;
-        if (wasBound && !threadBusy()) void catchUp(thread, "conflict");
+        thread.bound = wasBound;
+        if (busyElsewhere && wasBound && !threadBusy()) void catchUp(thread, "conflict");
       }
       if (turn.controller?.signal.aborted) {
         append(thread, noteCard([`${agentName(turn.agent)} stopped.`]));

@@ -10,25 +10,16 @@ import { loadGlobalConfig, rememberSpace, saveGlobalConfig } from "../src/config
 import type { SpaceChangesResponse } from "../src/protocol/api.ts";
 import { chatStore } from "../src/server/chatStore.ts";
 import { createSpaceApiRoutes } from "../src/server/routes.ts";
-import type { AcpLaunch } from "../src/server/workArea/acpAdapter.ts";
+import { discoverAcpModels } from "../src/server/workArea/acpAdapter.ts";
 import { runAcpTurn } from "../src/server/workArea/acpTurn.ts";
 import { createEditorSandbox } from "../src/server/workArea/editorSandbox.ts";
 import { checkTrialConsent, exitHost, hostExit, isolatedAcpTest } from "./support/acpIsolation.ts";
 import { chat, expectedPragmaTools, file, verifyAcpReview } from "./support/acpReview.ts";
 import { mockCodexAccount } from "./support/codexAccount.ts";
+import { isGeneration } from "./support/codexModel.ts";
 import { type CodexTestTurn, verifyCodexReview } from "./support/codexReview.ts";
 import { interruptedChats, verifyHostExit, verifyInterruptedReview } from "./support/interruptedReview.ts";
 import { multiChat, verifyMultiFileReview } from "./support/multiFileReview.ts";
-
-// Direct discovery needs a model override. The editor and standalone
-// trial both exercise the account default.
-function directTools(launch: AcpLaunch) {
-  const args = [...launch.args];
-  const index = args.lastIndexOf("/bin/node");
-  assert(index > 0);
-  args.splice(index, 0, "--setenv", "CODEX_CONFIG", JSON.stringify({ model: "gpt-5.5" }));
-  return { ...launch, args };
-}
 
 async function editor(
   root: string,
@@ -253,18 +244,22 @@ await isolatedAcpTest(
         account.verify();
         return;
       }
+      const pinned = "gpt-5.5";
+      let defaultId: string | undefined;
       const run: CodexTestTurn = (host, input, signal) =>
         runtime.withLogin(root, account.profile, signal, async (launch) => {
           const tunnel = await openAcpTunnel("codex", join(sockets, "messages.sock"), signal, account.dial);
           try {
-            return await runAcpTurn(
-              root,
-              host,
-              async () => directTools(launch(await host.agentHome(input.chat, "codex"), sockets)),
-              input,
-              signal,
-              "codex",
-            );
+            const ready = launch(await host.agentHome(input.chat, "codex"), sockets);
+            const model = input.agentModel ?? "default";
+            if (start && !defaultId) {
+              const catalog = await discoverAcpModels("codex", ready, signal);
+              defaultId = catalog.defaultId;
+              assert(defaultId && defaultId !== model);
+              assert(catalog.models.some(({ id }) => id === model));
+              assert.equal(account.model.requests.length, 0);
+            }
+            return await runAcpTurn(root, host, { ...ready, model }, input, signal, "codex");
           } finally {
             await tunnel.close();
           }
@@ -282,7 +277,20 @@ await isolatedAcpTest(
         });
         console.log("Another user and another workspace were both blocked before connecting.");
       }
-      await verifyCodexReview("codex-account", root, start, account.model, run);
+      await verifyCodexReview("codex-account", root, start, account.model, (host, input, signal) =>
+        run(host, { ...input, agentModel: pinned }, signal),
+      );
+      assert(account.model.requests.filter(isGeneration).every((request) => request.model === pinned));
+      if (start) {
+        const host = createEditorSandbox(root);
+        assert(host);
+        const before = account.model.requests.length;
+        const input = { chat, scope: "", message: "VERIFY_AGAIN", mode: "viewing" as const };
+        assert.equal((await run(host, input, AbortSignal.timeout(30_000))).reply, "Confirmed.");
+        const reset = account.model.requests.slice(before).filter(isGeneration);
+        assert(reset.length && reset.every((request) => request.model === defaultId));
+        console.log("Codex switched from the selected model to the account default in the same thread.");
+      }
       account.verify();
       console.log(
         start

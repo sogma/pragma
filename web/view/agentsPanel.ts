@@ -1,9 +1,16 @@
-import type { AgentSettings, AgentSetupResult, AgentStatus, SetupAgent } from "../../src/protocol/agentSetup.ts";
+import type {
+  AgentModelList,
+  AgentSettings,
+  AgentSetupResult,
+  AgentStatus,
+  SetupAgent,
+} from "../../src/protocol/agentSetup.ts";
 import { ApiError, fetchAgentSettings, postAgentSetup } from "../core/apiClient.ts";
-import { CHAT_AGENTS } from "../core/chatAgents.ts";
+import { agentDefaultName, CHAT_AGENTS } from "../core/chatAgents.ts";
 import { buildOpenRow, el, must, replaceRows } from "../lib/dom.ts";
 import { markExternalLink, openExternalLink } from "../lib/externalLinks.ts";
 import { providerLabel, providerLead } from "../lib/providerLabel.ts";
+import { wireProviderModelList } from "../lib/providerModelList.ts";
 import { createSettingsMessage } from "../lib/settingsMessage.ts";
 import type { DialogService } from "../services/dialog.ts";
 import type { MenuItem } from "../services/menus.ts";
@@ -211,6 +218,10 @@ export function wireAgentsPanel(root: HTMLElement, deps: AgentsPanelDeps) {
   const start = must<HTMLButtonElement>("#agents-connect", page);
   const revoke = must<HTMLButtonElement>("#agents-disconnect", page);
   const check = must<HTMLButtonElement>("#agents-refresh", page);
+  const models = must<HTMLElement>("#agent-models", page);
+  const refreshModels = must<HTMLButtonElement>("#agent-models-refresh", models);
+  const search = must<HTMLInputElement>("#agent-model-search", models);
+  const pills = must<HTMLElement>("#agent-models-list", models);
   const message = createSettingsMessage(must("#agents-status", page));
   const retry = button("Try again");
   const checkLabel = check.textContent;
@@ -218,6 +229,53 @@ export function wireAgentsPanel(root: HTMLElement, deps: AgentsPanelDeps) {
   let selected: SetupAgent | undefined;
   let checking: Promise<void> | undefined;
   let changing = false;
+  let modelRequest: Promise<AgentSetupResult> | undefined;
+  let catalog: AgentModelList | undefined;
+  const choices = wireProviderModelList(pills, search, {
+    select: (enabled) => void updateModels(enabled),
+    loading: () => !!modelRequest,
+  });
+
+  function renderModels(list?: AgentModelList) {
+    catalog = list;
+    modelRequest = undefined;
+    pills.removeAttribute("aria-busy");
+    pills.removeAttribute("aria-disabled");
+    refreshModels.removeAttribute("aria-disabled");
+    refreshModels.textContent = "Refresh";
+    const name = agentDefaultName(list);
+    choices.render([{ name: name ? `Default · ${name}` : "Default" }, ...(list?.models ?? [])], list?.enabled);
+  }
+
+  async function updateModels(enabled?: string[]) {
+    const agent = selected;
+    if (!current || !agent || models.hidden || modelRequest) return;
+    message.clear();
+    const { space } = current;
+    const request = postAgentSetup(
+      enabled ? { action: "select-models", agent, space, enabled } : { action: "discover-models", agent, space },
+    );
+    modelRequest = request;
+    pills.setAttribute("aria-busy", "true");
+    pills.setAttribute("aria-disabled", "true");
+    refreshModels.setAttribute("aria-disabled", "true");
+    refreshModels.textContent = enabled ? "Saving…" : "Refreshing…";
+    choices.filter();
+    try {
+      const result = await request;
+      checkResult(result);
+      if (!result.modelList) throw new Error("Couldn’t load models. Try refreshing.");
+      deps.refreshAgents();
+      if (modelRequest !== request) return;
+      renderModels(result.modelList);
+    } catch (error) {
+      if (modelRequest !== request) return;
+      renderModels(catalog);
+      message.show(error instanceof Error ? error.message : "Couldn’t update models.");
+    }
+  }
+
+  refreshModels.addEventListener("click", () => void updateModels());
 
   async function change(action: () => Promise<string | undefined>) {
     if (checking || changing) return;
@@ -237,7 +295,10 @@ export function wireAgentsPanel(root: HTMLElement, deps: AgentsPanelDeps) {
     await load();
     if (selected !== agent || !current) return;
     if (error) message.show(error instanceof Error ? error.message : "Couldn’t update agent settings.");
-    else if (notice) message.show(notice, "success");
+    else if (notice) {
+      if (!models.hidden && !catalog) void updateModels();
+      message.show(notice, "success");
+    }
   }
 
   async function disconnect(settings: AgentSettings, agent: SetupAgent) {
@@ -256,9 +317,11 @@ export function wireAgentsPanel(root: HTMLElement, deps: AgentsPanelDeps) {
   function open(agent: SetupAgent) {
     if (!current) return;
     selected = agent;
+    search.value = "";
     message.clear();
     show(current, agent);
     deps.openSettingsSubpage("agent");
+    if (!models.hidden && !catalog) void updateModels();
   }
 
   function addChoices(): MenuItem[] {
@@ -312,6 +375,8 @@ export function wireAgentsPanel(root: HTMLElement, deps: AgentsPanelDeps) {
     account.hidden = usage.hidden = !billing;
     must("#agent-billing", page).textContent = billing ? `${billing} · ${access}` : "";
     usage.textContent = usageNotice(agent);
+    models.hidden = state !== "connected";
+    renderModels(status.modelList);
     start.hidden = !approval || (state !== "available" && state !== "expired");
     start.textContent = state === "expired" ? "Reconnect" : "Connect";
     start.setAttribute("aria-label", `${start.textContent} ${name}`);
@@ -382,7 +447,8 @@ export function wireAgentsPanel(root: HTMLElement, deps: AgentsPanelDeps) {
       if (selected) {
         installation.textContent = "Status unavailable";
         if (document.activeElement === start || document.activeElement === revoke) check.focus();
-        account.hidden = usage.hidden = permissions.hidden = start.hidden = revoke.hidden = true;
+        models.hidden = account.hidden = usage.hidden = permissions.hidden = start.hidden = revoke.hidden = true;
+        modelRequest = undefined;
         message.show(reason, unavailable ? "warning" : "error");
       }
       listMessage.show(reason, unavailable ? "warning" : "error");
@@ -401,6 +467,7 @@ export function wireAgentsPanel(root: HTMLElement, deps: AgentsPanelDeps) {
     addChoices: () => (checking ? checking.then(addChoices) : addChoices()),
     load() {
       selected = undefined;
+      modelRequest = undefined;
       return load();
     },
   };

@@ -60,6 +60,30 @@ function permission(id: string, toolCallId: string, session = sessionId) {
   send({ id, method: "session/request_permission", params });
 }
 
+const defaultId = codex ? "gpt-6.3-astra" : "default";
+const alternate = codex ? "gpt-6-luna" : "opus";
+function sessionOptions(currentValue = loaded ? alternate : defaultId, currentModeId = "read-only") {
+  const modes = { currentModeId, availableModes: [{ id: currentModeId, name: currentModeId }] };
+  const access = { id: "mode", type: "select", name: "Mode", currentValue: currentModeId, options: [] };
+  const choices = codex
+    ? [
+        { value: defaultId, name: "GPT-6.3 Astra", description: "private metadata" },
+        { value: alternate, name: "GPT-6 Luna" },
+      ]
+    : [
+        { value: defaultId, name: "Default", description: mode === "otherDefault" ? "Sonnet 4.6" : "Sonnet" },
+        { value: "sonnet", name: "Sonnet 5.5" },
+        { value: alternate, name: "Opus 4.8", description: "private metadata" },
+      ];
+  if (mode === "retired") choices.pop();
+  if (mode === "duplicate") choices.push(choices[0]);
+  if (mode === "invalid") choices.push({ value: "bad\nvalue", name: "Bad" });
+  if (mode === "tooMany") for (let i = 0; i < 512; i++) choices.push({ value: String(i), name: "Extra" });
+  const options = codex ? [{ group: "group", name: "Models", options: choices }] : choices;
+  const model = { id: "model", type: "select", category: "model", name: "Model", currentValue, options };
+  return { modes, configOptions: mode === "noModels" ? [access] : [access, model] };
+}
+
 for await (const line of createInterface({ input: process.stdin })) {
   const { id, method, params, result } = JSON.parse(line);
   appendFileSync("events", `${method ?? id}\n`);
@@ -75,10 +99,36 @@ for await (const line of createInterface({ input: process.stdin })) {
           loadSession: mode !== "noLoad",
           mcpCapabilities: { http: mode !== "noHttp" },
           auth: mode === "noStatus" || mode === "codexNoStatus" ? undefined : { status: {} },
-          sessionCapabilities: codex && mode !== "codexNoTitle" ? { title: {} } : undefined,
+          sessionCapabilities: {
+            ...(codex && mode !== "codexNoTitle" && { title: {} }),
+            ...(mode !== "noOptions" && { options: {} }),
+          },
         },
       },
     });
+  } else if (method === "session/options") {
+    assert.deepEqual(params, {
+      cwd: process.argv[3],
+      ...(!codex && {
+        _meta: {
+          claudeCode: {
+            options: {
+              tools: [],
+              allowedTools: [],
+              settingSources: [],
+              strictMcpConfig: true,
+              promptSuggestions: false,
+            },
+          },
+        },
+      }),
+    });
+    if (mode === "stall") continue;
+    if (mode === "probeError") {
+      send({ id, error: { code: -32603, message: "private account details" } });
+      continue;
+    }
+    send({ id, result: sessionOptions(defaultId, mode === "codexUnsafe" ? "workspace-write" : "read-only") });
   } else if (method === "session/new" || method === "session/load") {
     assert.equal(params.cwd, process.argv[3]);
     assert.equal(params.mcpServers.length, 1);
@@ -93,8 +143,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       }
       const unsafe = mode === "codexUnsafe" || (mode === "codexChanged" && loaded);
       const currentModeId = unsafe ? "workspace-write" : "read-only";
-      const modes = { currentModeId, availableModes: [{ id: currentModeId, name: currentModeId }] };
-      send({ id, result: { ...(!loaded && { sessionId }), modes } });
+      send({ id, result: { ...(!loaded && { sessionId }), ...sessionOptions(undefined, currentModeId) } });
       continue;
     }
     const options = params._meta.claudeCode.options;
@@ -109,7 +158,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     );
     if (method === "session/new") {
       if (mode === "auth") send({ id, error: { code: -32000, message: "secret" } });
-      else send({ id, result: { sessionId } });
+      else send({ id, result: { sessionId, ...sessionOptions() } });
     } else {
       loaded = true;
       assert.equal(params.sessionId, sessionId);
@@ -120,7 +169,16 @@ for await (const line of createInterface({ input: process.stdin })) {
       update("replay");
       assert.equal(await stage("Replay.md"), false);
       assert.equal(await tool("read_pragma_spec", { section: "flows" }), false);
-      send({ id, result: {} });
+      send({ id, result: sessionOptions() });
+    }
+  } else if (method === "session/set_config_option") {
+    assert.deepEqual(params, { sessionId, configId: "model", value: params.value });
+    appendFileSync("models", `${params.value}\n`);
+    if (mode === "refused") send({ id, error: { code: -32602, message: "private model error" } });
+    else {
+      const value = mode === "mismatch" || (mode === "loadMismatch" && loaded) ? defaultId : params.value;
+      const { configOptions } = sessionOptions(value, mode === "codexEscalated" ? "workspace-write" : "read-only");
+      send({ id, result: { configOptions } });
     }
   } else if (method === "session/set_title") {
     assert(codex && (!loaded || accountChecks === 2));

@@ -3,6 +3,7 @@
 // another program, another device, an agent. It asks on a short interval
 // while the page is in view, and at once when it comes back, rather than
 // holding a connection open: an ask is one small read, through any proxy.
+import type { SpaceChangesResponse } from "../../src/protocol/api.ts";
 import { isFlowFile } from "../../src/protocol/types.ts";
 import { fetchSpaceChanges } from "../core/apiClient.ts";
 import type { ChatAgent } from "../core/chatAgents.ts";
@@ -17,6 +18,7 @@ export interface SpaceChanges {
   readonly sandbox: Pick<Emitter<string | undefined>, "subscribe">;
   onViewChange(listener: () => void): () => void;
   readonly chatAgents: Pick<Emitter<readonly ChatAgent[]>, "get" | "subscribe">;
+  readonly agentModels: Pick<Emitter<SpaceChangesResponse["agentModels"]>, "get" | "subscribe">;
   readonly agentSetup: Pick<Emitter<boolean>, "get" | "subscribe">;
   readonly turns: ChatTurns;
   readonly reviews: ChatReviews;
@@ -70,6 +72,7 @@ export function createSpaceChanges(deps: SpaceChangesDeps): SpaceChanges {
   const viewChanges = new Set<() => void>();
   let receivedView = false;
   const chatAgents = new Emitter<readonly ChatAgent[]>([]);
+  const agentModels = new Emitter<SpaceChangesResponse["agentModels"]>(undefined);
   const agentSetup = new Emitter(false);
   const turns = createChatTurns();
   const reviews = createChatReviews(() => void ask());
@@ -113,6 +116,8 @@ export function createSpaceChanges(deps: SpaceChangesDeps): SpaceChanges {
       if (versions.codex) agents.push("codex");
       const previous = chatAgents.get();
       if (agents.length !== previous.length || agents.some((agent, i) => agent !== previous[i])) chatAgents.set(agents);
+      if (JSON.stringify(versions.agentModels) !== JSON.stringify(agentModels.get()))
+        agentModels.set(versions.agentModels);
       updateTurns(versions.turns);
       reviews.update(versions.reviews);
       for (const follower of space) tell(follower, versions.space);
@@ -181,6 +186,7 @@ export function createSpaceChanges(deps: SpaceChangesDeps): SpaceChanges {
       return () => viewChanges.delete(listener);
     },
     chatAgents,
+    agentModels,
     agentSetup,
     turns,
     reviews,

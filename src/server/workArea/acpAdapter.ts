@@ -6,13 +6,16 @@ import {
   ClientApp,
   type ClientContext,
   type NewSessionRequest,
+  type NewSessionResponse,
   ndJsonStream,
   PROTOCOL_VERSION,
   type PromptRequest,
   RequestError,
 } from "@agentclientprotocol/sdk";
+import type { AgentModelCatalog } from "../../protocol/agentSetup.ts";
 import type { ChatRequestBody } from "../../protocol/api.ts";
 import { pragmaVersion } from "../version.ts";
+import { modelCatalog, selectModel } from "./acpModels.ts";
 import type { AgentAdapter, AgentOutcome, AgentRequest } from "./agentHost.ts";
 import type { ChatActivity } from "./chatProgress.ts";
 import { createCodexPermissions } from "./codexPermissions.ts";
@@ -28,6 +31,8 @@ export interface AcpLaunch {
   env: Record<string, string>;
   cwd: string;
   sessionCwd: string;
+  model?: string;
+  onModels?(catalog: AgentModelCatalog): void;
   scope?: string;
   timeoutMs?: number;
   mcpSocket?: string;
@@ -81,6 +86,98 @@ function claudeOptions(names: string[]) {
   };
 }
 
+function validateLaunch(launch: AcpLaunch) {
+  if (![launch.executable, launch.cwd, launch.sessionCwd].every(isAbsolute))
+    throw new Error("ACP requires absolute launcher and working paths.");
+}
+
+function connect(launch: AcpLaunch, app: ClientApp, revoke?: () => void) {
+  const child = spawn(launch.executable, launch.args, {
+    cwd: launch.cwd,
+    env: launch.env,
+    shell: false,
+    stdio: ["pipe", "pipe", "ignore", ...(launch.bindFd === undefined ? [] : [launch.bindFd])],
+    windowsHide: true,
+  });
+  if (!child.stdin || !child.stdout) {
+    child.once("error", () => revoke?.());
+    child.kill("SIGKILL");
+    throw new Error("The agent connection failed.");
+  }
+  const input = Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>;
+  const connection = app.connect(ndJsonStream(Writable.toWeb(child.stdin), input));
+  const stop = () => {
+    revoke?.();
+    connection.close();
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+  };
+  const exited = new Promise<void>((resolve) => {
+    child.once("close", () => resolve());
+  });
+  child.once("error", stop);
+  child.once("exit", stop);
+  child.stdin.on("error", stop);
+  if (revoke) connection.signal.addEventListener("abort", revoke, { once: true });
+  return { agent: connection.agent, stop, exited };
+}
+
+function initialize(agent: ClientContext) {
+  return agent.request("initialize", {
+    protocolVersion: PROTOCOL_VERSION,
+    clientCapabilities: {},
+    clientInfo: { name: "pragma", version: pragmaVersion },
+  });
+}
+
+async function freshModels(agent: ClientContext, kind: AcpAgent, cwd: string) {
+  const opened = await agent.request<Pick<NewSessionResponse, "modes" | "configOptions">>("session/options", {
+    cwd,
+    ...(kind !== "codex" && { _meta: claudeOptions([]) }),
+  });
+  if (kind === "codex" && opened.modes?.currentModeId !== "read-only")
+    throw new Error("Codex must run in read-only mode.");
+  return modelCatalog(opened.configOptions);
+}
+
+export async function discoverAcpModels(
+  kind: AcpAgent,
+  launch: AcpLaunch,
+  signal: AbortSignal,
+): Promise<AgentModelCatalog> {
+  validateLaunch(launch);
+  const account = launch.account;
+  if (kind === "claude-code" || !account) throw new Error("A connected subscription is required.");
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(launch.timeoutMs ?? 30_000)]);
+  deadline.throwIfAborted();
+  const app = new ClientApp().onRequest("session/request_permission", () => ({ outcome: { outcome: "cancelled" } }));
+  const { agent, stop, exited } = connect(launch, app);
+  deadline.addEventListener("abort", stop, { once: true });
+  const failed = new Error("Could not verify the agent's models.");
+  const verify = async () => {
+    const active =
+      kind === "codex" ? await hasCodexAccount(agent) : hasSubscription(await agent.request("auth/status", {}));
+    if (!active || !(await account.matches(deadline))) throw failed;
+    deadline.throwIfAborted();
+  };
+  try {
+    const init = await initialize(agent);
+    if (init.protocolVersion !== PROTOCOL_VERSION || !init.agentCapabilities?.auth?.status) throw failed;
+    const session = init.agentCapabilities.sessionCapabilities;
+    if (!session || !("options" in session) || !session.options) throw failed;
+    await verify();
+    const catalog = await freshModels(agent, kind, launch.sessionCwd);
+    await verify();
+    return catalog;
+  } catch {
+    deadline.throwIfAborted();
+    throw failed;
+  } finally {
+    deadline.removeEventListener("abort", stop);
+    stop();
+    await exited;
+  }
+}
+
 // Reconnect with a fresh process and credential. Loading a session can
 // replay messages, so only the active prompt can emit text or run a tool.
 export function createAcpAdapter(
@@ -88,8 +185,7 @@ export function createAcpAdapter(
   launch: AcpLaunch,
   remember?: (id: string) => Promise<void>,
 ): AgentAdapter {
-  if (![launch.executable, launch.cwd, launch.sessionCwd].every(isAbsolute))
-    throw new Error("ACP requires absolute launcher and working paths.");
+  validateLaunch(launch);
   return { run: (turn) => run(kind, launch, turn, remember) };
 }
 
@@ -122,18 +218,6 @@ async function run(
   );
   try {
     signal.throwIfAborted();
-    const child = spawn(launch.executable, launch.args, {
-      cwd: launch.cwd,
-      env: launch.env,
-      shell: false,
-      stdio: ["pipe", "pipe", "ignore", ...(launch.bindFd === undefined ? [] : [launch.bindFd])],
-      windowsHide: true,
-    });
-    if (!child.stdin || !child.stdout) {
-      child.once("error", turn.revoke);
-      child.kill("SIGKILL");
-      return failed("The agent connection failed.");
-    }
     const permissions = kind === "codex" ? createCodexPermissions(tools.inputs) : undefined;
     const live = (id: string) => prompting && id === sessionId && !signal.aborted;
     const app = new ClientApp()
@@ -148,22 +232,10 @@ async function run(
         if (update.sessionUpdate === "agent_message_chunk" && update.content.type === "text")
           turn.progress(update.content.text);
       });
-    const input = Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>;
-    const connection = app.connect(ndJsonStream(Writable.toWeb(child.stdin), input));
-    const { agent } = connection;
-    const stop = () => {
+    const { agent, stop, exited } = connect(launch, app, () => {
       launch.prompting?.(false);
       turn.revoke();
-      connection.close();
-      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
-    };
-    const exited = new Promise<void>((resolve) => {
-      child.once("close", () => resolve());
     });
-    child.once("error", stop);
-    child.once("exit", stop);
-    child.stdin.on("error", stop);
-    connection.signal.addEventListener("abort", turn.revoke, { once: true });
     let grace: NodeJS.Timeout | undefined;
     const cancel = () => {
       launch.activity?.stopping();
@@ -176,11 +248,7 @@ async function run(
     signal.addEventListener("abort", cancel, { once: true });
     try {
       signal.throwIfAborted();
-      const init = await agent.request("initialize", {
-        protocolVersion: PROTOCOL_VERSION,
-        clientCapabilities: {},
-        clientInfo: { name: "pragma", version: pragmaVersion },
-      });
+      const init = await initialize(agent);
       if (init.protocolVersion !== PROTOCOL_VERSION || !init.agentCapabilities?.mcpCapabilities?.http)
         return failed("The agent requires ACP v1 and HTTP MCP support.");
       if (kind === "claude-subscription" && !init.agentCapabilities.auth?.status)
@@ -204,6 +272,17 @@ async function run(
       }
       if (!(await confirmed())) return failed(unverified);
       signal.throwIfAborted();
+      // A loaded session reports its previous model. Codex has no Default
+      // alias, so resolve the account's fresh choice before loading it.
+      let model = launch.model;
+      let catalog: AgentModelCatalog | undefined;
+      if (model === "default" && sessionId === undefined) model = undefined;
+      if (model === "default" && kind === "codex") {
+        catalog = await freshModels(agent, kind, launch.sessionCwd).catch(() => undefined);
+        signal.throwIfAborted();
+        if (!catalog?.defaultId) return failed("Could not check the Codex default. Refresh models in Settings.");
+        model = catalog.defaultId;
+      }
       loading = sessionId !== undefined;
       const opened =
         sessionId === undefined
@@ -222,6 +301,14 @@ async function run(
       }
       const id = sessionId ?? ("sessionId" in opened ? opened.sessionId : undefined);
       if (typeof id !== "string" || !id) return failed("The agent returned no session.");
+      if (sessionId === undefined && launch.onModels && opened.configOptions?.some((option) => option.id === "model"))
+        catalog = modelCatalog(opened.configOptions);
+      if (catalog) launch.onModels?.(catalog);
+      if (model !== undefined) {
+        const selected = await selectModel(agent, id, opened.configOptions, model).catch(() => false);
+        signal.throwIfAborted();
+        if (!selected) return failed("The agent could not confirm the selected model. Refresh models in Settings.");
+      }
       // Only transcripts persist in an account session. Restore the title
       // after reload too, or Codex makes a second model request to infer it.
       if (kind === "codex" && (sessionId === undefined || account))

@@ -379,6 +379,75 @@ describe("changing the workspace view", () => {
 });
 
 describe("a thread's agent", () => {
+  it("keeps the model on a thread and lets Default release an explicit pick without changing agents", async () => {
+    const models = [
+      { id: "opus", name: "Opus" },
+      { id: "sonnet", name: "Sonnet" },
+    ];
+    const agentModels = new Emitter({ "claude-subscription": { models } });
+    const deps = setup("viewing", { chatAgents: availableAgents("claude-subscription"), agentModels });
+    const confirm = vi.spyOn(deps.dialog, "confirm");
+    pickModel(deps, "Opus");
+    await sendTurn();
+    const first = vi.mocked(postAgentChat).mock.calls[0][0];
+    expect(first).toMatchObject({ agent: "claude-subscription", agentModel: "opus" });
+    pickModel(deps, "Sonnet");
+    await sendTurn();
+    expect(vi.mocked(postAgentChat).mock.calls[1][0]).toEqual({ ...first, agentModel: "sonnet" });
+    pickModel(deps);
+    await sendTurn();
+    expect(vi.mocked(postAgentChat).mock.calls[2][0]).toEqual({ ...first, agentModel: undefined });
+    expect(confirm).not.toHaveBeenCalled();
+    expect(postChat).not.toHaveBeenCalled();
+  });
+
+  it("restores a saved ACP choice and preserves the draft when the provider disables it", async () => {
+    const models = [{ id: "fast", name: "Fast" }];
+    const agentModels = new Emitter({ codex: { models, enabled: ["fast"] } });
+    const thread: ChatSummary = { ...kept("c", "Scene"), agent: "codex", agentModel: "fast" };
+    vi.mocked(fetchChat).mockResolvedValue({ chat: thread, entries: [{ kind: "asked", text: "Past prompt" }] });
+    const deps = setup("viewing", { chatAgents: availableAgents("codex"), agentModels });
+    await chat.open(thread);
+    expect(modelButton().ariaLabel).toBe("Chat model: Fast");
+    expect(modelChoice(modelChoices(deps), "Fast").checked?.({} as never, undefined)).toBe(true);
+    agentModels.set({ codex: { models, enabled: [] } });
+    type("Draft");
+    press({});
+    await Promise.resolve();
+    expect(input().value).toBe("Draft");
+    expect(postAgentChat).not.toHaveBeenCalled();
+    agentModels.set({ codex: { models, enabled: ["fast"] } });
+    press({});
+    await vi.waitFor(() => expect(postAgentChat).toHaveBeenCalledOnce());
+    expect(vi.mocked(postAgentChat).mock.calls[0][0]).toMatchObject({
+      chat: thread.id,
+      agentModel: "fast",
+      message: "Draft",
+    });
+  });
+
+  it.each(["saving", "sending"])("returns the unsent draft when an ACP model is disabled while %s", async (phase) => {
+    const models = [{ id: "fast", name: "Fast" }];
+    const agentModels = new Emitter({ codex: { models, enabled: ["fast"] } });
+    const save = Promise.withResolvers<undefined>();
+    const deps = setup("viewing", {
+      chatAgents: availableAgents("codex"),
+      agentModels,
+      flushPendingSave: () => save.promise,
+    });
+    pickModel(deps, "Fast");
+    type("  Read the scene  ");
+    press({});
+    if (phase === "saving") agentModels.set({ codex: { models, enabled: [] } });
+    else vi.mocked(postAgentChat).mockRejectedValueOnce(new ApiError("Unavailable", 409, { modelUnavailable: true }));
+    save.resolve(undefined);
+    await vi.waitFor(() => expect(input().disabled).toBe(false));
+    expect(input().value).toBe("  Read the scene  ");
+    expect(transcript()).toEqual([]);
+    expect(postAgentChat).toHaveBeenCalledTimes(phase === "saving" ? 0 : 1);
+    expect(postChat).not.toHaveBeenCalled();
+  });
+
   it("opens AI Models and adds a newly connected app to the model menu without reloading", () => {
     const chatAgents = availableAgents();
     const openConnections = vi.fn();

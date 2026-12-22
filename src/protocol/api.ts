@@ -7,6 +7,7 @@
 // mount order. Only what crosses the wire belongs here — a server-internal
 // or client-only shape stays with its owner.
 
+import type { AgentModelList } from "./agentSetup.ts";
 import type { BookmarkChange } from "./bookmarks.ts";
 import type { CanvasTextLayer } from "./canvasFile.ts";
 import type { ClassRow } from "./class.ts";
@@ -197,6 +198,7 @@ export interface SpaceChangesResponse {
   claudeCode?: true;
   claudeSubscription?: true;
   codex?: true;
+  agentModels?: Partial<Record<NonNullable<ChatSummary["agent"]>, AgentModelList>>;
   turns?: ChatTurnProgress[];
   reviews?: ChatReviewSummary[];
   library?: string;
@@ -2099,6 +2101,7 @@ export function isChatAgent(value: unknown): value is NonNullable<ChatSummary["a
 export interface ChatSummary {
   id: string;
   agent?: "claude-code" | "claude-subscription" | "codex";
+  agentModel?: string;
   scope: string;
   title: string;
   created: number;
@@ -3321,6 +3324,8 @@ export interface ChatEditorHint {
 
 export interface ChatRequestBody {
   agent?: ChatSummary["agent"];
+  // An ACP option value, scoped to this agent. Omit to follow its default.
+  agentModel?: string;
   editor?: ChatEditorHint;
   // The chat the turn belongs to, started by its first turn in `scope`, the
   // folder whose chat it is ("" for the space's own). The host keeps the

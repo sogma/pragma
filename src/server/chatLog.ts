@@ -2,6 +2,7 @@
 // cut short loses at most its own line. What the Threads list, a reopened chat
 // and the model's next turn each see is folded from these events here, and
 // nowhere else, so a store keeps events alone.
+import { isAgentModelId } from "../protocol/agentSetup.ts";
 import type {
   ChatAttachment,
   ChatCardRow,
@@ -39,7 +40,7 @@ export type ChatEvent =
   | { type: "allowed" | "disallowed"; at: number; folder: string }
   | { type: "titled"; at: number; title: string; by?: "model" }
   | { type: "closed" | "reopened"; at: number }
-  | { type: "asked"; at: number; text: string; attached?: ChatAttachment[] }
+  | { type: "asked"; at: number; text: string; attached?: ChatAttachment[]; agentModel?: string }
   | ({ type: "answered"; at: number } & Pick<
       ChatResponse,
       | "reply"
@@ -210,6 +211,7 @@ export function parseChatEvent(line: string): ChatEvent | undefined {
         type: "asked",
         at,
         text: value.text,
+        ...(isAgentModelId(value.agentModel) && { agentModel: value.agentModel }),
         ...(isChatAttachments(value.attached) && value.attached.length > 0 && { attached: value.attached }),
       };
     case "answered": {
@@ -350,6 +352,7 @@ export function summarizeChat(id: string, events: readonly ChatEvent[]): ChatSum
   let created: number | undefined;
   let updated = 0;
   let asked: string | undefined;
+  let agentModel: string | undefined;
   let given: string | undefined;
   let modelTitle: string | undefined;
   for (const event of events) {
@@ -370,6 +373,7 @@ export function summarizeChat(id: string, events: readonly ChatEvent[]): ChatSum
         break;
       case "asked":
         asked ??= event.text;
+        agentModel = event.agentModel;
         updated = Math.max(updated, event.at);
         break;
       default:
@@ -383,6 +387,7 @@ export function summarizeChat(id: string, events: readonly ChatEvent[]): ChatSum
   return {
     id,
     ...(agent && { agent }),
+    ...(agent && agentModel && { agentModel }),
     scope: chatScope(events),
     title: given ?? modelTitle ?? firstLine(asked),
     created,

@@ -20,6 +20,7 @@ import { buildOpenRow, countText, el, must, replaceRows } from "../lib/dom.ts";
 import { markExternalLink, openExternalLink } from "../lib/externalLinks.ts";
 import { openPickerMenu, wirePickerKeys } from "../lib/picker.ts";
 import { providerLabel, providerLead } from "../lib/providerLabel.ts";
+import { wireProviderModelList } from "../lib/providerModelList.ts";
 import { createSettingsMessage } from "../lib/settingsMessage.ts";
 import { uniqueSlug } from "../lib/slug.ts";
 import type { DialogService } from "../services/dialog.ts";
@@ -126,20 +127,30 @@ export function wireProvidersPanel(root: HTMLElement, deps: ProvidersPanelDeps):
   const signOutButton = must<HTMLButtonElement>("#providers-form-sign-out", root);
   const signInStatus = must<HTMLParagraphElement>("#providers-form-sign-in-status", root);
 
-  // The model lists, each saving only its own config field. Each has a search
-  // box over it, and a line under it for when the search hides every pill.
   interface ModelList {
     field: "textModels" | "imageModels" | "videoModels";
-    container: HTMLDivElement;
     search: HTMLInputElement;
-    noMatch: HTMLParagraphElement;
     enabled: string[];
+    choices: ReturnType<typeof wireProviderModelList>;
   }
   function modelList(field: ModelList["field"], container: HTMLDivElement, search: HTMLInputElement): ModelList {
-    const noMatch = el("p", "settings-intro");
-    noMatch.hidden = true;
-    container.after(noMatch);
-    return { field, container, search, noMatch, enabled: [] };
+    const choices = wireProviderModelList(container, search, {
+      search() {
+        if (!catalogAsked) void relist();
+      },
+      loading: () => Boolean(listing),
+      select(enabled) {
+        list.enabled = enabled;
+        void saveModels(list);
+      },
+      add(id) {
+        list.enabled = [...list.enabled, id];
+        renderModelList(list);
+        void saveModels(list);
+      },
+    });
+    const list: ModelList = { field, search, choices, enabled: [] };
+    return list;
   }
   const textModels = modelList("textModels", modelsList, modelSearch);
   const imageModels = modelList("imageModels", imageModelsList, imageModelSearch);
@@ -228,46 +239,16 @@ export function wireProvidersPanel(root: HTMLElement, deps: ProvidersPanelDeps):
   // Studio model) stays visible and can be turned off.
   function renderModelList(list: ModelList): void {
     const ids = [...new Set([...(catalog?.[list.field] ?? []), ...list.enabled])];
-    list.container.replaceChildren(
-      ...ids.map((id) => {
-        const pill = document.createElement("button");
-        pill.type = "button";
-        pill.className = "providers-model-pill";
-        pill.textContent = id;
-        pill.setAttribute("aria-pressed", String(list.enabled.includes(id)));
-        // Saved in the list's order, which is the listing's: the pickers show
-        // the list as saved, so a model selected later still belongs among
-        // its neighbors, not at the end.
-        pill.addEventListener("click", () => {
-          const on = pill.getAttribute("aria-pressed") !== "true";
-          pill.setAttribute("aria-pressed", String(on));
-          list.enabled = ids.filter((m) => (m === id ? on : list.enabled.includes(m)));
-          void saveModels(list);
-        });
-        return pill;
-      }),
+    list.choices.render(
+      ids.map((id) => ({ id, name: id })),
+      list.enabled,
     );
-    filterModelList(list);
   }
 
   // Without a listing, the lists show only what's selected.
   function renderModelLists(discovered?: DiscoverModelsResponse): void {
     catalog = discovered;
     for (const list of modelLists) renderModelList(list);
-  }
-
-  // Hides the pills the box's text isn't part of, ignoring case as the model
-  // menus' search does. When that hides them all, the line under the list
-  // says what Enter will do, or that the provider's list is still loading.
-  function filterModelList(list: ModelList): void {
-    const typed = list.search.value.trim();
-    const needle = typed.toLowerCase();
-    const pills = [...list.container.children] as HTMLElement[];
-    for (const pill of pills) pill.hidden = !(pill.textContent ?? "").toLowerCase().includes(needle);
-    const shown = pills.some((pill) => !pill.hidden);
-    list.container.hidden = !shown;
-    list.noMatch.hidden = shown || !typed;
-    list.noMatch.textContent = listing ? "Loading…" : `No models match “${typed}”. Press Enter to add it by id.`;
   }
 
   // Anthropic makes no images, and a ChatGPT plan covers text only, so
@@ -299,7 +280,7 @@ export function wireProvidersPanel(root: HTMLElement, deps: ProvidersPanelDeps):
       return true;
     } catch (error) {
       if (id !== formProviderId) return false;
-      for (const list of modelLists) filterModelList(list);
+      for (const list of modelLists) list.choices.filter();
       message.show(error instanceof Error ? error.message : "Couldn't list models");
       return false;
     }
@@ -671,37 +652,6 @@ export function wireProvidersPanel(root: HTMLElement, deps: ProvidersPanelDeps):
       if (listed) message.clear();
     });
   });
-
-  for (const list of modelLists) {
-    const { search } = list;
-    // A reopened provider shows only what's selected, so the first keystroke
-    // asks for the rest, once a visit.
-    search.addEventListener("input", () => {
-      if (!catalogAsked && search.value.trim()) void relist();
-      filterModelList(list);
-    });
-    // Enter turns on the model the text names, or the only one it matches.
-    // Matching none, once the provider's list is in, it adds the text as an
-    // id. Over several matches it does nothing, so Enter in a search never
-    // saves half a name. Every Enter stops here: it would submit the form,
-    // which is Set.
-    search.addEventListener("keydown", (event) => {
-      if (event.key !== "Enter") return;
-      event.preventDefault();
-      const id = search.value.trim();
-      if (!id) return;
-      const shown = [...list.container.querySelectorAll<HTMLButtonElement>(".providers-model-pill:not([hidden])")];
-      const named = shown.find((pill) => pill.textContent === id) ?? (shown.length === 1 ? shown[0] : undefined);
-      if (named) {
-        // Through the click, so the model takes its place in the listing's order.
-        if (named.getAttribute("aria-pressed") !== "true") named.click();
-      } else if (shown.length === 0 && !listing) {
-        list.enabled = [...list.enabled, id];
-        renderModelList(list);
-        void saveModels(list);
-      }
-    });
-  }
 
   form.addEventListener("submit", (event) => {
     event.preventDefault();

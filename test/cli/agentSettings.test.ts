@@ -27,10 +27,14 @@ function fixture() {
   const root = tempSpace();
   const space = findSpaceId(loadGlobalConfig(), root);
   assert(space);
-  const binary = { fingerprint: "original", missing: false };
+  const binary = { fingerprint: "original", missing: false, claudeMode: "normal" };
   const launch = vi.fn((agent: SetupAgent, cwd: string) => ({
     executable: process.execPath,
-    args: [join(import.meta.dirname, "../support/acpStandIn.ts"), agent === "claude" ? "normal" : "codex", cwd],
+    args: [
+      join(import.meta.dirname, "../support/acpStandIn.ts"),
+      agent === "claude" ? binary.claudeMode : "codex",
+      cwd,
+    ],
     cwd,
     sessionCwd: cwd,
     env: {},
@@ -89,11 +93,11 @@ function fixture() {
       },
     };
   };
-  const send = (agent: string, message = "First") =>
+  const send = (agent: string, message = "First", agentModel?: unknown) =>
     routes().request("/api/chat", {
       method: "POST",
       headers,
-      body: JSON.stringify({ agent, chat, message, mode: "suggesting", scope: "" }),
+      body: JSON.stringify({ agent, agentModel, chat, message, mode: "suggesting", scope: "" }),
     });
   return {
     root,
@@ -120,6 +124,105 @@ function fixture() {
 afterEach(() => vi.restoreAllMocks());
 
 describe("local agent setup", () => {
+  it.each([
+    ["claude", "claude-subscription", "default", "opus"],
+    ["codex", "codex", "gpt-6.3-astra", "gpt-6-luna"],
+  ] as const)(
+    "discovers %s models without a prompt and enforces the selection across turns",
+    async (agent, tag, defaultId, pick) => {
+      const f = fixture();
+      const discover = () => f.run({ action: "discover-models", agent });
+      const select = (enabled: string[]) => f.run({ action: "select-models", agent, enabled });
+      expect((await discover()).phase).toBe("failed");
+      await (await f.connect(agent)).finish();
+      expect((await select([pick])).phase).toBe("failed");
+      expect(f.launch).not.toHaveBeenCalled();
+      const { modelList } = await discover();
+      assert(modelList);
+      expect(modelList.defaultId).toBe(defaultId);
+      expect(modelList.models.some(({ id }) => id === pick)).toBe(true);
+      expect(modelList.models.some(({ id }) => id === "default")).toBe(false);
+      expect(modelList.enabled).toBeUndefined();
+      const discovery = readFileSync(join(f.launch.mock.calls[0][1], "events"), "utf8");
+      expect(discovery).toContain("session/options");
+      expect(discovery).not.toContain("session/prompt");
+      expect(await chatStore().read(f.space, chat)).toBeUndefined();
+      expect((await select(["unlisted"])).phase).toBe("failed");
+      expect((await select([pick, pick])).phase).toBe("failed");
+      expect((await select([])).modelList?.enabled).toEqual([]);
+      const disabled = await f.send(tag, "Blocked", pick);
+      expect(disabled.status).toBe(409);
+      expect(await disabled.json()).toMatchObject({ modelUnavailable: true });
+      expect((await f.send(tag, "Blocked", "unlisted")).status).toBe(409);
+      for (const invalid of ["", 1, "\0", {}, " ", "x".repeat(257)])
+        expect((await f.send(tag, "Blocked", invalid)).status).toBe(400);
+      expect(f.launch).toHaveBeenCalledOnce();
+      expect(await chatStore().read(f.space, chat)).toBeUndefined();
+      expect((await select([pick])).modelList?.enabled).toEqual([pick]);
+      expect((await discover()).modelList?.enabled).toEqual([pick]);
+      const list = { ...modelList, enabled: [pick] };
+      expect((await f.settings()).agents[agent].modelList).toEqual(list);
+      expect((await f.changes()).agentModels).toEqual({ [tag]: list });
+      expect((await f.send(tag, "First", pick)).status).toBe(200);
+      const open = async () => (await f.routes().request(`/api/chats/open?id=${chat}`)).json();
+      expect((await open()).chat).toMatchObject({ agent: tag, agentModel: pick });
+      expect((await f.changes()).agentModels).toEqual({ [tag]: list });
+      f.served.switchTo(tempSpace());
+      expect((await f.changes()).agentModels).toBeUndefined();
+      f.served.switchTo(f.root);
+      expect((await f.changes()).agentModels).toEqual({ [tag]: list });
+      expect((await f.send(tag, "Second")).status).toBe(200);
+      const session = f.launch.mock.calls.at(-1)?.[1];
+      assert(session);
+      expect(readFileSync(join(session, "models"), "utf8").trim().split("\n")).toEqual([pick, defaultId]);
+      expect((await open()).chat).not.toHaveProperty("agentModel");
+      expect((await f.run({ action: "disconnect", agent })).phase).toBe("done");
+      expect((await f.changes()).agentModels).toBeUndefined();
+      expect((await f.settings()).agents[agent].modelList).toBeUndefined();
+    },
+  );
+
+  it("drops retired choices when a new thread refreshes the model list", async () => {
+    const f = fixture();
+    await (await f.connect()).finish();
+    await f.run({ action: "discover-models", agent: "claude" });
+    await f.run({ action: "select-models", agent: "claude", enabled: ["opus"] });
+    f.binary.claudeMode = "retired";
+    expect((await f.send("claude-subscription")).status).toBe(200);
+    expect((await f.settings()).agents.claude.modelList).toMatchObject({ models: [{ id: "sonnet" }], enabled: [] });
+  });
+
+  it("keeps the enabled choices across a CLI upgrade only for the same login", async () => {
+    const f = fixture();
+    const discover = () => f.run({ action: "discover-models", agent: "claude" });
+    await (await f.connect()).finish();
+    await discover();
+    await f.run({ action: "select-models", agent: "claude", enabled: ["sonnet"] });
+    f.binary.fingerprint = "updated";
+    expect((await f.send("claude-subscription", "Blocked", "sonnet")).status).toBe(403);
+    expect(f.launch).toHaveBeenCalledOnce();
+    await (await f.connect()).finish();
+    expect((await f.settings()).agents.claude.modelList).toBeUndefined();
+    expect((await discover()).modelList?.enabled).toEqual(["sonnet"]);
+    f.binary.fingerprint = "updated again";
+    f.verify.mockResolvedValue("2".repeat(64));
+    await (await f.connect()).finish();
+    expect(await discover()).toMatchObject({ phase: "done", modelList: { models: expect.any(Array) } });
+    expect((await f.settings()).agents.claude.modelList?.enabled).toBeUndefined();
+  });
+
+  it("keeps catalog discovery bound to the approved account and executable", async () => {
+    const f = fixture();
+    await (await f.connect()).finish();
+    f.verify.mockResolvedValue("2".repeat(64));
+    expect((await f.run({ action: "discover-models", agent: "claude" })).phase).toBe("failed");
+    expect((await f.settings()).agents.claude.state).toBe("expired");
+    await (await f.connect()).finish();
+    f.binary.fingerprint = "changed";
+    expect((await f.run({ action: "discover-models", agent: "claude" })).phase).toBe("failed");
+    expect(f.launch).not.toHaveBeenCalled();
+  });
+
   it("reports the connection only for agents selected at startup", async () => {
     isolateConfig();
     const root = tempSpace();
@@ -192,7 +295,13 @@ describe("local agent setup", () => {
     expect(f.verify.mock.calls[0][1].cwd).not.toContain(f.root);
     expect(existsSync(join(f.root, "First.md"))).toBe(false);
     const receipt = agentFiles(f.space, agent, [f.root]).trust;
-    expect(Object.keys(JSON.parse(readFileSync(receipt, "utf8"))).sort()).toEqual(["account", "launch", "revision"]);
+    expect(Object.keys(JSON.parse(readFileSync(receipt, "utf8"))).sort()).toEqual([
+      "account",
+      "catalog",
+      "launch",
+      "revision",
+    ]);
+    expect((await f.changes()).agentModels?.[tag]?.models).toHaveLength(2);
     f.served.switchTo(tempSpace());
     expect(await f.changes()).not.toHaveProperty("sandbox");
     expect((await f.settings()).agents[agent].state).toBe("available");

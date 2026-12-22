@@ -97,6 +97,7 @@
 .providers-model-pill {
   display: inline-flex;
   align-items: center;
+  max-width: 100%;
   gap: 4px;
   padding: 2px 15px;
   border: none;
@@ -105,6 +106,16 @@
   color: var(--text-muted);
   font: inherit;
   cursor: pointer;
+}
+
+.providers-model-pill:disabled {
+  cursor: default;
+}
+
+.providers-model-pill > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .providers-model-pill[aria-pressed="false"]:hover {

@@ -11,7 +11,7 @@ import type { EditorSandbox } from "./editorSandbox.ts";
 import { withSandboxRecords } from "./sandboxStore.ts";
 import { check } from "./spaceSnapshot.ts";
 
-export type AcpTurnInput = Pick<ChatRequestBody, "chat" | "scope" | "message" | "mode"> & {
+export type AcpTurnInput = Pick<ChatRequestBody, "chat" | "scope" | "message" | "mode" | "agentModel"> & {
   editor?: SandboxEditor;
   stop?: () => void;
 };
@@ -37,7 +37,7 @@ export async function runAcpTurn(
   root: string,
   host: EditorSandbox,
   launch: AcpLaunch | (() => Promise<AcpLaunch>),
-  { chat, scope, message, mode, editor, stop }: AcpTurnInput,
+  { chat, scope, message, mode, agentModel, editor, stop }: AcpTurnInput,
   signal: AbortSignal,
   agent: AcpAgent,
 ) {
@@ -67,7 +67,7 @@ export async function runAcpTurn(
     try {
       return await runChatTurn(
         root,
-        { chat, scope, message },
+        { chat, scope, message, agentModel },
         async (log) => {
           activity = startChatActivity(root, host, chat, signal, agent, stop);
           try {

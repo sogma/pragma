@@ -1,6 +1,7 @@
 import type { Context, Hono } from "hono";
 import { z } from "zod";
 import { loadGlobalConfig, saveGlobalConfig, suggestsNextPrompt } from "../../config/loadConfig.ts";
+import { isAgentModelId } from "../../protocol/agentSetup.ts";
 import {
   besideParam,
   CHAT_MODES,
@@ -95,7 +96,7 @@ import { openChatSandbox, stageChatImage } from "../workArea/chatSandbox.ts";
 import { AgentTurnBusyError } from "../workArea/sandboxStore.ts";
 import { address } from "../workArea/spaceSnapshot.ts";
 import { mountChatReviewRoutes } from "./chatReview.ts";
-import type { Incoming, RouteContext } from "./shared.ts";
+import { AgentModelUnavailableError, type Incoming, type RouteContext } from "./shared.ts";
 
 // The range the user has selected, when the editor sent one.
 // Dropped rather than rejected when it doesn't parse: the selection is a
@@ -352,10 +353,13 @@ async function acpTurn(c: Context, body: ChatRequestBody, routes: RouteContext) 
   const label = body.agent === "codex" ? "Codex" : "Claude Code";
   const rejected = checkAcpRequest(c, `A ${label} turn`);
   if (rejected) return rejected;
-  const { chat, scope, message, mode } = body;
+  const { chat, scope, message, mode, agentModel } = body;
   const editor = editorHint.safeParse(body.editor);
   if (
-    Object.keys(body).some((key) => !["agent", "chat", "scope", "message", "mode", "editor"].includes(key)) ||
+    Object.keys(body).some(
+      (key) => !["agent", "agentModel", "chat", "scope", "message", "mode", "editor"].includes(key),
+    ) ||
+    (agentModel !== undefined && !isAgentModelId(agentModel)) ||
     !editor.success ||
     !mode ||
     !CHAT_MODES.includes(mode) ||
@@ -370,12 +374,13 @@ async function acpTurn(c: Context, body: ChatRequestBody, routes: RouteContext) 
   const host = acpHost(routes, body.agent);
   if (!editorSandbox || !host?.available(spaceRoot, editorSandbox))
     return c.text(`${label} is unavailable in this space.`, 403);
+  if (agentModel && !host.modelList) return c.text(`${label} does not offer model selection.`, 400);
   const events = await chatStore().read(editorSandbox.spaceId, chat);
   if (events?.length) requireChatAgent(events, editorSandbox.sandboxId, body.agent);
   try {
     const controller = new AbortController();
     const signal = AbortSignal.any([c.req.raw.signal, controller.signal]);
-    const input = { chat, scope, message, mode, editor: editor.data, stop: () => controller.abort() };
+    const input = { chat, scope, message, mode, agentModel, editor: editor.data, stop: () => controller.abort() };
     const result = await host.run(spaceRoot, editorSandbox, input, signal);
     return c.json<ChatResponse>(result);
   } catch (error) {
@@ -383,6 +388,8 @@ async function acpTurn(c: Context, body: ChatRequestBody, routes: RouteContext) 
     // tells the composer that this text is still an unsent draft.
     if (error instanceof AgentTurnBusyError || error instanceof ChatBusyError)
       return c.json({ message: error.message, threadBusy: true }, 409);
+    if (error instanceof AgentModelUnavailableError)
+      return c.json({ message: error.message, modelUnavailable: true }, 409);
     throw error;
   }
 }
@@ -416,6 +423,7 @@ export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
         return c.text("A turn names its scope and its message.", 400);
       }
       if (body.agent !== undefined || c.req.query("agent") !== undefined) return await acpTurn(c, body, routes);
+      if (body.agentModel !== undefined) return c.text("Choose an agent for that model.", 400);
       const context = parseEditorContext(spaceRoot, (name) => c.req.query(name));
       const beside = parseEditorContext(spaceRoot, (name) => c.req.query(besideParam(name)));
       // Same precedence as every generation call: the chat panel's own pick,

@@ -404,6 +404,14 @@ describe("postChat", () => {
     },
   );
 
+  it("sends the ACP option value separately from provider model references", async () => {
+    const body = { ...turn("Read"), agent: "codex" as const, mode: "viewing" as const, agentModel: "fast" };
+    fetchMock.mockResolvedValue(jsonResponse({ reply: "Done." }));
+    const request = { ...body, model: "provider/text" };
+    await postAgentChat(request, new AbortController().signal);
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual(body);
+  });
+
   it.each(["claude-code", "claude-subscription", "codex"] as const)(
     "sends only %s editor hints in the request body, keeping the URL free of paths",
     async (agent) => {

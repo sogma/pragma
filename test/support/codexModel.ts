@@ -12,9 +12,13 @@ type Offered = { type: string; name?: string; tools?: Tool[] };
 type Call = Tool & { type: "function_call"; call_id: string; arguments: string };
 type Search = { type: "tool_search_call"; execution: "client"; call_id: string; arguments: { query: string } };
 type Cell = Tool & { type: "custom_tool_call"; call_id: string; input: string };
-type Reply = Call | Search | Cell | string;
+type Reply = Call | Search | Cell | { type: "compaction"; encrypted_content: string } | string;
 type Result = { name: string; call_id: string; output: string };
 type Seen = { model: string; input: Prompt["input"]; tools: string[]; reply: Reply };
+
+export function isGeneration({ reply }: Seen) {
+  return typeof reply === "string" || reply.type !== "compaction";
+}
 
 interface Prompt {
   model: string;
@@ -22,6 +26,7 @@ interface Prompt {
   tools?: Offered[];
   input: (
     | { type?: "message"; role: string; content: string | { text?: string }[] }
+    | { type: "compaction_trigger" }
     | { type: "tool_search_output"; call_id: string; tools: Offered[] }
     | { type: "additional_tools"; tools: Offered[] }
     | { type: "function_call_output" | "custom_tool_call_output"; call_id: string; output: unknown }
@@ -52,6 +57,9 @@ function events(model: string, reply: Reply | undefined, send: (type: string, ev
     emit("response.output_text.done", { ...at, text: reply });
     emit("response.content_part.done", { ...at, part });
     item = { ...message, content: [part], status: "completed" };
+  } else if (reply.type === "compaction") {
+    item = { id: `cmp_${randomUUID()}`, ...reply };
+    emit("response.output_item.added", { output_index, item });
   } else if (reply.type === "tool_search_call") {
     item = { id: `ts_${randomUUID()}`, ...reply, status: "completed" };
     emit("response.output_item.added", { output_index, item: { ...item, status: "in_progress" } });
@@ -149,6 +157,13 @@ export function codexModel() {
   }
 
   function generate({ model, tools = [], input }: Prompt) {
+    // Codex may compact history with the previous model before it sends
+    // the user's next message to a different one.
+    if (input.at(-1)?.type === "compaction_trigger") {
+      const reply: Reply = { type: "compaction", encrypted_content: "fixture-summary" };
+      requests.push({ model, input, tools: [], reply });
+      return reply;
+    }
     for (const item of input) {
       if ("role" in item && item.role === "user" && /\bVERIFY_AGAIN\b/.test(JSON.stringify(item.content))) {
         verify = true;

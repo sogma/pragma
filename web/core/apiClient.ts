@@ -2072,8 +2072,10 @@ export function postAgentChat(
     message,
     mode,
     agent,
+    agentModel,
     editor,
-  }: Required<Pick<ChatRequestBody, "chat" | "scope" | "message" | "mode" | "agent">> & Pick<ChatRequestBody, "editor">,
+  }: Required<Pick<ChatRequestBody, "chat" | "scope" | "message" | "mode" | "agent">> &
+    Pick<ChatRequestBody, "editor" | "agentModel">,
   signal: AbortSignal,
 ): Promise<ChatResponse> {
   const { focused, beside, selection, node, selectedFile } = editor ?? {};
@@ -2086,6 +2088,7 @@ export function postAgentChat(
       message,
       mode,
       agent,
+      agentModel,
       editor: hasPath ? { focused, beside, selection, node, selectedFile } : undefined,
     } satisfies ChatRequestBody,
     signal,

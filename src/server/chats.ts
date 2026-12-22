@@ -329,7 +329,13 @@ export function requireChatView(events: readonly ChatEvent[], sandboxId?: string
  * `linkTo` writes for it. */
 export async function runChatTurn(
   spaceRoot: string,
-  { chat, scope, message, attached }: Pick<ChatRequestBody, "chat" | "scope" | "message" | "attached">,
+  {
+    chat,
+    scope,
+    message,
+    attached,
+    agentModel,
+  }: Pick<ChatRequestBody, "chat" | "scope" | "message" | "attached" | "agentModel">,
   run: (log: ChatTurnLog) => Promise<ChatResponse>,
   {
     title,
@@ -368,7 +374,13 @@ export async function runChatTurn(
     if (home !== kept) started.push({ type: "moved", at: Date.now(), scope: home });
     // Whoever sends in a closed chat, the page or the phone, wants it back.
     if (chatClosedAt(events) !== undefined) started.push({ type: "reopened", at: Date.now() });
-    const asked: ChatEvent = { type: "asked", at: Date.now(), text: message, ...(attached?.length && { attached }) };
+    const asked: ChatEvent = {
+      type: "asked",
+      at: Date.now(),
+      text: message,
+      ...(attached?.length && { attached }),
+      ...(agent && agentModel && { agentModel }),
+    };
     await store.append(spaceId, chat, [...started, asked]);
     const images: ChatImages = {
       names: chatImageNames([...events, asked]),

@@ -1,6 +1,7 @@
 // What every route family shares: the context a mount is built for, and
 // the error shapes.
 import type { Context } from "hono";
+import type { AgentModelList } from "../../protocol/agentSetup.ts";
 import type { ChatResponse, ErrorBody } from "../../protocol/api.ts";
 import { setupNeedOf } from "../../protocol/setupNeed.ts";
 import type { AgentEndpoint } from "../apiServer.ts";
@@ -24,8 +25,11 @@ export interface SpaceSwitcher {
   switchTo(newSpaceRoot: string): void;
 }
 
+export class AgentModelUnavailableError extends Error {}
+
 export interface AcpHost {
   available(root: string, host: EditorSandbox): boolean;
+  modelList?(): AgentModelList | undefined;
   run(root: string, host: EditorSandbox, input: AcpTurnInput, signal: AbortSignal): Promise<ChatResponse>;
 }
 

@@ -777,6 +777,7 @@ async function main(): Promise<void> {
     chatPick,
     onViewChange: spaceChanges.onViewChange,
     chatAgents: spaceChanges.chatAgents,
+    agentModels: spaceChanges.agentModels,
     agentSetup: spaceChanges.agentSetup,
     openConnections,
     turns: spaceChanges.turns,

@@ -1,8 +1,16 @@
 import { createHash, randomUUID } from "node:crypto";
 import { LockBusyError, withFileLock } from "../config/fileLock.ts";
 import { readHostStateFile, writeHostStateFile } from "../config/hostStateFile.ts";
-import type { AgentSetupResult, AgentStatus, SetupAgent } from "../protocol/agentSetup.ts";
-import type { ClaudeCodeHost } from "../server/routes/shared.ts";
+import {
+  type AgentModelCatalog,
+  type AgentModelList,
+  type AgentSetupResult,
+  type AgentStatus,
+  hasAgentModel,
+  type SetupAgent,
+} from "../protocol/agentSetup.ts";
+import { AgentModelUnavailableError, type ClaudeCodeHost } from "../server/routes/shared.ts";
+import { discoverAcpModels } from "../server/workArea/acpAdapter.ts";
 import { runAcpTurn } from "../server/workArea/acpTurn.ts";
 import { rootIdentity } from "../server/workArea/sandboxBackend.ts";
 import { AgentTurnBusyError, agentFiles } from "../server/workArea/sandboxStore.ts";
@@ -19,10 +27,22 @@ interface Trust {
   revision: string;
   launch?: string;
   account?: string;
+  catalog?: AgentModelCatalog;
+  enabled?: string[];
+}
+
+function modelList({ catalog, enabled }: Trust): AgentModelList | undefined {
+  return catalog && { ...catalog, enabled };
+}
+
+function updateCatalog(saved: Trust, catalog: AgentModelCatalog) {
+  saved.catalog = catalog;
+  saved.enabled = saved.enabled?.filter((id) => catalog.models.some((m) => m.id === id));
 }
 
 export function managedAgent(agent: SetupAgent, root: string, space: string, current: () => boolean) {
   const label = agent === "claude" ? "Claude Code" : "Codex";
+  const kind = agent === "claude" ? "claude-subscription" : "codex";
   let connected: string | undefined;
   let offer: { id: string; launch: string; revision?: string } | undefined;
   let observed: string | undefined;
@@ -68,7 +88,7 @@ export function managedAgent(agent: SetupAgent, root: string, space: string, cur
       if (saved?.launch === launchId && saved.account && (agent !== "claude" || installedAgentSdk())) {
         offer = undefined;
         connected = saved.revision;
-        return { state: "connected", executable };
+        return { state: "connected", executable, modelList: modelList(saved) };
       }
       // A second window can open Settings while the first reads the dialog.
       // Both can approve the same launch, but a changed command or a new
@@ -112,7 +132,11 @@ export function managedAgent(agent: SetupAgent, root: string, space: string, cur
       check(account, "denied", reconnect);
       approved();
       const revision = randomUUID();
-      save({ revision, launch: accepted.launch, account });
+      // An app upgrade needs a fresh catalog. A different login also
+      // needs its own selection, even when the model names match.
+      const previous = read();
+      const enabled = previous?.account === account ? previous.enabled : undefined;
+      save({ revision, launch: accepted.launch, account, enabled });
       try {
         activate();
       } catch (error) {
@@ -131,6 +155,65 @@ export function managedAgent(agent: SetupAgent, root: string, space: string, cur
     });
   }
 
+  function trusted() {
+    const saved = read();
+    check(connected && current() && saved?.account && saved.revision === connected, "denied", reconnect);
+    return saved;
+  }
+
+  // A catalog probe starts the same native app as a prompt. Both require
+  // the approved executable and login for the duration of the operation.
+  async function prepare(saved: Trust, signal: AbortSignal, session: () => string | Promise<string>) {
+    const id = saved.account;
+    check(id, "denied", reconnect);
+    const runtime = discover();
+    if (!runtime || runtime.launchId !== saved.launch) connected = undefined;
+    check(connected && runtime, "denied", reconnect);
+    const approved = () => current() && read()?.revision === saved.revision && discover()?.launchId === saved.launch;
+    const matches = async (active: AbortSignal) => {
+      try {
+        if (approved()) {
+          const account = await agentAccount(agent, runtime.command, active);
+          if (account === id && approved()) return true;
+        }
+      } catch {
+        active.throwIfAborted();
+      }
+      connected = undefined;
+      if (current() && read()?.revision === saved.revision) save({ revision: randomUUID(), launch: saved.launch });
+      return false;
+    };
+    check(await matches(signal), "denied", reconnect);
+    const cwd = await session();
+    const sdk = agent === "claude" ? installedAgentSdk() : undefined;
+    check(agent !== "claude" || sdk, "denied", reconnect);
+    check(approved(), "denied", reconnect);
+    return { ...runtime.launch(cwd, sdk), account: { id, matches } };
+  }
+
+  async function models(signal: AbortSignal, enabled?: string[]) {
+    return exclusive(async () => {
+      const saved = trusted();
+      if (enabled) {
+        check(saved.catalog, "invalid", "Refresh the model list and try again.");
+        const chosen = saved.catalog.models.filter(({ id }) => enabled.includes(id)).map(({ id }) => id);
+        check(chosen.length === enabled.length, "invalid", "Refresh the model list and try again.");
+        saved.enabled = chosen.length === saved.catalog.models.length ? undefined : chosen;
+      } else {
+        const launch = await prepare(saved, signal, () => files().cwd);
+        updateCatalog(saved, await discoverAcpModels(kind, launch, signal));
+      }
+      signal.throwIfAborted();
+      check(
+        current() && read()?.revision === saved.revision && discover()?.launchId === saved.launch,
+        "denied",
+        reconnect,
+      );
+      save(saved);
+      return modelList(saved);
+    });
+  }
+
   const host: ClaudeCodeHost = {
     ...(agent === "claude" && { subscription: true }),
     available(requested, sandbox) {
@@ -141,43 +224,30 @@ export function managedAgent(agent: SetupAgent, root: string, space: string, cur
         return false;
       }
     },
+    modelList() {
+      const saved = read();
+      return connected && saved?.revision === connected ? modelList(saved) : undefined;
+    },
     async run(requested, sandbox, input, signal) {
       return exclusive(async () => {
-        check(host.available(requested, sandbox), "denied", reconnect);
-        const saved = read();
-        check(saved?.account && saved.revision === connected, "denied", reconnect);
-        const id = saved.account;
-        const runtime = discover();
-        const approved = () =>
-          current() && read()?.revision === saved.revision && discover()?.launchId === saved.launch;
-        const matches = async (active: AbortSignal) => {
-          try {
-            if (runtime && runtime.launchId === saved.launch && approved()) {
-              const account = await agentAccount(agent, runtime.command, active);
-              if (account === id && approved()) return true;
-            }
-          } catch {
-            active.throwIfAborted();
-          }
-          connected = undefined;
-          if (current() && read()?.revision === saved.revision) save({ revision: randomUUID(), launch: saved.launch });
-          return false;
-        };
-        check((await matches(signal)) && runtime, "denied", reconnect);
-        const session = await sandbox.agentHome(input.chat, agent);
-        const sdk = agent === "claude" ? installedAgentSdk() : undefined;
-        check(agent !== "claude" || sdk, "denied", reconnect);
-        check(approved(), "denied", reconnect);
-        return runAcpTurn(
-          root,
-          sandbox,
-          { ...runtime.launch(session, sdk), account: { id, matches } },
-          input,
-          signal,
-          agent === "claude" ? "claude-subscription" : "codex",
-        );
+        check(requested === root && sandbox.spaceId === space, "denied", reconnect);
+        const saved = trusted();
+        const pick = input.agentModel;
+        if (pick !== undefined && !hasAgentModel(modelList(saved), pick))
+          throw new AgentModelUnavailableError(
+            "This model is unavailable. Choose another model or refresh the list in AI Models.",
+          );
+        const launch = await prepare(saved, signal, () => sandbox.agentHome(input.chat, agent));
+        function onModels(catalog: AgentModelCatalog) {
+          if (JSON.stringify(saved.catalog) === JSON.stringify(catalog)) return;
+          signal.throwIfAborted();
+          check(current() && read()?.revision === saved.revision, "denied", reconnect);
+          updateCatalog(saved, catalog);
+          save(saved);
+        }
+        return runAcpTurn(root, sandbox, { ...launch, model: pick ?? "default", onModels }, input, signal, kind);
       });
     },
   };
-  return { host, status, connect, disconnect };
+  return { host, status, connect, disconnect, models };
 }

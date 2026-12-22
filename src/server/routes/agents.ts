@@ -1,12 +1,17 @@
 import type { Hono } from "hono";
 import { z } from "zod";
-import type { AgentAction, AgentSettings, AgentSetupResult } from "../../protocol/agentSetup.ts";
+import {
+  type AgentAction,
+  type AgentSettings,
+  type AgentSetupResult,
+  isAgentModelId,
+} from "../../protocol/agentSetup.ts";
 import type { AcpHost, ClaudeCodeHost } from "./shared.ts";
 
 export interface AgentSetup {
   hosts(): { editorSandbox: boolean; claudeCode?: ClaudeCodeHost; codex?: AcpHost };
   settings(): Promise<AgentSettings>;
-  run(action: AgentAction): Promise<AgentSetupResult>;
+  run(action: AgentAction, signal?: AbortSignal): Promise<AgentSetupResult>;
   close(): void;
 }
 
@@ -17,6 +22,13 @@ const agent = z.enum(["claude", "codex"]);
 const action = z.union([
   z.strictObject({ space, action: z.literal("connect"), agent, approval: z.uuidv4() }),
   z.strictObject({ space, action: z.literal("disconnect"), agent }),
+  z.strictObject({ space, action: z.literal("discover-models"), agent }),
+  z.strictObject({
+    space,
+    action: z.literal("select-models"),
+    agent,
+    enabled: z.array(z.string().refine(isAgentModelId)).max(512),
+  }),
   z.strictObject({ space, action: z.enum(["poll", "cancel"]), id: z.uuidv4() }),
 ]);
 
@@ -36,6 +48,6 @@ export function mountAgentSetup(app: Hono, setup: AgentSetup) {
       return c.text("Agent setup requires JSON.", 415);
     const request = action.safeParse(await c.req.json().catch(() => undefined));
     if (!request.success) return c.text("Invalid agent setup request.", 400);
-    return c.json(await setup.run(request.data));
+    return c.json(await setup.run(request.data, c.req.raw.signal));
   });
 }

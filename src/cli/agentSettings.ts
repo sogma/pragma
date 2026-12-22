@@ -35,6 +35,7 @@ export function localAgents(flags?: { claudeCode?: ClaudeCodeHost; codex?: AcpHo
       return;
     }
     let closed = false;
+    const lifetime = new AbortController();
     const current = () => !closed && findSpaceId(loadGlobalConfig(), root) === space && rootIdentity(root) === original;
     const agents = {
       claude: managedAgent("claude", root, space, current),
@@ -105,7 +106,7 @@ export function localAgents(flags?: { claudeCode?: ClaudeCodeHost; codex?: AcpHo
         check(current(), "conflict", "The space changed. Reopen Settings.");
         return { space, sandbox, agents: { claude: status("claude"), codex: status("codex") } };
       },
-      async run(action) {
+      async run(action, signal) {
         check(!fixed && action.space === space && current(), "conflict", "Reopen Settings in the current space.");
         if ("id" in action) {
           const job = attempt;
@@ -118,6 +119,24 @@ export function localAgents(flags?: { claudeCode?: ClaudeCodeHost; codex?: AcpHo
         }
         const { agent } = action;
         check(!attempt || !active(attempt), "busy", "Finish the other sign-in first.");
+        if (action.action === "discover-models" || action.action === "select-models") {
+          try {
+            const active = AbortSignal.any([lifetime.signal, AbortSignal.timeout(30_000), ...(signal ? [signal] : [])]);
+            const modelList = await agents[agent].models(
+              active,
+              action.action === "select-models" ? action.enabled : undefined,
+            );
+            return { phase: "done", modelList };
+          } catch (error) {
+            const message =
+              error instanceof AgentTurnBusyError
+                ? error.message
+                : error instanceof WorkAreaError && (error.code === "denied" || error.code === "invalid")
+                  ? error.message
+                  : "Couldn’t update the model list. Check the connection and try again.";
+            return { phase: "failed", message };
+          }
+        }
         if (action.action === "disconnect") {
           try {
             await agents[agent].disconnect();
@@ -139,6 +158,7 @@ export function localAgents(flags?: { claudeCode?: ClaudeCodeHost; codex?: AcpHo
       },
       close() {
         closed = true;
+        lifetime.abort();
         attempt?.stop.abort();
       },
     };

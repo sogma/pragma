@@ -31,8 +31,14 @@ const DEFAULT_NAMES: Record<ModelKind, string> = {
 // What a default reads as when there is none, on Settings' buttons and rows.
 export const NONE_LABEL = "None";
 
-// An ACP provider chooses its own model. Its default belongs to the
-// thread and must never be saved as a provider/model reference.
+// Only the label truncates. A long model name in the trailing
+// detail would push the word “Default” and the check out of view.
+export function connectionDefaultLabel(name?: string): string {
+  return name ? `${DEFAULT_NAMES.text} · ${name}` : DEFAULT_NAMES.text;
+}
+
+// ACP model IDs belong to a thread. They can contain slashes and must
+// never be interpreted as built-in provider/model references.
 interface ModelConnection {
   id: string;
   label: string;
@@ -40,8 +46,10 @@ interface ModelConnection {
   connection: "acp";
   detail: string;
   tooltip: string;
-  checked(): boolean;
-  run(): void;
+  defaultName?: string;
+  models?: { id: string; name: string; unavailable?: boolean }[];
+  checked(model?: string): boolean;
+  run(model?: string): void;
 }
 
 // What one picker's menu holds beyond the list.
@@ -97,9 +105,36 @@ export function modelMenuItems(list: ModelList, menu: ModelMenu, query = ""): Me
   }
   for (const provider of menu.connections ?? []) {
     const title = heading(provider);
-    const { detail, tooltip, checked, run } = provider;
-    if (!matches(DEFAULT_NAMES.text, provider.label, title.pill ?? "", detail, tooltip)) continue;
-    items.push(title, { label: DEFAULT_NAMES.text, icon: true, group: provider.id, detail, tooltip, checked, run });
+    const { detail, tooltip, defaultName } = provider;
+    const all = matches(provider.label, title.pill ?? "", detail, tooltip);
+    const label = connectionDefaultLabel(defaultName);
+    const showDefault = all || matches(label);
+    const models = provider.models?.filter(({ name, id }) => all || matches(name, id)) ?? [];
+    if (!showDefault && !models.length) continue;
+    items.push(title);
+    const row = { icon: true, group: provider.id };
+    if (showDefault) {
+      items.push({
+        ...row,
+        label,
+        detail: defaultName ? undefined : detail,
+        tooltip: `${tooltip} · ${label}`,
+        checked: () => provider.checked(),
+        run: () => provider.run(),
+      });
+    }
+    for (const { id, name, unavailable } of models) {
+      items.push({
+        ...row,
+        label: unavailable ? `${name} (unavailable)` : name,
+        tooltip: `${tooltip} · ${id}`,
+        checked: () => provider.checked(id),
+        disabled: () => !!unavailable,
+        run: () => {
+          if (!unavailable) provider.run(id);
+        },
+      });
+    }
   }
   for (const provider of list.providers) {
     const title = heading(provider);

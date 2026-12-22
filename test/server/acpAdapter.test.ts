@@ -1,7 +1,12 @@
-import { closeSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
-import { type AcpAgent, type AcpLaunch, createAcpAdapter } from "../../src/server/workArea/acpAdapter.ts";
+import { describe, expect, it, vi } from "vitest";
+import {
+  type AcpAgent,
+  type AcpLaunch,
+  createAcpAdapter,
+  discoverAcpModels,
+} from "../../src/server/workArea/acpAdapter.ts";
 import { createAgentHost } from "../../src/server/workArea/agentHost.ts";
 import { createWorkingTree, emptyTree } from "../../src/server/workArea/workingTree.ts";
 
@@ -15,19 +20,16 @@ function fixture(
 ) {
   const cwd = tempDir("pragma-acp-");
   const sessionCwd = join(cwd, "isolated");
-  const adapter = createAcpAdapter(
-    agent,
-    {
-      ...options,
-      executable: mode === "missing" ? join(cwd, "missing") : process.execPath,
-      args: [join(import.meta.dirname, "../support/acpStandIn.ts"), mode, sessionCwd],
-      env: {},
-      cwd,
-      sessionCwd,
-      timeoutMs: mode === "stall" ? 500 : 3500,
-    },
-    remember,
-  );
+  const launch: AcpLaunch = {
+    ...options,
+    executable: mode === "missing" ? join(cwd, "missing") : process.execPath,
+    args: [join(import.meta.dirname, "../support/acpStandIn.ts"), mode, sessionCwd],
+    env: {},
+    cwd,
+    sessionCwd,
+    timeoutMs: mode === "stall" ? 500 : 3500,
+  };
+  const adapter = createAcpAdapter(agent, launch, remember);
   const backend = createWorkingTree(new Map(), emptyTree("space"));
   const thread = backend.thread("thread");
   const set = backend.begin(thread);
@@ -46,7 +48,17 @@ function fixture(
       },
     });
   const events = () => readFileSync(join(cwd, "events"), "utf8").trim().split("\n");
-  return { send, events, chunks, backend, operations: () => backend.review(set).operations };
+  const discover = () => discoverAcpModels(agent, launch, controller.signal);
+  return {
+    launch,
+    controller,
+    discover,
+    send,
+    events,
+    chunks,
+    backend,
+    operations: () => backend.review(set).operations,
+  };
 }
 
 function accountFixture(mode: string, agent: "claude-subscription" | "codex", matches = async () => true) {
@@ -64,6 +76,147 @@ function accountFixture(mode: string, agent: "claude-subscription" | "codex", ma
 
 const first = ["initialize", "session/new", "session/prompt"];
 const completed = { status: "completed", sessionId: "agent-session" };
+
+describe("ACP model discovery", () => {
+  it("resolves Claude's Default alias to the listed version without a session, MCP, editor context or a prompt", async () => {
+    const { discover, events, launch } = accountFixture("normal", "claude-subscription");
+    launch.editorContext = vi.fn();
+    expect(await discover()).toEqual({
+      defaultId: "default",
+      defaultName: "Sonnet 5.5",
+      models: [
+        { id: "sonnet", name: "Sonnet 5.5" },
+        { id: "opus", name: "Opus 4.8" },
+      ],
+    });
+    expect(events()).toEqual(["initialize", "auth/status", "session/options", "auth/status"]);
+    expect(launch.editorContext).not.toHaveBeenCalled();
+  });
+
+  it("keeps Claude's reported default when only the model family matches a listed ID", async () => {
+    const { discover } = accountFixture("otherDefault", "claude-subscription");
+    expect(await discover()).toMatchObject({ defaultId: "default", defaultName: "Sonnet 4.6" });
+  });
+
+  it("retains a concrete Codex default among the grouped choices", async () => {
+    const { discover, events } = accountFixture("codex", "codex");
+    expect(await discover()).toEqual({
+      defaultId: "gpt-6.3-astra",
+      defaultName: "GPT-6.3 Astra",
+      models: [
+        { id: "gpt-6.3-astra", name: "GPT-6.3 Astra" },
+        { id: "gpt-6-luna", name: "GPT-6 Luna" },
+      ],
+    });
+    const checks = ["authentication/status", "auth/status"];
+    expect(events()).toEqual(["initialize", ...checks, "session/options", ...checks]);
+  });
+
+  it("never opens a session when session/options is unavailable", async () => {
+    const { discover, events } = accountFixture("noOptions", "claude-subscription");
+    await expect(discover()).rejects.toThrow();
+    expect(events()).toEqual(["initialize"]);
+  });
+
+  it.each([
+    "wrongVersion",
+    "noStatus",
+    "api",
+    "codexApi",
+    "codexUnsafe",
+    "codexSwap",
+    "probeError",
+    "duplicate",
+    "invalid",
+    "tooMany",
+    "noModels",
+  ])("withholds models and private details for %s", async (mode) => {
+    const { discover, events } = accountFixture(mode, mode.startsWith("codex") ? "codex" : "claude-subscription");
+    await expect(discover()).rejects.toThrow("Could not verify the agent's models.");
+    expect(events().filter((event) => event.startsWith("session/") && event !== "session/options")).toEqual([]);
+  });
+
+  it.each(["claude-subscription", "codex"] as const)(
+    "discards models when the %s identity changes during discovery",
+    async (agent) => {
+      let count = 0;
+      const { discover, events } = accountFixture(agent, agent, async () => ++count === 1);
+      await expect(discover()).rejects.toThrow();
+      expect(events()).toContain("session/options");
+    },
+  );
+
+  it("requires a subscription and a pinned identity before launching", async () => {
+    const { discover, launch } = fixture("normal", undefined, "claude-subscription");
+    await expect(discover()).rejects.toThrow("subscription");
+    launch.account = { id: "private", matches: async () => true };
+    await expect(discoverAcpModels("claude-code", launch, new AbortController().signal)).rejects.toThrow(
+      "subscription",
+    );
+    expect(existsSync(join(launch.cwd, "events"))).toBe(false);
+  });
+
+  it("cancels a stalled probe and does not start an aborted one", async () => {
+    const { controller, launch, discover, events } = accountFixture("stall", "claude-subscription");
+    launch.timeoutMs = 3500;
+    const first = discover();
+    await vi.waitFor(() => expect(events()).toContain("session/options"), { timeout: 2500 });
+    controller.abort();
+    await expect(first).rejects.toMatchObject({ name: "AbortError" });
+    await expect(discover()).rejects.toMatchObject({ name: "AbortError" });
+    expect(events()).toEqual(["initialize", "auth/status", "session/options"]);
+  });
+});
+
+describe("ACP model selection", () => {
+  it.each([
+    ["claude-subscription", "opus", "default"],
+    ["codex", "gpt-6-luna", "gpt-6.3-astra"],
+  ] as const)(
+    "applies and verifies the requested %s model on new and resets it on load",
+    async (agent, chosen, reset) => {
+      const { launch, send, events } = accountFixture(agent, agent);
+      launch.model = chosen;
+      expect(await send()).toEqual(completed);
+      launch.model = "default";
+      expect(await send("Second")).toEqual(completed);
+      expect(readFileSync(join(launch.cwd, "models"), "utf8").trim().split("\n")).toEqual([chosen, reset]);
+      expect(events().filter((event) => event.startsWith("session/") && event !== "session/set_title")).toEqual([
+        "session/new",
+        "session/set_config_option",
+        "session/prompt",
+        ...(agent === "codex" ? ["session/options"] : []),
+        "session/load",
+        "session/set_config_option",
+        "session/prompt",
+      ]);
+    },
+  );
+
+  it.each(["noModels", "unavailable", "mismatch", "refused", "codexEscalated"])(
+    "withholds binding, editor context and the prompt for %s",
+    async (mode) => {
+      const codex = mode.startsWith("codex");
+      const { launch, send, events, sessions } = accountFixture(mode, codex ? "codex" : "claude-subscription");
+      launch.editorContext = vi.fn();
+      launch.model = codex ? "gpt-6-luna" : mode === "unavailable" ? "missing" : "opus";
+      expect(await send()).toMatchObject({ status: "failed", reason: expect.stringContaining("selected model") });
+      expect(events().includes("session/set_config_option")).toBe(!["noModels", "unavailable"].includes(mode));
+      expect(events()).not.toContain("session/prompt");
+      expect(launch.editorContext).not.toHaveBeenCalled();
+      expect(sessions).toEqual([]);
+    },
+  );
+
+  it("reapplies the chosen model on load and rejects an unexpected switch", async () => {
+    const { launch, send, events, chunks } = accountFixture("loadMismatch", "claude-subscription");
+    launch.model = "opus";
+    expect(await send()).toEqual(completed);
+    expect(await send("Second")).toMatchObject({ status: "failed", sessionId: completed.sessionId });
+    expect(events().slice(-3)).toEqual(["session/load", "auth/status", "session/set_config_option"]);
+    expect(chunks).toEqual(["First"]);
+  });
+});
 
 describe("Codex ACP over stdio", () => {
   const codexAccount = (mode: string) => accountFixture(mode, "codex");

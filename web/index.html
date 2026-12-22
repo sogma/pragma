@@ -1098,6 +1098,25 @@
                   </div>
                   <p id="agent-usage" class="settings-group-note"></p>
                 </div>
+                <div id="agent-models" class="settings-group" hidden>
+                  <div class="settings-group-head">
+                    <h4 class="section-label settings-group-title">Text models</h4>
+                    <button id="agent-models-refresh" type="button" class="btn">Refresh</button>
+                  </div>
+                  <div class="settings-card">
+                    <div class="settings-block">
+                      <input
+                        id="agent-model-search"
+                        class="form-input settings-input"
+                        autocomplete="off"
+                        spellcheck="false"
+                        placeholder="Search models"
+                        aria-label="Search text models"
+                      />
+                    </div>
+                    <div id="agent-models-list" class="providers-form-models-list settings-block"></div>
+                  </div>
+                </div>
                 <div class="settings-group" id="agent-permissions">
                   <h4 class="section-label settings-group-title">Permissions</h4>
                   <div class="settings-card">

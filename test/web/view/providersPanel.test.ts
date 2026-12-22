@@ -455,6 +455,16 @@ describe("Settings → AI Models, model search", () => {
     expect(postSaveProviderModels).not.toHaveBeenCalled();
   });
 
+  it("waits for text composition to finish before adding an ID", async () => {
+    await reopen(["model-old"]);
+    type("custom-model");
+    await vi.waitFor(() => expect(noMatch().textContent).toContain("Press Enter"));
+    search().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true }));
+    expect(postSaveProviderModels).not.toHaveBeenCalled();
+    enter();
+    expect(postSaveProviderModels).toHaveBeenCalledWith("lmstudio", { textModels: ["model-old", "custom-model"] });
+  });
+
   it("offers to add a text nothing matches, then adds it last, keeping the provider's list", async () => {
     await reopen(["model-new", "model-old"]);
     type("typed-model");

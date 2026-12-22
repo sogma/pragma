@@ -30,6 +30,29 @@ afterEach(() => {
 });
 
 describe("following the space", () => {
+  it("updates unchanged connections when a model choice changes and clears the list on disconnect", async () => {
+    const { agentModels, followSpace } = changes();
+    const update = vi.fn();
+    agentModels.subscribe(update);
+    const models = [{ id: "one", name: "One" }];
+    answer.codex = true;
+    answer.agentModels = { codex: { models } };
+    const stop = followSpace(vi.fn());
+    await tick(0);
+    expect(agentModels.get()?.codex?.models).toEqual(models);
+    answer.agentModels = structuredClone(answer.agentModels);
+    await tick();
+    expect(update).toHaveBeenCalledTimes(2);
+    answer.agentModels = { codex: { models, enabled: [] } };
+    await tick();
+    expect(agentModels.get()?.codex?.enabled).toEqual([]);
+    delete answer.codex;
+    delete answer.agentModels;
+    await tick();
+    expect(agentModels.get()).toBeUndefined();
+    stop();
+  });
+
   it("follows turns independently of the tree, and a failed poll never signals completion", async () => {
     const { turns, followSpace } = changes();
     const active = { chat: "thread", turn: "first", phase: "starting" as const, listed: 0, read: 0, staged: 0 };

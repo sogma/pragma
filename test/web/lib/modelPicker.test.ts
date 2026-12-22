@@ -86,7 +86,7 @@ describe("modelMenuItems", () => {
           vendor: "anthropic",
           connection: "acp",
           detail: "Claude account",
-          tooltip: "Use the default model in Claude Code",
+          tooltip: "Claude Code · Agent Client Protocol",
           checked: () => false,
           run,
         },
@@ -109,6 +109,47 @@ describe("modelMenuItems", () => {
     expect(pick).not.toHaveBeenCalled();
     items[0].run?.(context, undefined);
     expect(pick).toHaveBeenCalledWith("");
+  });
+
+  it("filters account models inside their own group and passes their exact IDs to the connection", () => {
+    const run = vi.fn();
+    const pick = vi.fn();
+    const menu: ModelMenu = {
+      stored: undefined,
+      pick,
+      connections: [
+        {
+          id: "acp/codex",
+          label: "Codex",
+          vendor: "chatgpt",
+          connection: "acp",
+          detail: "ChatGPT account",
+          tooltip: "Codex · Agent Client Protocol · Subscription",
+          defaultName: "Account choice",
+          models: [
+            { id: "family/large", name: "Best quality" },
+            { id: "family/fast", name: "Quick" },
+          ],
+          checked: (id) => id === "family/fast",
+          run,
+        },
+      ],
+    };
+    const rows = (query: string) => modelMenuItems(list, menu, query);
+    const labels = (query: string) => rows(query).map((item) => item.label);
+    expect(labels("ACP")).toEqual(["Codex", "Default model · Account choice", "Best quality", "Quick"]);
+    expect(labels("subscription")).toEqual(labels("ChatGPT account"));
+    expect(labels("account choice")).toEqual(["Codex", "Default model · Account choice"]);
+    expect(labels("QUALITY")).toEqual(["Codex", "Best quality"]);
+    expect(labels("family/fast")).toEqual(["Codex", "Quick"]);
+    const items = rows("codex");
+    expect(items.every((item) => item.group === "acp/codex")).toBe(true);
+    expect(items[1].detail).toBeUndefined();
+    expect(items.filter((item) => item.checked?.(context, undefined))).toEqual([items[3]]);
+    items[2].run?.(context, undefined);
+    items[1].run?.(context, undefined);
+    expect(run.mock.calls).toEqual([["family/large"], []]);
+    expect(pick).not.toHaveBeenCalled();
   });
 
   it("keeps the models whose name or provider holds the query, under their headings", () => {
