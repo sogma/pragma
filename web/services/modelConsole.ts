@@ -1,11 +1,15 @@
 // The Console's entries, each written once its outcome is known, and the
 // status bar's activity glyph, lit while a generate call from this page is in
 // flight.
+import { claudeFlowModel } from "../../src/protocol/agentSetup.ts";
 import type { EffortLevel } from "../../src/protocol/api.ts";
 import type { SetupNeed } from "../../src/protocol/setupNeed.ts";
+import { agentDefaultName } from "../core/chatAgents.ts";
 import { effortName } from "../lib/effort.ts";
 import { flash } from "../lib/flash.ts";
+import { connectionDefaultLabel } from "../lib/modelPicker.ts";
 import { settingLinks } from "../lib/settingLink.ts";
+import type { SpaceChanges } from "./spaceChanges.ts";
 
 // How important/severe a settled entry is — orthogonal to *kind* (what
 // produced it: LLM vs HTTP). Two axes, never merged into one flat "type".
@@ -134,10 +138,10 @@ function revealEntry(entry: HTMLElement): boolean {
   return true;
 }
 
-// Constructor-injected with the two DOM elements it owns, rather than
-// reaching for module-level globals. main.ts constructs one instance at startup with the
-// real elements; nothing else needs to know this touches the DOM at all.
-export function createModelConsole({ consoleEntries, activityIndicator }: ModelConsoleElements): ModelConsole {
+export function createModelConsole(
+  { consoleEntries, activityIndicator }: ModelConsoleElements,
+  agentModels?: Pick<SpaceChanges["agentModels"], "get">,
+): ModelConsole {
   // The status-bar LLM activity indicator, ref-counted so overlapping
   // generate calls (a flow with several generate nodes) keep it lit until
   // the last settles. Applet and toolkit calls drive it through
@@ -148,6 +152,17 @@ export function createModelConsole({ consoleEntries, activityIndicator }: ModelC
   // the server), so the tooltip names what's running as calls overlap and
   // finish out of order.
   const llmActivityModels: string[] = [];
+
+  function modelLabel(ref: string) {
+    const id = claudeFlowModel(ref);
+    if (id === undefined) return ref;
+    const list = agentModels?.get()?.["claude-subscription"];
+    const name =
+      id === "default"
+        ? connectionDefaultLabel(agentDefaultName(list))
+        : (list?.models.find((model) => model.id === id)?.name ?? id);
+    return `Claude Code · ${name}`;
+  }
   let llmActivityShowTimer: ReturnType<typeof setTimeout> | undefined;
 
   const entryTexts = new WeakMap<Element, string>();
@@ -181,7 +196,7 @@ export function createModelConsole({ consoleEntries, activityIndicator }: ModelC
   }
 
   function refreshLlmActivityTitle(): void {
-    const named = [...new Set(llmActivityModels.filter(Boolean))];
+    const named = [...new Set(llmActivityModels.filter(Boolean).map(modelLabel))];
     activityIndicator.dataset.tooltip = named.length ? `Working: ${named.join(", ")}` : DEFAULT_LLM_ACTIVITY_TITLE;
   }
 
@@ -221,7 +236,8 @@ export function createModelConsole({ consoleEntries, activityIndicator }: ModelC
     }
     const resultText = outcome.options.length > 0 ? outcome.options.join("\n---\n") : "(no options returned)";
     const parts = [outcome.context?.join("\n"), outcome.prompt, resultText].filter(Boolean);
-    const ran = outcome.effort ? `${outcome.model} · ${effortName(outcome.effort)}` : outcome.model;
+    const model = modelLabel(outcome.model);
+    const ran = outcome.effort ? `${model} · ${effortName(outcome.effort)}` : model;
     write(outcome.warn ? "warn" : "info", "LLM", `${label} (${ran})`, parts.join("\n\n"));
   }
 

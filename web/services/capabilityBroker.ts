@@ -94,6 +94,7 @@ const PROMPT_ACTIONS: Record<string, string> = {
   readFile: "read",
   writeDocument: "write",
   generateText: "run an AI generation",
+  useClaudeCode: "run Claude Code on this computer",
   readCurrentDocument: "read the currently open document",
   sendContext: "send files to an AI model from",
   readLayers: "read",
@@ -114,6 +115,8 @@ const GENERATION_NOTE =
 const CONTEXT_NOTE =
   "Each run may send the model provider files from here: the notes the connected document names and the pictures shown in what it sends. For a document inside, it also sends the AGENTS.md, the README nearest the document and any other file the model searches and reads here. Private files are never sent.";
 const PROMPT_NOTES: Record<string, string> = {
+  useClaudeCode:
+    "Claude Code runs with your computer account’s permissions. Pragma gives it no editor tools. Each prompt uses your Claude subscription and may incur extra charges. A loop can send many prompts.",
   generateImage: GENERATION_NOTE,
   generateVideo: GENERATION_NOTE,
   sendContext: CONTEXT_NOTE,
@@ -126,6 +129,7 @@ const ROW_ACTIONS: Record<string, string> = {
   readFile: "Read",
   writeDocument: "Write",
   generateText: "Generate with AI",
+  useClaudeCode: "Run Claude Code on this computer",
   readCurrentDocument: "Read the open document",
   sendContext: "Send files to AI from",
   readLayers: "Read canvas layers from",

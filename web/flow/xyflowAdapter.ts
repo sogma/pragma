@@ -21,9 +21,7 @@ import { findDirectoryChildren } from "../core/spaceTree.ts";
 import { lockMessage } from "../lib/dom.ts";
 import { createCapabilityBroker } from "../services/capabilityBroker.ts";
 import type { DialogService } from "../services/dialog.ts";
-import type { ContextMenuService } from "../services/menus.ts";
 import type { ModelConsole } from "../services/modelConsole.ts";
-import type { ModelLists } from "../services/modelLists.ts";
 import { injectAppletNodeRuntime } from "../services/sandboxHost.ts";
 import type { SaveSource } from "../services/saveQueue.ts";
 import { type AppMode, createAppMode } from "./appMode.ts";
@@ -40,7 +38,7 @@ import { createFlowMenus } from "./flowMenus.ts";
 import { flowTreePath } from "./flowPaths.ts";
 import { flowBrokerSubject, flowCapabilityAsks } from "./flowPermissions.ts";
 import { createFlowSaves, type FlowSaves, type FlowSavesDeps } from "./flowSaves.ts";
-import { createModelFields } from "./modelOptions.ts";
+import { createModelFields, type ModelFieldsDeps } from "./modelOptions.ts";
 import { canvasNode, freshNode, placeInputCard } from "./newNodes.ts";
 import { createNodeCards, markLeftOut, type NodeCardDeps } from "./nodeCard.ts";
 import { wireNodeClipboard } from "./nodeClipboard.ts";
@@ -51,11 +49,8 @@ import { createZones, pairOf, withEnd } from "./zones.ts";
 
 export type CanvasEdit = "undo" | "redo" | "remove" | "disable" | "unusedPins" | "clone";
 
-export interface FlowViewDeps {
+export interface FlowViewDeps extends ModelFieldsDeps {
   dialog: DialogService;
-  // Draws the canvas's menus (services/menus.ts).
-  contextMenu: ContextMenuService;
-  modelLists: ModelLists;
   scheduleSave: (path: string, content: string, onWritten?: () => void, source?: SaveSource) => void;
   // Writes now and resolves whether the content is on disk. Same queue as
   // scheduleSave, so the write names its base like every other save.

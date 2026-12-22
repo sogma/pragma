@@ -7,6 +7,7 @@
 // enforcement is what gates a capability.
 
 import { ADD_ROW_INPUT, addRowColumns, cellText, cellTexts } from "./addRowNode.ts";
+import { CLAUDE_FLOW_NODE_ONLY, CLAUDE_FLOW_TEXT_ONLY, claudeFlowModel } from "./agentSetup.ts";
 import type {
   AddRowResponse,
   CanvasLayerRead,
@@ -1446,9 +1447,15 @@ const loadFolderImage: NodeExecutor = async (node, _inputs, context) => {
   };
 };
 
-// What both generation nodes send through the host's generation call, with
-// no envelope of Flow's own: the prompt, the connected images, and the
-// node's model. Granted before anything is sent.
+export function generationModel(
+  node: FlowNodeInstance,
+  inputs: Record<string, PortValue>,
+  context: NodeExecutionContext,
+) {
+  const ref = resolveTextInput(inputs, node, "model", context);
+  return { model: ref || undefined, claudeCode: claudeFlowModel(ref) !== undefined };
+}
+
 async function generationRequest(
   node: FlowNodeInstance,
   inputs: Record<string, PortValue>,
@@ -1459,18 +1466,24 @@ async function generationRequest(
   const { references, brought } = imageReferences(inputs);
   checkMentions(prompt, "image", references, brought);
 
+  const { model, claudeCode } = generationModel(node, inputs, context);
+  const effort = configString(node, EFFORT_KEY) as EffortLevel;
+  if (claudeCode) {
+    if (node.type !== "generateText") throw new Error(CLAUDE_FLOW_NODE_ONLY);
+    if (references.length || inputs.context || effort) throw new Error(CLAUDE_FLOW_TEXT_ONLY);
+  }
   const granted = await context.ensureCapability({ type: "generateText" });
   if (!granted) throw new Error("Permission denied to run an AI generation");
+  if (claudeCode && !(await context.ensureCapability({ type: "useClaudeCode" }))) {
+    throw new Error("Permission denied to use Claude Code");
+  }
 
   // Keyed by port id: dispatchAction.ts inserts the key as the `@image_1`
   // mention right before the image, the name a prompt types.
   const images: Record<string, { mediaType: string; data: string }> = {};
   for (const { pin, mediaType, data } of references) images[IMAGE_REFERENCE_SLOTS.portId(pin)] = { mediaType, data };
 
-  const model = resolveTextInput(inputs, node, "model", context) || undefined;
   const contextAddress = await wiredContext(node, inputs, context);
-  // Sent as written: the host refuses one that names no level.
-  const effort = configString(node, EFFORT_KEY) as EffortLevel;
   return {
     instruction: prompt,
     values: {},

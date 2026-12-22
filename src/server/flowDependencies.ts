@@ -29,6 +29,8 @@ function denied({ capability, declared }: FlowDependency): string {
   switch (capability.type) {
     case "generateText":
       return "Permission denied to run an AI generation";
+    case "useClaudeCode":
+      return "Permission denied to use Claude Code";
     case "generateImage":
       return `Permission denied to generate images into "${declared}"`;
     case "generateVideo":

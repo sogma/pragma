@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { claudeFlowRef } from "../../../src/protocol/agentSetup.ts";
+import type { SpaceChangesResponse } from "../../../src/protocol/api.ts";
 import { fetchImageModels, fetchModels, postDefaultImageModel, postDefaultModel } from "../../../web/core/apiClient.ts";
-import { createModelFields, effortFieldOf } from "../../../web/flow/modelOptions.ts";
+import { createModelFields, createNodeModelField, effortFieldOf } from "../../../web/flow/modelOptions.ts";
+import { Emitter } from "../../../web/lib/emitter.ts";
 import type { CommandContext } from "../../../web/services/commands.ts";
 import type { ContextMenuService, MenuOpenOptions } from "../../../web/services/menus.ts";
 import { createModelLists } from "../../../web/services/modelLists.ts";
@@ -60,12 +63,115 @@ function setup() {
     isOpen: () => false,
   };
   const modelLists = createModelLists({ modelConsole: { logEntry: vi.fn() } });
-  return { fields: createModelFields({ contextMenu, modelLists }), modelLists, opened };
+  const spaceChanges = {
+    claudeFlow: new Emitter(false),
+    agentModels: new Emitter<SpaceChangesResponse["agentModels"]>(undefined),
+  };
+  return { fields: createModelFields({ contextMenu, modelLists, spaceChanges }), modelLists, opened, ...spaceChanges };
 }
 
 const nameOf = (button: HTMLElement) => button.querySelector(".picker-name")?.textContent;
 
 describe("createModelFields", () => {
+  it("offers the connected Claude subscription only for Generate Text and saves its choice and effort in one edit", async () => {
+    const { fields, opened, claudeFlow, agentModels } = setup();
+    const persist = vi.fn();
+    const config = { model: "", effort: "high" };
+    const mount = (type: string) => {
+      const button = createNodeModelField(
+        fields,
+        { id: "gen", type, position: { x: 0, y: 0 }, config },
+        { portId: "model", type: "textModel" },
+        () => config.model,
+        persist,
+      );
+      if (!button) throw new Error("Missing model picker");
+      document.body.append(button);
+      return button;
+    };
+    const button = mount("generateText");
+    const items = () => opened.at(-1)?.items ?? [];
+    const checked = () => items().filter((row) => row.checked?.(context, undefined));
+    const list = {
+      models: [
+        { id: "vendor/opus", name: "Opus 5.6" },
+        { id: "hidden", name: "Sonnet" },
+      ],
+      enabled: ["vendor/opus"],
+      defaultId: "vendor/opus",
+    };
+    agentModels.set({ "claude-subscription": list, codex: list });
+    await vi.waitFor(() => expect(nameOf(button)).toBe("claude-sonnet-5"));
+    button.click();
+    expect(items().map((item) => item.label)).not.toContain("Claude Code");
+    claudeFlow.set(true);
+    for (const type of ["generateOptions", "generateObjects"]) {
+      mount(type).click();
+      expect(items().map((item) => item.label)).not.toContain("Claude Code");
+    }
+    button.click();
+    expect(items().slice(0, 5)).toMatchObject([
+      { label: "Default", detail: "claude-sonnet-5" },
+      { label: "Claude Code", pill: "ACP" },
+      { label: "Default (Opus 5.6)" },
+      { label: "Opus 5.6" },
+      { label: "Anthropic" },
+    ]);
+    items()[3].run?.(context, undefined);
+    expect(config).toEqual({ model: claudeFlowRef("vendor/opus") });
+    expect(persist).toHaveBeenCalledOnce();
+    expect(nameOf(button)).toBe("Opus 5.6");
+    expect(fields.name("text", config.model)).toBe("Opus 5.6");
+    expect(fields.imageReferences("text", config.model)).toBe(0);
+    button.click();
+    expect(opened.at(-1)?.slider).toBeUndefined();
+    expect(checked()).toMatchObject([{ label: "Opus 5.6" }]);
+    expect(items().some((row) => row.group === "unlisted")).toBe(false);
+    agentModels.set({ "claude-subscription": { ...list, enabled: [] } });
+    expect(button.classList.contains("unconfigured")).toBe(true);
+    button.click();
+    expect(checked()).toMatchObject([{ label: "Opus 5.6 (unavailable)" }]);
+    expect(checked()[0].disabled?.(context, undefined)).toBe(true);
+    items()[2].run?.(context, undefined);
+    expect(config.model).toBe(claudeFlowRef());
+    expect(button.dataset.tooltip).toContain("Default (Opus 5.6)");
+    button.click();
+    expect(checked()).toMatchObject([{ label: "Default (Opus 5.6)" }]);
+    claudeFlow.set(false);
+    expect(button.classList.contains("unconfigured")).toBe(true);
+    button.click();
+    expect(checked()).toMatchObject([{ label: "Default (unavailable)" }]);
+    expect(checked()[0].disabled?.(context, undefined)).toBe(true);
+    items()[0].run?.(context, undefined);
+    expect(config.model).toBe("");
+    expect(nameOf(button)).toBe("claude-sonnet-5");
+  });
+
+  it("lets a connection without a catalog follow its own default with no API models", async () => {
+    vi.mocked(fetchModels).mockRejectedValue(new Error("offline"));
+    const { fields, opened, claudeFlow, agentModels } = setup();
+    claudeFlow.set(true);
+    let model = claudeFlowRef();
+    const button = fields.create(
+      "text",
+      () => model,
+      (ref) => {
+        model = ref;
+      },
+      { allowClaude: true },
+    );
+    document.body.append(button);
+    await vi.waitFor(() => expect(fetchModels).toHaveBeenCalled());
+    expect(nameOf(button)).toBe("Claude Code");
+    button.click();
+    expect(opened[0].items?.filter((row) => row.checked?.(context, undefined))).toMatchObject([
+      { label: "Default", detail: "Claude account" },
+    ]);
+    agentModels.set({ "claude-subscription": { defaultName: "Opus 5.6", models: [] } });
+    expect(nameOf(button)).toBe("Opus 5.6");
+    expect(model).toBe(claudeFlowRef());
+  });
+
   it("names the default a text field follows, then the node's own pick, and redraws when the default moves", async () => {
     const { fields, modelLists, opened } = setup();
     const config = { model: "" };

@@ -368,15 +368,17 @@ Has no ports and does nothing at run time.
 - **Inputs:** `prompt: prompt`, `context: text` (optional), `image_1`–`image_30: image` (optional), `model: text` (text-model select widget)
 - **Outputs:** `prompt: prompt`, `text: text`, `details: object` (a record)
 - **Config:** `imageSlots`, `effort`
-- **Capability:** generateText, and sendContext while `context` is wired
+- **Capability:** generateText, useClaudeCode for Claude Code, sendContext while `context` is wired
 
-Sends the prompt and every wired [image slot](#numbered-slots) to the chosen `model` or, if unwired, the host default. Each image follows its pin's mention, such as `@image_2`. A prompt naming an empty pin fails the node. A prompt that brings images sends them first, its first as `@image_1`, and the pins' images after them, counted on from them: with two from the prompt, `image_1`'s is `@image_3`. `prompt` hands the reply on with every image the node was given, the prompt's then its pins', then each picture of its context the reply names, in the order it names them, each `@image_N` the reply writes renumbered to name that image there; `text` is the reply alone. `details` is a record of the call: `model`, the reference of the model that ran, the default an unconnected `model` fell back to included, and `effort`, the level it ran at, null for the model's own.
+The node sends the prompt to the wired or selected `model`, using the host default for a blank choice. Images from the prompt come first, followed by wired [image slots](#numbered-slots). With two prompt images, `image_1` becomes `@image_3`. Naming an empty pin fails the node.
 
-A path wired into `context`, such as a [`button`](#button)'s, sends that path's [context](protocol.md#context-of-a-path) ahead of the prompt and lets the model look further in its scope before it replies, asked for once per scope. What went and what the model searched for are reported to whoever started the run, and while `context` is wired the node never reuses.
+`text` is the reply alone. The output `prompt` carries the reply, all input images in that order and each context picture the reply names, in order of mention. Image labels in the reply follow the new numbering. `details` reports the effective `model` reference and `effort`, null for the model's own level.
 
-`effort` is how hard the model reasons: blank for its default, else `low`, `medium`, `high` or `xhigh`, sent as the nearest level the model takes, or not at all to one taking none; a host may let a look reach further at a higher level. One naming no level fails the node.
+A wired `context` sends a path's [context](protocol.md#context-of-a-path) before the prompt and allows further searches with permission per scope. The host reports files sent and searches made. A higher `effort` may extend searches. Blank uses the model's own effort. The host maps `low`, `medium`, `high` or `xhigh` to the nearest supported level, omits effort if none exist and rejects unknown levels.
 
-In a [Generate](protocol.md#run-result-reuse) of a node it feeds, a host that remembers the node's last reply may hand it back without calling the model while everything the node receives repeats: its inputs, its config, and the default an unconnected `model` falls back to. Every other run calls the model.
+Only Generate Text accepts `/acp/claude-subscription/<id>`, where `<id>` is an enabled model or `default` for the connected account's choice. Each call in the local editor uses a fresh Claude Code session without tools or chat history. Images, context, explicit effort and unavailable connections or models fail the call.
+
+[Result reuse](protocol.md#run-result-reuse) requires unchanged inputs, config and effective defaults. Claude Code and calls with wired `context` always run afresh.
 
 ### `generateOptions`
 

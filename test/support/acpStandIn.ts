@@ -8,6 +8,7 @@ const codex = mode.startsWith("codex");
 const sessionId = "agent-session";
 let promptId: number | undefined;
 let loaded = false;
+let completion = false;
 let accountChecks = 0;
 let server: { url: string; headers: { name: string; value: string }[] };
 
@@ -100,7 +101,7 @@ for await (const line of createInterface({ input: process.stdin })) {
           mcpCapabilities: { http: mode !== "noHttp" },
           auth: mode === "noStatus" || mode === "codexNoStatus" ? undefined : { status: {} },
           sessionCapabilities: {
-            ...(codex && mode !== "codexNoTitle" && { title: {} }),
+            ...(!["codexNoTitle", "noTitle"].includes(mode) && { title: {} }),
             ...(mode !== "noOptions" && { options: {} }),
           },
         },
@@ -131,6 +132,28 @@ for await (const line of createInterface({ input: process.stdin })) {
     send({ id, result: sessionOptions(defaultId, mode === "codexUnsafe" ? "workspace-write" : "read-only") });
   } else if (method === "session/new" || method === "session/load") {
     assert.equal(params.cwd, process.argv[3]);
+    completion = params._meta?.claudeCode?.options?.persistSession === false;
+    if (completion) {
+      assert(!codex && method === "session/new");
+      assert.deepEqual(params.mcpServers, []);
+      assert.deepEqual(params._meta.claudeCode.options, {
+        tools: [],
+        allowedTools: [],
+        settingSources: [],
+        strictMcpConfig: true,
+        promptSuggestions: false,
+        verbatimPrompts: true,
+        settings: { disableAllHooks: true, autoMemoryEnabled: false },
+        settingsDelivery: "initialize",
+        allowDangerouslySkipPermissions: false,
+        persistSession: false,
+        maxTurns: 1,
+      });
+      update("early");
+      if (mode === "startupFailed") send({ id, error: { code: -32603, message: "private startup details" } });
+      else send({ id, result: { sessionId, ...sessionOptions() } });
+      continue;
+    }
     assert.equal(params.mcpServers.length, 1);
     server = params.mcpServers[0];
     if (codex) {
@@ -181,7 +204,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       send({ id, result: { configOptions } });
     }
   } else if (method === "session/set_title") {
-    assert(codex && (!loaded || accountChecks === 2));
+    assert(completion || (codex && (!loaded || accountChecks === 2)));
     assert.deepEqual(params, { sessionId, title: "Pragma" });
     send({ id, result: { title: params.title } });
   } else if (method === "authentication/status") {
@@ -227,6 +250,23 @@ for await (const line of createInterface({ input: process.stdin })) {
     const [{ text }] = params.prompt;
     promptId = id;
     update("other", "different-session");
+    if (completion) {
+      assert.deepEqual(params.prompt, [{ type: "text", text }]);
+      assert(!/^\s*\//.test(text));
+      const thought = { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "private thought" } };
+      send({ method: "session/update", params: { sessionId, update: thought } });
+      if (mode === "empty") update("  ");
+      else {
+        update(text.slice(0, 2));
+        update(text.slice(2));
+      }
+      if (mode === "permission") permission("permission", "attempt");
+      else if (mode === "tool") announce("attempt");
+      else if (mode === "failure") send({ id, error: { code: -32603, message: "private error" } });
+      else if (mode !== "cancel" && mode !== "stall")
+        send({ id, result: { stopReason: mode === "partial" ? "max_tokens" : "end_turn" } });
+      continue;
+    }
     if (mode === "progress") {
       const thought = { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "private thought" } };
       send({ method: "session/update", params: { sessionId, update: thought } });

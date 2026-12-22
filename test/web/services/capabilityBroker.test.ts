@@ -4,6 +4,7 @@ import { localDayAfter, parseLocalDay } from "../../../src/protocol/localDay.ts"
 import { setLibraryPermissions } from "../../../web/core/libraries.ts";
 import {
   type BrokerSubject,
+  capabilityListPrompt,
   capabilityPrompt,
   createCapabilityBroker,
   dispatchFrameRequests,
@@ -120,6 +121,19 @@ describe("capabilityPrompt", () => {
   });
 
   // Which provider gets the images isn't known when the grant is asked.
+  it("explains Claude Code's access and subscription usage for individual and grouped grants", () => {
+    const claude = { key: "useClaudeCode", type: "useClaudeCode" };
+    const single = capabilityPrompt(flow("Shots"), claude);
+    const grouped = capabilityListPrompt(flow("Shots"), [{ key: "generateText", type: "generateText" }, claude]);
+    expect(lines(single.message[0])).toContain("run Claude Code on this computer");
+    expect(lines(grouped.message[1])).toContain("Run Claude Code on this computer");
+    expect(single.message[1]).toContain("permissions");
+    expect(single.message[1]).toContain("no editor tools");
+    expect(single.message[1]).toContain("Claude subscription");
+    expect(single.message[1]).toContain("extra charges");
+    expect(grouped.message[2]).toBe(single.message[1]);
+  });
+
   it("says in a paragraph after an image or video generation's sentence that it spends credits and images leave for the provider", () => {
     const note =
       "Each generation consumes AI credits. Images are sent to the model provider for processing. Each provider handles them according to its own data retention and privacy policies.";

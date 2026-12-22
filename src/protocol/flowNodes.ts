@@ -1,4 +1,5 @@
 import { ADD_ROW_NODE_TYPE, ADD_ROW_PATH_INPUT, addRowPorts } from "./addRowNode.ts";
+import { claudeFlowModel } from "./agentSetup.ts";
 import type { ModelSettingValue } from "./api.ts";
 import { APPLET_NODE_TYPE, appletNodeConfig } from "./appletNode.ts";
 import { IMAGE_ASPECT_RATIOS } from "./aspectRatio.ts";
@@ -38,6 +39,7 @@ import type {
   FlowReadDocumentsCapability,
   FlowReadFileCapability,
   FlowSendContextCapability,
+  FlowUseClaudeCodeCapability,
   FlowWriteColumnCapability,
   FlowWriteDocumentCapability,
 } from "./types.ts";
@@ -52,9 +54,11 @@ export type WiredAccess = "read" | "write";
  * medium: it spends credits, so a write never covers it. */
 export type GenerationUse = "generateImage" | "generateVideo";
 
+type WiredPath = WiredAccess | GenerationUse | "class" | "documents" | "context";
+
 /** A reference source can ask for individual media files even when the
  * Flow has no wired path pins. */
-export type WiredPin = WiredAccess | GenerationUse | "class" | "documents" | "context" | "referenceMedia";
+export type WiredPin = WiredPath | "referenceMedia" | "textModel";
 
 /** What a node does with the file its path names: reads or writes it,
  * generates into it, reads the rows of the Class it is or the documents
@@ -1167,7 +1171,7 @@ const generateText = withSlots({
   description: "A model's reply to a prompt.",
   category: "AI",
   keywords: ["ai", "llm", "model", "claude"],
-  version: "1.0",
+  version: "1.1",
   reuse: "remembered",
   inputs: generationInputs,
   outputs: [
@@ -1178,7 +1182,10 @@ const generateText = withSlots({
   configFields: [],
   configKeys: [EFFORT_KEY],
   inputWidgets: [{ portId: "model", type: "textModel" }],
-  capabilityFor: () => ({ type: "generateText" }),
+  capabilityFor: (config) =>
+    claudeFlowModel(configString(config, "model")) === undefined
+      ? { type: "generateText" }
+      : [{ type: "generateText" }, { type: "useClaudeCode" }],
   contextPort: CONTEXT_PORT,
 });
 
@@ -2240,7 +2247,7 @@ export function runRequirements(
   for (const node of graph.nodes) {
     if (leftOut.has(node.id) || skip?.has(node.id)) continue;
     const asks = nodeCapabilities(
-      withoutReplacedPath(graph, node, definitions),
+      withoutReplacedInput(graph, node, definitions),
       wired.get(node.id) ?? new Set(),
       definitions,
     );
@@ -2283,15 +2290,15 @@ export function runUserNeeds(
   return needs;
 }
 
-// A wire into a node's path pin wins over the path its config stores, so the
-// stored one asks for nothing while the wire is there: a Table dragged onto
-// an Update Row only for its columns isn't asked to be written on every run.
-function withoutReplacedPath(
+// A wire overrides the stored path or model. Asking for the stored value
+// here would grant access the run may never need.
+function withoutReplacedInput(
   graph: FlowGraph,
   node: FlowNodeInstance,
   definitions: FlowNodeDefinitions,
 ): FlowNodeInstance {
-  const spec = definitionOf(node.type, definitions)?.pathInput;
+  const definition = definitionOf(node.type, definitions);
+  const spec = definition?.type === "generateText" ? { portId: "model", configKey: "model" } : definition?.pathInput;
   if (!spec || !graph.edges.some((edge) => edge.target === node.id && edge.targetPort === spec.portId)) return node;
   const { [spec.configKey]: _replaced, ...config } = node.config;
   return { ...node, config };
@@ -2449,6 +2456,7 @@ export function wiredPathAccess(
     const spec = definition?.pathInput;
     if (spec && spec.access !== "show" && wiredInto(node.id, spec.portId)) access.add(spec.access);
     if (definition?.contextPort && wiredInto(node.id, definition.contextPort)) access.add("context");
+    if (definition?.type === "generateText" && wiredInto(node.id, "model")) access.add("textModel");
     if (definition?.type === RESOLVE_REFERENCES_NODE_TYPE && referenceSource(node.config)) access.add("referenceMedia");
   }
   return access;
@@ -2474,7 +2482,7 @@ type WiredCapability =
   | FlowReadDocumentsCapability
   | FlowSendContextCapability;
 
-const WIRED_KEY_TYPES: Record<string, Exclude<WiredPin, "referenceMedia">> = {
+const WIRED_KEY_TYPES: Record<string, WiredPath> = {
   readFile: "read",
   writeDocument: "write",
   generateImage: "generateImage",
@@ -2499,7 +2507,7 @@ function isWiredAccess(use: PathUse): use is WiredAccess {
  * A context's path is a scope's folder, the space's or a library's. */
 export function wiredCapability(
   access: ReadonlySet<WiredPin>,
-  kind: Exclude<WiredPin, "referenceMedia">,
+  kind: WiredPath,
   path: string,
 ): WiredCapability | undefined {
   if (!isDeclaredAddress(path)) return undefined;
@@ -2515,11 +2523,12 @@ export function wiredCapability(
   return { type: kind, path };
 }
 
-/** `wiredCapability` for a key as it is granted: `readFile:<address>`,
- * `writeDocument:<address>`, `generateImage:<address>`,
- * `generateVideo:<address>`, `readClass:<address>`,
- * `readDocuments:<address>` or `sendContext:<address>`. */
-export function wiredCapabilityOfKey(access: ReadonlySet<WiredPin>, key: string): WiredCapability | undefined {
+/** Only Generate Text can request a local agent through a wired model. */
+export function wiredCapabilityOfKey(
+  access: ReadonlySet<WiredPin>,
+  key: string,
+): WiredCapability | FlowUseClaudeCodeCapability | undefined {
+  if (key === "useClaudeCode" && access.has("textModel")) return { type: key };
   const colon = key.indexOf(":");
   if (colon === -1) return undefined;
   const type = key.slice(0, colon);
@@ -2528,10 +2537,8 @@ export function wiredCapabilityOfKey(access: ReadonlySet<WiredPin>, key: string)
   return capability && flowCapabilityKey(capability) === key ? capability : undefined;
 }
 
-/** What a Flow's Permissions lists: the capabilities its config derives,
- * then the wired paths a user has allowed that its wires could use now, and
- * the scopes its canvases may draw layers from. Neither is a declaration, so
- * without these rows it could be neither seen nor revoked. */
+/** Keep dynamic grants in Permissions while the graph can use them.
+ * Otherwise the user could neither see nor revoke them. */
 export function flowPermissionRows(
   graph: FlowGraph,
   granted: Iterable<string>,
@@ -2544,9 +2551,13 @@ export function flowPermissionRows(
   for (const key of granted) {
     if (listed.has(key)) continue;
     const capability = wiredCapabilityOfKey(access, key);
-    if (capability?.type === "readFile" && !access.has("read")) rows.push(capability);
-    else if (capability) rows.push(capability.type === "sendContext" ? capability : { ...capability, wired: true });
-    else if (key.startsWith(LAYERS_KEY)) rows.push({ type: "readLayers", path: key.slice(LAYERS_KEY.length) });
+    if (capability) {
+      const fromWire =
+        "path" in capability &&
+        capability.type !== "sendContext" &&
+        (capability.type !== "readFile" || access.has("read"));
+      rows.push(fromWire ? { ...capability, wired: true } : capability);
+    } else if (key.startsWith(LAYERS_KEY)) rows.push({ type: "readLayers", path: key.slice(LAYERS_KEY.length) });
   }
   return rows;
 }

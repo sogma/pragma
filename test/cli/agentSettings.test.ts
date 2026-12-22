@@ -1,16 +1,25 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync, symlinkSync } from "node:fs";
+import { existsSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, assert, describe, expect, it, onTestFinished, vi } from "vitest";
 import * as login from "../../src/cli/agentLogin.ts";
 import * as sdk from "../../src/cli/agentSdk.ts";
 import { localAgents } from "../../src/cli/agentSettings.ts";
 import * as native from "../../src/cli/nativeAgent.ts";
+import * as locks from "../../src/config/fileLock.ts";
 import { findSpaceId, loadGlobalConfig, rememberSpace, saveGlobalConfig } from "../../src/config/loadConfig.ts";
-import type { AgentSettings, AgentSetupResult, SetupAgent } from "../../src/protocol/agentSetup.ts";
+import {
+  type AgentSettings,
+  type AgentSetupResult,
+  claudeFlowRef,
+  type SetupAgent,
+} from "../../src/protocol/agentSetup.ts";
 import type { ChatReviewResponse, SpaceChangesResponse } from "../../src/protocol/api.ts";
+import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
 import { chatStore } from "../../src/server/chatStore.ts";
+import { generationStore } from "../../src/server/generationStore.ts";
 import { spaceRoutes } from "../../src/server/routes.ts";
+import { performSandboxGenerate, readSandboxDocument } from "../../src/server/sandbox.ts";
 import { createServedSpace } from "../../src/server/servedSpace.ts";
 import { forgetSpaceStorage } from "../../src/server/spaceStorage.ts";
 import { agentFiles } from "../../src/server/workArea/sandboxStore.ts";
@@ -122,6 +131,145 @@ function fixture() {
 }
 
 afterEach(() => vi.restoreAllMocks());
+
+async function flowFixture(model = claudeFlowRef(), wired = false) {
+  const f = fixture();
+  const path = "test.flow.html";
+  const position = { x: 0, y: 0 };
+  const graph = {
+    nodes: [
+      { id: "prompt", type: "text", position, config: { text: "Test" } },
+      { id: "gen", type: "generateText", position, config: { model } },
+    ],
+    edges: wired ? [{ id: "choice", source: "prompt", sourcePort: "text", target: "gen", targetPort: "model" }] : [],
+  };
+  writeFileSync(join(f.root, path), serializeFlowFile({ version: "1.0", graph }));
+  await (await f.connect()).finish();
+  const post = async (route: string, body: object, signal?: AbortSignal, origin = headers.origin) =>
+    f.routes().request(`/api/sandbox/${route}`, {
+      method: "POST",
+      headers: { ...headers, origin },
+      body: JSON.stringify({ kind: "flow", path, ...body }),
+      signal,
+    });
+  const grant = (key: string, revoke = false) => post(revoke ? "revoke" : "grant", { capabilityKey: key });
+  const generate = (fields = {}, signal?: AbortSignal) =>
+    post(
+      "generate",
+      { node: "gen", model, instruction: "Describe {{shot}}", values: { shot: "a cloud" }, ...fields },
+      signal,
+    );
+  return { ...f, path, post, grant, generate };
+}
+
+describe("Claude Code in Generate Text", () => {
+  it("uses separate tool-free sessions for the selected model and provider default and records only Flow calls", async () => {
+    const model = claudeFlowRef("opus");
+    const f = await flowFixture(model);
+    expect((await f.changes()).claudeFlow).toBe(true);
+    await f.run({ action: "discover-models", agent: "claude" });
+    expect((await f.grant("generateText")).status).toBe(204);
+    const denied = await f.generate();
+    expect(denied.status).toBe(403);
+    expect(await denied.text()).toContain("useClaudeCode");
+    expect((await f.grant("useClaudeCode")).status).toBe(204);
+    const [first, second] = await Promise.all([
+      f.generate(),
+      f.generate({ instruction: "/help", model: claudeFlowRef() }),
+    ]);
+    expect(await first.json()).toEqual({ model, reply: expect.stringContaining("Describe a cloud") });
+    expect(await second.json()).toEqual({ model: claudeFlowRef(), reply: expect.stringContaining("/help") });
+    const { cwd } = agentFiles(f.space, "claude", [f.root]);
+    const events = readFileSync(join(cwd, "events"), "utf8");
+    expect(events.match(/session\/new/g)).toHaveLength(2);
+    expect(events.match(/session\/prompt/g)).toHaveLength(2);
+    expect(events).not.toContain("session/load");
+    expect(readFileSync(join(cwd, "models"), "utf8")).toBe("opus\n");
+    expect(await (await f.routes().request("/api/chats")).json()).toEqual({ chats: [] });
+    expect(await generationStore().read(f.space, 0)).toEqual(
+      expect.arrayContaining([expect.objectContaining({ flow: f.path, node: "gen", outcome: "answered", model })]),
+    );
+    expect(f.sign).not.toHaveBeenCalled();
+  });
+
+  it("refuses an undeclared Claude choice even with a generation grant", async () => {
+    const f = await flowFixture("test/plain");
+    expect((await f.grant("generateText")).status).toBe(204);
+    expect((await f.grant("useClaudeCode")).status).toBe(400);
+    expect((await f.generate({ model: claudeFlowRef() })).status).toBe(400);
+    expect(f.launch).not.toHaveBeenCalled();
+  });
+
+  it("enforces the grant on a wired model and rejects untrusted origins and unattended calls", async () => {
+    const f = await flowFixture("test/plain", true);
+    const body = { model: claudeFlowRef(), instruction: "Example" };
+    expect((await f.grant("generateText")).status).toBe(204);
+    expect((await f.generate(body)).status).toBe(403);
+    expect((await f.grant("useClaudeCode")).status).toBe(204);
+    expect((await f.post("generate", body, undefined, "https://example.invalid")).status).toBe(403);
+    const doc = await readSandboxDocument(f.root, "flow", f.path);
+    await expect(performSandboxGenerate(f.root, doc, body, new AbortController().signal)).rejects.toThrow(
+      "local editor",
+    );
+    expect(f.launch).not.toHaveBeenCalled();
+    expect((await f.generate(body)).status).toBe(200);
+    expect((await f.grant("generateText", true)).status).toBe(204);
+    expect((await f.generate(body)).status).toBe(403);
+    expect(f.launch).toHaveBeenCalledOnce();
+  });
+
+  it("never launches on incompatible input, disabled models, or a disconnected subscription", async () => {
+    const f = await flowFixture();
+    await f.grant("generateText");
+    await f.grant("useClaudeCode");
+    for (const fields of [
+      { effort: "high" },
+      { context: "Note.md" },
+      { model: claudeFlowRef("") },
+      { instruction: "" },
+      { images: { image_1: { mediaType: "image/png", data: "AA==" } } },
+    ]) {
+      expect((await f.generate(fields)).status).toBe(400);
+    }
+    for (const route of ["generate-objects", "generate-options"]) {
+      const res = await f.post(route, { model: claudeFlowRef(), instruction: "Example", numOptions: 2 });
+      expect(res.status).toBe(400);
+      expect(await res.text()).toContain("only in Generate Text");
+    }
+    expect(f.launch).not.toHaveBeenCalled();
+    await f.run({ action: "discover-models", agent: "claude" });
+    await f.run({ action: "select-models", agent: "claude", enabled: [] });
+    const unavailable = await f.generate({ model: claudeFlowRef("opus") });
+    expect(unavailable.ok).toBe(false);
+    expect(await unavailable.text()).toContain("unavailable");
+    await f.run({ action: "disconnect", agent: "claude" });
+    expect((await f.changes()).claudeFlow).toBeUndefined();
+    expect((await f.generate()).status).toBe(400);
+    expect(f.launch).toHaveBeenCalledOnce();
+  });
+
+  it("checks grants again after queuing and honors cancellation before launch", async () => {
+    const f = await flowFixture();
+    await f.grant("generateText");
+    await f.grant("useClaudeCode");
+    const { lock } = agentFiles(f.space, "claude", [f.root]);
+    const controller = new AbortController();
+    let pending: Promise<Response> | undefined;
+    await locks.withFileLock(lock, async () => {
+      const waiting = vi.spyOn(locks, "withFileLock");
+      const queued = () => waiting.mock.calls.filter(([path]) => path === lock).length;
+      const stopped = f.generate({}, controller.signal);
+      await vi.waitFor(() => expect(queued()).toBe(1));
+      controller.abort();
+      expect((await stopped).ok).toBe(false);
+      pending = f.generate();
+      await vi.waitFor(() => expect(queued()).toBe(2));
+      await f.grant("useClaudeCode", true);
+    });
+    expect((await pending)?.status).toBe(403);
+    expect(f.launch).not.toHaveBeenCalled();
+  });
+});
 
 describe("local agent setup", () => {
   it.each([

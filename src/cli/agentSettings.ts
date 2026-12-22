@@ -38,8 +38,8 @@ export function localAgents(flags?: { claudeCode?: ClaudeCodeHost; codex?: AcpHo
     const lifetime = new AbortController();
     const current = () => !closed && findSpaceId(loadGlobalConfig(), root) === space && rootIdentity(root) === original;
     const agents = {
-      claude: managedAgent("claude", root, space, current),
-      codex: managedAgent("codex", root, space, current),
+      claude: managedAgent("claude", root, space, current, lifetime.signal),
+      codex: managedAgent("codex", root, space, current, lifetime.signal),
     };
     let attempt: Attempt | undefined;
 

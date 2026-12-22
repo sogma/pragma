@@ -54,7 +54,7 @@ import {
 } from "./controls.ts";
 import type { FlowElements } from "./flowElements.ts";
 import { flowTreePath } from "./flowPaths.ts";
-import { effortFieldOf, type ModelFields, modelKindOf } from "./modelOptions.ts";
+import { createNodeModelField, type ModelFields } from "./modelOptions.ts";
 import {
   canvasResult,
   createCanvasPreview,
@@ -494,18 +494,10 @@ export function createAppMode(deps: AppModeDeps): AppMode {
       return wrap;
     }
 
-    const kind = modelKindOf(widget.type);
-    if (kind) {
-      const persist = () => persistAppModeEdit(node.id);
-      const picker = deps.modelFields.create(
-        kind,
-        currentValue,
-        (ref) => {
-          node.config[port.id] = ref;
-          persist();
-        },
-        { effort: effortFieldOf(node, persist) },
-      );
+    const picker = createNodeModelField(deps.modelFields, node, widget, currentValue, () =>
+      persistAppModeEdit(node.id),
+    );
+    if (picker) {
       wrap.appendChild(picker);
       return wrap;
     }

@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   type AcpAgent,
   type AcpLaunch,
+  completeClaudeText,
   createAcpAdapter,
   discoverAcpModels,
 } from "../../src/server/workArea/acpAdapter.ts";
@@ -76,6 +77,83 @@ function accountFixture(mode: string, agent: "claude-subscription" | "codex", ma
 
 const first = ["initialize", "session/new", "session/prompt"];
 const completed = { status: "completed", sessionId: "agent-session" };
+
+describe("Claude Code text generation", () => {
+  function completion(mode: string, matches = async () => true) {
+    const { launch, controller, events } = accountFixture(mode, "claude-subscription", matches);
+    const generate = (prompt = "First") => completeClaudeText(launch, prompt, controller.signal);
+    return { launch, controller, events, generate };
+  }
+
+  it("uses a fresh tool-free session for each prompt and returns only that prompt's answer", async () => {
+    const { launch, events, generate } = completion("noHttp");
+    launch.editorContext = vi.fn();
+    launch.model = "opus";
+    expect(await generate()).toBe("First");
+    launch.model = "default";
+    expect(await generate("Second")).toBe("Second");
+    expect(launch.editorContext).not.toHaveBeenCalled();
+    const setup = ["initialize", "session/new", "auth/status"];
+    const request = ["session/set_title", "session/prompt"];
+    expect(events()).toEqual([...setup, "session/set_config_option", ...request, ...setup, ...request]);
+    expect(readFileSync(join(launch.cwd, "models"), "utf8")).toBe("opus\n");
+  });
+
+  it("treats leading slash commands as data", async () => {
+    const { generate } = completion("normal");
+    expect(await generate("  /login")).toMatch(/^\w.+\s+\/login$/);
+  });
+
+  it("requires a connected subscription before launch", async () => {
+    const { launch, generate } = completion("normal");
+    delete launch.account;
+    await expect(generate()).rejects.toThrow("subscription");
+    expect(existsSync(join(launch.cwd, "events"))).toBe(false);
+  });
+
+  it("suggests updating Claude Code when the CLI rejects the required session options", async () => {
+    const { generate, events } = completion("startupFailed");
+    await expect(generate()).rejects.toThrow("Update Claude Code");
+    expect(events()).toEqual(["initialize", "session/new"]);
+  });
+
+  it.each(["api", "changedAccount", "mismatch", "noTitle"])("withholds the prompt for %s", async (mode) => {
+    const { launch, generate, events } = completion(mode, async () => mode !== "changedAccount");
+    launch.model = "opus";
+    await expect(generate()).rejects.toThrow(/subscription|account changed|selected model|automatic titles/);
+    expect(events()).not.toContain("session/prompt");
+  });
+
+  it.each([
+    ["tool", "tried to use a tool"],
+    ["permission", "tried to use a tool"],
+    ["partial", "stopped before completing"],
+    ["empty", "returned no text"],
+    ["failure", "connection failed"],
+    ["stall", "timed out"],
+  ])("discards the reply for %s without retrying", async (mode, message) => {
+    const { generate, events } = completion(mode);
+    await expect(generate()).rejects.toThrow(message);
+    expect(events().filter((event) => event === "session/prompt")).toHaveLength(1);
+  });
+
+  it("cancels an active prompt and never starts an aborted one", async () => {
+    const { controller, events, generate } = completion("cancel");
+    const pending = generate();
+    await vi.waitFor(() => expect(events()).toContain("session/prompt"), { timeout: 2500 });
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    await expect(generate()).rejects.toMatchObject({ name: "AbortError" });
+    expect(events()).toEqual([
+      "initialize",
+      "session/new",
+      "auth/status",
+      "session/set_title",
+      "session/prompt",
+      "session/cancel",
+    ]);
+  });
+});
 
 describe("ACP model discovery", () => {
   it("resolves Claude's Default alias to the listed version without a session, MCP, editor context or a prompt", async () => {

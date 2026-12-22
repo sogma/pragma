@@ -128,7 +128,7 @@ import type { FlowMenus, PinMenu } from "./flowMenus.ts";
 import { describeSettings } from "./jobRows.ts";
 import { type JoinedPin, joinedPins } from "./joinedPins.ts";
 import { createLoadClassCard, type LoadClassCard, type QueryControlDeps } from "./loadClassCard.ts";
-import { effortFieldOf, type ModelFields, modelKindOf } from "./modelOptions.ts";
+import { createNodeModelField, type ModelFields, modelKindOf } from "./modelOptions.ts";
 import { createModelSettings, type ModelSettingsView } from "./modelSettings.ts";
 import { NODE_WIDTH } from "./newNodes.ts";
 import {
@@ -1223,17 +1223,11 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       );
 
     let control: HTMLElement;
-    const modelKind = modelKindOf(widget.type);
-    if (modelKind) {
-      control = deps.modelFields.create(
-        modelKind,
-        currentValue,
-        (ref) => {
-          node.config[port.id] = ref;
-          persistGraph();
-        },
-        { onRedraw: () => followModel(node.id), effort: effortFieldOf(node, persistGraph) },
-      );
+    const modelField = createNodeModelField(deps.modelFields, node, widget, currentValue, persistGraph, () =>
+      followModel(node.id),
+    );
+    if (modelField) {
+      control = modelField;
     } else if (
       widget.type === "select" &&
       port.id === "resolution" &&
@@ -1270,7 +1264,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
       control = input;
     }
     control.classList.add("nodrag");
-    describePin(port, ...(unlabeled ? [] : [label]), ...(modelKind ? [] : [control]));
+    describePin(port, ...(unlabeled ? [] : [label]), ...(modelField ? [] : [control]));
     const key = `${node.id}:${port.id}`;
     inputWidgetEls.set(key, control);
     optionalHandleEls.set(key, handle);
@@ -1284,7 +1278,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     // A model's effort is picked in its row, so it counts with the model.
     fieldDefaults.set(
       row,
-      () => holdsNewNodeValue(node.type, port.id, node.config) && !(modelKind && node.config[EFFORT_KEY]),
+      () => holdsNewNodeValue(node.type, port.id, node.config) && !(modelField && node.config[EFFORT_KEY]),
     );
 
     row.append(handle, ...(unlabeled ? [] : [label]), control);

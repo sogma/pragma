@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { claudeFlowRef } from "../../src/protocol/agentSetup.ts";
 import type { GenerateOptionsRequestBody, GenerateRequestBody } from "../../src/protocol/api.ts";
 import { NODE_EXECUTORS, type NodeExecutionContext, type PortValue } from "../../src/protocol/flowExecutors.ts";
 import {
@@ -737,6 +738,69 @@ describe("wired path access", () => {
     expect(flowPermissionRows(g, ["readFile:space:a/x.md"], "flows/f.flow.html")).toEqual([
       { type: "readFile", path: "space:a/x.md" },
     ]);
+  });
+});
+
+describe("Claude Code in Generate Text", () => {
+  const model = claudeFlowRef("opus");
+  const prompt: PortValue = { type: "prompt", text: "One line", images: [] };
+  const path = "tools/claude.flow.html";
+  const both = [{ type: "generateText" }, { type: "useClaudeCode" }];
+
+  it("asks for the stored choice upfront and a wired choice only at runtime, keeping granted rows revocable", () => {
+    const gen = node("generateText", { model });
+    const graph: FlowGraph = { nodes: [node("text"), gen], edges: [] };
+    expect(flowPermissionRows(graph, [], path)).toEqual(both);
+    graph.edges.push({ id: "m", source: "text-1", sourcePort: "text", target: gen.id, targetPort: "model" });
+    expect(flowPermissionRows(graph, [], path)).toEqual([{ type: "generateText" }]);
+    expect(flowPermissionRows(graph, ["useClaudeCode"], path)).toEqual(both);
+    gen.mode = "disabled";
+    expect(flowPermissionRows(graph, ["useClaudeCode"], path)).toEqual([]);
+  });
+
+  it("requires both grants for a wired agent and stops before generation on denial", async () => {
+    const ensureCapability = vi.fn(async (cap: FlowCapabilityDeclaration) => cap.type === "generateText");
+    const ctx = context({ ensureCapability });
+    const inputs = { prompt, model: text(claudeFlowRef()) };
+    await expect(NODE_EXECUTORS.generateText(node("generateText"), inputs, ctx)).rejects.toThrow(
+      "Permission denied to use Claude Code",
+    );
+    expect(asked(ensureCapability)).toEqual(both);
+    expect(ctx.sandbox.generate).not.toHaveBeenCalled();
+  });
+
+  it("does not request the agent grant for a wire that overrides the stored choice with a blank", async () => {
+    const ensureCapability = vi.fn(async () => true);
+    const ctx = context({ ensureCapability });
+    ctx.sandbox.generate = vi.fn(async () => ({ reply: "ok", model: "m" }));
+    await NODE_EXECUTORS.generateText(node("generateText", { model }), { prompt, model: text("") }, ctx);
+    expect(asked(ensureCapability)).toEqual([{ type: "generateText" }]);
+  });
+
+  it("rejects images, context and effort before requesting any file access", async () => {
+    const ctx = context({ ensureContext: vi.fn() });
+    const run = (extra: Record<string, PortValue>, effort?: string) =>
+      NODE_EXECUTORS.generateText(node("generateText", { model, effort }), { prompt, ...extra }, ctx);
+    await expect(run({ context: text("secret.md") })).rejects.toThrow("plain text only");
+    await expect(run({ image_1: { type: "image", mediaType: "image/png", data: "AA==" } })).rejects.toThrow(
+      "plain text only",
+    );
+    await expect(run({}, "high")).rejects.toThrow("plain text only");
+    expect(ctx.ensureContext).not.toHaveBeenCalled();
+    expect(ctx.sandbox.generate).not.toHaveBeenCalled();
+  });
+
+  it.each(["generateOptions", "generateObjects"] as const)("cannot launch an agent from %s", async (type) => {
+    const gen = node(type, { model });
+    const edge = { id: "m", source: "text-1", sourcePort: "text", target: gen.id, targetPort: "model" };
+    expect(flowPermissionRows({ nodes: [node("text"), gen], edges: [edge] }, ["useClaudeCode"], path)).toEqual([
+      { type: "generateText" },
+    ]);
+    const ctx = context();
+    await expect(NODE_EXECUTORS[type](gen, { prompt, model: text(model) }, ctx)).rejects.toThrow(
+      "only in Generate Text",
+    );
+    expect(ctx.sandbox[type]).not.toHaveBeenCalled();
   });
 });
 

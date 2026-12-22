@@ -18,6 +18,7 @@ export interface SpaceChanges {
   readonly sandbox: Pick<Emitter<string | undefined>, "subscribe">;
   onViewChange(listener: () => void): () => void;
   readonly chatAgents: Pick<Emitter<readonly ChatAgent[]>, "get" | "subscribe">;
+  readonly claudeFlow: Pick<Emitter<boolean>, "get" | "subscribe">;
   readonly agentModels: Pick<Emitter<SpaceChangesResponse["agentModels"]>, "get" | "subscribe">;
   /** Undefined until the first poll, null outside a registered space. */
   readonly chatDefault: {
@@ -78,6 +79,7 @@ export function createSpaceChanges(deps: SpaceChangesDeps): SpaceChanges {
   const viewChanges = new Set<() => void>();
   let receivedView = false;
   const chatAgents = new Emitter<readonly ChatAgent[]>([]);
+  const claudeFlow = new Emitter(false);
   const agentModels = new Emitter<SpaceChangesResponse["agentModels"]>(undefined);
   const chatDefault = new Emitter<ChatDefault | null | undefined>(undefined);
   let savedDefault = 0;
@@ -141,6 +143,7 @@ export function createSpaceChanges(deps: SpaceChangesDeps): SpaceChanges {
       if (agents.length !== previous.length || agents.some((agent, i) => agent !== previous[i])) chatAgents.set(agents);
       if (JSON.stringify(versions.agentModels) !== JSON.stringify(agentModels.get()))
         agentModels.set(versions.agentModels);
+      if (!!versions.claudeFlow !== claudeFlow.get()) claudeFlow.set(!!versions.claudeFlow);
       // A poll already in flight when Settings saved can still carry the previous choice.
       const next = versions.chatDefault ?? null;
       if (beforeSave === savedDefault && JSON.stringify(next) !== JSON.stringify(chatDefault.get()))
@@ -213,6 +216,7 @@ export function createSpaceChanges(deps: SpaceChangesDeps): SpaceChanges {
       return () => viewChanges.delete(listener);
     },
     chatAgents,
+    claudeFlow,
     agentModels,
     chatDefault: {
       get: () => chatDefault.get(),

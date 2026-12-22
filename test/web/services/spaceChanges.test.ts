@@ -102,6 +102,23 @@ describe("following the space", () => {
     stop();
   });
 
+  it("follows Flow availability independently of Claude chat and the space tree", async () => {
+    const { claudeFlow, followSpace } = changes();
+    const update = vi.fn();
+    claudeFlow.subscribe(update);
+    answer.claudeSubscription = true;
+    const stop = followSpace(vi.fn());
+    await tick(0);
+    expect(claudeFlow.get()).toBe(false);
+    answer.claudeFlow = true;
+    await tick();
+    await tick();
+    delete answer.claudeFlow;
+    await tick();
+    expect(update.mock.calls).toEqual([[false], [true], [false]]);
+    stop();
+  });
+
   it("updates unchanged connections when a model choice changes and clears the list on disconnect", async () => {
     const { agentModels, followSpace } = changes();
     const update = vi.fn();

@@ -10,6 +10,7 @@ import type { ChangeFeeds } from "../changeFeeds.ts";
 import type { ContextSourceRegistry } from "../copilotContext.ts";
 import { EntryListFileError } from "../entryListFile.ts";
 import { PathAccessError } from "../rootedFiles.ts";
+import type { ClaudeFlowCompletion } from "../sandbox.ts";
 import { SkillRequestError } from "../skills.ts";
 import type { ThumbnailStore } from "../thumbnailStore.ts";
 import type { WaveformStore } from "../waveformStore.ts";
@@ -35,6 +36,7 @@ export interface AcpHost {
 
 export interface ClaudeCodeHost extends AcpHost {
   subscription?: true;
+  completeText?: ClaudeFlowCompletion;
 }
 
 export interface RouteContext {

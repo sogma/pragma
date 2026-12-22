@@ -1409,6 +1409,12 @@ export interface FlowGenerateTextCapability {
   type: "generateText";
 }
 
+/** Starting a local program with a subscription requires a separate grant
+ * even when the Flow already has permission to generate text. */
+export interface FlowUseClaudeCodeCapability {
+  type: "useClaudeCode";
+}
+
 /** Declares intent to write one specific space-relative document — derived
  * the same way FlowReadFileCapability is, from a Write Note or Add Row node's
  * configured path. */
@@ -1514,6 +1520,7 @@ export interface ColumnShown {
 export type FlowCapabilityDeclaration =
   | FlowReadFileCapability
   | FlowGenerateTextCapability
+  | FlowUseClaudeCodeCapability
   | FlowWriteDocumentCapability
   | FlowReadCurrentDocumentCapability
   | FlowSendContextCapability
@@ -1557,7 +1564,7 @@ export interface FlowFile {
 // A column's key ends `#<column id>` after the Table's address. An id never
 // holds `#`, so a key splits at its last one even when a file name has one.
 export function flowCapabilityKey(capability: FlowCapabilityDeclaration): string {
-  if (capability.type === "readCurrentDocument" || capability.type === "generateText") return capability.type;
+  if (!("path" in capability)) return capability.type;
   if (isColumnCapability(capability)) return `${capability.type}:${capability.path}#${capability.column}`;
   return `${capability.type}:${capability.path}`;
 }

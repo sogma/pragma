@@ -1,4 +1,5 @@
 import type { Context, Hono } from "hono";
+import { claudeFlowModel } from "../../protocol/agentSetup.ts";
 import type {
   AddRowResponse,
   CanvasReplacement,
@@ -51,6 +52,7 @@ import { grantCapability, isCapabilityGranted, revokeCapability, setUnattended }
 import { jobRunner } from "../jobRunner.ts";
 import { PathAccessError } from "../rootedFiles.ts";
 import {
+  type ClaudeFlowCompletion,
   declaresCanvasLayer,
   declaresCapability,
   performSandboxAddRow,
@@ -93,7 +95,10 @@ type IncomingSandboxBody = Incoming<
     SandboxUnattendedRequestBody
 >;
 
-export function mountSandboxRoutes(app: Hono, { spaceRoot, canvasPictures }: RouteContext): void {
+export function mountSandboxRoutes(
+  app: Hono,
+  { spaceRoot, canvasPictures, editorSandbox, claudeCode }: RouteContext,
+): void {
   // The sandbox broker's server half: one route family, `kind` in the body
   // picking how the document's identity and declared capabilities are read
   // (sandbox.ts).
@@ -382,16 +387,23 @@ export function mountSandboxRoutes(app: Hono, { spaceRoot, canvasPictures }: Rou
     return c.body(null, 204);
   });
 
-  // The generation pair. The dispatch itself has nothing kind-specific in it
-  // (actionHandler.ts); the grant check is shared with the headless runner
-  // (sandbox.ts). A request's own abort stops the model call, so a run
-  // stopped in the browser isn't billed to the end.
+  // Only a local editor request can supply the subscription host. The
+  // shared broker still checks the Flow's grants, including after a wait.
   sandboxRoute(
     "generate",
-    async (c, body, doc) =>
-      c.json<GenerateResponse>(
-        await performSandboxGenerate(spaceRoot, doc, body as GenerateRequestBody, c.req.raw.signal),
-      ),
+    async (c, body, doc) => {
+      let complete: ClaudeFlowCompletion | undefined;
+      if (typeof body.model === "string" && claudeFlowModel(body.model) !== undefined) {
+        const site = c.req.header("sec-fetch-site");
+        if (c.req.header("origin") !== new URL(c.req.url).origin || (site && site !== "same-origin"))
+          return c.text("Run Claude Code from the local editor.", 403);
+        if (editorSandbox && claudeCode?.subscription && claudeCode.available(spaceRoot, editorSandbox))
+          complete = claudeCode.completeText;
+      }
+      return c.json<GenerateResponse>(
+        await performSandboxGenerate(spaceRoot, doc, body as GenerateRequestBody, c.req.raw.signal, complete),
+      );
+    },
     sendDispatchError,
   );
 

@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { claudeFlowRef } from "../../src/protocol/agentSetup.ts";
 import type { SandboxReadResult } from "../../src/protocol/api.ts";
 import { analyzeFlow, prepareRun } from "../../src/protocol/flowCompile.ts";
 import { columnAddresses, type NodeExecutionContext } from "../../src/protocol/flowExecutors.ts";
@@ -463,6 +464,22 @@ describe("a zone with a Generate node", () => {
     if (!prepared) throw new Error("a Generate of the Join Text runs nothing");
     await runPrepared(prepared, ctx, undefined, recall);
     expect(confirmRest).toHaveBeenCalledWith({ forEach: "each", done: 2, rest: 1, word: "Row", files: [] });
+  });
+
+  it("skips recall for just the items whose wire asks for Claude Code", async () => {
+    const graph = zone("title", {
+      ...generating,
+      edges: [...generating.edges, wire("field", "field_1", "gen", "model")],
+    });
+    const ctx = context(reads([claudeFlowRef("opus"), "local/m"]));
+    const prepared = prepareRun(analyzeFlow(graph), {
+      flowPath: ctx.flowPath,
+      target: { kind: "node", nodeId: "join" },
+    });
+    if (!prepared) throw new Error("a Generate of the Join Text runs nothing");
+    const ran = await runPrepared(prepared, ctx, undefined, () => ({ text: { type: "text", value: "held" } }));
+    expect(ctx.sandbox.generate).toHaveBeenCalledTimes(1);
+    expect(ran.outputs.get("join")?.text).toEqual({ type: "text", value: "made, held" });
   });
 
   it("asks with the files the row's Generate nodes made", async () => {

@@ -11,6 +11,12 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import { findSpaceId, loadGlobalConfig } from "../config/loadConfig.ts";
 import {
+  CLAUDE_FLOW_NODE_ONLY,
+  CLAUDE_FLOW_TEXT_ONLY,
+  claudeFlowModel,
+  isAgentModelId,
+} from "../protocol/agentSetup.ts";
+import {
   type AddRowResponse,
   type CanvasLayerRead,
   type CanvasReplacement,
@@ -48,7 +54,7 @@ import {
   prepareContext,
   readContext,
 } from "../protocol/contextLibrary.ts";
-import { generationEffort, substituteVariables } from "../protocol/dispatchAction.ts";
+import { dispatchPlainText, generationEffort, substituteVariables } from "../protocol/dispatchAction.ts";
 import { columnAddresses } from "../protocol/flowExecutors.ts";
 import { capabilityDigest } from "../protocol/flowFile.ts";
 import type { AffixMode, FrameKind } from "../protocol/flowNodes.ts";
@@ -1151,6 +1157,18 @@ async function performTextGeneration<T extends TextResponse>(
   await requireGenerate(spaceRoot, doc);
   requireEffort(body.effort);
   requireImages(body.images);
+  const agentModel = claudeFlowModel(body.model ?? "");
+  if (agentModel !== undefined) {
+    if (media !== "text") throw new SandboxRequestError(400, CLAUDE_FLOW_NODE_ONLY);
+    if (!isAgentModelId(agentModel)) throw new SandboxRequestError(400, "Choose a Claude Code model.");
+    if (body.context !== undefined || body.effort !== undefined || Object.keys(body.images ?? {}).length)
+      throw new SandboxRequestError(400, CLAUDE_FLOW_TEXT_ONLY);
+    if (typeof body.instruction !== "string" || !body.instruction.trim())
+      throw new SandboxRequestError(400, "Enter a prompt for Claude Code.");
+    if (!declaresCapability(doc, "useClaudeCode"))
+      throw new SandboxRequestError(400, `${doc.label} doesn't declare the useClaudeCode capability`);
+    await requireGranted(spaceRoot, doc, "useClaudeCode");
+  }
   const preparing = performance.now();
   const context = await requestContext(spaceRoot, doc, body);
   const timing = {
@@ -1170,13 +1188,43 @@ async function performTextGeneration<T extends TextResponse>(
   return result;
 }
 
+export type ClaudeFlowCompletion = (request: {
+  model: string;
+  prompt: string;
+  signal: AbortSignal;
+  authorize(): Promise<void>;
+}) => Promise<string>;
+
 export async function performSandboxGenerate(
   spaceRoot: string,
   doc: SandboxDocument,
   body: GenerateRequestBody,
   signal?: AbortSignal,
+  complete?: ClaudeFlowCompletion,
 ): Promise<GenerateResponse> {
-  return performTextGeneration(spaceRoot, doc, body, "text", (files, look) => runGenerate(body, signal, files, look));
+  return performTextGeneration(spaceRoot, doc, body, "text", (files, look) => {
+    const model = claudeFlowModel(body.model ?? "");
+    if (model === undefined) return runGenerate(body, signal, files, look);
+    if (!complete || !signal || !body.model)
+      throw new SandboxRequestError(400, "Connect Claude Code in AI Models and run this Flow in the local editor.");
+    const envelope = { instruction: body.instruction, values: body.values ?? {} };
+    return dispatchPlainText(envelope, body.model, (prompt) =>
+      complete({
+        model,
+        prompt,
+        signal,
+        async authorize() {
+          // Another generation may have held the agent while the user
+          // revoked access or changed the Flow.
+          const live = await readSandboxDocument(spaceRoot, doc.kind, doc.path);
+          if (live.subject.contentHash !== doc.subject.contentHash)
+            throw new SandboxRequestError(403, "The Flow changed. Run it again.");
+          await requireGenerate(spaceRoot, live);
+          await requireGranted(spaceRoot, live, "useClaudeCode");
+        },
+      }),
+    );
+  });
 }
 
 export async function performSandboxGenerateOptions(

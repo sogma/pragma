@@ -335,6 +335,12 @@
   flex: 1 1 auto;
 }
 
+/* A long model name must truncate inside the space left by the output
+   labels. An auto basis shrinks the output column under the picker. */
+.flow-node-inputs:has(> .flow-port-row > .model-picker) {
+  flex-basis: 0;
+}
+
 /* Get Field's outputs are its field dropdowns, so the width goes to them. */
 .flow-node[data-node-type="getField"] .flow-node-inputs {
   flex: none;

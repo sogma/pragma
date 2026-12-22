@@ -5,6 +5,7 @@ import { shortDigest } from "./canonical.ts";
 import { analyzeFlow, type PreparedRun, prepareRun } from "./flowCompile.ts";
 import {
   forEachItems,
+  generationModel,
   isHeld,
   NeedsUserError,
   type NodeExecutionContext,
@@ -12,7 +13,7 @@ import {
   type PortValue,
   rowsTableOf,
 } from "./flowExecutors.ts";
-import { definitionOf, nodePorts } from "./flowNodes.ts";
+import { definitionOf, type FlowNodeTypeDefinition, nodePorts } from "./flowNodes.ts";
 import type { FlowNodeRegistry } from "./flowRegistry.ts";
 import { forEachEndCollect, slotNumber } from "./flowSlots.ts";
 import { type FlowZone, itemWord } from "./flowZones.ts";
@@ -305,6 +306,18 @@ export async function runPrepared(
   };
   const needs = new Map<string, SetupNeed>();
   const fingerprints = new Map<string, string>();
+  // The files behind a context pin, the agent's account and its default
+  // model can all change without changing a single input.
+  function remembered(
+    node: FlowNodeInstance,
+    inputs: Record<string, PortValue>,
+    definition: FlowNodeTypeDefinition | undefined,
+  ) {
+    if (!recall || definition?.reuse !== "remembered") return;
+    if (definition.contextPort && inputs[definition.contextPort] !== undefined) return;
+    if (generationModel(node, inputs, context).claudeCode) return;
+    return fingerprintOf(node, inputs);
+  }
   const skipped = new Map<string, string>();
   const zoneRuns = new Map<string, ZoneRun>();
   // Each output a node failed to give while giving the rest, by node, then
@@ -526,9 +539,7 @@ export async function runPrepared(
         }
         const { inputs } = gathered;
         const definition = definitionOf(node.type, registry);
-        const readsContext = definition?.contextPort !== undefined && inputs[definition.contextPort] !== undefined;
-        const fingerprint =
-          recall && definition?.reuse === "remembered" && !readsContext ? fingerprintOf(node, inputs) : undefined;
+        const fingerprint = remembered(node, inputs, definition);
         const held = fingerprint && isHeld(node, context) ? recall?.(id, fingerprint) : undefined;
         if (held && fingerprint) {
           item.outputs.set(id, held);
@@ -787,13 +798,7 @@ export async function runPrepared(
         continue;
       }
 
-      // Fingerprinted only when a host can recall: a run with no memory pays
-      // nothing for it. Nor while a context is wired: it sends files the node
-      // never receives, so no fingerprint of its inputs says its reply repeats.
-      const definition = definitionOf(node.type, registry);
-      const readsContext = definition?.contextPort !== undefined && inputs[definition.contextPort] !== undefined;
-      const fingerprint =
-        recall && definition?.reuse === "remembered" && !readsContext ? fingerprintOf(node, inputs) : undefined;
+      const fingerprint = remembered(node, inputs, definitionOf(node.type, registry));
       const held = fingerprint && isHeld(node, context) ? recall?.(node.id, fingerprint) : undefined;
       if (held && fingerprint) {
         outputs.set(node.id, held);

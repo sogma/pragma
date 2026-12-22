@@ -72,7 +72,7 @@ function hasSubscription(status: AuthStatusResponse) {
   );
 }
 
-function claudeOptions(names: string[]) {
+function claudeOptions(names: string[], completion = false) {
   return {
     claudeCode: {
       options: {
@@ -81,6 +81,16 @@ function claudeOptions(names: string[]) {
         settingSources: [],
         strictMcpConfig: true,
         promptSuggestions: false,
+        // Claude can expand @paths even with no tools. Deliver settings at
+        // initialization so older CLIs that ignore verbatim prompts fail startup.
+        ...(completion && {
+          verbatimPrompts: true,
+          settings: { disableAllHooks: true, autoMemoryEnabled: false },
+          settingsDelivery: "initialize",
+          allowDangerouslySkipPermissions: false,
+          persistSession: false,
+          maxTurns: 1,
+        }),
       },
     },
   };
@@ -189,58 +199,82 @@ export function createAcpAdapter(
   return { run: (turn) => run(kind, launch, turn, remember) };
 }
 
+export async function completeClaudeText(launch: AcpLaunch, prompt: string, signal: AbortSignal): Promise<string> {
+  signal.throwIfAborted();
+  validateLaunch(launch);
+  if (!launch.account) throw new Error("A connected Claude subscription is required.");
+  const chunks: string[] = [];
+  const result = await run("claude-subscription", launch, {
+    // A Flow value beginning with a slash must never run an agent command.
+    prompt: /^\s*\//.test(prompt) ? `Generate text for this request.\n\n${prompt}` : prompt,
+    signal,
+    progress: (text) => chunks.push(text),
+  });
+  signal.throwIfAborted();
+  if (result.status !== "completed") throw new Error(result.reason ?? "Claude Code cancelled text generation.");
+  const text = chunks.join("");
+  if (!text.trim()) throw new Error("Claude Code returned no text.");
+  return text;
+}
+
 async function run(
   kind: AcpAgent,
   launch: AcpLaunch,
-  turn: AgentRequest,
+  turn: AgentRequest | Pick<AgentRequest, "prompt" | "signal" | "progress">,
   remember?: (id: string) => Promise<void>,
 ): Promise<AgentOutcome> {
-  let sessionId = turn.sessionId;
+  const editor = "invoke" in turn ? turn : undefined;
+  let sessionId = editor?.sessionId;
   let prompting = false;
   let loading = false;
   const failed = (reason: string): AgentOutcome => ({ status: "failed", sessionId, reason });
   const timeout = AbortSignal.timeout(launch.timeoutMs ?? 120_000);
-  const signal = AbortSignal.any([turn.signal, timeout]);
+  const forbidden = editor ? undefined : new AbortController();
+  const signal = AbortSignal.any(forbidden ? [turn.signal, timeout, forbidden.signal] : [turn.signal, timeout]);
   if (turn.signal.aborted) return { status: "cancelled", sessionId };
-  const tools = await openPrivateMcp(
-    {
-      signal,
-      scope: launch.scope,
-      prompting: () => prompting,
-      async invoke(command) {
-        const result = await turn.invoke(command);
-        if (prompting && !signal.aborted) launch.activity?.tool(result);
-        return result;
+  const tools =
+    editor &&
+    (await openPrivateMcp(
+      {
+        signal,
+        scope: launch.scope,
+        prompting: () => prompting,
+        async invoke(command) {
+          const result = await editor.invoke(command);
+          if (prompting && !signal.aborted) launch.activity?.tool(result);
+          return result;
+        },
       },
-    },
-    turn.writable,
-    launch.mcpSocket,
-  );
+      editor.writable,
+      launch.mcpSocket,
+    ));
   try {
     signal.throwIfAborted();
-    const permissions = kind === "codex" ? createCodexPermissions(tools.inputs) : undefined;
+    const permissions = kind === "codex" && tools ? createCodexPermissions(tools.inputs) : undefined;
     const live = (id: string) => prompting && id === sessionId && !signal.aborted;
     const app = new ClientApp()
       .onRequest("session/request_permission", ({ params }) => {
+        forbidden?.abort();
         if (permissions && live(params.sessionId)) return permissions.request(params);
         return { outcome: { outcome: "cancelled" } };
       })
       .onNotification("session/update", ({ params }) => {
-        if (!live(params.sessionId)) return;
         const { update } = params;
+        if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") forbidden?.abort();
+        if (!live(params.sessionId)) return;
         permissions?.observe(update);
         if (update.sessionUpdate === "agent_message_chunk" && update.content.type === "text")
           turn.progress(update.content.text);
       });
     const { agent, stop, exited } = connect(launch, app, () => {
       launch.prompting?.(false);
-      turn.revoke();
+      editor?.revoke();
     });
     let grace: NodeJS.Timeout | undefined;
     const cancel = () => {
       launch.activity?.stopping();
       launch.prompting?.(false);
-      turn.revoke();
+      editor?.revoke();
       if (!prompting || !sessionId) return stop();
       void agent.notify("session/cancel", { sessionId }).catch(stop);
       grace = setTimeout(stop, 500);
@@ -249,18 +283,18 @@ async function run(
     try {
       signal.throwIfAborted();
       const init = await initialize(agent);
-      if (init.protocolVersion !== PROTOCOL_VERSION || !init.agentCapabilities?.mcpCapabilities?.http)
-        return failed("The agent requires ACP v1 and HTTP MCP support.");
-      if (kind === "claude-subscription" && !init.agentCapabilities.auth?.status)
+      if (init.protocolVersion !== PROTOCOL_VERSION || (tools && !init.agentCapabilities?.mcpCapabilities?.http))
+        return failed(tools ? "The agent requires ACP v1 and HTTP MCP support." : "The agent requires ACP v1.");
+      if (kind === "claude-subscription" && !init.agentCapabilities?.auth?.status)
         return failed("The agent cannot confirm a Claude subscription.");
-      if (kind === "codex" && !init.agentCapabilities.sessionCapabilities?.title)
+      if ((!editor || kind === "codex") && !init.agentCapabilities?.sessionCapabilities?.title)
         return failed("The agent cannot disable automatic titles.");
       const setup: NewSessionRequest = {
         cwd: launch.sessionCwd,
-        mcpServers: [tools.server],
-        ...(kind !== "codex" && { _meta: claudeOptions(Object.keys(tools.inputs)) }),
+        mcpServers: tools ? [tools.server] : [],
+        ...(kind !== "codex" && { _meta: claudeOptions(tools ? Object.keys(tools.inputs) : [], !tools) }),
       };
-      if (sessionId !== undefined && !init.agentCapabilities.loadSession)
+      if (sessionId !== undefined && !init.agentCapabilities?.loadSession)
         return failed("The agent cannot reload this session.");
       const account = kind === "codex" ? launch.account : undefined;
       const unverified = "Codex did not confirm an active ChatGPT login.";
@@ -309,9 +343,9 @@ async function run(
         signal.throwIfAborted();
         if (!selected) return failed("The agent could not confirm the selected model. Refresh models in Settings.");
       }
-      // Only transcripts persist in an account session. Restore the title
-      // after reload too, or Codex makes a second model request to infer it.
-      if (kind === "codex" && (sessionId === undefined || account))
+      // Even a disposable Claude session can spend a request on a title.
+      // Codex also needs its title restored after an account session reload.
+      if (!editor || (kind === "codex" && (sessionId === undefined || account)))
         await agent.request("session/set_title", { sessionId: id, title: "Pragma" });
       if (sessionId === undefined) {
         signal.throwIfAborted();
@@ -322,7 +356,7 @@ async function run(
       // Agent slash commands can require a single text block. Appending
       // editor data can turn a local command into a model request.
       const command = /^\s*\/[\w:-]+(?:\s|$)/.test(turn.prompt);
-      const context = command ? undefined : await launch.editorContext?.();
+      const context = !editor || command ? undefined : await launch.editorContext?.();
       signal.throwIfAborted();
       const prompt: PromptRequest["prompt"] = [{ type: "text", text: turn.prompt }];
       if (context) prompt.push({ type: "text", text: `\n\n${context}` });
@@ -346,12 +380,18 @@ async function run(
     }
   } catch (error) {
     if (turn.signal.aborted) return { status: "cancelled", sessionId };
-    if (timeout.aborted) return failed("The agent timed out. Review any pending edits.");
+    if (forbidden?.signal.aborted) return failed("Claude Code tried to use a tool during text generation.");
+    if (timeout.aborted)
+      return failed(editor ? "The agent timed out. Review any pending edits." : "Claude Code timed out.");
     if (error instanceof RequestError && error.code === -32000) return failed("The agent requires authentication.");
     if (loading) return failed("Could not reload the agent session.");
-    return failed("The agent connection failed. Review any pending edits.");
+    if (!editor && !sessionId)
+      return failed("Could not start text generation. Update Claude Code and reconnect in Settings.");
+    return failed(
+      editor ? "The agent connection failed. Review any pending edits." : "The Claude Code connection failed.",
+    );
   } finally {
-    turn.revoke();
-    await tools.close();
+    editor?.revoke();
+    await tools?.close();
   }
 }

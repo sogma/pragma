@@ -197,6 +197,7 @@ export interface SpaceChangesResponse {
   /** A host offers at most one Claude billing mode. A thread keeps its original mode. */
   claudeCode?: true;
   claudeSubscription?: true;
+  claudeFlow?: true;
   codex?: true;
   agentModels?: Partial<Record<NonNullable<ChatSummary["agent"]>, AgentModelList>>;
   chatDefault?: ChatDefault;

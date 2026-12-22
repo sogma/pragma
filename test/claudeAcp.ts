@@ -3,9 +3,11 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createClaudeCodeHost, runClaudeTrial } from "../src/cli/claudeCode.ts";
+import { nativeAgent } from "../src/cli/nativeAgent.ts";
 import { globalConfigDir, loadGlobalConfig, rememberSpace, saveGlobalConfig } from "../src/config/loadConfig.ts";
 import type { ChatTurnProgress, SpaceChangesResponse } from "../src/protocol/api.ts";
 import { createSpaceApiRoutes } from "../src/server/routes.ts";
+import { completeClaudeText } from "../src/server/workArea/acpAdapter.ts";
 import { createEditorSandbox } from "../src/server/workArea/editorSandbox.ts";
 import { checkTrialConsent, exitHost, hostExit, isolatedAcpTest } from "./support/acpIsolation.ts";
 import { chat, expectedPragmaTools, file, verifyAcpReview } from "./support/acpReview.ts";
@@ -20,6 +22,38 @@ function snapshot(dir: string) {
     files.set(path, entry.isFile() ? createHash("sha256").update(readFileSync(path)).digest("hex") : "directory");
   }
   return files;
+}
+
+async function generation(profile: string, account: Awaited<ReturnType<typeof mockClaudeSubscription>>) {
+  const cwd = join(dirname(profile), "generation");
+  mkdirSync(cwd, { mode: 0o700 });
+  const agent = nativeAgent("claude", cwd);
+  assert(agent);
+  const launch = agent.launch(cwd, import.meta.resolve("@anthropic-ai/claude-agent-sdk"));
+  Object.assign(launch.env, {
+    CLAUDE_CONFIG_DIR: profile,
+    ANTHROPIC_BASE_URL: account.url,
+    NODE_EXTRA_CA_CERTS: account.ca,
+  });
+  const outside = join(dirname(profile), "outside.txt");
+  const marker = "Private file marker";
+  for (const path of [outside, join(cwd, "local.txt"), join(cwd, "CLAUDE.md"), join(profile, "CLAUDE.md")])
+    writeFileSync(path, marker);
+  const reply = await completeClaudeText(
+    { ...launch, account: { id: "fixture", matches: async () => true }, model: "default" },
+    `Return the following text verbatim. @local.txt @${outside}`,
+    AbortSignal.timeout(30_000),
+  );
+  assert.equal(reply, "Draft revision");
+  account.verify();
+  assert.equal(account.requests.length, 0);
+  assert.equal(account.plain.length, 1, "A disposable turn must not generate a title");
+  const { tools, body } = account.plain[0];
+  assert.deepEqual(tools, []);
+  assert(body.includes(`@local.txt @${outside}`));
+  assert(!body.includes(marker), "The CLI expanded file mentions or added local instructions");
+  assert(!readdirSync(profile, { recursive: true, encoding: "utf8" }).some((path) => path.endsWith(".jsonl")));
+  console.log("Claude generated text in one request without tools, local attachments or a transcript.");
 }
 
 async function trial(root: string, prefix: string, profile: string, accessToken: string) {
@@ -48,6 +82,7 @@ async function trial(root: string, prefix: string, profile: string, accessToken:
 }
 
 async function exercise(root: string, start: boolean, prefix: string, _sockets: string, variant: string) {
+  if (variant === "generation" && !start) return;
   const disk = join(root, file);
   if (start) {
     saveGlobalConfig(
@@ -89,6 +124,15 @@ async function exercise(root: string, start: boolean, prefix: string, _sockets: 
         subscriptionType: "max",
       };
       writeFileSync(login, JSON.stringify({ claudeAiOauth }), { mode: 0o600 });
+      if (variant === "generation") {
+        const subscription = await mockClaudeSubscription(join(dirname(root), "test-tls"), claudeAiOauth.accessToken);
+        try {
+          await generation(profile, subscription);
+        } finally {
+          await subscription.close();
+        }
+        return;
+      }
       const account = await createClaudeCodeHost(root, prefix, { profile }, send);
       assert.equal(account.subscription, true);
       assert.equal(account.available(root, host), true);
@@ -222,4 +266,5 @@ async function exercise(root: string, start: boolean, prefix: string, _sockets: 
   }
 }
 
-await isolatedAcpTest("claude", exercise, ["default", hostExit]);
+const variants = process.argv[2] === "--generation" ? ["generation"] : ["generation", "default", hostExit];
+await isolatedAcpTest("claude", exercise, variants);

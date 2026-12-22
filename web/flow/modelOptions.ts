@@ -1,13 +1,17 @@
 // A Flow's model fields: a picker per Generate node's model input, over the
 // model lists every picker shares (services/modelLists.ts).
+import { claudeFlowModel, claudeFlowRef } from "../../src/protocol/agentSetup.ts";
 import type { ModelSetting } from "../../src/protocol/api.ts";
 import {
   EFFORT_KEY,
   FLOW_NODE_REGISTRY,
+  type FlowNodeInputWidget,
   type FlowNodeInputWidgetType,
   type FrameKind,
 } from "../../src/protocol/flowNodes.ts";
 import type { FlowNodeInstance } from "../../src/protocol/types.ts";
+import { CHAT_AGENTS } from "../core/chatAgents.ts";
+import { type AgentSelection, agentChoices, agentConnections, renderAgent } from "../lib/agentModelPicker.ts";
 import { effortSlider } from "../lib/effort.ts";
 import {
   createModelPickerButton,
@@ -18,6 +22,7 @@ import {
 } from "../lib/modelPicker.ts";
 import type { ContextMenuService } from "../services/menus.ts";
 import type { ModelLists } from "../services/modelLists.ts";
+import type { SpaceChanges } from "../services/spaceChanges.ts";
 
 /** A Generate node's effort, which its model menu's slider sets. */
 export interface EffortField {
@@ -35,7 +40,7 @@ export interface ModelFields {
     kind: ModelKind,
     value: () => string,
     onPick: (ref: string) => void,
-    options?: { onRedraw?: () => void; effort?: EffortField },
+    options?: { onRedraw?: () => void; effort?: EffortField; allowClaude?: boolean },
   ): HTMLButtonElement;
   // How many reference images the model a ref names takes, "" for the
   // default; undefined while its list hasn't come, or when nobody says.
@@ -55,6 +60,7 @@ export interface ModelFields {
 export interface ModelFieldsDeps {
   contextMenu: ContextMenuService;
   modelLists: ModelLists;
+  spaceChanges?: Pick<SpaceChanges, "claudeFlow" | "agentModels">;
 }
 
 const ROLES: Record<ModelKind, string> = { text: "Model", image: "Image model", video: "Video model" };
@@ -84,7 +90,43 @@ export function effortFieldOf(node: FlowNodeInstance, persist: () => void): Effo
   };
 }
 
-export function createModelFields({ contextMenu, modelLists }: ModelFieldsDeps): ModelFields {
+// The canvas and App mode must save the model and drop an unsupported
+// effort in one edit so undo restores both.
+export function createNodeModelField(
+  fields: ModelFields,
+  node: FlowNodeInstance,
+  widget: FlowNodeInputWidget,
+  value: () => string,
+  persist: () => void,
+  onRedraw?: () => void,
+) {
+  const kind = modelKindOf(widget.type);
+  if (!kind) return;
+  const allowClaude = node.type === "generateText";
+  return fields.create(
+    kind,
+    value,
+    (ref) => {
+      node.config[widget.portId] = ref;
+      if (allowClaude && claudeFlowModel(ref) !== undefined) delete node.config[EFFORT_KEY];
+      persist();
+    },
+    { onRedraw, effort: effortFieldOf(node, persist), allowClaude },
+  );
+}
+
+const CLAUDE = "claude-subscription";
+
+export function createModelFields({ contextMenu, modelLists, spaceChanges }: ModelFieldsDeps): ModelFields {
+  const selection = (ref: string): AgentSelection => {
+    const model = claudeFlowModel(ref);
+    return {
+      available: spaceChanges?.claudeFlow.get() ? [CLAUDE] : [],
+      agentModels: spaceChanges?.agentModels.get(),
+      agent: model === undefined ? undefined : CLAUDE,
+      agentModel: model === "default" ? undefined : model,
+    };
+  };
   // The list's entry for a ref, "" for the kind's default.
   const listed = (kind: ModelKind, ref: string) => {
     const chosen = ref || modelLists.defaultOf(kind);
@@ -104,32 +146,41 @@ export function createModelFields({ contextMenu, modelLists }: ModelFieldsDeps):
     }
   };
   modelLists.subscribe(redrawLive);
+  spaceChanges?.agentModels.subscribe(redrawLive);
+  spaceChanges?.claudeFlow.subscribe(redrawLive);
 
   return {
-    create(kind, value, onPick, { onRedraw, effort } = {}) {
+    create(kind, value, onPick, { onRedraw, effort, allowClaude } = {}) {
       const button = createModelPickerButton("form-input flow-picker");
-      const levels = () => listed(kind, value())?.effortLevels;
+      const agents = (ref: string) => (kind === "text" && allowClaude ? selection(ref) : undefined);
       const render = () => {
         const ref = value();
-        renderModelPicker(button, ref || modelLists.defaultOf(kind), modelLists.get(kind), {
-          role: ROLES[kind],
-          none: "No model",
-          follows: ref ? undefined : kind,
-          effort: effort && modelLists.effortOf(ref, effort.value()),
-        });
+        const current = agents(ref);
+        if (current?.agent) renderAgent(button, ROLES[kind], current, current.agent);
+        else
+          renderModelPicker(button, ref || modelLists.defaultOf(kind), modelLists.get(kind), {
+            role: ROLES[kind],
+            none: "No model",
+            follows: ref ? undefined : kind,
+            effort: effort && modelLists.effortOf(ref, effort.value()),
+          });
         onRedraw?.();
       };
       render();
       modelLists.load(kind);
 
       button.addEventListener("click", () => {
-        const offered = effort ? levels() : undefined;
+        const ref = value();
+        const current = agents(ref);
+        const offered = effort && !current?.agent ? listed(kind, ref)?.effortLevels : undefined;
+        const pick = (next: string) => {
+          onPick(next);
+          render();
+        };
         const menu = {
-          stored: value(),
-          pick: (ref: string) => {
-            onPick(ref);
-            render();
-          },
+          stored: current?.agent ? undefined : ref,
+          connections: current && agentConnections(current, (_, model) => pick(claudeFlowRef(model))),
+          pick,
           defaultRow: { fallback: modelLists.defaultOf(kind) },
           settingsRow: true,
           slider:
@@ -150,6 +201,7 @@ export function createModelFields({ contextMenu, modelLists }: ModelFieldsDeps):
       return button;
     },
     imageReferences(kind, ref) {
+      if (kind === "text" && claudeFlowModel(ref) !== undefined) return 0;
       return listed(kind, ref)?.references?.image;
     },
     videoReferences(kind, ref) {
@@ -166,6 +218,8 @@ export function createModelFields({ contextMenu, modelLists }: ModelFieldsDeps):
       return listed(kind, ref)?.resolutions;
     },
     name(kind, ref) {
+      if (kind === "text" && claudeFlowModel(ref) !== undefined)
+        return agentChoices(selection(ref), CLAUDE).name ?? CHAT_AGENTS[CLAUDE].name;
       const chosen = ref || modelLists.defaultOf(kind);
       return chosen ? modelNameOf(chosen, modelLists.get(kind)) : "";
     },

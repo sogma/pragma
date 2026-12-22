@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { claudeFlowRef } from "../../src/protocol/agentSetup.ts";
 import type { GenerateResponse } from "../../src/protocol/api.ts";
 import { shortDigest } from "../../src/protocol/canonical.ts";
 import { analyzeFlow, prepareRun } from "../../src/protocol/flowCompile.ts";
@@ -373,6 +374,18 @@ describe("holding a result", () => {
     const ran = await runFlow(promptToGenerate("a"), context({ sandbox }), undefined, undefined, () => undefined);
     const inputs = { prompt: { type: "prompt", text: "a", images: [] } };
     expect(ran.fingerprints.get("gen-1")).toBe(shortDigest({ type: "generateText", config: {}, inputs }));
+  });
+
+  it("always asks Claude Code again because the account and default model can change between runs", async () => {
+    const graph = promptToGenerate("a");
+    graph.nodes[1].config.model = claudeFlowRef();
+    const { generate, sandbox } = generating("fresh");
+    const recall = vi.fn(() => undefined);
+    const ran = await generateOf(graph, "show-2", context({ sandbox }), undefined, recall);
+    expect(generate).toHaveBeenCalledTimes(1);
+    expect(recall).not.toHaveBeenCalled();
+    expect(ran.fingerprints.has("gen-1")).toBe(false);
+    expect(ran.outputs.get("gen-1")).toEqual(reply("fresh"));
   });
 
   // A saved one breaks the editor's rule; the node fails, saying what to wire.

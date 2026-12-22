@@ -68,6 +68,7 @@ function anthropicModel() {
   // process. Reusing their IDs can suppress a fresh tool result.
   const run = randomUUID().replaceAll("-", "");
   const requests: Seen[] = [];
+  const plain: { tools: string[]; body: string; path: string }[] = [];
   const calls: Call[] = [];
   const results: (Result & { name: string; path: string })[] = [];
   let paths: readonly string[] = ["Draft.md"];
@@ -124,7 +125,10 @@ function anthropicModel() {
       const { model, stream = false, tools = [], messages } = prompt;
       const names = tools.map((tool) => tool.name);
       const id = `msg_${run}_${++serial}`;
-      if (!names.includes(READ)) return respond(res, prompt, id, { type: "text", text: "Draft revision" });
+      if (!names.includes(READ)) {
+        plain.push({ tools: names, body: raw, path });
+        return respond(res, prompt, id, { type: "text", text: "Draft revision" });
+      }
 
       // A resumed transcript replays old calls, including repeated reads
       // of the same path. Accept each new call ID just once.
@@ -157,7 +161,7 @@ function anthropicModel() {
       res.end('{"type":"error","error":{"type":"invalid_request_error","message":"Invalid fixture request"}}');
     }
   }
-  return { requests, calls, results, prepare, serve };
+  return { requests, plain, calls, results, prepare, serve };
 }
 
 async function listen(server: Server & { closeAllConnections(): void }) {
@@ -185,7 +189,7 @@ export async function mockAnthropic() {
 
 export async function mockClaudeSubscription(dir: string, accessToken: string) {
   const hosts = ["api.anthropic.com", "platform.claude.com"] as const;
-  acpCertificates(dir, hosts);
+  acpCertificates(dir, [...hosts, "localhost"]);
   const { serve, ...model } = anthropicModel();
   const tls = { key: readFileSync(join(dir, "test.key")), cert: readFileSync(join(dir, "test.crt")) };
   let denied = false;
@@ -202,6 +206,8 @@ export async function mockClaudeSubscription(dir: string, accessToken: string) {
   return {
     ...model,
     close,
+    url: `https://localhost:${port}`,
+    ca: join(dir, "root.crt"),
     transport: {
       certificates: [readFileSync(join(dir, "root.crt"), "utf8")],
       dial(host: string, targetPort: number) {
@@ -211,7 +217,8 @@ export async function mockClaudeSubscription(dir: string, accessToken: string) {
     },
     verify() {
       assert(!denied, "Unexpected Claude subscription authentication");
-      assert(model.requests.length > 0 && model.requests.every((req) => req.path === "/v1/messages"));
+      const requests = [...model.requests, ...model.plain];
+      assert(requests.length > 0 && requests.every((req) => req.path === "/v1/messages"));
     },
   };
 }

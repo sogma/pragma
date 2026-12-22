@@ -177,7 +177,10 @@ async function main(): Promise<void> {
     reviewConflicts: () => saveConflicts.review(),
   });
   spaceChanges.sandbox.subscribe(indicators.renderSandbox);
-  const modelConsole = createModelConsole({ consoleEntries, activityIndicator: indicators.activity });
+  const modelConsole = createModelConsole(
+    { consoleEntries, activityIndicator: indicators.activity },
+    spaceChanges.agentModels,
+  );
   startActivityFeed({ modelConsole, showConsole: settings.showConsole });
   // What each open file has to say for itself, counted on its status bar.
   const fileNotices = createFileNotices({
@@ -679,6 +682,7 @@ async function main(): Promise<void> {
     flowPane({
       ...dataPaneDeps,
       reviews: spaceChanges.reviews,
+      spaceChanges,
       modelLists,
       saveNow: saveQueue.saveNow,
       documentWritten: (path) => void tabs.reloadPath(path),

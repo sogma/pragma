@@ -313,6 +313,18 @@ export async function dispatchGenerate(
   return replyOf(await generation(REPLY_SYSTEM_PROMPT, envelope, REPLY_CLOSING, model, signal, look, effort));
 }
 
+// A single agent prompt carries both instructions. The fixed prefix keeps
+// user text at the start of a Flow input from becoming a slash command.
+export async function dispatchPlainText(
+  envelope: Pick<GenerateEnvelope, "instruction" | "values">,
+  model: string,
+  complete: (prompt: string) => Promise<string>,
+): Promise<GenerateResult> {
+  const prompt = buildPrompt({ ...envelope, images: {} }, REPLY_CLOSING);
+  const text = await complete(`${REPLY_SYSTEM_PROMPT}\n\n${prompt}`);
+  return replyOf({ text, model });
+}
+
 function withImages(
   prompt: string,
   images: Record<string, GenerateImageInput>,

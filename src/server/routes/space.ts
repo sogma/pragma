@@ -506,6 +506,7 @@ export function mountSpaceRoutes(
     if (editorSandbox && claudeCode?.available(spaceRoot, editorSandbox)) {
       if (claudeCode.subscription) {
         response.claudeSubscription = true;
+        if (claudeCode.completeText) response.claudeFlow = true;
         const models = claudeCode.modelList?.();
         if (models) response.agentModels = { "claude-subscription": models };
       } else response.claudeCode = true;
