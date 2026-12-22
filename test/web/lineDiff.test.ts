@@ -128,6 +128,33 @@ describe("reviewHunks", () => {
   });
 });
 
+describe("a document too long for one table", () => {
+  const lines = Array.from({ length: 3000 }, (_, at) => (at % 2 ? "" : `Line ${at}, where Mara walks on.`));
+  const base = lines.join("\n");
+
+  it("marks each of a few changes far apart, not everything between them", () => {
+    const next = lines.map((line, at) => ([10, 1500, 2990].includes(at) ? line.replace("Mara", "Mira") : line));
+    const hunks = reviewHunks(base, next.join("\n"));
+    expect(hunks.map(({ from, to, insert }) => [base.slice(from, to), insert])).toEqual([
+      ["Mara", "Mira"],
+      ["Mara", "Mira"],
+      ["Mara", "Mira"],
+    ]);
+  });
+
+  it("rebuilds the text whole when lines move past each other or none are shared", () => {
+    for (const next of [[...lines.slice(1400), ...lines.slice(0, 1400)].join("\n"), "x\ny\n".repeat(2000)]) {
+      let built = "";
+      let pos = 0;
+      for (const { from, to, insert } of diffWords(base, next)) {
+        built += base.slice(pos, from) + insert;
+        pos = to;
+      }
+      expect(built + base.slice(pos) === next).toBe(true);
+    }
+  });
+});
+
 describe("lineWordMarks", () => {
   const words = (lines: string[], marks: [number, number][][]) =>
     lines.map((line, i) => marks[i].map(([from, to]) => line.slice(from, to)));
