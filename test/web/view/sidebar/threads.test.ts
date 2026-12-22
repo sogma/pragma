@@ -190,7 +190,7 @@ describe("the Threads view", () => {
     }
   });
 
-  it("shows a row's thread in the assistant, and opens the Threads list's row menu on a right-click", () => {
+  it("shows a row's thread in the right sidebar, and opens the Threads list's row menu on a right-click", () => {
     const kept = summary("a1", "Cold open", "projects/a");
     const { chat, contextMenu } = shown([kept]);
     opener("Cold open").click();
@@ -228,7 +228,7 @@ describe("the Threads view", () => {
     expect(toggle("b").getAttribute("aria-expanded")).toBe("false");
   });
 
-  it("collapses every context, and starts a thread where the assistant's New thread would", () => {
+  it("collapses every context, and starts a thread where the right sidebar's New thread would", () => {
     const { chat } = shown([summary("a1", "Cold open", "projects/a", 1), summary("b1", "Post", "projects/b", 2)]);
     const drawn = group("a");
     button("Collapse All").click();
@@ -408,7 +408,7 @@ describe("Show threads, on a tree row", () => {
   });
 });
 
-describe("All threads, from the assistant", () => {
+describe("All threads, from the right sidebar", () => {
   const context = { tab: { kind: "empty" }, pane: undefined } as unknown as CommandContext;
 
   it("brings the view up on the showing thread's context, unfolded and its header flashed", async () => {

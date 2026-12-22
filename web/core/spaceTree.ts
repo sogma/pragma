@@ -357,7 +357,7 @@ export interface SiteRoot {
   assetsFolder?: string;
 }
 
-// Gates the assistant panel's Publish/Update section: the server's site
+// Gates the right sidebar panel's Publish/Update section: the server's site
 // resolution (src/server/sites.ts) and its nearest-ancestor rule
 // (docs/publishing.md's Publishing a document section), run on the loaded
 // tree to skip a round trip. Only `_site.json`'s name travels in the client

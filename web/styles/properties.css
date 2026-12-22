@@ -1,7 +1,7 @@
 /* Same grid as the read-only .meta-rows (one max-content
    key column, one shared card), with inputs in place of text. The folder
    Properties dialog shows it as this card; a document's properties section
-   in the assistant flattens it (below). */
+   in the right sidebar flattens it (below). */
 .property-editor {
   display: grid;
   grid-template-columns: max-content 1fr;
@@ -18,7 +18,7 @@
   font-size: var(--editor-font-size);
 }
 
-/* A document's properties, in the assistant's Properties tab: the panel is
+/* A document's properties, in the right sidebar's Properties tab: the panel is
    already the card, and the column is too narrow for the editor's type. Rows
    align at the top, so a key stays beside the first line of a value that
    wraps. */

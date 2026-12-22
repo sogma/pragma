@@ -30,7 +30,7 @@
   white-space: nowrap;
 }
 
-#assistant-chat:has(.chat-allowed:not([hidden])) {
+#right-sidebar-chat:has(.chat-allowed:not([hidden])) {
   --chat-header-height: calc(var(--chat-header-row) + var(--chat-allowed-height));
 }
 

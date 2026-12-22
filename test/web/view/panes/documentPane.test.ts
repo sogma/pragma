@@ -212,13 +212,13 @@ function setup(kind: DocumentPaneKind = "document", onDisk: FileResponse = noteF
 const current = { isCurrent: () => true };
 const songTab = (): Tab => ({ kind: "document", path: "notes/song.md", documentType: "note" });
 
-// The pane's properties, in the assistant's Properties tab.
+// The pane's properties, in the right sidebar's Properties tab.
 function properties(pane: DocumentPane): HTMLElement {
   if (!pane.properties) throw new Error("the document pane has no properties");
   return pane.properties;
 }
 
-// The pane's list in the assistant's Links tab.
+// The pane's list in the right sidebar's Links tab.
 function links(pane: DocumentPane): HTMLElement {
   if (!pane.links) throw new Error("the document pane has no Links-tab list");
   return pane.links;

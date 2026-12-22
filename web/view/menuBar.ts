@@ -18,7 +18,7 @@ import { bookmarks } from "../services/bookmarks.ts";
 import type { CommandContext, CommandRegistry } from "../services/commands.ts";
 import type { KeybindingRegistry } from "../services/keybindings.ts";
 import type { MenuItem, MenuRegistry, ResolvedMenuItem } from "../services/menus.ts";
-import { assistantHidden, canvasToolsColumn, formatColumn, shortcuts, sidebarHidden } from "../services/settings.ts";
+import { canvasToolsColumn, formatColumn, rightSidebarHidden, shortcuts, sidebarHidden } from "../services/settings.ts";
 import { loadRecentSpaces, type RecentSpaces, recentSpaceRows } from "../services/spaceSwitch.ts";
 import type { Tabs } from "../services/tabs.ts";
 import { entriesHaveFocus } from "../services/treeActions.ts";
@@ -165,8 +165,8 @@ function barMenus(deps: MenuBarDeps, spaces: () => RecentSpaces): BarMenu[] {
           group: "layout",
         },
         {
-          command: "assistant.toggle",
-          label: () => (assistantHidden.get() ? "Show Assistant" : "Hide Assistant"),
+          command: "rightSidebar.toggle",
+          label: () => (rightSidebarHidden.get() ? "Show Right Sidebar" : "Hide Right Sidebar"),
           group: "layout",
         },
         { command: "editor.split", group: "layout" },
@@ -285,7 +285,7 @@ export function wireMenuBar(deps: MenuBarDeps): MenuBar | undefined {
   const { tabs, commands } = deps;
   for (const change of [tabs.onActivate, tabs.onFocus, tabs.onGroupClosed, tabs.onHistoryChange, commands.onChange])
     change(sync);
-  for (const setting of [bookmarks, shortcuts, formatColumn, canvasToolsColumn, sidebarHidden, assistantHidden])
+  for (const setting of [bookmarks, shortcuts, formatColumn, canvasToolsColumn, sidebarHidden, rightSidebarHidden])
     setting.subscribe(sync);
   void refreshSpaces();
   return { sync, refreshSpaces: () => void refreshSpaces() };

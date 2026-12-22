@@ -5,7 +5,7 @@
 /* The tab scrolls under its heading, which lies over it as the chat's does
    (frost-header.css). A stacking context of its own, as the chat is, so
    the heading stays under the resize strip at the column's edge
-   (assistant.css). */
+   (right-sidebar.css). */
 .canvas-layers {
   --frost-header-height: 32px;
   --canvas-layer-row-end: 6px;

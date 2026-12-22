@@ -1,6 +1,6 @@
-// The open Flow's runs and async jobs in the assistant's Tools tab: Running,
-// this window's runs and any other job still going, and Finished, the jobs
-// that ended while this window watched or since it last looked. The jobs
+// The open Flow's runs and async jobs in the right sidebar's Tools tab:
+// Running, this window's runs and any other job still going, and Finished, the
+// jobs that ended while this window watched or since it last looked. The jobs
 // come from the window's jobs feed, which the waiting runs share.
 //
 // A result saved with no run waiting is also a notice on the Flow's status

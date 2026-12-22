@@ -56,10 +56,10 @@ test("splits the editor, keeps each strip over its group, restores both, and mer
   expect(leftBar?.y).toBe(rightBar?.y);
   expect(Math.abs((rightBar?.x ?? 0) - (await leftEdge(groups.nth(1))))).toBeLessThanOrEqual(1);
 
-  // Hidden, the assistant leaves its toggle in the header, so the header's
+  // Hidden, the right sidebar leaves its toggle in the header, so the header's
   // tab area is narrower than the row of groups under it.
-  await page.locator("#header-assistant-toggle").click();
-  await expect(page.locator("#assistant")).toBeHidden();
+  await page.locator("#header-right-sidebar-toggle").click();
+  await expect(page.locator("#right-sidebar")).toBeHidden();
   expect(Math.abs((await leftEdge(strips.nth(1))) - (await leftEdge(groups.nth(1))))).toBeLessThanOrEqual(1);
 
   await page.reload();

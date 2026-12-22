@@ -31,11 +31,11 @@
    the only chrome, and share one box: #rail's width, the header's height.
    The ids' specificity overrides .icon-button's 28px.
 
-   The sidebar's box matches the rail's footprint below it. The assistant's
+   The sidebar's box matches the rail's footprint below it. The right sidebar's
    mirrors it at the window's far edge, so a hover fills the header's corner
    the same way on both sides. */
 #header-sidebar-toggle,
-#header-assistant-toggle {
+#header-right-sidebar-toggle {
   width: var(--rail-width);
   height: 100%;
 }
@@ -56,7 +56,7 @@
    collapsed and ~6u open. The right toggle also shifts x left as it widens,
    so its segment stays pinned to the far edge. */
 #header-sidebar-toggle .panel-toggle-fill,
-#header-assistant-toggle .panel-toggle-fill {
+#header-right-sidebar-toggle .panel-toggle-fill {
   transition:
     x 0.12s ease,
     width 0.12s ease;
@@ -66,14 +66,14 @@
   width: 6px;
 }
 
-#header-assistant-toggle[aria-pressed="true"] .panel-toggle-fill {
+#header-right-sidebar-toggle[aria-pressed="true"] .panel-toggle-fill {
   x: 13px;
   width: 6px;
 }
 
 /* How far open a side panel is, 0 to 1, set on each element that slides.
    The slide transitions this number, never a width, so a resize drag writing
-   --sidebar-width or --assistant-width still follows the pointer mid-slide.
+   --sidebar-width or --right-sidebar-width still follows the pointer mid-slide.
    Not inherited, or every element in a panel would restyle on each frame. */
 @property --panel-reveal {
   syntax: "<number>";
@@ -99,7 +99,7 @@
    given this would replay its slide whenever the header came back from
    display: none. */
 @starting-style {
-  :is(#sidebar, #assistant).animated {
+  :is(#sidebar, #right-sidebar).animated {
     --panel-reveal: 0;
   }
 }
@@ -154,25 +154,25 @@
   pointer-events: none;
 }
 
-/* #header-sidebar-spacer's mirror: exactly #assistant's open width, so the
+/* #header-sidebar-spacer's mirror: exactly #right-sidebar's open width, so the
    inspector's tabs start at the column's edge. No end padding: the row's
    last box, the toggle or the window controls' room, reaches the window's
    edge, as the sidebar toggle does on the other side.
 
-   Its max-content is the column's floor (assistantPanel.ts): open, it never
+   Its max-content is the column's floor (rightSidebar.ts): open, it never
    outgrows the column, which would part its line from the column's edge. It
    still holds the toggle and the controls while it narrows with the column's
-   slide (assistant.css), down to them. */
-#header-assistant {
+   slide (right-sidebar.css), down to them. */
+#header-right-sidebar {
   flex-shrink: 0;
-  width: calc(var(--assistant-width) * var(--panel-reveal));
+  width: calc(var(--right-sidebar-width) * var(--panel-reveal));
   min-width: max-content;
   height: 100%;
   display: flex;
   align-items: center;
   gap: 2px;
   padding-inline-start: 6px;
-  container-name: header-assistant;
+  container-name: header-right-sidebar;
 }
 
 /* An editor group's tab strip. Pills scroll horizontally within it; the
@@ -248,10 +248,10 @@
 }
 
 /* The side panels slide out past the window's edges (sidebar.css,
-   assistant.css). clip, not hidden: hidden overflow is still scrollable, and
-   focus left in a sliding panel would scroll the whole workspace sideways to
-   follow it. Sideways only: the side panels' resize lines reach up out of it
-   into the header (panel-resize.css). */
+   right-sidebar.css). clip, not hidden: hidden overflow is still scrollable,
+   and focus left in a sliding panel would scroll the whole workspace sideways
+   to follow it. Sideways only: the side panels' resize lines reach up out of
+   it into the header (panel-resize.css). */
 #workspace {
   flex: 1;
   min-height: 0;

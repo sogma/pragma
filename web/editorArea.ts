@@ -67,7 +67,6 @@ import { createStagePreview, type StagePreview } from "./services/stagePreview.t
 import { inOneGroupOnly, type Tabs } from "./services/tabs.ts";
 import { channelsMenuItem, guidesMenuItem, lutsMenuItem, MEDIA_MENU, TRASH_MEDIA_MENU } from "./services/videoMenu.ts";
 import { bindingIn } from "./toolkitTargets.ts";
-import type { Inspector } from "./view/assistantPanel.ts";
 import { CHAT_LINK_MENU } from "./view/chat.ts";
 import type { ContextMenu } from "./view/contextMenu.ts";
 import { createEditorChrome, type EditorChrome, registerEditorChromeCommands } from "./view/editorChrome.ts";
@@ -91,6 +90,7 @@ import { proposalPane } from "./view/panes/proposalPane.ts";
 import { isTablePane } from "./view/panes/tablePane.ts";
 import { trashPane } from "./view/panes/trashPane.ts";
 import { versionPane } from "./view/panes/versionPane.ts";
+import type { Inspector } from "./view/rightSidebar.ts";
 import {
   type AppIndicators,
   createStatusbar,
@@ -382,10 +382,10 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
   }
 
   // A strip can't take its group's share of its own row: the header's tab
-  // area and the groups' row needn't share an edge, with a hidden assistant's
-  // toggle at one end and, on macOS, the traffic lights at the other. The
-  // first strip runs to where its group ends, so the second starts where its
-  // group does; it may shrink, rather than push into the header's controls.
+  // area and the groups' row needn't share an edge, with a hidden right
+  // sidebar's toggle at one end and, on macOS, the traffic lights at the
+  // other. The first strip runs to its group's end, so the second starts where
+  // its group does; it may shrink, but never pushes into the header's controls.
   function alignStrips(): void {
     const shown = shownParts();
     const start = deps.stripHost.getBoundingClientRect().left;

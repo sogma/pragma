@@ -14,7 +14,7 @@ export function settingsMarkup() {
 
 export function chatMarkup() {
   return {
-    chat: must<HTMLElement>("#assistant-chat", doc).cloneNode(true) as HTMLElement,
+    chat: must<HTMLElement>("#right-sidebar-chat", doc).cloneNode(true) as HTMLElement,
     models: must<HTMLElement>('.settings-category[data-settings-category="models"]', doc).cloneNode(
       true,
     ) as HTMLElement,

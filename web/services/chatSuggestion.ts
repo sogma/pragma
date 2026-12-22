@@ -1,6 +1,6 @@
 import { postChatSuggestion } from "../core/apiClient.ts";
 import { el } from "../lib/dom.ts";
-import { assistantHidden, type Setting } from "./settings.ts";
+import { rightSidebarHidden, type Setting } from "./settings.ts";
 
 /** A prediction belongs to one empty composer. Typing even a single
  * character dismisses it, so deleting a draft never brings it back. */
@@ -27,7 +27,7 @@ export function wireChatSuggestion(
   function available(): boolean {
     return (
       enabled.get() &&
-      !assistantHidden.get() &&
+      !rightSidebarHidden.get() &&
       !form.hidden &&
       !input.disabled &&
       input.value === "" &&
@@ -92,7 +92,7 @@ export function wireChatSuggestion(
   enabled.subscribe((on) => {
     if (!on) dismiss();
   });
-  assistantHidden.subscribe((hidden) => {
+  rightSidebarHidden.subscribe((hidden) => {
     if (hidden) dismiss();
   });
 

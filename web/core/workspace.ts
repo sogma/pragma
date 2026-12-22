@@ -2,7 +2,7 @@ import type { Tab } from "./apiClient.ts";
 
 // A group is the tabs one strip shows and the one of them on screen. The
 // workspace holds its groups in on-screen order, and exactly one has focus:
-// the group a command, the assistant and the copilot act on.
+// the group a command, the right sidebar and the copilot act on.
 //
 // `readingView` and `sourceMode` are the group's modes, not any tab's: each
 // holds across the files the group shows. A read-only tab reads whatever

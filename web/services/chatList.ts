@@ -1,5 +1,5 @@
-// The chats the assistant's chat panel knows of: the space's kept chats as it
-// last read them, the one it shows, the one a reply is on its way to, and
+// The chats the right sidebar's chat panel knows of: the space's kept chats as
+// it last read them, the one it shows, the one a reply is on its way to, and
 // those a reply reached out of sight. The panel keeps it; the Threads view
 // draws from it and never fetches, so the two never disagree. Both name and
 // draw a chat's context, and open its menu, by what this module exports.
@@ -42,7 +42,7 @@ export interface ChatListState {
   /** Chats a turn was sent from that no read has listed yet, newest first:
    * the host keeps a chat once it is asked something. */
   readonly started: readonly (ChatPlace & { readonly at: number })[];
-  /** The chat the assistant shows. */
+  /** The chat the right sidebar shows. */
   readonly showing: string;
   readonly working: ChatPlace | undefined;
   /** Chats a reply reached while another showed, this session. */

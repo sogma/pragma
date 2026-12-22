@@ -1,5 +1,5 @@
-/* The sidebar slides instead of narrowing, as #assistant does
-   (assistant.css): a negative start margin pulls its full width behind
+/* The sidebar slides instead of narrowing, as #right-sidebar does
+   (right-sidebar.css): a negative start margin pulls its full width behind
    #rail, so nothing inside re-lays out mid-slide. */
 #sidebar {
   width: var(--sidebar-width);

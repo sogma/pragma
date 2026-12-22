@@ -197,7 +197,7 @@
   background: var(--bg-hover);
 }
 
-/* The thread the assistant shows wears the grey of the tree's open file
+/* The thread the right sidebar shows wears the grey of the tree's open file
    (architecture.md, Visual system), never the accent. */
 .threads-row.is-showing {
   background: var(--bg-selected);

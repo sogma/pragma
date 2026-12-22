@@ -1,4 +1,4 @@
-// The toolkits in the assistant inspector's Tools tab (docs/protocol.md,
+// The toolkits in the right sidebar inspector's Tools tab (docs/protocol.md,
 // Flows → Actions): an accordion of every Flow the open document's Classes
 // or the open Table link, its action nodes as buttons, the document's runs
 // under them, and the result area a run draws into. A section's header
@@ -87,7 +87,7 @@ export function createToolkitPanel(elements: ToolkitPanelElements, deps: Toolkit
     },
   });
 
-  // data-empty dims the Tools tab (view/assistantPanel.ts).
+  // data-empty dims the Tools tab (view/rightSidebar.ts).
   function markEmpty(): void {
     elements.buttons.toggleAttribute("data-empty", !toolkitsShown && runs.element.hasAttribute("data-empty"));
   }

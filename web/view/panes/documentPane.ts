@@ -250,7 +250,7 @@ export interface DocumentPaneDeps {
   focusedDocumentPane: () => DocumentPane | undefined;
   // Whether that list shows each side as one list rather than by folder.
   linksOneList: Setting<boolean>;
-  // Brings the properties into view — the assistant shown, its Properties
+  // Brings the properties into view — the right sidebar shown, its Properties
   // tab selected — before Add property puts a row there to type into.
   revealProperties: () => void;
   // The document's word and character count, or the selection's when

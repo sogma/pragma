@@ -1,7 +1,7 @@
 /* A stacking context of its own, so what lies over the transcript (the
    header, and the fade and dots at its end) stays inside the chat, under the
-   resize strips at its edges (assistant.css). */
-#assistant-chat {
+   resize strips at its edges (right-sidebar.css). */
+#right-sidebar-chat {
   --chat-header-row: 32px;
   --chat-allowed-height: 24px;
   --chat-header-height: var(--chat-header-row);
@@ -11,14 +11,14 @@
   --chat-end-overlap: var(--chat-end-room);
   isolation: isolate;
   flex: 1;
-  min-height: var(--assistant-chat-min-height);
+  min-height: var(--right-sidebar-chat-min-height);
   display: flex;
   flex-direction: column;
 }
 
 /* Give the fade's room to the activity row while it's visible. Scrolling
    back through a long chat must keep old messages clear of the counts. */
-#assistant-chat:has(#chat-messages-end > :not([hidden])) {
+#right-sidebar-chat:has(#chat-messages-end > :not([hidden])) {
   --chat-end-overlap: 0px;
 }
 
@@ -177,7 +177,7 @@
   pointer-events: none;
 }
 
-/* Into the column's own grey (assistant.css), and as tall as the room, so
+/* Into the column's own grey (right-sidebar.css), and as tall as the room, so
    the transcript at its end dims nothing. It spares the scrollbar's 8px. */
 #chat-messages-end::before {
   content: "";

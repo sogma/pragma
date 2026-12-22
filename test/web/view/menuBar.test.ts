@@ -5,7 +5,7 @@ import type { PragmaElectronBridge } from "../../../web/core/apiClient.ts";
 import { type CommandContext, createCommands } from "../../../web/services/commands.ts";
 import { createKeybindings } from "../../../web/services/keybindings.ts";
 import { createMenus } from "../../../web/services/menus.ts";
-import { assistantHidden } from "../../../web/services/settings.ts";
+import { rightSidebarHidden } from "../../../web/services/settings.ts";
 import { wireMenuBar } from "../../../web/view/menuBar.ts";
 
 // Two turns: the spaces load first, and the menus are described a turn later.
@@ -19,7 +19,7 @@ const research = { id: "spc_research", name: "Research", path: "/spaces/research
 afterEach(() => {
   window.pragmaElectron = undefined;
   vi.unstubAllGlobals();
-  assistantHidden.set(false);
+  rightSidebarHidden.set(false);
 });
 
 function setup(platform = "darwin") {
@@ -220,15 +220,15 @@ describe("the menu bar", () => {
     expect(shown(menu("View"))).toContain("Hide Sidebar");
   });
 
-  it("labels the assistant item for what picking it does, however the column was closed", async () => {
+  it("labels the right sidebar item for what picking it does, however the column was closed", async () => {
     const { commands, menu } = setup();
-    commands.register({ id: "assistant.toggle", label: "Toggle Assistant", run: vi.fn() });
+    commands.register({ id: "rightSidebar.toggle", label: "Toggle Right Sidebar", run: vi.fn() });
     await tick();
-    expect(shown(menu("View"))).toContain("Hide Assistant");
+    expect(shown(menu("View"))).toContain("Hide Right Sidebar");
 
-    assistantHidden.set(true);
+    rightSidebarHidden.set(true);
     await tick();
-    expect(shown(menu("View"))).toContain("Show Assistant");
+    expect(shown(menu("View"))).toContain("Show Right Sidebar");
   });
 
   it("sends the menus again only when what they show changed", async () => {

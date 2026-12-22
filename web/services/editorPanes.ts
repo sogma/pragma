@@ -33,7 +33,7 @@ export interface EditorPane {
   readonly element: HTMLElement;
   // What this kind knows about the open file beyond the facts every file
   // shares, such as an image's dimensions, and about the file or Flow node it
-  // points at apart from its own. Mounted in the assistant's Info tab while
+  // points at apart from its own. Mounted in the right sidebar's Info tab while
   // the pane is. One element for the pane's life, kept current by the pane, so it
   // never has to be re-fetched on an open. Absent for a kind with neither.
   readonly inspector?: HTMLElement;
@@ -56,22 +56,22 @@ export interface EditorPane {
   // the box's: one element for the pane's life, mounted while the pane is.
   // Absent for a kind with none.
   readonly toolbarBelow?: HTMLElement;
-  // The files the open document links to, mounted in the assistant's Links
+  // The files the open document links to, mounted in the right sidebar's Links
   // tab while the pane is: one element for the pane's life, like the above.
   // Carries `data-empty` while the document links nowhere, which dims the
   // tab. Absent for a kind that lists none.
   readonly links?: HTMLElement;
-  // The open document's properties, mounted in the assistant's Properties
+  // The open document's properties, mounted in the right sidebar's Properties
   // tab while the pane is, like the above. Hidden while the open document
   // can keep none, so the tab says so; `data-empty` while it keeps none,
   // which dims the tab. Absent for a kind that never does.
   readonly properties?: HTMLElement;
   // The open document's controls (a canvas's layers and the selected layer's
-  // settings), mounted in the assistant's Controls tab while the pane is,
+  // settings), mounted in the right sidebar's Controls tab while the pane is,
   // like the above. Carries `data-empty` while it has none to show. Absent
   // for a kind that has none.
   readonly controls?: HTMLElement;
-  // The open document's async jobs, mounted in the assistant's Tools tab
+  // The open document's async jobs, mounted in the right sidebar's Tools tab
   // while the pane is, like the above. Carries `data-empty` while it has
   // none, which dims the tab unless the tab's own parts show something.
   // Absent for a kind that starts none.

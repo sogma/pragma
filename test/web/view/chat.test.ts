@@ -48,7 +48,7 @@ import { createChatTurns } from "../../../web/services/chatTurns.ts";
 import { type ConfirmOptions, createDialogService } from "../../../web/services/dialog.ts";
 import { createFormats } from "../../../web/services/formats.ts";
 import type { MenuContribution, MenuItem } from "../../../web/services/menus.ts";
-import { assistantHidden } from "../../../web/services/settings.ts";
+import { rightSidebarHidden } from "../../../web/services/settings.ts";
 import { createStagePreview } from "../../../web/services/stagePreview.ts";
 import { CHAT_LINK_MENU, type Chat, type ChatDeps, wireChat } from "../../../web/view/chat.ts";
 import { wireModelPickers } from "../../../web/view/modelSelect.ts";
@@ -284,9 +284,9 @@ const availableAgents = (...agents: ChatAgent[]) => new Emitter<readonly ChatAge
 const dots = () => document.querySelector("#chat-typing") as HTMLElement;
 const turnProgress = () => document.querySelector(".chat-turn-progress") as HTMLElement;
 const observerStop = () =>
-  [...document.querySelectorAll<HTMLButtonElement>('#assistant-chat button[aria-label^="Stop "]:not(#chat-send)')].find(
-    (button) => !button.closest("[hidden]"),
-  );
+  [
+    ...document.querySelectorAll<HTMLButtonElement>('#right-sidebar-chat button[aria-label^="Stop "]:not(#chat-send)'),
+  ].find((button) => !button.closest("[hidden]"));
 const noActivity = { listed: 0, read: 0, staged: 0 };
 const working = (chat: string, turn = "first") => ({
   chat,
@@ -1289,7 +1289,7 @@ describe("stopping an observed turn", () => {
       if (result === "success") pending.resolve();
       else pending.reject(new ApiError("Turn ended", 409));
       await new Promise((resolve) => setTimeout(resolve, 0));
-      expect(document.querySelector("#assistant-chat")?.textContent).not.toContain("Could not stop");
+      expect(document.querySelector("#right-sidebar-chat")?.textContent).not.toContain("Could not stop");
       expect(observerStop()?.disabled).toBe(false);
       observerStop()?.click();
       expect(postChatStop).toHaveBeenLastCalledWith({ chat: thread.id, turn: "third" });
@@ -1300,7 +1300,9 @@ describe("stopping an observed turn", () => {
     const { turns, progress } = await observe();
     vi.mocked(postChatStop).mockRejectedValueOnce(new Error("offline"));
     observerStop()?.click();
-    await vi.waitFor(() => expect(document.querySelector("#assistant-chat")?.textContent).toContain("Could not stop"));
+    await vi.waitFor(() =>
+      expect(document.querySelector("#right-sidebar-chat")?.textContent).toContain("Could not stop"),
+    );
     turns.beginPoll()([{ ...progress, read: 12 }]);
     expect(turnProgress().textContent).toBe("Could not stop the turn. Try again. · 12 reads");
     expect(observerStop()?.disabled).toBe(false);
@@ -3219,7 +3221,7 @@ describe("a chat per scope", () => {
     expect(transcript()).toEqual(["about a", "Noted."]);
     expect(postChatSuggestion).not.toHaveBeenCalled();
     expect(list.get().unread.size).toBe(0);
-    // Shown from outside the assistant, so its header flashes.
+    // Shown from outside the right sidebar, so its header flashes.
     expect(document.querySelector(".chat-header")?.classList.contains("flash")).toBe(true);
   });
 
@@ -3245,20 +3247,20 @@ describe("a chat per scope", () => {
     expect(scopeName()).toBe("a");
   });
 
-  it("brings the assistant up for a chat the Threads view shows", async () => {
+  it("brings the right sidebar up for a chat the Threads view shows", async () => {
     const list = createChatList();
     const deps = setup("suggesting", { list });
-    const toggles = () => vi.mocked(deps.commands.run).mock.calls.filter(([id]) => id === "assistant.toggle");
+    const toggles = () => vi.mocked(deps.commands.run).mock.calls.filter(([id]) => id === "rightSidebar.toggle");
     chat.start("projects/b");
     expect(toggles()).toHaveLength(0);
 
-    assistantHidden.set(true);
+    rightSidebarHidden.set(true);
     try {
       chat.start("projects/c");
       await chat.open({ id: list.get().showing, scope: "projects/c" });
       expect(toggles()).toHaveLength(2);
     } finally {
-      assistantHidden.set(false);
+      rightSidebarHidden.set(false);
     }
   });
 
@@ -4435,7 +4437,9 @@ describe("links in a reply", () => {
     }
     await vi.waitFor(() => expect(document.querySelector(".link-preview .editor-reading-content")).not.toBeNull());
     expect(deps.loadFile).toHaveBeenCalledWith("note.md");
-    expect(document.querySelector("#assistant-chat > .link-preview-veil")?.classList.contains("is-shown")).toBe(true);
+    expect(document.querySelector("#right-sidebar-chat > .link-preview-veil")?.classList.contains("is-shown")).toBe(
+      true,
+    );
     document.querySelector<HTMLButtonElement>(".link-preview .preview-open")?.click();
     expect(deps.tabs.openEntry).toHaveBeenLastCalledWith("note.md", { place: "tab" });
   });

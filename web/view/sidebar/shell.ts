@@ -200,8 +200,9 @@ export function createSidebarShell(
   const floor = pixelToken("--sidebar-min-width");
   const setWidth = (px: number) => document.documentElement.style.setProperty("--sidebar-width", `${px}px`);
   // A width saved in a wider window is capped so the editor beside it keeps
-  // its minimum. The cap leaves the assistant out on purpose: restored after
-  // the sidebar, it is the panel that gives way when the two leave too little.
+  // its minimum. The cap leaves the right sidebar out on purpose: restored
+  // after the sidebar, it is the panel that gives way when the two leave too
+  // little.
   const saved = width.get();
   if (saved !== undefined) {
     const room = window.innerWidth - pixelToken("--rail-width") - pixelToken("--editor-group-min-width");

@@ -1,4 +1,4 @@
-// The assistant rail's chat panel: the copilot conversation, plus the card
+// The right sidebar's chat panel: the copilot conversation, plus the card
 // that gates the files a turn proposes to create or edit, or in Editing mode
 // reports each change made with its Undo.
 // The host keeps each chat; the panel shows one per scope, and draws a kept
@@ -88,7 +88,7 @@ import type { DialogService } from "../services/dialog.ts";
 import type { FormatRegistry } from "../services/formats.ts";
 import type { ContextMenuService, MenuItem, MenuRegistry } from "../services/menus.ts";
 import { describeUnsaved, type SaveQueueState } from "../services/saveQueue.ts";
-import { assistantHidden, type Setting } from "../services/settings.ts";
+import { rightSidebarHidden, type Setting } from "../services/settings.ts";
 import type { SpaceChanges } from "../services/spaceChanges.ts";
 import type { StagePreview } from "../services/stagePreview.ts";
 import type { Tabs } from "../services/tabs.ts";
@@ -167,7 +167,7 @@ export interface ChatDeps {
    * row. */
   spaceTrust: { askForOpenSpace(): Promise<void> };
   /** Runs a library's Properties, from a chat its copilot may not see,
-   * shows the Threads view from the Threads list, and brings the assistant
+   * shows the Threads view from the Threads list, and brings the right sidebar
    * up for a chat shown from outside it. */
   commands: Pick<CommandRegistry, "run">;
   commandContext(): CommandContext;
@@ -181,10 +181,10 @@ export interface Chat {
   /** Shows the chat of the scope the screen now calls for. */
   follow(): void;
   /** Shows a chat of the space's, which stays whatever the tabs show,
-   * bringing the assistant up. */
+   * bringing the right sidebar up. */
   open(chat: Pick<ChatSummary, "id" | "scope">): Promise<void>;
   /** Shows a new chat ready to type in, in `scope`, held as an opened one is;
-   * with none, where New thread starts one. Brings the assistant up. */
+   * with none, where New thread starts one. Brings the right sidebar up. */
   start(scope?: string): void;
   /** Reads the space's chats again, for one kept by another window or the
    * phone. Settles once the list has them, or the read failed. */
@@ -1306,7 +1306,7 @@ export function wireChat(deps: ChatDeps): Chat {
     formats: deps.formats,
     openPath: openBeside,
     openBeside,
-    area: must<HTMLElement>("#assistant-chat"),
+    area: must<HTMLElement>("#right-sidebar-chat"),
     runs: "left",
     contextMenu: deps.contextMenu,
     dialog: deps.dialog,
@@ -1738,10 +1738,10 @@ export function wireChat(deps: ChatDeps): Chat {
     if (!(event.target instanceof Element) || !event.target.closest('button, [role="button"]')) input.focus();
   });
 
-  // A chat shown from outside the assistant, as the Threads view shows one,
+  // A chat shown from outside the right sidebar, as the Threads view shows one,
   // must be seen: brought up, and its header flashed once it shows there.
   function bringUp(): void {
-    if (assistantHidden.get()) void deps.commands.run("assistant.toggle", deps.commandContext());
+    if (rightSidebarHidden.get()) void deps.commands.run("rightSidebar.toggle", deps.commandContext());
   }
 
   return {

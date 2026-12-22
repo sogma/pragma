@@ -79,7 +79,7 @@ test("edits a toolkit button and uses it to open a file beside the focused docum
   await expect(icon).toHaveCSS("mask-image", mask);
 
   await (await treeRow(page, `draft-${stamp}.md`)).click();
-  if (!(await page.locator("#assistant").isVisible())) await page.locator("#header-assistant-toggle").click();
+  if (!(await page.locator("#right-sidebar").isVisible())) await page.locator("#header-right-sidebar-toggle").click();
   await page.locator("#inspector-tab-tools").click();
   const button = page.locator("#button-list .run-button", { hasText: "Open guide" });
   await expect(button.locator(".flow-node-dot")).toHaveCSS("mask-image", mask);
@@ -121,7 +121,7 @@ test("edits a toolkit button and uses it to open a file beside the focused docum
   await strips.last().locator(".editor-tab-close").click();
   await expect(groups).toHaveCount(1);
   await toggle("Format");
-  await page.locator("#header-assistant-toggle").click();
+  await page.locator("#header-right-sidebar-toggle").click();
   await openGuide.click();
   await expect(page.locator("#inspector-tools")).toBeVisible();
   await expect(groups).toHaveCount(2);
@@ -182,7 +182,7 @@ test("a Table's Tools column runs its linked button on just the ticked rows", as
   const ticks = group.getByRole("checkbox", { name: "Select row", exact: true });
   await ticks.nth(0).check();
   await ticks.nth(2).check();
-  if (await page.locator("#assistant").isVisible()) await page.locator("#header-assistant-toggle").click();
+  if (await page.locator("#right-sidebar").isVisible()) await page.locator("#header-right-sidebar-toggle").click();
   await expect(page.locator("#inspector-tools")).toBeHidden();
   const more = group.locator('.editor-toolbar-box button[aria-label="More options"]');
   const tools = page.getByRole("menuitemcheckbox", { name: "Tools", exact: true });

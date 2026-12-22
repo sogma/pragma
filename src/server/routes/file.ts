@@ -615,9 +615,9 @@ export function mountFileRoutes(
     return c.json<PassageResults>(results);
   });
 
-  // The assistant's Info tab: facts every entry has, for any kind. Stat only —
-  // never a read — so it costs the same for a gigabyte take as for a note.
-  // An empty path is the space's own folder, whose gallery asks too.
+  // The right sidebar's Info tab: facts every entry has, for any kind. Stat
+  // only — never a read — so it costs the same for a gigabyte take as for a
+  // note. An empty path is the space's own folder, whose gallery asks too.
   app.get("/api/file/info", async (c) => {
     const relativePath = c.req.query("path");
     if (relativePath === undefined) return c.text("Missing path query parameter", 400);

@@ -2519,7 +2519,7 @@ export async function postDeletePublisher(id: string): Promise<void> {
 
 export class PublishDocumentError extends Error {}
 
-// The assistant rail's context panel's Publish/Update button
+// The right sidebar's context panel's Publish/Update button
 // (docs/publishing.md's Publishing a document section) — one call for both first publish and
 // every update after, same as the server route: whether it's a create or an
 // update is decided server-side by whether the file already carries an id.

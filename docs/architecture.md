@@ -189,7 +189,7 @@ Manual folder order is portable; gallery sorting is host layout until set as the
 
 ## Workspace and UI ownership
 
-The header spans rail, sidebar, editor and assistant. Dialogs overlay the frame; login is separate. Registries supply views, panes and inspector tabs. The shell owns placement; contributions own content.
+The header spans rail, sidebar, editor and right sidebar. Dialogs overlay the frame; login is separate. Registries supply views, panes and inspector tabs. The shell owns placement; contributions own content.
 
 A list that belongs with the space's files, such as its trash, tags or presets, is a section in the Space tree's section stack; a sidebar view is a separate way across the space or the install.
 

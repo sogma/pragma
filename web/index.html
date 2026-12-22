@@ -63,8 +63,8 @@
            sit over its ends: macOS's traffic lights, or the minimize, maximize
            and close Electron draws, whose room #header-window-controls keeps.
            Editor groups render their tab strips into #header-tabs;
-           #header-sidebar-spacer and #header-assistant track #sidebar's and
-           #assistant's widths so the strips start where the groups do. -->
+           #header-sidebar-spacer and #header-right-sidebar track #sidebar's and
+           #right-sidebar's widths so the strips start where the groups do. -->
       <header id="app-header">
         <button id="header-sidebar-toggle" type="button" class="icon-button" aria-label="Toggle sidebar" aria-pressed="true">
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -74,7 +74,7 @@
         </button>
         <div id="header-sidebar-spacer" class="panel-slide"></div>
         <div id="header-tabs"></div>
-        <div id="header-assistant" class="panel-slide">
+        <div id="header-right-sidebar" class="panel-slide">
           <div id="inspector-tabs" role="tablist" aria-label="Inspector">
             <button id="inspector-tab-controls" type="button" class="icon-button rail-icon inspector-tab" role="tab" aria-controls="inspector-controls" aria-label="Controls" hidden>
               <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
@@ -116,7 +116,7 @@
               </svg>
             </button>
           </div>
-          <button id="header-assistant-toggle" type="button" class="icon-button" aria-label="Toggle assistant" aria-pressed="true">
+          <button id="header-right-sidebar-toggle" type="button" class="icon-button" aria-label="Toggle right sidebar" aria-pressed="true">
             <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <rect x="3" y="4" width="18" height="16" rx="2" />
               <rect class="panel-toggle-fill" x="16.75" y="6" width="2.25" height="12" rx="1" fill="currentColor" stroke="none" />
@@ -260,9 +260,9 @@
           <div id="console-entries"></div>
         </section>
       </main>
-      <div id="assistant-resize-handle" class="resize-handle ew through-header"></div>
-      <aside id="assistant" class="panel-slide">
-        <section id="assistant-inspector">
+      <div id="right-sidebar-resize-handle" class="resize-handle ew through-header"></div>
+      <aside id="right-sidebar" class="panel-slide">
+        <section id="right-sidebar-inspector">
           <div id="inspector-tools" class="inspector-panel" role="tabpanel" aria-labelledby="inspector-tab-tools" hidden>
             <div id="context-panel" class="inspector-section context-panel" hidden></div>
             <div id="button-list"></div>
@@ -282,8 +282,8 @@
             <div id="inspector-pane-slot"></div>
           </div>
         </section>
-        <div id="assistant-split-handle" class="resize-handle ns"></div>
-        <section id="assistant-chat">
+        <div id="right-sidebar-split-handle" class="resize-handle ns"></div>
+        <section id="right-sidebar-chat">
           <div id="chat-messages" class="scrollbar-room"></div>
           <div id="chat-messages-end">
             <div id="chat-typing" class="typing-juggle" role="status" aria-label="Waiting for a reply" hidden><span></span><span></span><span></span></div>

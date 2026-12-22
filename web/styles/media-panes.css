@@ -3,9 +3,9 @@
    (mediaHud.ts). */
 
 /* Read-only image preview, centred in the pane. Its details are in the
-   assistant's Info tab, the glanceable ones also in the hover overlay below.
-   It holds focus for its keys, G and D, with no ring: the pane itself is not
-   a control. */
+   right sidebar's Info tab, the glanceable ones also in the hover overlay
+   below. It holds focus for its keys, G and D, with no ring: the pane itself
+   is not a control. */
 .editor-image {
   flex: 1;
   min-height: 0;

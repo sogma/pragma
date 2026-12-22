@@ -68,7 +68,6 @@ import { createTabs, type PlacedOpenOptions } from "./services/tabs.ts";
 import { createToolkitTargets } from "./toolkitTargets.ts";
 import { mountAnimatedMark } from "./view/animatedMark.ts";
 import { wireApiPanel } from "./view/apiPanel.ts";
-import { wireAssistantPanel } from "./view/assistantPanel.ts";
 import { wireChat } from "./view/chat.ts";
 import { wireColorThemeControl } from "./view/colorTheme.ts";
 import { wireConsoleMenu } from "./view/consoleMenu.ts";
@@ -98,6 +97,7 @@ import { pdfPane } from "./view/panes/pdfPane.ts";
 import { tablePane } from "./view/panes/tablePane.ts";
 import { createPropertyEditor } from "./view/propertyEditor.ts";
 import { createQuickOpen } from "./view/quickOpen.ts";
+import { wireRightSidebar } from "./view/rightSidebar.ts";
 import { createSettingsPanel } from "./view/settingsPanel.ts";
 import { wireShortcutsPanel } from "./view/shortcutsPanel.ts";
 import { createBookmarksView } from "./view/sidebar/bookmarks.ts";
@@ -407,8 +407,8 @@ async function main(): Promise<void> {
   wireWindowControls(window.pragmaElectron, settings.zoom);
 
   inspectorTabs.register(createGraphTab({ tabs: () => tabs, contextMenu }));
-  // Restore the sidebar width and window controls first. Both constrain the assistant width.
-  const inspector = wireAssistantPanel(settings, { commands, keybindings, menus, contextMenu });
+  // Restore the sidebar width and window controls first. Both constrain the right sidebar.
+  const inspector = wireRightSidebar(settings, { commands, keybindings, menus, contextMenu });
 
   wireThemeControl(settingTheme, settings.theme, contextMenu, window.pragmaElectron);
   wireZoom({ zoom: settings.zoom, bridge: window.pragmaElectron, commands, keybindings, menus, contextMenu });

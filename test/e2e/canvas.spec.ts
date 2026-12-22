@@ -576,7 +576,7 @@ test("resizes from ⋮ › Canvas size…, and the editor, the file from disk an
 });
 
 async function controlsTab(page: Page) {
-  if (!(await page.locator("#assistant").isVisible())) await page.locator("#header-assistant-toggle").click();
+  if (!(await page.locator("#right-sidebar").isVisible())) await page.locator("#header-right-sidebar-toggle").click();
   const controls = page.getByRole("tabpanel", { name: "Controls" });
   await expect(controls).toBeVisible();
   return controls.locator(".canvas-layer-row");

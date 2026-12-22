@@ -115,9 +115,9 @@ export function createSetting<T extends string>(key: string, parse: (stored: str
 export const sidebarView = createStringSetting("pragma:sidebar-view");
 export const sidebarLibrary = createStringSetting("pragma:sidebar-library");
 
-export const assistantHidden = createBooleanSetting("pragma:assistant-hidden", (stored) => stored === "true");
+export const rightSidebarHidden = createBooleanSetting("pragma:right-sidebar-hidden", (stored) => stored === "true");
 
-// The assistant inspector's selected tab ("" means the default) and whether
+// The right sidebar inspector's selected tab ("" means the default) and whether
 // it is folded down to its tab strip.
 export const inspectorView = createStringSetting("pragma:inspector-view");
 export const inspectorCollapsed = createBooleanSetting("pragma:inspector-collapsed", (stored) => stored === "true");
@@ -198,7 +198,7 @@ function createSizeSetting(key: string, max = Number.POSITIVE_INFINITY): Setting
 }
 
 export const sidebarWidth = createSizeSetting("pragma:sidebar-width");
-export const assistantWidth = createSizeSetting("pragma:assistant-width");
+export const rightSidebarWidth = createSizeSetting("pragma:right-sidebar-width");
 export const inspectorHeight = createSizeSetting("pragma:inspector-height");
 export const consoleHeight = createSizeSetting("pragma:console-height");
 export const editorSplit = createSizeSetting("pragma:editor-split", 1);

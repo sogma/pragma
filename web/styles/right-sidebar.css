@@ -1,9 +1,9 @@
 /* The column slides instead of narrowing: a negative end margin pulls its
    full width past the window's edge (#workspace clips it), so nothing inside
    re-lays out mid-slide. */
-#assistant {
-  width: var(--assistant-width);
-  margin-inline-end: calc(var(--assistant-width) * (var(--panel-reveal) - 1));
+#right-sidebar {
+  width: var(--right-sidebar-width);
+  margin-inline-end: calc(var(--right-sidebar-width) * (var(--panel-reveal) - 1));
   flex-shrink: 0;
   background: var(--bg-panel);
   border-inline-start: 1px solid var(--border-color);
@@ -15,8 +15,8 @@
    stacking context of its own (chat.css), later in DOM order, so it would
    paint over the strips that reach into it, the column's edge and the split
    above it. */
-#assistant-resize-handle,
-#assistant-split-handle {
+#right-sidebar-resize-handle,
+#right-sidebar-split-handle {
   z-index: 1;
 }
 
@@ -24,7 +24,7 @@
    the split drag's output, written to --inspector-height on the element; it
    may still shrink in a short window, so the chat's own floor holds. Folded,
    it is gone and the chat has the column. */
-#assistant-inspector {
+#right-sidebar-inspector {
   flex: 0 1 var(--inspector-height, 45%);
   min-height: var(--inspector-min-height);
   display: flex;
@@ -32,7 +32,7 @@
   border-bottom: 1px solid var(--border-color);
 }
 
-#assistant-inspector.collapsed {
+#right-sidebar-inspector.collapsed {
   display: none;
 }
 

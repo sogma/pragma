@@ -56,8 +56,8 @@
   padding-block: 4px 2px;
 }
 
-/* On the assistant's grey column a box is the card primitive's white one: a
-   Settings card's fill is the column's own grey there, and would vanish. */
+/* On the right sidebar's grey column a box is the card primitive's white one:
+   a Settings card's fill is the column's own grey there, and would vanish. */
 .context-settings-card .settings-card {
   background: var(--bg-primary);
 }

@@ -136,7 +136,7 @@
 @import "./styles/card-design.css" layer(components);
 @import "./styles/file-preview.css" layer(components);
 @import "./styles/gallery-cards.css" layer(components);
-@import "./styles/assistant.css" layer(components);
+@import "./styles/right-sidebar.css" layer(components);
 @import "./styles/inspector-links.css" layer(components);
 @import "./styles/graph.css" layer(components);
 @import "./styles/toolkits.css" layer(components);

@@ -1,7 +1,7 @@
 // The Threads view: every Copilot thread the space keeps, under its context,
 // newest first.
 // What it draws is the chat panel's (services/chatList.ts); a row shows its
-// thread in the assistant, and its right-click opens the Threads list's row
+// thread in the right sidebar, and its right-click opens the Threads list's row
 // menu. The interface says thread; the code and the host keep "chat".
 //
 // A closed thread leaves its context for the Closed section at the foot,
@@ -263,10 +263,10 @@ export function createThreadsView(deps: ThreadsViewDeps): SidebarView {
     return group;
   }
 
-  // The thread the assistant shows wears the tree's open-file grey. Working, a
-  // spinner stands where its time would. A closed one, listed out of its
-  // context, leads with that context's icon. A kept one's close or reopen
-  // button sits beside the row's own, a button holding none.
+  // The thread the right sidebar shows wears the tree's open-file grey.
+  // Working, a spinner stands where its time would. A closed one, listed out
+  // of its context, leads with that context's icon. A kept one's close or
+  // reopen button sits beside the row's own, a button holding none.
   function rowElement(row: Row, state: ChatListState, context?: string): HTMLElement {
     const element = el("div", "threads-row");
     const button = el("button", "threads-row-open");
@@ -431,8 +431,8 @@ export function createThreadsView(deps: ThreadsViewDeps): SidebarView {
     },
   });
 
-  // With `{ scope }`, the assistant's way here: the view on that context, or
-  // as it was left when the context has no open thread, so a search that
+  // With `{ scope }`, the right sidebar's way here: the view on that context,
+  // or as it was left when the context has no open thread, so a search that
   // never hid it stays.
   deps.commands.register({
     id: "threads.show",

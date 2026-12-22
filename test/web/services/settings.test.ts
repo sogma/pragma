@@ -288,10 +288,10 @@ describe("panel sizes", () => {
 
   it("read anything but a positive size as absent, and a share only below 1", async () => {
     for (const stored of ["", "wide", "0", "-40", "Infinity"]) {
-      localStorage.setItem("pragma:assistant-width", stored);
+      localStorage.setItem("pragma:right-sidebar-width", stored);
       vi.resetModules();
       const fresh = await import("../../../web/services/settings.ts");
-      expect(fresh.assistantWidth.get()).toBeUndefined();
+      expect(fresh.rightSidebarWidth.get()).toBeUndefined();
     }
     localStorage.setItem("pragma:editor-split", "1");
     vi.resetModules();

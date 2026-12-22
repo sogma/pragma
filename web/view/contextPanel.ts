@@ -1,6 +1,6 @@
-// The context panel, first in the assistant's Tools tab: document-scoped native
-// controls that are deliberately not a toolkit, Publish/Update and, on a
-// published index.md, Update Page Order. It sits above the toolkit accordion
+// The context panel, first in the right sidebar's Tools tab: document-scoped
+// native controls that are deliberately not a toolkit, Publish/Update and, on
+// a published index.md, Update Page Order. It sits above the toolkit accordion
 // rather than below it, so a running toolkit's result stays against its
 // buttons and never pushes Publish down.
 //

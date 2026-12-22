@@ -11,7 +11,7 @@ import {
 import { createKeybindings } from "../../../web/services/keybindings.ts";
 import { createMenus, type MenuItem } from "../../../web/services/menus.ts";
 import type { Setting } from "../../../web/services/settings.ts";
-import { createInspector, wireAssistantPanel } from "../../../web/view/assistantPanel.ts";
+import { createInspector, wireRightSidebar } from "../../../web/view/rightSidebar.ts";
 
 vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -38,7 +38,7 @@ function registries() {
 // The column as web/index.html has it, trimmed to what the module reads.
 beforeEach(() => {
   document.body.innerHTML = `
-    <div id="header-assistant">
+    <div id="header-right-sidebar">
       <div id="inspector-tabs">
         <button id="inspector-tab-controls" class="inspector-tab" hidden></button>
         <button id="inspector-tab-tools" class="inspector-tab"></button>
@@ -46,20 +46,20 @@ beforeEach(() => {
         <button id="inspector-tab-properties" class="inspector-tab"></button>
         <button id="inspector-tab-info" class="inspector-tab"></button>
       </div>
-      <button id="header-assistant-toggle"></button>
+      <button id="header-right-sidebar-toggle"></button>
     </div>
     <main id="editor"></main>
-    <div id="assistant-resize-handle"></div>
-    <aside id="assistant">
-      <section id="assistant-inspector">
+    <div id="right-sidebar-resize-handle"></div>
+    <aside id="right-sidebar">
+      <section id="right-sidebar-inspector">
         <div id="inspector-info"><div id="inspector-pane-slot"></div></div>
         <div id="inspector-links" hidden><div id="inspector-links-slot"></div></div>
         <div id="inspector-properties" hidden><div id="inspector-properties-slot"></div></div>
         <div id="inspector-controls" hidden><div id="inspector-controls-slot"></div></div>
         <div id="inspector-tools" hidden><div id="context-panel" hidden></div><div id="button-list"></div><div id="inspector-tools-slot"></div></div>
       </section>
-      <div id="assistant-split-handle"></div>
-      <section id="assistant-chat"></section>
+      <div id="right-sidebar-split-handle"></div>
+      <section id="right-sidebar-chat"></section>
     </aside>`;
 });
 
@@ -99,7 +99,7 @@ function setup(
   const folderTotals = vi.fn((_path: string): string | undefined => "12 files, 3 folders");
   const view = fakeSetting(remembered);
   const collapsed = fakeSetting(false);
-  const showAssistant = vi.fn();
+  const showRightSidebar = vi.fn();
   const height = fakeSetting<number | undefined>(undefined);
   const order = fakeSetting(saved);
   const contextMenu = { open: vi.fn() };
@@ -111,11 +111,11 @@ function setup(
     collapsed,
     order,
     height,
-    showAssistant,
+    showRightSidebar,
     contributed,
     contextMenu,
   });
-  return { inspector, fileInfo, fileSha256, folderTotals, view, collapsed, order, showAssistant, contextMenu };
+  return { inspector, fileInfo, fileSha256, folderTotals, view, collapsed, order, showRightSidebar, contextMenu };
 }
 
 describe("the inspector's Info tab", () => {
@@ -353,15 +353,15 @@ describe("the inspector's tabs", () => {
 
     tools.click();
     expect(collapsed.get()).toBe(true);
-    expect(el("#assistant-inspector").classList.contains("collapsed")).toBe(true);
+    expect(el("#right-sidebar-inspector").classList.contains("collapsed")).toBe(true);
     expect(el("#inspector-tools").hidden).toBe(true);
-    expect(el("#assistant-split-handle").hidden).toBe(true);
+    expect(el("#right-sidebar-split-handle").hidden).toBe(true);
     expect(tools.getAttribute("aria-selected")).toBe("false");
 
     info.click();
     expect(collapsed.get()).toBe(false);
     expect(el("#inspector-info").hidden).toBe(false);
-    expect(el("#assistant-split-handle").hidden).toBe(false);
+    expect(el("#right-sidebar-split-handle").hidden).toBe(false);
   });
 
   it("places the bar on the remembered tab without sliding, and slides it from the first pick on", () => {
@@ -373,7 +373,7 @@ describe("the inspector's tabs", () => {
       collapsed: fakeSetting(false),
       order: fakeSetting<readonly string[]>([]),
       height: fakeSetting<number | undefined>(undefined),
-      showAssistant: vi.fn(),
+      showRightSidebar: vi.fn(),
       contributed: createInspectorTabs(),
       contextMenu: { open: vi.fn() },
     });
@@ -426,7 +426,7 @@ describe("the inspector's tabs", () => {
       collapsed: fakeSetting(false),
       order: fakeSetting<readonly string[]>([]),
       height: fakeSetting<number | undefined>(undefined),
-      showAssistant: vi.fn(),
+      showRightSidebar: vi.fn(),
       contributed: createInspectorTabs(),
       contextMenu: { open: vi.fn() },
     });
@@ -444,7 +444,7 @@ describe("the inspector's tabs", () => {
       collapsed: fakeSetting(false),
       order: fakeSetting<readonly string[]>([]),
       height: fakeSetting<number | undefined>(undefined),
-      showAssistant: vi.fn(),
+      showRightSidebar: vi.fn(),
       contributed: createInspectorTabs(),
       contextMenu: { open: vi.fn() },
     });
@@ -461,11 +461,11 @@ describe("the inspector's tabs", () => {
       collapsed: fakeSetting(true),
       order: fakeSetting<readonly string[]>([]),
       height: fakeSetting<number | undefined>(undefined),
-      showAssistant: vi.fn(),
+      showRightSidebar: vi.fn(),
       contributed: createInspectorTabs(),
       contextMenu: { open: vi.fn() },
     });
-    expect(el("#assistant-inspector").classList.contains("collapsed")).toBe(true);
+    expect(el("#right-sidebar-inspector").classList.contains("collapsed")).toBe(true);
     expect(el("#inspector-tools").hidden).toBe(true);
     el("#inspector-tab-tools").click();
     expect(el("#inspector-tools").hidden).toBe(false);
@@ -473,10 +473,10 @@ describe("the inspector's tabs", () => {
 
   it("a reveal unfolds onto the asked-for view and shows the whole column", () => {
     const hidden = fakeSetting(true);
-    const inspector = wireAssistantPanel(
+    const inspector = wireRightSidebar(
       {
-        assistantHidden: hidden,
-        assistantWidth: fakeSetting<number | undefined>(undefined),
+        rightSidebarHidden: hidden,
+        rightSidebarWidth: fakeSetting<number | undefined>(undefined),
         inspectorView: fakeSetting("info"),
         inspectorCollapsed: fakeSetting(true),
         inspectorTabOrder: fakeSetting<readonly string[]>([]),
@@ -484,16 +484,16 @@ describe("the inspector's tabs", () => {
       },
       registries(),
     );
-    expect(el("#assistant").hidden).toBe(true);
-    expect(el("#header-assistant").classList.contains("collapsed")).toBe(true);
+    expect(el("#right-sidebar").hidden).toBe(true);
+    expect(el("#header-right-sidebar").classList.contains("collapsed")).toBe(true);
 
     inspector.show("tools");
 
-    expect(el("#assistant").hidden).toBe(false);
-    expect(el("#header-assistant").classList.contains("collapsed")).toBe(false);
+    expect(el("#right-sidebar").hidden).toBe(false);
+    expect(el("#header-right-sidebar").classList.contains("collapsed")).toBe(false);
     expect(hidden.get()).toBe(false);
     expect(el("#inspector-tools").hidden).toBe(false);
-    expect(el("#assistant-inspector").classList.contains("collapsed")).toBe(false);
+    expect(el("#right-sidebar-inspector").classList.contains("collapsed")).toBe(false);
   });
 });
 
@@ -719,7 +719,7 @@ describe("the inspector's Controls tab", () => {
   });
 
   it("is selected under a fold without unfolding it or showing the column", () => {
-    const { inspector, collapsed, showAssistant } = setup();
+    const { inspector, collapsed, showRightSidebar } = setup();
     el("#inspector-tab-info").click();
     expect(collapsed.get()).toBe(true);
 
@@ -727,7 +727,7 @@ describe("the inspector's Controls tab", () => {
     inspector.setPane(canvasPane());
     expect(collapsed.get()).toBe(true);
     expect(el("#inspector-controls").hidden).toBe(true);
-    expect(showAssistant).not.toHaveBeenCalled();
+    expect(showRightSidebar).not.toHaveBeenCalled();
 
     controlsTab().click();
     expect(collapsed.get()).toBe(false);
@@ -766,14 +766,14 @@ describe("the inspector's Controls tab", () => {
   });
 });
 
-describe("the assistant's slide", () => {
+describe("the right sidebar's slide", () => {
   const animated = (selector: string) => el(selector).classList.contains("animated");
 
   it("restores the saved state in place, and slides from the first toggle on", () => {
-    wireAssistantPanel(
+    wireRightSidebar(
       {
-        assistantHidden: fakeSetting(true),
-        assistantWidth: fakeSetting<number | undefined>(undefined),
+        rightSidebarHidden: fakeSetting(true),
+        rightSidebarWidth: fakeSetting<number | undefined>(undefined),
         inspectorView: fakeSetting("info"),
         inspectorCollapsed: fakeSetting(false),
         inspectorTabOrder: fakeSetting<readonly string[]>([]),
@@ -781,19 +781,19 @@ describe("the assistant's slide", () => {
       },
       registries(),
     );
-    expect(el("#assistant").hidden).toBe(true);
-    expect(animated("#assistant")).toBe(false);
-    expect(animated("#header-assistant")).toBe(false);
+    expect(el("#right-sidebar").hidden).toBe(true);
+    expect(animated("#right-sidebar")).toBe(false);
+    expect(animated("#header-right-sidebar")).toBe(false);
 
-    el("#header-assistant-toggle").click();
+    el("#header-right-sidebar-toggle").click();
 
-    expect(el("#assistant").hidden).toBe(false);
-    expect(animated("#assistant")).toBe(true);
-    expect(animated("#header-assistant")).toBe(true);
+    expect(el("#right-sidebar").hidden).toBe(false);
+    expect(animated("#right-sidebar")).toBe(true);
+    expect(animated("#header-right-sidebar")).toBe(true);
   });
 });
 
-describe("Toggle Assistant", () => {
+describe("Toggle Right Sidebar", () => {
   afterEach(() => {
     vi.restoreAllMocks();
   });
@@ -801,10 +801,10 @@ describe("Toggle Assistant", () => {
   function wire() {
     const hidden = fakeSetting(false);
     const deps = registries();
-    wireAssistantPanel(
+    wireRightSidebar(
       {
-        assistantHidden: hidden,
-        assistantWidth: fakeSetting<number | undefined>(undefined),
+        rightSidebarHidden: hidden,
+        rightSidebarWidth: fakeSetting<number | undefined>(undefined),
         inspectorView: fakeSetting("info"),
         inspectorCollapsed: fakeSetting(false),
         inspectorTabOrder: fakeSetting<readonly string[]>([]),
@@ -819,36 +819,36 @@ describe("Toggle Assistant", () => {
     const { hidden, commands } = wire();
     const context = { tab: { kind: "empty" as const }, pane: undefined };
 
-    await commands.run("assistant.toggle", context);
-    expect(el("#assistant").hidden).toBe(true);
-    expect(el("#header-assistant-toggle").getAttribute("aria-pressed")).toBe("false");
+    await commands.run("rightSidebar.toggle", context);
+    expect(el("#right-sidebar").hidden).toBe(true);
+    expect(el("#header-right-sidebar-toggle").getAttribute("aria-pressed")).toBe("false");
     expect(hidden.get()).toBe(true);
-    await commands.run("assistant.toggle", context);
-    expect(el("#assistant").hidden).toBe(false);
+    await commands.run("rightSidebar.toggle", context);
+    expect(el("#right-sidebar").hidden).toBe(false);
     expect(hidden.get()).toBe(false);
   });
 
   it("takes ⌥⌘B on a Mac, and no key elsewhere", () => {
-    expect(wire().keybindings.defaultChordsFor("assistant.toggle")).toEqual([]);
+    expect(wire().keybindings.defaultChordsFor("rightSidebar.toggle")).toEqual([]);
     vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
-    expect(wire().keybindings.defaultChordsFor("assistant.toggle")).toEqual(["Alt+Meta+B"]);
+    expect(wire().keybindings.defaultChordsFor("rightSidebar.toggle")).toEqual(["Alt+Meta+B"]);
   });
 });
 
-describe("the assistant's sizes", () => {
+describe("the right sidebar's sizes", () => {
   afterEach(() => {
-    document.documentElement.style.removeProperty("--assistant-width");
+    document.documentElement.style.removeProperty("--right-sidebar-width");
   });
 
-  const assistantWidth = () => document.documentElement.style.getPropertyValue("--assistant-width");
-  const inspectorHeight = () => el("#assistant-inspector").style.getPropertyValue("--inspector-height");
+  const rightSidebarWidth = () => document.documentElement.style.getPropertyValue("--right-sidebar-width");
+  const inspectorHeight = () => el("#right-sidebar-inspector").style.getPropertyValue("--inspector-height");
 
   function wire(width: number | undefined, height: number | undefined) {
     const sizes = { width: fakeSetting(width), inspectorHeight: fakeSetting(height) };
-    wireAssistantPanel(
+    wireRightSidebar(
       {
-        assistantHidden: fakeSetting(false),
-        assistantWidth: sizes.width,
+        rightSidebarHidden: fakeSetting(false),
+        rightSidebarWidth: sizes.width,
         inspectorView: fakeSetting("info"),
         inspectorCollapsed: fakeSetting(false),
         inspectorTabOrder: fakeSetting<readonly string[]>([]),
@@ -867,14 +867,14 @@ describe("the assistant's sizes", () => {
   it("leaves the stylesheet's defaults until a size has been saved", () => {
     wire(undefined, undefined);
 
-    expect(assistantWidth()).toBe("");
+    expect(rightSidebarWidth()).toBe("");
     expect(inspectorHeight()).toBe("");
   });
 
   it("restores the saved width and split", () => {
     wire(360, 220);
 
-    expect(assistantWidth()).toBe("360px");
+    expect(rightSidebarWidth()).toBe("360px");
     expect(inspectorHeight()).toBe("220px");
   });
 
@@ -883,24 +883,24 @@ describe("the assistant's sizes", () => {
 
     wire(window.innerWidth, undefined);
 
-    expect(assistantWidth()).toBe(`${window.innerWidth - 300}px`);
+    expect(rightSidebarWidth()).toBe(`${window.innerWidth - 300}px`);
   });
 
   // jsdom lays nothing out: the header region is given the width its tabs,
   // toggle and window controls take on Electron for Windows.
   const headerNeeds = (width: number) =>
-    vi.spyOn(el("#header-assistant"), "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, width, 40));
+    vi.spyOn(el("#header-right-sidebar"), "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, width, 40));
 
   it("is never narrower than its header region needs", () => {
     headerNeeds(305);
-    document.documentElement.style.setProperty("--assistant-width", "300px");
+    document.documentElement.style.setProperty("--right-sidebar-width", "300px");
 
     wire(undefined, undefined);
-    expect(assistantWidth()).toBe("305px");
+    expect(rightSidebarWidth()).toBe("305px");
 
-    drag("#assistant-resize-handle", { clientX: window.innerWidth - 250 });
+    drag("#right-sidebar-resize-handle", { clientX: window.innerWidth - 250 });
     document.dispatchEvent(new MouseEvent("mouseup"));
-    expect(assistantWidth()).toBe("305px");
+    expect(rightSidebarWidth()).toBe("305px");
   });
 
   it("raises a width saved below what the header region needs", () => {
@@ -908,27 +908,27 @@ describe("the assistant's sizes", () => {
 
     wire(250, undefined);
 
-    expect(assistantWidth()).toBe("305px");
+    expect(rightSidebarWidth()).toBe("305px");
   });
 
   // Controls shows with a canvas, after the floor is read.
   it("counts a hidden tab in what the header region needs", () => {
-    vi.spyOn(el("#header-assistant"), "getBoundingClientRect").mockImplementation(
+    vi.spyOn(el("#header-right-sidebar"), "getBoundingClientRect").mockImplementation(
       () => new DOMRect(0, 0, el("#inspector-tab-controls").hidden ? 261 : 305, 40),
     );
-    document.documentElement.style.setProperty("--assistant-width", "300px");
+    document.documentElement.style.setProperty("--right-sidebar-width", "300px");
 
     wire(undefined, undefined);
 
-    expect(assistantWidth()).toBe("305px");
+    expect(rightSidebarWidth()).toBe("305px");
     expect(el("#inspector-tab-controls").hidden).toBe(true);
   });
 
   it("saves the width when its drag ends", () => {
     const { width } = wire(undefined, undefined);
 
-    drag("#assistant-resize-handle", { clientX: window.innerWidth - 410 });
-    expect(assistantWidth()).toBe("410px");
+    drag("#right-sidebar-resize-handle", { clientX: window.innerWidth - 410 });
+    expect(rightSidebarWidth()).toBe("410px");
     expect(width.get()).toBeUndefined();
 
     document.dispatchEvent(new MouseEvent("mouseup"));
@@ -939,28 +939,29 @@ describe("the assistant's sizes", () => {
     headerNeeds(240);
     const { width } = wire(360, undefined);
 
-    drag("#assistant-resize-handle", { clientX: window.innerWidth - 100 });
-    expect(assistantWidth()).toBe("240px");
+    drag("#right-sidebar-resize-handle", { clientX: window.innerWidth - 100 });
+    expect(rightSidebarWidth()).toBe("240px");
     document.dispatchEvent(new MouseEvent("mousemove", { clientX: window.innerWidth - 30 }));
-    expect(el("#assistant").hidden).toBe(true);
-    expect(el("#header-assistant-toggle").getAttribute("aria-pressed")).toBe("false");
+    expect(el("#right-sidebar").hidden).toBe(true);
+    expect(el("#header-right-sidebar-toggle").getAttribute("aria-pressed")).toBe("false");
 
     // Left alone while hidden: the slide-out may still be under way.
     document.dispatchEvent(new MouseEvent("mouseup"));
     expect(width.get()).toBe(360);
-    expect(assistantWidth()).toBe("240px");
+    expect(rightSidebarWidth()).toBe("240px");
 
-    el("#header-assistant-toggle").click();
-    expect(el("#assistant").hidden).toBe(false);
-    expect(assistantWidth()).toBe("360px");
+    el("#header-right-sidebar-toggle").click();
+    expect(el("#right-sidebar").hidden).toBe(false);
+    expect(rightSidebarWidth()).toBe("360px");
   });
 
   it("saves the split when its drag ends", () => {
     const { inspectorHeight: height } = wire(undefined, undefined);
-    // The drag caps the inspector at the column's height, which jsdom has none of.
-    vi.spyOn(el("#assistant"), "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 300, 800));
+    // The drag caps the inspector at the column's height, which jsdom has none
+    // of.
+    vi.spyOn(el("#right-sidebar"), "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 300, 800));
 
-    drag("#assistant-split-handle", { clientY: 180 });
+    drag("#right-sidebar-split-handle", { clientY: 180 });
     document.dispatchEvent(new MouseEvent("mouseup"));
 
     expect(inspectorHeight()).toBe("180px");

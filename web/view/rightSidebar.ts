@@ -1,4 +1,4 @@
-// The assistant column: its width drag, its header toggle, and the inspector
+// The right sidebar: its width drag, its header toggle, and the inspector
 // (Controls pinned first, then Tools, Links, Properties, the tabs modules
 // contribute and Info in the order the user gives them, tabbed in the app
 // header) over the copilot chat. A plain visibility toggle, unlike the
@@ -61,8 +61,8 @@ export interface InspectorDeps {
   order: Setting<readonly string[]>;
   // Where the inspector/chat split was left, as the inspector's height.
   height: Setting<number | undefined>;
-  // Un-hides the whole assistant column, for a reveal.
-  showAssistant(): void;
+  // Un-hides the whole right sidebar, for a reveal.
+  showRightSidebar(): void;
   // The tabs modules contribute, drawn by default before Info.
   contributed: InspectorTabsService;
   // For Reset Tab Order, on a right-click on the strip.
@@ -79,12 +79,12 @@ export interface Inspector {
   refreshFacts(path: string): void;
   // The space's files changed: an open folder's count is taken again.
   noteSpaceChanged(): void;
-  // Shows the assistant, unfolds the inspector and selects `view`.
+  // Shows the right sidebar, unfolds the inspector and selects `view`.
   show(view: InspectorView): void;
 }
 
 export function createInspector(deps: InspectorDeps): Inspector {
-  const container = must<HTMLElement>("#assistant-inspector");
+  const container = must<HTMLElement>("#right-sidebar-inspector");
   // Every tab in the strip's order: the bar steps along it by index.
   let order: string[] = [...VIEWS];
   const tabs: Record<string, HTMLButtonElement> = {
@@ -112,7 +112,7 @@ export function createInspector(deps: InspectorDeps): Inspector {
   // Where the mounted pane's jobs go, in the Tools tab.
   const toolsSlot = must<HTMLElement>("#inspector-tools-slot", container);
   // The drag strip between the inspector and the chat.
-  const resizeHandle = must<HTMLElement>("#assistant-split-handle");
+  const resizeHandle = must<HTMLElement>("#right-sidebar-split-handle");
 
   const strip = must<HTMLElement>("#inspector-tabs");
   const contributed = new Map<string, InspectorTab>();
@@ -528,7 +528,7 @@ export function createInspector(deps: InspectorDeps): Inspector {
   // ---- The inspector/chat split ----
 
   const minHeight = pixelToken("--inspector-min-height");
-  const chatMinHeight = pixelToken("--assistant-chat-min-height");
+  const chatMinHeight = pixelToken("--right-sidebar-chat-min-height");
   const setHeight = (px: number) => container.style.setProperty("--inspector-height", `${px}px`);
   // Restored without a cap: in a shorter window the stylesheet shrinks the
   // inspector, and the chat keeps its floor.
@@ -578,24 +578,24 @@ export function createInspector(deps: InspectorDeps): Inspector {
     },
     noteSpaceChanged: countContents,
     show(next) {
-      deps.showAssistant();
+      deps.showRightSidebar();
       select(next, false);
     },
   };
 }
 
 // Named as the settings module names them: main.ts hands in the module itself.
-export interface AssistantPanelSettings {
-  assistantHidden: Setting<boolean>;
-  assistantWidth: Setting<number | undefined>;
+export interface RightSidebarSettings {
+  rightSidebarHidden: Setting<boolean>;
+  rightSidebarWidth: Setting<number | undefined>;
   inspectorView: Setting<string>;
   inspectorCollapsed: Setting<boolean>;
   inspectorTabOrder: Setting<readonly string[]>;
   inspectorHeight: Setting<number | undefined>;
 }
 
-export function wireAssistantPanel(
-  settings: AssistantPanelSettings,
+export function wireRightSidebar(
+  settings: RightSidebarSettings,
   deps: {
     commands: CommandRegistry;
     keybindings: KeybindingRegistry;
@@ -603,11 +603,11 @@ export function wireAssistantPanel(
     contextMenu: Pick<ContextMenuService, "open">;
   },
 ): Inspector {
-  const container = must<HTMLElement>("#assistant");
-  const resizeHandle = must<HTMLDivElement>("#assistant-resize-handle");
-  const headerToggle = must<HTMLButtonElement>("#header-assistant-toggle");
+  const container = must<HTMLElement>("#right-sidebar");
+  const resizeHandle = must<HTMLDivElement>("#right-sidebar-resize-handle");
+  const headerToggle = must<HTMLButtonElement>("#header-right-sidebar-toggle");
   // The header's share of the column: the inspector's tabs, over it.
-  const headerRegion = must<HTMLElement>("#header-assistant");
+  const headerRegion = must<HTMLElement>("#header-right-sidebar");
 
   // Built before the floor is read, so its contributed tabs are in the strip
   // whose width the floor follows.
@@ -619,15 +619,16 @@ export function wireAssistantPanel(
     collapsed: settings.inspectorCollapsed,
     order: settings.inspectorTabOrder,
     height: settings.inspectorHeight,
-    showAssistant: () => setHidden(false),
+    showRightSidebar: () => setHidden(false),
     contributed: inspectorTabs,
     contextMenu: deps.contextMenu,
   });
 
-  // The floor is --assistant-min-width (web/styles/scale.css), a fixed token,
-  // not the panel's own current width — measuring that would stop the panel
-  // ever shrinking below its CSS default. The width goes to --assistant-width,
-  // not the column's own style, so the header region follows it.
+  // The floor is --right-sidebar-min-width (web/styles/scale.css), a fixed
+  // token, not the panel's own current width — measuring that would stop the
+  // panel ever shrinking below its CSS default. The width goes to
+  // --right-sidebar-width, not the column's own style, so the header region
+  // follows it.
   //
   // It rises to the width the header region needs, its min-width: a column
   // narrower than that leaves the header's line off the column's edge. Read
@@ -637,20 +638,20 @@ export function wireAssistantPanel(
   const hiddenTabs = [...headerRegion.querySelectorAll<HTMLElement>(".inspector-tab[hidden]")];
   for (const tab of hiddenTabs) tab.hidden = false;
   headerRegion.style.width = "0";
-  const floor = Math.max(pixelToken("--assistant-min-width"), headerRegion.getBoundingClientRect().width);
+  const floor = Math.max(pixelToken("--right-sidebar-min-width"), headerRegion.getBoundingClientRect().width);
   headerRegion.style.removeProperty("width");
   for (const tab of hiddenTabs) tab.hidden = true;
-  const setWidth = (px: number) => document.documentElement.style.setProperty("--assistant-width", `${px}px`);
+  const setWidth = (px: number) => document.documentElement.style.setProperty("--right-sidebar-width", `${px}px`);
   // Restored after the sidebar, so the editor's left edge already sits where
   // the sidebar's restored width put it. A width saved in a wider window gives
   // way to both until the editor keeps its minimum. The stylesheet's default
   // gives way to the floor.
-  const saved = settings.assistantWidth.get();
+  const saved = settings.rightSidebarWidth.get();
   if (saved !== undefined) {
     const editorLeft = must<HTMLElement>("#editor").getBoundingClientRect().left;
     const room = window.innerWidth - editorLeft - pixelToken("--editor-group-min-width");
     setWidth(Math.max(floor, Math.min(saved, room)));
-  } else if (pixelToken("--assistant-width") < floor) {
+  } else if (pixelToken("--right-sidebar-width") < floor) {
     setWidth(floor);
   }
   // A width the drag hands back while the column is hidden, put on as it
@@ -665,11 +666,11 @@ export function wireAssistantPanel(
       if (container.hidden) reopenWidth = px;
       else setWidth(px);
     },
-    commit: (px) => settings.assistantWidth.set(px),
+    commit: (px) => settings.rightSidebarWidth.set(px),
     hide: {
       isHidden: () => Boolean(container.hidden),
       setHidden,
-      size: () => pixelToken("--assistant-width"),
+      size: () => pixelToken("--right-sidebar-width"),
     },
   });
 
@@ -689,19 +690,19 @@ export function wireAssistantPanel(
     resizeHandle.hidden = hidden;
     headerRegion.classList.toggle("collapsed", hidden);
     headerToggle.setAttribute("aria-pressed", String(!hidden));
-    settings.assistantHidden.set(hidden);
+    settings.rightSidebarHidden.set(hidden);
   }
   headerToggle.addEventListener("click", () => setHidden(!container.hidden));
-  setHidden(settings.assistantHidden.get(), false);
+  setHidden(settings.rightSidebarHidden.get(), false);
 
   // The header toggle as a command, for the palette, a key and the menu bar.
   deps.commands.register({
-    id: "assistant.toggle",
-    label: "Toggle Assistant",
+    id: "rightSidebar.toggle",
+    label: "Toggle Right Sidebar",
     run: () => setHidden(!container.hidden),
   });
-  deps.menus.register(COMMAND_PALETTE, [{ command: "assistant.toggle" }]);
-  if (currentPlatform() === "mac") deps.keybindings.register({ key: "Alt+Meta+B", command: "assistant.toggle" });
+  deps.menus.register(COMMAND_PALETTE, [{ command: "rightSidebar.toggle" }]);
+  if (currentPlatform() === "mac") deps.keybindings.register({ key: "Alt+Meta+B", command: "rightSidebar.toggle" });
 
   return inspector;
 }

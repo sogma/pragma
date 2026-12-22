@@ -71,7 +71,7 @@ A duplicate, or a copy made from a template, drops `id` and `pushed`, so its fir
 
 ## Publishing a document
 
-A document is **eligible** when it is markdown, not `private`, and anywhere inside a site's folder. Location is not a way to hold a markdown document back: everything under the site offers the control, and keeping one out means moving it above the site root or marking it `private`. An eligible open document shows a **Publish** control in the context panel of the assistant's Tools tab, labeled **Update** once the document carries an `id`. Nothing publishes on save; a push is always this explicit action.
+A document is **eligible** when it is markdown, not `private`, and anywhere inside a site's folder. Location is not a way to hold a markdown document back: everything under the site offers the control, and keeping one out means moving it above the site root or marking it `private`. An eligible open document shows a **Publish** control in the context panel of the right sidebar's Tools tab, labeled **Update** once the document carries an `id`. Nothing publishes on save; a push is always this explicit action.
 
 **Every publish** resolves, in this order:
 

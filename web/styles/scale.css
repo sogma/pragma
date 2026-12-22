@@ -60,9 +60,9 @@
      edge can't drift from where #editor starts. The sidebar drag writes to
      this property, not to #sidebar's width, so both stay in sync. */
   --sidebar-width: 280px;
-  /* The same arrangement on the right: read by #assistant and
-     #header-assistant, so the inspector's tabs sit over its column. */
-  --assistant-width: 300px;
+  /* The same arrangement on the right: read by #right-sidebar and
+     #header-right-sidebar, so the inspector's tabs sit over its column. */
+  --right-sidebar-width: 300px;
   /* The side panels' open/close slide. A panel and its header strip each run
      their own transition on these, started together, so the two move in step
      only while both read the same pair. The sections pinned under the space
@@ -86,7 +86,7 @@
      layer name. */
   --tooltip-fade-duration: 100ms;
   /* Read by #rail and both header panel toggles, so the sidebar toggle can't
-     drift from the rail below it, nor the assistant toggle from the sidebar
+     drift from the rail below it, nor the right sidebar toggle from the sidebar
      toggle it mirrors. */
   --rail-width: 54px;
   /* #app-header's height — the window's title bar row, which the editor
@@ -97,8 +97,8 @@
      output, so a minimum computed from it would chase the drag instead of
      constraining it. */
   --sidebar-min-width: 200px;
-  /* Same fixed-floor role as --sidebar-min-width, for the assistant drag. */
-  --assistant-min-width: 240px;
+  /* Same fixed-floor role as --sidebar-min-width, for the right one's drag. */
+  --right-sidebar-min-width: 240px;
   /* And for the drag between two editor groups, on either side of it. */
   --editor-group-min-width: 240px;
   /* The least height the document keeps above a console restored from a
@@ -109,10 +109,10 @@
   /* The console drag's floor, kept apart from its 200px starting height so
      it can be dragged shorter than it opens. */
   --console-min-height: 70px;
-  /* The two floors of the assistant's inspector/chat split, read by the drag
-     and by the stylesheet alike. */
+  /* The two floors of the right sidebar's inspector/chat split, read by the
+     drag and by the stylesheet alike. */
   --inspector-min-height: 96px;
-  --assistant-chat-min-height: 120px;
+  --right-sidebar-chat-min-height: 120px;
   /* The floors of the Space panel's tree and the sections under it, read by
      the section drag and by the stylesheet alike. */
   --stack-scroller-min-height: 96px;

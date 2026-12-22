@@ -18,7 +18,7 @@
   isolation: isolate;
 }
 
-/* #assistant's border, continued up through the header: a border, not a
+/* #right-sidebar's border, continued up through the header: a border, not a
    gradient, so it snaps to the same device pixel as that one at fractional
    scales. */
 #inspector-tabs::before {
@@ -29,17 +29,17 @@
 
 /* Settled open, the tabs count again: the max-content above includes them,
    and the column's floor is measured from it. */
-@container header-assistant style(--panel-reveal: 1) {
+@container header-right-sidebar style(--panel-reveal: 1) {
   #inspector-tabs {
     contain: none;
   }
 }
 
-#header-assistant.collapsed #inspector-tabs {
+#header-right-sidebar.collapsed #inspector-tabs {
   display: none;
 }
 
-#header-assistant.animated #inspector-tabs {
+#header-right-sidebar.animated #inspector-tabs {
   transition: display var(--panel-slide-duration) allow-discrete;
 }
 

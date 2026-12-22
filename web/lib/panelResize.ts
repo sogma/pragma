@@ -1,5 +1,5 @@
 // Drag-to-resize for a panel edge. Every resizable edge in the app — the
-// sidebar's trailing edge, the assistant's leading edge, the console's top
+// sidebar's trailing edge, the right sidebar's leading edge, the console's top
 // edge — is the same interaction: press a thin handle, track the pointer on
 // `document` until mouseup, write a floored size. Only the axis, the floor,
 // where the size is written and whether a drag can hide the panel differ.

@@ -85,7 +85,7 @@ export interface EditorGroupOptions {
   paneGroup: PaneGroup;
   tabs: EditorGroupTabCallbacks;
   // Fires whenever a different pane is mounted, or none is: what shows the
-  // pane's own sections in the assistant's inspector follows the pane, not
+  // pane's own sections in the right sidebar's inspector follows the pane, not
   // the tab, since two tabs of one kind share one pane.
   onPaneMounted?(pane: EditorPane | undefined): void;
   // The pointer came onto the strip's scroll sync mark, or left it.
