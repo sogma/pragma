@@ -79,7 +79,7 @@
 }
 
 .file-preview-frame.is-zoomed > img.is-unsized {
-  width: var(--svg-width);
+  width: var(--still-width);
 }
 
 /* The pointer never leaves a picture that fills the stage, so the bars
@@ -129,7 +129,16 @@
   pointer-events: auto;
 }
 
-.file-preview-frame:has(> .file-preview-problem) {
+/* Over the small copy it opened with, where the large one didn't come. */
+.file-preview-problem.is-over {
+  place-self: center;
+  width: min(420px, 100% - 32px);
+  padding: 12px;
+  border-radius: var(--box-radius);
+  box-shadow: var(--shadow-menu);
+}
+
+.file-preview-frame:has(> .file-preview-problem:not(.is-over)) {
   & > img {
     display: none;
   }
@@ -148,7 +157,7 @@
 }
 
 .file-preview-frame.has-bands:not(.is-zoomed, :fullscreen) > img.is-unsized {
-  width: min(var(--svg-width), 100cqw, (100cqh - 2 * var(--band-reach)) * var(--svg-ratio));
+  width: min(var(--still-width), 100cqw, (100cqh - 2 * var(--band-reach)) * var(--still-ratio));
 }
 
 /* A document or a Table is shown as wide as its page (note-preview.css), at

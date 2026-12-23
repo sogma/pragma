@@ -64,6 +64,13 @@ export interface DerivedStore<Facts> {
   clear(): Promise<void>;
 }
 
+/** A store that can also say what it holds of a file past one version, for a
+ * view that would rather show an outdated picture than none. */
+export interface HeldStore<Facts> extends DerivedStore<Facts> {
+  /** The version held of the file: the key's own, else one not yet replaced. */
+  held(key: ThumbnailKey): Promise<{ version: string; facts: Facts } | undefined>;
+}
+
 export type ThumbnailStore = DerivedStore<ThumbnailFacts>;
 
 /** A token that changes whenever a file's bytes may have: its modified time
@@ -95,21 +102,35 @@ export function createDiskThumbnailStore(dir = path.join(globalCacheDir(), "thum
  * evicts: an entry whose file is gone stays until the cache is cleared.
  *
  * Its facts read back through `parse`, which refuses any that don't read. */
-export function createDiskStore<Facts>(dir: string, parse: (value: unknown) => Facts | undefined): DerivedStore<Facts> {
+export function createDiskStore<Facts>(dir: string, parse: (value: unknown) => Facts | undefined): HeldStore<Facts> {
   function locate(key: ThumbnailKey): { shard: string; prefix: string; name: string } {
     const fileDigest = digest(key.file);
     const shard = path.join(dir, digest(key.root).slice(0, 16), fileDigest.slice(0, 2));
     return { shard, prefix: `${fileDigest}-`, name: `${fileDigest}-${key.version}` };
   }
 
+  async function facts(key: ThumbnailKey): Promise<Facts | undefined> {
+    const { shard, name } = locate(key);
+    try {
+      return parse(JSON.parse(await readFile(path.join(shard, `${name}.json`), "utf8")));
+    } catch {
+      return undefined;
+    }
+  }
+
   return {
-    async facts(key) {
-      const { shard, name } = locate(key);
-      try {
-        return parse(JSON.parse(await readFile(path.join(shard, `${name}.json`), "utf8")));
-      } catch {
-        return undefined;
+    facts,
+    async held(key) {
+      const { shard, prefix } = locate(key);
+      const names = await readdir(shard).catch((): string[] => []);
+      const versions = names
+        .filter((name) => name.startsWith(prefix) && name.endsWith(".json"))
+        .map((name) => name.slice(prefix.length, -".json".length));
+      for (const version of [key.version, ...versions]) {
+        const kept = await facts({ ...key, version });
+        if (kept) return { version, facts: kept };
       }
+      return undefined;
     },
     async read(key) {
       const { shard, name } = locate(key);

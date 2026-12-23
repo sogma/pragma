@@ -1,0 +1,67 @@
+// A still that opens from a small copy of its picture, softened, and comes
+// into focus as the large one arrives. The blur lasts as long as the wait
+// does, never a set time: it says more is coming, where the small copy alone,
+// drawn large, would pass for a poor picture.
+import { canAnimate } from "./pictureZoom.ts";
+
+export interface FocusIn {
+  /** Goes in the picture's frame, over the picture. */
+  readonly element: HTMLElement;
+  dispose(): void;
+}
+
+const FOCUS: KeyframeAnimationOptions = { duration: 200, easing: "ease-out" };
+
+/** Shows `standIn` in `img` until `picture` has decoded. `failed` runs when
+ * it can't be: the small copy then stays, unsoftened. */
+export function focusIn(
+  img: HTMLImageElement,
+  { standIn, picture }: { standIn: string; picture: string },
+  on: { ready(): void; failed(): void },
+): FocusIn {
+  const element = document.createElement("div");
+  element.className = "picture-soft";
+  element.setAttribute("aria-hidden", "true");
+  let live = true;
+
+  // Blurring what lies behind it, the element keeps the picture's edges
+  // crisp: a filter on the picture itself would fade them into the mat.
+  function sharpen(): void {
+    if (!live) return;
+    if (!canAnimate(element)) {
+      element.remove();
+      return;
+    }
+    const soft = getComputedStyle(element).backdropFilter;
+    const run = element.animate([{ backdropFilter: soft }, { backdropFilter: "blur(0px)" }], FOCUS);
+    run.finished.then(
+      () => element.remove(),
+      () => undefined,
+    );
+  }
+
+  img.src = standIn;
+  const large = new Image();
+  large.src = picture;
+  large.decode().then(
+    () => {
+      if (!live) return;
+      img.addEventListener("load", sharpen, { once: true });
+      img.src = picture;
+      on.ready();
+    },
+    () => {
+      if (!live) return;
+      element.remove();
+      on.failed();
+    },
+  );
+
+  return {
+    element,
+    dispose() {
+      live = false;
+      large.removeAttribute("src");
+    },
+  };
+}

@@ -2,7 +2,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FileInfoResponse, FileResponse } from "../../web/core/apiClient.ts";
 import { DRAGGED_ENTRY_TYPE } from "../../web/core/paths.ts";
-import { createFilePreview, createSelectedSection, PREVIEW_PAGE_MENU } from "../../web/filePreview.ts";
+import {
+  createFilePreview,
+  createSelectedSection,
+  PREVIEW_PAGE_MENU,
+  type PreviewFile,
+} from "../../web/filePreview.ts";
 import { dateTimeLabel } from "../../web/lib/dateText.ts";
 import type { RegionEditing } from "../../web/lib/regionLayer.ts";
 import { createDialogService } from "../../web/services/dialog.ts";
@@ -71,13 +76,15 @@ const STILLS = ["stills/a.png", "stills/b.png"];
 // `inPlace` false is a pane that opens nothing in place; `at` is the context
 // the pane's tab is seen in; `details` hands the preview an Info section to
 // keep, as a pane with no selection of its own does; `size` lists every file
-// at that many bytes, as a gallery's listing does.
+// at that many bytes, as a gallery's listing does, and `listed` says the rest
+// of what one knows of every file.
 function setup({
   files = STILLS,
   inPlace = true,
   at = "",
   details = false,
   size = undefined as number | undefined,
+  listed = {} as Partial<PreviewFile>,
   sources = testPreviewSources,
   outsideRoots = undefined as { drag(file: { path: string }, transfer: DataTransfer): void } | undefined,
   regions = undefined as RegionEditing | undefined,
@@ -98,7 +105,7 @@ function setup({
     refocus,
     count: () => files.length,
     fileAt: (index) =>
-      files[index] ? { path: files[index], name: files[index].split("/").pop() ?? "", size } : undefined,
+      files[index] ? { path: files[index], name: files[index].split("/").pop() ?? "", size, ...listed } : undefined,
     loadFile: vi.fn(async (): Promise<FileResponse> => ({ kind: "missing" }) as unknown as FileResponse),
     formats: createFormats(),
     contextMenu,
@@ -164,6 +171,118 @@ describe("a previewed canvas", () => {
     await settle();
     expect(canvasProblem).toHaveBeenCalledTimes(1);
     expect(overlay.querySelector(".file-preview-problem")).toBeNull();
+  });
+});
+
+// A gallery lists a canvas's size and its smaller copies: the preview opens
+// with the one its tile shows, laid out as the large one will be.
+describe("a previewed canvas's copies", () => {
+  const small = "/tile?v=1";
+  const large = "/preview?v=1";
+  let big: { arrive(): Promise<void>; fail(): Promise<void> };
+  const stubbedDecode = HTMLImageElement.prototype.decode;
+
+  beforeEach(() => {
+    HTMLImageElement.prototype.decode = function () {
+      if (this.getAttribute("src") !== large) return Promise.resolve();
+      return new Promise<void>((resolve, reject) => {
+        big = {
+          arrive: async () => {
+            resolve();
+            await settle();
+          },
+          fail: async () => {
+            reject(new DOMException("", "EncodingError"));
+            await settle();
+          },
+        };
+      });
+    };
+  });
+  afterEach(() => {
+    HTMLImageElement.prototype.decode = stubbedDecode;
+  });
+
+  // 4000 × 5000, shown at 500 × 625 in the pane.
+  function opened(copies: PreviewFile["copies"] = { picture: large, standIn: small }) {
+    const listed = { width: 4000, height: 5000, copies };
+    const { preview, overlay, frame } = setup({ files: ["art/a.canvas.html", "stills/b.png"], listed });
+    preview.show(0);
+    const img = overlay.querySelector(".file-preview-frame img") as HTMLImageElement;
+    img.getBoundingClientRect = () => ({ left: 0, top: 0, width: 500, height: 625 }) as DOMRect;
+    const load = () => img.dispatchEvent(new Event("load"));
+    const click = () => {
+      for (const type of ["mousedown", "click"]) img.dispatchEvent(new MouseEvent(type, { bubbles: true, detail: 1 }));
+    };
+    const zoomed = () => frame()?.classList.contains("is-zoomed");
+    return { preview, overlay, img, load, click, zoomed, soft: () => overlay.querySelector(".picture-soft") };
+  }
+
+  it("opens soft with the small one, sized and described as the canvas, until the large one arrives", async () => {
+    const { overlay, preview, img, load, soft } = opened();
+    load();
+    preview.fit();
+    expect(img.getAttribute("src")).toBe(small);
+    expect(soft()).not.toBeNull();
+    expect(img.style.getPropertyValue("--still-width")).toBe("2576px");
+    const bar = overlay.querySelector(".media-hud-bar");
+    expect(bar?.textContent).toContain("4000 × 5000");
+    expect(bar?.lastElementChild?.textContent).toBe("13%");
+
+    await big.arrive();
+    expect(img.getAttribute("src")).toBe(large);
+    load();
+    expect(bar?.textContent).toContain("4000 × 5000");
+    expect(bar?.lastElementChild?.textContent).toBe("13%");
+    runs.find((run) => run.element === soft())?.finish();
+    await settle();
+    expect(soft()).toBeNull();
+  });
+
+  it("takes a click on it while it waits and does nothing, then zooms", async () => {
+    const { preview, load, click, zoomed } = opened();
+    load();
+    click();
+    expect(preview.shownIndex()).toBe(0);
+    expect(zoomed()).toBe(false);
+
+    await big.arrive();
+    load();
+    click();
+    expect(zoomed()).toBe(true);
+    expect(preview.shownIndex()).toBe(0);
+  });
+
+  it("keeps the small one, sharp, with the reason over it when the large one can't be drawn", async () => {
+    const { overlay, img, load, soft } = opened();
+    load();
+    await big.fail();
+    expect(img.getAttribute("src")).toBe(small);
+    expect(soft()).toBeNull();
+    const problem = overlay.querySelector(".file-preview-problem");
+    expect(problem?.textContent).toContain("The canvas couldn't be drawn.");
+    expect(problem?.classList.contains("is-over")).toBe(true);
+  });
+
+  it("waits for the large one alone where no small one fits", () => {
+    const { img, load, click, zoomed, soft } = opened({ picture: large });
+    expect(img.getAttribute("src")).toBe(large);
+    expect(soft()).toBeNull();
+    click();
+    expect(zoomed()).toBe(false);
+    load();
+    click();
+    expect(zoomed()).toBe(true);
+  });
+
+  it("lets a large one still on its way go when the preview moves on", async () => {
+    const { preview, overlay } = opened();
+    preview.key("ArrowRight");
+    await big.arrive();
+    const shown = overlay.querySelector(".file-preview-frame:last-of-type img") as HTMLImageElement;
+    expect(preview.shownIndex()).toBe(1);
+    expect(shown.getAttribute("src")).toBe("/raw?path=stills/b.png");
+    expect(overlay.querySelector(".picture-soft")).toBeNull();
   });
 });
 

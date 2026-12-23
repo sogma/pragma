@@ -199,10 +199,10 @@ export function createSharpImageProcessor(): ImageProcessor {
       return encode(marked, keptType(picture.mediaType));
     },
 
-    async fit(picture, longest) {
+    async fit(picture, longest, mediaType = keptType(picture.mediaType)) {
       const { image } = await open(picture);
       const fitted = image.resize({ width: longest, height: longest, fit: "inside", withoutEnlargement: true });
-      return encode(fitted, keptType(picture.mediaType));
+      return encode(fitted, mediaType);
     },
 
     async convert(picture, mediaType) {

@@ -108,16 +108,17 @@
   overflow: hidden;
 }
 
-/* An SVG that sets no size of its own gives its frame nothing to hug, so it
-   is sized here from the stand-in web/lib/svgSize.ts reads: fitted to its
-   container like any picture, and the stand-in itself at actual size. */
+/* An SVG that sets no size of its own gives its frame nothing to hug, and a
+   canvas's preview opens on a smaller copy than the one it ends on, so each
+   is laid out here at the size web/lib/svgSize.ts gives it: fitted to its
+   container like any picture, and at that size itself at actual size. */
 .media-frame > img.is-unsized {
-  aspect-ratio: var(--svg-ratio);
-  width: min(var(--svg-width), 100cqw, 100cqh * var(--svg-ratio));
+  aspect-ratio: var(--still-ratio);
+  width: min(var(--still-width), 100cqw, 100cqh * var(--still-ratio));
 }
 
 .editor-image.is-actual-size img.is-unsized {
-  width: var(--svg-width);
+  width: var(--still-width);
 }
 
 /* On the picture's own box, never the pane's, so only the picture's area is
@@ -139,6 +140,14 @@
   isolation: isolate;
   contain: size;
   pointer-events: none;
+}
+
+/* Softens a small copy while the large one loads (web/lib/focusIn.ts). In the
+   picture's cell, its box is the picture's. */
+.picture-soft {
+  position: relative;
+  pointer-events: none;
+  backdrop-filter: blur(4px);
 }
 
 /* The media overlay (mediaHud.ts): bars over the picture while it is

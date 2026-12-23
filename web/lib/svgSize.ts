@@ -39,6 +39,14 @@ export async function readSvgStandInSize(
   }
 }
 
+/** Lays `img` out at `size`, whatever the size of the picture in it: for one
+ * that sets none, or a small copy standing in for a large one. */
+export function layOutAt(img: HTMLImageElement, { width, height }: SvgSize): void {
+  img.classList.add("is-unsized");
+  img.style.setProperty("--still-width", `${width}px`);
+  img.style.setProperty("--still-ratio", String(width / height));
+}
+
 /** Calls `describe` with the size `img` counts as once it has loaded: its
  * own, or the stand-in from an SVG's `standIn` lookup, which also sizes the
  * picture (web/styles/media-panes.css). An SVG waits for that answer rather
@@ -48,12 +56,7 @@ export function describeLoaded(
   standIn: Promise<SvgSize | undefined> | undefined,
   describe: (width: number, height: number) => void,
 ): void {
-  void standIn?.then((size) => {
-    if (!size) return;
-    img.classList.add("is-unsized");
-    img.style.setProperty("--svg-width", `${size.width}px`);
-    img.style.setProperty("--svg-ratio", String(size.width / size.height));
-  });
+  void standIn?.then((size) => size && layOutAt(img, size));
   img.addEventListener("load", () => {
     if (!standIn) {
       describe(img.naturalWidth, img.naturalHeight);

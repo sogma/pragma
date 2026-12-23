@@ -6,7 +6,7 @@ import type { ChatResponse, ErrorBody, ThreadSummary } from "../../protocol/api.
 import { setupNeedOf } from "../../protocol/setupNeed.ts";
 import type { AgentEndpoint } from "../apiServer.ts";
 import type { ContextSourceRegistry } from "../assistantContext.ts";
-import type { CanvasPictureStore } from "../canvasPictureStore.ts";
+import type { CanvasCopyStores, CanvasPictureStore } from "../canvasPictureStore.ts";
 import type { ChangeFeeds } from "../changeFeeds.ts";
 import { EntryListFileError } from "../entryListFile.ts";
 import type { AgentFlowCompletion } from "../flowAccess.ts";
@@ -59,6 +59,7 @@ export interface RouteContext {
   thumbnails: ThumbnailStore;
   waveforms: WaveformStore;
   canvasPictures: CanvasPictureStore;
+  canvasCopies: CanvasCopyStores;
   /** Whether the space's or a library's folders changed: the host's to
    * supply, since what can follow a tree depends on where it is stored. */
   changes: ChangeFeeds;
@@ -67,10 +68,10 @@ export interface RouteContext {
 }
 
 // RouteContext's host-supplied fields: what this host is allowed or able to
-// offer, never per-request state. A host that names no thumbnail, waveform
-// or canvas picture store gets one on this machine's disk, one that names no change feeds follows this
-// machine's folders, and one that names no context sources gets those of the
-// modules Pragma ships.
+// offer, never per-request state. A host that names no store gets one on
+// this machine's disk, one that names no change feeds follows this machine's
+// folders, and one that names no context sources gets those of the modules
+// Pragma ships.
 export interface RouteOptions {
   agentSetup?: boolean;
   editorSandbox?: boolean;
@@ -81,6 +82,7 @@ export interface RouteOptions {
   thumbnails?: ThumbnailStore;
   waveforms?: WaveformStore;
   canvasPictures?: CanvasPictureStore;
+  canvasCopies?: CanvasCopyStores;
   changes?: ChangeFeeds;
   contextSources?: ContextSourceRegistry;
 }

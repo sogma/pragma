@@ -8,6 +8,7 @@
 // a gallery fills it with its selected entry, and a pane with no selection
 // of its own hands it to its preview, which keeps it on the file shown.
 import type { AudioFormatResponse } from "../src/protocol/api.ts";
+import { canvasCopySize } from "../src/protocol/canvasCopies.ts";
 import { basenameOf } from "../src/protocol/rootedPath.ts";
 import {
   audioMediaTypeForPath,
@@ -47,6 +48,7 @@ import {
   formatFrameRate,
   must,
 } from "./lib/dom.ts";
+import { type FocusIn, focusIn } from "./lib/focusIn.ts";
 import { createInlineError } from "./lib/inlineError.ts";
 import {
   audioDetailRows,
@@ -75,7 +77,7 @@ import { createPaneOverlay, swallowRest } from "./lib/paneOverlay.ts";
 import { createPictureLayers, type PictureLayers } from "./lib/pictureLayers.ts";
 import { frameZoom, shownPercent } from "./lib/pictureZoom.ts";
 import { createRegionLayer, type RegionEditing, type RegionLayer } from "./lib/regionLayer.ts";
-import { describeLoaded, readSvgStandInSize } from "./lib/svgSize.ts";
+import { describeLoaded, layOutAt, readSvgStandInSize } from "./lib/svgSize.ts";
 import { toggleGuides } from "./lib/videoGuides.ts";
 import { toggleLook } from "./lib/videoLut.ts";
 import { createVideoPlayer, type LoopChoice, type VideoPlayer, type VolumeChoice } from "./lib/videoPlayer.ts";
@@ -116,6 +118,10 @@ export interface PreviewFile {
   size?: number;
   width?: number;
   height?: number;
+  /** A canvas's smaller copies, for one listed with its `width` and `height`,
+   * shown in place of its flattened picture: `picture` is where the zoom
+   * ends, and `standIn`, one the host holds, shows until it has loaded. */
+  copies?: { picture: string; standIn?: string };
 }
 
 /** Where a preview reads the files it shows, past the file on a page. */
@@ -390,6 +396,7 @@ export function createFilePreview(deps: FilePreviewDeps): FilePreview {
   let previewMore: MoreOptionsButton | undefined;
   let previewLayers: PictureLayers | undefined;
   let previewRegions: RegionLayer | undefined;
+  let previewFocus: FocusIn | undefined;
   // Opens the shown still's or clip's ⋮ menu at a point.
   let previewMenuAt: ((at: { x: number; y: number }) => void) | undefined;
 
@@ -438,6 +445,8 @@ export function createFilePreview(deps: FilePreviewDeps): FilePreview {
     previewLayers = undefined;
     previewRegions?.dispose();
     previewRegions = undefined;
+    previewFocus?.dispose();
+    previewFocus = undefined;
     for (const media of previewStage.querySelectorAll<HTMLMediaElement>("video, audio")) {
       media.pause();
       media.removeAttribute("src");
@@ -547,6 +556,8 @@ export function createFilePreview(deps: FilePreviewDeps): FilePreview {
     const isVideo = kind === "video";
     const rasterType = rasterImageMediaTypeForPath(file.path);
     const canvas = kind === "canvas";
+    const { width: ownWidth, height: ownHeight } = file;
+    const copies = canvas && ownWidth && ownHeight ? file.copies : undefined;
     previewRegions =
       !isVideo && (rasterType || canvas) && regions
         ? createRegionLayer(regions, () => deps.host.focus({ preventScroll: true }))
@@ -565,7 +576,16 @@ export function createFilePreview(deps: FilePreviewDeps): FilePreview {
     let media: HTMLImageElement | HTMLVideoElement;
     let layers: PictureLayers | undefined;
     let decoded = false;
+    // The media's own width, which its scale is told against, and the width
+    // its zoom ends at, narrower for a copy of a large canvas.
     let fullWidth = 0;
+    let zoomWidth: number | undefined;
+    // Whether what shows is still short of the copy it is to end on.
+    let waiting = copies !== undefined;
+    const arrived = () => {
+      waiting = false;
+      fitPreview();
+    };
     if (isVideo) {
       const video = document.createElement("video");
       video.autoplay = true;
@@ -598,16 +618,23 @@ export function createFilePreview(deps: FilePreviewDeps): FilePreview {
       });
       layers = stillLayers;
       previewLayers = stillLayers;
-      describeLoaded(img, standIn, (width, height) => {
+      const lay = (width: number, height: number) => {
         decoded = true;
         fullWidth = width;
         fill(width, height);
         learn((entry) => Object.assign(entry, { width, height }));
         stillLayers.setSize(width, height);
         fitPreview();
-      });
+      };
+      if (copies && ownWidth && ownHeight) {
+        const size = canvasCopySize("preview", { width: ownWidth, height: ownHeight });
+        layOutAt(img, size);
+        zoomWidth = size.width;
+        lay(ownWidth, ownHeight);
+      } else describeLoaded(img, standIn, lay);
       // One that never decodes has no size to fit, and keeps its ⋮.
       img.addEventListener("error", () => {
+        if (copies?.standIn) return;
         fitHud(hud, 0, 0);
         if (canvas) void showProblem(frame, file.path);
       });
@@ -616,6 +643,16 @@ export function createFilePreview(deps: FilePreviewDeps): FilePreview {
     // The overlay follows the media: `:is(img, video):hover + .media-hud`.
     // Its bars lie in bands of the mat (media-bands.css).
     const frame = mediaFrame(media, hud, "file-preview-frame has-bands has-mat");
+    if (copies?.standIn && media instanceof HTMLImageElement) {
+      const { picture, standIn } = copies;
+      previewFocus = focusIn(
+        media,
+        { picture, standIn },
+        { ready: arrived, failed: () => void showProblem(frame, file.path, true) },
+      );
+      frame.append(previewFocus.element);
+    }
+    const focus = previewFocus;
     if (layers) frame.append(layers.element);
     if (previewRegions) frame.append(previewRegions.element);
     if (media instanceof HTMLVideoElement) {
@@ -637,7 +674,7 @@ export function createFilePreview(deps: FilePreviewDeps): FilePreview {
             frame,
             media,
             () => fitPreview(),
-            [layers?.element, previewRegions?.element].filter((rider) => rider !== undefined),
+            [layers?.element, previewRegions?.element, focus?.element].filter((rider) => rider !== undefined),
           )
         : undefined;
     const outside = deps.outsideRoots;
@@ -647,29 +684,39 @@ export function createFilePreview(deps: FilePreviewDeps): FilePreview {
         if (!event.defaultPrevented && event.dataTransfer) outside.drag(file, event.dataTransfer);
       });
     } else if (media instanceof HTMLImageElement) wireEntryDrag(media, () => ({ path: file.path, type: "file" }));
-    // The picture, or zoomed the frame, mat and all.
-    zoomPreview = (target, at) => zoom !== undefined && (target === media || target === frame) && zoom.click(at);
+    // The picture, or zoomed the frame, mat and all. One still waiting takes
+    // the click and does nothing with it: a small copy would zoom to a blur,
+    // and a click let through would close the preview.
+    zoomPreview = (target, at) => {
+      if (zoom === undefined || (target !== media && target !== frame)) return false;
+      return waiting || zoom.click(at);
+    };
     fitPreview = () => {
       if (!decoded || !media.isConnected) return;
       const shown = media.getBoundingClientRect();
       if (fullWidth > 0 && shown.width > 0) scale.textContent = `${shownPercent(shown.width, fullWidth)}%`;
       fitHud(hud, shown.width, shown.height);
-      zoom?.fit(shown.width, fullWidth);
+      if (!waiting) zoom?.fit(shown.width, zoomWidth ?? fullWidth);
     };
     // Measured again as the overlay is about to show, so a layout change no
     // observer saw can't leave it on a picture too small for it.
     media.addEventListener("pointerenter", () => fitPreview());
-    media.src = file.pictureUrl ?? (canvas ? deps.canvasPictureUrl(file.path) : deps.rawFileUrl(file.path));
+    if (focus) return frame;
+    if (copies) media.addEventListener("load", arrived, { once: true });
+    const own = canvas ? (copies?.picture ?? deps.canvasPictureUrl(file.path)) : deps.rawFileUrl(file.path);
+    media.src = file.pictureUrl ?? own;
     return frame;
   }
 
   // A canvas is drawn by the host, which can refuse one, as for its size:
-  // its reason stands where the picture would.
-  async function showProblem(frame: HTMLElement, path: string): Promise<void> {
+  // its reason stands where the picture would, or `over` the small copy
+  // showing.
+  async function showProblem(frame: HTMLElement, path: string, over = false): Promise<void> {
     const message = await deps.canvasProblem(path).catch(() => "The canvas couldn't be drawn.");
     if (!frame.isConnected || frame.querySelector(".file-preview-problem")) return;
     const problem = document.createElement("div");
     problem.className = "file-preview-problem";
+    problem.classList.toggle("is-over", over);
     problem.append(createInlineError({ message }));
     frame.append(problem);
   }

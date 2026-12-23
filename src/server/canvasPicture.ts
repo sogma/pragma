@@ -29,6 +29,7 @@ import {
   UndrawableCanvas,
   vectorSize,
 } from "../protocol/canvasCompile.ts";
+import { type CanvasCopy, canvasCopySize } from "../protocol/canvasCopies.ts";
 import {
   type CanvasImageLayer,
   type CanvasLayer,
@@ -52,7 +53,7 @@ import {
   type MetadataEntry,
 } from "../protocol/types.ts";
 import { canvasCompanion, companionDir } from "./canvasCompanion.ts";
-import type { CanvasPictureStore } from "./canvasPictureStore.ts";
+import type { CanvasCopyStores, CanvasPictureStore } from "./canvasPictureStore.ts";
 import { contentFiles } from "./contentFiles.ts";
 import { imageProcessor, type StackText } from "./imageProcessor.ts";
 import { formatWithinRoot, type ResolvedRootedPath, resolveHeldPath } from "./rootedFiles.ts";
@@ -435,9 +436,18 @@ function ownSizeOf(filePath: string): SvgSize {
   return vectorSize(contentFiles.readHeadSync(filePath, SVG_HEAD));
 }
 
-// The pictures being drawn, by canvas and version: a flatten can take
-// seconds, so a second ask for the same version waits on the first.
+// The pictures being drawn and the copies being made, by canvas and version:
+// a flatten can take seconds, so a second ask for the same one waits on the
+// first.
 const drawing = new Map<string, Promise<Uint8Array>>();
+
+function drawnOnce(id: string, draw: () => Promise<Uint8Array>): Promise<Uint8Array> {
+  const pending = drawing.get(id);
+  if (pending) return pending;
+  const drawn = draw().finally(() => drawing.delete(id));
+  drawing.set(id, drawn);
+  return drawn;
+}
 
 /** The found canvas's flattened picture as a PNG, from the store or drawn now
  * and kept there under its version. `root` is the canvas's root's directory
@@ -452,12 +462,30 @@ export async function canvasPicture(
   const key = { root, file, version: found.version };
   const held = await store.read(key);
   if (held) return held;
-  const id = `${file}\0${found.version}`;
-  const pending = drawing.get(id);
-  if (pending) return pending;
-  const drawn = drawPicture(found, key, store).finally(() => drawing.delete(id));
-  drawing.set(id, drawn);
-  return drawn;
+  return drawnOnce(`${file}\0${found.version}`, () => drawPicture(found, key, store));
+}
+
+/** A smaller copy of the found canvas's flattened picture as a WebP, kept as
+ * the picture is, in a store of its own. `root` and `file` are as above. */
+export async function canvasCopy(
+  copy: CanvasCopy,
+  found: FoundCanvas,
+  root: string,
+  file: string,
+  { pictures, copies }: { pictures: CanvasPictureStore; copies: CanvasCopyStores },
+): Promise<Uint8Array> {
+  const key = { root, file, version: found.version };
+  const held = await copies[copy].read(key);
+  if (held) return held;
+  return drawnOnce(`${file}\0${found.version}\0${copy}`, async () => {
+    const data = await canvasPicture(found, root, file, pictures);
+    const { width, height } = found.canvas;
+    const size = canvasCopySize(copy, { width, height });
+    const longest = Math.max(size.width, size.height);
+    const made = await imageProcessor().fit({ mediaType: "image/png", data }, longest, "image/webp");
+    await copies[copy].write(key, made.data, { width, height });
+    return made.data;
+  });
 }
 
 async function drawPicture(

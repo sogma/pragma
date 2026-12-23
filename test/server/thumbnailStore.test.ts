@@ -2,6 +2,7 @@ import { readdir } from "node:fs/promises";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
   checkThumbnail,
+  createDiskStore,
   createDiskThumbnailStore,
   fileVersion,
   InvalidThumbnail,
@@ -83,6 +84,21 @@ describe("disk thumbnail store", () => {
     expect(await store.read(key("1-10", "/space/stills/b.png"))).toBeDefined();
     const stored = (await readdir(dir, { recursive: true })).filter((entry) => /-\d+-\d+(\.json)?$/.test(entry));
     expect(stored).toHaveLength(4);
+  });
+
+  // What a view shows of a file changed since: the copy it had, until a new
+  // one lands and takes its place.
+  it("says which version it holds of a file, past the one asked for", async () => {
+    const store = createDiskStore(dir, parseDecoded);
+    const size = { width: 1080, height: 1350 };
+    expect(await store.held(key("1-10"))).toBeUndefined();
+    await store.write(key("1-10"), webp(4, 5), size);
+    expect(await store.held(key("1-10"))).toEqual({ version: "1-10", facts: size });
+    expect(await store.held(key("2-10"))).toEqual({ version: "1-10", facts: size });
+    expect(await store.held(key("2-10", "/space/stills/b.png"))).toBeUndefined();
+
+    await store.write(key("2-10"), webp(4, 4), { width: 1080, height: 1080 });
+    expect(await store.held(key("1-10"))).toEqual({ version: "2-10", facts: { width: 1080, height: 1080 } });
   });
 
   it("keeps each root's thumbnails in a directory of its own", async () => {

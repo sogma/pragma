@@ -491,7 +491,16 @@ test("updates an open gallery's tile when an image the canvas links is replaced 
   const first = await thumb.getAttribute("src");
 
   await put(root, `${folder}/art/dot.png`, await solid("#ffffff", 10, 10));
-  await expect.poll(() => thumb.getAttribute("src"), { timeout: 15_000 }).not.toBe(first);
+  // The copy it had shows until the new one is drawn.
+  await expect
+    .poll(
+      async () => {
+        const src = await thumb.getAttribute("src");
+        return src !== first && !src?.includes("held=");
+      },
+      { timeout: 15_000 },
+    )
+    .toBe(true);
   const redrawn = await request.get((await thumb.getAttribute("src")) ?? "");
   expectNear(await sample(await redrawn.body()), [RED, [255, 128, 128], RED, BLUE], "the new tile");
 });

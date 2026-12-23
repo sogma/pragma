@@ -435,6 +435,16 @@ export interface FolderEntry {
   // A canvas's flattened picture's version, for its tile. It changes when an
   // image the canvas links does, which `version` doesn't follow.
   canvasPicture?: string;
+  // The copy of that picture the host holds for the tile, which an edit
+  // since may have outdated: its version, and the canvas's size when it was
+  // made.
+  canvasTile?: CanvasTile;
+}
+
+export interface CanvasTile {
+  version: string;
+  width: number;
+  height: number;
 }
 
 /** A picture file or a canvas a note embeds, with what its tile needs to

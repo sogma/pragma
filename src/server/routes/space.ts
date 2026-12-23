@@ -184,6 +184,7 @@ export function mountSpaceRoutes(
     spaceSwitcher,
     ownMachine,
     thumbnails,
+    canvasCopies,
     waveforms,
     changes,
     editorSandbox,
@@ -577,6 +578,8 @@ export function mountSpaceRoutes(
             type === "file" && isCanvasFile(name)
               ? await findCanvas(spaceRoot, formatWithinRoot(resolved, file), file).catch(() => undefined)
               : undefined;
+          const tile =
+            canvas && (await canvasCopies.tile.held({ root: resolved.rootDir, file, version: canvas.version }));
           const listed = facts && {
             width: facts.width,
             height: facts.height,
@@ -600,6 +603,7 @@ export function mountSpaceRoutes(
             ...(canvas
               ? { canvasPicture: canvas.version, width: canvas.canvas.width, height: canvas.canvas.height }
               : {}),
+            ...(tile ? { canvasTile: { version: tile.version, ...tile.facts } } : {}),
           };
         }),
       );

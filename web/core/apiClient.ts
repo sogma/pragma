@@ -257,6 +257,7 @@ import {
   readWrittenPaths,
   WRITTEN_HEADER,
 } from "../../src/protocol/api.ts";
+import type { CanvasCopy } from "../../src/protocol/canvasCopies.ts";
 import type { ClassRow } from "../../src/protocol/class.ts";
 import { formatClock, readClock } from "../../src/protocol/datePlaceholders.ts";
 import type { AffixMode } from "../../src/protocol/flowNodes.ts";
@@ -1508,6 +1509,16 @@ export function stillFileUrl(path: string, version: string): string {
 export function canvasPictureUrl(path: string, version?: string): string {
   const v = version === undefined ? "" : `&v=${encodeURIComponent(version)}`;
   return `/api/canvas/picture?path=${encodeURIComponent(path)}${v}`;
+}
+
+// A smaller copy of a canvas's flattened picture, a WebP, for a gallery.
+export function canvasCopyUrl(path: string, copy: CanvasCopy, version: string): string {
+  return `${canvasPictureUrl(path, version)}&copy=${copy}`;
+}
+
+// The tile's copy the host still holds at `version`, from before an edit.
+export function heldCanvasTileUrl(path: string, version: string): string {
+  return `${canvasPictureUrl(path)}&copy=tile&held=${encodeURIComponent(version)}`;
 }
 
 // Why the canvas at `path` has no picture, in the host's words.

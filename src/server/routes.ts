@@ -10,7 +10,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { getRequestListener } from "@hono/node-server";
 import { Hono } from "hono";
 import type { AuthCheck } from "./auth.ts";
-import { createDiskCanvasPictureStore } from "./canvasPictureStore.ts";
+import { createDiskCanvasCopyStores, createDiskCanvasPictureStore } from "./canvasPictureStore.ts";
 import { createLocalChangeFeeds } from "./changeFeeds.ts";
 import { shippedContextSources } from "./modules.ts";
 import { hasProxyHeaders } from "./remoteAccess.ts";
@@ -103,6 +103,7 @@ export function createSpaceApiRoutes(
     thumbnails: options.thumbnails ?? createDiskThumbnailStore(),
     waveforms: options.waveforms ?? createDiskWaveformStore(),
     canvasPictures: options.canvasPictures ?? createDiskCanvasPictureStore(),
+    canvasCopies: options.canvasCopies ?? createDiskCanvasCopyStores(),
     changes: options.changes ?? createLocalChangeFeeds(),
     contextSources: options.contextSources ?? shippedContextSources(),
   };

@@ -80,8 +80,8 @@ describe("describeLoaded", () => {
     describeLoaded(img, Promise.resolve({ width: 2412, height: 1137.4 }), describe);
     await settle();
     expect(img.classList.contains("is-unsized")).toBe(true);
-    expect(img.style.getPropertyValue("--svg-width")).toBe("2412px");
-    expect(Number(img.style.getPropertyValue("--svg-ratio"))).toBeCloseTo(2412 / 1137.4);
+    expect(img.style.getPropertyValue("--still-width")).toBe("2412px");
+    expect(Number(img.style.getPropertyValue("--still-ratio"))).toBeCloseTo(2412 / 1137.4);
 
     img.dispatchEvent(new Event("load"));
     expect(describe).not.toHaveBeenCalled();

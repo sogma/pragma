@@ -14,7 +14,7 @@ import type {
   ThumbnailUsageResponse,
 } from "../../../src/protocol/api.ts";
 import { type CanvasLayer, newCanvasHtml } from "../../../src/protocol/canvasFile.ts";
-import { createDiskCanvasPictureStore } from "../../../src/server/canvasPictureStore.ts";
+import { createDiskCanvasCopyStores, createDiskCanvasPictureStore } from "../../../src/server/canvasPictureStore.ts";
 import { createSpaceApiRoutes, type SpaceApp } from "../../../src/server/routes.ts";
 import { revisionOf } from "../../../src/server/spaceFiles.ts";
 import { createFolderFonts, installSystemFonts } from "../../../src/server/systemFonts.ts";
@@ -65,6 +65,7 @@ beforeEach(() => {
     thumbnails: createDiskThumbnailStore(tempDir("pragma-thumbnails-")),
     waveforms: createDiskWaveformStore(tempDir("pragma-waveforms-")),
     canvasPictures: createDiskCanvasPictureStore(tempDir("pragma-canvas-pictures-")),
+    canvasCopies: createDiskCanvasCopyStores(tempDir("pragma-canvas-copies-")),
   });
 });
 
@@ -342,6 +343,111 @@ describe("a canvas's flattened picture", () => {
     expect(usage.count).toBe(1);
     expect((await app.request("/api/thumbnails/clear", { method: "POST" })).status).toBe(204);
     expect(((await (await app.request("/api/thumbnails")).json()) as ThumbnailUsageResponse).count).toBe(0);
+  });
+});
+
+describe("a canvas's smaller copies", () => {
+  const file = "projects/poster.canvas.html";
+  const poster = (width: number, height: number) =>
+    put(
+      file,
+      newCanvasHtml(
+        { width, height, layers: [{ name: "Beach", src: "../art/beach.png", x: 0, y: 0, opacity: 1 }] },
+        file,
+      ),
+    );
+  const copyOf = (query: string, init?: RequestInit) =>
+    app.request(`/api/canvas/picture?path=${encodeURIComponent(file)}&${query}`, init);
+  const usage = async () => (await (await app.request("/api/thumbnails")).json()) as ThumbnailUsageResponse;
+  // A WebP's colors are near the picture's, not equal to them.
+  const nearly = async (response: Response, color: number[]) => {
+    const seen = (await topLeft(response)).slice(0, 3);
+    const near = seen.every((channel, at) => Math.abs(channel - color[at]) < 12);
+    expect(near, `${seen}`).toBe(true);
+  };
+
+  it("are WebPs sized for a tile and a preview, under the picture's version", async () => {
+    await put("art/beach.png", await solid("#ff0000", 1200, 1500));
+    await poster(1200, 1500);
+    const version = await listedVersion("projects", "poster.canvas.html");
+    for (const [copy, width, height] of [
+      ["tile", 410, 512],
+      ["preview", 1200, 1500],
+    ] as const) {
+      const response = await copyOf(`copy=${copy}`);
+      expect(response.status, copy).toBe(200);
+      expect(response.headers.get("content-type"), copy).toBe("image/webp");
+      const etag = response.headers.get("etag") ?? "";
+      expect(etag, copy).toBe(`"${version}-${copy}"`);
+      const made = await sharp(Buffer.from(await response.arrayBuffer())).metadata();
+      expect({ format: made.format, width: made.width, height: made.height }).toEqual({
+        format: "webp",
+        width,
+        height,
+      });
+      expect((await copyOf(`copy=${copy}`, { headers: { "if-none-match": etag } })).status, copy).toBe(304);
+    }
+    // The picture itself stays a PNG at full size, under a tag of its own.
+    const full = await pictureOf(file);
+    expect(full.headers.get("etag")).toBe(`"${version}"`);
+    expect((await sharp(Buffer.from(await full.arrayBuffer())).metadata()).format).toBe("png");
+  });
+
+  it("list the tile's until a changed image's new one is drawn, then let the old one go", async () => {
+    await put("art/beach.png", await solid("#ff0000"));
+    await poster(4, 4);
+    expect((await listed("projects", "poster.canvas.html"))?.canvasTile).toBeUndefined();
+    await nearly(await copyOf("copy=tile"), [255, 0, 0]);
+    const before = await listed("projects", "poster.canvas.html");
+    const first = { version: before?.canvasPicture, width: 4, height: 4 };
+    expect(before?.canvasTile).toEqual(first);
+
+    await put("art/beach.png", await solid("#0000ff", 5, 5));
+    const edited = await listed("projects", "poster.canvas.html");
+    expect(edited?.canvasPicture).not.toBe(first.version);
+    expect(edited?.canvasTile).toEqual(first);
+    const held = await copyOf(`copy=tile&held=${first.version}`);
+    expect(held.status).toBe(200);
+    expect(held.headers.get("content-type")).toBe("image/webp");
+    await nearly(held, [255, 0, 0]);
+
+    await nearly(await copyOf("copy=tile"), [0, 0, 255]);
+    expect((await copyOf(`copy=tile&held=${first.version}`)).status).toBe(404);
+    expect((await listed("projects", "poster.canvas.html"))?.canvasTile?.version).toBe(edited?.canvasPicture);
+  });
+
+  it("keep the size the canvas had when the tile's was made", async () => {
+    await put("art/beach.png", await solid("#ff0000"));
+    await poster(4, 4);
+    await copyOf("copy=tile");
+    await poster(8, 4);
+    expect(await listed("projects", "poster.canvas.html")).toMatchObject({
+      width: 8,
+      height: 4,
+      canvasTile: { width: 4, height: 4 },
+    });
+  });
+
+  it("refuse any other kind and any version that isn't one, and never draw for a held one", async () => {
+    await put("art/beach.png", await solid("#ff0000"));
+    await poster(4, 4);
+    const version = await listedVersion("projects", "poster.canvas.html");
+    expect((await copyOf("copy=poster")).status).toBe(400);
+    expect((await copyOf(`held=${version}`)).status).toBe(400);
+    expect((await copyOf("copy=tile&held=..%2F..%2Fsecrets")).status).toBe(400);
+    expect((await copyOf(`copy=tile&held=${version}`)).status).toBe(404);
+    expect((await usage()).count).toBe(0);
+  });
+
+  it("count among the host's thumbnails with the picture they were made from, and go with it", async () => {
+    await put("art/beach.png", await solid("#ff0000"));
+    await poster(4, 4);
+    await copyOf("copy=tile");
+    await copyOf("copy=preview");
+    expect((await usage()).count).toBe(3);
+    expect((await app.request("/api/thumbnails/clear", { method: "POST" })).status).toBe(204);
+    expect((await usage()).count).toBe(0);
+    expect((await listed("projects", "poster.canvas.html"))?.canvasTile).toBeUndefined();
   });
 });
 

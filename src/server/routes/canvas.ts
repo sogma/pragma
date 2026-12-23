@@ -12,10 +12,12 @@ import type {
   CanvasTextOutlinesRequestBody,
   CanvasTextOutlinesResponse,
 } from "../../protocol/api.ts";
+import { isCanvasCopy } from "../../protocol/canvasCopies.ts";
 import { EFFECT_LIMITS, STROKE_POSITIONS, TEXT_ALIGNS, TEXT_LIMITS } from "../../protocol/canvasFile.ts";
 import { isCanvasFile } from "../../protocol/types.ts";
 import { MAX_IMPORT_BYTES, stageCanvasImage } from "../canvasAssets.ts";
 import {
+  canvasCopy,
   canvasLayerReads,
   canvasPicture,
   canvasTextOutlines,
@@ -58,7 +60,10 @@ const outlinesRequest: z.ZodType<CanvasTextOutlinesRequestBody> = z.object({
   }),
 });
 
-export function mountCanvasRoutes(app: Hono, { spaceRoot, canvasPictures }: RouteContext): void {
+// A picture's version, as a listing names one (canvasPicture.ts).
+const PICTURE_VERSION = /^[0-9a-f]{32}$/;
+
+export function mountCanvasRoutes(app: Hono, { spaceRoot, canvasPictures, canvasCopies }: RouteContext): void {
   app.post(
     "/api/canvas/import",
     bodyLimit({ maxSize: MAX_IMPORT_BYTES, onError: (c) => c.text("Choose an image up to 64 MiB", 413) }),
@@ -118,19 +123,38 @@ export function mountCanvasRoutes(app: Hono, { spaceRoot, canvasPictures }: Rout
 
   // Answers the picture of the canvas and its images as they are now; its
   // ETag is the picture's version, which the canvas's folder listing names.
+  // `copy` asks for a smaller one, and `held` with it for the one kept at
+  // that version, which a tile shows while its new one is drawn: never drawn
+  // here, so a version no longer kept is a 404.
   app.get("/api/canvas/picture", async (c) => {
     const target = c.req.query("path");
     if (!target) return c.text("Missing path query parameter", 400);
     const resolved = resolveRootedPath(spaceRoot, target, "read");
     if (!isCanvasFile(resolved.filePath)) return c.text("Not a canvas", 400);
+    const copy = c.req.query("copy");
+    if (copy !== undefined && !isCanvasCopy(copy)) return c.text("Not a copy of a canvas", 400);
+    const guarded = { "cache-control": "no-cache", "content-security-policy": "sandbox" };
+    const held = c.req.query("held");
+    if (held !== undefined) {
+      if (!copy || !PICTURE_VERSION.test(held)) return c.text("Not a held copy", 400);
+      const key = { root: resolved.rootDir, file: resolved.filePath, version: held };
+      const data = await canvasCopies[copy].read(key);
+      if (!data) return c.text("That copy is gone", 404);
+      return c.body(Buffer.from(data), 200, { ...guarded, "content-type": "image/webp" });
+    }
     const found = await findCanvas(spaceRoot, formatWithinRoot(resolved, resolved.filePath), resolved.filePath);
     if (!found) return c.text("This file isn't a canvas", 422);
     const revision = c.req.query("revision");
     if (revision !== undefined && revision !== revisionOf(found.canvas.html)) return c.text("The canvas changed.", 409);
-    const etag = `"${found.version}"`;
-    const headers = { etag, "cache-control": "no-cache", "content-security-policy": "sandbox" };
+    const etag = copy ? `"${found.version}-${copy}"` : `"${found.version}"`;
+    const headers = { ...guarded, etag };
     if (c.req.header("if-none-match") === etag) return c.body(null, 304, headers);
     try {
+      if (copy) {
+        const stores = { pictures: canvasPictures, copies: canvasCopies };
+        const data = await canvasCopy(copy, found, resolved.rootDir, resolved.filePath, stores);
+        return c.body(Buffer.from(data), 200, { ...headers, "content-type": "image/webp" });
+      }
       const data = await canvasPicture(found, resolved.rootDir, resolved.filePath, canvasPictures);
       return c.body(Buffer.from(data), 200, { ...headers, "content-type": "image/png" });
     } catch (error) {

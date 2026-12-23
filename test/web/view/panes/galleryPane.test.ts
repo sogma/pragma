@@ -157,7 +157,9 @@ function setup(listing: FolderEntry[], overrides: Partial<GalleryPaneDeps> = {})
     listFolder: vi.fn(async () => ({ entries: listing, order: BY_NAME })),
     thumbnailUrl: (path) => `/thumb?path=${path}`,
     rawFileUrl: (path) => `/raw?path=${path}`,
-    canvasPictureUrl: (path, version) => `/picture?path=${path}&v=${version}`,
+    canvasPictureUrl: (path) => `/picture?path=${path}`,
+    canvasCopyUrl: (path, copy, version) => `/${copy}?path=${path}&v=${version}`,
+    heldCanvasTileUrl: (path, version) => `/tile?path=${path}&held=${version}`,
     canvasProblem: vi.fn(async () => "The canvas couldn't be drawn."),
     fetchFile: vi.fn(
       async () =>
@@ -863,8 +865,8 @@ describe("the gallery pane", () => {
     expect(pictureOf("board")?.getAttribute("src")).toBe("blob:made");
     expect(pictureOf("board")?.draggable).toBe(false);
     expect(pictureOf("logo")?.getAttribute("src")).toBe("/raw?path=lib:footage/mark.svg");
-    // A canvas shows its flattened picture, at the version listed.
-    expect(pictureOf("poster")?.getAttribute("src")).toBe("/picture?path=art/poster.canvas.html&v=c0ffee");
+    // A canvas shows the copy made for a tile, at the version listed.
+    expect(pictureOf("poster")?.getAttribute("src")).toBe("/tile?path=art/poster.canvas.html&v=c0ffee");
 
     const empty = tileNamed(pane, "empty");
     expect(empty.classList.contains("has-page")).toBe(false);
@@ -1263,7 +1265,7 @@ describe("the gallery pane", () => {
     }
   });
 
-  it("previews a canvas as its flattened picture, at the size its tile says", async () => {
+  it("previews a canvas as its preview copy, at the size its tile says", async () => {
     const poster = { canvasPicture: "c0ffee", width: 1080, height: 1350 };
     const { pane, deps } = setup([file("poster.canvas.html", poster), file("frame.png")]);
     await open(pane);
@@ -1274,7 +1276,7 @@ describe("the gallery pane", () => {
     const preview = pane.element.querySelector(".file-preview") as HTMLElement;
     const img = preview.querySelector("img") as HTMLImageElement;
     expect(preview.hidden).toBe(false);
-    expect(img.getAttribute("src")).toBe("/picture?path=lib:footage/poster.canvas.html&v=c0ffee");
+    expect(img.getAttribute("src")).toBe("/preview?path=lib:footage/poster.canvas.html&v=c0ffee");
     expect(pane.inspector?.textContent).toContain("1080 × 1350");
     img.dispatchEvent(new Event("load"));
     await settle();
@@ -1285,6 +1287,37 @@ describe("the gallery pane", () => {
     pane.element.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft" }));
     pane.element.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
     expect(deps.openEntry).toHaveBeenCalledWith("lib:footage/poster.canvas.html", expect.anything(), undefined);
+  });
+
+  it("shows a canvas's outdated copy on its tile and opens its preview with it", async () => {
+    const size = { width: 1080, height: 1350 };
+    const poster = { canvasPicture: "new", ...size, canvasTile: { version: "old", ...size } };
+    const { pane } = setup([file("poster.canvas.html", poster)]);
+    await open(pane);
+    const tile = tileNamed(pane, "poster");
+    const held = "/tile?path=lib:footage/poster.canvas.html&held=old";
+    expect(tile.querySelector("img")?.getAttribute("src")).toBe(held);
+    tile.click();
+    const frame = pane.element.querySelector(".file-preview-frame") as HTMLElement;
+    expect(frame.querySelector("img")?.getAttribute("src")).toBe(held);
+    expect(frame.querySelector(".picture-soft")).not.toBeNull();
+  });
+
+  // Drawing the tile's copy changes what a listing says the host holds. A
+  // refresh that finds only that must not draw every tile again.
+  it("keeps a canvas's tile on a refresh that lists the copy the tile itself had made", async () => {
+    const poster = { canvasPicture: "new", width: 1080, height: 1350 };
+    const canvas = (held = {}) => file("poster.canvas.html", { ...poster, ...held });
+    const listFolder = vi.fn(async () => ({ entries: [canvas()], order: BY_NAME }));
+    const { pane } = setup([], { listFolder });
+    await open(pane);
+    const before = tileNamed(pane, "poster");
+    before.querySelector("img")?.dispatchEvent(new Event("load"));
+    const canvasTile = { version: "new", width: 1080, height: 1350 };
+    listFolder.mockResolvedValueOnce({ entries: [canvas({ canvasTile })], order: BY_NAME });
+    pane.refresh();
+    await settle();
+    expect(tileNamed(pane, "poster")).toBe(before);
   });
 
   it("cancels a thumbnail still being made when its tile goes", async () => {

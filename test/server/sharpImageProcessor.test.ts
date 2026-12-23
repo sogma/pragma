@@ -139,6 +139,16 @@ describe("the image processor on sharp", () => {
     expect(await sizeOf(png.data)).toEqual([1600, 900]);
   });
 
+  it("fits a picture in the type asked for, keeping its clear parts", async () => {
+    const clear = await sharp({ create: { width: 40, height: 20, channels: 4, background: "#ff000000" } })
+      .png()
+      .toBuffer();
+    const webp = await processor.fit({ mediaType: "image/png", data: clear }, 20, "image/webp");
+    expect(webp.mediaType).toBe("image/webp");
+    const { format, width, height, hasAlpha } = await sharp(webp.data).metadata();
+    expect({ format, width, height, hasAlpha }).toEqual({ format: "webp", width: 20, height: 10, hasAlpha: true });
+  });
+
   it("fits an AVIF as a WebP, its orientation applied", async () => {
     const webp = await processor.fit({ mediaType: "image/avif", data: await turnedAvif() }, 80);
     expect(webp.mediaType).toBe("image/webp");

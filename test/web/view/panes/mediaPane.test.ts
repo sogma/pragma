@@ -440,7 +440,7 @@ describe("imagePane", () => {
     expect(fetchFile).toHaveBeenCalledWith("art/logo.svg");
     const img = pane.element.querySelector("img") as HTMLImageElement;
     expect(img.classList.contains("is-unsized")).toBe(true);
-    expect(img.style.getPropertyValue("--svg-width")).toBe("2412px");
+    expect(img.style.getPropertyValue("--still-width")).toBe("2412px");
 
     describeDecoded(img, [300, 141], [651.5, 307.25]);
     await settle();

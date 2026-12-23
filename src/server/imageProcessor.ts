@@ -44,8 +44,9 @@ export interface ImageProcessor extends CanvasRenderer {
    * most `longest` pixels, with each box drawn and named under it. */
   markBoxes(picture: Picture, boxes: readonly NamedBox[], longest: number): Promise<InlinePicture>;
   /** A copy of the picture, its orientation applied and its longer side at
-   * most `longest` pixels, in the type a crop of it is made in. */
-  fit(picture: Picture, longest: number): Promise<InlinePicture>;
+   * most `longest` pixels, as `mediaType`, or left out in the type a crop of
+   * it is made in. */
+  fit(picture: Picture, longest: number, mediaType?: InlineImageMediaType): Promise<InlinePicture>;
   /** The picture encoded as `mediaType`, its orientation applied, the first
    * frame of one that moves. */
   convert(picture: Picture, mediaType: InlineImageMediaType): Promise<InlinePicture>;

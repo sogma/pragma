@@ -276,7 +276,7 @@ export async function audioFormatOf(filePath: string): Promise<AudioFormatRespon
 
 export function mountFileRoutes(
   app: Hono,
-  { spaceRoot, thumbnails, waveforms, canvasPictures, editorSandbox }: RouteContext,
+  { spaceRoot, thumbnails, waveforms, canvasPictures, canvasCopies, editorSandbox }: RouteContext,
 ): void {
   // Binary counterpart to /api/file, read-only, and never decoded as utf8 —
   // a text decode corrupts an image's, a video's or a PDF's bytes. The media
@@ -538,10 +538,11 @@ export function mountFileRoutes(
   });
 
   // What the install's thumbnails, waveforms and canvas pictures take, for
-  // Settings, and clearing them all: one cache to the user, three stores to
+  // Settings, and clearing them all: one cache to the user, several stores to
   // the host.
+  const cached = [thumbnails, waveforms, canvasPictures, ...Object.values(canvasCopies)];
   app.get("/api/thumbnails", async (c) => {
-    const usages = await Promise.all([thumbnails.usage(), waveforms.usage(), canvasPictures.usage()]);
+    const usages = await Promise.all(cached.map((store) => store.usage()));
     return c.json<ThumbnailUsageResponse>({
       bytes: usages.reduce((sum, usage) => sum + usage.bytes, 0),
       count: usages.reduce((sum, usage) => sum + usage.count, 0),
@@ -549,7 +550,7 @@ export function mountFileRoutes(
   });
   app.all("/api/thumbnails/clear", async (c) => {
     if (c.req.method !== "POST") return c.body(null, 405);
-    await Promise.all([thumbnails.clear(), waveforms.clear(), canvasPictures.clear()]);
+    await Promise.all(cached.map((store) => store.clear()));
     return c.body(null, 204);
   });
 

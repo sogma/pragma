@@ -113,8 +113,8 @@ html[data-theme="dark"] :is(.editor-image-frame, .editor-video-stage, .editor-au
 }
 
 .editor-image-frame.has-bands:not(.is-actual-size .media-frame) > img.is-unsized {
-  --svg-room: calc(100cqw - 2 * var(--mat-width, 0px));
-  width: min(var(--svg-width), var(--svg-room), (100cqh - 2 * var(--band-height)) * var(--svg-ratio));
+  --still-room: calc(100cqw - 2 * var(--mat-width, 0px));
+  width: min(var(--still-width), var(--still-room), (100cqh - 2 * var(--band-height)) * var(--still-ratio));
 }
 
 /* On the dark theme's pane a tab's facts take the pane's colours, its ⋮ and

@@ -31,6 +31,7 @@ import type { Waveform } from "../../../src/protocol/waveform.ts";
 import {
   type ClipFactsResponse,
   type ClipHeaderResponse,
+  canvasCopyUrl,
   canvasPictureUrl,
   type FileInfoResponse,
   type FileResponse,
@@ -45,6 +46,7 @@ import {
   getFileInfo,
   getPixelFormat,
   getVideoFormat,
+  heldCanvasTileUrl,
   type PixelFormatResponse,
   postClipFacts,
   postCreateEntry,
@@ -93,6 +95,7 @@ import { type OpenPlace, openPlaceOf } from "../../lib/openPlace.ts";
 import { createTilePlayer } from "../../lib/tilePlayer.ts";
 import type { LoopChoice, VolumeChoice } from "../../lib/videoPlayer.ts";
 import { createWaveformSvg, drawWaveform } from "../../lib/waveformView.ts";
+import { type CanvasCopyUrls, canvasPreviewCopies, showCanvasTile } from "../../services/canvasTiles.ts";
 import { saveChatImageCopy } from "../../services/chatImageCopies.ts";
 import type { CommandRegistry } from "../../services/commands.ts";
 import { type ContextGalleryLayout, contextGalleryLayout, contextView } from "../../services/contextPicks.ts";
@@ -306,15 +309,15 @@ function cardElement(icon: EntryIcon, name: HTMLElement, about: CardText | undef
   return card;
 }
 
-export interface GalleryPaneDeps {
+export interface GalleryPaneDeps extends CanvasCopyUrls {
   listFolder(path: string): Promise<FolderListingResponse>;
   /** Where a pane-scoped prompt is anchored: the pane's editor group, which
    * outlives every redraw of this view and leaves the sidebar live beside it. */
   dialogHost: HTMLElement;
   thumbnailUrl(path: string): string;
   rawFileUrl(path: string): string;
-  /** A canvas's flattened picture at `version`. */
-  canvasPictureUrl(path: string, version?: string): string;
+  /** A canvas's flattened picture. */
+  canvasPictureUrl(path: string): string;
   /** Why the host can't draw a canvas. */
   canvasProblem(path: string): Promise<string>;
   /** A GET against the raw-file route, for an SVG's own text. */
@@ -485,11 +488,12 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
     count: () => entries.length,
     fileAt: (index) => {
       const entry = entries[index];
-      return entry && previewable(entry) ? entry : undefined;
+      if (!entry || !previewable(entry)) return undefined;
+      const copies = canvasPreviewCopies(entry, deps);
+      return copies ? { ...entry, copies } : entry;
     },
     rawFileUrl: deps.rawFileUrl,
-    canvasPictureUrl: (path) =>
-      deps.canvasPictureUrl(path, entries.find((entry) => entry.path === path)?.canvasPicture),
+    canvasPictureUrl: deps.canvasPictureUrl,
     canvasProblem: deps.canvasProblem,
     fetchFile: deps.fetchFile,
     fileInfo: deps.fileInfo,
@@ -643,6 +647,7 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
     let disposed = false;
     let image: HTMLImageElement | undefined;
     let hud: ThumbnailHud | undefined;
+    let shownCanvas: ReturnType<typeof showCanvasTile> | undefined;
     // Made here when the host has none for this version — or had one the
     // listing promised and has since lost — shown at once, and handed to
     // the host by the renderer for every later visit.
@@ -668,7 +673,9 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
       if (thumbnailKind === "svg" || thumbnailKind === "canvas") {
         img.addEventListener("error", () => on.failed("image"), { once: true });
         img.src =
-          thumbnailKind === "svg" ? deps.rawFileUrl(source.path) : deps.canvasPictureUrl(source.path, source.version);
+          thumbnailKind === "svg"
+            ? deps.rawFileUrl(source.path)
+            : deps.canvasCopyUrl(source.path, "tile", source.version);
       } else if (!source.thumbnail) make(thumbnailKind);
       else {
         img.addEventListener("error", () => make(thumbnailKind), { once: true });
@@ -721,8 +728,11 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
       img.decoding = "async";
       img.draggable = false;
       img.addEventListener("load", () => tile.classList.add("has-thumbnail"));
-      img.addEventListener("error", () => tile.classList.add("no-thumbnail"), { once: true });
-      img.src = deps.canvasPictureUrl(entry.path, entry.canvasPicture);
+      image = img;
+      shownCanvas = showCanvasTile(img, entry, deps, () => {
+        tile.classList.remove("has-thumbnail");
+        tile.classList.add("no-thumbnail");
+      });
       frame.append(img);
     }
     if (entry.excerpt || entry.notePicture) {
@@ -789,6 +799,7 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
         disposed = true;
         stopWave?.();
         job?.cancel();
+        shownCanvas?.dispose();
         image?.removeAttribute("src");
         if (made) URL.revokeObjectURL(made);
         tile.remove();
@@ -1677,7 +1688,9 @@ export function galleryPane(wiring: GalleryWiring): EditorPaneDescriptor {
     listFolder: fetchFolder,
     thumbnailUrl,
     rawFileUrl,
-    canvasPictureUrl,
+    canvasPictureUrl: (path) => canvasPictureUrl(path),
+    canvasCopyUrl,
+    heldCanvasTileUrl,
     canvasProblem: getCanvasProblem,
     fetchFile: fetchFileRaw,
     clipFacts: postClipFacts,
