@@ -1,8 +1,9 @@
 import { existsSync } from "node:fs";
-import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  addPendingEntry,
   forgetPendingPaths,
   movePendingPaths,
   normalizeAssetsFolder,
@@ -268,6 +269,45 @@ describe("unpublishing a deleted folder's notes", () => {
     );
     expect(queued).toEqual([{ siteDir: "s", id: "doc_a", publisherId: undefined }]);
     expect(await queueIn(root, "s")).toEqual([{ op: "delete", id: "doc_a" }]);
+  });
+});
+
+describe("a damaged queue", () => {
+  const entries = (...ids: string[]) => ids.map((id) => ({ op: "publish", id }));
+  const written = (...ids: string[]) => `${JSON.stringify(entries(...ids), null, 2)}\n`;
+  const saveOver = async (damaged: string) => {
+    const root = await space({ "s/_queue.json": damaged });
+    addPendingEntry(path.join(root, "s"), { op: "publish", id: "doc_new" });
+    return queueIn(root, "s");
+  };
+
+  it("keeps both sides of a Git conflict, which can fall inside an entry", async () => {
+    const conflicted = written("doc_old", "doc_ours").replace(
+      '    "id": "doc_ours"\n',
+      '<<<<<<< HEAD\n    "id": "doc_ours"\n=======\n    "id": "doc_theirs"\n>>>>>>> origin/main\n',
+    );
+    const kept = entries("doc_old", "doc_ours", "doc_theirs", "doc_new");
+    expect(await saveOver(conflicted)).toEqual(kept);
+    expect(await saveOver(conflicted.replaceAll("\n", "\r\n"))).toEqual(kept);
+    expect(await saveOver(conflicted.replace("=======\n", '||||||| base\n    "id": "doc_base"\n=======\n'))).toEqual(
+      kept,
+    );
+  });
+
+  it("keeps every whole entry of a file cut short, whatever its paths hold", async () => {
+    const draft = { op: "publish", path: 's/{a} "b".md' };
+    const whole = JSON.stringify([draft, ...entries("doc_a", "doc_cut")], null, 2);
+    expect(await saveOver(whole.slice(0, whole.indexOf("_cut")))).toEqual([draft, ...entries("doc_a", "doc_new")]);
+    expect(await saveOver("")).toEqual(entries("doc_new"));
+  });
+
+  it.skipIf(!canLockFolders)("leaves one it can't read as it is", async () => {
+    const root = await space({ "s/_queue.json": written("doc_a") });
+    const file = path.join(root, "s/_queue.json");
+    await chmod(file, 0);
+    expect(() => addPendingEntry(path.join(root, "s"), { op: "publish", id: "doc_new" })).toThrow();
+    await chmod(file, 0o600);
+    expect(await queueIn(root, "s")).toEqual(entries("doc_a"));
   });
 });
 

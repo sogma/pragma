@@ -1,7 +1,7 @@
 // Sites (docs/publishing.md): the site file, resolving which site a path
 // publishes to, listing them, and the pending-delete queue.
 
-import { unlinkSync, writeFileSync } from "node:fs";
+import { unlinkSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { SpaceSiteEntry } from "../protocol/api.ts";
@@ -13,6 +13,7 @@ import { isWithin } from "../protocol/rootedPath.ts";
 import { isMarkdownFile } from "../protocol/types.ts";
 import { contentFiles } from "./contentFiles.ts";
 import { namedEntryPath, refuseLink } from "./rootedFiles.ts";
+import { writeFileAtomicSync } from "./spaceFiles.ts";
 import { walkSpace } from "./spaceWalk.ts";
 
 /** Reads `<dir>/_site.json`'s tree-facing fields — a missing or malformed
@@ -248,20 +249,49 @@ export interface PendingEntry {
   path?: string;
 }
 
-/** Reads `<siteAbsoluteDir>/_queue.json` — same graceful-fallback shape as
- * every other manifest here: a missing or malformed file just means
- * "nothing pending" rather than an error. Takes an *absolute* directory,
- * not `SitePublishTarget.siteDir` (space-relative) directly; join that
- * against `spaceRoot` first. */
+const CONFLICT = /^<{7}[^\n]*\n([\s\S]*?)(?:^\|{7}[^\n]*\n[\s\S]*?)?^={7}\r?\n([\s\S]*?)^>{7}[^\n]*(?:\n|$)/gm;
+const ENTRY = /\{(?:[^{}"]|"(?:[^"\\]|\\.)*")*\}/g;
 
-function readPendingQueue(siteAbsoluteDir: string): PendingEntry[] {
+/** The entries of a queue file. The next save writes the whole list back, so
+ * a damaged file gives every entry it still holds: both sides of a Git
+ * conflict, whose markers can fall inside an entry, and each whole entry of
+ * one cut short. */
+function parseQueue(text: string): PendingEntry[] {
+  try {
+    const parsed = JSON.parse(text);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    const entries = new Map<string, PendingEntry>();
+    for (const side of [text.replace(CONFLICT, "$1"), text.replace(CONFLICT, "$2")]) {
+      for (const [found] of side.matchAll(ENTRY)) {
+        try {
+          const entry = JSON.parse(found) as PendingEntry;
+          if (entry.op && (entry.id ?? entry.path)) entries.set(pendingEntryKey(entry), entry);
+        } catch {
+          // Not an entry.
+        }
+      }
+    }
+    return [...entries.values()];
+  }
+}
+
+/** Reads `<siteAbsoluteDir>/_queue.json`, empty when there is none. Throws
+ * for one it can't read. Takes an *absolute* directory, not
+ * `SitePublishTarget.siteDir` (space-relative) directly; join that against
+ * `spaceRoot` first. */
+function loadPendingQueue(siteAbsoluteDir: string): PendingEntry[] {
   const pendingPath = namedEntryPath(siteAbsoluteDir, QUEUE_FILENAME);
   if (!contentFiles.exists(pendingPath)) return [];
+  refuseLink(siteAbsoluteDir, pendingPath);
+  return parseQueue(contentFiles.readTextSync(pendingPath));
+}
 
+/** The queue for a caller that only takes entries out or moves them: one
+ * that can't be read has none to change. */
+function readPendingQueue(siteAbsoluteDir: string): PendingEntry[] {
   try {
-    refuseLink(siteAbsoluteDir, pendingPath);
-    const parsed = JSON.parse(contentFiles.readTextSync(pendingPath));
-    return Array.isArray(parsed) ? parsed : [];
+    return loadPendingQueue(siteAbsoluteDir);
   } catch {
     return [];
   }
@@ -278,7 +308,7 @@ function writePendingQueue(siteAbsoluteDir: string, entries: PendingEntry[]): vo
     return;
   }
   refuseLink(siteAbsoluteDir, pendingPath);
-  writeFileSync(pendingPath, `${JSON.stringify(entries, null, 2)}\n`);
+  writeFileAtomicSync(pendingPath, `${JSON.stringify(entries, null, 2)}\n`);
 }
 
 function pendingEntryKey(entry: Pick<PendingEntry, "op" | "id" | "path">): string {
@@ -288,11 +318,14 @@ function pendingEntryKey(entry: Pick<PendingEntry, "op" | "id" | "path">): strin
 /** Adds `entry` to `<siteAbsoluteDir>/_queue.json` if an equivalent entry
  * (same op, same id-or-path) isn't already queued — every save of an
  * eligible document calls this, so this dedup is what keeps repeated saves
- * from piling up duplicate entries. Same absolute-directory contract as
- * the reader above. */
+ * from piling up duplicate entries. Same absolute-directory contract as the
+ * reader above.
+ *
+ * A queue that can't be read is an error: taken as empty, it would be
+ * written over. */
 
 export function addPendingEntry(siteAbsoluteDir: string, entry: PendingEntry): void {
-  const entries = readPendingQueue(siteAbsoluteDir);
+  const entries = loadPendingQueue(siteAbsoluteDir);
   const newKey = pendingEntryKey(entry);
   if (entries.some((existing) => pendingEntryKey(existing) === newKey)) return;
   writePendingQueue(siteAbsoluteDir, [...entries, entry]);
