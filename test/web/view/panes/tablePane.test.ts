@@ -60,6 +60,7 @@ function setup(loaded: FileResponse = file(), held = memoryViews()) {
   onTestFinished(() => contextMenu.dispose());
   let reading = false;
   const cardModes = memoryCardModes();
+  const reportReadout = vi.fn<(text: string) => void>();
   const noteRevision = vi.fn<(path: string, revision: string) => void>();
   const pendingContent = vi.fn<(path: string) => string | undefined>(() => undefined);
   const pane = createTablePane({
@@ -84,6 +85,7 @@ function setup(loaded: FileResponse = file(), held = memoryViews()) {
     tableToolsExtra,
     runToolkit,
     announce,
+    reportReadout,
   });
   document.body.append(pane.element);
   const setReadingView = (on: boolean) => {
@@ -93,6 +95,7 @@ function setup(loaded: FileResponse = file(), held = memoryViews()) {
   return {
     pane,
     announce,
+    reportReadout,
     loadFile,
     noteRevision,
     pendingContent,
@@ -1064,6 +1067,20 @@ describe("an assistant's change to the Table", () => {
     const changed = pane.element.querySelector<HTMLElement>(".table-review-cell.changed");
     expect(changed?.textContent).toBe("Scheduled");
     expect(changed?.dataset.tooltip).toBeUndefined();
+  });
+
+  it("counts the entries of the view chosen, leaving out one Changes puts back to show it gone", async () => {
+    const { pane, controls, button, reportReadout } = await open();
+    pane.propose(edit(tableOf(SHOTS.rows.slice(0, 1))), vi.fn());
+    const show = (as: string) => controls()?.querySelector<HTMLButtonElement>(`.edit-proposal-show-${as}`)?.click();
+    expect(rowsShown(pane)).toHaveLength(3);
+    expect(reportReadout).toHaveBeenLastCalledWith("1 entry");
+    show("original");
+    expect(reportReadout).toHaveBeenLastCalledWith("3 entries");
+    show("edited");
+    expect(reportReadout).toHaveBeenLastCalledWith("1 entry");
+    button("Reject")?.click();
+    expect(reportReadout).toHaveBeenLastCalledWith("");
   });
 
   it("shows the live Table in Original, unmarked and taking no edit", async () => {

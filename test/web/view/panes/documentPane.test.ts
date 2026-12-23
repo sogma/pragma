@@ -17,7 +17,7 @@ import {
 } from "../../../../web/core/apiClient.ts";
 import type { DocumentLinks } from "../../../../web/core/spaceTree.ts";
 import * as spaceTree from "../../../../web/core/spaceTree.ts";
-import { acceptAll, proposeReplacement } from "../../../../web/editProposal.ts";
+import { acceptAll, proposeReplacement, rejectAll } from "../../../../web/editProposal.ts";
 import { EMBEDDED_IMAGE_MENU } from "../../../../web/lib/embeddedImageMenu.ts";
 import type { TagSource } from "../../../../web/lib/tagSuggestions.ts";
 import { installTextMenu } from "../../../../web/lib/textMenu.ts";
@@ -1085,6 +1085,34 @@ describe("documentPane", () => {
     expect(model.title()?.text).toBe("Ballad");
     expect(model.properties()).toEqual({ tags: ["a", "b"] });
     expect(onSettled).toHaveBeenCalledWith({ accepted: 3, rejected: 0, dropped: 0, replaced: false });
+  });
+
+  it("counts the text a proposal leaves in Changes and Edited, and the page's own in Original and reading view", async () => {
+    const { pane, documents, deps, setReadingView } = setup();
+    documents.adopt(noteFile());
+    await pane.setInput(songTab(), current);
+    const newContent = noteFile().content.replace("first line", "one more first verse");
+    pane.propose({ path: "notes/song.md", before: noteFile().content, newContent, revision: "r" }, vi.fn());
+    const words = () => deps.onWordCount.mock.lastCall?.[0].words;
+    const show = (as: string) =>
+      q<HTMLButtonElement>(pane.toolbarChange as HTMLElement, `.edit-proposal-show-${as}`).click();
+    expect(words()).toBe(4);
+    show("original");
+    expect(words()).toBe(2);
+    show("edited");
+    expect(words()).toBe(4);
+
+    pane.view.dispatch({ selection: { anchor: 0, head: pane.view.state.doc.length } });
+    expect(words()).toBe(4);
+    pane.view.dispatch({ selection: { anchor: 0 } });
+    setReadingView(true);
+    pane.refresh();
+    expect(words()).toBe(2);
+    setReadingView(false);
+    pane.refresh();
+    expect(words()).toBe(4);
+    rejectAll(pane.view);
+    expect(words()).toBe(2);
   });
 
   it("propose() with apply accepts the whole rewrite at once, as one edit an undo reverts", async () => {
@@ -2205,6 +2233,25 @@ describe("a page pending in the sandbox", () => {
       expect(pane.view.state.doc.toString()).toBe("first line\n");
       expect(documents.get("notes/song.md")?.content()).toBe(content);
       expect(queue.schedule).not.toHaveBeenCalled();
+    });
+
+    it("counts the space's copy, or what is selected in it, and the page again in Changes and Edited", async () => {
+      const { pane, deps, show, copy, setSourceMode } = await openOriginal();
+      const [was, page] = [
+        { words: 2, chars: "first verse\n".length },
+        { words: 2, chars: "first line\n".length },
+      ];
+      expect(deps.onWordCount).toHaveBeenLastCalledWith(was);
+      copy()?.dispatch({ selection: { anchor: 0, head: "first".length } });
+      expect(deps.onWordCount).toHaveBeenLastCalledWith({ words: 1, chars: "first".length });
+      copy()?.dispatch({ selection: { anchor: 0 } });
+      setSourceMode(true);
+      pane.refresh();
+      expect(deps.onWordCount).toHaveBeenLastCalledWith(was);
+      for (const view of ["changes", "original", "edited"] as const) {
+        show(view);
+        expect(deps.onWordCount).toHaveBeenLastCalledWith(view === "original" ? was : page);
+      }
     });
 
     it("never leaves the old title in a title field that had focus", async () => {

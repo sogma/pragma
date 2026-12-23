@@ -69,6 +69,7 @@ export interface FlowPaneDeps
   showInfo: () => void;
   // What a change from outside the pane did, on the group's status bar.
   announce: (text: string) => void;
+  reportReadout: (text: string) => void;
   loadFile: (path: string) => Promise<FileResponse>;
   reviews: Pick<ThreadReviews, "owner" | "subscribe">;
   // The base the pane's next save names (see services/saveQueue.ts).
@@ -115,6 +116,7 @@ export type FlowPaneWiring = Omit<
   | "showRuns"
   | "showInfo"
   | "announce"
+  | "reportReadout"
   | "notices"
   | "fileWork"
   | "previewSources"
@@ -151,6 +153,7 @@ export function flowPane({ tabs, saveQueue, ...deps }: FlowPaneWiring): EditorPa
         showRuns: () => group.showRuns(),
         showInfo: () => group.showInfo(),
         announce: (text) => void group.announce(text),
+        reportReadout: (text) => group.reportReadout(text),
         notices: group.notices,
         fileWork: group.fileWork,
         openToSide: group.openToSide,
@@ -234,6 +237,7 @@ export function createFlowPane(deps: FlowPaneDeps): FlowPane {
     saveAppMode,
     showInfo,
     announce,
+    reportReadout,
     ...viewDeps
   } = deps;
   const elements = createFlowElements();
@@ -351,7 +355,7 @@ export function createFlowPane(deps: FlowPaneDeps): FlowPane {
     },
   });
   const stats = bindFrameStats(elements.hudStats, showStats);
-  const proposals = createFlowProposals({ view: flowView, shown: () => shown, elements, announce });
+  const proposals = createFlowProposals({ view: flowView, shown: () => shown, elements, announce, reportReadout });
   // Before Run in the group's toolbar. Hidden, it takes the toolbar's whole
   // box with it (flow/review.css): a Flow held for review offers nothing.
   const toolbar = document.createElement("div");

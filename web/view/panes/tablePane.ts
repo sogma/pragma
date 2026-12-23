@@ -224,7 +224,8 @@ export interface TableViewDeps {
   overlayHost?: HTMLElement;
   cardMode?: () => Setting<CardMode | undefined>;
   cardCovered?: () => boolean;
-  // The status bar's line of the pane's own: how many rows are ticked.
+  // The status bar's line of the pane's own: how many rows are ticked, or
+  // how many the Table has in the view of a change chosen.
   reportReadout?: (text: string) => void;
   // A layout picked from Layout: the pane draws it and keeps it for the
   // table's next open, as it keeps ⋮ › Layout's.
@@ -652,7 +653,9 @@ export function createTableView(deps: TableViewDeps): TableView {
     linksDigits.textContent = String(links);
     linksButton.setAttribute("aria-pressed", String(links > 0));
     deleteButton.setAttribute("aria-label", count === 1 ? "Delete entry" : `Delete ${count} entries`);
-    deps.reportReadout?.(count === 0 ? "" : `${count} of ${total} ${total === 1 ? "entry" : "entries"} selected`);
+    const entries = (of: number) => (of === 1 ? "entry" : "entries");
+    if (drawing) deps.reportReadout?.(`${drawing.entries.toLocaleString()} ${entries(drawing.entries)}`);
+    else deps.reportReadout?.(count === 0 ? "" : `${count} of ${total} ${entries(total)} selected`);
   }
 
   // A Table in a library has no toolkits, so nothing to link.

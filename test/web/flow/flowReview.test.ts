@@ -81,7 +81,8 @@ function setup(live: FlowGraph = base) {
   });
   view.render(flowFile(live));
   const decide = vi.fn<(accept: boolean) => void>();
-  const review = createFlowReview({ view, elements, decide });
+  const reportReadout = vi.fn<(text: string) => void>();
+  const review = createFlowReview({ view, elements, decide, reportReadout });
   const card = (id: string) => elements.viewport.querySelector<HTMLElement>(`.flow-node[data-node-id="${id}"]`);
   const cards = () =>
     [...elements.viewport.querySelectorAll<HTMLElement>(":scope > .flow-node")]
@@ -113,7 +114,22 @@ function setup(live: FlowGraph = base) {
       over.dataset.tooltipLook,
       over.dataset.tooltipAlign,
     ]);
-  return { bar, button, card, cards, decide, elements, hovers, review, scheduleSave, select, tags, view, wires };
+  return {
+    bar,
+    button,
+    card,
+    cards,
+    decide,
+    elements,
+    hovers,
+    reportReadout,
+    review,
+    scheduleSave,
+    select,
+    tags,
+    view,
+    wires,
+  };
 }
 
 describe("flowReview", () => {
@@ -139,6 +155,22 @@ describe("flowReview", () => {
     select("joinText-1");
     expect(view.canEdit("remove")).toBe(false);
     expect(scheduleSave).not.toHaveBeenCalled();
+  });
+
+  it("counts the nodes of the view chosen, leaving out one Changes puts back to show it gone", () => {
+    const { button, cards, reportReadout, review } = setup();
+    review.draw(base, { nodes: [base.nodes[0]], edges: [] });
+    expect(cards()).toHaveLength(2);
+    expect(reportReadout).toHaveBeenLastCalledWith("1 node");
+    button("Original")?.click();
+    expect(reportReadout).toHaveBeenLastCalledWith("2 nodes");
+    button("Edited")?.click();
+    expect(reportReadout).toHaveBeenLastCalledWith("1 node");
+    review.end();
+    expect(reportReadout).toHaveBeenLastCalledWith("");
+    reportReadout.mockClear();
+    review.end();
+    expect(reportReadout).not.toHaveBeenCalled();
   });
 
   it("strikes an old value on hover, but not one said in words", () => {

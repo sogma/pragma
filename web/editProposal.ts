@@ -306,6 +306,26 @@ export function pendingChanges(state: EditorState): readonly TextHunk[] {
   return state.field(proposalField, false)?.hunks ?? [];
 }
 
+/** The text Changes and Edited count, every pending change made to it: all of
+ * it, or the `picked` ranges. None where the page's own text counts: in
+ * Original, in reading view, and for a selection in Changes, which can hold
+ * the words a change takes out. */
+export function proposedText(
+  state: EditorState,
+  picked: readonly { from: number; to: number }[] = [],
+): string | undefined {
+  const proposal = state.field(proposalField, false);
+  if (!proposal?.hunks.length || proposal.showing === "original" || state.readOnly) return undefined;
+  if (picked.length > 0 && proposal.showing === "changes") return undefined;
+  const changes = ChangeSet.of(
+    proposal.hunks.map(({ from, to, insert }) => ({ from, to, insert })),
+    state.doc.length,
+  );
+  const doc = changes.apply(state.doc);
+  if (picked.length === 0) return doc.toString();
+  return picked.map(({ from, to }) => doc.sliceString(changes.mapPos(from, 1), changes.mapPos(to, -1))).join("\n");
+}
+
 // Every change is drawn as a change in Changes and in a read-only editor,
 // which decides none and so offers no switch; in Edited, the opened line's;
 // in Original, none.

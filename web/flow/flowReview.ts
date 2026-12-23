@@ -50,6 +50,9 @@ export interface FlowReviewDeps {
   elements: Pick<FlowElements, "root" | "viewport" | "edgeGroup" | "appModePane">;
   // Accept or Reject, from the toolbar.
   decide(accept: boolean): void;
+  // The status bar's line: how many nodes the view chosen has, in Changes as
+  // Accept leaves the graph, and "" once nothing is drawn.
+  reportReadout(text: string): void;
 }
 
 export interface FlowReview {
@@ -310,6 +313,7 @@ export function createFlowReview(deps: FlowReviewDeps): FlowReview {
 
   function end(): void {
     redrawn.disconnect();
+    if (drawing) deps.reportReadout("");
     drawing = undefined;
     told = undefined;
     controls.close();
@@ -322,10 +326,14 @@ export function createFlowReview(deps: FlowReviewDeps): FlowReview {
   function redraw(): void {
     const shown = drawing;
     if (!shown) return;
-    deps.view.review((live) => ({ original: live, changes: shown.changes, edited: shown.merge.graph })[showing]);
+    const live = deps.view.review(
+      (graph) => ({ original: graph, changes: shown.changes, edited: shown.merge.graph })[showing],
+    );
     stamp++;
     markAll();
     controls.select(showing);
+    const { graph } = shown.merge;
+    deps.reportReadout(countText((showing === "original" ? (live ?? graph) : graph).nodes.length, "node"));
     const entry = shown.entries[current];
     if (entry?.target && showing === "changes") deps.view.reveal(entry.target);
     told?.({ lines: shown.entries, current: showing === "changes" ? current : -1 });

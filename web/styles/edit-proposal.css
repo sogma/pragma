@@ -196,35 +196,20 @@
   display: none;
 }
 
-/* Each mode's color, on its button and on its group's status bar. The bar is
-   found from the toolbar beside it, never by a :has() on the group, which
-   slows every tab switch. */
-.edit-proposal-show-original,
-.editor-toolbar:has(.change-bar:not([hidden]) .edit-proposal-show-original[aria-pressed="true"]) ~ .editor-statusbar {
-  --showing-tint: var(--color-danger-bg);
-}
-
-.edit-proposal-show-changes,
-.editor-toolbar:has(.change-bar:not([hidden]) .edit-proposal-show-changes[aria-pressed="true"]) ~ .editor-statusbar {
-  --showing-tint: var(--diff-change-bg);
-}
-
-.edit-proposal-show-edited,
-.editor-toolbar:has(.change-bar:not([hidden]) .edit-proposal-show-edited[aria-pressed="true"]) ~ .editor-statusbar {
-  --showing-tint: var(--color-accent-bg);
-}
-
 .edit-proposal-show-original {
   --segmented-icon: var(--icon-sheets-back);
-  --segmented-tint: var(--showing-tint);
+  --segmented-tint: var(--color-danger-bg);
   --segmented-ink: var(--color-danger);
 }
 
-/* The full yellow is lost on the light themes' pale fill: darkened there. */
+/* The bright yellow is lost on the light themes' pale tint: darkened there. */
 .edit-proposal-show-changes {
   --segmented-icon: var(--icon-diff);
-  --segmented-tint: var(--showing-tint);
-  --segmented-ink: light-dark(color-mix(in srgb, var(--pragma-yellow) 65%, var(--text-primary)), var(--pragma-yellow));
+  --segmented-tint: var(--diff-change-bg);
+  --segmented-ink: light-dark(
+    color-mix(in srgb, var(--pragma-yellow) 65%, var(--text-primary)),
+    var(--diff-change-fill)
+  );
 }
 
 /* No check mark and no green: beside a green Accept either reads as one more
@@ -232,33 +217,39 @@
    while editing. */
 .edit-proposal-show-edited {
   --segmented-icon: var(--icon-sheets-front);
-  --segmented-tint: var(--showing-tint);
 }
 
-/* Laid over the bar's own fill, since some of the tints are see-through. The
-   muted grey is too weak on them, so the bar's quiet text goes to full ink. */
-.editor-toolbar:has(.change-bar:not([hidden])) ~ .editor-statusbar {
-  --text-muted: var(--text-primary);
-  background: linear-gradient(var(--showing-tint) 0 0), var(--bg-panel);
+/* What the group's status bar shows of the view chosen: its solid color, and
+   the text on that. The bar is found from the toolbar beside it, never by a
+   :has() on the group, which slows every tab switch. */
+.editor-toolbar:has(.change-bar:not([hidden]) .edit-proposal-show-original[aria-pressed="true"]) ~ .editor-statusbar {
+  --showing-fill: var(--color-danger-fill);
+  --showing-ink: var(--text-on-danger);
 }
 
-/* Colors that mean something keep their hue on the tint: a pending name, its
-   mark and the library's glyph step toward the ink, and the notices, whose
-   red is lost on the dark yellow, keep the bar's own fill behind them. */
-.editor-toolbar:has(.change-bar:not([hidden])) ~ .editor-statusbar :is([data-pending], .pending-mark) {
-  color: color-mix(in srgb, var(--pending-ink) 50%, var(--text-primary));
+.editor-toolbar:has(.change-bar:not([hidden]) .edit-proposal-show-changes[aria-pressed="true"]) ~ .editor-statusbar {
+  --showing-fill: var(--diff-change-fill);
+  --showing-ink: var(--highlight-fg);
 }
 
-.editor-toolbar:has(.change-bar:not([hidden])) ~ .editor-statusbar .editor-statusbar-path-root-icon {
-  background: color-mix(in srgb, var(--view-library) 50%, var(--text-primary));
+.editor-toolbar:has(.change-bar:not([hidden]) .edit-proposal-show-edited[aria-pressed="true"]) ~ .editor-statusbar {
+  --showing-fill: var(--color-accent);
+  --showing-ink: var(--bg-primary);
 }
 
-.editor-toolbar:has(.change-bar:not([hidden]))
-  ~ .editor-statusbar
-  :is(.editor-statusbar-save, .editor-statusbar-errors, .editor-statusbar-problems, .editor-statusbar-notices):not(
-    :hover
-  ) {
-  background: var(--bg-panel);
+/* The bar's count becomes a solid box at its end. The margins take back the
+   bar's padding and no more: the box fills the corner under the top border,
+   which runs on unbroken. */
+.editor-toolbar:has(.change-bar:not([hidden])) ~ .editor-statusbar > .editor-statusbar-wordcount {
+  align-self: stretch;
+  align-content: center;
+  margin: -8px -10px -8px 0;
+  padding: 0 12px;
+  border-radius: 0;
+  background: var(--showing-fill);
+  color: var(--showing-ink);
+  font-size: var(--control-font-size);
+  font-weight: 500;
 }
 
 /* What is left to decide beside the text's own changes. A long lifted title

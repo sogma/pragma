@@ -72,6 +72,7 @@ import {
   lineNumbers,
   rectangularSelection,
   ViewPlugin,
+  type ViewUpdate,
 } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import type { ProposedFileEdit, SelectedRange, TextToolkitInfo } from "../../../src/protocol/api.ts";
@@ -129,6 +130,8 @@ import {
   type ProposalExtra,
   type ProposalOutcome,
   proposalBy,
+  proposalField,
+  proposedText,
   proposeEdit,
   rejectAll,
 } from "../../editProposal.ts";
@@ -524,6 +527,14 @@ type NoteView = "formatted" | "whole";
 const noteView = Facet.define<NoteView, NoteView | undefined>({ combine: (values) => values[0] });
 
 const holdsWholeFile = (state: EditorState) => state.facet(noteView) === "whole";
+
+// Whether the text on screen became another one with no edit made: the
+// switch moved, a proposal came or went, or reading view, which shows the
+// page as it is, was turned on or off.
+const countsAnotherText = ({ startState: was, state }: ViewUpdate) =>
+  shownOriginal(was) !== shownOriginal(state) ||
+  was.field(proposalField, false) !== state.field(proposalField, false) ||
+  was.readOnly !== state.readOnly;
 
 // Source mode shows the frontmatter, YAML rather than prose, so the
 // spellchecker skips the block. Read again on every edit rather than mapped:
@@ -991,8 +1002,8 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
             deps.saveQueue.schedule(current.key, update.state.doc.toString());
           }
         }
+        if (update.docChanged || update.selectionSet || countsAnotherText(update)) reportWordCount();
         if (update.docChanged || update.selectionSet) {
-          reportWordCount(update.state);
           column.update();
           schedulePlace();
         }
@@ -1026,6 +1037,9 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
       EditorView.lineWrapping,
       format?.extensions(formatContext) ?? [],
       noteViewFor(format),
+      EditorView.updateListener.of((update) => {
+        if (update.selectionSet) reportWordCount();
+      }),
     ];
   }
 
@@ -1149,14 +1163,26 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
     linksTimer = setTimeout(() => renderLinks(), LINKS_DELAY_MS);
   }
 
+  // The count is of the text on screen: the space's copy in Original, and
+  // what a proposal makes of the page in Changes and Edited.
+  function reportWordCount(): void {
+    const { state } = shownEditor(view);
+    const picked = state.selection.ranges.filter((range) => !range.empty);
+    const text = picked.length
+      ? (proposedText(state, picked) ?? picked.map(({ from, to }) => state.sliceDoc(from, to)).join("\n"))
+      : countedBody();
+    deps.onWordCount(countWordsAndChars(text));
+  }
+
   // A note's count is its body's in either view, so Source mode's head
   // never changes it.
-  function reportWordCount(state: EditorState): void {
-    const ranges = state.selection.ranges.filter((range) => !range.empty);
-    const text = ranges.length
-      ? ranges.map((range) => state.sliceDoc(range.from, range.to)).join("\n")
-      : (current?.model?.body() ?? state.doc.toString());
-    deps.onWordCount(countWordsAndChars(text));
+  function countedBody(): string {
+    const { state } = view;
+    const model = current?.model;
+    const copy = shownOriginal(state);
+    const text = copy?.text ?? proposedText(state);
+    if (text === undefined) return model?.body() ?? state.doc.toString();
+    return splitForProposal(text, (copy?.asWritten ?? holdsWholeFile(state)) ? model : undefined).body;
   }
 
   // Writes the view state back onto the open tab, so reactivating it
@@ -1253,7 +1279,7 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
         }
         reportFrontmatter();
         syncLineNumberOffset();
-        reportWordCount(view.state);
+        reportWordCount();
         refresh();
         original.redraw();
         renderLinks(true);
@@ -1785,7 +1811,7 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
     // tab; resync rather than trust it.
     appliedLineOffset = Number.NaN;
     syncLineNumberOffset();
-    reportWordCount(view.state);
+    reportWordCount();
     refresh({ restoringTab: true });
     original.sync(true);
     renderLinks(true);

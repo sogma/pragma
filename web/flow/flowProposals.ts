@@ -22,6 +22,7 @@ export interface FlowProposalsDeps {
   // Where its cards and wires are drawn.
   elements: Pick<FlowElements, "root" | "viewport" | "edgeGroup" | "appModePane">;
   announce(text: string): void;
+  reportReadout(text: string): void;
 }
 
 export interface FlowProposals {
@@ -137,6 +138,7 @@ export function createFlowProposals(deps: FlowProposalsDeps): FlowProposals {
       const path = deps.shown();
       if (path !== undefined) decide(path, accept);
     },
+    reportReadout: deps.reportReadout,
   });
 
   function graphsFor(edit: ProposedFileEdit): Graphs | undefined {

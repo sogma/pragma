@@ -66,6 +66,7 @@ function setup(live: FlowGraph, { locked = false, shown = PATH } = {}) {
     shown: () => canvas.shown,
     elements: { root, viewport, edgeGroup, appModePane: document.createElement("div") },
     announce,
+    reportReadout: vi.fn(),
   });
   const flashed = () => [...viewport.querySelectorAll<HTMLElement>(".flash")].map((card) => card.dataset.nodeId);
   const ids = () => canvas.graph.nodes.map((each) => each.id);

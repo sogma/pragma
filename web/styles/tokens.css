@@ -253,14 +253,14 @@
   --resize-handle-hover: #8a5cf5;
   /* Added/removed text in the assistant's diff cards and the editor's
      proposals, opaque so a selection beneath can't tint them. The removed
-     text's color follows --color-danger, so the dark block doesn't repeat
-     it. */
+     text follows --color-danger, which has a dark value of its own. */
   --diff-add-bg: #c2e7d0;
   --diff-add-fg: #16a34a;
   --diff-del-bg: #f9c9cf;
   --diff-del-fg: var(--color-danger);
-  /* The view that marks both, while it is the one chosen. */
+  /* The view that marks both, while chosen: its button, and the status bar. */
   --diff-change-bg: #f8e39c;
+  --diff-change-fill: #ffbd0d;
   /* The changed words inside a line diff's added and removed lines. In dark
      the deeper fills are lighter, so their text goes white to keep 4.5:1. */
   --diff-add-mark: #8fd1a8;

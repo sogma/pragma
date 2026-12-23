@@ -33,6 +33,9 @@ interface EntryMarks {
 export interface TableDrawing {
   readonly columns: TableColumn[];
   readonly rows: TableRow[];
+  /** How many entries the Table has in the view chosen: in Changes, as Accept
+   * leaves it, without the ones put back to show them gone. */
+  readonly entries: number;
   /** The columns the change touches, then its entries as drawn, then what
    * no row or column shows. */
   readonly lines: ProposalLine[];
@@ -173,6 +176,7 @@ export function tableDrawing(merge: TableMerge, live: TableFile, showing: Propos
     return {
       columns: live.columns,
       rows: live.rows,
+      entries: live.rows.length,
       lines,
       cell: (_column, _row, content) => content,
       header: (_column, content) => content,
@@ -208,6 +212,7 @@ export function tableDrawing(merge: TableMerge, live: TableFile, showing: Propos
   return {
     columns: showingChanges ? changesColumns : merge.table.columns,
     rows,
+    entries: merge.table.rows.length,
     lines,
     cell(column, row, content) {
       const marks = entries.get(shown.get(row) ?? row);

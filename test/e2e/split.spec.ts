@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { APIRequestContext, Locator, Page } from "@playwright/test";
 import { expect, test } from "./fixtures.ts";
@@ -531,9 +533,11 @@ test("resizes the groups while the right one previews a file", async ({ page }) 
   await closeSecondGroup(page);
 });
 
-// The bar's color is found through its group's toolbar, beside it on the
+// The box's color is found through its group's toolbar, beside the bar on the
 // page, which the unit tests never lay out.
-test("colors a group's status bar as the view its pending note shows, and no other group's", async ({ page }) => {
+test("boxes a status bar's count in the color of the view its pending note shows, and of its text, in that group alone", async ({
+  page,
+}) => {
   const note = "projects/getting-started/sample-scene.md";
   let pending = true;
   await page.route("**/api/space/changes*", async (route) => {
@@ -555,22 +559,82 @@ test("colors a group's status bar as the view its pending note shows, and no oth
   await openFolder(page, "projects/getting-started");
   await (await treeRow(page, note)).click();
 
-  const [plain, bar] = [0, 1].map((index) => groups.nth(index).locator(".editor-statusbar"));
+  const [plain, count] = [0, 1].map((index) => groups.nth(index).locator(".editor-statusbar-wordcount"));
+  const none = "rgba(0, 0, 0, 0)";
   const seen = new Set<string>();
-  for (const name of ["Edited", "Original", "Changes"]) {
+  for (const [name, counted] of [
+    ["Edited", "114 words"],
+    ["Original", "2 words"],
+    ["Changes", "114 words"],
+  ]) {
     const button = groups.nth(1).getByRole("button", { name, exact: true });
     await button.click();
     await expect(button).toHaveAttribute("aria-pressed", "true");
-    const color = await button.evaluate((element) => getComputedStyle(element).backgroundColor);
-    seen.add(color);
-    expect(await bar.evaluate((element) => getComputedStyle(element).backgroundImage)).toContain(color);
-    await expect(plain).toHaveCSS("background-image", "none");
+    await expect(count).toContainText(new RegExp(`^${counted}`));
+    seen.add(await count.evaluate((element) => getComputedStyle(element).backgroundColor));
+    await expect(plain).toHaveCSS("background-color", none);
   }
   expect(seen.size).toBe(3);
+  expect(seen).not.toContain(none);
 
   pending = false;
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-  await expect(bar).toHaveCSS("background-image", "none");
+  await expect(count).toHaveCSS("background-color", none);
 
   await closeSecondGroup(page);
+});
+
+// The chat hands a pane its change to draw only where no sandbox holds it.
+test("counts a Flow's nodes in its status bar as the view of a proposed change has them", async ({ page, request }) => {
+  const flow = "projects/getting-started/rewrite-selection.flow.html";
+  const read = await request.get(`/api/file?path=${encodeURIComponent(flow)}`);
+  const { revision } = (await read.json()) as { revision: string };
+  const content = readFileSync(path.join("templates/space", flow), "utf8");
+  const [, written] = content.match(/data-role="graph">([\s\S]*?)<\/script>/) ?? [];
+  const graph = JSON.parse(written) as { nodes: { id: string }[]; edges: { source: string; target: string }[] };
+  const [{ id: gone }, ...nodes] = graph.nodes;
+  const edges = graph.edges.filter(({ source, target }) => source !== gone && target !== gone);
+  const newContent = content.replace(written, () => JSON.stringify({ ...graph, nodes, edges }));
+  const groups = [{ tabs: [{ kind: "flow", path: flow }], activeTabIndex: 0 }];
+  expect((await request.post("/api/space/layout", { data: { groups, focusedGroup: 0 } })).ok()).toBe(true);
+  await page.route("**/api/space/changes*", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), reviews: undefined } });
+  });
+  const model = { id: "test/model", label: "model (Test)", provider: "test", model: "model" };
+  await page.route("**/api/models", (route) =>
+    route.fulfill({
+      json: {
+        models: [model],
+        providers: [{ id: "test", label: "Test" }],
+        defaultModel: model.id,
+        defaultEffort: null,
+      },
+    }),
+  );
+  await page.route(/\/api\/chat(\?|$)/, (route) =>
+    route.fulfill({
+      json: { reply: "Done.", changes: [{ kind: "edit", path: flow, before: content, newContent, revision }] },
+    }),
+  );
+
+  await page.goto("/");
+  const group = page.locator("#editor-groups > .editor-group");
+  await expect(group.locator(".flow-node").first()).toBeVisible();
+  await page.locator("#chat-input").fill("Remove the Tighten button.");
+  await page.locator("#chat-input").press("Enter");
+
+  const count = group.locator(".editor-statusbar-wordcount");
+  for (const [name, counted] of [
+    ["Original", graph.nodes.length],
+    ["Edited", nodes.length],
+    ["Changes", nodes.length],
+  ] as const) {
+    await group.getByRole("button", { name, exact: true }).click();
+    await expect(count).toHaveText(`${counted} nodes`);
+    await expect(count).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  }
+
+  await group.getByRole("button", { name: "Reject", exact: true }).click();
+  await expect(count).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
 });
