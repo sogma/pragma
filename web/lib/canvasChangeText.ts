@@ -8,6 +8,7 @@ import type {
   CanvasTextLayer,
   LayerEffects,
 } from "../../src/protocol/canvasFile.ts";
+import type { GradientStop, LayerGradient } from "../../src/protocol/canvasGradient.ts";
 import type { CanvasContent, CanvasField } from "../../src/protocol/canvasMerge.ts";
 import type { CornerRadii, ShapeSetting } from "../../src/protocol/canvasShape.ts";
 import { basenameOf } from "../../src/protocol/rootedPath.ts";
@@ -15,6 +16,7 @@ import type { MetadataEntry } from "../../src/protocol/types.ts";
 import { blendName } from "../core/canvasLayerTree.ts";
 import { shortValue } from "../editProposal.ts";
 import { EFFECT_NAMES, EFFECT_ORDER } from "./canvasEffects.ts";
+import type { Stops } from "./canvasGradient.ts";
 import { type LookKind, lookItem, SHAPE_FIELDS, SLIDERS } from "./canvasLayerFields.ts";
 import { lookLabel } from "./videoLut.ts";
 
@@ -128,6 +130,66 @@ function sayEffects(was: CanvasLayer, now: CanvasLayer, keys: readonly string[])
   });
 }
 
+// ---- A gradient ----
+
+const stopWords = (stop: GradientStop | undefined): string =>
+  stop ? `${stop.color} at ${stop.place}%${stop.opacity < 1 ? `, ${share(stop.opacity)} opaque` : ""}` : "None";
+
+// Which of `more` each of `fewer` is, in order, so that the fewest values
+// differ. By number alone, each stop after an added one would read as changed.
+function pairStops(fewer: Stops, more: Stops): number[] {
+  const pairFrom = (i: number, at: number): { differ: number; pairs: number[] } => {
+    if (i === fewer.length) return { differ: 0, pairs: [] };
+    const [one, other] = [fewer[i], more[at]];
+    const rest = pairFrom(i + 1, at + 1);
+    const differ = [one.color !== other.color, one.opacity !== other.opacity, one.place !== other.place];
+    const paired = { differ: rest.differ + differ.filter(Boolean).length, pairs: [at, ...rest.pairs] };
+    if (more.length - at === fewer.length - i) return paired;
+    const skipped = pairFrom(i, at + 1);
+    return skipped.differ < paired.differ ? skipped : paired;
+  };
+  return pairFrom(0, 0).pairs;
+}
+
+// How many stops a change tells value by value. Past it, the canvas shows it
+// better than a list.
+const STOPS_TOLD = 3;
+
+// Numbered as in the longer list, so an added or a removed stop shares its
+// number with no other.
+function sayStops(was: Stops, now: Stops): SaidChange[] {
+  const added = now.length >= was.length;
+  const [fewer, more] = added ? [was, now] : [now, was];
+  const pairs = pairStops(fewer, more);
+  const said = more.map((stop, i) => {
+    const pair: GradientStop | undefined = fewer[pairs.indexOf(i)];
+    const [from, to] = added ? [pair, stop] : [stop, pair];
+    const label = `Stop ${i + 1}`;
+    if (!from || !to) return between(label, stopWords(from), stopWords(to));
+    return [
+      ...between(`${label} color`, from.color, to.color),
+      ...between(`${label} opacity`, share(from.opacity), share(to.opacity)),
+      ...between(`${label} position`, `${from.place}%`, `${to.place}%`),
+    ];
+  });
+  const changed = said.filter((lines) => lines.length > 0).length;
+  return changed > STOPS_TOLD ? [{ label: "Stops", to: `${changed} changed` }] : said.flat();
+}
+
+const gradientOf = (layer: CanvasLayer): LayerGradient | undefined =>
+  layer.kind === "gradient" || layer.kind === "shape" ? layer.gradient : undefined;
+
+function sayGradient(was: CanvasLayer, now: CanvasLayer): SaidChange[] {
+  const [from, to] = [was, now].map(gradientOf);
+  const typed = between("Gradient", word(from?.type ?? "none"), word(to?.type ?? "none"));
+  if (!from || !to) return typed;
+  // Placed by eye: no setting shows where the line runs in numbers.
+  const line: SaidChange[] = alike([from.from, from.to], [to.from, to.to])
+    ? []
+    : [{ label: "Gradient line", to: "Moved" }];
+  return [...typed, ...line, ...sayStops(from.stops, to.stops)];
+}
+
 // ---- A layer's own values ----
 
 const sizeWords = (width: number, height: number): string => `${number(width)} × ${number(height)}`;
@@ -206,6 +268,7 @@ const OWN: readonly Field[] = [
   field("Align", ["align"], ({ align }) => word(align)),
   field("Shape", ["shape"], ({ shape }) => word(shape)),
   field("Color", ["color"], (of) => color(of.color)),
+  { label: "Gradient", keys: ["gradient"], say: sayGradient },
   field("Position", ["x", "y"], ({ x, y }) => `${number(Number(x))}, ${number(Number(y))}`),
   { label: "Size", keys: ["width", "height", "scaleX", "scaleY"], say: saySize },
   field("Scaling", ["replacementFit"], ({ replacementFit }) => word(replacementFit ?? "free")),

@@ -2,12 +2,14 @@
 // list and the chat's card say of it.
 import { describe, expect, it } from "vitest";
 import type {
+  CanvasGradientLayer,
   CanvasGroup,
   CanvasImageLayer,
   CanvasLayer,
   CanvasShapeLayer,
   CanvasTextLayer,
 } from "../../src/protocol/canvasFile.ts";
+import { parseGradient } from "../../src/protocol/canvasGradient.ts";
 import { type CanvasContent, mergeCanvasChange } from "../../src/protocol/canvasMerge.ts";
 import { canvasDrawing } from "../../web/canvasReview.ts";
 import type { LayerFacts } from "../../web/lib/canvasChangeText.ts";
@@ -63,6 +65,18 @@ const box = (id: string, over: Partial<CanvasShapeLayer> = {}): CanvasShapeLayer
   color: "#ff0000",
   opacity: 1,
   ...over,
+});
+const gradient = (text: string) => {
+  const read = parseGradient(text);
+  if (!read) throw new Error(`no gradient: ${text}`);
+  return read;
+};
+const fade = (id: string, text: string): CanvasGradientLayer => ({
+  id,
+  kind: "gradient",
+  name: id,
+  opacity: 1,
+  gradient: gradient(text),
 });
 
 const FACTS: LayerFacts = {
@@ -246,6 +260,60 @@ describe("what changed in a layer, in words", () => {
       { id: "a", kind: "adjustment", name: "a", opacity: 1, filter: "grayscale", amount: 30 },
       { id: "a", kind: "adjustment", name: "a", opacity: 1, filter: "solid-color", color: "#00ff00" },
       ["Adjustment: Grayscale → Solid color"],
+    ],
+    [
+      "a gradient's stops, each value apart",
+      fade("a", "linear 50 0 50 100, #000000 1 0, #000000 0 100"),
+      fade("a", "linear 50 0 50 100, #ff0000 0.5 0, #000000 0 80"),
+      ["Stop 1 color: #000000 → #ff0000", "Stop 1 opacity: 100% → 50%", "Stop 2 position: 100% → 80%"],
+    ],
+    [
+      "a gradient's line, moved at either end",
+      fade("a", "linear 50 0 50 100, #000000 1 0, #000000 0 100"),
+      fade("a", "linear 33.33 0 50 -20, #000000 1 0, #000000 0 100"),
+      ["Gradient line: Moved"],
+    ],
+    [
+      "a gradient of the other type",
+      fade("a", "linear 50 50 50 100, #000000 1 0, #000000 0 100"),
+      fade("a", "radial 50 50 100 50, #000000 1 0, #000000 0 100"),
+      ["Gradient: Linear → Radial", "Gradient line: Moved"],
+    ],
+    [
+      "three stops changed, each in full",
+      fade("a", "linear 0 0 100 0, #000000 1 0, #000000 1 50, #000000 1 80, #000000 1 100"),
+      fade("a", "linear 0 0 100 0, #ff0000 1 0, #00ff00 1 50, #0000ff 1 80, #000000 1 100"),
+      ["Stop 1 color: #000000 → #ff0000", "Stop 2 color: #000000 → #00ff00", "Stop 3 color: #000000 → #0000ff"],
+    ],
+    [
+      "more than three stops changed, an added one among them, by their count",
+      fade("a", "linear 0 0 100 0, #000000 1 0, #000000 1 50, #000000 1 100"),
+      fade("a", "linear 0 0 100 0, #ff0000 1 0, #00ff00 0.5 40, #0000ff 1 50, #ffffff 1 100"),
+      ["Stops: 4 changed"],
+    ],
+    [
+      "a stop added before one that changed",
+      fade("a", "linear 0 0 100 0, #000000 1 0, #000000 0 100"),
+      fade("a", "linear 0 0 100 0, #000000 1 0, #ff0000 0.4 50, #0000ff 0 100"),
+      ["Stop 2: None → #ff0000 at 50%, 40% opaque", "Stop 3 color: #000000 → #0000ff"],
+    ],
+    [
+      "a stop removed before one that changed, numbered as they were",
+      fade("a", "linear 0 0 100 0, #000000 1 0, #ff0000 1 50, #000000 0 100"),
+      fade("a", "linear 0 0 100 0, #000000 1 0, #000000 0 90"),
+      ["Stop 2: #ff0000 at 50% → None", "Stop 3 position: 100% → 90%"],
+    ],
+    [
+      "a shape's color giving way to a gradient",
+      box("a"),
+      box("a", { gradient: gradient("linear 0 0 100 0, #000000 1 0, #000000 0 100") }),
+      ["Gradient: None → Linear"],
+    ],
+    [
+      "a shape's gradient taken off",
+      box("a", { gradient: gradient("radial 0 0 100 0, #000000 1 0, #000000 0 100") }),
+      box("a"),
+      ["Gradient: Radial → None"],
     ],
   ])("says %s", (_, before, after, said) => {
     expect(saidOf(before, after)).toEqual(said);
