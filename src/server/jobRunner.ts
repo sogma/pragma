@@ -465,24 +465,38 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
     return job;
   }
 
-  async function resume(): Promise<void> {
-    for (const job of await deps.store().list()) {
-      const age = deps.now() - job.startedAt;
-      if (job.stage === "starting") {
-        if (age < START_GRACE_MS) continue;
-        const ended = await deps.store().update(job.id, (stored) => ({
-          ...stored,
-          stage: "failed",
-          interrupted: true,
-          endedAt: deps.now(),
-          error:
-            "This job was starting when Pragma closed. It may have been charged, and Pragma has nothing to collect it with.",
-        }));
-        if (ended) await deps.ended?.(ended);
-      } else if (job.stage === "running") {
-        followed(job);
-      }
+  // Another process may still finish or cancel a start, so one too recent to
+  // call interrupted is looked at again when its time is up.
+  async function pickUp(job: JobRecord): Promise<void> {
+    if (job.stage === "running") followed(job);
+    if (job.stage !== "starting") return;
+    const left = START_GRACE_MS - (deps.now() - job.startedAt);
+    if (left > 0) {
+      deps
+        .sleep(left)
+        .then(() => deps.store().get(job.id))
+        .then((stored) => stored && pickUp(stored))
+        .catch((error: unknown) => console.error("Couldn't pick up an unfinished job:", error));
+      return;
     }
+    let ending = false;
+    const ended = await deps.store().update(job.id, (stored) => {
+      ending = stored.stage === "starting";
+      if (!ending) return stored;
+      return {
+        ...stored,
+        stage: "failed",
+        interrupted: true,
+        endedAt: deps.now(),
+        error:
+          "This job was starting when Pragma closed. It may have been charged, and Pragma has nothing to collect it with.",
+      };
+    });
+    if (ending && ended) await deps.ended?.(ended);
+  }
+
+  async function resume(): Promise<void> {
+    for (const job of await deps.store().list()) await pickUp(job);
   }
 
   async function forget(): Promise<void> {

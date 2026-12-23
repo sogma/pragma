@@ -229,6 +229,25 @@ describe("createJobRunner", () => {
     await vi.waitFor(() => expect(records.get("running")?.stage).toBe("saved"));
   });
 
+  it("ends a recent start nobody finished once its time is up, without another restart", async () => {
+    add(job("cut off", { stage: "starting", startedAt: clock - MINUTE, provider: undefined }));
+    await runner.resume();
+    expect(records.get("cut off")?.stage).toBe("starting");
+    await vi.waitFor(() => expect(records.get("cut off")).toMatchObject({ stage: "failed", interrupted: true }));
+    expect(clock).toBe(Date.UTC(2026, 10, 10, 12) + 4 * MINUTE);
+  });
+
+  it("leaves a recent start alone that another process finished or cancelled meanwhile", async () => {
+    add(job("finished", { stage: "starting", startedAt: clock - MINUTE, provider: undefined }));
+    add(job("cancelled", { stage: "starting", startedAt: clock - MINUTE, provider: undefined }));
+    await runner.resume();
+    add(job("finished"));
+    add(job("cancelled", { stage: "cancelled", endedAt: clock }));
+    await vi.waitFor(() => expect(records.get("finished")?.stage).toBe("saved"));
+    expect(records.get("cancelled")).toMatchObject({ stage: "cancelled" });
+    expect(records.get("cancelled")?.interrupted).toBeUndefined();
+  });
+
   it("forgets an ended job a week after it started, and never one not yet ended", async () => {
     const weekAgo = clock - 8 * 24 * 60 * MINUTE;
     add(job("stale", { stage: "saved", startedAt: weekAgo, file: "x.mp4" }));
