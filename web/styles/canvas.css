@@ -1,8 +1,8 @@
 /* A canvas's tab (web/view/panes/canvasPane.ts): the canvas on a plain
-   stage, its edge a hairline and its clear parts a checker, as an image's
+   stage with no line around it, its clear parts a checker as an image's
    are; an infinite one on a Flow's dots. The file's own stylesheet places
-   the layers; these rules only frame them, and scale with the zoom so a
-   hairline stays one pixel. */
+   the layers. What these rules draw scales with the zoom, so it keeps its
+   size on screen. */
 .editor-canvas {
   position: relative;
   flex: 1;
@@ -29,18 +29,17 @@
   transform-origin: 0 0;
 }
 
-/* The clear parts' checker, the canvas's size behind it: the canvas's own
-   background would be part of what an adjustment filters. */
+/* The clear parts' checker, behind the canvas: the canvas's own
+   background would be part of what an adjustment filters.
+
+   Kept a screen pixel inside the canvas: where the canvas's edge covers
+   part of a pixel, a checker as large shows through as a dashed line. */
 .canvas-checker {
   position: absolute;
-  inset: 0;
+  inset: calc(1px / var(--canvas-zoom, 1));
   background:
     repeating-conic-gradient(var(--border-color) 0 25%, var(--bg-primary) 0 50%) 0 0 /
     calc(20px / var(--canvas-zoom, 1)) calc(20px / var(--canvas-zoom, 1));
-}
-
-.canvas-box {
-  box-shadow: 0 0 0 calc(1px / var(--canvas-zoom, 1)) var(--border-color);
 }
 
 /* An embedded SVG can pick dark-mode fills from the editor theme.
@@ -48,12 +47,6 @@
 .canvas-box img,
 .canvas-layer-thumb img {
   color-scheme: only light;
-}
-
-/* An infinite canvas is as large as what it draws, so it shows no edge and
-   no clear parts. */
-.canvas-box.canvas-box-infinite {
-  box-shadow: none;
 }
 
 /* An adjustment or a gradient covers the canvas; a press goes to the layers
@@ -115,10 +108,6 @@
 
 .canvas-box:not(.canvas-box-infinite):has(+ .canvas-proof) {
   opacity: 0;
-}
-
-.canvas-box:not(.canvas-box-infinite) + .canvas-proof {
-  box-shadow: 0 0 0 calc(1px / var(--canvas-zoom, 1)) var(--border-color);
 }
 
 /* On an infinite canvas, shadows and overflowing ink can extend past
