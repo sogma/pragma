@@ -224,7 +224,8 @@ export function createEditorSandbox(spaceRoot: string) {
       store.append(log.record(state.set, prior, { kind: "change", operation }));
       store.materialize(selected, pendingFiles(tree, selected));
       store.prune(selected, log.versions(selected));
-      return { revision: token(state, path) };
+      const { setId } = state.set;
+      return { revision: token(state, path), review: { setId, previous: prior, version: state.version } };
     });
   }
   return {

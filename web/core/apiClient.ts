@@ -233,6 +233,7 @@ import type {
   ThreadLogResponse,
   ThreadNamedResponse,
   ThreadRecordRequestBody,
+  ThreadRecoveryDeleteRequestBody,
   ThreadRenameRequestBody,
   ThreadReviewOriginalResponse,
   ThreadReviewRequestBody,
@@ -2135,6 +2136,14 @@ export function postThreadReview(body: ThreadReviewRequestBody): Promise<void> {
 
 export function threadRecoveryUrl(id: string, revision: string): string {
   return `/api/threads/recovery?${new URLSearchParams({ id, revision })}`;
+}
+
+export function deleteRecoveredEdits(body: ThreadRecoveryDeleteRequestBody): Promise<void> {
+  return requestVoid("/api/threads/recovery/delete", {
+    method: "POST",
+    body,
+    fallback: "Couldn't delete the recovered edits",
+  });
 }
 
 /** Settles once the model has named the thread after its first reply, true for

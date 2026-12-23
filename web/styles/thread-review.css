@@ -63,8 +63,7 @@
 }
 
 .thread-review-download {
-  display: inline-block;
-  margin: 4px 8px 6px 0;
+  margin-inline-end: auto;
   color: var(--color-accent);
 }
 
@@ -96,10 +95,12 @@
   margin-top: 8px;
 }
 
-.thread-review-actions .caption {
+.thread-review-actions > .caption,
+.thread-review-actions > .section-label {
   margin-inline-end: auto;
 }
 
-.thread-review-body > .section-label {
-  padding: 8px 0 4px;
+.thread-review-row > .thread-review-actions,
+.thread-review-actions:has(> .section-label) {
+  margin-block: 6px;
 }

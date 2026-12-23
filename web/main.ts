@@ -554,7 +554,7 @@ async function main(): Promise<void> {
   // One debounced write queue for every autosave path (services/saveQueue.ts),
   // and the shared document models that schedule saves through it.
   const saveQueue = createSaveQueue({
-    putFile: withCanvasRelease(putFile, (options) => dialog.confirm(options)),
+    putFile: withCanvasRelease(spaceChanges.reviews.follow(putFile), (options) => dialog.confirm(options)),
     onCancelled: (path) => {
       void tabs.reloadPath(path).catch(() => window.alert(`Couldn't reload ${path}. Reopen it before editing.`));
     },

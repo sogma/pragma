@@ -1,5 +1,6 @@
 import type { ThreadReviewSummary } from "../../src/protocol/api.ts";
 import { dirnameOf } from "../../src/protocol/rootedPath.ts";
+import type { putFile } from "../core/apiClient.ts";
 import { iconButton } from "../lib/dom.ts";
 import { Emitter } from "../lib/emitter.ts";
 
@@ -31,6 +32,8 @@ export function createThreadReviews(refresh: () => void) {
   // Changes of several kinds read as an edit of the folder.
   const folders = new Map<string, PendingKind>();
   let open: (id: string, path: string) => void;
+  // The version each of this page's own saves replaced, by set.
+  const saved = new Map<string, number>();
   return {
     refresh,
     enabled: () => summaries.get() !== undefined,
@@ -65,6 +68,25 @@ export function createThreadReviews(refresh: () => void) {
         }
       }
       summaries.set(updated);
+    },
+    /** Wraps the editor's saves, to know the versions they made. */
+    follow(write: typeof putFile): typeof putFile {
+      return async (...save) => {
+        const reply = await write(...save);
+        const { setId, previous, version } = reply.review ?? {};
+        if (version !== undefined) saved.set(`${setId}/${previous}`, version);
+        return reply;
+      };
+    },
+    /** The version that this page's own saves alone have moved `version` to.
+     * It stops short of a change by anyone else, another window included. */
+    latest(setId: string, version: number): number {
+      let next: number | undefined = version;
+      while (next !== undefined) {
+        version = next;
+        next = saved.get(`${setId}/${version}`);
+      }
+      return version;
     },
     onOpen(listener: typeof open) {
       open = listener;

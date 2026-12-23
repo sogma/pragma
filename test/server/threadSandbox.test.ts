@@ -435,6 +435,8 @@ describe("the built-in thread sandbox", () => {
     expect(saved.status).toBe(200);
     expect((await decide(app, earlier, "discard")).status).toBe(409);
     const latest = await details(app);
+    const step = { setId: latest.setId, previous: earlier.version, version: latest.version };
+    expect(await saved.json()).toMatchObject({ review: step });
     expect(latest.changes[0]).toMatchObject({ actors: ["agent", "user"], after: "My Mira" });
     writeFileSync(path.join(root, note), "Outside edit");
     expect((await decide(app, latest, "keep")).status).toBe(409);

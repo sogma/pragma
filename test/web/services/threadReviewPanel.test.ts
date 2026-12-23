@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ThreadReviewResponse, ThreadReviewSummary } from "../../../src/protocol/api.ts";
+import type { PutFileResponse, ThreadReviewResponse, ThreadReviewSummary } from "../../../src/protocol/api.ts";
+import type { ConfirmOptions } from "../../../web/services/dialog.ts";
 import type { SaveQueueState } from "../../../web/services/saveQueue.ts";
 import { createThreadList } from "../../../web/services/threadList.ts";
 import { createThreadReviewPanel } from "../../../web/services/threadReviewPanel.ts";
@@ -31,7 +32,10 @@ function setup() {
   list.setShowing("one");
   const openThread = vi.fn(async (id: string) => list.setShowing(id));
   const flushPendingSave = vi.fn<() => Promise<SaveQueueState | undefined>>().mockResolvedValue(undefined);
-  const confirm = vi.fn(async () => true);
+  const confirm = vi.fn(async (options: ConfirmOptions) => {
+    await options.action?.();
+    return true;
+  });
   const panel = createThreadReviewPanel({
     list,
     reviews,
@@ -140,9 +144,146 @@ describe("the showing thread's review", () => {
       return undefined;
     });
     button("Keep")?.click();
+    await vi.waitFor(() => expect(panel.textContent).toContain("This thread changed. Review its latest edits."));
     await vi.waitFor(() => expect(button("Keep")?.disabled).toBe(false));
+    expect(panel.textContent).not.toContain("save conflict");
     expect(fetch).toHaveBeenCalledTimes(2);
     expect(fetch.mock.calls.every(([, options]) => options?.method !== "POST")).toBe(true);
+  });
+
+  // What the save queue's writes answer with, one for each step.
+  async function save(reviews: ReturnType<typeof setup>["reviews"], ...steps: [number, number][]) {
+    for (const [previous, version] of steps) {
+      const reply: PutFileResponse = { revision: "r", review: { setId: "set", previous, version } };
+      await reviews.follow(async () => reply)("Plan.md", "Typed");
+    }
+  }
+
+  it("decides the version the user's own saves made, whether or not the panel has caught up", async () => {
+    for (const caughtUp of [false, true]) {
+      const { reviews, flushPendingSave, button } = setup();
+      fetch.mockResolvedValueOnce(reply(detail));
+      reviews.update([summary]);
+      await vi.waitFor(() => expect(button("Keep")).toBeDefined());
+      // One autosave landed before the press, and pressing sends another.
+      await save(reviews, [5, 7]);
+      flushPendingSave.mockImplementationOnce(async () => {
+        await save(reviews, [7, 9]);
+        if (caughtUp) {
+          fetch.mockResolvedValueOnce(reply({ ...detail, version: 9 }));
+          reviews.update([{ ...summary, version: 9 }]);
+        }
+        fetch.mockResolvedValueOnce(new Response(null, { status: 204 }));
+        return undefined;
+      });
+      button("Keep")?.click();
+      const posted = () => fetch.mock.calls.find(([, options]) => options?.method === "POST");
+      await vi.waitFor(() => expect(posted()).toBeDefined());
+      expect(JSON.parse(String(posted()?.[1]?.body))).toMatchObject({ setId: "set", version: 9, action: "keep" });
+    }
+  });
+
+  it("never steps over a change the user didn't make", async () => {
+    const { reviews, flushPendingSave, panel, button } = setup();
+    fetch.mockResolvedValueOnce(reply(detail)).mockResolvedValueOnce(new Response("Refresh it", { status: 409 }));
+    reviews.update([summary]);
+    await vi.waitFor(() => expect(button("Keep")).toBeDefined());
+    // Something else made version 6, which this page hasn't heard of.
+    flushPendingSave.mockImplementationOnce(async () => {
+      await save(reviews, [6, 7]);
+      return undefined;
+    });
+    button("Keep")?.click();
+    await vi.waitFor(() => expect(panel.textContent).toContain("Refresh it"));
+    expect(JSON.parse(String(fetch.mock.calls[1][1]?.body))).toMatchObject({ version: 5 });
+  });
+
+  it("keeps what the reader has open, focused and typed next to as new versions arrive", async () => {
+    const { reviews, panel, button, refresh } = setup();
+    const names = ["Cast.md", "Plan.md", "Shots.md"];
+    const at = (version: number, texts: Record<string, string>) => {
+      const changes = Object.entries(texts).map(([path, after]) => ({ ...detail.changes[0], path, after }));
+      return {
+        next: { ...summary, version, changes: changes.map(({ path }) => ({ path, kind: "edit" as const })) },
+        changes,
+      };
+    };
+    const show = async (version: number, texts: Record<string, string>) => {
+      const { next, changes } = at(version, texts);
+      fetch.mockResolvedValueOnce(reply({ ...detail, version, changes }));
+      reviews.update([next]);
+      await vi.waitFor(() =>
+        expect(panel.querySelectorAll(".thread-review-row")).toHaveLength(Object.keys(texts).length),
+      );
+    };
+    await show(5, Object.fromEntries(names.map((name) => [name, "One"])));
+    const row = (name: string) =>
+      [...panel.querySelectorAll<HTMLDetailsElement>(".thread-review-row")].find((item) =>
+        item.firstElementChild?.textContent?.startsWith(name),
+      );
+    const [cast, plan, shots] = names.map(row);
+    for (const item of [cast, plan]) if (item) item.open = true;
+    await vi.waitFor(() => expect(panel.querySelectorAll(".thread-review-add")).toHaveLength(2));
+    const untouched = cast?.querySelector(".thread-review-text");
+    button("Keep")?.focus();
+
+    // A version the reply is already past leaves the rows alone and asks again.
+    await save(reviews, [5, 6], [6, 7], [7, 8]);
+    const passed = at(6, { "Cast.md": "One", "Plan.md": "Two", "Shots.md": "Two" });
+    fetch.mockResolvedValueOnce(reply({ ...detail, version: 7, changes: passed.changes }));
+    reviews.update([passed.next]);
+    await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+    expect(plan?.textContent).toContain("One");
+    expect(panel.textContent).not.toContain("Loading");
+
+    await show(7, { "Cast.md": "One", "Plan.md": "Two", "Shots.md": "Two" });
+    await vi.waitFor(() => expect(plan?.querySelector(".thread-review-add")?.textContent).toContain("Two"));
+    expect(names.map(row)).toEqual([cast, plan, shots]);
+    expect([cast, plan, shots].map((item) => item?.open)).toEqual([true, true, false]);
+    expect(cast?.querySelector(".thread-review-text")).toBe(untouched);
+    expect(document.activeElement).toBe(button("Keep"));
+    if (shots) shots.open = true;
+    await vi.waitFor(() => expect(shots?.querySelector(".thread-review-add")?.textContent).toContain("Two"));
+
+    await show(8, { "Plan.md": "Two" });
+    expect(row("Cast.md")).toBeUndefined();
+    expect(plan?.open).toBe(true);
+    expect(document.activeElement).toBe(button("Keep"));
+  });
+
+  it("deletes one recovered edit, or all of them, only once confirmed", async () => {
+    const { reviews, panel, button, confirm, refresh } = setup();
+    const show = async (...revisions: string[]) => {
+      const none = { id: "one", version: 0, changes: [], jobs: 0, recoveries: revisions.length };
+      const recovered = revisions.map((revision) => ({ path: "Notes/Plan.md", revision, text: `Text ${revision}` }));
+      fetch.mockResolvedValueOnce(reply({ ...none, pendingJobs: [], recovered }));
+      reviews.update([none]);
+      const group = panel.querySelector("details");
+      if (group) group.open = true;
+      await vi.waitFor(() => expect(panel.querySelectorAll(".thread-review-row")).toHaveLength(revisions.length));
+    };
+    await show("r3", "r2", "r1");
+    confirm.mockResolvedValueOnce(false);
+    button("Delete")?.click();
+    expect(confirm.mock.calls[0][0]).toMatchObject({
+      title: "Delete this recovered edit?",
+      message: 'This permanently deletes your edit of "Plan.md". This cannot be undone.',
+      danger: true,
+    });
+    expect(fetch).toHaveBeenCalledOnce();
+    const sent = () => fetch.mock.calls.filter(([url]) => url === "/api/threads/recovery/delete");
+    fetch.mockResolvedValueOnce(new Response(null, { status: 204 }));
+    button("Delete")?.click();
+    await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+    expect(JSON.parse(String(sent()[0][1]?.body))).toEqual({ id: "one", revisions: ["r3"] });
+    await show("r2", "r1");
+    expect(panel.textContent).not.toContain("Text r3");
+    fetch.mockResolvedValueOnce(new Response(null, { status: 204 }));
+    button("Delete all")?.click();
+    await vi.waitFor(() => expect(sent()).toHaveLength(2));
+    expect(JSON.parse(String(sent()[1][1]?.body))).toEqual({ id: "one", revisions: ["r2", "r1"] });
+    await show("r1");
+    expect(button("Delete all")?.hidden).toBe(true);
   });
 
   it("keeps a stale read and a late response for a hidden thread from enabling decisions", async () => {

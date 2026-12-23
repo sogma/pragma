@@ -1422,6 +1422,9 @@ export interface SavedDocumentDates {
 export interface PutFileResponse {
   revision: string;
   dates?: SavedDocumentDates;
+  /** For a save into a thread's pending set: the version it made, and the one
+   * it replaced. A decision may follow the user's own saves this way. */
+  review?: { setId: string; previous: number; version: number };
 }
 
 // ---- /api/flow/*: what a Flow may touch
