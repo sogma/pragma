@@ -196,15 +196,33 @@
   display: none;
 }
 
+/* Each mode's color, on its button and on its group's status bar. The bar is
+   found from the toolbar beside it, never by a :has() on the group, which
+   slows every tab switch. */
+.edit-proposal-show-original,
+.editor-toolbar:has(.change-bar:not([hidden]) .edit-proposal-show-original[aria-pressed="true"]) ~ .editor-statusbar {
+  --showing-tint: var(--color-danger-bg);
+}
+
+.edit-proposal-show-changes,
+.editor-toolbar:has(.change-bar:not([hidden]) .edit-proposal-show-changes[aria-pressed="true"]) ~ .editor-statusbar {
+  --showing-tint: var(--diff-change-bg);
+}
+
+.edit-proposal-show-edited,
+.editor-toolbar:has(.change-bar:not([hidden]) .edit-proposal-show-edited[aria-pressed="true"]) ~ .editor-statusbar {
+  --showing-tint: var(--color-accent-bg);
+}
+
 .edit-proposal-show-original {
   --segmented-icon: var(--icon-sheets-back);
-  --segmented-tint: var(--color-danger-bg);
+  --segmented-tint: var(--showing-tint);
   --segmented-ink: var(--color-danger);
 }
 
 .edit-proposal-show-changes {
   --segmented-icon: var(--icon-diff);
-  --segmented-tint: var(--diff-change-bg);
+  --segmented-tint: var(--showing-tint);
   --segmented-ink: color-mix(in srgb, var(--pragma-yellow) 65%, var(--text-primary));
 }
 
@@ -213,6 +231,33 @@
    while editing. */
 .edit-proposal-show-edited {
   --segmented-icon: var(--icon-sheets-front);
+  --segmented-tint: var(--showing-tint);
+}
+
+/* Laid over the bar's own fill, since some of the tints are see-through. The
+   muted grey is too weak on them, so the bar's quiet text goes to full ink. */
+.editor-toolbar:has(.change-bar:not([hidden])) ~ .editor-statusbar {
+  --text-muted: var(--text-primary);
+  background: linear-gradient(var(--showing-tint) 0 0), var(--bg-panel);
+}
+
+/* Colors that mean something keep their hue on the tint: a pending name, its
+   mark and the library's glyph step toward the ink, and the notices, whose
+   red is lost on the dark yellow, keep the bar's own fill behind them. */
+.editor-toolbar:has(.change-bar:not([hidden])) ~ .editor-statusbar :is([data-pending], .pending-mark) {
+  color: color-mix(in srgb, var(--pending-ink) 50%, var(--text-primary));
+}
+
+.editor-toolbar:has(.change-bar:not([hidden])) ~ .editor-statusbar .editor-statusbar-path-root-icon {
+  background: color-mix(in srgb, var(--view-library) 50%, var(--text-primary));
+}
+
+.editor-toolbar:has(.change-bar:not([hidden]))
+  ~ .editor-statusbar
+  :is(.editor-statusbar-save, .editor-statusbar-errors, .editor-statusbar-problems, .editor-statusbar-notices):not(
+    :hover
+  ) {
+  background: var(--bg-panel);
 }
 
 /* What is left to decide beside the text's own changes. A long lifted title

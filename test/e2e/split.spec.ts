@@ -530,3 +530,47 @@ test("resizes the groups while the right one previews a file", async ({ page }) 
 
   await closeSecondGroup(page);
 });
+
+// The bar's color is found through its group's toolbar, beside it on the
+// page, which the unit tests never lay out.
+test("colors a group's status bar as the view its pending note shows, and no other group's", async ({ page }) => {
+  const note = "projects/getting-started/sample-scene.md";
+  let pending = true;
+  await page.route("**/api/space/changes*", async (route) => {
+    const response = await route.fetch();
+    const changes = [{ path: note, kind: "edit" }];
+    const reviews = pending ? [{ id: "thread", setId: "set", version: 1, changes, jobs: 0, recoveries: 0 }] : [];
+    await route.fulfill({ response, json: { ...(await response.json()), reviews } });
+  });
+  await page.route("**/api/threads/review/original*", (route) =>
+    route.fulfill({ json: { setId: "set", text: "# The locked door\n\nNo key.\n", outdated: false } }),
+  );
+
+  await page.goto("/");
+  const groups = page.locator("#editor-groups > .editor-group");
+  await (await treeRow(page, "README.md")).click();
+  await groups.first().locator(".cm-content").click();
+  await page.keyboard.press("Control+Backslash");
+  await expect(groups).toHaveCount(2);
+  await openFolder(page, "projects/getting-started");
+  await (await treeRow(page, note)).click();
+
+  const [plain, bar] = [0, 1].map((index) => groups.nth(index).locator(".editor-statusbar"));
+  const seen = new Set<string>();
+  for (const name of ["Edited", "Original", "Changes"]) {
+    const button = groups.nth(1).getByRole("button", { name, exact: true });
+    await button.click();
+    await expect(button).toHaveAttribute("aria-pressed", "true");
+    const color = await button.evaluate((element) => getComputedStyle(element).backgroundColor);
+    seen.add(color);
+    expect(await bar.evaluate((element) => getComputedStyle(element).backgroundImage)).toContain(color);
+    await expect(plain).toHaveCSS("background-image", "none");
+  }
+  expect(seen.size).toBe(3);
+
+  pending = false;
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(bar).toHaveCSS("background-image", "none");
+
+  await closeSecondGroup(page);
+});
