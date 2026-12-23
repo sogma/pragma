@@ -152,6 +152,7 @@ describe("the built-in assistant on a host-selected sandbox", () => {
         "read_space_file",
         "search_space_passages",
         "propose_create_document",
+        "propose_edits",
         "propose_edit_file",
         "propose_image",
         "read_pragma_spec",

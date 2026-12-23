@@ -161,6 +161,7 @@ describe("runChatOn", () => {
       "read_generations",
       "read_pragma_spec",
       "propose_create_document",
+      "propose_edits",
       "propose_edit_file",
       "propose_image",
     ]);
@@ -602,6 +603,20 @@ describe("runChatOn", () => {
     const relabeled = editTo(table([["1A", ""]], { id: "lens_2", label: "Lens" }));
     expect((await runChatOn(relabeled, spaceRoot, focused, [], "clear it")).changes).toBeUndefined();
     expect(reply(relabeled)).toContain("the `lens` column's id");
+
+    const changeTo = (find: string, replace: string) =>
+      scripted([
+        { toolCall: { name: "read_space_file", input: { path: "shots.table.html" } } },
+        {
+          toolCall: { name: "propose_edits", input: { path: "shots.table.html", changes: [{ find, replace }] } },
+        },
+        { text: "Done." },
+      ]);
+    const lens = await runChatOn(changeTo("35mm", "50mm"), spaceRoot, focused, [], "change it");
+    expect(lens.changes).toMatchObject([{ kind: "edit", before: read, newContent: table([["1A", "50mm"]]) }]);
+    const retitled = changeTo("Shots</title>", "Shot list</title>");
+    expect((await runChatOn(retitled, spaceRoot, focused, [], "rename it")).changes).toBeUndefined();
+    expect(reply(retitled)).toContain("Keep its name unchanged");
 
     const swapped = editTo(table([["1A", "Rain"]], { id: "audio", label: "Audio" }));
     expect((await runChatOn(swapped, spaceRoot, focused, [], "swap the column")).changes).toHaveLength(1);
@@ -1977,7 +1992,7 @@ describe("runChatOn", () => {
 
     const offered = offeredTools(model);
     expect(offered).toEqual(expect.arrayContaining(["read_current_document", "read_space_file"]));
-    for (const name of ["edit_current_document", "propose_create_document", "propose_edit_file"]) {
+    for (const name of ["edit_current_document", "propose_create_document", "propose_edits", "propose_edit_file"]) {
       expect(offered).not.toContain(name);
     }
     expect(String(model.doStreamCalls[0].prompt[0].content)).toContain("Viewing mode");
@@ -2543,6 +2558,110 @@ describe("runChatOn", () => {
       ]);
     });
 
+    const change = (file: string, find: string, replace: string) =>
+      call("propose_edits", { path: file, changes: [{ find, replace }] });
+
+    // The user's save between the two edits isn't in the first one's text, so
+    // the later read's revision would let the write undo it.
+    it("adds a small edit to the earlier one, on the read that one was based on", async () => {
+      const other = path.join(spaceRoot, "other.md");
+      await writeFile(other, "One “two” three.\n", "utf8");
+      const model = scripted([
+        change("other.md", "One", "1"),
+        call("read_space_file", { path: "other.md" }),
+        change("other.md", "One", "1"),
+        {
+          before: () => writeFile(other, "One “two” three.\nTyped meanwhile.\n", "utf8"),
+          ...call("read_space_file", { path: "other.md" }),
+        },
+        change("other.md", '"two" three', '"two" 3'),
+        change("other.md", "One", "Uno"),
+        { text: "ok" },
+      ]);
+
+      const result = await runChatOn(model, spaceRoot, { view: "none" }, [], "use digits");
+
+      const before = "One “two” three.\n";
+      expect(result.changes).toEqual([
+        { kind: "edit", path: "other.md", before, newContent: "1 “two” 3.\n", revision: revisionOf(before) },
+      ]);
+      expect(toolOutput(model, 1)).toContain("read `other.md` whole first");
+      expect(toolOutput(model, 3)).toBe("Proposed the edit to `other.md`.");
+      expect(toolOutput(model, 5)).toBe("Proposed the edit to `other.md`. It adds to your earlier edit to that file.");
+      expect(toolOutput(model, 6)).toBe(
+        "The passage to find isn't in the document. Nothing changed. Copy it exactly, punctuation, spacing and line " +
+          "breaks included. Changes are made in the text your earlier change gives this file, not in the file as " +
+          "you read it.",
+      );
+    });
+
+    it("replaces small edits with a whole new text", async () => {
+      await writeFile(path.join(spaceRoot, "other.md"), "One.\n", "utf8");
+      const model = scripted([
+        call("read_space_file", { path: "other.md" }),
+        change("other.md", "One", "1"),
+        call("propose_edit_file", { path: "other.md", newContent: "Two.\n" }),
+        { text: "ok" },
+      ]);
+
+      const result = await runChatOn(model, spaceRoot, { view: "none" }, [], "rewrite it");
+
+      expect(result.changes).toMatchObject([{ before: "One.\n", newContent: "Two.\n" }]);
+      expect(toolOutput(model, 3)).toContain("It takes the place of your earlier edit to that file.");
+    });
+
+    it.each(["suggesting", "editing"] as const)("changes parts of the open document in %s", async (mode) => {
+      const model = scripted([
+        call("read_current_document", { startLine: 1, endLine: 1 }),
+        change("note.md", "Draft", "Draft 2"),
+        call("read_current_document", {}),
+        change("note.md", "Draft", "Draft 2"),
+        change("note.md", "Draft 2\n", "Draft 2\n\nMore.\n"),
+        { text: "ok" },
+      ]);
+
+      const result = await runChatOn(model, spaceRoot, { view: "document", filePath: notePath }, [], "go on", { mode });
+
+      const before = "# Draft\n";
+      expect(result.changes).toEqual([
+        { kind: "edit", path: "note.md", before, newContent: "# Draft 2\n\nMore.\n", revision: revisionOf(before) },
+      ]);
+      expect(toolOutput(model, 2)).toContain("read `note.md` whole first");
+      expect(toolOutput(model, 4)).toBe(
+        mode === "editing" ? "Written to `note.md`; the user can undo it." : "Proposed the edit to `note.md`.",
+      );
+      expect(await readFile(notePath, "utf8")).toBe(before);
+    });
+
+    it("keeps a private open document from an edit to its parts", async () => {
+      const model = scripted([
+        call("read_space_file", { path: "secret.md" }),
+        change("secret.md", "hidden", "shown"),
+        { text: "ok" },
+      ]);
+      const secret: EditorContext = { view: "document", filePath: path.join(spaceRoot, "secret.md") };
+
+      const result = await runChatOn(model, spaceRoot, secret, [], "show it");
+
+      expect(result.changes).toBeUndefined();
+      expect(toolOutput(model, 2)).toContain("read `secret.md` whole first");
+    });
+
+    it("changes parts of a file it's creating, with no read", async () => {
+      const model = scripted([
+        create("", "mara.md", "file", "# Mara\n"),
+        change("mara.md", "# Mara\n", "# Mara\n\nA climber.\n"),
+        change("mara.md", "sailor", "diver"),
+        { text: "ok" },
+      ]);
+
+      const result = await runChatOn(model, spaceRoot, { view: "none" }, [], "make the sheet");
+
+      expect(result.changes).toMatchObject([{ kind: "create", content: "# Mara\n\nA climber.\n" }]);
+      expect(toolOutput(model, 2)).toBe("Proposed `mara.md` with these changes to what you gave it before.");
+      expect(toolOutput(model, 3)).toContain("isn't in the document. Nothing changed.");
+    });
+
     it("names a new file as the create route will, and refuses one it would refuse", async () => {
       await writeFile(path.join(spaceRoot, "jon.md"), "# Jon\n", "utf8");
       await mkdir(path.join(spaceRoot, "Kits"));
@@ -2560,7 +2679,7 @@ describe("runChatOn", () => {
 
       expect(result.changes).toEqual([{ kind: "create", parentPath: "", name: "Mara.md", type: "file" }]);
       expect(toolOutput(model, 2)).toBe(
-        "Nothing was proposed: `jon.md` already exists. To change it, use propose_edit_file.",
+        "Nothing was proposed: `jon.md` already exists. To change it, use propose_edits or propose_edit_file.",
       );
       expect(toolOutput(model, 3)).toBe(
         "Nothing was proposed: A name can't contain < > : \" | ? * or control characters.",
@@ -2816,7 +2935,7 @@ describe("runChatOn", () => {
         expect(offeredTools(model)).not.toContain("edit_current_document");
         expect(String(model.doStreamCalls[0].prompt[0].content)).toContain(
           "It's outside what this thread may change, so edit_current_document isn't offered: propose a change to " +
-            "it with propose_edit_file, and it waits for the user.",
+            "it with propose_edits or propose_edit_file, and it waits for the user.",
         );
         expect(marks(result)).toEqual([["note.md", ""]]);
       });
@@ -2996,7 +3115,7 @@ describe("runChatOn", () => {
       expect(system).toContain(
         '- `lib:elsewhere/` "Elsewhere". It isn\'t on this computer, so nothing in it can be read.',
       );
-      expect(system).toContain("propose_create_document and propose_edit_file take a library's paths");
+      expect(system).toContain("propose_create_document, propose_edits and propose_edit_file take a library's paths");
     });
 
     it("lists, searches and reads a library it may read, by address, and never a private note in it", async () => {
@@ -3415,6 +3534,34 @@ describe("runChatOn", () => {
         "A user skill is only read in Pragma: describe the change for the user to make.",
       );
       expect(result.changes).toBeUndefined();
+    });
+
+    it("change in part, each edit adding to the last and checked as a whole", async () => {
+      trust(true);
+      const SKILL = ".agents/skills/review/SKILL.md";
+      const change = (find: string, replace: string) => ({
+        toolCall: { name: "propose_edits", input: { path: SKILL, changes: [{ find, replace }] } },
+      });
+      const model = scripted([
+        change("Quokka", "Numbat"),
+        { toolCall: { name: "read_skill", input: { skill: "review" } } },
+        change("Quokka", "Numbat"),
+        change("name: review", "name: other"),
+        change("steps.", "steps, twice."),
+        { text: "Proposed." },
+      ]);
+
+      const result = await runChatOn(model, spaceRoot, folder(), [], "improve the review skill", { mode: "editing" });
+
+      expect(toolOutput(model, 1)).toContain("whole first, with read_skill or read_space_file");
+      expect(toolOutput(model, 4)).toContain("this leaves the skill's SKILL.md with problems");
+      expect(toolOutput(model, 5)).toContain("It adds to your earlier edit to that file.");
+      expect(result.changes).toMatchObject([
+        {
+          before: "---\nname: review\ndescription: Reviews a draft.\n---\n\nQuokka steps.\n",
+          newContent: "---\nname: review\ndescription: Reviews a draft.\n---\n\nNumbat steps, twice.\n",
+        },
+      ]);
     });
 
     // A new skill is the assistant's instructions too, so it waits as an edit

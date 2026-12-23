@@ -20,6 +20,11 @@ const search = (query: string, folder?: string): AgentCommand => ({
 });
 const edit = (path = plan): AgentCommand => ({ name: "propose_edit_file", arguments: { path, newContent: "revised" } });
 
+const change = (find: string, replace: string, path = plan): AgentCommand => ({
+  name: "propose_edits",
+  arguments: { path, changes: [{ find, replace }] },
+});
+
 type Script = (request: AgentRequest) => Promise<void>;
 
 function builtIn(script: Script): AgentAdapter {
@@ -146,6 +151,95 @@ describe.each(
     await host.prompt(turn);
     expect(backend.working().readText(plan)).toBe("revised");
     expect(backend.kept().readText(plan)).toBe("kept");
+  });
+
+  it("adds up changes to passages after one read, each kept as an edit of its own", async () => {
+    const { backend, thread, set, turn } = await fixture(create);
+    const path = "Notes/New.md";
+    const host = createAgentHost(
+      backend,
+      thread,
+      adapter(async ({ invoke }) => {
+        expect(await invoke(change("kept", "x"))).toEqual({ kind: "refused", code: "invalid" });
+        await invoke(read());
+        const both = await Promise.all([invoke(change("kept", "kept safe")), invoke(change("safe", "dry"))]);
+        expect(both).toMatchObject([{ kind: "staged" }, { kind: "staged" }]);
+        expect(await invoke(edit())).toEqual({ kind: "refused", code: "conflict" });
+        await invoke({ name: "propose_create_document", arguments: { path, content: "new" } });
+        expect(await invoke(change("new", "newer", path))).toMatchObject({ kind: "staged" });
+      }),
+    );
+    await host.prompt(turn);
+    expect(backend.working().readText(plan)).toBe("kept dry");
+    expect(backend.working().readText(path)).toBe("newer");
+    expect(backend.kept().readText(plan)).toBe("kept");
+    expect(backend.review(set).operations).toHaveLength(4);
+  });
+
+  it("makes all of a call's changes or none, and says which passage it couldn't place", async () => {
+    const { backend, thread, set, turn, seed } = await fixture(create);
+    await seed(plan, "The bell. The bell.");
+    const host = createAgentHost(
+      backend,
+      thread,
+      adapter(async ({ invoke }) => {
+        await invoke(read());
+        const changes = [
+          { find: "The bell. The", replace: "The" },
+          { find: "gull", replace: "tern" },
+        ];
+        expect(await invoke({ name: "propose_edits", arguments: { path: plan, changes } })).toMatchObject({
+          kind: "refused",
+          code: "invalid",
+          problems: [expect.stringContaining("Change 2: the passage to find isn't in the document.")],
+        });
+        expect(await invoke(change("The bell.", "A gull."))).toMatchObject({
+          kind: "refused",
+          problems: [expect.stringContaining("appears 2 times")],
+        });
+      }),
+    );
+    await host.prompt(turn);
+    expect(backend.review(set).operations).toHaveLength(1);
+    expect(backend.working().readText(plan)).toBe("The bell. The bell.");
+  });
+
+  it("refuses to change a passage once the user has saved over the turn's own edit", async () => {
+    const { backend, thread, set, turn } = await fixture(create);
+    const host = createAgentHost(
+      backend,
+      thread,
+      adapter(async ({ invoke }) => {
+        await invoke(read());
+        await invoke(change("kept", "revised"));
+        await backend.save(set.sandboxId, plan, revision(backend.working(), plan), "revised by hand");
+        expect(await invoke(change("revised", "undone"))).toEqual({ kind: "refused", code: "conflict" });
+        await invoke(read());
+        expect(await invoke(change("by hand", "again"))).toMatchObject({ kind: "staged" });
+      }),
+    );
+    await host.prompt(turn);
+    expect(backend.working().readText(plan)).toBe("revised again");
+  });
+
+  it("asks for a fresh read before changing a passage an earlier turn edited", async () => {
+    const { backend, thread, turn, seed } = await fixture(create);
+    await seed();
+    const host = createAgentHost(
+      backend,
+      thread,
+      adapter(async ({ invoke }) => {
+        expect(await invoke(change("working", "x"))).toEqual({ kind: "refused", code: "invalid" });
+        expect(await invoke(change("instructions", "x", "Notes/Agents.MD"))).toMatchObject({ kind: "approval" });
+        expect(await invoke(change("outside", "x", "Notes-old/Plan.md"))).toMatchObject({ kind: "approval" });
+        expect(await invoke(change("Secret", "x", "Notes/Private.md"))).toEqual({
+          kind: "refused",
+          code: "unavailable",
+        });
+      }),
+    );
+    await host.prompt(turn);
+    expect(backend.working().readText(plan)).toBe("working");
   });
 
   it("ranks granted folders together once, omitting presets, libraries and instructions", async () => {

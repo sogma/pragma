@@ -85,6 +85,14 @@ describe.each(workAreas)("private MCP on $storage", ({ create }) => {
           text: expect.stringContaining("name and metadata"),
         });
         expect((await replace(flow("Revised"))).error).toBe(false);
+        const change = (find: string, text: string) =>
+          call(client, { name: "propose_edits", arguments: { path, changes: [{ find, replace: text }] } });
+        expect(await change("Missing", "x")).toMatchObject({
+          error: true,
+          text: expect.stringMatching(/^The passage to find isn't in the document\. Nothing changed\./),
+        });
+        expect(await change('"name": "Scene"', '"name": "Renamed"')).toMatchObject({ error: true });
+        expect((await change("Revised", "Revised twice")).error).toBe(false);
         return { status: "completed" };
       },
     });
@@ -94,7 +102,7 @@ describe.each(workAreas)("private MCP on $storage", ({ create }) => {
       signal: new AbortController().signal,
       grants: () => ({ read: [""], edit: [""] }),
     });
-    expect(backend.working().readText(path)).toContain("Revised");
+    expect(backend.working().readText(path)).toContain("Revised twice");
     expect(backend.kept().readText(path)).toBe(flow("Original"));
   });
 
@@ -120,6 +128,7 @@ describe.each(workAreas)("private MCP on $storage", ({ create }) => {
           "search_space_passages",
           "read_pragma_spec",
           "propose_create_document",
+          "propose_edits",
           "propose_edit_file",
         ]);
         expect(listing.tools.find((tool) => tool.name === "propose_edit_file")?.description).toContain(".flow.html");

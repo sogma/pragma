@@ -20,6 +20,7 @@ const call = z.strictObject({
       "search_space_passages",
       "read_pragma_spec",
       "propose_create_document",
+      "propose_edits",
       "propose_edit_file",
     ]),
     arguments: z.unknown(),

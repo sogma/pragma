@@ -81,6 +81,7 @@ import { type CanvasPictureStore, createDiskCanvasPictureStore } from "./canvasP
 import { describeSelectedNode, describeSelection, sliceLines } from "./chatSelection.ts";
 import { checkProposal, type ProposedEntries } from "./checkProposal.ts";
 import { contentFiles } from "./contentFiles.ts";
+import { applyChanges, CHANGES_DESCRIPTION, changesInput, type TextChange } from "./findReplace.ts";
 import { generationsTool } from "./generationsTool.ts";
 import {
   type InlinePicture,
@@ -401,7 +402,8 @@ function openPaneEdit(view: "flow" | "table", mode: ChatMode): string {
         "rows and columns by them; a new row needs no `data-id`."
       : "";
   return (
-    `To change it, read its file whole and give propose_edit_file the whole new file: ${lands}, and a ` +
+    "To change it, read its file whole and use propose_edits, or give propose_edit_file the whole new file: " +
+    `${lands}, and a ` +
     `${view === "flow" ? "value" : "cell"} they've changed since you read it stays theirs.${known} Its name, ` +
     "metadata and format version can't be changed while it's open."
   );
@@ -665,7 +667,7 @@ function describeLibraries(rows: readonly LibraryRow[], linkTo: LinkTo, changes:
     "Folders the space declares besides its own, each named by its address. Read one you may see with the " +
       "tools that read the space, passing its address, `lib:<id>/`, or a path inside it." +
       (writable
-        ? " propose_create_document and propose_edit_file take a library's paths where you may change it. A " +
+        ? " propose_create_document, propose_edits and propose_edit_file take a library's paths where you may change it. A " +
           "change in a library past this thread's own folder waits for the user, in Editing too, unless they've " +
           "let this thread change that folder: propose it all the same, and say in your reply that it waits."
         : ""),
@@ -1330,7 +1332,8 @@ export async function runChatOn(
           "only a line range would delete everything outside it. An edit before you've read it whole " +
           "this turn is refused. A Flow, Table, Class or Applet is " +
           `checked first: if this answers with problems, nothing was ${editing ? "changed" : "proposed"}, so fix them and call it ` +
-          "again. Call it once, with every change in it: calling it again replaces the earlier edit.",
+          "again. Call it once, with every change in it: calling it again replaces the earlier edit. To " +
+          "change only parts of the document, use propose_edits.",
         inputSchema: z.object({
           newContent: z.string().describe("The complete new text of the document"),
         }),
@@ -1821,7 +1824,7 @@ export async function runChatOn(
     const taken = parent && findNameCollision(parentDir, name);
     if (taken) {
       const there = path.posix.join(parentPath, taken);
-      return `\`${there}\` already exists.${type === "file" ? " To change it, use propose_edit_file." : ""}`;
+      return `\`${there}\` already exists.${type === "file" ? " To change it, use propose_edits or propose_edit_file." : ""}`;
     }
     return undefined;
   }
@@ -1875,7 +1878,7 @@ export async function runChatOn(
     const there = contentFiles.exists(parent) ? findNameCollision(parent, path.basename(filePath)) : undefined;
     if (there !== undefined) {
       const at = formatSkillAddress(parsed.skill, path.posix.join(path.posix.dirname(parsed.path), there));
-      return `Nothing was ${done}: \`${at}\` already exists. To change it, read it whole and use propose_edit_file.`;
+      return `Nothing was ${done}: \`${at}\` already exists. To change it, read it whole and use propose_edits or propose_edit_file.`;
     }
     const needs: string[] = [];
     if (!listed && parsed.path === SKILL_FILE) {
@@ -1905,10 +1908,38 @@ export async function runChatOn(
     );
   };
 
+  // An edit as its tool gives it: a file's whole new text, or changes to
+  // passages of the text it has.
+  type Edit = { newContent: string } | { changes: readonly TextChange[] };
+  const edited = (edit: Edit, text: string) =>
+    "changes" in edit ? applyChanges(text, edit.changes) : { text: edit.newContent };
+  // What an edit to an existing file builds on: the turn's whole read of it
+  // or, for changes to passages, the edit already staged for it, so small
+  // edits add up. That one's own `before` and revision stay: taking a later
+  // read's would let the write undo what the user saved between the two.
+  const editBase = (address: string, edit: Edit) => {
+    const earlier = staged.at(address);
+    if ("changes" in edit && earlier?.kind === "edit") {
+      const { before, newContent, revision } = earlier;
+      return { before, revision, text: newContent, adds: true };
+    }
+    const read = wholeReads.get(addressKey(address));
+    return read && { before: read.content, revision: read.revision, text: read.content, adds: false };
+  };
+  // A read answers with the file, never with what the turn has staged for it.
+  const onEarlier =
+    " Changes are made in the text your earlier change gives this file, not in the file as you read it.";
+  const alsoStaged = (adds: boolean) =>
+    adds ? " It adds to your earlier edit to that file." : " It takes the place of your earlier edit to that file.";
+  const remade = (edit: Edit) =>
+    "changes" in edit
+      ? "with these changes to what you gave it before."
+      : "with this text in place of what you gave it before.";
+
   // A skill's file changes only by a proposal the user accepts, from any
   // thread, since a skill is the whole space's; only its Markdown files do, so
   // a script keeps what it is.
-  const proposeSkillEdit = async (written: string, newContent: string): Promise<string> => {
+  const proposeSkillEdit = async (written: string, edit: Edit): Promise<string> => {
     const done = editing ? "changed" : "proposed";
     const absent = `There's no file at ${written} in the space.`;
     let parsed: ReturnType<typeof parseSkillAddress>;
@@ -1922,30 +1953,34 @@ export async function runChatOn(
     // A file proposed this turn is made with the text the edit gives it.
     const creating = staged.at(address);
     if (creating?.kind === "create" && creating.type === "file") {
+      const next = edited(edit, creating.content ?? "");
+      if ("problem" in next) return next.problem + onEarlier;
       const listed = skills.some((each) => !each.user && each.folder === parsed.skill);
-      const problems = !listed && parsed.path === SKILL_FILE ? readSkillHead(parsed.skill, newContent).problems : [];
+      const problems = !listed && parsed.path === SKILL_FILE ? readSkillHead(parsed.skill, next.text).problems : [];
       if (problems.length > 0) {
         return unnamedSkill(done, problems);
       }
       staged.stage(
-        { ...creating, content: newContent },
+        { ...creating, content: next.text },
         listed || parsed.path === SKILL_FILE ? [] : [formatSkillAddress(parsed.skill, SKILL_FILE)],
       );
-      return `Proposed \`${address}\` with this text in place of what you gave it before.${await waitsWhy(address)}`;
+      return `Proposed \`${address}\` ${remade(edit)}${await waitsWhy(address)}`;
     }
     if (!skills.some((each) => !each.user && each.folder === parsed.skill)) return absent;
     if (!isMarkdownFile(parsed.path)) {
       return `Nothing was ${done}: only a skill's Markdown files change from chat. Describe this change for the user to make.`;
     }
-    const read = wholeReads.get(addressKey(address));
-    if (!read) {
+    const base = editBase(address, edit);
+    if (!base) {
       return `Nothing was ${done}: read \`${address}\` whole first, with read_skill or read_space_file, so your edit is based on all of it.`;
     }
+    const next = edited(edit, base.text);
+    if ("problem" in next) return next.problem + (base.adds ? onEarlier : "");
     // Only what the edit breaks: a skill the user left wanting stays theirs.
-    const was = parsed.path === SKILL_FILE ? readSkillHead(parsed.skill, read.content).problems : [];
+    const was = parsed.path === SKILL_FILE ? readSkillHead(parsed.skill, base.before).problems : [];
     const breaks =
       parsed.path === SKILL_FILE
-        ? readSkillHead(parsed.skill, newContent).problems.filter((problem) => !was.includes(problem))
+        ? readSkillHead(parsed.skill, next.text).problems.filter((problem) => !was.includes(problem))
         : [];
     if (breaks.length > 0) {
       return [
@@ -1956,25 +1991,147 @@ export async function runChatOn(
     const replaced = staged.stage({
       kind: "edit",
       path: address,
-      before: read.content,
-      newContent,
-      revision: read.revision,
+      before: base.before,
+      newContent: next.text,
+      revision: base.revision,
     });
-    return (
-      `Proposed the edit to \`${address}\`.${await waitsWhy(address)}` +
-      (replaced ? " It takes the place of your earlier edit to that file." : "")
-    );
+    return `Proposed the edit to \`${address}\`.${await waitsWhy(address)}${replaced ? alsoStaged(base.adds) : ""}`;
   };
 
-  // The edit counterpart to propose_create_document, for a file that ISN'T
-  // the open document, and only ever a proposal: the client draws it over the
-  // file when the other group shows it, else as a card whose Apply, or in
-  // Editing the reply's arrival, writes it through the PUT an ordinary save
-  // uses, on the revision the model's whole read found.
+  // The edit counterpart to propose_create_document, only ever a proposal: the
+  // client draws it over the file when an editor shows it, else as a card
+  // whose Apply, or in Editing the reply's arrival, writes it through the PUT
+  // an ordinary save uses, on the revision the model's whole read found.
   //
   // That read is the only base, through the shared space reader or, for a
   // skill's file, read_skill: both refuse a `visibility: private` .md or an
   // image, so neither reaches a diff.
+  const proposeFileEdit = async (written: string, edit: Edit): Promise<string> => {
+    if (isSkillAddress(written.trim())) return proposeSkillEdit(written, edit);
+    const access = assistantAccessOf(libraries, written);
+    if (access === "none") return `There's no file at ${written} in the space.`;
+    if (access === "read-only") return readOnlyLibrary(written);
+    const target = editTarget(written);
+    if (!target) {
+      return access === "space"
+        ? `\`${written}\` is outside the space.`
+        : `There's no file at ${written} in the space.`;
+    }
+    const { resolved, relative } = target;
+    const outside = outsideOf(relative);
+    if (access !== "space" && (isFlowFile(relative) || isAppletFile(relative))) {
+      return "Pragma doesn't open a library's Flows or Applets, so it doesn't change them from chat either.";
+    }
+    const isOpen = context.view === "document" && resolved === context.filePath;
+    if ("newContent" in edit && isOpen && documentTools.edit_current_document) {
+      return (
+        "That's the document the user currently has open — use edit_current_document for it, " +
+        "not propose_edit_file."
+      );
+    }
+    if (heldByPanes.includes(resolved)) {
+      return (
+        "That file is open in the user's editor, which saves over it, so it can't be changed from " +
+        "chat while it's open. Describe the change for the user to make there instead."
+      );
+    }
+    // A file proposed this turn is made with the text the edit gives it.
+    const creating = staged.at(relative);
+    if (creating?.kind === "create" && creating.type === "file") {
+      const next = edited(edit, creating.content ?? "");
+      if ("problem" in next) return next.problem + onEarlier;
+      const checked = await checkProposal(spaceRoot, relative, next.text, undefined, proposedEntries);
+      if (checked.problems.length > 0) return unproposed(relative, checked.problems, mode);
+      staged.stage({ ...creating, content: checked.content }, checked.needs);
+      const now = writesNow(relative);
+      return (
+        `${now ? "Created" : "Proposed"} \`${relative}\` ${remade(edit)}` +
+        (now ? "" : await waitsWhy(relative)) +
+        filledIn(next.text, checked.content) +
+        (await recheckStaged(relative))
+      );
+    }
+    if (!contentFiles.exists(resolved)) {
+      return `No file exists at \`${written}\`. Use propose_create_document to create a new file.`;
+    }
+    const base = editBase(relative, edit);
+    if (!base) {
+      return (
+        `Nothing was ${editing ? "changed" : "proposed"}: read \`${relative}\` whole first, with ` +
+        "read_space_file and no section, so your edit is based on all of it."
+      );
+    }
+    const next = edited(edit, base.text);
+    if ("problem" in next) return next.problem + (base.adds ? onEarlier : "");
+    const checked = await checkProposal(spaceRoot, relative, next.text, base.before, proposedEntries);
+    if (checked.problems.length > 0) return unproposed(relative, checked.problems, mode);
+    const held = inPanes.includes(resolved) ? heldByPane(relative, base.before, checked.content) : [];
+    if (held.length > 0) {
+      const pane = isFlowFile(relative)
+        ? "as a graph in the user's editor, which takes a change to its graph block only"
+        : "as a Table in the user's editor, which keeps its name, metadata, format version and column ids";
+      return (
+        `Nothing was changed: \`${relative}\` is open ${pane}. Keep ${held.join(" and ")} unchanged, and ` +
+        "describe that change for the user to make instead."
+      );
+    }
+    const replaced = staged.stage(
+      {
+        kind: "edit",
+        path: relative,
+        before: base.before,
+        newContent: checked.content,
+        revision: base.revision,
+        ...(outside !== undefined && { outside }),
+      },
+      checked.needs,
+    );
+    return (
+      (writesNow(relative)
+        ? `Written to \`${relative}\`; the user can undo it.`
+        : `Proposed the edit to \`${relative}\`.${await waitsWhy(relative)}`) +
+      (replaced ? alsoStaged(base.adds) : "") +
+      filledIn(next.text, checked.content) +
+      (await recheckStaged(relative))
+    );
+  };
+
+  const editedPath = z
+    .string()
+    .describe(
+      `${libraryThread ? "`lib:<id>/…` or space-relative" : "Space-relative"} path of the existing file to edit${insideScope}` +
+        (writesLibraries && !libraryThread ? ", or `lib:<id>/…` for one in a library you may change" : "") +
+        (changesSkills ? ", or `.agents/skills/<skill>/<file>` for a skill's" : ""),
+    );
+  // What both edit tools say after what sets them apart.
+  const editRules =
+    "an edit to a file you're creating this turn changes what it's created with. A Flow, Table, Class or Applet " +
+    "is checked first: if this answers with problems, nothing was " +
+    `${editing ? "changed" : "proposed"}, so fix them and call it again. ` +
+    (changesSkills
+      ? "To change one of your skills, read its file whole, with read_skill or with read_space_file and its " +
+        "path, `.agents/skills/<skill>/<file>`, and give that path: only a skill's Markdown files change from chat. "
+      : "") +
+    (editing
+      ? "Once you've made every change, say what you changed."
+      : "Once you've proposed every change, explain what you're proposing. Never tell the user a " +
+        "file was changed until they've accepted it.");
+
+  const proposeEditsTool = tool({
+    description:
+      (editing
+        ? "Change parts of an existing space file, or of the document the user has open. The new text is written " +
+          `as your reply reaches the user, who can undo it. ${RULES_WAIT} `
+        : "Propose changes to parts of an existing space file, or of the document the user has open. This writes " +
+          "nothing by itself: it shows the user the changes, over the file in their editor when it's open and for " +
+          "review with the turn's other proposals otherwise, and the file changes only if they accept. ") +
+      `${CHANGES_DESCRIPTION} Read the whole file first (read_space_file, no section, or for the open document ` +
+      "read_current_document, no line numbers): an edit to a file you haven't read whole this turn is refused. Put every change to a file in one call, one call at a time for each file; " +
+      `calling it again for the same file adds to the earlier edit, and ${editRules}`,
+    inputSchema: z.object({ path: editedPath, changes: changesInput }),
+    execute: ({ path: written, changes }) => proposeFileEdit(written, { changes }),
+  });
+
   const proposeEditFileTool = tool({
     description:
       (editing
@@ -1986,114 +2143,16 @@ export async function runChatOn(
           "itself — it shows the user the change, over the file in their editor when it's open " +
           "beside, for review with the turn's other proposals otherwise — and the file changes only if " +
           "they accept. ") +
+      "Use it to rewrite most of a file; to change only parts of one, use propose_edits. " +
       "Read the whole file first (read_space_file, no section) so your replacement is a complete, " +
       "correct new version: an edit to a file you haven't read whole this turn is refused. Call it " +
       "once for each file the request needs changed, one call at a time; calling it again for the same " +
-      "file replaces the earlier edit, and an edit to a file you're creating this turn changes what it's " +
-      "created with. A Flow, Table, Class or Applet is checked first: if this answers with problems, " +
-      `nothing was ${editing ? "changed" : "proposed"}, so fix them and call it again. ` +
-      (changesSkills
-        ? "To change one of your skills, read its file whole, with read_skill or with read_space_file and its " +
-          "path, `.agents/skills/<skill>/<file>`, and give that path: only a skill's Markdown files change from chat. "
-        : "") +
-      (editing
-        ? "Once you've made every change, say what you changed."
-        : "Once you've proposed every change, explain what you're proposing. Never tell the user a " +
-          "file was changed until they've accepted it."),
+      `file replaces the earlier edit, and ${editRules}`,
     inputSchema: z.object({
-      path: z
-        .string()
-        .describe(
-          `${libraryThread ? "`lib:<id>/…` or space-relative" : "Space-relative"} path of the existing file to edit${insideScope}` +
-            (writesLibraries && !libraryThread ? ", or `lib:<id>/…` for one in a library you may change" : "") +
-            (changesSkills ? ", or `.agents/skills/<skill>/<file>` for a skill's" : ""),
-        ),
+      path: editedPath,
       newContent: z.string().describe("The complete new text of the file"),
     }),
-    execute: async (input) => {
-      if (isSkillAddress(input.path.trim())) return proposeSkillEdit(input.path, input.newContent);
-      const access = assistantAccessOf(libraries, input.path);
-      if (access === "none") return `There's no file at ${input.path} in the space.`;
-      if (access === "read-only") return readOnlyLibrary(input.path);
-      const target = editTarget(input.path);
-      if (!target) {
-        return access === "space"
-          ? `\`${input.path}\` is outside the space.`
-          : `There's no file at ${input.path} in the space.`;
-      }
-      const { resolved, relative } = target;
-      const outside = outsideOf(relative);
-      if (access !== "space" && (isFlowFile(relative) || isAppletFile(relative))) {
-        return "Pragma doesn't open a library's Flows or Applets, so it doesn't change them from chat either.";
-      }
-      if (context.view === "document" && resolved === context.filePath && documentTools.edit_current_document) {
-        return (
-          "That's the document the user currently has open — use edit_current_document for it, " +
-          "not propose_edit_file."
-        );
-      }
-      if (heldByPanes.includes(resolved)) {
-        return (
-          "That file is open in the user's editor, which saves over it, so it can't be changed from " +
-          "chat while it's open. Describe the change for the user to make there instead."
-        );
-      }
-      // A file proposed this turn is made with the text the edit gives it.
-      const creating = staged.at(relative);
-      if (creating?.kind === "create" && creating.type === "file") {
-        const checked = await checkProposal(spaceRoot, relative, input.newContent, undefined, proposedEntries);
-        if (checked.problems.length > 0) return unproposed(relative, checked.problems, mode);
-        staged.stage({ ...creating, content: checked.content }, checked.needs);
-        const now = writesNow(relative);
-        return (
-          `${now ? "Created" : "Proposed"} \`${relative}\` with this text in place of what you gave it before.` +
-          (now ? "" : await waitsWhy(relative)) +
-          filledIn(input.newContent, checked.content) +
-          (await recheckStaged(relative))
-        );
-      }
-      if (!contentFiles.exists(resolved)) {
-        return `No file exists at \`${input.path}\`. Use propose_create_document to create a new file.`;
-      }
-      const read = wholeReads.get(addressKey(relative));
-      if (!read) {
-        return (
-          `Nothing was ${editing ? "changed" : "proposed"}: read \`${relative}\` whole first, with ` +
-          "read_space_file and no section, so your edit is based on all of it."
-        );
-      }
-      const checked = await checkProposal(spaceRoot, relative, input.newContent, read.content, proposedEntries);
-      if (checked.problems.length > 0) return unproposed(relative, checked.problems, mode);
-      const held = inPanes.includes(resolved) ? heldByPane(relative, read.content, checked.content) : [];
-      if (held.length > 0) {
-        const pane = isFlowFile(relative)
-          ? "as a graph in the user's editor, which takes a change to its graph block only"
-          : "as a Table in the user's editor, which keeps its name, metadata, format version and column ids";
-        return (
-          `Nothing was changed: \`${relative}\` is open ${pane}. Keep ${held.join(" and ")} unchanged, and ` +
-          "describe that change for the user to make instead."
-        );
-      }
-      const replaced = staged.stage(
-        {
-          kind: "edit",
-          path: relative,
-          before: read.content,
-          newContent: checked.content,
-          revision: read.revision,
-          ...(outside !== undefined && { outside }),
-        },
-        checked.needs,
-      );
-      return (
-        (writesNow(relative)
-          ? `Written to \`${relative}\`; the user can undo it.`
-          : `Proposed the edit to \`${relative}\`.${await waitsWhy(relative)}`) +
-        (replaced ? " It takes the place of your earlier edit to that file." : "") +
-        filledIn(input.newContent, checked.content) +
-        (await recheckStaged(relative))
-      );
-    },
+    execute: ({ path: written, newContent }) => proposeFileEdit(written, { newContent }),
   });
 
   // A reference the assistant names is one it could look at: an image on the
@@ -2325,14 +2384,16 @@ export async function runChatOn(
             ? "document, which you can read with read_current_document." +
               (openOutsideScope
                 ? " It's outside what this thread may change, so edit_current_document isn't offered: propose a " +
-                  "change to it with propose_edit_file, and it waits for the user."
+                  "change to it with propose_edits or propose_edit_file, and it waits for the user."
                 : "")
             : editing
               ? "document. Call read_current_document before editing so your changes build on the latest " +
-                "text, and use edit_current_document to make the changes the user asks for: they're " +
+                "text, and make the changes the user asks for with propose_edits, or with " +
+                "edit_current_document when they rewrite most of it: they're " +
                 "applied to the document at once, and the user can undo them."
               : "document. Call read_current_document before editing so your changes build on the latest " +
-                "text, and use edit_current_document to propose changes the user asks for — they review " +
+                "text, and propose the changes the user asks for with propose_edits, or with " +
+                "edit_current_document when they rewrite most of it — they review " +
                 "each change in the editor, so treat it as not yet made until they accept.") +
           " You may also " +
           "consult the rest of the space — with list_space_files, search_space_files, and " +
@@ -2373,8 +2434,9 @@ export async function runChatOn(
     ? ""
     : " If the user wants a new file or directory added to the space, call propose_create_document " +
       "(pass `content` when the new file should start with text, e.g. scaffolding an Applet) " +
-      "rather than trying to create one through edit_current_document. To change an existing file " +
-      "that isn't the one currently open, call propose_edit_file. When a request needs several files " +
+      "rather than trying to create one through edit_current_document. To change parts of an existing " +
+      "file, the open one included, call propose_edits; to rewrite most of one that isn't open, call " +
+      "propose_edit_file. When a request needs several files " +
       "created or changed, call the tool once for each, one call at a time." +
       (editing
         ? ` They apply as your reply arrives, and the user can undo each. ${RULES_WAIT}`
@@ -2452,6 +2514,7 @@ export async function runChatOn(
           ...(web && { read_webpage: web.read_webpage }),
           ...(changes && {
             propose_create_document: proposeCreateDocumentTool,
+            propose_edits: proposeEditsTool,
             propose_edit_file: proposeEditFileTool,
             propose_image: proposeImageTool,
           }),

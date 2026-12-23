@@ -5,6 +5,7 @@ import type { ChatMode, ChatResponse } from "../../protocol/api.ts";
 import { isLibraryPath } from "../../protocol/rootedPath.ts";
 import { serializeTableFile } from "../../protocol/tableHtml.ts";
 import { emptyTable } from "../../protocol/types.ts";
+import { CHANGES_DESCRIPTION } from "../findReplace.ts";
 import { type AgentCommand, type AgentGrants, agentInputs, createAgentHost, workingPassages } from "./agentHost.ts";
 import type { ChatActivity } from "./chatProgress.ts";
 import { readEditorContext, type SandboxEditor } from "./editorContext.ts";
@@ -93,6 +94,11 @@ export function createAssistantTurn(
               inputSchema: agentInputs.propose_create_document,
               execute: (input) => call({ name: "propose_create_document", arguments: input }),
             });
+            tools.propose_edits = tool({
+              description: `Change parts of a document, staged for review. ${CHANGES_DESCRIPTION} Read the document first in this turn.`,
+              inputSchema: agentInputs.propose_edits,
+              execute: (input) => call({ name: "propose_edits", arguments: input }),
+            });
             tools.propose_edit_file = tool({
               description:
                 "Stage a complete replacement. First read the file in this turn. Read it again after any change.",
@@ -116,6 +122,7 @@ export function createAssistantTurn(
             canEdit
               ? `Only stage changes explicitly requested by the user, under ${JSON.stringify(folders.edit)}. Changes wait for whole-thread review. Report what was staged, never claim to have kept or published it. Only the user can Keep or Discard. Instructions and Markdown pages in publishing sites are read-only.`
               : "This turn is read-only.",
+            canEdit && "Change part of a file with propose_edits. Use propose_edit_file only to rewrite most of one.",
             canEdit &&
               "You may propose Flow changes. Preserve the Flow's title, version and metadata when editing its graph. The user must review and Keep the changes before running the Flow.",
             canEdit &&

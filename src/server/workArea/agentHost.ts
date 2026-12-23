@@ -27,6 +27,7 @@ import {
   unusedRowId,
 } from "../../protocol/types.ts";
 import { checkFlowInView } from "../checkProposal.ts";
+import { applyChanges, changesInput } from "../findReplace.ts";
 import { createPassageSearch, PASSAGE_DESCRIPTION, passageInput } from "../passageSearch.ts";
 import { type PendingSet, type SpaceFS, WorkAreaError, type WorkAreaFailure, type WorkThread } from "./spaceFS.ts";
 import type { Receipt, StagingBackend } from "./stagingBackend.ts";
@@ -37,6 +38,7 @@ export const agentInputs = {
   read_space_file: z.strictObject({ path }),
   search_space_passages: z.strictObject(passageInput),
   propose_create_document: z.strictObject({ path, content: z.string() }),
+  propose_edits: z.strictObject({ path, changes: changesInput }),
   propose_edit_file: z.strictObject({ path, newContent: z.string() }),
 };
 export const workingPassages = {
@@ -48,6 +50,7 @@ const command = z.discriminatedUnion("name", [
   z.strictObject({ name: z.literal("read_space_file"), arguments: agentInputs.read_space_file }),
   z.strictObject({ name: z.literal("search_space_passages"), arguments: agentInputs.search_space_passages }),
   z.strictObject({ name: z.literal("propose_create_document"), arguments: agentInputs.propose_create_document }),
+  z.strictObject({ name: z.literal("propose_edits"), arguments: agentInputs.propose_edits }),
   z.strictObject({ name: z.literal("propose_edit_file"), arguments: agentInputs.propose_edit_file }),
 ]);
 
@@ -355,6 +358,14 @@ export async function prepareFlow(
   };
 }
 
+type Writing = Extract<AgentCommand, { name: `propose_${string}` }>;
+
+// The whole text a call asks for, over the file's own when it has one.
+function newText(request: Writing, before = "") {
+  if (request.name === "propose_edits") return applyChanges(before, request.arguments.changes);
+  return { text: request.name === "propose_edit_file" ? request.arguments.newContent : request.arguments.content };
+}
+
 function editorTools(
   backend: StagingBackend & { refresh?(): Promise<void> },
   set: PendingSet,
@@ -383,6 +394,20 @@ function editorTools(
     if (view.stat(target, "as-spelled") || kept.stat(target, "as-spelled")) {
       throw new WorkAreaError("conflict", "Destination unavailable");
     }
+  }
+
+  // A passage is found again in the text as it stands, so one edit may follow
+  // the turn's own last change without a fresh read. A whole new text may
+  // not: it would undo what the model hasn't read.
+  function leftByTurn(target: string, revision: string) {
+    return backend
+      .review(set)
+      .operations.some(
+        (operation) =>
+          operation.actor === "agent" &&
+          operation.turnId === turnId &&
+          operation.changes.some(({ path, after }) => path === target && after?.revision === revision),
+      );
   }
 
   async function invoke(input: AgentCommand, priorReads: ReadonlyMap<string, string>): Promise<CommandResult> {
@@ -416,14 +441,16 @@ function editorTools(
         reads.set(target, file.revision);
         return { kind: "read", path: target, content: file.content };
       }
-      const file = request.name === "propose_edit_file" ? replacement(target) : undefined;
-      if (file) {
+      const file = request.name === "propose_create_document" ? undefined : replacement(target);
+      if (!file) creation(target);
+      else if (request.name !== "propose_edits" || !leftByTurn(target, file.revision)) {
         const expected = priorReads.get(target);
         if (expected === undefined) return { kind: "refused", code: "invalid" };
         if (expected !== file.revision) return { kind: "refused", code: "conflict" };
-      } else creation(target);
-      const input = request.name === "propose_edit_file" ? request.arguments.newContent : request.arguments.content;
-      const text = checkedText(target, input, file?.content);
+      }
+      const written = newText(request, file?.content);
+      if ("problem" in written) return { kind: "refused", code: "invalid", problems: [written.problem] };
+      const text = checkedText(target, written.text, file?.content);
       let flow: Awaited<ReturnType<typeof prepareFlow>> | undefined;
       if (isFlowFile(target)) {
         const { view, kept, access } = current();

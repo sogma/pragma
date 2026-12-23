@@ -3,6 +3,7 @@ import { createServer, type IncomingMessage, type RequestOptions, request } from
 import { text } from "node:stream/consumers";
 import { assert, describe, expect, it, onTestFinished, vi } from "vitest";
 import { CLAUDE_GATEWAY_PORT, checkClaudeKey, claudeGateway } from "../../src/server/workArea/claudeGateway.ts";
+import { privateToolInputs } from "../../src/server/workArea/privateMcp.ts";
 
 const secret = "host-test-secret";
 const model = "claude-test";
@@ -10,11 +11,10 @@ const messages = [
   { role: "user", content: "please read a note" },
   { role: "system", content: [{ type: "text", text: "use the supplied tools" }] },
 ];
-const tools = [
-  { name: "mcp__pragma__read_space_file", input_schema: { type: "object" } },
-  { name: "mcp__pragma__search_space_passages", input_schema: { type: "object" } },
-  { name: "mcp__pragma__read_pragma_spec", input_schema: { type: "object" } },
-];
+const tools = Object.keys(privateToolInputs(true, true)).map((name) => ({
+  name: `mcp__pragma__${name}`,
+  input_schema: { type: "object" },
+}));
 const body = { model, messages, tools, max_tokens: 200 };
 
 async function fixture(send: typeof fetch, key: () => string | undefined = () => secret) {

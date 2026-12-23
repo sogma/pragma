@@ -6,6 +6,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { z } from "zod";
 import { illegalEntryNameReason } from "../../protocol/entryName.ts";
 import { parseRootedPath } from "../../protocol/rootedPath.ts";
+import { CHANGES_DESCRIPTION } from "../findReplace.ts";
 import {
   loadProtocolSpec,
   noSuchSection,
@@ -71,14 +72,14 @@ const specInput = z.strictObject({ section: specSectionInput });
 
 // Use the same offers for MCP registration and both adapters' permissions.
 export function privateToolInputs(writable: boolean, hasSpec: boolean) {
-  const { list_space_files, read_space_file, search_space_passages, propose_create_document, propose_edit_file } =
-    agentInputs;
+  const { list_space_files, read_space_file, search_space_passages } = agentInputs;
+  const { propose_create_document, propose_edits, propose_edit_file } = agentInputs;
   return {
     list_space_files,
     read_space_file,
     search_space_passages,
     ...(hasSpec && { read_pragma_spec: specInput }),
-    ...(writable && { propose_create_document, propose_edit_file }),
+    ...(writable && { propose_create_document, propose_edits, propose_edit_file }),
   };
 }
 
@@ -134,7 +135,7 @@ function tools(
       },
     );
   }
-  if (inputs.propose_create_document && inputs.propose_edit_file) {
+  if (inputs.propose_create_document && inputs.propose_edits && inputs.propose_edit_file) {
     mcp.registerTool(
       "propose_create_document",
       {
@@ -144,10 +145,18 @@ function tools(
       (args, { signal }) => run({ name: "propose_create_document", arguments: args }, signal),
     );
     mcp.registerTool(
+      "propose_edits",
+      {
+        description: `Change parts of a document, staged for thread review. ${CHANGES_DESCRIPTION} Read the whole document in this turn first. When editing a Flow (.flow.html), preserve its title, metadata and version. Only the user can Keep or run it.`,
+        inputSchema: inputs.propose_edits,
+      },
+      (args, { signal }) => run({ name: "propose_edits", arguments: args }, signal),
+    );
+    mcp.registerTool(
       "propose_edit_file",
       {
         description:
-          "Stage a complete replacement for thread review. Read the whole document in this turn first. When editing a Flow (.flow.html), preserve its title, metadata and version. Only the user can Keep or run it.",
+          "Stage a complete replacement for thread review, to rewrite most of a document; for less, use propose_edits. Read the whole document in this turn first. When editing a Flow (.flow.html), preserve its title, metadata and version. Only the user can Keep or run it.",
         inputSchema: inputs.propose_edit_file,
       },
       (args, { signal }) => run({ name: "propose_edit_file", arguments: args }, signal),

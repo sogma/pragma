@@ -31,6 +31,7 @@ describe("Codex private MCP permission requests", () => {
     ["search_space_passages", { query: "a draft", folder: "Notes" }, false],
     ["read_pragma_spec", { section: "generateVideo" }, false],
     ["propose_create_document", { path: "New.md", content: "new" }, true],
+    ["propose_edits", { path: "Draft.md", changes: [{ find: "a", replace: "b" }] }, true],
     ["propose_edit_file", { path: "Draft.md", newContent: "edit" }, true],
   ] as const)("selects only the one-time option for %s when offered", (tool, args, write) => {
     for (const writable of [false, true]) {
