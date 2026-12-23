@@ -1029,6 +1029,9 @@ export function createCanvasPane(
     onPanZoomEnd: (next) => {
       if (next.x !== fittedView.x || next.y !== fittedView.y || next.zoom !== fittedView.zoom) fitted = false;
     },
+    // Lit, not picked: picking Hand would end typing and drop a polygon
+    // under way, which a pan leaves alone.
+    onMiddlePan: (active) => toolColumn.light(active ? "hand" : undefined),
   });
   apply(view);
 
@@ -1739,9 +1742,8 @@ export function createCanvasPane(
   }
 
   // With any tool but Move, a left press is the tool's alone: no layer is
-  // picked or dragged, and the pan takes the middle button only. Ahead of
-  // the press that takes focus, which ends typing: a press that ends it
-  // places no new text.
+  // picked or dragged, and only Hand's pans. Ahead of the press that takes
+  // focus, which ends typing: a press that ends it places no new text.
   let typingAtPress = false;
   stage.addEventListener(
     "pointerdown",
@@ -1753,12 +1755,15 @@ export function createCanvasPane(
       if (tools.tool === "marquee") area.press(event, tools.marquee);
       else if (tools.tool === "lasso") area.press(event, tools.lasso);
       else if (tools.tool === "shape") drawShape(event);
+      // The pan takes the press itself; this holds its cursor past the edge.
+      else if (tools.tool === "hand") stage.setPointerCapture(event.pointerId);
     },
     true,
   );
 
   // A press gives the stage the keyboard, for Delete, Undo and Redo, unless
-  // it lands in text being typed in.
+  // it lands in text being typed in, or pans with the middle button while
+  // text is: taking the keyboard ends the typing.
   let pressedAt: { x: number; y: number } | undefined;
   // Whether this press added a shape, and whether the one before it did.
   let added = false;
@@ -1769,7 +1774,8 @@ export function createCanvasPane(
       addedBefore = added;
       added = false;
       pressedAt = { x: event.clientX, y: event.clientY };
-      if (!editing?.item.contains(event.target as Node)) stage.focus({ preventScroll: true });
+      if (editing && (event.button === 1 || editing.item.contains(event.target as Node))) return;
+      stage.focus({ preventScroll: true });
     },
     true,
   );
@@ -5293,7 +5299,8 @@ export function createCanvasPane(
 
   function drawTool(): void {
     stage.dataset.tool = tools.tool;
-    stage.classList.toggle("nopan", tools.tool !== "move");
+    stage.classList.toggle("nopan", tools.tool !== "move" && tools.tool !== "hand");
+    panZoom.panAnywhere(tools.tool === "hand");
     toolColumn.update();
     drawSelection();
     drawReadout();

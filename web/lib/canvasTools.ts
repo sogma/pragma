@@ -1,8 +1,8 @@
 // A canvas's Tools column (web/lib/toolbarColumn.ts): what a press on the
 // stage does. Move picks and drags layers, Marquee and Lasso select an area,
-// Type places text and Shape draws one. A tool with more than one shape holds
-// them in a menu, which a click on the tool in use opens, or a right-click on
-// it any time.
+// Type places text, Shape draws one and Hand pans. A tool with more than one
+// shape holds them in a menu, which a click on the tool in use opens, or a
+// right-click on it any time.
 import type { ShapeName } from "../../src/protocol/canvasShape.ts";
 import type { MenuItem } from "../services/menus.ts";
 import type { PickerMenus } from "./picker.ts";
@@ -15,7 +15,7 @@ import {
   showColumn,
 } from "./toolbarColumn.ts";
 
-export type CanvasTool = "move" | "marquee" | "lasso" | "type" | "shape";
+export type CanvasTool = "move" | "marquee" | "lasso" | "type" | "shape" | "hand";
 export type MarqueeShape = "rectangle" | "ellipse";
 export type LassoShape = "freehand" | "polygon";
 
@@ -103,6 +103,13 @@ export const CANVAS_TOOLS: readonly ToolEntry[] = [
       { id: "star", name: "Star", glyph: "star" },
     ],
   },
+  {
+    tool: "hand",
+    command: "canvas.handTool",
+    label: "Hand tool",
+    key: "H",
+    shapes: [{ id: "hand", name: "Hand", glyph: "hand" }],
+  },
 ];
 
 export const TOGGLE_TOOLS = "canvas.toggleTools";
@@ -125,6 +132,9 @@ export interface CanvasToolColumn {
   show(on: boolean, slide: boolean): void;
   // Presses the tool in use, in the shape in use.
   update(): void;
+  // Presses `tool` in the picked one's place, which stays picked: what a held
+  // button does for as long as it is down. Undefined presses the picked one.
+  light(tool: CanvasTool | undefined): void;
   dispose(): void;
 }
 
@@ -186,8 +196,9 @@ export function createCanvasToolColumn(deps: CanvasToolColumnDeps): CanvasToolCo
   close.addEventListener("click", () => deps.close());
   element.append(...buttons.map(({ button }) => button), columnLine(), close);
 
+  let lit: CanvasTool | undefined;
   function update(): void {
-    const { tool } = deps.state();
+    const tool = lit ?? deps.state().tool;
     for (const { entry, button } of buttons) {
       const shape = shapeIn(entry);
       const label = `${shape.name} tool`;
@@ -218,6 +229,10 @@ export function createCanvasToolColumn(deps: CanvasToolColumnDeps): CanvasToolCo
     element,
     show,
     update,
+    light(tool) {
+      lit = tool;
+      update();
+    },
     dispose() {
       if (buttons.some(({ button }) => deps.contextMenu.isOpen(button))) deps.contextMenu.close();
     },

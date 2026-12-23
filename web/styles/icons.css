@@ -40,6 +40,9 @@
   --icon-lasso-polygon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8.4 17.6 3.25 10.4 9.75 4.25l11 3.25-1.9 8.9-8.7 1.85M9 18.6a1.6 1.6 0 1 1-3.2 0 1.6 1.6 0 0 1 3.2 0M7 20.2c-.25 1-.95 1.7-2.1 2.05'/%3E%3C/svg%3E");
   /* The Type tool: a T alone, where a text layer's sits in a box's corners. */
   --icon-type: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5.25 7V4.25h13.5V7M12 4.25v15.5M9.25 19.75h5.5'/%3E%3C/svg%3E");
+  /* The Hand tool: halfway between Lucide's hand and Tabler Icons' hand-stop.
+     See lucide-LICENSE.txt and tabler-LICENSE.txt in web/public. */
+  --icon-hand: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M17.5 11.5V5.75a1.75 1.75 0 0 0-3.5 0'/%3E%3Cpath d='M14 11V3.75a1.75 1.75 0 0 0-3.5 0v2'/%3E%3Cpath d='M10.5 11.25V5.75a1.75 1.75 0 0 0-3.5 0V14'/%3E%3Cpath d='M17.5 7.75a1.75 1.75 0 0 1 3.5 0V15a7 7 0 0 1-7 7h-1.9c-2.5 0-4.25-.85-5.6-2.65L3.07 14.67a1.75 1.75 0 0 1 2.73-2.17l1.6 2'/%3E%3C/svg%3E");
   /* A canvas's adjustment layer: a circle half filled, what it changes
      beside what it leaves, split corner to corner by an S drawn as the
      Curves glyph's curve with its handles pulled out to the far side. */

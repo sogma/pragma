@@ -299,14 +299,22 @@
   max-width: calc(100% - 24px);
 }
 
-/* The Marquee, Lasso and Shape tools aim at a point; the Type tool places
-   text. */
+/* The Marquee, Lasso and Shape tools aim at a point, the Type tool places
+   text and the Hand tool drags the view. */
 .canvas-stage:is([data-tool="marquee"], [data-tool="lasso"], [data-tool="shape"]) {
   cursor: crosshair;
 }
 
 .canvas-stage[data-tool="type"] {
   cursor: text;
+}
+
+.canvas-stage[data-tool="hand"] {
+  cursor: grab;
+}
+
+.canvas-stage[data-tool="hand"]:active {
+  cursor: grabbing;
 }
 
 /* The selected area (web/lib/canvasArea.ts), over the canvas at screen

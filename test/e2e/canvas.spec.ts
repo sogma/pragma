@@ -818,7 +818,7 @@ test("selects no layer from empty stage, deletes the one clicked with Delete, an
   await expect.poll(text, { timeout: 10_000 }).not.toContain('data-name="Dot"');
 });
 
-test("selects an area with Marquee and Lasso from ⋮ › Tools, leaving the file alone, and places text with Type", async ({
+test("selects an area with Marquee and Lasso from ⋮ › Tools, leaving the file alone, places text with Type and pans with Hand", async ({
   page,
   request,
 }) => {
@@ -892,6 +892,37 @@ test("selects an area with Marquee and Lasso from ⋮ › Tools, leaving the fil
   await page.keyboard.press("Escape");
   await expect(names).toHaveText(["Hi", "Dot", "Side"]);
   await expect.poll(text, { timeout: 10_000 }).toMatch(/data-name="Hi"[^>]*data-x="4"/);
+
+  // Hand pans from over a layer, on past the stage's edge, and changes
+  // nothing.
+  const placed = await text();
+  await page.keyboard.press("h");
+  await expect(tool("hand")).toHaveAttribute("aria-pressed", "true");
+  await expect(stage).toHaveCSS("cursor", "grab");
+  // Whole pixels, as a mouse event reports them.
+  const [layerX, layerY] = point(10, 13).map(Math.round);
+  const edge = Math.round((await stage.boundingBox())?.x ?? 0);
+  await page.mouse.move(layerX, layerY);
+  await page.mouse.down();
+  await page.mouse.move(edge - 20, layerY + 30, { steps: 4 });
+  await expect(stage).toHaveCSS("cursor", "grabbing");
+  await page.mouse.up();
+  const panned = await box.boundingBox();
+  expect(panned?.x).toBeCloseTo(at.x + edge - 20 - layerX, 0);
+  expect(panned?.y).toBeCloseTo(at.y + 30, 0);
+  await expect(chosen).toHaveText("Hi");
+  expect(await text()).toBe(placed);
+
+  // The middle button lights Hand while it pans, the tool picked kept.
+  await page.keyboard.press("m");
+  await page.mouse.move(edge + 60, layerY);
+  await page.mouse.down({ button: "middle" });
+  await expect(tool("hand")).toHaveAttribute("aria-pressed", "true");
+  await expect(tool("marquee")).toHaveAttribute("aria-pressed", "false");
+  await expect(stage).toHaveAttribute("data-tool", "marquee");
+  await page.mouse.up({ button: "middle" });
+  await expect(tool("hand")).toHaveAttribute("aria-pressed", "false");
+  await expect(tool("marquee")).toHaveAttribute("aria-pressed", "true");
 
   // Close leaves Move picked; a tool's key opens the column again.
   await tools.locator(".canvas-tools-close").click();

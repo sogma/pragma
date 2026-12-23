@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, type Mock, onTestFinished, vi } from "vitest";
 import type {
   CanvasFileResponse,
   CanvasImagesResponse,
@@ -41,15 +41,22 @@ const newCanvasHtml = (...args: Parameters<typeof writeNewCanvas>) => withoutIds
 
 // The gestures need a page laid out, which a test has none of; the pane
 // only hands them a viewport.
+const panAnywhere = vi.hoisted(() => vi.fn());
+// The last pane's, to say the middle button pans.
+const middlePan = vi.hoisted(() => ({ report: undefined as PanZoomSetup["onMiddlePan"] }));
 vi.mock("../../../../web/lib/panZoom.ts", () => ({
-  createPanZoom: ({ onPanZoom, viewport }: PanZoomSetup) => ({
-    setViewport: vi.fn(async () => true),
-    scaleTo: vi.fn(async (zoom: number) => {
-      onPanZoom({ ...viewport, zoom });
-      return true;
-    }),
-    destroy: vi.fn(),
-  }),
+  createPanZoom: ({ onPanZoom, onMiddlePan, viewport }: PanZoomSetup) => {
+    middlePan.report = onMiddlePan;
+    return {
+      setViewport: vi.fn(async () => true),
+      scaleTo: vi.fn(async (zoom: number) => {
+        onPanZoom({ ...viewport, zoom });
+        return true;
+      }),
+      panAnywhere,
+      destroy: vi.fn(),
+    };
+  },
 }));
 
 globalThis.ResizeObserver ??= class {
@@ -187,6 +194,7 @@ function setup(
         "canvas.lassoTool": "L",
         "canvas.typeTool": "T",
         "canvas.shapeTool": "U",
+        "canvas.handTool": "H",
       })[command],
   } satisfies CanvasPaneDeps;
   const group = {
@@ -1781,6 +1789,24 @@ describe("scaling a text box", () => {
     expect(saved()).toContain('data-width="250"');
     expect(saved()).toContain(">Half price</li>");
     expect(stage()[0].hasAttribute("contenteditable")).toBe(false);
+  });
+
+  it("keeps the keyboard with text being typed through a middle press beside it, and takes it on a left one", async () => {
+    const { open, pane, stage } = setup(withSale(), BOTH);
+    await open();
+    document.body.append(pane.element);
+    const area = pane.element.querySelector<HTMLElement>(".canvas-stage");
+    const press = (button: number) =>
+      area?.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 1, bubbles: true, button }));
+    stage()[0].dispatchEvent(new MouseEvent("dblclick", { bubbles: true, clientX: 15, clientY: 25 }));
+    const focus = vi.spyOn(area as HTMLElement, "focus");
+
+    press(1);
+    expect(focus).not.toHaveBeenCalled();
+    expect(stage()[0].getAttribute("contenteditable")).toBe("plaintext-only");
+    press(0);
+    expect(focus).toHaveBeenCalled();
+    pane.element.remove();
   });
 });
 
@@ -5329,6 +5355,7 @@ describe("the Tools column", () => {
       "Lasso tool",
       "Type tool",
       "Rectangle tool",
+      "Hand tool",
       "Close",
     ]);
     expect(button(pane, "move")?.getAttribute("aria-pressed")).toBe("true");
@@ -5361,6 +5388,60 @@ describe("the Tools column", () => {
 
     button(pane, "move")?.click();
     expect(stageOf(pane)?.classList.contains("nopan")).toBe(false);
+  });
+
+  it("lets the pan start on a layer with Hand, which keeps the press from it, and gives it back to Move", async () => {
+    // jsdom has no pointer capture.
+    const capture = vi.fn();
+    Object.assign(HTMLElement.prototype, { setPointerCapture: capture });
+    onTestFinished(() => {
+      Reflect.deleteProperty(HTMLElement.prototype, "setPointerCapture");
+    });
+    const { open, pane, deps } = setup(newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH), BOTH);
+    await open();
+    deps.toolsColumn.set(true);
+    const layer = pane.element.querySelector(".canvas-box > li");
+    const heard = vi.fn();
+    layer?.addEventListener("pointerdown", heard);
+    const press = () => {
+      layer?.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 1, bubbles: true, button: 0 }));
+      window.dispatchEvent(new PointerEvent("pointercancel", { pointerId: 1 }));
+    };
+
+    button(pane, "hand")?.click();
+    expect(panAnywhere).toHaveBeenLastCalledWith(true);
+    expect(stageOf(pane)?.classList.contains("nopan")).toBe(false);
+    expect(pane.element.querySelector<HTMLElement>(".canvas-selection")?.hidden).toBe(true);
+    press();
+    expect(heard).not.toHaveBeenCalled();
+    expect(capture).toHaveBeenCalledWith(1);
+    expect(stageOf(pane)?.dataset.tool).toBe("hand");
+
+    button(pane, "move")?.click();
+    expect(panAnywhere).toHaveBeenLastCalledWith(false);
+    press();
+    expect(heard).toHaveBeenCalledTimes(1);
+  });
+
+  it("lights Hand while the middle button pans, the tool picked kept, and leaves a shut column shut", async () => {
+    const { open, pane, deps } = setup(newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH), BOTH);
+    await open();
+    const lit = () =>
+      [...column(pane).querySelectorAll<HTMLElement>('[aria-pressed="true"]')].map((each) => each.dataset.tool);
+    middlePan.report?.(true);
+    middlePan.report?.(false);
+    expect(deps.toolsColumn.get()).toBe(false);
+
+    deps.toolsColumn.set(true);
+    button(pane, "lasso")?.click();
+    middlePan.report?.(true);
+    expect(lit()).toEqual(["hand"]);
+    expect(stageOf(pane)?.dataset.tool).toBe("lasso");
+    // A tool's key while the button is down picks it for the release.
+    pane.pickTool("marquee");
+    expect(lit()).toEqual(["hand"]);
+    middlePan.report?.(false);
+    expect(lit()).toEqual(["marquee"]);
   });
 
   it("lists a tool's shapes from a click on it in use or a right-click, and switches between them", async () => {

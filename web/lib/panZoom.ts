@@ -21,6 +21,8 @@ export interface PanZoomSetup {
   /** A gesture's end, a plain click's included. */
   onPanZoomEnd?(viewport: Viewport): void;
   onTransformChange?(transform: Transform): void;
+  /** The middle button's own pan, from its press to its release. */
+  onMiddlePan?(active: boolean): void;
 }
 
 // Text being edited keeps the middle button: on Linux a middle click there
@@ -28,7 +30,12 @@ export interface PanZoomSetup {
 const isEditable = (target: EventTarget | null) =>
   target instanceof HTMLElement && (target.isContentEditable || target.closest("input, textarea, select") !== null);
 
-export function createPanZoom(setup: PanZoomSetup): PanZoomInstance {
+export interface PanZoom extends PanZoomInstance {
+  /** Lets the drag start on "nopan" too, for a view's own pan tool. */
+  panAnywhere(on: boolean): void;
+}
+
+export function createPanZoom(setup: PanZoomSetup): PanZoom {
   // Each step of a middle-button pan is a programmatic move, which the
   // library reports as a gesture's end, and a view saves its layout there:
   // the view hears one end, at the release.
@@ -45,7 +52,7 @@ export function createPanZoom(setup: PanZoomSetup): PanZoomInstance {
       if (!middlePanning) setup.onPanZoomEnd?.(viewport);
     },
   });
-  panZoom.update({
+  const options = {
     noWheelClassName: "nowheel",
     noPanClassName: "nopan",
     preventScrolling: true,
@@ -63,10 +70,11 @@ export function createPanZoom(setup: PanZoomSetup): PanZoomInstance {
     panActivationKeyPressed: false,
     zoomActivationKeyPressed: false,
     lib: "system",
-    onTransformChange: (transform) => setup.onTransformChange?.(transform),
+    onTransformChange: (transform: Transform) => setup.onTransformChange?.(transform),
     connectionInProgress: false,
     paneDragThreshold: 0,
-  });
+  };
+  panZoom.update(options);
 
   // A middle-button drag pans from anywhere in the view, a node, a layer or
   // a handle included, which keep every other press ("nopan"). It does
@@ -81,6 +89,8 @@ export function createPanZoom(setup: PanZoomSetup): PanZoomInstance {
     const node = setup.domNode;
     node.setPointerCapture(event.pointerId);
     node.style.cursor = "grabbing";
+    window.addEventListener("mouseup", middleRelease, true);
+    setup.onMiddlePan?.(true);
     // With another button still down, letting the middle one go sends no
     // pointerup, only a move without it.
     const move = (moveEvent: PointerEvent) => {
@@ -100,15 +110,23 @@ export function createPanZoom(setup: PanZoomSetup): PanZoomInstance {
       node.removeEventListener("lostpointercapture", stop);
       if (node.hasPointerCapture(event.pointerId)) node.releasePointerCapture(event.pointerId);
       node.style.removeProperty("cursor");
+      setup.onMiddlePan?.(false);
       // The last step's end report waits on a timer: it runs first.
       window.setTimeout(() => {
         middlePanning = false;
+        window.removeEventListener("mouseup", middleRelease, true);
         setup.onPanZoomEnd?.(panZoom.getViewport());
       });
     };
     node.addEventListener("pointermove", move);
     node.addEventListener("pointerup", stop);
     node.addEventListener("lostpointercapture", stop);
+  }
+  // On Linux the browser pastes at the caret as the middle button goes up,
+  // wherever the pointer is, so a pan would paste into a field in use. On the
+  // window: the capture ends first, and the release may land outside.
+  function middleRelease(event: MouseEvent): void {
+    if (event.button === 1) event.preventDefault();
   }
   // The browser's own middle press starts autoscroll on Windows.
   function middlePress(event: MouseEvent): void {
@@ -121,6 +139,8 @@ export function createPanZoom(setup: PanZoomSetup): PanZoomInstance {
 
   return {
     ...panZoom,
+    // An empty class name is one no element wears.
+    panAnywhere: (on) => panZoom.update(on ? { ...options, noPanClassName: "" } : options),
     destroy() {
       setup.domNode.removeEventListener("pointerdown", middlePan, true);
       setup.domNode.removeEventListener("mousedown", middlePress, true);
