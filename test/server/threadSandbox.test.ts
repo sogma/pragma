@@ -2,7 +2,7 @@ import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmS
 import path from "node:path";
 import type { Tool, ToolSet } from "ai";
 import { afterEach, assert, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { findSpaceId, loadGlobalConfig } from "../../src/config/loadConfig.ts";
+import { findSpaceId, globalSpaceStorageDir, loadGlobalConfig } from "../../src/config/loadConfig.ts";
 import type {
   SpaceChangesResponse,
   TextFileResponse,
@@ -22,7 +22,7 @@ import { agentSnapshots } from "../../src/server/workArea/agentImages.ts";
 import { openSandboxBackend } from "../../src/server/workArea/sandboxBackend.ts";
 import { avif, decoded } from "../support/avif.ts";
 import { isolateConfig, tempSpace } from "../support/isolation.ts";
-import { canLockFolders } from "../support/lockedFolder.ts";
+import { canLockFolders, lockedFolder } from "../support/lockedFolder.ts";
 import { verifyMultiFileReview } from "../support/multiFileReview.ts";
 
 const A = "a".repeat(32);
@@ -452,6 +452,19 @@ describe("the built-in thread sandbox", () => {
     expect(response.headers.get("content-disposition")).toContain("attachment");
     expect(await response.text()).toBe("My Mira");
     expect((await post(reopened, "threads/delete", { id: A })).status).toBe(409);
+  });
+
+  it.skipIf(!canLockFolders)("says when it can't read its own folder, without giving its place away", async () => {
+    const { app, spaceId } = fixture();
+    model(async (tools) => edit(tools));
+    await ask(app);
+    const folder = path.join(globalSpaceStorageDir(spaceId), "sandboxes");
+    await lockedFolder(folder, async () => {
+      const response = await app.request(`/api/threads/review?id=${A}`);
+      expect(response.status).toBe(500);
+      expect(await response.text()).toBe("Pragma has no permission to use the folder where it keeps pending changes");
+    });
+    expect((await details(app)).changes).toHaveLength(1);
   });
 
   it("deletes the recovered edits a review named, then lets the thread go", async () => {

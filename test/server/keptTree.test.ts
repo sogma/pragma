@@ -7,6 +7,7 @@ import fs, {
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -383,6 +384,38 @@ describe("kept tree", () => {
     onTestFinished(() => chmodSync(path.join(root, "Notes"), 0o755));
     expect(() => preflightSteps(root, [{ ...replace, path: "Notes/Plan.md" }])).toThrow('Can\'t write in "Notes"');
   });
+
+  it.skipIf(!canLockFolders)("names the entry a disk refused, never where the space is", () => {
+    const root = tempDir();
+    mkdirSync(path.join(root, "Notes"));
+    const file = path.join(root, "Notes/Plan.md");
+    writeFileSync(file, old);
+    chmodSync(file, 0o000);
+    const step = { ...replace, path: "Notes/Plan.md" };
+    expect(() => preflightSteps(root, [step])).toThrow(/^Pragma has no permission to use "Notes\/Plan.md"$/);
+    chmodSync(file, 0o644);
+    chmodSync(root, 0o555);
+    onTestFinished(() => chmodSync(root, 0o755));
+    const refused = `Pragma has no permission to use the folder "${path.basename(root)}"`;
+    expect(() => applyStep(root, step, () => next)).toThrow(refused);
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "gives an added file the user's usual permissions, and keeps an old one's",
+    () => {
+      const root = tempDir();
+      const mode = (name: string) => statSync(path.join(root, name)).mode & 0o777;
+      writeFileSync(path.join(root, "Usual.md"), old);
+      applyStep(root, create, () => next);
+      expect(mode(create.path)).toBe(mode("Usual.md"));
+      chmodSync(path.join(root, "Usual.md"), 0o600);
+      applyStep(root, { ...replace, path: "Usual.md" }, () => next);
+      expect(mode("Usual.md")).toBe(0o600);
+      withoutHardLinks();
+      applyStep(root, { ...create, path: "Shared.md" }, () => next);
+      expect(mode("Shared.md")).toBe(mode(create.path));
+    },
+  );
 
   it("lists a file that is still being written and reads it once it settles", () => {
     const root = tempDir();

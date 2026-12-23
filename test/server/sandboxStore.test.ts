@@ -24,6 +24,7 @@ import {
   createSandboxStore,
   validateSandboxFiles,
 } from "../../src/server/workArea/sandboxStore.ts";
+import { DiskError } from "../../src/server/workArea/spaceFS.ts";
 import { isolateConfig, tempDir } from "../support/isolation.ts";
 
 function fixture() {
@@ -230,6 +231,23 @@ describe("sandbox storage", () => {
       expect(readdirSync(copies)).toEqual([]);
       expect(store.read("default", hash)).toEqual(bytes);
     });
+  });
+});
+
+describe("failed disk calls", () => {
+  it("says what went wrong in the user's words and keeps the host path to itself", () => {
+    const failed = (code: string) => {
+      const cause = Object.assign(new Error(`${code}: open '/home/me/.config/log'`), { code });
+      const error = new DiskError(cause, "the folder");
+      expect(error).toMatchObject({ code: "storage", cause });
+      return error.message;
+    };
+    for (const code of ["EACCES", "EPERM", "EROFS"]) {
+      expect(failed(code)).toBe("Pragma has no permission to use the folder");
+    }
+    expect(failed("ENOSPC")).toBe("The disk is full, so Pragma can't use the folder");
+    expect(failed("EIO")).toBe("Pragma couldn't use the folder (EIO)");
+    expect(new DiskError("odd", "the folder").message).toBe("Pragma couldn't use the folder");
   });
 });
 

@@ -1,14 +1,16 @@
 import { createHash, randomUUID } from "node:crypto";
 import { linkSync, mkdirSync, renameSync, rmdirSync, type Stats, unlinkSync } from "node:fs";
-import { resolve } from "node:path";
-import { entryNameKey, isNamed, newEntryNameProblem } from "../../protocol/entryName.ts";
+import { basename, relative, resolve, sep } from "node:path";
+import { entryNameKey, isHiddenName, isNamed, newEntryNameProblem } from "../../protocol/entryName.ts";
 import { basenameOf, dirnameOf } from "../../protocol/rootedPath.ts";
 import { contentFiles, folderWritableSync, writeExclusiveSync } from "../contentFiles.ts";
 import { type ByteSource, byteHash, byteSize, type FileBytes, visitBytes } from "./byteSource.ts";
-import { WorkAreaError } from "./spaceFS.ts";
+import { DiskError, WorkAreaError } from "./spaceFS.ts";
 import { check } from "./spaceSnapshot.ts";
 
 const CHUNK_SIZE = 1024 * 1024;
+// Less the umask, as for any file the user adds to the space themselves.
+const NEW_FILE = 0o666;
 type KeptTree = ReadonlyMap<string, FileBytes | null>;
 export interface KeepStep {
   readonly path: string;
@@ -16,16 +18,24 @@ export interface KeepStep {
   readonly after: string | null;
 }
 
-function onDisk<T>(operation: () => T): T {
+// An entry as the space spells it. What starts with a dot is outside the
+// root, or a temporary file in it, so it reads as the root itself.
+function spelled(root: string, file: string | undefined) {
+  const folder = resolve(root);
+  const name = file === undefined ? "" : relative(folder, file).split(sep).join("/");
+  return !name || isHiddenName(name) ? `the folder "${basename(folder)}"` : `"${name}"`;
+}
+
+function onDisk<T>(root: string, operation: () => T): T {
   try {
     return operation();
   } catch (error) {
     if (error instanceof WorkAreaError) throw error;
-    const code = (error as NodeJS.ErrnoException).code;
+    const { code, path } = error as NodeJS.ErrnoException;
     if (code && ["ENOENT", "ENOTDIR", "EISDIR", "ENOTEMPTY", "EEXIST", "ELOOP"].includes(code)) {
       throw new WorkAreaError("conflict", "The kept tree changed");
     }
-    throw new WorkAreaError("storage", "Cannot access kept files");
+    throw new DiskError(error, spelled(root, path));
   }
 }
 
@@ -106,7 +116,7 @@ function keptSource(root: string, path: string, file: string, info: Stats): Byte
     hash,
     size: info.size,
     visit(consume) {
-      onDisk(() => {
+      onDisk(root, () => {
         verifyPath();
         check(hashFile(file, info, consume) === hash, "conflict", "The kept file changed");
         verifyPath();
@@ -148,7 +158,7 @@ function folderNames(dir: string): string[] {
 export function scanKept(root: string, stream?: false): Map<string, Uint8Array | null>;
 export function scanKept(root: string, stream: true): Map<string, FileBytes | null>;
 export function scanKept(root: string, stream = false): Map<string, FileBytes | null> {
-  return onDisk(() => {
+  return onDisk(root, () => {
     const folder = rootFolder(root);
     const entries = new Map<string, FileBytes | null>();
 
@@ -279,7 +289,7 @@ function checkWritable(folder: string, name: string) {
 // removal before the first visible child has been deleted. A locked folder
 // must block the Keep before its first file is written.
 export function preflightSteps(root: string, steps: readonly KeepStep[]): void {
-  onDisk(() => {
+  onDisk(root, () => {
     const removed = new Set<string>();
     const createdFolders = new Set<string>();
     const writable = new Set<string>();
@@ -349,7 +359,7 @@ function publishNew(temp: string, file: string): boolean {
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "EEXIST") throw error;
   }
-  writeExclusiveSync(file, 0o600, () => {});
+  writeExclusiveSync(file, NEW_FILE, () => {});
   try {
     renameSync(temp, file);
   } catch (error) {
@@ -362,7 +372,7 @@ function publishNew(temp: string, file: string): boolean {
 export function applyStep(root: string, step: KeepStep, read: (hash: string) => FileBytes): void {
   const { path, before, after } = step;
   validateStep(step);
-  onDisk(() => {
+  onDisk(root, () => {
     const { file, state, mode } = locate(root, path);
     if (state === after) return;
     check(state === before, "conflict", "Kept entry changed");
@@ -374,7 +384,7 @@ export function applyStep(root: string, step: KeepStep, read: (hash: string) => 
     } else {
       const data = read(after);
       const temp = contentFiles.path(rootFolder(root), `.pragma-keep-${randomUUID()}.tmp`);
-      prepare(temp, mode ?? 0o600, data, after);
+      prepare(temp, mode ?? NEW_FILE, data, after);
       let renamed = false;
       try {
         check(locate(root, path).state === before, "conflict", "Kept entry changed before writing");

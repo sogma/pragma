@@ -16,7 +16,7 @@ import type { ThumbnailStore } from "../thumbnailStore.ts";
 import type { WaveformStore } from "../waveformStore.ts";
 import type { AcpTurnInput } from "../workArea/acpTurn.ts";
 import type { EditorSandbox } from "../workArea/editorSandbox.ts";
-import { WorkAreaError } from "../workArea/spaceFS.ts";
+import { DiskError, WorkAreaError } from "../workArea/spaceFS.ts";
 
 // Lets a route hand "switch which space this process serves" to whoever owns
 // the running server; routes hold only the spaceRoot they were built for,
@@ -124,6 +124,7 @@ export function sendTextError(c: Context, error: unknown): Response {
  * catches only what has a status of its own. */
 export function answerError(error: unknown, c: Context): Response {
   if (error instanceof WorkAreaError) {
+    if (error instanceof DiskError) return c.text(error.message, 500);
     if (error.code === "storage") return c.text("Could not read the sandbox", 500);
     if (error.code === "unavailable") return c.text("Not found", 404);
     return c.text(error.message, error.code === "invalid" ? 400 : error.code === "denied" ? 403 : 409);

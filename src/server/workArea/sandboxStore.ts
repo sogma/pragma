@@ -23,8 +23,10 @@ import { globalCacheDir, globalConfigDir, globalSpaceStorageDir, globalThreadsDi
 import { isThreadId } from "../../protocol/api.ts";
 import { entryNameKey, newEntryNameProblem } from "../../protocol/entryName.ts";
 import { type ByteSource, byteHash, byteSize, copyBytes, type FileBytes, visitBytes } from "./byteSource.ts";
-import { WorkAreaError } from "./spaceFS.ts";
+import { DiskError, WorkAreaError } from "./spaceFS.ts";
 import { check } from "./spaceSnapshot.ts";
+
+const STORE = "the folder where it keeps pending changes";
 
 // Long enough for a page or an agent's tool that opened a stored file just
 // before nothing needed it to finish reading.
@@ -58,7 +60,7 @@ function storage<T>(run: () => T): T {
     return run();
   } catch (error) {
     if (error instanceof WorkAreaError) throw error;
-    throw new WorkAreaError("storage", "Unable to access sandbox storage");
+    throw new DiskError(error, STORE);
   }
 }
 
@@ -267,7 +269,7 @@ async function lockTurn(file: string, hold: () => Promise<void>) {
     await withFileLock(file, hold, { waitMs: 0 });
   } catch (error) {
     if (error instanceof LockBusyError) throw new AgentTurnBusyError();
-    throw new WorkAreaError("storage", "Unable to lock the agent thread.");
+    throw new DiskError(error, STORE);
   }
 }
 
@@ -390,7 +392,7 @@ export function createSandboxStore(
     } catch (error) {
       if (entered || error instanceof WorkAreaError) throw error;
       if (error instanceof LockBusyError) throw new WorkAreaError("busy", "The space lock is busy");
-      throw new WorkAreaError("storage", "Unable to open sandbox storage");
+      throw new DiskError(error, STORE);
     }
   }
 

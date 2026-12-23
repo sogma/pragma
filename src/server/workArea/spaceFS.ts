@@ -47,9 +47,24 @@ export type WorkAreaFailure =
 export class WorkAreaError extends Error {
   readonly code: WorkAreaFailure;
 
-  constructor(code: WorkAreaFailure, message: string) {
-    super(message);
+  constructor(code: WorkAreaFailure, message: string, options?: ErrorOptions) {
+    super(message, options);
     this.name = "WorkAreaError";
     this.code = code;
+  }
+}
+
+/** A disk call that failed, in words for the user. `what` names the entry or
+ * the folder as they know it. The error's own message holds the host path,
+ * so it stays in `cause`. */
+export class DiskError extends WorkAreaError {
+  constructor(cause: unknown, what: string) {
+    const { code = "" } = cause as NodeJS.ErrnoException;
+    const message = ["EACCES", "EPERM", "EROFS"].includes(code)
+      ? `Pragma has no permission to use ${what}`
+      : ["ENOSPC", "EDQUOT"].includes(code)
+        ? `The disk is full, so Pragma can't use ${what}`
+        : `Pragma couldn't use ${what}${code && ` (${code})`}`;
+    super("storage", message, { cause });
   }
 }
