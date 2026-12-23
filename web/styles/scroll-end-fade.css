@@ -1,0 +1,49 @@
+/* A scroller's contents fade toward the panel's fill at its foot while more
+   lies below, eased out over the last of the scroll so the last row is never
+   dimmed. Painted over the contents rather than masked, which would fade the
+   scrollbar with them.
+
+   It rests at opacity 0: a scroller too short to scroll has an inactive
+   timeline, which leaves the animation no effect at all. A browser without
+   scroll-driven animations gets no fade, or it would lie there for good.
+
+   A sticky box stops short of its scroller's padding, and a flex scroller
+   sets its gap before it, so a scroller with either names it here. Both
+   default on the class, not as fallbacks: a scroller inside another would
+   inherit the outer one's. */
+@supports (animation-timeline: scroll()) {
+  .scroll-end-fade {
+    --scroll-end-fade-height: 40px;
+    --scroll-end-padding: 0px;
+    --scroll-end-gap: 0px;
+    scroll-padding-bottom: var(--scroll-end-fade-height);
+  }
+
+  .scroll-end-fade::after {
+    content: "";
+    position: sticky;
+    bottom: calc(-1 * var(--scroll-end-padding));
+    display: block;
+    flex: none;
+    height: var(--scroll-end-fade-height);
+    margin-top: calc(-1 * (var(--scroll-end-fade-height) + var(--scroll-end-gap)));
+    background: linear-gradient(
+      transparent,
+      color-mix(in srgb, var(--bg-panel) 7%, transparent) 25%,
+      color-mix(in srgb, var(--bg-panel) 20%, transparent) 50%,
+      color-mix(in srgb, var(--bg-panel) 37%, transparent) 75%,
+      color-mix(in srgb, var(--bg-panel) 57%, transparent)
+    );
+    pointer-events: none;
+    opacity: 0;
+    animation: scroll-end-fade linear both;
+    animation-timeline: scroll(nearest);
+    animation-range: calc(100% - var(--scroll-end-fade-height)) 100%;
+  }
+}
+
+@keyframes scroll-end-fade {
+  from {
+    opacity: 1;
+  }
+}

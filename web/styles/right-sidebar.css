@@ -37,20 +37,28 @@
 }
 
 .inspector-panel {
+  --scroll-end-padding: 10px;
+  --scroll-end-gap: 16px;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 10px;
+  padding: var(--scroll-end-padding);
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: var(--scroll-end-gap);
+}
+
+/* The fade at the foot spans the padding too: a link row's fill reaches
+   into it (inspector-links.css). */
+.inspector-panel::after {
+  margin-inline: calc(-1 * var(--scroll-end-padding));
 }
 
 /* The Tools tab's content sits 8px from the column's edges, in line with the
    assistant's cards and composer below it. This tab only: the others keep the
    panel's 10px. */
 #inspector-tools {
-  padding: 8px;
+  --scroll-end-padding: 8px;
 }
 
 /* The Controls tab gives its whole box to the pane's controls, which scroll

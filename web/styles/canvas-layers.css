@@ -22,10 +22,11 @@
    and the rows' own less 2px, + being 4px wider than an eye, so + sits over
    their eyes. Firefox draws its own bar and keeps the whole padding. */
 .canvas-layers-body {
+  --scroll-end-padding: 10px;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: var(--frost-header-height) 10px 10px;
+  padding: var(--frost-header-height) 10px var(--scroll-end-padding);
 }
 
 @supports selector(::-webkit-scrollbar) {

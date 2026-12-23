@@ -2669,7 +2669,7 @@ export function createCanvasPane(
   // ---- The Controls tab ----
 
   const layersPart = el("div", "canvas-layers");
-  const layersBody = el("div", "canvas-layers-body");
+  const layersBody = el("div", "canvas-layers-body scroll-end-fade");
   layersPart.append(layersBody);
   const head = createFrostHeader(layersBody, "canvas-layers-head");
   const listToggle = sectionToggle("Layers", "list");

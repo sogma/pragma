@@ -1388,6 +1388,22 @@ describe("createTreeView — only the rows near the viewport are drawn", () => {
     view.remove();
   });
 
+  it("steps the cursor clear of the fade at the scroller's foot, but leaves a clicked row where it is", () => {
+    const tree = createTreeView("", { active: activeAt("f7.md") });
+    const view = inScroller(tree, 10 * PITCH);
+    tree.render(files(1000), baseCtx());
+    const scroller = tree.element.parentElement as HTMLElement;
+    scroller.style.scrollPaddingBottom = `${2 * PITCH}px`;
+
+    tree.element.querySelector<HTMLElement>('.node-label[data-path="f9.md"]')?.click();
+    expect(tree.element.querySelector<HTMLElement>(".node-label.cursor")?.dataset.path).toBe("f9.md");
+    expect(scroller.scrollTop).toBe(0);
+    tree.element.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    expect(tree.element.querySelector<HTMLElement>(".node-label.cursor")?.dataset.path).toBe("f10.md");
+    expect(scroller.scrollTop).toBe(3 * PITCH);
+    view.remove();
+  });
+
   it("brings the cursor's row out from under a header lying over the scroller", () => {
     const tree = createTreeView("", { active: activeAt("f100.md") });
     const view = inScroller(tree, 10 * PITCH);

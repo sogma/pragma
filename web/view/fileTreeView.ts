@@ -947,14 +947,19 @@ export function createTreeView(listPath: string | (() => string), options: TreeV
     return header + Math.min(slots[index]?.depth ?? 0, pinLimit(view.bottom - view.top, pitch())) * pitch();
   }
 
-  // Brings the slot at `index` fully into view, scrolling no further than that.
-  function scrollToSlot(index: number): void {
+  // Brings the slot at `index` fully into view, scrolling no further than
+  // that. Only a step of the keys clears the fade at the scroller's foot too
+  // (scroll-end-fade.css): a click on a row under it would otherwise move the
+  // row away from the pointer.
+  function scrollToSlot(index: number, stepping: boolean): void {
     const view = viewport();
     if (!scroller || !view) return;
     const top = index * pitch();
     const clear = view.top + coveredTop(index, view);
+    const fade = stepping ? Number.parseFloat(getComputedStyle(scroller).scrollPaddingBottom) || 0 : 0;
+    const bottom = view.bottom - fade;
     if (top < clear) scroller.scrollTop -= clear - top;
-    else if (top + pitch() > view.bottom) scroller.scrollTop += top + pitch() - view.bottom;
+    else if (top + pitch() > bottom) scroller.scrollTop += top + pitch() - bottom;
   }
 
   // A row reached from elsewhere lands mid-viewport, with its neighbours in
@@ -989,13 +994,13 @@ export function createTreeView(listPath: string | (() => string), options: TreeV
   }
 
   // `selecting` leaves the anchor and the selection to the Shift or Ctrl
-  // that moved the cursor.
-  function placeCursor(index: number, selecting = false): void {
+  // that moved the cursor. `stepping` is a move by the keys.
+  function placeCursor(index: number, { selecting = false, stepping = false } = {}): void {
     const slot = slots[index];
     if (slot?.kind !== "row") return;
     cursor = slot.row.rootedPath;
     if (!selecting) settle(cursor);
-    scrollToSlot(index);
+    scrollToSlot(index, stepping);
     paint();
   }
 
@@ -1112,7 +1117,7 @@ export function createTreeView(listPath: string | (() => string), options: TreeV
       if (at === -1) return;
       if (event.shiftKey) selectTo(at);
       else toggleSelected(hit.row);
-      placeCursor(at, true);
+      placeCursor(at, { selecting: true });
       return;
     }
     // A folder's row stuck over its rows comes out from under the pins, where
@@ -1163,7 +1168,7 @@ export function createTreeView(listPath: string | (() => string), options: TreeV
     // the open file's row if the tree lists one.
     if (at === -1) {
       const active = slots.findIndex((slot) => slot.kind === "row" && options.active?.has(slot.row.rootedPath));
-      placeCursor(active !== -1 ? active : slots.findIndex((slot) => slot.kind === "row"));
+      placeCursor(active !== -1 ? active : slots.findIndex((slot) => slot.kind === "row"), { stepping: true });
       return;
     }
     if (step === 0) {
@@ -1179,7 +1184,7 @@ export function createTreeView(listPath: string | (() => string), options: TreeV
     let next = at + step;
     while (next >= 0 && next < slots.length && slots[next].kind !== "row") next += step;
     if (extending && slots[next]?.kind === "row") selectTo(next);
-    placeCursor(next, extending);
+    placeCursor(next, { selecting: extending, stepping: true });
   });
 
   // Asking for a row's menu is a read too: what a read-only tree's menu
@@ -1190,7 +1195,7 @@ export function createTreeView(listPath: string | (() => string), options: TreeV
     if (!hit || !ctx) return;
     event.preventDefault();
     event.stopPropagation();
-    placeCursor(slotOf(hit.row.rootedPath), true);
+    placeCursor(slotOf(hit.row.rootedPath), { selecting: true });
     const together = selectedWith(hit.row);
     if (together) ctx.onContextMenu(event, handed(hit.row), together.map(handed));
     else ctx.onContextMenu(event, handed(hit.row));

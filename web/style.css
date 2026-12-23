@@ -183,6 +183,7 @@
 @import "./styles/corner-grip.css" layer(primitives);
 @import "./styles/dot-grid.css" layer(primitives);
 @import "./styles/frost-header.css" layer(primitives);
+@import "./styles/scroll-end-fade.css" layer(primitives);
 @import "./styles/disclosure.css" layer(primitives);
 @import "./styles/more-icon.css" layer(primitives);
 @import "./styles/match-mark.css" layer(primitives);
