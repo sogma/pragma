@@ -24,6 +24,7 @@ import {
   isMarkdownFile,
   isTableFile,
   mediaTypeForPath,
+  type TableFile,
   unusedRowId,
 } from "../../protocol/types.ts";
 import { checkFlowInView } from "../checkProposal.ts";
@@ -248,49 +249,69 @@ function allowEdit(access: AgentGrants, paths: readonly string[]) {
   }
 }
 
+// The first line of a Table written otherwise than Pragma writes it.
+function miswritten(text: string, table: TableFile): string | undefined {
+  const lines = text.trim().split("\n");
+  const exact = serializeTableFile(table).trim().split("\n");
+  const at = exact.findIndex((line, index) => line !== lines[index]);
+  if (at === -1 && lines.length === exact.length) return;
+  const quoted = (line: string | undefined) => (line === undefined ? "nothing" : `\`${line.slice(0, 300)}\``);
+  const index = at === -1 ? exact.length : at;
+  return `Line ${index + 1} is ${quoted(lines[index])} where Pragma writes ${quoted(exact[index])}.`;
+}
+
+// What in a Table keeps it from being staged at all, whatever its rows say.
+function unsupportedTable({ version, columns, links }: TableFile): string | undefined {
+  if (version !== emptyTable().version) return `its format version is ${JSON.stringify(version)}`;
+  if (!columns.length) return "it has no columns";
+  if (links?.length) return "it links Flows";
+  for (const { id, type, mediaFolder, unknownType, unknownAttributes } of columns) {
+    if (holdsPath(type) || mediaFolder) return `its column ${JSON.stringify(id)} holds paths`;
+    if (unknownType || unknownAttributes) {
+      return `its column ${JSON.stringify(id)} has a type or an attribute Pragma doesn't know`;
+    }
+  }
+}
+
 // The general reader tolerates markup it cannot preserve. Only accept tables
 // that round-trip, without linked actions, path dependencies or schema edits.
-function tableContent(text: string, before?: string) {
-  const table = parseTableFile(text);
+// A refusal says why, since the model can fix its own text but not the file.
+function tableContent(text: string, before?: string): { text: string } | { problem: string } {
   const prior = before === undefined ? undefined : parseTableFile(before);
-  const invalid = () => new WorkAreaError("invalid", "Unsupported Table change");
-  if (
-    !table?.columns.length ||
-    table.links?.length ||
-    table.version !== emptyTable().version ||
-    serializeTableFile(table).trim() !== text.trim()
-  )
-    throw invalid();
-  if (
-    before !== undefined &&
-    (!prior ||
-      serializeTableFile(prior).trim() !== before.trim() ||
-      serializeTableFile({ ...table, rows: [] }) !== serializeTableFile({ ...prior, rows: [] }))
-  )
-    throw invalid();
-  const fields = new Set<string>();
-  for (const column of table.columns) {
-    if (
-      !column.id.trim() ||
-      fields.has(column.id) ||
-      holdsPath(column.type) ||
-      column.unknownType ||
-      column.unknownAttributes ||
-      column.mediaFolder
-    )
-      throw invalid();
-    fields.add(column.id);
+  if (before !== undefined) {
+    const why = !prior
+      ? "Pragma can't read it"
+      : (unsupportedTable(prior) ?? (miswritten(before, prior) && "it isn't written the way Pragma writes one"));
+    if (why) return { problem: `This Table can't be changed from here: ${why}. Tell the user, who can edit it.` };
   }
-  if (
-    table.metadata?.length ||
-    [...(table.card ?? []), ...(table.smallCard ?? [])].some((tile) => "field" in tile && !fields.has(tile.field))
-  )
-    throw invalid();
+  const table = parseTableFile(text);
+  if (!table) return { problem: "This isn't a Table Pragma can read." };
+  const why = unsupportedTable(table);
+  if (why && !prior) return { problem: `This Table can't be made from here: ${why}.` };
+  if (prior && serializeTableFile({ ...table, rows: [] }) !== serializeTableFile({ ...prior, rows: [] })) {
+    return {
+      problem: "Only a Table's rows can change here. Leave its title, metadata, columns, layout and cards as they are.",
+    };
+  }
+  const line = miswritten(text, table);
+  if (line) return { problem: `The Table isn't in Pragma's exact format. ${line}` };
+  if (!prior && table.metadata?.length) return { problem: "Leave a new Table's metadata block empty." };
+  const fields = new Set(table.columns.map((column) => column.id));
+  if (fields.size < table.columns.length || table.columns.some((column) => !column.id.trim())) {
+    return { problem: "Each column needs a `data-field` of its own." };
+  }
+  if ([...(table.card ?? []), ...(table.smallCard ?? [])].some((tile) => "field" in tile && !fields.has(tile.field))) {
+    return { problem: "The Table's card names a column it doesn't have." };
+  }
   const ids = new Set<string>();
-  for (const row of table.rows) {
-    if (!row.id) continue;
-    if (!row.id.trim() || ids.has(row.id)) throw invalid();
-    ids.add(row.id);
+  for (const { id } of table.rows) {
+    if (!id) continue;
+    if (!id.trim() || ids.has(id)) {
+      return {
+        problem: `A row's \`data-id\` is blank or used twice: ${JSON.stringify(id)}. Omit it on a new row.`,
+      };
+    }
+    ids.add(id);
   }
   for (const row of prior?.rows ?? []) if (row.id) ids.add(row.id);
   for (const row of table.rows) {
@@ -298,7 +319,7 @@ function tableContent(text: string, before?: string) {
     row.id = unusedRowId(ids);
     ids.add(row.id);
   }
-  return serializeTableFile(table);
+  return { text: serializeTableFile(table) };
 }
 
 function checkedText(target: string, content: string, before?: string) {
@@ -310,7 +331,7 @@ function checkedText(target: string, content: string, before?: string) {
   ) {
     throw new WorkAreaError("invalid", "Unsupported document");
   }
-  return isTableFile(target) ? tableContent(content, before) : content;
+  return isTableFile(target) ? tableContent(content, before) : { text: content };
 }
 
 // Validation can yield before the stage or Keep lock is acquired. Pin the
@@ -450,7 +471,9 @@ function editorTools(
       }
       const written = newText(request, file?.content);
       if ("problem" in written) return { kind: "refused", code: "invalid", problems: [written.problem] };
-      const text = checkedText(target, written.text, file?.content);
+      const checked = checkedText(target, written.text, file?.content);
+      if ("problem" in checked) return { kind: "refused", code: "invalid", problems: [checked.problem] };
+      const { text } = checked;
       let flow: Awaited<ReturnType<typeof prepareFlow>> | undefined;
       if (isFlowFile(target)) {
         const { view, kept, access } = current();

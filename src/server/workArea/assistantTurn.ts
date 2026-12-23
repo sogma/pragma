@@ -126,7 +126,7 @@ export function createAssistantTurn(
             canEdit &&
               "You may propose Flow changes. Preserve the Flow's title, version and metadata when editing its graph. The user must review and Keep the changes before running the Flow.",
             canEdit &&
-              `For Tables use the exact format below. Only edit rows, keep existing row IDs and omit IDs on new rows. Do not include Flow links or path or media columns.\n${tableExample}`,
+              `For Tables use the exact format below. In an existing Table change only the rows, keep their IDs and omit IDs on new rows. A new Table takes no metadata, Flow links, or path or media columns.\n${tableExample}`,
           ]
             .filter(Boolean)
             .join("\n");

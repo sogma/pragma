@@ -418,32 +418,100 @@ describe("the built-in assistant on a host-selected sandbox", () => {
       rows: [{ id: "old", values: { task: "first" } }],
     };
     const { run, backend, set } = await fixture({ [name]: serializeTableFile(table) });
-    const invalid = [
-      '<html data-format="table"></html>',
-      serializeTableFile({ ...table, version: "2.0" }),
-      serializeTableFile({ ...table, columns: [...table.columns, ...table.columns] }),
-      serializeTableFile({ ...table, links: ["Run.flow.html"] }),
-      serializeTableFile({ ...table, columns: [{ ...table.columns[0], type: "media" }] }),
-      serializeTableFile({ ...table, rows: [...table.rows, ...table.rows] }),
-      serializeTableFile(table).replace("<body>", "<body><script></script>"),
+    const refused: [content: string, why: string][] = [
+      ['<html data-format="table"></html>', "it has no columns"],
+      [serializeTableFile({ ...table, version: "2.0" }), 'its format version is "2.0"'],
+      [serializeTableFile({ ...table, columns: [...table.columns, ...table.columns] }), "a `data-field` of its own"],
+      [serializeTableFile({ ...table, links: ["Run.flow.html"] }), "it links Flows"],
+      [serializeTableFile({ ...table, columns: [{ ...table.columns[0], type: "media" }] }), '"task" holds paths'],
+      [serializeTableFile({ ...table, card: [{ field: "gone" }] }), "names a column it doesn't have"],
+      [serializeTableFile({ ...table, metadata: [{ key: "description", values: ["x"] }] }), "metadata block empty"],
+      [serializeTableFile({ ...table, rows: [...table.rows, ...table.rows] }), 'blank or used twice: "old"'],
+      [serializeTableFile(table).replace("<body>", "<body><script></script>"), "Line 7 is `<body><script></script>`"],
+      [
+        serializeTableFile(table).replace("first", "salt & rope"),
+        '<td>salt & rope</td></tr>` where Pragma writes `      <tr data-id="old"><td>salt &amp; rope</td></tr>`.',
+      ],
+      [`${serializeTableFile(table)}<!-- more -->`, "is `<!-- more -->` where Pragma writes nothing."],
     ];
     const changed = serializeTableFile({
       ...table,
       rows: [{ id: "old", values: { task: "revised" } }, { values: { task: "new" } }],
     });
     const { answers } = await run([
-      ...invalid.map((content, index) => create(`Notes/Invalid${index}.table.html`, content)),
+      ...refused.map(([content], index) => create(`Notes/Invalid${index}.table.html`, content)),
       read(name),
       edit(name, serializeTableFile({ ...table, name: "schema change" })),
       edit(name, changed),
       create("Notes/New.table.html", serializeTableFile({ ...table, rows: [] })),
     ]);
-    for (const answer of answers.slice(0, invalid.length)) expect(answer).toContain("invalid");
-    expect(answers.at(-3)).toContain("invalid");
+    for (const [index, [, why]] of refused.entries()) expect(answers[index]).toContain(why);
+    expect(answers.at(-3)).toContain("Only a Table's rows can change here.");
     expect(backend.review(set).operations).toHaveLength(2);
     expect(parseTableFile(backend.working().readText(name))?.rows).toEqual([
       { id: "old", values: { task: "revised" } },
       { id: expect.stringMatching(/^r_[0-9a-f]{8}$/), values: { task: "new" } },
     ]);
+  });
+
+  // Pragma writes dates and descriptions into a Table's metadata itself, so
+  // nearly every Table carries some.
+  it("changes the rows of a Table with metadata, never the metadata", async () => {
+    const name = "Notes/Tasks.table.html";
+    const metadata: MetadataEntry[] = [
+      { key: "description", values: ["What's left."] },
+      { key: "created", values: ["2026-08-19"] },
+    ];
+    const table: TableFile = {
+      version: "1.0",
+      name: "Tasks",
+      metadata,
+      columns: [{ id: "task", label: "Task", type: "text" }],
+      rows: [{ id: "old", values: { task: "first" } }],
+    };
+    const { run, backend } = await fixture({ [name]: serializeTableFile(table) });
+    const change = (find: string, replace: string) => ({
+      name: "propose_edits",
+      input: { path: name, changes: [{ find, replace }] },
+    });
+    const { answers } = await run([
+      read(name),
+      change("2026-08-19", "2026-08-20"),
+      change("<td>first</td></tr>\n", "<td>last</td></tr>\n      <tr><td>new</td></tr>\n"),
+    ]);
+    expect(answers[1]).toContain("Only a Table's rows can change here.");
+    expect(answers[2]).toContain("Staged for thread review");
+    expect(parseTableFile(backend.working().readText(name))).toMatchObject({
+      name: "Tasks",
+      metadata,
+      rows: [{ id: "old", values: { task: "last" } }, { values: { task: "new" } }],
+    });
+  });
+
+  it.each([
+    [
+      "links Flows",
+      (text: string) =>
+        text.replace("</body>", '  <ul data-role="links">\n    <li>A.flow.html</li>\n  </ul>\n\n</body>'),
+      "it links Flows",
+    ],
+    [
+      "holds markup of its own",
+      (text: string) => text.replace("<body>", "<body><!-- mine -->"),
+      "written the way Pragma",
+    ],
+  ])("tells the model to hand back an existing Table that %s", async (_, spoil, why) => {
+    const name = "Notes/Tasks.table.html";
+    const text = serializeTableFile({
+      version: "1.0",
+      columns: [{ id: "task", label: "Task", type: "text" }],
+      rows: [{ id: "old", values: { task: "first" } }],
+    });
+    const { run, backend, set } = await fixture({ [name]: spoil(text) });
+    const { answers } = await run([read(name), edit(name, spoil(text).replace("first", "last"))]);
+    expect(answers[1]).toContain("This Table can't be changed from here:");
+    expect(answers[1]).toContain(why);
+    expect(answers[1]).toContain("Tell the user");
+    expect(backend.review(set).operations).toHaveLength(0);
   });
 });
