@@ -402,7 +402,8 @@ export interface SpaceTreeNode {
 // With a thumbnail come what its maker decoded, the file's displayed width
 // and height and a video's duration in seconds, and what the host read of
 // its header, `clip` or `picture`. A clip the browser couldn't decode has
-// them with no thumbnail, its size and length read from the header.
+// them with no thumbnail, its size and length read from the header. A
+// canvas's width and height are its own, given with `canvasPicture`.
 export interface FolderEntry {
   name: string;
   path: string;

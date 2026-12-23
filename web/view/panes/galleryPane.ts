@@ -26,7 +26,7 @@ import {
   parseRootedPath,
   sameRoot,
 } from "../../../src/protocol/rootedPath.ts";
-import { documentTypeFor, hasKnownKind, isCanvasFile } from "../../../src/protocol/types.ts";
+import { documentTypeFor, hasKnownKind } from "../../../src/protocol/types.ts";
 import type { Waveform } from "../../../src/protocol/waveform.ts";
 import {
   type ClipFactsResponse,
@@ -41,6 +41,7 @@ import {
   fetchFileRaw,
   fetchFolder,
   getAudioFormat,
+  getCanvasProblem,
   getFileInfo,
   getPixelFormat,
   getVideoFormat,
@@ -314,6 +315,8 @@ export interface GalleryPaneDeps {
   rawFileUrl(path: string): string;
   /** A canvas's flattened picture at `version`. */
   canvasPictureUrl(path: string, version?: string): string;
+  /** Why the host can't draw a canvas. */
+  canvasProblem(path: string): Promise<string>;
   /** A GET against the raw-file route, for an SVG's own text. */
   fetchFile(path: string): Promise<Response>;
   /** For a clip the browser couldn't decode, its facts from its header, kept
@@ -487,6 +490,7 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
     rawFileUrl: deps.rawFileUrl,
     canvasPictureUrl: (path) =>
       deps.canvasPictureUrl(path, entries.find((entry) => entry.path === path)?.canvasPicture),
+    canvasProblem: deps.canvasProblem,
     fetchFile: deps.fetchFile,
     fileInfo: deps.fileInfo,
     videoFormat: deps.videoFormat,
@@ -728,7 +732,8 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
       tile.classList.add("has-page");
       const shown = entry.notePicture;
       if (picture && shown) {
-        const pictureKind = isCanvasFile(shown.path) ? "canvas" : previewKind(shown.path) === "svg" ? "svg" : "image";
+        const drawn = previewKind(shown.path);
+        const pictureKind = drawn === "canvas" || drawn === "svg" ? drawn : "image";
         // A picture that can't be shown leaves the page its text.
         showThumbnail(
           picture,
@@ -760,7 +765,7 @@ export function createGalleryPane(deps: GalleryPaneDeps): GalleryPane {
     // Last in the square, over the picture and the badge. Its scale is
     // measured as the pointer enters the tile, whose hover shows the bars:
     // the square follows the pane's width.
-    if (kind === "image" || kind === "svg" || kind === "video" || kind === "audio") {
+    if (kind === "image" || kind === "svg" || kind === "canvas" || kind === "video" || kind === "audio") {
       hud = thumbnailHud(frame);
       hud.fill(entry);
       tile.addEventListener("pointerenter", () => hud?.measure());
@@ -1673,6 +1678,7 @@ export function galleryPane(wiring: GalleryWiring): EditorPaneDescriptor {
     thumbnailUrl,
     rawFileUrl,
     canvasPictureUrl,
+    canvasProblem: getCanvasProblem,
     fetchFile: fetchFileRaw,
     clipFacts: postClipFacts,
     videoFormat: getVideoFormat,

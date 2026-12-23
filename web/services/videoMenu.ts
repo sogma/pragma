@@ -14,7 +14,7 @@
 // that context's, and Save frame offers its folder. A player adds `frame`
 // once a frame is on screen, for Save frame to take. An audio tab passes
 // `lanes: true` for its channel checkbox.
-import { vectorImageMediaTypeForPath } from "../../src/protocol/types.ts";
+import { isCanvasFile, vectorImageMediaTypeForPath } from "../../src/protocol/types.ts";
 import type { ContextView, LookChoice } from "../lib/contextView.ts";
 import type { BadgeMenu } from "../lib/mediaHud.ts";
 import {
@@ -254,11 +254,12 @@ function drawsGuides(arg: unknown): boolean {
 }
 
 // Whether a menu's argument comes from a viewer that shows looks, over a
-// file with pixels to grade.
+// file with pixels to grade. A canvas has LUT layers of its own.
 function showsLooks(arg: unknown): boolean {
   if (typeof arg !== "object" || arg === null) return true;
   const { file, looks } = arg as { file?: unknown; looks?: unknown };
-  return looks !== false && (typeof file !== "string" || vectorImageMediaTypeForPath(file) === undefined);
+  if (looks === false) return false;
+  return typeof file !== "string" || (vectorImageMediaTypeForPath(file) === undefined && !isCanvasFile(file));
 }
 
 /** The menu a media file's ⋮ opens, given

@@ -145,6 +145,26 @@ describe("a previewed canvas", () => {
     expect(img.getAttribute("src")).toBe("/canvas-picture?path=art/poster.canvas.html");
     expect(overlay.querySelector(".media-hud-select")).not.toBeNull();
   });
+
+  it("says why in place of a picture the host can't draw, and keeps its ⋮", async () => {
+    const canvasProblem = vi.fn(async () => "It has no layer list.");
+    const sources: typeof testPreviewSources = (held) => ({ ...testPreviewSources(held), canvasProblem });
+    const { preview, overlay } = setup({ files: ["art/poster.canvas.html", "stills/a.png"], sources });
+    preview.show(0);
+    overlay.querySelector(".file-preview-frame img")?.dispatchEvent(new Event("error"));
+    await settle();
+    expect(canvasProblem).toHaveBeenCalledWith("art/poster.canvas.html");
+    expect(overlay.querySelector(".file-preview-problem .inline-error-message")?.textContent).toBe(
+      "It has no layer list.",
+    );
+    expect(overlay.querySelector(".media-hud-more")).not.toBeNull();
+
+    preview.key("ArrowRight");
+    overlay.querySelector(".file-preview-frame img")?.dispatchEvent(new Event("error"));
+    await settle();
+    expect(canvasProblem).toHaveBeenCalledTimes(1);
+    expect(overlay.querySelector(".file-preview-problem")).toBeNull();
+  });
 });
 
 describe("a file preview's fades", () => {

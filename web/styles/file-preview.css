@@ -120,6 +120,25 @@
   cursor: grabbing;
 }
 
+/* Why a canvas has no picture, in the picture's place. Its frame has nothing
+   to hover, so the ⋮ stays up, under the message. */
+.file-preview-problem {
+  width: min(420px, 100cqw);
+  padding: 24px 24px 48px;
+  background: var(--bg-primary);
+  pointer-events: auto;
+}
+
+.file-preview-frame:has(> .file-preview-problem) {
+  & > img {
+    display: none;
+  }
+
+  & > .media-hud {
+    --hud-shown: 1;
+  }
+}
+
 /* A previewed still's or clip's bands lie in its mat (media-bands.css),
    which reaches into each. The media is fitted short of the stage by both
    reaches, so nothing moves as they open; the mat's own width lies on the

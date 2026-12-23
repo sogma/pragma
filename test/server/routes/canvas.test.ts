@@ -7,6 +7,7 @@ import type {
   CanvasImagesResponse,
   CanvasTextOutlinesResponse,
   CanvasTextSetting,
+  FolderEntry,
   FolderListingResponse,
   RootPathsResponse,
   SpaceTreeNode,
@@ -41,11 +42,13 @@ async function put(relative: string, content: string | Buffer): Promise<void> {
 const pictureOf = (canvasPath: string, init?: RequestInit) =>
   app.request(`/api/canvas/picture?path=${encodeURIComponent(canvasPath)}`, init);
 
-async function listedVersion(folder: string, name: string): Promise<string | undefined> {
+async function listed(folder: string, name: string): Promise<FolderEntry | undefined> {
   const response = await app.request(`/api/space/folder?path=${encodeURIComponent(folder)}`);
   const { entries } = (await response.json()) as FolderListingResponse;
-  return entries.find((entry) => entry.name === name)?.canvasPicture;
+  return entries.find((entry) => entry.name === name);
 }
+
+const listedVersion = async (folder: string, name: string) => (await listed(folder, name))?.canvasPicture;
 
 async function topLeft(response: Response): Promise<number[]> {
   const { data } = await sharp(Buffer.from(await response.arrayBuffer()))
@@ -294,6 +297,7 @@ describe("a canvas's flattened picture", () => {
     );
     const version = await listedVersion("projects", "poster.canvas.html");
     expect(version).toMatch(/^[0-9a-f]{32}$/);
+    expect(await listed("projects", "poster.canvas.html")).toMatchObject({ width: 4, height: 4 });
 
     const drawn = await pictureOf("projects/poster.canvas.html");
     expect(drawn.status).toBe(200);

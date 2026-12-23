@@ -12,6 +12,7 @@ export function testPreviewSources(held = memoryViews()): PreviewSources & Selec
   return {
     rawFileUrl: (path) => `/raw?path=${path}`,
     canvasPictureUrl: (path) => `/canvas-picture?path=${path}`,
+    canvasProblem: vi.fn(async () => "The canvas couldn't be drawn."),
     fetchFile: vi.fn(async () => new Response("")),
     videoFormat: vi.fn(async () => ({
       codec: "H.264",

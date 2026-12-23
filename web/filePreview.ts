@@ -25,6 +25,7 @@ import {
   type FolderEntry,
   fetchFileRaw,
   getAudioFormat,
+  getCanvasProblem,
   getFileInfo,
   getPixelFormat,
   getVideoFormat,
@@ -46,6 +47,7 @@ import {
   formatFrameRate,
   must,
 } from "./lib/dom.ts";
+import { createInlineError } from "./lib/inlineError.ts";
 import {
   audioDetailRows,
   audioFormatText,
@@ -88,12 +90,15 @@ import { readableLineLength, type Setting, videoLoop, videoVolume } from "./serv
 import { badgeMenus, MEDIA_MENU, moreOptionsMenu } from "./services/videoMenu.ts";
 import { audioWaveforms } from "./services/waveforms.ts";
 
-export type PreviewKind = "image" | "svg" | "video" | "audio" | PageKind;
+/** `canvas` is a still, the picture the canvas flattens to: apart from
+ * `image`, whose kind also says the file itself holds the pixels. */
+export type PreviewKind = "image" | "svg" | "canvas" | "video" | "audio" | PageKind;
 
 /** How the file at `path` previews, or undefined for a kind that doesn't. */
 export function previewKind(path: string): PreviewKind | undefined {
   const page = pageKind(path);
   if (page) return page;
+  if (isCanvasFile(path)) return "canvas";
   if (vectorImageMediaTypeForPath(path)) return "svg";
   return thumbnailKindForPath(path) ?? (audioMediaTypeForPath(path) ? "audio" : undefined);
 }
@@ -118,6 +123,9 @@ export interface PreviewSources {
   rawFileUrl(path: string): string;
   /** A canvas's flattened picture, which it previews as. */
   canvasPictureUrl(path: string): string;
+  /** Why the host can't draw the canvas at `path`, for one whose picture
+   * didn't load. */
+  canvasProblem(path: string): Promise<string>;
   /** A GET against the raw-file route, for an SVG's own text. */
   fetchFile(path: string): Promise<Response>;
   /** A file's size and date: the size a clip's bar shows, read for one its
@@ -161,6 +169,7 @@ export function servedPreviewSources(): PreviewSources & SelectedReads {
   return {
     rawFileUrl,
     canvasPictureUrl: (path) => canvasPictureUrl(path),
+    canvasProblem: getCanvasProblem,
     fetchFile: fetchFileRaw,
     videoFormat: getVideoFormat,
     audioFormat: getAudioFormat,
@@ -404,11 +413,10 @@ export function createFilePreview(deps: FilePreviewDeps): FilePreview {
     (at) => previewMenuAt?.(at),
   );
 
-  // The file at `index`, when it is one a preview shows: a canvas as its
-  // flattened picture, though a gallery's tile draws it apart from images.
+  // The file at `index`, when it is one a preview shows.
   function previewableAt(index: number): { file: PreviewFile; kind: PreviewKind } | undefined {
     const file = deps.fileAt(index);
-    const kind = file === undefined ? undefined : isCanvasFile(file.path) ? "image" : previewKind(file.path);
+    const kind = file && previewKind(file.path);
     return file && kind ? { file, kind } : undefined;
   }
 
@@ -538,7 +546,7 @@ export function createFilePreview(deps: FilePreviewDeps): FilePreview {
   function mediaPreview(file: PreviewFile, kind: PreviewKind, learn: Learn, regions?: RegionEditing): HTMLElement {
     const isVideo = kind === "video";
     const rasterType = rasterImageMediaTypeForPath(file.path);
-    const canvas = isCanvasFile(file.path);
+    const canvas = kind === "canvas";
     previewRegions =
       !isVideo && (rasterType || canvas) && regions
         ? createRegionLayer(regions, () => deps.host.focus({ preventScroll: true }))
@@ -599,7 +607,10 @@ export function createFilePreview(deps: FilePreviewDeps): FilePreview {
         fitPreview();
       });
       // One that never decodes has no size to fit, and keeps its ⋮.
-      img.addEventListener("error", () => fitHud(hud, 0, 0));
+      img.addEventListener("error", () => {
+        fitHud(hud, 0, 0);
+        if (canvas) void showProblem(frame, file.path);
+      });
       media = img;
     }
     // The overlay follows the media: `:is(img, video):hover + .media-hud`.
@@ -650,6 +661,17 @@ export function createFilePreview(deps: FilePreviewDeps): FilePreview {
     media.addEventListener("pointerenter", () => fitPreview());
     media.src = file.pictureUrl ?? (canvas ? deps.canvasPictureUrl(file.path) : deps.rawFileUrl(file.path));
     return frame;
+  }
+
+  // A canvas is drawn by the host, which can refuse one, as for its size:
+  // its reason stands where the picture would.
+  async function showProblem(frame: HTMLElement, path: string): Promise<void> {
+    const message = await deps.canvasProblem(path).catch(() => "The canvas couldn't be drawn.");
+    if (!frame.isConnected || frame.querySelector(".file-preview-problem")) return;
+    const problem = document.createElement("div");
+    problem.className = "file-preview-problem";
+    problem.append(createInlineError({ message }));
+    frame.append(problem);
   }
 
   // A sound: its waveform in the mat, merged at true level, with the pill

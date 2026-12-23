@@ -158,6 +158,7 @@ function setup(listing: FolderEntry[], overrides: Partial<GalleryPaneDeps> = {})
     thumbnailUrl: (path) => `/thumb?path=${path}`,
     rawFileUrl: (path) => `/raw?path=${path}`,
     canvasPictureUrl: (path, version) => `/picture?path=${path}&v=${version}`,
+    canvasProblem: vi.fn(async () => "The canvas couldn't be drawn."),
     fetchFile: vi.fn(
       async () =>
         new Response('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2412 1137.4"><path d="M0 0h1v1z"/></svg>'),
@@ -1260,6 +1261,30 @@ describe("the gallery pane", () => {
       expect(img.classList.contains("shows-transparency"), name).toBe(checkered);
       pane.dismissTransient?.();
     }
+  });
+
+  it("previews a canvas as its flattened picture, at the size its tile says", async () => {
+    const poster = { canvasPicture: "c0ffee", width: 1080, height: 1350 };
+    const { pane, deps } = setup([file("poster.canvas.html", poster), file("frame.png")]);
+    await open(pane);
+    const tile = tileNamed(pane, "poster");
+    expect(tile.querySelector(".thumbnail-hud-dimensions")?.textContent).toContain("1080 × 1350");
+
+    tile.click();
+    const preview = pane.element.querySelector(".file-preview") as HTMLElement;
+    const img = preview.querySelector("img") as HTMLImageElement;
+    expect(preview.hidden).toBe(false);
+    expect(img.getAttribute("src")).toBe("/picture?path=lib:footage/poster.canvas.html&v=c0ffee");
+    expect(pane.inspector?.textContent).toContain("1080 × 1350");
+    img.dispatchEvent(new Event("load"));
+    await settle();
+    expect(img.classList.contains("shows-transparency")).toBe(true);
+
+    pane.element.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" }));
+    expect(preview.querySelector("img")?.getAttribute("src")).toBe("/raw?path=lib:footage/frame.png");
+    pane.element.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft" }));
+    pane.element.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    expect(deps.openEntry).toHaveBeenCalledWith("lib:footage/poster.canvas.html", expect.anything(), undefined);
   });
 
   it("cancels a thumbnail still being made when its tile goes", async () => {

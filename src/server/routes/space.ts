@@ -597,7 +597,9 @@ export function mountSpaceRoutes(
             ...(description ? { description } : {}),
             ...(excerpt ? { excerpt } : {}),
             ...(picture ? { notePicture: picture } : {}),
-            ...(canvas ? { canvasPicture: canvas.version } : {}),
+            ...(canvas
+              ? { canvasPicture: canvas.version, width: canvas.canvas.width, height: canvas.canvas.height }
+              : {}),
           };
         }),
       );

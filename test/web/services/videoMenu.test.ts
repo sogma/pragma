@@ -111,11 +111,13 @@ describe("moreOptionsMenu", () => {
 });
 
 describe("lutsMenuItem", () => {
-  // A look grades pixels, which a vector image has none of.
-  it("offers Looks for a clip or a raster still, never for a vector image", () => {
+  // A look grades pixels, which a vector image has none of, and a canvas is
+  // graded by its own layers.
+  it("offers Looks for a clip or a raster still, never for a vector image or a canvas", () => {
     const { when } = lutsMenuItem(memoryViews().views);
     const offered = (file: string) => when?.(context, { file, bookmark: file });
-    expect([offered("takes/a.mp4"), offered("stills/a.png"), offered("art/logo.svg")]).toEqual([true, true, false]);
+    const files = ["takes/a.mp4", "stills/a.png", "art/logo.svg", "art/poster.canvas.html"];
+    expect(files.map(offered)).toEqual([true, true, false, false]);
     expect(when?.(context, undefined)).toBe(true);
   });
 

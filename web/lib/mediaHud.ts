@@ -11,7 +11,7 @@
 // field alike, holding what their box's width has room for.
 import type { AudioFormatResponse, VideoFormatResponse } from "../../src/protocol/api.ts";
 import { formatAspectRatio } from "../../src/protocol/aspectRatio.ts";
-import { rasterImageMediaTypeForPath, vectorImageMediaTypeForPath } from "../../src/protocol/types.ts";
+import { isCanvasFile, rasterImageMediaTypeForPath, vectorImageMediaTypeForPath } from "../../src/protocol/types.ts";
 import { formatDimensions, formatDuration, formatFileSize, formatFrameRate } from "./dom.ts";
 import { channelsText } from "./mediaDetails.ts";
 import { shownPercent } from "./pictureZoom.ts";
@@ -229,8 +229,8 @@ export function mediaFrame(media: HTMLElement, hud: HTMLElement, className: stri
   return frame;
 }
 
-/** Puts a vector image or a PNG on the checkerboard
- * (web/styles/media-panes.css), since either may be transparent: its clear
+/** Puts a vector image, a PNG or a canvas on the checkerboard
+ * (web/styles/media-panes.css), since each may be transparent: its clear
  * parts then read as clear, not as the pane's color, which hides white
  * artwork in the light theme.
  *
@@ -238,7 +238,8 @@ export function mediaFrame(media: HTMLElement, hud: HTMLElement, className: stri
  * arrive, so a board drawn sooner flashes there, and an opaque picture
  * shows it until painted over. A picture that never decodes gets none. */
 export function showTransparency(img: HTMLImageElement, path: string): void {
-  if (vectorImageMediaTypeForPath(path) === undefined && rasterImageMediaTypeForPath(path) !== "image/png") return;
+  const raster = rasterImageMediaTypeForPath(path) === "image/png" || isCanvasFile(path);
+  if (vectorImageMediaTypeForPath(path) === undefined && !raster) return;
   img.addEventListener("load", () => {
     img.decode().then(
       () => img.classList.add("shows-transparency"),

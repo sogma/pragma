@@ -1510,6 +1510,14 @@ export function canvasPictureUrl(path: string, version?: string): string {
   return `/api/canvas/picture?path=${encodeURIComponent(path)}${v}`;
 }
 
+// Why the canvas at `path` has no picture, in the host's words.
+export async function getCanvasProblem(path: string): Promise<string> {
+  const response = await fetch(canvasPictureUrl(path));
+  const said = response.ok ? "" : await response.text();
+  if (response.ok) void response.body?.cancel();
+  return said || "The canvas couldn't be drawn.";
+}
+
 // Where each layer path in `srcs` lands, read from the canvas at `path`: an
 // image or a font file.
 export async function fetchCanvasImages(path: string, srcs: readonly string[]): Promise<CanvasImagesResponse> {
