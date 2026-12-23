@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { type PutFileResponse, SaveConflictError } from "../../../web/core/apiClient.ts";
-import { createSaveQueue, describeUnsaved, type SaveSource } from "../../../web/services/saveQueue.ts";
+import {
+  type CanvasFileResponse,
+  type FileResponse,
+  type PutFileResponse,
+  SaveConflictError,
+} from "../../../web/core/apiClient.ts";
+import { createSaveQueue, describeUnsaved, readPastSaves, type SaveSource } from "../../../web/services/saveQueue.ts";
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
@@ -310,6 +315,29 @@ describe("createSaveQueue", () => {
       expect(queue.settledRevision("a.md")).toBeUndefined();
     });
 
+    it("answers the content of a write under way until it lands, or the newer edit queued behind it", async () => {
+      let land: () => void = () => {};
+      const putFile = vi.fn(
+        () =>
+          new Promise<PutFileResponse>((resolve) => {
+            land = () => resolve({ revision: "rev-1" });
+          }),
+      );
+      const queue = createSaveQueue({ putFile, delayMs: 10 });
+      queue.schedule("a.md", "one");
+      await vi.advanceTimersByTimeAsync(10);
+      expect(putFile).toHaveBeenCalledTimes(1);
+      expect(queue.pendingContent("a.md")).toBe("one");
+      queue.schedule("a.md", "two");
+      expect(queue.pendingContent("a.md")).toBe("two");
+      land();
+      await vi.advanceTimersByTimeAsync(10);
+      expect(queue.pendingContent("a.md")).toBe("two");
+      land();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(queue.pendingContent("a.md")).toBeUndefined();
+    });
+
     it("ignores a revision noted while a write is pending — that content predates it", async () => {
       const { queue, putFile } = setup();
       queue.noteRevision("a.md", "rev-0");
@@ -508,6 +536,60 @@ describe("createSaveQueue", () => {
       expect(queue.pendingContent("a.md")).toBe("mine +id");
       expect(queue.state().conflictPaths).toEqual(["a.md"]);
     });
+  });
+});
+
+describe("readPastSaves", () => {
+  const canvas = (revision: string): CanvasFileResponse => ({
+    kind: "canvas",
+    path: "a.canvas.html",
+    revision,
+    content: revision,
+    images: {},
+    fonts: {},
+    luts: {},
+  });
+
+  // A read that answers with the file as it was when asked, 100 ms later.
+  function slowRead(disk: () => string) {
+    return vi.fn((_path: string) => {
+      const file = canvas(disk());
+      return new Promise<FileResponse>((resolve) => setTimeout(() => resolve(file), 100));
+    });
+  }
+
+  it("reads again when a save lands during the read", async () => {
+    const { queue, putFile } = setup(20);
+    queue.noteRevision("a.canvas.html", "rev-0");
+    const read = slowRead(() => (putFile.mock.calls.length === 0 ? "rev-0" : "rev-1"));
+    queue.schedule("a.canvas.html", "one");
+    const file = readPastSaves(queue, read)("a.canvas.html");
+    await vi.advanceTimersByTimeAsync(200);
+    expect((await file).revision).toBe("rev-1");
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it("takes the first answer when no save landed, whatever something else wrote", async () => {
+    const { queue } = setup();
+    queue.noteRevision("a.canvas.html", "rev-0");
+    const read = slowRead(() => "written-outside");
+    const file = readPastSaves(queue, read)("a.canvas.html");
+    await vi.advanceTimersByTimeAsync(100);
+    expect((await file).revision).toBe("written-outside");
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
+  it("takes the first answer while an edit is unsaved, which its opener takes from the queue", async () => {
+    const { queue, putFile } = setup(20);
+    queue.noteRevision("a.canvas.html", "rev-0");
+    putFile.mockRejectedValue(new Error("offline"));
+    queue.schedule("a.canvas.html", "one");
+    const read = slowRead(() => "rev-0");
+    const file = readPastSaves(queue, read)("a.canvas.html");
+    await vi.advanceTimersByTimeAsync(100);
+    expect((await file).revision).toBe("rev-0");
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(queue.pendingContent("a.canvas.html")).toBe("one");
   });
 });
 

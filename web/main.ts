@@ -59,7 +59,7 @@ import { createModelLists } from "./services/modelLists.ts";
 import { followOutsideEdits } from "./services/outsideEdits.ts";
 import { createPublishers } from "./services/publishers.ts";
 import { createSaveConflicts } from "./services/saveConflicts.ts";
-import { createSaveQueue, guardUnload, type SaveQueueState } from "./services/saveQueue.ts";
+import { createSaveQueue, guardUnload, readPastSaves, type SaveQueueState } from "./services/saveQueue.ts";
 import * as settings from "./services/settings.ts";
 import { createSidebarViews } from "./services/sidebarViews.ts";
 import { spaceChanges } from "./services/spaceChanges.ts";
@@ -555,9 +555,8 @@ async function main(): Promise<void> {
   // and the shared document models that schedule saves through it.
   const saveQueue = createSaveQueue({
     putFile: withCanvasRelease(spaceChanges.reviews.follow(putFile), (options) => dialog.confirm(options)),
-    onCancelled: (path) => {
-      void tabs.reloadPath(path).catch(() => window.alert(`Couldn't reload ${path}. Reopen it before editing.`));
-    },
+    onCancelled: (path) =>
+      void tabs.reloadPath(path).catch(() => window.alert(`Couldn't reload ${path}. Reopen it before editing.`)),
     onSaved: (path, content) => {
       console.log(`pragma: saved ${path}`);
       gitStatusStore.noteLocalChange();
@@ -566,7 +565,8 @@ async function main(): Promise<void> {
       inspector.refreshFacts(path);
     },
   });
-  const documents = createDocuments({ queue: saveQueue, fetchFile });
+  const loadFile = readPastSaves(saveQueue, fetchFile);
+  const documents = createDocuments({ queue: saveQueue, fetchFile: loadFile });
   const descriptions = createDescriptions({ documents, fetchDescription: getFileDescription });
   saveQueue.subscribe(indicators.renderSave);
   guardUnload(saveQueue);
@@ -642,7 +642,7 @@ async function main(): Promise<void> {
   // its group's chrome applies it.
   const editorPanes = createEditorPanes();
   const { reviews } = spaceChanges;
-  const paneDeps = { dialog, contextMenu, menus, loadFile: fetchFile, formats, commands, commandContext, reviews };
+  const paneDeps = { dialog, contextMenu, menus, loadFile, formats, commands, commandContext, reviews };
   const documentPaneDeps = {
     ...paneDeps,
     documents,
@@ -695,12 +695,12 @@ async function main(): Promise<void> {
   for (const media of [...mediaPanes(contextMenu), pdfPane(commands, menus)]) editorPanes.register(media);
   editorPanes.register(galleryPane({ ...lazy, commands, menus, contextMenu, treeActions: space.treeActions, formats }));
   editorPanes.register(emptyPane({ menus, commands }));
-  editorPanes.register(appletPane({ loadFile: fetchFile, injectRuntime: injectAppletRuntime, saveQueue }));
+  editorPanes.register(appletPane({ loadFile, injectRuntime: injectAppletRuntime, saveQueue }));
   // The tab session (services/tabs.ts): each group's tabs, focus, opening,
   // persistence and restore. It reaches the groups and tree only through these.
   const tabs = createTabs({
     documents,
-    loadFile: fetchFile,
+    loadFile,
     loadLayout: fetchLayout,
     saveGroups: postSetGroups,
     flush: flushPendingSave,

@@ -2,10 +2,15 @@
 // jsdom because splitting off the properties lifts the leading heading
 // through markdownRender.ts, which builds a DOM node to do it.
 import { ChangeSet, Text } from "@codemirror/state";
-import { describe, expect, it, vi } from "vitest";
-import type { FileResponse, SavedDocumentDates, TextFileResponse } from "../../../web/core/apiClient.ts";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import {
+  type FileResponse,
+  SaveConflictError,
+  type SavedDocumentDates,
+  type TextFileResponse,
+} from "../../../web/core/apiClient.ts";
 import { createDocuments, type DocumentEvent } from "../../../web/services/documents.ts";
-import type { SaveQueue } from "../../../web/services/saveQueue.ts";
+import { createSaveQueue, type SaveQueue } from "../../../web/services/saveQueue.ts";
 
 type Scheduled = { path: string; content: string; onWritten?: (dates: SavedDocumentDates | undefined) => void };
 
@@ -321,6 +326,35 @@ describe("createDocuments", () => {
 
     expect(reopened.body()).toBe("still unwritten\n");
     expect(queue.pendingContent("notes/song.md")).toContain("still unwritten");
+  });
+
+  it("keeps an edit whose retry was still being sent when the note was opened again", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    let disk = noteFile({ content: "old\n", revision: "old" });
+    const putFile = vi.fn(async (_path: string, content: string, base?: string) => {
+      if (putFile.mock.calls.length === 1) throw new Error("offline");
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      if (base !== disk.revision) throw new SaveConflictError("changed", 409);
+      disk = noteFile({ content, revision: content });
+      return { revision: content };
+    });
+    const queue = createSaveQueue({ putFile, delayMs: 10 });
+    const documents = createDocuments({ queue, fetchFile: async () => disk });
+    documents.adopt(disk).setBody("edited\n");
+    const closed = documents.release(disk.path);
+    await vi.advanceTimersByTimeAsync(10);
+    await closed;
+
+    const read = disk;
+    await vi.advanceTimersByTimeAsync(1_000); // the retry goes out
+    expect(putFile).toHaveBeenCalledTimes(2);
+    const model = documents.adopt(read);
+    expect(model.body()).toBe("edited\n");
+    await vi.advanceTimersByTimeAsync(100);
+    model.setBody("edited\nmore\n");
+    await vi.advanceTimersByTimeAsync(200);
+    expect(disk.content).toBe("edited\nmore\n");
   });
 
   it("builds from the fetch when the queue holds nothing for that path", async () => {

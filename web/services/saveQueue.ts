@@ -10,6 +10,7 @@
 // a since-replaced copy is refused and held — never retried or dropped —
 // until the user picks a side.
 import {
+  type FileResponse,
   type PutFileRequestBody,
   type PutFileResponse,
   SaveConflictError,
@@ -105,9 +106,10 @@ export interface SaveQueue {
   // use, so failure goes back to the caller without scheduling a retry.
   writeImport(path: string, content: string, baseRevision: string, token: string): Promise<void>;
   hasPending(path?: string): boolean;
-  // The content queued or held for `path` but not yet on disk, if any. A
-  // reader of the file has to prefer this over what the server returns, or
-  // it will build on a copy this queue is about to overwrite.
+  // The content queued, held or being sent for `path` and not yet known to
+  // be on disk, if any. A reader of the file has to prefer this over what
+  // the server returns, or it will build on a copy this queue is about to
+  // overwrite.
   pendingContent(path: string): string | undefined;
   state(): SaveQueueState;
   subscribe(listener: (state: SaveQueueState) => void): () => void;
@@ -144,6 +146,10 @@ export function createSaveQueue(deps: SaveQueueDeps): SaveQueue {
   // while the first is still out would name the base the first is about to
   // replace, and be refused as a conflict with the user's own save.
   const writing = new Map<string, Promise<void>>();
+  // What each write under way is sending. It has left `pending`, and a file
+  // read meanwhile may predate it: opened on that read, the next edit would
+  // name the revision this write lands at and overwrite it unrefused.
+  const sending = new Map<string, string>();
   // Consecutive failures per path, reset by a write that lands. Kept
   // separate from `pending` so it survives the entry being replaced by a
   // newer edit: a server that is down stays down, and typing at it must not
@@ -174,6 +180,7 @@ export function createSaveQueue(deps: SaveQueueDeps): SaveQueue {
     const job = operation.finally(() => {
       inFlight.delete(job);
       writing.delete(path);
+      sending.delete(path);
     });
     inFlight.add(job);
     writing.set(path, job);
@@ -188,6 +195,7 @@ export function createSaveQueue(deps: SaveQueueDeps): SaveQueue {
     if (!entry) return Promise.resolve();
     pending.delete(path);
     clearTimeout(entry.timer);
+    sending.set(path, entry.content);
     const job = deps
       .putFile(path, entry.content, revisions.get(path), entry.source)
       .then(({ revision, dates }) => {
@@ -361,11 +369,29 @@ export function createSaveQueue(deps: SaveQueueDeps): SaveQueue {
     },
     hasPending: (path) =>
       path === undefined ? pending.size > 0 || conflicts.size > 0 : pending.has(path) || conflicts.has(path),
-    pendingContent: (path) => pending.get(path)?.content ?? conflicts.get(path)?.content,
+    pendingContent: (path) => pending.get(path)?.content ?? conflicts.get(path)?.content ?? sending.get(path),
     state: () => emitter.get(),
     subscribe: (listener) => emitter.subscribe(listener),
   };
   return queue;
+}
+
+/** `read` for whatever opens a file to edit it. A save landing during a read
+ * leaves the answer older than the file, so the file is read again: opened on
+ * the older copy, it would show text without that save's edit, and the next
+ * save would be refused as a conflict with the user's own. */
+export function readPastSaves(
+  queue: Pick<SaveQueue, "settledRevision">,
+  read: (path: string) => Promise<FileResponse>,
+): (path: string) => Promise<FileResponse> {
+  return async (path) => {
+    for (;;) {
+      const before = queue.settledRevision(path);
+      const file = await read(path);
+      const after = queue.settledRevision(path);
+      if (after === undefined || after === before || after === file.revision) return file;
+    }
+  };
 }
 
 // Why a flush left something unwritten, for a caller that refused to go on
