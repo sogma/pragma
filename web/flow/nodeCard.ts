@@ -1624,8 +1624,8 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     };
   }
 
-  // A Load Class's Class, then Sort, Limit, its filter chips, each beside its
-  // pin, and the line saying what the query keeps. The query sits outside
+  // A Load Class's Class, then its filter chips, each beside its pin, Sort,
+  // Limit and the line saying what the query keeps. The query sits outside
   // the Class's picker, so a wired Class hides only the dragged one.
   function createLoadClassContent(
     node: FlowNodeInstance,

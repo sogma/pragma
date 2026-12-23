@@ -3790,9 +3790,9 @@ describe("a Load Class card", () => {
     ]);
     const rows = [...(el.querySelector(".flow-class-query")?.children ?? [])];
     expect(rows.map((row) => row.querySelector(".flow-config-label")?.textContent ?? row.className)).toEqual([
+      "flow-class-filters",
       "Sort",
       "Limit",
-      "flow-class-filters",
       expect.stringContaining("flow-node-detail"),
     ]);
     expect(el.querySelector(".flow-class-filters")?.lastElementChild?.textContent).toBe("+ Add filter");
