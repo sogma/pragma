@@ -26,6 +26,10 @@ import { type ByteSource, byteHash, byteSize, copyBytes, type FileBytes, visitBy
 import { WorkAreaError } from "./spaceFS.ts";
 import { check } from "./spaceSnapshot.ts";
 
+// Long enough for a page or an agent's tool that opened a stored file just
+// before nothing needed it to finish reading.
+const UNUSED_FOR = 60_000;
+
 const DEVICE = /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³]) *(?:\.|$)/i;
 
 export function assertSandboxId(id: string): void {
@@ -43,8 +47,10 @@ export function assertSandboxPath(name: string): void {
   }
 }
 
+const HASH = /^[0-9a-f]{64}$/;
+
 function assertHash(hash: string): void {
-  check(typeof hash === "string" && /^[0-9a-f]{64}$/.test(hash), "invalid", "Invalid sandbox version");
+  check(typeof hash === "string" && HASH.test(hash), "invalid", "Invalid sandbox version");
 }
 
 function storage<T>(run: () => T): T {
@@ -633,6 +639,29 @@ export function createSandboxStore(
     });
   }
 
+  /** Removes the stored files a sandbox no longer needs. Run it only after
+   * `materialize`, which rescues a working copy whose stored file is missing. */
+  function prune(
+    id: string,
+    { held, released }: { held: ReadonlySet<string>; released(hash: string): number | undefined },
+  ): void {
+    lockedRecords();
+    const folder = storage(() => directory(path.join(sandbox(id), "versions")));
+    for (const hash of storage(() => readdirSync(folder))) {
+      if (held.has(hash) || !HASH.test(hash)) continue;
+      const file = path.join(folder, hash);
+      try {
+        // The log doesn't know a file whose own record never landed.
+        const since = released(hash) ?? lstatSync(file).mtimeMs;
+        if (Date.now() - since <= UNUSED_FOR || !regular(file)) continue;
+        unlinkSync(file);
+        verified.delete(file);
+      } catch {
+        // The change that ran this is already made. The next one tries again.
+      }
+    }
+  }
+
   return {
     locked,
     inspectAgentTurn,
@@ -658,6 +687,7 @@ export function createSandboxStore(
     source,
     read,
     materialize,
+    prune,
     versionPath,
   };
 }

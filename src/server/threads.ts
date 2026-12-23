@@ -699,8 +699,8 @@ export async function deleteThread(spaceRoot: string, thread: string, sandboxId?
       const { tree, recovery } = readJournal(spaceId, undefined, [], records);
       if (sandboxId && answering.has(key)) throw new WorkAreaError("busy", "This thread is still answering.");
       if (tree.pending.has(thread)) throw new WorkAreaError("conflict", "Cannot delete a thread with pending work.");
-      if (recovery.some((entry) => entry.threadId === thread)) {
-        throw new WorkAreaError("conflict", "Cannot delete a thread with recovery copies.");
+      if (recovery().some(({ set }) => set.threadId === thread)) {
+        throw new WorkAreaError("conflict", "Delete this thread's recovered edits first.");
       }
       predictions.get(key)?.controller.abort();
       await threadStore().remove(spaceId, thread, { sandboxId });

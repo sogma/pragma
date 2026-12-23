@@ -15,7 +15,7 @@ import { assertSandboxId, assertSandboxPath, createSandboxStore, validateSandbox
 import { type PendingSet, type SpaceEntry, type SpaceFS, WorkAreaError } from "./spaceFS.ts";
 import { address, check } from "./spaceSnapshot.ts";
 import type { Content, Operation, Review, StagingBackend } from "./stagingBackend.ts";
-import { createWorkingTree, emptySet, type TreeState } from "./workingTree.ts";
+import { createWorkingTree, emptySet, heldFiles, type TreeState } from "./workingTree.ts";
 
 interface SandboxOptions {
   spaceId: string;
@@ -91,7 +91,7 @@ function checkPublishing(spaceRoot: string, steps: readonly KeepStep[]) {
 }
 
 function loadVersions(store: Store, journal: Journal) {
-  const { tree, recovery } = journal;
+  const { tree } = journal;
   const loaded = new Set<string>();
   function load(id: string, file: SpaceEntry) {
     const key = `${id}/${file.revision}`;
@@ -102,9 +102,9 @@ function loadVersions(store: Store, journal: Journal) {
     loaded.add(key);
   }
   for (const state of tree.pending.values()) {
-    for (const op of state.operations) eachFile(op, (entry) => load(state.set.sandboxId, entry));
+    for (const entry of heldFiles(state)) load(state.set.sandboxId, entry);
   }
-  for (const { sandboxId, file } of recovery) load(sandboxId, file);
+  for (const { set, file } of journal.recovery()) load(set.sandboxId, file);
 }
 
 export function pendingFiles(tree: TreeState, sandboxId: string) {
@@ -308,7 +308,10 @@ export async function openSandboxBackend(options: SandboxOptions): Promise<Sandb
         (changed && tree.keptVersion === current.journal.tree.keptVersion ? 1 : 0);
     }
     if (rebuild) {
-      for (const id of tree.versions.keys()) store.materialize(id, pendingFiles(tree, id));
+      for (const id of tree.versions.keys()) {
+        store.materialize(id, pendingFiles(tree, id));
+        store.prune(id, journal.versions(id));
+      }
     }
     return { journal, kept, initial, backend };
   }
@@ -420,7 +423,7 @@ export async function openSandboxBackend(options: SandboxOptions): Promise<Sandb
   await refresh();
   return {
     refresh,
-    recoveries: () => structuredClone(current.journal.recovery.map(({ file }) => file)),
+    recoveries: () => structuredClone(current.journal.recovery().map(({ file }) => file)),
     pendingReview(threadId) {
       const state = current.journal.tree.pending.get(threadId);
       return state?.version ? current.backend.review(state.set) : undefined;

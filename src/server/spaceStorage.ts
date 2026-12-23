@@ -19,7 +19,9 @@ export async function forgetSpaceStorage(spaceId: string, unregister?: () => voi
     async (records) => {
       const { tree, recovery } = readJournal(spaceId, undefined, [], records);
       if (tree.pending.size) throw new WorkAreaError("conflict", "Cannot forget a space with pending work.");
-      if (recovery.length) throw new WorkAreaError("conflict", "Cannot forget a space with recovery copies.");
+      if (recovery().length) {
+        throw new WorkAreaError("conflict", "Delete the recovered edits in this space's threads first.");
+      }
 
       unregister?.();
       await Promise.all([

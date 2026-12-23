@@ -2271,6 +2271,13 @@ export interface ThreadReviewResponse extends ThreadReviewSummary {
   recovered: { path: string; revision: string; text?: string }[];
 }
 
+/** /api/threads/recovery/delete: the recovered edits to remove for good, by
+ * the revisions a review listed. */
+export interface ThreadRecoveryDeleteRequestBody {
+  id: string;
+  revisions: string[];
+}
+
 /** /api/threads/review/original?id=&path=: the space's copy of one document a
  * thread's pending set changes, taken as the set first changed it. */
 export interface ThreadReviewOriginalResponse {

@@ -452,6 +452,53 @@ describe("the built-in thread sandbox", () => {
     expect((await post(reopened, "threads/delete", { id: A })).status).toBe(409);
   });
 
+  it("deletes the recovered edits a review named, then lets the thread go", async () => {
+    const { app, mount, start } = fixture();
+    await start(B);
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
+    onTestFinished(() => void vi.useRealTimers());
+    const save = async (content: string) => {
+      const { revision } = await read(app);
+      const response = await post(app, `file?path=${note}`, { content, baseRevision: revision }, "PUT");
+      expect(response.status).toBe(200);
+    };
+    // The second review ends on the text the first one's recovered edit holds.
+    for (const saves of [
+      ["First", "My Mira"],
+      ["My Mira", "Last"],
+    ]) {
+      model(async (tools) => edit(tools));
+      expect((await ask(app)).status).toBe(200);
+      for (const text of saves) await save(text);
+      if (saves[1] === "My Mira") expect((await decide(app, await details(app), "discard")).status).toBe(204);
+    }
+    const { recovered, setId } = await details(app);
+    expect(recovered).toMatchObject([{ text: "My Mira" }]);
+    expect(setId).toBeDefined();
+    const [{ revision }] = recovered;
+    const remove = (revisions: unknown, id: unknown = A) => post(app, "threads/recovery/delete", { id, revisions });
+    for (const body of [[], [""], "all"]) expect((await remove(body)).status).toBe(400);
+    expect((await remove([revision], "guess")).status).toBe(400);
+    expect((await remove([revision], "c".repeat(32))).status).toBe(404);
+    expect((await remove([revision], B)).status).toBe(409);
+    expect((await remove([revision, "another"])).status).toBe(409);
+    expect((await details(app)).recovered).toHaveLength(1);
+    expect((await remove([revision])).status).toBe(204);
+    expect((await remove([revision])).status).toBe(409);
+
+    // The open review is untouched, down to the version a decision names.
+    vi.advanceTimersByTime(61_000);
+    const reopened = mount();
+    const review = await details(reopened);
+    expect(review).toMatchObject({ setId, recovered: [], recoveries: 0, changes: [{ after: "Last" }] });
+    expect((await decide(reopened, review, "discard")).status).toBe(204);
+    const [last] = (await details(reopened)).recovered;
+    expect(last.text).toBe("Last");
+    expect((await remove([last.revision])).status).toBe(204);
+    expect((await get<SpaceChangesResponse>(reopened, "space/changes")).reviews).toEqual([]);
+    expect((await post(reopened, "threads/delete", { id: A })).status).toBe(204);
+  });
+
   it("takes scope and grants from the bound thread and checks withdrawal again at Keep", async () => {
     const { app, start } = fixture();
     await start();

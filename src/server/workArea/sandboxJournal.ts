@@ -7,7 +7,7 @@ import { assertSandboxId } from "./sandboxStore.ts";
 import type { PendingSet, SpaceEntry } from "./spaceFS.ts";
 import { address, check } from "./spaceSnapshot.ts";
 import type { EntryChange, JobReservation, Operation } from "./stagingBackend.ts";
-import { emptySet, emptyTree, type Pending } from "./workingTree.ts";
+import { emptySet, emptyTree, heldFiles, type Pending } from "./workingTree.ts";
 
 const id = z.string().min(1);
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
@@ -55,6 +55,7 @@ const body = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("undone"), decisionId: id }),
   z.strictObject({ kind: z.literal("kept"), decisionId: id }),
   z.strictObject({ kind: z.literal("discarded"), decisionId: id, recovery: z.array(entry) }),
+  z.strictObject({ kind: z.literal("deleted"), revisions: z.array(id).min(1) }),
 ]);
 const schema = z.strictObject({
   format: z.literal(1),
@@ -76,7 +77,14 @@ export type JournalEvent =
   | { kind: "progress"; decisionId: string; index: number }
   | { kind: "undone"; decisionId: string }
   | { kind: "kept"; decisionId: string }
-  | { kind: "discarded"; decisionId: string; recovery: readonly SpaceEntry[] };
+  | { kind: "discarded"; decisionId: string; recovery: readonly SpaceEntry[] }
+  | { kind: "deleted"; revisions: readonly string[] };
+
+/** A manual edit that outlived the Discard of its set. */
+interface RecoveredEdit {
+  set: PendingSet;
+  file: SpaceEntry;
+}
 
 export interface Intent {
   set: PendingSet;
@@ -151,6 +159,17 @@ function addOperation(state: Pending, op: Operation, version: number, fingerprin
   state.operations.push(op);
 }
 
+// The record says which manual edits it retained. Each must be one the user
+// saved in this set, in the order they were made.
+function verifyRecovery(state: Pending, recovery: readonly SpaceEntry[]) {
+  const saved = state.operations.filter((op) => op.actor === "user").flatMap((op) => op.changes);
+  let next = 0;
+  for (const file of recovery) {
+    while (next < saved.length && saved[next].after?.revision !== file.revision) next++;
+    valid(saved[next++]?.path === file.path);
+  }
+}
+
 function targetOf(entry: SpaceEntry | undefined) {
   if (!entry) return null;
   return entry.kind === "directory" ? "directory" : fileHash(entry);
@@ -181,11 +200,35 @@ export function readJournal(
   records: unknown[],
 ) {
   const tree = emptyTree(spaceId, sandboxIds);
-  const closed = new Set<string>();
-  const recovery: { sandboxId: string; threadId: string; file: SpaceEntry }[] = [];
+  // Each decided set, with the last record that names it.
+  const closed = new Map<string, number>();
+  let recovery: RecoveredEdit[] = [];
+  // When each stored file was last let go. A reader can still be using one,
+  // so it isn't removed the moment nothing in the log needs it.
+  const released = new Map<string, number>();
   let intent: Intent | undefined;
   let chain = "";
   let position = 0;
+
+  function release(sandboxId: string, files: readonly (SpaceEntry | undefined)[], time: string) {
+    for (const file of files) {
+      if (file?.kind === "file") released.set(`${sandboxId}/${fileHash(file)}`, Date.parse(time));
+    }
+  }
+
+  // Deleting takes no part in a view or a review, so it moves no version.
+  function forget(set: PendingSet, revisions: readonly string[], time: string) {
+    const gone = recovery.filter((item) => item.set.setId === set.setId && revisions.includes(item.file.revision));
+    valid(gone.length === revisions.length);
+    recovery = recovery.filter((item) => !gone.includes(item));
+    const files = gone.map(({ file }) => file);
+    release(set.sandboxId, files, time);
+  }
+
+  function replaced({ changes }: Operation) {
+    return changes.map(({ before }) => before);
+  }
+
   for (const raw of records) {
     const parsed = schema.safeParse(raw);
     valid(parsed.success);
@@ -193,10 +236,17 @@ export function readJournal(
     const { checksum: stored, ...data } = raw as z.infer<typeof schema>;
     valid(stored === checksum(chain, data));
     chain = stored;
-    const { set, previous, sequence, event } = data;
-    valid(sequence === ++position && set.spaceId === spaceId && !closed.has(set.setId));
+    const { set, previous, sequence, event, time } = data;
+    valid(sequence === ++position && set.spaceId === spaceId);
     const { threadId, sandboxId, setId } = set;
     assertSandboxId(sandboxId);
+    if (event.kind === "deleted") {
+      valid(!intent && closed.get(setId) === previous);
+      forget(set, event.revisions, time);
+      closed.set(setId, sequence);
+      continue;
+    }
+    valid(!closed.has(setId));
     const thread = tree.threads.get(threadId);
     valid(!thread || thread.sandboxId === sandboxId);
     tree.threads.set(threadId, Object.freeze({ spaceId, sandboxId, threadId }));
@@ -207,6 +257,7 @@ export function readJournal(
     switch (event.kind) {
       case "change":
         addOperation(state, event.operation as Operation, sequence, event.fingerprint);
+        release(sandboxId, replaced(event.operation as Operation), time);
         break;
       case "reserved":
         valid(
@@ -249,16 +300,11 @@ export function readJournal(
           intent = undefined;
           tree.keptVersion = sequence;
         } else {
-          const expected = state.operations
-            .filter((op) => op.actor === "user")
-            .flatMap((op) => op.changes.flatMap((c) => (c.after ? [c.after] : [])));
-          valid(expected.length === event.recovery.length);
-          for (const [i, file] of event.recovery.entries()) {
-            valid(file.path === expected[i].path && file.revision === expected[i].revision);
-            recovery.push({ sandboxId, threadId, file });
-          }
+          verifyRecovery(state, event.recovery);
+          for (const file of event.recovery) recovery.push({ set, file });
         }
-        closed.add(setId);
+        release(sandboxId, heldFiles(state), time);
+        closed.set(setId, sequence);
         tree.pending.delete(threadId);
         break;
     }
@@ -269,8 +315,19 @@ export function readJournal(
   return {
     tree,
     closed,
-    recovery,
     intent,
+    recovery: () => recovery,
+    /** The stored files a sandbox still needs, and when it let another go. */
+    versions(sandboxId: string) {
+      const files = recovery.filter(({ set }) => set.sandboxId === sandboxId).map(({ file }) => file);
+      for (const state of tree.pending.values()) {
+        if (state.set.sandboxId === sandboxId) files.push(...heldFiles(state));
+      }
+      return {
+        held: new Set(files.map(fileHash)),
+        released: (hash: string) => released.get(`${sandboxId}/${hash}`),
+      };
+    },
     record(set: PendingSet, previous: number, event: JournalEvent) {
       const data = {
         format: 1,
@@ -285,6 +342,11 @@ export function readJournal(
       chain = checksum(chain, data);
       const record = { ...data, checksum: chain };
       valid(schema.safeParse(record).success);
+      if (event.kind === "change") release(set.sandboxId, replaced(event.operation), data.time);
+      if (event.kind === "deleted") {
+        forget(set, event.revisions, data.time);
+        closed.set(set.setId, position);
+      }
       return record;
     },
   };

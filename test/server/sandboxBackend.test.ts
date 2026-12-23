@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { assert, describe, expect, it, onTestFinished } from "vitest";
+import { assert, describe, expect, it, onTestFinished, vi } from "vitest";
 import { withHostStateLock } from "../../src/config/hostStateFile.ts";
 import {
   findSpaceId,
@@ -17,6 +17,7 @@ import { historyVersion, historyVersions, noteKnown, noticeRevision } from "../.
 import { revisionOf } from "../../src/server/spaceFiles.ts";
 import { createContentView, withContentView } from "../../src/server/workArea/contentView.ts";
 import { openSandboxBackend } from "../../src/server/workArea/sandboxBackend.ts";
+import { readJournal } from "../../src/server/workArea/sandboxJournal.ts";
 import { type PendingSet, type SpaceFS, WorkAreaError } from "../../src/server/workArea/spaceFS.ts";
 import { isolateConfig, tempDir, tempSpace } from "../support/isolation.ts";
 import { canLockFolders } from "../support/lockedFolder.ts";
@@ -295,6 +296,84 @@ describe("the shared sandbox log", () => {
     ]);
     expect(finished.working().readText("A.md")).toBe("external");
     expect(finished.begin(finished.thread("A")).setId).not.toBe(set.setId);
+  });
+
+  // One review with two runs of the user's saves around an agent's edit.
+  async function twoRuns() {
+    const options = fixture();
+    const area = await openSandboxBackend(options);
+    const set = area.begin(area.thread("A"));
+    const stage = (callId: string, text: string) =>
+      area.stage(call(set, callId), [replace(area.working(), "A.md", text)], allow);
+    const save = (text: string) => area.save("default", "A.md", revision(area.working(), "A.md"), text);
+    await stage("one", "draft");
+    for (const text of ["first", "first run"]) await save(text);
+    await stage("two", "revised");
+    for (const text of ["second", "second run"]) await save(text);
+    const texts = (from = area) => from.recoveries().map((entry) => Buffer.from(from.readVersion(entry)).toString());
+    return { options, area, set, texts };
+  }
+
+  it("recovers the last text of each run of saves, and stores only what is still needed a minute on", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
+    onTestFinished(() => void vi.useRealTimers());
+    const { options, area, set, texts } = await twoRuns();
+    const base = path.join(options.hostDir, "sandboxes", "default");
+    const stored = () =>
+      readdirSync(path.join(base, "versions"))
+        .map((name) => readFileSync(path.join(base, "versions", name), "utf8"))
+        .sort();
+    const all = ["draft", "first", "first run", "original", "revised", "second", "second run"];
+    expect(stored()).toEqual(all);
+    vi.advanceTimersByTime(59_000);
+    await area.refresh();
+    expect(stored()).toEqual(all);
+    vi.advanceTimersByTime(2_000);
+    await area.refresh();
+    expect(stored()).toEqual(["first run", "original", "second run"]);
+    await area.decide(area.review(set), "discard", allow);
+    expect(texts()).toEqual(["first run", "second run"]);
+    vi.advanceTimersByTime(61_000);
+    const reopened = await openSandboxBackend(options);
+    expect(texts(reopened)).toEqual(["first run", "second run"]);
+    expect(stored()).toEqual(["first run", "second run"]);
+    expect(existsSync(path.join(base, "recovery"))).toBe(false);
+  });
+
+  it("keeps or undoes a Keep that was interrupted long before its files were needed again", async () => {
+    const { options, area, set } = await twoRuns();
+    const review = area.review(set);
+    expect(await worker(options, { action: "keep", boundary: "applied", review, step: 1 }).exited).toBe(0);
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 86_400_000 });
+    onTestFinished(() => void vi.useRealTimers());
+    const reopened = await openSandboxBackend(options);
+    expect(reopened.kept().readText("A.md")).toBe("second run");
+    expect(reopened.recoveries()).toEqual([]);
+  });
+
+  it("reads a Discard that listed every save, and refuses one that lists an edit nobody saved", async () => {
+    const { options, area, set, texts } = await twoRuns();
+    const { operations, version } = area.review(set);
+    const saves = operations.filter((op) => op.actor === "user").flatMap((op) => op.changes[0].after ?? []);
+    expect(saves).toHaveLength(4);
+    const log = path.join(options.hostDir, "sandboxes", "changes.jsonl");
+    const before = readFileSync(log, "utf8");
+    const records = before.trimEnd().split("\n");
+    const discard = (recovery: typeof saves) => {
+      const journal = readJournal(
+        options.spaceId,
+        "1:1",
+        [],
+        records.map((line) => JSON.parse(line)),
+      );
+      const record = journal.record(set, version, { kind: "discarded", decisionId: "old", recovery });
+      writeFileSync(log, `${before}${JSON.stringify(record)}\n`);
+      return openSandboxBackend(options);
+    };
+    expect(texts(await discard(saves))).toEqual(["first", "first run", "second", "second run"]);
+    for (const wrong of [saves.toReversed(), [...saves, saves[3]], [{ ...saves[0], path: "B.md" }]]) {
+      await expect(discard(wrong)).rejects.toMatchObject({ code: "storage" });
+    }
   });
 
   it("invalidates pending views on a kept edit and again on the next staged edit", async () => {

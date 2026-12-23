@@ -78,6 +78,30 @@ export function emptyTree(spaceId: string, sandboxIds: readonly string[] = []) {
 
 export type TreeState = ReturnType<typeof emptyTree>;
 
+// The user's saves to a file in a row count as one edit, ended by an agent or
+// a job changing that file. Only the last text of each run outlives a Discard.
+function manualEdits(operations: readonly Operation[]): SpaceEntry[] {
+  const next = new Map<string, Operation["actor"]>();
+  const edits: SpaceEntry[] = [];
+  for (const { actor, changes } of operations.toReversed()) {
+    for (const { path, after } of changes) {
+      if (actor === "user" && after && next.get(path) !== "user") edits.push(after);
+      next.set(path, actor);
+    }
+  }
+  return edits.reverse();
+}
+
+/** Every stored file a pending set still needs: to review it, to keep it or
+ * undo that Keep, and to recover the user's edits after a Discard. */
+export function heldFiles({ changes, operations }: Pending): SpaceEntry[] {
+  const held = manualEdits(operations);
+  for (const { base, after } of changes.values()) {
+    for (const entry of [base, after]) if (entry?.kind === "file") held.push(entry);
+  }
+  return held;
+}
+
 // A manual edit can replace only an existing pending file. Its base and
 // dependencies belong to the original operation even after several saves.
 export function savePending(tree: TreeState, state: Pending, path: string, expected: string, content: Content) {
@@ -380,10 +404,7 @@ export function createWorkingTree(initial: ReadonlyMap<string, Content | null>, 
         }
         tree.keptVersion = tree.sequence + 1;
       } else {
-        for (const op of state.operations)
-          if (op.actor === "user") {
-            for (const change of op.changes) if (change.after) recovery.push(change.after);
-          }
+        recovery.push(...manualEdits(state.operations));
       }
       bump(state);
       pending.delete(set.threadId);

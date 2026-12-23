@@ -11,6 +11,7 @@ import {
 import { createSpaceApiRoutes } from "../../src/server/routes.ts";
 import { threadStore } from "../../src/server/threadStore.ts";
 import { deleteThread } from "../../src/server/threads.ts";
+import { createEditorSandbox } from "../../src/server/workArea/editorSandbox.ts";
 import { openSandboxBackend } from "../../src/server/workArea/sandboxBackend.ts";
 import { isolateConfig, tempSpace } from "../support/isolation.ts";
 
@@ -102,8 +103,8 @@ describe("removing registered work", () => {
     expect(reopened.kept().readText(name)).toBe("pending");
   });
 
-  it("preserves a manual version after Discard while another thread can still be deleted", async () => {
-    const { spaceRoot, spaceId, backend, options, set, stage, protectedWork } = await fixture();
+  it("preserves a manual version after Discard until it is deleted, while another thread can go", async () => {
+    const { spaceRoot, spaceId, backend, options, set, stage, protectedWork, forget } = await fixture();
     await stage();
     const file = backend.working().stat(name);
     assert(file);
@@ -115,6 +116,9 @@ describe("removing registered work", () => {
     const reopened = await openSandboxBackend(options);
     const [recovery] = reopened.recoveries();
     expect(Buffer.from(reopened.readVersion(recovery)).toString()).toBe("manual");
+    await createEditorSandbox(spaceRoot)?.forget(thread, [recovery.revision]);
+    await deleteThread(spaceRoot, thread);
+    expect((await forget()).status).toBe(204);
   });
 
   it("keeps a recovered outside edit after the thread has no remaining changes", async () => {

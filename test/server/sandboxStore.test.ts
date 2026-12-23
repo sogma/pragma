@@ -10,6 +10,7 @@ import {
   renameSync,
   symlinkSync,
   unlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
@@ -228,6 +229,32 @@ describe("sandbox storage", () => {
       store.materialize("default", new Map());
       expect(readdirSync(copies)).toEqual([]);
       expect(store.read("default", hash)).toEqual(bytes);
+    });
+  });
+});
+
+describe("unused versions", () => {
+  it("removes what nothing holds after a minute, and leaves the rest and what it doesn't know alone", async () => {
+    const { base, store } = fixture();
+    const folder = path.join(base, "versions");
+    await store.locked(async () => {
+      const [held, old, recent, unlisted, fresh] = ["held", "old", "recent", "unlisted", "fresh"].map((text) =>
+        store.install("default", Buffer.from(text)),
+      );
+      const past = Date.now() - 61_000;
+      for (const hash of [held, unlisted]) utimesSync(path.join(folder, hash), past / 1000, past / 1000);
+      writeFileSync(path.join(folder, "note.txt"), "mine");
+      mkdirSync(path.join(folder, "a".repeat(64)));
+      const times = new Map([
+        [held, past],
+        [old, past],
+        [recent, Date.now() - 1_000],
+        ["a".repeat(64), past],
+      ]);
+      store.prune("default", { held: new Set([held]), released: (hash) => times.get(hash) });
+      const names = [held, recent, fresh, "note.txt", "a".repeat(64)];
+      expect(readdirSync(folder).sort()).toEqual(names.sort());
+      expect(() => store.read("default", old)).toThrow();
     });
   });
 });

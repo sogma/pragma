@@ -223,6 +223,7 @@ export function createEditorSandbox(spaceRoot: string) {
       check(hash === fileHash(after), "storage", "The saved version changed");
       store.append(log.record(state.set, prior, { kind: "change", operation }));
       store.materialize(selected, pendingFiles(tree, selected));
+      store.prune(selected, log.versions(selected));
       return { revision: token(state, path) };
     });
   }
@@ -265,9 +266,26 @@ export function createEditorSandbox(spaceRoot: string) {
     },
     recovery(id: string, revision: string) {
       return store.locked(async () => {
-        const entry = retained(journal(), id).find((file) => file.revision === revision);
+        const entry = retained(journal(), id).find(({ file }) => file.revision === revision);
         check(entry, "unavailable", "No such recovery");
-        return contentFiles.stream(store.versionPath(selected, fileHash(entry)));
+        return contentFiles.stream(store.versionPath(selected, fileHash(entry.file)));
+      });
+    },
+    /** Deletes the recovered edits a thread's review named. One the thread no
+     * longer has refuses them all. */
+    forget(id: string, revisions: readonly string[]) {
+      return store.locked(async () => {
+        const log = journal();
+        check(!log.intent, "busy", "A Keep was interrupted. Keep or discard its review before deleting these edits");
+        const edits = retained(log, id).filter(({ file }) => revisions.includes(file.revision));
+        check(edits.length === new Set(revisions).size, "conflict", "These edits changed. Review them again.");
+        const sets = new Map(edits.map(({ set }) => [set.setId, set]));
+        for (const [setId, set] of sets) {
+          const gone = edits.filter((edit) => edit.set.setId === setId).map(({ file }) => file.revision);
+          store.append(log.record(set, log.closed.get(setId) ?? 0, { kind: "deleted", revisions: gone }));
+        }
+        store.materialize(selected, pendingFiles(log.tree, selected));
+        store.prune(selected, log.versions(selected));
       });
     },
   };

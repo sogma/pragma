@@ -40,8 +40,9 @@ export function threadReviews({ tree, recovery }: Journal): ThreadReviewSummary[
   for (const [id, state] of tree.pending) {
     if (isThreadId(id) && state.set.sandboxId === DEFAULT_SANDBOX) reviews.set(id, summary(id, state));
   }
-  for (const { threadId: id, sandboxId } of recovery) {
-    if (!isThreadId(id) || sandboxId !== DEFAULT_SANDBOX) continue;
+  for (const { set } of recovery()) {
+    const id = set.threadId;
+    if (!isThreadId(id) || set.sandboxId !== DEFAULT_SANDBOX) continue;
     const item = reviews.get(id) ?? summary(id);
     item.recoveries++;
     reviews.set(id, item);
@@ -50,9 +51,7 @@ export function threadReviews({ tree, recovery }: Journal): ThreadReviewSummary[
 }
 
 export function retained(log: Journal, id: string) {
-  return log.recovery
-    .filter((entry) => entry.sandboxId === DEFAULT_SANDBOX && entry.threadId === id)
-    .map((entry) => entry.file);
+  return log.recovery().filter(({ set }) => set.sandboxId === DEFAULT_SANDBOX && set.threadId === id);
 }
 
 /** The space's copy of a pending document as its set first changed it, with
@@ -101,7 +100,7 @@ export function threadReview(log: Journal, id: string, read: (file: SpaceEntry) 
   }));
   const recovered = retained(log, id)
     .reverse()
-    .map((file) => ({ path: file.path, revision: file.revision, text: text(file) }));
+    .map(({ file }) => ({ path: file.path, revision: file.revision, text: text(file) }));
   return {
     ...item,
     changes,
