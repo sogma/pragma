@@ -1000,6 +1000,7 @@ interface Row {
   group?: string;
   run(): void;
   disabled?(): boolean;
+  submenu?: Row[];
   preview?: { show(): void; end(): void };
 }
 const picker = (pane: { controls?: HTMLElement }, role: string) => {
@@ -6065,7 +6066,14 @@ describe("a shape layer's settings", () => {
 
   it("shows its box, rotation and what its own shape sets, at their defaults when unwritten", async () => {
     const { pane, info } = await opened([STAR, CARD]);
-    const shared = { X: "10", Y: "20", "Layer width": "100 px", "Layer height": "50 px", Rotation: "0" };
+    const shared = {
+      "Stroke width": "3 px",
+      X: "10",
+      Y: "20",
+      "Layer width": "100 px",
+      "Layer height": "50 px",
+      Rotation: "0",
+    };
     expect(boxes(pane)).toEqual({ ...shared, Points: "5", "Inner radius": "38%", "Corner radius": "0 px" });
     pressRow(pane, 1);
     expect(boxes(pane)).toEqual({ ...shared, ...corners(8, 8, 8, 8) });
@@ -6192,7 +6200,7 @@ describe("a shape layer's settings", () => {
     const { pane, deps, saved, stage } = await opened([STAR]);
     const editor = () => pane.controls?.querySelector(".canvas-gradient");
     const rows = () => menu(deps, picker(pane, "Fill"));
-    expect(picker(pane, "Fill").getAttribute("aria-label")).toBe("Fill: Color");
+    expect(picker(pane, "Fill").getAttribute("aria-label")).toBe("Fill: Solid");
     expect([swatch(pane)?.hidden, editor()]).toEqual([false, null]);
 
     // Looked at, it draws and saves nothing.
@@ -6217,9 +6225,81 @@ describe("a shape layer's settings", () => {
       "Radial gradient tool",
     );
 
-    row(rows(), "Color").run();
+    row(rows(), "Solid").run();
     expect(saved()).not.toContain("data-gradient");
     expect([swatch(pane)?.hidden, editor()]).toEqual([false, null]);
+  });
+
+  const strokeRow = (pane: CanvasPane) => {
+    const row = pane.controls?.querySelector<HTMLElement>(".canvas-layer-settings-body .canvas-effect-stroke");
+    if (!row) throw new Error("no stroke row");
+    const [color, ...rest] = [...row.querySelectorAll<HTMLButtonElement | HTMLInputElement>("button, input")];
+    return { color, rest };
+  };
+  const NO_COLOR = '.color-picker-swatch[aria-label="No color"]';
+
+  it("strokes from its own settings: a color starts one, no color takes it away", async () => {
+    const { pane, deps, saved, stage } = await opened([STAR]);
+    const paths = () => [...stage()[0].querySelectorAll("path")].map((path) => path.getAttribute("stroke"));
+    expect(strokeRow(pane).color.getAttribute("aria-label")).toBe("Stroke color: none");
+    expect(strokeRow(pane).color.disabled).toBe(false);
+    expect(strokeRow(pane).rest.map((each) => each.disabled)).toEqual([true, true, true, true]);
+
+    // Looked at, it draws and saves nothing.
+    strokeRow(pane).color.click();
+    typeHex("#112233");
+    expect(paths()).toContain("#112233");
+    expect(deps.scheduleSave).not.toHaveBeenCalled();
+    typeHex("#112233", true);
+    expect(saved()).toContain('data-stroke="3 #112233 outside"');
+    expect(strokeRow(pane).rest.some((each) => each.disabled)).toBe(false);
+
+    enterNumber(pane, "Stroke width", "8");
+    pane.controls?.querySelector<HTMLButtonElement>('[aria-label="Inside"]')?.click();
+    expect(saved()).toContain('data-stroke="8 #112233 inside"');
+    expect(saved()).toContain('data-color="#c0392b"');
+
+    strokeRow(pane).color.click();
+    document.querySelector<HTMLButtonElement>(NO_COLOR)?.click();
+    expect(saved()).not.toContain("data-stroke");
+    expect(paths()).toEqual([null]);
+    expect(strokeRow(pane).color.querySelector(".is-empty")).not.toBeNull();
+    pane.keyEdit("undo");
+    expect(strokeRow(pane).color.getAttribute("aria-label")).toBe("Stroke color: #112233");
+  });
+
+  it("holds its stroke among its settings alone, never its effects", async () => {
+    const stroke = { width: 3, color: "#112233", position: "center" } as const;
+    const shadow = { angle: 90, distance: 4, blur: 6, color: "#000000", opacity: 0.5, hidden: true };
+    const { pane, deps } = await opened([
+      { ...STAR, stroke },
+      { ...CARD, stroke, shadow },
+    ]);
+    const list = (selector: string) => [...(pane.controls?.querySelectorAll<HTMLElement>(selector) ?? [])];
+    expect(list(".canvas-layer-part-name").map((name) => name.textContent)).toEqual(["Shadow"]);
+    // Faint with the effect it lists off, though the stroke draws.
+    expect(list(".canvas-layer-fx").map((mark) => [mark.dataset.tooltip, mark.classList.contains("off")])).toEqual([
+      ["Shadow", true],
+    ]);
+    list(".canvas-layer-row")[0].dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    const rows: Row[] = deps.contextMenu.open.mock.calls.at(-1)?.[0].items ?? [];
+    expect(row(rows, "Add Effect").submenu?.map(({ label }) => label)).toEqual([
+      "Blur",
+      "Inner glow",
+      "Outer glow",
+      "Shadow",
+    ]);
+  });
+
+  it("shows a stroke switched off in the file as none, and starts a new one for a color", async () => {
+    const stroke = { width: 9, color: "#112233", position: "inside", hidden: true } as const;
+    const { pane, saved, deps } = await opened([{ ...STAR, stroke }]);
+    expect(strokeRow(pane).color.getAttribute("aria-label")).toBe("Stroke color: none");
+    expect(boxes(pane)).toMatchObject({ "Stroke width": "3 px" });
+    expect(deps.scheduleSave).not.toHaveBeenCalled();
+    strokeRow(pane).color.click();
+    typeHex("#00ff00", true);
+    expect(saved()).toContain('data-stroke="3 #00ff00 outside"');
   });
 
   it("holds a locked shape as it is", async () => {

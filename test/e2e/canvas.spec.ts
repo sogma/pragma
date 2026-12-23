@@ -935,7 +935,7 @@ test("selects an area with Marquee and Lasso from ⋮ › Tools, leaving the fil
   await tools.locator(".canvas-tools-close").click();
 });
 
-test("draws a shape by a drag with the Shape tool and places one by a click, Move picked after each, and the editor, the file from disk and the PNG agree", async ({
+test("draws a shape by a drag with the Shape tool, strokes it and places one by a click, Move picked after each, and the editor, the file from disk and the PNG agree", async ({
   page,
   request,
 }) => {
@@ -982,7 +982,20 @@ test("draws a shape by a drag with the Shape tool and places one by a click, Mov
   await expect(tool("move")).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator(".editor-canvas .canvas-selection")).toBeVisible();
 
+  // A new shape's stroke is at hand in its settings.
+  const width = page.getByLabel("Stroke width");
+  await expect(width).toBeDisabled();
+  await page.getByRole("button", { name: "Stroke color: none" }).click();
+  await page.getByRole("button", { name: "Set custom color" }).click();
+  await page.keyboard.type("#ff0000");
+  await page.keyboard.press("Enter");
+  await width.fill("2");
+  await width.press("Enter");
+  await page.getByRole("button", { name: "Inside", exact: true }).click();
+  await expect.poll(text, { timeout: 10_000 }).toMatch(/data-stroke="2 #ff0000 inside"/);
+
   // The second click of a double click is Move's, and leaves the view alone.
+  await stage.focus();
   await page.keyboard.press("Shift+U");
   await expect(tool("shape")).toHaveAttribute("aria-label", "Ellipse tool");
   await page.mouse.dblclick(...point(15, 34));
@@ -993,12 +1006,13 @@ test("draws a shape by a drag with the Shape tool and places one by a click, Mov
 
   const drawn = [
     [6 / 20, 33 / 40],
+    [3 / 20, 33 / 40],
     [15 / 20, 34 / 40],
     [18.5 / 20, 30.5 / 40],
     [0.5 / 20, 33 / 40],
   ] as const;
   const BLACK: Rgb = [0, 0, 0];
-  const wanted = [BLACK, BLACK, BLUE, BLUE];
+  const wanted = [BLACK, RED, BLACK, BLUE, BLUE];
   await page.mouse.move(at.x - 60, at.y);
   expectNear(await asPng(request, canvasPath, drawn), wanted, "the PNG");
   expectNear(await fromDisk(page, path.join(root, ...canvasPath.split("/")), drawn), wanted, "the file from disk");

@@ -43,7 +43,7 @@
   border-end-end-radius: var(--box-radius);
 }
 
-.segmented-option:hover {
+.segmented-option:hover:not(:disabled) {
   color: var(--text-primary);
 }
 
@@ -51,6 +51,12 @@
   background: var(--segmented-tint, var(--color-accent-bg));
   color: var(--segmented-ink, var(--color-accent));
   border-color: var(--border-color);
+}
+
+/* Faint as an icon button that can't act, the chosen one included. */
+.segmented-option:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 
 .segmented-icon {

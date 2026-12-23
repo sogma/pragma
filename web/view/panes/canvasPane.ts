@@ -124,10 +124,11 @@ import { createCurvesEditor } from "../../lib/canvasCurves.ts";
 import {
   addEffectItems,
   createEffectFields,
+  createStrokeFields,
   EFFECT_NAMES,
-  EFFECT_ORDER,
   type EffectFields,
   type EffectKey,
+  effectKeys,
   effectList,
   joinNames,
 } from "../../lib/canvasEffects.ts";
@@ -1550,7 +1551,8 @@ export function createCanvasPane(
     const layer = selectedLayer();
     if (!selectedPart || !takesEffects(layer) || !samePath(selectedPart.at, selected)) return undefined;
     const { part } = selectedPart;
-    return ("effect" in part ? layer[part.effect] : layer.adjustments?.[part.adjust]) ? part : undefined;
+    const held = "effect" in part ? effectsOf(layer).includes(part.effect) : layer.adjustments?.[part.adjust];
+    return held ? part : undefined;
   }
 
   function currentEffect(): EffectKey | undefined {
@@ -3331,6 +3333,7 @@ export function createCanvasPane(
 
   function effectRows(target: EffectsTarget): MenuItem[] {
     return addEffectItems(
+      effectKeys(target.layer),
       () => target.layer,
       () => coversCanvas(target.layer, target.at),
       (key, effect) => {
@@ -3409,7 +3412,7 @@ export function createCanvasPane(
     const names = joinNames(looks.map((look) => lookItem(look.filter).label));
     button.dataset.tooltip = [names, effectList(keys)].filter(Boolean).join("\n");
     button.setAttribute("aria-expanded", String(open));
-    button.classList.toggle("off", !format.shownEffects(layer) && !format.drawsAdjustments(layer));
+    button.classList.toggle("off", keys.every((key) => layer[key]?.hidden) && !format.drawsAdjustments(layer));
     button.append(el("span", "canvas-layer-fx-glyph"));
     if (looks.length) button.append(el("span", "canvas-layer-fx-adjust"));
     if (keys.length) button.append("fx");
@@ -3418,7 +3421,7 @@ export function createCanvasPane(
   }
 
   function effectsOf(layer: CanvasLayer): EffectKey[] {
-    return takesEffects(layer) ? EFFECT_ORDER.filter((key) => layer[key] !== undefined) : [];
+    return takesEffects(layer) ? effectKeys(layer).filter((key) => layer[key] !== undefined) : [];
   }
 
   function partsOf(layer: CanvasLayer): LayerPart[] {
@@ -5175,7 +5178,7 @@ export function createCanvasPane(
     };
   }
 
-  function shapeSettings(at: LayerPath, shape: ShapeName): LayerPanel {
+  function shapeSettings(at: LayerPath, shape: ShapeName, limits: CanvasFormat["EFFECT_LIMITS"]): LayerPanel {
     const { current, preview, number, x, y } = panelParts(at, isShape);
     const color = createCanvasSwatch({
       label: "Shape color",
@@ -5184,10 +5187,19 @@ export function createCanvasPane(
       change: (color) => changeLayer(at, { color }),
       cancel: () => drawStage(),
     });
-    const fill = fillFields({ at, role: "Fill", plain: { value: "color", label: "Color" } }, current, preview);
+    const fill = fillFields({ at, role: "Fill", plain: { value: "solid", label: "Solid" } }, current, preview);
     const filling = el("div", "canvas-fill-field");
     filling.append(color.element, fill.button);
     const fillRow = field("Color", filling);
+    const stroke = createStrokeFields({
+      maxWidth: limits.strokeWidth,
+      optional: true,
+      preview: (stroke) => preview({ stroke }),
+      change: (stroke) => changeLayer(at, { stroke }),
+      cancel: () => drawStage(),
+    });
+    const strokeRow = field("Stroke", stroke.element);
+    for (const row of [fillRow, strokeRow]) row.classList.add("canvas-paint");
     const side = (name: "width" | "height", letter: string) =>
       number(`Layer ${name}`, { letter }, { min: 1, max: MAX_LAYER_SIDE, step: 1, unit: " px" }, (next) => {
         const layer = current();
@@ -5222,6 +5234,7 @@ export function createCanvasPane(
       stops: fill.stops,
       nodes: [
         fillRow,
+        strokeRow,
         place,
         field("Rotation", rotation.element),
         ...(corners ? [corners.element] : []),
@@ -5236,6 +5249,7 @@ export function createCanvasPane(
         fill.show(layer.gradient, disabled);
         if (!layer.gradient) fill.stops.element.remove();
         else if (!fill.stops.element.isConnected) fillRow.after(fill.stops.element);
+        stroke.show(layer.stroke, !disabled);
         for (const [box, value] of [
           [x, layer.x],
           [y, layer.y],
@@ -5448,7 +5462,7 @@ export function createCanvasPane(
           layer.kind === "text"
             ? textSettings(at, format.TEXT_DEFAULTS, format.TEXT_LIMITS)
             : layer.kind === "shape"
-              ? shapeSettings(at, layer.shape)
+              ? shapeSettings(at, layer.shape, format.EFFECT_LIMITS)
               : gradientSettings(at);
         settingsBody.replaceChildren(...layerPanel.nodes);
       }

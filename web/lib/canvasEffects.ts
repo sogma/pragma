@@ -3,6 +3,7 @@
 // the one selected there shows its fields in place of the layer's settings.
 import type {
   BlurEdges,
+  CanvasLayer,
   LayerBlur,
   LayerEffects,
   LayerGlow,
@@ -19,6 +20,11 @@ export type EffectKey = keyof LayerEffects;
 
 /** Each effect in the order the list and the add menu show it. */
 export const EFFECT_ORDER: readonly EffectKey[] = ["blur", "stroke", "innerGlow", "outerGlow", "shadow"];
+
+/** The effects a layer's list and add menu hold. A shape's stroke is set beside
+ * its color instead, so it is never both a setting and an effect there. */
+export const effectKeys = (layer: Pick<CanvasLayer, "kind">): readonly EffectKey[] =>
+  layer.kind === "shape" ? EFFECT_ORDER.filter((key) => key !== "stroke") : EFFECT_ORDER;
 
 export const EFFECT_NAMES: Record<EffectKey, string> = {
   blur: "Blur",
@@ -42,17 +48,18 @@ const NEW_EFFECTS: Required<LayerEffects> = {
   shadow: NEW_SHADOW,
 };
 
-/** The add menu's rows: each effect, unavailable once the layer has it. A
+/** The add menu's rows: each of `keys`, unavailable once the layer has it. A
  * blur on a layer covering the canvas starts keeping its edges, since soft
  * ones would turn the canvas's border see-through. */
 export function addEffectItems(
+  keys: readonly EffectKey[],
   effects: () => LayerEffects,
   coversCanvas: () => boolean,
   add: (key: EffectKey, effect: LayerEffects) => void,
 ) {
   const start = (key: EffectKey): LayerEffects =>
     key === "blur" && coversCanvas() ? { blur: { ...NEW_BLUR, edges: "keep" } } : { [key]: { ...NEW_EFFECTS[key] } };
-  return EFFECT_ORDER.map((key) => ({
+  return keys.map((key) => ({
     label: EFFECT_NAMES[key],
     disabled: () => effects()[key] !== undefined,
     run: () => add(key, start(key)),
@@ -79,6 +86,65 @@ const EDGES: SegmentedOption<BlurEdges>[] = [
   { value: "soft", label: "Soft", className: "" },
   { value: "keep", label: "Keep", className: "" },
 ];
+
+export interface StrokeFieldsOptions {
+  /** The widest stroke the file takes. */
+  maxWidth: number;
+  /** Offers no color, which takes the stroke away; a color then starts a new
+   * one. */
+  optional?: boolean;
+  preview(stroke: LayerStroke): void;
+  change(stroke: LayerStroke | undefined): void;
+  cancel(): void;
+}
+
+const NO_STROKE = "none";
+
+/** A stroke's color, width and where it lies against the edge, on one line. */
+export function createStrokeFields(options: StrokeFieldsOptions) {
+  let current = NEW_STROKE;
+  const element = el("div", "canvas-effect-fields canvas-effect-stroke");
+  const color = createCanvasSwatch({
+    label: "Stroke color",
+    none: options.optional ? NO_STROKE : undefined,
+    preview: (color) => options.preview({ ...current, color }),
+    change: (color) => options.change(color === NO_STROKE ? undefined : { ...current, color }),
+    cancel: () => options.cancel(),
+  });
+  const width = createNumberBox({
+    label: "Stroke width",
+    min: 1,
+    max: options.maxWidth,
+    step: 1,
+    reset: NEW_STROKE.width,
+    unit: " px",
+    mark: { glyph: "var(--icon-stroke-width)" },
+    preview: (width) => options.preview({ ...current, width }),
+    change: (width) => {
+      if (width !== undefined) options.change({ ...current, width });
+    },
+    cancel: () => options.cancel(),
+  });
+  const position = createSegmented("Stroke position", POSITIONS, (position) =>
+    options.change({ ...current, position }),
+  );
+  position.setCompact(true);
+  element.append(color.element, width.element, position.element);
+  return {
+    element,
+    show(stroke: LayerStroke | undefined, editable: boolean): void {
+      // With no eye to switch it back on, a stroke switched off is none.
+      const shown = options.optional && stroke?.hidden ? undefined : stroke;
+      current = shown ?? NEW_STROKE;
+      const disabled = !editable || !shown;
+      color.show(shown?.color ?? NO_STROKE, editable);
+      width.show(current.width);
+      width.setDisabled(disabled);
+      position.select(current.position);
+      for (const button of position.element.querySelectorAll("button")) button.disabled = disabled;
+    },
+  };
+}
 
 export interface EffectFieldsOptions {
   /** The widest stroke, largest blur and glow and farthest shadow the file
@@ -113,8 +179,6 @@ export function createEffectFields(options: EffectFieldsOptions): EffectFields {
     });
   const blurred = (next: Partial<LayerBlur>): LayerEffects =>
     effects.blur ? { blur: { ...effects.blur, ...next } } : {};
-  const stroked = (next: Partial<LayerStroke>): LayerEffects =>
-    effects.stroke ? { stroke: { ...effects.stroke, ...next } } : {};
   const shadowed = (next: Partial<LayerShadow>): LayerEffects =>
     effects.shadow ? { shadow: { ...effects.shadow, ...next } } : {};
   const element = el("div", "canvas-effect-panel");
@@ -151,23 +215,12 @@ export function createEffectFields(options: EffectFieldsOptions): EffectFields {
   edges.element.dataset.tooltip = "Blur edges";
   blurFields.append(radius.element, edges.element);
 
-  // The stroke: its color, width and where it lies against the edge.
-  const stroke = grid("stroke");
-  const strokeColor = swatch("Stroke color", (color) => stroked({ color }));
-  const strokeWidth = number(
-    {
-      label: "Stroke width",
-      min: 1,
-      max: limits.strokeWidth,
-      reset: NEW_STROKE.width,
-      unit: " px",
-      mark: { glyph: "var(--icon-stroke-width)" },
-    },
-    (width) => stroked({ width }),
-  );
-  const position = createSegmented("Stroke position", POSITIONS, (value) => change(stroked({ position: value })));
-  position.setCompact(true);
-  stroke.append(strokeColor.element, strokeWidth.element, position.element);
+  const stroke = createStrokeFields({
+    maxWidth: limits.strokeWidth,
+    preview: (stroke) => preview({ stroke }),
+    change: (stroke) => change({ stroke }),
+    cancel: () => options.cancel(),
+  });
 
   // A glow: its color, opacity and size, then its spread.
   const glowFields = (key: "innerGlow" | "outerGlow") => {
@@ -282,12 +335,12 @@ export function createEffectFields(options: EffectFieldsOptions): EffectFields {
 
   const grids: Record<EffectKey, HTMLElement> = {
     blur: blurFields,
-    stroke,
+    stroke: stroke.element,
     innerGlow: innerGlow.element,
     outerGlow: outerGlow.element,
     shadow,
   };
-  element.append(blurFields, stroke, innerGlow.element, outerGlow.element, shadow);
+  element.append(blurFields, stroke.element, innerGlow.element, outerGlow.element, shadow);
 
   return {
     element,
@@ -306,13 +359,7 @@ export function createEffectFields(options: EffectFieldsOptions): EffectFields {
         edges.select(effects.blur.edges);
         for (const button of edges.element.querySelectorAll("button")) button.disabled = !editable;
       }
-      if (key === "stroke" && effects.stroke) {
-        strokeColor.show(effects.stroke.color, editable);
-        strokeWidth.show(effects.stroke.width);
-        strokeWidth.setDisabled(!editable);
-        position.select(effects.stroke.position);
-        for (const button of position.element.querySelectorAll("button")) button.disabled = !editable;
-      }
+      if (key === "stroke" && effects.stroke) stroke.show(effects.stroke, editable);
       if (key === "innerGlow" && effects.innerGlow) innerGlow.show(effects.innerGlow, editable);
       if (key === "outerGlow" && effects.outerGlow) outerGlow.show(effects.outerGlow, editable);
       if (key === "shadow" && effects.shadow) {

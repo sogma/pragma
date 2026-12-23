@@ -100,6 +100,8 @@ The canvas adds these rules:
   no captions.
 - An effect's name, starting values and fields live in
   `web/lib/canvasEffects.ts`. Start it at values that show on the canvas.
+- A shape's stroke is set beside its color, and is left out of its effects
+  list and Add Effect.
 - While a value is dragged or pointed at, draw a preview and save nothing.
   Save once through `changeLayer`, which makes one undo step and refuses a
   locked layer. After waiting on the server, use `changeLater`.
