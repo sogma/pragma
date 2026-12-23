@@ -10,7 +10,6 @@
 // a since-replaced copy is refused and held — never retried or dropped —
 // until the user picks a side.
 import {
-  type FileResponse,
   type PutFileRequestBody,
   type PutFileResponse,
   SaveConflictError,
@@ -380,10 +379,10 @@ export function createSaveQueue(deps: SaveQueueDeps): SaveQueue {
  * leaves the answer older than the file, so the file is read again: opened on
  * the older copy, it would show text without that save's edit, and the next
  * save would be refused as a conflict with the user's own. */
-export function readPastSaves(
+export function readPastSaves<File extends { revision: string }>(
   queue: Pick<SaveQueue, "settledRevision">,
-  read: (path: string) => Promise<FileResponse>,
-): (path: string) => Promise<FileResponse> {
+  read: (path: string) => Promise<File>,
+): (path: string) => Promise<File> {
   return async (path) => {
     for (;;) {
       const before = queue.settledRevision(path);

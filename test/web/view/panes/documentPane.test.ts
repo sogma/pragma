@@ -1318,6 +1318,30 @@ describe("documentPane", () => {
       expect(pane.view.state.doc.toString()).toBe(`${text}!`);
     });
 
+    it("opens on an edit the queue still holds, so the next edit keeps it", async () => {
+      const { pane, queue } = setup("skill");
+      queue.pendingContent = (path) => (path === SKILL ? `${text}Unsaved.` : undefined);
+      await pane.setInput({ kind: "skill", address: SKILL }, current);
+      expect(pane.view.state.doc.toString()).toBe(`${text}Unsaved.`);
+      expect(queue.noteRevision).not.toHaveBeenCalled();
+      typeAtEnd(pane.view, "!");
+      expect(queue.schedule).toHaveBeenLastCalledWith(SKILL, `${text}Unsaved.!`);
+    });
+
+    it("reads its file again when a save lands during the read", async () => {
+      const { pane, queue } = setup("skill");
+      const settled = vi.fn().mockReturnValueOnce(undefined).mockReturnValue("rev-saved");
+      queue.settledRevision = settled;
+      const saved = { address: SKILL, content: `${text}Saved.`, revision: "rev-saved" };
+      vi.mocked(fetchSkillFile)
+        .mockClear()
+        .mockResolvedValueOnce({ address: SKILL, content: text, revision: "rev-skill" })
+        .mockResolvedValueOnce(saved);
+      await pane.setInput({ kind: "skill", address: SKILL }, current);
+      expect(fetchSkillFile).toHaveBeenCalledTimes(2);
+      expect(pane.view.state.doc.toString()).toBe(saved.content);
+    });
+
     // The assistant's change to a skill names the file by its address.
     it("draws a proposal named by its address, decides it there, and saves it once accepted", async () => {
       const { pane, queue } = setup("skill");
@@ -1412,6 +1436,17 @@ describe("documentPane", () => {
 
       expect(loadFile).not.toHaveBeenCalled();
       expect(pane.view.state.doc.toString()).toBe("<html><body>hi</body></html>!");
+    });
+
+    it("opens on an edit the queue still holds, so the next edit keeps it", async () => {
+      const { pane, queue } = setup("applet-source", applet());
+      const path = "tools/hello.applet.html";
+      queue.pendingContent = (asked) => (asked === path ? "<html><body>unsaved</body></html>" : undefined);
+      await pane.setInput({ kind: "applet-source", path }, current, applet());
+      expect(pane.view.state.doc.toString()).toBe("<html><body>unsaved</body></html>");
+      expect(queue.noteRevision).not.toHaveBeenCalled();
+      typeAtEnd(pane.view, "!");
+      expect(queue.schedule).toHaveBeenLastCalledWith(path, "<html><body>unsaved</body></html>!");
     });
 
     it("renders nothing when the open went stale while loading", async () => {

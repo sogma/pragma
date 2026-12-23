@@ -182,7 +182,7 @@ import {
   type TextFormat,
 } from "../../services/formats.ts";
 import type { ContextMenuService, MenuItem } from "../../services/menus.ts";
-import type { SaveQueue } from "../../services/saveQueue.ts";
+import { readPastSaves, type SaveQueue } from "../../services/saveQueue.ts";
 import {
   documentTools,
   type EditorLayout,
@@ -1043,6 +1043,17 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
       selection: cursor === undefined ? undefined : { anchor: Math.min(cursor, doc.length) },
       extensions: extensionsFor(format, whole ? 0 : model.lineOffset()),
     });
+  }
+
+  const readSkillFile = readPastSaves(deps.saveQueue, fetchSkillFile);
+
+  // The text a file without a model opens on. An edit still queued, being
+  // sent, or held by a failed save or a conflict, is newer than the read:
+  // opened on the read, the next edit would replace it in the queue.
+  function unsavedOr(path: string, revision: string, read: string): string {
+    const queued = deps.saveQueue.pendingContent(path);
+    if (queued === undefined) deps.saveQueue.noteRevision(path, revision);
+    return queued ?? read;
   }
 
   // Whether a state still holds the model's text: its whole file, or its
@@ -1999,17 +2010,17 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
       }
       let state = tab.state;
       if (!state && tab.kind === "skill") {
-        const file = await fetchSkillFile(tab.address);
+        const file = await readSkillFile(tab.address);
         if (!ctx.isCurrent()) return;
-        deps.saveQueue.noteRevision(file.address, file.revision);
+        const doc = unsavedOr(file.address, file.revision, file.content);
         const markdown = deps.formats.get("note");
-        state = EditorState.create({ doc: file.content, extensions: extensionsFor(markdown, 0) });
+        state = EditorState.create({ doc, extensions: extensionsFor(markdown, 0) });
       } else if (!state && tab.kind === "applet-source") {
         const file = prefetched ?? (await deps.loadFile(tab.path));
         if (!ctx.isCurrent()) return;
         if (file.kind !== "applet") throw new Error(`${tab.path} is not an applet`);
-        deps.saveQueue.noteRevision(file.path, file.revision);
-        state = EditorState.create({ doc: file.html, extensions: extensionsFor("code", 0) });
+        const doc = unsavedOr(file.path, file.revision, file.html);
+        state = EditorState.create({ doc, extensions: extensionsFor("code", 0) });
       }
       if (state) show(tab, undefined, state);
     },
