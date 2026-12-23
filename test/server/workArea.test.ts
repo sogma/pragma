@@ -73,8 +73,11 @@ describe.each(workAreas)("$storage whole-thread review", ({ create }) => {
     expect(alternate.list("Notes").map((e) => e.path)).toEqual([cast]);
     expect(shared.readText(`lib:refs/${cast}`)).toBe("Reference");
     expect(review.operations).toMatchObject([
-      { actor: "agent", turnId: "turn", callId: "edit" },
-      { actor: "user", changes: [{ base: before.stat(scene), before: edited.stat(scene), after: shared.stat(scene) }] },
+      { by: { kind: "assistant", turn: "turn", call: "edit" } },
+      {
+        by: { kind: "user" },
+        changes: [{ base: before.stat(scene), before: edited.stat(scene), after: shared.stat(scene) }],
+      },
     ]);
     await expect(area.decide(stale, action, allow)).rejects.toMatchObject({ code: "conflict" });
     await expect(area.stage(call({ ...a, sandboxId: "other" }), rename, allow)).rejects.toMatchObject({

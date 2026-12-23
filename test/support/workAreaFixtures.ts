@@ -4,8 +4,16 @@ import { dirname, join } from "node:path";
 import { onTestFinished } from "vitest";
 import { parseRootedPath } from "../../src/protocol/rootedPath.ts";
 import { openSandboxBackend } from "../../src/server/workArea/sandboxBackend.ts";
-import type { StagingBackend } from "../../src/server/workArea/stagingBackend.ts";
+import type { StagingBackend, TestStep } from "../../src/server/workArea/stagingBackend.ts";
 import { createWorkingTree, emptyTree } from "../../src/server/workArea/workingTree.ts";
+
+/** Where a test of a pending Flow made something. */
+export const testStep: TestStep = {
+  test: "test",
+  run: "run",
+  flow: { path: "Make.flow.html", revision: "flow" },
+  node: "image",
+};
 
 export type SetupWorkArea = (
   initial?: Record<string, string | Uint8Array | null>,

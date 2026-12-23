@@ -236,7 +236,7 @@ describe("a Claude Code thread", () => {
 
   it("does not call a built-in thread busy, or leave a lease behind for a deleted one", async () => {
     const { root, thread, host, builtin } = fixture();
-    const leases = join(globalSpaceStorageDir(host().spaceId), "sandboxes", ".turns");
+    const leases = join(globalSpaceStorageDir(host().spaceId), "waiting", ".turns");
     const decide = () => decideThread(root, host(), { id: thread, setId: "missing", version: 1, action: "discard" });
     await builtin();
     await threadStore().append(host().spaceId, thread, [{ type: "asked", text: "Second", at: Date.now() }]);

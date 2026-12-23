@@ -120,7 +120,7 @@ export async function verifyMultiFileReview(
           kind: "edit",
           before: before[path],
           after: changed ? manual : after[path],
-          actors: changed ? ["agent", "user"] : ["agent"],
+          actors: changed ? ["assistant", "user"] : ["assistant"],
         },
       );
     }

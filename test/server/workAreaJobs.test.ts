@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { WorkAreaError } from "../../src/server/workArea/spaceFS.ts";
-import { type SetupWorkArea, workAreas } from "../support/workAreaFixtures.ts";
+import { type SetupWorkArea, testStep, workAreas } from "../support/workAreaFixtures.ts";
 
 const allow = () => undefined;
 const deny = () => {
@@ -11,12 +11,34 @@ const image = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
 async function fixture(create: SetupWorkArea) {
   const backend = await create({ "Notes/Plan.md": "test" }, { sandboxIds: ["default", "other"] });
   const set = backend.begin(backend.thread("scene"));
-  const job = { set, turnId: "turn", callId: "call", jobId: "job", path: "Notes/result.png", inputs: "inputs" };
+  const job = { set, jobId: "job", step: testStep, path: "Notes/result.png", inputs: "inputs" };
   return { backend, job, set };
 }
 
+describe.each(workAreas)("$storage pictures saved from a thread", ({ create }) => {
+  it("saves one once in each folder of a set, and again in the set after it", async () => {
+    const { backend, set } = await fixture(create);
+    const picture = { set, image: "image.png", path: "Notes/image.png" };
+    const first = await backend.savePicture(picture, image, allow);
+    expect(first.paths).toEqual([picture.path]);
+    const asked: string[] = [];
+    const retry = { ...picture, path: "Notes/image copy.png" };
+    expect(await backend.savePicture(retry, image, (path) => void asked.push(path))).toEqual(first);
+    expect(asked).toEqual([picture.path]);
+    await expect(backend.savePicture(picture, image, deny)).rejects.toMatchObject({ code: "denied" });
+    const elsewhere = await backend.savePicture({ ...picture, path: "image.png" }, image, allow);
+    expect(elsewhere.paths).toEqual(["image.png"]);
+    const review = backend.review(set);
+    expect(review.operations.map(({ by }) => by)).toEqual(Array(2).fill({ kind: "picture", image: "image.png" }));
+    await backend.decide(review, "discard", allow);
+    await expect(backend.savePicture(picture, image, allow)).rejects.toMatchObject({ code: "closed" });
+    const next = backend.begin(backend.thread("scene"));
+    expect((await backend.savePicture({ ...picture, set: next }, image, allow)).paths).toEqual([picture.path]);
+  });
+});
+
 describe.each(workAreas)("$storage jobs in a pending set", ({ create }) => {
-  it("blocks Keep while an output is due and credits its arrival to the originating call", async () => {
+  it("blocks Keep while an output is due and credits its arrival to the test that asked for it", async () => {
     const { backend, job, set } = await fixture(create);
     await backend.reserveJob(job, allow);
     const waiting = backend.review(set);
@@ -27,7 +49,7 @@ describe.each(workAreas)("$storage jobs in a pending set", ({ create }) => {
     const ready = backend.review(set);
     expect(ready.jobs).toEqual([]);
     expect(ready.operations).toMatchObject([
-      { actor: "job", turnId: "turn", callId: "call", jobId: "job", changes: [{ path: job.path }] },
+      { by: { kind: "test", job: "job", ...testStep }, changes: [{ path: job.path }] },
     ]);
     await expect(backend.decide(waiting, "discard", allow)).rejects.toMatchObject({ code: "conflict" });
     expect(backend.kept().stat(job.path)).toBeUndefined();
@@ -85,7 +107,9 @@ describe.each(workAreas)("$storage jobs in a pending set", ({ create }) => {
     const folder = backend.working().stat("Notes");
     if (!folder) throw new Error("Missing folder");
     const remove = [{ kind: "delete", path: "Notes", expected: folder.revision }] as const;
-    await expect(backend.stage(other, remove, allow)).rejects.toMatchObject({ code: "owned" });
+    await expect(
+      backend.stage({ set: other.set, turnId: "turn", callId: "remove" }, remove, allow),
+    ).rejects.toMatchObject({ code: "owned" });
     await backend.settleJob(job, undefined, allow);
     await backend.reserveJob(other, allow);
     await backend.settleJob(other, image, allow);
@@ -106,8 +130,14 @@ describe.each(workAreas)("$storage jobs in a pending set", ({ create }) => {
   it("refuses a result with a different origin, input or destination", async () => {
     const { backend, job, set } = await fixture(create);
     await backend.reserveJob(job, allow);
-    for (const field of ["jobId", "turnId", "callId", "inputs", "path"]) {
-      const changed = { ...job, [field]: field === "path" ? "Notes/other.png" : "changed" };
+    for (const wrong of [
+      { jobId: "changed" },
+      { inputs: "changed" },
+      { path: "Notes/other.png" },
+      { step: { ...testStep, node: "changed" } },
+      { step: { ...testStep, flow: { ...testStep.flow, revision: "changed" } } },
+    ]) {
+      const changed = { ...job, ...wrong };
       await expect(backend.settleJob(changed, image, allow)).rejects.toMatchObject({ code: "conflict" });
     }
     expect(backend.review(set)).toMatchObject({ jobs: [job], operations: [] });

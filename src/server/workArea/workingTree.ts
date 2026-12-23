@@ -1,12 +1,14 @@
 // Published maps stay immutable so readers can finish against their original
 // view while a new transaction checks the next set of changes.
 import { createHash, randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { entryNameKey } from "../../protocol/entryName.ts";
 import { dirnameOf, isWithinAddress } from "../../protocol/rootedPath.ts";
 import { byteHash, type FileBytes } from "./byteSource.ts";
 import { DEFAULT_SANDBOX, type PendingSet, type SpaceEntry, type WorkThread } from "./spaceFS.ts";
 import { address, check, directory, type Entries, snapshotFiles, stampFolders } from "./spaceSnapshot.ts";
 import type {
+  ChangedBy,
   Content,
   EntryChange,
   JobReservation,
@@ -23,7 +25,6 @@ export interface Pending {
   operations: Operation[];
   jobs: Map<string, JobReservation>;
   settled: Map<string, JobReservation>;
-  receipts: Map<string, { fingerprint: string; receipt: Receipt }>;
 }
 
 function key(path: string): string {
@@ -46,9 +47,11 @@ function sameThread(left: WorkThread | undefined, right: WorkThread) {
 }
 
 function matches(held: JobReservation, job: JobReservation) {
-  return (
-    held.path === job.path && held.inputs === job.inputs && held.turnId === job.turnId && held.callId === job.callId
-  );
+  return held.path === job.path && held.inputs === job.inputs && isDeepStrictEqual(held.step, job.step);
+}
+
+function receiptOf({ operationId, version, changes }: Operation): Receipt {
+  return { operationId, version, paths: [...new Set(changes.map((change) => change.path))] };
 }
 
 export function emptySet(set: PendingSet): Pending {
@@ -59,7 +62,6 @@ export function emptySet(set: PendingSet): Pending {
     operations: [],
     jobs: new Map(),
     settled: new Map(),
-    receipts: new Map(),
   };
 }
 
@@ -78,18 +80,36 @@ export function emptyTree(spaceId: string, sandboxIds: readonly string[] = []) {
 
 export type TreeState = ReturnType<typeof emptyTree>;
 
-// The user's saves to a file in a row count as one edit, ended by an agent or
-// a job changing that file. Only the last text of each run outlives a Discard.
+// The user's saves to a file in a row count as one edit, ended by anyone else
+// changing that file. Only the last text of each run outlives a Discard.
 function manualEdits(operations: readonly Operation[]): SpaceEntry[] {
-  const next = new Map<string, Operation["actor"]>();
+  const next = new Map<string, ChangedBy["kind"]>();
   const edits: SpaceEntry[] = [];
-  for (const { actor, changes } of operations.toReversed()) {
+  for (const { by, changes } of operations.toReversed()) {
     for (const { path, after } of changes) {
-      if (actor === "user" && after && next.get(path) !== "user") edits.push(after);
-      next.set(path, actor);
+      if (by.kind === "user" && after && next.get(path) !== "user") edits.push(after);
+      next.set(path, by.kind);
     }
   }
   return edits.reverse();
+}
+
+/** The same operations with each run of the user's saves to a file as its
+ * last one. That one keeps its own ID, which an open editor's next save
+ * names, and takes the text from before the run. */
+export function withoutRepeatedSaves(operations: readonly Operation[]): Operation[] {
+  const latest = new Map<string, Operation>();
+  const kept = new Set<Operation>();
+  for (const operation of operations) {
+    const [change] = operation.changes;
+    const run = operation.by.kind === "user" && operation.changes.length === 1 && latest.get(change.path);
+    const joins = run && run.by.kind === "user" && run.changes.length === 1;
+    if (joins) kept.delete(run);
+    const next = joins ? { ...operation, changes: [{ ...change, before: run.changes[0].before }] } : operation;
+    kept.add(next);
+    for (const { path } of next.changes) latest.set(path, next);
+  }
+  return [...kept];
 }
 
 /** Every stored file a pending set still needs: to review it, to keep it or
@@ -110,10 +130,15 @@ export function savePending(tree: TreeState, state: Pending, path: string, expec
   check(prior && before?.kind === "file" && before.revision === expected, "conflict", "The pending file changed");
   const after = snapshotFiles(tree.bytes).file(path, content, tree.sequence + 1, before.sources);
   const change: EntryChange = { path, base: prior.base, before, after, needs: prior.needs };
-  const operation: Operation = { actor: "user", operationId: randomUUID(), changes: [change] };
+  state.version = ++tree.sequence;
+  const operation: Operation = {
+    operationId: randomUUID(),
+    version: state.version,
+    by: { kind: "user" },
+    changes: [change],
+  };
   state.changes.set(path, change);
   state.operations.push(operation);
-  state.version = ++tree.sequence;
   tree.versions.set(state.set.sandboxId, state.version);
   return { operation, after };
 }
@@ -184,17 +209,13 @@ export function createWorkingTree(initial: ReadonlyMap<string, Content | null>, 
     versions.set(state.set.sandboxId, tree.sequence);
   }
 
-  function commit(
-    state: Pending,
-    source: Omit<Operation, "changes" | "operationId">,
-    mutations: readonly Mutation[],
-  ): Receipt {
+  function commit(state: Pending, by: ChangedBy, mutations: readonly Mutation[]): Receipt {
     check(mutations.length, "invalid", "Empty operation");
     const { sandboxId } = state.set;
     const entries = project(sharing(sandboxId));
     const changes: EntryChange[] = [];
     function change(path: string, after: SpaceEntry | undefined, needs?: readonly string[], from?: string) {
-      checkReservations(state, path, source.jobId);
+      checkReservations(state, path, by.kind === "test" ? by.job : undefined);
       const holder = owner(sandboxId, path);
       check(!holder || holder === state, "owned", "Another thread owns this path");
       const previous = state.changes.get(path);
@@ -252,10 +273,10 @@ export function createWorkingTree(initial: ReadonlyMap<string, Content | null>, 
       if (change.after?.kind === "directory") changes[i] = { ...change, after: entries.get(change.path) };
       state.changes.set(change.path, changes[i]);
     }
-    const operationId = randomUUID();
-    state.operations.push({ ...source, operationId, changes });
     bump(state);
-    return { operationId, version: state.version, paths: [...new Set(changes.map((change) => change.path))] };
+    const operation: Operation = { operationId: randomUUID(), version: state.version, by, changes };
+    state.operations.push(operation);
+    return receiptOf(operation);
   }
 
   return {
@@ -309,17 +330,28 @@ export function createWorkingTree(initial: ReadonlyMap<string, Content | null>, 
         if (!("content" in mutation) || typeof mutation.content === "string") return mutation;
         return { ...mutation, content: { hash: byteHash(mutation.content) } };
       });
-      const fingerprint = createHash("sha256")
+      const request = createHash("sha256")
         .update(JSON.stringify([turnId, inputs]))
         .digest("hex");
-      const previous = state.receipts.get(callId);
-      if (previous) {
-        check(previous.fingerprint === fingerprint, "conflict", "Call ID already used");
-        return structuredClone(previous.receipt);
+      for (const operation of state.operations) {
+        if (operation.by.kind !== "assistant" || operation.by.call !== callId) continue;
+        check(operation.by.request === request, "conflict", "Call ID already used");
+        return receiptOf(operation);
       }
-      const receipt = commit(state, { actor: "agent", turnId, callId }, mutations);
-      state.receipts.set(callId, { fingerprint, receipt });
-      return structuredClone(receipt);
+      return commit(state, { kind: "assistant", turn: turnId, call: callId, request }, mutations);
+    },
+    async savePicture({ set, image, path: input }, content, authorize) {
+      const path = address(input, true);
+      const state = active(set);
+      for (const operation of state.operations) {
+        const [{ path: saved }] = operation.changes;
+        if (operation.by.kind !== "picture" || operation.by.image !== image) continue;
+        if (dirnameOf(saved) !== dirnameOf(path)) continue;
+        authorize(saved);
+        return receiptOf(operation);
+      }
+      authorize(path);
+      return commit(state, { kind: "picture", image }, [{ kind: "create", path, content }]);
     },
     async save(sandboxId, input, expected, content) {
       const path = address(input, true);
@@ -354,11 +386,11 @@ export function createWorkingTree(initial: ReadonlyMap<string, Content | null>, 
     async settleJob(job, content, authorize) {
       authorize();
       const state = active(job.set);
-      const { jobId, turnId, callId, path } = job;
+      const { jobId, step, path } = job;
       const held = state.jobs.get(jobId);
       check(held && matches(held, job), "conflict", "Job does not match its reservation");
       if (content === undefined) bump(state);
-      else commit(state, { actor: "job", turnId, callId, jobId }, [{ kind: "create", path, content }]);
+      else commit(state, { kind: "test", job: jobId, ...step }, [{ kind: "create", path, content }]);
       state.jobs.delete(jobId);
       state.settled.set(jobId, held);
     },

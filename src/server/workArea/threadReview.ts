@@ -78,7 +78,7 @@ export function threadReview(log: Journal, id: string, read: (file: SpaceEntry) 
   for (const operation of state?.operations ?? []) {
     for (const change of operation.changes) {
       const held = actors.get(change.path) ?? new Set();
-      held.add(operation.actor);
+      held.add(operation.by.kind);
       actors.set(change.path, held);
     }
   }

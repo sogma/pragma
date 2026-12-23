@@ -23,6 +23,7 @@ import { createServedSpace } from "../../src/server/servedSpace.ts";
 import { openSandboxBackend } from "../../src/server/workArea/sandboxBackend.ts";
 import type { Mutation } from "../../src/server/workArea/stagingBackend.ts";
 import { isolateConfig, tempDir, tempSpace } from "../support/isolation.ts";
+import { testStep } from "../support/workAreaFixtures.ts";
 
 beforeEach(() => {
   isolateConfig();
@@ -220,8 +221,8 @@ describe("editor reads and saves with the default sandbox", () => {
     expect(readFileSync(path.join(root, plan), "utf8")).toBe("kept");
     await backend.refresh();
     expect(backend.review(set).operations).toMatchObject([
-      { actor: "agent" },
-      { actor: "user", changes: [{ path: plan, after: backend.working().stat(plan) }] },
+      { by: { kind: "assistant" } },
+      { by: { kind: "user" }, changes: [{ path: plan, after: backend.working().stat(plan) }] },
     ]);
     expect(backend.working().readText(plan)).toBe("manual");
     expect(await historyVersions(root, plan)).toEqual([]);
@@ -260,7 +261,7 @@ describe("editor reads and saves with the default sandbox", () => {
 
   it("keeps a reserved output free even before the file appears", async () => {
     const { root, app, backend, set } = await fixture({ [plan]: "unrelated" });
-    const job = { set, turnId: "turn", callId: "generate", jobId: "job", path: "Notes/Result.md", inputs: "input" };
+    const job = { set, jobId: "job", step: testStep, path: "Notes/Result.md", inputs: "input" };
     const allow = () => undefined;
     await backend.reserveJob(job, allow);
     const create = () => post(app, "create", { parentPath: "Notes", type: "file", name: "Result.md" });

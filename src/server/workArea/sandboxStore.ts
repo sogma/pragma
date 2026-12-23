@@ -2,13 +2,13 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   closeSync,
   constants,
+  fstatSync,
   fsyncSync,
   ftruncateSync,
   lstatSync,
   mkdirSync,
   openSync,
   readdirSync,
-  readFileSync,
   readSync,
   realpathSync,
   renameSync,
@@ -27,6 +27,13 @@ import { DiskError, WorkAreaError } from "./spaceFS.ts";
 import { check } from "./spaceSnapshot.ts";
 
 const STORE = "the folder where it keeps pending changes";
+
+/** Holds the log, a folder for each sandbox and the threads' leases. */
+const FOLDER = "waiting";
+const LOG = "changes.jsonl";
+// Where a log that starts over is written before it takes the other's place.
+const NEXT_LOG = "changes.next.jsonl";
+const LEASES = ".turns";
 
 // Long enough for a page or an agent's tool that opened a stored file just
 // before nothing needed it to finish reading.
@@ -127,14 +134,58 @@ function writeNew(file: string, data: Uint8Array | string) {
   writeFileSync(file, data, { flag: "wx", mode: 0o600, flush: true });
 }
 
-function loadLog(log: string, repair = true): unknown[] {
+/** How far a log was read, and which file it was. A change time tells a
+ * rewrite in place from the same bytes, which its length can't. */
+export interface LogMark {
+  readonly file: string;
+  readonly changed: bigint;
+  /** Where its last whole record ends. */
+  readonly end: number;
+}
+
+function markOf(log: string): LogMark {
+  const { dev, ino, ctimeNs, size } = lstatSync(log, { bigint: true });
+  return { file: `${dev}:${ino}`, changed: ctimeNs, end: Number(size) };
+}
+
+function sameMark(left: LogMark, right: LogMark) {
+  return left.file === right.file && left.changed === right.changed && left.end === right.end;
+}
+
+function readFrom(log: string, start: number) {
+  return withFile(log, constants.O_RDONLY, (fd) => {
+    const bytes = Buffer.allocUnsafe(Math.max(0, fstatSync(fd).size - start));
+    let length = 0;
+    while (length < bytes.length) {
+      const count = readSync(fd, bytes, length, bytes.length - length, start + length);
+      if (!count) break;
+      length += count;
+    }
+    return bytes.subarray(0, length);
+  });
+}
+
+// A renamed file isn't sure to stay renamed after a power cut until its
+// folder is flushed too. Windows can't open one, and orders its own.
+function flushFolder(folder: string) {
+  if (process.platform === "win32") return;
+  const fd = openSync(folder, constants.O_RDONLY);
+  try {
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** The whole records of a log past `begin`, none when there is no log. */
+function loadLog(log: string, repair = true, begin = 0): unknown[] {
   const folder = directory(path.dirname(log), repair);
   if (!regular(log)) {
-    check(!readdirSync(folder).length, "storage", "Missing sandbox log in a nonempty store");
-    if (!repair) return [];
-    writeNew(log, "");
+    const others = readdirSync(folder).filter((name) => name !== LEASES && name !== NEXT_LOG);
+    check(!others.length, "storage", "Missing sandbox log in a nonempty store");
+    return [];
   }
-  const bytes = withFile(log, constants.O_RDONLY, (fd) => readFileSync(fd));
+  const bytes = readFrom(log, begin);
   const records: unknown[] = [];
   const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   let start = 0;
@@ -153,7 +204,7 @@ function loadLog(log: string, repair = true): unknown[] {
   if (start < bytes.length) {
     check(repair, "conflict", "The sandbox log has an incomplete record");
     writeNew(path.join(folder, `changes.${randomUUID()}.fragment`), bytes.subarray(start));
-    withFile(log, constants.O_WRONLY, (fd) => ftruncateSync(fd, start));
+    withFile(log, constants.O_WRONLY, (fd) => ftruncateSync(fd, begin + start));
   }
   return records;
 }
@@ -274,7 +325,7 @@ async function lockTurn(file: string, hold: () => Promise<void>) {
 }
 
 async function checkTurns(root: string, purpose: "inspect" | "remove", thread?: string) {
-  const folder = path.join(root, ".turns");
+  const folder = path.join(root, LEASES);
   if (!storage(() => lstatSync(folder, { throwIfNoEntry: false }))) return;
   const names = storage(() => {
     directory(folder);
@@ -301,13 +352,13 @@ export function withSandboxRecords<T>(
     const records = storage(() => {
       if (!lstatSync(host, { throwIfNoEntry: false })) return [];
       directory(host);
-      const root = path.join(host, "sandboxes");
+      const root = path.join(host, FOLDER);
       if (!lstatSync(root, { throwIfNoEntry: false })) return [];
       directory(root);
-      const log = loadLog(path.join(root, "changes.jsonl"), false);
+      const log = loadLog(path.join(root, LOG), false);
       if (removing === true) {
         for (const entry of readdirSync(root, { withFileTypes: true })) {
-          if (entry.name === "changes.jsonl") continue;
+          if (entry.name === LOG || entry.name === NEXT_LOG) continue;
           check(entry.isDirectory(), "conflict", "Sandbox data needs recovery before removing this space");
           const backups = path.join(root, entry.name, "recovery");
           check(
@@ -320,8 +371,7 @@ export function withSandboxRecords<T>(
       return log;
     });
     if (removing === true) await checkAgents(spaceId);
-    if (removing)
-      await checkTurns(path.join(host, "sandboxes"), "remove", removing === true ? undefined : removing.thread);
+    if (removing) await checkTurns(path.join(host, FOLDER), "remove", removing === true ? undefined : removing.thread);
     return consume(records);
   });
 }
@@ -358,9 +408,11 @@ export function createSandboxStore(
   verifyRegistration?: () => void,
 ) {
   const host = normalizedHost(hostDir);
-  const root = path.join(host, "sandboxes");
-  const log = path.join(root, "changes.jsonl");
-  let records: unknown[] | undefined;
+  const root = path.join(host, FOLDER);
+  const log = path.join(root, LOG);
+  // Whether the lock is held, and the log read since it was taken: a writer
+  // that skipped the read could append after a torn record.
+  let held: { read: boolean } | undefined;
 
   function assertLocation(protectedRoot = root) {
     const libraries = typeof libraryRoots === "function" ? libraryRoots() : libraryRoots;
@@ -374,9 +426,9 @@ export function createSandboxStore(
     }
   }
 
-  function lockedRecords() {
-    check(records, "storage", "Sandbox changes require the space lock");
-    return records;
+  function underLock() {
+    check(held, "storage", "Sandbox changes require the space lock");
+    return held;
   }
 
   async function withSpaceLock<T>(run: () => Promise<T>): Promise<T> {
@@ -398,13 +450,58 @@ export function createSandboxStore(
 
   function locked<T>(run: () => Promise<T>): Promise<T> {
     return withSpaceLock(async () => {
-      records = storage(() => loadLog(log));
+      held = { read: false };
       try {
         return await run();
       } finally {
-        records = undefined;
+        held = undefined;
       }
     });
+  }
+
+  /** The log's records, or only those past `from` when it is that log grown
+   * longer. None at all means there is no log to read. */
+  function readLog(from?: LogMark) {
+    const lock = underLock();
+    return storage(() => {
+      const now = from && regular(log) ? markOf(log) : undefined;
+      const grown = !!from && now?.file === from.file && (now.end > from.end || sameMark(now, from));
+      const records = grown && now.end === from.end ? [] : loadLog(log, true, grown ? from.end : 0);
+      lock.read = grown || records.length > 0;
+      return { records, whole: !grown, mark: regular(log) ? markOf(log) : { file: "", changed: 0n, end: 0 } };
+    });
+  }
+
+  /** Whether the log is as `mark` left it. Takes no lock, so anything that
+   * stands in the way counts as a change, for the lock's holder to report. */
+  function isAt(mark: LogMark): boolean {
+    try {
+      verifyRegistration?.();
+      assertLocation();
+      return sameMark(markOf(log), mark);
+    } catch {
+      return false;
+    }
+  }
+
+  /** Puts a log that begins with `record` in the place of the one there is,
+   * once `verify` accepts what was written. A crash leaves one or the other. */
+  function replaceLog(record: unknown, verify: (records: unknown[]) => void) {
+    const lock = underLock();
+    storage(() => {
+      const next = path.join(directory(root, true), NEXT_LOG);
+      if (regular(next)) unlinkSync(next);
+      writeNew(next, `${JSON.stringify(record)}\n`);
+      try {
+        verify(loadLog(next, false));
+        renameSync(next, log);
+      } catch (error) {
+        unlinkSync(next);
+        throw error;
+      }
+      flushFolder(root);
+    });
+    lock.read = false;
   }
 
   // A previous owner can finish between the first log read and the
@@ -433,7 +530,7 @@ export function createSandboxStore(
       // cannot recreate a lease for a thread that was just deleted.
       await verify?.();
       const file = storage(() => {
-        const file = path.join(directory(path.join(root, ".turns"), true), thread);
+        const file = path.join(directory(path.join(root, LEASES), true), thread);
         regular(file);
         return file;
       });
@@ -455,12 +552,11 @@ export function createSandboxStore(
 
   function append(record: unknown) {
     storage(() => {
-      const current = lockedRecords();
+      check(underLock().read, "storage", "Read the sandbox log before adding to it");
       directory(root);
       const json = JSON.stringify(record);
       check(json?.startsWith("{"), "invalid", "Expected a sandbox log record");
       withFile(log, constants.O_WRONLY | constants.O_APPEND, (fd) => writeFileSync(fd, `${json}\n`));
-      current.push(JSON.parse(json));
     });
   }
 
@@ -471,10 +567,10 @@ export function createSandboxStore(
 
   // Editor streams need a seekable file. Only hand out the immutable
   // version after checking its identity, never a writable working copy.
+  // It needs no lock: a version the log names stays for a while after.
   const verified = new Map<string, string>();
   function versionPath(id: string, hash: string): string {
     return storage(() => {
-      lockedRecords();
       assertHash(hash);
       const file = path.join(directory(path.join(sandbox(id), "versions")), hash);
       check(regular(file), "storage", "Missing sandbox version");
@@ -493,7 +589,7 @@ export function createSandboxStore(
     const folder = path.join(sandbox(id), "versions");
     function verify(consume?: (chunk: Uint8Array) => void) {
       return storage(() => {
-        if (!records) assertLocation();
+        if (!held) assertLocation();
         const data = inspectFile(path.join(directory(folder), hash), consume);
         check(data.hash === hash, "storage", "Damaged sandbox version");
         return data.size;
@@ -583,7 +679,7 @@ export function createSandboxStore(
 
   function install(id: string, data: FileBytes): string {
     return storage(() => {
-      lockedRecords();
+      underLock();
       const base = sandbox(id);
       const hash = byteHash(data);
       assertHash(hash);
@@ -596,7 +692,7 @@ export function createSandboxStore(
 
   function materialize(id: string, files: ReadonlyMap<string, string | null>): void {
     storage(() => {
-      lockedRecords();
+      underLock();
       const base = sandbox(id);
       const tree = pendingTree(files);
       const copies = directory(path.join(base, "files"), true);
@@ -640,16 +736,17 @@ export function createSandboxStore(
    * `materialize`, which rescues a working copy whose stored file is missing. */
   function prune(
     id: string,
-    { held, released }: { held: ReadonlySet<string>; released(hash: string): number | undefined },
+    { held, released, began }: { held: ReadonlySet<string>; released(hash: string): number | undefined; began: number },
   ): void {
-    lockedRecords();
+    underLock();
     const folder = storage(() => directory(path.join(sandbox(id), "versions")));
     for (const hash of storage(() => readdirSync(folder))) {
       if (held.has(hash) || !HASH.test(hash)) continue;
       const file = path.join(folder, hash);
       try {
-        // The log doesn't know a file whose own record never landed.
-        const since = released(hash) ?? lstatSync(file).mtimeMs;
+        // The log doesn't know a file whose own record never landed, nor when
+        // one was let go before the log began.
+        const since = released(hash) ?? Math.max(lstatSync(file).mtimeMs, began);
         if (Date.now() - since <= UNUSED_FOR || !regular(file)) continue;
         unlinkSync(file);
         verified.delete(file);
@@ -664,7 +761,7 @@ export function createSandboxStore(
     inspectAgentTurn,
     withAgentTurn,
     agentHome(thread: string, cli: "claude" | "codex") {
-      lockedRecords();
+      underLock();
       check(isThreadId(thread), "invalid", "Invalid thread ID");
       return storage(() => {
         const folder = path.join(
@@ -677,7 +774,10 @@ export function createSandboxStore(
         return directory(folder, true);
       });
     },
-    readLog: () => lockedRecords().slice(),
+    log,
+    readLog,
+    isAt,
+    replaceLog,
     append,
     prepare,
     install,

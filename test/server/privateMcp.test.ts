@@ -155,8 +155,9 @@ describe.each(workAreas)("private MCP on $storage", ({ create }) => {
         expect(changed.error).toBe(false);
         expect(changed.text).toContain("Staged");
         expect(changed.text).toContain(plan);
-        const operation = backend.review(set).operations[0];
-        for (const id of [operation.operationId, operation.callId, set.threadId, set.setId, operation.turnId]) {
+        const { by, operationId } = backend.review(set).operations[0];
+        assert(by.kind === "assistant");
+        for (const id of [operationId, by.call, set.threadId, set.setId, by.turn]) {
           assert(id);
           expect(changed.text).not.toContain(id);
         }

@@ -40,7 +40,7 @@ export async function verifyAcpReview(
       kind: "edit",
       before: "Mara",
       after: start ? "Mira" : "Mira by hand",
-      actors: start ? ["agent"] : ["agent", "user"],
+      actors: start ? ["assistant"] : ["assistant", "user"],
     },
   ]);
   assert.equal(readFileSync(disk, "utf8"), "Mara");

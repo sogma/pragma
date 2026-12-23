@@ -134,9 +134,7 @@ describe.each(
         const review = backend.review(set);
         expect(review.operations).toHaveLength(2);
         expect(review.operations[1]).toMatchObject({
-          actor: "agent",
-          turnId: turn.turnId,
-          callId: result.callId,
+          by: { kind: "assistant", turn: turn.turnId, call: result.callId },
           changes: [
             {
               path: plan,
@@ -320,7 +318,7 @@ describe.each(
     );
     await host.prompt(turn);
     expect(backend.working().readText(plan)).toBe("manual");
-    expect(backend.review(set).operations.map((op) => op.actor)).toEqual(["agent", "user"]);
+    expect(backend.review(set).operations.map((op) => op.by.kind)).toEqual(["assistant", "user"]);
   });
 
   it("lets another thread read pending work without taking ownership", async () => {

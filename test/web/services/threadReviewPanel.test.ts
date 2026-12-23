@@ -17,7 +17,7 @@ const summary: ThreadReviewSummary = {
 };
 const detail: ThreadReviewResponse = {
   ...summary,
-  changes: [{ path: "Plan.md", actors: ["agent", "user"], kind: "edit", before: "Draft", after: "Final" }],
+  changes: [{ path: "Plan.md", actors: ["assistant", "user"], kind: "edit", before: "Draft", after: "Final" }],
   pendingJobs: [],
   recovered: [],
 };

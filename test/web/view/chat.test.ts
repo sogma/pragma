@@ -957,7 +957,7 @@ describe("a thread's agent", () => {
       reviews.update([summary]);
       vi.mocked(fetchThreadReview).mockResolvedValueOnce({
         ...summary,
-        changes: [{ path: "Scene.md", kind: "edit", actors: ["agent"] }],
+        changes: [{ path: "Scene.md", kind: "edit", actors: ["assistant"] }],
         pendingJobs: [],
         recovered: [],
       });
@@ -1067,7 +1067,7 @@ describe("reopening an agent thread", () => {
     reviews.update([summary]);
     vi.mocked(fetchThreadReview).mockResolvedValueOnce({
       ...summary,
-      changes: [{ path: "Scene.md", kind: "edit", actors: ["agent"] }],
+      changes: [{ path: "Scene.md", kind: "edit", actors: ["assistant"] }],
       pendingJobs: [],
       recovered: [],
     });
@@ -1431,7 +1431,7 @@ describe("Claude Code turn progress", () => {
     };
     vi.mocked(fetchThreadReview).mockResolvedValueOnce({
       ...summary,
-      changes: [{ path: "Scene.md", kind: "edit", actors: ["agent"] }],
+      changes: [{ path: "Scene.md", kind: "edit", actors: ["assistant"] }],
       pendingJobs: [],
       recovered: [],
     });
@@ -1548,7 +1548,7 @@ describe("Claude Code turn progress", () => {
     reviews.update([summary]);
     vi.mocked(fetchThreadReview).mockResolvedValueOnce({
       ...summary,
-      changes: [{ path: "Scene.md", kind: "edit", actors: ["agent"] }],
+      changes: [{ path: "Scene.md", kind: "edit", actors: ["assistant"] }],
       pendingJobs: [],
       recovered: [],
     });
@@ -4023,7 +4023,7 @@ describe("an image card", () => {
     };
     vi.mocked(fetchThreadReview).mockResolvedValueOnce({
       ...summary,
-      changes: [{ path, kind: "create", actors: ["job"] }],
+      changes: [{ path, kind: "create", actors: ["picture"] }],
       pendingJobs: [],
       recovered: [],
     });

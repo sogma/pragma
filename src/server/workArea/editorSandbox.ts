@@ -12,7 +12,7 @@ import { resolveRootedPath } from "../rootedFiles.ts";
 import { byteHash } from "./byteSource.ts";
 import { type ContentView, createContentView, withContentView } from "./contentView.ts";
 import { openSandboxBackend, pendingFiles, rootIdentity } from "./sandboxBackend.ts";
-import { fileHash, type Journal, readJournal } from "./sandboxJournal.ts";
+import { fileHash, type Journal, openJournal } from "./sandboxJournal.ts";
 import { createSandboxStore } from "./sandboxStore.ts";
 import { DEFAULT_SANDBOX, WorkAreaError } from "./spaceFS.ts";
 import { address, check } from "./spaceSnapshot.ts";
@@ -121,11 +121,10 @@ export function createEditorSandbox(spaceRoot: string) {
     verifyRoot,
   );
   let cached: { stamp: string; view: ContentView } | undefined;
-  const journal = () => readJournal(spaceId, rootIdentity(spaceRoot), [], store.readLog());
-  // The pending files as they stand, with no view when none are. Read with
-  // the staging lock held.
-  function projection() {
-    const log = journal();
+  const changes = openJournal(store, spaceId);
+  const journal = changes.read;
+  // The pending files as they stand, with no view when none are.
+  function project(log: Journal) {
     const entries = selection(log.tree);
     const current = readSelection(log, entries);
     if (!entries.size) {
@@ -144,6 +143,12 @@ export function createEditorSandbox(spaceRoot: string) {
     if (cached?.stamp !== stamp) cached = { stamp, view: createContentView(spaceRoot, paths) };
     return { current, view: cached.view };
   }
+  // Every editor request asks, so only one that finds the log changed waits
+  // for the lock.
+  async function projection() {
+    const log = changes.unchanged();
+    return log ? project(log) : store.locked(async () => project(journal()));
+  }
   const read: MiddlewareHandler = async (c, next) => {
     const route = c.req.path.slice("/api/".length);
     const cacheWrite =
@@ -155,18 +160,15 @@ export function createEditorSandbox(spaceRoot: string) {
       return next();
     if (!query && (route === "file" || route.startsWith("file/")) && isLibraryPath(c.req.query("path") ?? ""))
       return next();
-    const snapshot = await store.locked(async () => {
-      const { current, view } = projection();
-      requests.set(c, current);
-      return view;
-    });
-    return snapshot ? withContentView(snapshot, next) : next();
+    const { current, view } = await projection();
+    requests.set(c, current);
+    return view ? withContentView(view, next) : next();
   };
 
   /** Runs reads that see each pending file in place of its kept one, as the
    * editor's own requests do. */
   async function viewing<T>(run: () => Promise<T>): Promise<T> {
-    const view = await store.locked(async () => projection().view);
+    const { view } = await projection();
     return view ? withContentView(view, run) : run();
   }
 
@@ -237,6 +239,7 @@ export function createEditorSandbox(spaceRoot: string) {
       store.append(log.record(state.set, prior, { kind: "change", operation }));
       store.materialize(selected, pendingFiles(tree, selected));
       store.prune(selected, log.versions(selected));
+      changes.shorten();
       const { setId } = state.set;
       return { revision: token(state, path), review: { setId, previous: prior, version: state.version } };
     });

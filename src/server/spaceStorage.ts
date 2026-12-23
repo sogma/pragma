@@ -17,7 +17,7 @@ export async function forgetSpaceStorage(spaceId: string, unregister?: () => voi
   await withSandboxRecords(
     spaceId,
     async (records) => {
-      const { tree, recovery } = readJournal(spaceId, undefined, [], records);
+      const { tree, recovery } = readJournal(spaceId, records);
       if (tree.pending.size) throw new WorkAreaError("conflict", "Cannot forget a space with pending work.");
       if (recovery().length) {
         throw new WorkAreaError("conflict", "Delete the recovered edits in this space's threads first.");

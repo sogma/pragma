@@ -35,12 +35,29 @@ export interface EntryChange {
   readonly needs: readonly string[];
 }
 
+/** Where in a test of a pending Flow something was made. An Applet can write
+ * with no run going. */
+export interface TestStep {
+  readonly test: string;
+  readonly run?: string;
+  readonly flow: { readonly path: string; readonly revision: string };
+  readonly node: string;
+}
+
+/** Who made a change. `request` is a hash of what the assistant's call asked
+ * for: a repeat of the call gets the first answer, another request under the
+ * same ID is refused. */
+export type ChangedBy =
+  | { readonly kind: "user" }
+  | { readonly kind: "assistant"; readonly turn: string; readonly call: string; readonly request: string }
+  | { readonly kind: "picture"; readonly image: string }
+  | ({ readonly kind: "test"; readonly job?: string } & TestStep);
+
 export interface Operation {
   readonly operationId: string;
-  readonly actor: "user" | "agent" | "job";
-  readonly turnId?: string;
-  readonly callId?: string;
-  readonly jobId?: string;
+  /** The set's version once this was made. */
+  readonly version: number;
+  readonly by: ChangedBy;
   readonly changes: readonly EntryChange[];
 }
 
@@ -51,9 +68,19 @@ export interface Review {
   readonly jobs: readonly JobReservation[];
 }
 
-export interface JobReservation extends ToolCall {
+/** An output a test of a Flow is still waiting for. */
+export interface JobReservation {
+  readonly set: PendingSet;
   readonly jobId: string;
+  readonly step: TestStep;
   readonly inputs: string;
+  readonly path: string;
+}
+
+/** A picture the thread made, saved under `path`. */
+export interface PictureSave {
+  readonly set: PendingSet;
+  readonly image: string;
   readonly path: string;
 }
 
@@ -73,6 +100,8 @@ export interface StagingBackend {
   working(sandboxId?: string): SpaceFS;
   stage(call: ToolCall, mutations: readonly Mutation[], authorize: () => undefined): Promise<Receipt>;
   save(sandboxId: string, path: string, expected: string, content: Content): Promise<Receipt>;
+  /** Saving one picture into the same folder again answers with the first copy. */
+  savePicture(picture: PictureSave, content: Content, authorize: (path: string) => undefined): Promise<Receipt>;
   reserveJob(job: JobReservation, authorize: () => undefined): Promise<void>;
   settleJob(job: JobReservation, content: Content | undefined, authorize: () => undefined): Promise<void>;
   review(set: PendingSet): Review;

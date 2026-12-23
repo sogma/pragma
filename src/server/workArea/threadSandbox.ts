@@ -1,4 +1,3 @@
-import { createHash, randomUUID } from "node:crypto";
 import type { ChatImageSaveRequestBody, ThreadReviewRequestBody } from "../../protocol/api.ts";
 import { isAssistantRulesFile } from "../../protocol/assistantRules.ts";
 import { copyName, entryNameKey } from "../../protocol/entryName.ts";
@@ -79,7 +78,8 @@ function validateChanges(review: Review, authorize: (path: string) => void): und
   for (const operation of review.operations) {
     for (const { path, after, from } of operation.changes) {
       authorize(path);
-      const permitted = operation.actor === "job" ? !!rasterImageMediaTypeForPath(path) : supportedDocument(path);
+      const typed = operation.by.kind === "assistant" || operation.by.kind === "user";
+      const permitted = typed ? supportedDocument(path) : !!rasterImageMediaTypeForPath(path);
       check(permitted && !from && after?.kind === "file", "denied", "This change requires a different review.");
     }
   }
@@ -147,33 +147,12 @@ export async function stageChatImage(
   authorize(parent ? `${parent}/${image}` : image);
   const data = await threadStore().readFile(host.spaceId, id, image, { sandboxId: host.sandboxId });
   check(data, "unavailable", "No such chat image");
-  const inputs = createHash("sha256")
-    .update(JSON.stringify([set, image, parent]))
-    .update(data.data)
-    .digest("hex");
   const review = backend.review(set);
-  const completed = review.operations.find((op) => op.actor === "job" && op.callId === inputs);
-  if (completed) {
-    const path = completed.changes[0].path;
-    authorize(path);
-    return path;
-  }
-  let job = review.jobs.find((item) => item.inputs === inputs);
-  if (!job) {
-    const taken = new Set(
-      backend
-        .working()
-        .list(parent)
-        .map((entry) => entryNameKey(basenameOf(entry.path))),
-    );
-    for (const item of review.jobs) taken.add(entryNameKey(basenameOf(item.path)));
-    const { stem, extension } = splitDocumentName(image);
-    const name = taken.has(entryNameKey(image)) ? copyName(stem, extension, taken) : image;
-    const path = parent ? `${parent}/${name}` : name;
-    job = { set, path, turnId: randomUUID(), callId: inputs, jobId: randomUUID(), inputs };
-    await backend.reserveJob(job, () => authorize(path));
-  }
-  const { path } = job;
-  await backend.settleJob(job, data.data, () => authorize(path));
-  return path;
+  const working = backend.working().list(parent);
+  const taken = new Set([...working, ...review.jobs].map(({ path }) => entryNameKey(basenameOf(path))));
+  const { stem, extension } = splitDocumentName(image);
+  const name = taken.has(entryNameKey(image)) ? copyName(stem, extension, taken) : image;
+  const path = parent ? `${parent}/${name}` : name;
+  const { paths } = await backend.savePicture({ set, image, path }, data.data, authorize);
+  return paths[0];
 }

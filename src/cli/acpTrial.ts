@@ -38,9 +38,8 @@ export async function verifyAcpTrial(adapter: AgentAdapter, signal: AbortSignal)
   if (
     jobs.length ||
     operations.length !== 1 ||
-    edit.actor !== "agent" ||
-    edit.turnId !== turnId ||
-    !edit.callId ||
+    edit.by.kind !== "assistant" ||
+    edit.by.turn !== turnId ||
     edit.changes.length !== 1 ||
     edit.changes[0].path !== path ||
     backend.reviewView(set).readText(path) !== original.replace("Mara", "Mira") ||

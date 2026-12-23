@@ -696,7 +696,7 @@ export async function deleteThread(spaceRoot: string, thread: string, sandboxId?
     async (records) => {
       if (spaceIdOf(spaceRoot) !== spaceId) return;
       const key = threadKey(spaceId, thread, sandboxId);
-      const { tree, recovery } = readJournal(spaceId, undefined, [], records);
+      const { tree, recovery } = readJournal(spaceId, records);
       if (sandboxId && answering.has(key)) throw new WorkAreaError("busy", "This thread is still answering.");
       if (tree.pending.has(thread)) throw new WorkAreaError("conflict", "Cannot delete a thread with pending work.");
       if (recovery().some(({ set }) => set.threadId === thread)) {

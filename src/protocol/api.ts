@@ -2277,7 +2277,7 @@ export type ThreadReviewChangeKind = "create" | "edit" | "delete" | "folder";
 export interface ThreadReviewChange {
   path: string;
   kind: ThreadReviewChangeKind;
-  actors: ("agent" | "user" | "job")[];
+  actors: ("assistant" | "user" | "picture" | "test")[];
   before?: string;
   after?: string;
 }

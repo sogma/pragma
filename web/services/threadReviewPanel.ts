@@ -20,7 +20,7 @@ interface ReviewDeps {
   openThread(id: string): Promise<void>;
 }
 
-const actorNames = { user: "You", job: "Background job" };
+const actorNames = { user: "You", picture: "Saved from the thread", test: "Flow test" };
 const kinds = { create: "Added", edit: "Edited", delete: "Deleted", folder: "New folder" };
 
 function preview({ kind, before, after }: ThreadReviewChange): HTMLElement {
@@ -60,7 +60,7 @@ function changeRow() {
   return {
     row,
     show(next: ThreadReviewChange, agent: string) {
-      const actors = next.actors.map((actor) => (actor === "agent" ? agent : actorNames[actor]));
+      const actors = next.actors.map((actor) => (actor === "assistant" ? agent : actorNames[actor]));
       name.replaceChildren(next.path, el("span", "caption", [kinds[next.kind], ...actors].join(" · ")));
       // Drawing the same text again would drop the reader's selection.
       if (change?.kind === next.kind && change.before === next.before && change.after === next.after) return;

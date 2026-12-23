@@ -605,8 +605,8 @@ function editorTools(
       .review(set)
       .operations.some(
         (operation) =>
-          operation.actor === "agent" &&
-          operation.turnId === turnId &&
+          operation.by.kind === "assistant" &&
+          operation.by.turn === turnId &&
           operation.changes.some(({ path, after }) => path === target && after?.revision === revision),
       );
   }

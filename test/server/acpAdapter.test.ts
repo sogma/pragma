@@ -574,7 +574,7 @@ describe("Claude ACP over stdio", () => {
     expect(events()).toEqual([...first, "initialize", "session/load", "session/prompt"]);
     expect(sessions).toEqual([completed.sessionId]);
     expect(chunks).toEqual(["First", "Second"]);
-    expect(operations().map((op) => [op.turnId, op.changes[0].path])).toEqual([
+    expect(operations().map((op) => [op.by.kind === "assistant" && op.by.turn, op.changes[0].path])).toEqual([
       ["First", "First.md"],
       ["Second", "Second.md"],
     ]);

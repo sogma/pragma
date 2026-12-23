@@ -131,7 +131,9 @@ export async function verifyHostExit(
     log?.map((event) => event.type),
     ["created", "asked", "agentSession"],
   );
-  assert.deepEqual(saved.changes, [{ kind: "edit", path: first, before: "Mara", after: "Mira", actors: ["agent"] }]);
+  assert.deepEqual(saved.changes, [
+    { kind: "edit", path: first, before: "Mara", after: "Mira", actors: ["assistant"] },
+  ]);
   for (const path of [first, second]) assert.equal(readFileSync(join(root, path), "utf8"), "Mara");
 
   assert.equal(model.requests.length, 0, "Recovery sent a prompt");
@@ -239,7 +241,9 @@ export async function verifyInterruptedReview(
     }
 
     const saved = await review();
-    assert.deepEqual(saved.changes, [{ kind: "edit", path: first, before: "Mara", after: "Mira", actors: ["agent"] }]);
+    assert.deepEqual(saved.changes, [
+      { kind: "edit", path: first, before: "Mara", after: "Mira", actors: ["assistant"] },
+    ]);
     assert.equal(readFileSync(join(root, first), "utf8"), "Mara");
     assert.equal(readFileSync(join(root, second), "utf8"), "Mara");
     assert.deepEqual((await get<SpaceChangesResponse>(observer, "space/changes")).turns, []);

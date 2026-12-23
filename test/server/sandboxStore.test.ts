@@ -15,6 +15,7 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { assert, describe, expect, it } from "vitest";
+import { withHostStateLock } from "../../src/config/hostStateFile.ts";
 import { globalSpaceStorageDir, globalThreadsDir } from "../../src/config/loadConfig.ts";
 import type { ByteSource } from "../../src/server/workArea/byteSource.ts";
 import {
@@ -26,11 +27,12 @@ import {
 } from "../../src/server/workArea/sandboxStore.ts";
 import { DiskError } from "../../src/server/workArea/spaceFS.ts";
 import { isolateConfig, tempDir } from "../support/isolation.ts";
+import { rewriteFile } from "../support/rewriteFile.ts";
 
 function fixture() {
   const space = tempDir();
   const host = path.join(tempDir(), "host");
-  const root = path.join(host, "sandboxes");
+  const root = path.join(host, "waiting");
   const base = path.join(root, "default");
   const log = path.join(root, "changes.jsonl");
   const store = createSandboxStore("test", space, host);
@@ -39,6 +41,11 @@ function fixture() {
 
 const bytes = new Uint8Array([0, 255, 32, 97]);
 const idle = async () => undefined;
+const accept = () => undefined;
+
+type Store = ReturnType<typeof createSandboxStore>;
+const begin = (store: Store) => store.locked(async () => store.replaceLog({ ok: true }, accept));
+const records = (store: Store) => store.locked(async () => store.readLog().records);
 
 describe("sandbox storage", () => {
   it("rejects agent mounts that expose kept folders, host storage or a replaced install", () => {
@@ -92,12 +99,14 @@ describe("sandbox storage", () => {
     const id = "spc_1234abcd";
     const store = createSandboxStore(id, space);
     await store.locked(async () => {
-      expect(store.readLog()).toEqual([]);
-      store.append({ sandbox: "default" });
+      expect(store.readLog().records).toEqual([]);
+      store.replaceLog({ sandbox: "default" }, accept);
+      expect(() => store.append({ sandbox: "other" })).toThrow("Read the sandbox log");
+      expect(store.readLog().records).toEqual([{ sandbox: "default" }]);
       store.append({ sandbox: "other" });
-      expect(store.readLog()).toEqual([{ sandbox: "default" }, { sandbox: "other" }]);
+      expect(store.readLog().records).toEqual([{ sandbox: "default" }, { sandbox: "other" }]);
     });
-    const log = path.join(globalSpaceStorageDir(id), "sandboxes", "changes.jsonl");
+    const log = path.join(globalSpaceStorageDir(id), "waiting", "changes.jsonl");
     expect(readFileSync(log, "utf8")).toBe('{"sandbox":"default"}\n{"sandbox":"other"}\n');
     expect(readdirSync(space)).toEqual([]);
   });
@@ -105,32 +114,33 @@ describe("sandbox storage", () => {
   it("preserves a split UTF-8 character before accepting another record", async () => {
     const { root, log, store } = fixture();
     const fragment = Buffer.from([123, 34, 0xe2, 0x82]);
-    await store.locked(async () => store.append({ first: true }));
+    await begin(store);
     appendFileSync(log, fragment);
     await store.locked(async () => {
-      expect(store.readLog()).toEqual([{ first: true }]);
+      expect(store.readLog().records).toEqual([{ ok: true }]);
       store.append({ second: true });
     });
     const saved = readdirSync(root).find((name) => name.endsWith(".fragment"));
     assert(saved);
     expect(readFileSync(path.join(root, saved))).toEqual(fragment);
-    expect(readFileSync(log, "utf8")).toBe('{"first":true}\n{"second":true}\n');
+    expect(readFileSync(log, "utf8")).toBe('{"ok":true}\n{"second":true}\n');
   });
 
   it("blocks a malformed complete line even when a repairable fragment follows", async () => {
     const { log, store } = fixture();
-    await store.locked(idle);
+    await begin(store);
     const damaged = Buffer.concat([Buffer.from('{"ok":true}\n{"bad":"'), Buffer.from([255]), Buffer.from('"}\n{')]);
     writeFileSync(log, damaged);
-    await expect(store.locked(idle)).rejects.toThrow("line 2");
+    await expect(records(store)).rejects.toThrow("line 2");
     expect(readFileSync(log)).toEqual(damaged);
   });
 
   it("refuses to start over if the log disappears after a version was installed", async () => {
     const { log, store } = fixture();
+    await begin(store);
     const hash = await store.locked(async () => store.install("default", bytes));
     unlinkSync(log);
-    await expect(store.locked(idle)).rejects.toMatchObject({ code: "storage" });
+    await expect(records(store)).rejects.toMatchObject({ code: "storage" });
     expect(existsSync(log)).toBe(false);
     expect(store.read("default", hash)).toEqual(bytes);
   });
@@ -177,7 +187,7 @@ describe("sandbox storage", () => {
     });
     expect(actual.digest("hex")).toBe(input.hash);
     expect(readFileSync(path.join(base, "files/video.mov")).equals(store.read("other", input.hash))).toBe(true);
-    writeFileSync(path.join(base, "versions", input.hash), Buffer.alloc(input.size));
+    rewriteFile(path.join(base, "versions", input.hash), Buffer.alloc(input.size));
     expect(() => source.visit(() => {})).toThrow("Damaged");
     expect(() => store.source("default", input.hash)).toThrow("Damaged");
   });
@@ -234,6 +244,69 @@ describe("sandbox storage", () => {
   });
 });
 
+describe("reading a log no further back than needed", () => {
+  it("reads only the records added since, and the whole of any other log", async () => {
+    const { log, store } = fixture();
+    await begin(store);
+    const { mark } = await store.locked(async () => store.readLog());
+    await store.locked(async () => {
+      expect(store.readLog(mark)).toEqual({ records: [], whole: false, mark });
+      store.append({ next: 1 });
+    });
+    const grown = await store.locked(async () => store.readLog(mark));
+    expect(grown).toMatchObject({ records: [{ next: 1 }], whole: false });
+    rewriteFile(log, '{"ok":true}\n{"next":2}\n');
+    const all = [{ ok: true }, { next: 2 }];
+    expect(await store.locked(async () => store.readLog(grown.mark))).toMatchObject({ records: all, whole: true });
+    await store.locked(async () => store.replaceLog({ again: true, padding: "x".repeat(200) }, accept));
+    expect(await store.locked(async () => store.readLog(grown.mark))).toMatchObject({
+      records: [{ again: true }],
+      whole: true,
+    });
+  });
+
+  it("notices each kind of change without taking the lock, and answers no when it can't look", async () => {
+    const { host, log, store } = fixture();
+    await begin(store);
+    let { mark } = await store.locked(async () => store.readLog());
+    await withHostStateLock(host, async () => expect(store.isAt(mark)).toBe(true));
+    const again = async () => {
+      ({ mark } = await store.locked(async () => store.readLog()));
+      expect(store.isAt(mark)).toBe(true);
+    };
+    await store.locked(async () => {
+      store.readLog();
+      store.append({ next: true });
+    });
+    expect(store.isAt(mark)).toBe(false);
+    await again();
+    rewriteFile(log, readFileSync(log, "utf8").replace("next", "same"));
+    expect(store.isAt(mark)).toBe(false);
+    await again();
+    await begin(store);
+    expect(store.isAt(mark)).toBe(false);
+    await again();
+    unlinkSync(log);
+    expect(store.isAt(mark)).toBe(false);
+  });
+
+  it("keeps the log there is when the one to replace it is refused, and ignores one left behind", async () => {
+    const { root, log, store } = fixture();
+    await begin(store);
+    const refuse = () => {
+      throw new Error("it differs");
+    };
+    await expect(store.locked(async () => store.replaceLog({ other: true }, refuse))).rejects.toThrow();
+    expect(readdirSync(root)).toEqual(["changes.jsonl"]);
+    expect(readFileSync(log, "utf8")).toBe('{"ok":true}\n');
+    writeFileSync(path.join(root, "changes.next.jsonl"), '{"half');
+    expect(await records(store)).toEqual([{ ok: true }]);
+    await store.locked(async () => store.replaceLog({ other: true }, accept));
+    expect(await records(store)).toEqual([{ other: true }]);
+    expect(readdirSync(root)).toEqual(["changes.jsonl"]);
+  });
+});
+
 describe("failed disk calls", () => {
   it("says what went wrong in the user's words and keeps the host path to itself", () => {
     const failed = (code: string) => {
@@ -269,10 +342,26 @@ describe("unused versions", () => {
         [recent, Date.now() - 1_000],
         ["a".repeat(64), past],
       ]);
-      store.prune("default", { held: new Set([held]), released: (hash) => times.get(hash) });
+      store.prune("default", { held: new Set([held]), released: (hash) => times.get(hash), began: 0 });
       const names = [held, recent, fresh, "note.txt", "a".repeat(64)];
       expect(readdirSync(folder).sort()).toEqual(names.sort());
       expect(() => store.read("default", old)).toThrow();
+    });
+  });
+});
+
+describe("versions let go before the log began", () => {
+  it("counts their minute from the log's own start", async () => {
+    const { base, store } = fixture();
+    await store.locked(async () => {
+      const hash = store.install("default", bytes);
+      const file = path.join(base, "versions", hash);
+      utimesSync(file, 1, 1);
+      const prune = (began: number) => store.prune("default", { held: new Set(), released: () => undefined, began });
+      prune(Date.now() - 1_000);
+      expect(existsSync(file)).toBe(true);
+      prune(Date.now() - 61_000);
+      expect(existsSync(file)).toBe(false);
     });
   });
 });
@@ -341,12 +430,12 @@ describe("sandbox boundaries", () => {
 
   it("never appends to a log hard-linked to a kept file", async () => {
     const { space, log, store } = fixture();
-    await store.locked(idle);
+    await begin(store);
     const file = path.join(space, "A.md");
     writeFileSync(file, '{"ok":true}\n');
     unlinkSync(log);
     linkSync(file, log);
-    await expect(store.locked(async () => store.append({ next: true }))).rejects.toMatchObject({ code: "storage" });
+    await expect(records(store)).rejects.toMatchObject({ code: "storage" });
     expect(readFileSync(file, "utf8")).toBe('{"ok":true}\n');
   });
 });

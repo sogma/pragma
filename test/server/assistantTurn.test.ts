@@ -176,13 +176,15 @@ describe("the built-in assistant on a host-selected sandbox", () => {
       expect(counted).toHaveBeenCalledWith({ steps: 8, input: 8, output: 8, finish: "stop" });
       const operations = backend.review(set).operations.slice(1);
       expect(operations).toMatchObject([
-        { actor: "agent", changes: [{ path: plan }] },
-        { actor: "agent", changes: [{ path: scriptPath }] },
+        { by: { kind: "assistant" }, changes: [{ path: plan }] },
+        { by: { kind: "assistant" }, changes: [{ path: scriptPath }] },
       ]);
-      expect(operations[0].turnId).toBeTruthy();
-      expect(operations[1].turnId).toBe(operations[0].turnId);
-      expect(operations[0].callId).not.toBe(operations[1].callId);
-      expect(operations[0].callId).not.toBe("provider-3");
+      const [first, second] = operations.map(({ by }) => by);
+      assert(first.kind === "assistant" && second.kind === "assistant");
+      expect(first.turn).toBeTruthy();
+      expect(second.turn).toBe(first.turn);
+      expect(first.call).not.toBe(second.call);
+      expect(first.call).not.toBe("provider-3");
       expect(readFileSync(path.join(spaceRoot, plan), "utf8")).toBe("kept");
       expect(existsSync(path.join(spaceRoot, scriptPath))).toBe(false);
     },
@@ -405,7 +407,7 @@ describe("the built-in assistant on a host-selected sandbox", () => {
     expect(answers[6]).toContain("approval");
     expect(answers[8]).toContain("denied");
     expect(answers[9]).toContain("denied");
-    expect(backend.review(set).operations.map((op) => op.actor)).toEqual(["agent", "user"]);
+    expect(backend.review(set).operations.map((op) => op.by.kind)).toEqual(["assistant", "user"]);
     expect(backend.working().readText(plan)).toBe("manual");
   });
 

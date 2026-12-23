@@ -10,7 +10,7 @@ import { resolveSiteForPath } from "../sites.ts";
 import { byteHash, type FileBytes } from "./byteSource.ts";
 import { withoutContentView } from "./contentView.ts";
 import { applyStep, type KeepStep, planSteps, preflightSteps, scanKept } from "./keptTree.ts";
-import { fileHash, type Intent, type Journal, type JournalEvent, readJournal } from "./sandboxJournal.ts";
+import { fileHash, type Intent, type Journal, type JournalEvent, openJournal } from "./sandboxJournal.ts";
 import { assertSandboxId, assertSandboxPath, createSandboxStore, validateSandboxFiles } from "./sandboxStore.ts";
 import { type PendingSet, type SpaceEntry, type SpaceFS, WorkAreaError } from "./spaceFS.ts";
 import { address, check } from "./spaceSnapshot.ts";
@@ -173,6 +173,7 @@ export async function openSandboxBackend(options: SandboxOptions): Promise<Sandb
     () => [...libraries.map(([, root]) => root), ...(options.protectedRoots?.() ?? [])],
     verifyRoot,
   );
+  const log = openJournal(store, spaceId, sandboxIds);
   let current: Loaded;
 
   function verifyRoot() {
@@ -271,7 +272,7 @@ export async function openSandboxBackend(options: SandboxOptions): Promise<Sandb
   function replay() {
     let journal: Journal;
     try {
-      journal = readJournal(spaceId, rootId, sandboxIds, store.readLog());
+      journal = log.read();
     } catch (error) {
       if (error instanceof WorkAreaError && error.code === "conflict") throw error;
       throw new WorkAreaError("storage", "Cannot replay sandbox history");
@@ -312,6 +313,7 @@ export async function openSandboxBackend(options: SandboxOptions): Promise<Sandb
         store.materialize(id, pendingFiles(tree, id));
         store.prune(id, journal.versions(id));
       }
+      log.shorten();
     }
     return { journal, kept, initial, backend };
   }
@@ -393,15 +395,14 @@ export async function openSandboxBackend(options: SandboxOptions): Promise<Sandb
       if (op) {
         for (const { path, after } of op.changes) {
           assertSandboxPath(path);
-          if (!hostDir && op.actor === "agent" && after?.kind === "file") checkSitePage(spaceRoot, path);
+          if (!hostDir && op.by.kind !== "user" && after?.kind === "file") checkSitePage(spaceRoot, path);
         }
         validateSandboxFiles(pendingFiles(tree, set.sandboxId));
         eachFile(op, (file) => {
           const installed = store.install(set.sandboxId, fileData(tree, file));
           check(installed === fileHash(file), "storage", "Unexpected version hash");
         });
-        const fingerprint = op.actor === "agent" && op.callId ? state.receipts.get(op.callId)?.fingerprint : undefined;
-        event = { kind: "change", operation: op, fingerprint };
+        event = { kind: "change", operation: op };
       } else {
         const job = [...state.jobs.values()].find((item) => !prior.jobs.has(item.jobId));
         const settled = [...prior.jobs.keys()].find((id) => !state.jobs.has(id));
@@ -451,6 +452,18 @@ export async function openSandboxBackend(options: SandboxOptions): Promise<Sandb
           return mutate(
             (draft) => draft.save(id, path, expected, input),
             () => undefined,
+          );
+        },
+      ),
+    savePicture: (picture, content, authorize) =>
+      withInputs(
+        picture.set.sandboxId,
+        () => undefined,
+        (prepare) => {
+          const input = prepare(content);
+          return mutate(
+            (draft) => draft.savePicture(picture, input, authorize),
+            () => authorize(picture.path),
           );
         },
       ),

@@ -14,6 +14,7 @@ import { deleteThread } from "../../src/server/threads.ts";
 import { createEditorSandbox } from "../../src/server/workArea/editorSandbox.ts";
 import { openSandboxBackend } from "../../src/server/workArea/sandboxBackend.ts";
 import { isolateConfig, tempSpace } from "../support/isolation.ts";
+import { testStep } from "../support/workAreaFixtures.ts";
 
 const thread = "a".repeat(32);
 const other = "b".repeat(32);
@@ -78,8 +79,8 @@ describe("removing registered work", () => {
   });
 
   it("protects a reserved job before any output exists and allows removal after Discard", async () => {
-    const { backend, set, call, forget, protectedWork } = await fixture();
-    const job = { ...call, jobId: "image", path: "Image.png", inputs: "request" };
+    const { backend, set, forget, protectedWork } = await fixture();
+    const job = { set, jobId: "image", step: testStep, path: "Image.png", inputs: "request" };
     await backend.reserveJob(job, allow);
     await protectedWork();
     await backend.settleJob(job, undefined, allow);
@@ -124,7 +125,7 @@ describe("removing registered work", () => {
   it("keeps a recovered outside edit after the thread has no remaining changes", async () => {
     const { spaceRoot, spaceId, backend, set, stage, forget } = await fixture();
     await stage();
-    const folder = path.join(globalSpaceStorageDir(spaceId), "sandboxes", set.sandboxId);
+    const folder = path.join(globalSpaceStorageDir(spaceId), "waiting", set.sandboxId);
     writeFileSync(path.join(folder, "files", name), "outside");
     await backend.refresh();
     await backend.decide(backend.review(set), "discard", allow);
@@ -137,9 +138,10 @@ describe("removing registered work", () => {
 
   it("refuses both removals without repairing or dropping a torn record", async () => {
     const { spaceId, protectedWork } = await fixture();
-    const log = path.join(globalSpaceStorageDir(spaceId), "sandboxes", "changes.jsonl");
-    appendFileSync(log, '{"format":');
+    const log = path.join(globalSpaceStorageDir(spaceId), "waiting", "changes.jsonl");
+    const whole = readFileSync(log, "utf8");
+    appendFileSync(log, '{"sequence":');
     await protectedWork();
-    expect(readFileSync(log, "utf8")).toBe('{"format":');
+    expect(readFileSync(log, "utf8")).toBe(`${whole}{"sequence":`);
   });
 });

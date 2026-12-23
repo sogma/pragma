@@ -21,7 +21,9 @@ import { readJournal } from "../../src/server/workArea/sandboxJournal.ts";
 import { type PendingSet, type SpaceFS, WorkAreaError } from "../../src/server/workArea/spaceFS.ts";
 import { isolateConfig, tempDir, tempSpace } from "../support/isolation.ts";
 import { canLockFolders } from "../support/lockedFolder.ts";
+import { rewriteFile } from "../support/rewriteFile.ts";
 import type { SandboxTask } from "../support/sandboxWorker.ts";
+import { testStep } from "../support/workAreaFixtures.ts";
 
 const allow = () => undefined;
 
@@ -318,7 +320,7 @@ describe("the shared sandbox log", () => {
     vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
     onTestFinished(() => void vi.useRealTimers());
     const { options, area, set, texts } = await twoRuns();
-    const base = path.join(options.hostDir, "sandboxes", "default");
+    const base = path.join(options.hostDir, "waiting", "default");
     const stored = () =>
       readdirSync(path.join(base, "versions"))
         .map((name) => readFileSync(path.join(base, "versions", name), "utf8"))
@@ -354,20 +356,18 @@ describe("the shared sandbox log", () => {
   it("reads a Discard that listed every save, and refuses one that lists an edit nobody saved", async () => {
     const { options, area, set, texts } = await twoRuns();
     const { operations, version } = area.review(set);
-    const saves = operations.filter((op) => op.actor === "user").flatMap((op) => op.changes[0].after ?? []);
+    const saves = operations.filter((op) => op.by.kind === "user").flatMap((op) => op.changes[0].after ?? []);
     expect(saves).toHaveLength(4);
-    const log = path.join(options.hostDir, "sandboxes", "changes.jsonl");
+    const log = path.join(options.hostDir, "waiting", "changes.jsonl");
     const before = readFileSync(log, "utf8");
     const records = before.trimEnd().split("\n");
     const discard = (recovery: typeof saves) => {
       const journal = readJournal(
         options.spaceId,
-        "1:1",
-        [],
         records.map((line) => JSON.parse(line)),
       );
       const record = journal.record(set, version, { kind: "discarded", decisionId: "old", recovery });
-      writeFileSync(log, `${before}${JSON.stringify(record)}\n`);
+      rewriteFile(log, `${before}${JSON.stringify(record)}\n`);
       return openSandboxBackend(options);
     };
     expect(texts(await discard(saves))).toEqual(["first", "first run", "second", "second run"]);
@@ -400,7 +400,7 @@ describe("the shared sandbox log", () => {
     const options = fixture();
     const area = await openSandboxBackend(options);
     const set = area.begin(area.thread("A"));
-    const job = { ...call(set), jobId: "job", path: "image.png", inputs: "request" };
+    const job = { set, jobId: "job", step: testStep, path: "image.png", inputs: "request" };
     await area.reserveJob(job, allow);
     const waiting = area.review(set);
     const resumed = await openSandboxBackend(options);
@@ -409,7 +409,7 @@ describe("the shared sandbox log", () => {
     const bytes = new Uint8Array([0, 255, 128, 1]);
     await resumed.settleJob(job, bytes, allow);
     const ready = await openSandboxBackend(options);
-    expect(ready.review(set)).toMatchObject({ jobs: [], operations: [{ actor: "job", jobId: "job" }] });
+    expect(ready.review(set)).toMatchObject({ jobs: [], operations: [{ by: { kind: "test", job: "job" } }] });
     await expect(ready.decide(waiting, "keep", allow)).rejects.toMatchObject({ code: "conflict" });
     expect(ready.working().readBytes(job.path)).toEqual(bytes);
     await ready.decide(ready.review(set), "keep", allow);
@@ -420,7 +420,7 @@ describe("the shared sandbox log", () => {
 
   it("repairs an incomplete tail before the next append and rejects a complete invalid record", async () => {
     const options = fixture();
-    const log = path.join(options.hostDir, "sandboxes", "changes.jsonl");
+    const log = path.join(options.hostDir, "waiting", "changes.jsonl");
     const area = await openSandboxBackend(options);
     const set = area.begin(area.thread("A"));
     await area.stage(call(set), [replace(area.working(), "A.md", "first")], allow);
@@ -440,7 +440,7 @@ describe("the shared sandbox log", () => {
     const area = await openSandboxBackend(options);
     const set = area.begin(area.thread("A"));
     await area.stage(call(set), [replace(area.working(), "A.md", "pending")], allow);
-    const log = path.join(options.hostDir, "sandboxes", "changes.jsonl");
+    const log = path.join(options.hostDir, "waiting", "changes.jsonl");
     const original = readFileSync(log, "utf8");
     const redirected = original.replaceAll('"A.md"', '"../escaped.md"');
     expect(redirected).not.toBe(original);
@@ -479,7 +479,7 @@ describe("separate sandbox processes", () => {
     expect(before.readText("A.md")).toBe("seed");
     expect(area.working().readText("A.md")).toBe(winner);
     const reopened = await openSandboxBackend(options);
-    expect(reopened.review(set).operations.map((op) => op.callId)).toEqual(["edit", winner]);
+    expect(reopened.review(set).operations.map(({ by }) => by)).toMatchObject([{ call: "edit" }, { call: winner }]);
     expect(reopened.working().readText("A.md")).toBe(winner);
     expect(reopened.kept().readText("A.md")).toBe("original");
   });
@@ -501,7 +501,7 @@ describe("separate sandbox processes", () => {
       const view = reopened.working(set.sandboxId);
       expect(view.readText("Seed.md")).toBe(set.threadId);
       expect(view.readText("A.md")).toBe(writer);
-      expect(reopened.review(set).operations.map((op) => op.callId)).toEqual(["edit", writer]);
+      expect(reopened.review(set).operations.map(({ by }) => by)).toMatchObject([{ call: "edit" }, { call: writer }]);
     }
     expect(reopened.kept().readText("A.md")).toBe("original");
   });
@@ -701,7 +701,7 @@ describe("the disk version behind a snapshot", () => {
     const area = await openSandboxBackend(options);
     const set = area.begin(area.thread("A"));
     const data = Buffer.from("incoming");
-    const tmp = path.join(options.hostDir, "sandboxes", "default", "tmp");
+    const tmp = path.join(options.hostDir, "waiting", "default", "tmp");
     let operation: Promise<unknown> | undefined;
     await withHostStateLock(options.hostDir, async () => {
       const edit = replace(area.working(), "A.md", "incoming");
@@ -732,7 +732,7 @@ describe("the disk version behind a snapshot", () => {
     const options = fixture();
     const area = await openSandboxBackend(options);
     const set = area.begin(area.thread("A"));
-    const job = { ...call(set), jobId: "render", inputs: "scene", path: "Clip.mp4" };
+    const job = { set, jobId: "render", step: testStep, inputs: "scene", path: "Clip.mp4" };
     await area.reserveJob(job, allow);
     const chunk = Buffer.alloc(64 * 1024);
     const digest = createHash("sha256");
@@ -780,7 +780,7 @@ describe("the disk version behind a snapshot", () => {
     const review = area.review(set);
     const view = area.working();
     const hash = createHash("sha256").update("pending").digest("hex");
-    writeFileSync(path.join(options.hostDir, "sandboxes", "default", "versions", hash), "corrupt");
+    writeFileSync(path.join(options.hostDir, "waiting", "default", "versions", hash), "corrupt");
     expect(() => view.readText("A.md")).toThrow(expect.objectContaining({ code: "storage" }));
     await expect(area.decide(review, "keep", allow)).rejects.toMatchObject({ code: "storage" });
     await expect(openSandboxBackend(options)).rejects.toMatchObject({ code: "storage" });

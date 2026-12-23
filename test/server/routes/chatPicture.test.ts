@@ -9,6 +9,7 @@ import { registeredSpaceId } from "../../../src/server/threads.ts";
 import { openSandboxBackend } from "../../../src/server/workArea/sandboxBackend.ts";
 import { isolateConfig, tempDir, tempSpace } from "../../support/isolation.ts";
 import { giveSpaceLibraries } from "../../support/libraries.ts";
+import { testStep } from "../../support/workAreaFixtures.ts";
 
 const thread = "a".repeat(32);
 const agent = "claude-code";
@@ -105,7 +106,7 @@ describe("ACP picture snapshots", () => {
     const app = mount();
     const backend = await openSandboxBackend({ spaceRoot: root, spaceId: registeredSpaceId(root) });
     const set = backend.begin(backend.thread(thread));
-    const job = { set, turnId: "turn", callId: "call", jobId: "job", inputs: "approved", path: "art/output.png" };
+    const job = { set, jobId: "job", step: testStep, inputs: "approved", path: "art/output.png" };
     await backend.reserveJob(job, () => undefined);
     await backend.settleJob(job, pixels, () => undefined);
     const response = await app.request(url(job.path));
