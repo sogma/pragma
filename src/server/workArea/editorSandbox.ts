@@ -14,7 +14,7 @@ import { type ContentView, createContentView, withContentView } from "./contentV
 import { openSandboxBackend, pendingFiles, rootIdentity } from "./sandboxBackend.ts";
 import { fileHash, type Journal, readJournal } from "./sandboxJournal.ts";
 import { createSandboxStore } from "./sandboxStore.ts";
-import { DEFAULT_SANDBOX } from "./spaceFS.ts";
+import { DEFAULT_SANDBOX, WorkAreaError } from "./spaceFS.ts";
 import { address, check } from "./spaceSnapshot.ts";
 import { retained, threadOriginal, threadReview, threadReviews } from "./threadReview.ts";
 import { overlaps, type Pending, savePending, type TreeState } from "./workingTree.ts";
@@ -241,28 +241,58 @@ export function createEditorSandbox(spaceRoot: string) {
       return { revision: token(state, path), review: { setId, previous: prior, version: state.version } };
     });
   }
+  const backend = (checkAccess: () => Promise<void>, redeciding?: string) =>
+    openSandboxBackend({
+      spaceRoot,
+      spaceId,
+      redeciding,
+      checkAccess: async () => {
+        verifyRoot();
+        await checkAccess();
+      },
+      protectedRoots: () => readLibraries(spaceRoot).map(({ path }) => path),
+    });
+
+  /** Finishes a Keep whose process died, or undoes one that can't finish,
+   * and answers how many Keeps there have been. A Keep holds the space lock
+   * throughout, so an intent read under that lock is never a live one. */
+  async function settleKeep(): Promise<number> {
+    const read = () => store.locked(async () => journal());
+    let log = await read();
+    if (log.intent) {
+      await backend(async () => {});
+      log = await read();
+    }
+    check(!log.intent, "busy", "A Keep was interrupted. Try again.");
+    return log.keeps;
+  }
+
+  /** Runs `copy` over the space's files, again if a Keep wrote meanwhile, so
+   * what it ends with holds each Keep whole or not at all. It never holds the
+   * space lock: the whole editor waits on that, and a large file takes long
+   * to read. */
+  async function wholeKeeps(copy: () => Promise<void>): Promise<void> {
+    for (let tries = 0; tries < 5; tries++) {
+      const before = await settleKeep();
+      await copy();
+      if ((await settleKeep()) === before) return;
+    }
+    throw new WorkAreaError("busy", "Changes are still being kept. Try again in a moment.");
+  }
+
   return {
     read,
     viewing,
     save,
     writeKept,
+    settleKeep,
+    wholeKeeps,
+    backend,
     spaceId,
     sandboxId: selected,
     inspectAgentTurn: store.inspectAgentTurn,
     withAgentTurn: store.withAgentTurn,
     agentHome: (thread: string, cli: "claude" | "codex") => store.locked(async () => store.agentHome(thread, cli)),
-    async backend(checkAccess: () => Promise<void>, redeciding?: string) {
-      return openSandboxBackend({
-        spaceRoot,
-        spaceId,
-        redeciding,
-        checkAccess: async () => {
-          verifyRoot();
-          await checkAccess();
-        },
-        protectedRoots: () => readLibraries(spaceRoot).map(({ path }) => path),
-      });
-    },
     review(id: string) {
       return store.locked(async () => threadReview(journal(), id, (entry) => store.read(selected, fileHash(entry))));
     },

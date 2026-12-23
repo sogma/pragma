@@ -8,7 +8,7 @@ function sendGitError(c: Context, error: unknown): Response {
   return sendTextError(c, error);
 }
 
-export function mountGitRoutes(app: Hono, { spaceRoot }: RouteContext): void {
+export function mountGitRoutes(app: Hono, { spaceRoot, editorSandbox }: RouteContext): void {
   app.all("/api/git/status", async (c) => {
     try {
       const status = await getGitStatus(spaceRoot, { fetch: c.req.query("fetch") !== "0" });
@@ -23,7 +23,7 @@ export function mountGitRoutes(app: Hono, { spaceRoot }: RouteContext): void {
 
     try {
       const body = (await c.req.json()) as GitCommitRequestBody;
-      await commitAll(spaceRoot, body.message);
+      await commitAll(spaceRoot, body.message, editorSandbox?.wholeKeeps);
       return c.json<GitActionResponse>({ status: await getGitStatus(spaceRoot) });
     } catch (error) {
       return sendGitError(c, error);
@@ -34,6 +34,7 @@ export function mountGitRoutes(app: Hono, { spaceRoot }: RouteContext): void {
     if (c.req.method !== "POST") return c.body(null, 405);
 
     try {
+      await editorSandbox?.settleKeep();
       const pulled = await gitPull(spaceRoot);
       return c.json<GitActionResponse>({ ...pulled, status: await getGitStatus(spaceRoot) });
     } catch (error) {
@@ -56,7 +57,8 @@ export function mountGitRoutes(app: Hono, { spaceRoot }: RouteContext): void {
     if (c.req.method !== "POST") return c.body(null, 405);
 
     try {
-      return c.json<GitActionResponse>(await syncAll(spaceRoot));
+      await editorSandbox?.settleKeep();
+      return c.json<GitActionResponse>(await syncAll(spaceRoot, editorSandbox?.wholeKeeps));
     } catch (error) {
       return sendGitError(c, error);
     }

@@ -207,6 +207,7 @@ export function readJournal(
   // so it isn't removed the moment nothing in the log needs it.
   const released = new Map<string, number>();
   let intent: Intent | undefined;
+  let keeps = 0;
   let chain = "";
   let position = 0;
 
@@ -277,6 +278,7 @@ export function readJournal(
         valid(!state.jobs.size);
         verifySteps(event.steps, state.changes);
         intent = { set, previous, decisionId: event.decisionId, steps: event.steps, completed: 0 };
+        keeps++;
         continue;
       case "progress":
         valid(
@@ -316,6 +318,8 @@ export function readJournal(
     tree,
     closed,
     intent,
+    /** Every Keep that ever started, one that was undone included. */
+    keeps,
     recovery: () => recovery,
     /** The stored files a sandbox still needs, and when it let another go. */
     versions(sandboxId: string) {

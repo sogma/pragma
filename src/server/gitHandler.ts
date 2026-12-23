@@ -76,9 +76,21 @@ export async function getGitStatus(spaceRoot: string, { fetch = true }: { fetch?
   };
 }
 
-export async function commitAll(spaceRoot: string, message: string): Promise<void> {
+/** Runs a copy of the space's files, again if they changed under it in a way
+ * that would leave the copy half done. */
+type WholeCopy = (copy: () => Promise<void>) => Promise<void>;
+
+// `add` copies the files into git's index and `commit` takes only what is
+// there, so the copy alone has to be whole.
+export async function commitAll(
+  spaceRoot: string,
+  message: string,
+  whole: WholeCopy = (copy) => copy(),
+): Promise<void> {
   const git = trustedGit(spaceRoot);
-  await git.add(".");
+  await whole(async () => {
+    await git.add(".");
+  });
   await git.commit(message);
 }
 
@@ -159,13 +171,16 @@ function generateCommitMessage(files: GitFileEntry[]): string {
 }
 
 /** Commit-all (if dirty) → pull → push, in one step, for the primary "Sync" action. */
-export async function syncAll(spaceRoot: string): Promise<WorkingTreeChanges & { status: GitStatus }> {
+export async function syncAll(
+  spaceRoot: string,
+  whole?: WholeCopy,
+): Promise<WorkingTreeChanges & { status: GitStatus }> {
   const status = await getGitStatus(spaceRoot);
   if (!status.isRepo) return { status, changedPaths: [], deletedPaths: [] };
   if (status.restricted) throw new UntrustedSpaceError();
 
   if (status.files.length > 0) {
-    await commitAll(spaceRoot, generateCommitMessage(status.files));
+    await commitAll(spaceRoot, generateCommitMessage(status.files), whole);
   }
 
   const pulled = await gitPull(spaceRoot);
