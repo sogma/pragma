@@ -11,6 +11,7 @@ import type { FlowCapabilityDeclaration, FlowNodeInstance } from "../../src/prot
 import { iconButton, textButton } from "../lib/classFilterLines.ts";
 import { countText, el } from "../lib/dom.ts";
 import { createQueryControls, type QueryControlDeps } from "./loadClassCard.ts";
+import { createMediaThumb } from "./mediaThumb.ts";
 import { type ClassPicker, isMissingFile } from "./pickers.ts";
 
 interface ReferenceCardDeps extends QueryControlDeps {
@@ -106,24 +107,17 @@ export function createReferenceCard(node: FlowNodeInstance, picker: ClassPicker,
       // Prompt order, not grouped by note: each tooltip names the note.
       const row = el("div", "flow-reference-media");
       for (const item of items) {
-        const frame = el("button", "flow-reference-picture");
-        frame.type = "button";
+        const picture = item.type === "image" ? prompt.images[item.index - 1] : undefined;
+        const frame = createMediaThumb({
+          kind: item.type,
+          index: item.index,
+          src: picture && `data:${picture.mediaType};base64,${picture.data}`,
+          name: item.caption || item.filename,
+          open: () => deps.previewResult(item.path.replace(/^\//, "")),
+        });
         frame.dataset.tooltip = [`${item.label} · ${item.filename}`, places.get(item.note), item.caption]
           .filter(Boolean)
           .join("\n");
-        frame.setAttribute("aria-label", `Preview ${item.label} · ${item.caption || item.filename}`);
-        frame.addEventListener("click", () => deps.previewResult(item.path.replace(/^\//, "")));
-        if (item.type === "image") {
-          const picture = prompt.images[item.index - 1];
-          const thumb = el("img");
-          thumb.alt = item.caption || item.filename;
-          thumb.src = `data:${picture.mediaType};base64,${picture.data}`;
-          thumb.draggable = false;
-          frame.append(thumb);
-        } else {
-          frame.append(el("span", `flow-reference-icon ${item.type}`));
-        }
-        frame.append(el("span", "flow-reference-index", String(item.index)));
         row.append(frame);
       }
       if (items.length) preview.append(row);

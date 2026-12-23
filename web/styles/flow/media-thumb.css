@@ -1,0 +1,60 @@
+/* A media file's thumbnail on a card (web/flow/mediaThumb.ts). A storyboard
+   is judged by its framing, so the picture is fitted whole, never cropped. */
+.flow-media-thumb {
+  position: relative;
+  display: grid;
+  grid-template: 100% / 100%;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  overflow: hidden;
+  color: var(--text-primary);
+  background-color: var(--bg-primary);
+  border: 1px solid var(--border-muted);
+  border-radius: var(--box-radius);
+}
+
+button.flow-media-thumb {
+  cursor: pointer;
+}
+
+button.flow-media-thumb:hover {
+  border-color: var(--color-accent);
+}
+
+.flow-media-thumb > img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.flow-media-thumb-icon {
+  width: 22px;
+  height: 22px;
+  background: var(--text-muted);
+  mask: var(--icon-image) center / contain no-repeat;
+}
+
+.flow-media-thumb-icon[data-kind="video"] {
+  mask-image: var(--icon-video);
+}
+
+.flow-media-thumb-icon[data-kind="audio"] {
+  mask-image: var(--icon-audio);
+}
+
+.flow-media-thumb-index {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  padding-inline: 3px;
+  font-size: var(--small-font-size);
+  line-height: 14px;
+  background: var(--bg-primary);
+  border-top-right-radius: var(--box-radius);
+}
+
+.flow-media-thumb.missing > .flow-media-thumb-index {
+  color: var(--color-danger);
+}

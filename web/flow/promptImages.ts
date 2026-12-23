@@ -39,6 +39,7 @@ import type { FlowReadResult } from "../core/apiClient.ts";
 import { draggedPathInFlight, isEntryDrop, readDraggedPath } from "../core/paths.ts";
 import type { ChipTarget } from "../lib/fileChip.ts";
 import { flowStoredPath, flowTreePath } from "./flowPaths.ts";
+import { createMediaThumb } from "./mediaThumb.ts";
 import { isMissingFile } from "./pickers.ts";
 import { spacedAt } from "./textDrop.ts";
 
@@ -60,7 +61,7 @@ export interface PromptImagesDeps {
 }
 
 export interface PromptImages {
-  // The thumbnails, each captioned with its mention, in a run's order: a
+  // The thumbnails, each numbered as its mention is, in a run's order: a
   // wired prompt's images, then the Prompt's own.
   strip: HTMLElement;
   // For the Prompt's text editor: mentions drawn as pictures, and the drop.
@@ -70,10 +71,9 @@ export interface PromptImages {
   dispose(): void;
 }
 
-// What the editor knows of each image: its name and where it is, and its
-// picture once read.
+// What the editor knows of each image: where it is, and its picture once
+// read.
 interface HeldImage {
-  name: string;
   clip?: "video" | "audio";
   path?: string;
   src?: string;
@@ -81,11 +81,6 @@ interface HeldImage {
   // Opens the image's preview, as its thumbnail does; absent where none can.
   open?: () => void;
 }
-
-// A chip shows the start of an image's name, the part a user or a model
-// wrote; a generated file's name ends in an id. Hover gives the whole path.
-const CHIP_NAME_MAX = 16;
-const chipName = (name: string): string => (name.length > CHIP_NAME_MAX ? `${name.slice(0, CHIP_NAME_MAX)}…` : name);
 
 const setHeld = StateEffect.define<readonly HeldImage[]>();
 
@@ -114,7 +109,6 @@ class ImageChip extends WidgetType {
   eq(other: ImageChip): boolean {
     return (
       other.pin === this.pin &&
-      other.image.name === this.image.name &&
       other.image.path === this.image.path &&
       other.image.src === this.image.src &&
       other.image.missing === this.image.missing
@@ -122,15 +116,18 @@ class ImageChip extends WidgetType {
   }
 
   toDOM(): HTMLElement {
-    const mention = `@${IMAGE_REFERENCE_SLOTS.portId(this.pin)}`;
-    return chipOf(this.image, this.image.missing ?? (this.image.path ? `${mention}\n${this.image.path}` : mention));
+    const { missing, path = "" } = this.image;
+    return chipOf(`@${IMAGE_REFERENCE_SLOTS.portId(this.pin)}`, this.image, missing ?? path);
   }
 }
 
-// One image drawn where its text names it: its picture and its name. A
-// click opens its preview, so in an editor the cursor goes by the words
+// One file drawn where its text names it: its picture and the mention as
+// written. Its file's name would hide which thumbnail, or which line of a
+// prompt's list of its files, the text means. Hover gives the path.
+//
+// A click opens its preview, so in an editor the cursor goes by the words
 // either side; a press is kept from moving it.
-function chipOf(image: HeldImage, tooltip: string): HTMLElement {
+function chipOf(mention: string, image: HeldImage, tooltip: string): HTMLElement {
   const chip = document.createElement("span");
   chip.className = "flow-prompt-chip";
   chip.classList.toggle("missing", image.missing !== undefined);
@@ -147,7 +144,7 @@ function chipOf(image: HeldImage, tooltip: string): HTMLElement {
   chip.appendChild(pictureOf(image));
   const name = document.createElement("span");
   name.className = "flow-prompt-chip-name";
-  name.textContent = chipName(image.name);
+  name.textContent = mention;
   chip.appendChild(name);
   return chip;
 }
@@ -162,34 +159,30 @@ export interface PromptChip {
 // A run's path as the tree spells it, which has no leading slash.
 const treePath = (path: string): string => path.replace(/^\//, "");
 
+// Where a file a run's prompt carries came from, its path under it.
+function originOf({ path = "", note, pin }: { path?: string; note?: string; pin?: number }): string {
+  if (note) return `From context, in ${basenameOf(note)}\n${path}`;
+  if (path) return `From the prompt\n${path}`;
+  return pin === undefined ? "" : `Wired into ${IMAGE_REFERENCE_SLOTS.portId(pin)}`;
+}
+
 /** A prompt's media mentions in text order, each drawn as the file it names.
  * One that names none stays as written. A clip stays on the host until
  * previewed. */
 export function promptChips(prompt: PromptValue, open?: (path: string) => void): PromptChip[] {
   const opens = (path: string | undefined) => (open && path ? () => open(treePath(path)) : undefined);
   return mediaMentions(prompt.text).flatMap(({ start, end, pin, kind }): PromptChip[] => {
+    const mention = prompt.text.slice(start, end);
     if (kind !== "image") {
       const clip = (kind === "video" ? prompt.videos : prompt.audio)?.[pin - 1];
       if (!clip) return [];
-      const { path, note } = clip;
-      const origin = `@${kind}_${pin}${note ? ` · ${basenameOf(note)}` : ""}\n${path}`;
-      const held = { clip: kind, name: promptImageName(path), open: opens(path) };
-      return [{ start, end, draw: () => chipOf(held, origin) }];
+      const held = { clip: kind, open: opens(clip.path) };
+      return [{ start, end, draw: () => chipOf(mention, held, originOf(clip)) }];
     }
     const image = prompt.images[pin - 1];
     if (!image) return [];
-    const { path, note } = image;
-    const wiredInto = image.pin === undefined ? undefined : IMAGE_REFERENCE_SLOTS.portId(image.pin);
-    const name = path ? promptImageName(path) : (wiredInto ?? IMAGE_REFERENCE_SLOTS.portId(pin));
-    const origin = note
-      ? `From context, in ${basenameOf(note)}\n${path ?? ""}`
-      : path
-        ? `From the prompt\n${path}`
-        : wiredInto
-          ? `Wired into ${wiredInto}`
-          : "";
-    const held = { name, src: `data:${image.mediaType};base64,${image.data}`, open: opens(path) };
-    return [{ start, end, draw: () => chipOf(held, origin) }];
+    const held = { src: `data:${image.mediaType};base64,${image.data}`, open: opens(image.path) };
+    return [{ start, end, draw: () => chipOf(mention, held, originOf(image)) }];
   });
 }
 
@@ -207,7 +200,7 @@ export function renderPromptText(prompt: PromptValue, open?: (path: string) => v
 }
 
 // A picture once read, else the image glyph in its place.
-function pictureOf(image: HeldImage): HTMLElement {
+function pictureOf(image: Pick<HeldImage, "src" | "clip">): HTMLElement {
   if (!image.src) {
     const glyph = document.createElement("span");
     glyph.className = "flow-prompt-picture-glyph";
@@ -281,55 +274,47 @@ export function createPromptImages(node: FlowNodeInstance, deps: PromptImagesDep
   const shown = (stored: string): string => flowTreePath(deps.flowPath(), stored);
   const heldImages = (): HeldImage[] =>
     promptImagePaths(node.config).map((path) => ({
-      ...(read.get(path) ?? { name: promptImageName(path) }),
+      ...read.get(path),
       path: shown(path),
       open: deps.previewResult ? () => deps.previewResult?.(shown(path)) : undefined,
     }));
 
-  // One thumbnail, captioned as the text mentions it. A received image with
-  // no file, such as one just generated, offers no preview and no menu.
-  function thumbnail(held: HeldImage, name: string, menu: { remove?: () => void } = {}): HTMLElement {
-    const { path } = held;
-    const figure = document.createElement("figure");
-    figure.className = "flow-prompt-image";
-    figure.classList.toggle("missing", held.missing !== undefined);
-    figure.dataset.tooltip = held.missing ?? path ?? held.name;
-    figure.appendChild(pictureOf(held));
-    const caption = document.createElement("figcaption");
-    caption.textContent = name;
-    figure.appendChild(caption);
-    if (path === undefined) return figure;
-    if (deps.previewResult) {
-      figure.classList.add("is-previewable");
-      figure.addEventListener("click", () => deps.previewResult?.(path));
-    }
-    if (deps.openChipMenu) {
-      figure.addEventListener("contextmenu", (event) => {
+  // One thumbnail. Its hover opens with the mention, since each kind counts
+  // from 1 and the number alone doesn't say which is meant. A received image
+  // with no file, such as one just generated, offers no preview and no menu.
+  function thumbnail(held: HeldImage, index: number, menu: { remove?: () => void } = {}): HTMLElement {
+    const { path, src, missing, clip: kind = "image" } = held;
+    const { previewResult } = deps;
+    const thumb = createMediaThumb({
+      kind,
+      index,
+      src,
+      missing: missing !== undefined,
+      name: path && promptImageName(path),
+      open: path !== undefined && previewResult ? () => previewResult(path) : undefined,
+    });
+    thumb.dataset.tooltip = [`@${kind}_${index}`, missing ?? path].filter(Boolean).join("\n");
+    if (path !== undefined && deps.openChipMenu) {
+      thumb.addEventListener("contextmenu", (event) => {
         event.preventDefault();
         event.stopPropagation();
         deps.openChipMenu?.(event.clientX, event.clientY, { file: path, ...menu });
       });
     }
-    return figure;
+    return thumb;
   }
 
   const receivedClips = (kind: "video" | "audio", clips: readonly PromptClip[] = []): HTMLElement[] =>
-    clips.map(({ path }, index) =>
-      thumbnail({ clip: kind, name: promptImageName(path), path: treePath(path) }, `${kind}_${index + 1}`),
-    );
+    clips.map(({ path }, index) => thumbnail({ clip: kind, path: treePath(path) }, index + 1));
 
   function render(): void {
     const own = heldImages();
     const { images = [], videos, audio } = received ?? {};
     strip.replaceChildren(
-      ...images.map(({ path, mediaType, data }, index) => {
-        const name = IMAGE_REFERENCE_SLOTS.portId(index + 1);
-        const src = `data:${mediaType};base64,${data}`;
-        return thumbnail(path ? { name: promptImageName(path), path: treePath(path), src } : { name, src }, name);
-      }),
-      ...own.map((held, index) =>
-        thumbnail(held, IMAGE_REFERENCE_SLOTS.portId(images.length + index + 1), { remove: () => remove(index + 1) }),
+      ...images.map(({ path, mediaType, data }, index) =>
+        thumbnail({ path: path ? treePath(path) : undefined, src: `data:${mediaType};base64,${data}` }, index + 1),
       ),
+      ...own.map((held, index) => thumbnail(held, images.length + index + 1, { remove: () => remove(index + 1) })),
       ...receivedClips("video", videos),
       ...receivedClips("audio", audio),
     );
@@ -346,7 +331,7 @@ export function createPromptImages(node: FlowNodeInstance, deps: PromptImagesDep
   // Through the grant a run asks for, so a drop's Allow is the run's too.
   async function load(path: string, consented = false): Promise<void> {
     if (!rasterImageMediaTypeForPath(path)) {
-      read.set(path, { name: promptImageName(path), missing: notARasterImage(path) });
+      read.set(path, { missing: notARasterImage(path) });
       reportMissing();
       render();
       return;
@@ -355,10 +340,10 @@ export function createPromptImages(node: FlowNodeInstance, deps: PromptImagesDep
     try {
       const result = await deps.read(path);
       if (result?.kind !== "image") return;
-      read.set(path, { name: promptImageName(path), src: `data:${result.mediaType};base64,${result.data}` });
+      read.set(path, { src: `data:${result.mediaType};base64,${result.data}` });
     } catch (error) {
       if (!isMissingFile(error)) return;
-      read.set(path, { name: promptImageName(path), missing: error.message });
+      read.set(path, { missing: error.message });
     }
     if (disposed) return;
     reportMissing();

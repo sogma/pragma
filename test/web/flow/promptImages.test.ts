@@ -18,17 +18,17 @@ describe("renderPromptText", () => {
         open,
       ),
     );
-    expect(host.textContent).toBe("voice face walk @audio_2");
+    expect(host.textContent).toBe("@audio_1 @image_1 @video_1 @audio_2");
     const chips = [...host.querySelectorAll<HTMLElement>(".flow-prompt-chip")];
     expect([chips[0], chips[2]].map((chip) => chip.dataset.tooltip)).toEqual([
-      "@audio_1 · Lina.md\nlib:studio/voice.mp3",
-      "@video_1\n/art/walk.mp4",
+      "From context, in Lina.md\nlib:studio/voice.mp3",
+      "From the prompt\n/art/walk.mp4",
     ]);
     for (const chip of chips) chip.click();
     expect(open.mock.calls).toEqual([["lib:studio/voice.mp3"], ["art/face.png"], ["art/walk.mp4"]]);
   });
 
-  it("draws each image where the text names it, saying where it came from", () => {
+  it("draws each image where the text names it, under its mention, saying where it came from", () => {
     const open = vi.fn();
     const prompt = {
       text: "@image_1 climbs past @image_2 into @image_3",
@@ -42,11 +42,12 @@ describe("renderPromptText", () => {
     host.append(...renderPromptText(prompt, open));
     const chips = [...host.querySelectorAll<HTMLElement>(".flow-prompt-chip")];
     expect(chips.map((chip) => [chip.textContent, chip.dataset.tooltip])).toEqual([
-      ["keeper", "From the prompt\n/art/keeper.png"],
-      ["image_3", "Wired into image_3"],
-      ["lighthouse", "From context, in Lighthouse.md\n/world/lighthouse.png"],
+      ["@image_1", "From the prompt\n/art/keeper.png"],
+      ["@image_2", "Wired into image_3"],
+      ["@image_3", "From context, in Lighthouse.md\n/world/lighthouse.png"],
     ]);
-    expect(host.textContent).toBe("keeper climbs past image_3 into lighthouse");
+    // Selected and copied, it reads as the prompt does.
+    expect(host.textContent).toBe(prompt.text);
     // One read from a file opens it; one given on a pin has none to open.
     chips[0].click();
     chips[1].click();

@@ -1,10 +1,10 @@
 // The box a Prompt's card shows in place of its own while a prompt is wired
 // into it: the text that arrived, each media mention drawn as its file.
 //
-// An editor rather than drawn text, so a selection copies `@image_1` where a
-// chip stands, not the file's name. It stays editable to the browser and
-// refuses edits itself: a graph shortcut leaves only a field that takes
-// typing alone, and on any other, Copy and Delete would act on the node.
+// An editor rather than drawn text, so a selection copies the text as it
+// arrived, chips included. It stays editable to the browser and refuses edits
+// itself: a graph shortcut leaves only a field that takes typing alone, and
+// on any other, Copy and Delete would act on the node.
 import { EditorState, type Extension } from "@codemirror/state";
 import { Decoration, EditorView, placeholder, WidgetType } from "@codemirror/view";
 import { minimalSetup } from "codemirror";

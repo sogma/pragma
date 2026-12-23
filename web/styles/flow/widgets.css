@@ -235,7 +235,7 @@
 .flow-prompt-images {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 4px;
   padding: 2px 0 4px 10px;
 }
 
@@ -243,26 +243,8 @@
   display: none;
 }
 
-.flow-prompt-image {
-  display: grid;
-  justify-items: center;
-  gap: 2px;
-  margin: 0;
-  font-size: var(--small-font-size);
-  color: var(--text-muted);
-}
-
-.flow-prompt-image > img,
-.flow-prompt-image > .flow-prompt-picture-glyph {
-  width: 36px;
-  height: 36px;
-  border: 1px solid var(--border-color);
-  border-radius: var(--control-radius);
-  object-fit: cover;
-}
-
-/* Each mention of one of its images, drawn as that image: its picture and
-   name, one unit the caret steps over. */
+/* Each mention of one of its files, drawn as that file: its picture beside
+   the mention, one unit the caret steps over. */
 .flow-prompt-chip {
   display: inline-flex;
   max-width: 100%;
@@ -316,7 +298,6 @@
   mask-image: var(--icon-video);
 }
 
-.flow-prompt-image.missing > figcaption,
 .flow-prompt-chip.missing > .flow-prompt-chip-name {
   color: var(--color-danger);
 }

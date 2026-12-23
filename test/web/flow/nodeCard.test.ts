@@ -2722,21 +2722,19 @@ describe("a Prompt's images", () => {
     });
     graph.nodes.push(prompt);
     const el = cards.build(prompt);
-    await vi.waitFor(() => expect(el.querySelectorAll(".flow-prompt-image > img")).toHaveLength(2));
-    expect([...el.querySelectorAll(".flow-prompt-image figcaption")].map((caption) => caption.textContent)).toEqual([
-      "image_1",
-      "image_2",
-    ]);
+    await vi.waitFor(() => expect(el.querySelectorAll(".flow-prompt-images img")).toHaveLength(2));
+    expect([...el.querySelectorAll(".flow-media-thumb-index")].map((index) => index.textContent)).toEqual(["1", "2"]);
     expect(deps.ensureCapability).toHaveBeenCalledWith({ type: "readFile", path: "art/keeper.png" }, false);
     expect(el.querySelector(".flow-node-textbox-info")).toBeNull();
-    expect([...el.querySelectorAll(".flow-prompt-chip-name")].map((name) => name.textContent)).toEqual(["keeper"]);
+    expect([...el.querySelectorAll(".flow-prompt-chip-name")].map((name) => name.textContent)).toEqual(["@image_1"]);
     expect(el.querySelector(".flow-prompt-chip > img")?.getAttribute("src")).toBe("data:image/png;base64,AAAA");
     // Past its images, a mention names a Generate node's pin, marked as ever.
     expect([...el.querySelectorAll(".cm-image-mention")].map((mention) => mention.textContent)).toEqual(["@image_3"]);
   });
 
-  // A generated file's name ends in an id: the chip keeps the start.
-  it("names a chip by the first 16 characters of its file's name, giving the whole path on hover", async () => {
+  // A file name would hide which thumbnail, or which line of a list of
+  // files, the text means.
+  it("names a chip by its mention, giving the file's path on hover", async () => {
     const { cards, deps, graph } = setup();
     vi.mocked(deps.read).mockResolvedValue(picture);
     const prompt = node("prompt", {
@@ -2747,11 +2745,24 @@ describe("a Prompt's images", () => {
     const el = cards.build(prompt);
     await vi.waitFor(() => expect(el.querySelector(".flow-prompt-chip > img")).not.toBeNull());
     const chip = el.querySelector(".flow-prompt-chip") as HTMLElement;
-    expect(chip.querySelector(".flow-prompt-chip-name")?.textContent).toBe("tester_movie_sti…");
-    expect(chip.dataset.tooltip).toBe("@image_1\nart/tester_movie_still_award_winner_cba87d5e.png");
+    expect(chip.querySelector(".flow-prompt-chip-name")?.textContent).toBe("@image_1");
+    expect(chip.dataset.tooltip).toBe("art/tester_movie_still_award_winner_cba87d5e.png");
     // A click opens its preview, as its thumbnail does.
     chip.click();
     expect(deps.previewResult).toHaveBeenCalledWith("art/tester_movie_still_award_winner_cba87d5e.png");
+  });
+
+  it("marks a missing file on its thumbnail and its mention, saying which on hover", async () => {
+    const { cards, deps, graph } = setup();
+    const gone = 'No file at "art/gone.png"';
+    vi.mocked(deps.read).mockRejectedValue(new ApiError(gone, 404));
+    const prompt = node("prompt", { text: "@image_1 at dusk", imagePaths: ["art/gone.png"] });
+    graph.nodes.push(prompt);
+    const el = cards.build(prompt);
+    await vi.waitFor(() => expect(el.querySelector(".flow-media-thumb.missing")).not.toBeNull());
+    const thumb = el.querySelector(".flow-media-thumb") as HTMLElement;
+    expect([thumb.textContent, thumb.dataset.tooltip]).toEqual(["1", `@image_1\n${gone}`]);
+    expect(el.querySelector<HTMLElement>(".flow-prompt-chip.missing")?.dataset.tooltip).toBe(gone);
   });
 
   it("always shows its prompt output, above text", () => {
@@ -2823,13 +2834,13 @@ describe("a Prompt's images", () => {
     });
     graph.nodes.push(prompt);
     const el = cards.build(prompt);
-    contextMenuOn(el.querySelector(".flow-prompt-image") as HTMLElement);
+    contextMenuOn(el.querySelector(".flow-prompt-images > .flow-media-thumb") as HTMLElement);
     const [, , target] = vi.mocked(deps.menus.openChipMenu).mock.calls[0];
     expect(target).toEqual({ file: "art/keeper.png", remove: expect.any(Function) });
     chipRemoveOf(target)?.();
     expect(prompt.config.imagePaths).toEqual(["art/tower.png"]);
     expect(prompt.config.text).toBe("climbs @image_1");
-    expect(el.querySelectorAll(".flow-prompt-image")).toHaveLength(1);
+    expect(el.querySelectorAll(".flow-prompt-images > .flow-media-thumb")).toHaveLength(1);
   });
 
   // Reading its images can fail, so a Prompt keeps the error line a run fills.
@@ -2859,8 +2870,7 @@ describe("what a Prompt's wire brought", () => {
     audio: [{ path: "/cast/voice.mp3", mediaType: "audio/mpeg", digest: "e" }],
   };
   const wire = { id: "e1", source: "refs", sourcePort: "prompt", target: "prompt-1", targetPort: "prompt" };
-  const captions = (el: HTMLElement) =>
-    [...el.querySelectorAll(".flow-prompt-image figcaption")].map((caption) => caption.textContent);
+  const thumbs = (el: HTMLElement) => [...el.querySelectorAll<HTMLElement>(".flow-prompt-images > .flow-media-thumb")];
   const box = (el: HTMLElement) => el.querySelector<HTMLElement>(".flow-prompt-received");
   const shown = (el: HTMLElement) => box(el)?.querySelector(".cm-content")?.textContent;
   const hint = (el: HTMLElement) => box(el)?.querySelector(".cm-placeholder")?.textContent;
@@ -2887,8 +2897,8 @@ describe("what a Prompt's wire brought", () => {
     expect(hint(el)).toBe("Run the flow to see the prompt");
     cards.showRunResult(ran());
     expect([...(box(el)?.querySelectorAll(".cm-line") ?? [])].map((line) => line.textContent)).toEqual([
-      "GOAL: 160A walks",
-      "voice",
+      "GOAL: @image_1 walks",
+      "@audio_1",
     ]);
     box(el)?.querySelector<HTMLElement>(".flow-prompt-chip")?.click();
     expect(deps.previewResult).toHaveBeenCalledWith("lib:film/boards/160A.png");
@@ -2932,7 +2942,7 @@ describe("what a Prompt's wire brought", () => {
 
     graph.edges.pop();
     cards.updateInputWidgetVisibility("prompt-1", "prompt");
-    expect([box(el), el.querySelector(".flow-node-textbox-header"), captions(el)]).toEqual([null, null, []]);
+    expect([box(el), el.querySelector(".flow-node-textbox-header"), thumbs(el)]).toEqual([null, null, []]);
     expect([field.classList.contains("receives"), output?.dataset.tooltip]).toEqual([false, "My own words"]);
     expect(typed.state.doc.toString()).toBe("My own words");
   });
@@ -2940,12 +2950,27 @@ describe("what a Prompt's wire brought", () => {
   it("numbers the media as a run hands it on, before the Prompt's own images, with no Remove", async () => {
     const { cards, deps, el } = build({ imagePaths: ["art/keeper.png"] });
     cards.showRunResult(ran());
-    expect(captions(el)).toEqual(["image_1", "image_2", "image_3", "image_4", "video_1", "audio_1"]);
-    const [, lina, generated, own, clip] = [...el.querySelectorAll<HTMLElement>(".flow-prompt-image")];
-    expect([lina.dataset.tooltip, own.dataset.tooltip]).toEqual(["cast/lina.png", "art/keeper.png"]);
+    // Each kind counts from 1, so the hover says which is meant.
+    expect(thumbs(el).map((thumb) => thumb.textContent)).toEqual(["1", "2", "3", "4", "1", "1"]);
+    expect(thumbs(el).map((thumb) => thumb.dataset.tooltip)).toEqual([
+      "@image_1\nlib:film/boards/160A.png",
+      "@image_2\ncast/lina.png",
+      "@image_3",
+      "@image_4\nart/keeper.png",
+      "@video_1\ncast/walk.mp4",
+      "@audio_1\ncast/voice.mp3",
+    ]);
+    const [, lina, generated, own, clip] = thumbs(el);
     lina.click();
     clip.click();
-    // One no file holds has nothing to open.
+    expect([lina, generated, clip].map((thumb) => thumb.getAttribute("aria-label"))).toEqual([
+      "Preview @image_2 · lina",
+      "@image_3",
+      "Preview @video_1 · walk",
+    ]);
+    expect(clip.querySelector<HTMLElement>(".flow-media-thumb-icon")?.dataset.kind).toBe("video");
+    // One no file holds has nothing to open, so it is no button.
+    expect(generated.tagName).toBe("SPAN");
     generated.click();
     contextMenuOn(generated);
     expect(vi.mocked(deps.previewResult).mock.calls).toEqual([["cast/lina.png"], ["cast/walk.mp4"]]);
@@ -2962,7 +2987,7 @@ describe("what a Prompt's wire brought", () => {
     const { cards, el } = build();
     cards.showRunResult(ran());
     cards.clearRunState();
-    expect([hint(el), captions(el)]).toEqual(["Run the flow to see the prompt", []]);
+    expect([hint(el), thumbs(el)]).toEqual(["Run the flow to see the prompt", []]);
     cards.showRunResult({ outputs: new Map([["refs", { prompt }]]), errors: new Map([["prompt-1", "Too many"]]) });
     expect(shown(el)).toContain("GOAL:");
   });
@@ -2975,7 +3000,7 @@ describe("what a Prompt's wire brought", () => {
     ]);
     cards.showRunResult({ outputs: blank, errors: new Map() });
     expect(hint(el)).toBe("The prompt has no text");
-    expect(captions(el)).toHaveLength(5);
+    expect(thumbs(el)).toHaveLength(5);
   });
 
   // A card drawn again is asked before its wires are synced.
@@ -3380,15 +3405,20 @@ describe("a Resolve References card", () => {
     });
     expect(preview.hidden).toBe(false);
     expect(preview.querySelector(".flow-config-label")?.textContent).toBe("2 entities · 2 child notes · 3 media files");
-    const buttons = [...preview.querySelectorAll<HTMLButtonElement>(".flow-reference-media > .flow-reference-picture")];
+    const buttons = [...preview.querySelectorAll<HTMLButtonElement>(".flow-reference-media > .flow-media-thumb")];
     expect(buttons.map((button) => button.dataset.tooltip)).toEqual([
       "@audio_1 · voice.mp3\nLina\nSpeech",
       "@video_1 · walk.mp4\nLina › Walk (Scene 150)\nWalk",
       "@image_1 · coat.png\nLina › Costume (Scene 90)\nCoat",
     ]);
-    expect(buttons[0].querySelector(".audio")).not.toBeNull();
-    expect(buttons[1].querySelector(".video")).not.toBeNull();
-    expect(buttons[2].querySelector("img")?.alt).toBe("Coat");
+    expect(buttons.map((button) => button.querySelector<HTMLElement>(".flow-media-thumb-icon")?.dataset.kind)).toEqual([
+      "audio",
+      "video",
+      undefined,
+    ]);
+    expect(buttons.map((button) => button.textContent)).toEqual(["1", "1", "1"]);
+    expect(buttons[2].querySelector("img")).not.toBeNull();
+    expect(buttons[2].getAttribute("aria-label")).toBe("Preview @image_1 · Coat");
     for (const button of buttons) button.click();
     expect(vi.mocked(deps.previewResult).mock.calls).toEqual([
       ["lib:studio/voice.mp3"],
