@@ -1,0 +1,95 @@
+// A canvas layer's settings by name: each look and its sliders, and a shape's
+// numbers, as the layer's settings, the list and a drawn change say them.
+import type { AdjustmentFilter, AdjustmentLook } from "../../src/protocol/canvasFile.ts";
+import type { ShapeSetting } from "../../src/protocol/canvasShape.ts";
+import { VIGNETTE_LIMITS, type Vignette } from "../../src/protocol/vignette.ts";
+import type { SliderTrack } from "./sliderRow.ts";
+
+// The range an adjustment's field takes and the amounts its chevron lists.
+// Each list holds the amount that changes nothing, since the field has no Reset.
+const MIX = { min: 0, max: 100, presets: [0, 10, 25, 50, 75, 90, 100] };
+
+// Each filter an adjustment applies alone, as + › Adjustment lists it after
+// Brightness/Contrast and Hue/Saturation, with the amount a new layer starts at.
+export const ADJUSTMENTS: readonly {
+  filter: AdjustmentFilter;
+  label: string;
+  glyph: string;
+  min: number;
+  max: number;
+  presets: readonly number[];
+  start: number;
+}[] = [
+  { filter: "grayscale", label: "Grayscale", glyph: "var(--icon-grayscale)", ...MIX, start: 100 },
+  { filter: "sepia", label: "Sepia", glyph: "var(--icon-sepia)", ...MIX, start: 100 },
+  { filter: "invert", label: "Invert", glyph: "var(--icon-invert)", ...MIX, start: 100 },
+];
+
+export const adjustmentOf = (filter: AdjustmentFilter) =>
+  ADJUSTMENTS.find((each) => each.filter === filter) ?? ADJUSTMENTS[0];
+
+export type LookKind = AdjustmentLook["filter"];
+export const SOLID_COLOR = "#000000";
+export const VIGNETTE: Vignette = { amount: -50, size: 75, softness: 50 };
+export const LOOKS = [
+  { filter: "brightness-contrast", label: "Brightness/Contrast", glyph: "var(--icon-brightness)", group: "filters" },
+  { filter: "hue-saturation", label: "Hue/Saturation", glyph: "var(--icon-hue)", group: "filters" },
+  ...ADJUSTMENTS.map(({ filter, label, glyph }) => ({ filter, label, glyph, group: "filters" })),
+  { filter: "levels", label: "Levels", glyph: "var(--icon-levels)", group: "looks" },
+  { filter: "curves", label: "Curves", glyph: "var(--icon-curves)", group: "looks" },
+  { filter: "lut", label: "LUT", glyph: "var(--icon-cube)", group: "looks" },
+  { filter: "vignette", label: "Vignette", glyph: "var(--icon-vignette)", group: "looks" },
+  { filter: "solid-color", label: "Solid color", glyph: "var(--icon-droplet)", group: "fill" },
+] as const;
+export const lookItem = (kind: LookKind) => LOOKS.find((each) => each.filter === kind) ?? LOOKS[0];
+
+export function newLook(kind: LookKind): AdjustmentLook {
+  if (kind === "solid-color") return { filter: kind, color: SOLID_COLOR };
+  if (kind === "levels") return { filter: "levels", levels: {} };
+  if (kind === "curves") return { filter: "curves", curves: {} };
+  if (kind === "lut") return { filter: "lut", lut: "" };
+  if (kind === "vignette") return { filter: "vignette", vignette: VIGNETTE };
+  if (kind === "brightness-contrast") return { filter: kind, brightness: 100, contrast: 100 };
+  if (kind === "hue-saturation") return { filter: kind, hue: 0, saturation: 0, lightness: 0 };
+  return { filter: kind, amount: adjustmentOf(kind).start };
+}
+
+// The looks set on sliders: each slider's range, unit and the value a double
+// click puts back, which changes nothing where the slider has one.
+interface LookSlider {
+  key: string;
+  label: string;
+  min: number;
+  max: number;
+  neutral: number;
+  unit: string;
+  track?: SliderTrack;
+}
+export const SLIDERS: Record<"brightness-contrast" | "hue-saturation" | "vignette", readonly LookSlider[]> = {
+  "brightness-contrast": [
+    { key: "brightness", label: "Brightness", min: 0, max: 200, neutral: 100, unit: "%" },
+    { key: "contrast", label: "Contrast", min: 0, max: 200, neutral: 100, unit: "%" },
+  ],
+  "hue-saturation": [
+    { key: "hue", label: "Hue", min: -180, max: 180, neutral: 0, unit: "°", track: "hue" },
+    { key: "saturation", label: "Saturation", min: -100, max: 100, neutral: 0, unit: "", track: "gray-color" },
+    { key: "lightness", label: "Lightness", min: -100, max: 100, neutral: 0, unit: "", track: "black-white" },
+  ],
+  vignette: [
+    { key: "amount", label: "Amount", ...VIGNETTE_LIMITS.amount, neutral: 0, unit: "" },
+    { key: "size", label: "Size", ...VIGNETTE_LIMITS.size, neutral: VIGNETTE.size, unit: "%" },
+    { key: "roundness", label: "Roundness", ...VIGNETTE_LIMITS.roundness, neutral: 0, unit: "" },
+    { key: "softness", label: "Softness", ...VIGNETTE_LIMITS.softness, neutral: VIGNETTE.softness, unit: "%" },
+  ],
+};
+
+// A shape's own numbers, in the order its panel lists them.
+export const SHAPE_FIELDS: Record<
+  Exclude<ShapeSetting, "cornerRadii">,
+  { label: string; glyph: string; unit?: string }
+> = {
+  sides: { label: "Sides", glyph: "var(--icon-shape-polygon)" },
+  points: { label: "Points", glyph: "var(--icon-star)" },
+  innerRadius: { label: "Inner radius", glyph: "var(--icon-inner-radius)", unit: "%" },
+  cornerRadius: { label: "Corner radius", glyph: "var(--icon-corner-radius)", unit: " px" },
+};

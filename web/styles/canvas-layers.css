@@ -246,7 +246,7 @@
 
 /* Icons side by side at a row's end sit closer than the row's gap; text
    before an icon keeps the whole gap. */
-:is(.canvas-layer-row, .canvas-layer-part)
+:is(.canvas-layer-row, .canvas-layer-part, .canvas-change-line)
   > :is(.canvas-layer-fx, .canvas-layer-opacity, .canvas-layer-lock)
   + :is(.canvas-layer-opacity, .canvas-layer-lock, .canvas-layer-eye) {
   margin-left: -4px;

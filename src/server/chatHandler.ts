@@ -75,6 +75,7 @@ import {
   readSkillForAssistant,
   skillsSection,
 } from "./assistantSkills.ts";
+import { CANVAS_GUIDE } from "./canvasChange.ts";
 import { type CanvasPictureStore, createDiskCanvasPictureStore } from "./canvasPictureStore.ts";
 import { describeSelectedNode, describeSelection, sliceLines } from "./chatSelection.ts";
 import { checkProposal, type ProposedEntries } from "./checkProposal.ts";
@@ -193,9 +194,7 @@ function unproposed(target: string, problems: readonly string[], mode: ChatMode)
 // Said when the user sees other text than the model sent, so it doesn't
 // take what's shown for its own words.
 function filledIn(proposed: string, shown: string): string {
-  return shown === proposed
-    ? ""
-    : " Pragma filled in what it derives from the space and wrote the Flow as its editor would.";
+  return shown === proposed ? "" : " Pragma filled in what it derives and wrote the file as its editor would.";
 }
 
 // How the model sees an image on screen: a raster image by asking for it, a
@@ -222,9 +221,6 @@ async function howToSeeCanvas(filePath: string, address: string): Promise<string
     "picture only when the answer depends on what it depicts, and then without asking first."
   );
 }
-
-// Said of an open canvas: its pane saves the file it holds over any other write.
-const CANVAS_HELD = "It can't be changed from chat while it's open: describe any change for the user to make there.";
 
 // The ceiling on model ↔ tool round-trips in one turn. A turn rarely
 // exceeds a handful of steps (read, search, read, edit); the ceiling exists
@@ -357,15 +353,17 @@ function libraryRowOf(rows: readonly LibraryRow[], address: string): LibraryRow 
   return isLibraryRoot(root) ? rows.find((library) => library.id === root.library) : null;
 }
 
-// A Flow or Table pane holds its file in memory and writes the whole
+type PaneBacked = "flow" | "table" | "canvas";
+
+// A Flow, Table or canvas pane holds its file in memory and writes the whole
 // of it back on its next save, so a write under one would turn that save
 // into a conflict.
-function isPaneBackedView(context: EditorContext): context is Extract<EditorContext, { view: "flow" | "table" }> {
-  return context.view === "flow" || context.view === "table";
+function isPaneBackedView(context: EditorContext): context is Extract<EditorContext, { view: PaneBacked }> {
+  return context.view === "flow" || context.view === "table" || context.view === "canvas";
 }
 
-// A change to an open Flow or Table reaches its pane instead, merged with
-// the user's edits there.
+// A change to an open Flow, Table or canvas reaches its pane instead, merged
+// with the user's edits there.
 function refusesChat(context: EditorContext, mode: ChatMode): boolean {
   return isPaneBackedView(context) && mode === "viewing";
 }
@@ -375,24 +373,26 @@ const RULES_WAIT =
   "A change to your instructions, an `AGENTS.md` or a skill, waits for the user to accept it in " +
   "Editing too, and so does a change that needs one: nothing is written until they do.";
 
-function openPaneEdit(view: "flow" | "table", mode: ChatMode): string {
-  const surface = view === "flow" ? "graph" : "Table";
+function openPaneEdit(view: PaneBacked, mode: ChatMode): string {
+  const surface = { flow: "graph", table: "Table", canvas: "canvas" }[view];
   const lands =
     mode !== "editing"
       ? `the change is drawn on the user's ${surface}, for them to accept or reject whole`
-      : view === "flow"
-        ? "the change lands on the user's graph as one step they can undo"
-        : "the change lands on the user's Table, and they can undo it";
-  const known =
-    view === "table"
-      ? " Keep each row's `data-id` and each column's `data-field` as they are, since the Table knows its " +
-        "rows and columns by them; a new row needs no `data-id`."
-      : "";
+      : view === "table"
+        ? "the change lands on the user's Table, and they can undo it"
+        : `the change lands on the user's ${surface} as one step they can undo`;
+  const known = {
+    flow: "",
+    table:
+      " Keep each row's `data-id` and each column's `data-field` as they are, since the Table knows its " +
+      "rows and columns by them; a new row needs no `data-id`.",
+    canvas: ` ${CANVAS_GUIDE}`,
+  }[view];
   return (
     "To change it, read its file whole and use propose_edits, or give propose_edit_file the whole new file: " +
     `${lands}, and a ` +
-    `${view === "flow" ? "value" : "cell"} they've changed since you read it stays theirs.${known} Its name, ` +
-    "metadata and format version can't be changed while it's open."
+    `${view === "table" ? "cell" : "value"} they've changed since you read it stays theirs.${known} Its ` +
+    `${view === "canvas" ? "name" : "name, metadata"} and format version can't be changed while it's open.`
   );
 }
 
@@ -402,6 +402,8 @@ function openPaneEdit(view: "flow" | "table", mode: ChatMode): string {
 // Flows that name them. A column whose cells reappear under a new id, or
 // whose label does, had its id changed.
 function heldByPane(relative: string, before: string, after: string): string[] {
+  // A canvas's one held field, its title, is refused wherever it is changed.
+  if (isCanvasFile(relative)) return [];
   const [was, wants] = isFlowFile(relative)
     ? [parseFlowFile(before), parseFlowFile(after)]
     : [parseTableFile(before), parseTableFile(after)];
@@ -518,11 +520,12 @@ async function describeBeside(
   if (beside.view === "folder")
     sentences.push(await describeShownFolder(spaceRoot, beside.dirPath, relative, libraries));
   if (beside.view === "image") sentences.push(howToSee(beside));
-  if (beside.view === "canvas") sentences.push(await howToSeeCanvas(beside.filePath, relative), CANVAS_HELD);
+  const canvas = beside.view === "canvas";
+  if (canvas) sentences.push(await howToSeeCanvas(beside.filePath, relative));
   const hidden =
     beside.view === "document" || beside.view === "applet" || beside.view === "class" || isPaneBackedView(beside);
   const isPrivate = hidden && (await isPrivateFile(beside.filePath));
-  if (hidden) {
+  if (hidden && !canvas) {
     sentences.push(
       isPrivate
         ? "It's marked `visibility: private`, so its content must never reach you, and read_space_file refuses it."
@@ -736,24 +739,19 @@ async function buildSpaceContext(
         libraryNote(libraries, address),
     );
     startDir = placed(address, path.dirname(context.filePath));
-  } else if (context.view === "canvas") {
-    const address = addressOf(spaceRoot, context);
-    sections.push(
-      `The user currently has the canvas \`${address}\` open in its editor, not a text document: there is no ` +
-        `"current document" open, so read_current_document and edit_current_document aren't available this ` +
-        `turn.${itsLink(linkTo, address)} ${await howToSeeCanvas(context.filePath, address)} ${CANVAS_HELD}` +
-        libraryNote(libraries, address),
-    );
-    startDir = placed(address, path.dirname(context.filePath));
   } else if (isPaneBackedView(context)) {
     const address = addressOf(spaceRoot, context);
-    const surface =
-      context.view === "flow"
-        ? `the Flow \`${address}\` open as its node graph`
-        : `the Table \`${address}\` open as rows and columns`;
-    const read = openDocumentIsPrivate
-      ? "It's marked `visibility: private`, so its content must never reach you, and read_space_file refuses it."
-      : "Read its file with read_space_file when answering needs what it contains.";
+    const surface = {
+      flow: `the Flow \`${address}\` open as its node graph`,
+      table: `the Table \`${address}\` open as rows and columns`,
+      canvas: `the canvas \`${address}\` open in its editor`,
+    }[context.view];
+    const read =
+      context.view === "canvas"
+        ? await howToSeeCanvas(context.filePath, address)
+        : openDocumentIsPrivate
+          ? "It's marked `visibility: private`, so its content must never reach you, and read_space_file refuses it."
+          : "Read its file with read_space_file when answering needs what it contains.";
     const change =
       refusesChat(context, mode) || openDocumentIsPrivate
         ? "It can't be changed from chat while it's open: describe any change for the user to make in the " +
@@ -1075,7 +1073,7 @@ export async function runChatOn(
     });
   }
   const systemSpec = spec
-    ? ` ${sandbox ? "Flows and Tables" : "Flows, Tables and Applets"} have exact file formats: read the kind's section with ` +
+    ? ` ${sandbox ? "Flows, Tables and canvases" : "Flows, Tables, canvases and Applets"} have exact file formats: read the kind's section with ` +
       "read_pragma_spec, and for a Flow the section of each node type it uses, before proposing or " +
       "describing a change to one, rather than inferring the format from an existing file."
     : "";
@@ -1218,13 +1216,10 @@ export async function runChatOn(
   // user, who alone may allow it.
   const outsideOf = (address: string): string | undefined =>
     mayChange(address) && !inScope(address) ? rootedScopeOf(rootScopesOnDisk(spaceRoot, address), address) : undefined;
-  // What the panes on screen hold: a Flow or Table takes a change there,
-  // but in Viewing.
+  // What the panes on screen hold: a Flow, Table or canvas takes a change
+  // there, but in Viewing.
   const onScreen = [context, ...(beside ? [beside] : [])].filter(isPaneBackedView);
-  const heldByPanes = [
-    ...onScreen.filter((view) => refusesChat(view, mode)).map((view) => view.filePath),
-    ...[context, ...(beside ? [beside] : [])].flatMap((view) => (view.view === "canvas" ? [view.filePath] : [])),
-  ];
+  const heldByPanes = onScreen.filter((view) => refusesChat(view, mode)).map((view) => view.filePath);
   const inPanes = onScreen.filter((view) => !refusesChat(view, mode)).map((view) => view.filePath);
   const staged = createStagedChanges((count) => activity?.staged(count));
   // Whether the change staged for `target` is written as the reply arrives,
@@ -1379,7 +1374,7 @@ export async function runChatOn(
           "document first — read_current_document with no line numbers — so your edit is based on " +
           "its current contents: what you pass here replaces the entire file, so a reply built from " +
           "only a line range would delete everything outside it. An edit before you've read it whole " +
-          "this turn is refused. A Flow, Table, Class or Applet is " +
+          "this turn is refused. A Flow, Table, Class, Applet or canvas is " +
           `checked first: if this answers with problems, nothing was ${editing ? "changed" : "proposed"}, so fix them and call it ` +
           "again. Call it once, with every change in it: calling it again replaces the earlier edit. To " +
           "change only parts of the document, use propose_edits.",
@@ -1674,8 +1669,8 @@ export async function runChatOn(
       "Call it once for each file the request needs, one call at a time, a file before one that names " +
       "it, such as a Table before the Flow that writes to it; calling it again for the same path " +
       "replaces the earlier one. A file's folders are made with it, so propose a folder only to leave " +
-      "it empty. A Flow, Table, " +
-      `Class or Applet is checked first: if this answers with problems, nothing was ${editing ? "created" : "proposed"}, so ` +
+      "it empty. A Flow, Table, Class, " +
+      `Applet or canvas is checked first: if this answers with problems, nothing was ${editing ? "created" : "proposed"}, so ` +
       "fix them and call it again. " +
       (changesSkills
         ? "To add a skill, create `.agents/skills/<name>/SKILL.md`, whose frontmatter gives its `name`, the " +
@@ -2055,8 +2050,8 @@ export async function runChatOn(
     );
   // What both edit tools say after what sets them apart.
   const editRules =
-    "an edit to a file you're creating this turn changes what it's created with. A Flow, Table, Class or Applet " +
-    "is checked first: if this answers with problems, nothing was " +
+    "an edit to a file you're creating this turn changes what it's created with. A Flow, Table, Class, Applet or " +
+    "canvas is checked first: if this answers with problems, nothing was " +
     `${editing ? "changed" : "proposed"}, so fix them and call it again. ` +
     (changesSkills
       ? "To change one of your skills, read its file whole, with read_skill or with read_space_file and its " +

@@ -19,7 +19,6 @@ import type {
 } from "../../../src/protocol/api.ts";
 import { formatAspectRatio } from "../../../src/protocol/aspectRatio.ts";
 import type {
-  AdjustmentFilter,
   AdjustmentLook,
   BlendMode,
   CanvasBrightnessContrastLayer,
@@ -43,6 +42,7 @@ import type {
   ReplacementFit,
   TextAlign,
 } from "../../../src/protocol/canvasFile.ts";
+import { matchLayers } from "../../../src/protocol/canvasMerge.ts";
 import {
   type CornerRadii,
   SHAPE_DEFAULTS,
@@ -64,7 +64,9 @@ import {
   isLutFile,
   type MetadataEntry,
 } from "../../../src/protocol/types.ts";
-import { plainVignette, VIGNETTE_LIMITS, type Vignette, type VignetteFrame } from "../../../src/protocol/vignette.ts";
+import { plainVignette, type Vignette, type VignetteFrame } from "../../../src/protocol/vignette.ts";
+import { type CanvasProposals, createCanvasProposals } from "../../canvasProposals.ts";
+import { CANVAS_TARGET, type CanvasStandIn } from "../../canvasReview.ts";
 import {
   type CanvasFontsResponse,
   type CanvasImagesResponse,
@@ -111,6 +113,8 @@ import { onPresetsChanged, pragmaSizes } from "../../core/presets.ts";
 import { pathNames, writePathFrom } from "../../core/spaceTree.ts";
 import { scopeOfTab } from "../../core/tabContext.ts";
 import { createCanvasArea } from "../../lib/canvasArea.ts";
+import { createCanvasChangeMarks, type MarkBox } from "../../lib/canvasChangeMarks.ts";
+import { canvasChangeRow, fillChangeRow, PENDING_LOOK } from "../../lib/canvasChangeRows.ts";
 import { createCurvesEditor } from "../../lib/canvasCurves.ts";
 import {
   addEffectItems,
@@ -122,6 +126,17 @@ import {
   effectList,
   joinNames,
 } from "../../lib/canvasEffects.ts";
+import {
+  adjustmentOf,
+  LOOKS,
+  type LookKind,
+  lookItem,
+  newLook,
+  SHAPE_FIELDS,
+  SLIDERS,
+  SOLID_COLOR,
+  VIGNETTE,
+} from "../../lib/canvasLayerFields.ts";
 import { createLevelsEditor } from "../../lib/canvasLevels.ts";
 import { createCanvasProof } from "../../lib/canvasProof.ts";
 import { clampCanvasSide, MAX_CANVAS_SIDE } from "../../lib/canvasSides.ts";
@@ -158,7 +173,7 @@ import {
   wireChoicePicker,
 } from "../../lib/picker.ts";
 import { createSegmented, type SegmentedOption } from "../../lib/segmented.ts";
-import { createSliderRow, type SliderTrack } from "../../lib/sliderRow.ts";
+import { createSliderRow } from "../../lib/sliderRow.ts";
 import { type ContentBox, createStageScrollbars } from "../../lib/stageScrollbars.ts";
 import { TOOLTIP_DELAY_MS, TOOLTIP_WARM_MS } from "../../lib/tooltip.ts";
 import { createGuidesOverlay, toggleGuides } from "../../lib/videoGuides.ts";
@@ -183,9 +198,10 @@ import {
   presetSources,
 } from "../../services/presetMenu.ts";
 import { namesIn, writableRoots } from "../../services/saveFrame.ts";
-import type { SaveQueue } from "../../services/saveQueue.ts";
+import type { SaveQueue, SaveSource } from "../../services/saveQueue.ts";
 import { canvasToolsColumn, lastCanvasSize, type Setting } from "../../services/settings.ts";
 import type { Tabs } from "../../services/tabs.ts";
+import type { PendingKind, ThreadReviews } from "../../services/threadReviews.ts";
 import { openTreePicker } from "../../services/treePicker.ts";
 import { guidesMenuItem } from "../../services/videoMenu.ts";
 import type { MetadataProperties, MetadataTypes } from "../metadataProperties.ts";
@@ -317,83 +333,6 @@ function resizeFrom({ layer, from }: HandleTarget<PlacedLayer>, corner: { x: num
   };
 }
 
-// The range an adjustment's field takes and the amounts its chevron lists.
-// Each list holds the amount that changes nothing, since the field has no Reset.
-const MIX = { min: 0, max: 100, presets: [0, 10, 25, 50, 75, 90, 100] };
-
-// Each filter an adjustment applies alone, as + › Adjustment lists it after
-// Brightness/Contrast and Hue/Saturation, with the amount a new layer starts at.
-const ADJUSTMENTS: readonly {
-  filter: AdjustmentFilter;
-  label: string;
-  glyph: string;
-  min: number;
-  max: number;
-  presets: readonly number[];
-  start: number;
-}[] = [
-  { filter: "grayscale", label: "Grayscale", glyph: "var(--icon-grayscale)", ...MIX, start: 100 },
-  { filter: "sepia", label: "Sepia", glyph: "var(--icon-sepia)", ...MIX, start: 100 },
-  { filter: "invert", label: "Invert", glyph: "var(--icon-invert)", ...MIX, start: 100 },
-];
-
-const adjustmentOf = (filter: AdjustmentFilter) => ADJUSTMENTS.find((each) => each.filter === filter) ?? ADJUSTMENTS[0];
-
-type LookKind = AdjustmentLook["filter"];
-const SOLID_COLOR = "#000000";
-const VIGNETTE: Vignette = { amount: -50, size: 75, softness: 50 };
-const LOOKS = [
-  { filter: "brightness-contrast", label: "Brightness/Contrast", glyph: "var(--icon-brightness)", group: "filters" },
-  { filter: "hue-saturation", label: "Hue/Saturation", glyph: "var(--icon-hue)", group: "filters" },
-  ...ADJUSTMENTS.map(({ filter, label, glyph }) => ({ filter, label, glyph, group: "filters" })),
-  { filter: "levels", label: "Levels", glyph: "var(--icon-levels)", group: "looks" },
-  { filter: "curves", label: "Curves", glyph: "var(--icon-curves)", group: "looks" },
-  { filter: "lut", label: "LUT", glyph: "var(--icon-cube)", group: "looks" },
-  { filter: "vignette", label: "Vignette", glyph: "var(--icon-vignette)", group: "looks" },
-  { filter: "solid-color", label: "Solid color", glyph: "var(--icon-droplet)", group: "fill" },
-] as const;
-const lookItem = (kind: LookKind) => LOOKS.find((each) => each.filter === kind) ?? LOOKS[0];
-
-function newLook(kind: LookKind): AdjustmentLook {
-  if (kind === "solid-color") return { filter: kind, color: SOLID_COLOR };
-  if (kind === "levels") return { filter: "levels", levels: {} };
-  if (kind === "curves") return { filter: "curves", curves: {} };
-  if (kind === "lut") return { filter: "lut", lut: "" };
-  if (kind === "vignette") return { filter: "vignette", vignette: VIGNETTE };
-  if (kind === "brightness-contrast") return { filter: kind, brightness: 100, contrast: 100 };
-  if (kind === "hue-saturation") return { filter: kind, hue: 0, saturation: 0, lightness: 0 };
-  return { filter: kind, amount: adjustmentOf(kind).start };
-}
-
-// The looks set on sliders: each slider's range, unit and the value a double
-// click puts back, which changes nothing where the slider has one.
-interface LookSlider {
-  key: string;
-  label: string;
-  min: number;
-  max: number;
-  neutral: number;
-  unit: string;
-  track?: SliderTrack;
-}
-const SLIDERS: Record<"brightness-contrast" | "hue-saturation" | "vignette", readonly LookSlider[]> = {
-  "brightness-contrast": [
-    { key: "brightness", label: "Brightness", min: 0, max: 200, neutral: 100, unit: "%" },
-    { key: "contrast", label: "Contrast", min: 0, max: 200, neutral: 100, unit: "%" },
-  ],
-  "hue-saturation": [
-    { key: "hue", label: "Hue", min: -180, max: 180, neutral: 0, unit: "°", track: "hue" },
-    { key: "saturation", label: "Saturation", min: -100, max: 100, neutral: 0, unit: "", track: "gray-color" },
-    { key: "lightness", label: "Lightness", min: -100, max: 100, neutral: 0, unit: "", track: "black-white" },
-  ],
-  vignette: [
-    { key: "amount", label: "Amount", ...VIGNETTE_LIMITS.amount, neutral: 0, unit: "" },
-    { key: "size", label: "Size", ...VIGNETTE_LIMITS.size, neutral: VIGNETTE.size, unit: "%" },
-    { key: "roundness", label: "Roundness", ...VIGNETTE_LIMITS.roundness, neutral: 0, unit: "" },
-    { key: "softness", label: "Softness", ...VIGNETTE_LIMITS.softness, neutral: VIGNETTE.softness, unit: "%" },
-  ],
-};
-
 // What a look's settings change, and where: an adjustment layer's own, or
 // the one at `index` in a layer's list.
 type LookChange =
@@ -454,13 +393,6 @@ const SHAPE_NOUNS: Record<ShapeName, string> = {
   triangle: "a triangle",
   polygon: "a polygon",
   star: "a star",
-};
-// A shape's own numbers, in the order its panel lists them.
-const SHAPE_FIELDS: Record<Exclude<ShapeSetting, "cornerRadii">, { label: string; glyph: string; unit?: string }> = {
-  sides: { label: "Sides", glyph: "var(--icon-shape-polygon)" },
-  points: { label: "Points", glyph: "var(--icon-star)" },
-  innerRadius: { label: "Inner radius", glyph: "var(--icon-inner-radius)", unit: "%" },
-  cornerRadius: { label: "Corner radius", glyph: "var(--icon-corner-radius)", unit: " px" },
 };
 // A rectangle's corners as its panel lays them out, two to a row, each with
 // its place among the radii, which go clockwise.
@@ -523,6 +455,15 @@ function carryMarks(from: readonly CanvasLayer[], to: readonly CanvasLayer[]): v
   });
 }
 
+// The same by which layer is which, between two canvases that hold their
+// layers in other places.
+function carryFolds(nowOf: ReadonlyMap<CanvasLayer, CanvasLayer>): void {
+  for (const [was, now] of nowOf) {
+    setFxFolded(now, isFxFolded(was));
+    if (was.kind === "group" && now.kind === "group") setFolded(now, isFolded(was));
+  }
+}
+
 // Whether `now` is still the layer `asked` was: every value alike but its
 // place among the file's elements, which a layer added above it moves.
 function sameLayer(now: CanvasLayer, asked: CanvasLayer): boolean {
@@ -542,13 +483,15 @@ export interface CanvasPaneDeps {
   importImage: typeof postCanvasImport;
   writeImport: SaveQueue["writeImport"];
   noteRevision(path: string, revision: string): void;
-  scheduleSave(path: string, content: string, written: () => void): void;
+  scheduleSave(path: string, content: string, written: () => void, source?: SaveSource): void;
   settledRevision(path: string): string | undefined;
   /** What is queued or held for `path` and not yet on disk. */
   pendingContent(path: string): string | undefined;
   /** Writes `path`'s pending save now; false while it is still unwritten. */
   flush(path: string): Promise<boolean>;
   dialog(): DialogService;
+  /** The thread whose pending set changes the open canvas. */
+  reviews: Pick<ThreadReviews, "owner" | "thread" | "subscribe">;
   contextMenu: PickerMenus;
   openPath(path: string): void;
   /** Opens a picker of the space's images under `anchor`. */
@@ -579,7 +522,9 @@ export interface CanvasPaneDeps {
   shortcutFor(command: string): string | undefined;
 }
 
-export interface CanvasPane extends EditorPane {
+export interface CanvasPane extends EditorPane, Pick<CanvasProposals, "propose" | "decideProposal"> {
+  /** Shows a line of the assistant's change to the canvas. */
+  showProposalLine: CanvasProposals["showLine"];
   /** Whether a canvas is open and read, read-only or not. */
   isOpen(): boolean;
   /** Whether the open canvas can be changed: open, read, and not read-only. */
@@ -624,6 +569,7 @@ export interface CanvasPaneWiring {
     "noteRevision" | "schedule" | "flush" | "pendingContent" | "settledRevision" | "writeImport"
   >;
   dialog(): DialogService;
+  reviews: CanvasPaneDeps["reviews"];
   contextMenu: PickerMenus;
   tabs(): Pick<Tabs, "openSpacePath">;
   commandContext(): CommandContext;
@@ -633,7 +579,7 @@ export interface CanvasPaneWiring {
 export function canvasPane(
   commands: Pick<CommandRegistry, "register" | "run">,
   menus: Pick<MenuRegistry, "register">,
-  { keybindings, saveQueue, dialog, contextMenu, tabs, commandContext, metadataProperties }: CanvasPaneWiring,
+  { keybindings, saveQueue, dialog, reviews, contextMenu, tabs, commandContext, metadataProperties }: CanvasPaneWiring,
 ): EditorPaneDescriptor {
   const canvasOf = (pane: EditorPane | undefined) => (isCanvasPane(pane) ? pane : undefined);
   const keyEdits: { id: string; label: string; edit: CanvasKeyEdit; keys: string[] }[] = [
@@ -746,11 +692,12 @@ export function canvasPane(
     create: (group) =>
       createCanvasPane(group, {
         noteRevision: saveQueue.noteRevision,
-        scheduleSave: (path, content, written) => saveQueue.schedule(path, content, written),
+        scheduleSave: (path, content, written, source) => saveQueue.schedule(path, content, written, source),
         settledRevision: (path) => saveQueue.settledRevision(path),
         pendingContent: (path) => saveQueue.pendingContent(path),
         flush: (path) => saveQueue.flush(path),
         dialog,
+        reviews,
         contextMenu,
         openPath: (path) => void tabs().openSpacePath(path),
         loadFile: fetchFile,
@@ -809,6 +756,13 @@ interface Size {
   height: number;
 }
 
+interface SaveOptions {
+  /** The text is one the canvas had before. */
+  restoring?: boolean;
+  /** Who made the change, when it isn't the user. */
+  source?: SaveSource;
+}
+
 // What an Undo or Redo shows beside the text it restores.
 interface ShownEdit {
   selected: LayerPath | undefined;
@@ -827,6 +781,10 @@ export function createCanvasPane(
   const picks = createViewBinding(deps.views);
   let parsed: ParsedCanvas | undefined;
   let layers: CanvasLayer[] = [];
+  // A canvas shown in the open one's place, which takes no edit: `parsed` and
+  // `layers` are its own then, and the open canvas's wait in `aside`.
+  let standIn: CanvasStandIn | undefined;
+  let aside: { parsed: ParsedCanvas; layers: CanvasLayer[] } | undefined;
   let images: Record<string, CanvasLayerImage> = {};
   let fonts: Record<string, CanvasLayerFont> = {};
   let luts: Record<string, CanvasLayerLut> = {};
@@ -937,7 +895,8 @@ export function createCanvasPane(
   const guidesBox = el("div", "canvas-guides");
   const guides = createGuidesOverlay(picks.guides);
   guidesBox.append(guides.element);
-  viewport.append(checker, box, guidesBox, outline);
+  const changeMarks = createCanvasChangeMarks();
+  viewport.append(checker, box, guidesBox, outline, changeMarks.element);
   const area = createCanvasArea({
     toCanvas: canvasPoint,
     toStage: (point) => {
@@ -1150,7 +1109,7 @@ export function createCanvasPane(
     }
     item.setAttribute("style", format.textStyle(layer, stack, stageFamily(layer)));
     if (path && item !== editing?.item) {
-      const frame = textInk.draw(pathKey(at), item, path, layer, fontOf(layer), dragging || staged !== layers);
+      const frame = textInk.draw(pathKey(at), item, path, layer, fontOf(layer), dragging || staged !== resting());
       if (frame) frameVignettes(item, layer, frame);
     }
   }
@@ -1187,6 +1146,7 @@ export function createCanvasPane(
     img.addEventListener("load", () => {
       const fresh = !sizes.has(url);
       sizes.set(url, { width: img.naturalWidth, height: img.naturalHeight });
+      if (fresh) proposals.factsChanged();
       if (fresh && !image.size && imageNodes().some(({ layer }) => layer.replacementFit && imageOf(layer) === image)) {
         drawStage();
         drawList();
@@ -1257,7 +1217,7 @@ export function createCanvasPane(
   }
 
   function updateProof(): void {
-    if (!pixelView || !path || dragging || editing || staged !== layers || textInk.pending()) {
+    if (!pixelView || !path || dragging || editing || standIn || staged !== layers || textInk.pending()) {
       proof.clear();
       return;
     }
@@ -1275,8 +1235,13 @@ export function createCanvasPane(
     guides.setSize(width, height);
   }
 
+  // What the stage draws with no edit previewed.
+  function resting(): readonly CanvasLayer[] {
+    return standIn?.stage ?? layers;
+  }
+
   // `tree` stands in for the layers while an edit is previewed.
-  function drawStage(tree: readonly CanvasLayer[] = layers): void {
+  function drawStage(tree: readonly CanvasLayer[] = resting()): void {
     if (!format) return;
     if (dragging) {
       redrawHeld = true;
@@ -1364,7 +1329,7 @@ export function createCanvasPane(
       if (used === 0) elements.delete(url);
       else held.length = Math.min(held.length, used);
     }
-    hint.hidden = !parsed || parsed.readOnly !== undefined || layers.length > 0;
+    hint.hidden = !parsed || parsed.readOnly !== undefined || standIn !== undefined || layers.length > 0;
     drawSelection();
   }
 
@@ -1612,6 +1577,7 @@ export function createCanvasPane(
   // The scrollbars are measured at each of its draws: a restage, an
   // image's size arriving, a step of a drag.
   function drawSelection(preview?: CanvasLayer): void {
+    drawChangeMarks();
     const layer = preview ?? (selected && layerAtPath(staged, selected));
     const shown = selected && layer && drawnSelection(layer);
     let rect: DOMRect | undefined;
@@ -1630,6 +1596,8 @@ export function createCanvasPane(
     // The outline and its handles are Move's, and typing's: another tool's
     // press never reaches them.
     if (tools.tool !== "move" && !editing) rect = undefined;
+    // A marked layer has its mark's box, drawn heavier while it is picked.
+    if (changeOf(selectedLayer())) rect = undefined;
     outline.hidden = !rect;
     if (!rect || !layer) {
       showSelectionName();
@@ -1659,6 +1627,69 @@ export function createCanvasPane(
     selectionNameText.textContent = layer.name;
     paintLabel(selectionName, layer.labelColor);
     showSelectionName();
+  }
+
+  function boxOf(layer: PlacedLayer, size: Size): MarkBox {
+    const offset = offsetOf(layer, size);
+    const { x, y } = placed(layer);
+    return { x: x + offset.x, y: y + offset.y, ...size, rotation: layer.rotation ?? 0 };
+  }
+
+  // What the change drawn did to `layer`: nothing where all it would have
+  // set stayed the user's.
+  function changeOf(layer: CanvasLayer | undefined): PendingKind | undefined {
+    const mark = layer && standIn?.marks.get(layer);
+    return mark && (mark.was ? "edit" : PENDING_LOOK[mark.kind]);
+  }
+
+  // Text as it was, which nothing on the stage draws, measured as the browser
+  // sets it.
+  function measureText(layer: CanvasTextLayer): Size | undefined {
+    if (!format) return undefined;
+    const item = el("li");
+    item.dataset.kind = "text";
+    item.setAttribute("style", format.textStyle(layer, 0, stageFamily(layer)));
+    item.textContent = layer.text;
+    box.append(item);
+    const size = textBox(item);
+    item.remove();
+    return size.width > 0 && size.height > 0 ? size : undefined;
+  }
+
+  // A box around each layer the change touched. A group's or an adjustment's
+  // would lie over those inside or beneath it, so it shows only while the
+  // layer is picked.
+  function drawChangeMarks(): void {
+    if (!standIn) {
+      changeMarks.show([]);
+      return;
+    }
+    let before: MarkBox | undefined;
+    const drawn = layerNodes(layers).flatMap(({ layer, path: at }) => {
+      const kind = changeOf(layer);
+      const picked = samePath(at, selected);
+      if (!kind || at.some((_, depth) => layerAtPath(layers, at.slice(0, depth + 1))?.hidden)) return [];
+      if (!isPlaced(layer)) {
+        if (!picked) return [];
+        const { width, height } = canvasSize();
+        const rect = layer.kind === "group" ? boundsOf(layer, at) : new DOMRect(0, 0, width, height);
+        if (!rect) return [];
+        const { x, y } = rect;
+        return [{ box: { x, y, width: rect.width, height: rect.height, rotation: 0 }, name: layer.name, kind, picked }];
+      }
+      const size = sizeOf(layer, at);
+      if (!size) return [];
+      const now = boxOf(layer, size);
+      const mark = picked ? standIn?.marks.get(layer) : undefined;
+      const was = isPlaced(mark?.was) ? mark.was : undefined;
+      const wasSize = was && (was.kind === "text" ? measureText(was) : sizeOf(was));
+      const box = was && wasSize && boxOf(was, wasSize);
+      if (box && (Object.keys(box) as (keyof MarkBox)[]).some((side) => Math.abs(box[side] - now[side]) >= 1)) {
+        before = box;
+      }
+      return [{ box: now, name: layer.name, kind, picked }];
+    });
+    changeMarks.show(drawn, before);
   }
 
   // The name runs the outline's width, or stops short of the rotate handle
@@ -1870,10 +1901,14 @@ export function createCanvasPane(
     };
     const up = () => stop(true);
     const cancel = () => stop(false);
+    dropDrag = cancel;
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
     window.addEventListener("pointercancel", cancel);
   });
+
+  // Ends the layer's or the handle's drag under way, keeping nothing of it.
+  let dropDrag: (() => void) | undefined;
 
   // ---- Drawing a shape ----
 
@@ -2027,6 +2062,7 @@ export function createCanvasPane(
   // held, and says whether that canvas is still the one open.
   function endDrag(opened: string | undefined): boolean {
     dragging = false;
+    dropDrag = undefined;
     if (drawnOutline) drawnOutline.dragged = false;
     // A drag's first step can hide the name before it draws, as the pointer
     // leaving would: the name still waits anew, never back at once.
@@ -2111,6 +2147,7 @@ export function createCanvasPane(
     };
     const up = () => stop(true);
     const cancel = () => stop(false);
+    dropDrag = cancel;
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", up);
     window.addEventListener("pointercancel", cancel);
@@ -2285,6 +2322,8 @@ export function createCanvasPane(
     if (editing) return;
     drawStage(staged);
     if (adjustmentPanel?.filter === "levels") drawSettings();
+    // The edit waits for the open canvas's own text.
+    if (aside) return;
     const edit = measuring;
     measuring = undefined;
     if (dragging || edit?.tree !== layers || staged !== layers || !canEdit()) return;
@@ -2347,9 +2386,14 @@ export function createCanvasPane(
 
   // ---- Edits ----
 
+  // What stands in for the canvas takes no edit.
+  function canEdit(): boolean {
+    return standIn === undefined && canSave();
+  }
+
   // A canvas in a read-only library takes no edit, which its save would
   // fail; a listing can change that while it is open.
-  function canEdit(): boolean {
+  function canSave(): boolean {
     return (
       parsed !== undefined &&
       parsed.readOnly === undefined &&
@@ -2375,13 +2419,19 @@ export function createCanvasPane(
     return parsed?.infinite === true;
   }
 
-  function save(at: string, content: string, restoring = false): void {
-    deps.scheduleSave(at, content, () => {
-      if (path !== at || parsed?.html !== content) return;
-      if (!dragging) updateProof();
-      // Undo or redo can restore bytes at a cached address on save.
-      if (restoring) void refreshImages();
-    });
+  function save(at: string, content: string, { restoring = false, source }: SaveOptions = {}): void {
+    deps.scheduleSave(
+      at,
+      content,
+      () => {
+        if (path !== at || parsed?.html !== content) return;
+        if (!dragging) updateProof();
+        // Undo or redo can restore bytes at a cached address on save.
+        if (restoring) void refreshImages();
+      },
+      source,
+    );
+    proposals.edited();
   }
 
   // Writes the layers, size and resolution into the file's text, reads that
@@ -2402,7 +2452,12 @@ export function createCanvasPane(
   function prepareChange(
     next: readonly CanvasLayer[],
     size: Size,
-    { ppi, infinite, imported }: { ppi?: number | null; infinite?: boolean; imported?: CanvasImageLayer },
+    {
+      ppi,
+      infinite,
+      imported,
+      source,
+    }: { ppi?: number | null; infinite?: boolean; imported?: CanvasImageLayer; source?: SaveSource },
   ) {
     if (!format || !parsed || !path || !canEdit()) return;
     const opened = path;
@@ -2430,7 +2485,7 @@ export function createCanvasPane(
         parsed = read;
         layers = [...read.layers];
         carryMarks(next, layers);
-        if (changed && !imported) save(opened, content);
+        if (changed && !imported) save(opened, content, { source });
         draw();
         measuring = changed && isInfinite() && textInk.pending() ? { tree: layers } : undefined;
         if (fit && (fit.shift.x || fit.shift.y)) panBy(fit.shift);
@@ -2444,7 +2499,7 @@ export function createCanvasPane(
   // A property edit saves at once and takes no Undo step, so Undo and Redo
   // change only the picture. It leaves the layers and the stage alone, as
   // the description field saves on every key.
-  function setMetadata(metadata: MetadataEntry[]): void {
+  function setMetadata(metadata: MetadataEntry[], source?: SaveSource): void {
     stopTyping();
     if (!format || !parsed || !path || !canEdit()) return;
     const blank = isBlank();
@@ -2452,7 +2507,7 @@ export function createCanvasPane(
     const read = format.parseCanvasFile(content);
     if (!read || read.readOnly !== undefined) return;
     parsed = read;
-    save(path, content);
+    save(path, content, { source });
     history.replaced(content);
     if (blank) draw();
   }
@@ -2462,7 +2517,10 @@ export function createCanvasPane(
       properties.clear();
       return;
     }
-    properties.show(path, parsed.metadata, { onChange: canEdit() ? setMetadata : undefined, types });
+    properties.show(path, parsed.metadata, {
+      onChange: canEdit() ? (metadata) => setMetadata(metadata) : undefined,
+      types,
+    });
   }
 
   // A step's text holds the properties it was recorded with, which a
@@ -2496,7 +2554,7 @@ export function createCanvasPane(
     layers = [...read.layers];
     carryMarks(was, layers);
     renaming = undefined;
-    save(path, text, true);
+    save(path, text, { restoring: true });
     if (text !== step.text) history.replaced(text);
     const shown = step.view;
     if (shown.origin.x !== origin.x || shown.origin.y !== origin.y) {
@@ -2814,9 +2872,14 @@ export function createCanvasPane(
         } finally {
           if (writingImport === load) writingImport = undefined;
         }
-        if (load !== loads || original !== parsed) return;
-        change.apply();
-        select(at);
+        if (load !== loads) return;
+        const shown = standIn;
+        swap(undefined);
+        if (original === parsed) {
+          change.apply();
+          select(at);
+        }
+        if (shown) proposals.shownChanged();
         await refreshImages();
       } catch (error) {
         if (load !== loads) return;
@@ -3440,7 +3503,9 @@ export function createCanvasPane(
   function shownRows(): { node: LayerNode; part?: LayerPart }[] {
     return layerNodes(layers, isFolded).flatMap((node) => [
       { node },
-      ...(isFxFolded(node.layer) ? [] : partsOf(node.layer).map((part) => ({ node, part }))),
+      ...(isFxFolded(node.layer) || standIn?.marks.get(node.layer)?.kind === "removed"
+        ? []
+        : partsOf(node.layer).map((part) => ({ node, part }))),
     ]);
   }
 
@@ -3460,7 +3525,9 @@ export function createCanvasPane(
     const { width, height } = canvasSize();
     list.style.setProperty("--canvas-ratio", width && height ? String(width / height) : "1");
     list.replaceChildren(
+      ...(standIn?.said.length ? [canvasChangeRow(standIn.said, showingCanvas)] : []),
       ...shownRows().flatMap(({ node: { layer, path: at, depth }, part }) => {
+        const mark = standIn?.marks.get(layer);
         if (part) {
           const first = "effect" in part ? part.effect === effectsOf(layer)[0] : part.adjust === 0;
           const row = partRow(at, depth, layer, part);
@@ -3483,16 +3550,24 @@ export function createCanvasPane(
         // A detail is drawn only with text: an empty one would take a gap of
         // its own between the icons on either side.
         const detail = detailOf(layer);
-        row.append(
+        const parts = [
           layer.kind === "group" ? foldButton(at, layer) : el("span", "canvas-layer-fold"),
           thumbOf(layer),
           samePath(at, renaming) ? nameField(at, layer) : el("span", "canvas-layer-name", layer.name),
-          ...fxButton(at, layer),
-          ...(detail ? [el("span", "canvas-layer-detail", detail)] : []),
-          ...opacityMark(layer, at),
-          ...unlockButton(at, layer),
-          eyeButton(at, layer),
-        );
+        ];
+        // One taken out has nothing left to set.
+        if (mark?.kind !== "removed") {
+          parts.push(
+            ...fxButton(at, layer),
+            ...(detail ? [el("span", "canvas-layer-detail", detail)] : []),
+            ...opacityMark(layer, at),
+            ...unlockButton(at, layer),
+            eyeButton(at, layer),
+          );
+        }
+        const group = layer.kind === "group";
+        const holding = group && isFolded(layer) && (standIn?.holding.has(layer) ?? false);
+        fillChangeRow(row, parts, mark, { group, holding });
         return row;
       }),
     );
@@ -3515,6 +3590,12 @@ export function createCanvasPane(
   // canvas opens or a change comes in, its paths name other layers.
   list.addEventListener("pointerdown", (event) => {
     const target = event.target as Element;
+    if (target.closest(".canvas-change-canvas") && event.button === 0) {
+      event.preventDefault();
+      showCanvasSettings(false);
+      list.focus();
+      return;
+    }
     const partRow = target.closest<HTMLElement>(".canvas-layer-part");
     if (partRow && event.button === 0 && !target.closest("button")) {
       event.preventDefault();
@@ -5244,7 +5325,7 @@ export function createCanvasPane(
     if (parsed.ppi)
       appendMetaRow(info.body, "Print size", `${printSize(width, height, parsed.ppi)} at ${parsed.ppi} ppi`);
     const undrawn = parsed.undrawn.length;
-    const nodes = layerNodes(layers);
+    const nodes = keptNodes();
     const count = (kind: "image" | "text" | "shape" | "group" | "adjustment") =>
       nodes.filter(({ layer }) => (kind === "image" ? isImage(layer) : layer.kind === kind)).length;
     const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -5340,6 +5421,11 @@ export function createCanvasPane(
     if (onCanvas(point)) addText(point);
   }
 
+  // Every layer the canvas has: not one Changes puts back to show it gone.
+  function keptNodes(): LayerNode[] {
+    return layerNodes(layers).filter(({ layer }) => standIn?.marks.get(layer)?.kind !== "removed");
+  }
+
   // The canvas's size and how many layers it has; or the area selected; or
   // what the next click does while one tool waits on it.
   function drawReadout(): void {
@@ -5370,7 +5456,7 @@ export function createCanvasPane(
       group.reportReadout("Click to place text, or click a text layer to edit it");
       return;
     }
-    const count = layerNodes(layers).length;
+    const count = keptNodes().length;
     group.reportReadout(`${count} ${count === 1 ? "layer" : "layers"} · ${width} × ${height}`, sizeAction);
   }
 
@@ -5391,8 +5477,10 @@ export function createCanvasPane(
         : parsed?.readOnly && `This canvas is read-only. ${parsed.readOnly}`;
     notice.hidden = !problem;
     notice.textContent = problem || "";
-    viewToggle.disabled = !parsed || !!parsed.readOnly;
-    if (viewToggle.disabled) setPixelView(false);
+    const unread = !parsed || !!parsed.readOnly;
+    if (unread) setPixelView(false);
+    // The picture is of the canvas itself, never of what stands in for it.
+    viewToggle.disabled = unread || standIn !== undefined;
     drawStage();
     drawList();
     drawSettings();
@@ -5416,7 +5504,7 @@ export function createCanvasPane(
 
   // The LUTs the picture draws, each with its layer's name: shown, on
   // layers shown in shown groups.
-  function drawnLuts(list: readonly CanvasLayer[] = layers): { name: string; lut: string }[] {
+  function drawnLuts(list: readonly CanvasLayer[]): { name: string; lut: string }[] {
     return list.flatMap((layer) => {
       if (layer.hidden) return [];
       const own = looksOf(layer).flatMap((look) =>
@@ -5458,13 +5546,15 @@ export function createCanvasPane(
     for (const src of lutSrcs) if (!found.luts[src]) delete luts[src];
     stopTyping();
     draw();
+    proposals.factsChanged();
   }
 
   // A LUT file that can't be read draws nothing in the picture either, so
   // each drawn one is read before the export says what it leaves out.
   async function leftOut(): Promise<LeftOutLayer[]> {
+    const own = aside?.layers ?? layers;
     const lutsLeftOut = await Promise.all(
-      drawnLuts().map(async (layer): Promise<LeftOutLayer[]> => {
+      drawnLuts(own).map(async (layer): Promise<LeftOutLayer[]> => {
         if (isLutMissing(layer)) return [{ name: layer.name, why: "missing LUT" }];
         const file = lutFileOf(layer);
         const read = file && (await readCube(file));
@@ -5472,7 +5562,7 @@ export function createCanvasPane(
       }),
     );
     return [
-      ...(format?.drawnImages(layers) ?? [])
+      ...(format?.drawnImages(own) ?? [])
         .filter((layer) => !imageOf(layer))
         .map((layer) => ({ name: layer.name, why: "missing" as const })),
       ...lutsLeftOut.flat(),
@@ -5511,6 +5601,7 @@ export function createCanvasPane(
   }
 
   function show(file: CanvasFileResponse, loaded: CanvasFormat): void {
+    swap(undefined);
     const opened = file.path !== path;
     format = loaded;
     sheet.textContent = loaded.CANVAS_STYLESHEET;
@@ -5550,7 +5641,138 @@ export function createCanvasPane(
     if (opened && isBlank()) showCanvasSettings(false);
     if (layerNodes(layers).some(({ layer }) => layer.kind === "text" && layer.fontFamily)) void listFamilies();
     if (queued !== undefined) void refreshImages();
+    proposals.shownChanged();
   }
+
+  // ---- A change of the assistant's ----
+
+  // Where the files the layers name were looked up only for what stood in.
+  let filesDue = false;
+
+  function endEdits(): void {
+    stopTyping();
+    dropDrawing();
+    dropDrag?.();
+  }
+
+  // Puts `next` in the open canvas's place, or the canvas back, and draws
+  // nothing. The layers both have keep their folds, the selected one stays
+  // selected and all of them stay where they are on screen.
+  function swap(next: CanvasStandIn | undefined): void {
+    if (!parsed || (!next && !standIn)) return;
+    const held = aside ?? { parsed, layers };
+    const was = layers;
+    const picked = selectedLayer();
+    const from = standIn?.shift ?? { x: 0, y: 0 };
+    const to = next?.shift ?? { x: 0, y: 0 };
+    standIn = next;
+    aside = next && held;
+    parsed = next ? { ...held.parsed, ...next.canvas } : held.parsed;
+    layers = next?.layers ?? held.layers;
+    renaming = undefined;
+    const nowOf = matchLayers(was, layers);
+    carryFolds(nowOf);
+    selectLayer(picked && nowOf.get(picked));
+    if (next?.picked) {
+      showingCanvas = next.picked === "canvas";
+      selectLayer(next.picked === "canvas" ? undefined : next.picked);
+      openGroupsTo(selected);
+    }
+    if (from.x !== to.x || from.y !== to.y) panBy({ x: to.x - from.x, y: to.y - from.y });
+  }
+
+  // Selects `layer` where it lies now, drawing nothing.
+  function selectLayer(layer: CanvasLayer | undefined): void {
+    const at = layer && layerNodes(layers).find((node) => node.layer === layer)?.path;
+    selectedPart = selectedPart && at && samePath(selectedPart.at, selected) ? { ...selectedPart, at } : undefined;
+    selected = at;
+  }
+
+  function stand(next: CanvasStandIn | undefined): void {
+    if (!parsed || (!next && !standIn)) return;
+    if (!standIn) endEdits();
+    swap(next);
+    draw();
+    showProperties();
+    if (fitted) fitCanvas();
+    if (next?.picked) revealRow();
+    if (unlooked() || (filesDue && !next)) {
+      filesDue = false;
+      void refreshImages();
+    }
+    if (!next && measuring && !textInk.pending()) textMeasured();
+  }
+
+  function revealRow(): void {
+    list.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: "nearest" });
+  }
+
+  const proposals = createCanvasProposals({
+    reviews: deps.reviews,
+    announce: (text) => group.announce(text),
+    view: {
+      shown: () => path,
+      live: () => aside?.parsed ?? parsed,
+      current() {
+        if (!canSave()) return undefined;
+        if (!standIn) endEdits();
+        return aside?.parsed ?? parsed;
+      },
+      read: (text) => shownCanvas(format?.parseCanvasFile(text)),
+      facts: { ownSize, fontName, isIsolated: (each) => format?.isIsolated(each) ?? false },
+      stand,
+      land({ canvas, nowOf }, source) {
+        const was = parsed as ParsedCanvas;
+        const picked = selectedLayer();
+        const change = prepareChange(canvas.layers, canvas, {
+          ppi: canvas.ppi ?? null,
+          infinite: canvas.infinite === true,
+          source,
+        });
+        if (!change) return was;
+        const now = picked && nowOf.get(picked);
+        selected = now && layerNodes(canvas.layers).find(({ layer }) => layer === now)?.path;
+        change.apply();
+        if (JSON.stringify(canvas.metadata) !== JSON.stringify(was.metadata)) {
+          setMetadata(canvas.metadata, source);
+          showProperties();
+        }
+        if (fitted && !isInfinite()) fitCanvas();
+        if (unlooked()) void refreshImages();
+        return parsed as ParsedCanvas;
+      },
+      restore(canvas, source) {
+        const before = { text: parsed?.html ?? "", view: shownNow() };
+        const was = layers;
+        const picked = selectedLayer();
+        parsed = canvas;
+        layers = [...canvas.layers];
+        const nowOf = matchLayers(was, layers);
+        carryFolds(nowOf);
+        selectLayer(picked && nowOf.get(picked));
+        if (path) save(path, canvas.html, { restoring: true, source });
+        draw();
+        showProperties();
+        history.changed(before, { text: canvas.html, view: shownNow() });
+        if (fitted && !isInfinite()) fitCanvas();
+        if (unlooked()) void refreshImages();
+        return canvas;
+      },
+      reveal(target) {
+        if (!parsed) return false;
+        if (target === CANVAS_TARGET) {
+          showCanvasSettings(false);
+          return true;
+        }
+        const nodes = layerNodes(layers);
+        const node = nodes.find(({ layer }) => layer.id === target) ?? nodes.find(({ layer }) => layer.name === target);
+        if (!node) return false;
+        select(node.path);
+        revealRow();
+        return true;
+      },
+    },
+  });
 
   const pane: CanvasPane = {
     kind: "canvas",
@@ -5576,6 +5798,7 @@ export function createCanvasPane(
     clearInput() {
       loads++;
       stopTyping();
+      swap(undefined);
       area.clear();
       measuring = undefined;
       history.closed();
@@ -5598,9 +5821,15 @@ export function createCanvasPane(
       types = undefined;
       properties.clear();
       draw();
+      proposals.shownChanged();
     },
     title: () => parsed?.name || undefined,
-    spaceChanged: () => void refreshImages(),
+    spaceChanged() {
+      filesDue = standIn !== undefined;
+      void refreshImages();
+      proposals.spaceChanged();
+    },
+    toolbarChange: proposals.controls,
     toolbarBelow: toolColumn.element,
     hasTransient: () => dropShape !== undefined || area.drawing() || area.current() !== undefined,
     dismissTransient: () => (dropShape ? dropShape() : void area.clear()),
@@ -5621,10 +5850,14 @@ export function createCanvasPane(
     keyEdit,
     holdsToolKeys,
     pickTool,
+    propose: proposals.propose,
+    decideProposal: proposals.decideProposal,
+    showProposalLine: proposals.showLine,
     hasArea: () => area.current() !== undefined,
     clearArea: () => void area.clear(),
     dispose() {
       path = undefined;
+      proposals.dispose();
       offToolsColumn();
       toolColumn.dispose();
       area.dispose();

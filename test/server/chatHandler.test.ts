@@ -2340,7 +2340,7 @@ describe("runChatOn", () => {
       await writeFile(canvasPath, poster([{ name: "Sun", src: "sun.png" }]));
     });
 
-    it("names an open canvas, offers its picture, and keeps chat off its file", async () => {
+    it("names an open canvas, offers its picture, and takes a checked change to it", async () => {
       const model = scripted([{ text: "ok" }]);
       await runChatOn(model, spaceRoot, open(), [], "hi", { canvasPictures });
 
@@ -2349,18 +2349,28 @@ describe("runChatOn", () => {
       expect(system(model)).toContain(`the canvas \`${CANVAS}\` open in its editor`);
       expect(system(model)).toContain("Its file lists its layers, which read_space_file reads.");
       expect(system(model)).toContain("call look_at_image for its flattened picture");
-      expect(system(model)).toContain("It can't be changed from chat while it's open");
+      expect(system(model)).toContain("the change is drawn on the user's canvas, for them to accept or reject whole");
+
+      const viewing = scripted([{ text: "ok" }]);
+      await runChatOn(viewing, spaceRoot, open(), [], "hi", { mode: "viewing", canvasPictures });
+      expect(system(viewing)).toContain("It can't be changed from chat while it's open");
 
       const editing = scripted([
         { toolCall: { name: "read_space_file", input: { path: CANVAS } } },
         { toolCall: { name: "propose_edit_file", input: { path: CANVAS, newContent: "<p>gone</p>" } } },
+        {
+          toolCall: {
+            name: "propose_edits",
+            input: { path: CANVAS, changes: [{ find: 'data-name="Sun"', replace: 'data-name="Sun" data-x="2"' }] },
+          },
+        },
         { text: "Done." },
       ]);
-      const edited = await runChatOn(editing, spaceRoot, open(), [], "clear it", { mode: "editing", canvasPictures });
-      expect(edited.changes).toBeUndefined();
-      expect(JSON.stringify(editing.doStreamCalls[2].prompt.at(-1))).toContain(
-        "That file is open in the user's editor, which saves over it",
-      );
+      const edited = await runChatOn(editing, spaceRoot, open(), [], "move it", { mode: "editing", canvasPictures });
+      expect(JSON.stringify(editing.doStreamCalls[2].prompt.at(-1))).toContain("isn't a canvas Pragma can read");
+      expect(edited.changes).toMatchObject([{ kind: "edit", path: CANVAS }]);
+      const [change] = edited.changes ?? [];
+      expect(change.kind === "edit" && change.newContent).toContain("left: 2px");
     });
 
     it("shows an open canvas as its flattened picture", async () => {

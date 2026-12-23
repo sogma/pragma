@@ -1,0 +1,272 @@
+// What a canvas change shows in Original, Changes and Edited, and what the
+// list and the chat's card say of it.
+import { describe, expect, it } from "vitest";
+import type {
+  CanvasGroup,
+  CanvasImageLayer,
+  CanvasLayer,
+  CanvasShapeLayer,
+  CanvasTextLayer,
+} from "../../src/protocol/canvasFile.ts";
+import { type CanvasContent, mergeCanvasChange } from "../../src/protocol/canvasMerge.ts";
+import { canvasDrawing } from "../../web/canvasReview.ts";
+import type { LayerFacts } from "../../web/lib/canvasChangeText.ts";
+
+const canvas = (layers: CanvasLayer[], over: Partial<CanvasContent> = {}): CanvasContent => ({
+  metadata: [],
+  width: 480,
+  height: 320,
+  layers,
+  ...over,
+});
+const image = (id: string, over: Partial<CanvasImageLayer> = {}): CanvasImageLayer => ({
+  id,
+  name: id,
+  src: `${id}.png`,
+  x: 0,
+  y: 0,
+  opacity: 1,
+  ...over,
+});
+const text = (id: string, over: Partial<CanvasTextLayer> = {}): CanvasTextLayer => ({
+  id,
+  kind: "text",
+  name: id,
+  text: id,
+  x: 0,
+  y: 0,
+  size: 44,
+  lineHeight: 1.2,
+  color: "#000000",
+  align: "left",
+  opacity: 1,
+  ...over,
+});
+const group = (id: string, layers: CanvasLayer[], over: Partial<CanvasGroup> = {}): CanvasGroup => ({
+  id,
+  kind: "group",
+  name: id,
+  opacity: 1,
+  isolation: "pass-through",
+  layers,
+  ...over,
+});
+const box = (id: string, over: Partial<CanvasShapeLayer> = {}): CanvasShapeLayer => ({
+  id,
+  kind: "shape",
+  name: id,
+  shape: "rectangle",
+  x: 0,
+  y: 0,
+  width: 10,
+  height: 10,
+  color: "#ff0000",
+  opacity: 1,
+  ...over,
+});
+
+const FACTS: LayerFacts = {
+  ownSize: () => ({ width: 100, height: 100 }),
+  fontName: (layer) => layer.fontFamily ?? "Inter",
+  isIsolated: (each) => each.isolation === "isolate" || each.opacity < 1 || each.blend !== undefined,
+};
+const names = (layers: readonly CanvasLayer[]): unknown[] =>
+  layers.map((layer) => (layer.kind === "group" ? [layer.name, names(layer.layers)] : layer.name));
+const saidOf = (was: CanvasLayer, now: CanvasLayer) =>
+  canvasDrawing({ was: canvas([was]), now: canvas([now]) }, "changes", FACTS)
+    .standIn.marks.values()
+    .next()
+    .value?.said.map(({ label, from, to }) => (from === undefined ? `${label}: ${to}` : `${label}: ${from} → ${to}`));
+
+describe("canvasDrawing", () => {
+  const was = canvas([
+    text("title", { text: "Morning light" }),
+    image("birds", { x: 30 }),
+    group("light", [image("sun", { x: 300, y: 90, width: 100, height: 100 }), box("haze")]),
+    image("sky"),
+  ]);
+  const now = canvas([
+    text("date", { id: undefined }),
+    text("title", { text: "Dawn walk", size: 56, align: "center" }),
+    group("light", [image("sun", { x: 150, y: 40, width: 129, height: 129 })]),
+    image("sky"),
+  ]);
+
+  it("puts what was removed back after the layer it followed, faint on the stage alone", () => {
+    const { standIn } = canvasDrawing({ was, now }, "changes", FACTS);
+    expect(names(standIn.layers)).toEqual(["date", "title", "birds", ["light", ["sun", "haze"]], "sky"]);
+    expect(names(standIn.stage)).toEqual(names(standIn.layers));
+    expect(standIn.layers[2].opacity).toBe(1);
+    expect(standIn.stage[2].opacity).toBeCloseTo(0.45);
+    expect(standIn.marks.get(standIn.layers[2])?.kind).toBe("removed");
+    expect(standIn.stage[4].opacity).toBe(1);
+  });
+
+  it("marks each change, and the groups that hold one", () => {
+    const { standIn } = canvasDrawing({ was, now }, "changes", FACTS);
+    const kinds = [...standIn.marks].map(([layer, { kind }]) => [layer.name, kind]);
+    expect(Object.fromEntries(kinds)).toEqual({
+      date: "added",
+      title: "changed",
+      birds: "removed",
+      sun: "changed",
+      haze: "removed",
+    });
+    expect([...standIn.holding].map(({ name }) => name)).toEqual(["light"]);
+  });
+
+  it("shows the canvas as it was, and as it is, plain", () => {
+    const original = canvasDrawing({ was, now }, "original", FACTS).standIn;
+    const edited = canvasDrawing({ was, now }, "edited", FACTS).standIn;
+    expect([names(original.layers), original.marks.size]).toEqual([names(was.layers), 0]);
+    expect([names(edited.layers), edited.marks.size]).toEqual([names(now.layers), 0]);
+  });
+
+  it("gives the chat a line for each layer, one value told in full and more by name", () => {
+    const { lines, count } = canvasDrawing({ was, now }, "changes", FACTS);
+    expect(lines.map(({ name, kind, said, target }) => [name, kind, said, target])).toEqual([
+      ["date", "added", "added", "date"],
+      ["title", "changed", "Text, Size, Align", "title"],
+      ["birds", "removed", "removed", "birds"],
+      ["sun", "changed", "Position, Scale", "sun"],
+      ["haze", "removed", "removed", "haze"],
+    ]);
+    expect(count).toBe(5);
+    const one = canvasDrawing({ was: canvas([text("a")]), now: canvas([text("a", { size: 56 })]) }, "changes", FACTS);
+    expect(one.lines[0]).toMatchObject({ name: "a · Size", said: "44 → 56" });
+  });
+
+  it("picks the layer a line names", () => {
+    const { standIn } = canvasDrawing({ was, now }, "changes", FACTS, 2);
+    expect(standIn.picked).toBe(standIn.layers[2]);
+  });
+
+  it("says the canvas's own changes first", () => {
+    const { lines, standIn } = canvasDrawing(
+      {
+        was: canvas([], { metadata: [{ key: "client", values: ["A"] }] }),
+        now: canvas([], { width: 960, ppi: 300, metadata: [{ key: "client", values: ["B"] }] }),
+      },
+      "changes",
+      FACTS,
+      0,
+    );
+    expect(standIn.said).toEqual([
+      { label: "Size", from: "480 × 320", to: "960 × 320" },
+      { label: "Resolution", from: "None", to: "300 ppi" },
+      { label: "client", from: "A", to: "B" },
+    ]);
+    expect(lines).toMatchObject([{ name: "Canvas", said: "Size, Resolution, client", target: "canvas" }]);
+    expect(standIn.picked).toBe("canvas");
+  });
+
+  it("keeps a removed adjustment in the list and off the stage", () => {
+    const tint: CanvasLayer = { id: "t", kind: "adjustment", name: "Tint", filter: "sepia", amount: 50, opacity: 1 };
+    const { standIn } = canvasDrawing({ was: canvas([tint]), now: canvas([]) }, "changes", FACTS);
+    expect([standIn.layers[0].hidden, standIn.stage[0].hidden]).toEqual([undefined, true]);
+  });
+
+  it("reads an infinite canvas in the open one's frame", () => {
+    const infinite = { infinite: true } as const;
+    const before = canvas([image("a"), image("b", { x: 100 }), image("c", { x: 200 })], infinite);
+    const after = canvas([image("a", { x: 50 }), image("b", { x: 150 })], { ...infinite, width: 530 });
+    const changes = canvasDrawing({ was: before, now: after }, "changes", FACTS).standIn;
+    expect([...changes.marks.keys()].map((layer) => [layer.name, (layer as CanvasImageLayer).x])).toEqual([["c", 250]]);
+    expect(canvasDrawing({ was: before, now: after }, "original", FACTS).standIn.shift).toEqual({ x: -50, y: -0 });
+  });
+
+  it("marks what stayed the user's", () => {
+    const base = canvas([text("a"), text("b"), text("c")]);
+    const theirs = canvas([text("a", { size: 60, align: "right" })]);
+    const live = canvas([text("a", { size: 20 }), text("b", { size: 20 }), text("c")]);
+    const merge = mergeCanvasChange(base, theirs, live);
+    const { lines, standIn } = canvasDrawing(
+      { was: live, now: merge.canvas, nowOf: merge.nowOf, kept: merge.kept },
+      "changes",
+      FACTS,
+    );
+    expect(lines.map(({ name, kind, said }) => [name, kind, said])).toEqual([
+      ["a", "kept", "changed, yours kept"],
+      ["b", "kept", "yours kept"],
+      ["c", "removed", "removed"],
+    ]);
+    expect(standIn.marks.get(standIn.layers[1])?.said).toEqual([{ label: "Kept", to: "You changed it", kept: true }]);
+  });
+});
+
+describe("what changed in a layer, in words", () => {
+  it.each<[string, CanvasLayer, CanvasLayer, string[]]>([
+    [
+      "an image's scale",
+      image("a", { width: 100, height: 100 }),
+      image("a", { width: 129, height: 129 }),
+      ["Scale: 100% → 129%"],
+    ],
+    ["an image stretched", image("a"), image("a", { width: 100, height: 50 }), ["Size: Its own → 100 × 50"]],
+    [
+      "a fitted image's scale",
+      image("a", { replacementFit: "crop", width: 9, height: 9 }),
+      image("a", { replacementFit: "crop", width: 9, height: 9, scaleX: 120, scaleY: 120 }),
+      ["Scale: 100% → 120%"],
+    ],
+    ["a text box", text("a"), text("a", { width: 200 }), ["Box width: Auto → 200"]],
+    ["a font", text("a"), text("a", { fontFamily: "Lora" }), ["Font: Inter → Lora"]],
+    ["opacity and what it does to a group", group("a", []), group("a", [], { opacity: 0.8 }), ["Opacity: 100% → 80%"]],
+    ["a blend", image("a"), image("a", { blend: "multiply" }), ["Blend: Normal → Multiply"]],
+    ["visibility", image("a"), image("a", { hidden: true }), ["Visibility: Visible → Hidden"]],
+    ["corners", box("a"), box("a", { cornerRadii: [8, 8, 0, 0] }), ["Corners: 0 px → 8, 8, 0, 0 px"]],
+    [
+      "an effect added, and one changed",
+      image("a", { stroke: { width: 3, color: "#000000", position: "outside" } }),
+      image("a", {
+        stroke: { width: 5, color: "#000000", position: "inside" },
+        blur: { radius: 8, edges: "soft" },
+      }),
+      ["Blur: Added", "Stroke width: 3 px → 5 px", "Stroke position: Outside → Inside"],
+    ],
+    [
+      "a layer's own look",
+      image("a", { adjustments: [{ filter: "brightness-contrast", brightness: 100, contrast: 100 }] }),
+      image("a", {
+        adjustments: [
+          { filter: "brightness-contrast", brightness: 120, contrast: 100 },
+          { filter: "sepia", amount: 5 },
+        ],
+      }),
+      ["Brightness: 100% → 120%", "Sepia: Added"],
+    ],
+    [
+      "an adjustment's amount",
+      { id: "a", kind: "adjustment", name: "a", opacity: 1, filter: "grayscale", amount: 30 },
+      { id: "a", kind: "adjustment", name: "a", opacity: 1, filter: "grayscale", amount: 55 },
+      ["Amount: 30% → 55%"],
+    ],
+    [
+      "another adjustment",
+      { id: "a", kind: "adjustment", name: "a", opacity: 1, filter: "grayscale", amount: 30 },
+      { id: "a", kind: "adjustment", name: "a", opacity: 1, filter: "solid-color", color: "#00ff00" },
+      ["Adjustment: Grayscale → Solid color"],
+    ],
+  ])("says %s", (_, before, after, said) => {
+    expect(saidOf(before, after)).toEqual(said);
+  });
+
+  it("names the group a layer went to, and which way one moved", () => {
+    const [a, b, c, d] = [image("a"), image("b"), image("c"), image("d")];
+    const { standIn } = canvasDrawing(
+      { was: canvas([a, d, b, c, group("g", [])]), now: canvas([c, a, d, group("g", [b])]) },
+      "changes",
+      FACTS,
+    );
+    const said = Object.fromEntries([...standIn.marks].map(([layer, mark]) => [layer.name, mark.said]));
+    expect(said).toEqual({
+      c: [{ label: "Order", to: "Moved up" }],
+      b: [{ label: "Group", from: "None", to: "g" }],
+    });
+  });
+
+  it("names a setting it has no words for", () => {
+    const later = { ...box("a"), someSetting: { of: 1 } } as CanvasShapeLayer;
+    expect(saidOf(box("a"), later)).toEqual(["Some setting: Added"]);
+  });
+});

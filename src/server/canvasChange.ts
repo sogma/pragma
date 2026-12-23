@@ -1,0 +1,109 @@
+// A canvas the assistant writes, checked and then written as the editor
+// writes one: `data-*` says what a layer is, and everything derived from it
+// is Pragma's to fill in, so the model never has to get it right. An edit is
+// laid over the text it was made from, which keeps every other byte.
+import {
+  canvasPaths,
+  everyLayer,
+  layerAddress,
+  newCanvasHtml,
+  type ParsedCanvas,
+  parseCanvasFile,
+  writeCanvas,
+  writeCanvasMetadata,
+} from "../protocol/canvasFile.ts";
+import { mergeCanvasChange } from "../protocol/canvasMerge.ts";
+import { formatRootedPath } from "../protocol/rootedPath.ts";
+import { fontMediaTypeForPath, imageMediaTypeForPath, isLutFile } from "../protocol/types.ts";
+
+/** What the model is told of the format before it changes a canvas. */
+export const CANVAS_GUIDE =
+  'A canvas (.canvas.html) is a stack of layers: each `<li>` in `<ol data-role="layers">` is one, top layer first, ' +
+  "and its `data-*` attributes say all of it. Write only those, and a text layer's text: Pragma fills in every " +
+  "`style`, `<img>`, `<svg>`, font face and filter from them. Keep each layer's `data-id` as it is, and give a new " +
+  "layer none. Every layer takes `data-name`, `data-opacity` (0 to 1), `data-blend` and `data-visibility` " +
+  "(`visible` or `hidden`). An image layer names its file in `data-src`, one that is there already; a text layer is " +
+  '`data-kind="text"` with `data-size`, `data-color` (`#rrggbb`), `data-align`, `data-line-height`, `data-font` or ' +
+  '`data-font-family`, and `data-width` to wrap; a shape is `data-kind="shape"` with `data-shape` (`rectangle`, ' +
+  "`ellipse`, `triangle`, `polygon` or `star`), `data-width`, `data-height` and `data-color`. These sit at `data-x` " +
+  "and `data-y`, whole pixels from the canvas's top left, turned by `data-rotation`. A group is " +
+  '`data-kind="group"` holding an `<ol>` of its own. An adjustment is `data-kind="adjustment"` with one look, such ' +
+  'as `data-filter="grayscale(100%)"`, over everything beneath it. The list\'s `data-width` and `data-height` are ' +
+  "the canvas's size. Effects, the other looks and what else a layer takes are in read_pragma_spec's Canvas layers " +
+  "section; an attribute it doesn't define is refused.";
+
+export interface CheckedCanvas {
+  /** The canvas as Pragma writes it; as given while it has a problem. */
+  content: string;
+  problems: string[];
+}
+
+/** `before` is the text the canvas was read as, when it was there. `missing`
+ * says why the file at an address can't be named by a layer, or nothing. */
+export async function checkCanvas(
+  content: string,
+  canvasPath: string,
+  before: string | undefined,
+  missing: (address: string) => string | undefined | Promise<string | undefined>,
+): Promise<CheckedCanvas> {
+  const refuse = (...problems: string[]): CheckedCanvas => ({ content, problems });
+  const was = before === undefined ? undefined : parseCanvasFile(before);
+  // Said apart from what is wrong in the new text, so a caller that forgives
+  // the problems a file already had never forgives this one.
+  if (before !== undefined && !was) return refuse("Pragma can't read this canvas, so it can't be changed from chat.");
+  if (was?.readOnly) return refuse(`This canvas can't be changed from chat. ${was.readOnly}`);
+
+  const wants = parseCanvasFile(content);
+  if (!wants?.source) {
+    return refuse(
+      'It isn\'t a canvas Pragma can read: it needs <html data-format="canvas"> and an <ol data-role="layers">.',
+    );
+  }
+  if (wants.readOnly) return refuse(wants.readOnly);
+  if (was?.source && wants.name !== was.name) return refuse("A canvas's <title> can't be changed. Keep it as it was.");
+  const ids = everyLayer(wants.layers).flatMap(({ id }) => (id === undefined ? [] : [id]));
+  const twice = ids.find((id, index) => ids.indexOf(id) !== index);
+  if (twice !== undefined) return refuse(`Two layers have the data-id "${twice}". Leave it out of the new one.`);
+  const problems = await fileProblems(wants, canvasPath, new Set(was ? canvasPaths(was) : []), missing);
+  if (problems.length) return refuse(...problems);
+
+  const written = was?.source ? laidOver(was, wants, canvasPath) : newCanvasHtml(wants, canvasPath);
+  const unread = parseCanvasFile(written)?.readOnly;
+  return unread ? refuse(unread) : { content: written, problems: [] };
+}
+
+// What the layers' own files come to, but for the ones the canvas already
+// named: a link broken before the change is the user's to mend.
+async function fileProblems(
+  canvas: ParsedCanvas,
+  canvasPath: string,
+  known: ReadonlySet<string>,
+  missing: (address: string) => string | undefined | Promise<string | undefined>,
+): Promise<string[]> {
+  const problems: string[] = [];
+  for (const written of new Set(canvasPaths(canvas))) {
+    if (known.has(written)) continue;
+    const found = layerAddress(written, canvasPath);
+    const address = found && formatRootedPath(found.target);
+    const drawn =
+      address !== undefined &&
+      (imageMediaTypeForPath(address) !== undefined ||
+        fontMediaTypeForPath(address) !== undefined ||
+        isLutFile(address));
+    const why = drawn ? await missing(address) : `"${written}" isn't an image, a font or a LUT.`;
+    if (why) problems.push(`A layer names a file it can't draw: ${why}`);
+  }
+  return problems;
+}
+
+function laidOver(was: ParsedCanvas, wants: ParsedCanvas, canvasPath: string): string {
+  const { canvas } = mergeCanvasChange(was, wants, was);
+  // Only the editor measures text, so an infinite canvas takes the bounds it
+  // is given till the editor next saves it.
+  const { width, height } = canvas.infinite ? wants : canvas;
+  const edit = { width, height, ppi: canvas.ppi ?? null, infinite: canvas.infinite === true, layers: canvas.layers };
+  const content = writeCanvas(was, edit, canvasPath);
+  if (JSON.stringify(canvas.metadata) === JSON.stringify(was.metadata)) return content;
+  const read = parseCanvasFile(content);
+  return read ? writeCanvasMetadata(read, canvas.metadata, canvasPath) : content;
+}

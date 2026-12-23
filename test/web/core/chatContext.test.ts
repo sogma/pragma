@@ -21,7 +21,7 @@ describe("chatViewContext", () => {
     });
   });
 
-  it("names a canvas tab as its canvas, never a document the assistant could edit", () => {
+  it("names a canvas tab as its canvas, never a document", () => {
     expect(chatViewContext({ kind: "canvas", path: "art/poster.canvas.html" }, undefined, undefined)).toEqual({
       view: "canvas",
       path: "art/poster.canvas.html",
@@ -278,6 +278,7 @@ describe("outsideThreadFolders", () => {
     expect(outsideThreadFolders(flow, "Other", [{ folder: "Shows/Pilot" }])).toBe(false);
     expect(outsideThreadFolders(flow, "Other", [{ folder: "", gone: true }])).toBe(true);
     expect(outsideThreadFolders({ view: "folder", path: "" }, "Shows", [])).toBe(true);
+    expect(outsideThreadFolders({ view: "canvas", path: "Shows/Poster.canvas.html" }, "Other", [])).toBe(true);
   });
 
   it("doesn't suggest changing threads for entries no thread can change", () => {

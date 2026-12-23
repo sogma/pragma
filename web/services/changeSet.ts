@@ -15,7 +15,7 @@ import type {
 } from "../../src/protocol/api.ts";
 import { type WaitReason, waitReasons } from "../../src/protocol/assistantRules.ts";
 import { isWithinAddress } from "../../src/protocol/rootedPath.ts";
-import { isFlowFile, isTableFile } from "../../src/protocol/types.ts";
+import { isCanvasFile, isFlowFile, isTableFile } from "../../src/protocol/types.ts";
 import {
   postCreateEntry,
   postRemoveEmptyFolder,
@@ -83,8 +83,8 @@ type Mode = "suggesting" | "editing";
 // Where one change stands. `drawn` is over the file in the editor, decided
 // there change by change; `refused` is a write or an undo that didn't happen,
 // `unwritten` among them when the file changed since the assistant read it.
-// `whole`: a Flow's or Table's change, decided all at once, which its Undo
-// puts back to decide again.
+// `whole`: a Flow's, Table's or canvas's change, decided all at once, which
+// its Undo puts back to decide again.
 type Step =
   | { at: "pending" }
   | { at: "drawn"; shown: number; conflict: boolean }
@@ -125,8 +125,8 @@ const decides = (row: Row) => row.step.at === "pending" || row.step.at === "draw
 const applied = (row: Row) => row.step.at === "applied";
 // Applied as Editing writes, which Undo takes back: not one the user decided.
 const written = (row: Row) => applied(row) && !row.held;
-// A Flow's or Table's change decided whole, which Undo puts back to decide
-// again.
+// A Flow's, Table's or canvas's change decided whole, which Undo puts back
+// to decide again.
 const decidedWhole = (row: Row) => (row.step.at === "applied" || row.step.at === "declined") && row.step.whole === true;
 const fileEdit = (row: Row): ProposedFileEdit => ({
   path: row.path,
@@ -381,17 +381,18 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
       case "drawn":
         outcome = step.conflict
           ? {
-              text:
-                isFlowFile(row.path) || isTableFile(row.path)
-                  ? `Changed since the assistant read it, so its change is drawn ${drawnWhere(row.path)}: accept or reject it there.`
-                  : "Changed since the assistant read it, so its changes are drawn over the file: decide them there.",
+              text: isDrawnWhole(row.path)
+                ? `Changed since the assistant read it, so its change is drawn ${drawnWhere(row.path)}: accept or reject it there.`
+                : "Changed since the assistant read it, so its changes are drawn over the file: decide them there.",
               state: "changed",
             }
           : isFlowFile(row.path)
             ? { text: "The Flow is open, so its change is drawn in its graph: accept or reject it there." }
             : isTableFile(row.path)
               ? { text: "The Table is open, so its change is drawn over its entries: accept or reject it there." }
-              : { text: "The file is open, so its changes are drawn over it: decide them there." };
+              : isCanvasFile(row.path)
+                ? { text: "The canvas is open, so its change is drawn on it: accept or reject it there." }
+                : { text: "The file is open, so its changes are drawn over it: decide them there." };
         actions.push(showFile);
         break;
       case "pending":
@@ -423,7 +424,7 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
               `Review ${drawnWhere(row.path)}`,
               "show",
               "primary",
-              isFlowFile(row.path) || isTableFile(row.path)
+              isDrawnWhole(row.path)
                 ? `Draw this change ${drawnWhere(row.path)}, to accept or reject it`
                 : "Draw this edit over the file, to decide each change",
               () => void act(() => review(row)),
@@ -499,8 +500,8 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
       row.step = { at: "declined", said: "Replaced", why: "A newer proposal for this file took its place." };
       commit([]);
     } else if (row.lines) {
-      // A Flow's or Table's change is taken or left whole, what stayed the
-      // user's named in its note.
+      // A Flow's, Table's or canvas's change is taken or left whole, what
+      // stayed the user's named in its note.
       const took = rejected === 0;
       row.step = took
         ? { at: "applied", how: "inline", said: "Accepted", whole: true }
@@ -524,8 +525,8 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
     }
   }
 
-  // What a Flow or Table tells of its change: the row's lines, and the one
-  // shown.
+  // What a Flow, Table or canvas tells of its change: the row's lines, and
+  // the one shown.
   const heard = (row: Row) => (shown: ProposalLines) => {
     row.lines = shown.lines;
     row.current = shown.current;
@@ -568,9 +569,9 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
       else if (opens && created.type === "file") await deps.revealCreatedEntry(created);
       return;
     }
-    // A Flow or Table opened since the turn holds its file: its pane takes
-    // the change.
-    if ((isFlowFile(row.path) || isTableFile(row.path)) && editOnScreen(row)) return;
+    // A Flow, Table or canvas opened since the turn holds its file: its pane
+    // takes the change.
+    if (isDrawnWhole(row.path) && editOnScreen(row)) return;
     try {
       await putFile(row.path, row.after, fileEdit(row).revision, assistantSave(fileEdit(row).model));
     } catch (error) {
@@ -994,7 +995,7 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
     };
     if (step.at === "drawn" && step.conflict) {
       return warning(
-        isFlowFile(row.path) || isTableFile(row.path)
+        isDrawnWhole(row.path)
           ? `Changed since the assistant read it: its change is drawn ${drawnWhere(row.path)}.`
           : "Changed since the assistant read it: its changes are drawn over the file in the editor.",
       );
@@ -1128,12 +1129,17 @@ export function keptChangeRows(rows: readonly ChatCardRow[]): HTMLElement {
   return list;
 }
 
-// A line's glyph, what it names and what the change does there.
+// Whether a change to the file is taken or left whole by the pane drawing it.
+const isDrawnWhole = (path: string): boolean => isFlowFile(path) || isTableFile(path) || isCanvasFile(path);
+
 // Where a change drawn over its document shows.
 function drawnWhere(path: string): string {
-  return isFlowFile(path) ? "in the graph" : isTableFile(path) ? "in the Table" : "in the editor";
+  if (isFlowFile(path)) return "in the graph";
+  if (isTableFile(path)) return "in the Table";
+  return isCanvasFile(path) ? "on the canvas" : "in the editor";
 }
 
+// A line's glyph, what it names and what the change does there.
 function lineParts({ name, said, kind }: ChatCardLine): HTMLElement[] {
   const glyph = el("span", `chat-change-glyph chat-change-line-glyph ${kind}`);
   glyph.setAttribute("aria-hidden", "true");

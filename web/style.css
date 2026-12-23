@@ -79,6 +79,7 @@
 @import "./styles/canvas.css" layer(components);
 @import "./styles/canvas-layers.css" layer(components);
 @import "./styles/canvas-layer-thumbs.css" layer(components);
+@import "./styles/canvas-changes.css" layer(components);
 @import "./styles/canvas-layer-settings.css" layer(components);
 @import "./styles/canvas-curves.css" layer(components);
 @import "./styles/canvas-levels.css" layer(components);

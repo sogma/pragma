@@ -689,11 +689,35 @@ export function createShowSwitch(onPick: (showing: ProposalShowing) => void): Sh
   };
 }
 
+const OUTDATED =
+  "The space's copy of this file has changed since the thread first edited it, so Keep will refuse the thread's changes.";
+
+/** Says that Keep will refuse a pending change, its words apart so a narrow
+ * bar can leave them to the tooltip. */
+export function createOutdatedMark(): { element: HTMLElement; words: HTMLElement } {
+  const element = el("span", "sandbox-diff-outdated");
+  element.setAttribute("role", "img");
+  element.setAttribute("aria-label", OUTDATED);
+  element.dataset.tooltip = OUTDATED;
+  const words = el("span", "", "Space copy changed");
+  element.append(words);
+  return { element, words };
+}
+
+/** What a whole change's bar shows beside its switch. */
+export interface WholeChangeState {
+  /** How many changes are marked, said in Changes' tooltip. */
+  count?: number;
+  /** A change pending in a thread, which Keep and Discard decide there: the
+   * bar has the switch alone. */
+  pending?: { outdated: boolean };
+}
+
 /** Original, Changes and Edited, Accept and Reject, for a change a pane draws
  * for the user to take or leave whole. Hidden until opened. */
 export interface WholeChangeControls {
   readonly element: HTMLElement;
-  open(): void;
+  open(state?: WholeChangeState): void;
   select(showing: ProposalShowing): void;
   close(): void;
 }
@@ -708,10 +732,15 @@ export function wholeChangeControls(options: {
   const reject = buildProposalAction("Reject", "decline", "reject");
   accept.addEventListener("click", () => options.decide(true));
   reject.addEventListener("click", () => options.decide(false));
-  element.append(show.element, lineBetween(), accept, reject);
+  const deciding = [lineBetween(), accept, reject];
+  const outdated = createOutdatedMark();
+  element.append(show.element, ...deciding, outdated.element);
   return {
     element,
-    open() {
+    open({ count = 0, pending } = {}) {
+      show.setCount(count);
+      for (const each of deciding) each.hidden = pending !== undefined;
+      outdated.element.hidden = !pending?.outdated;
       element.hidden = false;
     },
     select: show.select,

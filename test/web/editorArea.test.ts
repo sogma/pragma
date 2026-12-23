@@ -104,6 +104,7 @@ const applets: Record<string, FileResponse> = {
     html: "<html><body>hi</body></html>",
   } as FileResponse,
   "flows/a.flow.html": { kind: "flow", path: "flows/a.flow.html", revision: "rev-1" } as FileResponse,
+  "art/a.canvas.html": { kind: "canvas", path: "art/a.canvas.html", revision: "rev-1" } as FileResponse,
   "shots/shots.class.html": { kind: "class", path: "shots/shots.class.html", revision: "rev-1" } as FileResponse,
 };
 
@@ -300,17 +301,20 @@ describe("editor area", () => {
     expect(area.propose({ path: "elsewhere.md", before: "", newContent: "x", revision: "r" }, vi.fn())).toBeUndefined();
   });
 
-  it("hands a Flow's proposal, its decision and its lines to the Flow pane showing it", async () => {
+  it.each([
+    ["flow", "flows/a.flow.html", "flows/b.flow.html"],
+    ["canvas", "art/a.canvas.html", "art/b.canvas.html"],
+  ] as const)("hands a %s's proposal, its decision and its lines to the pane showing it", async (kind, path, other) => {
     const harness = await setup();
     const propose = vi.fn(() => 2);
-    const decideProposal = vi.fn((path: string) => path === "flows/a.flow.html");
-    const showProposalLine = vi.fn((path: string) => path === "flows/a.flow.html");
+    const decideProposal = vi.fn((asked: string) => asked === path);
+    const showProposalLine = vi.fn((asked: string) => asked === path);
     harness.panes.register({
-      kind: "flow",
+      kind,
       chrome: { toolbar: false, readingView: false, statusbar: false, actions: [] },
       create: () =>
         ({
-          kind: "flow" as const,
+          kind,
           element: document.createElement("div"),
           setInput: async () => undefined,
           clearInput: () => undefined,
@@ -322,17 +326,17 @@ describe("editor area", () => {
         }) as unknown as EditorPane,
     });
     await harness.tabs.openEntry("a.md");
-    await harness.tabs.openToSide("flows/a.flow.html");
-    const change = { path: "flows/a.flow.html", before: "", newContent: "x", revision: "r" };
+    await harness.tabs.openToSide(path);
+    const change = { path, before: "", newContent: "x", revision: "r" };
     const onLines = vi.fn();
     expect(harness.area.propose(change, vi.fn(), false, onLines)).toBe(2);
     expect(propose).toHaveBeenCalledWith(change, expect.any(Function), false, onLines);
-    expect(harness.area.showProposalLine("flows/a.flow.html", 1, "n")).toBe(true);
-    expect(showProposalLine).toHaveBeenCalledWith("flows/a.flow.html", 1, "n");
+    expect(harness.area.showProposalLine(path, 1, "n")).toBe(true);
+    expect(showProposalLine).toHaveBeenCalledWith(path, 1, "n");
     expect(harness.area.showProposalLine("a.md", 0)).toBe(false);
-    expect(harness.area.decideProposal("flows/a.flow.html", true)).toBe(true);
-    expect(decideProposal).toHaveBeenCalledWith("flows/a.flow.html", true);
-    expect(harness.area.decideProposal("flows/b.flow.html", false)).toBe(false);
+    expect(harness.area.decideProposal(path, true)).toBe(true);
+    expect(decideProposal).toHaveBeenCalledWith(path, true);
+    expect(harness.area.decideProposal(other, false)).toBe(false);
   });
 
   it("tells each showing pane that the space changed, whatever its kind", async () => {

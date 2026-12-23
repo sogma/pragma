@@ -35,6 +35,7 @@ import {
   unusedRowId,
   vectorImageMediaTypeForPath,
 } from "../../protocol/types.ts";
+import { checkCanvas } from "../canvasChange.ts";
 import { checkFlowInView } from "../checkProposal.ts";
 import { applyChanges, changesInput } from "../findReplace.ts";
 import { createPassageSearch, PASSAGE_DESCRIPTION, passageInput } from "../passageSearch.ts";
@@ -149,7 +150,7 @@ function within(folders: readonly string[], path: string): boolean {
 
 /** What a thread may change, each kind one its review can show and keep. */
 export function supportedDocument(path: string) {
-  return isMarkdownFile(path) || isFountainFile(path) || isTableFile(path) || isFlowFile(path);
+  return isMarkdownFile(path) || isFountainFile(path) || isTableFile(path) || isFlowFile(path) || isCanvasFile(path);
 }
 
 /** What a thread may read, wider than what it may change. */
@@ -158,7 +159,6 @@ export function readableDocument(path: string) {
     supportedDocument(path) ||
     isClassFile(path) ||
     isAppletFile(path) ||
-    isCanvasFile(path) ||
     vectorImageMediaTypeForPath(path) !== undefined
   );
 }
@@ -484,7 +484,7 @@ export async function prepareFlow(
 }
 
 const UNCHANGEABLE =
-  "Only notes, screenplays, Tables and Flows can change from this thread. Describe the change for the user to make.";
+  "Only notes, screenplays, Tables, Flows and canvases can change from this thread. Describe the change for the user to make.";
 
 /** The folder a gallery look shows: the first pane's that shows one of the
  * space. */
@@ -585,6 +585,18 @@ function editorTools(
     }
   }
 
+  // A layer draws the file it names, and the thread can ask to see the
+  // picture: naming one is reading it, so only a file it may read will do.
+  async function canvasText(target: string, content: string, before: string | undefined) {
+    const { access, view } = current();
+    const checked = await checkCanvas(content, target, before, (path) =>
+      !isLibraryPath(path) && within(access.read, path) && view.stat(path)?.kind === "file"
+        ? undefined
+        : `this thread can't read a file at "${path}".`,
+    );
+    return checked.problems.length ? checked : checked.content;
+  }
+
   // A passage is found again in the text as it stands, so one edit may follow
   // the turn's own last change without a fresh read. A whole new text may
   // not: it would undo what the model hasn't read.
@@ -656,7 +668,8 @@ function editorTools(
       if ("problem" in written) return { kind: "refused", code: "invalid", problems: [written.problem] };
       const checked = checkedText(target, written.text, file?.content);
       if ("problem" in checked) return { kind: "refused", code: "invalid", problems: [checked.problem] };
-      const { text } = checked;
+      const text = isCanvasFile(target) ? await canvasText(target, checked.text, file?.content) : checked.text;
+      if (typeof text !== "string") return { kind: "refused", code: "invalid", problems: text.problems };
       let flow: Awaited<ReturnType<typeof prepareFlow>> | undefined;
       if (isFlowFile(target)) {
         const { view, kept, access } = current();

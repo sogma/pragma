@@ -6,6 +6,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { z } from "zod";
 import { illegalEntryNameReason } from "../../protocol/entryName.ts";
 import { parseRootedPath } from "../../protocol/rootedPath.ts";
+import { CANVAS_GUIDE } from "../canvasChange.ts";
 import { CHANGES_DESCRIPTION } from "../findReplace.ts";
 import {
   loadProtocolSpec,
@@ -156,7 +157,7 @@ function tools(
     "read_space_file",
     {
       description:
-        "Read an entire working document by its exact space-relative path, or a file the user has on screen by the path it's named by. Classes, Applets, canvases and vector images can be read but not changed.",
+        "Read an entire working document by its exact space-relative path, or a file the user has on screen by the path it's named by. Classes, Applets and vector images can be read but not changed.",
       inputSchema: inputs.read_space_file,
     },
     (args, { signal }) => run({ name: "read_space_file", arguments: args }, signal),
@@ -193,7 +194,8 @@ function tools(
     mcp.registerTool(
       "propose_create_document",
       {
-        description: "Stage a complete new document at an unused space-relative path for thread review.",
+        description:
+          "Stage a complete new document at an unused space-relative path for thread review. propose_edits says how a canvas is written.",
         inputSchema: inputs.propose_create_document,
       },
       (args, { signal }) => run({ name: "propose_create_document", arguments: args }, signal),
@@ -201,7 +203,7 @@ function tools(
     mcp.registerTool(
       "propose_edits",
       {
-        description: `Change parts of a document, staged for thread review. ${CHANGES_DESCRIPTION} Read the whole document in this turn first. When editing a Flow (.flow.html), preserve its title, metadata and version. Only the user can Keep or run it.`,
+        description: `Change parts of a document, staged for thread review. ${CHANGES_DESCRIPTION} Read the whole document in this turn first. When editing a Flow (.flow.html), preserve its title, metadata and version. ${CANVAS_GUIDE} Only the user can Keep or run it.`,
         inputSchema: inputs.propose_edits,
       },
       (args, { signal }) => run({ name: "propose_edits", arguments: args }, signal),

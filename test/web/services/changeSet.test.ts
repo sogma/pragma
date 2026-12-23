@@ -318,31 +318,28 @@ describe("a turn's changes in Suggesting", () => {
     );
   });
 
-  it("draws a Table changed since over its entries, rather than writing over it", async () => {
-    const table: TurnChange = {
-      kind: "edit",
-      path: "cast.table.html",
-      before: "a\n",
-      newContent: "b\n",
-      revision: "r1",
-    };
+  it.each([
+    ["cast.table.html", "in the Table"],
+    ["poster.canvas.html", "on the canvas"],
+  ])("draws %s, changed since, %s, rather than writing over it", async (path, where) => {
+    const change: TurnChange = { kind: "edit", path, before: "a\n", newContent: "b\n", revision: "r1" };
     let open = false;
     const propose = vi.fn<ProposalSurface["propose"]>((_edit, _onSettled, apply) => (open && !apply ? 4 : undefined));
     const decideProposal = vi.fn(() => true);
-    const { set, deps } = setup([table], "suggesting", { propose, decideProposal });
+    const { set, deps } = setup([change], "suggesting", { propose, decideProposal });
     vi.mocked(deps.tabs.openEntryBeside).mockImplementation(async () => {
       open = true;
     });
     await set.start();
     vi.mocked(putFile).mockRejectedValueOnce(new SaveConflictError("Changed on disk", 409));
-    button(set, "cast.table.html", "apply")?.click();
-    await vi.waitFor(() => expect(rows(set)).toEqual([["cast.table.html", "4 in the Table", "changed"]]));
-    expect(deps.tabs.openEntryBeside).toHaveBeenCalledWith("cast.table.html");
-    expect(item(set, "cast.table.html").querySelector(".chat-change-note")?.textContent).toBe(
-      "Changed since the assistant read it: its change is drawn in the Table.",
+    button(set, path, "apply")?.click();
+    await vi.waitFor(() => expect(rows(set)).toEqual([[path, `4 ${where}`, "changed"]]));
+    expect(deps.tabs.openEntryBeside).toHaveBeenCalledWith(path);
+    expect(item(set, path).querySelector(".chat-change-note")?.textContent).toBe(
+      `Changed since the assistant read it: its change is drawn ${where}.`,
     );
-    button(set, "cast.table.html", "apply")?.click();
-    await vi.waitFor(() => expect(decideProposal).toHaveBeenCalledWith("cast.table.html", true));
+    button(set, path, "apply")?.click();
+    await vi.waitFor(() => expect(decideProposal).toHaveBeenCalledWith(path, true));
   });
 
   const FLOW: TurnChange = { kind: "edit", path: "story.flow.html", before: "a\n", newContent: "b\n", revision: "r1" };

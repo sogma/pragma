@@ -1,8 +1,8 @@
-// A Flow, Table, Class or Applet the assistant proposes, checked before the
-// user sees it: a problem goes back to the model, which can fix it within
-// the turn, so what reaches the user opens as it says. What the host
-// derives from the space, it fills in as a Flow's editor would on opening the
-// file. Anything else passes as written.
+// A Flow, Table, Class, Applet or canvas the assistant proposes, checked
+// before the user sees it: a problem goes back to the model, which can fix it
+// within the turn, so what reaches the user opens as it says. What the host
+// derives, from the space or the file itself, it fills in as the file's own
+// editor would. Anything else passes as written.
 
 import path from "node:path";
 import { type HTMLElement, parse } from "node-html-parser";
@@ -27,6 +27,7 @@ import {
   type FlowGraph,
   type FlowNodeInstance,
   isAppletFile,
+  isCanvasFile,
   isClassFile,
   isColumnType,
   isFlowFile,
@@ -37,6 +38,7 @@ import {
 } from "../protocol/types.ts";
 import { UPDATE_ROW_NODE_TYPE } from "../protocol/updateRowNode.ts";
 import { readAppletImports } from "./appletImports.ts";
+import { checkCanvas } from "./canvasChange.ts";
 import { contentFiles } from "./contentFiles.ts";
 import { readAppletFile } from "./readAppletFile.ts";
 import { type Access, isSpaceTarget, type ResolvedRootedPath, resolveHeldPath } from "./rootedFiles.ts";
@@ -124,6 +126,13 @@ async function checkKind(lookup: Lookup, relativePath: string, content: string, 
     return { content: table.content, problems: said(table.problems) };
   }
   if (isClassFile(relativePath)) return { content, problems: said(classProblems(content)) };
+  if (isCanvasFile(relativePath)) {
+    const canvas = await checkCanvas(content, relativePath, before, async (address) => {
+      const found = await findEntry(lookup, "", address, "read");
+      return typeof found === "string" ? found : found.isDirectory ? `"${address}" is a folder.` : undefined;
+    });
+    return { content: canvas.content, problems: said(canvas.problems) };
+  }
   if (isAppletFile(relativePath))
     return { content, problems: said(await appletProblems(lookup, relativePath, content)) };
   return { content, problems: [] };

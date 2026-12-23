@@ -74,12 +74,7 @@ import {
   ViewPlugin,
 } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
-import type {
-  ProposedFileEdit,
-  SelectedRange,
-  TextToolkitInfo,
-  ThreadReviewOriginalResponse,
-} from "../../../src/protocol/api.ts";
+import type { ProposedFileEdit, SelectedRange, TextToolkitInfo } from "../../../src/protocol/api.ts";
 import type { FlowAction } from "../../../src/protocol/flowActions.ts";
 import { opensFrontmatter, splitFrontmatter } from "../../../src/protocol/frontmatter.ts";
 import { findSection, outlineOf } from "../../../src/protocol/markdownSections.ts";
@@ -98,7 +93,6 @@ import {
   type FileResponse,
   fetchPropertyValues,
   fetchSkillFile,
-  fetchThreadReviewOriginal,
   getBacklinks,
   type Passage,
   postPropertyType,
@@ -182,6 +176,7 @@ import {
   type TextFormat,
 } from "../../services/formats.ts";
 import type { ContextMenuService, MenuItem } from "../../services/menus.ts";
+import { createPendingOriginal } from "../../services/pendingOriginal.ts";
 import { readPastSaves, type SaveQueue } from "../../services/saveQueue.ts";
 import {
   documentTools,
@@ -1233,14 +1228,14 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
         syncHead();
         syncLineNumberOffset();
         refreshTitle();
-        drawOriginal();
+        original.redraw();
         return;
       case "properties":
         syncHead();
         syncLineNumberOffset();
         reportFrontmatter();
         markPropertiesEmpty();
-        drawOriginal();
+        original.redraw();
         // This pane's own property editor already shows its own edit; any
         // other, the whole file's text included, is drawn afresh.
         if (event.origin !== propertiesSection) renderProperties();
@@ -1260,7 +1255,7 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
         syncLineNumberOffset();
         reportWordCount(view.state);
         refresh();
-        drawOriginal();
+        original.redraw();
         renderLinks(true);
         return;
       }
@@ -1287,61 +1282,34 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
     }
   }
 
-  // The space's copy of the open page while a thread's pending set changes
-  // it, which marks what the page changes. A set keeps the copy it first
-  // changed, so it is asked for once per set, and again with `fresh` for
-  // whether the space's own has moved on since.
-  let original: (ThreadReviewOriginalResponse & { path: string }) | undefined;
-  let originalAsks = 0;
-
-  function syncOriginal(fresh = false): void {
-    const path = kind === "document" ? current?.path : undefined;
-    const thread = path === undefined ? undefined : deps.reviews.owner(path);
-    const setId = thread === undefined ? undefined : deps.reviews.thread(thread)?.setId;
-    if (path === undefined || thread === undefined || setId === undefined) {
-      original = undefined;
-      originalAsks++;
-      compareWithSpace(view, undefined);
-      return;
-    }
-    if (original?.path === path && original.setId === setId) {
-      drawOriginal();
-      if (!fresh) return;
-    } else if (comparedSet(view.state) !== setId) compareWithSpace(view, undefined);
-    const ask = ++originalAsks;
-    fetchThreadReviewOriginal(thread, path).then(
-      (answer) => {
-        if (ask !== originalAsks || current?.path !== path) return;
-        original = { ...answer, path };
-        drawOriginal();
-      },
-      // Decided meanwhile, or unread: the next poll or change of the space asks again.
-      () => undefined,
-    );
-  }
-
-  function drawOriginal(): void {
-    const model = current?.model;
-    if (!model || original?.path !== model.path) return;
-    // A page the set adds has nothing to be compared with.
-    if (original.text === null) {
-      compareWithSpace(view, undefined);
-      return;
-    }
-    const lifting = holdsWholeFile(view.state) ? undefined : model;
-    const before = splitForProposal(original.text, lifting);
-    compareWithSpace(view, {
-      setId: original.setId,
-      text: before.body,
-      title: before.title,
-      lineOffset: linesIn(original.text) - linesIn(before.body),
-      asWritten: !lifting,
-      outside: lifting ? outsideChanges(before, splitForProposal(model.content(), lifting)) : [],
-      outdated: original.outdated,
-    });
-  }
-
-  if (kind === "document") store.add(deps.reviews.subscribe(() => syncOriginal()));
+  // The space's copy of the open page, which marks what a pending set changes.
+  const original = createPendingOriginal(deps.reviews, {
+    shown: () => (kind === "document" ? current?.path : undefined),
+    clear(setId) {
+      if (setId === undefined || comparedSet(view.state) !== setId) compareWithSpace(view, undefined);
+    },
+    compare({ setId, text, outdated }) {
+      const model = current?.model;
+      if (!model) return;
+      // A page the set adds has nothing to be compared with.
+      if (text === null) {
+        compareWithSpace(view, undefined);
+        return;
+      }
+      const lifting = holdsWholeFile(view.state) ? undefined : model;
+      const before = splitForProposal(text, lifting);
+      compareWithSpace(view, {
+        setId,
+        text: before.body,
+        title: before.title,
+        lineOffset: linesIn(text) - linesIn(before.body),
+        asWritten: !lifting,
+        outside: lifting ? outsideChanges(before, splitForProposal(model.content(), lifting)) : [],
+        outdated,
+      });
+    },
+  });
+  if (kind === "document") store.add(deps.reviews.subscribe(() => original.sync()));
 
   function fillTitleBar(value: string, options: { editable: boolean; placeholder?: string }): void {
     titleBar.hidden = false;
@@ -1551,7 +1519,7 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
     });
     if (switching) {
       syncLineNumberOffset();
-      drawOriginal();
+      original.redraw();
     }
     refreshTitle();
     drawColumn();
@@ -1819,7 +1787,7 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
     syncLineNumberOffset();
     reportWordCount(view.state);
     refresh({ restoringTab: true });
-    syncOriginal(true);
+    original.sync(true);
     renderLinks(true);
     if (tab.scrollTop !== undefined) {
       shownEditor(view).scrollDOM.scrollTop = tab.scrollTop;
@@ -2050,7 +2018,7 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
       // save, and drawing the page again drops its selection and stops a
       // video playing in it.
       if (!reading.hidden && readingChanged()) renderReading();
-      syncOriginal(true);
+      original.sync(true);
       renderLinks(true);
     },
     revealLink(path) {

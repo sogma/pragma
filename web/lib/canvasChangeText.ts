@@ -1,0 +1,320 @@
+// What a change does to a canvas, in the words its settings use: each value
+// that differs, as it was and as it is.
+import type {
+  AdjustmentLook,
+  CanvasGroup,
+  CanvasImageLayer,
+  CanvasLayer,
+  CanvasTextLayer,
+  LayerEffects,
+} from "../../src/protocol/canvasFile.ts";
+import type { CanvasContent, CanvasField } from "../../src/protocol/canvasMerge.ts";
+import type { CornerRadii, ShapeSetting } from "../../src/protocol/canvasShape.ts";
+import { basenameOf } from "../../src/protocol/rootedPath.ts";
+import type { MetadataEntry } from "../../src/protocol/types.ts";
+import { blendName } from "../core/canvasLayerTree.ts";
+import { shortValue } from "../editProposal.ts";
+import { EFFECT_NAMES, EFFECT_ORDER } from "./canvasEffects.ts";
+import { type LookKind, lookItem, SHAPE_FIELDS, SLIDERS } from "./canvasLayerFields.ts";
+import { lookLabel } from "./videoLut.ts";
+
+/** A value that differs: `from` is left out where only `to` says it, as in
+ * "Added". */
+export interface SaidChange {
+  label: string;
+  from?: string;
+  to: string;
+  /** What the change would have set, and the user's own stayed. */
+  kept?: true;
+}
+
+/** What the words need that the layer alone doesn't say. */
+export interface LayerFacts {
+  /** The size its image has of its own, once known. */
+  ownSize(layer: CanvasImageLayer): { width: number; height: number } | undefined;
+  fontName(layer: CanvasTextLayer): string;
+  isIsolated(group: CanvasGroup): boolean;
+}
+
+type Values = Record<string, unknown>;
+const valuesOf = (of: object | undefined): Values => (of ?? {}) as Values;
+
+const number = (n: number): string => String(Number(n.toFixed(2)));
+const unit =
+  (mark: string) =>
+  (value: unknown): string =>
+    `${number(Number(value))}${mark}`;
+const capital = (value: string): string => value[0].toUpperCase() + value.slice(1);
+const word = (value: unknown): string => capital(String(value).replaceAll("-", " "));
+const color = (value: unknown): string => (value === undefined || value === "none" ? "None" : String(value));
+const share = (value: unknown): string => `${Math.round(Number(value ?? 1) * 100)}%`;
+const named = (field: string): string => capital(field.replace(/[A-Z]/g, (letter) => ` ${letter.toLowerCase()}`));
+const alike = (left: unknown, right: unknown): boolean => JSON.stringify(left) === JSON.stringify(right);
+
+// Both ends of a change, or nothing where they read the same.
+const between = (label: string, from: string, to: string): SaidChange[] => (from === to ? [] : [{ label, from, to }]);
+
+function came(label: string, was: unknown, now: unknown): SaidChange[] {
+  if (alike(was, now)) return [];
+  return [{ label, to: was === undefined ? "Added" : now === undefined ? "Removed" : "Changed" }];
+}
+
+const switched = (label: string, was: object, now: object): SaidChange[] =>
+  between(label, valuesOf(was).hidden ? "Off" : "On", valuesOf(now).hidden ? "Off" : "On");
+
+// ---- Looks and effects ----
+
+// The values of one look, or that it changed where they have no short words.
+function sayLook(was: AdjustmentLook, now: AdjustmentLook, own: boolean): SaidChange[] {
+  const { label } = lookItem(now.filter);
+  if (now.filter === "brightness-contrast" || now.filter === "hue-saturation" || now.filter === "vignette") {
+    const [from, to] = [was, now].map((look) =>
+      valuesOf(now.filter === "vignette" ? (valuesOf(look).vignette as object) : look),
+    );
+    return SLIDERS[now.filter].flatMap((slider) => {
+      const say = (value: unknown) => unit(slider.unit)(value ?? slider.neutral);
+      const what = own && now.filter === "vignette" ? `${label} ${slider.label.toLowerCase()}` : slider.label;
+      return between(what, say(from[slider.key]), say(to[slider.key]));
+    });
+  }
+  if ("amount" in now && "amount" in was) return between(own ? label : "Amount", `${was.amount}%`, `${now.amount}%`);
+  if (now.filter === "solid-color" && was.filter === "solid-color") {
+    return between(own ? label : "Color", was.color, now.color);
+  }
+  if (now.filter === "lut" && was.filter === "lut") {
+    return between(label, was.lut ? lookLabel(was.lut) : "None", now.lut ? lookLabel(now.lut) : "None");
+  }
+  const { hidden: _was, ...before } = valuesOf(was);
+  const { hidden: _now, ...after } = valuesOf(now);
+  return came(label, before, after);
+}
+
+function sayAdjustments(was: CanvasLayer, now: CanvasLayer): SaidChange[] {
+  const [before, after] = [was, now].map((layer) => ("adjustments" in layer && layer.adjustments) || []);
+  const kinds = [...new Set<LookKind>([...after, ...before].map(({ filter }) => filter))];
+  const said = kinds.flatMap((kind) => {
+    const [from, to] = [before, after].map((looks) => looks.find(({ filter }) => filter === kind));
+    const { label } = lookItem(kind);
+    if (!from || !to) return came(label, from, to);
+    return [...switched(label, from, to), ...sayLook(from, to, true)];
+  });
+  return said.length || alike(before, after) ? said : [{ label: "Adjustments", to: "Reordered" }];
+}
+
+const EFFECT_WORDS: Record<string, (value: unknown) => string> = {
+  color,
+  opacity: share,
+  spread: unit("%"),
+  angle: unit("°"),
+  edges: word,
+  position: word,
+  blend: (value) => blendName(value as Parameters<typeof blendName>[0]),
+};
+
+function sayEffects(was: CanvasLayer, now: CanvasLayer, keys: readonly string[]): SaidChange[] {
+  return EFFECT_ORDER.filter((key) => keys.includes(key)).flatMap((key) => {
+    const [from, to] = [was, now].map((layer) => (layer as LayerEffects)[key]);
+    const label = EFFECT_NAMES[key];
+    if (!from || !to) return came(label, from, to);
+    const [before, after] = [valuesOf(from), valuesOf(to)];
+    const fields = [...new Set([...Object.keys(after), ...Object.keys(before)])].filter((field) => field !== "hidden");
+    return [
+      ...switched(label, from, to),
+      ...fields.flatMap((field) => {
+        const say = EFFECT_WORDS[field] ?? unit(" px");
+        return between(`${label} ${field}`, say(before[field]), say(after[field]));
+      }),
+    ];
+  });
+}
+
+// ---- A layer's own values ----
+
+const sizeWords = (width: number, height: number): string => `${number(width)} × ${number(height)}`;
+
+const isImage = (layer: CanvasLayer): layer is CanvasImageLayer => layer.kind === undefined || layer.kind === "image";
+
+// How much of its own size an image draws at, in percent of each side.
+function scaleOf(layer: CanvasImageLayer, facts: LayerFacts): readonly [number, number] | undefined {
+  if (layer.replacementFit) return [layer.scaleX ?? 100, layer.scaleY ?? 100];
+  if (layer.width === undefined || layer.height === undefined) return [100, 100];
+  const own = facts.ownSize(layer);
+  return own?.width && own.height ? [(layer.width * 100) / own.width, (layer.height * 100) / own.height] : undefined;
+}
+
+function sayImageSize(was: CanvasImageLayer, now: CanvasImageLayer, facts: LayerFacts): SaidChange[] {
+  const [before, after] = [scaleOf(was, facts), scaleOf(now, facts)];
+  // A side stretched past the other's share has no one scale to say.
+  const even = [before, after].every((scale) => scale && Math.abs(scale[0] - scale[1]) < 1);
+  if (before && after && even) return between("Scale", `${Math.round(before[0])}%`, `${Math.round(after[0])}%`);
+  const say = (layer: CanvasImageLayer, scale: readonly [number, number] | undefined) =>
+    layer.replacementFit && scale
+      ? `${Math.round(scale[0])} × ${Math.round(scale[1])}%`
+      : layer.width !== undefined && layer.height !== undefined
+        ? sizeWords(layer.width, layer.height)
+        : "Its own";
+  return between("Size", say(was, before), say(now, after));
+}
+
+const cornersOf = (radii: CornerRadii | undefined): string => {
+  const [first = 0, ...rest] = radii ?? [];
+  return rest.every((radius) => radius === first)
+    ? `${number(first)} px`
+    : `${(radii ?? []).map(number).join(", ")} px`;
+};
+
+type Say = (was: CanvasLayer, now: CanvasLayer, facts: LayerFacts) => SaidChange[];
+
+/** One setting a layer has: the keys it reads, and the name a kept edit of
+ * the user's to it goes by. */
+interface Field {
+  label: string;
+  keys: readonly string[];
+  say: Say;
+}
+
+// A field told by the same words at both ends.
+const field = (label: string, keys: readonly string[], say: (of: Values) => string): Field => ({
+  label,
+  keys,
+  say: (was, now) => between(label, say(valuesOf(was)), say(valuesOf(now))),
+});
+
+const shapeField = (setting: Exclude<ShapeSetting, "cornerRadii">): Field => {
+  const { label, unit: mark = "" } = SHAPE_FIELDS[setting];
+  return field(label, [setting], (of) => (of[setting] === undefined ? "Default" : unit(mark)(of[setting])));
+};
+
+const blendOf = (layer: CanvasLayer, facts: LayerFacts): string =>
+  layer.kind === "group" && !facts.isIsolated(layer) ? "Pass through" : blendName(layer.blend);
+const fontOf = (layer: CanvasLayer, facts: LayerFacts): string => (layer.kind === "text" ? facts.fontName(layer) : "");
+
+const NAME = field("Name", ["name"], ({ name }) => shortValue(name));
+
+// What only some kinds set, in the order a change lists them.
+const OWN: readonly Field[] = [
+  field("Text", ["text"], ({ text }) => shortValue(text)),
+  field("Image", ["src"], ({ src }) => basenameOf(String(src))),
+  {
+    label: "Font",
+    keys: ["font", "fontFamily"],
+    say: (was, now, facts) => between("Font", fontOf(was, facts), fontOf(now, facts)),
+  },
+  field("Size", ["size"], ({ size }) => number(Number(size))),
+  field("Line height", ["lineHeight"], ({ lineHeight }) => number(Number(lineHeight))),
+  field("Tracking", ["tracking"], ({ tracking }) => number(Number(tracking ?? 0))),
+  field("Align", ["align"], ({ align }) => word(align)),
+  field("Shape", ["shape"], ({ shape }) => word(shape)),
+  field("Color", ["color"], (of) => color(of.color)),
+  field("Position", ["x", "y"], ({ x, y }) => `${number(Number(x))}, ${number(Number(y))}`),
+  { label: "Size", keys: ["width", "height", "scaleX", "scaleY"], say: saySize },
+  field("Scaling", ["replacementFit"], ({ replacementFit }) => word(replacementFit ?? "free")),
+  field("Alignment", ["replacementAlign"], ({ replacementAlign }) => word(replacementAlign ?? "center")),
+  field("Rotation", ["rotation"], ({ rotation }) => unit("°")(rotation ?? 0)),
+  field("Corners", ["cornerRadii"], ({ cornerRadii }) => cornersOf(cornerRadii as CornerRadii | undefined)),
+  shapeField("cornerRadius"),
+  shapeField("sides"),
+  shapeField("points"),
+  shapeField("innerRadius"),
+];
+
+// What every kind sets.
+const SHARED: readonly Field[] = [
+  field("Opacity", ["opacity"], ({ opacity }) => share(opacity)),
+  {
+    label: "Blend",
+    keys: ["blend", "isolation"],
+    say: (was, now, facts) => between("Blend", blendOf(was, facts), blendOf(now, facts)),
+  },
+  field("Visibility", ["hidden"], ({ hidden }) => (hidden ? "Hidden" : "Visible")),
+  field("Lock", ["locked"], ({ locked }) => (locked ? "Locked" : "Unlocked")),
+  field("Label color", ["labelColor"], ({ labelColor }) => color(labelColor)),
+];
+
+const EVERY = [NAME, ...OWN, ...SHARED];
+const isSaidBy = ({ keys }: Field, changed: readonly string[]) => keys.some((key) => changed.includes(key));
+// A look or effect a layer holds; or what an infinite canvas measures an
+// image against, no value a user set.
+const APART = new Set<string>(["adjustments", "scaleCanvas", ...EFFECT_ORDER]);
+const unnamed = (keys: readonly string[]) =>
+  keys.filter((key) => !APART.has(key) && !EVERY.some((each) => each.keys.includes(key)));
+
+function saySize(was: CanvasLayer, now: CanvasLayer, facts: LayerFacts): SaidChange[] {
+  if (isImage(was) && isImage(now)) return sayImageSize(was, now, facts);
+  if (was.kind === "text" && now.kind === "text") {
+    const say = (width: number | undefined) => (width === undefined ? "Auto" : number(width));
+    return between("Box width", say(was.width), say(now.width));
+  }
+  if (was.kind !== "shape" || now.kind !== "shape") return [];
+  return between("Size", sizeWords(was.width, was.height), sizeWords(now.width, now.height));
+}
+
+/** What a change to a layer's `keys` did, a line for each value a user sets:
+ * none where the keys hold no such value. */
+export function sayLayer(was: CanvasLayer, now: CanvasLayer, keys: readonly string[], facts: LayerFacts): SaidChange[] {
+  const say = (fields: readonly Field[]) =>
+    fields.filter((each) => isSaidBy(each, keys)).flatMap((each) => each.say(was, now, facts));
+  if (was.kind === "adjustment" && now.kind === "adjustment") {
+    const look =
+      was.filter === now.filter
+        ? sayLook(was, now, false)
+        : between("Adjustment", lookItem(was.filter).label, lookItem(now.filter).label);
+    const looked = keys.some((key) => ![NAME, ...SHARED].some((each) => each.keys.includes(key)));
+    return [...say([NAME]), ...(looked ? look : []), ...say(SHARED)];
+  }
+  return [
+    ...say([NAME, ...OWN]),
+    ...unnamed(keys).flatMap((key) => came(named(key), valuesOf(was)[key], valuesOf(now)[key])),
+    ...say(SHARED),
+    ...(keys.includes("adjustments") ? sayAdjustments(was, now) : []),
+    ...sayEffects(was, now, keys),
+  ];
+}
+
+/** The settings a layer's `keys` belong to, by name. */
+export function fieldNames(keys: readonly string[]): string[] {
+  const effects = EFFECT_ORDER.filter((key) => keys.includes(key)).map((key) => EFFECT_NAMES[key]);
+  return [
+    ...new Set(EVERY.filter((each) => isSaidBy(each, keys)).map(({ label }) => label)),
+    ...unnamed(keys).map(named),
+    ...(keys.includes("adjustments") ? ["Adjustments"] : []),
+    ...effects,
+  ];
+}
+
+// ---- The canvas's own values ----
+
+/** Each of the canvas's own settings, by name. */
+export const CANVAS_FIELDS: Record<CanvasField, string> = {
+  size: "Size",
+  ppi: "Resolution",
+  extent: "Mode",
+  metadata: "Properties",
+};
+
+function sayMetadata(was: readonly MetadataEntry[], now: readonly MetadataEntry[]): SaidChange[] {
+  const keys = [...new Set([...now, ...was].map(({ key }) => key))];
+  const said = keys.flatMap((key) => {
+    const [from, to] = [was, now].map((entries) => entries.find((entry) => entry.key === key)?.values.join(", "));
+    if (from === undefined || to === undefined) return came(key, from, to);
+    return between(key, shortValue(from), shortValue(to));
+  });
+  return said.length ? said : [{ label: CANVAS_FIELDS.metadata, to: "Changed" }];
+}
+
+/** What a change to one of the canvas's own settings did. */
+export function sayCanvas(was: CanvasContent, now: CanvasContent, of: CanvasField): SaidChange[] {
+  const label = CANVAS_FIELDS[of];
+  if (of === "metadata") return sayMetadata(was.metadata, now.metadata);
+  const say = (canvas: CanvasContent) =>
+    of === "size"
+      ? sizeWords(canvas.width, canvas.height)
+      : of === "ppi"
+        ? canvas.ppi === undefined
+          ? "None"
+          : `${canvas.ppi} ppi`
+        : canvas.infinite
+          ? "Infinite"
+          : "Fixed";
+  return between(label, say(was), say(now));
+}

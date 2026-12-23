@@ -1,16 +1,13 @@
-// A change the assistant made to the Table on screen, reaching its pane:
-// merged with what the user changed since the assistant read the file
-// (src/protocol/tableMerge.ts). Suggesting draws it until the user takes or
-// leaves it whole (tableReview.ts); an applied one lands and is saved, its
-// entries flashed and the status bar told.
-import type { ProposedFileEdit } from "../src/protocol/api.ts";
+// A change the assistant made to the Table on screen, taken or left whole
+// (wholeProposals.ts): how one is merged (src/protocol/tableMerge.ts), drawn
+// (tableReview.ts) and landed, its entries flashed.
 import { type KeptTableEdit, mergeTableChange, type TableChange, type TableMerge } from "../src/protocol/tableMerge.ts";
 import type { TableFile, TableRow } from "../src/protocol/types.ts";
 import { readTableHtml } from "./core/htmlFiles.ts";
-import { type ProposalLines, type ProposalOutcome, type ProposalShowing, wholeChangeControls } from "./editProposal.ts";
-import { countText } from "./lib/dom.ts";
-import { assistantSave, type SaveSource } from "./services/saveQueue.ts";
+import { wholeChangeControls } from "./editProposal.ts";
+import type { SaveSource } from "./services/saveQueue.ts";
 import { type TableDrawing, tableDrawing } from "./tableReview.ts";
+import { createWholeProposals, type WaitingChanges, type WholeProposals } from "./wholeProposals.ts";
 
 /** What the proposals ask of the Table view. */
 export interface TableReviewView {
@@ -36,65 +33,13 @@ export interface TableProposalsDeps {
   announce(text: string): void;
 }
 
-export interface TableProposals {
+export interface TableProposals extends WholeProposals {
   /** A drawn change's Original, Changes and Edited, Accept and Reject, for
    * the group's toolbar. */
   readonly controls: HTMLElement;
-  /** As a document pane's: undefined when the edit isn't for the Table
-   * shown. Suggesting's change is drawn until it is decided, and a newer one
-   * for the same Table takes its place. `onLines` hears a line per column
-   * and entry the change touches, and which one the Table shows. */
-  propose(
-    edit: ProposedFileEdit,
-    onSettled: (outcome: ProposalOutcome) => void,
-    apply?: boolean,
-    onLines?: (lines: ProposalLines) => void,
-  ): number | undefined;
-  /** Accepts or rejects the change drawn on the Table at `path`: false when
-   * none is drawn there. */
-  decideProposal(path: string, accept: boolean): boolean;
-  /** The Table shown changed: a change still waiting for it is drawn again. */
-  shownChanged(): void;
-  /** Whether a change is drawn, which takes no edit until it is decided. */
-  reviewing(): boolean;
-  /** Shows a line of a change to the Table at `path`: the drawn change's
-   * line `index`, else the entry with id `target`. False when that Table
-   * isn't shown, or the line has nothing there to show. */
-  showLine(path: string, index: number, target?: string): boolean;
 }
 
-interface Tables {
-  base: TableFile;
-  theirs: TableFile;
-  undo?: Applied;
-}
-
-// A drawn change, kept by its Table's path while the user looks elsewhere.
-interface Waiting extends Tables {
-  edit: ProposedFileEdit;
-  onSettled: (outcome: ProposalOutcome) => void;
-  onLines?: (lines: ProposalLines) => void;
-  // The lines last drawn, which the card keeps once the change is decided.
-  lines: ProposalLines["lines"];
-}
-
-// One for both groups' panes: a Table's tab moves to the other group with
-// its change still waiting, and a pane that kept its own would draw it again
-// after it was decided there.
-const waiting = new Map<string, Waiting>();
-
-// What one apply did. The chat's Undo sends the edit back reversed, and its
-// text can't say which rows the merge gave fresh ids or kept, so the Undo
-// reverses these Tables instead. Copies: an edit writes a row in place.
-interface Applied {
-  path: string;
-  before: string;
-  after: string;
-  prior: TableFile;
-  left: TableFile;
-}
-
-const KEPT_APPLIES = 20;
+const waiting: WaitingChanges<TableFile> = new Map();
 
 const entriesText = (count: number): string => (count === 1 ? "1 entry" : `${count.toLocaleString()} entries`);
 
@@ -133,175 +78,38 @@ function noteFor(path: string, { changes, kept }: TableMerge): string | undefine
   return sentences.length > 0 ? `(${sentences.join(" ")})` : undefined;
 }
 
-function told({ changes, kept }: TableMerge, undoing: boolean, count: number): string {
-  const entries = count > 0 ? entriesText(count) : "the Table";
-  if (undoing) return `Undid the assistant's change to ${entries}.`;
-  const yours = kept.length > 0 ? ` and kept ${countText(kept.length, "edit")} of yours` : "";
-  return changes.length > 0
-    ? `The assistant changed ${entries}${yours}.`
-    : `The assistant kept ${countText(kept.length, "edit")} of yours.`;
-}
-
-export function createTableProposals(deps: TableProposalsDeps): TableProposals {
-  const applies: Applied[] = [];
-  let showing: ProposalShowing = "changes";
-  // The line Changes marks and brings into view.
-  let current = 0;
-  let drawn = false;
+export function createTableProposals({ view, shown, frame, announce }: TableProposalsDeps): TableProposals {
   const controls = wholeChangeControls({
-    show(picked) {
-      showing = picked;
-      const was = shownWaiting();
-      if (was) draw(was);
-    },
-    decide(accept) {
-      const path = deps.shown();
-      if (path !== undefined) decide(path, accept);
-    },
+    show: (picked) => proposals.show(picked),
+    decide: (accept) => proposals.decide(accept),
   });
-
-  const shownWaiting = (): Waiting | undefined => {
-    const path = deps.shown();
-    return path === undefined ? undefined : waiting.get(path);
-  };
-
-  function tablesFor(edit: ProposedFileEdit): Tables | undefined {
-    const undo = applies.find(
-      (each) => each.path === edit.path && each.after === edit.before && each.before === edit.newContent,
-    );
-    if (undo) return { base: undo.left, theirs: undo.prior, undo };
-    const [base, theirs] = [readTableHtml(edit.before), readTableHtml(edit.newContent)];
-    return base && theirs ? { base, theirs } : undefined;
-  }
-
-  // Lands the change: what it did, or none on a Table that can't be saved,
-  // which takes no change either.
-  function land(edit: ProposedFileEdit, tables: Tables, onLines?: (lines: ProposalLines) => void) {
-    const live = deps.view.current();
-    if (!live) return undefined;
-    const merge = mergeTableChange(tables.base, tables.theirs, live);
-    if (!tables.undo) onLines?.({ lines: tableDrawing(merge, live, "changes").lines, current: -1 });
-    const touched = touchedEntries(merge.changes);
-    if (merge.changes.length > 0) {
-      const at = tables.undo ? applies.indexOf(tables.undo) : -1;
-      if (at >= 0) applies.splice(at, 1);
-      else {
-        const [prior, left] = [structuredClone(live), structuredClone(merge.table)];
-        applies.push({ path: edit.path, before: edit.before, after: edit.newContent, prior, left });
-      }
-      if (applies.length > KEPT_APPLIES) applies.shift();
-      deps.view.land(merge.table, assistantSave(edit.model), new Set(touched));
-    }
-    const note = tables.undo ? undefined : noteFor(edit.path, merge);
-    const outcome: ProposalOutcome = {
-      accepted: merge.changes.length,
-      rejected: 0,
-      dropped: merge.kept.length,
-      replaced: false,
-    };
-    return { merge, touched: touched.length, outcome: note ? { ...outcome, note } : outcome };
-  }
-
-  // Draws a waiting change, its lines kept as the Table shows them, the
-  // line shown brought into view: how many lines, 0 when the change does
-  // nothing, or undefined on a Table that can't be saved.
-  function draw(was: Waiting): number | undefined {
-    const merged: { merge?: TableMerge } = {};
-    const drawing = deps.view.review((live) => {
-      const merge = mergeTableChange(was.base, was.theirs, live);
-      merged.merge = merge;
-      if (merge.changes.length + merge.kept.length === 0) return undefined;
-      const made = tableDrawing(merge, live, showing, current);
-      was.lines = made.lines;
-      was.onLines?.({ lines: made.lines, current: showing === "changes" ? current : -1 });
-      return made;
-    });
-    if (!merged.merge) return undefined;
-    drawn = drawing !== undefined;
-    if (!drawing) {
-      controls.close();
-      return 0;
-    }
-    controls.open();
-    controls.select(showing);
-    const shownLine = deps.frame.querySelector(".table-review-current");
-    shownLine?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-    return drawing.lines.length;
-  }
-
-  function end(): void {
-    if (!drawn) return;
-    drawn = false;
-    [showing, current] = ["changes", 0];
-    controls.close();
-    deps.view.review(undefined);
-  }
-
-  // A change still drawn gives way to a newer one for its Table.
-  function replace(path: string): void {
-    const was = waiting.get(path);
-    if (!was) return;
-    waiting.delete(path);
-    end();
-    was.onSettled({ accepted: 0, rejected: 0, dropped: 0, replaced: true });
-  }
-
-  function decide(path: string, accept: boolean): boolean {
-    const was = waiting.get(path);
-    if (!was || path !== deps.shown()) return false;
-    waiting.delete(path);
-    end();
-    was.onLines?.({ lines: was.lines, current: -1 });
-    if (!accept) {
-      deps.announce("Rejected the assistant's change.");
-      was.onSettled({ accepted: 0, rejected: was.lines.length, dropped: 0, replaced: false });
-      return true;
-    }
-    const landed = land(was.edit, was);
-    deps.announce("Accepted the assistant's change.");
-    was.onSettled(landed?.outcome ?? { accepted: 0, rejected: 0, dropped: 0, replaced: false });
-    return true;
-  }
-
-  return {
-    controls: controls.element,
-    propose(edit, onSettled, apply, onLines) {
-      if (edit.path !== deps.shown()) return undefined;
-      const tables = tablesFor(edit);
-      if (!tables) return undefined;
-      replace(edit.path);
-      if (!apply) {
-        const was: Waiting = { ...tables, edit, onSettled, onLines, lines: [] };
-        const count = draw(was);
-        if (count) waiting.set(edit.path, was);
-        return count;
-      }
-      const landed = land(edit, tables, onLines);
-      if (!landed) return undefined;
-      const { merge, touched, outcome } = landed;
-      const shown = outcome.accepted + outcome.dropped;
-      if (shown === 0) return 0;
-      deps.announce(told(merge, tables.undo !== undefined, touched));
-      onSettled(outcome);
-      return shown;
+  const proposals = createWholeProposals<TableFile, TableMerge, TableDrawing>(
+    {
+      shown,
+      announce,
+      controls,
+      read: readTableHtml,
+      current: view.current,
+      merge: mergeTableChange,
+      counts: ({ changes, kept }) => ({ changes: changes.length, kept: kept.length }),
+      draws: tableDrawing,
+      review: view.review,
+      scrollToLine: () =>
+        frame.querySelector(".table-review-current")?.scrollIntoView?.({ block: "nearest", inline: "nearest" }),
+      land({ table, changes }, source) {
+        const left = structuredClone(table);
+        view.land(table, source, new Set(touchedEntries(changes)));
+        return left;
+      },
+      copy: (table) => structuredClone(table),
+      noteFor,
+      touched({ changes }) {
+        const count = touchedEntries(changes).length;
+        return count > 0 ? entriesText(count) : "the Table";
+      },
+      reveal: view.reveal,
     },
-    decideProposal: decide,
-    shownChanged() {
-      end();
-      const was = shownWaiting();
-      if (was) draw(was);
-    },
-    reviewing: () => drawn,
-    showLine(path, index, target) {
-      if (path !== deps.shown()) return false;
-      const was = waiting.get(path);
-      if (was) {
-        if (!was.lines[index]) return false;
-        [showing, current] = ["changes", index];
-        draw(was);
-        return true;
-      }
-      return target !== undefined && deps.view.reveal(target);
-    },
-  };
+    waiting,
+  );
+  return { ...proposals, controls: controls.element };
 }

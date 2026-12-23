@@ -135,7 +135,7 @@ function spacePath(address: string): string | undefined {
 // The path of a tab a thread could change something in, from the right folder.
 function changeablePath(tab: ChatViewContext): string | undefined {
   if (tab.view === "folder") return spacePath(tab.path);
-  if (tab.view === "flow" || tab.view === "table") return spacePath(tab.path) || undefined;
+  if (tab.view === "flow" || tab.view === "table" || tab.view === "canvas") return spacePath(tab.path) || undefined;
   if (tab.view !== "document") return;
   const path = spacePath(tab.path);
   if (path && (isMarkdownFile(path) || isFountainFile(path)) && !isAssistantRulesFile(path)) return path;

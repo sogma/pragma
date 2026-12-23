@@ -1,0 +1,183 @@
+/* A change of the assistant's on a canvas: the boxes and names over the stage
+   (web/lib/canvasChangeMarks.ts) and the marked rows of the Layers list
+   (web/lib/canvasChangeRows.ts). A kind's glyphs and its color in the list
+   are pending.css's. */
+
+.canvas-change-mark,
+.canvas-change-before {
+  position: absolute;
+  pointer-events: none;
+}
+
+.canvas-change-mark[data-pending="create"] {
+  --canvas-mark: var(--canvas-mark-added);
+}
+
+.canvas-change-mark[data-pending="edit"] {
+  --canvas-mark: var(--canvas-mark-changed);
+}
+
+.canvas-change-mark[data-pending="delete"] {
+  --canvas-mark: var(--canvas-mark-removed);
+  --canvas-mark-line: dashed;
+}
+
+.canvas-change-mark.picked {
+  --canvas-mark-width: 3px;
+}
+
+/* At screen size whatever the zoom, as the selection's outline is. */
+:is(.canvas-change-mark, .canvas-change-before)::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  box-sizing: border-box;
+  width: calc(100% * var(--canvas-zoom, 1));
+  height: calc(100% * var(--canvas-zoom, 1));
+  transform-origin: 0 0;
+  transform: scale(calc(1 / var(--canvas-zoom, 1)));
+  border: var(--canvas-mark-width, 2px) var(--canvas-mark-line, solid) var(--canvas-mark);
+  box-shadow: 0 0 0 1px var(--canvas-mark-halo);
+}
+
+/* Where the picked layer was. White over any picture, its shade under each
+   dash alone. */
+.canvas-change-before::before {
+  border: 2px dashed var(--canvas-mark-ink);
+  box-shadow: none;
+  filter: drop-shadow(0 0 1px var(--canvas-mark-shade));
+}
+
+.canvas-change-label {
+  position: absolute;
+  left: calc(-1px / var(--canvas-zoom, 1));
+  bottom: calc(100% + 3px / var(--canvas-zoom, 1));
+  gap: 4px;
+  max-width: 200px;
+  transform-origin: 0 100%;
+  transform: scale(calc(1 / var(--canvas-zoom, 1)));
+  background: var(--canvas-mark);
+  color: var(--canvas-mark-ink);
+  white-space: nowrap;
+}
+
+/* At the far corner, clear of the layer's own name where the two boxes start
+   together. */
+.canvas-change-before .canvas-change-label {
+  left: auto;
+  right: calc(-1px / var(--canvas-zoom, 1));
+  transform-origin: 100% 100%;
+  background: var(--canvas-name-bg);
+  color: var(--canvas-name-ink);
+}
+
+.canvas-change-label-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.canvas-change-label-glyph {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  margin-inline-start: var(--pending-pull, 0);
+  background-color: currentColor;
+  mask: var(--pending-glyph) center / contain no-repeat;
+}
+
+/* ---- The Layers list ---- */
+
+.canvas-change-row {
+  position: relative;
+}
+
+.canvas-layer-row.canvas-change-row[data-pending] .canvas-layer-name,
+.canvas-change-canvas[data-pending] .canvas-layer-name {
+  color: var(--pending-ink);
+}
+
+.canvas-change-row.removed .canvas-layer-name {
+  text-decoration: line-through;
+}
+
+.canvas-change-row.removed .canvas-layer-thumb {
+  opacity: 0.5;
+}
+
+/* One column down the list's edge whatever the depth, where the outermost
+   chevrons are, so the changed layers read at a glance. */
+.canvas-change-box {
+  position: absolute;
+  inset-inline-start: 2px;
+  top: 13px;
+  width: 14px;
+  height: 14px;
+  background-color: var(--pending-ink, var(--color-warning));
+  mask: var(--pending-boxed, var(--icon-triangle-alert-outline)) center / contain no-repeat;
+}
+
+.canvas-change-inside {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--pending-edit);
+}
+
+/* The row grows by what changed under the name; its first line keeps a
+   row's own height and places. */
+.canvas-change-row.said {
+  display: block;
+  height: auto;
+  padding: 0 0 6px;
+}
+
+.canvas-change-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 var(--canvas-layer-row-end) 0 calc(2px + var(--indent, 0px));
+}
+
+/* From the name's own left edge, past the chevron and the thumbnail, and up
+   into the room the row's height leaves under the name. */
+.canvas-change-said {
+  display: grid;
+  grid-template-columns: minmax(52px, max-content) minmax(0, 1fr);
+  gap: 2px 8px;
+  margin-top: -7px;
+  padding: 0 var(--canvas-layer-row-end) 0 calc(60px + var(--indent, 0px));
+  font-size: var(--small-font-size);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.canvas-change-from {
+  color: var(--text-muted);
+}
+
+.canvas-change-to {
+  color: var(--text-primary);
+}
+
+.canvas-change-canvas {
+  border-radius: var(--control-radius);
+}
+
+.canvas-change-canvas:hover {
+  background: var(--bg-hover);
+}
+
+.canvas-change-canvas[aria-selected="true"] {
+  background: var(--bg-selected);
+}
+
+.canvas-change-canvas-glyph {
+  width: 20px;
+  height: 20px;
+  background-color: var(--text-muted);
+  mask: var(--icon-frame) center / contain no-repeat;
+}

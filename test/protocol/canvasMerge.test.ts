@@ -1,0 +1,276 @@
+import { describe, expect, it } from "vitest";
+import type { CanvasGroup, CanvasLayer, CanvasTextLayer } from "../../src/protocol/canvasFile.ts";
+import { type CanvasContent, compareCanvases, mergeCanvasChange } from "../../src/protocol/canvasMerge.ts";
+
+const text = (id: string | undefined, name: string, extra: Partial<CanvasTextLayer> = {}): CanvasTextLayer => ({
+  kind: "text",
+  ...(id ? { id } : {}),
+  name,
+  opacity: 1,
+  text: name,
+  x: 0,
+  y: 0,
+  size: 48,
+  lineHeight: 1.2,
+  color: "#000000",
+  align: "left",
+  ...extra,
+});
+
+const image = (id: string, name: string, extra: object = {}): CanvasLayer => ({
+  id,
+  name,
+  opacity: 1,
+  src: `${name}.png`,
+  x: 0,
+  y: 0,
+  ...extra,
+});
+
+const group = (id: string, name: string, layers: CanvasLayer[], extra: Partial<CanvasGroup> = {}): CanvasGroup => ({
+  kind: "group",
+  id,
+  name,
+  opacity: 1,
+  isolation: "isolate",
+  layers,
+  ...extra,
+});
+
+const canvas = (layers: CanvasLayer[], extra: Partial<CanvasContent> = {}): CanvasContent => ({
+  metadata: [],
+  width: 480,
+  height: 320,
+  layers,
+  ...extra,
+});
+
+const title = text("t", "Title");
+const birds = image("b", "Birds");
+const sun = image("s", "Sun", { x: 300, y: 90 });
+const sky = image("k", "Sky");
+const light = group("g", "Light", [sun]);
+const BASE = canvas([title, birds, light, sky]);
+
+/** The layers' names, a group's own in brackets. */
+const names = (layers: readonly CanvasLayer[]): string =>
+  layers.map((layer) => (layer.kind === "group" ? `${layer.name}[${names(layer.layers)}]` : layer.name)).join(" ");
+
+const layerNamed = (layers: readonly CanvasLayer[], name: string): CanvasLayer | undefined => {
+  for (const layer of layers) {
+    if (layer.name === name) return layer;
+    const inner = layer.kind === "group" && layerNamed(layer.layers, name);
+    if (inner) return inner;
+  }
+  return undefined;
+};
+
+describe("a canvas change merged with the live canvas", () => {
+  it("lands whole on a canvas nobody else touched, and says what it did", () => {
+    const theirs = canvas([
+      text("new", "Date"),
+      { ...title, text: "Dawn walk", size: 56 },
+      group("g", "Light", [{ ...sun, x: 150, y: 40 } as CanvasLayer]),
+      sky,
+    ]);
+    const { canvas: merged, changes, kept } = mergeCanvasChange(BASE, theirs, BASE);
+    expect(names(merged.layers)).toBe("Date Title Light[Sun] Sky");
+    expect(layerNamed(merged.layers, "Date")).not.toHaveProperty("id");
+    expect(kept).toEqual([]);
+    expect(changes).toEqual([
+      { kind: "added", layer: merged.layers[0] },
+      { kind: "changed", layer: merged.layers[1], was: title, keys: ["text", "size"] },
+      { kind: "changed", layer: layerNamed(merged.layers, "Sun"), was: sun, keys: ["x", "y"] },
+      { kind: "removed", was: birds },
+    ]);
+  });
+
+  it("keeps the layers it leaves alone as they are, their keys with them", () => {
+    const live = canvas([{ ...title, key: 0 } as CanvasLayer, { ...sky, key: 1 } as CanvasLayer]);
+    const theirs = canvas([{ ...title, key: 0 } as CanvasLayer, { ...sky, key: 1, opacity: 0.5 } as CanvasLayer]);
+    const { canvas: merged } = mergeCanvasChange(live, theirs, live);
+    expect(merged.layers[0]).toBe(live.layers[0]);
+    expect(merged.layers[1]).toEqual({ ...sky, key: 1, opacity: 0.5 });
+  });
+
+  it("keeps what the user set since, one value at a time", () => {
+    const theirs = canvas([{ ...title, size: 56, color: "#ffffff" }, birds, light, sky]);
+    const live = canvas([{ ...title, size: 60, x: 20 }, birds, light, sky]);
+    const { canvas: merged, kept } = mergeCanvasChange(BASE, theirs, live);
+    expect(merged.layers[0]).toMatchObject({ size: 60, x: 20, color: "#ffffff" });
+    expect(kept).toEqual([{ kind: "value", layer: live.layers[0], keys: ["size"] }]);
+  });
+
+  it("takes values that go together as one", () => {
+    const theirs = canvas([title, birds, group("g", "Light", [{ ...sun, y: 10 } as CanvasLayer]), sky]);
+    const live = canvas([title, birds, group("g", "Light", [{ ...sun, x: 5 } as CanvasLayer]), sky]);
+    const { canvas: merged, kept } = mergeCanvasChange(BASE, theirs, live);
+    expect(layerNamed(merged.layers, "Sun")).toMatchObject({ x: 5, y: 90 });
+    expect(kept).toEqual([{ kind: "value", layer: layerNamed(live.layers, "Sun"), keys: ["y"] }]);
+  });
+
+  it("drops a value the change clears", () => {
+    const shadowed = { ...title, shadow: { angle: 0, distance: 4, blur: 4, color: "#000000", opacity: 1 } };
+    const base = canvas([shadowed]);
+    const { canvas: merged } = mergeCanvasChange(base, canvas([title]), base);
+    expect(merged.layers[0]).not.toHaveProperty("shadow");
+  });
+
+  it("takes another look for an adjustment whole", () => {
+    const tint = { kind: "adjustment", id: "a", name: "Look", opacity: 1, filter: "sepia", amount: 30 } as CanvasLayer;
+    const hue = {
+      kind: "adjustment",
+      id: "a",
+      name: "Look",
+      opacity: 0.8,
+      filter: "hue-saturation",
+      hue: 0,
+      saturation: 55,
+      lightness: 0,
+    } as CanvasLayer;
+    const { canvas: merged } = mergeCanvasChange(canvas([tint]), canvas([hue]), canvas([tint]));
+    expect(merged.layers[0]).toEqual(hue);
+  });
+
+  it("leaves a layer the user changed though the change removes it", () => {
+    const live = canvas([title, { ...birds, x: 12 } as CanvasLayer, light, sky]);
+    const { canvas: merged, changes, kept } = mergeCanvasChange(BASE, canvas([title, light, sky]), live);
+    expect(names(merged.layers)).toBe("Title Birds Light[Sun] Sky");
+    expect(changes).toEqual([]);
+    expect(kept).toEqual([{ kind: "layer", layer: live.layers[1] }]);
+  });
+
+  it("leaves out a layer the user removed, and says so when the change set it", () => {
+    const theirs = canvas([{ ...title, size: 56 }, birds, light, sky]);
+    const { canvas: merged, kept } = mergeCanvasChange(BASE, theirs, canvas([birds, light, sky]));
+    expect(names(merged.layers)).toBe("Birds Light[Sun] Sky");
+    expect(kept).toEqual([{ kind: "gone", layer: theirs.layers[0] }]);
+  });
+
+  it("moves a layer into a group, and out of one it removes", () => {
+    const into = canvas([title, group("g", "Light", [birds, sun]), sky]);
+    const first = mergeCanvasChange(BASE, into, BASE);
+    expect(names(first.canvas.layers)).toBe("Title Light[Birds Sun] Sky");
+    expect(first.changes).toEqual([
+      { kind: "changed", layer: layerNamed(first.canvas.layers, "Birds"), was: birds, keys: [], moved: "group" },
+    ]);
+    const second = mergeCanvasChange(into, canvas([title, sun, birds, sky]), into);
+    expect(names(second.canvas.layers)).toBe("Title Sun Birds Sky");
+    expect(second.changes.filter((change) => change.kind === "removed")).toEqual([
+      { kind: "removed", was: into.layers[1] },
+    ]);
+  });
+
+  it("keeps a group the user put a layer in", () => {
+    const live = canvas([title, birds, group("g", "Light", [text("mine", "Mine"), sun]), sky]);
+    const { canvas: merged } = mergeCanvasChange(BASE, canvas([title, birds, sky]), live);
+    expect(names(merged.layers)).toBe("Title Birds Light[Mine] Sky");
+  });
+
+  it("names only the layer that moved in a new order", () => {
+    const { canvas: merged, changes } = mergeCanvasChange(BASE, canvas([sky, title, birds, light]), BASE);
+    expect(names(merged.layers)).toBe("Sky Title Birds Light[Sun]");
+    expect(changes).toEqual([{ kind: "changed", layer: sky, was: sky, keys: [], moved: "order" }]);
+  });
+
+  it("keeps the user's order for a layer both moved", () => {
+    const live = canvas([title, sky, birds, light]);
+    const { canvas: merged, kept } = mergeCanvasChange(BASE, canvas([sky, title, birds, light]), live);
+    expect(names(merged.layers)).toBe("Title Sky Birds Light[Sun]");
+    expect(kept).toEqual([{ kind: "place", layer: sky }]);
+  });
+
+  it("turns a group inside out", () => {
+    const base = canvas([group("a", "A", [group("b", "B", [title])])]);
+    const { canvas: merged } = mergeCanvasChange(base, canvas([group("b", "B", [group("a", "A", [title])])]), base);
+    expect(names(merged.layers)).toBe("B[A[Title]]");
+  });
+
+  it("knows a layer without an id by its kind and name", () => {
+    const plain = canvas([text(undefined, "Title"), text(undefined, "Title", { y: 40 }), sky]);
+    const theirs = canvas([text(undefined, "Title"), text(undefined, "Title", { y: 40, size: 20 }), sky]);
+    const { changes } = mergeCanvasChange(plain, theirs, plain);
+    expect(changes).toMatchObject([{ kind: "changed", was: plain.layers[1], keys: ["size"] }]);
+  });
+
+  it("merges the canvas's own settings", () => {
+    const theirs = canvas(BASE.layers, { width: 800, height: 600, ppi: 300 });
+    const live = canvas(BASE.layers, { ppi: 72 });
+    const { canvas: merged, changes, kept } = mergeCanvasChange(BASE, theirs, live);
+    expect(merged).toMatchObject({ width: 800, height: 600, ppi: 72 });
+    expect(changes).toEqual([{ kind: "canvas", field: "size" }]);
+    expect(kept).toEqual([{ kind: "canvas", field: "ppi" }]);
+  });
+
+  it("reads an infinite canvas in the live one's frame, whose layers a refit moved", () => {
+    const at = (x: number, y: number) =>
+      canvas(
+        [title, birds, sky].map((layer) => ({ ...layer, x, y }) as CanvasLayer),
+        { infinite: true },
+      );
+    const theirs = canvas([{ ...title, x: 30, y: 0 }, birds, sky], { infinite: true });
+    const { canvas: merged, changes, kept } = mergeCanvasChange(at(0, 0), theirs, at(100, 50));
+    expect(merged.layers).toMatchObject([
+      { x: 130, y: 50 },
+      { x: 100, y: 50 },
+      { x: 100, y: 50 },
+    ]);
+    expect(changes).toMatchObject([{ kind: "changed", keys: ["x"] }]);
+    expect(kept).toEqual([]);
+  });
+
+  // A generator of its own, so a failure repeats.
+  it("gives the change itself when nothing else changed, whatever it did", () => {
+    let seed = 7;
+    const random = (n: number) => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return Math.floor((seed / 2147483648) * n);
+    };
+    const shuffled = <T>(items: readonly T[]) =>
+      items
+        .map((item) => ({ item, at: random(1000) }))
+        .sort((a, b) => a.at - b.at)
+        .map(({ item }) => item);
+    const bare = (layers: readonly CanvasLayer[]): unknown[] =>
+      layers.map(({ id: _id, key: _key, ...layer }) =>
+        layer.kind === "group" ? { ...layer, layers: bare(layer.layers) } : layer,
+      );
+    for (let run = 0; run < 300; run++) {
+      const leaves = Array.from({ length: 1 + random(7) }, (_, n) => text(`l${n}`, `L${n}`));
+      const nest = (items: CanvasLayer[], prefix: string): CanvasLayer[] => {
+        const top = shuffled(items);
+        for (let n = 0; n < random(3); n++) {
+          const at = random(top.length + 1);
+          top.splice(at, 0, group(`${prefix}${n}`, `${prefix}${n}`, top.splice(at, random(4))));
+        }
+        return top;
+      };
+      const base = canvas(nest(leaves, "G"));
+      const next = leaves.flatMap((leaf, n) => (random(4) === 0 ? [] : [random(3) ? leaf : { ...leaf, x: n + 1 }]));
+      const theirs = canvas(nest([...next, text(undefined, `N${run}`)], random(2) ? "G" : "H"));
+      const { canvas: merged, kept } = mergeCanvasChange(base, theirs, base);
+      expect(bare(merged.layers)).toEqual(bare(theirs.layers));
+      expect(kept).toEqual([]);
+    }
+  });
+});
+
+describe("two canvases compared", () => {
+  it("finds nothing between a canvas and itself", () => {
+    expect(compareCanvases(BASE, structuredClone(BASE)).changes).toEqual([]);
+  });
+
+  it("counts a fitted image's own size as no change", () => {
+    const fitted = (width: number) => canvas([image("i", "I", { replacementFit: "crop", width, height: 10 })]);
+    expect(compareCanvases(fitted(10), fitted(20)).changes).toEqual([]);
+  });
+
+  it("counts layers a refit moved alike as no change", () => {
+    const spread = (dx: number) =>
+      canvas(
+        [title, birds, sky].map((layer) => ({ ...layer, x: dx }) as CanvasLayer),
+        { infinite: true },
+      );
+    expect(compareCanvases(spread(0), spread(40))).toEqual({ changes: [], shift: { x: 40, y: 0 } });
+  });
+});

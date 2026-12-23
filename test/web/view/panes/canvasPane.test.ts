@@ -30,6 +30,7 @@ import { TOOLTIP_DELAY_MS, TOOLTIP_WARM_MS } from "../../../../web/lib/tooltip.t
 import { NO_GUIDES } from "../../../../web/lib/videoGuides.ts";
 import { createDialogService, type DialogService } from "../../../../web/services/dialog.ts";
 import type { MenuItem } from "../../../../web/services/menus.ts";
+import { createThreadReviews } from "../../../../web/services/threadReviews.ts";
 import { type CanvasPane, type CanvasPaneDeps, createCanvasPane } from "../../../../web/view/panes/canvasPane.ts";
 import { flatTags, withoutIds } from "../../../support/canvasLayout.ts";
 import { memorySetting, memoryViews } from "../../support/editorLayout.ts";
@@ -167,6 +168,7 @@ function setup(
     pendingContent: vi.fn((_path: string): string | undefined => undefined),
     flush: vi.fn(async () => true),
     dialog: () => dialog,
+    reviews: createThreadReviews(vi.fn()),
     contextMenu: { open: vi.fn(), isOpen: vi.fn(() => false), close: vi.fn() },
     openPath: vi.fn(),
     pickImage: vi.fn(),

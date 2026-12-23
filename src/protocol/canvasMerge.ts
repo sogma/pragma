@@ -1,0 +1,429 @@
+// How a change made from one read of a canvas lands on the canvas as it is
+// now: a three-way merge of the canvas read (`base`), the changed canvas
+// (`theirs`) and the live one (`live`), and what tells two canvases apart.
+//
+// The live canvas's later edit wins. A value both changed keeps the live one;
+// a layer the live canvas touched since the read stays, though `theirs`
+// removed it; one the live canvas removed stays removed.
+//
+// A layer is known by its id. One without an id of its own (none, or one
+// another layer repeats) is known by its kind and name, in order.
+import { canonicalize } from "./canonical.ts";
+import type { CanvasFile, CanvasGroup, CanvasLayer } from "./canvasFile.ts";
+import { SHAPE_SETTINGS } from "./canvasShape.ts";
+
+/** What two canvases are compared by. */
+export type CanvasContent = Pick<CanvasFile, "metadata" | "width" | "height" | "ppi" | "infinite" | "layers">;
+
+/** A setting of the canvas itself, merged on its own. */
+export type CanvasField = "size" | "ppi" | "extent" | "metadata";
+
+/** One way a canvas differs from the one it was. `keys` are the layer's
+ * fields that differ; `moved`, that it lies in another group or order. */
+export type CanvasChange =
+  | { kind: "added"; layer: CanvasLayer }
+  | { kind: "removed"; was: CanvasLayer }
+  | { kind: "changed"; layer: CanvasLayer; was: CanvasLayer; keys: string[]; moved?: "group" | "order" }
+  | { kind: "canvas"; field: CanvasField };
+
+export interface CanvasComparison {
+  /** The changed and added layers in list order, then the removed ones. */
+  changes: CanvasChange[];
+  /** How far an infinite canvas's refits moved every layer, which counts as
+   * no change to any of them. */
+  shift: { x: number; y: number };
+}
+
+/** What the live canvas kept over the change. `layer`: one the change
+ * removed, touched since the read. `gone`: one the change changes, removed
+ * since. `place`: a layer both moved. */
+export type KeptCanvasEdit =
+  | { kind: "value"; layer: CanvasLayer; keys: string[] }
+  | { kind: "layer"; layer: CanvasLayer }
+  | { kind: "gone"; layer: CanvasLayer }
+  | { kind: "place"; layer: CanvasLayer }
+  | { kind: "canvas"; field: CanvasField };
+
+export interface CanvasMerge {
+  /** Its layers keep the live ones' `key`, so a save patches their elements.
+   * An added layer has no key and no id: the save gives it one. */
+  canvas: CanvasContent;
+  changes: CanvasChange[];
+  kept: KeptCanvasEdit[];
+  /** Each live layer that stays, and the one it is in `canvas`. */
+  nowOf: ReadonlyMap<CanvasLayer, CanvasLayer>;
+}
+
+const same = (left: unknown, right: unknown): boolean =>
+  JSON.stringify(canonicalize(left)) === JSON.stringify(canonicalize(right));
+
+type Decision = "keep" | "take" | "kept";
+
+function decide(base: unknown, theirs: unknown, live: unknown): Decision {
+  if (same(theirs, base) || same(live, theirs)) return "keep";
+  return same(live, base) ? "take" : "kept";
+}
+
+const kindOf = (layer: CanvasLayer): string => layer.kind ?? "image";
+
+const everyLayer = (layers: readonly CanvasLayer[]): CanvasLayer[] =>
+  layers.flatMap((layer) => (layer.kind === "group" ? [layer, ...everyLayer(layer.layers)] : [layer]));
+
+function inverse<T>(map: ReadonlyMap<T, T>): Map<T, T> {
+  return new Map([...map].map(([from, to]) => [to, from]));
+}
+
+// ---- Which layer is which ----
+
+function soleIds(layers: readonly CanvasLayer[]): Map<string, CanvasLayer> {
+  const counts = new Map<string, number>();
+  for (const { id } of layers) if (id !== undefined) counts.set(id, (counts.get(id) ?? 0) + 1);
+  return new Map(
+    layers.flatMap((layer) => (layer.id !== undefined && counts.get(layer.id) === 1 ? [[layer.id, layer]] : [])),
+  );
+}
+
+/** Each layer of `was` and the layer of `now` it is, where `now` has it. */
+export function matchLayers(was: readonly CanvasLayer[], now: readonly CanvasLayer[]): Map<CanvasLayer, CanvasLayer> {
+  const [before, after] = [everyLayer(was), everyLayer(now)];
+  const [beforeIds, afterIds] = [soleIds(before), soleIds(after)];
+  const matched = new Map<CanvasLayer, CanvasLayer>();
+  for (const [id, layer] of beforeIds) {
+    const found = afterIds.get(id);
+    if (found && kindOf(found) === kindOf(layer)) matched.set(layer, found);
+  }
+  const taken = new Set(matched.values());
+  const unnamed = after.filter((layer) => !taken.has(layer));
+  for (const layer of before) {
+    if (matched.has(layer)) continue;
+    const at = unnamed.findIndex(
+      (each) =>
+        kindOf(each) === kindOf(layer) &&
+        each.name === layer.name &&
+        !(beforeIds.get(layer.id ?? "") === layer && afterIds.get(each.id ?? "") === each),
+    );
+    if (at >= 0) matched.set(layer, unnamed.splice(at, 1)[0]);
+  }
+  return matched;
+}
+
+// ---- What a layer sets ----
+
+const OWN_KEYS = new Set(["kind", "key", "id", "layers"]);
+const SHARED_KEYS = new Set(["name", "opacity", "blend", "hidden", "locked", "labelColor"]);
+const PLACE = ["x", "y"];
+const SIZE = ["width", "height"];
+// Values that mean something only together, merged as one.
+const COUPLED: Record<string, readonly (readonly string[])[]> = {
+  image: [PLACE, [...SIZE, "replacementFit", "replacementAlign", "scaleX", "scaleY", "scaleCanvas"]],
+  text: [PLACE, ["font", "fontFamily"]],
+  shape: [PLACE, SIZE, ["shape", ...new Set(Object.values(SHAPE_SETTINGS).flat())]],
+};
+
+type Fields = Record<string, unknown>;
+const fieldsOf = (layer: CanvasLayer): Fields => layer as unknown as Fields;
+
+// A layer's fields as the merge decides on them, each a list of keys. An
+// adjustment's look is one value: another look has other keys.
+function units(layers: readonly CanvasLayer[]): string[][] {
+  const keys = new Set(layers.flatMap((layer) => Object.keys(layer)).filter((key) => !OWN_KEYS.has(key)));
+  const kind = kindOf(layers[0]);
+  const coupled = kind === "adjustment" ? [[...keys].filter((key) => !SHARED_KEYS.has(key))] : (COUPLED[kind] ?? []);
+  const alone = [...keys].filter((key) => !coupled.some((unit) => unit.includes(key)));
+  return [...coupled.map((unit) => [...unit]), ...alone.map((key) => [key])];
+}
+
+const pick = (layer: CanvasLayer, keys: readonly string[]): Fields =>
+  Object.fromEntries(keys.map((key) => [key, fieldsOf(layer)[key]]));
+
+// The fields that differ. A fitted image's own size is read from its file on
+// every save, so it alone is no change to the layer.
+function changedKeys(was: CanvasLayer, now: CanvasLayer): string[] {
+  const fitted = "replacementFit" in was && was.replacementFit && "replacementFit" in now && now.replacementFit;
+  return units([was, now])
+    .flat()
+    .filter((key) => !same(fieldsOf(was)[key], fieldsOf(now)[key]) && !(fitted && SIZE.includes(key)));
+}
+
+// ---- Where a layer lies ----
+
+function parentsOf(layers: readonly CanvasLayer[]): Map<CanvasLayer, CanvasGroup | undefined> {
+  const parents = new Map<CanvasLayer, CanvasGroup | undefined>();
+  const walk = (list: readonly CanvasLayer[], parent?: CanvasGroup) => {
+    for (const layer of list) {
+      parents.set(layer, parent);
+      if (layer.kind === "group") walk(layer.layers, layer);
+    }
+  };
+  walk(layers);
+  return parents;
+}
+
+// The places in `order` of one of its longest rising runs.
+function longestRise(order: readonly number[]): Set<number> {
+  const best = order.map(() => ({ length: 1, from: -1 }));
+  order.forEach((value, at) => {
+    for (let before = 0; before < at; before++) {
+      if (order[before] < value && best[before].length >= best[at].length) {
+        best[at] = { length: best[before].length + 1, from: before };
+      }
+    }
+  });
+  let at = best.reduce((top, each, index) => (each.length > (best[top]?.length ?? 0) ? index : top), -1);
+  const rise = new Set<number>();
+  for (; at >= 0; at = best[at].from) rise.add(at);
+  return rise;
+}
+
+// The layers of `now` that lie elsewhere than in `was`: in another group, or
+// past the fewest layers whose moving gives the new order.
+function movedLayers(
+  was: readonly CanvasLayer[],
+  now: readonly CanvasLayer[],
+  nowOf: ReadonlyMap<CanvasLayer, CanvasLayer>,
+): Map<CanvasLayer, "group" | "order"> {
+  const [wasOf, wasParents] = [inverse(nowOf), parentsOf(was)];
+  const moved = new Map<CanvasLayer, "group" | "order">();
+  const walk = (list: readonly CanvasLayer[], parent?: CanvasGroup) => {
+    const stayed: { layer: CanvasLayer; at: number }[] = [];
+    for (const layer of list) {
+      const before = wasOf.get(layer);
+      if (before) {
+        const home = wasParents.get(before);
+        if ((home && nowOf.get(home)) !== parent || (home === undefined) !== (parent === undefined)) {
+          moved.set(layer, "group");
+        } else stayed.push({ layer, at: (home?.layers ?? was).indexOf(before) });
+      }
+      if (layer.kind === "group") walk(layer.layers, layer);
+    }
+    const kept = longestRise(stayed.map(({ at }) => at));
+    stayed.forEach(({ layer }, index) => {
+      if (!kept.has(index)) moved.set(layer, "order");
+    });
+  };
+  walk(now);
+  return moved;
+}
+
+const isPlaced = (layer: CanvasLayer): layer is Extract<CanvasLayer, { x: number }> => "x" in layer;
+
+// How far most layers moved alike, on canvases whose bounds start at 0, 0
+// wherever their layers lie.
+function shiftBetween(
+  was: CanvasContent,
+  now: CanvasContent,
+  nowOf: ReadonlyMap<CanvasLayer, CanvasLayer>,
+): { x: number; y: number } {
+  const still = { x: 0, y: 0 };
+  if (!was.infinite || !now.infinite) return still;
+  const counts = new Map<string, { shift: { x: number; y: number }; count: number }>();
+  let total = 0;
+  for (const [before, after] of nowOf) {
+    if (!isPlaced(before) || !isPlaced(after)) continue;
+    total++;
+    const shift = { x: after.x - before.x, y: after.y - before.y };
+    const key = `${shift.x},${shift.y}`;
+    counts.set(key, { shift, count: (counts.get(key)?.count ?? 0) + 1 });
+  }
+  return [...counts.values()].find(({ count }) => count * 2 > total)?.shift ?? still;
+}
+
+/** The layers moved by `x`, `y`, those in groups too. */
+export function shifted(layers: readonly CanvasLayer[], { x, y }: { x: number; y: number }): CanvasLayer[] {
+  return layers.map((layer) => {
+    if (layer.kind === "group") return { ...layer, layers: shifted(layer.layers, { x, y }) };
+    return isPlaced(layer) ? { ...layer, x: layer.x + x, y: layer.y + y } : layer;
+  });
+}
+
+// ---- Comparing ----
+
+const sizeOf = ({ width, height }: CanvasContent) => ({ width, height });
+
+const FIELDS: Record<CanvasField, (canvas: CanvasContent) => unknown> = {
+  size: sizeOf,
+  ppi: ({ ppi }) => ppi,
+  extent: ({ infinite }) => infinite === true,
+  metadata: ({ metadata }) => metadata,
+};
+
+/** What `now` changes of `was`. `nowOf` says which layer is which where the
+ * caller knows better than the ids do. */
+export function compareCanvases(
+  was: CanvasContent,
+  now: CanvasContent,
+  nowOf: ReadonlyMap<CanvasLayer, CanvasLayer> = matchLayers(was.layers, now.layers),
+): CanvasComparison {
+  const wasOf = inverse(nowOf);
+  const moved = movedLayers(was.layers, now.layers, nowOf);
+  const shift = shiftBetween(was, now, nowOf);
+  const changes: CanvasChange[] = [];
+  for (const layer of everyLayer(now.layers)) {
+    const before = wasOf.get(layer);
+    if (!before) {
+      changes.push({ kind: "added", layer });
+      continue;
+    }
+    const lies = isPlaced(before) ? { ...before, x: before.x + shift.x, y: before.y + shift.y } : before;
+    const keys = changedKeys(lies, layer);
+    const place = moved.get(layer);
+    if (keys.length || place) {
+      changes.push({ kind: "changed", layer, was: before, keys, ...(place && { moved: place }) });
+    }
+  }
+  for (const layer of everyLayer(was.layers)) if (!nowOf.has(layer)) changes.push({ kind: "removed", was: layer });
+  for (const field of ["size", "ppi", "extent", "metadata"] as const) {
+    // An infinite canvas's size follows its layers.
+    if (field === "size" && was.infinite && now.infinite) continue;
+    if (!same(FIELDS[field](was), FIELDS[field](now))) changes.push({ kind: "canvas", field });
+  }
+  return { changes, shift };
+}
+
+// ---- Merging ----
+
+// A layer of the merged canvas, while its place is still being decided.
+interface Place {
+  layer: CanvasLayer;
+  live: boolean;
+  parent?: Place;
+  children: Place[];
+}
+
+const isInside = (place: Place | undefined, within: Place): boolean =>
+  place !== undefined && (place === within || isInside(place.parent, within));
+
+export function mergeCanvasChange(read: CanvasContent, changed: CanvasContent, live: CanvasContent): CanvasMerge {
+  // On an infinite canvas all three are read in the live one's own frame.
+  const moves = shiftBetween(read, live, matchLayers(read.layers, live.layers));
+  const own = shiftBetween(read, changed, matchLayers(read.layers, changed.layers));
+  const base = { ...read, layers: shifted(read.layers, moves) };
+  const theirs = { ...changed, layers: shifted(changed.layers, { x: moves.x - own.x, y: moves.y - own.y }) };
+
+  const [theirOf, liveOf] = [matchLayers(base.layers, theirs.layers), matchLayers(base.layers, live.layers)];
+  const [baseOfTheirs, baseOfLive] = [inverse(theirOf), inverse(liveOf)];
+  const theirMoves = movedLayers(base.layers, theirs.layers, theirOf);
+  const liveMoves = movedLayers(base.layers, live.layers, liveOf);
+  const kept: KeptCanvasEdit[] = [];
+
+  // The live canvas's layers in their places, then the change's moves,
+  // additions and removals over them.
+  const places = new Map<CanvasLayer, Place>();
+  const root: Place[] = [];
+  const lay = (layers: readonly CanvasLayer[], siblings: Place[], parent?: Place) => {
+    for (const layer of layers) {
+      const place: Place = { layer, live: true, parent, children: [] };
+      places.set(layer, place);
+      siblings.push(place);
+      if (layer.kind === "group") lay(layer.layers, place.children, place);
+    }
+  };
+  lay(live.layers, root);
+  const all = [...places.values()];
+  const siblingsIn = (parent: Place | undefined) => parent?.children ?? root;
+  const detach = (place: Place) => {
+    const siblings = siblingsIn(place.parent);
+    siblings.splice(siblings.indexOf(place), 1);
+  };
+  const put = (place: Place, parent: Place | undefined, after: Place | undefined) => {
+    place.parent = parent;
+    const siblings = siblingsIn(parent);
+    siblings.splice(after ? siblings.indexOf(after) + 1 : 0, 0, place);
+  };
+
+  // A layer the live canvas added the same way is there already.
+  const liveIds = soleIds(everyLayer(live.layers).filter((layer) => !baseOfLive.has(layer)));
+  const counterpart = (layer: CanvasLayer): Place | undefined => {
+    const before = baseOfTheirs.get(layer);
+    const now = before ? liveOf.get(before) : liveIds.get(layer.id ?? "");
+    return now && kindOf(now) === kindOf(layer) ? places.get(now) : undefined;
+  };
+
+  // Lays a list of the change's in `parent`, each layer after the one it
+  // follows there, and gives the last one that lies in it.
+  const settle = (layers: readonly CanvasLayer[], parent?: Place, start?: Place): Place | undefined => {
+    let after = start;
+    for (const layer of layers) {
+      const before = baseOfTheirs.get(layer);
+      let place = counterpart(layer);
+      if (!place && before) {
+        if (changedKeys(before, layer).length > 0) kept.push({ kind: "gone", layer });
+        if (layer.kind === "group") after = settle(layer.layers, parent, after);
+        continue;
+      }
+      if (!place) {
+        place = { layer, live: false, children: [] };
+        put(place, parent, after);
+      } else if (theirMoves.has(layer) && !isInside(parent, place)) {
+        const siblings = siblingsIn(parent);
+        const there = place.parent === parent && siblings[siblings.indexOf(place) - 1] === after;
+        if (!there && liveMoves.has(place.layer)) kept.push({ kind: "place", layer: place.layer });
+        else if (!there) {
+          detach(place);
+          put(place, parent, after);
+        }
+      }
+      if (place.parent === parent) after = place;
+      if (layer.kind === "group") settle(layer.layers, place);
+    }
+    return after;
+  };
+  settle(theirs.layers);
+
+  // Inner layers first, so a group goes only once nothing is left in it.
+  for (const place of all.toReversed()) {
+    const before = baseOfLive.get(place.layer);
+    if (!before || theirOf.has(before)) continue;
+    if (place.children.length > 0 || changedKeys(before, place.layer).length > 0) {
+      kept.push({ kind: "layer", layer: place.layer });
+    } else detach(place);
+  }
+
+  const liveToMerged = new Map<CanvasLayer, CanvasLayer>();
+  const values = (layer: CanvasLayer): CanvasLayer => {
+    const before = baseOfLive.get(layer);
+    const wants = before && theirOf.get(before);
+    if (!before || !wants) return layer;
+    const taken: Fields = {};
+    const dropped: string[] = [];
+    for (const keys of units([before, wants, layer])) {
+      const decision = decide(pick(before, keys), pick(wants, keys), pick(layer, keys));
+      if (decision === "take") Object.assign(taken, pick(wants, keys));
+      if (decision === "kept") dropped.push(...changedKeys(before, wants).filter((key) => keys.includes(key)));
+    }
+    if (dropped.length) kept.push({ kind: "value", layer, keys: dropped });
+    if (Object.keys(taken).length === 0) return layer;
+    const next = { ...layer, ...taken } as unknown as Fields;
+    for (const key of Object.keys(taken)) if (next[key] === undefined) delete next[key];
+    return next as unknown as CanvasLayer;
+  };
+  const built = ({ layer, live: held, children }: Place): CanvasLayer => {
+    const { key: _key, id: _id, ...fresh } = layer;
+    let made = held ? values(layer) : (fresh as CanvasLayer);
+    if (made.kind === "group") {
+      const { layers } = made;
+      const inner = children.map(built);
+      const unchanged = inner.length === layers.length && inner.every((each, index) => each === layers[index]);
+      if (!unchanged) made = { ...made, layers: inner };
+    }
+    if (held) liveToMerged.set(layer, made);
+    return made;
+  };
+  const layers = root.map(built);
+
+  const taken = (field: CanvasField): boolean => {
+    const decision = decide(FIELDS[field](base), FIELDS[field](theirs), FIELDS[field](live));
+    if (decision === "kept") kept.push({ kind: "canvas", field });
+    return decision === "take";
+  };
+  const infinite = (taken("extent") ? theirs : live).infinite;
+  const ppi = (taken("ppi") ? theirs : live).ppi;
+  const canvas: CanvasContent = {
+    metadata: (taken("metadata") ? theirs : live).metadata,
+    ...sizeOf(!(infinite && live.infinite) && taken("size") ? theirs : live),
+    ...(ppi === undefined ? {} : { ppi }),
+    ...(infinite ? { infinite } : {}),
+    layers,
+  };
+  return { canvas, changes: compareCanvases(live, canvas, liveToMerged).changes, kept, nowOf: liveToMerged };
+}

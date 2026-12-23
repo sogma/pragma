@@ -19,6 +19,7 @@ import {
 } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, type ViewUpdate, WidgetType } from "@codemirror/view";
 import {
+  createOutdatedMark,
   createShowSwitch,
   drawInserted,
   hasProposal,
@@ -215,9 +216,6 @@ const settledComparison = ViewPlugin.define((view) => {
   };
 });
 
-const OUTDATED =
-  "The space's copy of this file has changed since the thread first edited it, so Keep will refuse the thread's changes.";
-
 // What the switch's count leaves out.
 function summarize({ hunks, outside }: Comparison): string {
   return outside.join(" · ") || (hunks.length ? "" : "No changes");
@@ -339,13 +337,8 @@ function diffControls({ controls, leaveReadingView, page, original, scrollerOf }
     });
     const summary = el("span", "edit-proposal-summary");
     summary.dataset.tooltipOverflow = "";
-    const outdated = el("span", "sandbox-diff-outdated");
-    outdated.setAttribute("role", "img");
-    outdated.setAttribute("aria-label", OUTDATED);
-    outdated.dataset.tooltip = OUTDATED;
-    const outdatedText = el("span", "", "Space copy changed");
-    outdated.append(outdatedText);
-    controls.replaceChildren(show.element, summary, outdated);
+    const outdated = createOutdatedMark();
+    controls.replaceChildren(show.element, summary, outdated.element);
     // Keeps the editor's focus and selection where the user left them.
     const keepFocus = (event: Event) => event.preventDefault();
     controls.addEventListener("mousedown", keepFocus);
@@ -357,7 +350,7 @@ function diffControls({ controls, leaveReadingView, page, original, scrollerOf }
       if (!width) return;
       const narrow = width < NARROW_WIDTH;
       summary.hidden = narrow;
-      outdatedText.hidden = narrow;
+      outdated.words.hidden = narrow;
     };
     // jsdom has no ResizeObserver.
     const resizes = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(fit);
@@ -370,7 +363,7 @@ function diffControls({ controls, leaveReadingView, page, original, scrollerOf }
       show.select(state.readOnly ? "edited" : comparison.showing);
       show.setCount(comparison.hunks.length);
       summary.textContent = summarize(comparison);
-      outdated.hidden = !comparison.outdated;
+      outdated.element.hidden = !comparison.outdated;
     };
     render(view.state);
     return {

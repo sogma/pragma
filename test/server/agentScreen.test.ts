@@ -145,25 +145,53 @@ async function fixture(files: Record<string, string | Uint8Array> = {}) {
 const refused = { kind: "refused", code: "unavailable" };
 
 describe("what is on screen, for a thread in the review sandbox", () => {
-  it.each(["focused", "beside"] as const)("reads and sees a canvas %s, and never changes it", async (place) => {
-    const { chat, file, backend } = await fixture();
-    const poster: EditorContext = { view: "canvas", filePath: file(CANVAS) };
-    const note: EditorContext = { view: "document", filePath: file("Notes/Plan.md") };
-    const calls = [read(CANVAS), look(CANVAS), replace(CANVAS)].map(({ name, arguments: input }) => ({ name, input }));
-    const { prompt, offered, last, response } = await (place === "focused"
-      ? chat(calls, poster, note)
-      : chat(calls, note, poster));
-    expect(prompt).toContain(`"${place}":{"kind":"canvas","path":"${CANVAS}"`);
-    expect(offered).toContain("look_at_image");
-    expect(offered).not.toContain("look_at_gallery");
-    expect(last(1)).toMatchObject({ type: "text", value: expect.stringContaining("sun.png") });
-    const shown = last(2);
-    assert(shown?.type === "content" && shown.value[1]?.type === "file" && shown.value[1].data.type === "data");
-    expect(shown.value[0]).toEqual({ type: "text", text: `The canvas \`${CANVAS}\`:` });
-    expect(await pixel(shown.value[1].data.data as Uint8Array)).toEqual([255, 0, 0]);
-    expect(last(3)).toMatchObject({ value: expect.stringContaining("Describe the change for the user") });
-    expect(response.lookedAt).toEqual([CANVAS]);
-    expect(backend.kept().readText(CANVAS)).toBe(backend.working().readText(CANVAS));
+  it.each(["focused", "beside"] as const)(
+    "reads and sees a canvas %s, and never changes one outside its folders",
+    async (place) => {
+      const { chat, file, backend } = await fixture();
+      const poster: EditorContext = { view: "canvas", filePath: file(CANVAS) };
+      const note: EditorContext = { view: "document", filePath: file("Notes/Plan.md") };
+      const calls = [read(CANVAS), look(CANVAS), replace(CANVAS)].map(({ name, arguments: input }) => ({
+        name,
+        input,
+      }));
+      const { prompt, offered, last, response } = await (place === "focused"
+        ? chat(calls, poster, note)
+        : chat(calls, note, poster));
+      expect(prompt).toContain(`"${place}":{"kind":"canvas","path":"${CANVAS}"`);
+      expect(offered).toContain("look_at_image");
+      expect(offered).not.toContain("look_at_gallery");
+      expect(last(1)).toMatchObject({ type: "text", value: expect.stringContaining("sun.png") });
+      const shown = last(2);
+      assert(shown?.type === "content" && shown.value[1]?.type === "file" && shown.value[1].data.type === "data");
+      expect(shown.value[0]).toEqual({ type: "text", text: `The canvas \`${CANVAS}\`:` });
+      expect(await pixel(shown.value[1].data.data as Uint8Array)).toEqual([255, 0, 0]);
+      expect(last(3)).toMatchObject({ value: expect.stringContaining("needs user approval") });
+      expect(response.lookedAt).toEqual([CANVAS]);
+      expect(backend.kept().readText(CANVAS)).toBe(backend.working().readText(CANVAS));
+    },
+  );
+
+  it("changes a canvas of its folders, and never draws a file from outside them", async () => {
+    const { chat, grants, backend, put } = await fixture();
+    put("Notes/moon.png", await png("#0000ff"));
+    grants.current = { read: ["Art"], edit: ["Art"] };
+    const change = (find: string, replace: string) => ({
+      name: "propose_edits",
+      input: { path: CANVAS, changes: [{ find, replace }] },
+    });
+    const { last } = await chat(
+      [
+        { name: "read_space_file", input: { path: CANVAS } },
+        change('data-src="sun.png"', 'data-src="../Notes/moon.png"'),
+        change('data-src="sun.png"', 'data-src="sun.png" data-x="2"'),
+      ],
+      { view: "none" },
+    );
+    expect(last(2)).toMatchObject({ value: expect.stringContaining('can\'t read a file at "Notes/moon.png"') });
+    expect(last(3)).toMatchObject({ value: expect.stringContaining("Staged") });
+    expect(backend.working().readText(CANVAS)).toContain("left: 2px");
+    expect(backend.kept().readText(CANVAS)).toContain("left: 0px");
   });
 
   it("shows a pending canvas as it stands in the review", async () => {

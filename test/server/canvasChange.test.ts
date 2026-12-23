@@ -1,0 +1,110 @@
+import { describe, expect, it } from "vitest";
+import { type CanvasTextLayer, newCanvasHtml, parseCanvasFile } from "../../src/protocol/canvasFile.ts";
+import { checkCanvas } from "../../src/server/canvasChange.ts";
+
+const PATH = "posters/dawn.canvas.html";
+const title: CanvasTextLayer = {
+  kind: "text",
+  name: "Title",
+  opacity: 1,
+  text: "Morning light",
+  x: 40,
+  y: 210,
+  size: 44,
+  lineHeight: 1.2,
+  color: "#ffffff",
+  align: "left",
+};
+const BEFORE = newCanvasHtml(
+  {
+    name: "Dawn",
+    width: 480,
+    height: 320,
+    layers: [title, { name: "Sky", opacity: 1, src: "sky.png", x: 0, y: 0 }],
+  },
+  PATH,
+);
+const there = () => undefined;
+const listItem = (html: string) => `<ol data-role="layers" data-width="480" data-height="320">${html}</ol>`;
+const page = (body: string, name = "Dawn") =>
+  `<!DOCTYPE html>\n<html data-format="canvas" data-format-version="1.0">\n<head><title>${name}</title></head>\n<body>${body}</body>\n</html>\n`;
+
+describe("a canvas the assistant writes", () => {
+  it("fills in what a layer's own attributes come to, and leaves every other byte", async () => {
+    const asked = BEFORE.replace('data-size="44"', 'data-size="56"');
+    const { content, problems } = await checkCanvas(asked, PATH, BEFORE, there);
+    expect(problems).toEqual([]);
+    expect(content).toContain("font-size: 56px");
+    const sky = (html: string) => html.slice(html.indexOf('data-name="Sky"'));
+    expect(sky(content)).toBe(sky(BEFORE));
+  });
+
+  it("writes a layer given by its attributes alone, with an id of its own", async () => {
+    const asked = BEFORE.replace(
+      "<li data-id",
+      '<li data-id="mine" data-kind="text" data-name="Date" data-x="130" data-size="24" data-color="#ffffff">21 June</li><li data-id',
+    );
+    const { content, problems } = await checkCanvas(asked, PATH, BEFORE, there);
+    expect(problems).toEqual([]);
+    const [date, ...rest] = parseCanvasFile(content)?.layers ?? [];
+    expect(date).toMatchObject({ kind: "text", name: "Date", text: "21 June", x: 130, size: 24 });
+    expect(date.id).toMatch(/^l_/);
+    expect(rest.map((layer) => layer.id)).toEqual(parseCanvasFile(BEFORE)?.layers.map((layer) => layer.id));
+    expect(content).toContain("left: 130px");
+  });
+
+  it("writes a new canvas whole", async () => {
+    const asked = page(listItem('<li data-kind="shape" data-shape="ellipse" data-width="10" data-height="10"></li>'));
+    const { content, problems } = await checkCanvas(asked, PATH, undefined, there);
+    expect(problems).toEqual([]);
+    expect(parseCanvasFile(content)).toMatchObject({ name: "Dawn", width: 480, layers: [{ shape: "ellipse" }] });
+    expect(content).toContain("<svg");
+  });
+
+  it("keeps the metadata a change sets", async () => {
+    const asked = BEFORE.replace(
+      /<dl data-role="metadata">[\s\S]*?<\/dl>/,
+      '<dl data-role="metadata"><dt>status</dt><dd data-type="text">draft</dd></dl>',
+    );
+    const { content } = await checkCanvas(asked, PATH, BEFORE, there);
+    expect(parseCanvasFile(content)?.metadata).toMatchObject([{ key: "status" }]);
+  });
+
+  it.each([
+    ["what isn't a canvas", "<p>Hello</p>", /isn't a canvas/],
+    ["a layer it can't draw", BEFORE.replace('data-size="44"', 'data-size="big"'), /sets data-size to "big"/],
+    ["an attribute the format doesn't define", BEFORE.replace("data-size", "data-zoom"), /uses data-zoom/],
+    ["another title", BEFORE.replace("<title>Dawn", "<title>Dusk"), /<title> can't be changed/],
+    ["a file that isn't an image", BEFORE.replace('data-src="sky.png"', 'data-src="notes.md"'), /isn't an image/],
+  ])("refuses %s", async (_what, asked, problem) => {
+    const { content, problems } = await checkCanvas(asked, PATH, BEFORE, there);
+    expect(problems).toEqual([expect.stringMatching(problem)]);
+    expect(content).toBe(asked);
+  });
+
+  it("refuses two layers with one id", async () => {
+    const { id } = parseCanvasFile(BEFORE)?.layers[0] ?? {};
+    const asked = BEFORE.replace("<li data-id", `<li data-id="${id}" data-kind="text">Copy</li><li data-id`);
+    expect((await checkCanvas(asked, PATH, BEFORE, there)).problems).toEqual([expect.stringContaining(`"${id}"`)]);
+  });
+
+  it("asks only after the files a change names, by their address", async () => {
+    const asked: string[] = [];
+    const missing = (address: string) => {
+      asked.push(address);
+      return `"${address}" isn't there.`;
+    };
+    expect((await checkCanvas(BEFORE.replace("44", "50"), PATH, BEFORE, missing)).problems).toEqual([]);
+    expect(asked).toEqual([]);
+    const { problems } = await checkCanvas(BEFORE.replace('"sky.png"', '"../art/sea.png"'), PATH, BEFORE, missing);
+    expect(asked).toEqual(["art/sea.png"]);
+    expect(problems).toEqual([`A layer names a file it can't draw: "art/sea.png" isn't there.`]);
+  });
+
+  it("refuses to change a canvas Pragma can't read", async () => {
+    const newer = BEFORE.replace('data-format-version="1.0"', 'data-format-version="9.0"');
+    expect((await checkCanvas(BEFORE, PATH, newer, there)).problems).toEqual([
+      expect.stringMatching(/can't be changed from chat/),
+    ]);
+  });
+});

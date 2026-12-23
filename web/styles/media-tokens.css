@@ -27,4 +27,11 @@
   /* The selected layer's name when it has no label color: a dark grey that reads as none, apart from the color picker's lighter Gray, and the ink readableTextColor picks on it. */
   --canvas-name-bg: #3c3c3c;
   --canvas-name-ink: #f5f5f5;
+  /* A change's boxes and names on a canvas: the pending inks of a light scheme, each deep enough for white words, and a white halo that parts a box from a picture of its own color. */
+  --canvas-mark-added: #007100;
+  --canvas-mark-changed: #1d4ed8;
+  --canvas-mark-removed: #ad0707;
+  --canvas-mark-ink: #fff;
+  --canvas-mark-halo: rgba(255, 255, 255, 0.75);
+  --canvas-mark-shade: rgba(0, 0, 0, 0.8);
 }

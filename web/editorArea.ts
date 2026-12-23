@@ -72,6 +72,7 @@ import type { ContextMenu } from "./view/contextMenu.ts";
 import { createEditorChrome, type EditorChrome, registerEditorChromeCommands } from "./view/editorChrome.ts";
 import { createEditorGroupView, type EditorGroupView, pillContent } from "./view/editorGroup.ts";
 import { createEditorTitleBar } from "./view/editorTitleBar.ts";
+import { type CanvasPane, isCanvasPane } from "./view/panes/canvasPane.ts";
 import {
   type DocumentPane,
   type DocumentPaneKind,
@@ -81,13 +82,13 @@ import {
   LINKED_NAME_MENU,
 } from "./view/panes/documentPane.ts";
 import { EMPTY_TAB_MENU } from "./view/panes/emptyPane.ts";
-import { isFlowPane } from "./view/panes/flowPane.ts";
+import { type FlowPane, isFlowPane } from "./view/panes/flowPane.ts";
 import { isGalleryPane, treeRowTarget } from "./view/panes/galleryPane.ts";
 import { lutPane } from "./view/panes/lutPane.ts";
 import { trashedMediaPanes } from "./view/panes/mediaPane.ts";
 import { createTrashedPdfPane } from "./view/panes/pdfPane.ts";
 import { proposalPane } from "./view/panes/proposalPane.ts";
-import { isTablePane } from "./view/panes/tablePane.ts";
+import { isTablePane, type TablePane } from "./view/panes/tablePane.ts";
 import { trashPane } from "./view/panes/trashPane.ts";
 import { versionPane } from "./view/panes/versionPane.ts";
 import type { Inspector } from "./view/rightSidebar.ts";
@@ -100,6 +101,10 @@ import {
 } from "./view/statusbar.ts";
 import { installTabPreview } from "./view/tabPreview.ts";
 import { TOOLKIT_FILE_MENU } from "./view/toolkitPanel.ts";
+
+// A pane whose file's change is taken or left whole.
+const drawsWhole = (pane: EditorPane): pane is FlowPane | TablePane | CanvasPane =>
+  isFlowPane(pane) || isTablePane(pane) || isCanvasPane(pane);
 
 export interface EditorAreaDeps {
   // The row the groups sit in, and the header's tab area their strips go in.
@@ -1382,12 +1387,11 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
     stagePreview,
     propose(edit, onSettled, apply, onLines) {
       for (const pane of visiblePanes()) {
-        const shown =
-          isFlowPane(pane) || isTablePane(pane)
-            ? pane.propose(edit, onSettled, apply, onLines)
-            : isDocumentPane(pane)
-              ? pane.propose(edit, onSettled, apply)
-              : undefined;
+        const shown = drawsWhole(pane)
+          ? pane.propose(edit, onSettled, apply, onLines)
+          : isDocumentPane(pane)
+            ? pane.propose(edit, onSettled, apply)
+            : undefined;
         if (shown !== undefined) return shown;
       }
       return undefined;
@@ -1396,13 +1400,11 @@ export function createEditorArea(deps: EditorAreaDeps): EditorArea {
       return visiblePanes().some(
         (pane) =>
           (isDocumentPane(pane) && pane.decideProposal(path, accept)) ||
-          ((isFlowPane(pane) || isTablePane(pane)) && pane.decideProposal(path, accept)),
+          (drawsWhole(pane) && pane.decideProposal(path, accept)),
       );
     },
     showProposalLine(path, index, target) {
-      return visiblePanes().some(
-        (pane) => (isFlowPane(pane) || isTablePane(pane)) && pane.showProposalLine(path, index, target),
-      );
+      return visiblePanes().some((pane) => drawsWhole(pane) && pane.showProposalLine(path, index, target));
     },
     unfoldAll(kind) {
       for (const group of workspace.groups()) {
