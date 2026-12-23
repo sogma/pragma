@@ -253,6 +253,14 @@ async function stackOf(
       stack.push({ kind: "text", ...setting, x, y, rotation, opacity, blend, changes: await changesOf(layer, assets) });
       continue;
     }
+    if (layer.kind === "shape") {
+      const { shape, width, height, color, cornerRadii, sides, points, innerRadius } = layer;
+      if (width * height > MAX_CANVAS_PIXELS) throw tooLarge(layer, { width, height });
+      const drawn = { shape, width, height, color, cornerRadii, sides, points, innerRadius };
+      const changes = await changesOf(layer, assets);
+      stack.push({ kind: "shape", ...drawn, x, y, rotation, opacity, blend, changes, effects: drawnEffects(layer) });
+      continue;
+    }
     const source: CanvasImageSource | undefined = swap && "picture" in swap ? swap.picture : await assets.image(layer);
     if (!source) continue;
     const { mediaType } = source;
@@ -276,10 +284,12 @@ async function stackOf(
 
 function checkLayerSize(layer: CanvasImageLayer, size: SvgSize): SvgSize {
   const { width, height } = size;
-  if (width * height > MAX_CANVAS_PIXELS) {
-    throw new UndrawableCanvas(`Layer "${layer.name}" at ${width} × ${height} pixels is too large.`);
-  }
+  if (width * height > MAX_CANVAS_PIXELS) throw tooLarge(layer, size);
   return size;
+}
+
+function tooLarge(layer: CanvasLayer, { width, height }: SvgSize): UndrawableCanvas {
+  return new UndrawableCanvas(`Layer "${layer.name}" at ${width} × ${height} pixels is too large.`);
 }
 
 export function textSetting(layer: CanvasTextSetting, fonts: StackText["fonts"]): StackTextSetting {

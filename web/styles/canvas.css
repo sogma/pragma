@@ -299,8 +299,9 @@
   max-width: calc(100% - 24px);
 }
 
-/* The Marquee and Lasso tools aim at a point; the Type tool places text. */
-.canvas-stage:is([data-tool="marquee"], [data-tool="lasso"]) {
+/* The Marquee, Lasso and Shape tools aim at a point; the Type tool places
+   text. */
+.canvas-stage:is([data-tool="marquee"], [data-tool="lasso"], [data-tool="shape"]) {
   cursor: crosshair;
 }
 

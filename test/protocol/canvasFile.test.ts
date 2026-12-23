@@ -4,6 +4,7 @@ import {
   type CanvasGroup,
   type CanvasImageLayer,
   type CanvasLayer,
+  type CanvasShapeLayer,
   type CanvasTextLayer,
   canvasPaths,
   cssString,
@@ -99,8 +100,8 @@ describe("reading a canvas", () => {
     expect(
       parseCanvasFile(page('<li data-name="Shadow" data-src="a.png" data-filter="blur(2px)"></li>'))?.readOnly,
     ).toBe('Layer "Shadow" uses data-filter, which this version of Pragma can\'t draw.');
-    expect(parseCanvasFile(page('<li data-kind="shape" data-name="Box"></li>'))?.readOnly).toBe(
-      'Layer "Box" is a shape layer, which this version of Pragma can\'t draw.',
+    expect(parseCanvasFile(page('<li data-kind="frame" data-name="Box"></li>'))?.readOnly).toBe(
+      'Layer "Box" is a frame layer, which this version of Pragma can\'t draw.',
     );
     expect(parseCanvasFile(page('<li data-src="a.png" data-opacity="2"></li>'))?.readOnly).toBe(
       'Layer 1 sets data-opacity to "2", which this version of Pragma can\'t draw.',
@@ -124,7 +125,7 @@ describe("reading a canvas", () => {
     const canvas = parseCanvasFile(
       `<html data-format="canvas"><body><ol data-role="layers" data-width="10" data-height="10">` +
         `<li data-name="Shadow" data-src="a.png" data-filter="blur(2px)"></li>` +
-        `<li data-kind="shape" data-name="Box"></li>` +
+        `<li data-kind="frame" data-name="Box"></li>` +
         `<li data-src="art/logo.png" data-blend="dissolve"></li>` +
         `<li data-src="art/sky.png"></li>` +
         `</ol></body></html>`,
@@ -639,7 +640,7 @@ describe("a layer's size", () => {
       ],
     ]);
     const read = parseCanvasFile(scaled) as ParsedCanvas;
-    const clear = (layer: CanvasLayer) => ({ ...layer, width: undefined, height: undefined });
+    const clear = (layer: CanvasLayer) => ({ ...layer, width: undefined, height: undefined }) as CanvasLayer;
     expect(writeCanvas(read, { ...read, layers: read.layers.map(clear) }, PATH)).toBe(html);
   });
 
@@ -960,6 +961,171 @@ describe("a text layer", () => {
     expect(textName("\n  \n Big   sale ")).toBe("Big sale");
     expect(textName(" \n ")).toBeUndefined();
     expect(textName("x".repeat(50))).toBe(`${"x".repeat(39)}…`);
+  });
+});
+
+describe("a shape layer", () => {
+  const page = (li: string) =>
+    `<html data-format="canvas"><body><ol data-role="layers" data-width="10" data-height="10">${li}</ol></body></html>`;
+  const SQUARE: CanvasShapeLayer = {
+    kind: "shape",
+    name: "Square",
+    shape: "rectangle",
+    x: 20,
+    y: 30,
+    width: 100,
+    height: 80,
+    color: "#c0392b",
+    opacity: 1,
+  };
+  const SQUARE_HTML =
+    '<li data-kind="shape" data-name="Square" data-shape="rectangle" data-x="20" data-y="30" data-width="100" data-height="80" data-color="#c0392b" style="left: 20px; top: 30px; z-index: 1">' +
+    '<svg width="100" height="80" aria-hidden="true" style="display: block; overflow: visible"><path d="M0 0H100V80H0Z" fill="#c0392b"/></svg></li>';
+
+  it("writes its box, color and drawing, reading back as written under the stylesheet every canvas has", () => {
+    const html = newCanvasHtml({ ...SIZE, layers: [SQUARE] }, PATH);
+    expect(flatTags(html)).toContain(SQUARE_HTML);
+    expect(parseCanvasFile(html)?.layers).toEqual([{ ...SQUARE, key: 0 }]);
+    const sheet = (text: string) => text.match(/<style>[\s\S]*?<\/style>/)?.[0];
+    expect(sheet(html)).toBe(sheet(newCanvasHtml({ ...SIZE, layers: [BEACH] }, PATH)));
+  });
+
+  it("writes what each shape sets, read back as written, and leaves it out at its default", () => {
+    const layers: CanvasShapeLayer[] = [
+      { ...SQUARE, name: "Card", cornerRadii: [12, 12, 12, 12] },
+      { ...SQUARE, name: "Tab", cornerRadii: [12, 8, 0, 4] },
+      { ...SQUARE, name: "Stop", shape: "polygon", sides: 8, rotation: 22.5 },
+      { ...SQUARE, name: "Badge", shape: "star", points: 12, innerRadius: 80, color: "none" },
+    ];
+    const html = newCanvasHtml({ ...SIZE, layers }, PATH);
+    for (const written of [
+      'data-corner-radius="12"',
+      'data-corner-radius="12 8 0 4"',
+      'data-sides="8"',
+      'data-points="12"',
+      'data-inner-radius="80"',
+      'data-color="none"',
+    ]) {
+      expect(html).toContain(written);
+    }
+    expect(parseCanvasFile(html)?.layers).toEqual(layers.map((layer, key) => ({ ...layer, key })));
+    const defaults = parseCanvasFile(
+      page(
+        '<li data-kind="shape" data-shape="star" data-width="4" data-height="4" data-points="5" data-inner-radius="38"></li>',
+      ),
+    );
+    expect(defaults?.readOnly).toBeUndefined();
+    expect(defaults?.layers).toEqual([
+      {
+        kind: "shape",
+        name: "Layer 1",
+        shape: "star",
+        x: 0,
+        y: 0,
+        width: 4,
+        height: 4,
+        color: "#000000",
+        opacity: 1,
+        key: 0,
+      },
+    ]);
+  });
+
+  it("reads four radii alike as one, four zeros as none, and keeps the bytes they were written in", () => {
+    const rectangle = (radius: string) =>
+      page(
+        `<li data-kind="shape" data-name="S" data-shape="rectangle" data-width="4" data-height="4" data-corner-radius="${radius}"></li>`,
+      );
+    const radiiOf = (radius: string) =>
+      (parseCanvasFile(rectangle(radius))?.layers[0] as CanvasShapeLayer | undefined)?.cornerRadii;
+    expect([radiiOf("2"), radiiOf("2 2 2 2"), radiiOf(" 1  0 2 1 ")]).toEqual([
+      [2, 2, 2, 2],
+      [2, 2, 2, 2],
+      [1, 0, 2, 1],
+    ]);
+    expect([radiiOf("0"), radiiOf("0 0 0 0")]).toEqual([undefined, undefined]);
+    const written = parseCanvasFile(rectangle("2 2 2 2")) as ParsedCanvas;
+    const edited = (change: Partial<CanvasShapeLayer>) =>
+      writeCanvas(
+        written,
+        { width: 10, height: 10, layers: [{ ...written.layers[0], ...change } as CanvasLayer] },
+        PATH,
+      );
+    expect(edited({ x: 3 })).toContain('data-corner-radius="2 2 2 2"');
+    expect(edited({ cornerRadii: [3, 3, 3, 3] })).toContain('data-corner-radius="3"');
+  });
+
+  it("opens read-only for a shape, a value or a setting it can't draw", () => {
+    const refused = (attributes: string) =>
+      parseCanvasFile(page(`<li data-kind="shape" data-name="S" ${attributes}></li>`))?.readOnly;
+    const box = 'data-width="4" data-height="4"';
+    expect(refused(box)).toBe('Layer "S" names no shape.');
+    expect(refused('data-shape="star" data-width="4"')).toBe('Layer "S" needs data-width and data-height.');
+    expect(refused(`data-shape="ellipse" ${box} data-sides="5"`)).toBe(
+      'Layer "S" uses data-sides, which this version of Pragma can\'t draw.',
+    );
+    for (const [shape, attribute, value] of [
+      ["heart", "data-shape", "heart"],
+      ["ellipse", "data-color", "red"],
+      ["rectangle", "data-corner-radius", "-1"],
+      ["rectangle", "data-corner-radius", "1.5"],
+      ["rectangle", "data-corner-radius", "1 2"],
+      ["rectangle", "data-corner-radius", "1 2 3 -4"],
+      ["rectangle", "data-corner-radius", "1 2 3 4 5"],
+      ["polygon", "data-sides", "5 5 5 5"],
+      ["polygon", "data-sides", "2"],
+      ["polygon", "data-sides", "101"],
+      ["star", "data-points", "2"],
+      ["star", "data-inner-radius", "0"],
+      ["star", "data-inner-radius", "101"],
+    ]) {
+      const set = attribute === "data-shape" ? "" : ` ${attribute}="${value}"`;
+      expect(refused(`data-shape="${shape}" ${box}${set}`)).toBe(
+        `Layer "S" sets ${attribute} to "${value}", which this version of Pragma can't draw.`,
+      );
+    }
+  });
+
+  it("patches a changed shape alone, its drawing with it, and keeps the bytes of one nobody edited", () => {
+    const canvas = made([{ ...SQUARE, name: "Other" }, SQUARE]);
+    const edit = (change: Partial<CanvasShapeLayer>) =>
+      writeCanvas(
+        canvas,
+        { ...SIZE, layers: [canvas.layers[0], { ...canvas.layers[1], ...change } as CanvasLayer] },
+        PATH,
+      );
+    expect(edit({})).toBe(canvas.html);
+    const rounded = edit({ cornerRadii: [10, 10, 10, 10] });
+    expect(lineDiff(canvas.html, rounded)).toEqual([
+      [
+        expect.stringContaining('data-color="#c0392b" style='),
+        expect.stringMatching(/data-color="#c0392b" data-corner-radius="10" style=.*A10 10 0 0 1/),
+      ],
+    ]);
+    const read = parseCanvasFile(rounded) as ParsedCanvas;
+    const square = { ...read.layers[1], cornerRadii: undefined } as CanvasLayer;
+    expect(writeCanvas(read, { ...SIZE, layers: [read.layers[0], square] }, PATH)).toBe(canvas.html);
+  });
+
+  it("draws its stroke in its own drawing, never as a filter, and none while it is off", () => {
+    const stroke = { width: 4, color: "#ffffff", position: "outside" } as const;
+    const html = newCanvasHtml({ ...SIZE, layers: [{ ...SQUARE, stroke }] }, PATH);
+    expect(html).toContain('data-stroke="4 #ffffff outside"');
+    expect(html).toContain('stroke="#ffffff" stroke-width="8"/><path d="M0 0H100V80H0Z" fill="#c0392b"/></svg>');
+    expect(html).not.toContain('data-role="filters"');
+    expect(html).not.toContain("filter:");
+    const off = newCanvasHtml({ ...SIZE, layers: [{ ...SQUARE, stroke: { ...stroke, hidden: true } }] }, PATH);
+    expect(off).not.toContain("stroke-width");
+  });
+
+  it("frames a vignette of its own by its box, which a stroke draws past", () => {
+    const vignette: LayerAdjustment = { filter: "vignette", vignette: { amount: -50, size: 75, softness: 50 } };
+    const filterOf = (layer: CanvasLayer) =>
+      newCanvasHtml({ ...SIZE, layers: [layer] }, PATH).match(/<filter id="[^"]*"/)?.[0];
+    const framed = filterOf({ ...SQUARE, adjustments: [vignette] });
+    expect(framed).toBeDefined();
+    expect(framed).not.toBe(filterOf({ ...BEACH, adjustments: [vignette] }));
+    expect(framed).not.toBe(filterOf({ ...SQUARE, width: 101, adjustments: [vignette] }));
   });
 });
 

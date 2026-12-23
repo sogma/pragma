@@ -10,6 +10,7 @@ import {
   type CanvasAdjustmentLayer,
   type CanvasImageLayer,
   type CanvasLayer,
+  type CanvasShapeLayer,
   type LayerAdjustment,
   type LayerBlur,
   newCanvasHtml,
@@ -902,6 +903,79 @@ test("selects an area with Marquee and Lasso from ⋮ › Tools, leaving the fil
   await tools.locator(".canvas-tools-close").click();
 });
 
+test("draws a shape by a drag with the Shape tool and places one by a click, Move picked after each, and the editor, the file from disk and the PNG agree", async ({
+  page,
+  request,
+}) => {
+  const { root, canvasPath } = await made(request);
+  await page.goto("/");
+  await noteTabs(page);
+  await inEditor(page, canvasPath);
+  const rows = await controlsTab(page);
+  const names = rows.locator(".canvas-layer-name");
+  const text = fileText(root, canvasPath);
+  const written = await text();
+  const readout = page.locator(".editor-statusbar-wordcount").first();
+  const tools = page.locator(".canvas-tools");
+  const tool = (name: string) => tools.locator(`button[data-tool="${name}"]`);
+  const stage = page.locator(".editor-canvas .canvas-stage");
+  const items = page.locator(".editor-canvas .canvas-box > li");
+  const box = page.locator(".editor-canvas .canvas-box");
+  const at = await box.boundingBox();
+  if (!at) throw new Error("no canvas box");
+  const zoom = at.width / SIZE.width;
+  const point = (x: number, y: number) => [at.x + x * zoom, at.y + y * zoom] as const;
+
+  // Escape drops the one being drawn and keeps the tool.
+  await stage.focus();
+  await page.keyboard.press("u");
+  await expect(tool("shape")).toHaveAttribute("aria-label", "Rectangle tool");
+  await expect(readout).toHaveText("Drag to draw a rectangle, or click to place one");
+  await page.mouse.move(...point(2, 28));
+  await page.mouse.down();
+  await page.mouse.move(...point(8, 34), { steps: 4 });
+  await expect(items).toHaveCount(3);
+  await expect(readout).toHaveText("6 × 6");
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await expect(items).toHaveCount(2);
+  await expect(stage).toHaveAttribute("data-tool", "shape");
+  expect(await text()).toBe(written);
+
+  await page.mouse.move(...point(2, 28));
+  await page.mouse.down();
+  await page.mouse.move(...point(10, 38), { steps: 4 });
+  await page.mouse.up();
+  await expect(names).toHaveText(["Rectangle", "Dot", "Side"]);
+  await expect(tool("move")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".editor-canvas .canvas-selection")).toBeVisible();
+
+  // The second click of a double click is Move's, and leaves the view alone.
+  await page.keyboard.press("Shift+U");
+  await expect(tool("shape")).toHaveAttribute("aria-label", "Ellipse tool");
+  await page.mouse.dblclick(...point(15, 34));
+  await expect(names).toHaveText(["Ellipse", "Rectangle", "Dot", "Side"]);
+  expect(await box.boundingBox()).toEqual(at);
+  await expect(tool("move")).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(text, { timeout: 10_000 }).toMatch(/data-shape="ellipse"/);
+
+  const drawn = [
+    [6 / 20, 33 / 40],
+    [15 / 20, 34 / 40],
+    [18.5 / 20, 30.5 / 40],
+    [0.5 / 20, 33 / 40],
+  ] as const;
+  const BLACK: Rgb = [0, 0, 0];
+  const wanted = [BLACK, BLACK, BLUE, BLUE];
+  await page.mouse.move(at.x - 60, at.y);
+  expectNear(await asPng(request, canvasPath, drawn), wanted, "the PNG");
+  expectNear(await fromDisk(page, path.join(root, ...canvasPath.split("/")), drawn), wanted, "the file from disk");
+  await page.reload();
+  await expect(items).toHaveCount(4);
+  expectNear(await inEditor(page, canvasPath, drawn, 4), wanted, "the editor");
+  await tools.locator(".canvas-tools-close").click();
+});
+
 test("shows scrollbars while what the stage draws reaches past the view, and pans by their thumbs", async ({
   page,
   request,
@@ -1038,6 +1112,65 @@ test("draws strokes and shadows alike in the editor, from disk and as its PNG, a
   const at = (x: number, y: number) => [(x + 0.5) / 160, (y + 0.5) / 40] as const;
   const points = [at(8, 20), at(16, 20), at(41, 20), at(46, 20), at(86, 20), at(75, 20), at(108, 20), at(116, 20)];
   const wanted: Rgb[] = [BLUE, RED, BLUE, RED, [0, 0, 0], RED, GREEN, RED];
+  expectNear(await asPng(request, canvasPath, points), wanted, "the PNG");
+  await page.goto("/");
+  await noteTabs(page);
+  expectNear(await inEditor(page, canvasPath, points, layers.length), wanted, "the editor");
+  expectNear(await fromDisk(page, path.join(root, ...canvasPath.split("/")), points), wanted, "the file from disk");
+});
+
+test("draws shapes alike in the editor, from disk and as its PNG, a stroke along each one's outline", async ({
+  page,
+  request,
+}) => {
+  const root = await spaceRoot(request);
+  const folder = `canvas-${Date.now()}`;
+  left = { folder };
+  const canvasPath = `${folder}/shapes.canvas.html`;
+  await put(root, `${folder}/paper.png`, await solid("#ffffff", 300, 60));
+  const shape = (name: CanvasShapeLayer["shape"], x: number, fields: Partial<CanvasShapeLayer> = {}) =>
+    ({
+      kind: "shape",
+      name,
+      shape: name,
+      x,
+      y: 10,
+      width: 40,
+      height: 40,
+      color: "#ff0000",
+      opacity: 1,
+      ...fields,
+    }) as const;
+  const layers: CanvasLayer[] = [
+    shape("triangle", 10),
+    shape("star", 70, { stroke: { width: 4, color: "#0000ff", position: "outside" } }),
+    shape("ellipse", 130, { color: "none", stroke: { width: 4, color: "#0000ff", position: "inside" } }),
+    shape("rectangle", 190, { y: 25, height: 10, rotation: 90 }),
+    shape("rectangle", 250, { cornerRadii: [40, 0, 20, 0] }),
+    { name: "Paper", src: "paper.png", x: 0, y: 0, opacity: 1 },
+  ];
+  await put(root, canvasPath, newCanvasHtml({ width: 300, height: 60, layers }, canvasPath));
+  // Each shape's fill and a corner of its box it leaves clear; the star's
+  // stroke past its top point; the ellipse's within its edge; the last one's
+  // four corners, each with its own radius.
+  const at = (x: number, y: number) => [(x + 0.5) / 300, (y + 0.5) / 60] as const;
+  const points = [
+    at(30, 45),
+    at(12, 12),
+    at(90, 30),
+    at(90, 7),
+    at(72, 12),
+    at(131, 30),
+    at(150, 30),
+    at(210, 13),
+    at(194, 30),
+    at(254, 14),
+    at(288, 13),
+    at(288, 48),
+    at(253, 47),
+  ];
+  const WHITE: Rgb = [255, 255, 255];
+  const wanted: Rgb[] = [RED, WHITE, RED, BLUE, WHITE, BLUE, WHITE, RED, WHITE, WHITE, RED, WHITE, RED];
   expectNear(await asPng(request, canvasPath, points), wanted, "the PNG");
   await page.goto("/");
   await noteTabs(page);

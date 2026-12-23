@@ -1,5 +1,5 @@
 // The logo's segment colors also live in mark.svg, space-icon.svg and
-// icons.css's --icon-mark-pragma. The theme palette in tokens.css derives
+// brand-marks.css's --icon-mark-pragma. The theme palette in tokens.css derives
 // from these colors but adjusts their contrast.
 export const LOGO_COLORS = {
   green: "#0db14c",

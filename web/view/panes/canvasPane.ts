@@ -31,6 +31,7 @@ import type {
   CanvasLayer,
   CanvasLevelsLayer,
   CanvasLutLayer,
+  CanvasShapeLayer,
   CanvasSolidColorLayer,
   CanvasTextLayer,
   CanvasVignetteLayer,
@@ -42,6 +43,16 @@ import type {
   ReplacementFit,
   TextAlign,
 } from "../../../src/protocol/canvasFile.ts";
+import {
+  type CornerRadii,
+  SHAPE_DEFAULTS,
+  SHAPE_LIMITS,
+  SHAPE_SETTINGS,
+  type ShapeName,
+  type ShapeSetting,
+  shapeElement,
+  shapeProportion,
+} from "../../../src/protocol/canvasShape.ts";
 import { normalizeRotation, rotatedBox, rotatePoint, rotationOffset } from "../../../src/protocol/canvasTransform.ts";
 import { copyName, entryNameKey, uploadedFileName } from "../../../src/protocol/entryName.ts";
 import { type LutRead, readLutFile } from "../../../src/protocol/lutFile.ts";
@@ -236,6 +247,7 @@ type LayerChange = Partial<
   Partial<
     Pick<CanvasTextLayer, "text" | "font" | "fontFamily" | "size" | "lineHeight" | "tracking" | "color" | "align">
   > &
+  Partial<Pick<CanvasShapeLayer, ShapeSetting>> &
   Partial<Pick<CanvasFilterLayer, "amount">> &
   Partial<Pick<CanvasBrightnessContrastLayer, "brightness" | "contrast">> &
   Partial<Pick<CanvasHueSaturationLayer, "hue" | "saturation" | "lightness">> &
@@ -253,7 +265,7 @@ const LOCK_FREE = new Set<string>(["name", "hidden", "locked", "labelColor"]);
 
 // The selected layer a handle drags, its element on the stage, the size it
 // is drawn at, and its place in the stack.
-interface HandleTarget<Layer extends CanvasImageLayer | CanvasTextLayer> {
+interface HandleTarget<Layer extends PlacedLayer> {
   at: LayerPath;
   layer: Layer;
   item: HTMLElement;
@@ -265,15 +277,19 @@ const isImage = (layer: CanvasLayer | undefined): layer is CanvasImageLayer =>
   layer !== undefined && (layer.kind === undefined || layer.kind === "image");
 
 // A layer drawn by its own pixels, placed by its offset.
-type PlacedLayer = CanvasImageLayer | CanvasTextLayer;
-const isPlaced = (layer: CanvasLayer | undefined): layer is PlacedLayer => isImage(layer) || layer?.kind === "text";
+type PlacedLayer = CanvasImageLayer | CanvasTextLayer | CanvasShapeLayer;
+const isPlaced = (layer: CanvasLayer | undefined): layer is PlacedLayer =>
+  isImage(layer) || layer?.kind === "text" || layer?.kind === "shape";
+// Whether a quarter turn lands on whole pixels: every placed layer but text,
+// whose box follows its lines.
+const turnsWhole = (layer: PlacedLayer) => layer.kind !== "text";
 
 function extent(layer: PlacedLayer, { width, height }: Size) {
-  return rotatedBox({ x: layer.x, y: layer.y, width, height }, layer.rotation, isImage(layer));
+  return rotatedBox({ x: layer.x, y: layer.y, width, height }, layer.rotation, turnsWhole(layer));
 }
 
 function offsetOf(layer: PlacedLayer, size: Size) {
-  return isImage(layer) ? rotationOffset(size.width, size.height, layer.rotation) : { x: 0, y: 0 };
+  return turnsWhole(layer) ? rotationOffset(size.width, size.height, layer.rotation) : { x: 0, y: 0 };
 }
 
 // The opposite corner stays fixed in canvas pixels while the pointer moves
@@ -425,6 +441,31 @@ const SIZE_PRESETS = [8, 10, 12, 14, 18, 24, 30, 36, 48, 60, 72, 96, 120, 144, 2
 const LINE_HEIGHT_PRESETS = [1, 1.1, 1.2, 1.25, 1.3, 1.4, 1.5, 1.75, 2];
 const TRACKING_PRESETS = [-100, -75, -50, -25, -10, -5, 0, 5, 10, 25, 50, 75, 100, 200];
 
+// The longer side of a shape in its thumbnail, in pixels.
+const SHAPE_THUMB = 18;
+// Each shape as the readout names it.
+const SHAPE_NOUNS: Record<ShapeName, string> = {
+  rectangle: "a rectangle",
+  ellipse: "an ellipse",
+  triangle: "a triangle",
+  polygon: "a polygon",
+  star: "a star",
+};
+// A shape's own numbers, in the order its panel lists them.
+const SHAPE_FIELDS: Record<Exclude<ShapeSetting, "cornerRadii">, { label: string; glyph: string; unit?: string }> = {
+  sides: { label: "Sides", glyph: "var(--icon-shape-polygon)" },
+  points: { label: "Points", glyph: "var(--icon-star)" },
+  innerRadius: { label: "Inner radius", glyph: "var(--icon-inner-radius)", unit: "%" },
+};
+// A rectangle's corners as its panel lays them out, two to a row, each with
+// its place among the radii, which go clockwise.
+const RADIUS_BOXES = [
+  { corner: "top-left", label: "Top left radius", index: 0 },
+  { corner: "top-right", label: "Top right radius", index: 1 },
+  { corner: "bottom-left", label: "Bottom left radius", index: 3 },
+  { corner: "bottom-right", label: "Bottom right radius", index: 2 },
+] as const;
+
 const pathKey = (at: LayerPath) => at.join(".");
 // A layer's row and the rows of its adjustments and effects in the list,
 // told apart by their part.
@@ -452,16 +493,28 @@ function setFxFolded(layer: CanvasLayer, folded: boolean): void {
   else delete (layer as FxFoldable)[FX_FOLDED];
 }
 
-// Folds each group, and each layer's effects, in `to` as the layer in the
-// same place in `from` is.
-function carryFolds(from: readonly CanvasLayer[], to: readonly CanvasLayer[]): void {
+// A rectangle whose corners were linked or unlinked by hand carries which.
+// Until then they are linked while they match: corners that differ start
+// unlinked, or changing one would lose the other three.
+const CORNERS_LINKED = Symbol("corners linked");
+type Linkable = CanvasShapeLayer & { [CORNERS_LINKED]?: boolean };
+const areCornersLinked = (layer: CanvasShapeLayer) =>
+  (layer as Linkable)[CORNERS_LINKED] ?? new Set(layer.cornerRadii).size < 2;
+
+// Marks each layer in `to` as the one in the same place in `from` is. An Undo
+// can put another layer in that place, and a link passed on to that one would
+// change corners nobody tied, so a link needs the same name too.
+function carryMarks(from: readonly CanvasLayer[], to: readonly CanvasLayer[]): void {
   to.forEach((layer, index) => {
     const was = from[index];
     if (!was) return;
     setFxFolded(layer, isFxFolded(was));
+    if (layer.kind === "shape" && was.kind === "shape" && layer.name === was.name) {
+      (layer as Linkable)[CORNERS_LINKED] = (was as Linkable)[CORNERS_LINKED];
+    }
     if (layer.kind !== "group" || was.kind !== "group") return;
     setFolded(layer, isFolded(was));
-    carryFolds(was.layers, layer.layers);
+    carryMarks(was.layers, layer.layers);
   });
 }
 
@@ -543,7 +596,7 @@ export interface CanvasPane extends EditorPane {
   /** Whether a tool's key is the canvas's: the stage or its Tools column
    * holds the keyboard. */
   holdsToolKeys(): boolean;
-  /** Picks a tool, in `shape` for one with shapes, or its other shape for
+  /** Picks a tool, in `shape` for one with shapes, or its next shape for
    * "other". */
   pickTool(tool: CanvasTool, shape?: string): void;
   /** Whether an area is selected. */
@@ -643,6 +696,7 @@ export function canvasPane(
     ...CANVAS_TOOLS.map(({ command, label, tool, key }) => ({ id: command, label, tool, key })),
     { id: "canvas.switchMarquee", label: "Switch marquee shape", tool: "marquee", shape: "other", key: "Shift+M" },
     { id: "canvas.switchLasso", label: "Switch lasso shape", tool: "lasso", shape: "other", key: "Shift+L" },
+    { id: "canvas.switchShape", label: "Switch shape", tool: "shape", shape: "other", key: "Shift+U" },
   ];
   for (const { id, label, tool, shape, key } of toolCommands) {
     commands.register({
@@ -796,7 +850,7 @@ export function createCanvasPane(
   let editing: { at: LayerPath; item: HTMLElement } | undefined;
   // What a press on the stage does, and each tool's shape. Move while the
   // Tools column is shut.
-  const tools: CanvasToolState = { tool: "move", marquee: "rectangle", lasso: "freehand" };
+  const tools: CanvasToolState = { tool: "move", marquee: "rectangle", lasso: "freehand", shape: "rectangle" };
   // The settings section shows the canvas's own, not a layer's.
   let showingCanvas = false;
   // Canvas Size's anchor, kept as the pane shows another canvas: where the
@@ -880,10 +934,7 @@ export function createCanvasPane(
   guidesBox.append(guides.element);
   viewport.append(checker, box, guidesBox, outline);
   const area = createCanvasArea({
-    toCanvas: (clientX, clientY) => {
-      const rect = box.getBoundingClientRect();
-      return { x: (clientX - rect.left) / view.zoom, y: (clientY - rect.top) / view.zoom };
-    },
+    toCanvas: canvasPoint,
     toStage: (point) => {
       const rect = box.getBoundingClientRect();
       const frame = stage.getBoundingClientRect();
@@ -899,7 +950,7 @@ export function createCanvasPane(
     shortcutFor: deps.shortcutFor,
     state: () => tools,
     pick: pickTool,
-    canType: () => canEdit(),
+    canAdd: () => canEdit(),
     close: () => deps.toolsColumn.set(false),
   });
   stage.dataset.tool = tools.tool;
@@ -976,6 +1027,12 @@ export function createCanvasPane(
   });
   apply(view);
 
+  // A place in the window, in canvas pixels.
+  function canvasPoint(clientX: number, clientY: number): { x: number; y: number } {
+    const rect = box.getBoundingClientRect();
+    return { x: (clientX - rect.left) / view.zoom, y: (clientY - rect.top) / view.zoom };
+  }
+
   function canvasSize(): Size {
     return { width: parsed?.width ?? 0, height: parsed?.height ?? 0 };
   }
@@ -1002,13 +1059,14 @@ export function createCanvasPane(
   });
   // A double click on text types in it; anywhere else it fits the canvas,
   // or shows it at 100% when fitted. With a polygon under way it closes the
-  // polygon, and with any other tool but Move it does nothing.
+  // polygon, and with any other tool but Move it does nothing. Nor does one
+  // whose first click placed a shape, which left Move picked for the second.
   stage.addEventListener("dblclick", (event) => {
     if (area.drawing()) {
       area.finish();
       return;
     }
-    if (tools.tool !== "move" || editing?.item.contains(event.target as Node)) return;
+    if (tools.tool !== "move" || addedBefore || editing?.item.contains(event.target as Node)) return;
     const at = layerAt(event);
     if (at && layerAtPath(layers, at)?.kind === "text" && canEdit()) {
       select(at);
@@ -1070,6 +1128,14 @@ export function createCanvasPane(
   // faces.
   function placeLayer(item: HTMLElement, layer: PlacedLayer, at: LayerPath, stack: number): void {
     if (!format) return;
+    if (layer.kind === "shape") {
+      item.setAttribute("style", format.shapeStyle(layer, stack));
+      // Built from the parsed numbers and colors, never from the file's text.
+      item.innerHTML = format.shapeHtml(layer);
+      const frame = format.vignetteFrame(layer, canvasSize());
+      if (frame) frameVignettes(item, layer, frame);
+      return;
+    }
     if (layer.kind !== "text") {
       item.setAttribute("style", format.layerStyle(imageDrawing(layer), stack));
       return;
@@ -1081,9 +1147,10 @@ export function createCanvasPane(
     }
   }
 
-  // Swaps the vignettes in `item`'s filter for ones that name their frame. A
-  // filter read back from a style has its ids in double quotes.
-  function frameVignettes(item: HTMLElement, layer: CanvasTextLayer, frame: VignetteFrame): void {
+  // Swaps the vignettes in `item`'s filter for ones that name their frame, and
+  // adds the filters a frame new to the stage needs. A filter read back from a
+  // style has its ids in double quotes.
+  function frameVignettes(item: HTMLElement, layer: LayerAdjustments, frame: VignetteFrame): void {
     for (const look of layer.adjustments ?? []) {
       if (look.filter !== "vignette" || look.hidden) continue;
       const boxed = format?.lookFilter(look);
@@ -1126,8 +1193,8 @@ export function createCanvasPane(
     return format?.imageDrawing(layer, canvasSize(), ownSize(layer)) ?? layer;
   }
 
-  function placed(layer: PlacedLayer): PlacedLayer {
-    return isImage(layer) ? imageDrawing(layer) : layer;
+  function placed<Layer extends PlacedLayer>(layer: Layer): Layer {
+    return isImage(layer) ? (imageDrawing(layer) as Layer) : layer;
   }
 
   // The size its image has of its own: an SVG's as the server reads it, since
@@ -1166,6 +1233,7 @@ export function createCanvasPane(
       const item = at && stageItems.get(pathKey(at));
       return item && textBox(item, layer.rotation);
     }
+    if (layer.kind === "shape") return { width: layer.width, height: layer.height };
     if (isImage(layer)) {
       const { width, height } = imageDrawing(layer);
       if (width !== undefined && height !== undefined) return { width, height };
@@ -1259,6 +1327,11 @@ export function createCanvasPane(
           placeLayer(text, layer, at, stacks.get(layer) ?? 1);
           stageItems.set(pathKey(at), text);
           return text;
+        }
+        if (layer.kind === "shape") {
+          item.dataset.kind = "shape";
+          placeLayer(item, layer, at, stacks.get(layer) ?? 1);
+          return item;
         }
         item.setAttribute("style", drawn.layerStyle(imageDrawing(layer), stacks.get(layer) ?? 1));
         const image = imageOf(layer);
@@ -1470,7 +1543,7 @@ export function createCanvasPane(
     return part && "adjust" in part ? part.adjust : undefined;
   }
 
-  // The image and text layers drawn, in groups that are shown too, top
+  // The image, text and shape layers drawn, in groups that are shown too, top
   // first.
   function drawnNodes(): (LayerNode & { layer: PlacedLayer })[] {
     const drawn = new Set<CanvasLayer>(format?.drawnLeaves(layers) ?? []);
@@ -1498,11 +1571,13 @@ export function createCanvasPane(
     return new DOMRect(left, top, right - left, bottom - top);
   }
 
-  // Whether an image, the layer itself or one in a group, reaches every edge
-  // of the canvas.
+  // Whether an image or a filled rectangle, the layer itself or one in a
+  // group, reaches every edge of the canvas.
   function coversCanvas(layer: CanvasLayer, where: LayerPath): boolean {
     if (layer.kind === "group") return layer.layers.some((each, index) => coversCanvas(each, [...where, index]));
-    const box = isImage(layer) ? boundsOf(layer, where) : undefined;
+    const filled =
+      layer.kind === "shape" && layer.shape === "rectangle" && layer.color !== "none" && !layer.cornerRadii;
+    const box = isImage(layer) || filled ? boundsOf(layer, where) : undefined;
     const { width, height } = canvasSize();
     return !!box && box.left <= 0 && box.top <= 0 && box.right >= width && box.bottom >= height;
   }
@@ -1651,7 +1726,7 @@ export function createCanvasPane(
     return x >= 0 && y >= 0 && x < size.width && y < size.height;
   }
 
-  // The top image or text layer drawn under the pointer. A press goes
+  // The top image, text or shape layer drawn under the pointer. A press goes
   // through a locked layer, and through an image that isn't there, which
   // draws nothing though its size is set.
   function layerAt(event: MouseEvent): LayerPath | undefined {
@@ -1672,6 +1747,7 @@ export function createCanvasPane(
       typingAtPress = editing !== undefined;
       if (tools.tool === "marquee") area.press(event, tools.marquee);
       else if (tools.tool === "lasso") area.press(event, tools.lasso);
+      else if (tools.tool === "shape") drawShape(event);
     },
     true,
   );
@@ -1679,9 +1755,14 @@ export function createCanvasPane(
   // A press gives the stage the keyboard, for Delete, Undo and Redo, unless
   // it lands in text being typed in.
   let pressedAt: { x: number; y: number } | undefined;
+  // Whether this press added a shape, and whether the one before it did.
+  let added = false;
+  let addedBefore = false;
   stage.addEventListener(
     "pointerdown",
     (event) => {
+      addedBefore = added;
+      added = false;
       pressedAt = { x: event.clientX, y: event.clientY };
       if (!editing?.item.contains(event.target as Node)) stage.focus({ preventScroll: true });
     },
@@ -1782,6 +1863,142 @@ export function createCanvasPane(
     window.addEventListener("pointerup", up);
     window.addEventListener("pointercancel", cancel);
   });
+
+  // ---- Drawing a shape ----
+
+  // Drops the shape a press is drawing.
+  let dropShape: (() => void) | undefined;
+  // The box of the shape being drawn, for the readout.
+  let drawingShape: Size | undefined;
+
+  function dropDrawing(): void {
+    dropShape?.();
+    if (area.drawing()) area.clear();
+  }
+
+  // A fixed canvas takes a new layer only where it shows.
+  function onCanvas({ x, y }: { x: number; y: number }): boolean {
+    const { width, height } = canvasSize();
+    return isInfinite() || (x >= 0 && y >= 0 && x <= width && y <= height);
+  }
+
+  // The box a drag from `from` to `to` draws; `regular` keeps the shape's own
+  // proportions by the side dragged farther.
+  function shapeBox(shape: ShapeName, from: { x: number; y: number }, to: { x: number; y: number }, regular: boolean) {
+    const [left, top] = [Math.round(from.x), Math.round(from.y)];
+    let width = Math.abs(Math.round(to.x) - left);
+    let height = Math.abs(Math.round(to.y) - top);
+    if (regular) {
+      const ratio = shapeProportion({ shape });
+      width = Math.max(width, height * ratio);
+      height = width / ratio;
+    }
+    const size = { width: layerSide(width), height: layerSide(height) };
+    return { x: to.x < from.x ? left - size.width : left, y: to.y < from.y ? top - size.height : top, ...size };
+  }
+
+  // The box a click places, regular and a quarter of the canvas's shorter side.
+  function clickedBox(shape: ShapeName, point: { x: number; y: number }) {
+    const { width, height } = canvasSize();
+    const longer = Math.max(8, Math.min(width, height) / 4);
+    const ratio = shapeProportion({ shape });
+    const size = { width: layerSide(longer * Math.min(1, ratio)), height: layerSide(longer / Math.max(1, ratio)) };
+    return { x: Math.round(point.x - size.width / 2), y: Math.round(point.y - size.height / 2), ...size };
+  }
+
+  // A drag draws a new shape above the selected layer, kept where it lets go;
+  // a press that doesn't drag places one. Either leaves it selected and Move
+  // picked.
+  function drawShape(event: PointerEvent): void {
+    if (!format || !canEdit() || dragging) return;
+    const drawn = format;
+    const { shape } = tools;
+    const opened = path;
+    const start = { x: event.clientX, y: event.clientY };
+    const from = canvasPoint(event.clientX, event.clientY);
+    const newLayer = (box: { x: number; y: number } & Size): CanvasShapeLayer => ({
+      kind: "shape",
+      name: freeName(
+        CANVAS_TOOLS.find((each) => each.tool === "shape")?.shapes.find(({ id }) => id === shape)?.name ?? "",
+      ),
+      shape,
+      color: SHAPE_DEFAULTS.color,
+      ...box,
+      opacity: 1,
+    });
+    const above = () => (selected && selectedLayer() ? selected : [0]);
+    let live: { at: LayerPath; item: HTMLElement; layer: CanvasShapeLayer; stack: number } | undefined;
+    let to = start;
+    const show = (regular: boolean) => {
+      if (!live && Math.hypot(to.x - start.x, to.y - start.y) < 4) return;
+      const box = shapeBox(shape, from, canvasPoint(to.x, to.y), regular);
+      drawingShape = box;
+      if (live) {
+        live.layer = { ...live.layer, ...box };
+        placeLayer(live.item, live.layer, live.at, live.stack);
+      } else {
+        proof.clear();
+        const at = above();
+        const layer = newLayer(box);
+        const tree = insertAt(layers, at, layer);
+        drawStage(tree);
+        const item = stageItems.get(pathKey(at));
+        if (!item) return;
+        live = { at, item, layer, stack: drawn.stackPositions(tree).get(layer) ?? 1 };
+        dragging = true;
+      }
+      reachOver(box);
+      drawReadout();
+    };
+    const move = (moveEvent: PointerEvent) => {
+      to = { x: moveEvent.clientX, y: moveEvent.clientY };
+      show(moveEvent.shiftKey);
+    };
+    // Shift counts as it is pressed or let go, with the pointer at rest.
+    const key = (keyEvent: KeyboardEvent) => {
+      if (keyEvent.key === "Shift" && live) show(keyEvent.type === "keydown");
+    };
+    const stop = (keep: boolean) => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", cancel);
+      window.removeEventListener("keydown", key);
+      window.removeEventListener("keyup", key);
+      dropShape = undefined;
+      drawingShape = undefined;
+      const current = live ? endDrag(opened) : opened === path;
+      // The click this press ends in is the shape's, not a layer's to select.
+      dragEnded = true;
+      window.setTimeout(() => {
+        dragEnded = false;
+      });
+      if (!current) return;
+      const layer = live ? live.layer : keep && onCanvas(from) ? newLayer(clickedBox(shape, from)) : undefined;
+      const { width, height } = canvasSize();
+      const shows =
+        layer &&
+        (isInfinite() ||
+          (layer.x < width && layer.y < height && layer.x + layer.width > 0 && layer.y + layer.height > 0));
+      if (!keep || !shows || !canEdit()) {
+        if (live) drawStage();
+        drawReadout();
+        return;
+      }
+      const at = above();
+      added = true;
+      commit(insertAt(layers, at, layer));
+      pickTool("move");
+      select(at);
+    };
+    const up = () => stop(true);
+    const cancel = () => stop(false);
+    dropShape = cancel;
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", cancel);
+    window.addEventListener("keydown", key);
+    window.addEventListener("keyup", key);
+  }
 
   // Prefer the selection even through an overlapping layer. Only a drag
   // can pick the group, and only on its contents, never in the gaps.
@@ -1936,8 +2153,8 @@ export function createCanvasPane(
   }
 
   // A drag on a corner scales the selected layer from the corner across from
-  // it, keeping its proportions; Shift stretches an image. Drawn as it
-  // moves, saved where it stops.
+  // it, keeping its proportions; Shift stretches an image or a shape. Drawn as
+  // it moves, saved where it stops.
   function scaleFrom(corner: (typeof CORNERS)[number], event: PointerEvent): void {
     if (event.button !== 0) return;
     const target = handleTarget();
@@ -1950,7 +2167,8 @@ export function createCanvasPane(
     const { at, item, from, stack } = target;
     const img = item.querySelector("img");
     const resize = resizeFrom(target, corner);
-    const before = imageDrawing(layer);
+    const before = placed(layer);
+    const fitted = isImage(layer) && layer.replacementFit ? layer : undefined;
     let next: LayerChange | undefined;
     followHandle(
       event,
@@ -1959,13 +2177,13 @@ export function createCanvasPane(
         const width = layerSide(moveEvent.shiftKey ? grow.width : from.width * grow.scale);
         const height = layerSide(moveEvent.shiftKey ? grow.height : from.height * grow.scale);
         const ratio = Math.min(Math.max(0, grow.scale), MAX_LAYER_SIDE / Math.max(from.width, from.height));
-        const adjusted = layer.replacementFit
+        const adjusted = fitted
           ? percentages(
-              (layer.scaleX ?? 100) * (moveEvent.shiftKey ? width / from.width : ratio),
-              (layer.scaleY ?? 100) * (moveEvent.shiftKey ? height / from.height : ratio),
+              (fitted.scaleX ?? 100) * (moveEvent.shiftKey ? width / from.width : ratio),
+              (fitted.scaleY ?? 100) * (moveEvent.shiftKey ? height / from.height : ratio),
             )
           : { width, height };
-        const after = imageDrawing({ ...layer, ...adjusted });
+        const after = placed({ ...layer, ...adjusted });
         const position = resize.position({ width: after.width ?? width, height: after.height ?? height });
         next =
           after.width === from.width && after.height === from.height
@@ -1977,7 +2195,7 @@ export function createCanvasPane(
               };
         const preview = { ...layer, ...next };
         placeLayer(item, preview, at, stack);
-        if (img) sized(img, preview);
+        if (img && isImage(preview)) sized(img, preview);
         drawSelection(preview);
       },
       (keep) => {
@@ -2200,7 +2418,7 @@ export function createCanvasPane(
       apply() {
         parsed = read;
         layers = [...read.layers];
-        carryFolds(next, layers);
+        carryMarks(next, layers);
         if (changed && !imported) save(opened, content);
         draw();
         measuring = changed && isInfinite() && textInk.pending() ? { tree: layers } : undefined;
@@ -2265,7 +2483,7 @@ export function createCanvasPane(
     const was = layers;
     adopt(read);
     layers = [...read.layers];
-    carryFolds(was, layers);
+    carryMarks(was, layers);
     renaming = undefined;
     save(path, text, true);
     if (text !== step.text) history.replaced(text);
@@ -2769,7 +2987,7 @@ export function createCanvasPane(
 
   interface EffectsTarget {
     at: LayerPath;
-    layer: CanvasImageLayer | CanvasTextLayer | CanvasGroup;
+    layer: PlacedLayer | CanvasGroup;
   }
 
   // The layer at `at`, when it takes adjustments and effects of its own.
@@ -3138,6 +3356,27 @@ export function createCanvasPane(
       if (layer.rotation) letters.style.transform = `rotate(${layer.rotation}deg)`;
       canvas.append(letters);
       canvas.style.fontFamily = stageFamily(layer);
+      thumb.append(canvas);
+      return thumb;
+    }
+    if (layer.kind === "shape") {
+      const thumb = el("span", "canvas-layer-thumb shape");
+      const canvas = miniature();
+      const scale = SHAPE_THUMB / Math.max(layer.width, layer.height);
+      const filled = layer.color !== "none";
+      canvas.innerHTML = shapeElement({
+        ...layer,
+        width: Math.max(1, layer.width * scale),
+        height: Math.max(1, layer.height * scale),
+        cornerRadii: layer.cornerRadii?.map((radius) => radius * scale) as CornerRadii | undefined,
+        color: filled ? layer.color : "transparent",
+      });
+      if (!filled) {
+        thumb.classList.add("outlined");
+        if (layer.stroke && !layer.stroke.hidden) canvas.style.color = layer.stroke.color;
+      }
+      const drawing = canvas.firstElementChild as SVGElement | null;
+      if (drawing && layer.rotation) drawing.style.transform = `rotate(${layer.rotation}deg)`;
       thumb.append(canvas);
       return thumb;
     }
@@ -3511,6 +3750,35 @@ export function createCanvasPane(
     return { scaleX: percent(x), scaleY: percent(y) };
   }
 
+  // A button that ties fields to each other, drawn as a chain.
+  function linkButton(label: string, linked: () => boolean, toggle: () => void) {
+    const element = iconButton("canvas-lock", label);
+    const glyph = el("span", "canvas-lock-glyph");
+    element.append(glyph);
+    element.addEventListener("click", () => {
+      toggle();
+      drawSettings();
+    });
+    return {
+      element,
+      show(disabled: boolean) {
+        glyph.style.setProperty("--glyph", linked() ? "var(--icon-link)" : "var(--icon-unlink)");
+        element.setAttribute("aria-pressed", String(linked()));
+        element.disabled = disabled;
+      },
+    };
+  }
+
+  // The button between a layer's width and height that ties them.
+  const ratioLock = () =>
+    linkButton(
+      "Lock the ratio",
+      () => layerLock,
+      () => {
+        layerLock = !layerLock;
+      },
+    );
+
   // Width and height follow scaling. Preserve fractional percentages
   // across changes of canvas size and round only the drawn rectangle.
   function placeFields(at: LayerPath, layer: CanvasImageLayer): HTMLElement[] {
@@ -3568,18 +3836,10 @@ export function createCanvasPane(
         return { width: layerSide(ratio * size.width), height: layerSide(ratio * size.height) };
       });
     };
-    const lockButton = iconButton("canvas-lock", "Lock the ratio");
-    const glyph = el("span", "canvas-lock-glyph");
-    glyph.style.setProperty("--glyph", layerLock ? "var(--icon-link)" : "var(--icon-unlink)");
-    lockButton.append(glyph);
-    lockButton.setAttribute("aria-pressed", String(layerLock));
-    lockButton.disabled = disabled;
-    lockButton.addEventListener("click", () => {
-      layerLock = !layerLock;
-      drawSettings();
-    });
+    const lock = ratioLock();
+    lock.show(disabled);
     const row = el("div", "canvas-place-fields");
-    row.append(x, y, dimension("width", "W"), lockButton, dimension("height", "H"));
+    row.append(x, y, dimension("width", "W"), lock.element, dimension("height", "H"));
     const reset = el("button", "btn canvas-size-reset", "Reset");
     reset.type = "button";
     reset.dataset.tooltip = "Reset width and height to 100%";
@@ -4097,7 +4357,7 @@ export function createCanvasPane(
     const item = stageItems.get(pathKey(at));
     if (!item) return;
     const copy = item.cloneNode(true) as HTMLElement;
-    const frame = layer.kind === "group" ? format.canvasFrame({ width, height }) : undefined;
+    const frame = format.vignetteFrame(layer, { width, height });
     copy.style.filter = format.ownFilters({ adjustments: layer.adjustments?.slice(0, index) }, frame).join(" ");
     copy.style.opacity = copy.style.mixBlendMode = copy.style.visibility = "";
     return stageCopy([copy], width, height);
@@ -4374,29 +4634,198 @@ export function createCanvasPane(
     });
   }
 
-  interface TextPanel {
-    at: LayerPath;
-    nodes: HTMLElement[];
-    show(layer: CanvasTextLayer): void;
+  // The settings a layer has: text's, or those of one shape.
+  type PanelFields = "text" | ShapeName;
+  function panelFields(layer: CanvasLayer | undefined): PanelFields | undefined {
+    if (layer?.kind === "shape") return layer.shape;
+    return layer?.kind === "text" ? "text" : undefined;
   }
-  // A text layer's settings, built once while it stays selected and set anew
-  // after each change, so a field keeps its focus and its typing as an edit
-  // redraws.
-  let textPanel: TextPanel | undefined;
 
-  function textSettings(
-    at: LayerPath,
-    defaults: CanvasFormat["TEXT_DEFAULTS"],
-    limits: CanvasFormat["TEXT_LIMITS"],
-  ): TextPanel {
-    const current = (): CanvasTextLayer | undefined => {
+  interface LayerPanel {
+    at: LayerPath;
+    fields: PanelFields;
+    nodes: HTMLElement[];
+    // Sets each field to what the layer holds now.
+    show(): void;
+  }
+  // A text or shape layer's settings, built once while it stays selected and
+  // set anew after each change, so a field keeps its focus and its typing as an
+  // edit redraws.
+  let layerPanel: LayerPanel | undefined;
+
+  // What a layer's panel is made of: the layer as it is, a change drawn and not
+  // kept, a box for one of its numbers, and X and Y.
+  function panelParts<Layer extends PlacedLayer>(at: LayerPath, isIts: (layer: CanvasLayer) => layer is Layer) {
+    const current = (): Layer | undefined => {
       const layer = layerAtPath(layers, at);
-      return layer?.kind === "text" ? layer : undefined;
+      return layer && isIts(layer) ? layer : undefined;
     };
     const preview = (change: LayerChange) => {
       const layer = current();
       if (layer) drawStage(replaceAt(layers, at, { ...layer, ...change } as CanvasLayer));
     };
+    const number = (
+      label: string,
+      mark: NumberBoxOptions["mark"],
+      range: Pick<NumberBoxOptions, "min" | "max" | "step" | "empty" | "emptyStart" | "unit" | "presets" | "reset">,
+      set: (value: number | undefined) => LayerChange,
+    ) =>
+      createNumberBox({
+        label,
+        mark,
+        ...range,
+        preview: (next) => preview(set(next)),
+        change: (next) => changeLayer(at, set(next)),
+        cancel: () => drawStage(),
+      });
+    const whole = { min: -Number.MAX_SAFE_INTEGER, max: Number.MAX_SAFE_INTEGER, step: 1 };
+    const x = number("X", { letter: "X" }, whole, (next) => (next === undefined ? {} : { x: next }));
+    const y = number("Y", { letter: "Y" }, whole, (next) => (next === undefined ? {} : { y: next }));
+    return { current, preview, number, x, y };
+  }
+
+  const isShape = (layer: CanvasLayer): layer is CanvasShapeLayer => layer.kind === "shape";
+
+  // A rectangle's corner radii and the button that links them. Linking changes
+  // none until the next edit, which sets all four.
+  function cornerFields(
+    at: LayerPath,
+    current: () => CanvasShapeLayer | undefined,
+    preview: (change: LayerChange) => void,
+  ) {
+    const radii = (): CornerRadii => current()?.cornerRadii ?? SHAPE_DEFAULTS.cornerRadii;
+    const linked = () => {
+      const layer = current();
+      return !!layer && areCornersLinked(layer);
+    };
+    const link = linkButton("Link the corners", linked, () => {
+      const layer = current();
+      if (layer) (layer as Linkable)[CORNERS_LINKED] = !linked();
+    });
+    // All but the box being changed, which would take the number it draws as
+    // the one it holds and keep nothing.
+    const show = (shown: CornerRadii, changing?: number) => {
+      for (const { index, box } of boxes) if (index !== changing) box.show(shown[index]);
+    };
+    const boxes = RADIUS_BOXES.map(({ corner, label, index }) => {
+      const set = (next: number): CornerRadii => {
+        const [topLeft, topRight, bottomRight, bottomLeft] = radii().map((radius, i) =>
+          linked() || i === index ? next : radius,
+        );
+        return [topLeft, topRight, bottomRight, bottomLeft];
+      };
+      const kept = (next: CornerRadii) => ({ cornerRadii: next.some(Boolean) ? next : undefined });
+      const box = createNumberBox({
+        label,
+        mark: { glyph: "var(--icon-corner-radius)" },
+        markAtEnd: corner.endsWith("right"),
+        ...SHAPE_LIMITS.cornerRadii,
+        step: 1,
+        unit: " px",
+        reset: 0,
+        preview(next) {
+          preview(kept(set(next)));
+          show(set(next), index);
+        },
+        change(next) {
+          if (next !== undefined) changeLayer(at, kept(set(next)));
+        },
+        cancel() {
+          drawStage();
+          show(radii());
+        },
+      });
+      box.element.dataset.corner = corner;
+      return { index, box };
+    });
+    const element = el("div", "canvas-corner-fields");
+    element.append(link.element, ...boxes.map(({ box }) => box.element));
+    return {
+      element,
+      show(disabled: boolean) {
+        show(radii());
+        for (const { box } of boxes) box.setDisabled(disabled);
+        link.show(disabled);
+      },
+    };
+  }
+
+  function shapeSettings(at: LayerPath, shape: ShapeName): LayerPanel {
+    const { current, preview, number, x, y } = panelParts(at, isShape);
+    const color = createCanvasSwatch({
+      label: "Shape color",
+      none: "none",
+      preview: (color) => preview({ color }),
+      change: (color) => changeLayer(at, { color }),
+      cancel: () => drawStage(),
+    });
+    const side = (name: "width" | "height", letter: string) =>
+      number(`Layer ${name}`, { letter }, { min: 1, max: MAX_LAYER_SIDE, step: 1, unit: " px" }, (next) => {
+        const layer = current();
+        if (!layer || next === undefined) return {};
+        if (!layerLock) return { [name]: layerSide(next) };
+        const ratio = Math.min(next / layer[name], MAX_LAYER_SIDE / Math.max(layer.width, layer.height));
+        return { width: layerSide(layer.width * ratio), height: layerSide(layer.height * ratio) };
+      });
+    const width = side("width", "W");
+    const height = side("height", "H");
+    const lock = ratioLock();
+    const place = el("div", "canvas-place-fields");
+    place.append(x.element, y.element, width.element, lock.element, height.element);
+    const rotation = rotationSetting(at);
+    const corners = shape === "rectangle" ? cornerFields(at, current, preview) : undefined;
+    // A value at its default stays out of the file.
+    const own = SHAPE_SETTINGS[shape].flatMap((setting) => {
+      if (setting === "cornerRadii") return [];
+      const { label, glyph, unit } = SHAPE_FIELDS[setting];
+      const box = number(
+        label,
+        { glyph },
+        { ...SHAPE_LIMITS[setting], step: 1, unit, reset: SHAPE_DEFAULTS[setting] },
+        (next) => ({ [setting]: next === undefined || next === SHAPE_DEFAULTS[setting] ? undefined : next }),
+      );
+      return [{ setting, label, box }];
+    });
+
+    return {
+      at,
+      fields: shape,
+      nodes: [
+        field("Color", color.element),
+        place,
+        field("Rotation", rotation.element),
+        ...(corners ? [corners.element] : []),
+        ...own.map(({ label, box }) => field(label, box.element)),
+      ],
+      show() {
+        const layer = current();
+        if (!layer) return;
+        const disabled = !canEditLayer(at);
+        color.show(layer.color, !disabled);
+        for (const [box, value] of [
+          [x, layer.x],
+          [y, layer.y],
+          [width, layer.width],
+          [height, layer.height],
+          ...own.map(({ setting, box }) => [box, layer[setting] ?? SHAPE_DEFAULTS[setting]] as const),
+        ] as const) {
+          box.show(value);
+          box.setDisabled(disabled);
+        }
+        lock.show(disabled);
+        rotation.show(layer);
+        corners?.show(disabled);
+      },
+    };
+  }
+
+  const isText = (layer: CanvasLayer): layer is CanvasTextLayer => layer.kind === "text";
+  function textSettings(
+    at: LayerPath,
+    defaults: CanvasFormat["TEXT_DEFAULTS"],
+    limits: CanvasFormat["TEXT_LIMITS"],
+  ): LayerPanel {
+    const { current, preview, number, x, y } = panelParts(at, isText);
 
     const text = el("textarea", "form-input canvas-text-input");
     text.rows = 2;
@@ -4425,21 +4854,6 @@ export function createCanvasPane(
     font.append(fontButton, color.element, align.element);
     const warning = el("div", "canvas-text-warning");
 
-    const number = (
-      label: string,
-      mark: NumberBoxOptions["mark"],
-      range: Pick<NumberBoxOptions, "min" | "max" | "step" | "empty" | "emptyStart" | "unit" | "presets" | "reset">,
-      set: (value: number | undefined) => LayerChange,
-    ) =>
-      createNumberBox({
-        label,
-        mark,
-        ...range,
-        preview: (next) => preview(set(next)),
-        change: (next) => changeLayer(at, set(next)),
-        cancel: () => drawStage(),
-      });
-    const whole = { min: -Number.MAX_SAFE_INTEGER, max: Number.MAX_SAFE_INTEGER, step: 1 };
     const presets = (values: readonly number[], align?: "end") => ({ values, menus: deps.contextMenu, align });
     const size = number(
       "Size",
@@ -4466,8 +4880,6 @@ export function createCanvasPane(
       { ...limits.tracking, step: 1, presets: presets(TRACKING_PRESETS, "end"), reset: 0 },
       (next) => ({ tracking: next || undefined }),
     );
-    const x = number("X", { letter: "X" }, whole, (next) => (next === undefined ? {} : { x: next }));
-    const y = number("Y", { letter: "Y" }, whole, (next) => (next === undefined ? {} : { y: next }));
     // Left empty, the box is as wide as its longest line.
     const width = number(
       "Box width",
@@ -4492,8 +4904,11 @@ export function createCanvasPane(
 
     return {
       at,
+      fields: "text",
       nodes: [font, warning, fields, rotation.element, text],
-      show(layer) {
+      show() {
+        const layer = current();
+        if (!layer) return;
         const disabled = !canEditLayer(at);
         const name = fontName(layer);
         setPickerName(fontButton, name);
@@ -4532,9 +4947,8 @@ export function createCanvasPane(
     const look = showingCanvas || effect ? undefined : lookOf(layer, adjust);
     removeEffectButton.hidden = !effect && adjust === undefined;
     removeEffectButton.disabled = !canEditLayer(selected);
-    if (textPanel && (showingCanvas || effect || look || layer?.kind !== "text" || !samePath(textPanel.at, selected))) {
-      textPanel = undefined;
-    }
+    const kept = !showingCanvas && !effect && !look && layerPanel?.fields === panelFields(layer);
+    if (!kept || !samePath(layerPanel?.at, selected)) layerPanel = undefined;
     if (
       adjustmentPanel &&
       (look?.filter !== adjustmentPanel.filter ||
@@ -4548,7 +4962,7 @@ export function createCanvasPane(
     if (!parsed) return;
     if (effectPanel && (!effect || !samePath(effectPanel.at, selected))) effectPanel = undefined;
     if (effect && selected && layer && layer.kind !== "adjustment" && format) {
-      settingsBody.classList.remove("adjustment");
+      settingsBody.classList.remove("adjustment", "shape");
       settingsHeading.textContent = EFFECT_NAMES[effect];
       removeEffectButton.setAttribute("aria-label", `Remove the ${EFFECT_NAMES[effect].toLowerCase()}`);
       if (!effectPanel) {
@@ -4559,6 +4973,7 @@ export function createCanvasPane(
       return;
     }
     settingsBody.classList.toggle("adjustment", !!look);
+    settingsBody.classList.toggle("shape", !look && !showingCanvas && layer?.kind === "shape");
     if (look && selected && adjust !== undefined) {
       const name = lookItem(look.filter).label;
       settingsHeading.textContent = name;
@@ -4577,27 +4992,24 @@ export function createCanvasPane(
       settingsBody.replaceChildren();
       return;
     }
-    settingsHeading.textContent =
-      layer.kind === "group"
-        ? "Group"
-        : layer.kind === "text"
-          ? "Text"
-          : layer.kind === "adjustment"
-            ? "Adjustment"
-            : "Layer";
+    const headings = { group: "Group", text: "Text", shape: "Shape", adjustment: "Adjustment", image: "Layer" };
+    settingsHeading.textContent = headings[layer.kind ?? "image"];
     // A group has Blend and Opacity alone.
     if (layer.kind === "group") {
       settingsBody.replaceChildren();
       return;
     }
     const at = selected;
-    if (layer.kind === "text") {
+    if (layer.kind === "text" || layer.kind === "shape") {
       if (!format) return;
-      if (settingsBody.firstChild !== textPanel?.nodes[0]) {
-        textPanel = textSettings(at, format.TEXT_DEFAULTS, format.TEXT_LIMITS);
-        settingsBody.replaceChildren(...textPanel.nodes);
+      if (!layerPanel || settingsBody.firstChild !== layerPanel.nodes[0]) {
+        layerPanel =
+          layer.kind === "text"
+            ? textSettings(at, format.TEXT_DEFAULTS, format.TEXT_LIMITS)
+            : shapeSettings(at, layer.shape);
+        settingsBody.replaceChildren(...layerPanel.nodes);
       }
-      textPanel.show(layer);
+      layerPanel.show();
       return;
     }
     if (layer.kind === "adjustment") {
@@ -4815,15 +5227,17 @@ export function createCanvasPane(
       appendMetaRow(info.body, "Print size", `${printSize(width, height, parsed.ppi)} at ${parsed.ppi} ppi`);
     const undrawn = parsed.undrawn.length;
     const nodes = layerNodes(layers);
-    const count = (kind: "image" | "text" | "group" | "adjustment") =>
+    const count = (kind: "image" | "text" | "shape" | "group" | "adjustment") =>
       nodes.filter(({ layer }) => (kind === "image" ? isImage(layer) : layer.kind === kind)).length;
     const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
     const texts = count("text");
+    const shapes = count("shape");
     const adjustments = count("adjustment");
     const groups = count("group");
     const drawn = [
       plural(count("image"), "image", "images"),
       ...(texts ? [plural(texts, "text", "texts")] : []),
+      ...(shapes ? [plural(shapes, "shape", "shapes")] : []),
       ...(adjustments ? [plural(adjustments, "adjustment", "adjustments")] : []),
       ...(groups ? [plural(groups, "group", "groups")] : []),
     ].join(", ");
@@ -4848,18 +5262,18 @@ export function createCanvasPane(
   // ---- Tools ----
 
   // A tool's key, or a button in the column, opens the column when shut.
-  // "other" switches a tool with shapes to the shape not in use.
+  // "other" moves a tool with shapes to the shape after the one in use.
   function pickTool(tool: CanvasTool, shape?: string): void {
     const entry = CANVAS_TOOLS.find((each) => each.tool === tool);
     const held = entry?.shapeOf;
     if (entry && held) {
-      const other = entry.shapes.find((each) => each.id !== tools[held])?.id;
-      const next = shape === "other" ? other : shape;
-      if (held === "marquee" && (next === "rectangle" || next === "ellipse")) tools.marquee = next;
-      if (held === "lasso" && (next === "freehand" || next === "polygon")) tools.lasso = next;
+      const { shapes } = entry;
+      const after = shapes[(shapes.findIndex((each) => each.id === tools[held]) + 1) % shapes.length];
+      const next = shape === "other" ? after : shapes.find((each) => each.id === shape);
+      if (next) Object.assign(tools, { [held]: next.id });
     }
     stopTyping();
-    if (area.drawing()) area.clear();
+    dropDrawing();
     tools.tool = tool;
     if (!deps.toolsColumn.get()) deps.toolsColumn.set(true);
     drawTool();
@@ -4877,7 +5291,7 @@ export function createCanvasPane(
   function showTools(slide: boolean): void {
     const on = deps.toolsColumn.get() && parsed !== undefined;
     if (!deps.toolsColumn.get() && tools.tool !== "move") {
-      if (area.drawing()) area.clear();
+      dropDrawing();
       tools.tool = "move";
       drawTool();
     }
@@ -4903,11 +5317,8 @@ export function createCanvasPane(
       startTyping(text.path);
       return;
     }
-    const rect = box.getBoundingClientRect();
-    const point = { x: (event.clientX - rect.left) / view.zoom, y: (event.clientY - rect.top) / view.zoom };
-    const { width, height } = canvasSize();
-    if (!isInfinite() && (point.x < 0 || point.y < 0 || point.x > width || point.y > height)) return;
-    addText(point);
+    const point = canvasPoint(event.clientX, event.clientY);
+    if (onCanvas(point)) addText(point);
   }
 
   // The canvas's size and how many layers it has; or the area selected; or
@@ -4926,6 +5337,14 @@ export function createCanvasPane(
     const picked = area.size();
     if (picked) {
       group.reportReadout(`Selection ${picked.width} × ${picked.height} · ${width} × ${height}`, sizeAction);
+      return;
+    }
+    if (drawingShape) {
+      group.reportReadout(`${drawingShape.width} × ${drawingShape.height}`);
+      return;
+    }
+    if (tools.tool === "shape" && canEdit()) {
+      group.reportReadout(`Drag to draw ${SHAPE_NOUNS[tools.shape]}, or click to place one`);
       return;
     }
     if (tools.tool === "type" && canEdit() && !editing) {
@@ -5095,7 +5514,7 @@ export function createCanvasPane(
     if (opened) origin = kept?.origin ?? { x: 0, y: 0 };
     const was = layers;
     layers = read ? [...read.layers] : [];
-    if (!opened) carryFolds(was, layers);
+    if (!opened) carryMarks(was, layers);
     renaming = undefined;
     if (opened) {
       adjustmentPanel?.dispose?.();
@@ -5164,8 +5583,8 @@ export function createCanvasPane(
     title: () => parsed?.name || undefined,
     spaceChanged: () => void refreshImages(),
     toolbarBelow: toolColumn.element,
-    hasTransient: () => area.drawing() || area.current() !== undefined,
-    dismissTransient: () => void area.clear(),
+    hasTransient: () => dropShape !== undefined || area.drawing() || area.current() !== undefined,
+    dismissTransient: () => (dropShape ? dropShape() : void area.clear()),
     selectedFile() {
       const layer = selectedLayer();
       const image = layer && imageOf(layer);

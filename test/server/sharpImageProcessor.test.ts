@@ -3,7 +3,7 @@ import path from "node:path";
 import sharp from "sharp";
 import { describe, expect, it } from "vitest";
 import { filterMatrix } from "../../src/protocol/canvasFile.ts";
-import type { StackImage } from "../../src/protocol/pictureStack.ts";
+import type { StackImage, StackShape } from "../../src/protocol/pictureStack.ts";
 import { createSharpImageProcessor } from "../../src/server/sharpImageProcessor.ts";
 import { avif } from "../support/avif.ts";
 import { tempDir } from "../support/isolation.ts";
@@ -101,6 +101,40 @@ describe("scaling an image to the canvas", () => {
       rotation: 90,
     });
     expect([at(1, 1), at(1, 3), at(4, 4), at(6, 6)]).toEqual([clear, red, red, clear]);
+  });
+});
+
+describe("a shape", () => {
+  const box = { shape: "rectangle", x: 4, y: 4, width: 8, height: 8, color: "#ff0000", opacity: 1 } as const;
+  const draw = async (fields: Partial<StackShape>, size = 16) =>
+    pixelsOf(
+      (await processor.flatten({ width: size, height: size, layers: [{ kind: "shape", ...box, ...fields }] })).data,
+    );
+  const clear = [0, 0, 0, 0];
+  const red = [255, 0, 0, 255];
+  const white = [255, 255, 255, 255];
+
+  it("fills its box in its color, an ellipse clear at the box's corners, one off the picture drawing nothing", async () => {
+    const square = await draw({});
+    expect([square(3, 3), square(4, 4), square(11, 11), square(12, 12)]).toEqual([clear, red, red, clear]);
+    const round = await draw({ shape: "ellipse" });
+    expect([round(4, 4)[3] < 128, round(7, 7)]).toEqual([true, red]);
+    expect((await draw({ x: 40 }))(8, 8)).toEqual(clear);
+  });
+
+  it("rounds each of a rectangle's corners by its own radius", async () => {
+    const leaf = await draw({ cornerRadii: [8, 0, 4, 0] });
+    expect([leaf(4, 4), leaf(11, 5), leaf(11, 11)[3] < 128, leaf(5, 11)]).toEqual([clear, red, true, red]);
+  });
+
+  it("draws its stroke along its outline, past its box outside and within it inside", async () => {
+    const stroke = { width: 2, color: "#ffffff" } as const;
+    const outside = await draw({ effects: { stroke: { ...stroke, position: "outside" } } });
+    expect([outside(1, 8), outside(2, 8), outside(3, 8), outside(4, 8)]).toEqual([clear, white, white, red]);
+    const inside = await draw({ effects: { stroke: { ...stroke, position: "inside" } } });
+    expect([inside(3, 8), inside(4, 8), inside(5, 8), inside(6, 8)]).toEqual([clear, white, white, red]);
+    const outline = await draw({ color: "none", effects: { stroke: { ...stroke, position: "outside" } } });
+    expect([outline(3, 8), outline(4, 8), outline(8, 8)]).toEqual([white, clear, clear]);
   });
 });
 

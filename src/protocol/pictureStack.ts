@@ -1,4 +1,5 @@
 import type { BlendMode, BlurEdges, StrokePosition, TextAlign } from "./canvasFile.ts";
+import type { CanvasShape } from "./canvasShape.ts";
 import type { ImageScaling } from "./canvasTransform.ts";
 import type { CurveTables } from "./curves.ts";
 import type { Lut } from "./lutFile.ts";
@@ -35,8 +36,8 @@ export interface Effects {
 /** Matrices with their last column added, each result held to [0, 1] before
  * the next and rounded to bytes after the last; a 3D LUT sampled between its
  * points; three curves indexed directly by the red, green and blue bytes; or
- * a vignette, framed by an image's or text's unturned box, or by the stack for
- * a group or an adjustment. */
+ * a vignette, framed by an image's, text's or shape's unturned box, or by the
+ * stack for a group or an adjustment. */
 export type ColorChange =
   | { matrices: readonly (readonly (readonly number[])[])[] }
   | { lut: Lut }
@@ -108,6 +109,22 @@ export type StackTextSetting = Pick<
   "text" | "fonts" | "size" | "lineHeight" | "tracking" | "color" | "align" | "width" | "effects"
 >;
 
+/** A shape filling the box whose top left corner is at `x`, `y`. */
+export interface StackShape extends CanvasShape {
+  kind: "shape";
+  x: number;
+  y: number;
+  /** Clockwise degrees around the center of the box. */
+  rotation?: number;
+  opacity: number;
+  /** Absent is normal. */
+  blend?: BlendMode;
+  /** The stroke changes color with the shape. */
+  changes?: readonly ColorChange[];
+  /** A stroke follows the shape's outline. */
+  effects?: Effects;
+}
+
 /** An isolated group blends as one picture at the group's opacity.
  * Otherwise each layer blends over what lies beneath the group. */
 export interface StackGroup {
@@ -131,7 +148,7 @@ export interface StackAdjustment {
   blend?: BlendMode;
 }
 
-export type StackLayer = StackImage | StackText | StackGroup | StackAdjustment;
+export type StackLayer = StackImage | StackText | StackShape | StackGroup | StackAdjustment;
 
 /** Layers are listed top first in the canvas's pixel coordinates. */
 export interface PictureStack {

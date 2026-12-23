@@ -4,6 +4,8 @@ import { el } from "./dom.ts";
 export function createCanvasSwatch(options: {
   label: string;
   fallback?: string;
+  /** The value that stands for no color, which the picker then offers. */
+  none?: string;
   preview(color: string): void;
   change(color: string): void;
   cancel(): void;
@@ -14,19 +16,25 @@ export function createCanvasSwatch(options: {
   const fill = el("span", "canvas-text-swatch-fill");
   element.append(fill);
   let current: string;
+  const paint = (color: string) => {
+    const empty = color === options.none;
+    fill.classList.toggle("is-empty", empty);
+    fill.style.background = empty ? "" : color;
+  };
   element.addEventListener("click", () => {
-    const fallback = options.fallback ?? current;
+    const { none } = options;
+    const fallback = none === undefined ? (options.fallback ?? current) : undefined;
     openColorPicker({
       anchor: element,
-      value: current,
+      value: current === none ? "" : current,
       fallback,
-      onPick: (hex) => options.change(hex || fallback),
+      onPick: (hex) => options.change(hex || (none ?? fallback ?? current)),
       onPreview: (hex) => {
-        fill.style.background = hex;
+        paint(hex);
         options.preview(hex);
       },
       onPreviewEnd: () => {
-        fill.style.background = current;
+        paint(current);
         options.cancel();
       },
     });
@@ -36,7 +44,7 @@ export function createCanvasSwatch(options: {
     show(color: string, editable: boolean) {
       current = color;
       element.setAttribute("aria-label", `${options.label}: ${color}`);
-      fill.style.background = color;
+      paint(color);
       element.disabled = !editable;
     },
   };

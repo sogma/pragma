@@ -37,6 +37,19 @@ const text = (name: string, id?: string): CanvasLayer => ({
   ...(id ? { id } : {}),
 });
 
+const shape = (name: string, id?: string): CanvasLayer => ({
+  kind: "shape",
+  name,
+  shape: "star",
+  x: 0,
+  y: 0,
+  width: 12,
+  height: 12,
+  color: "#000000",
+  opacity: 1,
+  ...(id ? { id } : {}),
+});
+
 // The template poster's layers, top first.
 const POSTER: CanvasLayer[] = [
   { kind: "adjustment", name: "Black and white", filter: "lut", lut: "panchromatic", opacity: 1, id: "l_0000000a" },
@@ -77,8 +90,10 @@ const loadCanvas = (layers: unknown) => ({
 });
 
 describe("a Load Canvas's pins", () => {
-  it("are the image and text layers with an id, in groups too, top first, never an adjustment or a group", () => {
+  it("are the image and text layers with an id, in groups too, top first, never a shape, an adjustment or a group", () => {
     expect(canvasPinLayers(POSTER)).toEqual(RECORDED);
+    expect(canvasPinLayers([shape("Badge", "l_0000000e"), ...POSTER])).toEqual(RECORDED);
+    expect(describePinlessLayers(pinlessLayers([shape("Badge")]))).toBe("");
     expect(nodePorts(loadCanvas(RECORDED)).inputs).toEqual([
       { id: "l_5c0e8a13.text", type: "text", label: "Morning light", required: false },
       { id: "l_3b96e4f0.image", type: "image", label: "Sun", required: false },

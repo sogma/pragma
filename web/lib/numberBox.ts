@@ -14,6 +14,8 @@ export interface NumberBoxOptions {
    * and the field's accessible name. */
   label: string;
   mark: FieldMarkShape;
+  /** The label at the box's end, after the number. */
+  markAtEnd?: boolean;
   min: number;
   max: number;
   /** One arrow press or drag step, e.g. 1 for whole pixels. */
@@ -137,6 +139,7 @@ export function createNumberBox(options: NumberBoxOptions): NumberBox {
     },
   });
   const element = el("div", "number-box form-input");
+  element.classList.toggle("mark-at-end", !!options.markAtEnd);
   element.append(mark, input);
   const chevron = options.presets && presetChevron(options.presets);
   if (chevron) element.append(chevron);

@@ -86,10 +86,12 @@ const BUILD_PREFIXED = /-webkit-(mask|appearance)\b/;
 // data-color-theme.
 const TOKEN_BLOCK_SELECTOR =
   /^(:root|html\[data-theme="dark"\])$|^(html\[data-theme="(light|dark)"\] )?\[data-color-theme(="[\w-]+")?\]$/;
-// Every glyph is a token in this one file, at one stroke weight; a rule
-// carrying its own copy of an SVG, or a heavier copy for a small control, is
-// how one surface's glyph drifts from another's.
+// Every glyph is a token in the first file, at one stroke weight, and every
+// vendor's or Pragma's own mark one in the second; a rule carrying its own copy
+// of an SVG, or a heavier copy for a small control, is how one surface's glyph
+// drifts from another's.
 const ICONS_FILE = "web/styles/icons.css";
+const MARKS_FILE = "web/styles/brand-marks.css";
 const ICON_STROKE = "1.5";
 // The --pragma-* palette is read only by stylesheets, which reach it through
 // aliases like --view-space, so each theme's value stays in tokens.css alone.
@@ -268,9 +270,10 @@ describe("ratchet: design tokens", () => {
     expect(radii.length, `Pixel radii: ${radii.join(", ")}. ${advice}`).toBeLessThanOrEqual(RADIUS_PX_CEILING);
   });
 
-  it(`the stylesheets have no inline SVG outside ${ICONS_FILE}`, () => {
+  it(`the stylesheets have no inline SVG outside ${ICONS_FILE} and ${MARKS_FILE}`, () => {
+    const sheets = [ICONS_FILE, MARKS_FILE].map((file) => path.join(root, file));
     const found = styleFiles()
-      .filter((file) => file !== path.join(root, ICONS_FILE))
+      .filter((file) => !sheets.includes(file))
       .filter((file) => readFileSync(file, "utf8").includes("data:image/svg+xml"))
       .map((file) => path.relative(root, file));
     expect(found, `Add the glyph to ${ICONS_FILE} as an --icon-* token and reference it with var().`).toEqual([]);

@@ -3,6 +3,7 @@
 // it has no build for still starts: each call rejects, and its caller sends
 // the picture as it is.
 import { vectorSize } from "../protocol/canvasCompile.ts";
+import { shapeReach, shapeSvg } from "../protocol/canvasShape.ts";
 import { rotatePoint, scaledImage } from "../protocol/canvasTransform.ts";
 import type { RegionBox } from "../protocol/pictureRegions.ts";
 import { readSvgRoot, svgAtSize } from "../protocol/svgSize.ts";
@@ -113,6 +114,16 @@ export function createSharpImageProcessor(): ImageProcessor {
       };
       const turn = rotation ? layerTurn(layer, content.boxWidth, content.boxHeight, rotation, false) : undefined;
       return { box, frame, content, turn };
+    }
+    if (layer.kind === "shape") {
+      const { width, height, effects } = layer;
+      const by = shapeReach(layer, effects?.stroke);
+      const frame = { left: x, top: y, right: x + width, bottom: y + height };
+      const box = grow(frame, { left: by, top: by, right: by, bottom: by });
+      const content = { mediaType: "image/svg+xml" as const, data: Buffer.from(shapeSvg(layer, effects?.stroke)) };
+      const turn = rotation ? layerTurn(layer, width, height, rotation, true) : undefined;
+      // With a native size only the part inside the picture is rasterized.
+      return { box, frame, content, turn, native: { width: width + 2 * by, height: height + 2 * by } };
     }
     const content = layer.picture.mediaType === "image/svg+xml" ? layer.picture : await open(layer.picture);
     const native = {
@@ -247,7 +258,7 @@ export function createSharpImageProcessor(): ImageProcessor {
         if (!source) return undefined;
         const { turn, frame } = source;
         const { opacity, blend, changes } = layer;
-        let effects = layer.kind === "text" ? outlinedApart(layer.effects) : layer.effects;
+        let effects = outlinedApart(layer);
         // Blur, stroke and spread use a square aligned with the layer, and
         // colors change before the turn.
         if (turn && (changes || effects?.blur || effects?.stroke || effects?.innerGlow || effects?.outerGlow)) {
@@ -304,9 +315,11 @@ function transformedVector(
   return `${svg.slice(0, root.tag.start)}<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${area.left} ${area.top} ${width} ${height}"><g transform="${transform}">${svg.slice(root.tag.start)}</g></svg>`;
 }
 
-// A text layer's effects but a stroke drawn along its outlines.
-function outlinedApart(effects: Effects | undefined): Effects | undefined {
-  if (!effects?.stroke || effects.stroke.position === "inside") return effects;
+// A layer's effects but a stroke drawn along its outlines: any of a shape's,
+// and a text layer's outside or centered.
+function outlinedApart({ kind, effects }: Exclude<StackLayer, { kind: "adjustment" }>): Effects | undefined {
+  if (!effects?.stroke) return effects;
+  if (kind !== "shape" && (kind !== "text" || effects.stroke.position === "inside")) return effects;
   const { stroke: _outlined, ...rest } = effects;
   return Object.keys(rest).length ? rest : undefined;
 }

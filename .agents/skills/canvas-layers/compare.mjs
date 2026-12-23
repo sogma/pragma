@@ -19,6 +19,7 @@ import { pathToFileURL } from "node:url";
 import { chromium, firefox } from "@playwright/test";
 import sharp from "sharp";
 import { BLEND_MODES, newCanvasHtml, STROKE_POSITIONS } from "../../../src/protocol/canvasFile.ts";
+import { SHAPES } from "../../../src/protocol/canvasShape.ts";
 import { parseCurves } from "../../../src/protocol/curves.ts";
 import { parseLevels } from "../../../src/protocol/levels.ts";
 import { canvasPicture, findCanvas } from "../../../src/server/canvasPicture.ts";
@@ -30,9 +31,10 @@ const ART = 140;
 // Set just above what a right drawing measures, since a blur half again too
 // wide moves the average by about 1.
 const LIMITS = { mean: 0.75, over: 0.002 };
-// The hardest edge of a vignette is about a pixel wide here, so a third of a
-// pixel off counts as far apart.
+// The hardest edge of a vignette, and a shape's, is about a pixel wide here,
+// so a third of a pixel off counts as far apart.
 const HARD_EDGE_OVER = 0.015;
+const hardEdged = (name) => name.endsWith("vignette hard") || name.startsWith("shape ");
 
 const LOOKS = {
   "brightness-contrast": { filter: "brightness-contrast", brightness: 130, contrast: 120 },
@@ -91,6 +93,50 @@ function cases() {
   }
   own("own vignette cut", { x: -50, y: 90, adjustments: [oval(-90, 50, 50)] });
   own("own vignette turned", { rotation: 90, adjustments: [oval(-90, 50, 50)] });
+  const shape = (name, fields) => {
+    const box = { x: 40, y: 45, width: 121, height: 96 };
+    over(`shape ${name}`, { kind: "shape", name, opacity: 1, ...box, color: "#e08030", ...fields });
+  };
+  const outlined = (position, width = 7) => ({ stroke: { width, color: "#204080", position } });
+  for (const each of SHAPES) {
+    shape(each, { shape: each });
+    for (const position of STROKE_POSITIONS) {
+      shape(`${each} stroke ${position}`, { shape: each, ...outlined(position) });
+      shape(`${each} stroke ${position} unfilled`, { shape: each, color: "none", ...outlined(position) });
+      shape(`${each} stroke ${position} turned 30`, { shape: each, rotation: 30, ...outlined(position) });
+      shape(`${each} stroke ${position} turned 90`, { shape: each, rotation: 90, ...outlined(position, 6) });
+    }
+  }
+  shape("rectangle rounded", { shape: "rectangle", cornerRadii: [24, 24, 24, 24], ...outlined("inside") });
+  shape("rectangle pill", { shape: "rectangle", cornerRadii: [900, 900, 900, 900], opacity: 0.6, blend: "multiply" });
+  // Each corner its own; then one round corner as tall as the shape, its arc
+  // meeting a square corner with no side between them.
+  for (const position of STROKE_POSITIONS) {
+    shape(`rectangle corners ${position}`, { shape: "rectangle", cornerRadii: [40, 0, 12, 90], ...outlined(position) });
+    shape(`rectangle one corner ${position}`, {
+      shape: "rectangle",
+      cornerRadii: [900, 0, 0, 0],
+      ...outlined(position),
+    });
+  }
+  shape("polygon of 5", { shape: "polygon", sides: 5 });
+  shape("star of 9", { shape: "star", points: 9, innerRadius: 70, ...outlined("center") });
+  shape("star past the edge", { shape: "star", x: -40, y: 130, ...outlined("outside", 20) });
+  const effects = {
+    blur: { radius: 4, edges: "soft" },
+    outerGlow: { size: 10, spread: 30, color: "#ffe680", opacity: 0.8 },
+    shadow: { angle: 120, distance: 8, blur: 6, color: "#000000", opacity: 0.4 },
+  };
+  shape("star effects", { shape: "star", ...outlined("outside"), ...effects });
+  shape("star effects unfilled", { shape: "star", color: "none", ...outlined("center"), ...effects });
+  shape("star effects turned", { shape: "star", rotation: 30, ...outlined("outside"), ...effects });
+  // A steeper vignette is off in Firefox on an image of one color too.
+  for (const position of STROKE_POSITIONS)
+    shape(`own vignette stroke ${position}`, {
+      shape: "rectangle",
+      adjustments: [oval(-90, 40, 60)],
+      ...outlined(position, 12),
+    });
   return all;
 }
 
@@ -129,7 +175,7 @@ async function main() {
   const words = args.filter((arg) => !arg.startsWith("--"));
   const inFirefox = args.includes("--firefox");
   const named = cases().filter(({ name }) => words.every((word) => name.split(" ").includes(word)));
-  const picked = named.filter(({ layer }) => !(inFirefox && layer));
+  const picked = named.filter(({ layer }) => !(inFirefox && layer?.kind === "adjustment"));
   if (!picked.length) throw new Error(`No case to compare names ${words.join(" and ")}.`);
   const folder = await mkdtemp(path.join(os.tmpdir(), "canvas-compare-"));
   const space = path.join(folder, "space");
@@ -155,7 +201,7 @@ async function main() {
       const apart = ours.map((value, i) => Math.abs(value - theirs[i]));
       const mean = apart.reduce((sum, each) => sum + each, 0) / apart.length;
       const over = apart.filter((each) => each > 6).length / apart.length;
-      const bad = mean > LIMITS.mean || over > (name.endsWith("vignette hard") ? HARD_EDGE_OVER : LIMITS.over);
+      const bad = mean > LIMITS.mean || over > (hardEdged(name) ? HARD_EDGE_OVER : LIMITS.over);
       if (bad) {
         failed++;
         await writeFile(file.replace(/\.canvas\.html$/, ".png"), png);

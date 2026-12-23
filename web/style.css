@@ -15,6 +15,7 @@
 @import "./styles/themes.css" layer(base);
 @import "./styles/scale.css" layer(base);
 @import "./styles/icons.css" layer(base);
+@import "./styles/brand-marks.css" layer(base);
 @import "./styles/card.css" layer(primitives);
 @import "./styles/caption.css" layer(primitives);
 @import "./styles/section-label.css" layer(primitives);

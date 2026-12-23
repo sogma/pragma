@@ -211,6 +211,7 @@ export async function findCanvasInText(
   if (all.some((layer) => layer.kind === "adjustment" && layer.filter === "curves")) {
     digest.update("\0curves:1");
   }
+  if (all.some((layer) => layer.kind === "shape")) digest.update("\0shape:1");
   if (all.some((layer) => layer.kind !== "adjustment" && layer.adjustments)) digest.update("\0adjust:1");
   if (all.some((layer) => layer.kind !== "adjustment" && layer.blur)) digest.update("\0blur:1");
   for (const filter of ["levels", "solid-color", "vignette"]) {

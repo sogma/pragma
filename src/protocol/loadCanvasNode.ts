@@ -101,7 +101,11 @@ export function goneCanvasPinName(config: Record<string, unknown>, portId: strin
 // Image and text layers, in groups too, top first.
 function pinnable(layers: readonly CanvasLayer[]): CanvasLayer[] {
   return layers.flatMap((layer) =>
-    layer.kind === "group" ? pinnable(layer.layers) : layer.kind === "adjustment" ? [] : [layer],
+    layer.kind === "group"
+      ? pinnable(layer.layers)
+      : layer.kind === "adjustment" || layer.kind === "shape"
+        ? []
+        : [layer],
   );
 }
 

@@ -1,14 +1,24 @@
 // A Canvas's markup (docs/protocol.md's "Canvases"): layers listed top first
 // in `<ol data-role="layers">`, each an image linked from a file elsewhere,
-// text, an adjustment, or a group listing its own.
+// text, a shape, an adjustment, or a group listing its own.
 //
 // A save patches the file's own text and re-serializes nothing: an element
 // it didn't change keeps its bytes, and an edited one every attribute it
 // didn't change, unknown ones included. Only `data-*` values, a text layer's
-// text and what derives from them (styles, each `<img>`, the stylesheet, the
-// font faces and the adjustments' filters) are ever rewritten.
+// text and what derives from them (styles, `<img>`s, `<svg>`s, the
+// stylesheet and the font faces) are ever rewritten.
 import { decodeHTML } from "entities/decode";
 import { type HTMLElement, parse } from "node-html-parser";
+import {
+  type CanvasShape,
+  SHAPE_DEFAULTS,
+  SHAPE_LIMITS,
+  SHAPE_SETTINGS,
+  SHAPES,
+  type ShapeName,
+  type ShapeSetting,
+  shapeElement,
+} from "./canvasShape.ts";
 import { type ImageScaling, rotationOffset, scaledImage } from "./canvasTransform.ts";
 import { type Curves, type CurveTables, curveTables, formatCurves, isIdentityTables, parseCurves } from "./curves.ts";
 import { formatLevels, type Levels, levelTables, parseLevels } from "./levels.ts";
@@ -132,7 +142,8 @@ export interface LayerBlur {
   hidden?: boolean;
 }
 
-/** The effects an image, a text layer or a group draws, one of each. */
+/** The effects an image, a text layer, a shape or a group draws, one of
+ * each. */
 export interface LayerEffects {
   blur?: LayerBlur;
   stroke?: LayerStroke;
@@ -229,6 +240,14 @@ export const TEXT_DEFAULTS = { size: 48, lineHeight: 1.2, color: "#000000", alig
 
 /** The tracking a text layer may set, in thousandths of an em. */
 export const TEXT_LIMITS = { tracking: { min: -1000, max: 10000 } } as const;
+
+/** A shape stretched to its box, whose top left corner is at `x`, `y`. */
+export interface CanvasShapeLayer extends LayerFields, LayerEffects, LayerAdjustments, CanvasShape {
+  kind: "shape";
+  x: number;
+  y: number;
+  rotation?: number;
+}
 
 /** The filter functions an adjustment applies alone, by their CSS names. */
 export const ADJUSTMENT_FILTERS = ["grayscale", "sepia", "invert"] as const;
@@ -339,13 +358,13 @@ export type AdjustmentLook =
  * draws as nothing and keeps its values. */
 export type LayerAdjustment = AdjustmentLook & { hidden?: boolean };
 
-/** The adjustments an image, a text layer or a group draws its own pixels
- * through, in order, before its effects. */
+/** The adjustments an image, a text layer, a shape or a group draws its own
+ * pixels through, in order, before its effects. */
 export interface LayerAdjustments {
   adjustments?: LayerAdjustment[];
 }
 
-export type CanvasLayer = CanvasImageLayer | CanvasTextLayer | CanvasGroup | CanvasAdjustmentLayer;
+export type CanvasLayer = CanvasImageLayer | CanvasTextLayer | CanvasShapeLayer | CanvasGroup | CanvasAdjustmentLayer;
 
 export interface CanvasFile {
   version: string;
@@ -389,6 +408,7 @@ export const CANVAS_STYLESHEET = [
   'ol[data-role="layers"] li[data-kind="text"] { white-space: pre-line; font-weight: 400; font-style: normal; font-synthesis: none; font-feature-settings: normal; font-variation-settings: normal; letter-spacing: normal; word-spacing: normal; text-transform: none; text-indent: 0; }',
 ].join("\n");
 
+const KINDS = new Set(["image", "text", "shape", "adjustment", "group"]);
 const LIST_ATTRIBUTES = new Set(["data-role", "data-width", "data-height", "data-ppi", "data-extent"]);
 const EXTENTS = new Set(["fixed", "infinite"]);
 const LAYER_ATTRIBUTES = new Set([
@@ -445,6 +465,36 @@ const TEXT_ATTRIBUTES = new Set([
   "data-shadow",
   "data-adjust",
 ]);
+const SHAPE_ATTRIBUTES = new Set([
+  "data-id",
+  "data-kind",
+  "data-name",
+  "data-shape",
+  "data-x",
+  "data-y",
+  "data-width",
+  "data-height",
+  "data-rotation",
+  "data-color",
+  "data-opacity",
+  "data-visibility",
+  "data-lock",
+  "data-label-color",
+  "data-blend",
+  "data-blur",
+  "data-stroke",
+  "data-inner-glow",
+  "data-outer-glow",
+  "data-shadow",
+  "data-adjust",
+]);
+// Each taken by the shapes that have the setting alone.
+const SHAPE_SETTING_ATTRIBUTES: Record<ShapeSetting, string> = {
+  cornerRadii: "data-corner-radius",
+  sides: "data-sides",
+  points: "data-points",
+  innerRadius: "data-inner-radius",
+};
 const ADJUSTMENT_ATTRIBUTES = new Set([
   "data-id",
   "data-kind",
@@ -488,6 +538,8 @@ const BLEND = new RegExp(`^(?:${BLEND_MODES.join("|")})$`);
 const ISOLATION = /^(?:isolate|pass-through)$/;
 const DECIMAL = /^(?:\d+(?:\.\d*)?|\.\d+)$/;
 const COLOR = /^#[0-9a-fA-F]{6}$/;
+const FILL = /^(?:none|#[0-9a-fA-F]{6})$/;
+const SHAPE = new RegExp(`^(?:${SHAPES.join("|")})$`);
 const ALIGN = new RegExp(`^(?:${TEXT_ALIGNS.join("|")})$`);
 const REPLACEMENT_FIT = new RegExp(`^(?:${REPLACEMENT_FITS.join("|")})$`);
 const REPLACEMENT_ALIGN = new RegExp(`^(?:${Object.keys(REPLACEMENT_ANCHORS).join("|")})$`);
@@ -510,11 +562,14 @@ interface LayerSource {
   end: number;
   tag: StartTag;
   image?: StartTag;
+  /** A shape's drawing. */
+  svg?: { start: number; end: number };
   /** A group's own list of layers. */
   list?: ListSource;
   /** A text layer's text, as written. */
   text?: { start: number; end: number };
-  /** Where an `<img>`, or a group's list, goes when the layer has none. */
+  /** Where an `<img>`, an `<svg>` or a group's list goes when the layer has
+   * none. */
   contentEnd: number;
 }
 
@@ -652,6 +707,7 @@ function readList(
     const key = found.sources.length;
     const itemTag = readStartTag(html, item.range[0]);
     const img = item.childNodes.find((node): node is HTMLElement => isElement(node) && node.tagName === "IMG");
+    const svg = item.childNodes.find((node): node is HTMLElement => isElement(node) && node.tagName === "SVG");
     const closed = closingTagStart(html, itemTag.end, item.range[1], "li");
     const contentEnd = closed ?? item.range[1];
     const layer: LayerSource = {
@@ -659,6 +715,7 @@ function readList(
       end: item.range[1],
       tag: itemTag,
       image: img && readStartTag(html, img.range[0]),
+      svg: svg && { start: svg.range[0], end: svg.range[1] },
       contentEnd,
       text: { start: itemTag.end, end: contentEnd },
     };
@@ -710,7 +767,7 @@ function readLayer(
   // The parser ends such an element at its start tag, so its content and
   // where the next layer starts aren't known.
   if (content === undefined) return refuse(`${label} leaves out its </li> end tag.`);
-  if (kind !== undefined && kind !== "image" && kind !== "group" && kind !== "text" && kind !== "adjustment") {
+  if (kind !== undefined && !KINDS.has(kind)) {
     return refuse(`${label} is a ${kind} layer, which this version of Pragma can't draw.`);
   }
   const id = value(tag, "data-id");
@@ -724,6 +781,7 @@ function readLayer(
     return refuse(`${label} sets data-rotation to "${angle}", which this version of Pragma can't draw.`);
   }
   if (kind === "text") return readText(tag, key, { name, label, refuse, content, marked, rotation });
+  if (kind === "shape") return readShape(tag, key, { name, label, refuse, rotation });
   const group = kind === "group";
   const known = group ? GROUP_ATTRIBUTES : LAYER_ATTRIBUTES;
   const unknown = tag.attributes.find((a) => a.name.startsWith("data-") && !known.has(a.name));
@@ -910,6 +968,104 @@ function readText(
     ...(tracking ? { tracking } : {}),
     color: fields["data-color"].toLowerCase(),
     align: fields["data-align"] as TextAlign,
+    ...adjustments,
+    ...effects,
+  };
+}
+
+// A shape layer's element as one, or why the host can't draw it. The `<svg>`
+// in it is derived, and never read.
+function readShape(
+  tag: StartTag,
+  key: number,
+  read: {
+    name: string;
+    label: string;
+    refuse: (problem: string) => { problem: string; name: string };
+    rotation: number;
+  },
+): CanvasShapeLayer | { problem: string; name: string } {
+  const { label, refuse } = read;
+  const cant = (attribute: string) =>
+    refuse(`${label} sets ${attribute} to "${value(tag, attribute)}", which this version of Pragma can't draw.`);
+  const shape = value(tag, "data-shape")?.trim();
+  if (shape === undefined) return refuse(`${label} names no shape.`);
+  if (!SHAPE.test(shape)) return cant("data-shape");
+  const settings = SHAPE_SETTINGS[shape as ShapeName];
+  const taken = new Set(settings.map((setting) => SHAPE_SETTING_ATTRIBUTES[setting]));
+  const unknown = tag.attributes.find(
+    ({ name }) => name.startsWith("data-") && !SHAPE_ATTRIBUTES.has(name) && !taken.has(name),
+  );
+  if (unknown) return refuse(`${label} uses ${unknown.name}, which this version of Pragma can't draw.`);
+  if (value(tag, "data-width") === undefined || value(tag, "data-height") === undefined) {
+    return refuse(`${label} needs data-width and data-height.`);
+  }
+  const fields = {
+    "data-x": "0",
+    "data-y": "0",
+    "data-width": "",
+    "data-height": "",
+    "data-opacity": "1",
+    "data-visibility": "visible",
+    "data-lock": "unlocked",
+    "data-label-color": "#000000",
+    "data-blend": "normal",
+    "data-color": SHAPE_DEFAULTS.color as string,
+  };
+  for (const [attribute, valid] of [
+    ["data-x", INTEGER],
+    ["data-y", INTEGER],
+    ["data-width", POSITIVE],
+    ["data-height", POSITIVE],
+    ["data-opacity", OPACITY],
+    ["data-visibility", VISIBILITY],
+    ["data-lock", LOCK],
+    ["data-label-color", COLOR],
+    ["data-blend", BLEND],
+    ["data-color", FILL],
+  ] as const) {
+    const text = (value(tag, attribute) ?? fields[attribute]).trim();
+    if (!valid.test(text) || (attribute === "data-opacity" && Number(text) > 1)) return cant(attribute);
+    fields[attribute] = text;
+  }
+  const set: { -readonly [setting in ShapeSetting]?: CanvasShape[setting] } = {};
+  for (const setting of settings) {
+    const text = value(tag, SHAPE_SETTING_ATTRIBUTES[setting])?.trim();
+    if (text === undefined) continue;
+    const { min, max } = SHAPE_LIMITS[setting];
+    const words = text.split(/\s+/);
+    const numbers = words.map(Number);
+    const counted = words.length === 1 || (setting === "cornerRadii" && words.length === 4);
+    if (!counted || !words.every((word, i) => WHOLE.test(word) && numbers[i] >= min && numbers[i] <= max)) {
+      return cant(SHAPE_SETTING_ATTRIBUTES[setting]);
+    }
+    const [n, topRight = n, bottomRight = n, bottomLeft = n] = numbers;
+    if (setting === "cornerRadii") {
+      if (numbers.some(Boolean)) set.cornerRadii = [n, topRight, bottomRight, bottomLeft];
+    } else if (n !== SHAPE_DEFAULTS[setting]) set[setting] = n;
+  }
+  const effects = readEffects(tag, label);
+  if ("problem" in effects) return refuse(effects.problem);
+  const adjustments = readAdjustments(tag, label);
+  if ("problem" in adjustments) return refuse(adjustments.problem);
+  const blend = fields["data-blend"];
+  return {
+    kind: "shape",
+    name: read.name,
+    opacity: Number(fields["data-opacity"]),
+    ...(blend === "normal" ? {} : { blend: blend as BlendMode }),
+    ...(fields["data-visibility"] === "hidden" ? { hidden: true } : {}),
+    ...(fields["data-lock"] === "locked" ? { locked: true } : {}),
+    ...labelColorField(tag),
+    key,
+    shape: shape as ShapeName,
+    x: Number(fields["data-x"]),
+    y: Number(fields["data-y"]),
+    width: Number(fields["data-width"]),
+    height: Number(fields["data-height"]),
+    ...(read.rotation ? { rotation: read.rotation } : {}),
+    color: fields["data-color"].toLowerCase(),
+    ...set,
     ...adjustments,
     ...effects,
   };
@@ -1305,9 +1461,9 @@ export function everyLayer(layers: readonly CanvasLayer[]): CanvasLayer[] {
   return layers.flatMap((layer) => (layer.kind === "group" ? [layer, ...everyLayer(layer.layers)] : [layer]));
 }
 
-/** The image and text layers a picture of the canvas draws, top first: each
- * shown, in groups that are shown. */
-export function drawnLeaves(layers: readonly CanvasLayer[]): (CanvasImageLayer | CanvasTextLayer)[] {
+/** The image, text and shape layers a picture of the canvas draws, top first:
+ * each shown, in groups that are shown. */
+export function drawnLeaves(layers: readonly CanvasLayer[]): (CanvasImageLayer | CanvasTextLayer | CanvasShapeLayer)[] {
   return layers.flatMap((layer) => {
     if (layer.hidden || layer.kind === "adjustment") return [];
     return layer.kind === "group" ? drawnLeaves(layer.layers) : [layer];
@@ -1347,6 +1503,7 @@ export function mapLayerPaths(layers: readonly CanvasLayer[], next: (path: strin
     if (layer.kind === "group") return { ...layer, ...own(layer), layers: mapLayerPaths(layer.layers, next) };
     if (layer.kind === "text")
       return { ...layer, ...own(layer), ...(layer.font === undefined ? {} : { font: next(layer.font) }) };
+    if (layer.kind === "shape") return { ...layer, ...own(layer) };
     return { ...layer, ...own(layer), src: next(layer.src) };
   });
 }
@@ -1464,9 +1621,27 @@ export function layerStyle(
     `left: ${layer.x}px`,
     `top: ${layer.y}px`,
     ...imageTransform(layer),
-    ...effectStyle(layer, false),
+    ...effectStyle(layer),
     ...drawing(layer, stack),
   ].join("; ");
+}
+
+/** A shape layer's inline `style`: its place, turned on whole pixels as an
+ * image is, and its adjustments and effects but a stroke, which its `<svg>`
+ * draws. */
+export function shapeStyle(layer: Omit<CanvasShapeLayer, "kind" | "name">, stack: number): string {
+  return [
+    `left: ${layer.x}px`,
+    `top: ${layer.y}px`,
+    ...imageTransform(layer),
+    ...effectStyle(layer, { outlined: "shape", frame: boxFrame(layer) }),
+    ...drawing(layer, stack),
+  ].join("; ");
+}
+
+/** The `<svg>` a shape layer's element holds, with the stroke it shows. */
+export function shapeHtml(layer: CanvasShape & LayerEffects): string {
+  return shapeElement(layer, shownEffects(layer)?.stroke);
 }
 
 /** A text layer's inline `style`: its box, its type set in `family`, a CSS
@@ -1488,35 +1663,38 @@ export function textStyle(
     `color: ${layer.color}`,
     `text-align: ${layer.align}`,
     ...(layer.rotation ? [`transform: rotate(${layer.rotation}deg)`] : []),
-    ...effectStyle(layer, true),
+    ...effectStyle(layer, { outlined: "text" }),
     ...drawing(layer, stack),
   ].join("; ");
 }
 
 // What draws a layer's shown adjustments and effects, in order: its
-// adjustments, then its blur, then a text layer's stroke outside or centered
-// on its edge as the text's own stroke, which follows its glyphs' outlines
-// and so takes the adjustments and the blur too; any other stroke as the
-// filter its id names in the filters block; then its shadow.
+// adjustments, its blur, its stroke as the filter its id names in the filters
+// block, then its shadow. A text layer's stroke outside or centered on its
+// edge is the text's own, and a shape's is in its `<svg>`: each follows the
+// outline and takes the adjustments and the blur too.
 //
 // `backdrop` asks for the filter that bounds an adjustment's backdrop,
-// which any filter already does. `frame` is the canvas, for a group.
+// which any filter already does. `frame` is the canvas, for a group, or a
+// shape's box, which its stroke may draw past.
 function effectStyle(
   layer: LayerEffects & LayerAdjustments,
-  text: boolean,
-  backdrop = false,
-  frame?: VignetteFrame,
+  {
+    outlined,
+    backdrop = false,
+    frame,
+  }: { outlined?: "text" | "shape"; backdrop?: boolean; frame?: VignetteFrame } = {},
 ): string[] {
   const { blur, stroke, innerGlow, outerGlow, shadow } = shownEffects(layer) ?? {};
   const parts: string[] = [];
   const filters: string[] = ownFilters(layer, frame);
   if (blur) filters.push(filtersBlur(blur) ? `url('#${blurId(blur)}')` : `blur(${blur.radius}px)`);
   if (innerGlow) filters.push(`url('#${glowId("inner", innerGlow)}')`);
-  if (stroke && text && stroke.position !== "inside") {
+  if (stroke && outlined === "text" && stroke.position !== "inside") {
     const outside = stroke.position === "outside";
     parts.push(`-webkit-text-stroke: ${outside ? stroke.width * 2 : stroke.width}px ${stroke.color}`);
     if (outside) parts.push("paint-order: stroke fill");
-  } else if (stroke) {
+  } else if (stroke && outlined !== "shape") {
     filters.push(`url('#${strokeId(stroke)}')`);
   }
   if (outerGlow) filters.push(`url('#${glowId("outer", outerGlow)}')`);
@@ -1541,9 +1719,9 @@ export function rgbOf(color: string): [number, number, number] {
 }
 
 // Whether the stroke draws through a filter in the filters block: every
-// stroke but a text layer's outside or centered one.
+// stroke but a shape's and a text layer's outside or centered one.
 function filtersStroke(layer: CanvasLayer): LayerStroke | undefined {
-  if (layer.kind === "adjustment" || !layer.stroke || layer.stroke.hidden) return undefined;
+  if (layer.kind === "adjustment" || layer.kind === "shape" || !layer.stroke || layer.stroke.hidden) return undefined;
   return layer.kind === "text" && layer.stroke.position !== "inside" ? undefined : layer.stroke;
 }
 
@@ -1728,7 +1906,7 @@ export function groupStyle(
   canvas: Size,
 ): string {
   if (!isIsolated(group)) return group.hidden ? "visibility: hidden" : "";
-  const filters = effectStyle(group, false, holdsAdjustment(group.layers), canvasFrame(canvas));
+  const filters = effectStyle(group, { backdrop: holdsAdjustment(group.layers), frame: boxFrame(canvas) });
   return [...filters, ...drawing(group, stack)].join("; ");
 }
 
@@ -1848,8 +2026,15 @@ function svgLook(look: AdjustmentLook, frame?: VignetteFrame): { id: string; tab
   return isFunctionLook(look) ? undefined : svgTables(look);
 }
 
-/** A group's vignette fills the canvas, since its element is an empty box. */
-export const canvasFrame = ({ width, height }: Size): VignetteFrame => ({ x: 0, y: 0, width, height });
+const boxFrame = ({ width, height }: Size): VignetteFrame => ({ x: 0, y: 0, width, height });
+
+/** What a vignette of a layer's own fills, where that isn't its element and
+ * all it paints: the canvas for a group, whose element is an empty box, and
+ * its box for a shape, whose stroke may paint past it. */
+export function vignetteFrame(layer: CanvasLayer, canvas: Size): VignetteFrame | undefined {
+  if (layer.kind === "group") return boxFrame(canvas);
+  return layer.kind === "shape" ? boxFrame(layer) : undefined;
+}
 
 /** A layer's shown adjustments as its `filter` lists them, in order. `frame`
  * is what a vignette fills where the element's box won't do. */
@@ -1984,7 +2169,7 @@ export function canvasFilters(layers: readonly CanvasLayer[], canvas: Size): str
     if (shown?.blur && filtersBlur(shown.blur)) filters.set(blurId(shown.blur), blurFilter(shown.blur));
     if (shown?.innerGlow) filters.set(glowId("inner", shown.innerGlow), glowFilter("inner", shown.innerGlow));
     if (shown?.outerGlow) filters.set(glowId("outer", shown.outerGlow), glowFilter("outer", shown.outerGlow));
-    const frame = layer.kind === "group" ? canvasFrame(canvas) : undefined;
+    const frame = vignetteFrame(layer, canvas);
     for (const look of layer.kind === "adjustment" ? [] : (layer.adjustments ?? [])) {
       const drawn = look.hidden ? undefined : lookFilter(look, frame);
       if (drawn) filters.set(drawn.id, drawn.html);
@@ -2234,12 +2419,16 @@ function writeLayer(writing: Writing, layer: CanvasLayer, indent: string): strin
     if (was.kind !== "text") throw new Error(`Layer ${layer.key} isn't text`);
     return patchText(writing, from, was, layer);
   }
+  if (layer.kind === "shape") {
+    if (was.kind !== "shape") throw new Error(`Layer ${layer.key} isn't a shape`);
+    return patchShape(writing, from, was, layer);
+  }
   if (layer.kind === "adjustment") {
     if (was.kind !== "adjustment") throw new Error(`Layer ${layer.key} isn't an adjustment`);
     return patchAdjustment(writing, from, was, layer);
   }
-  if (was.kind === "text" || was.kind === "adjustment") throw new Error(`Layer ${layer.key} is ${was.kind}`);
-  return patchLayer(writing, from, was as CanvasImageLayer, layer);
+  if (was.kind !== undefined && was.kind !== "image") throw new Error(`Layer ${layer.key} is ${was.kind}`);
+  return patchLayer(writing, from, was, layer);
 }
 
 function adjustmentAttribute(layer: AdjustmentLook): [string, string] {
@@ -2423,6 +2612,55 @@ function patchText(writing: Writing, from: LayerSource, was: CanvasTextLayer, la
     edits.push({ start: at(from.text.start), end: at(from.text.end), text: escapeText(layer.text) });
   }
   return applyEdits(element, edits);
+}
+
+// A shape's setting as its attribute holds it, or nothing at its default: a
+// radius every corner shares is written once.
+function settingText(layer: CanvasShapeLayer, setting: ShapeSetting): string | undefined {
+  const set = layer[setting];
+  if (set === undefined || set === SHAPE_DEFAULTS[setting]) return undefined;
+  if (typeof set === "number") return String(set);
+  if (new Set(set).size > 1) return set.join(" ");
+  return set[0] ? String(set[0]) : undefined;
+}
+
+// What a shape layer's element says about its shape, as typeAttributes says
+// a text's type. A setting the shape has no use for is left out, or taken off
+// when another shape had it.
+function shapeAttributes(layer: CanvasShapeLayer, was?: CanvasShapeLayer): [string, string | undefined, boolean][] {
+  const settings = new Set(SHAPE_SETTINGS[layer.shape]);
+  return [
+    ["data-shape", layer.shape, layer.shape !== was?.shape],
+    ["data-x", String(layer.x), layer.x !== was?.x],
+    ["data-y", String(layer.y), layer.y !== was?.y],
+    ["data-width", String(layer.width), layer.width !== was?.width],
+    ["data-height", String(layer.height), layer.height !== was?.height],
+    ["data-rotation", layer.rotation ? String(layer.rotation) : undefined, layer.rotation !== was?.rotation],
+    ["data-color", layer.color, layer.color !== was?.color],
+    ...(Object.keys(SHAPE_SETTING_ATTRIBUTES) as ShapeSetting[]).map(
+      (setting): [string, string | undefined, boolean] => {
+        const text = settings.has(setting) ? settingText(layer, setting) : undefined;
+        return [SHAPE_SETTING_ATTRIBUTES[setting], text, text !== (was && settingText(was, setting))];
+      },
+    ),
+  ];
+}
+
+function patchShape(writing: Writing, from: LayerSource, was: CanvasShapeLayer, layer: CanvasShapeLayer): string {
+  const { html } = writing;
+  const element = html.slice(from.start, from.end);
+  const at = (n: number) => n - from.start;
+  const tag = patchTag(html, from.tag, [
+    ...drawingAttributes(layer, was),
+    ...shapeAttributes(layer, was),
+    ...effectAttributes(layer, was),
+    ["style", shapeStyle(layer, writing.stacks.get(layer) ?? 1), true],
+  ]);
+  const drawn = from.svg ?? { start: from.contentEnd, end: from.contentEnd };
+  return applyEdits(element, [
+    { start: at(from.tag.start), end: at(from.tag.end), text: tag },
+    { start: at(drawn.start), end: at(drawn.end), text: shapeHtml(layer) },
+  ]);
 }
 
 // Text as an element's content: what would start markup or a character
@@ -2636,6 +2874,7 @@ function newLayerHtml(
 ): string {
   const { stacks, canvasPath } = context;
   if (layer.kind === "text") return newTextHtml(layer, context, indent);
+  if (layer.kind === "shape") return newShapeHtml(layer, context, indent);
   if (layer.kind === "adjustment") return newAdjustmentHtml(layer, context, indent);
   const attributes: [string, string][] = [["data-id", context.newId()]];
   if (layer.kind === "group") attributes.push(["data-kind", "group"]);
@@ -2701,18 +2940,38 @@ function newTextHtml(layer: CanvasTextLayer, { stacks, newId }: NewLayers, inden
     ["data-kind", "text"],
     ["data-name", layer.name],
   ];
-  for (const [name, written] of typeAttributes(layer)) {
-    const skipped =
-      written === undefined || (name === "data-x" && layer.x === 0) || (name === "data-y" && layer.y === 0);
-    if (!skipped) attributes.push([name, written]);
-  }
-  attributes.push(...drawingPairs(layer));
-  if (layer.hidden) attributes.push(["data-visibility", "hidden"]);
-  if (layer.locked) attributes.push(["data-lock", "locked"]);
-  if (layer.labelColor) attributes.push(["data-label-color", layer.labelColor]);
-  attributes.push(...newEffectAttributes(layer));
+  attributes.push(...placedPairs(layer, typeAttributes(layer)));
   attributes.push(["style", textStyle(layer, stacks.get(layer) ?? 1, fileFontFamily(layer))]);
   return `${startTagHtml("li", attributes, indent)}${escapeText(layer.text)}</li>`;
+}
+
+function newShapeHtml(layer: CanvasShapeLayer, { stacks, newId }: NewLayers, indent: string): string {
+  const attributes: [string, string][] = [
+    ["data-id", newId()],
+    ["data-kind", "shape"],
+    ["data-name", layer.name],
+    ...placedPairs(layer, shapeAttributes(layer)),
+    ["style", shapeStyle(layer, stacks.get(layer) ?? 1)],
+  ];
+  return `${startTagHtml("li", attributes, indent)}${shapeHtml(layer)}</li>`;
+}
+
+// A new text or shape layer's `own` attributes, then what every layer drawn
+// in a box takes, each left out at its default.
+function placedPairs(
+  layer: CanvasTextLayer | CanvasShapeLayer,
+  own: readonly [string, string | undefined, boolean][],
+): [string, string][] {
+  const pairs = own.flatMap(([name, written]): [string, string][] => {
+    const skipped =
+      written === undefined || (name === "data-x" && layer.x === 0) || (name === "data-y" && layer.y === 0);
+    return skipped ? [] : [[name, written]];
+  });
+  pairs.push(...drawingPairs(layer));
+  if (layer.hidden) pairs.push(["data-visibility", "hidden"]);
+  if (layer.locked) pairs.push(["data-lock", "locked"]);
+  if (layer.labelColor) pairs.push(["data-label-color", layer.labelColor]);
+  return [...pairs, ...newEffectAttributes(layer)];
 }
 
 // A group's new list, on the lines after its element's start at `indent`.

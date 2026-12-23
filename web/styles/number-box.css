@@ -18,6 +18,13 @@
   outline: none;
 }
 
+/* The label's handle reaches over the padding on the side it stands on. */
+.number-box.mark-at-end > .field-mark {
+  order: 1;
+  margin: -4px -8px -4px 0;
+  padding: 0 8px 0 0;
+}
+
 /* No width of its own, so a box in an auto grid column or a row of boxes
    sizes by its label and the space it is given, never by the input's
    default 20 characters. */
