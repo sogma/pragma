@@ -280,6 +280,7 @@ async function run(
         scope: launch.scope,
         shown: editor.shown,
         looks: editor.looks,
+        direct: editor.direct,
         prompting: () => prompting,
         async invoke(command) {
           silence.heard();

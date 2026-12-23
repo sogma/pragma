@@ -18,11 +18,16 @@ import {
 import { Emitter } from "../lib/emitter.ts";
 
 /** What wrote a save's content when it wasn't the user's typing. */
-export type SaveSource = Required<Pick<PutFileRequestBody, "source">> & Pick<PutFileRequestBody, "sourceRef">;
+export type SaveSource = Required<Pick<PutFileRequestBody, "source">> &
+  Pick<PutFileRequestBody, "sourceRef" | "operation">;
 
-/** A save of the assistant's change, naming the model its turn ran on. */
-export const assistantSave = (model: string | undefined): SaveSource =>
-  model === undefined ? { source: "assistant" } : { source: "assistant", sourceRef: model };
+/** A save of the assistant's change, naming the model its turn ran on, and the
+ * operation the host handed it over as. */
+export const assistantSave = ({ model, operation }: { model?: string; operation?: string }) => ({
+  source: "assistant" as const,
+  ...(model !== undefined && { sourceRef: model }),
+  ...(operation !== undefined && { operation }),
+});
 
 /** The user declined the edit. Retrying would ask again or save a discarded change. */
 export class SaveCancelled extends Error {}
@@ -38,6 +43,8 @@ export interface SaveQueueDeps {
   // hint, a console line, the tree's order. A failed write must not reach
   // this.
   onSaved?: (path: string, content: string) => void;
+  // An edit was dropped, declined by the user or withdrawn by the host: what
+  // shows the file has to read it again.
   onCancelled?: (path: string) => void;
   delayMs?: number;
 }
@@ -204,7 +211,11 @@ export function createSaveQueue(deps: SaveQueueDeps): SaveQueue {
         entry.onWritten?.(dates);
       })
       .catch((error: unknown) => {
-        if (error instanceof SaveCancelled) {
+        // The host took back a change it had handed over. The user made none
+        // of it, so there is nothing to ask them about.
+        const withdrawn =
+          error instanceof SaveConflictError && entry.source?.operation !== undefined && !pending.has(path);
+        if (error instanceof SaveCancelled || withdrawn) {
           if (failures.delete(path)) publish();
           if (!pending.has(path)) deps.onCancelled?.(path);
           return;
@@ -226,11 +237,15 @@ export function createSaveQueue(deps: SaveQueueDeps): SaveQueue {
         // Put the content back so it is retried — unless a newer schedule
         // landed while this write was in flight, in which case that content
         // supersedes this one and already carries its own timer. Dropping
-        // it then is latest-wins, not loss.
-        if (!pending.has(path)) {
+        // it then is latest-wins, not loss. What wrote this one still names
+        // the save, as it does for typing that joins it before it goes.
+        const newer = pending.get(path);
+        if (newer) newer.source ??= entry.source;
+        else {
           pending.set(path, {
             content: entry.content,
             onWritten: entry.onWritten,
+            source: entry.source,
             timer: setTimeout(() => void write(path), retryDelayFor(attempts - 1)),
           });
         }

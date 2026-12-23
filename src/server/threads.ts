@@ -44,6 +44,7 @@ import {
   hasAnswer,
   modelHistory,
   recentChatMessages,
+  spaceWrites,
   summarizeThread,
   type ThreadEvent,
   threadAllowances,
@@ -51,10 +52,12 @@ import {
   threadEntries,
   threadSandboxId,
   threadScope,
+  writtenIn,
 } from "./threadLog.ts";
 import { type ChatImageData, isChatImageName, readThreadInView, threadStore } from "./threadStore.ts";
 import { scopesOnDisk } from "./tree.ts";
 import type { AgentSnapshot } from "./workArea/agentImages.ts";
+import { settleWrites } from "./workArea/directWrites.ts";
 import type { EditorSandbox } from "./workArea/editorSandbox.ts";
 import { readJournal } from "./workArea/sandboxJournal.ts";
 import { withSandboxRecords } from "./workArea/sandboxStore.ts";
@@ -77,6 +80,14 @@ export class ThreadBusyError extends Error {
   constructor() {
     super("This thread is still answering.");
     this.name = "ThreadBusyError";
+  }
+}
+
+/** Thrown for a message the thread already has. */
+export class TurnSentError extends Error {
+  constructor() {
+    super("This message was already sent. Open the thread again to see where it stands.");
+    this.name = "TurnSentError";
   }
 }
 
@@ -194,8 +205,14 @@ export async function openThread(
   let busy = false;
   if (sandbox) {
     const last = events.findLast(({ type }) => type === "asked" || type === "answered" || type === "failed");
-    if (last?.type === "asked") {
-      const current = await sandbox.inspectAgentTurn(threadId, async (held) => ({ held, events: await read() }));
+    const cutOff = [...spaceWrites(events).values()].some(({ state }) => state === "open");
+    if (last?.type === "asked" || cutOff) {
+      const current = await sandbox.inspectAgentTurn(threadId, async (held) => {
+        const now = await read();
+        if (held || !now) return { held, events: now };
+        const settled = await settleWrites(spaceRoot, id, threadId, now);
+        return { held, events: settled.length ? await read() : now };
+      });
       if (!current.events) return;
       events = current.events;
       busy = current.held;
@@ -339,6 +356,9 @@ export function requireThreadView(events: readonly ThreadEvent[], sandboxId?: st
   checkThreadView(events, sandboxId, events.find((event) => event.type === "created")?.agent === agent);
 }
 
+/** A turn id for a turn whose sender named none. */
+export const newTurnId = () => randomUUID().replaceAll("-", "");
+
 /** Runs one turn of a thread, starting the thread with it when there is none:
  * the message is kept before the model sees it, then the reply or why the
  * turn failed. The first reply worth the name has the model title the thread,
@@ -348,13 +368,18 @@ export async function runChatTurn(
   spaceRoot: string,
   {
     thread,
+    turn = newTurnId(),
     scope,
     message,
+    mode,
     attached,
     agentModel,
     model,
     keepModel,
-  }: Pick<ChatRequestBody, "thread" | "scope" | "message" | "attached" | "agentModel" | "model" | "keepModel">,
+  }: Pick<
+    ChatRequestBody,
+    "thread" | "turn" | "scope" | "message" | "mode" | "attached" | "agentModel" | "model" | "keepModel"
+  >,
   run: (log: ChatTurnLog) => Promise<ChatResponse>,
   {
     title,
@@ -380,6 +405,7 @@ export async function runChatTurn(
     const store = threadStore();
     const events = (await store.read(spaceId, thread)) ?? [];
     if (events.length) requireThreadView(events, sandboxId, agent);
+    if (events.some((event) => event.type === "asked" && event.turn === turn)) throw new TurnSentError();
     predictions.get(key)?.controller.abort();
     if (!events.length && sandboxId) scope = scopeFolder(spaceRoot, scope);
     let started: ThreadEvent[] =
@@ -419,6 +445,8 @@ export async function runChatTurn(
       type: "asked",
       at: Date.now(),
       text: message,
+      turn,
+      mode: mode ?? "suggesting",
       ...(attached?.length && { attached }),
       ...(agent && agentModel && { agentModel }),
       ...(!agent && keepModel === true && typeof model === "string" && model && { model }),
@@ -460,7 +488,7 @@ export async function runChatTurn(
       const failure = error instanceof Error ? error.message : "Chat request failed.";
       const said = error instanceof UnfinishedReplyError ? error.reply : "";
       await store.append(spaceId, thread, [
-        { type: "failed", at: Date.now(), message: failure, ...(need && { need }), ...(said && { reply: said }) },
+        { type: "failed", at: Date.now(), turn, message: failure, ...(need && { need }), ...(said && { reply: said }) },
       ]);
       throw error;
     }
@@ -469,6 +497,7 @@ export async function runChatTurn(
     const answered: ThreadEvent = {
       type: "answered",
       at: Date.now(),
+      turn,
       reply,
       ...(unanswered && { unanswered }),
       ...(lookedAt && { lookedAt }),
@@ -480,6 +509,8 @@ export async function runChatTurn(
     };
     await store.append(spaceId, thread, [answered]);
     if (uploads?.length) response = { ...response, attached };
+    const written = writtenIn((await store.read(spaceId, thread)) ?? [], turn);
+    if (written.length) response = { ...response, written };
     if (!hasAnswer([answered])) return response;
     if (!hasAnswer(events)) {
       naming.set(

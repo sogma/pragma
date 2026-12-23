@@ -8,7 +8,6 @@ import {
   fetchSpaceList,
   fetchSpaceSearch,
   getFileDescription,
-  postCreateEntry,
   postCreateSite,
   postSetFolderState,
   postSetGroups,
@@ -50,6 +49,7 @@ import { createFileNotices } from "./services/fileNotices.ts";
 import { createFileWork } from "./services/fileWork.ts";
 import { createFormats } from "./services/formats.ts";
 import { gitStatusStore } from "./services/gitStatus.ts";
+import { createHandedWrites } from "./services/handedWrites.ts";
 import { inspectorTabs } from "./services/inspectorTabs.ts";
 import { codeMirrorChords, createKeybindings, currentPlatform } from "./services/keybindings.ts";
 import { takeLinkRequests } from "./services/linkRequests.ts";
@@ -745,7 +745,6 @@ async function main(): Promise<void> {
   const saveConflicts = createSaveConflicts({
     queue: saveQueue,
     dialog,
-    createFile: (dir, name, content) => postCreateEntry(dir, name, "file", content),
     reloadPath: (path) => tabs.reloadPath(path),
     onCopySaved: () => void space.refresh(),
     notify: (message) => window.alert(message),
@@ -781,6 +780,7 @@ async function main(): Promise<void> {
   const chat = wireChat({
     chatPick,
     ...spaceChanges,
+    handed: createHandedWrites({ queue: saveQueue, tabs, proposals: editorArea }),
     openConnections,
     promptSuggestions: services.promptSuggestions,
     screen: () => chatScreen(workspace, tabs.activePath, editorArea.focusedSelection()),

@@ -366,7 +366,7 @@ describe("agent setup", () => {
 
 describe("postChat", () => {
   const thread = "0123456789abcdef0123456789abcdef";
-  const turn = (message: string) => ({ thread, scope: "", message });
+  const turn = (message: string) => ({ thread, turn: "b".repeat(32), scope: "", message });
   let fetchMock: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
@@ -437,7 +437,7 @@ describe("postChat", () => {
     const entry = { path: "Act 1/dawn.canvas.html" };
     await fetchAgentPicture(target, entry, signal);
     await fetchAgentPicture(target, { file: "dawn 2.png" }, signal);
-    const body = { ...target, message: "Compare", mode: "viewing" as const };
+    const body = { ...target, turn: "b".repeat(32), message: "Compare", mode: "viewing" as const };
     const agentImages = [{ ...image, ...entry }];
     const response = await postAgentChat({ ...body, agentImages }, signal);
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
@@ -550,7 +550,13 @@ describe("postChat", () => {
     fetchMock.mockResolvedValue(jsonResponse({ reply: "hi" }));
     await postChat({ view: "document", path: "a.md" }, turn("hello"), { model: "lm/q" });
     const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
-    expect(JSON.parse(init.body as string)).toEqual({ thread, scope: "", message: "hello", model: "lm/q" });
+    expect(JSON.parse(init.body as string)).toEqual({
+      thread,
+      turn: "b".repeat(32),
+      scope: "",
+      message: "hello",
+      model: "lm/q",
+    });
   });
 
   it("keeps the setting a refused turn names, beside its message", async () => {

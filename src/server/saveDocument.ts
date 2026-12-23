@@ -27,32 +27,31 @@ export async function saveDocument(
   content: string,
   change: HistoryChange = { source: "edit" },
 ): Promise<PutFileResponse> {
-  // A flow's grants are pinned to its capability digest, so a save that
-  // changes the graph would drop them — including the edits that *are* the
-  // consent (wiring the node a human just dragged in). Carrying them across
-  // pragma's own saves keeps first-use consent from re-firing on every edit.
-  //
-  // The pre-write digest is read here, never taken from the client. That is
-  // also the gate: a file replaced behind pragma's back hashes to a digest no
-  // record sits at, so the remap is a no-op and the grants stay stranded.
-  //
-  // Not across a save where an Applet node's code changed: what it reports
-  // then comes from code no one approved, so the next run asks again.
-  const graphBefore = isFlowFile(filePath) ? (await readFlowFile(filePath)).graph : undefined;
-
-  await writeDocument(spaceRoot, filePath, content, change);
-
-  if (graphBefore !== undefined) {
-    const graphAfter = (await readFlowFile(filePath)).graph;
-    const digestBefore = capabilityDigest(graphBefore);
-    const digestAfter = capabilityDigest(graphAfter);
-    if (digestAfter !== digestBefore && !appletCodeChanged(graphBefore, graphAfter)) {
-      await remapGrantHash(spaceRoot, grantPath(spaceRoot, filePath), digestBefore, digestAfter);
-    }
-  }
+  await carryingGrants(spaceRoot, filePath, () => writeDocument(spaceRoot, filePath, content, change));
 
   const stamped = await recordDocumentChange(spaceRoot, { filePath, relativePath }, content);
   return { revision: revisionOf(stamped?.content ?? content), dates: stamped?.dates };
+}
+
+/** Runs `write` over the document at `filePath`, a flow's grants following.
+ * They are pinned to its capability digest, so a save that changes the graph
+ * would drop them, including the edits that *are* the consent (wiring the node
+ * a human just dragged in).
+ *
+ * The digest before is read here, never taken from the client: a file replaced
+ * behind pragma's back hashes to a digest no record sits at, so nothing is
+ * carried.
+ *
+ * Not across a save where an Applet node's code changed: what it reports then
+ * comes from code no one approved, so the next run asks again. */
+export async function carryingGrants(spaceRoot: string, filePath: string, write: () => Promise<void>): Promise<void> {
+  if (!isFlowFile(filePath)) return write();
+  const before = (await readFlowFile(filePath)).graph;
+  await write();
+  const after = (await readFlowFile(filePath)).graph;
+  const [from, to] = [capabilityDigest(before), capabilityDigest(after)];
+  if (from === to || appletCodeChanged(before, after)) return;
+  await remapGrantHash(spaceRoot, grantPath(spaceRoot, filePath), from, to);
 }
 
 /** The publishing bookkeeping a changed document owes: an eligible `.md`

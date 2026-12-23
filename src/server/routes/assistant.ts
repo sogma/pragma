@@ -21,7 +21,9 @@ import {
   isChatAgent,
   isChatCardRows,
   isChatSentence,
+  isPageId,
   isThreadId,
+  isTurnId,
   type SelectedRange,
   type ThreadAllowRequestBody,
   type ThreadAllowResponse,
@@ -76,6 +78,7 @@ import {
   deleteThread,
   keepChatFile,
   listThreads,
+  newTurnId,
   openThread,
   readChatImage,
   recordInThread,
@@ -84,6 +87,7 @@ import {
   runChatTurn,
   saveChatImage,
   ThreadBusyError,
+  TurnSentError,
   threadNamed,
   titleWith,
   UnfinishedReplyError,
@@ -91,6 +95,7 @@ import {
 import { type AgentSnapshot, agentSnapshots } from "../workArea/agentImages.ts";
 import { createAssistantTurn } from "../workArea/assistantTurn.ts";
 import { type ChatActivity, startChatActivity, stopAcpActivity } from "../workArea/chatProgress.ts";
+import { documentWriter } from "../workArea/directWrites.ts";
 import { AgentTurnBusyError } from "../workArea/sandboxStore.ts";
 import { openScreen } from "../workArea/screen.ts";
 import { WorkAreaError } from "../workArea/spaceFS.ts";
@@ -323,7 +328,7 @@ async function loggedTurn(
   return response;
 }
 
-const stopRequest = z.strictObject({ thread: z.string().refine(isThreadId), turn: z.uuidv4() });
+const stopRequest = z.strictObject({ thread: z.string().refine(isThreadId), turn: z.string().refine(isTurnId) });
 
 const hintText = z.string().refine((s) => s.isWellFormed() && !s.includes("\0"));
 const editorHint = z
@@ -348,14 +353,28 @@ async function acpTurn(c: Context, body: ChatRequestBody, routes: RouteContext) 
   const label = body.agent === "codex" ? "Codex" : "Claude Code";
   const rejected = checkAgentRequest(c, `A ${label} turn`);
   if (rejected) return rejected;
-  const { thread, scope, message, mode, agentModel } = body;
+  const { thread, turn, page, scope, message, mode, agentModel } = body;
   const editor = editorHint.safeParse(body.editor);
   if (
     Object.keys(body).some(
-      (key) => !["agent", "agentModel", "agentImages", "thread", "scope", "message", "mode", "editor"].includes(key),
+      (key) =>
+        ![
+          "agent",
+          "agentModel",
+          "agentImages",
+          "thread",
+          "turn",
+          "page",
+          "scope",
+          "message",
+          "mode",
+          "editor",
+        ].includes(key),
     ) ||
     (agentModel !== undefined && !isAgentModelId(agentModel)) ||
     !editor.success ||
+    (turn !== undefined && !isTurnId(turn)) ||
+    (page !== undefined && !isPageId(page)) ||
     !mode ||
     !CHAT_MODES.includes(mode) ||
     !message.trim() ||
@@ -389,6 +408,8 @@ async function acpTurn(c: Context, body: ChatRequestBody, routes: RouteContext) 
     signal.throwIfAborted();
     const input = {
       thread,
+      turn,
+      page,
       scope,
       message,
       mode,
@@ -407,6 +428,7 @@ async function acpTurn(c: Context, body: ChatRequestBody, routes: RouteContext) 
       return c.json({ message: error.message, threadBusy: true }, 409);
     if (error instanceof AgentModelUnavailableError)
       return c.json({ message: error.message, modelUnavailable: true }, 409);
+    if (error instanceof TurnSentError) return c.json({ message: error.message }, 409);
     if (error instanceof ChatUploadError) return c.json({ message: error.message, imageRejected: true }, 500);
     if (error instanceof UnfinishedReplyError && error.reply)
       return c.json({ message: error.message, reply: error.reply }, 409);
@@ -448,6 +470,9 @@ export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
       if (typeof body.scope !== "string" || typeof body.message !== "string") {
         return c.text("A turn names its scope and its message.", 400);
       }
+      if (body.turn !== undefined && !isTurnId(body.turn)) return c.text("A turn's id is 32 hex digits.", 400);
+      if (body.page !== undefined && !isPageId(body.page)) return c.text("A window's id is 32 hex digits.", 400);
+      const turn = body.turn ?? newTurnId();
       if (body.agent !== undefined || c.req.query("agent") !== undefined) return await acpTurn(c, body, routes);
       if (body.agentModel !== undefined) return c.text("Choose an agent for that model.", 400);
       if (body.agentImages !== undefined) return c.text("Choose an agent for these images.", 400);
@@ -484,22 +509,33 @@ export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
       const answer = () =>
         runChatTurn(
           spaceRoot,
-          { ...body, attached },
+          { ...body, turn, attached },
           async ({ history, images, addedPictures, fileText, pages, scope, allowed }) => {
             const managed = editorSandbox ? await openThreadSandbox(spaceRoot, editorSandbox, body.thread) : undefined;
-            activity = startChatActivity(spaceRoot, editorSandbox, body.thread, c.req.raw.signal);
+            activity = startChatActivity(spaceRoot, editorSandbox, { thread: body.thread, turn }, c.req.raw.signal);
             let counts: TurnCounts | undefined;
-            const turn = runChat(spaceRoot, context, history, body.message, model, {
+            const answering = runChat(spaceRoot, context, history, body.message, model, {
               ...(managed &&
                 editorSandbox && {
-                  sandbox: createAssistantTurn(
-                    managed.backend,
-                    managed.thread,
-                    c.req.raw.signal,
-                    managed.grants,
-                    (editor) => openScreen(spaceRoot, editorSandbox, editor, { thumbnails, canvasPictures }),
+                  sandbox: createAssistantTurn({
+                    backend: managed.backend,
+                    thread: managed.thread,
+                    turn,
+                    signal: c.req.raw.signal,
+                    grants: managed.grants,
+                    open: (editor) => openScreen(spaceRoot, editorSandbox, editor, { thumbnails, canvasPictures }),
+                    write: documentWriter({
+                      root: spaceRoot,
+                      panes: editorSandbox.panes,
+                      backend: managed.backend,
+                      thread: managed.thread,
+                      turn,
+                      signal: c.req.raw.signal,
+                      page: body.page,
+                      model,
+                    }),
                     activity,
-                  ),
+                  }),
                 }),
               activity,
               effort,
@@ -524,8 +560,8 @@ export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
               },
             });
             return model === undefined
-              ? turn
-              : loggedTurn(spaceRoot, turn, () => counts, { thread: body.thread, scope, model, effort });
+              ? answering
+              : loggedTurn(spaceRoot, answering, () => counts, { thread: body.thread, scope, model, effort });
           },
           { title: titleWith(model), linkTo, suggestionModel: model, sandboxId },
         );
@@ -541,7 +577,7 @@ export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
       if (setup) return setup;
       if (error instanceof UnresolvedModelError) return c.text(error.message, 400);
       if (error instanceof EffortLevelError) return c.text(error.message, 400);
-      if (error instanceof ThreadBusyError) return c.text(error.message, 409);
+      if (error instanceof ThreadBusyError || error instanceof TurnSentError) return c.text(error.message, 409);
       throw error;
     }
   });

@@ -27,6 +27,7 @@ import {
   postSaveChatImage,
   postThreadAllow,
   postThreadRecord,
+  postThreadUndo,
   putFile,
   waitThreadNamed,
 } from "../../../web/core/apiClient.ts";
@@ -79,6 +80,7 @@ vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
   fetchLibraries: vi.fn(async () => ({ libraries: [] })),
   postThreadRecord: vi.fn(async () => {}),
   postThreadAllow: vi.fn(async () => []),
+  postThreadUndo: vi.fn(),
   postRenameThread: vi.fn(async () => {}),
   postDeleteThread: vi.fn(async () => {}),
   postCloseThread: vi.fn(async () => {}),
@@ -288,7 +290,7 @@ const observerStop = () =>
   [
     ...document.querySelectorAll<HTMLButtonElement>('#right-sidebar-chat button[aria-label^="Stop "]:not(#chat-send)'),
   ].find((button) => !button.closest("[hidden]"));
-const noActivity = { listed: 0, read: 0, staged: 0 };
+const noActivity = { listed: 0, read: 0, staged: 0, written: 0 };
 const working = (thread: string, turn = "first") => ({
   thread,
   turn,
@@ -296,6 +298,7 @@ const working = (thread: string, turn = "first") => ({
   listed: 1,
   read: 2,
   staged: 1,
+  written: 0,
 });
 const modelButton = () => document.querySelector("#chat-model-button") as HTMLButtonElement;
 
@@ -625,10 +628,18 @@ describe("a thread's agent", () => {
     expect(first).toMatchObject({ agent: "claude-subscription", agentModel: "opus" });
     pickModel(deps, "Sonnet");
     await sendTurn();
-    expect(vi.mocked(postAgentChat).mock.calls[1][0]).toEqual({ ...first, agentModel: "sonnet" });
+    expect(vi.mocked(postAgentChat).mock.calls[1][0]).toEqual({
+      ...first,
+      turn: expect.any(String),
+      agentModel: "sonnet",
+    });
     pickModel(deps);
     await sendTurn();
-    expect(vi.mocked(postAgentChat).mock.calls[2][0]).toEqual({ ...first, agentModel: undefined });
+    expect(vi.mocked(postAgentChat).mock.calls[2][0]).toEqual({
+      ...first,
+      turn: expect.any(String),
+      agentModel: undefined,
+    });
     expect(confirm).not.toHaveBeenCalled();
     expect(postChat).not.toHaveBeenCalled();
   });
@@ -830,7 +841,14 @@ describe("a thread's agent", () => {
       vi.mocked(postAgentChat).mockResolvedValueOnce({ reply: "Done", suggestionId: "ignored" });
       await sendTurn();
       const [turn] = vi.mocked(postAgentChat).mock.calls[0];
-      expect(turn).toEqual({ thread: expect.any(String), scope: "", message: "go", mode, agent: "claude-code" });
+      expect(turn).toEqual({
+        thread: expect.any(String),
+        turn: expect.any(String),
+        scope: "",
+        message: "go",
+        mode,
+        agent: "claude-code",
+      });
       expect(modelButton().disabled).toBe(false);
       await sendTurn();
       expect(vi.mocked(postAgentChat).mock.calls[1][0].thread).toBe(turn.thread);
@@ -864,12 +882,15 @@ describe("a thread's agent", () => {
     const turns = vi.mocked(postAgentChat).mock.calls.map(([turn]) => turn);
     expect(turns[0]).toEqual({
       thread: expect.any(String),
+      turn: expect.stringMatching(/^[0-9a-f]{32}$/),
       scope: "",
       message: "go",
       mode: "suggesting",
       agent: "claude-subscription",
     });
-    expect(turns[1]).toEqual(turns[0]);
+    // Two turns that say the same are still two.
+    expect(turns[1]).toEqual({ ...turns[0], turn: turns[1].turn });
+    expect(turns[1].turn).not.toBe(turns[0].turn);
     expect(postChat).not.toHaveBeenCalled();
   });
 
@@ -899,8 +920,15 @@ describe("a thread's agent", () => {
     expect(modelButton().disabled).toBe(false);
     await sendTurn();
     const [first, second] = vi.mocked(postAgentChat).mock.calls.map(([turn]) => turn);
-    expect(first).toEqual({ thread: expect.any(String), scope: "", message: "go", mode: "editing", agent: "codex" });
-    expect(second).toEqual(first);
+    expect(first).toEqual({
+      thread: expect.any(String),
+      turn: expect.any(String),
+      scope: "",
+      message: "go",
+      mode: "editing",
+      agent: "codex",
+    });
+    expect(second).toEqual({ ...first, turn: second.turn });
     expect(pick).not.toHaveBeenCalled();
     expect(postChat).not.toHaveBeenCalled();
     expect(postChatSuggestion).not.toHaveBeenCalled();
@@ -2626,6 +2654,63 @@ describe("a turn's changes", () => {
     expect(deps.trashEntry).toHaveBeenCalledWith("cast/mara.md");
   });
 
+  describe("made in the space by the host", () => {
+    const made = { operation: "one", path: "outline.md", state: "made", undo: true } as const;
+    // The host reviews waiting changes, so it makes Editing's itself.
+    function writing(overrides: Partial<ChatDeps> = {}) {
+      const during = vi.fn(async (turn: (page: string) => Promise<unknown>) => turn("page"));
+      const refresh = vi.fn();
+      const reviews = { ...createThreadReviews(refresh), enabled: () => true };
+      const deps = setup("editing", { handed: { during } as ChatDeps["handed"], reviews, ...overrides });
+      return { deps, during, refresh };
+    }
+
+    it("shows them under the reply, each Undo after the user's own edits are saved", async () => {
+      const flushed = vi.fn(async () => undefined);
+      const { deps, refresh } = writing({ flushPendingSave: flushed });
+      vi.mocked(postChat).mockResolvedValueOnce({ reply: "Done.", written: [made] });
+      await sendTurn();
+      expect(vi.mocked(postChat).mock.lastCall?.[1].page).toBe("page");
+      expect([cardLabel(), cardRows()]).toEqual(["Made 1 change.", ["outline.md Edited"]]);
+      lastCard()?.querySelector<HTMLButtonElement>(".chat-change-open")?.click();
+      expect(deps.tabs.openEntryBeside).toHaveBeenCalledWith("outline.md");
+
+      flushed.mockClear();
+      refresh.mockClear();
+      vi.mocked(postThreadUndo).mockImplementationOnce(async () => {
+        expect(flushed).toHaveBeenCalledOnce();
+        return [{ operation: "one", path: "outline.md", state: "undone" }];
+      });
+      cardButton("Undo")?.click();
+      await vi.waitFor(() => expect(cardLabel()).toBe("Undid the change."));
+      expect(postThreadUndo).toHaveBeenCalledWith(vi.mocked(postChat).mock.lastCall?.[1].thread, "one");
+      expect(refresh).toHaveBeenCalled();
+    });
+
+    it("shows what a failed turn had already changed, once", async () => {
+      writing();
+      vi.mocked(postChat).mockRejectedValueOnce(new Error("The model stopped."));
+      vi.mocked(fetchThread).mockImplementation(async (id) => ({
+        thread: { ...kept("a", "Mara's sheet"), id },
+        entries: [
+          { kind: "asked", text: "hello" },
+          { kind: "failed", message: "The model stopped." },
+          { kind: "written", changes: [made] },
+        ],
+      }));
+      await sendTurn();
+      await vi.waitFor(() => expect(cardLabel()).toBe("Made 1 change."));
+      expect(document.querySelectorAll("#chat-messages .chat-changes")).toHaveLength(1);
+    });
+
+    it("names no window in Suggesting, which leaves every file as it is", async () => {
+      const { during } = writing({ chatPick: testChatPick("suggesting") });
+      await sendTurn();
+      expect(during).not.toHaveBeenCalled();
+      expect(vi.mocked(postChat).mock.lastCall?.[1]).not.toHaveProperty("page");
+    });
+  });
+
   it("draws an edit to another document on screen over it, the row saying so", async () => {
     const proposeEdit = vi.fn<ChatDeps["proposals"]["propose"]>(() => 2);
     setup("suggesting", {
@@ -2752,6 +2837,7 @@ describe("a turn about the screen", () => {
     await vi.waitFor(() => expect(postAgentChat).toHaveBeenCalledOnce());
     expect(vi.mocked(postAgentChat).mock.calls[0][0]).toStrictEqual({
       thread: expect.any(String),
+      turn: expect.any(String),
       scope: "",
       message: "Read the selection",
       agent,

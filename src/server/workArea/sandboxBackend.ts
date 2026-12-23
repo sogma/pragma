@@ -35,6 +35,14 @@ export interface SandboxBackend extends StagingBackend {
   refresh(): Promise<void>;
   recoveries(): readonly SpaceEntry[];
   pendingReview(threadId: string): Review | undefined;
+  /** Runs `write` on one file of the space itself with the space's lock held,
+   * handing it the hash of what the file holds, once nothing waiting for
+   * review owns the path and the file is still the one `expected`. */
+  writeKept<T>(
+    target: { set: PendingSet; path: string; expected?: string },
+    authorize: () => undefined,
+    write: (before: string | undefined) => Promise<T>,
+  ): Promise<T>;
 }
 
 type Store = ReturnType<typeof createSandboxStore>;
@@ -429,6 +437,24 @@ export async function openSandboxBackend(options: SandboxOptions): Promise<Sandb
       const state = current.journal.tree.pending.get(threadId);
       return state?.version ? current.backend.review(state.set) : undefined;
     },
+    writeKept: ({ set, path, expected }, authorize, write) =>
+      locked(async () => {
+        current = await load(false);
+        authorize();
+        const holder = current.backend.owner(set.sandboxId, path);
+        check(!holder || holder === set.threadId, "owned", "Another thread owns this path");
+        check(!holder, "conflict", "This file has changes waiting for review");
+        assertSandboxPath(path);
+        if (!hostDir) checkSitePage(spaceRoot, path);
+        const entry = current.backend.kept().stat(path, expected === undefined ? "as-spelled" : "literal");
+        check(entry?.revision === expected, "conflict", "The file changed");
+        try {
+          return await write(entry && fileHash(entry));
+        } finally {
+          current = await load(false);
+        }
+      }),
+    owner: (...args) => current.backend.owner(...args),
     thread: (...args) => current.backend.thread(...args),
     begin: (thread) => current.backend.begin(thread),
     kept: () => current.backend.kept(),

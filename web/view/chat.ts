@@ -12,6 +12,7 @@ import type {
   AgentChatImage,
   ChatAttachment,
   ChatCardRow,
+  ChatMode,
   ChatResponse,
   ChatSentence,
   ChatTurnProgress,
@@ -24,6 +25,7 @@ import type {
   ThreadRecordRequestBody,
   ThreadSummary,
   TurnChange,
+  WrittenChange,
 } from "../../src/protocol/api.ts";
 import { unansweredReason } from "../../src/protocol/chatUnanswered.ts";
 import { isLibraryPath, isLibraryRoot, type PathRoot, parseRootedPath } from "../../src/protocol/rootedPath.ts";
@@ -43,6 +45,7 @@ import {
   postRenameThread,
   postThreadAllow,
   postThreadRecord,
+  postThreadUndo,
   waitThreadNamed,
 } from "../core/apiClient.ts";
 import { agentName, CHAT_AGENTS } from "../core/chatAgents.ts";
@@ -83,6 +86,7 @@ import { askedToReadRows, readPagesRow } from "../services/chatWebPages.ts";
 import type { CommandContext, CommandRegistry } from "../services/commands.ts";
 import type { DialogService } from "../services/dialog.ts";
 import type { FormatRegistry } from "../services/formats.ts";
+import type { HandedWrites } from "../services/handedWrites.ts";
 import type { ContextMenuService, MenuItem, MenuRegistry } from "../services/menus.ts";
 import { describeUnsaved, type SaveQueueState } from "../services/saveQueue.ts";
 import { rightSidebarHidden, type Setting } from "../services/settings.ts";
@@ -99,6 +103,7 @@ import {
 } from "../services/threadList.ts";
 import { createThreadReviewPanel } from "../services/threadReviewPanel.ts";
 import type { ThreadReviews } from "../services/threadReviews.ts";
+import { createWrittenChanges } from "../services/writtenChanges.ts";
 import type { ChatPick } from "./modelSelect.ts";
 
 /** The menu above the text menu's items on a link in a reply: its ways to
@@ -147,6 +152,8 @@ export interface ChatDeps {
    * screen, not as it was last written. */
   flushPendingSave(): Promise<SaveQueueState | undefined>;
   reviews?: ThreadReviews;
+  /** Makes an Editing turn's changes to the files open here. */
+  handed?: HandedWrites;
   /** Where an edit to a document on screen is drawn, to be decided there. */
   proposals: ProposalSurface;
   /** Refreshes the tree and opens the new entry there, exactly as the tree's
@@ -816,6 +823,8 @@ export function wireChat(deps: ChatDeps): Chat {
         return answerElements(entry);
       case "failed":
         return failedElements(entry);
+      case "written":
+        return [writtenCard(summary.id, entry.changes)];
       case "card":
         if (entry.images)
           return [imageCards.kept({ thread: summary.id, scope: summary.scope }, entry.text, entry.images)];
@@ -1424,6 +1433,36 @@ export function wireChat(deps: ChatDeps): Chat {
     input.setSelectionRange(input.value.length, input.value.length);
   }
 
+  // The files a turn changed in the space, each with its Undo. The user's own
+  // edits are saved first: an Undo never writes under them.
+  function writtenCard(thread: string, changes: WrittenChange[]): HTMLElement {
+    const card = createWrittenChanges(
+      {
+        async undo(operation) {
+          const dirty = await deps.flushPendingSave();
+          if (dirty) throw new Error(describeUnsaved(dirty, "undoing this change"));
+          const left = await postThreadUndo(thread, operation);
+          deps.reviews?.refresh();
+          return left;
+        },
+        open: (path) => void deps.tabs.openEntryBeside(path),
+      },
+      changes,
+    );
+    card.dataset.operation = changes[0].operation;
+    return card;
+  }
+
+  // A turn that failed or was stopped keeps what it had changed by then.
+  async function showWritten(thread: Thread): Promise<void> {
+    const log = await fetchThread(thread.id).catch(() => undefined);
+    const last = log?.entries.at(-1);
+    if (last?.kind !== "written") return;
+    const shown = [...thread.transcript.querySelectorAll<HTMLElement>("[data-operation]")];
+    if (shown.some((card) => card.dataset.operation === last.changes[0].operation)) return;
+    append(thread, writtenCard(thread.id, last.changes));
+  }
+
   // The assistant's image, made only once the user generates it on the card:
   // a click spends money, so Editing shows the card too.
   function appendImageCard(thread: Thread, image: ProposedImage): void {
@@ -1510,6 +1549,16 @@ export function wireChat(deps: ChatDeps): Chat {
     waiting = undefined;
     knownThreads.setWorking(undefined);
     syncTyping();
+  }
+
+  // Whether a turn in `mode` can write to the space, rather than leave its
+  // changes for review.
+  const writes = (mode: ChatMode | undefined) => mode === "editing" && !!deps.reviews?.enabled();
+
+  // Such a turn names this window, which then makes the changes to the files
+  // it has open.
+  function sending(mode: ChatMode | undefined, post: (named: { page?: string }) => Promise<ChatResponse>) {
+    return deps.handed && writes(mode) ? deps.handed.during((page) => post({ page })) : post({});
   }
 
   async function send(): Promise<void> {
@@ -1622,44 +1671,54 @@ export function wireChat(deps: ChatDeps): Chat {
             append(thread, noteCard([`${agentName(turn.agent)} became unavailable before sending.`]));
           return;
         }
-        const response = await postAgentChat(
-          {
-            thread: thread.id,
-            scope: thread.scope,
-            message: text,
-            mode: turn.mode,
-            agent: turn.agent,
-            ...(agentImages && { agentImages }),
-            ...(turn.agentModel && { agentModel: turn.agentModel }),
-            ...(turn.editor && { editor: turn.editor }),
-          },
-          turn.controller.signal,
+        const response = await sending(turn.mode, (named) =>
+          postAgentChat(
+            {
+              ...named,
+              thread: thread.id,
+              turn: randomId(),
+              scope: thread.scope,
+              message: text,
+              mode: turn.mode,
+              agent: turn.agent,
+              ...(agentImages && { agentImages }),
+              ...(turn.agentModel && { agentModel: turn.agentModel }),
+              ...(turn.editor && { editor: turn.editor }),
+            },
+            turn.controller.signal,
+          ),
         );
         if (ticket !== view) return;
         if (response.attached?.length) question.append(attachedRow(thread.id, response.attached, openAttached));
-        thread.savedEntries += 2;
+        thread.savedEntries += response.written ? 3 : 2;
         stopWaiting();
         for (const el of answerElements(response)) append(thread, el);
+        if (response.written) append(thread, writtenCard(thread.id, response.written));
         return;
       }
       const { pick } = turn;
-      const response = await postChat(
-        turn.screen.focused,
-        {
-          thread: thread.id,
-          scope: thread.scope,
-          message: text,
-          ...(turn.screen.tabs.length > 0 && { tabs: [...turn.screen.tabs] }),
-          ...(attached.length > 0 && { attached }),
-          ...(turn.keepModel && { keepModel: true }),
-        },
-        pick,
-        turn.screen.beside,
+      const response = await sending(pick.mode, (named) =>
+        postChat(
+          turn.screen.focused,
+          {
+            ...named,
+            thread: thread.id,
+            turn: randomId(),
+            scope: thread.scope,
+            message: text,
+            ...(turn.screen.tabs.length > 0 && { tabs: [...turn.screen.tabs] }),
+            ...(attached.length > 0 && { attached }),
+            ...(turn.keepModel && { keepModel: true }),
+          },
+          pick,
+          turn.screen.beside,
+        ),
       );
       if (ticket !== view) return;
-      const { changes = [], proposedImage } = response;
+      const { changes = [], proposedImage, written } = response;
       stopWaiting();
       for (const el of answerElements(response)) append(thread, el);
+      if (written) append(thread, writtenCard(thread.id, written));
       // The mode the turn was sent in, not the chip's now: the model was told
       // its changes were made, so they're applied even if the chip moved.
       if (changes.length > 0)
@@ -1680,12 +1739,14 @@ export function wireChat(deps: ChatDeps): Chat {
       }
       if (turn.controller?.signal.aborted) {
         append(thread, noteCard([`${agentName(turn.agent)} stopped.`]));
+        if (writes(turn.mode)) void showWritten(thread);
         return;
       }
       const message = error instanceof Error ? error.message : "Chat request failed.";
       const said = error instanceof ApiError ? error.body?.reply : undefined;
       const reply = typeof said === "string" ? said : undefined;
       for (const el of failedElements({ message, need: setupNeedOf(error), reply })) append(thread, el);
+      if (!busyElsewhere && writes(turn.controller ? turn.mode : turn.pick.mode)) void showWritten(thread);
     } finally {
       if (ticket === view) {
         if (agentImages && attachedChips.hidden) attachments.clear();

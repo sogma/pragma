@@ -176,7 +176,7 @@ describe("built-in chat activity in space changes", () => {
       expect((await ask(app, thread)).status).toBe(200);
       const turn = seen[0]?.[0]?.turn;
       expect(turn).toEqual(expect.any(String));
-      const initial = { thread, turn, phase: "working", listed: 0, read: 0, staged: 0 };
+      const initial = { thread, turn, phase: "working", listed: 0, read: 0, staged: 0, written: 0 };
       expect(seen).toEqual([
         [initial],
         [{ ...initial, listed: 1 }],

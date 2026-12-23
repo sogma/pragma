@@ -1,0 +1,548 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { Hono } from "hono";
+import { assert, beforeEach, describe, expect, it, vi } from "vitest";
+import { findSpaceId, loadGlobalConfig, saveGlobalConfig } from "../../src/config/loadConfig.ts";
+import type { ChatMode, ChatResponse, HandedWrite, ThreadLogResponse, WrittenChange } from "../../src/protocol/api.ts";
+import { capabilityDigest } from "../../src/protocol/flowFile.ts";
+import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
+import { serializeTableFile } from "../../src/protocol/tableHtml.ts";
+import { grantCapability, isCapabilityGranted } from "../../src/server/grants.ts";
+import { historyVersions } from "../../src/server/history.ts";
+import { readFlowFile } from "../../src/server/readFlowFile.ts";
+import { mountFileRoutes } from "../../src/server/routes/file.ts";
+import { answerError, type RouteContext } from "../../src/server/routes/shared.ts";
+import { mountThreadReviewRoutes } from "../../src/server/routes/threadReview.ts";
+import { createSpaceApiRoutes } from "../../src/server/routes.ts";
+import { revisionOf } from "../../src/server/spaceFiles.ts";
+import { modelHistory, spaceWrites, type ThreadEvent } from "../../src/server/threadLog.ts";
+import { threadStore } from "../../src/server/threadStore.ts";
+import { runChatTurn } from "../../src/server/threads.ts";
+import { type AgentCommand, type CommandResult, createAgentHost } from "../../src/server/workArea/agentHost.ts";
+import { documentWriter, undoWrite } from "../../src/server/workArea/directWrites.ts";
+import { createEditorSandbox } from "../../src/server/workArea/editorSandbox.ts";
+import { openThreadSandbox } from "../../src/server/workArea/threadSandbox.ts";
+import { isolateConfig, tempSpace } from "../support/isolation.ts";
+
+const A = "a".repeat(32);
+const B = "b".repeat(32);
+const note = "Notes/Cast.md";
+const flowPath = "Notes/Story.flow.html";
+const tablePath = "Notes/Cast.table.html";
+const title = async () => undefined;
+
+const table = (id: string) =>
+  serializeTableFile({ version: "1.0", columns: [{ id, type: "text", label: id }], rows: [] });
+const flow = serializeFlowFile({
+  version: "1.0",
+  graph: {
+    nodes: [{ id: "one", type: "makeObject", position: { x: 0, y: 0 }, config: { tablePath: "Cast.table.html" } }],
+    edges: [],
+  },
+});
+
+const read = (target: string): AgentCommand => ({ name: "read_space_file", arguments: { path: target } });
+const replace = (target: string, newContent: string): AgentCommand => ({
+  name: "propose_edit_file",
+  arguments: { path: target, newContent },
+});
+const change = (target: string, find: string, to: string): AgentCommand => ({
+  name: "propose_edits",
+  arguments: { path: target, changes: [{ find, replace: to }] },
+});
+const create = (target: string, content: string): AgentCommand => ({
+  name: "propose_create_document",
+  arguments: { path: target, content },
+});
+
+beforeEach(() => {
+  isolateConfig();
+});
+
+function fixture() {
+  const root = tempSpace();
+  const spaceId = findSpaceId(loadGlobalConfig(), root);
+  assert(spaceId);
+  mkdirSync(path.join(root, "Notes"));
+  mkdirSync(path.join(root, "Other"));
+  writeFileSync(path.join(root, "Notes", "AGENTS.md"), "---\npragma:\n---\n");
+  writeFileSync(path.join(root, note), "Mara");
+  const sandbox = createEditorSandbox(root);
+  assert(sandbox);
+  const host = sandbox;
+  const app = createSpaceApiRoutes(root, undefined, { editorSandbox: true, ownMachine: true });
+  let turns = 0;
+
+  // One turn, bound as both the built-in agent's and an external one's are.
+  async function turn(
+    mode: ChatMode,
+    script: (invoke: (command: AgentCommand) => Promise<CommandResult>) => Promise<void>,
+    id = A,
+    page?: string,
+  ): Promise<ChatResponse> {
+    const turnId = String(++turns).padStart(32, "0");
+    return host.withAgentTurn(id, () =>
+      runChatTurn(
+        root,
+        { thread: id, turn: turnId, scope: "Notes", message: "Rename Mara", mode },
+        async () => {
+          const { backend, thread, grants } = await openThreadSandbox(root, host, id);
+          const agent = createAgentHost(backend, thread, {
+            async run({ invoke }) {
+              await script(invoke);
+              return { status: "completed" };
+            },
+          });
+          const { signal } = new AbortController();
+          const write =
+            mode === "editing"
+              ? documentWriter({ root, panes: host.panes, backend, thread, turn: turnId, signal, page })
+              : undefined;
+          await agent.prompt({ turnId, prompt: "Rename Mara", signal, grants, write });
+          return { reply: "Done." };
+        },
+        { title, sandboxId: "default" },
+      ),
+    );
+  }
+  const text = (name: string) => readFileSync(path.join(root, name), "utf8");
+  const log = async (id = A) => (await threadStore().read(spaceId, id)) ?? [];
+  const undo = (operation: string, id = A) => undoWrite(root, host, id, operation);
+  const open = async (id = A): Promise<ThreadLogResponse> => (await app.request(`/api/threads/open?id=${id}`)).json();
+  const written = async (id = A): Promise<WrittenChange[]> =>
+    (await open(id)).entries.flatMap((entry) => (entry.kind === "written" ? entry.changes : []));
+  const waiting = async (id = A) => (await host.review(id)).changes.map(({ path }) => path);
+  // Rewrites `Mara` in the note, and answers the one change that made.
+  async function rename(to = "Mira") {
+    const response = await turn("editing", async (invoke) => {
+      await invoke(read(note));
+      expect(await invoke(replace(note, to))).toEqual({ kind: "written", path: note, undo: true });
+    });
+    assert(response.written);
+    return response.written[0];
+  }
+  return { root, spaceId, host, app, turn, text, log, undo, open, written, waiting, rename };
+}
+
+describe("where a change goes", () => {
+  it("writes to the space in Editing, with its text before kept in History and in the thread", async () => {
+    const { root, text, log, written, waiting, rename } = fixture();
+    const made = await rename();
+    expect(text(note)).toBe("Mira");
+    expect(await waiting()).toEqual([]);
+    const [version] = await historyVersions(root, note);
+    expect(version.source).toBe("assistant");
+    const [asked, writing, wrote, answered] = (await log()).slice(1);
+    expect(writing).toMatchObject({
+      type: "writing",
+      turn: (asked as { turn: string }).turn,
+      path: note,
+      before: revisionOf("Mara"),
+      after: revisionOf("Mira"),
+      history: version.id,
+    });
+    expect(wrote).toMatchObject({ type: "wrote", operation: (writing as { operation: string }).operation });
+    expect(answered.type).toBe("answered");
+    expect(made).toEqual({ operation: made.operation, path: note, state: "made", undo: true });
+    expect(await written()).toEqual([made]);
+  });
+
+  it("stages the same change in Suggesting, and leaves the space alone", async () => {
+    const { turn, text, waiting } = fixture();
+    const response = await turn("suggesting", async (invoke) => {
+      await invoke(read(note));
+      expect(await invoke(replace(note, "Mira"))).toMatchObject({ kind: "staged" });
+    });
+    expect(response).not.toHaveProperty("written");
+    expect([text(note), await waiting()]).toEqual(["Mara", [note]]);
+  });
+
+  it("makes several changes in a turn, each on the one before", async () => {
+    const { turn, text } = fixture();
+    const { written } = await turn("editing", async (invoke) => {
+      expect(await invoke(create("Notes/New.md", "One two"))).toMatchObject({ kind: "written", undo: true });
+      // The turn's own text needs no fresh read to change part of, or it
+      // would undo nothing it hasn't read. A whole new text does.
+      expect(await invoke(change("Notes/New.md", "two", "three"))).toMatchObject({ kind: "written" });
+      expect(await invoke(replace("Notes/New.md", "Four"))).toEqual({ kind: "refused", code: "invalid" });
+      expect(await invoke(read("Notes/New.md"))).toMatchObject({ content: "One three" });
+      expect(await invoke(create("Notes/New.md", "Again"))).toEqual({ kind: "refused", code: "conflict" });
+    });
+    expect(text("Notes/New.md")).toBe("One three");
+    expect(written).toMatchObject([{ created: true, undo: true }, { undo: true }]);
+  });
+
+  it("refuses a file changed since it was read, in a place the thread can't change, or a site's page", async () => {
+    const { root, turn, text } = fixture();
+    writeFileSync(path.join(root, "Other", "Plan.md"), "Plan");
+    mkdirSync(path.join(root, "Notes", "Site"));
+    writeFileSync(
+      path.join(root, "Notes", "Site", "_site.json"),
+      JSON.stringify({ id: "site", name: "Site", slug: "site" }),
+    );
+    writeFileSync(path.join(root, "Notes", "Site", "Page.md"), "Page");
+    await turn("editing", async (invoke) => {
+      await invoke(read(note));
+      writeFileSync(path.join(root, note), "Mine");
+      expect(await invoke(replace(note, "Mira"))).toEqual({ kind: "refused", code: "conflict" });
+      expect(await invoke(replace("Other/Plan.md", "x"))).toMatchObject({ kind: "refused" });
+      expect(await invoke(create("Notes/Sub/AGENTS.md", "x"))).toMatchObject({ kind: "approval" });
+      await invoke(read("Notes/Site/Page.md"));
+      expect(await invoke(replace("Notes/Site/Page.md", "x"))).toEqual({ kind: "refused", code: "denied" });
+    });
+    expect([text(note), text("Other/Plan.md"), text("Notes/Site/Page.md")]).toEqual(["Mine", "Plan", "Page"]);
+  });
+
+  it("keeps a Flow's permissions through an edit, as the user's own save does", async () => {
+    const { root, turn } = fixture();
+    writeFileSync(path.join(root, tablePath), table("name"));
+    writeFileSync(path.join(root, flowPath), flow);
+    const subject = async () => ({
+      path: flowPath,
+      contentHash: capabilityDigest((await readFlowFile(path.join(root, flowPath))).graph),
+    });
+    const before = await subject();
+    await grantCapability(root, before, "readFile:Cast.table.html");
+    await turn("editing", async (invoke) => {
+      await invoke(read(flowPath));
+      expect(await invoke(change(flowPath, "makeObject", "loadRow"))).toMatchObject({ kind: "written" });
+    });
+    const after = await subject();
+    expect(after.contentHash).not.toBe(before.contentHash);
+    expect(await isCapabilityGranted(root, after, "readFile:Cast.table.html")).toBe(true);
+  });
+
+  it("waits in Editing with the thread's own changes on the file, or on one it needs", async () => {
+    const { turn, text, waiting, root } = fixture();
+    writeFileSync(path.join(root, tablePath), table("name"));
+    await turn("suggesting", async (invoke) => {
+      await invoke(read(note));
+      await invoke(replace(note, "Mira"));
+      await invoke(create("Notes/Crew.table.html", table("role")));
+    });
+    await turn("editing", async (invoke) => {
+      expect(await invoke(read(note))).toMatchObject({ content: "Mira" });
+      expect(await invoke(change(note, "Mira", "Mina"))).toMatchObject({ kind: "staged" });
+      const uses = flow.replace("Cast.table.html", "Crew.table.html");
+      expect(await invoke(create("Notes/Crew.flow.html", uses))).toMatchObject({ kind: "staged" });
+      expect(await invoke(create(flowPath, flow))).toMatchObject({ kind: "written" });
+    });
+    expect(text(note)).toBe("Mara");
+    expect((await waiting()).sort()).toEqual([note, "Notes/Crew.flow.html", "Notes/Crew.table.html"].sort());
+  });
+
+  it.each(["editing", "suggesting"] as const)(
+    "blocks a change in %s that another thread's waiting ones hold or supply, and names that thread",
+    async (mode) => {
+      const { root, turn, text, waiting } = fixture();
+      await turn("suggesting", async (invoke) => {
+        await invoke(read(note));
+        await invoke(replace(note, "Mira"));
+        await invoke(create(tablePath, table("name")));
+      });
+      await turn(
+        mode,
+        async (invoke) => {
+          await invoke(read(note));
+          expect(await invoke(replace(note, "Mona"))).toEqual({ kind: "blocked", path: note, thread: A });
+          expect(await invoke(create(tablePath, "x"))).toEqual({ kind: "blocked", path: tablePath, thread: A });
+          expect(await invoke(create(flowPath, flow))).toEqual({
+            kind: "blocked",
+            path: flowPath,
+            thread: A,
+            needs: [tablePath],
+          });
+        },
+        B,
+      );
+      expect(text(note)).toBe("Mara");
+      expect(existsSync(path.join(root, flowPath))).toBe(false);
+      expect(await waiting(B)).toEqual([]);
+    },
+  );
+});
+
+describe("a file open in the window that sent the turn", () => {
+  const page = "c".repeat(32);
+  // The window's half, against the routes it calls: `act` decides on each
+  // change it is handed.
+  function openWindow(act: (write: HandedWrite, window: Window) => Promise<unknown>) {
+    const space = fixture();
+    const { root, host, turn } = space;
+    const app = new Hono();
+    app.onError(answerError);
+    mountThreadReviewRoutes(app, root, host);
+    mountFileRoutes(app, { spaceRoot: root, editorSandbox: host, canvasCopies: {} } as RouteContext);
+    const send = (method: string, url: string, body: unknown) =>
+      app.request(url, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const window = {
+      answer: async (operation: string, answer: string) =>
+        (await send("POST", "/api/threads/handed", { operation, answer })).status,
+      save: (operation: string, content: string, at = note) =>
+        send("PUT", `/api/file?path=${encodeURIComponent(at)}`, { content, source: "assistant", operation }),
+    };
+    async function during(script: (invoke: (command: AgentCommand) => Promise<CommandResult>) => Promise<void>) {
+      const closing = new AbortController();
+      const window_ = (async () => {
+        while (!closing.signal.aborted) {
+          const asked = await app.request(`/api/threads/handed?page=${page}`, { signal: closing.signal });
+          if (asked.status === 200) await act(await asked.json(), window);
+        }
+      })();
+      try {
+        return await turn("editing", script, A, page);
+      } finally {
+        closing.abort();
+        await window_;
+      }
+    }
+    return { ...space, ...window, during };
+  }
+  type Window = Pick<ReturnType<typeof openWindow>, "answer" | "save">;
+  const rename = async (invoke: (command: AgentCommand) => Promise<CommandResult>, result: object) => {
+    await invoke(read(note));
+    expect(await invoke(replace(note, "Mira"))).toMatchObject(result);
+  };
+
+  it("takes the change itself, and the thread can undo what its pane saved", async () => {
+    const seen: unknown[] = [];
+    const { during, text, log, undo, written } = openWindow(async (write, { answer, save }) => {
+      seen.push(write);
+      expect(await answer(write.operation, "take")).toBe(204);
+      expect(text(note)).toBe("Mara");
+      const saved = await save(write.operation, "Mira\n");
+      expect([saved.status, await saved.json()]).toEqual([200, { revision: revisionOf("Mira\n") }]);
+      expect((await save(write.operation, "Mira\n")).status).toBe(200);
+      expect((await save(write.operation, "Mine")).status).toBe(409);
+    });
+    await during((invoke) => rename(invoke, { kind: "written", path: note, undo: true }));
+    expect(seen).toMatchObject([{ path: note, revision: revisionOf("Mara"), before: "Mara", content: "Mira" }]);
+    expect(text(note)).toBe("Mira\n");
+    expect((await log()).filter(({ type }) => type === "writing")).toMatchObject([
+      { before: revisionOf("Mara"), after: revisionOf("Mira\n") },
+    ]);
+    const [{ operation }] = await written();
+    await undo(operation);
+    expect(text(note)).toBe("Mara");
+  });
+
+  it("leaves one it doesn't have open to the host, and is never asked about a new one", async () => {
+    const seen: string[] = [];
+    const { during, text } = openWindow(async (write, { answer }) => {
+      seen.push(write.path);
+      await answer(write.operation, "leave");
+    });
+    await during(async (invoke) => {
+      await rename(invoke, { kind: "written" });
+      expect(await invoke(create("Notes/New.md", "New"))).toMatchObject({ kind: "written" });
+    });
+    expect([text(note), text("Notes/New.md"), seen]).toEqual(["Mira", "New", [note]]);
+  });
+
+  it("keeps the assistant from a file the user has changed, or one that can't take a change", async () => {
+    for (const [said, result] of [
+      ["changed", { kind: "refused", code: "conflict" }],
+      ["refuse", { kind: "refused", code: "busy", problems: [expect.stringContaining("can't take a change")] }],
+    ] as const) {
+      const { during, text, written } = openWindow((write, { answer }) => answer(write.operation, said));
+      await during((invoke) => rename(invoke, result));
+      expect([text(note), await written()]).toEqual(["Mara", []]);
+    }
+  });
+
+  it("asks no window about a file that has changed on disk since the turn last looked", async () => {
+    const { root, host, turn } = fixture();
+    await turn("editing", async () => {});
+    const { backend, thread } = await openThreadSandbox(root, host, A);
+    const hand = vi.fn();
+    const { signal } = new AbortController();
+    const write = documentWriter({ root, panes: { hand }, backend, thread, turn: "1", signal, page });
+    const expected = backend.kept().stat(note, "literal")?.revision;
+    writeFileSync(path.join(root, note), "Mine");
+    const document = { set: backend.begin(thread), path: note, expected, content: "Mira" };
+    await expect(write(document, () => undefined)).rejects.toMatchObject({ code: "conflict" });
+    expect(hand).not.toHaveBeenCalled();
+  });
+
+  it("refuses the save when the file changed on disk after it was taken", async () => {
+    const { root, during, text, written } = openWindow(async (write, { answer, save }) => {
+      await answer(write.operation, "take");
+      writeFileSync(path.join(root, note), "Mine");
+      expect((await save(write.operation, "Mira")).status).toBe(409);
+    });
+    await during((invoke) => rename(invoke, { kind: "refused", code: "conflict" }));
+    expect([text(note), await written()]).toEqual(["Mine", []]);
+  });
+
+  it("refuses to hand over a site's page, and any save the host knows nothing of", async () => {
+    const page = "Notes/Page.md";
+    const answers: number[] = [];
+    const { root, during, text, save } = openWindow(async (write, { answer }) => {
+      answers.push(await answer(write.operation, "take"));
+    });
+    writeFileSync(path.join(root, "Notes/_site.json"), JSON.stringify({ id: "site", name: "Site", slug: "site" }));
+    writeFileSync(path.join(root, page), "Page");
+    await during(async (invoke) => {
+      await invoke(read(page));
+      expect(await invoke(replace(page, "x"))).toEqual({ kind: "refused", code: "denied" });
+    });
+    expect(answers).toEqual([403]);
+    expect((await save("unknown", "x", page)).status).toBe(409);
+    expect(text(page)).toBe("Page");
+  });
+});
+
+describe("Undo", () => {
+  it("puts back an edit once, keeps the undone text in History, and tells the model", async () => {
+    const { text, log, undo, written, rename, app } = fixture();
+    const { operation } = await rename();
+    const response = await app.request("/api/threads/undo", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ id: A, operation }),
+    });
+    const undone = [{ operation, path: note, state: "undone" }];
+    expect([response.status, await response.json()]).toEqual([200, undone]);
+    expect(text(note)).toBe("Mara");
+    // The page can lose the first answer and ask again, with a save since.
+    const lines = (await log()).length;
+    expect(await undo(operation)).toEqual(undone);
+    expect((await log()).length).toBe(lines);
+    expect(await written()).toEqual(undone);
+    expect(modelHistory(await log()).at(-1)?.content).toContain(`(The user undid your change to "${note}".)`);
+  });
+
+  it("moves a file the assistant made to the Trash", async () => {
+    const { root, turn, undo } = fixture();
+    const { written } = await turn("editing", async (invoke) => void (await invoke(create("Notes/New.md", "New"))));
+    assert(written);
+    expect(await undo(written[0].operation)).toEqual([
+      { operation: written[0].operation, path: "Notes/New.md", created: true, state: "undone" },
+    ]);
+    expect(existsSync(path.join(root, "Notes/New.md"))).toBe(false);
+    expect(readFileSync(path.join(root, ".trash", "New.md"), "utf8")).toBe("New");
+  });
+
+  it("refuses a file saved since, whoever saved it, and takes back a later change first", async () => {
+    const { root, turn, text, undo, rename } = fixture();
+    const first = await rename("Mira");
+    const { written } = await turn("editing", async (invoke) => {
+      await invoke(read(note));
+      await invoke(replace(note, "Mona"));
+    });
+    assert(written);
+    await expect(undo(first.operation)).rejects.toThrow("has changed since");
+    await undo(written[0].operation);
+    expect(text(note)).toBe("Mira");
+    await undo(first.operation);
+    expect(text(note)).toBe("Mara");
+    const again = await rename("Mila");
+    writeFileSync(path.join(root, note), "Mine");
+    await expect(undo(again.operation)).rejects.toThrow("has changed since");
+    expect(text(note)).toBe("Mine");
+  });
+
+  it("offers none for a text History doesn't keep, and still undoes a new file", async () => {
+    const { turn } = fixture();
+    saveGlobalConfig({ ...loadGlobalConfig(), keepHistory: false });
+    const { written } = await turn("editing", async (invoke) => {
+      await invoke(read(note));
+      expect(await invoke(replace(note, "Mira"))).toMatchObject({ kind: "written", undo: false });
+      expect(await invoke(create("Notes/New.md", "New"))).toMatchObject({ kind: "written", undo: true });
+    });
+    expect(written?.map(({ undo }) => undo)).toEqual([undefined, true]);
+  });
+
+  it("waits for the turn to end, and names no change of another thread", async () => {
+    const { turn, undo, rename } = fixture();
+    const { operation } = await rename();
+    await turn("editing", async () => {
+      await expect(undo(operation)).rejects.toMatchObject({ code: "busy" });
+    });
+    await turn("editing", async () => {}, B);
+    await expect(undo(operation, B)).rejects.toMatchObject({ code: "unavailable" });
+  });
+});
+
+describe("a write a crash cut off", () => {
+  // The thread as a crash leaves it: the line that goes in first, and the
+  // file as it was at that moment.
+  async function cutOff(now: string, undoes = false) {
+    const space = fixture();
+    const { root, spaceId, turn, log, rename } = space;
+    const made = undoes ? await rename() : undefined;
+    if (!made) await turn("editing", async () => {});
+    const [from, to] = made ? ["Mira", "Mara"] : ["Mara", "Mira"];
+    const last = (await log()).findLast((event) => event.type === "asked");
+    assert(last?.type === "asked" && last.turn);
+    const write: ThreadEvent = {
+      type: "writing",
+      at: Date.now(),
+      operation: "cut",
+      turn: last.turn,
+      path: note,
+      before: revisionOf(from),
+      after: revisionOf(to),
+      history: "version",
+      ...(made && { undoes: made.operation }),
+    };
+    await threadStore().append(spaceId, A, [write]);
+    writeFileSync(path.join(root, note), now);
+    return { ...space, made };
+  }
+
+  it("was made when the file holds the new text", async () => {
+    const { written, log } = await cutOff("Mira");
+    expect(await written()).toMatchObject([{ operation: "cut", state: "made", undo: true }]);
+    expect((await log()).at(-1)).toMatchObject({ type: "wrote", operation: "cut" });
+  });
+
+  it("never happened when the file holds the old text", async () => {
+    const { written, log } = await cutOff("Mara");
+    expect(await written()).toEqual([]);
+    expect((await log()).at(-1)).toMatchObject({ type: "unwritten", operation: "cut" });
+  });
+
+  it("can't be told apart once something else wrote the file, and offers no Undo", async () => {
+    const { written, undo } = await cutOff("Mine");
+    expect(await written()).toEqual([{ operation: "cut", path: note, state: "unsure" }]);
+    await expect(undo("cut")).rejects.toThrow("has changed since");
+  });
+
+  it("finishes an Undo that had put the text back, and offers one that hadn't again", async () => {
+    const done = await cutOff("Mara", true);
+    expect(await done.written()).toEqual([{ operation: done.made?.operation, path: note, state: "undone" }]);
+    const not = await cutOff("Mira", true);
+    assert(not.made);
+    expect(await not.written()).toEqual([not.made]);
+    await not.undo(not.made.operation);
+    expect(not.text(note)).toBe("Mara");
+  });
+
+  it("isn't settled while the turn that is writing still runs", async () => {
+    const { host, open, log } = await cutOff("Mira");
+    await host.withAgentTurn(A, async () => {
+      await open();
+      expect(spaceWrites(await log()).get("cut")?.state).toBe("open");
+    });
+  });
+
+  it.each([
+    ["writing", "Mara", { kind: "refused", code: "storage" }, []],
+    ["wrote", "Mira", { kind: "written", path: note, undo: true }, [{ path: note, state: "made", undo: true }]],
+  ] as const)("says what the file holds when the %s line can't be kept", async (lost, holds, answer, changes) => {
+    const { turn, text, written } = fixture();
+    const store = threadStore();
+    const append = store.append.bind(store);
+    const spy = vi.spyOn(store, "append").mockImplementation(async (space, id, events) => {
+      if (events.some(({ type }) => type === lost)) throw new Error("The disk is full");
+      return append(space, id, events);
+    });
+    await turn("editing", async (invoke) => {
+      await invoke(read(note));
+      expect(await invoke(replace(note, "Mira"))).toEqual(answer);
+    });
+    spy.mockRestore();
+    expect([text(note), await written()]).toMatchObject([holds, changes]);
+  });
+});

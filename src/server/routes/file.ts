@@ -855,6 +855,15 @@ export function mountFileRoutes(
 
     if (c.req.method === "PUT") {
       const body = (await c.req.json()) as PutFileRequestBody;
+      const { operation } = body;
+      if (operation !== undefined) {
+        if (!inSpace || !editorSandbox || typeof operation !== "string" || typeof body.content !== "string")
+          return c.text("Expected a change the assistant made to a file of this space", 400);
+        const { panes } = editorSandbox;
+        return c.json<PutFileResponse>(
+          await withFileLock(filePath, () => panes.save(operation, rooted.path, body.content)),
+        );
+      }
       const canvas = isCanvasFile(filePath);
       if (
         body.canvasImport !== undefined &&

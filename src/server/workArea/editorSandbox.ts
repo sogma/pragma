@@ -11,6 +11,7 @@ import { readLibraries } from "../libraries.ts";
 import { resolveRootedPath } from "../rootedFiles.ts";
 import { byteHash } from "./byteSource.ts";
 import { type ContentView, createContentView, withContentView } from "./contentView.ts";
+import { createPaneWrites } from "./paneWrites.ts";
 import { openSandboxBackend, pendingFiles, rootIdentity } from "./sandboxBackend.ts";
 import { fileHash, type Journal, openJournal } from "./sandboxJournal.ts";
 import { createSandboxStore } from "./sandboxStore.ts";
@@ -284,6 +285,7 @@ export function createEditorSandbox(spaceRoot: string) {
   }
 
   return {
+    panes: createPaneWrites(),
     read,
     viewing,
     save,

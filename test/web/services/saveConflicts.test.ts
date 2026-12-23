@@ -1,9 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError, type PutFileResponse, SaveConflictError } from "../../../web/core/apiClient.ts";
+import { ApiError, type PutFileResponse, postCreateEntry, SaveConflictError } from "../../../web/core/apiClient.ts";
 import { createSaveConflicts } from "../../../web/services/saveConflicts.ts";
 import { createSaveQueue } from "../../../web/services/saveQueue.ts";
 
-beforeEach(() => vi.useFakeTimers({ now: new Date(2026, 8, 24, 14, 32) }));
+vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  postCreateEntry: vi.fn(),
+}));
+const createFile = vi.mocked(postCreateEntry);
+
+beforeEach(() => {
+  createFile.mockReset().mockResolvedValue({ path: "copy.md", type: "file" });
+  vi.useFakeTimers({ now: new Date(2026, 8, 24, 14, 32) });
+});
 afterEach(() => vi.useRealTimers());
 
 async function setup(choice: string | null) {
@@ -11,17 +20,16 @@ async function setup(choice: string | null) {
   putFile.mockRejectedValueOnce(new SaveConflictError("changed", 409));
   const queue = createSaveQueue({ putFile, delayMs: 10 });
   const pick = vi.fn(async () => choice);
-  const createFile = vi.fn(async () => undefined);
   const reloadPath = vi.fn(async () => {});
   const onCopySaved = vi.fn();
   const notify = vi.fn();
-  const conflicts = createSaveConflicts({ queue, dialog: { pick }, createFile, reloadPath, onCopySaved, notify });
+  const conflicts = createSaveConflicts({ queue, dialog: { pick }, reloadPath, onCopySaved, notify });
 
   queue.noteRevision("notes/song.table.html", "rev-0");
   queue.schedule("notes/song.table.html", "mine");
   await vi.advanceTimersByTimeAsync(10);
   await vi.advanceTimersByTimeAsync(0);
-  return { queue, putFile, pick, createFile, reloadPath, onCopySaved, notify, conflicts };
+  return { queue, putFile, pick, reloadPath, onCopySaved, notify, conflicts };
 }
 
 describe("createSaveConflicts", () => {
@@ -30,7 +38,7 @@ describe("createSaveConflicts", () => {
     putFile.mockRejectedValueOnce(new SaveConflictError("changed", 409));
     const queue = createSaveQueue({ putFile, delayMs: 10 });
     const pick = vi.fn(async (_options: { options: readonly { id: string }[] }) => null);
-    const deps = { createFile: vi.fn(), reloadPath: vi.fn(), onCopySaved: vi.fn(), notify: vi.fn() };
+    const deps = { reloadPath: vi.fn(), onCopySaved: vi.fn(), notify: vi.fn() };
     createSaveConflicts({ queue, dialog: { pick }, ...deps });
     queue.noteRevision(".agents/skills/review/SKILL.md", "rev-0");
     queue.schedule(".agents/skills/review/SKILL.md", "mine");
@@ -54,9 +62,14 @@ describe("createSaveConflicts", () => {
   });
 
   it("keep both saves a conflicted copy beside the file, still of the same kind, then reloads", async () => {
-    const { queue, createFile, reloadPath, onCopySaved } = await setup("copy");
+    const { queue, reloadPath, onCopySaved } = await setup("copy");
 
-    expect(createFile).toHaveBeenCalledWith("notes", "song (conflicted copy 2026-09-24 1432).table.html", "mine");
+    expect(createFile).toHaveBeenCalledWith(
+      "notes",
+      "song (conflicted copy 2026-09-24 1432).table.html",
+      "file",
+      "mine",
+    );
     expect(onCopySaved).toHaveBeenCalled();
     expect(queue.hasPending()).toBe(false);
     expect(reloadPath).toHaveBeenCalledWith("notes/song.table.html");
@@ -66,12 +79,10 @@ describe("createSaveConflicts", () => {
     const putFile = vi.fn(async (): Promise<PutFileResponse> => ({ revision: "r" }));
     putFile.mockRejectedValueOnce(new SaveConflictError("changed", 409));
     const queue = createSaveQueue({ putFile, delayMs: 10 });
-    const createFile = vi.fn(async () => undefined);
     createFile.mockRejectedValueOnce(new ApiError("Already exists", 409));
     createSaveConflicts({
       queue,
       dialog: { pick: async () => "copy" },
-      createFile,
       reloadPath: async () => {},
       onCopySaved: () => {},
       notify: () => {},
@@ -80,16 +91,15 @@ describe("createSaveConflicts", () => {
     await vi.advanceTimersByTimeAsync(10);
     await vi.advanceTimersByTimeAsync(0);
 
-    expect(createFile).toHaveBeenLastCalledWith("", "a (conflicted copy 2026-09-24 1432 2).md", "mine");
+    expect(createFile).toHaveBeenLastCalledWith("", "a (conflicted copy 2026-09-24 1432 2).md", "file", "mine");
   });
 
   it("keeps the save held if the copy can't be written", async () => {
-    const { queue, createFile, notify, reloadPath } = await setup(null);
+    const { queue, notify, reloadPath } = await setup(null);
     createFile.mockRejectedValue(new Error("disk full"));
     const conflicts = createSaveConflicts({
       queue,
       dialog: { pick: async () => "copy" },
-      createFile,
       reloadPath,
       onCopySaved: () => {},
       notify,

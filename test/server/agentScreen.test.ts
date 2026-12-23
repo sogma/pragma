@@ -119,7 +119,14 @@ async function fixture(files: Record<string, string | Uint8Array> = {}) {
     const model = scriptedAssistant(calls);
     const signal = new AbortController().signal;
     const response = await runChatOn(model, root, shown, [], "Look.", {
-      sandbox: createAssistantTurn(backend, thread, signal, () => grants.current, open),
+      sandbox: createAssistantTurn({
+        backend,
+        thread,
+        turn: "a".repeat(32),
+        signal,
+        grants: () => grants.current,
+        open,
+      }),
       scope: "Notes",
       beside,
       tabs: tabs.map((tab) => ({ path: tab, filePath: path.join(root, tab) })),

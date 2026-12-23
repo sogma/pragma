@@ -30,6 +30,7 @@ import type { ProposalLine, ProposalLines, ProposalOutcome } from "../editPropos
 import { buildProposalAction, countText, el, type ProposalActionLook } from "../lib/dom.ts";
 import { createPathLabel } from "../lib/pathLabel.ts";
 import { diffLines } from "../lineDiff.ts";
+import { changeButton, changeNote, changeRow, createChangeCard, madeText } from "./changeCard.ts";
 import { assistantSave } from "./saveQueue.ts";
 import type { Tabs } from "./tabs.ts";
 
@@ -186,11 +187,7 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
     return row;
   });
 
-  const element = el("div", "card chat-message confirm chat-changes");
-  const head = el("div", "chat-changes-head");
-  const list = el("ul", "chat-changes-list");
-  const footer = el("div", "chat-confirm-actions");
-  element.append(head, list, footer);
+  const { element, head, list, footer } = createChangeCard();
 
   let busy = false;
   let touched = false;
@@ -573,7 +570,7 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
     // takes the change.
     if (isDrawnWhole(row.path) && editOnScreen(row)) return;
     try {
-      await putFile(row.path, row.after, fileEdit(row).revision, assistantSave(fileEdit(row).model));
+      await putFile(row.path, row.after, fileEdit(row).revision, assistantSave(fileEdit(row)));
     } catch (error) {
       if (!(error instanceof SaveConflictError)) throw error;
       if ((await draw(row, true)) === undefined) {
@@ -773,12 +770,7 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
   async function writeEdit(row: Row): Promise<void> {
     if (editOnScreen(row)) return;
     try {
-      const { revision } = await putFile(
-        row.path,
-        row.after,
-        fileEdit(row).revision,
-        assistantSave(fileEdit(row).model),
-      );
+      const { revision } = await putFile(row.path, row.after, fileEdit(row).revision, assistantSave(fileEdit(row)));
       row.step = { at: "applied", how: "written", revision };
     } catch (error) {
       if (error instanceof SaveConflictError) {
@@ -849,16 +841,8 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
     }
     const waiting = rows.filter((row) => row.held && decides(row)).length;
     const waits = waiting === 0 ? "" : ` ${waiting} ${waiting === 1 ? "waits" : "wait"} for you.`;
-    return madeText(total) + waits;
-  }
-
-  function madeText(total: number): string {
     const made = rows.filter((row) => row.made).length;
-    const undone = rows.filter((row) => row.step.at === "undone").length;
-    if (made === 0) return total === 1 ? "Didn't make the change." : `Made none of the ${total} changes.`;
-    if (undone === 0) return made === total ? `Made ${changes(total)}.` : `Made ${made} of ${changes(total)}.`;
-    if (undone === made) return made === 1 ? "Undid the change." : `Undid all ${made} changes.`;
-    return `Made ${changes(made)}. Undid ${undone}.`;
+    return madeText(total, made, rows.filter((row) => row.step.at === "undone").length) + waits;
   }
 
   // A kept card has no buttons, so one still open says so.
@@ -896,14 +880,8 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
   }
 
   function iconButton(className: string, hint: string, run: () => Promise<void>, pointed: Reach): HTMLButtonElement {
-    const button = el("button", `icon-button ${className}`);
-    button.type = "button";
+    const button = changeButton(className, hint, () => void act(run));
     button.disabled = busy;
-    button.setAttribute("aria-label", hint);
-    const glyph = el("span", "chat-change-glyph");
-    glyph.setAttribute("aria-hidden", "true");
-    button.append(glyph);
-    button.addEventListener("click", () => void act(run));
     button.addEventListener("pointerenter", () => setReach(pointed));
     button.addEventListener("pointerleave", () => setReach(undefined));
     return button;
@@ -911,49 +889,38 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
 
   function rowElement(row: Row): HTMLLIElement {
     const { text, state, counts } = said(row);
-    const item = el("li", "chat-change");
-    item.dataset.state = state;
-    const line = el("div", "chat-change-row");
-    const open = el("button", "chat-change-open");
-    open.type = "button";
-    open.disabled = row.folder;
-    if (!row.folder) open.dataset.tooltip = showsFile(row) ? "Show in the editor" : "Open the change";
-    open.addEventListener("click", () => {
-      if (showsFile(row)) void deps.tabs.openEntryBeside(row.path);
-      else void deps.tabs.openProposal(row.view);
-    });
-    const path = el("span", "chat-change-path");
-    path.append(createPathLabel(row.path, pathNames, { type: row.folder ? "directory" : "file" }));
-    const meta = el("span", "chat-change-meta");
-    if (counts) {
-      meta.append(el("span", "chat-change-added", `+${counts[0]}`), el("span", "chat-change-removed", `−${counts[1]}`));
-    }
-    if (state === "applied" || state === "changed") {
-      const icon = el("span", "chat-change-glyph chat-change-state-icon");
-      icon.setAttribute("aria-hidden", "true");
-      meta.append(icon);
-    }
-    if (text) meta.append(el("span", "", text));
-    open.append(path, meta);
-
-    const buttons = el("span", "chat-change-actions");
+    const buttons: HTMLButtonElement[] = [];
     const h = hints(row);
     const at = row.index;
     if (decides(row) && (row.held || row.step.at === "drawn")) {
-      buttons.append(
+      buttons.push(
         iconButton("chat-change-apply", h.apply, () => apply(row, rows.length === 1), { action: "apply", row: at }),
         iconButton("chat-change-decline", h.decline, () => decline(row), { action: "decline", row: at }),
       );
     }
     if (!row.held && applied(row)) {
-      buttons.append(iconButton("chat-change-undo", h.undo, () => undo(row), { action: "undo", row: at }));
+      buttons.push(iconButton("chat-change-undo", h.undo, () => undo(row), { action: "undo", row: at }));
     }
     if (row.held && decidedWhole(row)) {
       const hint = applied(row) ? "Undo accepting, to decide again" : "Undo rejecting, to decide again";
-      buttons.append(iconButton("chat-change-undo", hint, () => redecide(row), { action: "undo", row: at }));
+      buttons.push(iconButton("chat-change-undo", hint, () => redecide(row), { action: "undo", row: at }));
     }
-    line.append(open, buttons);
-    item.append(line);
+    const item = changeRow({
+      path: row.path,
+      folder: row.folder,
+      said: text,
+      state,
+      counts,
+      open: {
+        hint: showsFile(row) ? "Show in the editor" : "Open the change",
+        disabled: row.folder,
+        run() {
+          if (showsFile(row)) void deps.tabs.openEntryBeside(row.path);
+          else void deps.tabs.openProposal(row.view);
+        },
+      },
+      actions: buttons,
+    });
     if (row.lines) item.append(linesElement(row));
 
     const note = noteOf(row);
@@ -988,11 +955,7 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
   // left behind.
   function noteOf(row: Row): HTMLElement | undefined {
     const { step } = row;
-    const warning = (text: string) => {
-      const note = el("div", "chat-change-note is-warning");
-      note.append(el("span", "", text));
-      return note;
-    };
+    const warning = (text: string) => changeNote(text, true);
     if (step.at === "drawn" && step.conflict) {
       return warning(
         isDrawnWhole(row.path)
@@ -1001,15 +964,11 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
       );
     }
     if (step.at === "refused") return warning(step.why);
-    if (step.at === "undone" && step.why) {
-      const note = el("div", "chat-change-note");
-      note.append(el("span", "", step.why));
-      return note;
-    }
+    if (step.at === "undone" && step.why) return changeNote(step.why);
     const uses = usesOf(row)[0];
     if (!uses) return undefined;
-    const note = el("div", "chat-change-note");
-    note.append(el("span", "", "Uses"), createPathLabel(uses.path, pathNames, { type: "file" }));
+    const note = changeNote("Uses");
+    note.append(createPathLabel(uses.path, pathNames, { type: "file" }));
     return note;
   }
 
@@ -1097,22 +1056,7 @@ export function createChangeSet(deps: ChangeSetDeps, turn: readonly TurnChange[]
 export function keptChangeRows(rows: readonly ChatCardRow[]): HTMLElement {
   const list = el("ul", "chat-changes-list");
   for (const row of rows) {
-    const item = el("li", "chat-change");
-    item.dataset.state = row.state;
-    const line = el("div", "chat-change-row");
-    const shown = el("div", "chat-change-open");
-    const path = el("span", "chat-change-path");
-    path.append(createPathLabel(row.path, pathNames, { type: row.folder ? "directory" : "file" }));
-    const meta = el("span", "chat-change-meta");
-    if (row.state === "applied" || row.state === "changed") {
-      const icon = el("span", "chat-change-glyph chat-change-state-icon");
-      icon.setAttribute("aria-hidden", "true");
-      meta.append(icon);
-    }
-    meta.append(el("span", "", row.said));
-    shown.append(path, meta);
-    line.append(shown);
-    item.append(line);
+    const item = changeRow({ path: row.path, folder: row.folder, said: row.said, state: row.state });
     if (row.lines) {
       const lines = el("ul", "chat-change-lines");
       for (const each of row.lines) {
@@ -1130,7 +1074,7 @@ export function keptChangeRows(rows: readonly ChatCardRow[]): HTMLElement {
 }
 
 // Whether a change to the file is taken or left whole by the pane drawing it.
-const isDrawnWhole = (path: string): boolean => isFlowFile(path) || isTableFile(path) || isCanvasFile(path);
+export const isDrawnWhole = (path: string): boolean => isFlowFile(path) || isTableFile(path) || isCanvasFile(path);
 
 // Where a change drawn over its document shows.
 function drawnWhere(path: string): string {

@@ -956,7 +956,7 @@ describe("wireModelPickers", () => {
     expect(document.activeElement?.id).toBe("chat-input");
   });
 
-  it("explains the review step for built-in sandbox edits", () => {
+  it("says which mode leaves changes for review and which makes them right away", () => {
     const { opened, chatPick } = wire("", "", "", "viewing");
     let enabled = false;
     chatPick.follow("", { sandbox: () => enabled, available: [], choose: vi.fn() });
@@ -965,11 +965,11 @@ describe("wireModelPickers", () => {
     const items = opened[0].items ?? [];
     expect(items[0].description).toContain("without making changes");
     expect(items[1].description).toContain("review");
-    expect(items[2].description).toContain("review");
+    expect(items[2].description).toContain("right away, each change with an Undo");
   });
 
   it.each(["claude-code", "claude-subscription", "codex"] as const)(
-    "distinguishes viewing from the two modes that stage changes for %s",
+    "says what each mode lets Pragma's own tools do for %s",
     (agent) => {
       const { opened, chatPick } = wire("", "", "", "viewing");
       const modeChip = document.querySelector<HTMLButtonElement>("#chat-mode-button") as HTMLButtonElement;
@@ -979,9 +979,9 @@ describe("wireModelPickers", () => {
       const items = opened[0].items ?? [];
       expect(opened[0].ariaLabel).toBe("Pragma tool access");
       expect(items[0].description).toContain("Pragma tools can only read");
-      expect(items[0].description).toContain("separate permissions");
-      expect(items.slice(1).every((item) => item.description?.includes("review"))).toBe(true);
-      expect(items.slice(1).every((item) => item.description?.includes("direct edits"))).toBe(true);
+      expect(items[1].description).toContain("Pragma tools leave changes for you to review");
+      expect(items[2].description).toContain("Pragma tools change files right away");
+      expect(items.every((item) => item.description?.includes("separate permissions"))).toBe(true);
       expect(modeChip.dataset.tooltip).toBe(items[0].description);
       for (const label of ["Suggesting", "Editing", "Viewing"]) {
         pickRow(items, label);

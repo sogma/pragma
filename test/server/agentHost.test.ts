@@ -331,7 +331,7 @@ describe.each(
         expect(await invoke(search("working"))).toMatchObject({ data: { matches: [{ path: plan }] } });
         expect(await invoke(search("kept"))).toMatchObject({ data: { matches: [] } });
         expect(await invoke(read())).toMatchObject({ content: "working" });
-        expect(await invoke(edit())).toEqual({ kind: "refused", code: "owned" });
+        expect(await invoke(edit())).toEqual({ kind: "blocked", path: plan, thread: "A" });
       }),
     );
     await host.prompt(turn);

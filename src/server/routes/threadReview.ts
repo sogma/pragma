@@ -2,11 +2,17 @@ import { Readable } from "node:stream";
 import type { Hono } from "hono";
 import { z } from "zod";
 import {
+  type HandedAnswerRequestBody,
+  type HandedWrite,
+  isPageId,
   isThreadId,
   type ThreadRecoveryDeleteRequestBody,
   type ThreadReviewOriginalResponse,
   type ThreadReviewResponse,
+  type ThreadUndoRequestBody,
+  type WrittenChange,
 } from "../../protocol/api.ts";
+import { undoWrite } from "../workArea/directWrites.ts";
 import type { EditorSandbox } from "../workArea/editorSandbox.ts";
 import { boundThread, decideThread } from "../workArea/threadSandbox.ts";
 
@@ -21,6 +27,16 @@ const removal = z.strictObject({
   id: z.string().refine(isThreadId),
   revisions: z.array(z.string().min(1)).min(1),
 }) satisfies z.ZodType<ThreadRecoveryDeleteRequestBody>;
+
+const undo = z.strictObject({
+  id: z.string().refine(isThreadId),
+  operation: z.string().min(1),
+}) satisfies z.ZodType<ThreadUndoRequestBody>;
+
+const answer = z.strictObject({
+  operation: z.string().min(1),
+  answer: z.enum(["take", "leave", "changed", "refuse"]),
+}) satisfies z.ZodType<HandedAnswerRequestBody>;
 
 export function mountThreadReviewRoutes(app: Hono, root: string, host: EditorSandbox) {
   app.get("/api/threads/review", async (c) => {
@@ -42,6 +58,25 @@ export function mountThreadReviewRoutes(app: Hono, root: string, host: EditorSan
     const parsed = decision.safeParse(await c.req.json().catch(() => undefined));
     if (!parsed.success) return c.text("A decision needs the whole reviewed set and version.", 400);
     await decideThread(root, host, parsed.data);
+    return c.body(null, 204);
+  });
+  app.post("/api/threads/undo", async (c) => {
+    const parsed = undo.safeParse(await c.req.json().catch(() => undefined));
+    if (!parsed.success) return c.text("An undo needs a thread and one of its changes.", 400);
+    const { id, operation } = parsed.data;
+    return c.json<WrittenChange[]>(await undoWrite(root, host, id, operation));
+  });
+  app.get("/api/threads/handed", async (c) => {
+    const page = c.req.query("page");
+    if (!isPageId(page)) return c.text("The next change needs the window it is for.", 400);
+    const write = await host.panes.next(page, c.req.raw.signal);
+    c.header("cache-control", "no-store");
+    return write ? c.json<HandedWrite>(write) : c.body(null, 204);
+  });
+  app.post("/api/threads/handed", async (c) => {
+    const parsed = answer.safeParse(await c.req.json().catch(() => undefined));
+    if (!parsed.success) return c.text("An answer needs the change it is about.", 400);
+    await host.panes.answer(parsed.data.operation, parsed.data.answer);
     return c.body(null, 204);
   });
   app.get("/api/threads/recovery", async (c) => {

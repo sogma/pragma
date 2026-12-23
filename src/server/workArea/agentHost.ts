@@ -40,6 +40,7 @@ import { checkFlowInView } from "../checkProposal.ts";
 import { applyChanges, changesInput } from "../findReplace.ts";
 import { createPassageSearch, PASSAGE_DESCRIPTION, passageInput } from "../passageSearch.ts";
 import { isLookable, type LookItem, lookInputs, pictureName } from "../shownPictures.ts";
+import type { WriteDocument } from "./directWrites.ts";
 import type { AgentScreen } from "./screen.ts";
 import { type PendingSet, type SpaceFS, WorkAreaError, type WorkAreaFailure, type WorkThread } from "./spaceFS.ts";
 import type { Receipt, StagingBackend } from "./stagingBackend.ts";
@@ -76,6 +77,10 @@ export type CommandResult =
   | { kind: "passages"; data: PassageResults & { folders: string[] } }
   | { kind: "pictures"; items: LookItem[] }
   | { kind: "staged"; callId: string; receipt: Receipt }
+  /** Changed in the space itself. */
+  | { kind: "written"; path: string; undo: boolean }
+  /** Another thread's waiting changes hold the path, or supply what it needs. */
+  | { kind: "blocked"; path: string; thread: string; needs?: string[] }
   | { kind: "approval"; path: string }
   | { kind: "refused"; code: Exclude<WorkAreaFailure, "approval">; problems?: string[] };
 
@@ -89,6 +94,8 @@ export interface AgentRequest {
   readonly sessionId?: string;
   readonly signal: AbortSignal;
   readonly writable: boolean;
+  /** Changes are made in the space itself, but for those that must wait. */
+  readonly direct: boolean;
   /** The addresses on screen, a library's among them only while the
    * assistant may see it. */
   readonly shown: readonly string[];
@@ -127,8 +134,25 @@ export interface AgentHost {
     signal: AbortSignal;
     screen?: AgentScreen;
     grants(thread: WorkThread): AgentGrants | undefined;
+    /** Writes to the space itself. Given in Editing alone: without it every
+     * change waits for review. */
+    write?: WriteDocument;
     progress?(text: string): void;
   }): Promise<AgentOutcome>;
+}
+
+/** What became of a change, in words for the model that asked for it. */
+export function changeOutcome(result: Extract<CommandResult, { kind: "staged" | "written" | "blocked" }>): string {
+  if (result.kind === "staged")
+    return `Staged for thread review: ${JSON.stringify(result.receipt.paths)}. The kept files are unchanged.`;
+  const path = JSON.stringify(result.path);
+  if (result.kind === "written")
+    return `Changed in the space: ${path}. ${result.undo ? "The user can undo it." : "It can't be undone from the thread."}`;
+  const needs = result.needs?.length ? `It needs ${JSON.stringify(result.needs)}, which` : "It";
+  const waits = result.needs?.length
+    ? "only another thread's waiting changes supply"
+    : "has another thread's changes waiting for review";
+  return `Nothing was changed at ${path}. ${needs} ${waits}. Tell the user, who can keep or discard them in that thread.`;
 }
 
 function address(input: string, folder = false): string {
@@ -516,8 +540,11 @@ function editorTools(
   turnId: string,
   grants: () => AgentGrants | undefined,
   screen: AgentScreen | undefined,
+  write: WriteDocument | undefined,
 ): AgentRequest["invoke"] {
   const reads = new Map<string, string>();
+  // What each file the turn wrote in the space was left as.
+  const left = new Map<string, string | undefined>();
   function current() {
     const access = grants();
     if (!access) throw new WorkAreaError("denied", "Tool access revoked");
@@ -569,10 +596,18 @@ function editorTools(
     return { kind: "pictures", items };
   }
 
+  // Asked only once the thread may change the path, so a refusal never tells
+  // of one it can't see.
+  function checkOwner(target: string) {
+    const holder = backend.owner(set.sandboxId, target);
+    if (holder && holder !== set.threadId) throw new WorkAreaError("owned", "Another thread owns this path");
+  }
+
   function replacement(target: string) {
     const { access, view, kept } = current();
     const file = visibleFile(view, kept, target, access);
     allowEdit(access, file.paths);
+    checkOwner(target);
     return file;
   }
 
@@ -580,6 +615,7 @@ function editorTools(
     const { access, view, kept } = current();
     if (!within(access.read, target)) throw new WorkAreaError("unavailable", "No such folder");
     allowEdit(access, [target]);
+    checkOwner(target);
     if (view.stat(target, "as-spelled") || kept.stat(target, "as-spelled")) {
       throw new WorkAreaError("conflict", "Destination unavailable");
     }
@@ -588,19 +624,37 @@ function editorTools(
   // A layer draws the file it names, and the thread can ask to see the
   // picture: naming one is reading it, so only a file it may read will do.
   async function canvasText(target: string, content: string, before: string | undefined) {
-    const { access, view } = current();
-    const checked = await checkCanvas(content, target, before, (path) =>
-      !isLibraryPath(path) && within(access.read, path) && view.stat(path)?.kind === "file"
-        ? undefined
-        : `this thread can't read a file at "${path}".`,
-    );
-    return checked.problems.length ? checked : checked.content;
+    const { access, view, kept } = current();
+    // A layer only needs its picture to be there, whichever version it has.
+    const needs = new Set<string>();
+    const checked = await checkCanvas(content, target, before, (path) => {
+      if (isLibraryPath(path) || !within(access.read, path) || view.stat(path)?.kind !== "file")
+        return `this thread can't read a file at "${path}".`;
+      if (kept.stat(path)?.kind !== "file") needs.add(path);
+      return undefined;
+    });
+    return { ...checked, needs: [...needs] };
+  }
+
+  // What of `needs` one view has otherwise than the other.
+  function differing(needs: readonly string[], one: SpaceFS, other: SpaceFS) {
+    return needs.filter((path) => {
+      const [a, b] = [one.stat(path), other.stat(path)];
+      return a?.kind !== b?.kind || (a?.kind === "file" && a.revision !== b?.revision);
+    });
+  }
+
+  // Names the thread whose waiting changes stand in the way.
+  function blocked(path: string, needs?: string[]): CommandResult {
+    const thread = backend.owner(set.sandboxId, needs?.[0] ?? path);
+    return thread ? { kind: "blocked", path, thread, ...(needs && { needs }) } : { kind: "refused", code: "owned" };
   }
 
   // A passage is found again in the text as it stands, so one edit may follow
   // the turn's own last change without a fresh read. A whole new text may
   // not: it would undo what the model hasn't read.
   function leftByTurn(target: string, revision: string) {
+    if (left.get(target) === revision) return true;
     return backend
       .review(set)
       .operations.some(
@@ -668,33 +722,49 @@ function editorTools(
       if ("problem" in written) return { kind: "refused", code: "invalid", problems: [written.problem] };
       const checked = checkedText(target, written.text, file?.content);
       if ("problem" in checked) return { kind: "refused", code: "invalid", problems: [checked.problem] };
-      const text = isCanvasFile(target) ? await canvasText(target, checked.text, file?.content) : checked.text;
-      if (typeof text !== "string") return { kind: "refused", code: "invalid", problems: text.problems };
+      const canvas = isCanvasFile(target) ? await canvasText(target, checked.text, file?.content) : undefined;
+      if (canvas?.problems.length) return { kind: "refused", code: "invalid", problems: canvas.problems };
+      const text = canvas?.content ?? checked.text;
+      const { view, kept, access } = current();
       let flow: Awaited<ReturnType<typeof prepareFlow>> | undefined;
       if (isFlowFile(target)) {
-        const { view, kept, access } = current();
         flow = await prepareFlow(view, kept, access, target, text, file?.content);
         if (flow.problems.length) return { kind: "refused", code: "invalid", problems: flow.problems };
       }
+      // What Keep will check it against: the space and this thread's changes.
+      // Another thread's could be discarded, and leave this one broken.
+      const own = backend.reviewView(set);
+      const foreign = differing(flow?.needs ?? canvas?.needs ?? [], view, own);
+      if (foreign.length) {
+        flow &&= await prepareFlow(own, kept, access, target, text, file?.content);
+        if (!flow || flow.problems.length) return blocked(target, foreign);
+      }
+      const needs = flow?.needs ?? canvas?.needs ?? [];
       const change = { path: target, content: flow?.content ?? text, needs: flow?.needs };
+      const recheck = (): undefined => {
+        if (file) replacement(target);
+        else creation(target);
+        flow?.verify(backend.reviewView(set), current().access);
+      };
+      const waits = backend.owner(set.sandboxId, target) || differing(needs, own, kept).length;
+      if (write && !waits) {
+        const { undo } = await write({ set, path: target, expected: file?.revision, content: change.content }, recheck);
+        left.set(target, backend.kept().stat(target)?.revision);
+        return { kind: "written", path: target, undo };
+      }
       const callId = randomUUID();
       const receipt = await backend.stage(
         { set, turnId, callId },
         [file ? { kind: "replace", expected: file.revision, ...change } : { kind: "create", ...change }],
-        () => {
-          if (file) replacement(target);
-          else creation(target);
-          if (flow) {
-            const { view, access } = current();
-            flow.verify(view, access);
-          }
-        },
+        recheck,
       );
       return { kind: "staged", callId, receipt };
     } catch (error) {
       const code = error instanceof WorkAreaError ? error.code : "storage";
       if (code === "approval") return { kind: "approval", path: target };
-      return { kind: "refused", code };
+      if (code === "owned") return blocked(target);
+      // A file open in a window says what keeps it from taking the change.
+      return { kind: "refused", code, ...(code === "busy" && { problems: [(error as Error).message] }) };
     }
   }
 
@@ -722,7 +792,7 @@ export function createAgentHost(
 ): AgentHost {
   let running = false;
   return {
-    async prompt({ turnId, prompt, images, signal, screen, grants, progress }) {
+    async prompt({ turnId, prompt, images, signal, screen, grants, write, progress }) {
       if (running) throw new WorkAreaError("busy", "A turn is running");
       if (signal.aborted) return { status: "cancelled" };
       let active = true;
@@ -746,6 +816,7 @@ export function createAgentHost(
           sessionId,
           signal,
           writable: !!initial.edit?.length,
+          direct: !!write,
           shown: screen?.shown ?? [],
           looks: looksOffered(backend.working(set.sandboxId), screen),
           revoke() {
@@ -754,7 +825,7 @@ export function createAgentHost(
           progress(text) {
             if (live()) progress?.(text);
           },
-          invoke: editorTools(backend, set, turnId, access, screen),
+          invoke: editorTools(backend, set, turnId, access, screen, write),
         });
         sessionId = outcome.sessionId ?? sessionId;
         return signal.aborted ? { status: "cancelled", sessionId } : outcome;

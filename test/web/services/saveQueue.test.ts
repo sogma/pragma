@@ -222,6 +222,21 @@ describe("createSaveQueue", () => {
       expect(queue.hasPending("a.md")).toBe(false);
     });
 
+    it("still names what wrote the save, alone or with typing on top", async () => {
+      const { queue, putFile } = setup();
+      const source = { source: "assistant", operation: "one" } as const;
+      queue.noteRevision("a.md", "rev-0");
+      for (const typed of [undefined, "theirs, then typed"]) {
+        putFile.mockRejectedValueOnce(new Error("Network error"));
+        queue.schedule("a.md", "theirs", undefined, source);
+        const saved = queue.flush("a.md");
+        if (typed) queue.schedule("a.md", typed);
+        await saved;
+        await vi.runAllTimersAsync();
+        expect(putFile).toHaveBeenLastCalledWith("a.md", typed ?? "theirs", expect.anything(), source);
+      }
+    });
+
     it("lets a newer edit supersede the content being retried", async () => {
       const { queue, putFile } = setup();
       putFile.mockRejectedValueOnce(new Error("offline"));

@@ -173,7 +173,7 @@ export function createFlowProposals(deps: FlowProposalsDeps): FlowProposals {
       const merge = mergeFlowChange(graphs.base, graphs.theirs, live);
       Object.assign(landed, { merge, prior: structuredClone(live) });
       return merge.changes.length > 0 ? merge.graph : undefined;
-    }, assistantSave(edit.model));
+    }, assistantSave(edit));
     const { merge, prior } = landed;
     if (!merge) return undefined;
     if (prior && !graphs.undo) onLines?.({ lines: linesOf(merge, prior), current: -1 });

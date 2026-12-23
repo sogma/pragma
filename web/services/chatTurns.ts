@@ -2,10 +2,11 @@ import type { ChatTurnProgress } from "../../src/protocol/api.ts";
 import { countText } from "../lib/dom.ts";
 import { Emitter } from "../lib/emitter.ts";
 
-export function turnCounts({ listed, read, staged }: ChatTurnProgress): string {
+export function turnCounts({ listed, read, staged, written }: ChatTurnProgress): string {
   const parts: string[] = [];
   if (listed) parts.push(countText(listed, "listing"));
   if (read) parts.push(countText(read, "read"));
+  if (written) parts.push(countText(written, "change"));
   if (staged) parts.push(countText(staged, "staged change"));
   return parts.join(" · ");
 }

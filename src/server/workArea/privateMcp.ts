@@ -18,10 +18,17 @@ import {
 import { readRequestBody } from "../requestBody.ts";
 import { LOOK_AT_GALLERY_DESCRIPTION, lookAtImageDescription } from "../shownPictures.ts";
 import { pragmaVersion } from "../version.ts";
-import { type AgentCommand, type AgentRequest, agentInputs, type CommandResult, workingPassages } from "./agentHost.ts";
+import {
+  type AgentCommand,
+  type AgentRequest,
+  agentInputs,
+  type CommandResult,
+  changeOutcome,
+  workingPassages,
+} from "./agentHost.ts";
 
 type Turn = Pick<AgentRequest, "invoke" | "signal"> &
-  Partial<Pick<AgentRequest, "shown" | "looks">> & { scope?: string; prompting?(): boolean };
+  Partial<Pick<AgentRequest, "shown" | "looks" | "direct">> & { scope?: string; prompting?(): boolean };
 const loopback = "127.0.0.1";
 export const PRIVATE_MCP_PORT = 45679;
 const route = "/mcp";
@@ -73,9 +80,11 @@ function answer(result: CommandResult, shown: readonly string[]) {
       return visible && folders.every(relative) ? text(JSON.stringify(result.data)) : failed();
     }
     case "staged":
-      return result.receipt.paths.every(relative)
-        ? text(`Staged ${JSON.stringify(result.receipt.paths)} for thread review. The kept files are unchanged.`)
-        : failed();
+      return result.receipt.paths.every(relative) ? text(changeOutcome(result)) : failed();
+    case "written":
+      return relative(result.path) ? text(changeOutcome(result)) : failed();
+    case "blocked":
+      return [result.path, ...(result.needs ?? [])].every(relative) ? refuse(changeOutcome(result)) : failed();
     case "approval":
       return refuse("This action needs user approval.");
     case "refused":
@@ -191,11 +200,12 @@ function tools(
     );
   }
   if (inputs.propose_create_document && inputs.propose_edits && inputs.propose_edit_file) {
+    const place = turn.direct ? "in the space itself, right away" : "staged for thread review";
+    const running = turn.direct ? "Only the user can run it." : "Only the user can Keep or run it.";
     mcp.registerTool(
       "propose_create_document",
       {
-        description:
-          "Stage a complete new document at an unused space-relative path for thread review. propose_edits says how a canvas is written.",
+        description: `Create a complete new document at an unused space-relative path, ${place}. propose_edits says how a canvas is written.`,
         inputSchema: inputs.propose_create_document,
       },
       (args, { signal }) => run({ name: "propose_create_document", arguments: args }, signal),
@@ -203,7 +213,7 @@ function tools(
     mcp.registerTool(
       "propose_edits",
       {
-        description: `Change parts of a document, staged for thread review. ${CHANGES_DESCRIPTION} Read the whole document in this turn first. When editing a Flow (.flow.html), preserve its title, metadata and version. ${CANVAS_GUIDE} Only the user can Keep or run it.`,
+        description: `Change parts of a document, ${place}. ${CHANGES_DESCRIPTION} Read the whole document in this turn first. When editing a Flow (.flow.html), preserve its title, metadata and version. ${CANVAS_GUIDE} ${running}`,
         inputSchema: inputs.propose_edits,
       },
       (args, { signal }) => run({ name: "propose_edits", arguments: args }, signal),
@@ -211,8 +221,7 @@ function tools(
     mcp.registerTool(
       "propose_edit_file",
       {
-        description:
-          "Stage a complete replacement for thread review, to rewrite most of a document; for less, use propose_edits. Read the whole document in this turn first. When editing a Flow (.flow.html), preserve its title, metadata and version. Only the user can Keep or run it.",
+        description: `Replace a whole document, ${place}, to rewrite most of it; for less, use propose_edits. Read the whole document in this turn first. When editing a Flow (.flow.html), preserve its title, metadata and version. ${running}`,
         inputSchema: inputs.propose_edit_file,
       },
       (args, { signal }) => run({ name: "propose_edit_file", arguments: args }, signal),

@@ -8,9 +8,11 @@ import { forgetSpaceStorage } from "../../src/server/spaceStorage.ts";
 import {
   ATTACHED_TEXT_CHARS,
   attachedText,
+  formatThreadEvents,
   isChatAttachments,
   isChatImageReferences,
   parseThreadLog,
+  type ThreadEvent,
 } from "../../src/server/threadLog.ts";
 import { type ChatImageData, threadStore } from "../../src/server/threadStore.ts";
 import {
@@ -32,6 +34,7 @@ import {
   runChatTurn,
   saveChatImage,
   ThreadBusyError,
+  TurnSentError,
   threadNamed,
 } from "../../src/server/threads.ts";
 import { avif, decoded } from "../support/avif.ts";
@@ -100,6 +103,53 @@ describe("a thread's turns", () => {
     const events = parseThreadLog(await readFile(path.join(dir, `${A}.jsonl`), "utf8"));
     expect(events.map((event) => event.type)).toEqual(["created", "asked", "answered"]);
     expect(await listThreads(root)).toEqual([expect.objectContaining({ id: A, scope: "projects/a", title: "Hi" })]);
+  });
+
+  it("names each turn and its mode in the log, and answers a message sent twice only once", async () => {
+    const root = space();
+    const seen: ChatMessage[][] = [];
+    const turn = "1".repeat(32);
+    const sent = { thread: A, turn, scope: "", message: "Hi", mode: "editing" as const };
+    await runChatTurn(root, sent, answering("Hello.", seen), { title: untitled });
+    await expect(runChatTurn(root, sent, answering("Again.", seen), { title: untitled })).rejects.toThrow(
+      TurnSentError,
+    );
+    const failing = { ...sent, turn: "2".repeat(32), message: "Break" };
+    const fail = async () => {
+      throw new Error("No answer");
+    };
+    await expect(runChatTurn(root, failing, fail, { title: untitled })).rejects.toThrow("No answer");
+    await expect(runChatTurn(root, failing, answering("Again.", seen), { title: untitled })).rejects.toThrow(
+      TurnSentError,
+    );
+    expect(seen).toHaveLength(1);
+    const events = await threadStore().read(idOf(root), A);
+    expect(events?.slice(1)).toMatchObject([
+      { type: "asked", turn, mode: "editing" },
+      { type: "answered", turn },
+      { type: "asked", turn: failing.turn, mode: "editing" },
+      { type: "failed", turn: failing.turn },
+    ]);
+    // The host's own name for it, for a turn sent without one.
+    await runChatTurn(root, { thread: B, scope: "", message: "Hi" }, answering("Hello."), { title: untitled });
+    const [, asked, answered] = (await threadStore().read(idOf(root), B)) ?? [];
+    expect(asked).toMatchObject({ type: "asked", turn: expect.stringMatching(/^[0-9a-f]{32}$/), mode: "suggesting" });
+    expect(answered).toMatchObject({ turn: (asked as { turn: string }).turn });
+  });
+
+  it("reads back the two lines around a write to the space, and skips one that names no file or text", () => {
+    const [before, after] = ["a".repeat(64), "b".repeat(64)];
+    const write = { type: "writing", at: 1, operation: "o", turn: "t", path: "a.md" } as const;
+    const events: ThreadEvent[] = [
+      { ...write, before, after, history: "v" },
+      { type: "wrote", at: 2, operation: "o" },
+      { ...write, operation: "undo", before: after, after: before, undoes: "o" },
+      { ...write, operation: "made", after },
+      { ...write, operation: "unmade", before: after, undoes: "made" },
+    ];
+    expect(parseThreadLog(formatThreadEvents(events))).toEqual(events);
+    const bad = [{}, { before: "short", after }, { after: "short" }, { after, path: "" }, { after, operation: 1 }];
+    for (const fields of bad) expect(parseThreadLog(JSON.stringify({ ...write, ...fields }))).toEqual([]);
   });
 
   it("keeps the pages a turn read with the thread, for the next turn to read again", async () => {

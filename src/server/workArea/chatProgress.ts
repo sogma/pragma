@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import type { ChatStopRequestBody, ChatTurnProgress } from "../../protocol/api.ts";
 import type { AcpAgent } from "./acpAdapter.ts";
 import type { CommandResult } from "./agentHost.ts";
@@ -49,18 +48,19 @@ export type ChatActivity = ReturnType<typeof startChatActivity>;
 export function startChatActivity(
   root: string,
   view: View | undefined,
-  thread: string,
+  { thread, turn }: Pick<ChatTurnProgress, "thread" | "turn">,
   signal: AbortSignal,
   agent?: AcpAgent,
   stop?: () => void,
 ) {
   const progress: ChatTurnProgress = {
     thread,
-    turn: randomUUID(),
+    turn,
     phase: agent ? "starting" : "working",
     listed: 0,
     read: 0,
     staged: 0,
+    written: 0,
   };
   const entry: Activity = { root, spaceId: view?.spaceId, sandboxId: view?.sandboxId, progress, agent, stop };
   active.add(entry);
@@ -101,6 +101,7 @@ export function startChatActivity(
         operations.add(result.receipt.operationId);
         counts.staged(operations.size);
       }
+      if (result.kind === "written") progress.written++;
     },
     // The log still owns the thread while it saves the result. A late
     // Stop cannot change that result or turn an answer into a failure.

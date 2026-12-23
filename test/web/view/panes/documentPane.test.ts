@@ -1191,6 +1191,26 @@ describe("documentPane", () => {
     expect(pane.restore("anything")).toBe(false);
   });
 
+  it("propose() saves every part of a rewrite under the operation it came as, a property or title alone too", async () => {
+    const { pane, documents, queue } = setup();
+    const model = documents.adopt(noteFile());
+    await pane.setInput(songTab(), current);
+    for (const [from, to] of [
+      ["tags:", "status: draft\ntags:"],
+      ["# Song", "# Ballad"],
+      ["line", "verse"],
+    ]) {
+      const before = model.content();
+      const newContent = before.replace(from, to);
+      expect(newContent).not.toBe(before);
+      queue.schedule.mockClear();
+      pane.propose({ path: "notes/song.md", before, newContent, revision: "r", operation: "one" }, vi.fn(), true);
+      expect(queue.schedule).toHaveBeenCalled();
+      for (const [, , , source] of queue.schedule.mock.calls)
+        expect(source).toEqual({ source: "assistant", operation: "one" });
+    }
+  });
+
   it("propose() leaves a property the proposal didn't change as the user set it", async () => {
     const { pane, documents } = setup();
     const model = documents.adopt(noteFile());

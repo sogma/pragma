@@ -111,6 +111,9 @@ import type {
   GitActionResponse,
   GitCommitRequestBody,
   GitStatus,
+  HandedAnswer,
+  HandedAnswerRequestBody,
+  HandedWrite,
   HistoryFile,
   HistoryFilesResponse,
   HistorySettings,
@@ -239,6 +242,7 @@ import type {
   ThreadReviewRequestBody,
   ThreadReviewResponse,
   ThreadSummary,
+  ThreadUndoRequestBody,
   ThumbnailUsageResponse,
   TrashEntry,
   TrashFileResponse,
@@ -249,6 +253,7 @@ import type {
   UploadEntryResponse,
   VideoModelsResponse,
   WriteTableResponse,
+  WrittenChange,
 } from "../../src/protocol/api.ts";
 import {
   besideParam,
@@ -1449,7 +1454,10 @@ export async function putFile(
   filePath: string,
   content: string,
   baseRevision?: string,
-  source?: Pick<PutFileRequestBody, "source" | "sourceRef" | "canvasImport" | "canvasRelease" | "canvasVersion">,
+  source?: Pick<
+    PutFileRequestBody,
+    "source" | "sourceRef" | "operation" | "canvasImport" | "canvasRelease" | "canvasVersion"
+  >,
 ): Promise<PutFileResponse> {
   // A failed write throws, like every other call here. Everything that
   // writes a document goes through saveQueue, which catches this and retries
@@ -2078,7 +2086,7 @@ function chatViewQuery(context: ChatViewContext, beside: ChatViewContext | undef
 /** `beside` is the tab the other editor group shows, when it names a file. */
 export async function postChat(
   context: ChatViewContext,
-  turn: Pick<ChatRequestBody, "thread" | "scope" | "message" | "tabs" | "attached" | "keepModel">,
+  turn: Pick<ChatRequestBody, "thread" | "turn" | "page" | "scope" | "message" | "tabs" | "attached" | "keepModel">,
   models: Pick<ChatRequestBody, "model" | "effort" | "mode"> = {},
   beside?: ChatViewContext,
 ): Promise<ChatResponse> {
@@ -2094,6 +2102,8 @@ export async function postChat(
 export function postAgentChat(
   {
     thread,
+    turn,
+    page,
     scope,
     message,
     mode,
@@ -2101,8 +2111,8 @@ export function postAgentChat(
     agentModel,
     agentImages,
     editor,
-  }: Required<Pick<ChatRequestBody, "thread" | "scope" | "message" | "mode" | "agent">> &
-    Pick<ChatRequestBody, "editor" | "agentModel" | "agentImages">,
+  }: Required<Pick<ChatRequestBody, "thread" | "turn" | "scope" | "message" | "mode" | "agent">> &
+    Pick<ChatRequestBody, "page" | "editor" | "agentModel" | "agentImages">,
   signal: AbortSignal,
 ): Promise<ChatResponse> {
   const { focused, beside, selection, node, selectedFile, tabs } = editor ?? {};
@@ -2111,6 +2121,8 @@ export function postAgentChat(
     method: "POST",
     body: {
       thread,
+      turn,
+      page,
       scope,
       message,
       mode,
@@ -2129,6 +2141,32 @@ export function postChatStop({ thread, turn }: ChatStopRequestBody): Promise<voi
     method: "POST",
     body: { thread, turn },
     fallback: "Could not stop the turn.",
+  });
+}
+
+/** The next change for this window to make, or undefined when the host has none
+ * after a while. */
+export async function fetchHandedWrite(page: string, signal: AbortSignal): Promise<HandedWrite | undefined> {
+  const response = await apiFetch(`/api/threads/handed?page=${encodeURIComponent(page)}`, {
+    signal,
+    fallback: "Couldn't ask for the assistant's changes",
+  });
+  return response.status === 204 ? undefined : response.json();
+}
+
+export function postHandedAnswer(operation: string, answer: HandedAnswer): Promise<void> {
+  return requestVoid("/api/threads/handed", {
+    method: "POST",
+    body: { operation, answer } satisfies HandedAnswerRequestBody,
+    fallback: "Couldn't answer for the assistant's change",
+  });
+}
+
+export async function postThreadUndo(id: string, operation: string): Promise<WrittenChange[]> {
+  return request<WrittenChange[]>("/api/threads/undo", {
+    method: "POST",
+    body: { id, operation } satisfies ThreadUndoRequestBody,
+    fallback: "Couldn't undo the change",
   });
 }
 

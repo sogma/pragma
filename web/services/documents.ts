@@ -112,8 +112,8 @@ export interface DocumentModel {
   applyContentChanges(changes: ChangeSet, source?: BodyChangeSource): void;
   // Replaces the whole body, as one change every view maps through.
   setBody(text: string, origin?: unknown): void;
-  setTitleText(text: string, origin?: unknown): void;
-  notePropertiesChanged(origin?: unknown): void;
+  setTitleText(text: string, origin?: unknown, source?: SaveSource): void;
+  notePropertiesChanged(origin?: unknown, source?: SaveSource): void;
   // Folds keys a server-side write has already put in the file (a publish's
   // `id` and `pushed`) into the frontmatter without scheduling a save: the
   // file has them, and a save would mark the document changed since.
@@ -373,16 +373,16 @@ export function createDocuments(deps: DocumentsDeps): DocumentsService {
         if (text === bodyText.toString()) return;
         applyBodyChanges(ChangeSet.of({ from: 0, to: bodyText.length, insert: text }, bodyText.length), { origin });
       },
-      setTitleText(text, origin) {
+      setTitleText(text, origin, source) {
         if (!title || title.text === text) return;
         title.text = text;
         recomputeLineOffset();
-        scheduleSave();
+        scheduleSave(source);
         emit({ kind: "title", origin });
       },
-      notePropertiesChanged(origin) {
+      notePropertiesChanged(origin, source) {
         recomputeLineOffset();
-        scheduleSave();
+        scheduleSave(source);
         emit({ kind: "properties", origin });
       },
       adoptWrittenProperties(values) {

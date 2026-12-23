@@ -1,11 +1,12 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { type ChatRequestBody, isThreadId } from "../../protocol/api.ts";
 import { threadStore } from "../threadStore.ts";
-import { registeredSpaceId, requireThreadView, runChatTurn, UnfinishedReplyError } from "../threads.ts";
+import { newTurnId, registeredSpaceId, requireThreadView, runChatTurn, UnfinishedReplyError } from "../threads.ts";
 import { type AcpAgent, type AcpLaunch, createAcpAdapter } from "./acpAdapter.ts";
 import { createAgentHost } from "./agentHost.ts";
 import type { AgentSnapshot } from "./agentImages.ts";
 import { type ChatActivity, startChatActivity } from "./chatProgress.ts";
+import { documentWriter } from "./directWrites.ts";
 import { readEditorContext, type SandboxEditor } from "./editorContext.ts";
 import type { EditorSandbox } from "./editorSandbox.ts";
 import { withSandboxRecords } from "./sandboxStore.ts";
@@ -13,7 +14,10 @@ import { openScreen, type ScreenPictures } from "./screen.ts";
 import { check } from "./spaceSnapshot.ts";
 import { boundThread, openThreadSandbox } from "./threadSandbox.ts";
 
-export type AcpTurnInput = Pick<ChatRequestBody, "thread" | "scope" | "message" | "mode" | "agentModel"> & {
+export type AcpTurnInput = Pick<
+  ChatRequestBody,
+  "thread" | "turn" | "page" | "scope" | "message" | "mode" | "agentModel"
+> & {
   editor?: SandboxEditor;
   /** Where the pictures on screen are kept once drawn. */
   pictures?: ScreenPictures;
@@ -42,7 +46,7 @@ export async function runAcpTurn(
   root: string,
   host: EditorSandbox,
   launch: AcpLaunch | (() => Promise<AcpLaunch>),
-  { thread, scope, message, mode, agentModel, images, editor, pictures, stop }: AcpTurnInput,
+  { thread, turn = newTurnId(), page, scope, message, mode, agentModel, images, editor, pictures, stop }: AcpTurnInput,
   signal: AbortSignal,
   agent: AcpAgent,
 ) {
@@ -72,9 +76,9 @@ export async function runAcpTurn(
     try {
       return await runChatTurn(
         root,
-        { thread, scope, message, agentModel },
+        { thread, turn, scope, message, mode, agentModel },
         async (log) => {
-          activity = startChatActivity(root, host, thread, signal, agent, stop);
+          activity = startChatActivity(root, host, { thread, turn }, signal, agent, stop);
           try {
             const active = await openThreadSandbox(root, host, thread);
             signal.throwIfAborted();
@@ -101,7 +105,7 @@ export async function runAcpTurn(
             const runner = createAgentHost(active.backend, active.thread, adapter, await session(binding));
             let reply = "";
             const outcome = await runner.prompt({
-              turnId: randomUUID(),
+              turnId: turn,
               prompt: message,
               images: images?.map(({ image }) => image),
               signal,
@@ -110,6 +114,17 @@ export async function runAcpTurn(
                 const current = active.grants();
                 return current && mode === "viewing" ? { read: current.read } : current;
               },
+              ...(mode === "editing" && {
+                write: documentWriter({
+                  root,
+                  panes: host.panes,
+                  backend: active.backend,
+                  thread: active.thread,
+                  turn,
+                  signal,
+                  page,
+                }),
+              }),
               progress(text) {
                 if (text) activity?.replying();
                 reply += text;

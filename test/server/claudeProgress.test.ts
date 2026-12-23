@@ -5,13 +5,13 @@ import type { SpaceChangesResponse } from "../../src/protocol/api.ts";
 import type { ClaudeCodeHost } from "../../src/server/routes/shared.ts";
 import { createSpaceApiRoutes, type SpaceApp } from "../../src/server/routes.ts";
 import { threadStore } from "../../src/server/threadStore.ts";
-import { registeredSpaceId } from "../../src/server/threads.ts";
+import { newTurnId, registeredSpaceId } from "../../src/server/threads.ts";
 import { runAcpTurn } from "../../src/server/workArea/acpTurn.ts";
 import { chatTurns, startChatActivity, stopAcpActivity } from "../../src/server/workArea/chatProgress.ts";
 import { isolateConfig, tempDir, tempSpace } from "../support/isolation.ts";
 
 const thread = "a".repeat(32);
-const initial = { thread, turn: expect.any(String), phase: "starting", listed: 0, read: 0, staged: 0 };
+const initial = { thread, turn: expect.any(String), phase: "starting", listed: 0, read: 0, staged: 0, written: 0 };
 const local = { ownMachine: true, editorSandbox: true, changes: { version: () => "stable" } };
 
 async function changes(app: SpaceApp): Promise<SpaceChangesResponse> {
@@ -112,7 +112,7 @@ describe("local Claude activity in space changes", () => {
     await vi.waitFor(async () => expect(await turns()).toEqual([initial]));
     const first = (await turns())?.[0];
     assert(first);
-    expect(first.turn).toMatch(/^[\da-f-]{36}$/);
+    expect(first.turn).toMatch(/^[\da-f]{32}$/);
     const rejected = await post();
     expect(rejected.status).toBe(409);
     expect(await rejected.json()).toMatchObject({ threadBusy: true });
@@ -264,7 +264,14 @@ describe("local Claude activity in space changes", () => {
   it("keeps snapshots independent across root, space, sandbox and repeated receipts", () => {
     const view = { spaceId: "space", sandboxId: "default" };
     const cancel = vi.fn();
-    const activity = startChatActivity("root", view, thread, new AbortController().signal, "claude-code", cancel);
+    const activity = startChatActivity(
+      "root",
+      view,
+      { thread, turn: newTurnId() },
+      new AbortController().signal,
+      "claude-code",
+      cancel,
+    );
     try {
       const receipt = { operationId: "op", version: 1, paths: ["Draft.md"] };
       const captured = chatTurns("root", view, true);

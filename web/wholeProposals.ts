@@ -146,7 +146,7 @@ export function createWholeProposals<File, Merge, Drawing extends WholeDrawing>(
     if (!sides.undo) onLines?.({ lines: kind.draws(merge, live, "changes", -1).lines, current: -1 });
     if (changes > 0) {
       const prior = kind.copy(live);
-      const left = kind.land(merge, assistantSave(edit.model), sides.undo);
+      const left = kind.land(merge, assistantSave(edit), sides.undo);
       const at = sides.undo ? applies.indexOf(sides.undo) : -1;
       if (at >= 0) applies.splice(at, 1);
       else applies.push({ path: edit.path, before: edit.before, after: edit.newContent, prior, left });

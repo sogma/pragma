@@ -114,6 +114,19 @@ const CHAT_MODE_TEXT: Record<ChatMode, { label: string; description: string }> =
   },
 };
 
+// Where the host makes each change as the assistant asks for it.
+const SANDBOX_MODE_TEXT: Record<ChatMode, string> = {
+  viewing: "Reads and answers without making changes.",
+  suggesting: "Leaves changes for you to review, then keep or discard.",
+  editing: "Changes files right away, each change with an Undo.",
+};
+
+const AGENT_MODE_TEXT: Record<ChatMode, string> = {
+  viewing: "Pragma tools can only read.",
+  suggesting: "Pragma tools leave changes for you to review, then keep or discard.",
+  editing: "Pragma tools change files right away, each change with an Undo.",
+};
+
 export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
   const { settings, modelLists } = deps;
   const { chatAgents, agentModels, agentSpace } = deps.spaceChanges;
@@ -381,15 +394,8 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
 
   const modeScope = () => (thread?.agent ? "Pragma tool access" : "Assistant mode");
   function modeDescription(mode: ChatMode) {
-    if (thread?.agent)
-      return mode === "viewing"
-        ? "Pragma tools can only read. The agent’s own tools have separate permissions."
-        : "Pragma stages edits for review. The agent’s direct edits can take effect immediately.";
-    if (thread?.sandbox?.())
-      return mode === "viewing"
-        ? "Reads and answers without making changes."
-        : "In this space, both Suggesting and Editing leave changes for you to review and keep or discard.";
-    return CHAT_MODE_TEXT[mode].description;
+    if (thread?.agent) return `${AGENT_MODE_TEXT[mode]} The agent’s own tools have separate permissions.`;
+    return thread?.sandbox?.() ? SANDBOX_MODE_TEXT[mode] : CHAT_MODE_TEXT[mode].description;
   }
   function renderMode(mode: ChatMode) {
     const { label } = CHAT_MODE_TEXT[mode];

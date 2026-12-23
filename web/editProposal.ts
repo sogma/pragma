@@ -67,10 +67,11 @@ export interface NewProposal {
 }
 
 /** Who proposed a change: a Flow by its space path, the assistant by the
- * "<providerId>/<model>" ref its turn ran on. */
+ * "<providerId>/<model>" ref its turn ran on, and the operation it came as. */
 export interface ProposedBy {
   source: "flow" | "assistant";
-  sourceRef: string;
+  sourceRef?: string;
+  operation?: string;
 }
 
 /** On an accepted change: who proposed it, which the change's save names so

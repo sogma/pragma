@@ -64,7 +64,15 @@ async function fixture(files: Record<string, string> = {}) {
   const host = createEditorSandbox(spaceRoot);
   assert(host);
   const screen = (editor: SandboxEditor) => openScreen(spaceRoot, host, editor);
-  const sandbox = createAssistantTurn(backend, thread, controller.signal, () => grants.current, screen, activity);
+  const sandbox = createAssistantTurn({
+    backend,
+    thread,
+    turn: "a".repeat(32),
+    signal: controller.signal,
+    grants: () => grants.current,
+    open: screen,
+    activity,
+  });
   const connect = vi.fn(async () => ({ tools: {}, close: async () => undefined }));
   const counted = vi.fn();
   async function run(

@@ -108,27 +108,29 @@ export async function recordKeptChange(
   }
 }
 
-/** Keeps what `filePath` holds now, before `change` writes `next` over it.
- * Best effort: a version that can't be kept never stops the write it precedes. */
-async function keepVersion(
+/** Keeps what `filePath` holds now, before `change` writes `next` over it, and
+ * answers the version holding it. Best effort: a version that can't be kept
+ * never stops the write it precedes. */
+export async function keepVersion(
   spaceRoot: string,
   filePath: string,
   next: string,
   change: HistoryChange,
-  imageChange: boolean,
-): Promise<void> {
+  imageChange = false,
+): Promise<string | undefined> {
   try {
     const target = historyTarget(spaceRoot, filePath);
-    if (!target) return;
+    if (!target) return undefined;
     const content = await contentFiles.readText(filePath).catch(() => undefined);
     // A write that changes nothing keeps nothing: its version would stand
     // where the next writer's belongs, and hand that writer's change its label.
     if (content !== undefined && (content !== next || imageChange)) {
-      await keepText(target, content, change, undefined, filePath, imageChange);
+      return await keepText(target, content, change, undefined, filePath, imageChange);
     }
   } catch {
     // see above
   }
+  return undefined;
 }
 
 async function snapshotImages(
@@ -216,6 +218,7 @@ function historyLock(spaceId: string, spacePath: string): string {
 // A version starts its writer's change, which runs to the next version. A
 // text the same as the newest version's is never kept twice by one writer;
 // from another, it takes the newest's place, whose change came to nothing.
+// The answer is the version holding `content`, if one does.
 async function keepText(
   { spaceId, spacePath }: Target,
   content: string,
@@ -223,19 +226,19 @@ async function keepText(
   id?: string,
   filePath?: string,
   imageChange = false,
-): Promise<void> {
-  if (Buffer.byteLength(content) > MAX_BYTES) return;
+): Promise<string | undefined> {
+  if (Buffer.byteLength(content) > MAX_BYTES) return undefined;
   const store = historyStore();
-  await withFileLock(historyLock(spaceId, spacePath), async () => {
+  return withFileLock(historyLock(spaceId, spacePath), async () => {
     const versions = await store.versions(spaceId, spacePath);
-    if (id && versions.some((version) => version.id === id)) return;
+    if (id && versions.some((version) => version.id === id)) return id;
     const latest = versions[0];
     const now = Date.now();
     if (!imageChange && change.source === "edit" && latest?.source === "edit" && now - latest.time < EDIT_INTERVAL_MS)
-      return;
+      return undefined;
     const images = filePath && isCanvasFile(filePath) ? await snapshotImages(filePath, spacePath, content) : undefined;
     const repeated = !images && latest !== undefined && (await store.read(spaceId, spacePath, latest.id)) === content;
-    if (repeated && latest.source === change.source && latest.sourceRef === change.sourceRef) return;
+    if (repeated && latest.source === change.source && latest.sourceRef === change.sourceRef) return latest.id;
     const version: HistoryVersion = { id: id ?? randomUUID(), time: now, source: change.source };
     if (change.sourceRef !== undefined) version.sourceRef = change.sourceRef;
     await store.add(spaceId, spacePath, version, content, images);
@@ -248,6 +251,7 @@ async function keepText(
         spacePath,
         dropped.map((old) => old.id),
       );
+    return version.id;
   });
 }
 

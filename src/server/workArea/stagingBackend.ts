@@ -98,6 +98,8 @@ export interface StagingBackend {
   begin(thread: WorkThread): PendingSet;
   kept(): SpaceFS;
   working(sandboxId?: string): SpaceFS;
+  /** The thread whose waiting changes, or a job of whose, hold `path`. */
+  owner(sandboxId: string, path: string): string | undefined;
   stage(call: ToolCall, mutations: readonly Mutation[], authorize: () => undefined): Promise<Receipt>;
   save(sandboxId: string, path: string, expected: string, content: Content): Promise<Receipt>;
   /** Saving one picture into the same folder again answers with the first copy. */

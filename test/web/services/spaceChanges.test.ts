@@ -100,7 +100,15 @@ describe("following the space", () => {
 
   it("follows turns independently of the tree, and a failed poll never signals completion", async () => {
     const { turns, followSpace } = changes();
-    const active = { thread: "thread", turn: "first", phase: "starting" as const, listed: 0, read: 0, staged: 0 };
+    const active = {
+      thread: "thread",
+      turn: "first",
+      phase: "starting" as const,
+      listed: 0,
+      read: 0,
+      staged: 0,
+      written: 0,
+    };
     answer.turns = [active];
     const stop = followSpace(vi.fn());
     await tick(0);
@@ -325,7 +333,7 @@ describe("following the space", () => {
     expect(fetch).toHaveBeenCalledTimes(2);
     late.resolve({
       space: "1.0",
-      turns: [{ thread: "thread", turn: "past", phase: "starting", listed: 0, read: 0, staged: 0 }],
+      turns: [{ thread: "thread", turn: "past", phase: "starting", listed: 0, read: 0, staged: 0, written: 0 }],
       reviews: [],
     });
     await tick(0);

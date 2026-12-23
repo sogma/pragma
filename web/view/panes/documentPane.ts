@@ -180,7 +180,7 @@ import {
 } from "../../services/formats.ts";
 import type { ContextMenuService, MenuItem } from "../../services/menus.ts";
 import { createPendingOriginal } from "../../services/pendingOriginal.ts";
-import { readPastSaves, type SaveQueue } from "../../services/saveQueue.ts";
+import { assistantSave, readPastSaves, type SaveQueue, type SaveSource } from "../../services/saveQueue.ts";
 import {
   documentTools,
   type EditorLayout,
@@ -591,11 +591,19 @@ function outsideChanges(before: SplitContent, after: SplitContent): string[] {
 // The parts of a proposed rewrite that live outside the editor's text. Each
 // applies only what the proposal itself changed, so a property it left alone
 // keeps whatever the user set meanwhile.
-function proposedExtras(model: DocumentModel, before: SplitContent, after: SplitContent): ProposalExtra[] {
+function proposedExtras(
+  model: DocumentModel,
+  before: SplitContent,
+  after: SplitContent,
+  by: SaveSource,
+): ProposalExtra[] {
   const extras: ProposalExtra[] = [];
   const title = after.title ?? "";
   if (model.title() && (before.title ?? "") !== title) {
-    extras.push({ label: title ? `Title: "${title}"` : "Remove the title", apply: () => model.setTitleText(title) });
+    extras.push({
+      label: title ? `Title: "${title}"` : "Remove the title",
+      apply: () => model.setTitleText(title, undefined, by),
+    });
   }
   const was = before.properties ?? {};
   const next = after.properties ?? {};
@@ -610,7 +618,7 @@ function proposedExtras(model: DocumentModel, before: SplitContent, after: Split
           if (key in next) live[key] = next[key];
           else Reflect.deleteProperty(live, key);
         }
-        model.notePropertiesChanged();
+        model.notePropertiesChanged(undefined, by);
       },
     });
   }
@@ -1928,13 +1936,13 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
     const before = splitForProposal(edit.before, lifting);
     const after = splitForProposal(edit.newContent, lifting);
     const hunks = reviewHunks(before.body, after.body);
-    const extras = lifting ? proposedExtras(lifting, before, after) : [];
+    const by = assistantSave(edit);
+    const extras = lifting ? proposedExtras(lifting, before, after, by) : [];
     // Reading view decides none of a proposal, so the group leaves it first:
     // an apply and the scroll to the first change both need the live editor.
     // Asked of the editor's lock, not the toggle, which raw code ignores; a
     // proposal with nothing in it leaves the mode alone.
     if ((hunks.length || extras.length) && view.state.readOnly) deps.leaveReadingView();
-    const by = edit.model === undefined ? undefined : { source: "assistant" as const, sourceRef: edit.model };
     const shown = proposeEdit(view, { base: before.body, hunks, extras, onSettled, by });
     if (apply) acceptAll(view, userEvent);
     return shown;

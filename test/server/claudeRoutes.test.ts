@@ -299,7 +299,13 @@ describe.each(agents)("$agent editor routes", ({ capability, agent }) => {
     expect(last).not.toMatch(/Outline\.md|Private\.md|secret|blue sky|gold sun/);
     const log = await threadStore().read(threads.registeredSpaceId(root), thread);
     expect(log?.filter((event) => event.type === "asked")).toEqual(
-      requests.map(({ message }) => ({ type: "asked", at: expect.any(Number), text: message })),
+      requests.map(({ message }) => ({
+        type: "asked",
+        at: expect.any(Number),
+        turn: expect.any(String),
+        mode: expect.any(String),
+        text: message,
+      })),
     );
   });
 

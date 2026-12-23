@@ -323,6 +323,11 @@ export function createWorkingTree(initial: ReadonlyMap<string, Content | null>, 
         jobs: [...state.jobs.values()],
       });
     },
+    owner(sandboxId, input) {
+      const path = address(input);
+      const holds = ({ jobs }: Pending) => [...jobs.values()].some((job) => overlaps(path, address(job.path)));
+      return (owner(sandboxId, path) ?? sharing(sandboxId).find(holds))?.set.threadId;
+    },
     async stage({ set, turnId, callId }, mutations, authorize) {
       authorize();
       const state = active(set);

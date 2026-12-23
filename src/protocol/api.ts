@@ -175,6 +175,7 @@ export interface ChatTurnProgress {
   listed: number;
   read: number;
   staged: number;
+  written: number;
 }
 
 /** POST /api/threads/stop targets a single observation on this host. */
@@ -1999,6 +2000,8 @@ export interface ProposedFileEdit {
   // The "<providerId>/<model>" ref the turn ran on, which a save of the edit
   // names, so History says which model made it.
   model?: string;
+  // The `HandedWrite` it came as, which its save names.
+  operation?: string;
 }
 
 // A file or folder the assistant proposes to create, under the name the
@@ -2055,6 +2058,51 @@ export interface ChatResponse {
   askedToRead?: string[];
   // Set, with `reply` empty, when the turn ended without a reply.
   unanswered?: ChatUnanswered;
+  // The files the assistant changed in the space during the turn, each made
+  // as its tool ran.
+  written?: WrittenChange[];
+}
+
+/** One file the assistant changed in the space itself. It is "unsure" when
+ * the write was cut off and the file has since changed again, so nothing
+ * tells whether it was made. */
+export interface WrittenChange {
+  operation: string;
+  path: string;
+  /** The assistant made the file. */
+  created?: true;
+  state: "made" | "undone" | "unsure";
+  /** Undo can still put back what it replaced. */
+  undo?: true;
+}
+
+/** POST /api/threads/undo */
+export interface ThreadUndoRequestBody {
+  id: string;
+  operation: string;
+}
+
+/** GET /api/threads/handed?page=: a change to a file, for the window that sent
+ * the turn to make itself if it has the file open. Answered with a 204 when
+ * there is none after a while. `before` is the text at `revision`. */
+export interface HandedWrite {
+  operation: string;
+  path: string;
+  revision: string;
+  before: string;
+  content: string;
+}
+
+/** What the window does with one. It says "take" before it makes the change,
+ * and then saves the file naming the operation; "leave" is for a file it
+ * doesn't have open, which the host writes itself. "changed" and "refuse"
+ * leave the file as it is. */
+export type HandedAnswer = "take" | "leave" | "changed" | "refuse";
+
+/** POST /api/threads/handed */
+export interface HandedAnswerRequestBody {
+  operation: string;
+  answer: HandedAnswer;
 }
 
 /** A web page the assistant read, kept with the thread as `file`, from the link
@@ -2095,11 +2143,18 @@ export type ChatUnanswered =
 
 // ---- /api/threads
 
+const isMintedId = (value: unknown): value is string => typeof value === "string" && /^[0-9a-f]{32}$/.test(value);
+
 /** A thread id: 32 lowercase hex digits, minted by the client that starts the
  * thread, so a turn that fails still belongs to a thread it can name. */
-export function isThreadId(value: unknown): value is string {
-  return typeof value === "string" && /^[0-9a-f]{32}$/.test(value);
-}
+export const isThreadId = (value: unknown): value is string => isMintedId(value);
+
+/** A turn id, minted the same way by the client that sends the turn, so a
+ * message sent twice is known for one. */
+export const isTurnId = (value: unknown): value is string => isMintedId(value);
+
+/** A window's name for itself, minted the same way as it loads. */
+export const isPageId = (value: unknown): value is string => isMintedId(value);
 
 export function isClaudeAgent(value: unknown): value is "claude-code" | "claude-subscription" {
   return value === "claude-code" || value === "claude-subscription";
@@ -2246,6 +2301,7 @@ export type ThreadEntry =
       | "askedToRead"
     >)
   | { kind: "failed"; message: string; need?: SetupNeed; reply?: string }
+  | { kind: "written"; changes: WrittenChange[] }
   | { kind: "card"; text: ChatSentence; failure?: true; rows?: ChatCardRow[]; images?: ChatImage[] };
 
 export interface ThreadListResponse {
@@ -2861,6 +2917,9 @@ export interface PutFileRequestBody {
   // History labels the change by, and as a version's `sourceRef`, which one.
   source?: "assistant" | "restored" | "flow";
   sourceRef?: string;
+  // The `HandedWrite` this save carries out. It is that change or nothing: a
+  // save of one the host no longer waits for is refused with a 409.
+  operation?: string;
 }
 
 // /api/flow/*: every body names the document the request is about.
@@ -3387,6 +3446,13 @@ export interface ChatRequestBody {
   // folder whose thread it is ("" for the space's own). The host keeps the
   // thread, so a turn sends only its own message.
   thread: string;
+  // Named by the client, so the same message sent again is refused rather
+  // than answered twice. The host names one sent without.
+  turn?: string;
+  // The window's own name, 32 hex digits, when it makes the assistant's
+  // changes to the files it has open itself (`HandedWrite`). Without one the
+  // host writes every file.
+  page?: string;
   scope: string;
   message: string;
   // The chat panel's own model pick, a "<providerId>/<model>" ref. Blank runs

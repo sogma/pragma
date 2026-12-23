@@ -8,15 +8,13 @@
 import { isSkillAddress } from "../../src/protocol/agentsAddress.ts";
 import { basenameOf, dirnameOf } from "../../src/protocol/rootedPath.ts";
 import { splitDocumentName } from "../../src/protocol/types.ts";
-import { ApiError } from "../core/apiClient.ts";
+import { ApiError, postCreateEntry } from "../core/apiClient.ts";
 import type { DialogService } from "./dialog.ts";
 import type { SaveQueue } from "./saveQueue.ts";
 
 export interface SaveConflictsDeps {
   queue: Pick<SaveQueue, "subscribe" | "state" | "pendingContent" | "resolveConflict">;
   dialog: Pick<DialogService, "pick">;
-  // Creates a new file, refusing (409) a name that is already taken.
-  createFile: (parentPath: string, name: string, content: string) => Promise<unknown>;
   // Re-reads the file into whatever shows it.
   reloadPath: (path: string) => Promise<void>;
   onCopySaved: () => void;
@@ -49,7 +47,7 @@ export function createSaveConflicts(deps: SaveConflictsDeps): SaveConflicts {
     const now = new Date();
     for (let attempt = 1; ; attempt++) {
       try {
-        await deps.createFile(dirnameOf(path), copyName(path, attempt, now), content);
+        await postCreateEntry(dirnameOf(path), copyName(path, attempt, now), "file", content);
         return;
       } catch (error) {
         if (!(error instanceof ApiError && error.status === 409) || attempt >= 20) throw error;

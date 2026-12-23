@@ -9,13 +9,15 @@ import type {
   ChatImage,
   ChatImageReference,
   ChatMessage,
+  ChatMode,
   ChatResponse,
   ChatSentence,
   ChatUnanswered,
   ThreadEntry,
   ThreadSummary,
+  WrittenChange,
 } from "../protocol/api.ts";
-import { isChatCardRows, isChatSentence, isClaudeAgent } from "../protocol/api.ts";
+import { CHAT_MODES, isChatCardRows, isChatSentence, isClaudeAgent } from "../protocol/api.ts";
 import { CHAT_ATTACHMENTS_MAX, isChatPdf, isChatTextFile } from "../protocol/chatFiles.ts";
 import { unansweredReason } from "../protocol/chatUnanswered.ts";
 import { IMAGE_REFERENCES_MAX } from "../protocol/flowNodes.ts";
@@ -32,7 +34,11 @@ import { isReadPages, pagesHandedBack } from "./readPages.ts";
  *
  * `allowed` and `disallowed` give and take back a folder the thread may change
  * besides its own; a move of that folder takes back the old path and allows
- * the new one. */
+ * the new one.
+ *
+ * `writing` is kept before the assistant touches a file of the space, and
+ * `wrote` or `unwritten` once it is known how that ended. One with neither
+ * was cut off, and only the file can tell. */
 export type ThreadEvent =
   | { type: "created"; at: number; scope: string; sandboxId?: string; agent?: string }
   | { type: "agentSession"; at: number; sessionId: string }
@@ -40,8 +46,17 @@ export type ThreadEvent =
   | { type: "allowed" | "disallowed"; at: number; folder: string }
   | { type: "titled"; at: number; title: string; by?: "model" }
   | { type: "closed" | "reopened"; at: number }
-  | { type: "asked"; at: number; text: string; attached?: ChatAttachment[]; agentModel?: string; model?: string }
-  | ({ type: "answered"; at: number } & Pick<
+  | {
+      type: "asked";
+      at: number;
+      text: string;
+      turn?: string;
+      mode?: ChatMode;
+      attached?: ChatAttachment[];
+      agentModel?: string;
+      model?: string;
+    }
+  | ({ type: "answered"; at: number; turn?: string } & Pick<
       ChatResponse,
       | "reply"
       | "unanswered"
@@ -52,11 +67,27 @@ export type ThreadEvent =
       | "readPages"
       | "askedToRead"
     >)
-  | { type: "failed"; at: number; message: string; need?: SetupNeed; reply?: string }
+  | { type: "failed"; at: number; turn?: string; message: string; need?: SetupNeed; reply?: string }
+  | ({ type: "writing"; at: number } & DirectWrite)
+  | { type: "wrote" | "unwritten"; at: number; operation: string }
   | { type: "card"; at: number; card: string; text: ChatSentence; failure?: true; rows?: ChatCardRow[] }
   | { type: "noted"; at: number; note: string }
   | ({ type: "image"; at: number; card: string } & Omit<ChatImage, "saved">)
   | { type: "saved"; at: number; image: string; path: string };
+
+/** One file the assistant wrote straight to the space. `before` is absent for
+ * a file it made, `after` for one an Undo took away again, and `history` is
+ * the version Undo puts back, absent when History kept none. */
+export interface DirectWrite {
+  operation: string;
+  turn: string;
+  path: string;
+  before?: string;
+  after?: string;
+  history?: string;
+  /** The operation this one takes back. */
+  undoes?: string;
+}
 
 const TITLE_LENGTH = 80;
 
@@ -65,6 +96,28 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 const isStrings = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every((item) => typeof item === "string");
+
+const isHash = (value: unknown): value is string => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
+const isId = (value: unknown): value is string => typeof value === "string" && value !== "";
+
+function directWrite(value: Record<string, unknown>): DirectWrite | undefined {
+  const { operation, turn, path, before, after, history, undoes } = value;
+  if (!isId(operation) || !isId(turn) || !isId(path)) return;
+  if (before !== undefined && !isHash(before)) return;
+  if (after !== undefined && !isHash(after)) return;
+  if (history !== undefined && !isId(history)) return;
+  if (undoes !== undefined && !isId(undoes)) return;
+  if (before === undefined && after === undefined) return;
+  return {
+    operation,
+    turn,
+    path,
+    ...(before && { before }),
+    ...(after && { after }),
+    ...(history && { history }),
+    ...(undoes && { undoes }),
+  };
+}
 
 function isUnanswered(value: unknown): value is ChatUnanswered {
   if (!isRecord(value)) return false;
@@ -212,6 +265,8 @@ export function parseThreadEvent(line: string): ThreadEvent | undefined {
         type: "asked",
         at,
         text: value.text,
+        ...(isId(value.turn) && { turn: value.turn }),
+        ...(CHAT_MODES.some((mode) => mode === value.mode) && { mode: value.mode as ChatMode }),
         ...(typeof value.model === "string" && value.model && { model: value.model }),
         ...(isAgentModelId(value.agentModel) && { agentModel: value.agentModel }),
         ...(isChatAttachments(value.attached) && value.attached.length > 0 && { attached: value.attached }),
@@ -223,6 +278,7 @@ export function parseThreadEvent(line: string): ThreadEvent | undefined {
       return {
         type: "answered",
         at,
+        ...(isId(value.turn) && { turn: value.turn }),
         reply: value.reply,
         ...(isUnanswered(unanswered) && { unanswered }),
         ...(isStrings(lookedAt) && { lookedAt }),
@@ -243,11 +299,19 @@ export function parseThreadEvent(line: string): ThreadEvent | undefined {
       return {
         type: "failed",
         at,
+        ...(isId(value.turn) && { turn: value.turn }),
         message: value.message,
         ...(isSetupNeed(need) && { need }),
         ...(typeof reply === "string" && reply && { reply }),
       };
     }
+    case "writing": {
+      const write = directWrite(value);
+      return write && { type: "writing", at, ...write };
+    }
+    case "wrote":
+    case "unwritten":
+      return isId(value.operation) ? { type: value.type, at, operation: value.operation } : undefined;
     case "card":
       if (typeof value.card !== "string" || !isChatSentence(value.text)) return undefined;
       return {
@@ -408,6 +472,49 @@ export function summarizeThread(id: string, events: readonly ThreadEvent[]): Thr
   };
 }
 
+/** A write as its lines leave it: "open" while nothing says how it ended. */
+export interface SpaceWrite extends DirectWrite {
+  at: number;
+  state: "made" | "unwritten" | "open";
+  /** An Undo took it back. */
+  undone: boolean;
+}
+
+/** Every write of the thread to the space, by operation, an Undo among them. */
+export function spaceWrites(events: readonly ThreadEvent[]): Map<string, SpaceWrite> {
+  const writes = new Map<string, SpaceWrite>();
+  for (const event of events) {
+    if (event.type === "writing") {
+      const { type: _type, ...write } = event;
+      writes.set(write.operation, { ...write, state: "open", undone: false });
+    } else if (event.type === "wrote" || event.type === "unwritten") {
+      const write = writes.get(event.operation);
+      if (!write) continue;
+      write.state = event.type === "wrote" ? "made" : "unwritten";
+      const target = event.type === "wrote" && write.undoes && writes.get(write.undoes);
+      if (target) target.undone = true;
+    }
+  }
+  return writes;
+}
+
+/** What one turn changed in the space, for the user: neither an Undo, nor a
+ * write that never happened. */
+export function writtenIn(events: readonly ThreadEvent[], turn: string): WrittenChange[] {
+  return [...spaceWrites(events).values()].flatMap((write) => {
+    if (write.turn !== turn || write.undoes || write.state === "unwritten") return [];
+    const state = write.undone ? "undone" : write.state === "made" ? "made" : "unsure";
+    const { operation, path, before, history } = write;
+    return {
+      operation,
+      path,
+      ...(!before && { created: true as const }),
+      state,
+      ...(state === "made" && (!before || history) && { undo: true as const }),
+    };
+  });
+}
+
 type CardEntry = Extract<ThreadEntry, { kind: "card" }>;
 
 /** The thread as a reopened one shows it. A card keeps its first place, in the
@@ -418,6 +525,13 @@ export function threadEntries(events: readonly ThreadEvent[]): ThreadEntry[] {
   const cards = new Map<string, number>();
   const made = new Map<string, ChatImage[]>();
   const named = new Map<string, ChatImage>();
+  // A turn's changes follow its reply, or its question when it was cut off.
+  let open: string | undefined;
+  const written = () => {
+    const changes = open === undefined ? [] : writtenIn(events, open);
+    open = undefined;
+    if (changes.length) entries.push({ kind: "written", changes });
+  };
   const place = (id: string, card: CardEntry) => {
     const at = cards.get(id);
     if (at === undefined) {
@@ -428,11 +542,14 @@ export function threadEntries(events: readonly ThreadEvent[]): ThreadEntry[] {
   for (const event of events) {
     switch (event.type) {
       case "asked":
+        written();
+        open = event.turn;
         entries.push({ kind: "asked", text: event.text, ...(event.attached && { attached: event.attached }) });
         break;
       case "answered": {
-        const { type: _type, at: _at, ...answer } = event;
+        const { type: _type, at: _at, turn: _turn, ...answer } = event;
         entries.push({ kind: "answered", ...answer });
+        written();
         break;
       }
       case "failed":
@@ -442,6 +559,7 @@ export function threadEntries(events: readonly ThreadEvent[]): ThreadEntry[] {
           ...(event.need && { need: event.need }),
           ...(event.reply && { reply: event.reply }),
         });
+        written();
         break;
       case "card":
         place(event.card, {
@@ -468,6 +586,7 @@ export function threadEntries(events: readonly ThreadEvent[]): ThreadEntry[] {
       }
     }
   }
+  written();
   for (const [id, at] of cards) {
     const images = made.get(id);
     if (images) entries[at] = { ...(entries[at] as CardEntry), images };
@@ -580,6 +699,7 @@ export function modelHistory(
   fileText: (name: string) => string | undefined = () => undefined,
 ): ChatMessage[] {
   const history: ChatMessage[] = [];
+  const writes = spaceWrites(events);
   const carded = new Set<string>();
   const note = (text: string) => {
     const last = history[history.length - 1];
@@ -608,6 +728,10 @@ export function modelHistory(
       }
       case "noted":
         note(event.note);
+        break;
+      case "writing":
+        if (event.undoes && writes.get(event.operation)?.state === "made")
+          note(`(The user undid your change to "${event.path}".)`);
         break;
       case "image":
         note(
