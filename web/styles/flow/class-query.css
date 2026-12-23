@@ -1,5 +1,5 @@
-/* A Load Class's query under its Class: its filter chips, + Add filter,
-   Sort and Limit, then the line saying what the query keeps. */
+/* A Load Class's query under its Class: Sort and Limit, its filter chips
+   and + Add filter, then the line saying what the query keeps. */
 .flow-class-query {
   display: flex;
   flex-direction: column;

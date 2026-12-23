@@ -116,6 +116,12 @@ describe("telling an image apart from a link", () => {
     expect(images("[![thumb](small.png)](big.png)")).toEqual(["small.png"]);
   });
 
+  it("gives the whole of an embed, and of an <img> tag, past any frontmatter", () => {
+    const text = '---\na: b\n---\nA ![thumb](small.png "t") and <img src="b.png" width="3"> or [c](c.png)';
+    const wholes = findMarkdownReferences(text).map(({ embed }) => embed && text.slice(embed.from, embed.to));
+    expect(wholes).toEqual(['![thumb](small.png "t")', '<img src="b.png" width="3">', undefined]);
+  });
+
   it("marks an angle-bracketed image destination", () => {
     expect(images("![i](<my file.png>)")).toEqual(["my file.png"]);
   });

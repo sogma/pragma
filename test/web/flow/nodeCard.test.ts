@@ -2691,13 +2691,16 @@ describe("nodeCard spellcheck", () => {
 
   it("checks Prompt's and Note's text while Spellcheck is on, never a mention or a variable", () => {
     const { cards } = setup();
-    const prompt = cards.build(node("prompt", { text: "Show @image_1 and @image_12 to {{reader}} plainly" }));
+    const prompt = cards.build(
+      node("prompt", { text: "Show @image_1 and {{## Look}}, @image_12 to {{reader}} plainly" }),
+    );
     const note = cards.build(node("comment", { text: "A reminder" }));
     expect(content(prompt).getAttribute("spellcheck")).toBe("true");
     expect(content(note).getAttribute("spellcheck")).toBe("true");
     const names = prompt.querySelectorAll(".cm-image-mention, .cm-variable-mention");
     expect([...names].map((name) => [name.textContent, name.getAttribute("spellcheck")])).toEqual([
       ["@image_1", "false"],
+      ["{{## Look}}", "false"],
       ["@image_12", "false"],
       ["{{reader}}", "false"],
     ]);
@@ -3282,7 +3285,7 @@ describe("a Resolve References card", () => {
     expect(deps.ensureCapability).toHaveBeenCalledWith({ type: "readDocuments", path: "world/" });
     expect(limit(card).value).toBe("1");
     const order = [...card.querySelectorAll<HTMLElement>("[data-handleid]")].map((el) => el.dataset.handleid);
-    expect(order).toEqual(["text", "prompt", "media", "notes", "filter_3", "template", "format"]);
+    expect(order).toEqual(["text", "template", "prompt", "media", "notes", "format", "filter_3"]);
     const chip = card.querySelector(".flow-class-filter") as HTMLButtonElement;
     expect(chip.textContent).toBe("Scene is at most 160");
     expect(chip.parentElement?.querySelector<HTMLElement>(".handle")?.dataset.handleid).toBe("filter_3");
@@ -3349,13 +3352,16 @@ describe("a Resolve References card", () => {
     card.remove();
   });
 
-  it("offers both optional template pins without variants", () => {
+  it("offers both optional template pins without variants, the entities' format under their folder or Class", () => {
     const { cards } = setup();
     const card = cards.build(node("resolveReferences", { folderPath: "world/" }));
-    const labels = [...card.querySelectorAll<HTMLElement>(".flow-node-inputs .flow-port-label")];
+    const labels = [...card.querySelectorAll<HTMLElement>(".flow-port-row.input > .flow-port-label")];
     expect(labels.map((label) => label.textContent)).toEqual(["text", "template", "format"]);
     expect(labels[1].dataset.tooltip).toContain("{{entities}}");
     expect(labels[2].dataset.tooltip).toContain("{{filename}}");
+    const section = labels[2].closest(".flow-reference-section") as HTMLElement;
+    expect(section.textContent).toContain("Entities");
+    expect(section.querySelector(".flow-node-config ~ .flow-port-row")).not.toBeNull();
     const format = card.querySelector<HTMLInputElement>('[data-config-key="format"] input');
     expect([format?.value, format?.placeholder]).toEqual(["", MEDIA_FORMAT]);
     expect(card.querySelector('textarea, input[type="checkbox"]')).toBeNull();
@@ -3373,8 +3379,7 @@ describe("a Resolve References card", () => {
     deps.fileLocked = () => true;
     const card = cards.build(node("resolveReferences", { folderPath: "world/", includeChildren: true }));
     expect(variants(card).disabled).toBe(true);
-    for (const name of ["Choose a folder or Class", "Clear"])
-      expect(card.querySelector<HTMLButtonElement>(`[aria-label="${name}"]`)?.disabled).toBe(true);
+    expect(limit(card).readOnly).toBe(true);
   });
 
   const image = { type: "image", index: 1, label: "@image_1", filename: "hall.png", path: "/hall.png", caption: "" };
@@ -3783,6 +3788,14 @@ describe("a Load Class card", () => {
       "filter_1",
       "filter_3",
     ]);
+    const rows = [...(el.querySelector(".flow-class-query")?.children ?? [])];
+    expect(rows.map((row) => row.querySelector(".flow-config-label")?.textContent ?? row.className)).toEqual([
+      "Sort",
+      "Limit",
+      "flow-class-filters",
+      expect.stringContaining("flow-node-detail"),
+    ]);
+    expect(el.querySelector(".flow-class-filters")?.lastElementChild?.textContent).toBe("+ Add filter");
     expect(el.querySelector(".flow-node-detail")?.textContent).toBe("1 of 2 items · frostbite");
     expect((el.querySelector('select[aria-label="Sort by"]') as HTMLSelectElement).value).toBe("scene");
     expect((el.querySelector('input[aria-label="Limit"]') as HTMLInputElement).value).toBe("1");

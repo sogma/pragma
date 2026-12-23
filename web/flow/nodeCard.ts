@@ -68,7 +68,11 @@ import {
 import { MAKE_OBJECT_NODE_TYPE } from "../../src/protocol/makeObjectNode.ts";
 import { MATCH_DOCUMENTS_NODE_TYPE } from "../../src/protocol/matchDocumentsNode.ts";
 import { referenceMentions } from "../../src/protocol/referenceMentions.ts";
-import { REFERENCE_TEMPLATE, RESOLVE_REFERENCES_NODE_TYPE } from "../../src/protocol/resolveReferencesNode.ts";
+import {
+  REFERENCE_TEMPLATE,
+  RESOLVE_REFERENCES_NODE_TYPE,
+  SECTION_PLACEHOLDER,
+} from "../../src/protocol/resolveReferencesNode.ts";
 import type { SetupNeed } from "../../src/protocol/setupNeed.ts";
 import {
   type AppletManifest,
@@ -312,8 +316,8 @@ function setCardHeight(el: HTMLDivElement, height: number | undefined): void {
 //
 // A placeholder, `{{name}}` or `{{$date:%B %-d}}`, takes the pattern that
 // fills it (datePlaceholders.ts), so a chip marks exactly what a run or a
-// Template Variables could fill and never less.
-const TEMPLATE_VARIABLE_PATTERN = placeholderPattern();
+// Template Variables could fill and never less. `{{## Look}}` has its own.
+const VARIABLE_PATTERNS = [placeholderPattern(), SECTION_PLACEHOLDER];
 
 function buildMentionDecorations(view: EditorView): DecorationSet {
   const builder = new RangeSetBuilder<Decoration>();
@@ -332,8 +336,8 @@ function buildMentionDecorations(view: EditorView): DecorationSet {
         matches.push({ start: from + mention.start, end: from + mention.end, className });
       }
     }
-    for (const match of text.matchAll(TEMPLATE_VARIABLE_PATTERN)) {
-      const start = from + (match.index ?? 0);
+    for (const match of VARIABLE_PATTERNS.flatMap((pattern) => [...text.matchAll(pattern)])) {
+      const start = from + match.index;
       matches.push({ start, end: start + match[0].length, className: "cm-variable-mention" });
     }
     matches.sort((a, b) => a.start - b.start);
@@ -1620,8 +1624,8 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     };
   }
 
-  // A Load Class's Class, then its filter chips, each beside its pin, Sort,
-  // Limit and the line saying what the query keeps. The query sits outside
+  // A Load Class's Class, then Sort, Limit, its filter chips, each beside its
+  // pin, and the line saying what the query keeps. The query sits outside
   // the Class's picker, so a wired Class hides only the dragged one.
   function createLoadClassContent(
     node: FlowNodeInstance,

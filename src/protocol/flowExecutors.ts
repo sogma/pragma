@@ -87,6 +87,7 @@ import {
   referenceProse,
   referenceSource,
   referenceValues,
+  sectionsIn,
 } from "./resolveReferencesNode.ts";
 import {
   basenameOf,
@@ -1077,7 +1078,11 @@ const resolveReferences: NodeExecutor = async (node, inputs, context) => {
     if (!(await context.ensureCapability(source))) throw new Error(`Permission denied to read "${source.path}"`);
     ({ notes } = await context.access.referenceNotes("flow", context.flowPath, node.id, query));
   }
-  const prose = collectNoteMedia(notes, listed);
+  // An emptied field runs the default its placeholder shows. A wire is used
+  // as it arrives, even empty.
+  const mediaFormat =
+    inputs.format || configString(node, "format") ? resolveTextInput(inputs, node, "format", context) : MEDIA_FORMAT;
+  const { prose, sections } = collectNoteMedia(notes, listed, sectionsIn(mediaFormat));
   const references = listed.references();
   for (const { type, index } of references) {
     if (index > REFERENCE_LIMITS[type])
@@ -1104,11 +1109,7 @@ const resolveReferences: NodeExecutor = async (node, inputs, context) => {
       media[key].push({ ...from, mediaType: file.mediaType, digest: file.digest });
     }
   }
-  // An emptied field runs the default its placeholder shows. A wire is used
-  // as it arrives, even empty.
-  const mediaFormat =
-    inputs.format || configString(node, "format") ? resolveTextInput(inputs, node, "format", context) : MEDIA_FORMAT;
-  const values = referenceValues(query, notes, references, mediaFormat);
+  const values = referenceValues(query, notes, references, mediaFormat, sections);
   const dates = dateFill(context.clock);
   // The default heads nothing with "Entities" when there are none to list.
   const written = template ?? (values.entities.trim() ? REFERENCE_TEMPLATE : "{{prompt}}");

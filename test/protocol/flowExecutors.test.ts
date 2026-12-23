@@ -10,7 +10,7 @@ import {
   spendEntry,
 } from "../../src/protocol/flowExecutors.ts";
 import { applyRunInputs } from "../../src/protocol/flowInputs.ts";
-import type { ReferenceSelection } from "../../src/protocol/resolveReferencesNode.ts";
+import { MEDIA_FORMAT, type ReferenceSelection } from "../../src/protocol/resolveReferencesNode.ts";
 import { placeRow, rowPlace } from "../../src/protocol/rowPlaces.ts";
 import type { FlowCapabilityDeclaration, FlowNodeInstance } from "../../src/protocol/types.ts";
 
@@ -1195,7 +1195,7 @@ describe("Load Table and Chart", () => {
       ]);
       expect(result.prompt).toMatchObject({
         type: "prompt",
-        text: "2026-11-09 · {{at}} · Lina {{notes}}\n- @image_1: Lina, Face\n\n- @image_2: Lina, Outfit",
+        text: "2026-11-09 · {{at}} · Lina {{notes}}\n- Lina: @image_1 Lina, Face\n\n- Lina: @image_2 Lina, Outfit",
       });
       expect(requestFlowRead).toHaveBeenCalledTimes(2);
     });
@@ -1216,7 +1216,7 @@ describe("Load Table and Chart", () => {
       );
       expect(clean.prompt).toMatchObject({
         type: "prompt",
-        text: "- @image_1: Lina, now: face\n\n- @image_2: Lina, Costume\n\n- @image_3: Lina\n\n- @image_4: Lina",
+        text: "- Lina: @image_1 Lina, now: face\n\n- Lina: @image_2 Lina, Costume\n\n- Lina: @image_3 Lina\n\n- Lina: @image_4 Lina",
       });
       expect(labeled.prompt).toMatchObject({ text: expect.stringContaining("@image_2 = [a.jpg] Lina, Costume") });
       expect(clean.media).toEqual(labeled.media);
@@ -1262,11 +1262,11 @@ describe("Load Table and Chart", () => {
       expect((await run({ format: "{{label}}: {{filename}}" })).prompt).toMatchObject({
         text: "@image_1: a.png",
       });
-      expect((await run({ format: "" })).prompt).toMatchObject({ text: "- @image_1: Lina, Face" });
+      expect((await run({ format: "" })).prompt).toMatchObject({ text: "- Lina: @image_1 Lina, Face" });
       expect((await run({ format: "{{label}}" }, "")).prompt).toMatchObject({ text: "" });
     });
 
-    it("numbers every entity's own media before any variant's, once per path, keeping the original notes", async () => {
+    it("numbers each entity's media then its variants', once per path, keeping the original notes", async () => {
       const { ctx, referenceNotes } = setup("");
       const notes = [
         {
@@ -1299,9 +1299,9 @@ describe("Load Table and Chart", () => {
       expect(media).toMatchObject({
         value: [
           { note: "/Lina.md", path: "/face.jpg" },
-          { note: "/Rory.md", path: "/sheet.jpg" },
           { note: "/Lina/150.md", path: "/Lina/look.jpg" },
           { note: "/Lina/90.md", path: "/Lina/hat.jpg" },
+          { note: "/Rory.md", path: "/sheet.jpg" },
         ],
       });
       expect(prompt).toMatchObject({
@@ -1309,9 +1309,9 @@ describe("Load Table and Chart", () => {
           "# Entities",
           "",
           "@image_1 Lina (Face {{text}}) face.jpg | {{type}} {{index}} {{state}} {{path}} {{note}}",
-          "@image_2 Rory () sheet.jpg | {{type}} {{index}} {{state}} {{path}} {{note}}",
-          "@image_3 Lina (Coat) look.jpg | {{type}} {{index}} {{state}} {{path}} {{note}}",
-          "@image_4 Lina (Hat) hat.jpg | {{type}} {{index}} {{state}} {{path}} {{note}}",
+          "@image_2 Lina (Coat) look.jpg | {{type}} {{index}} {{state}} {{path}} {{note}}",
+          "@image_3 Lina (Hat) hat.jpg | {{type}} {{index}} {{state}} {{path}} {{note}}",
+          "@image_4 Rory () sheet.jpg | {{type}} {{index}} {{state}} {{path}} {{note}}",
           "",
           "# Prompt",
           "",
@@ -1339,7 +1339,7 @@ describe("Load Table and Chart", () => {
       expect(referenceNotes).toHaveBeenCalledWith("flow", "picture.flow.html", "refs", { text: "Lina" });
       expect(prompt).toMatchObject({
         type: "prompt",
-        text: "# Entities\n\n- @image_1: Lina, now: face\n\n# Prompt\n\nLina",
+        text: "# Entities\n\n- Lina: @image_1 Now: face.\n\n# Prompt\n\nLina",
       });
       const look = await NODE_EXECUTORS.resolveReferences(
         node(),
@@ -1439,7 +1439,7 @@ describe("Load Table and Chart", () => {
       expect(prompt).toMatchObject({
         text: [
           "Open on @image_3",
-          "- @image_3: 160C, last frame\n\n- @image_4: Lina, Close-up\n\n- @image_5: Lina, Costume",
+          "- @image_3 160C, last frame\n\n- Lina: @image_4 Lina, Close-up\n\n- Lina: @image_5 Lina, Costume",
           text,
         ].join("\n"),
         images: [
@@ -1474,7 +1474,7 @@ describe("Load Table and Chart", () => {
       expect(prompt).toMatchObject({
         text: [
           "Lina: @image_1 @image_2 @image_3",
-          "- @image_1: Lina, Red boots\n\n- @image_2: Lina, Costume\n\n- @image_3: Lina, Close-up",
+          "- Lina: @image_1 Lina, Red boots\n\n- Lina: @image_2 Lina, Costume\n\n- Lina: @image_3 Lina, Close-up",
         ].join("\n"),
         images: [{ path: "/world/boots.png" }, { path: "/world/coat.png" }, { path: "/world/face.png" }],
       });
@@ -1531,12 +1531,14 @@ describe("Load Table and Chart", () => {
         text: [
           "# Entities",
           "",
-          "- @image_1: Lina, Face",
-          "- @image_2: Lina, A courier, late twenties",
-          "- @image_3: Lina, Red parka",
-          "- @image_4: Lina, Summer",
-          "- @image_5: Lina, Shoes",
-          "- @image_6: Lina, Autumn",
+          [
+            "- Lina: @image_1 Face.",
+            "@image_2 A courier, late twenties.",
+            "@image_3 Red parka.",
+            "@image_4 Summer.",
+            "@image_5 Shoes.",
+            "@image_6 Autumn.",
+          ].join(" "),
           "",
           "# Prompt",
           "",
@@ -1550,11 +1552,199 @@ describe("Load Table and Chart", () => {
       expect((await run("{{notes}}")).prompt).toMatchObject({ text: expect.not.stringContaining("Autumn") });
     });
 
+    it("keeps an entity's files together, its variants last, when the text attached one of them", async () => {
+      const { ctx, referenceNotes } = setup("");
+      const variant = { name: "150", path: "/Lina/150.md", body: "![Red coat](look.png)", properties: {} };
+      referenceNotes.mockResolvedValueOnce({
+        fields: [],
+        types: [],
+        keys: [],
+        notes: [
+          { name: "Rory", path: "/Rory.md", body: "![Beanie](sheet.png)", children: [] },
+          { name: "Lina", path: "/Lina.md", body: "![Close-up](face.png)", children: [variant] },
+        ],
+      });
+      const { prompt } = await NODE_EXECUTORS.resolveReferences(
+        node({ includeChildren: true }),
+        { text: { type: "text", value: "Rory and Lina, /Lina/look.png" } },
+        ctx,
+      );
+      expect(prompt).toMatchObject({
+        text: [
+          "# Entities",
+          "",
+          "- Rory: @image_2 Beanie.",
+          "- Lina: @image_3 Close-up. @image_1 Red coat.",
+          "",
+          "# Prompt",
+          "",
+          "Rory and Lina, @image_1",
+        ].join("\n"),
+      });
+    });
+
+    it("puts an entity's files on one line under a format that opens with its name, else a line each", async () => {
+      const { ctx, referenceNotes } = setup("");
+      const body = [
+        "![Rory, present day: character sheet](a.png)",
+        "![rory is a guard.](b.png)",
+        "![](c.png)",
+        "![Rory - winter coat](d.png)",
+        "![Rory’s boots](e.png)",
+      ].join(" ");
+      const notes = [
+        { name: "Rory", path: "/Rory.md", body, children: [] },
+        { name: "Kai", path: "/Kai.md", body: "Keeper", children: [] },
+      ];
+      referenceNotes.mockResolvedValue({ fields: [], types: [], keys: [], notes });
+      const run = async (format: string, template = "{{entities}}") => {
+        const wired = { format: { type: "text", value: format }, template: { type: "text", value: template } } as const;
+        const { prompt } = await NODE_EXECUTORS.resolveReferences(node(), wired, ctx);
+        return prompt.type === "prompt" ? prompt.text.split("\n") : [];
+      };
+      expect(await run(MEDIA_FORMAT)).toEqual([
+        "- Rory: @image_1 Present day: character sheet. @image_2 Rory is a guard. @image_3. @image_4 Winter coat. @image_5 Rory’s boots.",
+      ]);
+      expect((await run("{{name}} ({{filename}} {{label}})"))[0]).toMatch(
+        /^Rory \(a\.png @image_1\)\. b\.png @image_2\)\./,
+      );
+      expect((await run("- {{label}}: {{description}}")).slice(0, 2)).toEqual([
+        "- @image_1: Rory, present day: character sheet",
+        "- @image_2: rory is a guard.",
+      ]);
+      // Every file keeps a line of its own in the list of them all.
+      expect((await run(MEDIA_FORMAT, "{{media}}")).filter(Boolean)).toHaveLength(5);
+    });
+
+    describe("a section in the format", () => {
+      type Note = ReferenceSelection["notes"][number];
+      const lina = (body: string, children: Note["children"] = []): Note => ({
+        name: "Lina",
+        path: "/Lina.md",
+        body,
+        children,
+      });
+      const variant = (name: string, body: string, path = `/Lina/${name}.md`) => ({ name, path, body, properties: {} });
+
+      async function run(notes: Note[], format?: string, text = "Lina", template = "{{entities}}") {
+        const { ctx, referenceNotes } = setup("");
+        referenceNotes.mockResolvedValue({ fields: [], types: [], keys: [], notes });
+        const { prompt } = await NODE_EXECUTORS.resolveReferences(
+          node({ includeChildren: true, limit: "", ...(format ? { format } : {}) }),
+          { text: { type: "text", value: text }, template: { type: "text", value: template } },
+          ctx,
+        );
+        if (prompt.type !== "prompt") throw new Error("Expected a prompt");
+        return { text: prompt.text, images: prompt.images.map((image) => "path" in image && image.path) };
+      }
+
+      it("writes the note's own section by default, its pictures as labels, and attaches no other", async () => {
+        const body = [
+          "# Lina",
+          "![Look](look.png)",
+          "## Prompt",
+          "![Face](face.png) Lina is an FBI agent\nin her mid-thirties.",
+          "## Notes",
+          "![Idea](idea.png) Rejected",
+        ].join("\n\n");
+        expect(await run([lina(body)])).toEqual({
+          text: "- Lina: @image_1 Lina is an FBI agent in her mid-thirties.",
+          images: ["/face.png"],
+        });
+      });
+
+      it.each([
+        ["an <img> tag", '<img src="face.png" width="200"> Tall', "@image_1 Tall."],
+        ["a picture on its own line", "![](face.png)\n\nTall", "@image_1 Tall."],
+        ["bullets", '- ![](face.png) Tall\n- a scar\n- says "Go."', '@image_1 Tall. a scar. says "Go."'],
+        ["a picture inside another link", "[![](face.png)](https://a.test) Tall", "@image_1 Tall."],
+        [
+          "a placeholder",
+          "![](face.png) {{label}} {{prompt}} {{## Prompt}}",
+          "@image_1 {{label}} {{prompt}} {{## Prompt}}.",
+        ],
+      ])("puts %s on the entity's one line", async (_, section, line) => {
+        expect(await run([lina(`## Prompt\n\n${section}`)])).toEqual({
+          text: `- Lina: ${line}`,
+          images: ["/face.png"],
+        });
+      });
+
+      it("labels a clip and the poster linking to it once each", async () => {
+        requestFlowRead
+          .mockResolvedValueOnce({ kind: "image", mediaType: "image/png", data: PNG_BASE64 })
+          .mockResolvedValueOnce({ kind: "video", mediaType: "video/mp4", digest: "b".repeat(64) });
+        const { text, images } = await run([lina("## Prompt\n\n[![](face.png)](walk.mp4) Her walk")]);
+        expect(text).toBe("- Lina: @image_1 @video_1 Her walk.");
+        expect(images).toEqual(["/face.png"]);
+      });
+
+      it("appends each variant's own section, and lists one without by its files", async () => {
+        const children = [
+          variant("150", "![](draft.png)\n\n## Prompt\n\nWears ![](coat.png), a red coat"),
+          variant("160", "![Muddy boots](boots.png)"),
+          variant("Winter", "", "/Lina/Winter.png"),
+        ];
+        expect(await run([lina("## Prompt\n\n![](face.png) An agent.", children)])).toEqual({
+          text: "- Lina: @image_1 An agent. Wears @image_2, a red coat. @image_3 Muddy boots. @image_4 Winter.",
+          images: ["/face.png", "/Lina/coat.png", "/Lina/boots.png", "/Lina/Winter.png"],
+        });
+      });
+
+      it.each([
+        ["no section", ""],
+        ["an empty one", "\n\n## Prompt\n\n## Notes\n\nLater"],
+        ["one of comments", "\n\n## Prompt\n\n<!-- to do -->"],
+      ])("lists every file of a note with %s", async (_, rest) => {
+        const body = `![Close-up](face.png) ![Costume](coat.png)${rest}`;
+        expect(await run([lina(body)])).toEqual({
+          text: "- Lina: @image_1 Close-up. @image_2 Costume.",
+          images: ["/face.png", "/coat.png"],
+        });
+      });
+
+      it("lists an entity by a section of words alone, which attaches nothing", async () => {
+        expect(await run([lina("![Face](face.png)\n\n## Prompt\n\nAn agent")])).toEqual({
+          text: "- Lina: An agent.",
+          images: [],
+        });
+      });
+
+      it("keeps the number the text gave a picture its section shows too", async () => {
+        const note = lina("## Prompt\n\n![](coat.png) over ![](face.png)");
+        const { text } = await run([note], undefined, "Lina, /face.png", "{{entities}} {{prompt}}");
+        expect(text).toBe("- Lina: @image_2 over @image_1. Lina, @image_1");
+      });
+
+      it("reads any heading, a parenthesized qualifier after it allowed, and more than one", async () => {
+        const body = "### Look (present day)\n\n![](face.png) Tall\n\n## Voice\n\nLow\n\n---\n\n![](no.png)";
+        expect(await run([lina(body)], "- {{name}}: {{## look}} Voice: {{## Voice}}")).toEqual({
+          text: "- Lina: @image_1 Tall Voice: Low.",
+          images: ["/face.png"],
+        });
+      });
+
+      it("takes a line per note, or per file without the section, under a format that names no entity first", async () => {
+        const rory = { name: "Rory", path: "/Rory.md", body: "![Sheet](a.png) ![Coat](b.png)", children: [] };
+        const { text } = await run([lina("## Prompt\n\n![](face.png) Tall"), rory], "* {{## Prompt}} ({{name}})");
+        expect(text.split("\n")).toEqual([
+          "* @image_1 Tall (Lina)",
+          "* @image_2 Rory, Sheet (Rory)",
+          "* @image_3 Rory, Coat (Rory)",
+        ]);
+      });
+
+      it("lists by file in {{media}}, where a section has no line of its own", async () => {
+        const { text } = await run([lina("## Prompt\n\n![Close-up](face.png) Tall")], undefined, "Lina", "{{media}}");
+        expect(text).toBe("- Lina: @image_1 Lina, Close-up");
+      });
+    });
+
     it("lists only an entity's media under Entities, and gives the text alone when it names none", async () => {
       const { ctx, referenceNotes } = setup("![Red coat](coat.png)");
       const run = (value: string) => NODE_EXECUTORS.resolveReferences(node(), { text: { type: "text", value } }, ctx);
       expect((await run("Lina in ![the hall](/hall.png) with /world/coat.png")).prompt).toMatchObject({
-        text: "# Entities\n\n- @image_2: Lina, Red coat\n\n# Prompt\n\nLina in @image_1 with @image_2",
+        text: "# Entities\n\n- Lina: @image_2 Red coat.\n\n# Prompt\n\nLina in @image_1 with @image_2",
         images: [{ path: "/hall.png" }, { path: "/world/coat.png" }],
       });
       referenceNotes.mockResolvedValueOnce({ fields: [], types: [], keys: [], notes: [] });

@@ -54,15 +54,16 @@ function* textTargets(
 }
 
 const promptFields = {
-  entities: "Each entity's media, one line per file",
+  entities: "Each entity's media, its variants last",
   prompt: "The text, its media as labels",
   media: "Every media file, the text's included",
   "notes:Look": "Prose under a heading",
   notes: "Full notes and paths",
 };
 const mediaFields = {
+  "## Prompt": "Text under a heading, media as labels",
   label: "Reference label, e.g. @audio_1",
-  description: "Name, then caption or description",
+  description: "Caption or description, with the name",
   name: "Entity name",
   caption: "Original caption or link label",
   filename: "Media filename",

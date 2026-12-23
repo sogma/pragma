@@ -8,7 +8,6 @@ import { DRAGGED_ENTRY_TYPE } from "../../../web/core/paths.ts";
 import type { WritePathOptions } from "../../../web/core/spaceTree.ts";
 import { createPickers, type PickerDeps, type Pickers } from "../../../web/flow/pickers.ts";
 import { chipClearOf } from "../../../web/lib/fileChip.ts";
-import { openTreePicker } from "../../../web/services/treePicker.ts";
 import { drop, fakeDrag } from "../support/drag.ts";
 import { fakeContextMenu } from "../support/fakeContextMenu.ts";
 
@@ -31,11 +30,6 @@ vi.mock("../../../web/core/spaceTree.ts", async (importOriginal) => {
 vi.mock("../../../web/core/apiClient.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../web/core/apiClient.ts")>()),
   fetchCanvasLayers: vi.fn(async () => []),
-}));
-
-vi.mock("../../../web/services/treePicker.ts", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../../../web/services/treePicker.ts")>()),
-  openTreePicker: vi.fn(),
 }));
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -252,6 +246,21 @@ describe("pickers", () => {
     expect(deps.openChipMenu).toHaveBeenCalledTimes(3);
   });
 
+  it("Resolve References takes a folder or a Class by a drag, one replacing the other, and no other file", async () => {
+    const { deps, pickers } = setup();
+    const refs = node("resolveReferences");
+    const el = pickers.createReferencePicker(refs).el;
+    expect(el.textContent).toBe("Drag a folder or Class here");
+    drop(zoneOf(el), "notes/a.md");
+    expect(refs.config).toEqual({});
+    drop(zoneOf(el), "notes");
+    expect(refs.config).toEqual({ folderPath: "notes/" });
+    await tick();
+    expect(deps.remount).toHaveBeenCalledWith(refs.id);
+    drop(zoneOf(el), "cast.class.html");
+    expect(refs.config).toEqual({ classPath: "cast.class.html" });
+  });
+
   // The Clear a chip hands its menu, as a right-click on the chip would.
   function chipClear(deps: PickerDeps, chip: Element): () => void {
     chip.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
@@ -277,6 +286,10 @@ describe("pickers", () => {
     const applet = node("applet", { appletPath: "space:a.applet.html", state: { x: 1 } });
     chipClear(deps, chipOf(pickers.createAppletPicker(applet, vi.fn()).el))();
     expect(applet.config).toEqual({});
+
+    const refs = node("resolveReferences", { classPath: "cast.class.html", includeChildren: true, limit: "2" });
+    chipClear(deps, chipOf(pickers.createReferencePicker(refs).el))();
+    expect(refs.config).toEqual({ includeChildren: true, limit: "2" });
 
     const read = vi.fn(async (): Promise<FlowReadResult> => {
       throw new ApiError('No file at "gone.md"', 404);
@@ -1101,50 +1114,6 @@ describe("pickers", () => {
 });
 
 // A loader's output dots show the file it read, as its pins will hand it on.
-describe("the entities of a Resolve References", () => {
-  const button = (el: HTMLElement, name: string) => el.querySelector<HTMLButtonElement>(`[aria-label="${name}"]`);
-  const choose = (el: HTMLElement) => button(el, "Choose a folder or Class") as HTMLButtonElement;
-
-  it("chooses a folder or a Class from the tree, one replacing the other", async () => {
-    const { deps, pickers } = setup();
-    const refs = node("resolveReferences");
-    const empty = pickers.createReferencePicker(refs).el;
-    expect(empty.textContent).toBe("Choose or drag a folder or Class");
-    expect(button(empty, "Clear")).toBeNull();
-    choose(empty).click();
-    const spec = vi.mocked(openTreePicker).mock.lastCall?.[0];
-    expect(["notes", "notes/a.md", "cast.class.html"].map((path) => spec?.offers?.(path))).toEqual([true, false, true]);
-    spec?.onPick("notes");
-    expect(refs.config).toEqual({ folderPath: "notes/" });
-    await tick();
-    expect(deps.remount).toHaveBeenCalledWith(refs.id);
-
-    const chosen = pickers.createReferencePicker(refs).el;
-    choose(chosen).click();
-    expect(vi.mocked(openTreePicker).mock.lastCall?.[0].current).toBe("notes");
-    vi.mocked(openTreePicker).mock.lastCall?.[0].onPick("cast.class.html");
-    expect(refs.config).toEqual({ classPath: "cast.class.html" });
-  });
-
-  it("clears what is chosen and keeps the variants' settings", () => {
-    const { deps, pickers } = setup();
-    const refs = node("resolveReferences", { classPath: "cast.class.html", includeChildren: true, limit: "2" });
-    button(pickers.createReferencePicker(refs).el, "Clear")?.click();
-    expect(refs.config).toEqual({ includeChildren: true, limit: "2" });
-    expect(deps.persistGraph).toHaveBeenCalled();
-  });
-
-  it("takes a drop on the button covering the empty target, and refuses another kind of file", () => {
-    const { pickers } = setup();
-    const refs = node("resolveReferences");
-    const el = pickers.createReferencePicker(refs).el;
-    drop(choose(el), "notes/a.md");
-    expect(refs.config).toEqual({});
-    drop(choose(el), "notes");
-    expect(refs.config).toEqual({ folderPath: "notes/" });
-  });
-});
-
 describe("a loader's dot values", () => {
   const wired = (_nodeId: string, port: string) =>
     port === "path" ? { node: node("resolvePath"), portId: "path" } : undefined;

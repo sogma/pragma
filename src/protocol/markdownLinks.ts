@@ -58,6 +58,8 @@ export interface MarkdownReference {
   caption?: string;
   /** The whole inline link or wikilink. A definition is no visible link. */
   link?: { from: number; to: number };
+  /** The whole embed, or the whole `<img>` tag. */
+  embed?: { from: number; to: number };
   /** True for an `<img>` tag's `src`, an embed too. A rewrite writes it with
    * `inPlace`, since a quote would end the attribute. */
   inTag?: boolean;
@@ -133,13 +135,14 @@ function referencesIn({ body, offset, tree }: ParsedBody): MarkdownReference[] {
           // immediate parent still gives each its own answer.
           isImage: !!image,
           ...(link ? { link: { from: link.from + offset, to: link.to + offset } } : {}),
+          ...(image ? { embed: { from: image.from + offset, to: image.to + offset } } : {}),
           ...(marks && marks.length >= 2 ? { caption: body.slice(marks[0].to, marks[1].from) } : {}),
         });
         return false;
       }
 
       if (ref.name === "HTMLBlock" || ref.name === "HTMLTag") {
-        for (const { src, alt } of htmlImages(body.slice(ref.from, ref.to)) ?? []) {
+        for (const { src, alt, ...tag } of htmlImages(body.slice(ref.from, ref.to)) ?? []) {
           if (!src) continue;
           const from = ref.from + src.from + offset;
           references.push({
@@ -148,6 +151,7 @@ function referencesIn({ body, offset, tree }: ParsedBody): MarkdownReference[] {
             to: from + src.raw.length,
             raw: src.raw,
             isImage: true,
+            embed: { from: ref.from + tag.from + offset, to: ref.from + tag.to + offset },
             inTag: true,
             caption: alt,
           });

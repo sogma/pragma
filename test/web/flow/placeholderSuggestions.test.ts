@@ -124,7 +124,14 @@ describe("what a box offers", () => {
 
   it("offers only the media fields in Resolve References' format field, and only dates elsewhere", () => {
     const format = fieldChoices("resolveReferences", "format", NOW).map((item) => item.text);
-    expect(format).toEqual(["{{label}}", "{{description}}", "{{name}}", "{{caption}}", "{{filename}}"]);
+    expect(format).toEqual([
+      "{{## Prompt}}",
+      "{{label}}",
+      "{{description}}",
+      "{{name}}",
+      "{{caption}}",
+      "{{filename}}",
+    ]);
     expect(fieldChoices("resolveReferences", "text", NOW)).toEqual(dateChoices(NOW));
   });
 

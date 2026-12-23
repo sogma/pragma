@@ -219,7 +219,7 @@ export function createQueryControls(
   limitRow.append(el("span", "flow-config-label", "Limit"), limit);
   if (options.limitUnit) limitRow.append(el("span", "flow-class-limit-unit", options.limitUnit));
 
-  wrap.append(filters, sortRow, limitRow);
+  wrap.append(sortRow, limitRow, filters);
   fillSortKeys();
 
   function setFields({ fields, types, keys }: ClassQueryFields): void {

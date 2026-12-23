@@ -53,14 +53,12 @@ import {
   tableContentsLabel,
 } from "../core/paths.ts";
 import { pathNames } from "../core/spaceTree.ts";
-import { iconButton } from "../lib/classFilterLines.ts";
 import { countText, formatFrameRate } from "../lib/dom.ts";
 import type { ChipTarget } from "../lib/fileChip.ts";
 import { createPathLabel } from "../lib/pathLabel.ts";
 import type { ContextMenuService, MenuItem } from "../services/menus.ts";
 import type { RunAsk } from "../services/permissions.ts";
 import type { LocalPicture } from "../services/stagePreview.ts";
-import { openTreePicker } from "../services/treePicker.ts";
 import { appendSelectOptions, createSelectControl, fillPickSelect } from "./controls.ts";
 import { flowPickPath, flowStoredPath, flowTreePath } from "./flowPaths.ts";
 import { canvasLayerCapabilities } from "./flowPermissions.ts";
@@ -686,15 +684,13 @@ export function createPickers(deps: PickerDeps): Pickers {
   // A chip's Clear: the chip goes back to its prompt, which takes back a
   // missing file's report, and the node forgets its path and what came with
   // it. Drawing the card again resets whatever was read from that file.
-  function clearsTo(node: FlowNodeInstance, target: SpaceDropTarget, forget: () => void, redraw = true): () => void {
-    const clear = () => {
+  function clearsTo(node: FlowNodeInstance, target: SpaceDropTarget, forget: () => void, redraw = true): void {
+    target.onClear(() => {
       target.setPath("");
       forget();
       deps.persistGraph();
       if (redraw) deps.remount(node.id);
-    };
-    target.onClear(clear);
-    return clear;
+    });
   }
 
   // loadImage's card. Only a tree drag fills the path box and persists
@@ -1673,26 +1669,25 @@ export function createPickers(deps: PickerDeps): Pickers {
     return { el: wrap, target: chip, detail, setDetail: target.setDetail, setMissing: target.setMissing };
   }
 
-  // Resolve References' entities, a folder or a Class: dragged in, or chosen
-  // from the tree. Empty, the whole target is the button that opens it.
   function createReferencePicker(node: FlowNodeInstance): ClassPicker {
     const wrap = document.createElement("div");
-    wrap.className = "flow-reference-source";
+    wrap.className = "flow-node-config";
     const source = referenceSource(node.config);
     const target = loaderTarget(
       node,
       source?.type === "readDocuments" ? "folder" : "file",
-      "Choose or drag a folder or Class",
+      "Drag a folder or Class here",
     );
     target.setPath(source?.path ?? "");
     const forget = () => {
       delete node.config.classPath;
       delete node.config.folderPath;
     };
-    const clear = clearsTo(node, target, forget);
-    const isFolder = (path: string) => !!deps.directoryChildren(path);
-    function take(path: string): void {
-      const folder = isFolder(path);
+    clearsTo(node, target, forget);
+    target.onDrop((event) => {
+      const path = readDraggedSpacePath(event, target.showMessage);
+      if (path === undefined) return;
+      const folder = !!deps.directoryChildren(path);
       if (!folder && !isClassFile(path)) {
         target.showMessage("Choose a folder or Class");
         return;
@@ -1703,38 +1698,9 @@ export function createPickers(deps: PickerDeps): Pickers {
       void deps.saveGraphNow().then((saved) => {
         if (saved) deps.remount(node.id);
       });
-    }
-    target.onDrop((event) => {
-      const path = readDraggedSpacePath(event, target.showMessage);
-      if (path !== undefined) take(path);
     });
     const [chip, detail] = target.elements;
-    const label = "Choose a folder or Class";
-    const choose = iconButton(label, "chevron-down");
-    choose.classList.add("flow-reference-choose", "nodrag");
-    choose.setAttribute("aria-haspopup", "dialog");
-    choose.addEventListener("click", () => {
-      const current = source && shown(source.path);
-      openTreePicker({
-        anchor: choose,
-        alignTo: wrap,
-        picks: "both",
-        offers: (path) => isClassFile(path) || isFolder(path),
-        current,
-        reveal: dirnameOf(deps.flowPath()),
-        label,
-        onPick: take,
-      });
-    });
-    // It covers the empty target, so it takes the target's drops too.
-    target.addDropArea(choose);
-    wrap.append(chip, choose);
-    if (source) {
-      const remove = iconButton("Clear", "x");
-      remove.classList.add("nodrag");
-      remove.addEventListener("click", clear);
-      wrap.append(remove);
-    }
+    wrap.append(chip);
     return { el: wrap, target: chip, detail, setDetail: target.setDetail, setMissing: target.setMissing };
   }
 

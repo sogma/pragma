@@ -694,14 +694,14 @@ const resolveReferences: FlowNodeTypeDefinition = {
     },
     textPort(
       "format",
-      "How each media file is listed in {{entities}}. Add {{filename}} to include filenames. Type {{ for more fields.",
+      "How each entity is listed in {{entities}}, on one line if this starts with {{name}}. {{## Prompt}} is its note's Prompt section, or its media if it has none. Type {{ for more fields, like {{filename}}.",
     ),
   ],
   outputs: [
     promptPort("prompt", "The filled template with its numbered images, audio and video."),
     objectPort(
       "media",
-      "One record per distinct media file, in prompt order: paths in the text, then the template, then entities, then variants.",
+      "One record per distinct media file, in prompt order: paths in the text, then the template, then each entity's and its variants'.",
     ),
     objectPort("notes", "One record per entity with its note and its chosen variants."),
   ],

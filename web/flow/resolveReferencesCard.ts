@@ -77,12 +77,14 @@ export function createReferenceCard(node: FlowNodeInstance, picker: ClassPicker,
   const hasSource = referenceSource(node.config) !== undefined;
   const hasVariants = node.config.includeChildren === true;
 
+  // The template's own paths attach media too, so these follow both pins.
   const inText = createFound("flow-reference-in-text");
-  deps.pins.get("text")?.row.after(inText.el);
+  deps.pins.get("template")?.row.after(inText.el);
 
   const inEntities = createFound();
   const entities = section("Entities");
-  entities.append(picker.el, picker.detail, inEntities.el);
+  const format = deps.pins.get("format");
+  entities.append(picker.el, picker.detail, ...(format ? [format.row] : []), inEntities.el);
 
   // Off keeps the filters, sort and limit for when it is on again. Left on
   // with the entities cleared, it still shows them: their pins may be wired.
@@ -99,17 +101,9 @@ export function createReferenceCard(node: FlowNodeInstance, picker: ClassPicker,
   const variants = section("Variants", toggle);
   if (hasVariants) variants.append(variantControls(node, picker, deps), inVariants.el);
 
-  const inputs = el("div", "flow-node-inputs");
-  for (const id of ["template", "format"]) {
-    const pin = deps.pins.get(id);
-    if (pin) inputs.append(pin.row);
-  }
-  const body = el("div", "flow-node-body");
-  body.append(inputs);
-
   const summary = el("div", "flow-reference-summary");
   summary.hidden = true;
-  content.append(entities, variants, body, summary);
+  content.append(entities, variants, summary);
 
   function show(outputs?: Record<string, PortValue | undefined>) {
     for (const found of [inText, inEntities, inVariants]) found.show([]);

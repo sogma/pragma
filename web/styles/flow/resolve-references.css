@@ -18,10 +18,6 @@
   border-top: 1px solid var(--border-muted);
 }
 
-.flow-reference-content > .flow-node-body {
-  border-top: 1px solid var(--border-muted);
-}
-
 .flow-reference-heading {
   display: flex;
   align-items: center;
@@ -36,50 +32,13 @@
 }
 
 /* The section has its own inset. */
-.flow-reference-section > .flow-class-query {
+.flow-reference-section > :is(.flow-node-config, .flow-class-query) {
   padding: 0;
 }
 
-/* The chip, with its buttons laid over its right end. */
-.flow-reference-source {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-}
-
-.flow-reference-source > .flow-dropzone {
-  flex: 1;
-  min-width: 0;
-  margin: 0;
-}
-
-.flow-reference-source > .flow-dropzone.loaded {
-  padding-right: 56px;
-}
-
-.flow-reference-source > .icon-button {
-  position: absolute;
-  right: 4px;
-  width: 24px;
-  height: 24px;
-}
-
-.flow-reference-source > .flow-reference-choose:not(:last-child) {
-  right: 28px;
-}
-
-/* Nothing chosen: the button is the whole target, whose words say what it
-   does. No background, which on hover would cover them. */
-.flow-reference-source > .flow-reference-choose:last-child {
-  inset: 0;
-  width: auto;
-  height: auto;
-  background: none;
-}
-
-.flow-reference-choose:last-child > .class-icon {
-  display: none;
+/* Out over the inset, so its pin sits on the card's edge. */
+.flow-reference-section > .flow-port-row {
+  margin-inline: -10px;
 }
 
 .flow-reference-found {

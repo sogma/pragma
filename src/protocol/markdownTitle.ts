@@ -152,30 +152,33 @@ export function titleHeadingSpan(body: string): { from: number; to: number } | u
 
 const headingText = (heading: SyntaxNode, body: string): string => foldBlanks(inlineText(heading, body, TITLE_SKIPS));
 
-/** The prose under the first matching heading, including a parenthesized
- * qualifier, through the next divider or heading of its level or above.
- * An unsectioned note or one without that heading gives all its prose. */
-export function noteProse(body: string, section?: string): string {
-  let from = 0;
-  let to = body.length;
-  if (section) {
-    const wanted = foldBlanks(section).toLowerCase();
-    let level = 0;
-    for (let block = markdownParser.parse(body).topNode.firstChild; block; block = block.nextSibling) {
-      const heading = /^(?:ATX|Setext)Heading(\d)$/.exec(block.name);
-      if (level && (block.name === "HorizontalRule" || (heading && Number(heading[1]) <= level))) {
-        to = block.from;
-        break;
-      }
-      if (level || !heading) continue;
-      const name = headingText(block, body).toLowerCase();
-      if (name !== wanted && !name.startsWith(`${wanted} (`)) continue;
-      from = block.from;
-      level = Number(heading[1]);
+/** The section under the first heading that reads as `wanted`, or as it with
+ * a parenthesized qualifier after it, through the next divider or heading of
+ * its level or above. Its text starts at `content`, past the heading. */
+export function sectionSpan(body: string, wanted: string): { from: number; content: number; to: number } | undefined {
+  const name = foldBlanks(wanted).toLowerCase();
+  let found: { from: number; content: number; level: number } | undefined;
+  for (let block = markdownParser.parse(body).topNode.firstChild; block; block = block.nextSibling) {
+    const level = Number(/^(?:ATX|Setext)Heading(\d)$/.exec(block.name)?.[1] ?? 0);
+    if (found && (block.name === "HorizontalRule" || (level && level <= found.level))) {
+      return { from: found.from, content: found.content, to: block.from };
     }
+    if (found || !level) continue;
+    const text = headingText(block, body).toLowerCase();
+    if (text === name || text.startsWith(`${name} (`)) found = { from: block.from, content: block.to, level };
   }
-  return openingLines(body.slice(from, to)).map(openingLineText).join("\n");
+  return found && { from: found.from, content: found.content, to: body.length };
 }
+
+/** The prose of a section, its heading included. An unsectioned note or one
+ * without that heading gives all its prose. */
+export function noteProse(body: string, section?: string): string {
+  const span = section ? sectionSpan(body, section) : undefined;
+  return proseBlocks(span ? body.slice(span.from, span.to) : body).join("\n");
+}
+
+/** The prose of a Markdown body, one text per block. */
+export const proseBlocks = (body: string): string[] => openingLines(body).map(openingLineText);
 
 /** A whole note's title heading and the prose after it, frontmatter skipped.
  * The frontmatter is cut without parsing it, so malformed YAML never costs a

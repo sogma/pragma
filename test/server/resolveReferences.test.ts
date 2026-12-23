@@ -226,7 +226,7 @@ it("takes the media in an entity's folder as variants, each read under its own g
     ],
   });
   expect(prompt).toMatchObject({
-    text: "# Entities\n\n- @image_1: Lina, A courier\n- @image_2: Lina, coat\n\n# Prompt\n\nLina and Kai",
+    text: "# Entities\n\n- Lina: @image_1 A courier. @image_2 Coat.\n\n# Prompt\n\nLina and Kai",
     images: [{ path: "/world/face photo#.png", note: "/world/Lina.md" }, { path: "/world/Lina/coat.png" }],
   });
   const lines = await generationStore().read(spaceIdOf(space) as string, 0);
@@ -399,7 +399,7 @@ it("checks each image separately and passes the ledger and pictures on in the sa
   });
   if (prompt.type !== "prompt") throw new Error("Expected a prompt");
   expect(prompt.images.map((image) => Buffer.from(image.data, "base64").toString())).toEqual(["sheet", "face", "coat"]);
-  expect(prompt.text).toContain("- @image_3: Lina, Costume");
+  expect(prompt.text).toContain("- Lina: @image_2 Face. @image_3 Costume.");
   expect(prompt.text).not.toContain(".png");
   expect(prompt.text).toContain("Red coat");
   expect(prompt.text).not.toMatch(/Earlier|Later|Secret|A draft/);
