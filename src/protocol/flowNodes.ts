@@ -183,8 +183,8 @@ export interface FlowNodeTypeDefinition {
   // Groups the type in the editor's add-node menu — display-only, never
   // serialized (a node instance stores only `type`).
   category: FlowNodeCategory;
-  // Shown in the inspector's Info tab; bump it when the type's behavior
-  // changes in a way worth surfacing. No compatibility check reads it.
+  // Shown in the inspector's Info tab; changed only when the user agrees to
+  // it. No compatibility check reads it.
   version: string;
   inputs: FlowPort[];
   outputs: FlowPort[];
@@ -679,7 +679,7 @@ const resolveReferences: FlowNodeTypeDefinition = {
     "path",
     "attach",
   ],
-  version: "3.0",
+  version: "1.0",
   live: true,
   inputs: [
     textPort("text", "Match names in this text only. A media path from the root becomes its file's label."),
@@ -783,7 +783,7 @@ const addRow: FlowNodeTypeDefinition = {
   description: "One row, added to a Table.",
   category: "Data",
   keywords: ["append", "insert", "log", "record", "save", "store", "write", "table", "csv", "spreadsheet"],
-  version: "2.0",
+  version: "1.0",
   inputs: [],
   outputs: [],
   portsFrom: addRowPorts,
@@ -1197,7 +1197,7 @@ const generateText = withSlots({
   description: "A model's reply to a prompt.",
   category: "AI",
   keywords: ["ai", "llm", "model", "claude"],
-  version: "1.1",
+  version: "1.0",
   reuse: "remembered",
   inputs: generationInputs,
   outputs: [
@@ -1727,7 +1727,7 @@ const joinText = withSlots({
   description: "Texts, joined by a separator.",
   category: "Text",
   keywords: ["concat", "combine", "merge", "list"],
-  version: "1.1",
+  version: "1.0",
   live: true,
   inputs: [
     {
@@ -1918,7 +1918,7 @@ const button: FlowNodeTypeDefinition = {
   description: "Where a toolkit click starts, in the document it was clicked in.",
   category: "Editor",
   keywords: ["trigger", "run", "click", "press", "action", "toolkit", "start", "selection"],
-  version: "2.0",
+  version: "1.0",
   needsUser: () => "document",
   inputs: [],
   outputs: [

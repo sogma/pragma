@@ -10,6 +10,10 @@ Code that keeps old data or old names working is a design decision, not part of 
 
 Before making a breaking change, raise it through the same process. Explain what would break and who would be affected. Present the clean break alongside an option that preserves compatibility, and spell out what preserving compatibility would cost.
 
+## Ask before changing a version
+
+Ask the user before changing any version number: a node type's, a file format's, the conformance vectors' or the package's. Give the old and new value and the reason. A yes to a feature or a breaking change is not a yes to a version change.
+
 ## Keep docs at contract altitude
 
 `docs/` describes contracts and structure, never implementation — the rules are in `docs/README.md`. In practice: do not add a feature walkthrough, element ids, or function names to `docs/architecture.md`; change it only when a module boundary, an invariant, or a cross-cutting rule changes. `docs/protocol.md` names no implementation files outside its "Reference implementation" section. Design plans are kept outside this repo; when a plan's work ships, its surviving decisions move into the spec as rules. `npm run check:docs` must pass.

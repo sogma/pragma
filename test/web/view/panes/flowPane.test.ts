@@ -321,7 +321,7 @@ describe("flowPane", () => {
       "Selected Node",
       "Type: Text / Join Text",
       "Id: joinText-1",
-      "Current version: 1.1",
+      "Current version: 1.0",
       "Saved version: 0.9",
       "Description: Texts, joined by a separator.",
     ];
