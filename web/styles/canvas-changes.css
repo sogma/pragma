@@ -1,5 +1,6 @@
 /* A change of the assistant's on a canvas: the boxes and names over the stage
-   (web/lib/canvasChangeMarks.ts) and the marked rows of the Layers list
+   (web/lib/canvasChangeMarks.ts), what changed of the picked layer
+   (web/lib/canvasChangeSaid.ts) and the marked rows of the Layers list
    (web/lib/canvasChangeRows.ts). A kind's glyphs and its color in the list
    are pending.css's. */
 
@@ -87,6 +88,32 @@
   mask: var(--pending-glyph) center / contain no-repeat;
 }
 
+/* What changed of the picked layer, under it. The same grey in every theme,
+   as the names are, since it lies over the picture. */
+.canvas-change-said {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 2px 8px;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: min(320px, 100% - 16px);
+  padding: 4px 6px;
+  border-radius: var(--control-radius);
+  background: var(--canvas-name-bg);
+  color: var(--canvas-name-ink);
+  font-size: var(--small-font-size);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+.canvas-change-from {
+  color: color-mix(in srgb, var(--canvas-name-ink) 65%, var(--canvas-name-bg));
+}
+
 /* ---- The Layers list ---- */
 
 .canvas-change-row {
@@ -126,44 +153,14 @@
   background: var(--pending-edit);
 }
 
-/* The row grows by what changed under the name; its first line keeps a
-   row's own height and places. */
-.canvas-change-row.said {
-  display: block;
-  height: auto;
-  padding: 0 0 6px;
-}
-
-.canvas-change-line {
+/* No layer's row, so a layer's drag and menu pass it by: a row's height and
+   places are its own here. */
+.canvas-change-canvas {
   display: flex;
   align-items: center;
   gap: 8px;
   height: 40px;
-  padding: 0 var(--canvas-layer-row-end) 0 calc(2px + var(--indent, 0px));
-}
-
-/* From the name's own left edge, past the chevron and the thumbnail, and up
-   into the room the row's height leaves under the name. */
-.canvas-change-said {
-  display: grid;
-  grid-template-columns: minmax(52px, max-content) minmax(0, 1fr);
-  gap: 2px 8px;
-  margin-top: -7px;
-  padding: 0 var(--canvas-layer-row-end) 0 calc(60px + var(--indent, 0px));
-  font-size: var(--small-font-size);
-  font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
-}
-
-.canvas-change-from {
-  color: var(--text-muted);
-}
-
-.canvas-change-to {
-  color: var(--text-primary);
-}
-
-.canvas-change-canvas {
+  padding: 0 var(--canvas-layer-row-end) 0 2px;
   border-radius: var(--control-radius);
 }
 

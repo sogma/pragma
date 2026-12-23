@@ -119,6 +119,7 @@ import { scopeOfTab } from "../../core/tabContext.ts";
 import { createCanvasArea } from "../../lib/canvasArea.ts";
 import { createCanvasChangeMarks, type MarkBox } from "../../lib/canvasChangeMarks.ts";
 import { canvasChangeRow, fillChangeRow, PENDING_LOOK } from "../../lib/canvasChangeRows.ts";
+import { createCanvasChangeSaid } from "../../lib/canvasChangeSaid.ts";
 import { createCurvesEditor } from "../../lib/canvasCurves.ts";
 import {
   addEffectItems,
@@ -932,11 +933,7 @@ export function createCanvasPane(
   viewport.append(checker, box, guidesBox, outline, gradientLine.element, changeMarks.element);
   const area = createCanvasArea({
     toCanvas: canvasPoint,
-    toStage: (point) => {
-      const rect = box.getBoundingClientRect();
-      const frame = stage.getBoundingClientRect();
-      return { x: rect.left - frame.left + point.x * view.zoom, y: rect.top - frame.top + point.y * view.zoom };
-    },
+    toStage: stagePoint,
     zoom: () => view.zoom,
     bounds: () => (isInfinite() ? undefined : canvasSize()),
     changed: () => drawReadout(),
@@ -982,6 +979,8 @@ export function createCanvasPane(
   viewToggle.addEventListener("click", () => setPixelView(!pixelView));
   const zoom = createZoomControls({ min: 0.05, max: MAX_ZOOM, logarithmic: true });
   zoom.element.prepend(viewToggle, el("span", "floating-toolbar-line"));
+  const changeSaid = createCanvasChangeSaid(stagePoint, zoom.element);
+  stage.append(changeSaid.element);
   const scrollbars = createStageScrollbars({
     stage,
     corner: zoom.element,
@@ -1012,6 +1011,7 @@ export function createCanvasPane(
     zoom.show(next.zoom);
     scrollbars.show(next);
     area.redraw();
+    changeSaid.redraw();
   }
   const panZoom = createPanZoom({
     domNode: stage,
@@ -1032,6 +1032,13 @@ export function createCanvasPane(
   function canvasPoint(clientX: number, clientY: number): { x: number; y: number } {
     const rect = box.getBoundingClientRect();
     return { x: (clientX - rect.left) / view.zoom, y: (clientY - rect.top) / view.zoom };
+  }
+
+  // A place on the canvas, in the stage's own pixels.
+  function stagePoint(point: { x: number; y: number }): { x: number; y: number } {
+    const rect = box.getBoundingClientRect();
+    const frame = stage.getBoundingClientRect();
+    return { x: rect.left - frame.left + point.x * view.zoom, y: rect.top - frame.top + point.y * view.zoom };
   }
 
   function canvasSize(): Size {
@@ -1079,6 +1086,7 @@ export function createCanvasPane(
   });
   const resizes = new ResizeObserver(() => {
     if (fitted) fitCanvas();
+    else changeSaid.redraw();
   });
   resizes.observe(stage);
 
@@ -1617,6 +1625,7 @@ export function createCanvasPane(
   // image's size arriving, a step of a drag.
   function drawSelection(preview?: CanvasLayer): void {
     drawChangeMarks();
+    showChangeSaid();
     const layer = preview ?? (selected && layerAtPath(staged, selected));
     const shown = selected && layer && drawnSelection(layer);
     let rect: DOMRect | undefined;
@@ -1752,6 +1761,18 @@ export function createCanvasPane(
       return [{ box: now, name: layer.name, kind, picked }];
     });
     changeMarks.show(drawn, before);
+  }
+
+  // What changed of the layer picked, or of the canvas itself while its row
+  // is. A hidden layer's shows where the layer would, and an adjustment's
+  // under the canvas it covers.
+  function showChangeSaid(): void {
+    const at = showingCanvas ? undefined : selected;
+    const layer = at && layerAtPath(layers, at);
+    const said = showingCanvas ? standIn?.said : layer && standIn?.marks.get(layer)?.said;
+    const { width, height } = canvasSize();
+    const lies = said?.length && layer && at && boundsOf({ ...layer, hidden: false }, at);
+    changeSaid.show(said ?? [], lies || new DOMRect(0, 0, width, height));
   }
 
   // The name runs the outline's width, or stops short of the rotate handle

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // The assistant's changes on an open canvas: one a thread has pending,
 // compared with the space's copy, and one waiting for Accept or Reject.
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { CanvasFileResponse } from "../../../../src/protocol/api.ts";
 import {
   type CanvasGroup,
@@ -180,12 +180,12 @@ function setup(content = NOW) {
       [...controls.querySelectorAll<HTMLElement>(".canvas-layer-row")].map(
         (row) => `${row.dataset.pending ?? "-"} ${row.querySelector(".canvas-layer-name")?.textContent}`,
       ),
-    said: (name: string) => {
-      const row = [...controls.querySelectorAll<HTMLElement>(".canvas-layer-row, .canvas-change-canvas")].find(
-        (each) => each.querySelector(".canvas-layer-name")?.textContent === name,
-      );
-      return [...(row?.querySelectorAll(".canvas-change-said > span") ?? [])].map((each) => each.textContent);
+    // What the label on the stage says, and where it lies.
+    said: () => {
+      const label = pane.element.querySelector(".canvas-change-said") as HTMLElement;
+      return label.hidden ? [] : [...label.children].map((each) => each.textContent);
     },
+    saidAt: () => (pane.element.querySelector(".canvas-change-said") as HTMLElement).style.transform,
     press: (name: string) => {
       const row = [...controls.querySelectorAll<HTMLElement>(".canvas-layer-row")].find(
         (each) => each.querySelector(".canvas-layer-name")?.textContent === name,
@@ -245,11 +245,9 @@ describe("a canvas pending in the sandbox", () => {
   });
 
   it("marks the changes in the list and on the stage, taking no edit", async () => {
-    const { pane, show, rows, said, marks, stage, group: host } = await pending();
+    const { pane, show, rows, marks, stage, group: host } = await pending();
     show("changes");
     expect(rows()).toEqual(["create Date", "edit Title", "delete Birds", "- Light", "edit Sun", "- Sky"]);
-    expect(said("Title")).toEqual(["Size", "44 → 56"]);
-    expect(said("Sun")).toEqual(["Position", "300, 90 → 150, 40"]);
     expect(marks()).toContain("delete Birds");
     expect(marks()).toContain("edit Sun");
     expect(stage()).toContain("Birds 0.45");
@@ -257,6 +255,61 @@ describe("a canvas pending in the sandbox", () => {
     expect(pane.canEdit()).toBe(false);
     pane.newGroup();
     expect(pane.canKeyEdit("delete")).toBe(false);
+  });
+
+  it("says on the stage what changed of the layer picked, and in the list to a screen reader alone", async () => {
+    const { pane, show, press, said } = await pending();
+    show("changes");
+    expect(said()).toEqual([]);
+    press("Title");
+    expect(said()).toEqual(["Size", "44 → 56"]);
+    press("Sun");
+    expect(said()).toEqual(["Position", "300, 90 → 150, 40"]);
+    const row = pane.controls?.querySelector('.canvas-layer-row[aria-selected="true"]');
+    expect(row?.textContent).toBe("Sun");
+    expect(row?.getAttribute("aria-description")).toBe("Changed; Position 300, 90 → 150, 40");
+    for (const name of ["Birds", "Date", "Sky"]) {
+      press(name);
+      expect(said()).toEqual([]);
+    }
+    press("Sun");
+    for (const view of ["original", "edited"] as const) {
+      show(view);
+      expect(said()).toEqual([]);
+    }
+  });
+
+  it("puts it under the layer, or in view where that is off the stage", async () => {
+    const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(400);
+    const height = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(300);
+    onTestFinished(() => {
+      width.mockRestore();
+      height.mockRestore();
+    });
+    const { pane, show, press, saidAt } = await pending(
+      changed(WAS, ([title, birds, light, sky]) => [
+        title,
+        { ...birds, opacity: 0.5, hidden: true },
+        inLight(light, (sun) => ({ ...sun, x: 460, y: 310 })),
+        { ...sky, x: -90 } as CanvasLayer,
+      ]),
+    );
+    show("changes");
+    // Hidden, and still under where it would lie.
+    press("Birds");
+    expect(saidAt()).toBe("translate(30px, 26px)");
+    press("Sun");
+    expect(saidAt()).toBe("translate(392px, 292px)");
+    press("Sky");
+    expect(saidAt()).toBe("translate(8px, 26px)");
+    // Over the zoom controls in the corner, not behind them.
+    const zoom = pane.element.querySelector(".canvas-view-toggle")?.parentElement as HTMLElement;
+    for (const [side, value] of Object.entries({ offsetWidth: 160, offsetLeft: 230, offsetTop: 260 }))
+      Object.defineProperty(zoom, side, { value });
+    press("Sun");
+    expect(saidAt()).toBe("translate(392px, 252px)");
+    press("Birds");
+    expect(saidAt()).toBe("translate(30px, 26px)");
   });
 
   it("shows the space's copy as Original, and gives the canvas back untouched", async () => {
@@ -318,10 +371,11 @@ describe("a canvas pending in the sandbox", () => {
   });
 
   it("draws the assistant's next change to the file in the view it's in", async () => {
-    const { open, show, said, pressed } = await pending();
+    const { open, show, press, said, pressed } = await pending();
     show("changes");
+    press("Title");
     await open(changed(NOW, ([date, title, ...rest]) => [date, { ...title, size: 70 } as CanvasLayer, ...rest]));
-    expect([pressed(), said("Title")]).toEqual(["changes", ["Size", "44 → 70"]]);
+    expect([pressed(), said()]).toEqual(["changes", ["Size", "44 → 70"]]);
   });
 
   it("offers nothing for a canvas the thread adds", async () => {
@@ -337,10 +391,10 @@ describe("a canvas pending in the sandbox", () => {
   it("puts what changed of the canvas itself in a row of its own", async () => {
     const { pane, show, said, group: host } = await pending(changed(NOW, (layers) => layers, { width: 960 }));
     show("changes");
-    expect(said("Canvas")).toEqual(["Size", "480 × 320 → 960 × 320"]);
     const row = pane.controls?.querySelector(".canvas-change-canvas");
     row?.dispatchEvent(new PointerEvent("pointerdown", { button: 0, bubbles: true }));
     expect(pane.controls?.querySelector(".canvas-change-canvas")?.getAttribute("aria-selected")).toBe("true");
+    expect(said()).toEqual(["Size", "480 × 320 → 960 × 320"]);
     expect(host.showControls).toHaveBeenCalled();
   });
 });
@@ -394,8 +448,9 @@ describe("a change to the open canvas waiting for an answer", () => {
 
   it("keeps the user's own edits since the assistant read it, and tells the model", async () => {
     const live = changed(WAS, ([title, ...rest]) => [{ ...title, size: 20, color: "#ff0000" } as CanvasLayer, ...rest]);
-    const { pane, said, saves, settled } = await proposed(live);
-    expect(said("Title")).toEqual(["Size", "Yours kept"]);
+    const { pane, press, said, saves, settled } = await proposed(live);
+    press("Title");
+    expect(said()).toEqual(["Size", "Yours kept"]);
     pane.decideProposal(PATH, true);
     const title = read(saves().at(-1)?.html ?? "").layers[1];
     expect(title).toMatchObject({ name: "Title", size: 20, color: "#ff0000" });
