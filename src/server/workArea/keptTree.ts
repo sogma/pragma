@@ -3,7 +3,7 @@ import { linkSync, mkdirSync, renameSync, rmdirSync, type Stats, unlinkSync } fr
 import { resolve } from "node:path";
 import { entryNameKey, isNamed, newEntryNameProblem } from "../../protocol/entryName.ts";
 import { basenameOf, dirnameOf } from "../../protocol/rootedPath.ts";
-import { contentFiles, writeExclusiveSync } from "../contentFiles.ts";
+import { contentFiles, folderWritableSync, writeExclusiveSync } from "../contentFiles.ts";
 import { type ByteSource, byteHash, byteSize, type FileBytes, visitBytes } from "./byteSource.ts";
 import { WorkAreaError } from "./spaceFS.ts";
 import { check } from "./spaceSnapshot.ts";
@@ -115,32 +115,76 @@ function keptSource(root: string, path: string, file: string, info: Stats): Byte
   });
 }
 
+// A file still being written, or one Pragma can't open, stays listed. Its
+// hash stands for the stats seen, so the finished file reads as a change.
+function unreadable(info: Stats): ByteSource {
+  return Object.freeze<ByteSource>({
+    hash: createHash("sha256")
+      .update(JSON.stringify([info.dev, info.ino, info.size, info.mtimeMs, info.ctimeMs]))
+      .digest("hex"),
+    size: info.size,
+    visit() {
+      throw new WorkAreaError("unavailable", "The file is still being written or can't be opened");
+    },
+  });
+}
+
+function scanned(file: string): Stats | undefined {
+  try {
+    return contentFiles.lstatSync(file, { throwIfNoEntry: false });
+  } catch {
+    return undefined;
+  }
+}
+
+function folderNames(dir: string): string[] {
+  try {
+    return contentFiles.namesSync(dir);
+  } catch {
+    return [];
+  }
+}
+
 export function scanKept(root: string, stream?: false): Map<string, Uint8Array | null>;
 export function scanKept(root: string, stream: true): Map<string, FileBytes | null>;
 export function scanKept(root: string, stream = false): Map<string, FileBytes | null> {
   return onDisk(() => {
     const folder = rootFolder(root);
     const entries = new Map<string, FileBytes | null>();
-    function visit(dir: string, prefix: string) {
-      for (const name of contentFiles.namesSync(dir).sort()) {
+
+    function scanFile(path: string, file: string, info: Stats, retry = true): FileBytes | undefined {
+      const large = stream && info.size > CHUNK_SIZE;
+      try {
+        return large ? keptSource(folder, path, file, info) : bytes(file, info);
+      } catch (error) {
+        const current = scanned(file);
+        if (!current?.isFile()) return;
+        if (retry && !large) return scanFile(path, file, current, false);
+        if (!stream) throw error;
+        return unreadable(current);
+      }
+    }
+
+    // One entry must never stop the scan, or it would take every review and
+    // the assistant down with it. A write checks the entries it touches.
+    function visit(names: readonly string[], dir: string, prefix: string) {
+      for (const name of [...names].sort()) {
         // Omit entries the sandbox can't address. Repairing their names
         // would let a staged edit target a different file on disk.
         if (newEntryNameProblem(name)) continue;
         const path = prefix + name;
         const file = contentFiles.path(dir, name);
-        const info = inspect(file);
-        check(info, "conflict", "The kept entry disappeared");
-        if (info.isDirectory()) {
+        const info = scanned(file);
+        if (info?.isDirectory()) {
           entries.set(path, null);
-          visit(file, `${path}/`);
-        } else if (stream && info.size > CHUNK_SIZE) {
-          entries.set(path, keptSource(folder, path, file, info));
-        } else {
-          entries.set(path, bytes(file, info));
+          visit(folderNames(file), file, `${path}/`);
+        } else if (info?.isFile()) {
+          const data = scanFile(path, file, info);
+          if (data) entries.set(path, data);
         }
       }
     }
-    visit(folder, "");
+    visit(contentFiles.namesSync(folder), folder, "");
     return entries;
   });
 }
@@ -151,13 +195,13 @@ function segments(path: string) {
   return parts;
 }
 
+function pathKey(path: string) {
+  return segments(path).map(entryNameKey).join("/");
+}
+
 function states(tree: KeptTree) {
   const result = new Map<string, string>();
-  const names = new Set<string>();
   for (const [path, content] of tree) {
-    const key = segments(path).map(entryNameKey).join("/");
-    check(!names.has(key), "conflict", "Kept names collide");
-    names.add(key);
     const parent = dirnameOf(path);
     check(!parent || tree.get(parent) === null, "conflict", "Missing kept parent");
     result.set(path, content === null ? "directory" : byteHash(content));
@@ -179,6 +223,16 @@ export function planSteps(before: KeptTree, after: KeptTree): KeepStep[] {
     const clear = from !== null && (from === "directory" || to === "directory" || to === null);
     if (clear) remove.push({ path, before: from, after: null });
     if (to !== null) write.push({ path, before: clear ? null : from, after: to });
+  }
+  const spelled = new Map<string, string>();
+  for (const { path } of write) {
+    const key = pathKey(path);
+    check(!spelled.has(key), "conflict", "Kept names collide");
+    spelled.set(key, path);
+  }
+  for (const path of next.keys()) {
+    const written = spelled.get(pathKey(path));
+    check(written === undefined || written === path, "conflict", "Kept names collide");
   }
   return [...remove.reverse(), ...write];
 }
@@ -217,15 +271,30 @@ function validateStep({ before, after }: KeepStep) {
   );
 }
 
+function checkWritable(folder: string, name: string) {
+  check(folderWritableSync(folder), "conflict", `Can't write in ${name ? `"${name}"` : "the space's folder"}`);
+}
+
 // A late child or one omitted from the snapshot must block a folder
-// removal before the first visible child has been deleted.
+// removal before the first visible child has been deleted. A locked folder
+// must block the Keep before its first file is written.
 export function preflightSteps(root: string, steps: readonly KeepStep[]): void {
   onDisk(() => {
     const removed = new Set<string>();
     const createdFolders = new Set<string>();
+    const writable = new Set<string>();
+    // Every new version passes through the root on its way to its folder.
+    if (steps.length) checkWritable(rootFolder(root), "");
     for (const step of steps) {
       validateStep(step);
       const { path, before, after } = step;
+      const holder = dirnameOf(path);
+      if (holder && !createdFolders.has(holder) && !writable.has(holder)) {
+        const { state, file } = locate(root, holder);
+        check(state === "directory", "conflict", "Missing kept parent");
+        checkWritable(file, holder);
+        writable.add(holder);
+      }
       if (before === null) {
         segments(path);
         const parent = dirnameOf(path);
@@ -270,6 +339,26 @@ function prepare(temp: string, mode: number, data: FileBytes, expected: string) 
   });
 }
 
+// A link publishes complete bytes or leaves a new arrival alone. A drive
+// without hard links gets an empty file first, since renaming over a free
+// name would replace a file that arrives in between.
+function publishNew(temp: string, file: string): boolean {
+  try {
+    linkSync(temp, file);
+    return false;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") throw error;
+  }
+  writeExclusiveSync(file, 0o600, () => {});
+  try {
+    renameSync(temp, file);
+  } catch (error) {
+    unlinkSync(file);
+    throw error;
+  }
+  return true;
+}
+
 export function applyStep(root: string, step: KeepStep, read: (hash: string) => FileBytes): void {
   const { path, before, after } = step;
   validateStep(step);
@@ -289,9 +378,7 @@ export function applyStep(root: string, step: KeepStep, read: (hash: string) => 
       let renamed = false;
       try {
         check(locate(root, path).state === before, "conflict", "Kept entry changed before writing");
-        // An exclusive link publishes complete bytes or leaves a new arrival
-        // alone. Only the temporary copy ever shares the destination's inode.
-        if (before === null) linkSync(temp, file);
+        if (before === null) renamed = publishNew(temp, file);
         else {
           renameSync(temp, file);
           renamed = true;

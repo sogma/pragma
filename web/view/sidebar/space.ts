@@ -77,6 +77,7 @@ import { createDragHold } from "../../lib/dragHold.ts";
 import { Emitter } from "../../lib/emitter.ts";
 import { flash } from "../../lib/flash.ts";
 import { createFolderCrumbs, type FolderCrumb, takeDrops } from "../../lib/folderCrumbs.ts";
+import { createInlineError } from "../../lib/inlineError.ts";
 import { oneAtATime, savedInOrder } from "../../lib/oneAtATime.ts";
 import type { OpenPlace } from "../../lib/openPlace.ts";
 import { createPathLabel } from "../../lib/pathLabel.ts";
@@ -869,8 +870,27 @@ export function createSpaceView(elements: SpaceViewElements, deps: SpaceViewDeps
     });
   }
 
+  // A first listing that fails would otherwise look like an empty space. The
+  // poll asks for it again, and the one that lands takes the message away.
+  let loadError: HTMLElement | undefined;
+  function showLoadError(error: unknown): void {
+    const message = error instanceof Error ? error.message : "Try refreshing the tree.";
+    const card = createInlineError({ title: "Couldn't load this space", message });
+    card.classList.add("tree-load-error");
+    if (loadError) loadError.replaceWith(card);
+    else elements.nodes.before(card);
+    loadError = card;
+  }
+
   async function refresh(): Promise<void> {
-    await Promise.all([spaceTree.refresh(), loadTrash(), zoomLoaded]);
+    try {
+      await Promise.all([spaceTree.refresh(), loadTrash(), zoomLoaded]);
+    } catch (error) {
+      if (!listed) showLoadError(error);
+      throw error;
+    }
+    loadError?.remove();
+    loadError = undefined;
     await settleZoom();
     // Read closed too: the headers count the tags and the files with history.
     deps.tagsSection.refresh();

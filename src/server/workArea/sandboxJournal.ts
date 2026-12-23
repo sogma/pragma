@@ -52,6 +52,7 @@ const body = z.discriminatedUnion("kind", [
     steps: z.array(z.strictObject({ path: id, before: target, after: target })),
   }),
   z.strictObject({ kind: z.literal("progress"), decisionId: id, index: counter }),
+  z.strictObject({ kind: z.literal("undone"), decisionId: id }),
   z.strictObject({ kind: z.literal("kept"), decisionId: id }),
   z.strictObject({ kind: z.literal("discarded"), decisionId: id, recovery: z.array(entry) }),
 ]);
@@ -73,6 +74,7 @@ export type JournalEvent =
   | { kind: "settled"; jobId: string }
   | { kind: "intent"; decisionId: string; steps: readonly KeepStep[] }
   | { kind: "progress"; decisionId: string; index: number }
+  | { kind: "undone"; decisionId: string }
   | { kind: "kept"; decisionId: string }
   | { kind: "discarded"; decisionId: string; recovery: readonly SpaceEntry[] };
 
@@ -169,6 +171,9 @@ function verifySteps(steps: readonly KeepStep[], changes: ReadonlyMap<string, En
   }
 }
 
+// The recorded root names the folder each change was made in. A copied or
+// restored space has another one, so the space's id decides whose log this
+// is and the file hashes decide whether a change still fits.
 export function readJournal(
   spaceId: string,
   rootId: string | undefined,
@@ -190,8 +195,6 @@ export function readJournal(
     chain = stored;
     const { set, previous, sequence, event } = data;
     valid(sequence === ++position && set.spaceId === spaceId && !closed.has(set.setId));
-    rootId ??= data.rootId;
-    check(rootId === data.rootId, "conflict", "The registered space root changed");
     const { threadId, sandboxId, setId } = set;
     assertSandboxId(sandboxId);
     const thread = tree.threads.get(threadId);
@@ -200,7 +203,7 @@ export function readJournal(
     const state = tree.pending.get(threadId) ?? emptySet(Object.freeze(set));
     valid(state.set.setId === setId && state.version === previous);
     tree.pending.set(threadId, state);
-    if (intent) valid(intent.set.setId === setId && (event.kind === "progress" || event.kind === "kept"));
+    if (intent) valid(intent.set.setId === setId && ["progress", "undone", "kept"].includes(event.kind));
     switch (event.kind) {
       case "change":
         addOperation(state, event.operation as Operation, sequence, event.fingerprint);
@@ -232,6 +235,12 @@ export function readJournal(
             event.index < intent.steps.length,
         );
         intent.completed++;
+        continue;
+      // The files are back, so the review stays pending at the version its
+      // reader saw. A new version would refuse their next decision.
+      case "undone":
+        valid(intent && event.decisionId === intent.decisionId);
+        intent = undefined;
         continue;
       case "kept":
       case "discarded":

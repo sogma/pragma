@@ -1,7 +1,7 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { Tool, ToolSet } from "ai";
-import { afterEach, assert, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, assert, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { findSpaceId, loadGlobalConfig } from "../../src/config/loadConfig.ts";
 import type {
   SpaceChangesResponse,
@@ -22,6 +22,7 @@ import { agentSnapshots } from "../../src/server/workArea/agentImages.ts";
 import { openSandboxBackend } from "../../src/server/workArea/sandboxBackend.ts";
 import { avif, decoded } from "../support/avif.ts";
 import { isolateConfig, tempSpace } from "../support/isolation.ts";
+import { canLockFolders } from "../support/lockedFolder.ts";
 import { verifyMultiFileReview } from "../support/multiFileReview.ts";
 
 const A = "a".repeat(32);
@@ -351,6 +352,76 @@ describe("the built-in thread sandbox", () => {
     }
     expect((await decide(app, await details(app), "discard")).status).toBe(204);
     expect((await app.request(`/api/${route(note)}`)).status).toBe(404);
+  });
+
+  it.skipIf(!canLockFolders)("says which folder stopped a Keep and lets the same review be kept later", async () => {
+    const { app, root } = fixture();
+    model(async (tools) => edit(tools));
+    await ask(app);
+    const review = await details(app);
+    const folder = path.join(root, "Notes");
+    chmodSync(folder, 0o555);
+    onTestFinished(() => chmodSync(folder, 0o755));
+    const refused = await decide(app, review, "keep");
+    expect([refused.status, await refused.text()]).toEqual([409, 'Can\'t write in "Notes"']);
+    expect(await details(app)).toEqual(review);
+    expect((await read(app)).content).toBe("Mira");
+    chmodSync(folder, 0o755);
+    expect((await decide(app, review, "keep")).status).toBe(204);
+    expect(readFileSync(path.join(root, note), "utf8")).toBe("Mira");
+  });
+
+  it.each(["discard", "keep"] as const)(
+    "reads on after an interrupted Keep and takes %s from its review",
+    async (action) => {
+      const { app, root, spaceId, start } = fixture();
+      model(async (tools) => edit(tools));
+      await ask(app);
+      await start(B);
+      const review = await details(app);
+      const backend = await openSandboxBackend({
+        spaceRoot: root,
+        spaceId,
+        onBoundary(name) {
+          if (name === "intent") throw new Error("stopped");
+        },
+      });
+      const pending = backend.pendingReview(A);
+      assert(pending);
+      await expect(backend.decide(pending, "keep", () => undefined)).rejects.toThrow("stopped");
+      // The write can land before the log says so.
+      writeFileSync(path.join(root, note), "Mira");
+      for (const route of ["space/tree", "space/changes", "threads", `threads/open?id=${B}`]) await get(app, route);
+      expect(await details(app)).toEqual(review);
+      const original = `threads/review/original?id=${A}&path=${encodeURIComponent(note)}`;
+      expect(await get<ThreadReviewOriginalResponse>(app, original)).toMatchObject({ text: "Mara", outdated: false });
+      const { revision } = await read(app);
+      const save = await post(app, `file?path=${note}`, { content: "Mina", baseRevision: revision }, "PUT");
+      expect([save.status, await save.text()]).toEqual([409, expect.stringContaining("Keep was interrupted")]);
+      expect((await post(app, "file?path=Notes/Other.md", { content: "typed" }, "PUT")).status).toBe(200);
+      expect((await decide(app, review, action)).status).toBe(204);
+      expect(readFileSync(path.join(root, note), "utf8")).toBe(action === "keep" ? "Mira" : "Mara");
+      expect(await details(app)).toMatchObject({ changes: [] });
+      expect(await historyVersions(root, note)).toHaveLength(action === "keep" ? 1 : 0);
+    },
+  );
+
+  it("reads a space restored from a copy, both in the running server and after a restart", async () => {
+    const { app, root, mount } = fixture();
+    model(async (tools) => edit(tools));
+    await ask(app);
+    const review = await details(app);
+    renameSync(root, `${root}-old`);
+    onTestFinished(() => rmSync(`${root}-old`, { recursive: true, force: true }));
+    cpSync(`${root}-old`, root, { recursive: true });
+    for (const running of [app, mount()]) {
+      await get(running, "space/tree");
+      expect((await read(running)).content).toBe("Mira");
+      expect(await details(running)).toEqual(review);
+    }
+    expect((await decide(app, review, "keep")).status).toBe(204);
+    expect(readFileSync(path.join(root, note), "utf8")).toBe("Mira");
+    await get(mount(), "space/tree");
   });
 
   it("retains manual versions on Discard and restricts each download to its original thread", async () => {

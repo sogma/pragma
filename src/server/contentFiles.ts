@@ -2,6 +2,7 @@
 // root. Only the read itself needs to know where its bytes live. A path built
 // from listed names is no substitute for resolving untrusted input.
 import {
+  accessSync,
   closeSync,
   constants,
   createReadStream,
@@ -105,6 +106,16 @@ function listing(dir: string) {
   if (selected?.value !== undefined && selected.value !== "directory") throw failure("ENOTDIR", dir);
   const virtual = selected?.value === "directory" && !keptEntry(dir)?.isDirectory();
   return { selected, virtual };
+}
+
+/** Whether files can be added to and removed from a folder on disk. */
+export function folderWritableSync(dir: string): boolean {
+  try {
+    accessSync(dir, constants.W_OK | constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Keep one exclusive descriptor through the flush. Reopening by name for

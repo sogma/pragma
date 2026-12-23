@@ -795,11 +795,11 @@ async function main(): Promise<void> {
   });
   for (const on of [tabs.onActivate, tabs.onFocus, tabs.onGroupClosed, spaceTree.onLibraryTreeLoaded]) on(chat.follow);
 
-  // Both before space.refresh(): its first render reflects the saved folds,
-  // and an open from the tree lands among the restored tabs.
+  // Both before space.refresh(), which shows its own failure: its first render
+  // reflects the saved folds, and an open from the tree lands among the tabs.
   await Promise.all([collapsed.load(), tabs.restore()]);
   sidebarViews.restore();
-  await Promise.all([space.loadName(), space.refresh(), versionRow.load(APP_NAME)]);
+  await Promise.all([space.loadName(), space.refresh().catch(() => undefined), versionRow.load(APP_NAME)]);
   await tabs.showRestored();
   takeLinkRequests(window.pragmaElectron, { tabs, notify: (message) => window.alert(message) });
   editorArea.focusDocumentIfIdle();

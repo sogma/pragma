@@ -44,21 +44,26 @@ export function threadReadFolders(root: string, events: readonly ThreadEvent[]) 
 
 // The stored thread selects its scope. Re-read it with the staging lock held
 // so a permission withdrawal during a model call also applies to its result.
-export async function openThreadSandbox(root: string, host: EditorSandbox, id: string, discard = false) {
+export async function openThreadSandbox(
+  root: string,
+  host: EditorSandbox,
+  id: string,
+  deciding?: ThreadReviewRequestBody["action"],
+) {
   let current: AgentGrants | undefined;
   let origin: string | undefined;
   let initial: string[] | undefined;
   const backend = await host.backend(async () => {
     current = undefined;
     const events = await boundThread(host, id);
-    if (discard) return;
+    if (deciding === "discard") return;
     const folders = threadReadFolders(root, events);
     origin ??= folders[0];
     check(folders[0] === origin, "denied", "The thread folder changed.");
     initial ??= folders;
     const permitted = initial.filter((folder) => folders.includes(folder));
     current = { read: permitted, edit: permitted };
-  });
+  }, deciding && id);
   const thread = backend.thread(id, host.sandboxId);
   function authorize(path: string): undefined {
     check(
@@ -113,7 +118,7 @@ export async function decideThread(
     return events.find((event) => event.type === "created")?.agent !== undefined;
   }
   async function decide() {
-    const { backend, authorize, grants } = await openThreadSandbox(root, host, id, action === "discard");
+    const { backend, authorize, grants } = await openThreadSandbox(root, host, id, action);
     const review = backend.pendingReview(id);
     check(
       review && review.set.setId === setId && review.version === version,

@@ -1,11 +1,23 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import fs, {
+  appendFileSync,
+  chmodSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
-import { assert, describe, expect, it, vi } from "vitest";
+import { assert, describe, expect, it, onTestFinished, vi } from "vitest";
 import { contentFiles } from "../../src/server/contentFiles.ts";
 import type { ByteSource } from "../../src/server/workArea/byteSource.ts";
 import { applyStep, type KeepStep, planSteps, preflightSteps, scanKept } from "../../src/server/workArea/keptTree.ts";
 import { tempDir } from "../support/isolation.ts";
+import { canLockFolders, lockedFolder } from "../support/lockedFolder.ts";
 
 const text = (value: string) => new TextEncoder().encode(value);
 const hash = (value: Uint8Array) => createHash("sha256").update(value).digest("hex");
@@ -16,6 +28,18 @@ const replace: KeepStep = { ...create, before: hash(old) };
 
 function unexpectedRead(): never {
   throw new Error("An applied step must not fetch the stored version again");
+}
+
+function withoutHardLinks() {
+  const { linkSync } = fs;
+  fs.linkSync = () => {
+    throw Object.assign(new Error("EPERM: operation not permitted, link"), { code: "EPERM" });
+  };
+  syncBuiltinESMExports();
+  onTestFinished(() => {
+    fs.linkSync = linkSync;
+    syncBuiltinESMExports();
+  });
 }
 
 describe("large kept files", () => {
@@ -279,7 +303,7 @@ describe("kept tree", () => {
         return next;
       }),
     ).toThrow(expect.objectContaining({ code: "denied" }));
-    expect(() => scanKept(root)).toThrow(expect.objectContaining({ code: "denied" }));
+    expect([...scanKept(root)]).toEqual([["Original", null]]);
     expect(() => scanKept(notes)).toThrow(expect.objectContaining({ code: "denied" }));
     expect(() => applyStep(notes, create, unexpectedRead)).toThrow(expect.objectContaining({ code: "denied" }));
     expect(readdirSync(outside)).toEqual([]);
@@ -291,8 +315,93 @@ describe("kept tree", () => {
     const outside = path.join(tempDir(), "outside.md");
     writeFileSync(outside, next);
     symlinkSync(outside, path.join(root, create.path));
-    expect(() => scanKept(root)).toThrow(expect.objectContaining({ code: "denied" }));
+    expect([...scanKept(root)]).toEqual([]);
+    expect(() => preflightSteps(root, [create])).toThrow(expect.objectContaining({ code: "conflict" }));
     expect(() => applyStep(root, replace, unexpectedRead)).toThrow(expect.objectContaining({ code: "denied" }));
     expect(readFileSync(outside, "utf8")).toBe("revised");
+  });
+
+  it("changes one file beside names that differ only by case, but neither of those two", () => {
+    const other = text("other");
+    const before = new Map([
+      ["Plan.md", old],
+      ["Cast.md", old],
+      ["cast.md", other],
+    ]);
+    expect(planSteps(before, new Map([...before, ["Plan.md", next]]))).toEqual([replace]);
+    expect(() => planSteps(before, new Map([...before, ["cast.md", next]]))).toThrow(
+      expect.objectContaining({ code: "conflict" }),
+    );
+  });
+
+  it("adds a file on a drive without hard links and never replaces one that arrives first", () => {
+    withoutHardLinks();
+    const root = tempDir();
+    const target = path.join(root, create.path);
+    applyStep(root, create, () => next);
+    expect(readFileSync(target, "utf8")).toBe("revised");
+    expect(readdirSync(root)).toEqual([create.path]);
+    rmSync(target);
+    const { renameSync: rename } = fs;
+    fs.renameSync = () => {
+      throw Object.assign(new Error("EIO: rename"), { code: "EIO" });
+    };
+    syncBuiltinESMExports();
+    try {
+      expect(() => applyStep(root, create, () => next)).toThrow(expect.objectContaining({ code: "storage" }));
+    } finally {
+      fs.renameSync = rename;
+      syncBuiltinESMExports();
+    }
+    expect(readdirSync(root)).toEqual([]);
+    expect(() =>
+      applyStep(root, create, () => {
+        writeFileSync(target, "manual");
+        return next;
+      }),
+    ).toThrow(expect.objectContaining({ code: "conflict" }));
+    expect(readFileSync(target, "utf8")).toBe("manual");
+  });
+
+  it.skipIf(!canLockFolders)("lists around what it can't open and names a locked folder before writing", async () => {
+    const root = tempDir();
+    for (const dir of ["Notes", "Sealed"]) mkdirSync(path.join(root, dir));
+    writeFileSync(path.join(root, "Notes/Plan.md"), old);
+    writeFileSync(path.join(root, "Sealed/Plan.md"), old);
+    writeFileSync(path.join(root, "Secret.md"), old);
+    chmodSync(path.join(root, "Secret.md"), 0o000);
+    await lockedFolder(path.join(root, "Sealed"), async () => {
+      const entries = scanKept(root, true);
+      expect([...entries.keys()]).toEqual(["Notes", "Notes/Plan.md", "Sealed", "Secret.md"]);
+      const secret = entries.get("Secret.md");
+      assert(secret && !(secret instanceof Uint8Array));
+      expect(() => secret.visit(() => {})).toThrow(expect.objectContaining({ code: "unavailable" }));
+      expect(scanKept(root, true).get("Secret.md")).toMatchObject({ hash: secret.hash });
+      expect(() => preflightSteps(root, [{ ...create, path: "Sealed/New.md" }])).toThrow('Can\'t write in "Sealed"');
+    });
+    chmodSync(path.join(root, "Notes"), 0o555);
+    onTestFinished(() => chmodSync(path.join(root, "Notes"), 0o755));
+    expect(() => preflightSteps(root, [{ ...replace, path: "Notes/Plan.md" }])).toThrow('Can\'t write in "Notes"');
+  });
+
+  it("lists a file that is still being written and reads it once it settles", () => {
+    const root = tempDir();
+    const file = path.join(root, "Log.md");
+    writeFileSync(file, "start");
+    writeFileSync(path.join(root, "Plan.md"), old);
+    const readFile = contentFiles.withReaderSync;
+    let writes = Number.POSITIVE_INFINITY;
+    const spy = vi.spyOn(contentFiles, "withReaderSync").mockImplementation((name, consume, verify) => {
+      if (name === file && writes-- > 0) appendFileSync(file, ".");
+      return readFile(name, consume, verify);
+    });
+    onTestFinished(() => spy.mockRestore());
+    const growing = scanKept(root, true);
+    expect(growing.get("Plan.md")).toEqual(text("old"));
+    const log = growing.get("Log.md");
+    assert(log && !(log instanceof Uint8Array));
+    expect(() => log.visit(() => {})).toThrow(expect.objectContaining({ code: "unavailable" }));
+    writes = 1;
+    expect(scanKept(root, true).get("Log.md")).toEqual(text("start..."));
   });
 });

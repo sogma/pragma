@@ -1,7 +1,7 @@
 import { fork } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { assert, describe, expect, it, onTestFinished } from "vitest";
 import { withHostStateLock } from "../../src/config/hostStateFile.ts";
@@ -19,6 +19,7 @@ import { createContentView, withContentView } from "../../src/server/workArea/co
 import { openSandboxBackend } from "../../src/server/workArea/sandboxBackend.ts";
 import { type PendingSet, type SpaceFS, WorkAreaError } from "../../src/server/workArea/spaceFS.ts";
 import { isolateConfig, tempDir, tempSpace } from "../support/isolation.ts";
+import { canLockFolders } from "../support/lockedFolder.ts";
 import type { SandboxTask } from "../support/sandboxWorker.ts";
 
 const allow = () => undefined;
@@ -497,8 +498,109 @@ describe("separate sandbox processes", () => {
     expect(readFileSync(file, "utf8")).toBe("pending");
     const intervening = boundary === "applied" ? "external" : "original";
     writeFileSync(file, intervening);
-    await expect(openSandboxBackend(options)).rejects.toMatchObject({ code: "conflict" });
+    const reopened = await openSandboxBackend(options);
     expect(readFileSync(file, "utf8")).toBe(intervening);
+    expect(reopened.pendingReview("A")).toEqual(review);
+    expect(reopened.working().readText("A.md")).toBe("pending");
+    // Only a save that put the original text back still fits the review.
+    const again = reopened.decide(review, "keep", allow);
+    if (boundary === "applied") await expect(again).rejects.toMatchObject({ code: "conflict" });
+    else await again;
+    expect(readFileSync(file, "utf8")).toBe(boundary === "applied" ? "external" : "pending");
+  });
+
+  it.each([
+    ["intent", 1],
+    ["applied", 1],
+    ["progress", 1],
+    ["applied", 2],
+    ["progress", 2],
+  ] as const)("discards for real after a Keep exits at %s, step %i", async (boundary, step) => {
+    const options = fixture({ "A.md": "original" });
+    const area = await openSandboxBackend(options);
+    const set = area.begin(area.thread("A"));
+    const edits = [replace(area.working(), "A.md", "one"), { kind: "create", path: "New.md", content: "two" }] as const;
+    await area.stage(call(set), edits, allow);
+    const review = area.review(set);
+    expect(await worker(options, { action: "keep", boundary, step, review }).exited).toBe(0);
+    const deciding = await openSandboxBackend({ ...options, redeciding: "A" });
+    expect(deciding.pendingReview("A")).toEqual(review);
+    await deciding.decide(review, "discard", allow);
+    expect(readdirSync(options.spaceRoot)).toEqual(["A.md"]);
+    expect(readFileSync(path.join(options.spaceRoot, "A.md"), "utf8")).toBe("original");
+    expect((await openSandboxBackend(options)).pendingReview("A")).toBeUndefined();
+  });
+});
+
+describe("a Keep that can't finish", () => {
+  async function pending(files: Record<string, string>, onBoundary?: (name: string) => void) {
+    const options = fixture(files);
+    const area = await openSandboxBackend({ ...options, onBoundary });
+    const set = area.begin(area.thread("A"));
+    const edits = Object.keys(files).map((name) => replace(area.working(), name, `new ${name}`));
+    await area.stage(call(set), [...edits, { kind: "create", path: "Added.md", content: "added" }], allow);
+    const disk = (name: string) => readFileSync(path.join(options.spaceRoot, name), "utf8");
+    return { options, area, set, review: area.review(set), disk };
+  }
+
+  it("puts back what it wrote, leaves an outside edit alone and keeps the same review", async () => {
+    let steps = 0;
+    const { options, area, review, disk } = await pending({ "B.md": "b", "C.md": "c", "D.md": "d" }, (name) => {
+      // Added.md and B.md have landed. C.md changes before its turn.
+      if (name === "applied" && ++steps === 2) writeFileSync(path.join(options.spaceRoot, "C.md"), "outside");
+    });
+    await expect(area.decide(review, "keep", allow)).rejects.toThrow('Couldn\'t write "C.md", so nothing was kept');
+    expect(readdirSync(options.spaceRoot).sort()).toEqual(["B.md", "C.md", "D.md"]);
+    expect([disk("B.md"), disk("C.md"), disk("D.md")]).toEqual(["b", "outside", "d"]);
+    const reopened = await openSandboxBackend(options);
+    expect(reopened.pendingReview("A")).toEqual(review);
+    expect(reopened.working().readText("C.md")).toBe("new C.md");
+    writeFileSync(path.join(options.spaceRoot, "C.md"), "c");
+    await area.decide(review, "keep", allow);
+    expect(["B.md", "C.md", "D.md", "Added.md"].map(disk)).toEqual(["new B.md", "new C.md", "new D.md", "added"]);
+    expect((await openSandboxBackend(options)).pendingReview("A")).toBeUndefined();
+  });
+
+  it.each(["applied", "progress", "decided"])("answers for what the log holds after an error at %s", async (at) => {
+    const { options, area, review, disk } = await pending({ "B.md": "b" }, (name) => {
+      if (name === at) throw new Error("no space left");
+    });
+    const kept = at === "decided";
+    if (kept) await area.decide(review, "keep", allow);
+    else await expect(area.decide(review, "keep", allow)).rejects.toMatchObject({ code: "conflict" });
+    expect(disk("B.md")).toBe(kept ? "new B.md" : "b");
+    const reopened = await openSandboxBackend(options);
+    expect(reopened.pendingReview("A")).toEqual(kept ? undefined : review);
+  });
+
+  it.skipIf(!canLockFolders)("undoes an interrupted Keep it can't finish, so other threads go on", async () => {
+    const { options, review, disk } = await pending({ "B.md": "b", "Locked/C.md": "c" });
+    expect(await worker(options, { action: "keep", boundary: "applied", step: 2, review }).exited).toBe(0);
+    expect(disk("B.md")).toBe("new B.md");
+    const folder = path.join(options.spaceRoot, "Locked");
+    chmodSync(folder, 0o555);
+    onTestFinished(() => chmodSync(folder, 0o755));
+    const area = await openSandboxBackend(options);
+    expect(area.pendingReview("A")).toEqual(review);
+    expect(disk("B.md")).toBe("b");
+    expect(existsSync(path.join(options.spaceRoot, "Added.md"))).toBe(false);
+    const other = area.begin(area.thread("B"));
+    await area.stage(call(other), [{ kind: "create", path: "Other.md", content: "other" }], allow);
+    await area.decide(area.review(other), "keep", allow);
+    expect(disk("Other.md")).toBe("other");
+  });
+
+  it("opens a copied space with its reviews and refuses only an edit whose file differs there", async () => {
+    const { options, review } = await pending({ "B.md": "b" });
+    const spaceRoot = tempDir();
+    writeFileSync(path.join(spaceRoot, "B.md"), "older");
+    const copy = await openSandboxBackend({ ...options, spaceRoot });
+    expect(copy.pendingReview("A")).toEqual(review);
+    await expect(copy.decide(review, "keep", allow)).rejects.toMatchObject({ code: "conflict" });
+    writeFileSync(path.join(spaceRoot, "B.md"), "b");
+    await copy.decide(review, "keep", allow);
+    expect(readFileSync(path.join(spaceRoot, "B.md"), "utf8")).toBe("new B.md");
+    expect(readFileSync(path.join(options.spaceRoot, "B.md"), "utf8")).toBe("b");
   });
 });
 

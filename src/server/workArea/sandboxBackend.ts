@@ -5,7 +5,7 @@ import { SITE_FILENAME } from "../../protocol/pragmaFiles.ts";
 import { basenameOf, dirnameOf, formatRootedPath, isLibraryId, isWithin } from "../../protocol/rootedPath.ts";
 import { isMarkdownFile } from "../../protocol/types.ts";
 import { contentFiles } from "../contentFiles.ts";
-import { recordKeptChange } from "../history.ts";
+import { noteKept, recordKeptChange } from "../history.ts";
 import { resolveSiteForPath } from "../sites.ts";
 import { byteHash, type FileBytes } from "./byteSource.ts";
 import { withoutContentView } from "./contentView.ts";
@@ -25,6 +25,9 @@ interface SandboxOptions {
   libraries?: Readonly<Record<string, string>>;
   protectedRoots?(): readonly string[];
   checkAccess?(): Promise<void>;
+  /** A thread about to decide again. Its interrupted Keep is undone rather
+   * than finished, so a Discard never keeps the edits it discards. */
+  redeciding?: string;
   onBoundary?(name: string): void;
 }
 
@@ -189,29 +192,80 @@ export async function openSandboxBackend(options: SandboxOptions): Promise<Sandb
     if (intent.completed) verifyProgress(scanKept(spaceRoot, true), intent);
     for (let index = intent.completed; index < steps.length; index++) {
       verifyRoot();
-      const step = steps[index];
-      applyStep(spaceRoot, step, (hash) => store.source(set.sandboxId, hash));
+      applyStep(spaceRoot, steps[index], (hash) => store.source(set.sandboxId, hash));
       onBoundary?.("applied");
-      if (!hostDir && step.before !== "directory" && step.after !== "directory") {
-        const change = journal.tree.pending.get(set.threadId)?.changes.get(step.path);
-        check(change, "storage", "Missing Keep entry");
-        const data = (file?: SpaceEntry) => (file?.kind === "file" ? fileData(journal.tree, file) : undefined);
-        await recordKeptChange(
-          spaceRoot,
-          contentFiles.path(spaceRoot, step.path),
-          decisionId,
-          data(change.base),
-          data(change.after),
-        );
-        onBoundary?.("history");
-      }
       append(journal, set, previous, { kind: "progress", decisionId, index });
       intent.completed++;
       onBoundary?.("progress");
     }
     verifyProgress(scanKept(spaceRoot, true), intent);
+    if (!hostDir) await recordHistory(journal, intent);
     append(journal, set, previous, { kind: "kept", decisionId });
     onBoundary?.("decided");
+  }
+
+  // Written only once every file has landed, so a Keep that is undone
+  // leaves no entry for a change that never stayed.
+  async function recordHistory(journal: Journal, { set, decisionId, steps }: Intent) {
+    const data = (file?: SpaceEntry) => (file?.kind === "file" ? fileData(journal.tree, file) : undefined);
+    const files = steps
+      .filter(({ before, after }) => before !== "directory" && after !== "directory")
+      .map(({ path }) => {
+        const change = journal.tree.pending.get(set.threadId)?.changes.get(path);
+        check(change, "storage", "Missing Keep entry");
+        return { file: contentFiles.path(spaceRoot, path), before: data(change.base), after: data(change.after) };
+      });
+    for (const { file, after } of files) noteKept(spaceRoot, file, after);
+    for (const { file, before, after } of files) {
+      await recordKeptChange(spaceRoot, file, decisionId, before, after);
+      onBoundary?.("history");
+    }
+  }
+
+  // A failed append can still have reached the log, so read it again to see
+  // where the Keep stopped. Returns false for one that had finished.
+  //
+  // Each step takes back only what the Keep itself wrote. A file changed
+  // since by anything else keeps that change.
+  function undoKeep(): boolean {
+    const journal = replay();
+    const { intent } = journal;
+    if (!intent) return false;
+    const { set, previous, decisionId, steps, completed } = intent;
+    for (const { path, before, after } of steps.slice(0, completed + 1).reverse()) {
+      verifyRoot();
+      try {
+        applyStep(spaceRoot, { path, before: after, after: before }, (hash) => store.source(set.sandboxId, hash));
+      } catch (error) {
+        if (!(error instanceof WorkAreaError)) throw error;
+        check(error.code !== "storage", "conflict", `An interrupted Keep can't be undone: can't write "${path}"`);
+      }
+    }
+    append(journal, set, previous, { kind: "undone", decisionId });
+    return true;
+  }
+
+  async function keep(journal: Journal, intent: Intent) {
+    try {
+      await finish(journal, intent);
+    } catch {
+      const path = intent.steps[intent.completed]?.path;
+      if (!undoKeep()) return;
+      throw new WorkAreaError("conflict", `Couldn't write ${path ? `"${path}"` : "every file"}, so nothing was kept`);
+    }
+  }
+
+  // Finish a Keep whose process died, since its decision was made. One that
+  // no longer can be is undone, or it would stop every thread in the space.
+  async function recover(journal: Journal, intent: Intent) {
+    if (intent.set.threadId !== options.redeciding) {
+      try {
+        return await finish(journal, intent);
+      } catch {
+        // Undone below.
+      }
+    }
+    undoKeep();
   }
 
   function replay() {
@@ -229,7 +283,7 @@ export async function openSandboxBackend(options: SandboxOptions): Promise<Sandb
   async function load(rebuild: boolean): Promise<Loaded> {
     let journal = replay();
     if (journal.intent) {
-      await finish(journal, journal.intent);
+      await recover(journal, journal.intent);
       journal = replay();
       rebuild = true;
     }
@@ -414,7 +468,7 @@ export async function openSandboxBackend(options: SandboxOptions): Promise<Sandb
           if (!hostDir) checkPublishing(spaceRoot, steps);
           append(journal, set, version, { kind: "intent", decisionId, steps });
           onBoundary?.("intent");
-          await finish(journal, { set, previous: version, decisionId, steps, completed: 0 });
+          await keep(journal, { set, previous: version, decisionId, steps, completed: 0 });
         } else {
           append(journal, set, version, { kind: "discarded", decisionId, recovery: result.recovery });
           onBoundary?.("decided");

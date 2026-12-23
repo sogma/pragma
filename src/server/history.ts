@@ -69,6 +69,19 @@ export async function writeDocument(
   await writeFileAtomic(filePath, content);
 }
 
+const textOf = (data?: FileBytes) =>
+  data && byteSize(data) <= MAX_BYTES ? Buffer.from(copyBytes(data)).toString("utf8") : undefined;
+
+/** Notes what a Keep just wrote to a file. Call it for every file before
+ * the first await, or a check in between takes the Keep for an outside edit. */
+export function noteKept(spaceRoot: string, filePath: string, after: FileBytes | undefined): void {
+  const spacePath = spacePathOf(spaceRoot, filePath);
+  if (!spacePath || !keepsVersionsAt(spacePath)) return;
+  const written = textOf(after);
+  if (written === undefined) forget(filePath);
+  else noteKnown(spaceRoot, filePath, written);
+}
+
 /** An interrupted Keep can resume after the replacement landed. Its
  * original text comes from the recorded base, never a fresh disk read.
  * The same decision and path identify one History entry across retries. */
@@ -81,16 +94,11 @@ export async function recordKeptChange(
 ): Promise<void> {
   const spacePath = spacePathOf(spaceRoot, filePath);
   if (!spacePath || !keepsVersionsAt(spacePath)) return;
-  const text = (data?: FileBytes) =>
-    data && byteSize(data) <= MAX_BYTES ? Buffer.from(copyBytes(data)).toString("utf8") : undefined;
-  const written = text(after);
-  if (written === undefined) forget(filePath);
-  else noteKnown(spaceRoot, filePath, written);
   try {
     const target = historyTarget(spaceRoot, filePath);
     if (!target) return;
-    const content = text(before);
-    if (content === undefined || content === written) return;
+    const content = textOf(before);
+    if (content === undefined || content === textOf(after)) return;
     const id = createHash("sha256")
       .update(JSON.stringify([decisionId, spacePath]))
       .digest("hex");

@@ -56,12 +56,19 @@ export function retained(log: Journal, id: string) {
 }
 
 /** The space's copy of a pending document as its set first changed it, with
- * no `base` for one the set adds. */
-export function threadOriginal(log: Journal, id: string, path: string): { setId: string; base?: SpaceEntry } {
+ * no `base` for one the set adds. An interrupted Keep can already have put
+ * `written` in the space. */
+export function threadOriginal(
+  log: Journal,
+  id: string,
+  path: string,
+): { setId: string; base?: SpaceEntry; written?: SpaceEntry } {
   const state = log.tree.pending.get(id);
   const change = state?.set.sandboxId === DEFAULT_SANDBOX ? state.changes.get(path) : undefined;
   check(state && change && isTextDocument(path), "unavailable", "No such pending document");
-  return { setId: state.set.setId, base: change.base?.kind === "file" ? change.base : undefined };
+  const file = (entry?: SpaceEntry) => (entry?.kind === "file" ? entry : undefined);
+  const { setId } = state.set;
+  return { setId, base: file(change.base), written: log.intent?.set.setId === setId ? file(change.after) : undefined };
 }
 
 export function threadReview(log: Journal, id: string, read: (file: SpaceEntry) => Uint8Array): ThreadReviewResponse {

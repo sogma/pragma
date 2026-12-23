@@ -211,7 +211,10 @@ export async function refresh(): Promise<SpaceTreeNode[]> {
       fetchTree(),
       fetchSpacePaths(),
       fetchSpacePresets().catch(() => undefined),
-    ]);
+    ]).catch((error: unknown) => {
+      if (!currentPaths) readAt ??= "";
+      throw error;
+    });
     if (request < lastInstalled) return currentTree;
     if (read.changes !== undefined && paths.changes !== undefined && read.changes !== paths.changes) continue;
     lastInstalled = request;

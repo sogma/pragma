@@ -171,6 +171,19 @@ describe("getTree / refresh", () => {
     expect(spaceTree.listingCovers(written.writesNotified())).toBe(true);
   });
 
+  it("asks the next poll for the tree again when the first read fails", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("Broken", { status: 500 })),
+    );
+    const tree = await freshSpaceTree();
+    await expect(tree.refresh()).rejects.toThrow();
+    expect(tree.treeChanges()).toBe("");
+    expect(tree.listedAsGone("root.md")).toBe(false);
+    vi.stubGlobal("fetch", serve(SAMPLE_TREE));
+    expect(await tree.refresh()).toEqual(SAMPLE_TREE);
+  });
+
   it("ignores a matching pair that arrives after a newer refresh finished", async () => {
     const spaceTree = await freshSpaceTree();
     const late = Promise.withResolvers<Response>();

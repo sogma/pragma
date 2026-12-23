@@ -253,6 +253,11 @@
   margin-inline-end: 8px;
 }
 
+.tree-load-error {
+  flex-shrink: 0;
+  margin: 4px 8px 8px 0;
+}
+
 #tree-toolbar {
   flex-shrink: 0;
   display: flex;

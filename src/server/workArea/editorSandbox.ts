@@ -109,9 +109,8 @@ export function editorSelection(c: Context) {
 export function createEditorSandbox(spaceRoot: string) {
   const spaceId = findSpaceId(loadGlobalConfig(), spaceRoot);
   if (!spaceId) return;
-  const rootId = rootIdentity(spaceRoot);
   const verifyRoot = () => {
-    check(rootIdentity(spaceRoot) === rootId, "conflict", "The space root changed");
+    rootIdentity(spaceRoot);
     check(findSpaceId(loadGlobalConfig(), spaceRoot) === spaceId, "closed", "The space registration changed");
   };
   const store = createSandboxStore(
@@ -122,11 +121,7 @@ export function createEditorSandbox(spaceRoot: string) {
     verifyRoot,
   );
   let cached: { stamp: string; view: ContentView } | undefined;
-  const journal = () => {
-    const log = readJournal(spaceId, rootId, [], store.readLog());
-    check(!log.intent, "busy", "A pending Keep needs recovery");
-    return log;
-  };
+  const journal = () => readJournal(spaceId, rootIdentity(spaceRoot), [], store.readLog());
   const read: MiddlewareHandler = async (c, next) => {
     const route = c.req.path.slice("/api/".length);
     const cacheWrite =
@@ -205,6 +200,9 @@ export function createEditorSandbox(spaceRoot: string) {
         if (isCanvasFile(path)) checkDestination(tree, companionDir(path));
         return kept();
       }
+      // The log can't take an edit until the Keep it was working on is
+      // finished or undone, which the next decision or agent turn does.
+      check(!log.intent, "busy", "A Keep was interrupted. Keep or discard its review before editing these files");
       check(body.canvasImport === undefined, "conflict", "Review the pending canvas before importing an image");
       const before = state.changes.get(path)?.after;
       check(
@@ -237,10 +235,11 @@ export function createEditorSandbox(spaceRoot: string) {
     inspectAgentTurn: store.inspectAgentTurn,
     withAgentTurn: store.withAgentTurn,
     agentHome: (thread: string, cli: "claude" | "codex") => store.locked(async () => store.agentHome(thread, cli)),
-    async backend(checkAccess: () => Promise<void>) {
+    async backend(checkAccess: () => Promise<void>, redeciding?: string) {
       return openSandboxBackend({
         spaceRoot,
         spaceId,
+        redeciding,
         checkAccess: async () => {
           verifyRoot();
           await checkAccess();
@@ -253,14 +252,14 @@ export function createEditorSandbox(spaceRoot: string) {
     },
     original(id: string, path: string) {
       return store.locked(async (): Promise<ThreadReviewOriginalResponse> => {
-        const { setId, base } = threadOriginal(journal(), id, path);
+        const { setId, base, written } = threadOriginal(journal(), id, path);
         const file = contentFiles.path(spaceRoot, path);
         const kept = contentFiles.exists(file) && contentFiles.lstatSync(file).isFile();
         const hash = kept ? byteHash(await contentFiles.readBytes(file)) : undefined;
         return {
           setId,
           text: base ? new TextDecoder().decode(store.read(selected, fileHash(base))) : null,
-          outdated: hash !== (base && fileHash(base)),
+          outdated: hash !== (base && fileHash(base)) && !(written && hash === fileHash(written)),
         };
       });
     },
