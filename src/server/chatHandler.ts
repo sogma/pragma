@@ -270,6 +270,20 @@ const GALLERY_TURN_IMAGES = 40;
 // request only, which would blur a full image looked at in the same turn.
 const LOW_DETAIL = { openai: { imageDetail: "low" } };
 
+// Ends a stretch of a request that the next one repeats, for the provider
+// that rereads it at a lower price only when asked to. Set on the blocks
+// themselves, never on the whole request: some servers that speak that
+// provider's API refuse the request-wide field.
+const CACHE_TO_HERE = { anthropic: { cacheControl: { type: "ephemeral" } } } satisfies ModelMessage["providerOptions"];
+
+// A step's messages carry into the next step, so the mark moves with the last
+// one: a request takes four, and marks left behind would crowd out the newest.
+// Nothing else sets options on a whole message.
+function cachedToLast(messages: readonly ModelMessage[]): ModelMessage[] {
+  const last = messages.length - 1;
+  return messages.map((message, at) => ({ ...message, providerOptions: at === last ? CACHE_TO_HERE : undefined }));
+}
+
 /** An image is the one view a library's file comes in, so it also carries the
  * path it's named by: bare in the space, `lib:<id>/…` in a library. */
 type ImageView = { view: "image"; filePath: string; path: string };
@@ -2482,9 +2496,9 @@ export async function runChatOn(
     messages: ModelMessage[],
     signal?: AbortSignal,
   ): Promise<ChatResponse> {
-    const systemLastStep =
-      " This is the turn's last step, so no tool can run now. Answer the user: say what you did " +
-      "this turn and what's left to do.";
+    const lastStepNote =
+      "A note from Pragma, not from the user: this is the turn's last step, so no tool can run now. " +
+      "Answer the user: say what you did this turn and what's left to do.";
 
     // A long unstreamed response can hit the host's idle timeout and cause
     // the SDK to repeat a call. Drain the stream even for a single reply.
@@ -2492,18 +2506,13 @@ export async function runChatOn(
       model: languageModel,
       maxOutputTokens: outputTokens,
       reasoning: effort,
-      instructions,
+      instructions: { role: "system", content: instructions, providerOptions: CACHE_TO_HERE },
       tools,
       abortSignal: signal,
       stopWhen: isStepCount(MAX_CHAT_STEPS),
       messages,
       // An override carries forward, so each image is added once.
       prepareStep: ({ messages: stepMessages, stepNumber }) => {
-        const lastStep =
-          stepNumber === MAX_CHAT_STEPS - 1
-            ? { toolChoice: "none" as const, instructions: `${instructions}${systemLastStep}` }
-            : undefined;
-        if (imagesForNextStep.length === 0) return lastStep;
         const images = imagesForNextStep;
         imagesForNextStep = [];
         const content = images.flatMap((image) => [
@@ -2515,7 +2524,14 @@ export async function runChatOn(
             ...(image.low && { providerOptions: LOW_DETAIL }),
           },
         ]);
-        return { ...lastStep, messages: [...stepMessages, { role: "user", content }] };
+        const next: ModelMessage[] = content.length > 0 ? [...stepMessages, { role: "user", content }] : stepMessages;
+        if (stepNumber < MAX_CHAT_STEPS - 1) return { messages: cachedToLast(next) };
+        // The note goes after the conversation, never into the instructions:
+        // a change there makes the provider read the tools and them afresh.
+        // Turning the tools off already does that to the messages, and no step
+        // follows to reread them, so they carry no mark.
+        const unmarked = next.map((message) => ({ ...message, providerOptions: undefined }));
+        return { toolChoice: "none", messages: [...unmarked, { role: "user", content: lastStepNote }] };
       },
       // A managed tool might have committed before the stream failed.
       streamRetries: sandbox ? 0 : 2,

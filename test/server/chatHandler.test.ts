@@ -424,9 +424,12 @@ describe("runChatOn", () => {
 
       expect(model.doStreamCalls).toHaveLength(20);
       expect(model.doStreamCalls[18].toolChoice).not.toEqual({ type: "none" });
-      expect(String(model.doStreamCalls[18].prompt[0].content)).not.toContain("last step");
+      expect(JSON.stringify(model.doStreamCalls[18].prompt)).not.toContain("last step");
       expect(model.doStreamCalls[19].toolChoice).toEqual({ type: "none" });
-      expect(String(model.doStreamCalls[19].prompt[0].content)).toContain("This is the turn's last step");
+      expect(model.doStreamCalls[19].prompt.at(-1)).toMatchObject({
+        role: "user",
+        content: [{ type: "text", text: expect.stringContaining("this is the turn's last step") }],
+      });
       expect(result.reply).toBe("Listed the folder; the cards are still to make.");
       expect(result.unanswered).toBeUndefined();
     });
@@ -440,6 +443,43 @@ describe("runChatOn", () => {
       const result = await runChatOn(scripted([{ text: " \n" }]), spaceRoot, { view: "none" }, [], "hi");
       expect(result.reply).toBe("");
       expect(result.unanswered).toEqual({ reason: "empty" });
+    });
+  });
+
+  describe("what a provider can reuse between a turn's steps", () => {
+    const CACHED = { anthropic: { cacheControl: { type: "ephemeral" } } };
+    const marked = ({ prompt }: MockLanguageModelV4["doStreamCalls"][number]) =>
+      prompt.flatMap((message, at) => (message.providerOptions?.anthropic ? [at] : []));
+    const bare = (prompt: MockLanguageModelV4["doStreamCalls"][number]["prompt"]) =>
+      prompt.map(({ providerOptions: _, ...message }) => message);
+
+    it("marks the instructions and the newest message, and repeats the rest unchanged", async () => {
+      const list = { toolCall: { name: "list_space_files", input: {} } };
+      const model = scripted([...Array.from({ length: 6 }, () => list), { text: "Done." }]);
+      await runChatOn(model, spaceRoot, { view: "none" }, [], "look around");
+
+      expect(model.doStreamCalls).toHaveLength(7);
+      for (const [step, call] of model.doStreamCalls.entries()) {
+        expect(marked(call)).toEqual([0, call.prompt.length - 1]);
+        expect(call.prompt[0].providerOptions).toEqual(CACHED);
+        expect(call.prompt.at(-1)?.providerOptions).toEqual(CACHED);
+        if (step === 0) continue;
+        const before = model.doStreamCalls[step - 1];
+        expect(call.tools).toEqual(before.tools);
+        expect(bare(call.prompt).slice(0, before.prompt.length)).toEqual(bare(before.prompt));
+      }
+    });
+
+    it("keeps the instructions and tools the same for the last step, and marks no message", async () => {
+      const looping = Array.from({ length: 19 }, () => ({ toolCall: { name: "list_space_files", input: {} } }));
+      const model = scripted([...looping, { text: "Done." }]);
+      await runChatOn(model, spaceRoot, { view: "none" }, [], "look around");
+
+      const [before, last] = model.doStreamCalls.slice(18);
+      expect(last.prompt[0]).toEqual(before.prompt[0]);
+      expect(last.tools).toEqual(before.tools);
+      expect(bare(last.prompt).slice(0, before.prompt.length)).toEqual(bare(before.prompt));
+      expect(marked(last)).toEqual([0]);
     });
   });
 
