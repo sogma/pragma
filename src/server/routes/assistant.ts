@@ -50,10 +50,10 @@ import { isHiddenPath } from "../../protocol/relativeReference.ts";
 import { basenameOf, formatRootedPath, hasPathScheme } from "../../protocol/rootedPath.ts";
 import { parseSelectedRange } from "../../protocol/selectedRange.ts";
 import { setupNeedOf } from "../../protocol/setupNeed.ts";
+import { linksFrom } from "../assistantReading.ts";
 import {
   type EditorContext,
   EffortLevelError,
-  linksFrom,
   type OpenTab,
   runChat,
   type SelectedFile,
@@ -220,6 +220,7 @@ async function attachedEntries(
   thread: string,
   given: readonly ChatAttachment[],
   signal: AbortSignal,
+  sandboxId: string | undefined,
 ): Promise<ChatAttachment[] | string> {
   const entries: ChatAttachment[] = [];
   for (const each of given) {
@@ -250,7 +251,8 @@ async function attachedEntries(
         return `"${name}" is over the ${CHAT_PDF_MAX_BYTES / (1024 * 1024)} MB the assistant takes of a PDF.`;
       }
       try {
-        const text = await keepChatPdf(spaceRoot, thread, name, await contentFiles.readBytes(found.filePath), signal);
+        const bytes = await contentFiles.readBytes(found.filePath);
+        const text = await keepChatPdf(spaceRoot, thread, name, bytes, signal, sandboxId);
         entries.push({ path: found.path, text });
       } catch (error) {
         if (error instanceof UnreadablePdf) return error.message;
@@ -493,9 +495,9 @@ export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
       if (body.attached !== undefined && !isChatAttachments(body.attached)) {
         return c.text("Each thing a turn carries is a path or a file the thread keeps.", 400);
       }
-      if (editorSandbox && body.attached?.length)
-        return c.text("A sandbox turn can read space documents by path. Remove the attachments to continue.", 400);
-      const attached = await attachedEntries(spaceRoot, body.thread, body.attached ?? [], c.req.raw.signal);
+      // An entry that waits for review is there to attach.
+      const attach = () => attachedEntries(spaceRoot, body.thread, body.attached ?? [], c.req.raw.signal, sandboxId);
+      const attached = await (editorSandbox ? editorSandbox.assistantViewing(attach) : attach());
       if (typeof attached === "string") return c.text(attached, 400);
       const selected = parseSelectedFile(spaceRoot, (name) => c.req.query(name));
       // Read only for a history naming a saved copy, since each read looks
@@ -523,6 +525,7 @@ export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
                     turn,
                     signal: c.req.raw.signal,
                     grants: managed.grants,
+                    viewing: editorSandbox.assistantViewing,
                     open: (editor) => openScreen(spaceRoot, editorSandbox, editor, { thumbnails, canvasPictures }),
                     write: documentWriter({
                       root: spaceRoot,
@@ -627,7 +630,6 @@ export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
   // sniffed.
   app.post("/api/threads/files", async (c) => {
     const id = c.req.query("id");
-    if (editorSandbox) return c.text("Sandbox turns take space documents by path.", 400);
     const name = uploadedFileName(c.req.query("name") ?? "");
     if (!isThreadId(id)) return c.text("A file names its thread.", 400);
     const pdf = isChatPdf(name);
@@ -637,9 +639,11 @@ export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
     const data = await bodyUpTo(c.req.raw, max);
     if (!data) return c.text(`The assistant takes at most ${max / (1024 * 1024)} MB of such a file.`, 413);
     if (data.length === 0) return c.text("Empty file", 400);
-    if (!pdf) return c.json<ChatFileResponse>({ name: await keepChatFile(spaceRoot, id, name, data) });
+    if (!pdf) return c.json<ChatFileResponse>({ name: await keepChatFile(spaceRoot, id, name, data, sandboxId) });
     try {
-      return c.json<ChatFileResponse>({ name: await keepChatPdf(spaceRoot, id, name, data, c.req.raw.signal) });
+      return c.json<ChatFileResponse>({
+        name: await keepChatPdf(spaceRoot, id, name, data, c.req.raw.signal, sandboxId),
+      });
     } catch (error) {
       if (error instanceof UnreadablePdf) return c.text(error.message, 422);
       throw error;

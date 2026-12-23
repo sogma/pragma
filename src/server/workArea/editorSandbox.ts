@@ -3,14 +3,17 @@ import path from "node:path";
 import type { Context, MiddlewareHandler } from "hono";
 import { findSpaceId, loadGlobalConfig } from "../../config/loadConfig.ts";
 import type { PutFileRequestBody, PutFileResponse, ThreadReviewOriginalResponse } from "../../protocol/api.ts";
+import { isAssistantRulesFile } from "../../protocol/assistantRules.ts";
+import { isPrivateContent } from "../../protocol/privacy.ts";
 import { dirnameOf, isLibraryPath } from "../../protocol/rootedPath.ts";
 import { fileKindForPath, isCanvasFile } from "../../protocol/types.ts";
 import { companionDir } from "../canvasCompanion.ts";
 import { contentFiles } from "../contentFiles.ts";
 import { readLibraries } from "../libraries.ts";
 import { resolveRootedPath } from "../rootedFiles.ts";
+import { isPrivateFile } from "../tree.ts";
 import { byteHash } from "./byteSource.ts";
-import { type ContentView, createContentView, withContentView } from "./contentView.ts";
+import { type ContentView, createContentView, withContentView, withoutContentView } from "./contentView.ts";
 import { createPaneWrites } from "./paneWrites.ts";
 import { openSandboxBackend, pendingFiles, rootIdentity } from "./sandboxBackend.ts";
 import { fileHash, type Journal, openJournal } from "./sandboxJournal.ts";
@@ -121,7 +124,9 @@ export function createEditorSandbox(spaceRoot: string) {
     () => readLibraries(spaceRoot).map(({ path }) => path),
     verifyRoot,
   );
-  let cached: { stamp: string; view: ContentView } | undefined;
+  type Paths = Map<string, string | null>;
+  let cached: { stamp: string; view: ContentView; paths: Paths } | undefined;
+  let withheld: { stamp: string; view: ContentView | undefined } | undefined;
   const changes = openJournal(store, spaceId);
   const journal = changes.read;
   // The pending files as they stand, with no view when none are.
@@ -132,7 +137,7 @@ export function createEditorSandbox(spaceRoot: string) {
       cached = undefined;
       return { current };
     }
-    const paths = new Map<string, string | null>();
+    const paths: Paths = new Map();
     for (const [path, state] of entries) {
       const entry = state.changes.get(path)?.after;
       paths.set(
@@ -141,8 +146,8 @@ export function createEditorSandbox(spaceRoot: string) {
       );
     }
     const stamp = current.stamp("");
-    if (cached?.stamp !== stamp) cached = { stamp, view: createContentView(spaceRoot, paths) };
-    return { current, view: cached.view };
+    if (cached?.stamp !== stamp) cached = { stamp, view: createContentView(spaceRoot, paths), paths };
+    return { current, pending: { ...cached, entries } };
   }
   // Every editor request asks, so only one that finds the log changed waits
   // for the lock.
@@ -161,16 +166,50 @@ export function createEditorSandbox(spaceRoot: string) {
       return next();
     if (!query && (route === "file" || route.startsWith("file/")) && isLibraryPath(c.req.query("path") ?? ""))
       return next();
-    const { current, view } = await projection();
+    const { current, pending } = await projection();
     requests.set(c, current);
-    return view ? withContentView(view, next) : next();
+    return pending ? withContentView(pending.view, next) : next();
   };
 
   /** Runs reads that see each pending file in place of its kept one, as the
    * editor's own requests do. */
   async function viewing<T>(run: () => Promise<T>): Promise<T> {
-    const { view } = await projection();
-    return view ? withContentView(view, run) : run();
+    const { pending } = await projection();
+    return pending ? withContentView(pending.view, run) : run();
+  }
+
+  // A pending file the assistant can't be shown: it holds rules nobody has
+  // accepted, or it is private as kept. A moved one answers for each name it
+  // had, since a name says how a file's privacy is read.
+  async function barred(path: string, state: Pending, source: string | null | undefined): Promise<boolean> {
+    const after = state.changes.get(path)?.after;
+    const names = [path, ...(after?.sources ?? [])];
+    if (names.some(isAssistantRulesFile)) return true;
+    if (after?.kind !== "file") return false;
+    for (const name of names) if (await isPrivateFile(contentFiles.path(spaceRoot, name))) return true;
+    if (names.length === 1 || !source) return false;
+    const text = await contentFiles.readText(source);
+    return names.some((name) => isPrivateContent(name, text));
+  }
+
+  /** Runs an assistant's reads, which see what `viewing` shows but for a file
+   * it may not be shown: that one reads as the space keeps it, so what guards
+   * a kept file guards it. The kept files can change with nothing pending
+   * moving, so they are looked at each time. */
+  async function assistantViewing<T>(run: () => Promise<T>): Promise<T> {
+    const { pending } = await projection();
+    if (!pending) return run();
+    const { stamp, view, paths, entries } = pending;
+    const shown: Paths = new Map(paths);
+    await withoutContentView(async () => {
+      for (const [path, state] of entries) if (await barred(path, state, paths.get(path))) shown.delete(path);
+    });
+    if (shown.size === paths.size) return withContentView(view, run);
+    const key = digest([stamp, [...shown.keys()]]);
+    if (withheld?.stamp !== key) {
+      withheld = { stamp: key, view: shown.size ? createContentView(spaceRoot, shown) : undefined };
+    }
+    return withheld.view ? withContentView(withheld.view, run) : withoutContentView(run);
   }
 
   function checkDestination(tree: TreeState, name: string) {
@@ -288,6 +327,7 @@ export function createEditorSandbox(spaceRoot: string) {
     panes: createPaneWrites(),
     read,
     viewing,
+    assistantViewing,
     save,
     writeKept,
     settleKeep,

@@ -319,7 +319,7 @@ export function wireChat(deps: ChatDeps): Chat {
     () => showing.id,
     openAttached,
     () => form.getBoundingClientRect(),
-    () => ({ agent: showing.agent && agentName(showing.agent), sandbox: !!deps.reviews?.enabled() }),
+    () => showing.agent && agentName(showing.agent),
   );
   const atEnd = (height = messages.clientHeight) => messages.scrollHeight - height - messages.scrollTop <= 1;
   function keepEnd(following: boolean) {
@@ -398,7 +398,6 @@ export function wireChat(deps: ChatDeps): Chat {
       initial: followsDefault(draft) ? draft.initial : undefined,
       agentModels,
       agentModel,
-      sandbox: deps.reviews?.enabled,
       async choose(value, commit, model, followDefault) {
         if (!current() || (value && !offered?.includes(value)) || followDefault?.() === false) return;
         // An existing thread keeps its transcript and billing route. A
@@ -1798,7 +1797,7 @@ export function wireChat(deps: ChatDeps): Chat {
   attachSkillSuggestions(
     input,
     {
-      enabled: () => !sandboxThread(),
+      enabled: () => !showing.agent,
       read: fetchSkills,
       trust: () =>
         deps.spaceTrust.askForOpenSpace().catch((error: unknown) => {

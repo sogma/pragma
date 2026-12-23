@@ -131,7 +131,7 @@ export async function runAcpTurn(
               },
             });
             check(outcome.status !== "cancelled", "closed", "The agent turn was cancelled.");
-            if (outcome.status === "completed") return { reply, ...screen?.sent() };
+            if (outcome.status === "completed") return { reply, ...screen?.looks.sent() };
             throw new UnfinishedReplyError(outcome.reason ?? "The agent could not finish the turn.", reply.trim());
           } catch (error) {
             check(!signal.aborted, "closed", "The agent turn was cancelled.");

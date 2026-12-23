@@ -11,6 +11,14 @@ import { WorkAreaError, type WorkThread } from "./spaceFS.ts";
 
 export type SandboxEditor = Omit<ChatEditorHint, "selection"> & { selection?: SelectedRange };
 
+/** What the built-in assistant is told besides. */
+export interface EditorNotes {
+  /** The link its reply names an entry by. */
+  link(path: string, folder: boolean): string | undefined;
+  /** More on the Flow in front, by its address and the node selected in it. */
+  flow(path: string, node?: string): string;
+}
+
 // Every turn pays for what these list, and past them a list says little about
 // what the user is doing.
 const TABS_NAMED = 50;
@@ -47,10 +55,14 @@ function fileNote(path: string, content: string | undefined, folders: AgentGrant
   if (isLibraryPath(path)) return `${known}${see}It's in a library, which this thread can't change.`;
   if (!supportedDocument(path)) return `${known}${see}This thread can't change it.`;
   if (isAssistantRulesFile(path)) return "Only the user changes instructions.";
-  const editable = folders.edit?.some((folder) => isWithinAddress(folder, path));
-  const readable = folders.read.some((folder) => isWithinAddress(folder, path));
-  if (!editable && !readable)
+  if (within(folders.edit, path)) return;
+  if (!within(folders.read, path))
     return "It's outside this thread's folders: read it while it's on screen, never change it.";
+  if (folders.edit) return "It's outside this thread's folders: you can read it, never change it.";
+}
+
+function within(folders: readonly string[] | undefined, path: string): boolean {
+  return !!folders?.some((folder) => isWithinAddress(folder, path));
 }
 
 function capped(names: readonly string[], limit: number): { names: string[]; more: number } {
@@ -70,6 +82,7 @@ export async function readEditorContext(
   thread: WorkThread,
   grants: () => AgentGrants | undefined,
   screen: AgentScreen,
+  notes?: EditorNotes,
 ) {
   const { focused, beside, selectedFile, selection, node, tabs = [] } = screen.editor;
   if (screen.shown.length > 0 || tabs.length > 0) await backend.refresh();
@@ -108,18 +121,24 @@ export async function readEditorContext(
     if (path === undefined) return;
     const entry = await entryAt(path);
     if (!entry) return;
+    const link = path === "" ? undefined : notes?.link(path, entry.kind === "folder");
     if (entry.kind === "folder")
-      return { kind: "folder", path, ...(place !== "selected" && (await folderShown(path))) };
+      return { kind: "folder", path, link, ...(place !== "selected" && (await folderShown(path))) };
     const content = "content" in entry ? entry.content : undefined;
     const kind = fileKindForPath(path);
+    const selected =
+      place === "focused" && content !== undefined
+        ? describeSandboxSelection(content, path, selection, node)
+        : undefined;
+    const runs =
+      kind === "flow" && place === "focused" && content !== undefined ? notes?.flow(path, selected && node) : undefined;
+    const note = [fileNote(path, content, folders as AgentGrants), runs?.trim()].filter(Boolean).join(" ");
     return {
       kind: vectorImageMediaTypeForPath(path) ? "vector image" : kind ? KIND_NAMES[kind] : "file",
       path,
-      note: fileNote(path, content, folders as AgentGrants),
-      selection:
-        place === "focused" && content !== undefined
-          ? describeSandboxSelection(content, path, selection, node)
-          : undefined,
+      link,
+      note: note || undefined,
+      selection: selected,
     };
   }
 
@@ -128,10 +147,16 @@ export async function readEditorContext(
     beside: await describe(beside, "beside"),
     selectedFile: await describe(selectedFile, "selected"),
   };
-  const open: string[] = [];
-  for (const path of tabs) {
-    const entry = await entryAt(path);
-    if (entry) open.push(entry.kind === "folder" && path && !path.endsWith("/") ? `${path}/` : path);
+  const open: (string | { path: string; link: string })[] = [];
+  let unread = false;
+  for (const tab of tabs) {
+    const entry = await entryAt(tab);
+    if (!entry) continue;
+    const folder = entry.kind === "folder";
+    const path = folder && tab && !tab.endsWith("/") ? `${tab}/` : tab;
+    const link = tab === "" ? undefined : notes?.link(tab, folder);
+    unread ||= !within(folders.read, tab);
+    open.push(link ? { path, link } : path);
   }
   const behind = open.length > 0 && {
     openTabs: open.slice(0, TABS_NAMED),
@@ -143,8 +168,10 @@ export async function readEditorContext(
         "`focused` is the tab the user is in, `beside` the one next to it. " +
         "Use read_space_file for the full document before editing.\n" +
         (behind
-          ? "`openTabs` are open behind those, named only so you know of them. Read one in your folders when the " +
-            "user asks about it. For any other, ask them to bring it to the front.\n"
+          ? "`openTabs` are open behind those, named only so you know of them. " +
+            (unread
+              ? "Read one in your folders when the user asks about it. For any other, ask them to bring it to the front.\n"
+              : "Read one when the user asks about it.\n")
           : "") +
         JSON.stringify({ ...shown, ...behind })
       : undefined;

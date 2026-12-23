@@ -29,7 +29,6 @@ import type {
 } from "../protocol/api.ts";
 import { IMAGE_ASPECT_RATIOS } from "../protocol/aspectRatio.ts";
 import { isAssistantRulesFile, waitReasons } from "../protocol/assistantRules.ts";
-import { isChatTextFile } from "../protocol/chatFiles.ts";
 import { createdFileName, newEntryNameProblem } from "../protocol/entryName.ts";
 import { parseFlowFile } from "../protocol/flowFile.ts";
 import { IMAGE_REFERENCES_MAX } from "../protocol/flowNodes.ts";
@@ -40,7 +39,6 @@ import {
   type ProviderLanguageModel,
   resolveModel,
 } from "../protocol/modelProvider.ts";
-import { attachmentMentions } from "../protocol/pictureRegions.ts";
 import { describePropertyTypes } from "../protocol/propertyTypes.ts";
 import {
   formatRootedPath,
@@ -49,8 +47,8 @@ import {
   isWithinAddress,
   parseRootedPath,
 } from "../protocol/rootedPath.ts";
-import { enclosingScopes, rootedScopeOf, type ScopeFolders } from "../protocol/scopes.ts";
-import { readSkillHead, SKILL_FILE, skillsNamedIn } from "../protocol/skills.ts";
+import { enclosingScopes, rootedScopeOf } from "../protocol/scopes.ts";
+import { readSkillHead, SKILL_FILE } from "../protocol/skills.ts";
 import { parseTableFile } from "../protocol/tableFile.ts";
 import {
   audioMediaTypeForPath,
@@ -66,15 +64,20 @@ import {
   type TableColumn,
   videoMediaTypeForPath,
 } from "../protocol/types.ts";
-import { wikilinkFromRoot } from "../protocol/wikilink.ts";
 import { CONTEXT_SECTION_LIMIT, type ContextSourceRegistry } from "./assistantContext.ts";
 import {
-  type AssistantSkill,
-  assistantSkills,
-  namedSkillsSection,
-  readSkillForAssistant,
-  skillsSection,
-} from "./assistantSkills.ts";
+  assistantReader,
+  CHAT_ANSWER_LIMIT,
+  createSkillReads,
+  itsLink,
+  LINKS_GUIDE,
+  type LinkTo,
+  linksFrom,
+  readAttached,
+  SEARCH_GUIDE,
+  WEB_GUIDE,
+} from "./assistantReading.ts";
+import { type AssistantSkill, assistantSkills, namedSkillsSection, skillsSection } from "./assistantSkills.ts";
 import { CANVAS_GUIDE } from "./canvasChange.ts";
 import { type CanvasPictureStore, createDiskCanvasPictureStore } from "./canvasPictureStore.ts";
 import { describeSelectedNode, describeSelection, sliceLines } from "./chatSelection.ts";
@@ -82,7 +85,7 @@ import { checkProposal, type ProposedEntries } from "./checkProposal.ts";
 import { contentFiles } from "./contentFiles.ts";
 import { applyChanges, CHANGES_DESCRIPTION, changesInput, type TextChange } from "./findReplace.ts";
 import { generationsTool } from "./generationsTool.ts";
-import { type InlinePicture, imageProcessor, type NamedBox, type Picture, pictureForModel } from "./imageProcessor.ts";
+import { pictureForModel } from "./imageProcessor.ts";
 import { libraryRows } from "./libraries.ts";
 import { collectMcpTools, type McpConnector } from "./mcpTools.ts";
 import { type PlaceTypes, placeTypes } from "./propertyTypes.ts";
@@ -104,72 +107,34 @@ import {
   LOOK_AT_GALLERY_DESCRIPTION,
   LOW_DETAIL,
   type LookItem,
+  type Looks,
   lookAtImageDescription,
   lookInputs,
   namingPictures,
   pictureName,
-  unshown,
 } from "./shownPictures.ts";
 import { skillFilePath } from "./skills.ts";
 import {
   findNameCollision,
   findNearestReadme,
   foldersToMake,
-  readRasterImage,
   readRevision,
   readRootedFile,
   readScopeRulesFile,
   readSpaceFile,
   readSpaceRulesFile,
 } from "./spaceFiles.ts";
-import { createSpaceReader, toolSet } from "./spaceReader.ts";
+import { toolSet } from "./spaceReader.ts";
 import { readStructure } from "./structure.ts";
-import { attachedPdf, attachedText, inTheMessage, REGION_BOXES, regionsInWords } from "./threadLog.ts";
 import type { ChatImages } from "./threads.ts";
 import type { ThumbnailStore } from "./thumbnailStore.ts";
-import { isPrivateFile, rootScopesOnDisk, scopesOnDisk } from "./tree.ts";
+import { isPrivateFile, rootScopesOnDisk } from "./tree.ts";
 import type { AssistantTurn } from "./workArea/assistantTurn.ts";
 import type { ChatActivity } from "./workArea/chatProgress.ts";
 import { withoutContentView } from "./workArea/contentView.ts";
 
-/** The link the assistant copies to name an entry, a folder ending in `/`;
- * undefined for a path no root of the space holds. */
-export type LinkTo = (rootedPath: string, folder?: boolean) => string | undefined;
-
-/** Written as a document at the space root writes it, the way chat reads a
- * reply's paths (chat.ts): change one and the other breaks. The model is
- * handed links to copy, never the rule, so a change to the rule reaches the
- * links it writes too. A folder's scope is looked up once a turn. */
-export function linksFrom(spaceRoot: string): LinkTo {
-  const onDisk = scopesOnDisk(spaceRoot);
-  const known = new Map<string, boolean>();
-  const scopes: ScopeFolders = {
-    has(folder) {
-      const opens = known.get(folder) ?? onDisk.has(folder);
-      known.set(folder, opens);
-      return opens;
-    },
-  };
-  return (rootedPath, folder = false) => {
-    // No listing holds a skill's file, so no link finds one.
-    if (isSkillAddress(rootedPath)) return undefined;
-    try {
-      return wikilinkFromRoot(parseRootedPath(rootedPath), scopes, folder);
-    } catch {
-      return undefined;
-    }
-  };
-}
-
 // How the model is told of a PDF it is shown but not handed.
 const PDF_UNREAD = "whose text you can read only once the user attaches it to a message";
-
-// The sentence handing the model an entry's link, after the one naming it;
-// nothing for the space itself or a path outside it.
-function itsLink(linkTo: LinkTo, rootedPath: string, folder = false): string {
-  const link = rootedPath === "" ? undefined : linkTo(rootedPath, folder);
-  return link ? ` Its link is ${link}.` : "";
-}
 
 // A turn asked its model for an effort level the model doesn't take.
 // Refused rather than sent without one: the reply would read as made at the
@@ -236,13 +201,6 @@ const MAX_CHAT_STEPS = 20;
 // any other model keeps the smaller one.
 const OUTPUT_TOKENS = 16_384;
 const REASONING_OUTPUT_TOKENS = 64_000;
-
-// What one list, search or file's links may hold, in characters, and how
-// many lines a search shows, each held to a line. A read is never cut: the
-// assistant proposes a file's whole new text, so it reads the whole of one.
-const CHAT_ANSWER_LIMIT = 20_000;
-const CHAT_SEARCH_MATCHES = 50;
-const CHAT_LINE_CHARS = 200;
 
 // Ends a stretch of a request that the next one repeats, for the provider
 // that rereads it at a lower price only when asked to. Set on the blocks
@@ -431,6 +389,28 @@ function heldByPane(relative: string, before: string, after: string): string[] {
     }
   }
   return held.filter(Boolean);
+}
+
+// A skill open on screen, whose folder no listing holds, so the rest of the
+// screen's context leaves it out.
+async function describeOpenSkills(
+  spaceRoot: string,
+  views: readonly EditorContext[],
+  skills: readonly AssistantSkill[],
+): Promise<string[]> {
+  const open: string[] = [];
+  for (const [at, view] of views.entries()) {
+    if (view.view !== "document" || skillShown(spaceRoot, view, skills).view === "none") continue;
+    const address = addressOf(spaceRoot, view);
+    if (!isSpaceSkillAddress(address) || (await isPrivateFile(view.filePath))) continue;
+    const where = at === 0 ? "open" : "open in the other editor group";
+    open.push(`The user has the skill file \`${address}\` ${where}. read_space_file reads it. You can't change it.`);
+    const content = view.selection && (await readAddressed(spaceRoot, address).catch(() => undefined));
+    const selection =
+      content && view.selection && describeSelection(content, address, view.selection, "read_space_file");
+    if (selection) open.push(selection);
+  }
+  return open;
 }
 
 /** Describes the folder a gallery shows, for the assistant: its entries in
@@ -687,11 +667,8 @@ async function buildSpaceContext(
   tabs: readonly OpenTab[],
 ): Promise<string> {
   const sections: string[] = [];
-  let startDir: string;
   const paneMode = (view: EditorContext): ChatMode =>
     mode === "editing" && view.view !== "none" && outside(addressOf(spaceRoot, view)) ? "suggesting" : mode;
-  // A library's file places the turn nowhere in the space.
-  const placed = (address: string, dir: string) => (isLibraryPath(address) ? spaceRoot : dir);
 
   if (context.view === "document") {
     const address = addressOf(spaceRoot, context);
@@ -705,7 +682,6 @@ async function buildSpaceContext(
       const selection = content && describeSelection(content, address, context.selection);
       if (selection) sections.push(selection);
     }
-    startDir = placed(address, path.dirname(context.filePath));
   } else if (context.view === "folder") {
     const address = addressOf(spaceRoot, context);
     const description = await describeShownFolder(spaceRoot, context.dirPath, address, libraries);
@@ -715,7 +691,6 @@ async function buildSpaceContext(
         `edit_current_document aren't available this turn.${itsLink(linkTo, address, true)} ${description}` +
         libraryNote(libraries, address),
     );
-    startDir = placed(address, context.dirPath);
   } else if (
     context.view === "image" ||
     context.view === "video" ||
@@ -738,7 +713,6 @@ async function buildSpaceContext(
         (context.view === "image" ? ` ${howToSee(context)}` : "") +
         libraryNote(libraries, address),
     );
-    startDir = placed(address, path.dirname(context.filePath));
   } else if (isPaneBackedView(context)) {
     const address = addressOf(spaceRoot, context);
     const surface = {
@@ -763,26 +737,13 @@ async function buildSpaceContext(
       const content = await readSpaceFile(spaceRoot, address).catch(() => undefined);
       if (content) node = describeSelectedNode(content, context.node);
     }
-    // Without this the model reads the Flow's file and guesses at why it
-    // failed. A private Flow's runs and a library's (which never run) aren't
-    // in the log the model reads, and none are with the log off.
-    const runs =
-      context.view === "flow" &&
-      !openDocumentIsPrivate &&
-      !isLibraryPath(address) &&
-      keepsGenerationLog(loadGlobalConfig())
-        ? ` Its runs from the last 7 days are in the generation log, with each model call's prompt, values ` +
-          `and reply and each failed node's error. When asked why it failed or gave what it gave, read them ` +
-          `first with read_generations, passing flow \`${address}\`` +
-          `${node && context.node ? ` and node \`${context.node}\` for the selected node's calls` : ""}.`
-        : "";
+    const runs = context.view === "flow" && !openDocumentIsPrivate ? flowRunsNote(address, node && context.node) : "";
     sections.push(
       `The user currently has ${surface} — not a text document — so there is no "current document" ` +
         `open, and read_current_document and edit_current_document aren't available this turn.` +
         `${itsLink(linkTo, address)} ${read} ${change}${runs}${libraryNote(libraries, address)}`,
     );
     if (node) sections.push(node);
-    startDir = placed(address, path.dirname(context.filePath));
   } else if (context.view === "class") {
     const address = addressOf(spaceRoot, context);
     const read = (await isPrivateFile(context.filePath))
@@ -794,7 +755,6 @@ async function buildSpaceContext(
         `"current document" open, so read_current_document and edit_current_document aren't available this ` +
         `turn.${itsLink(linkTo, address)} ${read}${libraryNote(libraries, address)}`,
     );
-    startDir = placed(address, path.dirname(context.filePath));
   } else if (context.view === "applet") {
     const address = addressOf(spaceRoot, context);
     sections.push(
@@ -802,13 +762,11 @@ async function buildSpaceContext(
         `a text document — there is no "current document" open, so read_current_document and ` +
         `edit_current_document aren't available this turn.${itsLink(linkTo, address)}`,
     );
-    startDir = placed(address, path.dirname(context.filePath));
   } else {
     sections.push(
       `The user has no file open in the editor right now — there is no "current document", so ` +
         `read_current_document and edit_current_document aren't available this turn.`,
     );
-    startDir = spaceRoot;
   }
 
   if (selected) sections.push(await describeSelectedFile(selected, linkTo));
@@ -829,15 +787,54 @@ async function buildSpaceContext(
     );
   }
 
-  const readme = await findNearestReadme(spaceRoot, startDir);
-  if (readme) {
-    sections.push(`## Project context (${readme.path})\n\n${readme.content}`);
-  }
+  sections.push(
+    ...(await placeSections(spaceRoot, context, {
+      contextSources,
+      linkTo,
+      libraries,
+      changes: mode !== "viewing",
+      skills,
+    })),
+  );
+  return sections.join("\n\n");
+}
 
-  const typed = propertyTypesSection(spaceRoot, context.view === "none" ? "" : addressOf(spaceRoot, context));
+/** What the place the user is in adds to a turn's prompt, however the turn's
+ * changes go: the nearest project README, the types its properties take, the
+ * space's libraries, the skills, and what each module adds. A library's file
+ * places the turn at the space's root. */
+async function placeSections(
+  spaceRoot: string,
+  view: EditorContext,
+  {
+    contextSources,
+    linkTo,
+    libraries,
+    changes,
+    skills,
+  }: {
+    contextSources: ContextSourceRegistry | undefined;
+    linkTo: LinkTo;
+    libraries: readonly LibraryRow[];
+    changes: boolean;
+    skills: readonly AssistantSkill[];
+  },
+): Promise<string[]> {
+  const sections: string[] = [];
+  const address = view.view === "none" ? "" : addressOf(spaceRoot, view);
+  const startDir =
+    view.view === "none" || isLibraryPath(address)
+      ? spaceRoot
+      : view.view === "folder"
+        ? view.dirPath
+        : path.dirname(view.filePath);
+  const readme = await findNearestReadme(spaceRoot, startDir);
+  if (readme) sections.push(`## Project context (${readme.path})\n\n${readme.content}`);
+
+  const typed = propertyTypesSection(spaceRoot, address);
   if (typed) sections.push(typed);
 
-  const libraryList = describeLibraries(libraries, linkTo, mode !== "viewing");
+  const libraryList = describeLibraries(libraries, linkTo, changes);
   if (libraryList) sections.push(libraryList);
 
   if (skills.length > 0) sections.push(`## Skills\n\n${skillsSection(skills, CONTEXT_SECTION_LIMIT)}`);
@@ -845,8 +842,20 @@ async function buildSpaceContext(
   for (const section of (await contextSources?.sections(spaceRoot, startDir)) ?? []) {
     sections.push(`## ${section.title}\n\n${section.body}`);
   }
+  return sections;
+}
 
-  return sections.join("\n\n");
+// Without this the model reads the Flow's file and guesses at why it failed. A
+// library's Flow never runs, and with the log off no run is kept. The caller
+// leaves out a private Flow.
+function flowRunsNote(address: string, node?: string): string {
+  if (isLibraryPath(address) || !keepsGenerationLog(loadGlobalConfig())) return "";
+  return (
+    ` Its runs from the last 7 days are in the generation log, with each model call's prompt, values ` +
+    `and reply and each failed node's error. When asked why it failed or gave what it gave, read them ` +
+    `first with read_generations, passing flow \`${address}\`` +
+    `${node ? ` and node \`${node}\` for the selected node's calls` : ""}.`
+  );
 }
 
 // The types the open place's contexts give frontmatter keys, so a note the
@@ -979,7 +988,7 @@ export async function runChat(
   if (turn.effort !== undefined && !model.effortLevels.includes(turn.effort)) {
     throw new EffortLevelError(model.wireModel, turn.effort);
   }
-  const servers = turn.sandbox ? [] : resolveMcpServers(loadGlobalConfig()).filter((server) => server.assistant);
+  const servers = resolveMcpServers(loadGlobalConfig()).filter((server) => server.assistant);
   // A refused key or lapsed sign-in is named here, where the provider is known.
   const response = await runChatOn(model.languageModel, spaceRoot, context, history, message, {
     ...turn,
@@ -1073,7 +1082,7 @@ export async function runChatOn(
     });
   }
   const systemSpec = spec
-    ? ` ${sandbox ? "Flows, Tables and canvases" : "Flows, Tables, canvases and Applets"} have exact file formats: read the kind's section with ` +
+    ? `${sandbox ? "Flows, Tables and canvases" : "Flows, Tables, canvases and Applets"} have exact file formats: read the kind's section with ` +
       "read_pragma_spec, and for a Flow the section of each node type it uses, before proposing or " +
       "describing a change to one, rather than inferring the format from an existing file."
     : "";
@@ -1146,52 +1155,84 @@ export async function runChatOn(
     return tools;
   };
 
-  if (sandbox) {
-    const tabPath = (tab?: EditorContext) => (tab && tab.view !== "none" ? addressOf(spaceRoot, tab) : undefined);
-    const editor = {
-      focused: tabPath(shown),
-      beside: tabPath(shownBeside),
-      selectedFile: selected?.path,
-      selection: shown.view === "document" ? shown.selection : undefined,
-      node: shown.view === "flow" ? shown.node : undefined,
-      tabs: tabs.map((tab) => tab.path),
-    };
-    return sandbox.run({ message, mode, editor }, async ({ instructions, tools, signal, readable, context, looks }) => {
-      const [rules, scoped] = await withoutContentView(() =>
-        Promise.all([
-          readSpaceRulesFile(spaceRoot),
-          rulesAround(
-            spaceRoot,
-            [scope, ...allowances].filter((folder) => readable.some((root) => isWithinAddress(root, folder))),
-          ),
-        ]),
-      );
-      const prompt = [
-        instructions,
-        systemSpec.trim(),
-        context,
-        rules && `Space instructions\n${rules}`,
-        ...scoped.map((rule) => `Instructions for ${JSON.stringify(rule.folder)}\n${rule.content}`),
-      ]
-        .filter(Boolean)
-        .join("\n\n");
-      const shownTools = looks ? lookTools(looks) : {};
-      return streamReply(
-        prompt,
-        { ...tools, ...shownTools, ...specTools },
-        [...history, { role: "user", content: message }],
-        signal,
-      );
+  // Viewing hands the model no tool that changes a file.
+  const changes = mode !== "viewing";
+  const trusted = spaceTrust(loadGlobalConfig(), spaceRoot) === true;
+  const skills = await assistantSkills(spaceRoot, trusted);
+  const linkTo = linksFrom(spaceRoot);
+  // The same readers prepare named skills and attachments. Count only
+  // the calls the model makes once it has that context.
+  let readerActivity: ChatTurn["activity"];
+  // What an edit is based on: each file the model read whole this turn, as
+  // it read it, by address, with the revision read before the text, so a
+  // change landing after the read is refused at the write.
+  const wholeReads = new Map<string, { content: string; revision: string }>();
+
+  const skillReads = createSkillReads(spaceRoot, skills, {
+    onRead: () => readerActivity?.read(),
+    onWhole: (address, file) => wholeReads.set(addressKey(address), file),
+  });
+  const namedReads = await skillReads.named(message);
+  const systemNamed = namedReads.length > 0 ? `\n\n${namedSkillsSection(namedReads)}` : "";
+  // Offered in every mode: a page read is kept with the thread, never in the
+  // space.
+  const web = pages && readWebpageTool(pages);
+
+  // An image made in this thread is the thread's, not the space's, so it is
+  // seen by the name the thread keeps it under rather than by a path.
+  const lookedAtChatImages: string[] = [];
+  const chatImageNames = chatImages?.names ?? [];
+  const chatImageTools: ToolSet = {};
+  if (chatImages && chatImageNames.length > 0) {
+    const kept = chatImages;
+    chatImageTools.look_at_chat_image = tool({
+      description:
+        "See an image generated in this thread, by the name it's kept under. Each call sends you the whole " +
+        "image, so call it only when the answer depends on what the image depicts. You see it for this " +
+        "turn alone: for a later question about what it depicts, look again.",
+      inputSchema: z.object({
+        name: z
+          .enum(chatImageNames as [string, ...string[]])
+          .describe("The image's name, as the thread's notes give it"),
+      }),
+      execute: async ({ name }) => {
+        const keptImage = await kept.read(name);
+        if (!keptImage) throw new Error(`This thread keeps no image named "${name}".`);
+        const image = await pictureForModel(keptImage);
+        if (!lookedAtChatImages.includes(name)) lookedAtChatImages.push(name);
+        if (!imagesInToolResults) {
+          imagesForNextStep.push({ caption: `The image "${name}" you asked to look at:`, ...image });
+        }
+        return { name, ...image };
+      },
+      toModelOutput: ({ output }) =>
+        imagesInToolResults
+          ? {
+              type: "content",
+              value: [
+                { type: "text", text: `The image "${output.name}":` },
+                { type: "file", data: { type: "data", data: output.data }, mediaType: output.mediaType },
+              ],
+            }
+          : { type: "text", value: `The image "${output.name}" follows, in the next message.` },
     });
   }
 
-  // Viewing hands the model no tool that changes a file; Editing words the
-  // same tools as changes already made, since the client applies them as the
-  // reply arrives.
-  const changes = mode !== "viewing";
+  const attachedReads = {
+    spaceRoot,
+    linkTo,
+    chatImages,
+    fileText,
+    onChatImage(name: string) {
+      if (!lookedAtChatImages.includes(name)) lookedAtChatImages.push(name);
+    },
+  };
+
+  if (sandbox) return managedTurn(sandbox);
+
+  // Editing words the same tools as changes already made, since the client
+  // applies them as the reply arrives.
   const editing = mode === "editing";
-  const trusted = spaceTrust(loadGlobalConfig(), spaceRoot) === true;
-  const skills = await assistantSkills(spaceRoot, trusted);
   const context = skillShown(spaceRoot, shown, skills);
   const beside = shownBeside && skillShown(spaceRoot, shownBeside, skills);
   // A library reaches the model only as far as it lets the assistant here,
@@ -1306,11 +1347,6 @@ export async function runChatOn(
     return notes.map((note) => `\n\n${note}`).join("");
   }
   let proposedImage: ChatResponse["proposedImage"];
-  // What an edit is based on: each file the model read whole this turn, as
-  // it read it, by address, with the revision read before the text, so a
-  // change landing after the read is refused at the write.
-  const wholeReads = new Map<string, { content: string; revision: string }>();
-
   // Checked up front (not just inside read_current_document's own run
   // callback) because it also decides whether edit_current_document and the
   // system prompt's framing below are even offered — see docs/architecture.md's
@@ -1468,111 +1504,12 @@ export async function runChatOn(
     );
   }
 
-  // An image made in this thread is the thread's, not the space's, so it is
-  // seen by the name the thread keeps it under rather than by a path.
-  const lookedAtChatImages: string[] = [];
-  const chatImageNames = chatImages?.names ?? [];
-  if (chatImages && chatImageNames.length > 0) {
-    const kept = chatImages;
-    imageTools.look_at_chat_image = tool({
-      description:
-        "See an image generated in this thread, by the name it's kept under. Each call sends you the whole " +
-        "image, so call it only when the answer depends on what the image depicts. You see it for this " +
-        "turn alone: for a later question about what it depicts, look again.",
-      inputSchema: z.object({
-        name: z
-          .enum(chatImageNames as [string, ...string[]])
-          .describe("The image's name, as the thread's notes give it"),
-      }),
-      execute: async ({ name }) => {
-        const keptImage = await kept.read(name);
-        if (!keptImage) throw new Error(`This thread keeps no image named "${name}".`);
-        const image = await pictureForModel(keptImage);
-        if (!lookedAtChatImages.includes(name)) lookedAtChatImages.push(name);
-        if (!imagesInToolResults) {
-          imagesForNextStep.push({ caption: `The image "${name}" you asked to look at:`, ...image });
-        }
-        return { name, ...image };
-      },
-      toModelOutput: ({ output }) =>
-        imagesInToolResults
-          ? {
-              type: "content",
-              value: [
-                { type: "text", text: `The image "${output.name}":` },
-                { type: "file", data: { type: "data", data: output.data }, mediaType: output.mediaType },
-              ],
-            }
-          : { type: "text", value: `The image "${output.name}" follows, in the next message.` },
-    });
-  }
-
-  // The same readers prepare named skills and attachments. Count only
-  // the calls the model makes once it has that context.
-  let readerActivity: ChatTurn["activity"];
   const changesSkills = changes && trusted;
-  const usedSkills: string[] = [];
-  // Both ways to read a skill can supply the base for an edit. A user
-  // skill is read-only even when its file was read whole.
-  const readSkill = async (skill: AssistantSkill, file?: string) => {
-    const answer = await readSkillForAssistant(spaceRoot, skill, file, CHAT_ANSWER_LIMIT);
-    if (!answer.read) return answer;
-    readerActivity?.read();
-    if (!usedSkills.includes(skill.folder)) usedSkills.push(skill.folder);
-    if (answer.whole && !skill.user) {
-      wholeReads.set(addressKey(formatSkillAddress(skill.folder, file ?? SKILL_FILE)), answer.whole);
-    }
-    return answer;
-  };
-  const skillTools: ToolSet = {};
-  if (skills.length > 0) {
-    skillTools.read_skill = tool({
-      description:
-        "Read one of your skills: its SKILL.md and the list of its other files, or one of those " +
-        "files by `file`. Read a skill before doing a task it describes.",
-      inputSchema: z.object({
-        skill: z
-          .enum(skills.map((each) => each.folder) as [string, ...string[]])
-          .describe("The skill's name, as the skills list gives it"),
-        file: z.string().optional().describe("One of the skill's other files, by the path its list gives"),
-      }),
-      execute: async ({ skill, file }) => {
-        const listed = skills.find((each) => each.folder === skill);
-        if (!listed) return `There's no skill "${skill}".`;
-        return (await readSkill(listed, file)).text;
-      },
-    });
-  }
-  // A skill the user named with `/name` is read before the turn starts, so
-  // the model never has to choose to read it.
-  const namedReads: string[] = [];
-  const named = skillsNamedIn(
-    message,
-    skills.map((each) => each.folder),
-  );
-  for (const folder of named) {
-    const listed = skills.find((each) => each.folder === folder);
-    if (!listed) continue;
-    const answer = await readSkill(listed);
-    if (answer.read) namedReads.push(answer.text);
-  }
-
-  const linkTo = linksFrom(spaceRoot);
-  const reader = createSpaceReader({
-    spaceRoot,
-    scope: "",
-    where: "the space",
-    limits: { answer: CHAT_ANSWER_LIMIT, matches: CHAT_SEARCH_MATCHES, line: CHAT_LINE_CHARS },
-    folders: true,
-    descriptions: true,
+  const reader = assistantReader(spaceRoot, {
+    libraries,
+    linkTo,
     onList: () => readerActivity?.listed(),
     onRead: () => readerActivity?.read(),
-    linkTo,
-    libraries: libraries.flatMap((row) =>
-      row.assistant === "none" || row.missing || row.path === undefined
-        ? []
-        : [{ id: row.id, label: row.label, dir: row.path }],
-    ),
   });
   // Said to a path in a library the assistant may read but not change.
   const readOnlyLibrary = (address: string) =>
@@ -1607,21 +1544,6 @@ export async function runChatOn(
     }
   };
 
-  // A skill's file the model may read, by its address, answered as read_skill
-  // answers; undefined for any other path, which the space reader answers.
-  const readSkillAt = async (written: string): Promise<string | undefined> => {
-    let parsed: ReturnType<typeof parseSkillAddress>;
-    try {
-      parsed = parseSkillAddress(written);
-    } catch {
-      return undefined;
-    }
-    const listed = skills.find((each) => each.folder === parsed.skill && each.user === parsed.user);
-    if (!listed) return undefined;
-    const file = parsed.path === "" || parsed.path === SKILL_FILE ? undefined : parsed.path;
-    return (await readSkill(listed, file)).text;
-  };
-
   // A whole read through the space reader is what an edit to that file is
   // based on. Its revision is read before the text, so both must be of one
   // file: a read the reader found under another spelling records nothing.
@@ -1633,7 +1555,7 @@ export async function runChatOn(
           ...each,
           run: async (input: Record<string, unknown>) => {
             const written = String(input.path ?? "").trim();
-            const skillText = isSkillAddress(written) ? await readSkillAt(written) : undefined;
+            const skillText = isSkillAddress(written) ? await skillReads.at(written) : undefined;
             if (skillText !== undefined) return skillText;
             const target = input.section === undefined ? editTarget(String(input.path)) : undefined;
             const revision = target && (await readRevision(target.resolved).catch(() => undefined));
@@ -2199,107 +2121,15 @@ export async function runChatOn(
     },
   });
 
-  // What the user added to the turn is read before it starts, so the model
-  // never has to choose to: a document whole, as read_space_file reads it,
-  // which an edit to it is then based on; a folder as its list; an image
-  // with the message, as one the assistant looked at; a PDF as the text the
-  // thread keeps of it.
-  const added: string[] = [];
-  const addedImages: Array<{ caption: string; mediaType: string; data: Uint8Array }> = [];
   const readTool = readerTools.find((each) => each.name === "read_space_file");
-  const mentions = attachmentMentions(attached);
-  const regionWords = regionsInWords(attached, mentions);
-  for (const [at, each] of attached.entries()) {
-    const inMessage = inTheMessage(mentions[at]);
-    const addPicture = async (caption: string, picture: InlinePicture) =>
-      addedImages.push({ caption, ...(await pictureForModel(picture)) });
-    const addImage = async (caption: string, image: InlinePicture) => {
-      const regions = each.regions ?? [];
-      if (regions.length === 0) return addPicture(caption, image);
-      const named = regions.map((region, place) => ({ name: `@${mentions[at]?.regions[place]}`, box: region.box }));
-      const marked = await markedRegions(image, named).catch(() => undefined);
-      if (!marked) {
-        await addPicture(`${caption} The user selected regions on it: ${regionWords[at]}.${REGION_BOXES}`, image);
-        return;
-      }
-      const names = named.map((region) => region.name).join(", ");
-      await addPicture(
-        `${caption} The regions the user selected, ${names}, are drawn on it, each named under its box:`,
-        marked.copy,
-      );
-      for (const [place, crop] of marked.crops.entries())
-        await addPicture(`${named[place].name}, cut from it at full resolution:`, crop);
-    };
-    if ("file" in each) {
-      const name = `"${each.file}"`;
-      if (isChatTextFile(each.file)) {
-        const text = fileText(each.file);
-        added.push(
-          text === undefined
-            ? `(The user added ${name}, which this thread doesn't keep.)`
-            : attachedText(`The file ${name} the user added to this thread:`, text),
-        );
-        continue;
-      }
-      const image = await chatImages?.read(each.file).catch((error: Error) => error);
-      if (!image || image instanceof Error) {
-        const why = image ? `couldn't be read: ${image.message}` : "this thread doesn't keep";
-        added.push(`(The user added the image ${name}${inMessage}, which ${why}.)`);
-        continue;
-      }
-      if (!lookedAtChatImages.includes(each.file)) lookedAtChatImages.push(each.file);
-      await addImage(`The image ${name} the user added to this thread${inMessage}:`, image);
-      continue;
-    }
-    const link = itsLink(linkTo, each.path, each.folder);
-    if (each.text !== undefined) {
-      added.push(attachedPdf(each.path, link, fileText(each.text)));
-    } else if (each.folder) {
-      const heading = `The user attached the folder \`${each.path}\`.${link} It holds:`;
-      added.push(attachedText(heading, await reader.list(each.path)));
-    } else if (isSpaceCanvas(each.path)) {
-      const picture = await looks.canvas(each.path).catch((error: Error) => error);
-      if (picture instanceof Error) {
-        added.push(
-          `(The user attached the canvas \`${each.path}\`${inMessage}, which can't be shown: ${unshown(picture)}.)`,
-        );
-        continue;
-      }
-      looks.add(each.path);
-      const caption = `The user attached the canvas \`${each.path}\`${inMessage}, as its flattened picture.${link}`;
-      await addImage(`${caption} Its file lists its layers, which read_space_file reads.`, picture);
-    } else if (rasterImageMediaTypeForPath(each.path) && assistantAccessOf(libraries, each.path) !== "none") {
-      const image = await readRasterImage(spaceRoot, each.path).catch((error: NodeJS.ErrnoException) => error);
-      if (image instanceof Error) {
-        const why = image.code === "ENOENT" ? "which isn't there" : `which couldn't be read: ${image.message}`;
-        added.push(`(The user attached the image \`${each.path}\`${inMessage}, ${why}.)`);
-        continue;
-      }
-      looks.add(each.path);
-      await addImage(`The user attached the image \`${each.path}\`${inMessage}.${link}`, image);
-    } else if (readTool) {
-      const heading = `The user attached \`${each.path}\`.${link}`;
-      added.push(attachedText(heading, await readTool.run({ path: each.path })));
-    }
-  }
-  readerActivity = activity;
-  const asked = [message, ...added].join("\n\n");
-  const messages: ModelMessage[] = [
-    ...history,
-    {
-      role: "user",
-      content:
-        addedImages.length === 0
-          ? asked
-          : [
-              { type: "text", text: asked },
-              ...addedImages.flatMap((image) => [
-                { type: "text" as const, text: image.caption },
-                { type: "file" as const, mediaType: image.mediaType, data: image.data },
-              ]),
-            ],
-    },
-  ];
+  const added = await readAttached(attached, {
+    ...attachedReads,
+    closed: (address) => assistantAccessOf(libraries, address) === "none",
+    read: async (path) => (await readTool?.run({ path })) ?? "",
+    list: (folder) => reader.list(folder),
+    viewing: (run) => run(),
+    looks,
+  });
   const spaceContext = await buildSpaceContext(
     spaceRoot,
     context,
@@ -2405,17 +2235,6 @@ export async function runChatOn(
               "may accept it, and may let this thread change that scope from now on.") +
           (changesSkills ? " Any thread may propose a new skill, or a change to one of yours." : ""));
 
-  const systemSearch =
-    " Use search_space_files for exact wording. To find earlier decisions, give search_space_passages " +
-    "the question or passage and, when useful, the project folder. Check the relevant notes before " +
-    "concluding an idea is new.";
-
-  // Names no link syntax: the links given are the format's only source.
-  const systemLinks =
-    " When your reply names a file or folder in the space, write its link so the user can open it " +
-    "from the thread: copy it exactly as a tool result gives it after `link`, or as this prompt gives it, " +
-    "and never write a link yourself. Name anything you have no link for by its path in backticks.";
-
   // The mode the user picked, stated once so a refusal or an applied change
   // doesn't surprise them.
   const systemMode =
@@ -2428,64 +2247,175 @@ export async function runChatOn(
           "only the ones they asked for, and say what you changed."
         : "";
 
-  // External (MCP) tools are connected per turn and closed after it, on
-  // every path — see mcpTools.ts. A server that can't be reached is dropped
-  // for the turn with a note in the prompt, never a failed turn.
-  const mcp = await collectMcpTools(external.servers, external.connect, { readOnly: !changes });
-  const systemExternal = describeExternalTools(mcp.described, mcp.failures, !changes);
-
-  // Offered in every mode: a page read is kept with the thread, never in the
-  // space.
-  const web = pages && readWebpageTool(pages);
-  const systemWeb = web
-    ? " When the user's message holds a web link and your answer depends on that page, read it with " +
-      "read_webpage before answering about it."
-    : "";
-
-  const systemNamed = namedReads.length > 0 ? `\n\n${namedSkillsSection(namedReads)}` : "";
-  const instructions = `${systemForView}${systemSearch}${systemLinks}${systemCreation}${systemMode}${systemSpec}${systemWeb}${systemExternal}\n\n${spaceContext}${systemNamed}`;
-  const result = await (async () => {
-    try {
-      return await streamReply(
-        instructions,
-        {
-          ...documentTools,
-          ...imageTools,
-          ...toolSet([
-            ...readerTools,
-            generationsTool(spaceRoot, reader, { threads: true, answer: CHAT_ANSWER_LIMIT }),
-          ]),
-          ...specTools,
-          ...skillTools,
-          ...(web && { read_webpage: web.read_webpage }),
-          ...(changes && {
+  const instructions = `${systemForView} ${SEARCH_GUIDE} ${LINKS_GUIDE}${systemCreation}${systemMode}${systemSpec && ` ${systemSpec}`}`;
+  const result = await answered(
+    (connected) => `${instructions}${web ? ` ${WEB_GUIDE}` : ""}${connected}\n\n${spaceContext}${systemNamed}`,
+    {
+      reading: {
+        ...documentTools,
+        ...imageTools,
+        ...toolSet([...readerTools, generationsTool(spaceRoot, reader, { threads: true, answer: CHAT_ANSWER_LIMIT })]),
+      },
+      writing: changes
+        ? {
             propose_create_document: proposeCreateDocumentTool,
             propose_edits: proposeEditsTool,
             propose_edit_file: proposeEditFileTool,
             propose_image: proposeImageTool,
+          }
+        : {},
+    },
+    askedWith(added),
+    looks,
+  );
+
+  const proposed = staged.ordered();
+  return { ...result, changes: proposed.length > 0 ? proposed : undefined, proposedImage };
+
+  // A turn whose changes the host makes: written in the space, or left there
+  // for review. Each read of the space sees what waits, and takes its turn
+  // among the changes, so it sees the last of them too.
+  async function managedTurn(sandbox: AssistantTurn): Promise<ChatResponse> {
+    const tabPath = (tab?: EditorContext) => (tab && tab.view !== "none" ? addressOf(spaceRoot, tab) : undefined);
+    const editor = {
+      focused: tabPath(shown),
+      beside: tabPath(shownBeside),
+      selectedFile: selected?.path,
+      selection: shown.view === "document" ? shown.selection : undefined,
+      node: shown.view === "flow" ? shown.node : undefined,
+      tabs: tabs.map((tab) => tab.path),
+    };
+    // Read again for each call: a library can be closed, and a file made,
+    // while the turn runs.
+    const libraries = () => libraryRows(spaceRoot).libraries;
+    const readers = () => {
+      const reader = assistantReader(spaceRoot, {
+        libraries: libraries(),
+        linkTo,
+        onList: () => readerActivity?.listed(),
+        onRead: () => readerActivity?.read(),
+      });
+      const generations = generationsTool(spaceRoot, reader, { threads: true, answer: CHAT_ANSWER_LIMIT });
+      return { reader, tools: [...reader.tools, generations] };
+    };
+    return sandbox.run(
+      { message, mode, editor, notes: { link: linkTo, flow: flowRunsNote } },
+      async ({ instructions, tools, signal, context, looks, pictures, consult, viewing }) => {
+        const readWith = async (name: string, input: Record<string, unknown>) => {
+          const written = String(input.path ?? "").trim();
+          const skill = name === "read_space_file" && isSkillAddress(written) && (await skillReads.at(written));
+          if (typeof skill === "string") return skill;
+          return consult(async () => {
+            const { reader, tools } = readers();
+            const text = (await tools.find((each) => each.name === name)?.run(input)) ?? "";
+            return { text, whole: reader.taken().find((file) => file.section === undefined) };
+          });
+        };
+        const [rules, scoped, openSkills] = await withoutContentView(() =>
+          Promise.all([
+            readSpaceRulesFile(spaceRoot),
+            rulesAround(spaceRoot, [scope, ...allowances]),
+            describeOpenSkills(spaceRoot, [shown, ...(shownBeside ? [shownBeside] : [])], skills),
+          ]),
+        );
+        const place = await viewing(() =>
+          placeSections(spaceRoot, skillShown(spaceRoot, shown, skills), {
+            contextSources,
+            linkTo,
+            // Nothing here changes a library, whatever its setting would allow.
+            libraries: libraries().map((row) => ({
+              ...row,
+              assistant: row.assistant === "read-write" ? "read-only" : row.assistant,
+            })),
+            changes: false,
+            skills,
           }),
+        );
+        const added = await readAttached(attached, {
+          ...attachedReads,
+          closed: (address) => assistantAccessOf(libraries(), address) === "none",
+          read: (path) => readWith("read_space_file", { path }),
+          list: (folder) => readWith("list_space_files", { folder }),
+          viewing,
+          looks: pictures,
+        });
+        const guides = [instructions, SEARCH_GUIDE, LINKS_GUIDE, systemSpec, web && WEB_GUIDE];
+        const around = [
+          context,
+          ...openSkills,
+          rules && `Space instructions\n${rules}`,
+          ...scoped.map((rule) => `Instructions for ${JSON.stringify(rule.folder)}\n${rule.content}`),
+          ...place,
+        ];
+        return answered(
+          (connected) => [...guides, connected.trim(), ...around, systemNamed.trim()].filter(Boolean).join("\n\n"),
+          {
+            reading: {
+              ...toolSet(readers().tools.map((each) => ({ ...each, run: (input) => readWith(each.name, input) }))),
+              ...(looks && lookTools(looks)),
+            },
+            writing: tools,
+          },
+          askedWith(added),
+          pictures,
+          signal,
+        );
+      },
+    );
+  }
+
+  // The user's message with what they attached to it, after the history.
+  function askedWith({ texts, pictures }: Awaited<ReturnType<typeof readAttached>>): ModelMessage[] {
+    const text = [message, ...texts].join("\n\n");
+    const content = pictures.flatMap(({ caption, mediaType, data }) => [
+      { type: "text" as const, text: caption },
+      { type: "file" as const, mediaType, data },
+    ]);
+    return [...history, { role: "user", content: content.length > 0 ? [{ type: "text", text }, ...content] : text }];
+  }
+
+  // The reply, and what it read for the thread to show. The connected tools
+  // are opened for it and closed after it on every path. A server that can't
+  // be reached is dropped for the turn with a note in the prompt, never a
+  // failed turn.
+  async function answered(
+    prompt: (connected: string) => string,
+    { reading, writing }: { reading: ToolSet; writing: ToolSet },
+    messages: ModelMessage[],
+    looks: Pick<Looks, "sent">,
+    signal?: AbortSignal,
+  ): Promise<ChatResponse> {
+    readerActivity = activity;
+    const mcp = await collectMcpTools(external.servers, external.connect, { readOnly: !changes });
+    try {
+      const result = await streamReply(
+        prompt(describeExternalTools(mcp.described, mcp.failures, !changes)),
+        {
+          ...reading,
+          ...chatImageTools,
+          ...specTools,
+          ...skillReads.tools,
+          ...(web && { read_webpage: web.read_webpage }),
+          ...writing,
           ...mcp.tools,
         },
         messages,
+        signal,
       );
+      return {
+        ...result,
+        ...looks.sent(),
+        lookedAtChatImages: lookedAtChatImages.length > 0 ? lookedAtChatImages : undefined,
+        usedSkills: skillReads.used.length > 0 ? [...skillReads.used] : undefined,
+        readPages: web?.readPages.length ? web.readPages : undefined,
+        askedToRead: web?.askedToRead.length ? web.askedToRead : undefined,
+      };
     } catch (error) {
       throw namingPictures(error, { ...looks.sent(), lookedAtChatImages });
     } finally {
       await mcp.close();
     }
-  })();
-
-  const proposed = staged.ordered();
-  return {
-    ...result,
-    changes: proposed.length > 0 ? proposed : undefined,
-    proposedImage,
-    ...looks.sent(),
-    lookedAtChatImages: lookedAtChatImages.length > 0 ? lookedAtChatImages : undefined,
-    usedSkills: usedSkills.length > 0 ? usedSkills : undefined,
-    readPages: web?.readPages.length ? web.readPages : undefined,
-    askedToRead: web?.askedToRead.length ? web.askedToRead : undefined,
-  };
+  }
 
   async function streamReply(
     instructions: string,
@@ -2571,18 +2501,4 @@ export async function runChatOn(
 
     return { reply, unanswered };
   }
-}
-
-// The longest side of the copy a picture's regions are drawn on: about as
-// much of a picture as a model takes in, so the copy costs no more than the
-// picture would.
-const MARKED_LONGEST = 1568;
-
-// A picture with its regions drawn and named on a copy, and each region cut
-// from it whole. Rejects when the picture can't be worked on.
-async function markedRegions(picture: Picture, named: readonly NamedBox[]) {
-  const processor = imageProcessor();
-  const copy = await processor.markBoxes(picture, named, MARKED_LONGEST);
-  const crops = await Promise.all(named.map((region) => processor.crop(picture, region.box)));
-  return { copy, crops };
 }

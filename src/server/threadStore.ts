@@ -167,6 +167,14 @@ export function createFileThreadStore(dirOf: (spaceId: string) => string = globa
     return entry;
   }
 
+  // A file comes ahead of the turn that starts its thread, whose first events
+  // say which view it belongs to.
+  async function outOfView(spaceId: string, threadId: string, view: ThreadView | undefined): Promise<boolean> {
+    if (!view) return false;
+    const thread = await lookup(spaceId, threadId);
+    return thread !== undefined && thread.sandboxId !== view.sandboxId;
+  }
+
   // A stem and number taken in any type stays taken, so two files never
   // differ by their extension alone. Number 0 is the stem alone.
   function keep(
@@ -180,8 +188,7 @@ export function createFileThreadStore(dirOf: (spaceId: string) => string = globa
   ) {
     const dir = filesOf(spaceId, threadId);
     return withHostStateLock(dirOf(spaceId), async () => {
-      if (view && (await lookup(spaceId, threadId))?.sandboxId !== view.sandboxId)
-        throw new WorkAreaError("unavailable", "No such thread");
+      if (await outOfView(spaceId, threadId, view)) throw new WorkAreaError("unavailable", "No such thread");
       await mkdir(dir, { recursive: true });
       const taken = new Set((await readdir(dir)).map((name) => entryNameKey(name.replace(/\.[^.]*$/, ""))));
       const numbered = (number: number) => (number === 0 ? stem : `${stem} ${number}`);
@@ -233,7 +240,7 @@ export function createFileThreadStore(dirOf: (spaceId: string) => string = globa
     async readFile(spaceId, threadId, name, view) {
       const mediaType = chatFileMediaType(name);
       if (!isChatFileName(name) || mediaType === undefined) return undefined;
-      if (view && (await lookup(spaceId, threadId))?.sandboxId !== view.sandboxId) return undefined;
+      if (await outOfView(spaceId, threadId, view)) return undefined;
       try {
         return { mediaType, data: await readFile(path.join(filesOf(spaceId, threadId), name)) };
       } catch (error) {

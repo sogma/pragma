@@ -268,7 +268,8 @@ export function wireComposerAttachments(
   showing: () => string,
   open: AttachmentOpen,
   anchor?: () => SuggestionAnchor,
-  policy: () => { agent?: string; sandbox: boolean } = () => ({ sandbox: false }),
+  // The outside agent the thread belongs to, by its name.
+  agent: () => string | undefined = () => undefined,
 ): ComposerAttachments {
   const held: Held[] = [];
   let nextId = 0;
@@ -350,8 +351,6 @@ export function wireComposerAttachments(
   attachMentionSuggestions(
     input,
     (): MentionOffer[] => {
-      const { sandbox, agent } = policy();
-      if (sandbox && !agent) return [];
       const byId = mentionsById();
       return held.flatMap((thing) => {
         const image = byId.get(thing.id);
@@ -377,13 +376,10 @@ export function wireComposerAttachments(
   function refusal(thing: Held): string | undefined {
     if (thing.kind === "kept" && thing.thread !== showing())
       return "An image from another thread goes in once it's saved to a folder.";
-    const { agent, sandbox } = policy();
-    if (agent) {
-      if (thing.kind === "entry" && isLibraryPath(thing.path))
-        return "A sandbox thread can't attach a library picture.";
-      if (!isPictureAttachment(asMentioned(thing))) return `${agent} accepts only images as attachments.`;
-    } else if (sandbox) return "The review sandbox accepts text only.";
-    return undefined;
+    const name = agent();
+    if (!name) return undefined;
+    if (thing.kind === "entry" && isLibraryPath(thing.path)) return "A sandbox thread can't attach a library picture.";
+    return isPictureAttachment(asMentioned(thing)) ? undefined : `${name} accepts only images as attachments.`;
   }
 
   function draw(): void {
@@ -546,7 +542,7 @@ export function wireComposerAttachments(
           return false;
         }
       }
-      if (held.length && policy().agent && isAgentCommand(text)) {
+      if (held.length && agent() && isAgentCommand(text)) {
         say("Remove the images before sending an agent command.");
         return false;
       }

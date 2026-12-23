@@ -52,7 +52,6 @@ export interface ModelPickerDeps {
 interface ThreadModels extends AgentSelection {
   model?: string;
   initial?: string;
-  sandbox?(): boolean;
   // Only commit a provider pick once the thread can use it.
   choose(agent: ChatAgent | undefined, commit?: () => void, agentModel?: string, followDefault?: () => boolean): void;
 }
@@ -112,13 +111,6 @@ const CHAT_MODE_TEXT: Record<ChatMode, { label: string; description: string }> =
     label: "Editing",
     description: "Changes apply right away, each with an Undo. Connected tools run right away.",
   },
-};
-
-// Where the host makes each change as the assistant asks for it.
-const SANDBOX_MODE_TEXT: Record<ChatMode, string> = {
-  viewing: "Reads and answers without making changes.",
-  suggesting: "Leaves changes for you to review, then keep or discard.",
-  editing: "Changes files right away, each change with an Undo.",
 };
 
 const AGENT_MODE_TEXT: Record<ChatMode, string> = {
@@ -395,7 +387,7 @@ export function wireModelPickers(deps: ModelPickerDeps): ChatPick {
   const modeScope = () => (thread?.agent ? "Pragma tool access" : "Assistant mode");
   function modeDescription(mode: ChatMode) {
     if (thread?.agent) return `${AGENT_MODE_TEXT[mode]} The agent’s own tools have separate permissions.`;
-    return thread?.sandbox?.() ? SANDBOX_MODE_TEXT[mode] : CHAT_MODE_TEXT[mode].description;
+    return CHAT_MODE_TEXT[mode].description;
   }
   function renderMode(mode: ChatMode) {
     const { label } = CHAT_MODE_TEXT[mode];

@@ -1910,21 +1910,24 @@ describe("what a turn carries", () => {
     },
   );
 
-  it("keeps an unsent draft intact and refuses attachments before a built-in sandbox turn", async () => {
+  it("sends attachments and offers skills in the built-in assistant's thread where changes wait for review", async () => {
     const reviews = createThreadReviews(vi.fn());
     setup("suggesting", { reviews });
-    dropOnComposer({ path: "cast/ada.md" });
     reviews.update([]);
-    await sendTurn();
-    expect(input().value).toBe("go");
-    expect(note().textContent).toContain("Remove attachments");
-    expect(chips()).toEqual(["cast/ada.md"]);
-    dropOnComposer({ path: "cast/other.md" });
-    expect(chips()).toEqual(["cast/ada.md"]);
-    expect(postChat).not.toHaveBeenCalled();
     vi.mocked(fetchSkills).mockClear();
     type("/");
-    expect(fetchSkills).not.toHaveBeenCalled();
+    expect(fetchSkills).toHaveBeenCalled();
+    type("");
+    dropOnComposer({ path: "cast/ada.md" });
+    dropOnComposer({ path: "cast", folder: true });
+    dropOnComposer({ path: "lib:footage/still.png" });
+    expect(note().hidden).toBe(true);
+    await sendTurn();
+    expect(vi.mocked(postChat).mock.calls[0]?.[1]).toMatchObject({
+      message: "go",
+      attached: [{ path: "cast/ada.md" }, { path: "cast", folder: true }, { path: "lib:footage/still.png" }],
+    });
+    expect(chips()).toEqual([]);
   });
 
   it("withdraws a prompt suggestion when a file is attached", async () => {

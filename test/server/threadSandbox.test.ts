@@ -1,8 +1,9 @@
 import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import type { Tool, ToolSet } from "ai";
+import { type Tool, type ToolSet, tool } from "ai";
 import { afterEach, assert, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { findSpaceId, globalSpaceStorageDir, loadGlobalConfig } from "../../src/config/loadConfig.ts";
+import { z } from "zod";
+import { findSpaceId, globalConfigDir, globalSpaceStorageDir, loadGlobalConfig } from "../../src/config/loadConfig.ts";
 import type {
   SpaceChangesResponse,
   TextFileResponse,
@@ -13,6 +14,7 @@ import type {
 import { parseFlowFile } from "../../src/protocol/flowFile.ts";
 import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
 import { serializeTableFile } from "../../src/protocol/tableHtml.ts";
+import type { MetadataEntry } from "../../src/protocol/types.ts";
 import * as chat from "../../src/server/chatHandler.ts";
 import { contentFiles } from "../../src/server/contentFiles.ts";
 import { historyVersions } from "../../src/server/history.ts";
@@ -22,8 +24,10 @@ import { keepChatImage, runChatTurn } from "../../src/server/threads.ts";
 import { agentSnapshots } from "../../src/server/workArea/agentImages.ts";
 import { createEditorSandbox } from "../../src/server/workArea/editorSandbox.ts";
 import { openSandboxBackend } from "../../src/server/workArea/sandboxBackend.ts";
+import { openThreadSandbox } from "../../src/server/workArea/threadSandbox.ts";
 import { avif, decoded } from "../support/avif.ts";
-import { isolateConfig, tempSpace } from "../support/isolation.ts";
+import { isolateConfig, tempDir, tempSpace } from "../support/isolation.ts";
+import { giveSpaceLibraries } from "../support/libraries.ts";
 import { canLockFolders, lockedFolder } from "../support/lockedFolder.ts";
 import { verifyMultiFileReview } from "../support/multiFileReview.ts";
 import { testStep } from "../support/workAreaFixtures.ts";
@@ -78,10 +82,19 @@ const decide = (app: SpaceApp, { id, setId, version }: ThreadReviewResponse, act
 const read = (app: SpaceApp, name = note) => get<TextFileResponse>(app, `file?path=${encodeURIComponent(name)}`);
 
 function model(run: (tools: ToolSet) => Promise<void>, reply = "Changes ready for review.") {
-  return vi.spyOn(chat, "runChat").mockImplementation(async (_root, _shown, _history, message, _model, options) => {
+  return vi.spyOn(chat, "runChat").mockImplementation(async (root, _shown, _history, message, _model, options) => {
     assert(options?.sandbox);
-    return options.sandbox.run({ message, mode: options.mode ?? "suggesting" }, async ({ tools }) => {
-      await run(tools);
+    return options.sandbox.run({ message, mode: options.mode ?? "suggesting" }, async ({ tools, consult }) => {
+      // Answers with the file's text alone, as the thread may see it.
+      const read_space_file = tool({
+        inputSchema: z.object({ path: z.string() }),
+        execute: ({ path }) =>
+          consult(async () => {
+            const content = await contentFiles.readText(contentFiles.path(root, path));
+            return { text: content, whole: { path, content } };
+          }),
+      });
+      await run({ ...tools, read_space_file });
       return { reply };
     });
   });
@@ -94,16 +107,16 @@ async function invoke(tools: ToolSet, name: string, args: Record<string, string>
   return output;
 }
 async function edit(tools: ToolSet, name = note, text = "Mira") {
-  const seen = await invoke(tools, "read_space_file", { path: name });
-  expect(seen).toContain("content");
+  await invoke(tools, "read_space_file", { path: name });
   expect(await invoke(tools, "propose_edit_file", { path: name, newContent: text })).toContain("Staged");
 }
 
 const flowPath = "Notes/Story.flow.html";
 const tablePath = "Notes/Cast.table.html";
-const table = (id: string) =>
+const table = (id: string, metadata?: MetadataEntry[]) =>
   serializeTableFile({
     version: "1.0",
+    metadata,
     columns: [{ id, type: "text", label: id }],
     rows: [],
   });
@@ -133,9 +146,10 @@ describe("the built-in thread sandbox", () => {
     expect(readFileSync(path.join(root, flowPath), "utf8")).toBe(proposed);
   });
 
-  it("refuses invalid graphs and dependencies outside the thread without consulting the disk as a fallback", async () => {
+  it("refuses invalid graphs, and dependencies that are private or gone, without consulting the disk as a fallback", async () => {
     const { app, root } = fixture();
-    writeFileSync(path.join(root, "Other/Cast.table.html"), table("secretField"));
+    const secret = table("secretField", [{ key: "visibility", values: ["private"] }]);
+    writeFileSync(path.join(root, "Other/Cast.table.html"), secret);
     writeFileSync(path.join(root, "Notes/Private.md"), "---\nvisibility: private\n---\nsecret");
     model(async (tools) => {
       for (const content of [
@@ -145,7 +159,7 @@ describe("the built-in thread sandbox", () => {
         flow("applet", { appletPath: "app.applet.html" }),
         flow("makeObject", { tablePath: "../Other/Cast.table.html" }),
         flow("loadNote", { notePath: "Private.md" }),
-        flow("generateVideo", { outputFolderPath: "../Other" }),
+        flow("generateVideo", { outputFolderPath: "../Gone" }),
         flow("generateVideo", { outputFolderPath: "Cast.md" }),
       ]) {
         const result = await invoke(tools, "propose_create_document", { path: flowPath, content });
@@ -157,19 +171,29 @@ describe("the built-in thread sandbox", () => {
     expect((await details(app)).changes).toEqual([]);
   });
 
-  it("blocks Keep when a referenced Table's columns change, leaving Discard available", async () => {
-    const { app, root } = fixture();
-    const source = flow("prompt", { text: "before" });
-    writeFileSync(path.join(root, flowPath), source);
-    writeFileSync(path.join(root, tablePath), table("name"));
-    model((tools) => edit(tools, flowPath, flow("makeObject", { tablePath: "Cast.table.html" })));
-    expect((await ask(app)).status).toBe(200);
-    const review = await details(app);
-    writeFileSync(path.join(root, tablePath), table("different"));
-    expect((await decide(app, review, "keep")).status).toBe(409);
-    expect((await decide(app, review, "discard")).status).toBe(204);
-    expect(readFileSync(path.join(root, flowPath), "utf8")).toBe(source);
-  });
+  // The second Table sits outside the thread's folder, where the assistant
+  // reads and never changes anything.
+  it.each(["Notes/Cast.table.html", "Other/Cast.table.html"])(
+    "keeps a Flow that takes its pins from %s, unless that Table's columns change first",
+    async (tablePath) => {
+      const { app, root } = fixture();
+      const source = flow("prompt", { text: "before" });
+      writeFileSync(path.join(root, flowPath), source);
+      writeFileSync(path.join(root, tablePath), table("name"));
+      const named = path.relative("Notes", tablePath);
+      model((tools) => edit(tools, flowPath, flow("makeObject", { tablePath: named })));
+      expect((await ask(app)).status).toBe(200);
+      const stale = await details(app);
+      writeFileSync(path.join(root, tablePath), table("different"));
+      expect((await decide(app, stale, "keep")).status).toBe(409);
+      expect((await decide(app, stale, "discard")).status).toBe(204);
+      expect(readFileSync(path.join(root, flowPath), "utf8")).toBe(source);
+      expect((await ask(app)).status).toBe(200);
+      expect((await decide(app, await details(app), "keep")).status).toBe(204);
+      const kept = parseFlowFile(readFileSync(path.join(root, flowPath), "utf8"));
+      expect(kept?.graph.nodes[0].config.columns).toMatchObject([{ id: "different" }]);
+    },
+  );
 
   it("uses one index for distinct views and refuses stale thread actions in either direction", async () => {
     const { root, spaceId, app, start, mount } = fixture();
@@ -255,7 +279,7 @@ describe("the built-in thread sandbox", () => {
           async (tools) => {
             expect(!!tools.propose_edit_file).toBe(!viewing);
             for (const path of paths) {
-              const { content } = JSON.parse(await invoke(tools, "read_space_file", { path }));
+              const content = await invoke(tools, "read_space_file", { path });
               if (viewing) {
                 if (path === "Scene.fountain") expect(content).toBe("Mira leaves first.");
               } else {
@@ -631,19 +655,58 @@ describe("the built-in thread sandbox", () => {
       expect((await post(app, "threads/review", body)).status).toBe(400);
   });
 
-  it("rejects attachments and image references before sending anything to a provider", async () => {
+  it("lets the built-in assistant read everything open to it, and any other agent the thread's folders alone", async () => {
+    const { root, spaceId } = fixture();
+    const host = createEditorSandbox(root);
+    assert(host);
+    const [open, shut] = [tempDir("pragma-library-open-"), tempDir("pragma-library-shut-")];
+    giveSpaceLibraries(globalConfigDir(), root, [
+      { id: "open", label: "Open", path: open, access: "read-write", assistant: "read-only" },
+      { id: "shut", label: "Shut", path: shut, access: "read-write" },
+    ]);
+    const agents = [undefined, "claude-code", `codex-account:${"0".repeat(64)}`, "an-agent-made-later"];
+    for (const [at, agent] of agents.entries()) {
+      const id = String(at).repeat(32);
+      await threadStore().append(spaceId, id, [
+        { type: "created", at: 1, scope: "Notes", sandboxId: "default", ...(agent && { agent }) },
+      ]);
+      const { backend, grants } = await openThreadSandbox(root, host, id);
+      await backend.refresh();
+      expect(grants(), agent).toEqual({ read: agent ? ["Notes"] : ["", "lib:open"], edit: ["Notes"] });
+    }
+  });
+
+  it("keeps what the user attached with the thread, from before its first turn, a waiting document with it", async () => {
+    const { app, spaceId } = fixture();
+    const waiting = "Notes/Waiting.md";
+    const other = model(async (tools) => {
+      const created = await invoke(tools, "propose_create_document", { path: waiting, content: "Mira" });
+      expect(created).toContain("Staged");
+    });
+    expect((await ask(app, B)).status).toBe(200);
+    other.mockRestore();
+    const upload = async (name: string, body: BodyInit) =>
+      app.request(`/api/threads/files?id=${A}&name=${name}`, { method: "POST", body });
+    const kept = await upload("scene.md", "INT. KITCHEN");
+    expect(kept.status).toBe(200);
+    expect(await kept.json()).toEqual({ name: "scene.md" });
+    const sent = vi.spyOn(chat, "runChat").mockResolvedValue({ reply: "Seen." });
+    const attached = [{ path: waiting }, { path: "Notes", folder: true }, { file: "scene.md" }];
+    const turn = { thread: A, scope: "Notes", message: "Read these" };
+    expect((await post(app, "chat", { ...turn, attached })).status).toBe(200);
+    const options = sent.mock.lastCall?.[5];
+    expect(options?.attached).toEqual(attached);
+    expect(options?.fileText?.("scene.md")).toBe("INT. KITCHEN");
+    expect(options?.sandbox).toBeDefined();
+    const refused = await post(app, "chat", { ...turn, attached: [{ path: "Notes/Gone.md" }] });
+    expect(refused.status).toBe(400);
+    expect((await get<ThreadLogResponse>(app, `threads/open?id=${A}`)).entries).toHaveLength(2);
+    expect(await threadStore().readFile(spaceId, A, "scene.md", { sandboxId: "other" })).toBeUndefined();
+  });
+
+  it("rejects image references before sending anything to a provider", async () => {
     const { app, start, mount } = fixture();
     await start();
-    const turn = model(async () => {});
-    const attached = await post(app, "chat", {
-      thread: A,
-      scope: "Notes",
-      message: "Read",
-      attached: [{ path: note }],
-    });
-    expect(attached.status).toBe(400);
-    expect(await attached.text()).toContain("Remove the attachments");
-    expect(turn).not.toHaveBeenCalled();
     const request = { id: A, card: "image", prompt: "Frame", references: [{ pin: 1, path: "Other/Portrait.png" }] };
     const image = await post(app, "threads/images", request);
     expect(image.status).toBe(400);

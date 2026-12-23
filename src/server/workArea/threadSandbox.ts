@@ -1,9 +1,10 @@
 import type { ChatImageSaveRequestBody, ThreadReviewRequestBody } from "../../protocol/api.ts";
 import { isAssistantRulesFile } from "../../protocol/assistantRules.ts";
 import { copyName, entryNameKey } from "../../protocol/entryName.ts";
-import { basenameOf, isLibraryPath, isWithinAddress } from "../../protocol/rootedPath.ts";
+import { basenameOf, formatRootedPath, isLibraryPath, isWithinAddress } from "../../protocol/rootedPath.ts";
 import { isFlowFile, rasterImageMediaTypeForPath, splitDocumentName } from "../../protocol/types.ts";
 import { contentFiles } from "../contentFiles.ts";
+import { libraryRows, readableLibraries } from "../libraries.ts";
 import { resolveRootedPath } from "../rootedFiles.ts";
 import { chatImageNames, type ThreadEvent, threadAllowances, threadScope } from "../threadLog.ts";
 import { isChatImageName, readThreadInView, threadStore } from "../threadStore.ts";
@@ -28,6 +29,9 @@ export function scopeFolder(root: string, input: string): string {
   );
   return resolved.rooted.path;
 }
+
+const libraryAddresses = (root: string) =>
+  readableLibraries(libraryRows(root).libraries).map(({ id }) => formatRootedPath({ root: { library: id }, path: "" }));
 
 export function threadReadFolders(root: string, events: readonly ThreadEvent[]) {
   const scope = scopeFolder(root, threadScope(events));
@@ -61,7 +65,12 @@ export async function openThreadSandbox(
     check(folders[0] === origin, "denied", "The thread folder changed.");
     initial ??= folders;
     const permitted = initial.filter((folder) => folders.includes(folder));
-    current = { read: permitted, edit: permitted };
+    // The built-in assistant reads all the user lets an assistant see. What
+    // another agent reads leaves for a company the user reached another way,
+    // so it keeps to the thread's folders, one this version doesn't know too.
+    const bound = events.some((event) => event.type === "created" && event.agent);
+    const read = bound ? permitted : ["", ...libraryAddresses(root)];
+    current = { read, edit: permitted };
   }, deciding && id);
   const thread = backend.thread(id, host.sandboxId);
   function authorize(path: string): undefined {

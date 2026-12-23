@@ -24,6 +24,7 @@ import {
   agentInputs,
   type CommandResult,
   changeOutcome,
+  REFUSED_NEXT,
   workingPassages,
 } from "./agentHost.ts";
 
@@ -87,13 +88,14 @@ function answer(result: CommandResult, shown: readonly string[]) {
       return [result.path, ...(result.needs ?? [])].every(relative) ? refuse(changeOutcome(result)) : failed();
     case "approval":
       return refuse("This action needs user approval.");
-    case "refused":
+    case "refused": {
       if (result.problems?.length) return refuse(result.problems.join("\n"));
-      if (result.code === "conflict") return refuse("The document changed. Read it again before editing.");
+      const next = REFUSED_NEXT[result.code];
+      if (next) return refuse(next);
       if (result.code === "unavailable") return refuse("The requested entry is unavailable.");
-      if (result.code === "invalid") return refuse("Check the document format and read the whole file before editing.");
       if (result.code === "storage") return failed();
       return refuse("The editor does not allow this action.");
+    }
   }
 }
 

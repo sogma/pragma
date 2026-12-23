@@ -37,8 +37,9 @@ export interface AgentScreen {
   picture(address: string): Promise<InlinePicture>;
   /** Absent when nothing keeps thumbnails. */
   thumbnails?(folder: string, from: number, listed: FolderFilter): Promise<LookItem[]>;
-  /** The pictures the turn was sent, for the reply to name. */
-  sent: Looks["sent"];
+  /** The turn's looks, for a picture attached to it and for the reply to name
+   * what it was sent. They see the kept files unless run in a view. */
+  looks: Looks;
 }
 
 export interface ScreenPictures {
@@ -98,6 +99,6 @@ export function openScreen(
     thumbnails:
       gallery &&
       ((folder, from, listed) => sandbox.viewing(() => gallery(resolveRootedPath(root, folder, "read"), from, listed))),
-    sent: looks.sent,
+    looks,
   };
 }

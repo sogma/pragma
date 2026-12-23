@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   type AgentAdapter,
   type AgentCommand,
@@ -117,6 +117,38 @@ describe.each(
     );
     await host.prompt(turn);
     expect(backend.review(set).operations).toHaveLength(1);
+  });
+
+  it("runs the host's own readers in turn with the changes, a document read whole ready to edit", async () => {
+    const { backend, thread, turn, seed, access } = await fixture(create);
+    await seed();
+    const seen = (path: string, content?: string) => async () => {
+      const text = backend.working().readText(path);
+      return { text, whole: { path, content: content ?? text } };
+    };
+    const host = createAgentHost(
+      backend,
+      thread,
+      adapter(async ({ invoke, consult }) => {
+        // Text the host doesn't hold bases no edit, nor does a private file.
+        expect(await consult(seen(plan, "older"))).toBe("working");
+        expect(await invoke(edit())).toEqual({ kind: "refused", code: "invalid" });
+        expect(await consult(seen("Notes/Private.md"))).toBe(hidden);
+        expect(await invoke(edit("Notes/Private.md"))).toMatchObject({ kind: "refused", code: "unavailable" });
+        const [text, blind] = await Promise.all([consult(seen(plan)), invoke(edit())]);
+        expect(text).toBe("working");
+        expect(blind).toEqual({ kind: "refused", code: "invalid" });
+        const [changed, after] = await Promise.all([invoke(edit()), consult(seen(plan))]);
+        expect(changed).toMatchObject({ kind: "staged" });
+        expect(after).toBe("revised");
+        await expect(consult(() => Promise.reject(new Error("unreadable")))).rejects.toThrow("unreadable");
+        const reader = vi.fn(seen(plan));
+        access.current = undefined;
+        await expect(consult(reader)).rejects.toMatchObject({ code: "denied" });
+        expect(reader).not.toHaveBeenCalled();
+      }),
+    );
+    await host.prompt(turn);
   });
 
   it("reads the working predecessor and credits one replacement to the bound call", async () => {

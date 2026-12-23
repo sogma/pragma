@@ -956,18 +956,6 @@ describe("wireModelPickers", () => {
     expect(document.activeElement?.id).toBe("chat-input");
   });
 
-  it("says which mode leaves changes for review and which makes them right away", () => {
-    const { opened, chatPick } = wire("", "", "", "viewing");
-    let enabled = false;
-    chatPick.follow("", { sandbox: () => enabled, available: [], choose: vi.fn() });
-    enabled = true;
-    document.querySelector<HTMLButtonElement>("#chat-mode-button")?.click();
-    const items = opened[0].items ?? [];
-    expect(items[0].description).toContain("without making changes");
-    expect(items[1].description).toContain("review");
-    expect(items[2].description).toContain("right away, each change with an Undo");
-  });
-
   it.each(["claude-code", "claude-subscription", "codex"] as const)(
     "says what each mode lets Pragma's own tools do for %s",
     (agent) => {

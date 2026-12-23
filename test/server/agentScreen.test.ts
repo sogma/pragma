@@ -80,6 +80,7 @@ async function fixture(files: Record<string, string | Uint8Array> = {}) {
   const thread = backend.thread("A");
   const sandbox = createEditorSandbox(root);
   assert(sandbox);
+  const { assistantViewing } = sandbox;
   const grants: { current?: AgentGrants } = { current: { read: ["Notes"], edit: ["Notes"] } };
   const pictures = {
     thumbnails: memoryThumbnails(),
@@ -111,10 +112,11 @@ async function fixture(files: Record<string, string | Uint8Array> = {}) {
       screen,
       grants: () => grants.current,
     });
-    return screen.sent();
+    return screen.looks.sent();
   }
 
-  // The same turn through the built-in assistant's own loop.
+  // The same turn through the built-in assistant's own loop, which reads the
+  // whole space.
   async function chat(calls: AssistantCall[], shown: EditorContext, beside?: EditorContext, tabs: string[] = []) {
     const model = scriptedAssistant(calls);
     const signal = new AbortController().signal;
@@ -124,7 +126,8 @@ async function fixture(files: Record<string, string | Uint8Array> = {}) {
         thread,
         turn: "a".repeat(32),
         signal,
-        grants: () => grants.current,
+        grants: () => grants.current && { ...grants.current, read: [""] },
+        viewing: assistantViewing,
         open,
       }),
       scope: "Notes",
@@ -179,26 +182,44 @@ describe("what is on screen, for a thread in the review sandbox", () => {
     },
   );
 
-  it("changes a canvas of its folders, and never draws a file from outside them", async () => {
-    const { chat, grants, backend, put } = await fixture();
+  it("changes a canvas of its folders, drawing only a file the thread may read", async () => {
+    const { chat, turn, grants, backend, put } = await fixture({
+      "Notes/Secret.canvas.html": canvas([{ name: "Sun", src: "../Art/sun.png" }], PRIVATE),
+    });
     put("Notes/moon.png", await png("#0000ff"));
     grants.current = { read: ["Art"], edit: ["Art"] };
     const change = (find: string, replace: string) => ({
-      name: "propose_edits",
-      input: { path: CANVAS, changes: [{ find, replace }] },
+      name: "propose_edits" as const,
+      arguments: { path: CANVAS, changes: [{ find, replace }] },
     });
-    const { last } = await chat(
-      [
-        { name: "read_space_file", input: { path: CANVAS } },
-        change('data-src="sun.png"', 'data-src="../Notes/moon.png"'),
-        change('data-src="sun.png"', 'data-src="sun.png" data-x="2"'),
-      ],
-      { view: "none" },
-    );
-    expect(last(2)).toMatchObject({ value: expect.stringContaining('can\'t read a file at "Notes/moon.png"') });
-    expect(last(3)).toMatchObject({ value: expect.stringContaining("Staged") });
+    const moon = change('data-src="sun.png"', 'data-src="../Notes/moon.png"');
+    await turn({}, async ({ invoke }) => {
+      await invoke(read(CANVAS));
+      expect(await invoke(moon)).toMatchObject({
+        kind: "refused",
+        problems: [expect.stringContaining('can\'t read a file at "Notes/moon.png"')],
+      });
+      expect(await invoke(change('data-src="sun.png"', 'data-src="sun.png" data-x="2"'))).toMatchObject({
+        kind: "staged",
+      });
+    });
     expect(backend.working().readText(CANVAS)).toContain("left: 2px");
     expect(backend.kept().readText(CANVAS)).toContain("left: 0px");
+
+    // The built-in assistant reads the whole space, so it draws from it.
+    const { last } = await chat(
+      [
+        read(CANVAS),
+        change('data-src="sun.png"', 'data-src="../Notes/Secret.canvas.html"'),
+        change('data-src="sun.png"', 'data-src="../Notes/gone.png"'),
+        moon,
+      ].map(({ name, arguments: input }) => ({ name, input })),
+      { view: "none" },
+    );
+    expect(last(2)).toMatchObject({ value: expect.stringContaining("Request refused") });
+    expect(last(3)).toMatchObject({ value: expect.stringContaining('can\'t read a file at "Notes/gone.png"') });
+    expect(last(4)).toMatchObject({ value: expect.stringContaining("Staged") });
+    expect(backend.working().readText(CANVAS)).toContain("../Notes/moon.png");
   });
 
   it("leaves a locked layer of a canvas as it is, one it locked itself included", async () => {
@@ -249,9 +270,9 @@ describe("what is on screen, for a thread in the review sandbox", () => {
     });
   });
 
-  it("lets a thread read a file outside its folders only while it's on screen", async () => {
+  it("lets a thread read a file outside its folders only while it's shown, never a tab behind", async () => {
     const { turn, context } = await fixture({ "Art/Brief.md": "the brief", "Art/Other.md": "another" });
-    await turn({ focused: "Notes/Plan.md", beside: "Art/Brief.md" }, async ({ invoke }) => {
+    await turn({ focused: "Notes/Plan.md", beside: "Art/Brief.md", tabs: ["Art/Other.md"] }, async ({ invoke }) => {
       expect(await invoke(read("Art/Brief.md"))).toMatchObject({ content: "the brief" });
       expect(await invoke(replace("Art/Brief.md"))).toEqual({ kind: "approval", path: "Art/Brief.md" });
       expect(await invoke(read("Art/Other.md"))).toEqual(refused);
@@ -390,7 +411,7 @@ describe("what is on screen, for a thread in the review sandbox", () => {
     expect(response.lookedAt).toEqual(["Art/sun.png"]);
   });
 
-  it("names the tabs behind, and reads one only from the thread's folders", async () => {
+  it("names the tabs behind, for the built-in assistant to read wherever they are", async () => {
     const { chat, file } = await fixture({
       "Art/Brief.md": "the brief",
       "Notes/Diary.md": "---\nvisibility: private\n---\nmine",
@@ -402,9 +423,12 @@ describe("what is on screen, for a thread in the review sandbox", () => {
       undefined,
       ["Notes/Cast.class.html", "Notes/Diary.md", "Art/Brief.md", "Notes/Gone.md", "Art"],
     );
-    expect(prompt).toContain('"openTabs":["Notes/Cast.class.html","Art/Brief.md","Art/"]');
-    expect(last(1)).toMatchObject({ value: expect.stringContaining("Cast.class.html") });
-    expect(last(2)).toMatchObject({ value: expect.stringContaining("refused") });
+    expect(prompt).toContain(
+      '"openTabs":[{"path":"Notes/Cast.class.html","link":"[[Notes/Cast.class.html]]"},' +
+        '{"path":"Art/Brief.md","link":"[[Art/Brief]]"},{"path":"Art/","link":"[[Art/]]"}]',
+    );
+    expect(last(1)).toMatchObject({ value: expect.stringContaining("<html></html>") });
+    expect(last(2)).toMatchObject({ value: expect.stringContaining("the brief") });
   });
 
   it("hands an agent the looks as image content, and a library's path only while it's on screen", async () => {
@@ -444,6 +468,6 @@ describe("what is on screen, for a thread in the review sandbox", () => {
       screen,
       grants: () => grants.current,
     });
-    expect(screen.sent().lookedAt).toEqual([CANVAS]);
+    expect(screen.looks.sent().lookedAt).toEqual([CANVAS]);
   });
 });

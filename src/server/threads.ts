@@ -644,8 +644,14 @@ export async function readChatImage(
 
 /** Keeps a file the user added with a thread, before the turn that carries
  * it, answering with the name it took. */
-export async function keepChatFile(spaceRoot: string, thread: string, name: string, data: Uint8Array): Promise<string> {
-  return threadStore().addFile(registeredSpaceId(spaceRoot), thread, name, data, { sandboxId: undefined });
+export async function keepChatFile(
+  spaceRoot: string,
+  thread: string,
+  name: string,
+  data: Uint8Array,
+  sandboxId?: string,
+): Promise<string> {
+  return threadStore().addFile(registeredSpaceId(spaceRoot), thread, name, data, { sandboxId });
 }
 
 /** A folder that isn't there to take a copy. */

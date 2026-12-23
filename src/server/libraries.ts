@@ -90,6 +90,14 @@ export function libraryRows(spaceRoot: string): SpaceLibrariesResponse {
   return { libraries };
 }
 
+/** The libraries the assistant may read here, each with its folder: one it may
+ * see, located on this computer and there. */
+export function readableLibraries(rows: readonly LibraryRow[]): { id: string; label: string; dir: string }[] {
+  return rows.flatMap(({ id, label, path, missing, assistant }) =>
+    assistant === "none" || missing || path === undefined ? [] : [{ id, label, dir: path }],
+  );
+}
+
 const slugify = (value: string): string =>
   value
     .toLowerCase()

@@ -62,9 +62,10 @@ export async function keepChatPdf(
   name: string,
   data: Uint8Array,
   signal: AbortSignal,
+  sandboxId?: string,
 ): Promise<string> {
   const markdown = await pdfAsMarkdown(data, name, signal);
-  return keepChatFile(spaceRoot, thread, chatPdfTextName(name), encoder.encode(markdown));
+  return keepChatFile(spaceRoot, thread, chatPdfTextName(name), encoder.encode(markdown), sandboxId);
 }
 
 // A page's text without control characters, trailing spaces or runs of

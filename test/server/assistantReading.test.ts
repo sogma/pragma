@@ -1,0 +1,482 @@
+import { writeFileSync } from "node:fs";
+import path from "node:path";
+import { tool } from "ai";
+import sharp from "sharp";
+import { assert, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
+import { loadGlobalConfig, saveGlobalConfig } from "../../src/config/loadConfig.ts";
+import type { AssistantAccess, ChatMode } from "../../src/protocol/api.ts";
+import { newCanvasHtml } from "../../src/protocol/canvasFile.ts";
+import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
+import type { MetadataEntry } from "../../src/protocol/types.ts";
+import type { EditorContext } from "../../src/server/chatHandler.ts";
+import { contentFiles } from "../../src/server/contentFiles.ts";
+import { recordCall, recordRun } from "../../src/server/generationLog.ts";
+import type { McpConnector } from "../../src/server/mcpTools.ts";
+import { assistantFixture, createFile, editFile, readFile } from "../support/assistantFixture.ts";
+import { tempDir } from "../support/isolation.ts";
+import { giveSpaceLibraries } from "../support/libraries.ts";
+import type { AssistantCall } from "../support/scriptedAssistant.ts";
+
+// What the built-in assistant can find and read in a turn whose changes the
+// host makes: the same as in one whose changes are cards, over the files as
+// they wait for review.
+
+const plan = "Notes/Plan.md";
+const PRIVATE: MetadataEntry[] = [{ key: "visibility", values: ["private"] }];
+const hidden = (text: string) => `---\nvisibility: private\n---\n${text}`;
+const nothing: EditorContext = { view: "none" };
+const call = (name: string, input: object = {}): AssistantCall => ({ name, input });
+const png = (background: string) =>
+  sharp({ create: { width: 4, height: 4, channels: 4, background } })
+    .png()
+    .toBuffer();
+const flow = (metadata?: MetadataEntry[]) =>
+  serializeFlowFile({ version: "1.0", name: "Names", metadata, graph: { nodes: [], edges: [] } });
+
+type Fixture = Awaited<ReturnType<typeof assistantFixture>>;
+type Asked = NonNullable<Parameters<Fixture["run"]>[4]> & { mode?: ChatMode; shown?: EditorContext };
+const ask = ({ run }: Fixture, calls: AssistantCall[], { mode, shown = nothing, ...asked }: Asked = {}) =>
+  run(calls, mode, shown, undefined, asked);
+
+// The user's own words and what goes with them, as the model is sent them.
+function sent({ model }: Awaited<ReturnType<Fixture["run"]>>) {
+  const { content, role } = model.doStreamCalls[0].prompt.at(-1) ?? {};
+  assert(role === "user" && Array.isArray(content));
+  const parts = content as { type: string; text?: string; mediaType?: string; data?: { data?: Uint8Array } }[];
+  return {
+    text: parts[0].text ?? "",
+    parts: parts.slice(1).map((part) => part.text ?? part.mediaType),
+    files: parts.flatMap((part) => (part.type === "file" && part.data?.data ? [part.data.data] : [])),
+  };
+}
+
+describe("finding and reading files", () => {
+  it("searches the whole space by text, by tag and by meaning, seeing what waits for review", async () => {
+    const fixture = await assistantFixture({
+      "Cast/Ada.md": "---\ntags: [hero]\n---\nAda finds the lighthouse.\n",
+      "Cast/Bo.md": "Bo sails.\n",
+    });
+    await fixture.stage(plan, "# Act one\nThe lighthouse burns.\n\n# Act two\nRain.\n");
+    const { answers, instructions } = await ask(fixture, [
+      call("search_space_files", { query: "lighthouse" }),
+      call("search_space_files", { query: "tag:hero" }),
+      call("search_space_passages", { query: "lighthouse burns", folder: "Notes" }),
+      call("list_space_files", { folder: "Cast" }),
+      { ...readFile(plan), input: { path: plan, section: "Act two" } },
+    ]);
+    expect(answers[0]).toContain("Cast/Ada.md");
+    expect(answers[0]).toContain(`${plan}:2`);
+    expect(answers[1]).toContain("Cast/Ada.md");
+    expect(answers[1]).not.toContain("Bo.md");
+    expect(answers[2]).toContain("Act one");
+    expect(answers[3]).toContain("Cast/Bo.md (link [[Cast/Bo]])");
+    expect(answers[4]).toContain("Rain.");
+    expect(answers[4]).not.toContain("lighthouse");
+    expect(instructions).toContain("Use search_space_files for exact wording");
+    expect(instructions).toContain("copy it exactly as a tool result gives it after `link`");
+  });
+
+  it("follows links and tags as they wait for review, none of them a hidden file's", async () => {
+    const fixture = await assistantFixture({
+      "Cast/Bo.md": "Bo sails.\n",
+      "Notes/Diary.md": hidden("Quiet."),
+      "Notes/Draft.md": "Quiet.",
+    });
+    const waiting = "---\ntags: [crew]\n---\nWith [[/Cast/Bo]].\n";
+    await fixture.stage(plan, waiting);
+    await fixture.stage("Notes/Diary.md", waiting);
+    await fixture.stage("Notes/Draft.md", waiting.replace("tags", "visibility: private\ntags"));
+    const { answers } = await ask(fixture, [
+      call("list_space_file_links", { path: "Cast/Bo.md" }),
+      call("search_space_files", { query: "tag:crew" }),
+    ]);
+    for (const answer of answers) {
+      expect(answer).toContain(plan);
+      expect(answer).not.toMatch(/Diary|Draft/);
+    }
+  });
+
+  it("takes only a whole read of a document as what an edit to it is based on", async () => {
+    const fixture = await assistantFixture({ [plan]: "# One\nfirst\n\n# Two\nsecond\n" });
+    const section = { path: plan, section: "One" };
+    const { answers } = await ask(fixture, [
+      call("read_space_file", section),
+      editFile(plan, "rewritten"),
+      call("search_space_files", { query: "first" }),
+      editFile(plan, "rewritten"),
+      readFile("Notes/plan.md"),
+      editFile(plan, "rewritten"),
+    ]);
+    expect(answers[0]).toContain("first");
+    for (const at of [1, 3]) expect(answers[at]).toContain("read the whole file before editing");
+    expect(answers[4]).toContain("second");
+    expect(answers[5]).toContain("Staged");
+    expect(fixture.backend.working().readText(plan)).toBe("rewritten");
+  });
+
+  it("reads a file it just created or changed, in the order it asked", async () => {
+    const fixture = await assistantFixture();
+    const { answers } = await ask(fixture, [
+      createFile("Notes/New.md", "Fresh words"),
+      call("search_space_files", { query: "Fresh words" }),
+      call("list_space_files", { folder: "Notes" }),
+      readFile("Notes/New.md"),
+    ]);
+    expect(answers[1]).toContain("Notes/New.md:1");
+    expect(answers[2]).toContain("Notes/New.md");
+    expect(answers[3]).toContain("Fresh words");
+  });
+
+  it("refuses every read once the thread is out of reach, or may no longer read the whole space", async () => {
+    for (const left of [undefined, { read: ["Notes"], edit: ["Notes"] }]) {
+      const fixture = await assistantFixture();
+      const revoked = () => {
+        fixture.grants.current = left;
+      };
+      const { answers } = await ask(fixture, [
+        readFile(plan),
+        { ...readFile(plan), before: revoked },
+        call("list_space_files", { folder: "" }),
+        call("search_space_files", { query: "kept" }),
+        call("read_generations"),
+      ]);
+      expect(answers[0]).toContain("kept");
+      for (const answer of answers.slice(1)) expect(answer).toContain("Request refused (denied)");
+    }
+  });
+
+  it("reads a library the user opened to it until they close it, and changes nothing there", async () => {
+    const fixture = await assistantFixture();
+    const library = tempDir("pragma-reading-library-");
+    writeFileSync(path.join(library, "Bible.md"), "The tunnel shot.");
+    writeFileSync(path.join(library, "Mine.md"), hidden("The tunnel ends."));
+    const give = (assistant: AssistantAccess) =>
+      giveSpaceLibraries(fixture.configDir, fixture.spaceRoot, [
+        { id: "footage", label: "Footage", path: library, access: "read-write", assistant },
+        { id: "shut", label: "Shut", path: library, access: "read-write" },
+      ]);
+    give("read-write");
+    const bible = "lib:footage/Bible.md";
+    const { answers, instructions } = await ask(fixture, [
+      readFile(bible),
+      call("list_space_files", { folder: "lib:footage/" }),
+      call("search_space_files", { query: "tunnel", folder: "lib:footage/" }),
+      readFile("lib:footage/Mine.md"),
+      readFile("lib:shut/Bible.md"),
+      editFile(bible, "changed"),
+      { ...readFile(bible), before: () => give("none") },
+    ]);
+    expect(instructions).toContain('- `lib:footage/` "Footage". You may read it, but not change it.');
+    expect(instructions).toContain('- `lib:shut/` "Shut". You may not see it');
+    expect(answers[0]).toBe("The tunnel shot.");
+    expect(answers[1]).toContain(bible);
+    expect(answers[1]).not.toContain("Mine.md");
+    expect(answers[2]).toContain(`${bible}:1`);
+    expect(answers[2]).not.toContain("Mine.md");
+    expect(answers[3]).toBe("There's no file at lib:footage/Mine.md in the space.");
+    expect(answers[4]).toBe("There's no file at lib:shut/Bible.md in the space.");
+    expect(answers[5]).toContain("No change was made");
+    expect(answers[6]).toBe(`There's no file at ${bible} in the space.`);
+  });
+});
+
+// Each of these files is private in one of its two versions, or holds rules
+// nobody accepted.
+describe("a waiting file the assistant may not be shown", () => {
+  it("reads as the space keeps it, or as nothing there", async () => {
+    const { spaceRoot, host, backend, set, stage, put } = await assistantFixture({
+      "Notes/Diary.md": hidden("kept diary"),
+      "Notes/Draft.md": "kept draft",
+      "Notes/Open.md": "kept open",
+    });
+    await stage("Notes/Diary.md", "waiting diary");
+    await stage("Notes/Draft.md", hidden("waiting draft"));
+    await stage("Notes/Open.md", "waiting open");
+    await stage("AGENTS.md", "Waiting rules.");
+    const before = backend.working().stat("Notes/Draft.md");
+    assert(before);
+    // A text file's name says nothing of privacy, so the note's own name does.
+    await backend.stage(
+      { set, turnId: "previous", callId: "move" },
+      [{ kind: "move", path: "Notes/Draft.md", to: "Notes/Draft.txt", expected: before.revision }],
+      () => undefined,
+    );
+    // From inside a request of the editor's own, which sees every waiting file.
+    const seen = (name: string) =>
+      host.viewing(() =>
+        host.assistantViewing(() =>
+          contentFiles.readText(contentFiles.path(spaceRoot, name)).catch((error: NodeJS.ErrnoException) => error.code),
+        ),
+      );
+    expect(await seen("Notes/Open.md")).toBe("waiting open");
+    expect(await seen("Notes/Diary.md")).toBe(hidden("kept diary"));
+    expect(await seen("Notes/Draft.txt")).toBe("ENOENT");
+    expect(await seen("AGENTS.md")).toBe("Root guidelines.");
+    // Made private in the space itself, with nothing waiting moved by it.
+    put("Notes/Open.md", hidden("kept open"));
+    expect(await seen("Notes/Open.md")).toBe(hidden("kept open"));
+  });
+});
+
+describe("skills", () => {
+  const SKILL = ".agents/skills/review/SKILL.md";
+  const files = {
+    [SKILL]: "---\nname: review\ndescription: Reviews a draft.\n---\n\nQuokka steps.\n",
+    ".agents/skills/review/more.md": "Wombat steps.\n",
+  };
+  function trust({ spaceId, spaceRoot }: Fixture) {
+    const config = loadGlobalConfig();
+    const space = { ...config.spaces?.[spaceId], path: spaceRoot, trusted: true };
+    saveGlobalConfig({ ...config, spaces: { ...config.spaces, [spaceId]: space } });
+  }
+
+  it("are listed, read by name or address and named on the answer, in a trusted space alone", async () => {
+    const fixture = await assistantFixture(files);
+    const calls = [
+      call("read_skill", { skill: "review" }),
+      readFile(".agents/skills/review/more.md"),
+      editFile(SKILL, "changed"),
+    ];
+    const untrusted = await ask(fixture, [readFile(SKILL)], { mode: "viewing" });
+    expect(untrusted.offered).not.toContain("read_skill");
+    expect(untrusted.answers[0]).not.toContain("Quokka");
+
+    trust(fixture);
+    const { offered, instructions, answers, response } = await ask(fixture, calls);
+    expect(offered).toContain("read_skill");
+    expect(instructions).toContain("- `review`: Reviews a draft.");
+    expect(answers[0]).toContain("Quokka steps.");
+    expect(answers[1]).toContain("Wombat steps.");
+    expect(answers[2]).toMatch(/refused|approval/);
+    expect(response.usedSkills).toEqual(["review"]);
+    expect((await ask(fixture, [])).response.usedSkills).toBeUndefined();
+  });
+
+  it("named with /name go with the message, and one open on screen is named for the assistant", async () => {
+    const fixture = await assistantFixture(files);
+    trust(fixture);
+    const selection = { startLine: 3, startColumn: 1, endLine: 3, endColumn: 12 };
+    const shown: EditorContext = { view: "document", filePath: path.join(fixture.spaceRoot, SKILL), selection };
+    const { instructions, response } = await ask(fixture, [], { message: "/review this", shown });
+    expect(instructions).toContain("## Skills the user named\n\n");
+    expect(instructions.match(/Quokka steps\./g)).toHaveLength(1);
+    expect(instructions).toContain(`The user has the skill file \`${SKILL}\` open.`);
+    expect(instructions).toContain(`${SKILL}:3:1-3:12`);
+    expect(response.usedSkills).toEqual(["review"]);
+    fixture.put(".agents/skills/review/more.md", hidden("Wombat steps."));
+    const filePath = path.join(fixture.spaceRoot, ".agents/skills/review/more.md");
+    expect((await ask(fixture, [], { shown: { view: "document", filePath, selection } })).prompt).not.toMatch(
+      /more\.md|Wombat/,
+    );
+  });
+});
+
+describe("what lies outside the space's files", () => {
+  it("reads a web page the user linked, in Viewing too, and says which it asked for", async () => {
+    const fixture = await assistantFixture();
+    const kept = { file: "Plans.md", url: "https://site.example/pricing", title: "Plans", readAt: 1 };
+    const never = async () => {
+      throw new Error("nothing is downloaded, and a short page isn't distilled");
+    };
+    const page = (url: string) => call("read_webpage", { urls: [url], query: "price" });
+    const { offered, instructions, answers, response } = await ask(
+      fixture,
+      [page(kept.url), page("https://other.example/")],
+      {
+        mode: "viewing",
+        pages: {
+          userTexts: [`What does Pro cost? ${kept.url}`],
+          read: [kept],
+          readFile: async (name) => (name === kept.file ? "Pro is $9 a month." : undefined),
+          keepFile: never,
+          distill: never,
+        },
+      },
+    );
+    expect(offered).toContain("read_webpage");
+    expect(instructions).toContain("read it with read_webpage before answering");
+    expect(answers[0]).toContain("Pro is $9 a month.");
+    expect(answers[1]).toContain("Pragma didn't read https://other.example/");
+    expect(response.readPages).toEqual([kept]);
+    expect(response.askedToRead).toEqual(["https://other.example/"]);
+  });
+
+  it("uses the user's connected tools, only those that read in Viewing, and closes them whatever happens", async () => {
+    const fixture = await assistantFixture();
+    const close = vi.fn(async () => undefined);
+    const connect: McpConnector = async () => ({
+      tools: {
+        search: tool({
+          description: "Search the web",
+          inputSchema: z.object({ q: z.string() }),
+          metadata: { annotations: { readOnlyHint: true } },
+          execute: async ({ q }) => `results for ${q}`,
+        }),
+        post: tool({ description: "Post", inputSchema: z.object({}), execute: async () => "posted" }),
+      },
+      close,
+    });
+    const servers = [{ id: "web", label: "Web", url: "http://x", assistant: true, flows: false }];
+    const external = { servers, connect };
+    const connected = (offered: string[] = []) => offered.filter((name) => name.startsWith("mcp_")).toSorted();
+    const viewing = await ask(fixture, [call("mcp_web_search", { q: "owls" })], { mode: "viewing", external });
+    expect(connected(viewing.offered)).toEqual(["mcp_web_search"]);
+    expect(JSON.stringify(viewing.model.doStreamCalls[1].prompt.at(-1))).toContain("results for owls");
+    expect(close).toHaveBeenCalledTimes(1);
+    for (const mode of ["suggesting", "editing"] as const) {
+      const { offered, instructions } = await ask(fixture, [], { mode, external });
+      expect(connected(offered)).toEqual(["mcp_web_post", "mcp_web_search"]);
+      expect(instructions).toContain("mcp_web_");
+    }
+    await expect(ask(fixture, [call("stream failure")], { external })).rejects.toThrow("provider failure");
+    expect(close).toHaveBeenCalledTimes(4);
+
+    const down = { servers, connect: async () => Promise.reject(new Error("connection refused")) };
+    const without = await ask(fixture, [], { external: down });
+    expect(without.response.reply).toBe("Ready for review.");
+    expect(without.instructions).toContain("`web` couldn't be reached");
+    expect(connected(without.offered)).toEqual([]);
+  });
+
+  it("reads past generations, but none of a Flow private in either version", async () => {
+    const names = ["Open", "Kept", "Waiting"].map((name) => `Notes/${name}.flow.html`);
+    const [open, kept, waiting] = names;
+    const fixture = await assistantFixture({ [open]: flow(), [kept]: flow(PRIVATE), [waiting]: flow() });
+    for (const name of names) {
+      const run = { flow: name, run: name };
+      await recordRun(fixture.spaceId, { ...run, event: "start", started: "graph" });
+      const prompt = `prompt of ${name}`;
+      await recordCall(fixture.spaceId, { ...run, media: "text", node: "p", model: "m", prompt, outcome: "answered" });
+      await recordRun(fixture.spaceId, { ...run, event: "end", outcome: "finished" });
+    }
+    await fixture.stage(kept, flow());
+    await fixture.stage(waiting, flow(PRIVATE));
+    const shown: EditorContext = { view: "flow", filePath: path.join(fixture.spaceRoot, open) };
+    const { answers, instructions } = await ask(fixture, [call("read_generations")], { shown });
+    expect(instructions).toContain(`read_generations, passing flow \`${open}\``);
+    expect(answers[0]).toContain(`prompt of ${open}`);
+    expect(answers[0]).not.toContain(kept);
+    expect(answers[0]).not.toContain(waiting);
+  });
+
+  it("looks at a picture made earlier in the thread, and names it on the answer", async () => {
+    const fixture = await assistantFixture();
+    const data = await png("#ff0000");
+    const chatImages = { names: ["fox 1.png"], read: async () => ({ mediaType: "image/png" as const, data }) };
+    const { offered, model, response } = await ask(fixture, [call("look_at_chat_image", { name: "fox 1.png" })], {
+      mode: "viewing",
+      chatImages,
+      imagesInToolResults: true,
+    });
+    expect(offered).toContain("look_at_chat_image");
+    expect(JSON.stringify(model.doStreamCalls[1].prompt.at(-1))).toContain('The image \\"fox 1.png\\":');
+    expect(response.lookedAtChatImages).toEqual(["fox 1.png"]);
+    expect((await ask(fixture, [])).offered).not.toContain("look_at_chat_image");
+  });
+});
+
+describe("what the user attached", () => {
+  it("goes with the message as it waits for review, and a document is ready to edit", async () => {
+    const poster = "Art/Poster.canvas.html";
+    const canvas = (name: string) =>
+      newCanvasHtml(
+        { name: "Poster", width: 4, height: 4, layers: [{ name, src: `${name}.png`, x: 0, y: 0, opacity: 1 }] },
+        poster,
+      );
+    const fixture = await assistantFixture({
+      "Art/sun.png": await png("#ff0000"),
+      "Art/moon.png": await png("#0000ff"),
+      [poster]: canvas("sun"),
+    });
+    await fixture.stage(plan, "waiting plan");
+    await fixture.stage(poster, canvas("moon"));
+    // One the thread made, which the space doesn't hold yet.
+    await fixture.backend.stage(
+      { set: fixture.set, turnId: "previous", callId: "star" },
+      [{ kind: "create", path: "Art/star.png", content: await png("#ffffff") }],
+      () => undefined,
+    );
+    const answer = await ask(fixture, [editFile(plan, "revised")], {
+      message: "Use these",
+      attached: [
+        { path: plan },
+        { path: "Art", folder: true },
+        { path: "Art/sun.png" },
+        { path: "Art/star.png" },
+        { path: poster },
+        { file: "scene.md" },
+        { path: "Paper.pdf", text: "Paper.pdf.md" },
+        { file: "photo.png" },
+      ],
+      fileText: (name) => ({ "scene.md": "INT. KITCHEN", "Paper.pdf.md": "Paper words" })[name],
+      chatImages: {
+        names: ["photo.png"],
+        read: async () => ({ mediaType: "image/png", data: await png("#00ff00") }),
+      },
+    });
+    const { text, parts, files } = sent(answer);
+    expect(text).toContain("Use these");
+    expect(text).toContain(
+      "The user attached `Notes/Plan.md`. Its link is [[/Notes/Plan|Plan]].\n<attached>\nwaiting plan",
+    );
+    expect(text).toContain("The user attached the folder `Art`.");
+    expect(text).toContain("Art/moon.png");
+    expect(text).toContain("INT. KITCHEN");
+    expect(text).toContain("Paper words");
+    expect(parts.filter((part) => part === "image/png")).toHaveLength(4);
+    const colors = await Promise.all(
+      files.map(async (data) => [...(await sharp(data).raw().toBuffer()).subarray(0, 3)].join()),
+    );
+    expect(colors).toEqual(["255,0,0", "255,255,255", "0,0,255", "0,255,0"]);
+    expect(answer.answers[0]).toContain("Staged");
+    expect(answer.response.lookedAt).toEqual(["Art/sun.png", "Art/star.png", poster]);
+    expect(answer.response.lookedAtChatImages).toEqual(["photo.png"]);
+    // What went with the message isn't something the assistant looked up.
+    expect(fixture.activity.read).not.toHaveBeenCalled();
+  });
+
+  it("hands over nothing private in either version, and says when it isn't there", async () => {
+    const fixture = await assistantFixture({
+      "Notes/Diary.md": hidden("kept diary"),
+      "Notes/Draft.md": "kept draft",
+    });
+    await fixture.stage("Notes/Diary.md", "waiting diary");
+    await fixture.stage("Notes/Draft.md", hidden("waiting draft"));
+    const attached = ["Notes/Diary.md", "Notes/Draft.md", "Notes/Gone.md", "Gone.png"].map((path) => ({ path }));
+    const { prompt } = await ask(fixture, [], { attached });
+    expect(prompt).not.toMatch(/kept diary|waiting diary|kept draft|waiting draft/);
+    expect(prompt).toContain("There's no file at Notes/Gone.md");
+    expect(prompt).toContain("The user attached the image `Gone.png`, @image_1 in the message, which isn't there.");
+  });
+
+  it("holds a library's picture only while the assistant may see the library", async () => {
+    const fixture = await assistantFixture();
+    const library = tempDir("pragma-attached-library-");
+    writeFileSync(path.join(library, "still.png"), await png("#00ff00"));
+    const attached = [{ path: "lib:stock/still.png" }];
+    for (const assistant of ["read-only", "none"] as const) {
+      giveSpaceLibraries(fixture.configDir, fixture.spaceRoot, [
+        { id: "stock", label: "Stock", path: library, access: "read-only", assistant },
+      ]);
+      const { prompt, response } = await ask(fixture, [], { attached });
+      expect(prompt.includes("image/png")).toBe(assistant === "read-only");
+      expect(response.lookedAt).toEqual(assistant === "read-only" ? ["lib:stock/still.png"] : undefined);
+    }
+  });
+});
+
+it("tells the assistant of the place it is in: the project's README and each scope's kept rules", async () => {
+  const fixture = await assistantFixture({
+    "Notes/README.md": "Kept readme",
+    "Notes/Deep/Scene.md": "Scene",
+  });
+  await fixture.stage("Notes/README.md", "Waiting readme");
+  await fixture.stage("Notes/AGENTS.md", "---\npragma:\n---\nWaiting rules.");
+  const shown: EditorContext = { view: "document", filePath: path.join(fixture.spaceRoot, "Notes/Deep/Scene.md") };
+  const { instructions } = await ask(fixture, [], { shown, mode: "viewing" });
+  expect(instructions).toContain("Waiting readme");
+  expect(instructions).toContain("Scope guidelines.");
+  expect(instructions).toContain("Root guidelines.");
+  expect(instructions).not.toContain("Waiting rules.");
+});

@@ -1,29 +1,32 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { assert, describe, expect, it, vi } from "vitest";
-import { findSpaceId, loadGlobalConfig } from "../../src/config/loadConfig.ts";
-import type { ChatMode } from "../../src/protocol/api.ts";
+import { assert, describe, expect, it } from "vitest";
 import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
 import { parseTableFile } from "../../src/protocol/tableFile.ts";
 import { serializeTableFile } from "../../src/protocol/tableHtml.ts";
 import type { MetadataEntry, TableFile } from "../../src/protocol/types.ts";
-import { type EditorContext, runChatOn } from "../../src/server/chatHandler.ts";
-import type { AgentGrants } from "../../src/server/workArea/agentHost.ts";
-import { createAssistantTurn } from "../../src/server/workArea/assistantTurn.ts";
-import { readEditorContext, type SandboxEditor } from "../../src/server/workArea/editorContext.ts";
-import { createEditorSandbox } from "../../src/server/workArea/editorSandbox.ts";
+import { readEditorContext } from "../../src/server/workArea/editorContext.ts";
 import { openSandboxBackend } from "../../src/server/workArea/sandboxBackend.ts";
-import { openScreen } from "../../src/server/workArea/screen.ts";
-import { isolateConfig, tempSpace } from "../support/isolation.ts";
+import {
+  assistantFixture,
+  createFile as create,
+  editFile as edit,
+  readFile as read,
+} from "../support/assistantFixture.ts";
 
-import { type AssistantCall, scriptedAssistant } from "../support/scriptedAssistant.ts";
-
+const READING = [
+  "list_space_files",
+  "search_space_files",
+  "search_space_passages",
+  "read_space_file",
+  "list_space_file_links",
+  "read_generations",
+  "read_pragma_spec",
+];
+const CHANGING = ["propose_create_document", "propose_edits", "propose_edit_file", "propose_image"];
 const plan = "Notes/Plan.md";
 const scriptPath = "Notes/Scene.fountain";
 const hidden = "---\nvisibility: private\n---\nsecret contents";
-const read = (path: string) => ({ name: "read_space_file", input: { path } });
-const create = (path: string, content: string) => ({ name: "propose_create_document", input: { path, content } });
-const edit = (path: string, newContent: string) => ({ name: "propose_edit_file", input: { path, newContent } });
 const spec = (section: string) => ({ name: "read_pragma_spec", input: { section } });
 
 function flow(text: string, name = "Scene", metadata?: MetadataEntry[], label?: string) {
@@ -41,112 +44,32 @@ function flow(text: string, name = "Scene", metadata?: MetadataEntry[], label?: 
   });
 }
 
-async function fixture(files: Record<string, string> = {}) {
-  isolateConfig();
-  const spaceRoot = tempSpace();
-  const spaceId = findSpaceId(loadGlobalConfig(), spaceRoot);
-  assert(spaceId);
-  mkdirSync(path.join(spaceRoot, "Notes"));
-  const documents = {
-    [plan]: "kept",
-    "AGENTS.md": "Root guidelines.",
-    "Notes/AGENTS.md": "---\npragma:\n---\nScope guidelines.",
-    ...files,
-  };
-  for (const [name, content] of Object.entries(documents)) writeFileSync(path.join(spaceRoot, name), content);
-  const options = { spaceRoot, spaceId };
-  const backend = await openSandboxBackend(options);
-  const thread = backend.thread("A");
-  const set = backend.begin(thread);
-  const controller = new AbortController();
-  const grants: { current?: AgentGrants } = { current: { read: [""], edit: ["Notes"] } };
-  const activity = { tool: vi.fn() };
-  const host = createEditorSandbox(spaceRoot);
-  assert(host);
-  const screen = (editor: SandboxEditor) => openScreen(spaceRoot, host, editor);
-  const sandbox = createAssistantTurn({
-    backend,
-    thread,
-    turn: "a".repeat(32),
-    signal: controller.signal,
-    grants: () => grants.current,
-    open: screen,
-    activity,
-  });
-  const connect = vi.fn(async () => ({ tools: {}, close: async () => undefined }));
-  const counted = vi.fn();
-  async function run(
-    calls: AssistantCall[],
-    mode: ChatMode = "suggesting",
-    shown: EditorContext = { view: "document", filePath: path.join(spaceRoot, plan) },
-    beside?: EditorContext,
-  ) {
-    const model = scriptedAssistant(calls);
-    const response = await runChatOn(
-      model,
-      spaceRoot,
-      shown,
-      [{ role: "user", content: "Earlier question." }],
-      "Revise it.",
-      {
-        mode,
-        beside,
-        scope: "Notes",
-        sandbox,
-        counted,
-        external: {
-          connect,
-          servers: [{ id: "test", label: "Test", url: "http://example.invalid", assistant: true, flows: false }],
-        },
-      },
-    );
-    const answers = model.doStreamCalls.slice(1).map(({ prompt }) => {
-      const message = prompt.at(-1);
-      const result = message?.role === "tool" ? message.content[0] : undefined;
-      return result?.type === "tool-result" && result.output.type === "text" ? result.output.value : undefined;
-    });
-    const initial = model.doStreamCalls[0];
-    return { response, answers, prompt: JSON.stringify(initial.prompt), offered: initial.tools?.map((t) => t.name) };
-  }
-  async function stage(path: string, content: string) {
-    const before = backend.working().stat(path);
-    assert(before);
-    await backend.stage(
-      { set, turnId: "previous", callId: path },
-      [{ kind: "replace", path, content, expected: before.revision }],
-      () => undefined,
-    );
-  }
-  return { run, stage, options, spaceRoot, backend, set, grants, screen, controller, connect, counted, activity };
-}
-
 describe("the built-in assistant on a host-selected sandbox", () => {
-  it("reports each host result before the next model step", async () => {
-    const { run, activity } = await fixture();
+  it("reports each read and each change before the next model step", async () => {
+    const { run, activity } = await assistantFixture();
     await run([
-      { name: "list_space_files", input: { path: "Notes" } },
+      { name: "list_space_files", input: { folder: "Notes" } },
       read("Notes/Missing.md"),
-      read(plan),
+      { ...read(plan), before: () => expect(activity.read).not.toHaveBeenCalled() },
       edit(plan, "revised"),
       {
         ...spec("flows"),
         before() {
-          expect(activity.tool.mock.calls.map(([result]) => result)).toMatchObject([
-            { kind: "list", paths: [plan] },
-            { kind: "refused" },
-            { kind: "read", path: plan },
-            { kind: "staged", receipt: { operationId: expect.any(String) } },
+          expect(activity.listed).toHaveBeenCalledTimes(1);
+          expect(activity.read).toHaveBeenCalledTimes(1);
+          expect(activity.tool.mock.calls).toMatchObject([
+            [{ kind: "staged", receipt: { operationId: expect.any(String) } }],
           ]);
         },
       },
     ]);
-    expect(activity.tool).toHaveBeenCalledTimes(4);
+    expect(activity.tool).toHaveBeenCalledTimes(1);
   });
 
   it.each(["suggesting", "editing"] as const)(
     "stages and rereads changes in %s without returning legacy cards",
     async (mode) => {
-      const { run, stage, backend, set, connect, counted, spaceRoot } = await fixture();
+      const { run, stage, backend, set, close, counted, spaceRoot } = await assistantFixture();
       await stage(plan, "pending");
       const { response, answers, prompt, offered } = await run(
         [
@@ -160,17 +83,8 @@ describe("the built-in assistant on a host-selected sandbox", () => {
         ],
         mode,
       );
-      expect(offered).toEqual([
-        "list_space_files",
-        "read_space_file",
-        "search_space_passages",
-        "propose_create_document",
-        "propose_edits",
-        "propose_edit_file",
-        "propose_image",
-        "read_pragma_spec",
-      ]);
-      expect(connect).not.toHaveBeenCalled();
+      expect(offered?.toSorted()).toEqual([...READING, ...CHANGING].toSorted());
+      expect(close).toHaveBeenCalledTimes(1);
       expect(prompt).toContain("Earlier question.");
       expect(prompt).toContain("Root guidelines.");
       expect(prompt).toContain("Scope guidelines.");
@@ -198,25 +112,27 @@ describe("the built-in assistant on a host-selected sandbox", () => {
     },
   );
 
-  it("keeps private files, working rules and out-of-scope files out of the prompt and listings in Viewing", async () => {
+  it("keeps private files and waiting rules out of the prompt, listings and reads, in Viewing", async () => {
     const secret = "Notes/Secret.md";
-    const { run, stage, grants, spaceRoot } = await fixture({
+    const { run, stage, spaceRoot } = await assistantFixture({
       [secret]: hidden,
       "Other.md": "outside",
       "Notes/Visible.md": "public",
     });
-    grants.current = { read: ["Notes"], edit: ["Notes"] };
     await stage(secret, "revealed");
     await stage(plan, hidden);
     await stage("Notes/AGENTS.md", "Untrusted rules.");
     const { prompt, answers, offered } = await run(
       [
-        { name: "list_space_files", input: { path: "Notes" } },
+        { name: "list_space_files", input: { folder: "Notes" } },
         read(secret),
         read(plan),
-        read("Other.md"),
-        read("Notes/AGENTS.md"),
         read("Notes/Missing.md"),
+        read("Notes/AGENTS.md"),
+        read("Other.md"),
+        { name: "search_space_files", input: { query: "revealed" } },
+        { name: "search_space_files", input: { query: "Untrusted" } },
+        { name: "search_space_passages", input: { query: "revealed secret untrusted" } },
       ],
       "viewing",
       {
@@ -225,19 +141,28 @@ describe("the built-in assistant on a host-selected sandbox", () => {
         selection: { startLine: 1, startColumn: 1, endLine: 1, endColumn: 9 },
       },
     );
-    expect(offered).toEqual(["list_space_files", "read_space_file", "search_space_passages", "read_pragma_spec"]);
+    expect(offered?.toSorted()).toEqual(READING.toSorted());
     expect(prompt).toContain("Scope guidelines.");
     expect(prompt).not.toContain("Untrusted rules.");
     expect(prompt).not.toContain(secret);
     expect(prompt).not.toContain("revealed");
-    expect(answers[0]).toBe(JSON.stringify({ paths: ["Notes/Visible.md"], truncated: false }));
-    expect(new Set(answers.slice(1)).size).toBe(1);
-    expect(answers[1]).toContain("unavailable");
+    expect(answers[0]).toContain("Notes/Visible.md");
+    expect(answers[0]).not.toMatch(/Secret|Plan/);
+    // A private file answers as one that isn't there, whichever of its two
+    // versions is the private one.
+    const missing = answers[3];
+    expect(missing).toContain("There's no file at Notes/Missing.md");
+    expect(answers[1]).toBe(missing?.replace("Notes/Missing.md", secret));
+    expect(answers[2]).toBe(missing?.replace("Notes/Missing.md", plan));
+    expect(answers[4]).toContain("Scope guidelines.");
+    expect(answers[4]).not.toContain("Untrusted rules.");
+    expect(answers[5]).toContain("outside");
+    for (const found of answers.slice(6)) expect(found).not.toMatch(/Secret\.md|Plan\.md|Untrusted rules|contents/);
   });
 
   it("names the adjacent Table and quotes only the focused screenplay selection from the working view", async () => {
     const table = "Notes/Cast.table.html";
-    const { run, stage, spaceRoot } = await fixture({
+    const { run, stage, spaceRoot } = await assistantFixture({
       [scriptPath]: "Old script",
       [table]: serializeTableFile({
         version: "1.0",
@@ -264,7 +189,7 @@ describe("the built-in assistant on a host-selected sandbox", () => {
 
   it("checks every editor path independently and drops stale or oversized node details", async () => {
     const graph = "Notes/Test.flow.html";
-    const { backend, grants, set, screen, stage } = await fixture({
+    const { backend, grants, set, screen, stage } = await assistantFixture({
       [graph]: flow("node contents", "Test", [], "Z".repeat(10_000)),
       "Notes/Private.md": hidden,
       "Notes/Image.png": "image bytes",
@@ -296,7 +221,7 @@ describe("the built-in assistant on a host-selected sandbox", () => {
 
   it("quotes the selected working node, reads the spec and reports a rejected Flow before staging its fix", async () => {
     const name = "Notes/Scene.flow.html";
-    const { run, stage, backend, spaceRoot } = await fixture({ [name]: flow("Kept prompt") });
+    const { run, stage, backend, spaceRoot } = await assistantFixture({ [name]: flow("Kept prompt") });
     await stage(name, flow("Working prompt"));
     const shown = { view: "flow", filePath: path.join(spaceRoot, name), node: "p" } as const;
     const { prompt, answers } = await run(
@@ -327,7 +252,7 @@ describe("the built-in assistant on a host-selected sandbox", () => {
 
   it("quotes a selected node outside the thread's folders, but never a private Flow's", async () => {
     const name = "Notes/Secret.flow.html";
-    const { run, grants, spaceRoot } = await fixture({ [name]: flow("Secret prompt") });
+    const { run, grants, spaceRoot } = await assistantFixture({ [name]: flow("Secret prompt") });
     const shown = { view: "flow", filePath: path.join(spaceRoot, name), node: "p" } as const;
     grants.current = { read: ["Other"] };
     const outside = await run([spec("flows")], "viewing", shown);
@@ -346,7 +271,7 @@ describe("the built-in assistant on a host-selected sandbox", () => {
 
   it("quotes working text past a truncated listing and directs long selections to a working read", async () => {
     const siblings = Array.from({ length: 110 }, (_, i) => [`Notes/A${i}${"x".repeat(180)}.md`, "neighbor"]);
-    const { run, stage, spaceRoot } = await fixture(Object.fromEntries(siblings));
+    const { run, stage, spaceRoot } = await assistantFixture(Object.fromEntries(siblings));
     await stage(plan, `Working text\n${"q".repeat(2100)}`);
     const shown = { view: "document", filePath: path.join(spaceRoot, plan) } as const;
     const selection = { startLine: 1, startColumn: 1, endLine: 1, endColumn: 8 };
@@ -361,28 +286,33 @@ describe("the built-in assistant on a host-selected sandbox", () => {
   });
 
   it("ranks only readable working notes in Viewing", async () => {
-    const { run, stage, grants } = await fixture({
+    const { run, stage } = await assistantFixture({
       "Notes/Private.md": hidden,
       "Notes/Other.md": "Breeze",
       "Outside.md": "Breeze",
     });
-    grants.current = { read: ["Notes"] };
     await stage(plan, "## Evening\nA cool breeze.");
     await stage("Notes/Private.md", "Breeze");
     await stage("Notes/Other.md", hidden);
     const { answers } = await run(
-      [{ name: "search_space_passages", input: { query: "breeze secret kept" } }],
+      ["", "Notes"].map((folder) => ({
+        name: "search_space_passages",
+        input: { query: "breeze secret kept", ...(folder && { folder }) },
+      })),
       "viewing",
     );
-    expect(JSON.parse(answers[0] ?? "")).toMatchObject({
-      folders: ["Notes"],
-      matches: [{ path: plan, heading: "Evening", passage: "A cool breeze." }],
-      references: [],
-    });
+    for (const found of answers) {
+      expect(found).toContain(plan);
+      expect(found).toContain("Evening");
+      expect(found).toContain("A cool breeze.");
+      expect(found).not.toMatch(/Private\.md|Other\.md|secret contents/);
+    }
+    expect(answers[0]).toContain("Outside.md");
+    expect(answers[1]).not.toContain("Outside.md");
   });
 
   it("rechecks revisions and current authority against a second writer", async () => {
-    const { run, stage, options, backend, set, grants } = await fixture();
+    const { run, stage, options, backend, set, grants } = await assistantFixture();
     await stage(plan, "pending");
     const editor = await openSandboxBackend(options);
     const { answers } = await run([
@@ -420,18 +350,18 @@ describe("the built-in assistant on a host-selected sandbox", () => {
   });
 
   it("leaves a committed operation for review when the next streamed step fails", async () => {
-    const { run, backend, set, connect } = await fixture();
+    const { run, backend, set, close } = await assistantFixture();
     await expect(run([create(scriptPath, "INT. ROOM"), { name: "stream failure", input: {} }])).rejects.toThrow(
       "provider failure",
     );
-    expect(connect).not.toHaveBeenCalled();
+    expect(close).toHaveBeenCalledTimes(1);
     expect(backend.review(set).operations).toHaveLength(1);
     expect(backend.working().readText(scriptPath)).toBe("INT. ROOM");
     expect(backend.kept().stat(scriptPath)).toBeUndefined();
   });
 
   it("honors cancellation even when the provider still emits a tool call", async () => {
-    const { run, backend, set, controller } = await fixture();
+    const { run, backend, set, controller } = await assistantFixture();
     await expect(run([{ ...create(scriptPath, "cancelled"), before: () => controller.abort() }])).rejects.toThrow();
     expect(backend.review(set).operations).toHaveLength(0);
   });
@@ -443,7 +373,7 @@ describe("the built-in assistant on a host-selected sandbox", () => {
       columns: [{ id: "task", label: "Task", type: "text" }],
       rows: [{ id: "old", values: { task: "first" } }],
     };
-    const { run, backend, set } = await fixture({ [name]: serializeTableFile(table) });
+    const { run, backend, set } = await assistantFixture({ [name]: serializeTableFile(table) });
     const refused: [content: string, why: string][] = [
       ['<html data-format="table"></html>', "it has no columns"],
       [serializeTableFile({ ...table, version: "2.0" }), 'its format version is "2.0"'],
@@ -495,7 +425,7 @@ describe("the built-in assistant on a host-selected sandbox", () => {
       columns: [{ id: "task", label: "Task", type: "text" }],
       rows: [{ id: "old", values: { task: "first" } }],
     };
-    const { run, backend } = await fixture({ [name]: serializeTableFile(table) });
+    const { run, backend } = await assistantFixture({ [name]: serializeTableFile(table) });
     const change = (find: string, replace: string) => ({
       name: "propose_edits",
       input: { path: name, changes: [{ find, replace }] },
@@ -533,7 +463,7 @@ describe("the built-in assistant on a host-selected sandbox", () => {
     const first = { id: "one", values: shot("Stills/a.png", "Open", "todo", "Scene.md") };
     const second = { id: "two", values: shot("lib:stock/b.png", "Close") };
     const third = { id: "three", values: shot("", "Cut") };
-    const { run, backend } = await fixture({ [name]: shots([first, second, third]) });
+    const { run, backend } = await assistantFixture({ [name]: shots([first, second, third]) });
     const refused: [rows: TableFile["rows"], where: string][] = [
       [[{ ...first, values: { ...first.values, still: "Stills/z.png" } }, second, third], 'row 1, column "still"'],
       [[{ ...first, values: { ...first.values, scene: "" } }, second, third], 'row 1, column "scene"'],
@@ -572,7 +502,7 @@ describe("the built-in assistant on a host-selected sandbox", () => {
       ["changed below an added one", [open, added, revised, cut]],
       ["moved, one changed, above and below an added one", [revised, added, cut, open]],
     ])("keeps its rows without one: %s", async (_, rows) => {
-      const { run, backend } = await fixture({ [name]: shots([open, close, cut]) });
+      const { run, backend } = await assistantFixture({ [name]: shots([open, close, cut]) });
       await run([read(name), edit(name, shots(rows))]);
       expect(parseTableFile(backend.working().readText(name))?.rows).toEqual(
         rows.map((row) => (row === added ? { id: expect.stringMatching(/^r_[0-9a-f]{8}$/), ...row } : row)),
@@ -583,7 +513,7 @@ describe("the built-in assistant on a host-selected sandbox", () => {
       ["changed", { ...close.values, still: "Stills/z.png" }],
       ["cleared", { ...close.values, still: "" }],
     ])("refuses a path %s in one", async (_, values) => {
-      const { run, backend, set } = await fixture({ [name]: shots([open, close, cut]) });
+      const { run, backend, set } = await assistantFixture({ [name]: shots([open, close, cut]) });
       const { answers } = await run([read(name), edit(name, shots([open, { values }, cut]))]);
       expect(answers[1]).toContain('row 2, column "still"');
       expect(backend.review(set).operations).toHaveLength(0);
@@ -609,7 +539,7 @@ describe("the built-in assistant on a host-selected sandbox", () => {
       columns: [{ id: "task", label: "Task", type: "text" }],
       rows: [{ id: "old", values: { task: "first" } }],
     });
-    const { run, backend, set } = await fixture({ [name]: spoil(text) });
+    const { run, backend, set } = await assistantFixture({ [name]: spoil(text) });
     const { answers } = await run([read(name), edit(name, spoil(text).replace("first", "last"))]);
     expect(answers[1]).toContain("This Table can't be changed from here:");
     expect(answers[1]).toContain(why);

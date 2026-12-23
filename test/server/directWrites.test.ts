@@ -185,7 +185,7 @@ describe("where a change goes", () => {
       await invoke(read(note));
       writeFileSync(path.join(root, note), "Mine");
       expect(await invoke(replace(note, "Mira"))).toEqual({ kind: "refused", code: "conflict" });
-      expect(await invoke(replace("Other/Plan.md", "x"))).toMatchObject({ kind: "refused" });
+      expect(await invoke(replace("Other/Plan.md", "x"))).toEqual({ kind: "approval", path: "Other/Plan.md" });
       expect(await invoke(create("Notes/Sub/AGENTS.md", "x"))).toMatchObject({ kind: "approval" });
       await invoke(read("Notes/Site/Page.md"));
       expect(await invoke(replace("Notes/Site/Page.md", "x"))).toEqual({ kind: "refused", code: "denied" });

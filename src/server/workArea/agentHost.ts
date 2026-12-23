@@ -88,6 +88,12 @@ export interface AgentImage extends GenerateImageInput {
   label: string;
 }
 
+/** A reader's answer, and the document it read whole to give it, if one. */
+export interface Reading {
+  text: string;
+  whole?: { path: string; content: string };
+}
+
 export interface AgentRequest {
   readonly prompt: string;
   readonly images?: readonly AgentImage[];
@@ -104,6 +110,11 @@ export interface AgentRequest {
   revoke(): void;
   progress(text: string): void;
   invoke(command: AgentCommand): Promise<CommandResult>;
+  /** Runs a reader of the host's own in turn with the commands, so it sees what
+   * the last of them changed. A document read whole may then be edited, as
+   * after the command that reads one. It throws once access is gone. Never
+   * handed to an agent in another process: the reader keeps its own bounds. */
+  consult(read: () => Promise<Reading>): Promise<string>;
 }
 
 export interface AgentOutcome {
@@ -154,6 +165,13 @@ export function changeOutcome(result: Extract<CommandResult, { kind: "staged" | 
     : "has another thread's changes waiting for review";
   return `Nothing was changed at ${path}. ${needs} ${waits}. Tell the user, who can keep or discard them in that thread.`;
 }
+
+/** What to do about a refusal that gave no problems, for the model it was
+ * given to. */
+export const REFUSED_NEXT: Partial<Record<WorkAreaFailure, string>> = {
+  conflict: "The document changed. Read it again before editing.",
+  invalid: "Check the document format and read the whole file before editing.",
+};
 
 function address(input: string, folder = false): string {
   let rooted: RootedPath;
@@ -541,7 +559,7 @@ function editorTools(
   grants: () => AgentGrants | undefined,
   screen: AgentScreen | undefined,
   write: WriteDocument | undefined,
-): AgentRequest["invoke"] {
+): Pick<AgentRequest, "invoke" | "consult"> {
   const reads = new Map<string, string>();
   // What each file the turn wrote in the space was left as.
   const left = new Map<string, string | undefined>();
@@ -768,17 +786,35 @@ function editorTools(
     }
   }
 
+  async function consult(read: () => Promise<Reading>): Promise<string> {
+    if (!grants()) throw new WorkAreaError("denied", "Tool access revoked");
+    await backend.refresh?.();
+    const { text, whole } = await read();
+    const { access, view, kept } = current();
+    // The reader looked after the refresh. Only the text the host holds too
+    // can be what an edit is checked against.
+    const file = whole && unlessUnavailable(() => visibleFile(view, kept, whole.path, access));
+    if (whole && file?.content === whole.content) reads.set(whole.path, file.revision);
+    return text;
+  }
+
   // Parallel calls must not see a half-refreshed grant or use another
   // concurrent call's read as the basis for a blind replacement.
   let ready = Promise.resolve();
-  return (input) => {
-    const priorReads = new Map(reads);
-    const result = ready.then(() => invoke(input, priorReads));
+  function inTurn<T>(run: () => Promise<T>): Promise<T> {
+    const result = ready.then(run);
     ready = result.then(
       () => undefined,
       () => undefined,
     );
     return result;
+  }
+  return {
+    invoke(input) {
+      const priorReads = new Map(reads);
+      return inTurn(() => invoke(input, priorReads));
+    },
+    consult: (read) => inTurn(() => consult(read)),
   };
 }
 
@@ -825,7 +861,7 @@ export function createAgentHost(
           progress(text) {
             if (live()) progress?.(text);
           },
-          invoke: editorTools(backend, set, turnId, access, screen, write),
+          ...editorTools(backend, set, turnId, access, screen, write),
         });
         sessionId = outcome.sessionId ?? sessionId;
         return signal.aborted ? { status: "cancelled", sessionId } : outcome;
