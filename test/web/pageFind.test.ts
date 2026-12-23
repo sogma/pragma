@@ -68,6 +68,14 @@ describe("createPageFinder", () => {
     expect(totalOf(finder, "fl.ws", { regexp: true })).toBe(1);
   });
 
+  it("marks its page while it searches it, as the marks are drawn only there", () => {
+    const root = page("<p>cat</p>");
+    const finder = finderOn(root);
+    expect(root.classList.contains("is-finding")).toBe(true);
+    finder.dispose();
+    expect(root.classList.contains("is-finding")).toBe(false);
+  });
+
   it("marks every match and the current one apart, stepping round from either end", () => {
     const finder = finderOn(page("<p>cat <em>cat</em></p><p>cat</p>"));
     finder.search(query("cat"));

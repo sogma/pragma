@@ -4,9 +4,17 @@
 /* A note's text and title stop at the column's left edge at the least, its
    36px box and the toolbar's 20px inset in. All the way down, not only
    beside the column: the text scrolls under it, and lines that wrapped
-   around it would break at other words on every scroll. */
+   around it would break at other words on every scroll.
+
+   A Table's grid scrolls to its last cell and checkbox beside the column,
+   4px clear of it.
+
+   The rule sets variables and names nothing inside the group: a :has() on
+   the group that reaches into it has the browser recheck all the group holds
+   on every change. */
 .editor-group:has(.editor-toolbar-below > .format-column:not([hidden])) {
   --column-inset: 56px;
+  --column-grid-inset: 60px;
 }
 
 /* The foot's handle: a short bar across the bottom border, gray until the

@@ -37,13 +37,18 @@
 /* A match where find searches a page (web/pageFind.ts), in the editor's
    colours. The browser's highlight registry draws it over the page's text;
    a field's text takes no highlight, so a field holding a match is filled
-   whole. */
-::highlight(find-match) {
+   whole.
+
+   Only inside the page being searched: on every element, a highlight makes
+   the browser work out one more style for each, on every change. */
+.is-finding::highlight(find-match),
+.is-finding ::highlight(find-match) {
   background-color: var(--find-match-bg);
   color: var(--find-match-fg);
 }
 
-::highlight(find-current) {
+.is-finding::highlight(find-current),
+.is-finding ::highlight(find-current) {
   background-color: var(--find-current-bg);
   color: var(--find-match-fg);
 }

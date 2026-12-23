@@ -38,9 +38,27 @@ textarea,
    tokens; unset, each reverts to the browser's own. A document's text takes
    the editor's (selection.css), and CodeMirror draws its own, so text inside
    one stays out: the ink would show a format's see-through characters. */
-:not(.cm-content *)::selection {
-  background: var(--selection-interface-bg, revert);
-  color: var(--selection-interface-ink, revert);
+@supports not selector(::search-text) {
+  :not(.cm-content *)::selection {
+    background: var(--selection-interface-bg, revert);
+    color: var(--selection-interface-ink, revert);
+  }
+}
+
+/* The same where a selection's look is inherited: the root alone carries it,
+   and an editor's lines undo the ink. A rule matching every element has the
+   browser work out a second style for each one, on every change. No query
+   asks for the inheritance, so this one names a highlight that only engines
+   with it draw. */
+@supports selector(::search-text) {
+  :root::selection {
+    background: var(--selection-interface-bg, revert);
+    color: var(--selection-interface-ink, revert);
+  }
+
+  .cm-line::selection {
+    color: currentcolor;
+  }
 }
 
 /* Form controls don't inherit font-size in any UA stylesheet, so without this

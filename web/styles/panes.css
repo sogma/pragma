@@ -122,10 +122,9 @@
   margin-top: 12px;
 }
 
-/* The grid scrolls to its last cell and checkbox beside the Tools column.
-   Clear the 36px box, its 20px inset and a 4px gap. */
-.editor-group:has(.editor-toolbar-below > .format-column:not([hidden])) .editor-table > .data-table-form {
-  margin-inline-end: 60px;
+/* Clear of the Tools column, while it shows (format-column.css). */
+.editor-table > .data-table-form {
+  margin-inline-end: var(--column-grid-inset, 0);
 }
 
 /* A card's open disc reaches 10px above it (data-cards.css), and the first

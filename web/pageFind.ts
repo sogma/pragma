@@ -400,6 +400,8 @@ export function createPageFinder(options: PageFinderOptions): Finder {
   // Typing in a field changes no markup, so the page's own input events
   // count too. A mark is an attribute, which the observer doesn't watch.
   const observer = new MutationObserver(refresh);
+  // find-card.css draws the marks only inside a page marked so.
+  options.root.classList.add("is-finding");
   observer.observe(options.root, { childList: true, subtree: true, characterData: true });
   options.root.addEventListener("input", refresh);
   options.root.addEventListener("change", refresh);
@@ -429,6 +431,7 @@ export function createPageFinder(options: PageFinderOptions): Finder {
       options.root.removeEventListener("input", refresh);
       options.root.removeEventListener("change", refresh);
       unpaint();
+      options.root.classList.remove("is-finding");
       matches = [];
       current = -1;
       query = undefined;
