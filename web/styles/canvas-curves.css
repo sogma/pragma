@@ -25,6 +25,15 @@
   padding: 0 4px;
 }
 
+/* The chosen segment fills in its curve's color, so RGB's is neutral: the
+   accent is a blue in most themes, and would read as the blue channel's.
+   The palette clears 3:1 against --bg-primary in every theme, where white
+   is too faint on the dark theme's green. */
+.canvas-curves-toolbar .segmented-option[aria-pressed="true"] {
+  background: var(--curve-color, var(--text-primary));
+  color: var(--bg-primary);
+}
+
 .canvas-curves-toolbar .edited::after {
   content: "";
   position: absolute;
@@ -33,6 +42,11 @@
   height: 2px;
   border-radius: var(--pill-radius);
   background: var(--curve-color, currentColor);
+}
+
+/* In its channel's color the mark would vanish into the fill. */
+.canvas-curves-toolbar .edited[aria-pressed="true"]::after {
+  background: currentColor;
 }
 
 .canvas-curves-graph {
@@ -48,6 +62,7 @@
   background:
     linear-gradient(var(--border-muted) 1px, transparent 1px) 0 0 / 25% 25%,
     linear-gradient(90deg, var(--border-muted) 1px, transparent 1px) 0 0 / 25% 25%,
+    linear-gradient(to bottom right, var(--curve-adds, transparent), var(--curve-takes, transparent)),
     var(--bg-primary);
   cursor: crosshair;
   touch-action: none;
@@ -69,6 +84,26 @@
 .canvas-levels-group > svg[data-channel="b"],
 .canvas-curves-graph[data-channel="b"] {
   --curve-color: var(--pragma-blue);
+}
+
+/* What a curve does to the picture on each side of the diagonal: above it
+   adds the channel's color, below it leaves the complement. Crimson is the
+   palette's nearest to magenta. */
+.canvas-curves-graph:not([data-channel="rgb"]) {
+  --curve-adds: color-mix(in srgb, var(--curve-color) 30%, transparent);
+  --curve-takes: color-mix(in srgb, var(--curve-complement) 30%, transparent);
+}
+
+.canvas-curves-graph[data-channel="r"] {
+  --curve-complement: var(--pragma-cyan);
+}
+
+.canvas-curves-graph[data-channel="g"] {
+  --curve-complement: var(--pragma-crimson);
+}
+
+.canvas-curves-graph[data-channel="b"] {
+  --curve-complement: var(--pragma-yellow);
 }
 
 .canvas-curves-graph::before,
