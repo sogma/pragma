@@ -1,0 +1,32 @@
+/* A node a run leaves out: a disabled one greyed and tagged, one a disabled
+   node feeds dimmed. Its pins fade with it and meet the wires' dashes
+   (pane.css).
+
+   The fade is on what the card holds and on its edge and border (nodes.css),
+   never opacity on the card itself: its background stays solid, or the wires
+   and cards behind it show through its text. */
+.flow-node.disabled {
+  --node-strength: 40%;
+}
+
+.flow-node.skipped {
+  --node-strength: 60%;
+}
+
+.flow-node:is(.disabled, .skipped) > * {
+  opacity: var(--node-strength);
+}
+
+.flow-node-disabled-tag {
+  display: none;
+  flex: none;
+  margin-left: auto;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.flow-node.disabled .flow-node-disabled-tag {
+  display: inline;
+}

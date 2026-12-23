@@ -58,7 +58,7 @@
   border-color: var(--diff-add-fg);
   box-shadow:
     var(--shadow-card),
-    inset 0 3px 0 var(--node-color),
+    inset 0 3px 0 var(--node-edge),
     0 0 0 4px var(--diff-add-bg);
 }
 

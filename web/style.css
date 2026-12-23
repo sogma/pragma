@@ -92,6 +92,7 @@
 @import "./styles/chart.css" layer(primitives);
 @import "./styles/flow/pane.css" layer(components);
 @import "./styles/flow/nodes.css" layer(components);
+@import "./styles/flow/left-out.css" layer(components);
 @import "./styles/flow/node-icons.css" layer(components);
 @import "./styles/flow/ports.css" layer(components);
 @import "./styles/flow/zones.css" layer(components);

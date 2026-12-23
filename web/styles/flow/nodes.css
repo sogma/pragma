@@ -30,21 +30,26 @@
 
    The fade is over --bg-secondary, not --bg-primary: .flow-pane has no
    background of its own, so a card in the base token blends into the graph.
-   --bg-secondary gives a subtler lift than --bg-inset. */
+   --bg-secondary gives a subtler lift than --bg-inset.
+
+   --node-strength is how much of the edge and border shows over the graph's
+   color; a card a run leaves out lowers it (left-out.css). */
 .flow-node:not(.tinted) {
   --node-color: var(--border-color);
 }
 
 .flow-node {
+  --node-edge: color-mix(in srgb, var(--node-color) var(--node-strength, 100%), var(--bg-primary));
+  --node-line: color-mix(in srgb, var(--border-color) var(--node-strength, 100%), var(--bg-primary));
   background: linear-gradient(
     180deg,
-    color-mix(in srgb, var(--node-color) 12%, var(--bg-secondary)),
-    color-mix(in srgb, var(--node-color) 2%, var(--bg-secondary)) 100%
+    color-mix(in srgb, var(--node-edge) 12%, var(--bg-secondary)),
+    color-mix(in srgb, var(--node-edge) 2%, var(--bg-secondary)) 100%
   );
-  border-color: color-mix(in srgb, var(--node-color) 49%, var(--border-color));
+  border-color: color-mix(in srgb, var(--node-edge) 49%, var(--node-line));
   box-shadow:
     var(--shadow-card),
-    inset 0 3px 0 var(--node-color);
+    inset 0 3px 0 var(--node-edge);
 }
 
 /* A node of a type this version doesn't have (nodeCard.ts): dashed, with no
@@ -52,7 +57,7 @@
    class, so .running and .selected outrank its border. */
 .flow-node-stand-in {
   border-style: dashed;
-  border-color: var(--text-faint);
+  border-color: color-mix(in srgb, var(--text-faint) var(--node-strength, 100%), var(--bg-primary));
   box-shadow: var(--shadow-card);
 }
 
@@ -122,31 +127,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-/* A node a run leaves out: a disabled one greyed and tagged, one a disabled
-   node feeds dimmed. Opacity on the whole card, so its pins fade with it and
-   meet the wires' dashes (pane.css). */
-.flow-node.disabled {
-  opacity: 0.4;
-}
-
-.flow-node.skipped {
-  opacity: 0.6;
-}
-
-.flow-node-disabled-tag {
-  display: none;
-  flex: none;
-  margin-left: auto;
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-
-.flow-node.disabled .flow-node-disabled-tag {
-  display: inline;
 }
 
 /* How many pins a card hides, at the title's end, after the disabled tag

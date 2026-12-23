@@ -418,7 +418,7 @@ export interface NodeCardDeps {
 }
 
 /** Marks each card with what a run does with it (nodesLeftOut): a disabled
- * one greyed with its tag, one a disabled node feeds dimmed (nodes.css),
+ * one greyed with its tag, one a disabled node feeds dimmed (left-out.css),
  * and neither's Generate pressable, since it would run nothing. */
 export function markLeftOut(cards: ReadonlyMap<string, HTMLElement>, leftOut: ReadonlyMap<string, string>): void {
   for (const [id, el] of cards) {
@@ -2695,7 +2695,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     const nameEl = document.createElement("span");
     nameEl.className = "flow-node-name";
     nameEl.textContent = flowNode.label || definition.label;
-    // Shown only on a disabled card (nodes.css), so Disable and Enable need
+    // Shown only on a disabled card (left-out.css), so Disable and Enable need
     // no rebuild.
     const disabledTag = document.createElement("span");
     disabledTag.className = "flow-node-disabled-tag";
