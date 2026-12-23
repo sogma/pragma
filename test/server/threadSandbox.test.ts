@@ -6,6 +6,7 @@ import { findSpaceId, globalSpaceStorageDir, loadGlobalConfig } from "../../src/
 import type {
   SpaceChangesResponse,
   TextFileResponse,
+  ThreadLogResponse,
   ThreadReviewOriginalResponse,
   ThreadReviewResponse,
 } from "../../src/protocol/api.ts";
@@ -354,6 +355,24 @@ describe("the built-in thread sandbox", () => {
     });
     expect((await decide(app, await details(app), "keep")).status).toBe(204);
     expect(readFileSync(path.join(root, note), "utf8")).toBe("Mira");
+  });
+
+  it("marks a question cut off without an answer, but not while something is answering it", async () => {
+    const { app, root, spaceId } = fixture();
+    model(async () => {});
+    expect((await ask(app)).status).toBe(200);
+    const open = () => get<ThreadLogResponse>(app, `threads/open?id=${A}`);
+    const { entries } = await open();
+    expect(JSON.stringify(entries)).not.toContain("interrupted");
+    const question = { kind: "asked", text: "Go on" };
+    await threadStore().append(spaceId, A, [{ type: "asked", at: Date.now(), text: question.text }]);
+    await createEditorSandbox(root)?.withAgentTurn(A, async () => {
+      expect(await open()).toMatchObject({ entries: [...entries, question] });
+      expect(JSON.stringify(await open())).not.toMatch(/interrupted|agentBusy/);
+    });
+    expect((await open()).entries).toEqual([...entries, { ...question, interrupted: true }]);
+    expect((await ask(app)).status).toBe(200);
+    expect((await open()).entries.filter((entry) => "interrupted" in entry)).toHaveLength(1);
   });
 
   it("serves a pending document as the thread first found it, and says once the space's copy moves on", async () => {

@@ -35,17 +35,27 @@ export function directory(path: string): SpaceEntry {
 // A folder move must conflict if another writer changed the children after
 // the listing was read. Ordinary sibling edits need only the file revision.
 export function stampFolders(entries: Entries): void {
-  const dirs = [...entries.values()].filter((e) => e.kind === "directory").map((e) => e.path);
-  for (const path of dirs.sort((a, b) => b.length - a.length)) {
-    const children = childrenOf(entries, path).map((child) => [child.path, child.kind, child.revision]);
+  const folders = new Map<string, string[]>();
+  for (const { path, kind } of entries.values()) if (kind === "directory") folders.set(path, []);
+  for (const path of entries.keys()) if (isChild(dirnameOf(path), path)) folders.get(dirnameOf(path))?.push(path);
+  // A folder's stamp covers those inside it, so the innermost come first.
+  for (const [path, names] of [...folders].sort(([a], [b]) => b.length - a.length)) {
+    const children = names.sort().map((name) => {
+      const child = entries.get(name);
+      return [name, child?.kind, child?.revision];
+    });
     const revision = createHash("sha256").update(JSON.stringify(children)).digest("hex");
     entries.set(path, Object.freeze({ kind: "directory", path, revision }));
   }
 }
 
-function childrenOf(entries: Entries, path: string) {
+function isChild(folder: string, path: string) {
+  return path !== folder && dirnameOf(path) === folder && isWithinAddress(folder, path);
+}
+
+function childrenOf(entries: Entries, folder: string) {
   return [...entries.values()]
-    .filter((e) => e.path !== path && dirnameOf(e.path) === path && isWithinAddress(path, e.path))
+    .filter(({ path }) => isChild(folder, path))
     .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 }
 

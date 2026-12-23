@@ -1,7 +1,16 @@
 import { fork } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import fs, {
+  appendFileSync,
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import { assert, describe, expect, it, onTestFinished, vi } from "vitest";
 import { withHostStateLock } from "../../src/config/hostStateFile.ts";
@@ -680,6 +689,76 @@ describe("a Keep that can't finish", () => {
     await copy.decide(review, "keep", allow);
     expect(readFileSync(path.join(spaceRoot, "B.md"), "utf8")).toBe("new B.md");
     expect(readFileSync(path.join(options.spaceRoot, "B.md"), "utf8")).toBe("b");
+  });
+});
+
+describe("files nobody touched", () => {
+  /** The files opened from here on, by their paths. */
+  function openedFiles() {
+    const { openSync } = fs;
+    const opened: string[] = [];
+    fs.openSync = (file, ...rest) => {
+      opened.push(String(file));
+      return openSync(file, ...rest);
+    };
+    syncBuiltinESMExports();
+    onTestFinished(() => {
+      fs.openSync = openSync;
+      syncBuiltinESMExports();
+    });
+    return opened;
+  }
+
+  it("opens no media, kept or waiting, for a read or an edit of a note", async () => {
+    const options = fixture({ "A.md": "original", "B.md": "other" });
+    const media = Buffer.alloc(2 * 1024 * 1024, 7);
+    writeFileSync(path.join(options.spaceRoot, "Kept.mp4"), media);
+    writeFileSync(path.join(options.spaceRoot, "Kept.jpg"), media.subarray(0, 4096));
+    const area = await openSandboxBackend(options);
+    const other = area.begin(area.thread("B"));
+    const job = { set: other, jobId: "render", step: testStep, inputs: "scene", path: "Waiting.mp4" };
+    await area.reserveJob(job, allow);
+    await area.settleJob(job, media.fill(9), allow);
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 3_000 });
+    onTestFinished(() => void vi.useRealTimers());
+    await area.refresh();
+    const window = await openSandboxBackend(options);
+
+    const opened = openedFiles();
+    for (const backend of [area, window]) {
+      await backend.refresh();
+      expect(backend.working().readText("A.md")).toMatch(/original|edit/);
+      const set = backend.begin(backend.thread("A"));
+      const edit = replace(backend.working(), "A.md", "edit");
+      await backend.stage(call(set, backend === area ? "one" : "two"), [edit], allow);
+    }
+    const waiting = createHash("sha256").update(media).digest("hex");
+    const unrelated = opened.filter((file) => /\.(mp4|jpg)$|B\.md$/.test(file) || file.endsWith(waiting));
+    expect(opened.length).toBeGreaterThan(0);
+    expect(unrelated).toEqual([]);
+
+    const before = revision(area.kept(), "Kept.mp4");
+    rewriteFile(path.join(options.spaceRoot, "Kept.mp4"), media.fill(5));
+    await area.refresh();
+    expect(revision(area.kept(), "Kept.mp4")).not.toBe(before);
+    expect(area.kept().readBytes("Kept.mp4", { start: 0, end: 0 })).toEqual(new Uint8Array([5]));
+    expect(area.working().readBytes("Waiting.mp4", { start: 0, end: 0 })).toEqual(new Uint8Array([9]));
+  });
+
+  it("saves a working copy changed from outside, one just as long too", async () => {
+    const options = fixture();
+    const area = await openSandboxBackend(options);
+    const set = area.begin(area.thread("A"));
+    await area.stage(call(set), [replace(area.working(), "A.md", "pending")], allow);
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 3_000 });
+    onTestFinished(() => void vi.useRealTimers());
+    await area.refresh();
+    const base = path.join(options.hostDir, "waiting", "default");
+    rewriteFile(path.join(base, "files", "A.md"), "outside");
+    await area.refresh();
+    expect(readFileSync(path.join(base, "files", "A.md"), "utf8")).toBe("pending");
+    const [saved] = readdirSync(path.join(base, "recovery"));
+    expect(readFileSync(path.join(base, "recovery", saved, "A.md"), "utf8")).toBe("outside");
   });
 });
 

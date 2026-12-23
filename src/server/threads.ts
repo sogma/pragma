@@ -192,7 +192,7 @@ export async function openThread(
   let events = await read();
   if (!events) return;
   let busy = false;
-  if (sandbox && chatAgent(events)) {
+  if (sandbox) {
     const last = events.findLast(({ type }) => type === "asked" || type === "answered" || type === "failed");
     if (last?.type === "asked") {
       const current = await sandbox.inspectAgentTurn(threadId, async (held) => ({ held, events: await read() }));
@@ -204,11 +204,13 @@ export async function openThread(
   const thread = summarizeThread(threadId, events);
   if (!thread) return;
   const entries = threadEntries(events);
-  const agentBusy = thread.agent && markInterruptions(entries, busy);
+  // Without a sandbox a turn holds no lease, so nothing tells one that was
+  // cut off from one still running.
+  const running = !!sandbox && markInterruptions(entries, busy);
   return {
     thread: placed(thread, scopesNow(spaceRoot), folderThere(spaceRoot)),
     entries,
-    ...(agentBusy && { agentBusy }),
+    ...(running && thread.agent && { agentBusy: running }),
   };
 }
 

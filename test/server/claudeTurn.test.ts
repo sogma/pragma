@@ -243,7 +243,7 @@ describe("a Claude Code thread", () => {
     const open = threadReader(root, thread);
     const opened = await open();
     expect(opened.agentBusy).toBeUndefined();
-    expect(opened.entries.at(-1)).toEqual({ kind: "asked", text: "Second" });
+    expect(opened.entries.at(-1)).toEqual({ kind: "asked", text: "Second", interrupted: true });
     await expect(decide()).rejects.toMatchObject({ code: "conflict" });
     expect(readdirSync(leases)).toEqual([thread]);
     await deleteThread(root, thread, host().sandboxId);

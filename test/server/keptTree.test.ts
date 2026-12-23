@@ -15,10 +15,11 @@ import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import { assert, describe, expect, it, onTestFinished, vi } from "vitest";
 import { contentFiles } from "../../src/server/contentFiles.ts";
-import type { ByteSource } from "../../src/server/workArea/byteSource.ts";
+import { type ByteSource, copyBytes } from "../../src/server/workArea/byteSource.ts";
 import { applyStep, type KeepStep, planSteps, preflightSteps, scanKept } from "../../src/server/workArea/keptTree.ts";
 import { tempDir } from "../support/isolation.ts";
 import { canLockFolders, lockedFolder } from "../support/lockedFolder.ts";
+import { rewriteFile } from "../support/rewriteFile.ts";
 
 const text = (value: string) => new TextEncoder().encode(value);
 const hash = (value: Uint8Array) => createHash("sha256").update(value).digest("hex");
@@ -72,7 +73,11 @@ describe("large kept files", () => {
     );
     try {
       const entries = scanKept(origin, true);
-      expect(entries.get("Small.md")).toBeInstanceOf(Uint8Array);
+      const small = entries.get("Small.md");
+      assert(small);
+      requests.length = 0;
+      expect(copyBytes(small)).toEqual(new Uint8Array(bytes.subarray(0, mib)));
+      expect(requests).toEqual([]);
       const source = entries.get(name);
       assert(source && !(source instanceof Uint8Array));
       expect(source.hash).toBe(hash(bytes));
@@ -417,6 +422,38 @@ describe("kept tree", () => {
     },
   );
 
+  it("reads again only what changed since the last scan, once a file's times can tell", () => {
+    const root = tempDir();
+    mkdirSync(path.join(root, "Notes"));
+    const names = ["Clip.mp4", "Notes/Plan.md", "Photo.jpg"];
+    for (const name of names) writeFileSync(path.join(root, name), "same length 1");
+    const spy = vi.spyOn(contentFiles, "withReaderSync");
+    onTestFinished(() => spy.mockRestore());
+    const scan = () => {
+      spy.mockClear();
+      const entries = scanKept(root, true);
+      const read = spy.mock.calls.map(([file]) => path.relative(root, file).split(path.sep).join("/"));
+      return { entries, read: read.sort() };
+    };
+    // A second change could still leave the same times, so both scans read.
+    expect(scan().read).toEqual(names);
+    expect(scan().read).toEqual(names);
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 3_000 });
+    onTestFinished(() => void vi.useRealTimers());
+    expect(scan().read).toEqual(names);
+    const first = scan();
+    expect(first.read).toEqual([]);
+    rewriteFile(path.join(root, "Notes/Plan.md"), "same length 2");
+    const second = scan();
+    expect(second.read).toEqual(["Notes/Plan.md"]);
+    expect(second.entries.get("Notes/Plan.md")).toMatchObject({ hash: hash(text("same length 2")) });
+    expect(second.entries.get("Clip.mp4")).toBe(first.entries.get("Clip.mp4"));
+    renameSync(path.join(root, "Photo.jpg"), path.join(root, "Notes/Photo.jpg"));
+    const third = scan();
+    expect(third.read).toEqual(["Notes/Photo.jpg"]);
+    expect([...third.entries.keys()]).toEqual(["Clip.mp4", "Notes", "Notes/Photo.jpg", "Notes/Plan.md"]);
+  });
+
   it("lists a file that is still being written and reads it once it settles", () => {
     const root = tempDir();
     const file = path.join(root, "Log.md");
@@ -430,11 +467,11 @@ describe("kept tree", () => {
     });
     onTestFinished(() => spy.mockRestore());
     const growing = scanKept(root, true);
-    expect(growing.get("Plan.md")).toEqual(text("old"));
+    expect(growing.get("Plan.md")).toMatchObject({ hash: hash(text("old")) });
     const log = growing.get("Log.md");
     assert(log && !(log instanceof Uint8Array));
     expect(() => log.visit(() => {})).toThrow(expect.objectContaining({ code: "unavailable" }));
     writes = 1;
-    expect(scanKept(root, true).get("Log.md")).toEqual(text("start..."));
+    expect(scanKept(root, true).get("Log.md")).toMatchObject({ hash: hash(text("start...")) });
   });
 });

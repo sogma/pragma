@@ -11,6 +11,12 @@ export interface ByteSource {
 
 export type FileBytes = Uint8Array | ByteSource;
 
+/** Bytes that stay in memory, hashed once however often they are asked for.
+ * Nothing may change `data` afterwards. */
+export function heldBytes(data: Uint8Array): ByteSource {
+  return Object.freeze<ByteSource>({ hash: byteHash(data), size: data.byteLength, visit: (consume) => consume(data) });
+}
+
 export function visitBytes(data: FileBytes, consume: (chunk: Uint8Array) => void): void {
   if (data instanceof Uint8Array) consume(data);
   else data.visit(consume);

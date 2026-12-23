@@ -3,8 +3,10 @@ import { linkSync, mkdirSync, renameSync, rmdirSync, type Stats, unlinkSync } fr
 import { basename, relative, resolve, sep } from "node:path";
 import { entryNameKey, isHiddenName, isNamed, newEntryNameProblem } from "../../protocol/entryName.ts";
 import { basenameOf, dirnameOf } from "../../protocol/rootedPath.ts";
+import { fileKindForPath } from "../../protocol/types.ts";
 import { contentFiles, folderWritableSync, writeExclusiveSync } from "../contentFiles.ts";
-import { type ByteSource, byteHash, byteSize, type FileBytes, visitBytes } from "./byteSource.ts";
+import { type ByteSource, byteHash, byteSize, type FileBytes, heldBytes, visitBytes } from "./byteSource.ts";
+import { isSettled } from "./fileStamp.ts";
 import { DiskError, WorkAreaError } from "./spaceFS.ts";
 import { check } from "./spaceSnapshot.ts";
 
@@ -51,17 +53,19 @@ function rootFolder(root: string): string {
   return folder;
 }
 
-function sameFile(info: Stats, current: Stats | undefined) {
-  check(
-    current?.isFile() &&
-      current.dev === info.dev &&
-      current.ino === info.ino &&
-      current.size === info.size &&
-      current.ctimeMs === info.ctimeMs &&
-      current.mtimeMs === info.mtimeMs,
-    "conflict",
-    "The kept file changed while reading",
+function unchanged(info: Stats, current: Stats | undefined) {
+  return (
+    !!current?.isFile() &&
+    current.dev === info.dev &&
+    current.ino === info.ino &&
+    current.size === info.size &&
+    current.ctimeMs === info.ctimeMs &&
+    current.mtimeMs === info.mtimeMs
   );
+}
+
+function sameFile(info: Stats, current: Stats | undefined) {
+  check(unchanged(info, current), "conflict", "The kept file changed while reading");
 }
 
 function chunks(file: string, info: Stats, consume: (chunk: Uint8Array) => void) {
@@ -155,17 +159,42 @@ function folderNames(dir: string): string[] {
   }
 }
 
+// What the last scan of each root read. The next one reads only files whose
+// stats differ, so a view can miss a change that leaves them all alike. A
+// Keep reads each file it is about to write over, whatever a scan says.
+type Scan = Map<string, { info: Stats; data: FileBytes }>;
+const scans = new Map<string, Scan>();
+
+function isMedia(path: string) {
+  return ["image", "video", "audio", "pdf"].includes(fileKindForPath(path) ?? "");
+}
+
 export function scanKept(root: string, stream?: false): Map<string, Uint8Array | null>;
 export function scanKept(root: string, stream: true): Map<string, FileBytes | null>;
 export function scanKept(root: string, stream = false): Map<string, FileBytes | null> {
   return onDisk(root, () => {
     const folder = rootFolder(root);
     const entries = new Map<string, FileBytes | null>();
+    const last = scans.get(folder);
+    const seen: Scan = new Map();
 
     function scanFile(path: string, file: string, info: Stats, retry = true): FileBytes | undefined {
+      const prior = stream ? last?.get(path) : undefined;
+      if (prior && unchanged(prior.info, info)) {
+        seen.set(path, prior);
+        return prior.data;
+      }
       const large = stream && info.size > CHUNK_SIZE;
+      const started = Date.now();
       try {
-        return large ? keptSource(folder, path, file, info) : bytes(file, info);
+        // Text stays in memory, so a view still reads as it was after a save
+        // from outside. Media would take far too much of it.
+        let data: FileBytes;
+        if (!stream) data = bytes(file, info);
+        else if (large || isMedia(path)) data = keptSource(folder, path, file, info);
+        else data = heldBytes(bytes(file, info));
+        if (isSettled(info, started)) seen.set(path, { info, data });
+        return data;
       } catch (error) {
         const current = scanned(file);
         if (!current?.isFile()) return;
@@ -195,6 +224,7 @@ export function scanKept(root: string, stream = false): Map<string, FileBytes | 
       }
     }
     visit(contentFiles.namesSync(folder), folder, "");
+    if (stream) scans.set(folder, seen);
     return entries;
   });
 }

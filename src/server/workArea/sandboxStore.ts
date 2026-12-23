@@ -23,6 +23,7 @@ import { globalCacheDir, globalConfigDir, globalSpaceStorageDir, globalThreadsDi
 import { isThreadId } from "../../protocol/api.ts";
 import { entryNameKey, newEntryNameProblem } from "../../protocol/entryName.ts";
 import { type ByteSource, byteHash, byteSize, copyBytes, type FileBytes, visitBytes } from "./byteSource.ts";
+import { isSettled } from "./fileStamp.ts";
 import { DiskError, WorkAreaError } from "./spaceFS.ts";
 import { check } from "./spaceSnapshot.ts";
 
@@ -128,6 +129,23 @@ function inspectFile(file: string, consume?: (chunk: Uint8Array) => void) {
     }
     return { hash: digest.digest("hex"), size };
   });
+}
+
+// What was last read of each stored file and working copy, by path. A pending
+// video would otherwise be read whole on every request.
+const inspected = new Map<string, { stamp: string; hash: string; size: number }>();
+
+/** A file's hash and size, read again only when its stats changed. Nobody but
+ * Pragma writes `ours`, so one of those needs no time to settle. */
+function inspectOnce(file: string, ours: boolean) {
+  const { dev, ino, size, ctimeMs, mtimeMs, ctimeNs, mtimeNs } = lstatSync(file, { bigint: true });
+  const stamp = [dev, ino, size, ctimeNs, mtimeNs].join(":");
+  const prior = inspected.get(file);
+  if (prior?.stamp === stamp) return prior;
+  const settled = ours || isSettled({ ctimeMs: Number(ctimeMs), mtimeMs: Number(mtimeMs) }, Date.now());
+  const read = { stamp, ...inspectFile(file) };
+  if (settled) inspected.set(file, read);
+  return read;
 }
 
 function writeNew(file: string, data: Uint8Array | string) {
@@ -568,18 +586,12 @@ export function createSandboxStore(
   // Editor streams need a seekable file. Only hand out the immutable
   // version after checking its identity, never a writable working copy.
   // It needs no lock: a version the log names stays for a while after.
-  const verified = new Map<string, string>();
   function versionPath(id: string, hash: string): string {
     return storage(() => {
       assertHash(hash);
       const file = path.join(directory(path.join(sandbox(id), "versions")), hash);
       check(regular(file), "storage", "Missing sandbox version");
-      const stat = lstatSync(file, { bigint: true });
-      const stamp = [stat.dev, stat.ino, stat.ctimeNs, stat.size].join(":");
-      if (verified.get(file) !== stamp) {
-        source(id, hash);
-        verified.set(file, stamp);
-      }
+      check(inspectOnce(file, true).hash === hash, "storage", "Damaged sandbox version");
       return file;
     });
   }
@@ -590,7 +602,8 @@ export function createSandboxStore(
     function verify(consume?: (chunk: Uint8Array) => void) {
       return storage(() => {
         if (!held) assertLocation();
-        const data = inspectFile(path.join(directory(folder), hash), consume);
+        const file = path.join(directory(folder), hash);
+        const data = consume ? inspectFile(file, consume) : inspectOnce(file, true);
         check(data.hash === hash, "storage", "Damaged sandbox version");
         return data.size;
       });
@@ -708,7 +721,7 @@ export function createSandboxStore(
             if (tree.get(logical) !== null) rmdirSync(file);
             continue;
           }
-          const { hash } = inspectFile(file);
+          const { hash } = inspectOnce(file, false);
           if (tree.get(logical) === hash) {
             tree.delete(logical);
           } else if (regular(path.join(versions, hash))) {
@@ -749,7 +762,7 @@ export function createSandboxStore(
         const since = released(hash) ?? Math.max(lstatSync(file).mtimeMs, began);
         if (Date.now() - since <= UNUSED_FOR || !regular(file)) continue;
         unlinkSync(file);
-        verified.delete(file);
+        inspected.delete(file);
       } catch {
         // The change that ran this is already made. The next one tries again.
       }
