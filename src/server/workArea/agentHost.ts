@@ -24,7 +24,10 @@ import {
   isMarkdownFile,
   isTableFile,
   mediaTypeForPath,
+  type TableColumn,
   type TableFile,
+  type TableRow,
+  tableCell,
   unusedRowId,
 } from "../../protocol/types.ts";
 import { checkFlowInView } from "../checkProposal.ts";
@@ -261,33 +264,81 @@ function miswritten(text: string, table: TableFile): string | undefined {
 }
 
 // What in a Table keeps it from being staged at all, whatever its rows say.
-function unsupportedTable({ version, columns, links }: TableFile): string | undefined {
+function unsupportedTable({ version, columns, links }: TableFile, added: boolean): string | undefined {
   if (version !== emptyTable().version) return `its format version is ${JSON.stringify(version)}`;
   if (!columns.length) return "it has no columns";
   if (links?.length) return "it links Flows";
   for (const { id, type, mediaFolder, unknownType, unknownAttributes } of columns) {
-    if (holdsPath(type) || mediaFolder) return `its column ${JSON.stringify(id)} holds paths`;
+    if (added && (holdsPath(type) || mediaFolder)) return `its column ${JSON.stringify(id)} holds paths`;
     if (unknownType || unknownAttributes) {
       return `its column ${JSON.stringify(id)} has a type or an attribute Pragma doesn't know`;
     }
   }
 }
 
+// Gives each added row an id, or says which path cell changed. Nothing here
+// checks what a path names, so only the user sets one: a row keeps its own.
+//
+// A row already there never gains an id. One without is told by its cells when
+// unchanged, else by its place or its paths, never by a value many rows share.
+// A row that lost only its path is that row still, not an added one.
+function settleRows({ columns, rows }: TableFile, prior: readonly TableRow[]): string | undefined {
+  const paths = columns.filter(({ type }) => holdsPath(type));
+  const others = columns.filter(({ type }) => !holdsPath(type));
+  const cell = (row: TableRow | undefined, { id }: TableColumn) => (row && tableCell(row.values, id)) ?? "";
+  const same = (row: TableRow, was: TableRow, among: readonly TableColumn[]) =>
+    among.every((each) => cell(row, each) === cell(was, each));
+  const filled = (row: TableRow, among: readonly TableColumn[]) => among.some((each) => cell(row, each));
+  const cells = (row: TableRow) => JSON.stringify(columns.map((each) => cell(row, each)));
+
+  const left = new Set(prior.filter(({ id }) => !id));
+  const byId = new Map(prior.map((row) => [row.id, row]));
+  const byCells = Map.groupBy(left, cells);
+  // Every unchanged row is claimed before a changed one looks for its own.
+  const claimed = rows.map((row) => (row.id ? byId.get(row.id) : byCells.get(cells(row))?.shift()));
+  for (const was of claimed) if (was) left.delete(was);
+  const changedRow = (row: TableRow, inPlace: TableRow | undefined) => {
+    if (inPlace && left.has(inPlace) && same(row, inPlace, paths)) return inPlace;
+    const among = filled(row, paths) ? paths : others;
+    return filled(row, among) ? [...left].find((was) => same(row, was, among)) : undefined;
+  };
+
+  const ids = new Set([...prior, ...rows].map(({ id }) => id));
+  let place = 0;
+  for (const [index, row] of rows.entries()) {
+    const was = claimed[index] ?? (row.id ? undefined : changedRow(row, prior[place]));
+    if (was) {
+      left.delete(was);
+      place = prior.indexOf(was) + 1;
+    }
+    const changed = paths.find((each) => cell(row, each) !== cell(was, each));
+    if (changed) {
+      return (
+        `A path can't be set, changed or cleared from here: row ${index + 1}, column ${JSON.stringify(changed.id)}. ` +
+        "Leave each row's paths and `data-id` as they are and a new row's paths empty. Tell the user, who can edit them."
+      );
+    }
+    if (row.id || was) continue;
+    row.id = unusedRowId(ids);
+    ids.add(row.id);
+  }
+}
+
 // The general reader tolerates markup it cannot preserve. Only accept tables
-// that round-trip, without linked actions, path dependencies or schema edits.
+// that round-trip, without linked actions, new paths or schema edits.
 // A refusal says why, since the model can fix its own text but not the file.
 function tableContent(text: string, before?: string): { text: string } | { problem: string } {
   const prior = before === undefined ? undefined : parseTableFile(before);
   if (before !== undefined) {
     const why = !prior
       ? "Pragma can't read it"
-      : (unsupportedTable(prior) ?? (miswritten(before, prior) && "it isn't written the way Pragma writes one"));
+      : (unsupportedTable(prior, false) ?? (miswritten(before, prior) && "it isn't written the way Pragma writes one"));
     if (why) return { problem: `This Table can't be changed from here: ${why}. Tell the user, who can edit it.` };
   }
   const table = parseTableFile(text);
   if (!table) return { problem: "This isn't a Table Pragma can read." };
-  const why = unsupportedTable(table);
-  if (why && !prior) return { problem: `This Table can't be made from here: ${why}.` };
+  const why = !prior && unsupportedTable(table, true);
+  if (why) return { problem: `This Table can't be made from here: ${why}.` };
   if (prior && serializeTableFile({ ...table, rows: [] }) !== serializeTableFile({ ...prior, rows: [] })) {
     return {
       problem: "Only a Table's rows can change here. Leave its title, metadata, columns, layout and cards as they are.",
@@ -313,13 +364,8 @@ function tableContent(text: string, before?: string): { text: string } | { probl
     }
     ids.add(id);
   }
-  for (const row of prior?.rows ?? []) if (row.id) ids.add(row.id);
-  for (const row of table.rows) {
-    if (row.id) continue;
-    row.id = unusedRowId(ids);
-    ids.add(row.id);
-  }
-  return { text: serializeTableFile(table) };
+  const problem = settleRows(table, prior?.rows ?? []);
+  return problem ? { problem } : { text: serializeTableFile(table) };
 }
 
 function checkedText(target: string, content: string, before?: string) {

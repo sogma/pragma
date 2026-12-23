@@ -488,6 +488,82 @@ describe("the built-in assistant on a host-selected sandbox", () => {
     });
   });
 
+  // Relative and library addresses alike: the sandbox checks neither.
+  const shots = (rows: TableFile["rows"]) =>
+    serializeTableFile({
+      version: "1.0",
+      columns: [
+        { id: "still", label: "Still", type: "media", mediaFolder: "Stills" },
+        { id: "scene", label: "Scene", type: "path" },
+        { id: "line", label: "Line", type: "text" },
+        { id: "state", label: "State", type: "text" },
+      ],
+      rows,
+    });
+  const shot = (still: string, line: string, state = "todo", scene = "") => ({ still, scene, line, state });
+
+  it("changes, moves, adds and drops the rows of a Table with paths, never a path", async () => {
+    const name = "Notes/Shots.table.html";
+    const first = { id: "one", values: shot("Stills/a.png", "Open", "todo", "Scene.md") };
+    const second = { id: "two", values: shot("lib:stock/b.png", "Close") };
+    const third = { id: "three", values: shot("", "Cut") };
+    const { run, backend } = await fixture({ [name]: shots([first, second, third]) });
+    const refused: [rows: TableFile["rows"], where: string][] = [
+      [[{ ...first, values: { ...first.values, still: "Stills/z.png" } }, second, third], 'row 1, column "still"'],
+      [[{ ...first, values: { ...first.values, scene: "" } }, second, third], 'row 1, column "scene"'],
+      [[first, second, { ...third, values: shot("Stills/a.png", "Cut") }], 'row 3, column "still"'],
+      [[first, second, third, { values: shot("Stills/a.png", "New") }], 'row 4, column "still"'],
+      [[first, { values: second.values }, third], 'row 2, column "still"'],
+    ];
+    const edited = { ...second, values: { ...second.values, line: "Close on the door" } };
+    const { answers } = await run([
+      read(name),
+      ...refused.map(([rows]) => edit(name, shots(rows))),
+      edit(name, shots([edited, first, { values: shot("", "New") }])),
+    ]);
+    for (const [index, [, where]] of refused.entries()) {
+      expect(answers[index + 1]).toContain("A path can't be set, changed or cleared from here:");
+      expect(answers[index + 1]).toContain(where);
+    }
+    expect(parseTableFile(backend.working().readText(name))?.rows).toEqual([
+      edited,
+      first,
+      { id: expect.stringMatching(/^r_[0-9a-f]{8}$/), values: shot("", "New") },
+    ]);
+  });
+
+  describe("a Table whose rows have no id", () => {
+    const name = "Notes/Shots.table.html";
+    const open = { values: shot("Stills/a.png", "Open") };
+    const close = { values: shot("Stills/b.png", "Close") };
+    const cut = { values: shot("", "Cut") };
+    const revised = { values: { ...close.values, line: "Close on the door", state: "done" } };
+    const added = { values: shot("", "New") };
+
+    // docs/protocol.md: a host never adds an id to a row already there.
+    it.each([
+      ["changed where they are", [open, revised, { values: shot("", "Cut to black") }]],
+      ["changed below an added one", [open, added, revised, cut]],
+      ["moved, one changed, above and below an added one", [revised, added, cut, open]],
+    ])("keeps its rows without one: %s", async (_, rows) => {
+      const { run, backend } = await fixture({ [name]: shots([open, close, cut]) });
+      await run([read(name), edit(name, shots(rows))]);
+      expect(parseTableFile(backend.working().readText(name))?.rows).toEqual(
+        rows.map((row) => (row === added ? { id: expect.stringMatching(/^r_[0-9a-f]{8}$/), ...row } : row)),
+      );
+    });
+
+    it.each([
+      ["changed", { ...close.values, still: "Stills/z.png" }],
+      ["cleared", { ...close.values, still: "" }],
+    ])("refuses a path %s in one", async (_, values) => {
+      const { run, backend, set } = await fixture({ [name]: shots([open, close, cut]) });
+      const { answers } = await run([read(name), edit(name, shots([open, { values }, cut]))]);
+      expect(answers[1]).toContain('row 2, column "still"');
+      expect(backend.review(set).operations).toHaveLength(0);
+    });
+  });
+
   it.each([
     [
       "links Flows",
