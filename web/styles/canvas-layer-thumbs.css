@@ -108,13 +108,12 @@
    center 1px in. Placed from --canvas-ratio as the miniature is sized, and
    held 4px above the slot's foot so the disc stays inside its 40px row.
 
-   The disc is the row's own color, hover and selection included, laid over
-   the panel's: a fixed fill or a ring would read as a box over the picture.
+   The disc is the row's own fill, hover, selection and label color
+   included: a fixed fill or a ring would read as a box over the picture.
 
    The glyph is 12px because every icon strokes at 1.5 (icons.css): any
    smaller and its lines fade, and a heavier copy isn't allowed. */
 .canvas-layer-link {
-  --canvas-layer-link-under: transparent;
   position: absolute;
   left: calc(50% * (1 + min(1, var(--canvas-ratio, 1))) - 8px);
   top: calc(min(50% * (1 + min(1, 1 / var(--canvas-ratio, 1))) - 1px, 100% - 4px) - 7px);
@@ -123,15 +122,7 @@
   display: grid;
   place-items: center;
   border-radius: 50%;
-  background: linear-gradient(var(--canvas-layer-link-under) 0 0), var(--bg-panel);
-}
-
-.canvas-layer-row:hover .canvas-layer-link {
-  --canvas-layer-link-under: var(--bg-hover);
-}
-
-.canvas-layer-row[aria-selected="true"] .canvas-layer-link {
-  --canvas-layer-link-under: var(--bg-selected);
+  background: var(--canvas-row-fill);
 }
 
 .canvas-layer-link-glyph {

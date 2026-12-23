@@ -4,6 +4,7 @@ import {
   afterRemoval,
   blendName,
   freshCopy,
+  groupLabelColor,
   insertAt,
   isWithin,
   layerAtPath,
@@ -90,6 +91,18 @@ describe("a canvas's layer tree", () => {
     const inside = moveLayer(tree(), [1], [1, 1, 0]);
     expect(names(inside.layers)).toEqual(names(tree()));
     expect(inside.at).toEqual([1]);
+  });
+
+  it("finds the label color of the nearest colored group around a layer, never the layer's own", () => {
+    const inner = group("Inner", [{ ...image("Logo"), labelColor: "#0189d2" }]);
+    const layers = [{ ...group("Outer", [inner, image("Sky")]), labelColor: "#0db14c" }, image("Shade")];
+    expect(groupLabelColor(layers, [0, 0, 0])).toBe("#0db14c");
+    expect(groupLabelColor(layers, [0, 1])).toBe("#0db14c");
+    expect(groupLabelColor(layers, [0])).toBeUndefined();
+    expect(groupLabelColor(layers, [1])).toBeUndefined();
+    inner.labelColor = "#ecb72b";
+    expect(groupLabelColor(layers, [0, 0, 0])).toBe("#ecb72b");
+    expect(groupLabelColor(layers, [0, 0])).toBe("#0db14c");
   });
 
   it("counts a place again once a layer above it, or above a group holding it, is taken out", () => {

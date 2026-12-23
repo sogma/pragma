@@ -39,6 +39,19 @@ export function layerAtPath(layers: readonly CanvasLayer[], path: LayerPath): Ca
   return found;
 }
 
+/** The label color of the nearest colored group around `path`. */
+export function groupLabelColor(layers: readonly CanvasLayer[], path: LayerPath): string | undefined {
+  let list = layers;
+  let color: string | undefined;
+  for (const index of path.slice(0, -1)) {
+    const group = list[index];
+    if (group?.kind !== "group") break;
+    color = group.labelColor ?? color;
+    list = group.layers;
+  }
+  return color;
+}
+
 export function samePath(a: LayerPath | undefined, b: LayerPath | undefined): boolean {
   return a !== undefined && b !== undefined && a.length === b.length && a.every((index, at) => index === b[at]);
 }

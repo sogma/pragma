@@ -91,6 +91,7 @@ import {
   BLEND_GROUPS,
   blendName,
   freshCopy,
+  groupLabelColor,
   insertAt,
   isWithin,
   type LayerNode,
@@ -3532,12 +3533,10 @@ export function createCanvasPane(
     eye.append(el("span", "canvas-layer-eye-glyph"));
     eye.disabled = !canEdit();
     eye.addEventListener("click", () => changeLayer(at, { hidden: !layer.hidden }));
-    paintLabel(eye, layer.labelColor);
     return eye;
   }
 
-  // A layer's label color fills its eye, and its name over the canvas while
-  // it's selected, each drawn in the ink that reads on it.
+  // A label color as the styles read it, with the ink that reads on it.
   function paintLabel(element: HTMLElement | undefined, color: string | undefined): void {
     if (!element) return;
     element.classList.toggle("labeled", Boolean(color));
@@ -3550,11 +3549,27 @@ export function createCanvasPane(
     }
   }
 
+  // A layer with no label color of its own wears the nearest colored
+  // group's as a tint alone. Its eye and its name over the canvas stay
+  // plain, so a solid color always marks the layer to change it on.
+  function paintBlock(block: HTMLElement, at: LayerPath, tree: readonly CanvasLayer[]): void {
+    const own = layerAtPath(tree, at)?.labelColor;
+    const fromGroup = own ? undefined : groupLabelColor(tree, at);
+    paintLabel(block, own || fromGroup);
+    block.classList.toggle("from-group", Boolean(fromGroup));
+  }
+
   const eyeAt = (at: LayerPath) =>
     list.querySelector<HTMLElement>(`.canvas-layer-row[data-path="${pathKey(at)}"] .canvas-layer-eye`) ?? undefined;
 
   function previewLabel(at: LayerPath, color: string | undefined): void {
-    paintLabel(eyeAt(at), color);
+    const layer = layerAtPath(layers, at);
+    if (!layer) return;
+    const tree = replaceAt(layers, at, { ...layer, labelColor: color });
+    for (const block of list.querySelectorAll<HTMLElement>(".canvas-layer-block")) {
+      const row = block.querySelector<HTMLElement>(".canvas-layer-row");
+      if (row && isWithin(rowPath(row), at)) paintBlock(block, rowPath(row), tree);
+    }
     if (samePath(at, selected)) paintLabel(selectionName, color);
   }
 
@@ -3571,6 +3586,7 @@ export function createCanvasPane(
     openColorPicker({
       anchor: eye,
       value: asked.labelColor ?? "",
+      fallback: groupLabelColor(layers, at),
       onPick: (hex) => {
         const now = layerAtPath(layers, at);
         if (!asked || !now || !sameLayer(now, asked)) return;
@@ -3718,14 +3734,16 @@ export function createCanvasPane(
     return thumb;
   }
 
+  function shownParts(layer: CanvasLayer): LayerPart[] {
+    return isFxFolded(layer) || standIn?.marks.get(layer)?.kind === "removed" ? [] : partsOf(layer);
+  }
+
   // The rows the list shows, in order: each layer, then its adjustments
   // and its effects while they are unfolded.
   function shownRows(): { node: LayerNode; part?: LayerPart }[] {
     return layerNodes(layers, isFolded).flatMap((node) => [
       { node },
-      ...(isFxFolded(node.layer) || standIn?.marks.get(node.layer)?.kind === "removed"
-        ? []
-        : partsOf(node.layer).map((part) => ({ node, part }))),
+      ...shownParts(node.layer).map((part) => ({ node, part })),
     ]);
   }
 
@@ -3746,13 +3764,8 @@ export function createCanvasPane(
     list.style.setProperty("--canvas-ratio", width && height ? String(width / height) : "1");
     list.replaceChildren(
       ...(standIn?.said.length ? [canvasChangeRow(standIn.said, showingCanvas)] : []),
-      ...shownRows().flatMap(({ node: { layer, path: at, depth }, part }) => {
+      ...layerNodes(layers, isFolded).map(({ layer, path: at, depth }) => {
         const mark = standIn?.marks.get(layer);
-        if (part) {
-          const first = "effect" in part ? part.effect === effectsOf(layer)[0] : part.adjust === 0;
-          const row = partRow(at, depth, layer, part);
-          return first ? [partsLabel(depth, "adjust" in part), row] : [row];
-        }
         const row = el("div", "canvas-layer-row");
         row.setAttribute("role", "treeitem");
         row.setAttribute("aria-level", String(depth + 1));
@@ -3788,7 +3801,16 @@ export function createCanvasPane(
         const group = layer.kind === "group";
         const holding = group && isFolded(layer) && (standIn?.holding.has(layer) ?? false);
         fillChangeRow(row, parts, mark, { group, holding });
-        return row;
+        const block = el("div", "canvas-layer-block");
+        block.setAttribute("role", "none");
+        paintBlock(block, at, layers);
+        block.append(row);
+        for (const part of shownParts(layer)) {
+          const first = "effect" in part ? part.effect === effectsOf(layer)[0] : part.adjust === 0;
+          if (first) block.append(partsLabel(depth, "adjust" in part));
+          block.append(partRow(at, depth, layer, part));
+        }
+        return block;
       }),
     );
     layersPart.toggleAttribute("data-empty", !parsed);

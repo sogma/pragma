@@ -130,11 +130,47 @@
   padding: 0 0 6px;
 }
 
-.canvas-layer-list {
+.canvas-layer-list,
+.canvas-layer-block {
   display: flex;
   flex-direction: column;
   gap: 1px;
+}
+
+.canvas-layer-list {
   outline: none;
+}
+
+/* A layer's row and the lists of its adjustments and effects. A label color
+   tints the block itself, or the gaps between its rows would stripe it.
+
+   Each row tints its own state's fill, stronger at each. One strength for
+   all would read as selected on every labeled row, and a tint over the
+   panel's fill alone would hide a white label's selection. */
+.canvas-layer-block {
+  --canvas-row-state: var(--bg-panel);
+  --canvas-row-tint: 8%;
+}
+
+:is(.canvas-layer-block, .canvas-layer-row, .canvas-layer-part) {
+  --canvas-row-fill: var(--canvas-row-state);
+  border-radius: var(--control-radius);
+  background: var(--canvas-row-fill);
+}
+
+:is(.canvas-layer-row, .canvas-layer-part):hover {
+  --canvas-row-state: var(--bg-hover);
+  --canvas-row-tint: 14%;
+}
+
+:is(.canvas-layer-row, .canvas-layer-part)[aria-selected="true"] {
+  --canvas-row-state: var(--bg-selected);
+  --canvas-row-tint: 24%;
+}
+
+.canvas-layer-block.labeled,
+.canvas-layer-block.labeled > * {
+  --canvas-row-fill: color-mix(in srgb, var(--label-color) var(--canvas-row-tint), var(--canvas-row-state));
 }
 
 /* --indent is set per row: how many groups hold the layer. */
@@ -144,16 +180,7 @@
   gap: 8px;
   height: 40px;
   padding: 0 var(--canvas-layer-row-end) 0 calc(2px + var(--indent, 0px));
-  border-radius: var(--control-radius);
   color: var(--text-primary);
-}
-
-.canvas-layer-row:hover {
-  background: var(--bg-hover);
-}
-
-.canvas-layer-row[aria-selected="true"] {
-  background: var(--bg-selected);
 }
 
 .canvas-layer-row.dragging {
@@ -221,6 +248,13 @@
   color: var(--text-muted);
   font-size: var(--small-font-size);
   font-variant-numeric: tabular-nums;
+}
+
+/* The muted grey fades into the strongest tint. :where keeps this no heavier
+   than the rule it replaces, so a pending change's color still wins. */
+:where(.canvas-layer-block.labeled > [aria-selected="true"]) .canvas-layer-detail,
+.canvas-layer-row.missing:where(.canvas-layer-block.labeled > [aria-selected="true"]) .canvas-layer-name {
+  color: var(--text-secondary);
 }
 
 .canvas-layer-rename {
@@ -316,10 +350,11 @@
   color: var(--text-primary);
 }
 
-/* A layer's label color fills its eye. The ink the pane picks for that
-   fill outranks every state's above, hover and hidden included: a muted
-   grey would vanish on a strong color. */
-.canvas-layer-row .canvas-layer-eye.labeled {
+/* A layer's own label color fills its eye solid: tints of two near hues look
+   alike, and a plain eye says the tint is its group's. The ink the pane
+   picks for that fill outranks every state's above, hover and hidden
+   included: a muted grey would vanish on a strong color. */
+.canvas-layer-block.labeled:not(.from-group) > .canvas-layer-row .canvas-layer-eye {
   background: var(--label-color);
   color: var(--label-ink);
 }
