@@ -2306,6 +2306,18 @@ describe("Backlinks", () => {
     expect(getBacklinks).toHaveBeenCalledTimes(2);
   });
 
+  it("asks for a note just opened only once a save under way has landed", async () => {
+    vi.mocked(getBacklinks).mockImplementation(async () => [linkingSong]);
+    const { pane, documents, deps } = setup();
+    let land: (saved: boolean) => void = () => {};
+    vi.mocked(deps.saveQueue.flush).mockImplementationOnce(() => new Promise((resolve) => (land = resolve)));
+    documents.adopt(noteFile());
+    await pane.setInput(songTab(), current);
+    expect(getBacklinks).not.toHaveBeenCalled();
+    land(true);
+    await vi.waitFor(() => expect(links(pane).textContent).toContain("Backlinks from notes"));
+  });
+
   it("drops an answer for a note no longer shown", async () => {
     const answers: ((backlinks: Backlink[]) => void)[] = [];
     vi.mocked(getBacklinks).mockImplementation(() => new Promise((resolve) => answers.push(resolve)));

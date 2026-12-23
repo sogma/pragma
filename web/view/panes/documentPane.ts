@@ -1056,7 +1056,12 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
 
   function askLinkedFrom(path: string): void {
     const ask = ++linkedFromAsks;
-    getBacklinks(path).then(
+    // The note just left may link here, its save still under way. Only for a
+    // newly shown document: the space changes with every save, and a flush on
+    // each would write what is typed as it is typed.
+    const read = () => getBacklinks(path);
+    const answer = linkedFrom?.path === path ? read() : deps.saveQueue.flush().then(read);
+    answer.then(
       (backlinks) => {
         if (ask !== linkedFromAsks || current?.model?.path !== path) return;
         linkedFrom = { path, backlinks };

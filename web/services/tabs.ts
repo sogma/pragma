@@ -67,7 +67,8 @@ export interface TabsDeps {
   loadFile: typeof fetchFile;
   loadLayout: typeof fetchLayout;
   saveGroups: typeof postSetGroups;
-  /** Writes anything still queued before the pane changes. */
+  /** Writes anything still queued, resolving once it is written or has
+   * failed: never rejects. */
   flush(): Promise<unknown>;
   /** Mounts the pane for `tab` in `group`; `prefetched` when the open
    * already holds the file, so the pane makes no second round trip. */
@@ -308,6 +309,26 @@ export function inOneGroupOnly(tab: Tab): boolean {
   return SINGLE_GROUP_KINDS.has(tab.kind);
 }
 
+// Whether `tab` opens without reading a file a save may still be writing: a
+// document already read shows its model's text, and nothing here saves over
+// media. Any other pane reads the server as it opens, and one reading ahead
+// of a save would show the copy before it, then write its next edit over it.
+function showsWithoutSaves(tab: Tab): boolean {
+  switch (tab.kind) {
+    case "document":
+      return !tab.deferred;
+    case "empty":
+    case "image":
+    case "video":
+    case "audio":
+    case "pdf":
+    case "lut":
+      return true;
+    default:
+      return false;
+  }
+}
+
 const MAX_GROUPS = 2;
 // A pane writes its tab's place each time a scroll or the caret settles,
 // which while typing is every pause, and each save rewrites the whole layout
@@ -544,6 +565,9 @@ export function createTabs(deps: TabsDeps): Tabs {
     return undefined;
   }
 
+  // Counts the switches in each group that landed without waiting for a save.
+  const promptSwitches = new WeakMap<EditorGroup, number>();
+
   async function switchToIndex(group: EditorGroup, index: number): Promise<void> {
     if (index === group.activeTabIndex) {
       // The tab already active may still be waiting for its file, a read an
@@ -553,8 +577,14 @@ export function createTabs(deps: TabsDeps): Tabs {
       if (tab.kind === "document" && tab.deferred) await showDeferred(group, tab);
       return;
     }
-    await deps.flush();
-    if (!alive(group)) return;
+    const saved = deps.flush();
+    const before = promptSwitches.get(group) ?? 0;
+    if (showsWithoutSaves(group.tabs[index])) promptSwitches.set(group, before + 1);
+    else {
+      await saved;
+      // A later switch that had nothing to wait for has the group by now.
+      if (!alive(group) || (promptSwitches.get(group) ?? 0) !== before) return;
+    }
     group.activeTabIndex = index;
     await renderActive(group);
   }

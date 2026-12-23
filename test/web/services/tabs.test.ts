@@ -1137,6 +1137,67 @@ describe("openSpacePath", () => {
   });
 });
 
+describe("a switch while a save is under way", () => {
+  // A note, a second note, a photo and a Flow, all already opened once, and
+  // saves that land only when `land` is called.
+  async function saving() {
+    let land: () => void = () => {};
+    const saved = new Promise<void>((resolve) => (land = resolve));
+    const { tabs, workspace, log } = await setup({ flush: vi.fn(() => saved) });
+    const group = workspace.focusedGroup();
+    group.tabs = [
+      { kind: "document", path: "a.md", documentType: "note" },
+      { kind: "document", path: "b.md", documentType: "note" },
+      { kind: "image", path: "photo.png" },
+      { kind: "flow", path: "f.flow.html" },
+      { kind: "document", path: "later.md", documentType: "note", deferred: true },
+    ];
+    return { tabs, group, log, land };
+  }
+
+  it("shows a document already read, or a picture, without waiting for the save", async () => {
+    const { tabs, group, log } = await saving();
+    await tabs.switchTo(GROUP, 1);
+    expect(log.at(-1)).toBe("mount document b.md");
+    await tabs.switchTo(GROUP, 2);
+    expect(log.at(-1)).toBe("mount image photo.png");
+    expect(group.activeTabIndex).toBe(2);
+  });
+
+  it.each([
+    ["a Flow", 3, "mount flow f.flow.html"],
+    ["a document not read yet", 4, "mount document later.md"],
+  ])("waits to open %s, which reads the server", async (_name, index, mounted) => {
+    const { tabs, group, log, land } = await saving();
+    const switching = tabs.switchTo(GROUP, index);
+    await Promise.resolve();
+    expect(group.activeTabIndex).toBe(0);
+    expect(log).toEqual([]);
+    land();
+    await switching;
+    expect(group.activeTabIndex).toBe(index);
+    expect(log.at(-1)).toBe(mounted);
+  });
+
+  it("never lands a switch that waited over a later one that didn't", async () => {
+    const { tabs, group, log, land } = await saving();
+    const waiting = tabs.switchTo(GROUP, 3);
+    await tabs.switchTo(GROUP, 1);
+    land();
+    await waiting;
+    expect(group.activeTabIndex).toBe(1);
+    expect(log.at(-1)).toBe("mount document b.md");
+  });
+
+  it("lands the latest of two switches that both waited", async () => {
+    const { tabs, group, land } = await saving();
+    const switches = [tabs.switchTo(GROUP, 3), tabs.switchTo(GROUP, 4)];
+    land();
+    await Promise.all(switches);
+    expect(group.activeTabIndex).toBe(4);
+  });
+});
+
 describe("close", () => {
   it("replaces the last tab with an empty one and mounts it", async () => {
     const { tabs, workspace, log } = await setup();
