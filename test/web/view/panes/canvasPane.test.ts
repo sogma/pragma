@@ -2742,12 +2742,14 @@ describe("adjustment layers", () => {
       if (!found) throw new Error(`no ${label} slider`);
       return found;
     };
-    const ends = ["Amount", "Size", "Softness"].map((label) => [slider(label).min, slider(label).max]);
+    const ends = ["Amount", "Size", "Roundness", "Softness"].map((label) => [slider(label).min, slider(label).max]);
     expect(ends).toEqual([
       ["-100", "100"],
       ["0", "100"],
+      ["-100", "100"],
       ["1", "100"],
     ]);
+    expect(control<HTMLInputElement>(pane, "Roundness").value).toBe("0");
 
     const before = saved();
     slider("Amount").value = "30";
@@ -2763,6 +2765,12 @@ describe("adjustment layers", () => {
     expect(saved()).toContain('data-vignette="30 40 1"');
     slider("Softness").dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
     expect(saved()).toContain('data-vignette="30 40 50"');
+    enter(control<HTMLInputElement>(pane, "Roundness"), "-25");
+    expect(saved()).toContain('data-vignette="30 40 50 -25"');
+    enter(control<HTMLInputElement>(pane, "Size"), "60");
+    expect(saved()).toContain('data-vignette="30 60 50 -25"');
+    slider("Roundness").dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    expect(saved()).toContain('data-vignette="30 60 50"');
   });
 
   it("lists its own amounts for a filter that runs to 100%", async () => {

@@ -9,7 +9,7 @@
 import { type BlendMode, glowParts, mixesBlur, rgbOf } from "../protocol/canvasFile.ts";
 import type { Lut } from "../protocol/lutFile.ts";
 import type { ColorChange, Effects, Glow } from "../protocol/pictureStack.ts";
-import { type Vignette, vignetteShare } from "../protocol/vignette.ts";
+import { type Vignette, vignetteDistance, vignetteShare } from "../protocol/vignette.ts";
 
 export type { ColorChange, Effects, Glow } from "../protocol/pictureStack.ts";
 
@@ -460,11 +460,11 @@ function multiply(matrices: readonly (readonly (readonly number[])[])[]): Recolo
   };
 }
 
-// Each pixel's center is measured from the middle of `frame`, both axes on
-// the scale that puts its corners at 1.
+// Each pixel's center is measured from the middle of `frame`.
 function darkenEdges(vignette: Vignette, pixels: Rect, frame: Rect): Recolor {
   const squares = (from: number, to: number, start: number, end: number) =>
-    Float64Array.from({ length: to - from }, (_, i) => ((from + i + 0.5 - (start + end) / 2) / (end - start)) ** 2 * 2);
+    Float64Array.from({ length: to - from }, (_, i) => ((2 * (from + i + 0.5) - start - end) / (end - start)) ** 2);
+  const size = { width: frame.right - frame.left, height: frame.bottom - frame.top };
   const across = squares(pixels.left, pixels.right, frame.left, frame.right);
   const down = squares(pixels.top, pixels.bottom, frame.top, frame.bottom);
   const width = across.length;
@@ -473,7 +473,8 @@ function darkenEdges(vignette: Vignette, pixels: Rect, frame: Rect): Recolor {
   return (from, to, at) => {
     const index = at / 4;
     const row = Math.floor(index / width);
-    const share = amount * vignetteShare(vignette, Math.sqrt(across[index - row * width] + down[row]));
+    const share =
+      amount * vignetteShare(vignette, vignetteDistance(vignette, across[index - row * width], down[row], size));
     for (let c = 0; c < 3; c++) to[at + c] = Math.round(from[at + c] * (1 - share) + color * share);
   };
 }

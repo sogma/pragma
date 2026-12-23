@@ -1386,6 +1386,7 @@ test("draws every adjustment alike in the editor, from disk and as its PNG, as f
     tone(0, 100, -50),
     oval,
     { ...oval, blend: "multiply" as const, opacity: 0.5 },
+    { ...oval, vignette: { amount: -100, size: 80, softness: 60, roundness: -60 } },
   ];
   const names = [
     ...cells.slice(0, 7).map((layer) => layer.name),
@@ -1405,11 +1406,14 @@ test("draws every adjustment alike in the editor, from disk and as its PNG, as f
     "saturation past white, then lightness",
     "vignette of the canvas",
     "vignette in multiply at half opacity",
+    "vignette squared off",
   ];
   const layers = cells.map((above, index) => cell(index, above));
   const width = CELL * cells.length;
   await put(root, canvasPath, newCanvasHtml({ width, height: CELL, layers }, canvasPath));
-  const points = cells.map((_, index) => [(index + 0.5) / cells.length, 0.5] as const);
+  // The middle of a pixel, since the editor magnifies the canvas and a vignette
+  // changes within one.
+  const points = cells.map((_, index) => [(index * CELL + CELL / 2 + 0.5) / width, (CELL / 2 + 0.5) / CELL] as const);
 
   const png = await asPng(request, canvasPath, points);
   const WARM: Rgb = [204, 102, 51];
@@ -1428,12 +1432,17 @@ test("draws every adjustment alike in the editor, from disk and as its PNG, as f
   // Held at white before lightness reads it: 144 otherwise.
   expect(png[20]).toEqual([128, 42, 0]);
   // Measured from the middle of the canvas, not of its group.
-  expect(png[21]).toEqual([29, 15, 7]);
+  expect(png[21]).toEqual([56, 28, 14]);
+  // An oval's would be 154, 77, 39.
+  expect(png[23]).toEqual([98, 49, 24]);
   await page.goto("/");
   await noteTabs(page);
+  // The editor may draw an adjustment a screen pixel off, a quarter of this
+  // small canvas's own, and a vignette changes that fast.
+  const slack = names.map((name) => (name.startsWith("vignette") ? 8 : 3));
   const agree = (seen: readonly Rgb[], where: string) => {
     const far = seen.flatMap((color, index) =>
-      color.some((channel, at) => Math.abs(channel - png[index][at]) > 3)
+      color.some((channel, at) => Math.abs(channel - png[index][at]) > slack[index])
         ? [`${names[index]}: ${color.join(",")} for ${png[index].join(",")}`]
         : [],
     );

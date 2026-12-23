@@ -183,6 +183,21 @@ describe("an adjustment", () => {
     expect(await reds([changed])).toEqual([undefined, undefined, 234, 116]);
   });
 
+  it("rounds a vignette toward a circle or a rectangle in a frame that isn't square", async () => {
+    const wide = async (roundness: number) => {
+      const change = { vignette: { amount: -100, size: 60, softness: 60, roundness } };
+      const layer = { ...image([255, 255, 255, 255]), pixels: solid([255, 255, 255, 255], 9, 3), changes: [change] };
+      const data = await composite(9, 3, [layer]);
+      // The outer pixel of the middle row, then of the middle column.
+      return [data[9 * 4], data[4 * 4]];
+    };
+    const [oval, circle, box] = [await wide(0), await wide(100), await wide(-100)];
+    expect(circle[0]).toBeLessThan(oval[0]);
+    expect(circle[1]).toBe(oval[1]);
+    expect(box[0]).toBeLessThan(oval[0]);
+    expect(box[1]).toBeLessThan(oval[1]);
+  });
+
   it("frames a layer's own vignette by its whole box, not the part drawn, and keeps its alpha", async () => {
     expect(await reds([white(4, { changes: [oval] })])).toEqual([116, 234, 234, 116]);
     const frame = { left: -2, top: 0, right: 2, bottom: 1 };

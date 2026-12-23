@@ -1793,7 +1793,7 @@ export function drawsVignette({ vignette }: VignetteLook, blend: BlendMode = "no
 }
 
 const vignetteId = (look: VignetteLook) =>
-  `vignette-${formatVignette(look.vignette).replace("-", "m").replace(/ /g, "-")}`;
+  `vignette-${formatVignette(look.vignette).replace(/-/g, "m").replace(/ /g, "-")}`;
 
 const hueSaturationKey = (look: HueSaturationLook) => hueSaturationValue(look).replace(/-/g, "m").replace(/ /g, "-");
 

@@ -53,7 +53,7 @@ import {
   isLutFile,
   type MetadataEntry,
 } from "../../../src/protocol/types.ts";
-import { VIGNETTE_LIMITS, type Vignette, type VignetteFrame } from "../../../src/protocol/vignette.ts";
+import { plainVignette, VIGNETTE_LIMITS, type Vignette, type VignetteFrame } from "../../../src/protocol/vignette.ts";
 import {
   type CanvasFontsResponse,
   type CanvasImagesResponse,
@@ -364,6 +364,7 @@ const SLIDERS = {
   vignette: [
     { key: "amount", label: "Amount", ...VIGNETTE_LIMITS.amount, neutral: 0, unit: "" },
     { key: "size", label: "Size", ...VIGNETTE_LIMITS.size, neutral: VIGNETTE.size, unit: "%" },
+    { key: "roundness", label: "Roundness", ...VIGNETTE_LIMITS.roundness, neutral: 0, unit: "" },
     { key: "softness", label: "Softness", ...VIGNETTE_LIMITS.softness, neutral: VIGNETTE.softness, unit: "%" },
   ],
 } as const;
@@ -4009,7 +4010,9 @@ export function createCanvasPane(
       let shown: Vignette = VIGNETTE;
       const rows = SLIDERS[filter].map(({ key, label, min, max, neutral, unit }) => {
         const set = (value: number) =>
-          (filter === "vignette" ? { vignette: { ...shown, [key]: value } } : { [key]: value }) as LookChange;
+          (filter === "vignette"
+            ? { vignette: plainVignette({ ...shown, [key]: value }) }
+            : { [key]: value }) as LookChange;
         const row = createSliderRow({
           label,
           min,
@@ -4028,7 +4031,7 @@ export function createCanvasPane(
         if (look.filter === "vignette") shown = look.vignette;
         const values = look.filter === "vignette" ? look.vignette : look;
         for (const { key, row } of rows) {
-          row.show((values as unknown as Record<string, number>)[key]);
+          row.show((values as unknown as Record<string, number | undefined>)[key] ?? 0);
           row.setDisabled(!canEditLayer(target.at));
         }
       });

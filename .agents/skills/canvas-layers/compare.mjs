@@ -30,6 +30,9 @@ const ART = 140;
 // Set just above what a right drawing measures, since a blur half again too
 // wide moves the average by about 1.
 const LIMITS = { mean: 0.75, over: 0.002 };
+// The hardest edge of a vignette is about a pixel wide here, so a third of a
+// pixel off counts as far apart.
+const HARD_EDGE_OVER = 0.015;
 
 const LOOKS = {
   "brightness-contrast": { filter: "brightness-contrast", brightness: 130, contrast: 120 },
@@ -49,7 +52,7 @@ const LOOKS = {
 function cases() {
   const all = [];
   const own = (name, fields) => all.push({ name, fields });
-  const over = (name, layer) => all.push({ name, layer });
+  const over = (name, layer, height = SIDE) => all.push({ name, layer, height });
   for (const blend of BLEND_MODES) own(`blend ${blend}`, { blend, opacity: 0.7 });
   for (const edges of ["soft", "keep"]) {
     own(`blur ${edges}`, { blur: { radius: 6, edges } });
@@ -78,6 +81,14 @@ function cases() {
   }
   for (const blend of BLEND_MODES.filter((mode) => mode !== "plus-lighter"))
     over(`layer vignette in ${blend}`, { kind: "adjustment", name: "Oval", opacity: 1, blend, ...oval(-60, 50, 50) });
+  // In frames that aren't square, where a circle is no oval.
+  for (const roundness of [-100, -40, 50, 100]) {
+    const wide = oval(-90, 60, 40);
+    wide.vignette.roundness = roundness;
+    own(`own vignette round ${roundness}`, { src: "wide.png", adjustments: [wide] });
+    own(`own vignette round ${roundness} tall`, { src: "tall.png", adjustments: [wide] });
+    over(`layer vignette round ${roundness}`, { kind: "adjustment", name: "Oval", opacity: 1, ...wide }, 110);
+  }
   own("own vignette cut", { x: -50, y: 90, adjustments: [oval(-90, 50, 50)] });
   own("own vignette turned", { rotation: 90, adjustments: [oval(-90, 50, 50)] });
   return all;
@@ -103,6 +114,10 @@ async function drawArt(folder) {
   }
   const raw = { width: ART, height: ART, channels: 4 };
   await sharp(data, { raw }).png().toFile(path.join(folder, "art.png"));
+  const wide = { left: 0, top: 35, width: ART, height: 75 };
+  await sharp(data, { raw }).extract(wide).png().toFile(path.join(folder, "wide.png"));
+  const tall = { left: 40, top: 0, width: 61, height: ART };
+  await sharp(data, { raw }).extract(tall).png().toFile(path.join(folder, "tall.png"));
   const paper = { width: SIDE, height: SIDE, channels: 3, background: "#c8b890" };
   await sharp({ create: paper }).png().toFile(path.join(folder, "paper.png"));
 }
@@ -125,11 +140,11 @@ async function main() {
   let failed = 0;
   try {
     const page = await browser.newPage({ viewport: { width: SIDE + 40, height: SIDE + 40 } });
-    for (const { name, fields, layer } of picked) {
+    for (const { name, fields, layer, height = SIDE } of picked) {
       const file = path.join(space, `${name.replaceAll(" ", "-")}.canvas.html`);
       const art = { name: "Art", src: "art.png", x: 30, y: 30, opacity: 1, ...fields };
       const layers = [layer, art, { name: "Paper", src: "paper.png", x: 0, y: 0, opacity: 1 }].filter(Boolean);
-      await writeFile(file, newCanvasHtml({ width: SIDE, height: SIDE, layers }, path.basename(file)));
+      await writeFile(file, newCanvasHtml({ width: SIDE, height, layers }, path.basename(file)));
       const found = await findCanvas(space, path.basename(file), file);
       const png = await canvasPicture(found, space, file, store);
       await page.goto(pathToFileURL(file).href);
@@ -140,7 +155,7 @@ async function main() {
       const apart = ours.map((value, i) => Math.abs(value - theirs[i]));
       const mean = apart.reduce((sum, each) => sum + each, 0) / apart.length;
       const over = apart.filter((each) => each > 6).length / apart.length;
-      const bad = mean > LIMITS.mean || over > LIMITS.over;
+      const bad = mean > LIMITS.mean || over > (name.endsWith("vignette hard") ? HARD_EDGE_OVER : LIMITS.over);
       if (bad) {
         failed++;
         await writeFile(file.replace(/\.canvas\.html$/, ".png"), png);
