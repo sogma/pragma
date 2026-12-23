@@ -570,6 +570,18 @@ describe("a canvas's text", () => {
     expect(swapped.picture.equals(linked.picture)).toBe(false);
   });
 
+  it("draws text a cached picture may have let overrun its box on the wrong side again", async () => {
+    const isPlain = async (fields: Partial<CanvasTextLayer>) => {
+      const file = await canvasAt("poster.canvas.html", [text(fields)]);
+      const plain = createHash("sha256").update(readFileSync(file)).update("\0-").digest("hex").slice(0, 32);
+      return (await findCanvas(root, "poster.canvas.html", file))?.version === plain;
+    };
+    expect(await isPlain({ width: 20, align: "center" })).toBe(false);
+    expect(await isPlain({ width: 20, align: "right" })).toBe(false);
+    expect(await isPlain({ width: 20 })).toBe(true);
+    expect(await isPlain({ align: "right" })).toBe(true);
+  });
+
   it("sets its text in an installed family, else in Pragma's default font", async () => {
     const courier = await put("installed/Courier.woff2", COURIER);
     installSystemFonts({

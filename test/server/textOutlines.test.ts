@@ -68,6 +68,19 @@ describe("a text layer's outlines", () => {
     expect(right.left + right.width).toBeGreaterThan(580);
   });
 
+  it("starts a line wider than its box at the left edge, however it is aligned", async () => {
+    const [left, center, right] = await Promise.all(
+      (["left", "center", "right"] as const).map((align) => textOutlines(setting({ width: 30, align }))),
+    );
+    expect(left?.width).toBeGreaterThan(30);
+    expect(center?.svg()).toBe(left?.svg());
+    expect(right?.svg()).toBe(left?.svg());
+    expect(right?.frame).toEqual(left?.frame);
+    // A shorter line of the same text is still lined up.
+    const lines = (align: "left" | "right") => textOutlines(setting({ text: "HHHH\nI", width: 60, align }));
+    expect((await lines("right"))?.svg()).not.toBe((await lines("left"))?.svg());
+  });
+
   it("sets a character its font lacks in the next font that has it", async () => {
     const alone = await textOutlines(setting({ text: "√" }));
     const backed = await textOutlines(setting({ text: "√", fonts: [{ data: DINISH }, { data: COURIER }] }));

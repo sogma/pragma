@@ -143,7 +143,9 @@ function outlines(
   const bounds = { left: 0, top: 0, right: boxWidth, bottom: boxHeight };
   const placed: Placed[] = [];
   shaped.forEach((line, index) => {
-    const spare = boxWidth - line.width;
+    // A line wider than its box starts at the left edge however it is aligned,
+    // as CSS sets it.
+    const spare = Math.max(0, boxWidth - line.width);
     let x = setting.align === "center" ? spare / 2 : setting.align === "right" ? spare : 0;
     const baseline = Math.floor(index * lineHeight + (lineHeight - (ascent + descent)) / 2) + ascent;
     bounds.left = Math.min(bounds.left, x);

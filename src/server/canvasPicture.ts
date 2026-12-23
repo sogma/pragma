@@ -206,6 +206,8 @@ export async function findCanvasInText(
     digest.update("\0rotation:1");
   }
   if (layers.some(({ layer }) => layer.width !== undefined)) digest.update("\0canvas-scaling:1");
+  // Where a line wider than its box starts.
+  if (texts.some(({ layer }) => layer.width !== undefined && layer.align !== "left")) digest.update("\0text-overrun:1");
   if (all.some((layer) => layer.kind === "adjustment" && layer.filter === "curves")) {
     digest.update("\0curves:1");
   }

@@ -176,6 +176,14 @@ const CASES: Record<string, CanvasTextLayer> = {
     lineHeight: 1.5,
   }),
   point: text({ text: "Point text\nright aligned", font: "fonts/DINish-Regular.woff2", size: 64, align: "right" }),
+  // The first line overruns its box, which it does from the left edge alone.
+  overrun: text({
+    text: "HHHHHHHH\nHH",
+    font: "fonts/CourierPrime-Regular.woff2",
+    x: 240,
+    width: 120,
+    align: "right",
+  }),
   // The unfilled end of the box still counts toward the rotation center.
   turned: text({
     text: "Turn",
