@@ -181,7 +181,8 @@ const gradientOf = (layer: CanvasLayer): LayerGradient | undefined =>
 
 function sayGradient(was: CanvasLayer, now: CanvasLayer): SaidChange[] {
   const [from, to] = [was, now].map(gradientOf);
-  const typed = between("Gradient", word(from?.type ?? "none"), word(to?.type ?? "none"));
+  // A shape's plain fill, in the word its fill menu uses.
+  const typed = between("Gradient", word(from?.type ?? "solid"), word(to?.type ?? "solid"));
   if (!from || !to) return typed;
   // Placed by eye: no setting shows where the line runs in numbers.
   const line: SaidChange[] = alike([from.from, from.to], [to.from, to.to])

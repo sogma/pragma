@@ -307,13 +307,13 @@ describe("what changed in a layer, in words", () => {
       "a shape's color giving way to a gradient",
       box("a"),
       box("a", { gradient: gradient("linear 0 0 100 0, #000000 1 0, #000000 0 100") }),
-      ["Gradient: None → Linear"],
+      ["Gradient: Solid → Linear"],
     ],
     [
       "a shape's gradient taken off",
       box("a", { gradient: gradient("radial 0 0 100 0, #000000 1 0, #000000 0 100") }),
       box("a"),
-      ["Gradient: Radial → None"],
+      ["Gradient: Radial → Solid"],
     ],
   ])("says %s", (_, before, after, said) => {
     expect(saidOf(before, after)).toEqual(said);
