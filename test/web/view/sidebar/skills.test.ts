@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { SkillEntry, SkillsResponse } from "../../../../src/protocol/api.ts";
 
 let answer: SkillsResponse;
@@ -7,9 +7,14 @@ let failing = false;
 
 // What the section follows, as the change ask would tell it.
 let followed: { readAt: () => string | undefined; onChanged: () => void } | undefined;
+const { createThreadReviews } = await import("../../../../web/services/threadReviews.ts");
+const reviews = createThreadReviews(() => undefined);
 
 vi.mock("../../../../web/services/spaceChanges.ts", () => ({
   spaceChanges: {
+    get reviews() {
+      return reviews;
+    },
     followSkills: (readAt: () => string | undefined, onChanged: () => void) => {
       followed = { readAt, onChanged };
       return () => undefined;
@@ -185,6 +190,33 @@ describe("the user's own skills in the section", () => {
       { title: "User", shown: true, skills: ["outline", "review"] },
     ]);
     expect(setCount).toHaveBeenLastCalledWith("3");
+  });
+
+  it("marks a file with a change waiting, and its skill while the skill is shut", async () => {
+    answer = { version: "v1", trusted: true, skills: [review], user: [review] };
+    const { body, rows } = section();
+    await vi.waitFor(() => expect(rows()).toHaveLength(2));
+    const waiting = { id: "one", setId: "set", version: 1, jobs: 0, recoveries: 0 };
+    const [head, pacing] = ["SKILL.md", "references/pacing.md"].map((file) => `.agents/skills/review/${file}`);
+    reviews.update([{ ...waiting, changes: [{ path: pacing, kind: "edit" }] }]);
+    onTestFinished(() => reviews.update([]));
+    const dots = () => [...body.querySelectorAll<HTMLElement>(".skill-row > .node-label > .node-pending")];
+    // The user's own skill of the same name wears none.
+    expect(dots().map((dot) => dot.dataset.pending)).toEqual(["edit"]);
+    expect(rows()[0].contains(dots()[0])).toBe(true);
+    rows()[0].click();
+    const file = (address: string) => body.querySelector<HTMLElement>(`.skill-file > [data-address="${address}"]`);
+    const mark = file(pacing)?.querySelector<HTMLElement>(".pending-mark");
+    expect(mark?.getAttribute("aria-label")).toBe("Edited: review changes");
+    expect(file(pacing)?.parentElement?.dataset.pending).toBe("edit");
+    expect(file(head)?.querySelector(".pending-mark")).toBeNull();
+    const opened = vi.fn();
+    reviews.onOpen(opened);
+    mark?.click();
+    expect(opened).toHaveBeenCalledWith("one", pacing);
+    reviews.update([]);
+    expect(dots()).toEqual([]);
+    expect(body.querySelector(".pending-mark")).toBeNull();
   });
 
   it("show no group headings while the setting is off", async () => {

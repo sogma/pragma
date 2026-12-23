@@ -156,8 +156,9 @@ async function fileRevisions(
             ? withoutContentView(() => resolveRootedPath(spaceRoot, input, "read"))
             : resolveRootedPath(spaceRoot, input, "read");
         const { filePath, rootDir } = resolved;
-        const pending =
-          "rooted" in resolved && resolved.rooted.root === "space" ? view?.revision(resolved.rooted.path) : undefined;
+        const skill = isSkillAddress(input) && !user ? input : undefined;
+        const held = "rooted" in resolved && resolved.rooted.root === "space" ? resolved.rooted.path : skill;
+        const pending = held === undefined ? undefined : view?.revision(held);
         if (pending !== undefined) {
           revisions[input] = pending;
           return;

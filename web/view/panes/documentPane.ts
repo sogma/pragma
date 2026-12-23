@@ -739,6 +739,8 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
   // skill's file, or nothing for raw code.
   const shownFormat = (model: DocumentModel | undefined): TextFormat | undefined =>
     model ? formatOf(model) : kind === "skill" ? deps.formats.get("note") : undefined;
+  // Raw code shows no comparison with the space's copy.
+  const compares = kind !== "applet-source";
 
   const formatContext: FormatContext = {
     path: () => current?.path,
@@ -967,7 +969,7 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
       highlighting,
       imageInputHandlers,
       editProposal({ controls: proposalControls }),
-      kind === "document"
+      compares
         ? sandboxDiff({
             controls: sandboxControls,
             leaveReadingView: () => deps.leaveReadingView(),
@@ -1318,13 +1320,13 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
 
   // The space's copy of the open page, which marks what a pending set changes.
   const original = createPendingOriginal(deps.reviews, {
-    shown: () => (kind === "document" ? current?.path : undefined),
+    shown: () => (compares ? current?.key : undefined),
     clear(setId) {
       if (setId === undefined || comparedSet(view.state) !== setId) compareWithSpace(view, undefined);
     },
     compare({ setId, text, outdated }) {
       const model = current?.model;
-      if (!model) return;
+      if (!model && kind !== "skill") return;
       // A page the set adds has nothing to be compared with.
       if (text === null) {
         compareWithSpace(view, undefined);
@@ -1338,12 +1340,12 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
         title: before.title,
         lineOffset: linesIn(text) - linesIn(before.body),
         asWritten: !lifting,
-        outside: lifting ? outsideChanges(before, splitForProposal(model.content(), lifting)) : [],
+        outside: lifting ? outsideChanges(before, splitForProposal(lifting.content(), lifting)) : [],
         outdated,
       });
     },
   });
-  if (kind === "document") store.add(deps.reviews.subscribe(() => original.sync()));
+  if (compares) store.add(deps.reviews.subscribe(() => original.sync()));
 
   function fillTitleBar(value: string, options: { editable: boolean; placeholder?: string }): void {
     titleBar.hidden = false;

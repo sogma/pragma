@@ -25,6 +25,7 @@ import {
   type CommandResult,
   changeOutcome,
   REFUSED_NEXT,
+  RULES_NOT_IN_FORCE,
   workingPassages,
 } from "./agentHost.ts";
 
@@ -56,7 +57,13 @@ function answer(result: CommandResult, shown: readonly string[]) {
         : failed();
     case "read":
       return relative(result.path) || shown.includes(result.path)
-        ? text(JSON.stringify({ path: result.path, content: result.content }))
+        ? text(
+            JSON.stringify({
+              path: result.path,
+              content: result.content,
+              ...(result.waiting && { note: RULES_NOT_IN_FORCE }),
+            }),
+          )
         : failed();
     case "pictures":
       return {
@@ -86,8 +93,6 @@ function answer(result: CommandResult, shown: readonly string[]) {
       return relative(result.path) ? text(changeOutcome(result)) : failed();
     case "blocked":
       return [result.path, ...(result.needs ?? [])].every(relative) ? refuse(changeOutcome(result)) : failed();
-    case "approval":
-      return refuse("This action needs user approval.");
     case "refused": {
       if (result.problems?.length) return refuse(result.problems.join("\n"));
       const next = REFUSED_NEXT[result.code];

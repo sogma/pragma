@@ -37,6 +37,15 @@ export function isSkillAddress(input: string): boolean {
   return isSpaceSkillAddress(input) || isUserSkillAddress(input);
 }
 
+/** The names in a space path that must read as entry names: all of them, but
+ * for the two hidden folders a skill's path runs through. */
+export function entryNamesIn(path: string): string[] {
+  const names = path.split("/");
+  const hidden = [AGENTS_FOLDER, SKILLS_FOLDER];
+  const skill = names.slice(0, hidden.length).every((name, index) => name === hidden[index]);
+  return skill ? names.slice(hidden.length) : names;
+}
+
 /** Parses `.agents/skills/<skill>` or `.agents/skills/<skill>/<path>`, from
  * the space (bare or after `space:`) or after `user:`, a trailing `/` allowed
  * as a folder's marker. Throws, saying why, on any other path and on a

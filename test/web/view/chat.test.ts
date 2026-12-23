@@ -1772,6 +1772,27 @@ describe("the chat composer", () => {
     expect(vi.mocked(postChat).mock.calls[0]?.[1]).toMatchObject({ message: "/review" });
   });
 
+  it("offers no skill that is only waiting to be kept", async () => {
+    const reviews = createThreadReviews(vi.fn());
+    setup("suggesting", { reviews });
+    const changes = [
+      { path: ".agents/skills/replan/SKILL.md", kind: "create" as const },
+      { path: ".agents/skills/review/SKILL.md", kind: "edit" as const },
+    ];
+    reviews.update([{ id: "one", setId: "set", version: 1, changes, jobs: 0, recoveries: 0 }]);
+    const skill = (folder: string) => ({ folder, description: "Helps.", problems: [], private: false });
+    vi.mocked(fetchSkills).mockResolvedValueOnce({
+      version: "2",
+      trusted: true,
+      skills: ["replan", "review"].map((name) => ({ ...skill(name), files: [{ path: "SKILL.md" }] })),
+    });
+    type("/re");
+    const offered = () =>
+      [...document.querySelectorAll(".skill-suggestions [role=option]")].map((option) => option.textContent);
+    await vi.waitFor(() => expect(offered()).toHaveLength(1));
+    expect(offered()[0]).toContain("review");
+  });
+
   it("shows a refused turn's message with the link to the setting that fixes it", async () => {
     const refusal = new SetupError("No model selected.", { kind: "defaultModel", output: "text" });
     vi.mocked(postChat).mockRejectedValueOnce(refusal);
@@ -3184,7 +3205,7 @@ describe("a thread per scope", () => {
       focusFlow();
       expect(scopeName()).toBe("b");
       expect(scopeNotice()?.hidden).toBe(false);
-      expect(scopeNotice()?.textContent).toContain("can’t change the active tab");
+      expect(scopeNotice()?.textContent).toContain("outside this thread’s context");
       expect(input().disabled).toBe(false);
       expect(postThreadAllow).not.toHaveBeenCalled();
       expect(newThreadButton().getAttribute("aria-label")).toBe("New thread in a");
@@ -3875,6 +3896,39 @@ describe("the folders a thread may change besides its own", () => {
     remove?.click();
     await vi.waitFor(() => expect(allowedLine()?.hidden).toBe(true));
     expect(postThreadAllow).toHaveBeenLastCalledWith(threadSent(0), "projects/kai", false);
+  });
+
+  it("lists one let in from the thread's waiting changes, which are read again with each answer", async () => {
+    const thread: ThreadSummary = kept("b", "Scene");
+    const reviews = createThreadReviews(vi.fn());
+    const change = { path: "projects/kai/x.md", kind: "create" as const };
+    const summary = { id: thread.id, setId: "set", version: 1, changes: [change], jobs: 0, recoveries: 0 };
+    reviews.update([summary]);
+    const read = (outside?: string) =>
+      vi.mocked(fetchThreadReview).mockResolvedValueOnce({
+        ...summary,
+        changes: [{ ...change, after: "X", actors: ["assistant"], ...(outside !== undefined && { outside }) }],
+        pendingJobs: [],
+        recovered: [],
+      });
+    read("projects/kai");
+    vi.mocked(fetchThread).mockResolvedValueOnce({ thread, entries: [] });
+    setup("suggesting", { reviews });
+    await chat.open(thread);
+    const allow = () => document.querySelector<HTMLButtonElement>(".thread-review .chat-change-allow");
+    await vi.waitFor(() => expect(allow()?.textContent).toBe("Let this thread change kai"));
+
+    read();
+    vi.mocked(postThreadAllow).mockResolvedValueOnce([{ folder: "projects/kai" }]);
+    allow()?.click();
+    await vi.waitFor(() => expect(allow()).toBeNull());
+    expect(postThreadAllow).toHaveBeenLastCalledWith(thread.id, "projects/kai", true);
+    expect(allowedNames()).toEqual([["kai", false]]);
+
+    read("projects/kai");
+    document.querySelector<HTMLButtonElement>(".thread-allowed-remove")?.click();
+    await vi.waitFor(() => expect(allow()).not.toBeNull());
+    expect(allowedLine()?.hidden).toBe(true);
   });
 
   it("shows a kept thread's, one whose folder is gone struck through", async () => {

@@ -22,6 +22,7 @@ import { createSpaceReader, type SpaceReader } from "./spaceReader.ts";
 import { attachedPdf, attachedText, inTheMessage, REGION_BOXES, regionsInWords } from "./threadLog.ts";
 import type { ChatImages } from "./threads.ts";
 import { scopesOnDisk } from "./tree.ts";
+import type { Reading } from "./workArea/agentHost.ts";
 
 /** The link the assistant copies to name an entry, a folder ending in `/`;
  * undefined for a path no root of the space holds. */
@@ -108,14 +109,15 @@ export function assistantReader(
 export interface SkillReads {
   /** The skills read this turn, for the thread to show. */
   readonly used: readonly string[];
-  /** Empty when there is no skill to read. */
-  readonly tools: ToolSet;
+  /** The tool that reads one, `through` running each read. Empty when there is
+   * no skill to read. */
+  tools(through?: (read: () => Promise<Reading>) => Promise<string>): ToolSet;
   /** A skill's file by its address, answered as read_skill answers.
    * Undefined for any other path. */
-  at(written: string): Promise<string | undefined>;
+  at(written: string): Promise<Reading | undefined>;
   /** Those the user named with `/name`, read before the turn starts, so the
    * model never has to choose to read one. */
-  named(message: string): Promise<string[]>;
+  named(message: string): Promise<Reading[]>;
 }
 
 /** `onWhole` hears of each space skill's file read whole, which an edit to it
@@ -129,17 +131,18 @@ export function createSkillReads(
   }: { onRead?(): void; onWhole?(address: string, file: { content: string; revision: string }): void } = {},
 ): SkillReads {
   const used: string[] = [];
-  async function read(skill: AssistantSkill, file?: string) {
-    const answer = await readSkillForAssistant(spaceRoot, skill, file, CHAT_ANSWER_LIMIT);
-    if (!answer.read) return answer;
+  async function read(skill: AssistantSkill, file?: string): Promise<Reading & { read: boolean }> {
+    const { text, read, whole } = await readSkillForAssistant(spaceRoot, skill, file, CHAT_ANSWER_LIMIT);
+    if (!read) return { text, read };
     onRead?.();
     if (!used.includes(skill.folder)) used.push(skill.folder);
-    if (answer.whole && !skill.user) onWhole?.(formatSkillAddress(skill.folder, file ?? SKILL_FILE), answer.whole);
-    return answer;
+    if (!whole || skill.user) return { text, read };
+    const path = formatSkillAddress(skill.folder, file ?? SKILL_FILE);
+    onWhole?.(path, whole);
+    return { text, read, whole: { path, content: whole.content } };
   }
-  const tools: ToolSet = {};
-  if (skills.length > 0) {
-    tools.read_skill = tool({
+  const readSkill = (run: (read: () => Promise<Reading>) => Promise<string>) =>
+    tool({
       description:
         "Read one of your skills: its SKILL.md and the list of its other files, or one of those " +
         "files by `file`. Read a skill before doing a task it describes.",
@@ -152,13 +155,16 @@ export function createSkillReads(
       execute: async ({ skill, file }) => {
         const listed = skills.find((each) => each.folder === skill);
         if (!listed) return `There's no skill "${skill}".`;
-        return (await read(listed, file)).text;
+        return run(() => read(listed, file));
       },
     });
-  }
   return {
     used,
-    tools,
+    tools(through = async (read) => (await read()).text) {
+      const tools: ToolSet = {};
+      if (skills.length > 0) tools.read_skill = readSkill(through);
+      return tools;
+    },
     async at(written) {
       let parsed: ReturnType<typeof parseSkillAddress>;
       try {
@@ -169,17 +175,17 @@ export function createSkillReads(
       const listed = skills.find((each) => each.folder === parsed.skill && each.user === parsed.user);
       if (!listed) return undefined;
       const file = parsed.path === "" || parsed.path === SKILL_FILE ? undefined : parsed.path;
-      return (await read(listed, file)).text;
+      return read(listed, file);
     },
     async named(message) {
-      const texts: string[] = [];
+      const reads: Reading[] = [];
       const folders = skills.map((each) => each.folder);
       for (const folder of skillsNamedIn(message, folders)) {
         const listed = skills.find((each) => each.folder === folder);
         const answer = listed && (await read(listed));
-        if (answer?.read) texts.push(answer.text);
+        if (answer?.read) reads.push(answer);
       }
-      return texts;
+      return reads;
     },
   };
 }

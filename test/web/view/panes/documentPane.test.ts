@@ -2,7 +2,7 @@
 import { undo, undoDepth } from "@codemirror/commands";
 import { openSearchPanel, searchPanelOpen } from "@codemirror/search";
 import { EditorView, keymap } from "@codemirror/view";
-import { afterEach, beforeEach, describe, expect, it, type Mock, onTestFinished, vi } from "vitest";
+import { afterEach, assert, beforeEach, describe, expect, it, type Mock, onTestFinished, vi } from "vitest";
 import {
   type AppletFileResponse,
   type Backlink,
@@ -2156,6 +2156,28 @@ describe("a page pending in the sandbox", () => {
 
     documents.get("notes/song.md")?.setTitleText("Ballad");
     expect(summary()).toBe("Properties: mood");
+  });
+
+  it("compares a skill's file as written, head and all", async () => {
+    const { pane, reviews } = setup("skill");
+    const address = ".agents/skills/review/SKILL.md";
+    const shown = "---\nname: review\ndescription: Checks a draft.\n---\n\nRead it twice.\n";
+    vi.mocked(fetchSkillFile).mockResolvedValueOnce({ address, content: shown, revision: "waiting" });
+    original.mockResolvedValue({ setId: "set", text: shown.replace("twice", "once"), outdated: false });
+    await pane.setInput({ kind: "skill", address }, current);
+    reviews.update([{ ...PENDING, changes: [{ path: address, kind: "edit" }] }]);
+    const controls = q(pane.toolbarChange as HTMLElement, ".sandbox-diff-controls");
+    await vi.waitFor(() => expect(controls.hidden).toBe(false));
+    expect(original).toHaveBeenCalledWith("thread", address);
+    q<HTMLButtonElement>(controls, ".edit-proposal-show-changes").click();
+    const marked = (selector: string) => pane.view.dom.querySelector(selector)?.textContent;
+    expect([marked(".cm-proposal-insert"), marked(".sandbox-diff-removed")]).toEqual(["twice", "once"]);
+    q<HTMLButtonElement>(controls, ".edit-proposal-show-original").click();
+    const copy = pane.element.querySelector<HTMLElement>(".editor-original .cm-editor");
+    assert(copy);
+    expect(EditorView.findFromDOM(copy)?.state.doc.toString()).toBe(shown.replace("twice", "once"));
+    reviews.update([]);
+    expect(controls.hidden).toBe(true);
   });
 
   it("goes once the thread is decided, and starts from Edited for the thread's next changes", async () => {

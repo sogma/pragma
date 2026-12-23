@@ -1,6 +1,15 @@
+import { isSpaceSkillAddress } from "../../src/protocol/agentsAddress.ts";
 import type { ThreadReviewChange, ThreadReviewResponse, ThreadReviewSummary } from "../../src/protocol/api.ts";
+import { isAssistantRulesFile } from "../../src/protocol/assistantRules.ts";
 import { basenameOf } from "../../src/protocol/rootedPath.ts";
-import { deleteRecoveredEdits, fetchThreadReview, postThreadReview, threadRecoveryUrl } from "../core/apiClient.ts";
+import {
+  ApiError,
+  deleteRecoveredEdits,
+  fetchThreadReview,
+  postThreadReview,
+  threadRecoveryUrl,
+} from "../core/apiClient.ts";
+import { folderTitle } from "../core/paths.ts";
 import { buildCopyButton, countText, el } from "../lib/dom.ts";
 import { createInlineError } from "../lib/inlineError.ts";
 import { diffLines } from "../lineDiff.ts";
@@ -18,6 +27,19 @@ interface ReviewDeps {
   dialog: Pick<DialogService, "confirm">;
   flushPendingSave(): Promise<SaveQueueState | undefined>;
   openThread(id: string): Promise<void>;
+  /** Lets the showing thread change `folder` from now on. It decides nothing
+   * already waiting. */
+  allow(folder: string): Promise<void>;
+  /** Whether the showing thread reads only the folders it changes, so letting
+   * it change one lets it read there too. */
+  readsOnlyItsFolders(): boolean;
+}
+
+export interface ThreadReviewPanel {
+  readonly element: HTMLElement;
+  /** Reads the changes again, the folders the thread may change being
+   * different now. */
+  reload(): void;
 }
 
 const actorNames = { user: "You", picture: "Saved from the thread", test: "Flow test" };
@@ -42,12 +64,68 @@ function preview({ kind, before, after }: ThreadReviewChange): HTMLElement {
   return block;
 }
 
+type Allow = Pick<ReviewDeps, "allow" | "readsOnlyItsFolders">;
+
+function rulesNote(path: string): string | undefined {
+  if (!isAssistantRulesFile(path)) return;
+  return isSpaceSkillAddress(path)
+    ? "One of the assistant's skills. It applies once you keep it."
+    : "Instructions for the assistant. They apply once you keep them.";
+}
+
+/** What a reader decides besides a change's text, in view with its row shut
+ * too. */
+function changeNotes({ allow, readsOnlyItsFolders }: Allow, name: HTMLElement) {
+  const notes = el("div");
+  let drawn: string | undefined;
+
+  function outsideNote(folder: string, change: string): HTMLElement {
+    const line = el("div", "chat-change-note");
+    const button = el("button", "flat-button chat-change-allow", change);
+    button.type = "button";
+    button.dataset.tooltip = "From now on. What waits here still needs you to keep it.";
+    button.addEventListener("click", async () => {
+      button.disabled = true;
+      notes.querySelector(".inline-error")?.remove();
+      try {
+        await allow(folder);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Couldn't let the thread change it.";
+        notes.append(createInlineError({ message }));
+      } finally {
+        button.disabled = false;
+      }
+    });
+    line.append(el("span", "", "Outside this thread's context."), button);
+    return line;
+  }
+
+  return {
+    element: notes,
+    show({ path, outside }: ThreadReviewChange) {
+      const verb = readsOnlyItsFolders() ? "read and change" : "change";
+      const words = outside && folderTitle(outside);
+      const offer = outside === undefined ? undefined : `Let this thread ${verb} ${words || "the whole space"}`;
+      if (offer === drawn && notes.childElementCount) return;
+      drawn = offer;
+      const focused = notes.contains(document.activeElement);
+      const rules = rulesNote(path);
+      notes.replaceChildren(
+        ...(outside !== undefined && offer ? [outsideNote(outside, offer)] : []),
+        ...(rules ? [el("div", "chat-change-note", rules)] : []),
+      );
+      if (focused && !notes.querySelector("button")) name.focus();
+    },
+  };
+}
+
 /** One changed file. A new version of its text is drawn in place, so a row
  * the reader opened stays open while they type. */
-function changeRow() {
+function changeRow(allow: Allow) {
   const row = el("details", "thread-review-row");
   const name = el("summary");
   const content = el("div");
+  const notes = changeNotes(allow, name);
   row.append(name, content);
   let change: ThreadReviewChange | undefined;
   let drawn: ThreadReviewChange | undefined;
@@ -59,7 +137,9 @@ function changeRow() {
   row.addEventListener("toggle", draw);
   return {
     row,
+    notes: notes.element,
     show(next: ThreadReviewChange, agent: string) {
+      notes.show(next);
       const actors = next.actors.map((actor) => (actor === "assistant" ? agent : actorNames[actor]));
       name.replaceChildren(next.path, el("span", "caption", [kinds[next.kind], ...actors].join(" · ")));
       // Drawing the same text again would drop the reader's selection.
@@ -127,7 +207,9 @@ export function createThreadReviewPanel({
   dialog,
   flushPendingSave,
   openThread,
-}: ReviewDeps): HTMLElement {
+  allow,
+  readsOnlyItsFolders,
+}: ReviewDeps): ThreadReviewPanel {
   const panel = el("section", "thread-review");
   panel.hidden = true;
   panel.setAttribute("aria-label", "Thread changes");
@@ -205,12 +287,15 @@ export function createThreadReviewPanel({
       const paths = new Set(next.changes.map(({ path }) => path));
       for (const path of rows.keys()) if (!paths.has(path)) rows.delete(path);
       for (const change of next.changes) {
-        const item = rows.get(change.path) ?? changeRow();
+        const item = rows.get(change.path) ?? changeRow({ allow, readsOnlyItsFolders });
         rows.set(change.path, item);
         item.show(change, agentName());
       }
       arrange(changes, [
-        ...next.changes.flatMap(({ path }) => rows.get(path)?.row ?? []),
+        ...next.changes.flatMap(({ path }) => {
+          const item = rows.get(path);
+          return item ? [item.row, item.notes] : [];
+        }),
         ...next.pendingJobs.map((job) => el("div", "caption", `Waiting for ${job}`)),
       ]);
       if (next.setId !== deciding) {
@@ -309,7 +394,8 @@ export function createThreadReviewPanel({
           if (dirty) throw new Error(describeUnsaved(dirty, "deciding these changes"));
           if (gone()) return;
           if (overtaken(reviewed)) throw new Error("This thread changed. Review its latest edits.");
-          await postThreadReview({ id, setId: reviewed.setId, version: latest(reviewed), action });
+          const outside = reviewed.changes.filter((change) => change.outside !== undefined).map(({ path }) => path);
+          await postThreadReview({ id, setId: reviewed.setId, version: latest(reviewed), action, outside });
           bar.replaceChildren(el("span", "caption", action === "keep" ? "Changes kept" : "Changes discarded"));
           reviews.refresh();
         } catch (error) {
@@ -317,6 +403,9 @@ export function createThreadReviewPanel({
             createInlineError({ message: error instanceof Error ? error.message : "Couldn't decide changes." }),
           );
           reviews.refresh();
+          // The summary doesn't say which folders the thread may change, so a
+          // refusal over one is answered by reading the changes again.
+          if (error instanceof ApiError && error.status === 409) void load();
         } finally {
           busy = false;
           sync();
@@ -334,6 +423,10 @@ export function createThreadReviewPanel({
     const view = {
       id,
       group,
+      reload: () => {
+        if (group.open) void load();
+        else asked = undefined;
+      },
       update(next: ThreadReviewSummary) {
         if (next !== summary) {
           summary = next;
@@ -358,5 +451,5 @@ export function createThreadReviewPanel({
     await openThread(id);
     if (showing?.id === id) showing.reveal(path);
   });
-  return panel;
+  return { element: panel, reload: () => showing?.reload() };
 }

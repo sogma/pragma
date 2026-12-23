@@ -2333,6 +2333,9 @@ export type ThreadReviewChangeKind = "create" | "edit" | "delete" | "folder";
 export interface ThreadReviewChange {
   path: string;
   kind: ThreadReviewChangeKind;
+  /** The scope a change outside the thread's folders falls in, "" for the
+   * space's own, which the user can let the thread change. */
+  outside?: string;
   actors: ("assistant" | "user" | "picture" | "test")[];
   before?: string;
   after?: string;
@@ -2368,6 +2371,9 @@ export interface ThreadReviewRequestBody {
   setId: string;
   version: number;
   action: "keep" | "discard";
+  /** The changes shown as outside the thread's folders. Keep refuses a set
+   * with one the user wasn't told of. */
+  outside: string[];
 }
 
 /** /api/threads/record: a card's words as they stand now, its earlier words

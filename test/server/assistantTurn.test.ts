@@ -112,7 +112,7 @@ describe("the built-in assistant on a host-selected sandbox", () => {
     },
   );
 
-  it("keeps private files and waiting rules out of the prompt, listings and reads, in Viewing", async () => {
+  it("keeps private files out of the prompt, listings and reads, and follows the kept rules, in Viewing", async () => {
     const secret = "Notes/Secret.md";
     const { run, stage, spaceRoot } = await assistantFixture({
       [secret]: hidden,
@@ -154,8 +154,8 @@ describe("the built-in assistant on a host-selected sandbox", () => {
     expect(missing).toContain("There's no file at Notes/Missing.md");
     expect(answers[1]).toBe(missing?.replace("Notes/Missing.md", secret));
     expect(answers[2]).toBe(missing?.replace("Notes/Missing.md", plan));
-    expect(answers[4]).toContain("Scope guidelines.");
-    expect(answers[4]).not.toContain("Untrusted rules.");
+    // The thread's own waiting rules, which it may go on changing.
+    expect(answers[4]).toMatch(/^Untrusted rules\.\n\n\[This is the text you proposed, which the user hasn't kept\./);
     expect(answers[5]).toContain("outside");
     for (const found of answers.slice(6)) expect(found).not.toMatch(/Secret\.md|Plan\.md|Untrusted rules|contents/);
   });
@@ -341,11 +341,11 @@ describe("the built-in assistant on a host-selected sandbox", () => {
     ]);
     expect(answers[1]).toContain("conflict");
     expect(answers[2]).toContain("manual");
-    expect(answers[3]).toContain("approval");
-    expect(answers[6]).toContain("approval");
+    expect(answers[3]).toContain('Staged for thread review: ["Other.md"]');
+    expect(answers[6]).toMatch(/conflict/);
     expect(answers[8]).toContain("denied");
     expect(answers[9]).toContain("denied");
-    expect(backend.review(set).operations.map((op) => op.by.kind)).toEqual(["assistant", "user"]);
+    expect(backend.review(set).operations.map((op) => op.by.kind)).toEqual(["assistant", "user", "assistant"]);
     expect(backend.working().readText(plan)).toBe("manual");
   });
 

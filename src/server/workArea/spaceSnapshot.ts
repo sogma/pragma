@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { entryNamesIn } from "../../protocol/agentsAddress.ts";
 import { illegalEntryNameReason } from "../../protocol/entryName.ts";
 import { createPathIndex, findEntry } from "../../protocol/pathIndex.ts";
 import { dirnameOf, formatRootedPath, isWithinAddress, parseRootedPath } from "../../protocol/rootedPath.ts";
@@ -21,7 +22,7 @@ export function address(input: string, write = false): string {
   }
   if (write) check(parsed.root === "space" && parsed.path, "denied", "Only space entries can be staged");
   if (parsed.path) {
-    for (const name of parsed.path.split("/")) {
+    for (const name of parsed.root === "space" ? entryNamesIn(parsed.path) : parsed.path.split("/")) {
       check(!illegalEntryNameReason(name), "invalid", "Invalid entry name");
     }
   }

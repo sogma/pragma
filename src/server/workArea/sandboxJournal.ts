@@ -2,6 +2,8 @@
 // owns the record, including manual versions retained after Discard.
 import { createHash } from "node:crypto";
 import { z } from "zod";
+import { isSpaceSkillAddress } from "../../protocol/agentsAddress.ts";
+import { isWithinAddress } from "../../protocol/rootedPath.ts";
 import type { KeepStep } from "./keptTree.ts";
 import { assertSandboxId, type createSandboxStore, type LogMark } from "./sandboxStore.ts";
 import type { PendingSet, SpaceEntry } from "./spaceFS.ts";
@@ -184,10 +186,18 @@ function targetOf(entry: SpaceEntry | undefined) {
   return entry.kind === "directory" ? "directory" : fileHash(entry);
 }
 
+// The folders a new skill's files bring with them, which no change names.
+function isSkillFolder({ path, before, after }: KeepStep, changes: ReadonlyMap<string, EntryChange>) {
+  const within = (change: EntryChange) =>
+    change.after?.kind === "file" && isSpaceSkillAddress(change.path) && isWithinAddress(path, change.path);
+  return before === null && after === "directory" && [...changes.values()].some(within);
+}
+
 function verifySteps(steps: readonly KeepStep[], changes: ReadonlyMap<string, EntryChange>) {
   const targets = new Map<string, string | null>();
   for (const step of steps) {
     const change = changes.get(step.path);
+    if (!change && isSkillFolder(step, changes)) continue;
     valid(change);
     const before = targets.has(step.path) ? targets.get(step.path) : targetOf(change.base);
     valid(before === step.before && (step.after === null || step.after === targetOf(change.after)));
@@ -503,6 +513,9 @@ function journal(state: LogState, sandboxIds: readonly string[] = []) {
       };
     },
     record(set: PendingSet, previous: number, event: JournalEvent) {
+      // A plan its reader would refuse makes the whole log unreadable, so it
+      // fails here and never reaches the log.
+      if (event.kind === "intent") verifySteps(event.steps, log.tree.pending.get(set.threadId)?.changes ?? new Map());
       const data = {
         sequence: ++position,
         time: new Date().toISOString(),

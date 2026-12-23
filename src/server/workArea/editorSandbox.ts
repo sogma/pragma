@@ -49,6 +49,8 @@ const reads = new Set([
   "space/linked-from",
   "space/sort-keys",
   "space/property-values",
+  "space/skills",
+  "space/skills/file",
   "space/folder",
   "space/class",
   "canvas/layers",

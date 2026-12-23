@@ -22,7 +22,7 @@ import { type AgentCommand, type CommandResult, createAgentHost } from "../../sr
 import { documentWriter, undoWrite } from "../../src/server/workArea/directWrites.ts";
 import { createEditorSandbox } from "../../src/server/workArea/editorSandbox.ts";
 import { openThreadSandbox } from "../../src/server/workArea/threadSandbox.ts";
-import { isolateConfig, tempSpace } from "../support/isolation.ts";
+import { isolateConfig, tempSpace, trustSpace } from "../support/isolation.ts";
 
 const A = "a".repeat(32);
 const B = "b".repeat(32);
@@ -172,9 +172,8 @@ describe("where a change goes", () => {
     expect(written).toMatchObject([{ created: true, undo: true }, { undo: true }]);
   });
 
-  it("refuses a file changed since it was read, in a place the thread can't change, or a site's page", async () => {
+  it("refuses a file changed since it was read, and a site's page", async () => {
     const { root, turn, text } = fixture();
-    writeFileSync(path.join(root, "Other", "Plan.md"), "Plan");
     mkdirSync(path.join(root, "Notes", "Site"));
     writeFileSync(
       path.join(root, "Notes", "Site", "_site.json"),
@@ -185,12 +184,36 @@ describe("where a change goes", () => {
       await invoke(read(note));
       writeFileSync(path.join(root, note), "Mine");
       expect(await invoke(replace(note, "Mira"))).toEqual({ kind: "refused", code: "conflict" });
-      expect(await invoke(replace("Other/Plan.md", "x"))).toEqual({ kind: "approval", path: "Other/Plan.md" });
-      expect(await invoke(create("Notes/Sub/AGENTS.md", "x"))).toMatchObject({ kind: "approval" });
       await invoke(read("Notes/Site/Page.md"));
       expect(await invoke(replace("Notes/Site/Page.md", "x"))).toEqual({ kind: "refused", code: "denied" });
     });
-    expect([text(note), text("Other/Plan.md"), text("Notes/Site/Page.md")]).toEqual(["Mine", "Plan", "Page"]);
+    expect([text(note), text("Notes/Site/Page.md")]).toEqual(["Mine", "Page"]);
+  });
+
+  it("makes a change to instructions, a skill or a file outside the thread's folders wait in Editing too", async () => {
+    const { root, turn, text, waiting } = fixture();
+    trustSpace(root);
+    writeFileSync(path.join(root, "Other", "Plan.md"), "Plan");
+    const skill = ".agents/skills/review/SKILL.md";
+    const head = "---\nname: review\ndescription: Reviews a draft.\n---\n";
+    mkdirSync(path.join(root, path.dirname(skill)), { recursive: true });
+    writeFileSync(path.join(root, skill), head);
+    const targets = ["Notes/AGENTS.md", "Other/Plan.md", skill];
+    const before = targets.map(text);
+    await turn("editing", async (invoke) => {
+      for (const target of targets) {
+        const seen = await invoke(read(target));
+        assert(seen.kind === "read");
+        const result = await invoke(replace(target, `${seen.content}More.`));
+        expect(result).toMatchObject({ kind: "staged", receipt: { paths: [target] } });
+        // Only the file in another folder is one the user could let it change.
+        expect("outside" in result, target).toBe(target === "Other/Plan.md");
+      }
+      await invoke(read(note));
+      expect(await invoke(replace(note, "Mira"))).toMatchObject({ kind: "written" });
+    });
+    expect(targets.map(text)).toEqual(before);
+    expect((await waiting()).toSorted()).toEqual(targets.toSorted());
   });
 
   it("keeps a Flow's permissions through an edit, as the user's own save does", async () => {

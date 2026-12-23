@@ -575,6 +575,115 @@ describe("separate sandbox processes", () => {
     expect(readFileSync(path.join(options.spaceRoot, "B.md"), "utf8")).toBe("two");
   });
 
+  // Four folders and files: `.agents`, `skills`, `plan`, its SKILL.md.
+  it.each([
+    ["intent", 1],
+    ["applied", 1],
+    ["progress", 3],
+    ["applied", 4],
+  ] as const)(
+    "finishes or takes back a new skill with its folders after exit at %s, step %i",
+    async (boundary, step) => {
+      for (const redeciding of [undefined, "A"]) {
+        const options = { ...fixture(), redeciding };
+        const area = await openSandboxBackend(options);
+        const set = area.begin(area.thread("A"));
+        const skill = ".agents/skills/plan/SKILL.md";
+        await area.stage(call(set), [{ kind: "create", path: skill, content: "Steps" }], allow);
+        const review = area.review(set);
+        expect(await worker(options, { action: "keep", boundary, step, review }).exited).toBe(0);
+        const reopened = await openSandboxBackend(options);
+        if (redeciding) {
+          expect(existsSync(path.join(options.spaceRoot, ".agents"))).toBe(false);
+          expect(reopened.pendingReview("A")).toEqual(review);
+          await reopened.decide(review, "keep", allow);
+        }
+        expect(reopened.pendingReview("A")).toBeUndefined();
+        expect(readFileSync(path.join(options.spaceRoot, skill), "utf8")).toBe("Steps");
+        expect((await openSandboxBackend(options)).kept().readText(skill)).toBe("Steps");
+      }
+    },
+  );
+
+  it("keeps a skill beside the scripts and the empty folders it was found with", async () => {
+    const options = fixture();
+    const at = (...names: string[]) => path.join(options.spaceRoot, ".agents", ...names);
+    mkdirSync(at("skills", "review", "scripts"), { recursive: true });
+    mkdirSync(at("skills", "empty"));
+    writeFileSync(at("notes.txt"), "not a skill");
+    writeFileSync(at("skills", "review", "SKILL.md"), "Steps");
+    writeFileSync(at("skills", "review", "scripts", "run.sh"), "echo hi");
+    const area = await openSandboxBackend(options);
+    const [head, more] = ["SKILL.md", "more.md"].map((name) => `.agents/skills/review/${name}`);
+    expect(area.kept().stat(".agents/skills/review/scripts/run.sh")).toBeUndefined();
+    // The skills are all there is of the hidden folder.
+    expect(() => area.kept().stat(".agents/notes.txt")).toThrow("Invalid entry name");
+    expect(area.kept().list(".agents")).toHaveLength(1);
+    const set = area.begin(area.thread("A"));
+    await area.stage(
+      call(set),
+      [replace(area.working(), head, "Better"), { kind: "create", path: more, content: "x" }],
+      allow,
+    );
+    await area.decide(area.review(set), "keep", allow);
+    const names = (...folder: string[]) => readdirSync(at(...folder)).sort();
+    expect(names()).toEqual(["notes.txt", "skills"]);
+    expect(names("skills")).toEqual(["empty", "review"]);
+    expect(names("skills", "review")).toEqual(["SKILL.md", "more.md", "scripts"]);
+    expect(readFileSync(at("skills", "review", "scripts", "run.sh"), "utf8")).toBe("echo hi");
+    expect(readFileSync(at("skills", "review", "SKILL.md"), "utf8")).toBe("Better");
+  });
+
+  it("makes no skill of a file whose skill was deleted while it waited", async () => {
+    const options = fixture({ ".agents/skills/review/SKILL.md": "Steps" });
+    const area = await openSandboxBackend(options);
+    const set = area.begin(area.thread("A"));
+    const more = { kind: "create", path: ".agents/skills/review/more.md", content: "x" } as const;
+    await area.stage(call(set), [more], allow);
+    const skill = path.join(options.spaceRoot, ".agents", "skills", "review");
+    fs.rmSync(skill, { recursive: true });
+    await area.refresh();
+    await expect(area.decide(area.review(set), "keep", allow)).rejects.toMatchObject({ code: "conflict" });
+    expect(existsSync(skill)).toBe(false);
+    await area.decide(area.review(set), "discard", allow);
+    expect(area.pendingReview("A")).toBeUndefined();
+  });
+
+  it("holds none of a library's skills", async () => {
+    const options = fixture();
+    const library = tempDir();
+    const skill = path.join(library, ".agents", "skills", "review");
+    mkdirSync(skill, { recursive: true });
+    writeFileSync(path.join(skill, "SKILL.md"), "Steps");
+    writeFileSync(path.join(library, "Guide.md"), "guide");
+    const area = await openSandboxBackend({ ...options, libraries: { guides: library } });
+    expect(
+      area
+        .kept()
+        .list("lib:guides")
+        .map((entry) => entry.path),
+    ).toEqual(["lib:guides/Guide.md"]);
+  });
+
+  it("logs no plan to keep that its next reader would refuse", async () => {
+    const options = fixture();
+    const area = await openSandboxBackend(options);
+    const set = area.begin(area.thread("A"));
+    await area.stage(call(set), [replace(area.working(), "A.md", "pending")], allow);
+    const review = area.review(set);
+    const records = readFileSync(path.join(options.hostDir, "waiting", "changes.jsonl"), "utf8")
+      .trimEnd()
+      .split("\n");
+    const journal = readJournal(
+      options.spaceId,
+      records.map((line) => JSON.parse(line)),
+    );
+    const steps = [{ path: "B.md", before: null, after: "directory" }];
+    expect(() => journal.record(set, review.version, { kind: "intent", decisionId: "keep", steps })).toThrow(
+      WorkAreaError,
+    );
+  });
+
   it.each(["applied", "progress"])("protects an external save after exit at %s", async (boundary) => {
     const options = fixture();
     const area = await openSandboxBackend(options);

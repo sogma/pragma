@@ -87,7 +87,7 @@
   background: var(--row-ink, var(--pending-ink));
 }
 
-.file-tree .directory:not(.collapsed) > .node-label > .node-pending {
+.file-tree :is(.directory, .skill-row):not(.collapsed) > .node-label > .node-pending {
   display: none;
 }
 

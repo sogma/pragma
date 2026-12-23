@@ -1,9 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
 import { linkSync, mkdirSync, renameSync, rmdirSync, type Stats, unlinkSync } from "node:fs";
 import { basename, relative, resolve, sep } from "node:path";
+import { AGENTS_FOLDER, entryNamesIn, isSpaceSkillAddress, SKILLS_FOLDER } from "../../protocol/agentsAddress.ts";
 import { entryNameKey, isHiddenName, isNamed, newEntryNameProblem } from "../../protocol/entryName.ts";
 import { basenameOf, dirnameOf } from "../../protocol/rootedPath.ts";
-import { fileKindForPath } from "../../protocol/types.ts";
+import { fileKindForPath, isMarkdownFile } from "../../protocol/types.ts";
 import { contentFiles, folderWritableSync, writeExclusiveSync } from "../contentFiles.ts";
 import { type ByteSource, byteHash, byteSize, type FileBytes, heldBytes, visitBytes } from "./byteSource.ts";
 import { isSettled } from "./fileStamp.ts";
@@ -25,7 +26,7 @@ export interface KeepStep {
 function spelled(root: string, file: string | undefined) {
   const folder = resolve(root);
   const name = file === undefined ? "" : relative(folder, file).split(sep).join("/");
-  return !name || isHiddenName(name) ? `the folder "${basename(folder)}"` : `"${name}"`;
+  return !name || (isHiddenName(name) && !isSpaceSkillAddress(name)) ? `the folder "${basename(folder)}"` : `"${name}"`;
 }
 
 function onDisk<T>(root: string, operation: () => T): T {
@@ -206,7 +207,7 @@ export function scanKept(root: string, stream = false): Map<string, FileBytes | 
 
     // One entry must never stop the scan, or it would take every review and
     // the assistant down with it. A write checks the entries it touches.
-    function visit(names: readonly string[], dir: string, prefix: string) {
+    function visit(names: readonly string[], dir: string, prefix: string, holds = (_name: string) => true) {
       for (const name of [...names].sort()) {
         // Omit entries the sandbox can't address. Repairing their names
         // would let a staged edit target a different file on disk.
@@ -216,23 +217,36 @@ export function scanKept(root: string, stream = false): Map<string, FileBytes | 
         const info = scanned(file);
         if (info?.isDirectory()) {
           entries.set(path, null);
-          visit(folderNames(file), file, `${path}/`);
-        } else if (info?.isFile()) {
+          visit(folderNames(file), file, `${path}/`, holds);
+        } else if (info?.isFile() && holds(name)) {
           const data = scanFile(path, file, info);
           if (data) entries.set(path, data);
         }
       }
     }
+    // The one hidden folder a thread may change something in. A skill's
+    // scripts and media stay out, since no thread changes them, and so does a
+    // linked folder, which nothing under the root follows.
+    function visitSkills() {
+      let [dir, at] = [folder, ""];
+      for (const name of [AGENTS_FOLDER, SKILLS_FOLDER]) {
+        dir = contentFiles.path(dir, name);
+        if (!scanned(dir)?.isDirectory()) return;
+        at = at ? `${at}/${name}` : name;
+        entries.set(at, null);
+      }
+      visit(folderNames(dir), dir, `${at}/`, isMarkdownFile);
+    }
     visit(contentFiles.namesSync(folder), folder, "");
+    visitSkills();
     if (stream) scans.set(folder, seen);
     return entries;
   });
 }
 
 function segments(path: string) {
-  const parts = path.split("/");
-  check(!parts.some(newEntryNameProblem), "invalid", "Invalid kept path");
-  return parts;
+  check(!entryNamesIn(path).some(newEntryNameProblem), "invalid", "Invalid kept path");
+  return path.split("/");
 }
 
 function pathKey(path: string) {

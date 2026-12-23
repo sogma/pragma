@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { findSpaceId, loadGlobalConfig } from "../../config/loadConfig.ts";
-import { isNamed } from "../../protocol/entryName.ts";
+import { isHiddenName, isNamed } from "../../protocol/entryName.ts";
 import { SITE_FILENAME } from "../../protocol/pragmaFiles.ts";
 import { basenameOf, dirnameOf, formatRootedPath, isLibraryId, isWithin } from "../../protocol/rootedPath.ts";
 import { isMarkdownFile } from "../../protocol/types.ts";
@@ -303,7 +303,8 @@ export async function openSandboxBackend(options: SandboxOptions): Promise<Sandb
     for (const [library, root] of libraries) {
       const prefix = address(formatRootedPath({ root: { library }, path: "" }));
       initial.set(prefix, null);
-      for (const [path, data] of scanKept(root, true)) initial.set(`${prefix}/${path}`, data);
+      // A library's skills reach no thread, so no address names them.
+      for (const [path, data] of scanKept(root, true)) if (!isHiddenName(path)) initial.set(`${prefix}/${path}`, data);
     }
     const backend = createWorkingTree(initial, tree);
     if (current) {

@@ -11,6 +11,11 @@
   --depth: 2;
 }
 
+/* A pending file's mark is placed from its row. */
+.skill-file {
+  position: relative;
+}
+
 /* Only the room the name leaves, so the description is cut short first. */
 .skill-description {
   flex: 1 1 0;

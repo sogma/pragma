@@ -129,7 +129,7 @@ it.each([false, true])("proposes a video for each selected Table row with editor
   const kept = await remounted.request("/api/threads/review", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ id: thread, setId: review.setId, version: review.version, action: "keep" }),
+    body: JSON.stringify({ id: thread, setId: review.setId, version: review.version, action: "keep", outside: [] }),
   });
   expect(kept.status).toBe(204);
   expect(readFileSync(file, "utf8")).toBe(newContent);

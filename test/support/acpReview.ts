@@ -66,7 +66,7 @@ export async function verifyAcpReview(
   const keep = await app.request("/api/threads/review", {
     method: "POST",
     headers,
-    body: JSON.stringify({ id: thread, action: "keep", setId: review.setId, version: review.version }),
+    body: JSON.stringify({ id: thread, action: "keep", setId: review.setId, version: review.version, outside: [] }),
   });
   assert.equal(keep.status, 204);
   assert.equal(readFileSync(disk, "utf8"), "Mira by hand");

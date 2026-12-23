@@ -5,6 +5,9 @@ import { afterEach, assert, beforeEach, describe, expect, it, onTestFinished, vi
 import { z } from "zod";
 import { findSpaceId, globalConfigDir, globalSpaceStorageDir, loadGlobalConfig } from "../../src/config/loadConfig.ts";
 import type {
+  PutFileResponse,
+  SkillFileResponse,
+  SkillsResponse,
   SpaceChangesResponse,
   TextFileResponse,
   ThreadLogResponse,
@@ -26,7 +29,7 @@ import { createEditorSandbox } from "../../src/server/workArea/editorSandbox.ts"
 import { openSandboxBackend } from "../../src/server/workArea/sandboxBackend.ts";
 import { openThreadSandbox } from "../../src/server/workArea/threadSandbox.ts";
 import { avif, decoded } from "../support/avif.ts";
-import { isolateConfig, tempDir, tempSpace } from "../support/isolation.ts";
+import { isolateConfig, tempDir, tempSpace, trustSpace } from "../support/isolation.ts";
 import { giveSpaceLibraries } from "../support/libraries.ts";
 import { canLockFolders, lockedFolder } from "../support/lockedFolder.ts";
 import { verifyMultiFileReview } from "../support/multiFileReview.ts";
@@ -77,8 +80,13 @@ async function get<T>(app: SpaceApp, route: string): Promise<T> {
 const details = (app: SpaceApp, id = A) => get<ThreadReviewResponse>(app, `threads/review?id=${id}`);
 const ask = (app: SpaceApp, id = A, scope = "Notes") =>
   post(app, "chat", { thread: id, scope, message: "Rename Mara" });
-const decide = (app: SpaceApp, { id, setId, version }: ThreadReviewResponse, action: "keep" | "discard") =>
-  post(app, "threads/review", { id, setId, version, action });
+const shownOutside = ({ changes }: ThreadReviewResponse) =>
+  changes.flatMap(({ path, outside }) => (outside === undefined ? [] : [path]));
+// As the app decides: what it showed as outside the thread's folders goes along.
+const decide = (app: SpaceApp, review: ThreadReviewResponse, action: "keep" | "discard") => {
+  const { id, setId, version } = review;
+  return post(app, "threads/review", { id, setId, version, action, outside: shownOutside(review) });
+};
 const read = (app: SpaceApp, name = note) => get<TextFileResponse>(app, `file?path=${encodeURIComponent(name)}`);
 
 function model(run: (tools: ToolSet) => Promise<void>, reply = "Changes ready for review.") {
@@ -169,6 +177,24 @@ describe("the built-in thread sandbox", () => {
     });
     expect((await ask(app)).status).toBe(200);
     expect((await details(app)).changes).toEqual([]);
+  });
+
+  it("lets a Flow outside the thread's folder write there, and one inside it only within", async () => {
+    const { app, root } = fixture();
+    for (const folder of ["Notes/Clips", "Other/Clips"]) mkdirSync(path.join(root, folder));
+    const clips = (outputFolderPath: string) => flow("generateVideo", { outputFolderPath });
+    const outside = "Other/Story.flow.html";
+    model(async (tools) => {
+      const create = (path: string, content: string) => invoke(tools, "propose_create_document", { path, content });
+      expect(await create(flowPath, clips("../Other/Clips"))).toContain("invalid");
+      expect(await create(flowPath, clips("Clips"))).toContain("Staged");
+      expect(await create(outside, clips("Clips"))).toContain("Staged");
+    });
+    expect((await ask(app)).status).toBe(200);
+    const review = await details(app);
+    expect(shownOutside(review)).toEqual([outside]);
+    expect((await decide(app, review, "keep")).status).toBe(204);
+    for (const name of [flowPath, outside]) expect(existsSync(path.join(root, name)), name).toBe(true);
   });
 
   // The second Table sits outside the thread's folder, where the assistant
@@ -598,33 +624,169 @@ describe("the built-in thread sandbox", () => {
     expect((await post(reopened, "threads/delete", { id: A })).status).toBe(204);
   });
 
-  it("takes scope and grants from the bound thread and checks withdrawal again at Keep", async () => {
-    const { app, start } = fixture();
+  it("keeps a change outside the thread's folders once, only as one shown that way, and lets it change no more", async () => {
+    const { app, root, start } = fixture();
     await start();
     const allow = (allow: boolean) => post(app, "threads/allow", { id: A, folder: "Other", allow });
-    const create = (tools: ToolSet) =>
-      invoke(tools, "propose_create_document", { path: "Other/Copy.md", content: "Draft" });
-    let step = 0;
-    const turn = model(async (tools) => {
-      if (++step === 1) {
-        expect(await create(tools)).not.toContain("Staged");
-      } else if (step === 2) {
-        expect((await allow(false)).status).toBe(200);
-        expect(await create(tools)).not.toContain("Staged");
-      } else expect(await create(tools)).toContain("Staged");
-    });
+    const create = (name: string) =>
+      model(async (tools) => {
+        const made = await invoke(tools, "propose_create_document", { path: name, content: "Draft" });
+        expect(made).toContain("Staged");
+        expect(made.includes("outside the folders this thread changes"), name).toBe(name.startsWith("Other/"));
+      });
+    create("Other/Copy.md");
+    // The thread's own scope decides, not the one the request names.
     expect((await ask(app, A, "")).status).toBe(200);
+    const outside = await details(app);
+    expect(outside.changes).toMatchObject([{ path: "Other/Copy.md", outside: "Other" }]);
+
+    // Allowing the folder decides nothing, and leaves the version alone.
     expect((await allow(true)).status).toBe(200);
-    expect((await ask(app)).status).toBe(200);
-    expect((await details(app)).changes).toEqual([]);
-    expect((await allow(true)).status).toBe(200);
-    expect((await ask(app)).status).toBe(200);
-    expect(turn).toHaveBeenCalledTimes(3);
-    const review = await details(app);
-    expect(review.changes.map((change) => change.path)).toEqual(["Other/Copy.md"]);
+    const allowed = await details(app);
+    expect(allowed).toMatchObject({ setId: outside.setId, version: outside.version });
+    expect(allowed.changes[0]).not.toHaveProperty("outside");
     expect((await allow(false)).status).toBe(200);
-    expect((await decide(app, review, "keep")).status).toBe(403);
-    expect((await decide(app, review, "discard")).status).toBe(204);
+    const refused = await decide(app, allowed, "keep");
+    expect([refused.status, await refused.text()]).toEqual([
+      409,
+      "What this thread can change is different now. Review its changes again.",
+    ]);
+    expect(existsSync(path.join(root, "Other", "Copy.md"))).toBe(false);
+    expect((await decide(app, await details(app), "keep")).status).toBe(204);
+    expect(readFileSync(path.join(root, "Other", "Copy.md"), "utf8")).toBe("Draft");
+
+    // Kept once: the next change there is outside again.
+    create("Other/Next.md");
+    expect((await ask(app)).status).toBe(200);
+    const next = await details(app);
+    expect(next.changes).toMatchObject([{ path: "Other/Next.md", outside: "Other" }]);
+    // Discarding takes no word of where the changes are.
+    expect((await decide(app, { ...next, changes: [] }, "discard")).status).toBe(204);
+    expect((await details(app)).changes).toEqual([]);
+  });
+
+  it("says where each waiting change falls, and still discards them once the thread's folder is gone", async () => {
+    const { app, root, start } = fixture();
+    mkdirSync(path.join(root, "Notes", "Act"));
+    writeFileSync(path.join(root, "Notes", "Act", "AGENTS.md"), "---\npragma:\n---\n");
+    await start(A, "Notes/Act");
+    const places = { "Loose.md": "", "Notes/Up.md": "Notes", "Notes/Act/In.md": undefined, "Other/AGENTS.md": "Other" };
+    model(async (tools) => {
+      for (const name of Object.keys(places)) {
+        if (name === "Other/AGENTS.md") {
+          await invoke(tools, "read_space_file", { path: name });
+          const edit = { path: name, newContent: "---\npragma:\n---\nBe brief.\n" };
+          expect(await invoke(tools, "propose_edit_file", edit)).toContain("changes instructions");
+        } else expect(await invoke(tools, "propose_create_document", { path: name, content: "x" })).toContain("Staged");
+      }
+    });
+    expect((await ask(app, A, "Notes/Act")).status).toBe(200);
+    const review = await details(app);
+    expect(Object.fromEntries(review.changes.map((change) => [change.path, change.outside]))).toEqual(places);
+    renameSync(path.join(root, "Notes", "Act"), path.join(root, "Notes", "Gone"));
+    const gone = await details(app);
+    expect(gone.changes.map((change) => change.path).toSorted()).toEqual(Object.keys(places).toSorted());
+    expect(gone.changes.every((change) => change.outside === undefined)).toBe(true);
+    expect((await decide(app, review, "keep")).status).not.toBe(204);
+    expect((await decide(app, gone, "discard")).status).toBe(204);
+    expect(existsSync(path.join(root, "Loose.md"))).toBe(false);
+  });
+
+  describe("a skill with a change waiting", () => {
+    const skill = ".agents/skills/review/SKILL.md";
+    const text = (name: string, steps: string) => `---\nname: ${name}\ndescription: Reviews a draft.\n---\n${steps}\n`;
+    const at = (route: string) => `space/skills${route}`;
+    const fileAt = (address: string) => at(`/file?address=${encodeURIComponent(address)}`);
+
+    async function waiting() {
+      const fixed = fixture();
+      const { app, root, start } = fixed;
+      trustSpace(root);
+      mkdirSync(path.join(root, path.dirname(skill)), { recursive: true });
+      writeFileSync(path.join(root, skill), text("review", "Quokka."));
+      await start();
+      model(async (tools) => {
+        await edit(tools, skill, text("review", "Numbat."));
+        const made = { path: ".agents/skills/plan/SKILL.md", content: text("plan", "Plan.") };
+        expect(await invoke(tools, "propose_create_document", made)).toContain("Staged");
+      });
+      expect((await ask(app)).status).toBe(200);
+      return fixed;
+    }
+
+    it("shows it in the Skills list and its tab, whose save joins the thread", async () => {
+      const { app, root } = await waiting();
+      const { skills, version } = await get<SkillsResponse>(app, at(""));
+      expect(skills.map(({ folder, problems }) => [folder, problems])).toEqual([
+        ["plan", []],
+        ["review", []],
+      ]);
+      const shown = await get<SkillFileResponse>(app, fileAt(skill));
+      expect(shown.content).toContain("Numbat.");
+      const changes = await get<SpaceChangesResponse>(app, `space/changes?skills&file=${encodeURIComponent(skill)}`);
+      expect(changes.files).toEqual({ [skill]: shown.revision });
+      expect(changes.skills).toBe(version);
+
+      const save = (content: string, baseRevision: string) =>
+        post(app, fileAt(skill), { content, baseRevision }, "PUT");
+      expect((await save("lost", "guess")).status).toBe(409);
+      const saved = await save(text("review", "By hand."), shown.revision);
+      expect(saved.status).toBe(200);
+      const { revision, review } = (await saved.json()) as PutFileResponse;
+      expect((await get<SkillFileResponse>(app, fileAt(skill))).revision).toBe(revision);
+      const thread = await details(app);
+      expect(review?.version).toBe(thread.version);
+      expect(thread.changes.find((change) => change.path === skill)).toMatchObject({
+        actors: ["assistant", "user"],
+        after: text("review", "By hand."),
+      });
+      expect(thread.changes.some((change) => change.outside !== undefined)).toBe(false);
+      expect(readFileSync(path.join(root, skill), "utf8")).toContain("Quokka.");
+      expect((await decide(app, thread, "keep")).status).toBe(204);
+      expect(readFileSync(path.join(root, skill), "utf8")).toContain("By hand.");
+      expect(readFileSync(path.join(root, ".agents/skills/plan/SKILL.md"), "utf8")).toContain("Plan.");
+      expect((await get<SkillFileResponse>(app, fileAt(skill))).content).toContain("By hand.");
+    });
+
+    it("lets nothing else move, replace or remove it, and leaves the other skills alone", async () => {
+      const { app, root } = await waiting();
+      const before = readFileSync(path.join(root, skill), "utf8");
+      const content = Buffer.from(text("review", "Imported.")).toString("base64");
+      const tried = {
+        "rename from": post(app, at("/rename"), { from: "review", to: "proof" }),
+        "rename to": post(app, at("/rename"), { from: "review", to: "plan" }),
+        delete: post(app, at("/delete"), { folder: "review" }),
+        create: post(app, at(""), { name: "plan", description: "Mine." }),
+        import: post(app, at("/import"), { name: "plan", files: [{ path: "SKILL.md", content }] }),
+        "new file": post(app, fileAt(skill), { content: "Mine." }),
+        "new skill file": post(app, fileAt(".agents/skills/plan/SKILL.md"), { content: text("plan", "Mine.") }),
+        adopt: post(app, at("/adopt"), { from: "Other", name: "plan" }),
+        restore: post(app, at("/restore"), { entry: "gone", name: "plan" }),
+      };
+      for (const [what, response] of Object.entries(tried)) expect((await response).status, what).toBe(409);
+      expect(readFileSync(path.join(root, skill), "utf8")).toBe(before);
+      expect(existsSync(path.join(root, ".agents/skills/plan"))).toBe(false);
+
+      expect((await post(app, at(""), { name: "cast", description: "Mine." })).status).toBe(200);
+      expect((await post(app, at("/rename"), { from: "cast", to: "extras" })).status).toBe(204);
+      expect((await post(app, at("/delete"), { folder: "extras" })).status).toBe(204);
+      expect((await decide(app, await details(app), "discard")).status).toBe(204);
+      expect((await get<SkillsResponse>(app, at(""))).skills.map(({ folder }) => folder)).toEqual(["review"]);
+      expect((await post(app, at("/rename"), { from: "review", to: "proof" })).status).toBe(204);
+    });
+
+    it("can't be kept once the space isn't trusted", async () => {
+      const { app, root } = await waiting();
+      const review = await details(app);
+      trustSpace(root, false);
+      const refused = await decide(app, review, "keep");
+      expect([refused.status, await refused.text()]).toEqual([
+        403,
+        "This space isn't trusted, so its skills can't change from a thread.",
+      ]);
+      expect(readFileSync(path.join(root, skill), "utf8")).toContain("Quokka.");
+      expect((await decide(app, review, "discard")).status).toBe(204);
+    });
   });
 
   it("offers decisions only to a local sandbox host and never accepts path subsets or guessed bindings", async () => {
@@ -644,13 +806,15 @@ describe("the built-in thread sandbox", () => {
     expect((await ask(app, B)).status).toBe(409);
     expect((await ask(ordinary, A)).status).toBe(409);
     expect((await app.request(`/api/threads/review?id=${B}`)).status).toBe(404);
-    const decision = { id: A, setId: "guessed", version: 1, action: "keep" };
+    const decision = { id: A, setId: "guessed", version: 1, action: "keep", outside: [] };
     expect((await post(app, "threads/review", decision)).status).toBe(409);
     for (const body of [
       { ...decision, paths: [note] },
       { ...decision, sandboxId: "alternate" },
       { ...decision, action: "merge" },
       { ...decision, version: 0 },
+      { ...decision, outside: undefined },
+      { ...decision, outside: note },
     ])
       expect((await post(app, "threads/review", body)).status).toBe(400);
   });
@@ -672,7 +836,12 @@ describe("the built-in thread sandbox", () => {
       ]);
       const { backend, grants } = await openThreadSandbox(root, host, id);
       await backend.refresh();
-      expect(grants(), agent).toEqual({ read: agent ? ["Notes"] : ["", "lib:open"], edit: ["Notes"] });
+      expect(grants(), agent).toEqual({ read: agent ? ["Notes"] : ["", "lib:open"], edit: ["Notes"], skills: false });
+      for (const trusted of [true, false]) {
+        trustSpace(root, trusted);
+        await backend.refresh();
+        expect(grants()?.skills, `${agent}, trusted ${trusted}`).toBe(trusted && !agent);
+      }
     }
   });
 

@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { onTestFinished } from "vitest";
-import { loadGlobalConfig, rememberSpace, saveGlobalConfig } from "../../src/config/loadConfig.ts";
+import { findSpaceId, loadGlobalConfig, rememberSpace, saveGlobalConfig } from "../../src/config/loadConfig.ts";
 import { pointConfigAt } from "./configDir.ts";
 
 // Each helper undoes itself once the test has finished, after the file's own
@@ -37,4 +37,13 @@ export function tempSpace(prefix = "pragma-space-"): string {
   const space = tempDir(prefix);
   saveGlobalConfig(rememberSpace(loadGlobalConfig(), space));
   return space;
+}
+
+/** Records the user's answer on whether the open space is trusted, which a
+ * space nobody was asked about has none of. */
+export function trustSpace(space: string, trusted = true): void {
+  const config = loadGlobalConfig();
+  const id = findSpaceId(config, space);
+  if (id === undefined) throw new Error("Register the space before trusting it.");
+  saveGlobalConfig({ ...config, spaces: { ...config.spaces, [id]: { path: space, ...config.spaces?.[id], trusted } } });
 }

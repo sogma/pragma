@@ -1,12 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { setImmediate } from "node:timers/promises";
 import { z } from "zod";
+import { entryNamesIn, isSpaceSkillAddress, parseSkillAddress } from "../../protocol/agentsAddress.ts";
 import type { PassageResults, SpaceTreeNode } from "../../protocol/api.ts";
 import { isAssistantRulesFile } from "../../protocol/assistantRules.ts";
-import { illegalEntryNameReason } from "../../protocol/entryName.ts";
+import { illegalEntryNameReason, isHiddenName } from "../../protocol/entryName.ts";
 import { isPresetPath, PRESETS_FILENAME, presetFolders } from "../../protocol/presets.ts";
 import { isPrivateContent } from "../../protocol/privacy.ts";
+import { isHiddenPath } from "../../protocol/relativeReference.ts";
 import {
+  basenameOf,
   dirnameOf,
   formatRootedPath,
   isLibraryPath,
@@ -42,6 +45,7 @@ import { createPassageSearch, PASSAGE_DESCRIPTION, passageInput } from "../passa
 import { isLookable, type LookItem, lookInputs, pictureName } from "../shownPictures.ts";
 import type { WriteDocument } from "./directWrites.ts";
 import type { AgentScreen } from "./screen.ts";
+import { checkSkillFile, isOpenSkill } from "./skillChange.ts";
 import { type PendingSet, type SpaceFS, WorkAreaError, type WorkAreaFailure, type WorkThread } from "./spaceFS.ts";
 import type { Receipt, StagingBackend } from "./stagingBackend.ts";
 
@@ -73,16 +77,17 @@ const command = z.discriminatedUnion("name", [
 export type AgentCommand = z.infer<typeof command>;
 export type CommandResult =
   | { kind: "list"; paths: string[]; more: boolean }
-  | { kind: "read"; path: string; content: string }
+  /** `waiting` marks a thread's own rules nobody has accepted. */
+  | { kind: "read"; path: string; content: string; waiting?: true }
   | { kind: "passages"; data: PassageResults & { folders: string[] } }
   | { kind: "pictures"; items: LookItem[] }
-  | { kind: "staged"; callId: string; receipt: Receipt }
+  /** `outside` marks one outside the folders the thread changes. */
+  | { kind: "staged"; callId: string; receipt: Receipt; outside?: true }
   /** Changed in the space itself. */
   | { kind: "written"; path: string; undo: boolean }
   /** Another thread's waiting changes hold the path, or supply what it needs. */
   | { kind: "blocked"; path: string; thread: string; needs?: string[] }
-  | { kind: "approval"; path: string }
-  | { kind: "refused"; code: Exclude<WorkAreaFailure, "approval">; problems?: string[] };
+  | { kind: "refused"; code: WorkAreaFailure; problems?: string[] };
 
 export interface AgentImage extends GenerateImageInput {
   label: string;
@@ -115,6 +120,10 @@ export interface AgentRequest {
    * after the command that reads one. It throws once access is gone. Never
    * handed to an agent in another process: the reader keeps its own bounds. */
   consult(read: () => Promise<Reading>): Promise<string>;
+  /** The text this thread has waiting for an `AGENTS.md` or a skill's file,
+   * which every other reader shows as the space keeps it. Null while another
+   * thread's waits there. */
+  waitingRules(path: string): string | null | undefined;
 }
 
 export interface AgentOutcome {
@@ -132,9 +141,10 @@ export interface AgentAdapter {
 export interface AgentGrants {
   readonly read: readonly string[];
   readonly edit?: readonly string[];
-  /** Files on screen, each readable wherever it sits and never changed for
-   * being there. */
+  /** Files on screen, each readable wherever it sits. */
   readonly shown?: readonly string[];
+  /** The space's skills are within reach: only in a trusted space. */
+  readonly skills?: boolean;
 }
 
 export interface AgentHost {
@@ -154,8 +164,20 @@ export interface AgentHost {
 
 /** What became of a change, in words for the model that asked for it. */
 export function changeOutcome(result: Extract<CommandResult, { kind: "staged" | "written" | "blocked" }>): string {
-  if (result.kind === "staged")
-    return `Staged for thread review: ${JSON.stringify(result.receipt.paths)}. The kept files are unchanged.`;
+  if (result.kind === "staged") {
+    const { paths } = result.receipt;
+    return [
+      `Staged for thread review: ${JSON.stringify(paths)}. The kept files are unchanged.`,
+      result.outside &&
+        "It's outside the folders this thread changes, so it waits for the user in every mode. They may keep it, " +
+          "and may let this thread change its folder from now on. Say so in your reply.",
+      paths.some(isAssistantRulesFile) &&
+        "It changes instructions, so it waits for the user in every mode. Until they keep it, go on following " +
+          "the instructions as the space has them.",
+    ]
+      .filter(Boolean)
+      .join(" ");
+  }
   const path = JSON.stringify(result.path);
   if (result.kind === "written")
     return `Changed in the space: ${path}. ${result.undo ? "The user can undo it." : "It can't be undone from the thread."}`;
@@ -165,6 +187,11 @@ export function changeOutcome(result: Extract<CommandResult, { kind: "staged" | 
     : "has another thread's changes waiting for review";
   return `Nothing was changed at ${path}. ${needs} ${waits}. Tell the user, who can keep or discard them in that thread.`;
 }
+
+/** Follows a thread's own waiting rules wherever they are read. */
+export const RULES_NOT_IN_FORCE =
+  "[This is the text you proposed, which the user hasn't kept. Change it if asked, but go on following the " +
+  "instructions as the space has them.]";
 
 /** What to do about a refusal that gave no problems, for the model it was
  * given to. */
@@ -180,7 +207,8 @@ function address(input: string, folder = false): string {
   } catch {
     throw new WorkAreaError("invalid", "Invalid file address");
   }
-  if ((!rooted.path && !folder) || rooted.path.split("/").some(illegalEntryNameReason)) {
+  const names = rooted.root === "space" ? entryNamesIn(rooted.path) : rooted.path.split("/");
+  if ((!rooted.path && !folder) || names.some(illegalEntryNameReason)) {
     throw new WorkAreaError("unavailable", "No such file");
   }
   return formatRootedPath(rooted);
@@ -206,6 +234,7 @@ export function readableDocument(path: string) {
 }
 
 function mayRead(access: AgentGrants, path: string) {
+  if (isSpaceSkillAddress(path)) return !!access.skills;
   return within(access.read, path) || !!access.shown?.includes(path);
 }
 
@@ -228,7 +257,12 @@ function visibleFile(
   const content = view.readText(target);
   if (
     content.includes("\0") ||
-    (paths.some(isAssistantRulesFile) && file.revision !== kept.stat(target)?.revision) ||
+    // Rules nobody has accepted reach only the thread that wrote them, whose
+    // review view alone holds them.
+    (view.view.kind !== "review" &&
+      paths.some(isAssistantRulesFile) &&
+      file.revision !== kept.stat(target)?.revision) ||
+    (isSpaceSkillAddress(target) && !isOpenSkill(view, kept, parseSkillAddress(target).skill)) ||
     paths.some(
       (path) =>
         isPrivateContent(path, content) ||
@@ -278,11 +312,17 @@ export async function listedInGallery(view: SpaceFS, kept: SpaceFS, entries: Spa
   return listed;
 }
 
+// A folder's entries as every listing shows them. Skills have readers of their
+// own.
+function shownIn(view: SpaceFS, folder: string) {
+  return view.list(folder).filter((entry) => !isHiddenName(basenameOf(entry.path)));
+}
+
 function listing(view: SpaceFS, kept: SpaceFS, target: string, access: AgentGrants): CommandResult {
-  if (!within(access.read, target)) throw new WorkAreaError("unavailable", "No such folder");
+  if (!within(access.read, target) || isHiddenPath(target)) throw new WorkAreaError("unavailable", "No such folder");
   const paths: string[] = [];
   let size = 0;
-  for (const entry of view.list(target)) {
+  for (const entry of shownIn(view, target)) {
     if (entry.kind === "file" && !listedFile(view, kept, entry.path, access)) continue;
     size += entry.path.length + 1;
     if (size > 20_000) return { kind: "list", paths, more: true };
@@ -312,7 +352,7 @@ async function passages(
   query: string,
   folder?: string,
 ): Promise<CommandResult> {
-  if (folder !== undefined && (isLibraryPath(folder) || !within(access.read, folder))) {
+  if (folder !== undefined && (isLibraryPath(folder) || isHiddenPath(folder) || !within(access.read, folder))) {
     throw new WorkAreaError("unavailable", "No such folder");
   }
   const folders = folder === undefined ? access.read.filter((path) => !isLibraryPath(path)) : [folder];
@@ -323,7 +363,7 @@ async function passages(
   const pending = new Set(folders);
   for (const dir of pending) {
     if (isPresetPath(excluded, dir)) continue;
-    for (const entry of view.list(dir)) {
+    for (const entry of shownIn(view, dir)) {
       // Snapshot reads are synchronous. Let the editor and cancellation
       // through without switching snapshots halfway through a ranking.
       if (++batch % 64 === 0) {
@@ -344,12 +384,26 @@ async function passages(
   return { kind: "passages", data: { folders, ...search.results() } };
 }
 
-function allowEdit(access: AgentGrants, paths: readonly string[]) {
-  const allowed = access.edit;
-  if (!allowed || paths.some(isLibraryPath)) throw new WorkAreaError("denied", "Read-only");
-  if (paths.some((path) => isAssistantRulesFile(path) || !within(allowed, path))) {
-    throw new WorkAreaError("approval", "Needs user approval");
-  }
+function checkEditable(access: AgentGrants, paths: readonly string[]) {
+  if (!access.edit?.length || paths.some(isLibraryPath)) throw new WorkAreaError("denied", "Read-only");
+}
+
+/** Whether a path is outside the folders a thread changes. A skill belongs to
+ * the whole space, so no folder of a thread's holds one. */
+export function isOutside({ edit = [] }: AgentGrants, path: string): boolean {
+  return !isSpaceSkillAddress(path) && !within(edit, path);
+}
+
+// What the user decides whatever the mode, so no agent rewrites its own
+// rules, nor reaches past the folders it was given, unseen.
+function mustWait(access: AgentGrants, path: string): boolean {
+  return isAssistantRulesFile(path) || isOutside(access, path);
+}
+
+/** What a Flow at `path` may write to: the thread's folders. One outside them
+ * waits for the user whole, so there it is what the thread reads. */
+export function flowAccess(access: AgentGrants, path: string): AgentGrants {
+  return isOutside(access, path) ? { ...access, edit: access.read } : access;
 }
 
 // The first line of a Table written otherwise than Pragma writes it.
@@ -559,7 +613,7 @@ function editorTools(
   grants: () => AgentGrants | undefined,
   screen: AgentScreen | undefined,
   write: WriteDocument | undefined,
-): Pick<AgentRequest, "invoke" | "consult"> {
+): Pick<AgentRequest, "invoke" | "consult" | "waitingRules"> {
   const reads = new Map<string, string>();
   // What each file the turn wrote in the space was left as.
   const left = new Map<string, string | undefined>();
@@ -614,6 +668,27 @@ function editorTools(
     return { kind: "pictures", items };
   }
 
+  // A file as this thread sees it. Rules are the kept ones, but for those it
+  // has waiting itself, which it can go on changing.
+  function seenFile(target: string) {
+    const { access, view, kept } = current();
+    const from = isAssistantRulesFile(target) ? backend.reviewView(set) : view;
+    return visibleFile(from, kept, target, access);
+  }
+
+  function waitingRules(input: string) {
+    if (!isAssistantRulesFile(input)) return;
+    let target: string;
+    try {
+      target = address(input);
+    } catch {
+      return;
+    }
+    const holder = backend.owner(set.sandboxId, target);
+    if (holder === undefined) return;
+    return holder === set.threadId ? unlessUnavailable(() => seenFile(target).content) : null;
+  }
+
   // Asked only once the thread may change the path, so a refusal never tells
   // of one it can't see.
   function checkOwner(target: string) {
@@ -622,17 +697,18 @@ function editorTools(
   }
 
   function replacement(target: string) {
-    const { access, view, kept } = current();
-    const file = visibleFile(view, kept, target, access);
-    allowEdit(access, file.paths);
+    const file = seenFile(target);
+    checkEditable(current().access, file.paths);
     checkOwner(target);
     return file;
   }
 
   function creation(target: string) {
     const { access, view, kept } = current();
-    if (!within(access.read, target)) throw new WorkAreaError("unavailable", "No such folder");
-    allowEdit(access, [target]);
+    if (isSpaceSkillAddress(target) ? !access.skills : !within(access.read, target)) {
+      throw new WorkAreaError("unavailable", "No such folder");
+    }
+    checkEditable(access, [target]);
     checkOwner(target);
     if (view.stat(target, "as-spelled") || kept.stat(target, "as-spelled")) {
       throw new WorkAreaError("conflict", "Destination unavailable");
@@ -711,7 +787,7 @@ function editorTools(
         return listing(view, kept, target, access);
       }
       if (request.name === "read_space_file") {
-        const { access, view, kept } = current();
+        const { access } = current();
         if (isLibraryPath(target) && !within(access.read, target)) {
           if (!readableDocument(target)) throw new WorkAreaError("unavailable", "No such file");
           const content = await onScreenLibrary(target)
@@ -721,9 +797,10 @@ function editorTools(
             });
           return { kind: "read", path: target, content };
         }
-        const file = visibleFile(view, kept, target, access);
+        const file = seenFile(target);
         reads.set(target, file.revision);
-        return { kind: "read", path: target, content: file.content };
+        const waiting = typeof waitingRules(target) === "string";
+        return { kind: "read", path: target, content: file.content, ...(waiting && { waiting }) };
       }
       // Told by the name alone, so it says nothing of what is there.
       if (readableDocument(target) && !supportedDocument(target)) {
@@ -738,6 +815,10 @@ function editorTools(
       }
       const written = newText(request, file?.content);
       if ("problem" in written) return { kind: "refused", code: "invalid", problems: [written.problem] };
+      const misfit = isSpaceSkillAddress(target)
+        ? checkSkillFile(backend.reviewView(set), backend.kept(), target, written.text, file?.content)
+        : [];
+      if (misfit.length) return { kind: "refused", code: "invalid", problems: [...misfit] };
       const checked = checkedText(target, written.text, file?.content);
       if ("problem" in checked) return { kind: "refused", code: "invalid", problems: [checked.problem] };
       const canvas = isCanvasFile(target) ? await canvasText(target, checked.text, file?.content) : undefined;
@@ -746,7 +827,7 @@ function editorTools(
       const { view, kept, access } = current();
       let flow: Awaited<ReturnType<typeof prepareFlow>> | undefined;
       if (isFlowFile(target)) {
-        flow = await prepareFlow(view, kept, access, target, text, file?.content);
+        flow = await prepareFlow(view, kept, flowAccess(access, target), target, text, file?.content);
         if (flow.problems.length) return { kind: "refused", code: "invalid", problems: flow.problems };
       }
       // What Keep will check it against: the space and this thread's changes.
@@ -754,7 +835,7 @@ function editorTools(
       const own = backend.reviewView(set);
       const foreign = differing(flow?.needs ?? canvas?.needs ?? [], view, own);
       if (foreign.length) {
-        flow &&= await prepareFlow(own, kept, access, target, text, file?.content);
+        flow &&= await prepareFlow(own, kept, flowAccess(access, target), target, text, file?.content);
         if (!flow || flow.problems.length) return blocked(target, foreign);
       }
       const needs = flow?.needs ?? canvas?.needs ?? [];
@@ -762,11 +843,18 @@ function editorTools(
       const recheck = (): undefined => {
         if (file) replacement(target);
         else creation(target);
-        flow?.verify(backend.reviewView(set), current().access);
+        flow?.verify(backend.reviewView(set), flowAccess(current().access, target));
       };
-      const waits = backend.owner(set.sandboxId, target) || differing(needs, own, kept).length;
+      const waits =
+        mustWait(access, target) || backend.owner(set.sandboxId, target) || differing(needs, own, kept).length;
       if (write && !waits) {
-        const { undo } = await write({ set, path: target, expected: file?.revision, content: change.content }, recheck);
+        // The user can take a folder back while the write waits its turn.
+        const authorize = (): undefined => {
+          recheck();
+          if (mustWait(current().access, target)) throw new WorkAreaError("denied", "This change must wait");
+        };
+        const document = { set, path: target, expected: file?.revision, content: change.content };
+        const { undo } = await write(document, authorize);
         left.set(target, backend.kept().stat(target)?.revision);
         return { kind: "written", path: target, undo };
       }
@@ -776,10 +864,9 @@ function editorTools(
         [file ? { kind: "replace", expected: file.revision, ...change } : { kind: "create", ...change }],
         recheck,
       );
-      return { kind: "staged", callId, receipt };
+      return { kind: "staged", callId, receipt, ...(isOutside(access, target) && { outside: true }) };
     } catch (error) {
       const code = error instanceof WorkAreaError ? error.code : "storage";
-      if (code === "approval") return { kind: "approval", path: target };
       if (code === "owned") return blocked(target);
       // A file open in a window says what keeps it from taking the change.
       return { kind: "refused", code, ...(code === "busy" && { problems: [(error as Error).message] }) };
@@ -790,11 +877,12 @@ function editorTools(
     if (!grants()) throw new WorkAreaError("denied", "Tool access revoked");
     await backend.refresh?.();
     const { text, whole } = await read();
-    const { access, view, kept } = current();
+    current();
     // The reader looked after the refresh. Only the text the host holds too
     // can be what an edit is checked against.
-    const file = whole && unlessUnavailable(() => visibleFile(view, kept, whole.path, access));
-    if (whole && file?.content === whole.content) reads.set(whole.path, file.revision);
+    const path = whole && address(whole.path);
+    const file = path && unlessUnavailable(() => seenFile(path));
+    if (path && file && file.content === whole.content) reads.set(path, file.revision);
     return text;
   }
 
@@ -815,6 +903,7 @@ function editorTools(
       return inTurn(() => invoke(input, priorReads));
     },
     consult: (read) => inTurn(() => consult(read)),
+    waitingRules,
   };
 }
 

@@ -53,7 +53,7 @@ import {
 import { onWritten } from "../../core/written.ts";
 import { bytesToBase64 } from "../../lib/base64.ts";
 import { copyPathItem } from "../../lib/copyPath.ts";
-import { actionable, el, renderTreeIcon } from "../../lib/dom.ts";
+import { actionable, el, pendingDot, renderTreeIcon } from "../../lib/dom.ts";
 import { type DroppedFolder, droppedFolders } from "../../lib/droppedFolders.ts";
 import { attachEditInputHandlers } from "../../lib/inlineEdit.ts";
 import {
@@ -294,6 +294,8 @@ export function createSkillsSection(deps: SkillsSectionDeps): SkillsSection {
       ...(skill.private ? [mark("private", PRIVATE)] : []),
     ];
     if (marks.length > 0) label.append(markRow(marks));
+    const inside = user ? undefined : spaceChanges.reviews.inFolder(address);
+    if (inside) label.append(pendingDot(inside));
     actionable(label, () => toggle(address));
     onMenu(label, () => (user ? folderActions(address) : rowActions(skill.folder, address)));
     row.append(label);
@@ -319,6 +321,11 @@ export function createSkillsSection(deps: SkillsSectionDeps): SkillsSection {
       label.append(renderTreeIcon({ glyph: type }, fileTypeLabel(type)), el("span", "node-name", file.path));
       if (file.private) label.append(markRow([mark("private", PRIVATE)]));
       const address = formatSkillAddress(skill.folder, file.path, user);
+      const pending = user ? undefined : spaceChanges.reviews.kind(address);
+      if (pending) {
+        row.dataset.pending = pending;
+        label.prepend(spaceChanges.reviews.mark(address, pending));
+      }
       const opens = isMarkdownFile(file.path);
       if (opens) openable(label, (place) => void deps.tabs().openSkill(address, place));
       onMenu(label, () => fileActions(address, opens, user));
@@ -609,6 +616,10 @@ export function createSkillsSection(deps: SkillsSectionDeps): SkillsSection {
     () => readAt,
     () => void refresh(),
   );
+  // A redraw takes away a name being typed, and leaving the field draws one.
+  spaceChanges.reviews.subscribe(() => {
+    if (listed && renaming === undefined) render();
+  });
   // A skill this window made shows at once, not at the next ask.
   onWritten((paths) => {
     if (paths.some(isSpaceSkillAddress)) void refresh();

@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { Dirent, Stats } from "node:fs";
 import path from "node:path";
+import { isSpaceSkillAddress } from "../../protocol/agentsAddress.ts";
 import { isHiddenPath } from "../../protocol/relativeReference.ts";
 import { basenameOf, dirnameOf, parseRootedPath } from "../../protocol/rootedPath.ts";
 
@@ -65,7 +66,7 @@ export function createContentView(spaceRoot: string, entries: ReadonlyMap<string
   for (const [relative, value] of entries) {
     const parsed = parseRootedPath(relative);
     if (!relative || parsed.root !== "space" || parsed.path !== relative) throw new Error("Invalid editor path");
-    if (isHiddenPath(relative)) continue;
+    if (isHiddenPath(relative) && !isSpaceSkillAddress(relative)) continue;
     if (value !== null && value !== "directory" && !path.isAbsolute(value)) throw new Error("Invalid editor source");
     add(relative, value);
     // A pending child keeps its parent visible if another application removed

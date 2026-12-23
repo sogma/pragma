@@ -62,6 +62,11 @@
   margin-inline-start: 14px;
 }
 
+/* Under the row's own lines, past the arrow that opens it. */
+.thread-review .chat-change-note {
+  padding: 0 0 6px 14px;
+}
+
 .thread-review-download {
   margin-inline-end: auto;
   color: var(--color-accent);

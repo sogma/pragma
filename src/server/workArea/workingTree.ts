@@ -2,8 +2,10 @@
 // view while a new transaction checks the next set of changes.
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
+import { formatSkillAddress, isSpaceSkillAddress, parseSkillAddress } from "../../protocol/agentsAddress.ts";
 import { entryNameKey } from "../../protocol/entryName.ts";
 import { dirnameOf, isWithinAddress } from "../../protocol/rootedPath.ts";
+import { SKILL_FILE } from "../../protocol/skills.ts";
 import { byteHash, type FileBytes } from "./byteSource.ts";
 import { DEFAULT_SANDBOX, type PendingSet, type SpaceEntry, type WorkThread } from "./spaceFS.ts";
 import { address, check, directory, type Entries, snapshotFiles, stampFolders } from "./spaceSnapshot.ts";
@@ -35,8 +37,17 @@ export function overlaps(left: string, right: string) {
   return isWithinAddress(key(left), key(right)) || isWithinAddress(key(right), key(left));
 }
 
+// A skill's folders come with its files. Staged as folders of their own, the
+// first thread to propose a skill would hold every other one's. Its SKILL.md
+// stands for them: without it, a file would make a skill nobody can use.
+function inFolder(path: string, folder: SpaceEntry | undefined, entries: Entries) {
+  if (!isSpaceSkillAddress(path)) return folder?.kind === "directory";
+  const head = formatSkillAddress(parseSkillAddress(path).skill, SKILL_FILE);
+  return folder?.kind !== "file" && (path === head || entries.has(head));
+}
+
 function canAdd(entries: Entries, path: string) {
-  check(entries.get(dirnameOf(path))?.kind === "directory", "conflict", "Missing parent folder");
+  check(inFolder(path, entries.get(dirnameOf(path)), entries), "conflict", "Missing parent folder");
   for (const name of entries.keys()) {
     check(key(path) !== key(name), "conflict", "Name already taken");
   }
@@ -412,7 +423,7 @@ export function createWorkingTree(initial: ReadonlyMap<string, Content | null>, 
           if (after) {
             const parent = dirnameOf(path);
             const folder = state.changes.has(parent) ? state.changes.get(parent)?.after : kept.get(parent);
-            check(folder?.kind === "directory", "conflict", "Parent folder changed");
+            check(inFolder(path, folder, result), "conflict", "Parent folder changed");
             for (const other of result.keys()) {
               check(path === other || key(path) !== key(other), "conflict", "Name already taken");
             }

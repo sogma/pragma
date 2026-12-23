@@ -4,7 +4,12 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { assert, describe, expect, it, onTestFinished, vi } from "vitest";
 import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
 import * as protocol from "../../src/server/protocolSpec.ts";
-import { type AgentRequest, type CommandResult, createAgentHost } from "../../src/server/workArea/agentHost.ts";
+import {
+  type AgentRequest,
+  type CommandResult,
+  createAgentHost,
+  RULES_NOT_IN_FORCE,
+} from "../../src/server/workArea/agentHost.ts";
 import { openPrivateMcp } from "../../src/server/workArea/privateMcp.ts";
 import { workAreas } from "../support/workAreaFixtures.ts";
 
@@ -104,6 +109,27 @@ describe.each(workAreas)("private MCP on $storage", ({ create }) => {
     });
     expect(backend.working().readText(path)).toContain("Revised twice");
     expect(backend.kept().readText(path)).toBe(flow("Original"));
+  });
+
+  it("says that instructions an agent reads back aren't in force until the user keeps them", async () => {
+    const path = "Notes/AGENTS.md";
+    const backend = await create({ [path]: "Kept rules." });
+    const thread = backend.thread("private-thread");
+    const host = createAgentHost(backend, thread, {
+      async run({ invoke, writable, signal }) {
+        const client = await connect(await open(invoke, writable, signal));
+        const rules = async () =>
+          JSON.parse((await call(client, { name: "read_space_file", arguments: { path } })).text);
+        expect(await rules()).toEqual({ path, content: "Kept rules." });
+        const next = { path, newContent: "Waiting rules." };
+        expect((await call(client, { name: "propose_edit_file", arguments: next })).error).toBe(false);
+        expect(await rules()).toEqual({ path, content: "Waiting rules.", note: RULES_NOT_IN_FORCE });
+        return { status: "completed" };
+      },
+    });
+    const { signal } = new AbortController();
+    const grants = () => ({ read: [""], edit: [""] });
+    await host.prompt({ turnId: "rules-turn", prompt: "Revise", signal, grants });
   });
 
   it("invokes the bound host and returns only visible results and paths", async () => {

@@ -129,7 +129,7 @@ describe("a Claude Code thread", () => {
     expect(running.agentBusy).toBe(true);
     expect(running.entries).toEqual([{ kind: "asked", text: "First" }]);
     expect(JSON.stringify(running)).not.toContain("agent-session");
-    const keep = () => decideThread(root, host(), { id, setId, version, action: "keep" });
+    const keep = () => decideThread(root, host(), { id, setId, version, action: "keep", outside: [] });
     await expect(keep()).rejects.toMatchObject({ code: "busy" });
     const before = await log();
     assert(before);
@@ -172,7 +172,8 @@ describe("a Claude Code thread", () => {
     const review = await editor.review(thread);
     const { id, setId, version } = review;
     assert(setId);
-    const decide = (action: "keep" | "discard") => decideThread(root, editor, { id, setId, version, action });
+    const decide = (action: "keep" | "discard") =>
+      decideThread(root, editor, { id, setId, version, action, outside: [] });
     const whileAnswering = async () => {
       await expect(decide("keep")).rejects.toMatchObject({ code: "busy" });
       await expect(decide("discard")).rejects.toMatchObject({ code: "busy" });
@@ -237,7 +238,8 @@ describe("a Claude Code thread", () => {
   it("does not call a built-in thread busy, or leave a lease behind for a deleted one", async () => {
     const { root, thread, host, builtin } = fixture();
     const leases = join(globalSpaceStorageDir(host().spaceId), "waiting", ".turns");
-    const decide = () => decideThread(root, host(), { id: thread, setId: "missing", version: 1, action: "discard" });
+    const decide = () =>
+      decideThread(root, host(), { id: thread, setId: "missing", version: 1, action: "discard", outside: [] });
     await builtin();
     await threadStore().append(host().spaceId, thread, [{ type: "asked", text: "Second", at: Date.now() }]);
     const open = threadReader(root, thread);
@@ -337,7 +339,7 @@ describe("a Claude Code thread", () => {
     const { id, setId, version, changes } = await host().review(thread);
     assert(setId);
     expect(changes.map((change) => change.path)).toEqual(["First.md", "Second.md"]);
-    const discard = () => decideThread(root, host(), { id, setId, version, action: "discard" });
+    const discard = () => decideThread(root, host(), { id, setId, version, action: "discard", outside: [] });
     await host().withAgentTurn(thread, async () => {
       await expect(discard()).rejects.toMatchObject({ code: "busy" });
     });

@@ -4,7 +4,7 @@
 import { readFile } from "node:fs/promises";
 import type { Hono } from "hono";
 import { loadGlobalConfig, saveGlobalConfig, spaceTrust } from "../../config/loadConfig.ts";
-import { isUserSkillAddress } from "../../protocol/agentsAddress.ts";
+import { formatSkillAddress, isUserSkillAddress } from "../../protocol/agentsAddress.ts";
 import type {
   AdoptSkillRequest,
   CreateEntryResponse,
@@ -36,6 +36,8 @@ import {
   skillsVersion,
 } from "../skills.ts";
 import { readRevision, revisionOf, withFileLock } from "../spaceFiles.ts";
+import { editorSelection, writeKeptEntries } from "../workArea/editorSandbox.ts";
+import { WorkAreaError } from "../workArea/spaceFS.ts";
 import { recordWrite } from "../writtenPaths.ts";
 import type { Incoming, RouteContext } from "./shared.ts";
 
@@ -51,14 +53,24 @@ export async function skillsShownVersion(spaceRoot: string): Promise<string> {
   return shownVersion(await skillsVersion(spaceRoot), isTrusted(spaceRoot));
 }
 
-export function mountSkillRoutes(app: Hono, { spaceRoot }: RouteContext): void {
+export function mountSkillRoutes(app: Hono, { spaceRoot, editorSandbox }: RouteContext): void {
+  // Every change to a skill but a save of its text, which joins the thread
+  // whose change waits there. Any other waits for the user to decide that
+  // change first.
+  const change = <T>(folders: readonly string[], write: () => Promise<T>) =>
+    writeKeptEntries(
+      editorSandbox,
+      folders.map((folder) => formatSkillAddress(folder)),
+      write,
+    );
   app.all("/api/space/skills", async (c) => {
     if (c.req.method === "POST") {
       const body = (await c.req.json().catch(() => ({}))) as Incoming<NewSkillRequest>;
-      if (typeof body.name !== "string" || typeof body.description !== "string") {
+      const { name, description } = body;
+      if (typeof name !== "string" || typeof description !== "string") {
         return c.text("A new skill takes a name and a description", 400);
       }
-      const { address } = await createSkill(spaceRoot, body.name, body.description);
+      const { address } = await change([name], () => createSkill(spaceRoot, name, description));
       return c.json<NewSkillResponse>({ address });
     }
     if (c.req.method !== "GET") return c.body(null, 405);
@@ -81,10 +93,11 @@ export function mountSkillRoutes(app: Hono, { spaceRoot }: RouteContext): void {
   app.all("/api/space/skills/rename", async (c) => {
     if (c.req.method !== "POST") return c.body(null, 405);
     const body = (await c.req.json().catch(() => ({}))) as Incoming<RenameSkillRequest>;
-    if (typeof body.from !== "string" || typeof body.to !== "string") {
+    const { from, to } = body;
+    if (typeof from !== "string" || typeof to !== "string") {
       return c.text("A rename takes the skill's folder and its new name", 400);
     }
-    await renameSkill(spaceRoot, body.from, body.to);
+    await change([from, to], () => renameSkill(spaceRoot, from, to));
     return c.body(null, 204);
   });
 
@@ -93,53 +106,63 @@ export function mountSkillRoutes(app: Hono, { spaceRoot }: RouteContext): void {
   app.all("/api/space/skills/delete", async (c) => {
     if (c.req.method !== "POST") return c.body(null, 405);
     const body = (await c.req.json().catch(() => ({}))) as Incoming<DeleteSkillRequest>;
-    if (typeof body.folder !== "string") return c.text("A delete takes the skill's folder", 400);
-    await deleteSkill(spaceRoot, body.folder, body.trash !== false);
+    const { folder, trash } = body;
+    if (typeof folder !== "string") return c.text("A delete takes the skill's folder", 400);
+    await change([folder], () => deleteSkill(spaceRoot, folder, trash !== false));
     return c.body(null, 204);
   });
 
   app.all("/api/space/skills/restore", async (c) => {
     if (c.req.method !== "POST") return c.body(null, 405);
     const body = (await c.req.json().catch(() => ({}))) as Incoming<RestoreSkillRequest>;
-    if (typeof body.entry !== "string" || typeof body.name !== "string") {
+    const { entry, name } = body;
+    if (typeof entry !== "string" || typeof name !== "string") {
       return c.text("A restore takes the trash entry and the skill's name", 400);
     }
-    return c.json<NewSkillResponse>(await restoreSkill(spaceRoot, body.entry, body.name));
+    return c.json<NewSkillResponse>(await change([name], () => restoreSkill(spaceRoot, entry, name)));
   });
 
   app.all("/api/space/skills/adopt", async (c) => {
     if (c.req.method !== "POST") return c.body(null, 405);
     const body = (await c.req.json().catch(() => ({}))) as Incoming<AdoptSkillRequest>;
-    if (typeof body.from !== "string" || typeof body.name !== "string") {
+    const { from, name } = body;
+    if (typeof from !== "string" || typeof name !== "string") {
       return c.text("A move into the skills takes the space folder and the skill's name", 400);
     }
-    return c.json<NewSkillResponse>(await adoptSkill(spaceRoot, body.from, body.name));
+    const adopted = await writeKeptEntries(editorSandbox, [from, formatSkillAddress(name)], () =>
+      adoptSkill(spaceRoot, from, name),
+    );
+    return c.json<NewSkillResponse>(adopted);
   });
 
   app.all("/api/space/skills/import", async (c) => {
     if (c.req.method !== "POST") return c.body(null, 405);
     const body = (await c.req.json().catch(() => ({}))) as Incoming<ImportSkillRequest>;
+    const { name } = body;
     const files = Array.isArray(body.files) ? body.files : undefined;
     const wellFormed = (file: unknown): file is { path: string; content: string } =>
       typeof file === "object" &&
       file !== null &&
       typeof (file as { path?: unknown }).path === "string" &&
       typeof (file as { content?: unknown }).content === "string";
-    if (typeof body.name !== "string" || !files?.every(wellFormed)) {
+    if (typeof name !== "string" || !files?.every(wellFormed)) {
       return c.text("A skill brought in takes its name and its files", 400);
     }
     const incoming = files.map(({ path, content }) => ({ path, content: Buffer.from(content, "base64") }));
-    return c.json<NewSkillResponse>(await importSkill(spaceRoot, body.name, incoming));
+    return c.json<NewSkillResponse>(await change([name], () => importSkill(spaceRoot, name, incoming)));
   });
 
   // A skill file saves through the one write that keeps the text it
-  // replaces, naming its writer as a file's save does. A user skill's is
-  // only read, and keeps no versions.
+  // replaces, naming its writer as a file's save does, or into the thread
+  // whose change to it waits. A user skill's is only read, and keeps no
+  // versions.
   app.all("/api/space/skills/file", async (c) => {
     const address = c.req.query("address") ?? "";
     if (c.req.method === "GET") {
       const filePath = skillFilePath(spaceRoot, address);
       const user = isUserSkillAddress(address);
+      const pending = user ? undefined : editorSelection(c)?.revision(address);
+      if (pending === null) return c.text("Not found", 404);
       const bytes = await (user ? readFile(filePath) : contentFiles.readBytes(filePath)).catch(
         (error: NodeJS.ErrnoException) => {
           if (error.code === "ENOENT") return undefined;
@@ -148,13 +171,14 @@ export function mountSkillRoutes(app: Hono, { spaceRoot }: RouteContext): void {
       );
       if (bytes === undefined) return c.text("Not found", 404);
       const content = bytes.toString("utf8");
-      if (!user) noteKnown(spaceRoot, filePath, content);
-      return c.json<SkillFileResponse>({ address, content, revision: revisionOf(bytes) });
+      if (!user && pending === undefined) noteKnown(spaceRoot, filePath, content);
+      return c.json<SkillFileResponse>({ address, content, revision: pending ?? revisionOf(bytes) });
     }
     if (c.req.method === "POST") {
       const { content } = (await c.req.json().catch(() => ({}))) as Incoming<NewSkillFileRequest>;
       if (typeof content !== "string") return c.text("A new skill file takes its content", 400);
-      const made = await addSkillFile(spaceRoot, address, content);
+      skillFilePath(spaceRoot, address, "write");
+      const made = await writeKeptEntries(editorSandbox, [address], () => addSkillFile(spaceRoot, address, content));
       return c.json<CreateEntryResponse>({ path: made.address, type: "file" });
     }
     if (c.req.method !== "PUT") return c.body(null, 405);
@@ -164,13 +188,18 @@ export function mountSkillRoutes(app: Hono, { spaceRoot }: RouteContext): void {
     if (typeof content !== "string" || (baseRevision !== undefined && typeof baseRevision !== "string")) {
       return c.text("A save takes the file's content", 400);
     }
-    return withFileLock(filePath, async () => {
+    const kept = async (): Promise<PutFileResponse> => {
       if (baseRevision !== undefined && (await readRevision(filePath)) !== baseRevision) {
-        return c.text("The file changed since this copy of it was read", 409);
+        throw new WorkAreaError("conflict", "The file changed since this copy of it was read");
       }
       recordWrite(address, filePath);
       await writeDocument(spaceRoot, filePath, content, savedBy(body));
-      return c.json<PutFileResponse>({ revision: revisionOf(content) });
-    });
+      return { revision: revisionOf(content) };
+    };
+    return c.json<PutFileResponse>(
+      await withFileLock(filePath, () =>
+        editorSandbox ? editorSandbox.save(address, body as PutFileRequestBody, kept) : kept(),
+      ),
+    );
   });
 }

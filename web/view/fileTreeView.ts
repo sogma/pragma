@@ -24,7 +24,7 @@ import {
 } from "../core/paths.ts";
 import { cursorRing } from "../lib/cursorRing.ts";
 import { DisposableStore, listen } from "../lib/disposable.ts";
-import { countText, renderTreeIcon, renderTreeLoading } from "../lib/dom.ts";
+import { countText, pendingDot, renderTreeIcon, renderTreeLoading } from "../lib/dom.ts";
 import { DROP_ZONE_CLASSES, type DropZone, dropZoneClass, dropZoneFor } from "../lib/dropZone.ts";
 import { attachEditInputHandlers, createPlaceholder, type PendingCreate } from "../lib/inlineEdit.ts";
 import { type OpenPlace, openPlaceOf } from "../lib/openPlace.ts";
@@ -526,14 +526,7 @@ export function createTreeView(listPath: string | (() => string), options: TreeV
         sortBadge.dataset.tooltip = describeSort(own);
         parts.push(sortBadge);
       }
-      if (inside) {
-        const dot = document.createElement("span");
-        dot.className = "node-pending";
-        dot.dataset.pending = inside;
-        dot.setAttribute("role", "img");
-        dot.setAttribute("aria-label", "Pending changes inside");
-        parts.push(dot);
-      }
+      if (inside) parts.push(pendingDot(inside));
       if (opens) parts.push(renderOpenButton());
     }
     label.replaceChildren(...parts);

@@ -1,14 +1,18 @@
-import type { ChatImageSaveRequestBody, ThreadReviewRequestBody } from "../../protocol/api.ts";
+import { loadGlobalConfig, spaceTrust } from "../../config/loadConfig.ts";
+import { isSpaceSkillAddress } from "../../protocol/agentsAddress.ts";
+import type { ChatImageSaveRequestBody, ThreadReviewRequestBody, ThreadReviewResponse } from "../../protocol/api.ts";
 import { isAssistantRulesFile } from "../../protocol/assistantRules.ts";
 import { copyName, entryNameKey } from "../../protocol/entryName.ts";
 import { basenameOf, formatRootedPath, isLibraryPath, isWithinAddress } from "../../protocol/rootedPath.ts";
+import { rootedScopeOf } from "../../protocol/scopes.ts";
 import { isFlowFile, rasterImageMediaTypeForPath, splitDocumentName } from "../../protocol/types.ts";
 import { contentFiles } from "../contentFiles.ts";
 import { libraryRows, readableLibraries } from "../libraries.ts";
 import { resolveRootedPath } from "../rootedFiles.ts";
 import { chatImageNames, type ThreadEvent, threadAllowances, threadScope } from "../threadLog.ts";
 import { isChatImageName, readThreadInView, threadStore } from "../threadStore.ts";
-import { type AgentGrants, prepareFlow, supportedDocument } from "./agentHost.ts";
+import { rootScopesOnDisk } from "../tree.ts";
+import { type AgentGrants, flowAccess, isOutside, prepareFlow, supportedDocument } from "./agentHost.ts";
 import type { EditorSandbox } from "./editorSandbox.ts";
 import { check } from "./spaceSnapshot.ts";
 import type { Review, StagingBackend } from "./stagingBackend.ts";
@@ -70,7 +74,10 @@ export async function openThreadSandbox(
     // so it keeps to the thread's folders, one this version doesn't know too.
     const bound = events.some((event) => event.type === "created" && event.agent);
     const read = bound ? permitted : ["", ...libraryAddresses(root)];
-    current = { read, edit: permitted };
+    // A skill steers whoever follows it, so none reaches an agent in a space
+    // nobody trusted, nor changes from a thread there.
+    const skills = !bound && spaceTrust(loadGlobalConfig(), root) === true;
+    current = { read, edit: permitted, skills };
   }, deciding && id);
   const thread = backend.thread(id, host.sandboxId);
   function authorize(path: string): undefined {
@@ -83,10 +90,48 @@ export async function openThreadSandbox(
   return { backend, thread, authorize, grants: () => current };
 }
 
-function validateChanges(review: Review, authorize: (path: string) => void): undefined {
+/** Marks each change outside the thread's folders with the scope it falls in,
+ * which the user can let the thread change. */
+export function withOutside(
+  root: string,
+  events: readonly ThreadEvent[],
+  review: ThreadReviewResponse,
+): ThreadReviewResponse {
+  let edit: string[];
+  try {
+    edit = threadReadFolders(root, events);
+  } catch {
+    // The thread's folder is gone. Its changes can still be read and
+    // discarded, and Keep says why it can't take them.
+    return review;
+  }
+  const access = { read: [], edit };
+  const scopeOf = (path: string) => rootedScopeOf(rootScopesOnDisk(root, path), path);
+  return {
+    ...review,
+    changes: review.changes.map((change) =>
+      isOutside(access, change.path) ? { ...change, outside: scopeOf(change.path) } : change,
+    ),
+  };
+}
+
+// Keep accepts what the screen showed, in any folder of the space, and gives
+// no access for later. A folder taken back since would slip by as the
+// thread's own, so each change outside must have been shown as outside.
+function validateChanges(review: Review, access: AgentGrants | undefined, shown: readonly string[]): undefined {
+  check(access, "denied", "The thread no longer has access.");
   for (const operation of review.operations) {
     for (const { path, after, from } of operation.changes) {
-      authorize(path);
+      check(
+        !isOutside(access, path) || shown.includes(path),
+        "conflict",
+        "What this thread can change is different now. Review its changes again.",
+      );
+      check(
+        !isSpaceSkillAddress(path) || access.skills,
+        "denied",
+        "This space isn't trusted, so its skills can't change from a thread.",
+      );
       const typed = operation.by.kind === "assistant" || operation.by.kind === "user";
       const permitted = typed ? supportedDocument(path) : !!rasterImageMediaTypeForPath(path);
       check(permitted && !from && after?.kind === "file", "denied", "This change requires a different review.");
@@ -106,13 +151,13 @@ async function reviewFlows(backend: StagingBackend, review: Review, access?: Age
   for (const path of paths) {
     const content = view.readText(path);
     const before = kept.stat(path) ? kept.readText(path) : undefined;
-    const flow = await prepareFlow(view, kept, access, path, content, before);
+    const flow = await prepareFlow(view, kept, flowAccess(access, path), path, content, before);
     check(
       !flow.problems.length && flow.content === content,
       "conflict",
       "The Flow or its dependencies changed. Review it again.",
     );
-    flows.push(flow);
+    flows.push({ path, flow });
   }
   return flows;
 }
@@ -120,21 +165,22 @@ async function reviewFlows(backend: StagingBackend, review: Review, access?: Age
 export async function decideThread(
   root: string,
   host: EditorSandbox,
-  { id, setId, version, action }: ThreadReviewRequestBody,
+  { id, setId, version, action, outside }: ThreadReviewRequestBody,
 ) {
   async function decide() {
-    const { backend, authorize, grants } = await openThreadSandbox(root, host, id, action);
+    const { backend, grants } = await openThreadSandbox(root, host, id, action);
     const review = backend.pendingReview(id);
     check(
       review && review.set.setId === setId && review.version === version,
       "conflict",
       "This thread changed. Review its latest edits.",
     );
-    if (action === "keep") validateChanges(review, authorize);
+    if (action === "keep") validateChanges(review, grants(), outside);
     const flows = action === "keep" ? await reviewFlows(backend, review, grants()) : [];
     return backend.decide(review, action, (result) => {
-      validateChanges(review, authorize);
-      for (const flow of flows) flow.verify(result, grants());
+      const access = grants();
+      validateChanges(review, access, outside);
+      for (const { path, flow } of flows) flow.verify(result, access && flowAccess(access, path));
     });
   }
   return host.withAgentTurn(id, decide, () => boundThread(host, id));

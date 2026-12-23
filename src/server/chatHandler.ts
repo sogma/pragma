@@ -129,6 +129,7 @@ import { readStructure } from "./structure.ts";
 import type { ChatImages } from "./threads.ts";
 import type { ThumbnailStore } from "./thumbnailStore.ts";
 import { isPrivateFile, rootScopesOnDisk } from "./tree.ts";
+import { RULES_NOT_IN_FORCE } from "./workArea/agentHost.ts";
 import type { AssistantTurn } from "./workArea/assistantTurn.ts";
 import type { ChatActivity } from "./workArea/chatProgress.ts";
 import { withoutContentView } from "./workArea/contentView.ts";
@@ -397,6 +398,8 @@ async function describeOpenSkills(
   spaceRoot: string,
   views: readonly EditorContext[],
   skills: readonly AssistantSkill[],
+  waitingRules: (address: string) => string | null | undefined,
+  changes: boolean,
 ): Promise<string[]> {
   const open: string[] = [];
   for (const [at, view] of views.entries()) {
@@ -404,8 +407,17 @@ async function describeOpenSkills(
     const address = addressOf(spaceRoot, view);
     if (!isSpaceSkillAddress(address) || (await isPrivateFile(view.filePath))) continue;
     const where = at === 0 ? "open" : "open in the other editor group";
-    open.push(`The user has the skill file \`${address}\` ${where}. read_space_file reads it. You can't change it.`);
-    const content = view.selection && (await readAddressed(spaceRoot, address).catch(() => undefined));
+    open.push(
+      `The user has the skill file \`${address}\` ${where}. read_space_file reads it.` +
+        (changes ? " A change to it waits for the user to keep it." : ""),
+    );
+    // The tab shows what waits. Another thread's isn't this one's to read, so
+    // a selection in it can't be placed in the text the skill has.
+    const waiting = waitingRules(address);
+    const content =
+      view.selection && waiting !== null
+        ? (waiting ?? (await readAddressed(spaceRoot, address).catch(() => undefined)))
+        : undefined;
     const selection =
       content && view.selection && describeSelection(content, address, view.selection, "read_space_file");
     if (selection) open.push(selection);
@@ -631,15 +643,30 @@ async function scopeRules(spaceRoot: string, scope: string): Promise<ScopeRules[
   });
 }
 
-// The rules around each of `folders` in turn, each scope's once.
-async function rulesAround(spaceRoot: string, folders: readonly string[]): Promise<ScopeRules[]> {
-  const all: ScopeRules[] = [];
-  for (const folder of folders) {
-    for (const rules of await scopeRules(spaceRoot, folder)) {
-      if (!all.some((each) => addressKey(each.folder) === addressKey(rules.folder))) all.push(rules);
-    }
+// The rules around each of `folders` in turn, each scope's once: those the
+// prompt carries, and through `more` those of a scope the model proposes a
+// change in, which it hasn't been told.
+async function toldRules(spaceRoot: string, folders: readonly string[]) {
+  const told = new Set<string>();
+  async function untold(scope: string): Promise<ScopeRules[]> {
+    const rules = (await scopeRules(spaceRoot, scope)).filter((each) => !told.has(addressKey(each.folder)));
+    for (const { folder } of rules) told.add(addressKey(folder));
+    return rules;
   }
-  return all;
+  const around: ScopeRules[] = [];
+  for (const folder of folders) around.push(...(await untold(folder)));
+  return {
+    around,
+    async more(scope: string): Promise<string> {
+      return (await untold(scope))
+        .map(
+          (rules) =>
+            `\n\nThe folder \`${rules.folder}\` gives rules of its own (${rules.path}), which apply inside it and ` +
+            `win over the space's where the two differ:\n\n${rules.content}`,
+        )
+        .join("");
+    },
+  };
 }
 
 /** Assembles the assistant's orientation: what's open in the editor, the
@@ -1173,7 +1200,7 @@ export async function runChatOn(
     onWhole: (address, file) => wholeReads.set(addressKey(address), file),
   });
   const namedReads = await skillReads.named(message);
-  const systemNamed = namedReads.length > 0 ? `\n\n${namedSkillsSection(namedReads)}` : "";
+  const systemNamed = namedReads.length > 0 ? `\n\n${namedSkillsSection(namedReads.map((read) => read.text))}` : "";
   // Offered in every mode: a page read is kept with the thread, never in the
   // space.
   const web = pages && readWebpageTool(pages);
@@ -1273,8 +1300,7 @@ export async function runChatOn(
   const writesNow = (target: string): boolean => editing && waitsFor(target) === undefined;
   // The rules of the scopes around the thread's folders, which the prompt
   // carries, and so every folder whose rules the model has been told.
-  const promptRules = await rulesAround(spaceRoot, [scope, ...allowed]);
-  const toldRules = new Set(promptRules.map((rules) => addressKey(rules.folder)));
+  const scopedRules = await toldRules(spaceRoot, [scope, ...allowed]);
   // Why the change staged for `target` waits. One outside the thread's
   // folders names the scope the user may allow, with the rules around it
   // the model hasn't been told yet.
@@ -1287,19 +1313,11 @@ export async function runChatOn(
       if (why === "instructions" || why === "skill") return ` ${RULES_WAIT}`;
       return why === "needs" ? " It waits for the user, as a change it needs does." : "";
     }
-    const unread = (await scopeRules(spaceRoot, outside)).filter((rules) => !toldRules.has(addressKey(rules.folder)));
-    for (const rules of unread) toldRules.add(addressKey(rules.folder));
     return (
       ` It's outside what this thread may change, in ${outside === "" ? "the space's own scope" : `the scope \`${outside}\``}, ` +
       `so it waits for the user${editing ? ", in Editing too" : ""}: they may accept it, and may let this thread ` +
       `change ${outside === "" ? "the whole space" : `\`${outside}\``} from now on. Say so in your reply.` +
-      unread
-        .map(
-          (rules) =>
-            `\n\nThe folder \`${rules.folder}\` gives rules of its own (${rules.path}), which apply inside it and ` +
-            `win over the space's where the two differ:\n\n${rules.content}`,
-        )
-        .join("")
+      (await scopedRules.more(outside))
     );
   }
   // What a proposal's paths find before the space's: the turn's other
@@ -1555,8 +1573,8 @@ export async function runChatOn(
           ...each,
           run: async (input: Record<string, unknown>) => {
             const written = String(input.path ?? "").trim();
-            const skillText = isSkillAddress(written) ? await skillReads.at(written) : undefined;
-            if (skillText !== undefined) return skillText;
+            const skill = isSkillAddress(written) ? await skillReads.at(written) : undefined;
+            if (skill) return skill.text;
             const target = input.section === undefined ? editTarget(String(input.path)) : undefined;
             const revision = target && (await readRevision(target.resolved).catch(() => undefined));
             const took = reader.taken().length;
@@ -2141,7 +2159,7 @@ export async function runChatOn(
     libraries,
     mode,
     skills,
-    promptRules,
+    scopedRules.around,
     (address) => outsideOf(address) !== undefined,
     tabs,
   );
@@ -2255,6 +2273,7 @@ export async function runChatOn(
         ...documentTools,
         ...imageTools,
         ...toolSet([...readerTools, generationsTool(spaceRoot, reader, { threads: true, answer: CHAT_ANSWER_LIMIT })]),
+        ...skillReads.tools(),
       },
       writing: changes
         ? {
@@ -2298,24 +2317,38 @@ export async function runChatOn(
       const generations = generationsTool(spaceRoot, reader, { threads: true, answer: CHAT_ANSWER_LIMIT });
       return { reader, tools: [...reader.tools, generations] };
     };
+    const scopedRules = await toldRules(spaceRoot, [scope, ...allowances]);
+    const rules = (path: string) => scopedRules.more(rootedScopeOf(rootScopesOnDisk(spaceRoot, path), path));
     return sandbox.run(
-      { message, mode, editor, notes: { link: linkTo, flow: flowRunsNote } },
-      async ({ instructions, tools, signal, context, looks, pictures, consult, viewing }) => {
-        const readWith = async (name: string, input: Record<string, unknown>) => {
+      { message, mode, editor, notes: { link: linkTo, flow: flowRunsNote, rules } },
+      async ({ instructions, tools, signal, context, looks, pictures, consult, viewing, waitingRules }) => {
+        const readWith = (name: string, input: Record<string, unknown>) => {
           const written = String(input.path ?? "").trim();
-          const skill = name === "read_space_file" && isSkillAddress(written) && (await skillReads.at(written));
-          if (typeof skill === "string") return skill;
           return consult(async () => {
+            const waiting = name === "read_space_file" ? waitingRules(written) : undefined;
+            if (typeof waiting === "string") {
+              return { text: `${waiting}\n\n${RULES_NOT_IN_FORCE}`, whole: { path: written, content: waiting } };
+            }
+            const skill = name === "read_space_file" && isSkillAddress(written) && (await skillReads.at(written));
+            if (skill) return skill;
             const { reader, tools } = readers();
             const text = (await tools.find((each) => each.name === name)?.run(input)) ?? "";
             return { text, whole: reader.taken().find((file) => file.section === undefined) };
           });
         };
-        const [rules, scoped, openSkills] = await withoutContentView(() =>
+        // A skill the user named was read before the turn could count it as
+        // read whole, which an edit to it needs.
+        for (const named of namedReads) if (named.whole) await consult(async () => named);
+        const [spaceRules, openSkills] = await withoutContentView(() =>
           Promise.all([
             readSpaceRulesFile(spaceRoot),
-            rulesAround(spaceRoot, [scope, ...allowances]),
-            describeOpenSkills(spaceRoot, [shown, ...(shownBeside ? [shownBeside] : [])], skills),
+            describeOpenSkills(
+              spaceRoot,
+              [shown, ...(shownBeside ? [shownBeside] : [])],
+              skills,
+              waitingRules,
+              changes,
+            ),
           ]),
         );
         const place = await viewing(() =>
@@ -2343,8 +2376,8 @@ export async function runChatOn(
         const around = [
           context,
           ...openSkills,
-          rules && `Space instructions\n${rules}`,
-          ...scoped.map((rule) => `Instructions for ${JSON.stringify(rule.folder)}\n${rule.content}`),
+          spaceRules && `Space instructions\n${spaceRules}`,
+          ...scopedRules.around.map((rule) => `Instructions for ${JSON.stringify(rule.folder)}\n${rule.content}`),
           ...place,
         ];
         return answered(
@@ -2352,6 +2385,7 @@ export async function runChatOn(
           {
             reading: {
               ...toolSet(readers().tools.map((each) => ({ ...each, run: (input) => readWith(each.name, input) }))),
+              ...skillReads.tools(consult),
               ...(looks && lookTools(looks)),
             },
             writing: tools,
@@ -2394,7 +2428,6 @@ export async function runChatOn(
           ...reading,
           ...chatImageTools,
           ...specTools,
-          ...skillReads.tools,
           ...(web && { read_webpage: web.read_webpage }),
           ...writing,
           ...mcp.tools,

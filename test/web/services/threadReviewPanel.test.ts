@@ -36,17 +36,36 @@ function setup() {
     await options.action?.();
     return true;
   });
-  const panel = createThreadReviewPanel({
+  const allow = vi.fn(async (_folder: string) => undefined);
+  let onlyItsFolders = false;
+  const { element: panel, reload } = createThreadReviewPanel({
     list,
     reviews,
     agentName: () => "Assistant",
     openThread,
     dialog: { confirm },
     flushPendingSave,
+    allow,
+    readsOnlyItsFolders: () => onlyItsFolders,
   });
   document.body.replaceChildren(panel);
   const button = (name: string) => [...panel.querySelectorAll("button")].find((item) => item.textContent === name);
-  return { reviews, list, openThread, flushPendingSave, panel, button, refresh, confirm };
+  const readOnlyItsFolders = () => {
+    onlyItsFolders = true;
+  };
+  return {
+    reviews,
+    list,
+    openThread,
+    flushPendingSave,
+    panel,
+    button,
+    refresh,
+    confirm,
+    allow,
+    reload,
+    readOnlyItsFolders,
+  };
 }
 
 afterEach(() => {
@@ -78,7 +97,7 @@ describe("the showing thread's review", () => {
       "/api/threads/review",
       {
         method: "POST",
-        body: JSON.stringify({ id: "one", setId: "set", version: 5, action: "keep" }),
+        body: JSON.stringify({ id: "one", setId: "set", version: 5, action: "keep", outside: [] }),
       },
     ]);
     reviews.update([]);
@@ -107,6 +126,7 @@ describe("the showing thread's review", () => {
       setId: "set",
       version: 5,
       action: "discard",
+      outside: [],
     });
     const retained = { id: "one", changes: [], jobs: 0, recoveries: 2, version: 0 };
     fetch.mockResolvedValueOnce(
@@ -185,7 +205,10 @@ describe("the showing thread's review", () => {
 
   it("never steps over a change the user didn't make", async () => {
     const { reviews, flushPendingSave, panel, button } = setup();
-    fetch.mockResolvedValueOnce(reply(detail)).mockResolvedValueOnce(new Response("Refresh it", { status: 409 }));
+    fetch
+      .mockResolvedValueOnce(reply(detail))
+      .mockResolvedValueOnce(new Response("Refresh it", { status: 409 }))
+      .mockResolvedValueOnce(reply(detail));
     reviews.update([summary]);
     await vi.waitFor(() => expect(button("Keep")).toBeDefined());
     // Something else made version 6, which this page hasn't heard of.
@@ -304,12 +327,111 @@ describe("the showing thread's review", () => {
     const { reviews, panel, button, refresh } = setup();
     fetch
       .mockResolvedValueOnce(reply(detail))
-      .mockResolvedValueOnce(new Response("Plan.md changed outside Pragma", { status: 409 }));
+      .mockResolvedValueOnce(new Response("Plan.md changed outside Pragma", { status: 409 }))
+      .mockResolvedValueOnce(reply(detail));
     reviews.update([summary]);
     await vi.waitFor(() => expect(button("Keep")).toBeDefined());
     button("Keep")?.click();
     await vi.waitFor(() => expect(panel.querySelector('[role="alert"]')?.textContent).toContain("Plan.md changed"));
     expect(refresh).toHaveBeenCalledOnce();
-    expect(fetch).toHaveBeenCalledTimes(2);
+    // Read again, never decided again.
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(3));
+    expect(fetch.mock.calls.filter(([, options]) => options?.method === "POST")).toHaveLength(1);
+    expect(panel.querySelector('[role="alert"]')?.textContent).toContain("Plan.md changed");
+  });
+
+  const [change] = detail.changes;
+  const waiting = [
+    change,
+    { ...change, path: "World/Map.md", outside: "Story/World" },
+    { ...change, path: "Loose.md", outside: "" },
+    { ...change, path: "World/AGENTS.md", outside: "Story/World" },
+    { ...change, path: ".agents/skills/review/SKILL.md" },
+  ];
+  async function showWaiting(changes: ThreadReviewResponse["changes"] = waiting) {
+    const at = setup();
+    fetch.mockResolvedValueOnce(reply({ ...detail, changes }));
+    at.reviews.update([{ ...summary, changes: changes.map(({ path, kind }) => ({ path, kind })) }]);
+    const rows = () => at.panel.querySelectorAll(".thread-review-row");
+    await vi.waitFor(() => expect(rows()).toHaveLength(changes.length));
+    /** What is said under each row, by its path. */
+    const notes = () =>
+      Object.fromEntries(
+        [...rows()].map((row, index) => [
+          changes[index].path,
+          [...(row.nextElementSibling?.querySelectorAll(".chat-change-note") ?? [])].map((note) => note.textContent),
+        ]),
+      );
+    return { ...at, notes };
+  }
+  const outside = "Outside this thread's context.";
+
+  it("says which changes are outside the thread's folders, and which are the assistant's rules", async () => {
+    const { notes, button } = await showWaiting();
+    const rules = "Instructions for the assistant. They apply once you keep them.";
+    expect(notes()).toEqual({
+      "Plan.md": [],
+      "World/Map.md": [`${outside}Let this thread change World`],
+      "Loose.md": [`${outside}Let this thread change the whole space`],
+      "World/AGENTS.md": [`${outside}Let this thread change World`, rules],
+      ".agents/skills/review/SKILL.md": ["One of the assistant's skills. It applies once you keep it."],
+    });
+    fetch.mockResolvedValueOnce(new Response(null, { status: 204 }));
+    button("Keep")?.click();
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+    expect(JSON.parse(String(fetch.mock.calls[1][1]?.body))).toEqual({
+      id: "one",
+      setId: "set",
+      version: 5,
+      action: "keep",
+      outside: ["World/Map.md", "Loose.md", "World/AGENTS.md"],
+    });
+  });
+
+  it("lets the thread change a folder without deciding anything, and says why it can't", async () => {
+    const { notes, button, allow, reload, panel } = await showWaiting(waiting.slice(0, 2));
+    allow.mockRejectedValueOnce(new Error("The folder is gone"));
+    button("Let this thread change World")?.click();
+    await vi.waitFor(() => expect(panel.querySelector('[role="alert"]')?.textContent).toBe("The folder is gone"));
+    button("Let this thread change World")?.focus();
+    allow.mockImplementationOnce(async () => {
+      fetch.mockResolvedValueOnce(
+        reply({ ...detail, changes: waiting.slice(0, 2).map(({ outside, ...rest }) => rest) }),
+      );
+      reload();
+    });
+    button("Let this thread change World")?.click();
+    await vi.waitFor(() => expect(notes()["World/Map.md"]).toEqual([]));
+    expect(allow.mock.calls).toEqual([["Story/World"], ["Story/World"]]);
+    expect(panel.querySelector('[role="alert"]')).toBeNull();
+    expect(document.activeElement?.textContent).toContain("World/Map.md");
+    expect(button("Keep")?.disabled).toBe(false);
+    expect(fetch.mock.calls.every(([, options]) => options?.method !== "POST")).toBe(true);
+  });
+
+  it("says an outside agent would read the folder too", async () => {
+    const { notes, readOnlyItsFolders, reload } = await showWaiting(waiting.slice(1, 2));
+    readOnlyItsFolders();
+    fetch.mockResolvedValueOnce(reply({ ...detail, changes: waiting.slice(1, 2) }));
+    reload();
+    await vi.waitFor(() =>
+      expect(notes()["World/Map.md"]).toEqual([`${outside}Let this thread read and change World`]),
+    );
+  });
+
+  it("shows a change as outside once Keep is refused over a folder taken back elsewhere", async () => {
+    const { notes, button, panel } = await showWaiting([{ ...change, path: "World/Map.md" }]);
+    expect(notes()).toEqual({ "World/Map.md": [] });
+    fetch
+      .mockResolvedValueOnce(new Response("Review its changes again.", { status: 409 }))
+      .mockResolvedValueOnce(reply({ ...detail, changes: [waiting[1]] }));
+    button("Keep")?.click();
+    await vi.waitFor(() => expect(notes()["World/Map.md"]).toHaveLength(1));
+    expect(panel.querySelector('[role="alert"]')?.textContent).toContain("Review its changes again.");
+    fetch.mockResolvedValueOnce(new Response(null, { status: 204 }));
+    button("Keep")?.click();
+    await vi.waitFor(() => expect(panel.textContent).toContain("Changes kept"));
+    const [, second] = fetch.mock.calls.filter(([, options]) => options?.method === "POST");
+    expect(JSON.parse(String(second[1]?.body)).outside).toEqual(["World/Map.md"]);
   });
 });

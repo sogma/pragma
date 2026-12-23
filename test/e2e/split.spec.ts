@@ -168,7 +168,7 @@ test("a fresh agent thread follows the focused Flow and a used thread warns when
   const notice = page.locator(".thread-scope-notice");
   await expect(notice).toBeHidden();
   await panes.nth(1).locator(".cm-content").click();
-  await expect(notice).toContainText("can’t change the active tab");
+  await expect(notice).toContainText("outside this thread’s context");
   await input.fill("Read the note");
   await notice.getByRole("button", { name: /New thread/ }).click();
   await expect(notice).toBeHidden();

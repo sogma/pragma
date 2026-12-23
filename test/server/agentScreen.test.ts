@@ -156,15 +156,16 @@ const refused = { kind: "refused", code: "unavailable" };
 
 describe("what is on screen, for a thread in the review sandbox", () => {
   it.each(["focused", "beside"] as const)(
-    "reads and sees a canvas %s, and never changes one outside its folders",
+    "reads and sees a canvas %s, and makes a change to one outside its folders wait",
     async (place) => {
       const { chat, file, backend } = await fixture();
       const poster: EditorContext = { view: "canvas", filePath: file(CANVAS) };
       const note: EditorContext = { view: "document", filePath: file("Notes/Plan.md") };
-      const calls = [read(CANVAS), look(CANVAS), replace(CANVAS)].map(({ name, arguments: input }) => ({
-        name,
-        input,
-      }));
+      const kept = backend.kept().readText(CANVAS);
+      const moved = { find: 'data-name="Sun"', replace: 'data-name="Star"' };
+      assert(kept.includes(moved.find));
+      const edit = { name: "propose_edits", arguments: { path: CANVAS, changes: [moved] } };
+      const calls = [read(CANVAS), look(CANVAS), edit].map(({ name, arguments: input }) => ({ name, input }));
       const { prompt, offered, last, response } = await (place === "focused"
         ? chat(calls, poster, note)
         : chat(calls, note, poster));
@@ -176,9 +177,10 @@ describe("what is on screen, for a thread in the review sandbox", () => {
       assert(shown?.type === "content" && shown.value[1]?.type === "file" && shown.value[1].data.type === "data");
       expect(shown.value[0]).toEqual({ type: "text", text: `The canvas \`${CANVAS}\`:` });
       expect(await pixel(shown.value[1].data.data as Uint8Array)).toEqual([255, 0, 0]);
-      expect(last(3)).toMatchObject({ value: expect.stringContaining("needs user approval") });
+      expect(last(3)).toMatchObject({ value: expect.stringContaining("outside the folders this thread changes") });
       expect(response.lookedAt).toEqual([CANVAS]);
-      expect(backend.kept().readText(CANVAS)).toBe(backend.working().readText(CANVAS));
+      expect(backend.kept().readText(CANVAS)).toBe(kept);
+      expect(backend.working().readText(CANVAS)).toContain(moved.replace);
     },
   );
 
@@ -274,7 +276,7 @@ describe("what is on screen, for a thread in the review sandbox", () => {
     const { turn, context } = await fixture({ "Art/Brief.md": "the brief", "Art/Other.md": "another" });
     await turn({ focused: "Notes/Plan.md", beside: "Art/Brief.md", tabs: ["Art/Other.md"] }, async ({ invoke }) => {
       expect(await invoke(read("Art/Brief.md"))).toMatchObject({ content: "the brief" });
-      expect(await invoke(replace("Art/Brief.md"))).toEqual({ kind: "approval", path: "Art/Brief.md" });
+      expect(await invoke(replace("Art/Brief.md"))).toMatchObject({ kind: "staged", outside: true });
       expect(await invoke(read("Art/Other.md"))).toEqual(refused);
       expect(await invoke({ name: "list_space_files", arguments: { path: "Art" } })).toEqual(refused);
     });
@@ -284,6 +286,23 @@ describe("what is on screen, for a thread in the review sandbox", () => {
       expect(looks).toEqual({ image: false, gallery: false });
     });
     expect(await context({ beside: "Art/Brief.md" })).toContain("outside this thread's folders");
+  });
+
+  it("places a selection in instructions only when no other thread has changed them", async () => {
+    const { backend, context } = await fixture({ "Notes/AGENTS.md": "Kept rules." });
+    const selection = { startLine: 1, startColumn: 1, endLine: 1, endColumn: 5 };
+    const shown = () => context({ focused: "Notes/AGENTS.md", selection });
+    expect(await shown()).toContain('"selection"');
+    const kept = backend.kept().stat("Notes/AGENTS.md");
+    assert(kept);
+    await backend.stage(
+      { set: backend.begin(backend.thread("B")), turnId: "other", callId: "rules" },
+      [{ kind: "replace", path: kept.path, expected: kept.revision, content: "Rule changes." }],
+      () => undefined,
+    );
+    const told = await shown();
+    expect(told).not.toContain('"selection"');
+    expect(told).toContain("Another thread's changes to it wait for the user");
   });
 
   it("names every kind of file, and says what it can't see into", async () => {

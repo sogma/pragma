@@ -4,7 +4,6 @@ import { tool } from "ai";
 import sharp from "sharp";
 import { assert, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { loadGlobalConfig, saveGlobalConfig } from "../../src/config/loadConfig.ts";
 import type { AssistantAccess, ChatMode } from "../../src/protocol/api.ts";
 import { newCanvasHtml } from "../../src/protocol/canvasFile.ts";
 import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
@@ -14,7 +13,7 @@ import { contentFiles } from "../../src/server/contentFiles.ts";
 import { recordCall, recordRun } from "../../src/server/generationLog.ts";
 import type { McpConnector } from "../../src/server/mcpTools.ts";
 import { assistantFixture, createFile, editFile, readFile } from "../support/assistantFixture.ts";
-import { tempDir } from "../support/isolation.ts";
+import { tempDir, trustSpace } from "../support/isolation.ts";
 import { giveSpaceLibraries } from "../support/libraries.ts";
 import type { AssistantCall } from "../support/scriptedAssistant.ts";
 
@@ -225,10 +224,10 @@ describe("skills", () => {
     [SKILL]: "---\nname: review\ndescription: Reviews a draft.\n---\n\nQuokka steps.\n",
     ".agents/skills/review/more.md": "Wombat steps.\n",
   };
-  function trust({ spaceId, spaceRoot }: Fixture) {
-    const config = loadGlobalConfig();
-    const space = { ...config.spaces?.[spaceId], path: spaceRoot, trusted: true };
-    saveGlobalConfig({ ...config, spaces: { ...config.spaces, [spaceId]: space } });
+  function trust({ spaceRoot, grants }: Fixture) {
+    trustSpace(spaceRoot);
+    assert(grants.current);
+    grants.current = { ...grants.current, skills: true };
   }
 
   it("are listed, read by name or address and named on the answer, in a trusted space alone", async () => {
@@ -236,7 +235,7 @@ describe("skills", () => {
     const calls = [
       call("read_skill", { skill: "review" }),
       readFile(".agents/skills/review/more.md"),
-      editFile(SKILL, "changed"),
+      editFile(SKILL, files[SKILL].replace("Quokka", "Numbat")),
     ];
     const untrusted = await ask(fixture, [readFile(SKILL)], { mode: "viewing" });
     expect(untrusted.offered).not.toContain("read_skill");
@@ -248,7 +247,8 @@ describe("skills", () => {
     expect(instructions).toContain("- `review`: Reviews a draft.");
     expect(answers[0]).toContain("Quokka steps.");
     expect(answers[1]).toContain("Wombat steps.");
-    expect(answers[2]).toMatch(/refused|approval/);
+    // Read whole by its own tool, it can be changed as any file read can.
+    expect(answers[2]).toContain("Staged for thread review");
     expect(response.usedSkills).toEqual(["review"]);
     expect((await ask(fixture, [])).response.usedSkills).toBeUndefined();
   });

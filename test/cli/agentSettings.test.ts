@@ -672,7 +672,7 @@ describe("local agent setup", () => {
       const decision = await f.routes().request("/api/threads/review", {
         method: "POST",
         headers,
-        body: JSON.stringify({ id: thread, setId, version, action: "keep" }),
+        body: JSON.stringify({ id: thread, setId, version, action: "keep", outside: [] }),
       });
       expect(decision.status).toBe(204);
       expect(readFileSync(join(f.root, "First.md"), "utf8")).toBe("draft");

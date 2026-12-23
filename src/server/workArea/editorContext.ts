@@ -4,7 +4,14 @@ import { isLibraryPath, isWithinAddress } from "../../protocol/rootedPath.ts";
 import { type FileKind, fileKindForPath, vectorImageMediaTypeForPath } from "../../protocol/types.ts";
 import { describeSandboxSelection } from "../chatSelection.ts";
 import { isLookable } from "../shownPictures.ts";
-import { type AgentGrants, listedInGallery, openedEntry, readableDocument, supportedDocument } from "./agentHost.ts";
+import {
+  type AgentGrants,
+  isOutside,
+  listedInGallery,
+  openedEntry,
+  readableDocument,
+  supportedDocument,
+} from "./agentHost.ts";
 import type { SandboxBackend } from "./sandboxBackend.ts";
 import type { AgentScreen } from "./screen.ts";
 import { WorkAreaError, type WorkThread } from "./spaceFS.ts";
@@ -17,6 +24,9 @@ export interface EditorNotes {
   link(path: string, folder: boolean): string | undefined;
   /** More on the Flow in front, by its address and the node selected in it. */
   flow(path: string, node?: string): string;
+  /** The rules around a file outside the thread's folders, each scope's told
+   * once a turn. Empty when there are none left to tell. */
+  rules(path: string): Promise<string>;
 }
 
 // Every turn pays for what these list, and past them a list says little about
@@ -54,11 +64,12 @@ function fileNote(path: string, content: string | undefined, folders: AgentGrant
   const see = isLookable(path) ? "look_at_image shows it, when the answer depends on what it depicts. " : "";
   if (isLibraryPath(path)) return `${known}${see}It's in a library, which this thread can't change.`;
   if (!supportedDocument(path)) return `${known}${see}This thread can't change it.`;
-  if (isAssistantRulesFile(path)) return "Only the user changes instructions.";
-  if (within(folders.edit, path)) return;
-  if (!within(folders.read, path))
-    return "It's outside this thread's folders: read it while it's on screen, never change it.";
-  if (folders.edit) return "It's outside this thread's folders: you can read it, never change it.";
+  const reach = within(folders.read, path) ? "" : "It's outside this thread's folders: read it while it's on screen. ";
+  if (!folders.edit) return reach.trim() || undefined;
+  if (isAssistantRulesFile(path))
+    return `${reach}It holds instructions, so a change to it waits for the user to keep it.`;
+  if (isOutside(folders, path))
+    return `${reach || "It's outside this thread's folders. "}A change to it waits for the user to keep it.`;
 }
 
 function within(folders: readonly string[] | undefined, path: string): boolean {
@@ -90,9 +101,15 @@ export async function readEditorContext(
   if (!folders) throw new WorkAreaError("denied", "Tool access revoked");
   const view = backend.working(thread.sandboxId);
   const kept = backend.kept();
+  // Rules as the thread reads them: the kept ones, or its own that wait.
+  const rules = backend.reviewView(backend.begin(thread));
+  const waitsElsewhere = (path: string) => {
+    const holder = isAssistantRulesFile(path) ? backend.owner(thread.sandboxId, path) : undefined;
+    return holder !== undefined && holder !== thread.threadId;
+  };
 
   async function entryAt(path: string) {
-    if (!isLibraryPath(path)) return openedEntry(view, kept, path);
+    if (!isLibraryPath(path)) return openedEntry(isAssistantRulesFile(path) ? rules : view, kept, path);
     if (screen.closed(path)) return;
     const kind = await screen.libraryEntry(path);
     if (kind !== "file" || !readableDocument(path)) return kind && { kind };
@@ -126,13 +143,22 @@ export async function readEditorContext(
       return { kind: "folder", path, link, ...(place !== "selected" && (await folderShown(path))) };
     const content = "content" in entry ? entry.content : undefined;
     const kind = fileKindForPath(path);
+    // The tab shows the other thread's text, which this one can't read, so a
+    // selection in it can't be placed in what the space keeps.
+    const elsewhere = waitsElsewhere(path);
     const selected =
-      place === "focused" && content !== undefined
+      place === "focused" && content !== undefined && !elsewhere
         ? describeSandboxSelection(content, path, selection, node)
         : undefined;
     const runs =
       kind === "flow" && place === "focused" && content !== undefined ? notes?.flow(path, selected && node) : undefined;
-    const note = [fileNote(path, content, folders as AgentGrants), runs?.trim()].filter(Boolean).join(" ");
+    const note = [
+      fileNote(path, content, folders as AgentGrants),
+      elsewhere && "Another thread's changes to it wait for the user, so you read it as the space keeps it.",
+      runs?.trim(),
+    ]
+      .filter(Boolean)
+      .join(" ");
     return {
       kind: vectorImageMediaTypeForPath(path) ? "vector image" : kind ? KIND_NAMES[kind] : "file",
       path,

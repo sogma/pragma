@@ -153,7 +153,13 @@ export async function verifyHostExit(
     ["created", "asked", "agentSession", "asked", "answered"],
   );
   assert.deepEqual(await review(), saved);
-  const keep = await post(app, "threads/review", { id, setId: saved.setId, version: saved.version, action: "keep" });
+  const keep = await post(app, "threads/review", {
+    id,
+    setId: saved.setId,
+    version: saved.version,
+    action: "keep",
+    outside: [],
+  });
   assert.equal(keep.status, 204);
   assert.equal(readFileSync(join(root, first), "utf8"), "Mira");
   assert.equal(readFileSync(join(root, second), "utf8"), "Mara");
@@ -188,7 +194,7 @@ export async function verifyInterruptedReview(
       assert.equal(response.status, 200);
     };
     const decide = async ({ setId, version }: ThreadReviewResponse, action: "keep" | "discard", status: number) => {
-      const result = await post(observer, "threads/review", { id, setId, version, action });
+      const result = await post(observer, "threads/review", { id, setId, version, action, outside: [] });
       assert.equal(result.status, status);
     };
     async function read(path: string) {
@@ -242,7 +248,16 @@ export async function verifyInterruptedReview(
 
     const saved = await review();
     assert.deepEqual(saved.changes, [
-      { kind: "edit", path: first, before: "Mara", after: "Mira", actors: ["assistant"] },
+      {
+        kind: "edit",
+        path: first,
+        before: "Mara",
+        after: "Mira",
+        actors: ["assistant"],
+        // The folder was taken back, so the change is no longer the thread's
+        // own to make.
+        ...(revoke && { outside: folder }),
+      },
     ]);
     assert.equal(readFileSync(join(root, first), "utf8"), "Mara");
     assert.equal(readFileSync(join(root, second), "utf8"), "Mara");
@@ -270,7 +285,7 @@ export async function verifyInterruptedReview(
     assert.deepEqual(await review(), saved);
     assert.deepEqual(await sessions(), binding);
     if (revoke) {
-      await decide(saved, "keep", 403);
+      await decide(saved, "keep", 409);
       await decide(saved, "discard", 204);
     } else await decide(saved, "keep", 204);
     assert.equal(readFileSync(join(root, first), "utf8"), revoke ? "Mara" : "Mira");

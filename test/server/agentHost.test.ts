@@ -260,8 +260,12 @@ describe.each(
       thread,
       adapter(async ({ invoke }) => {
         expect(await invoke(change("working", "x"))).toEqual({ kind: "refused", code: "invalid" });
-        expect(await invoke(change("instructions", "x", "Notes/Agents.MD"))).toMatchObject({ kind: "approval" });
-        expect(await invoke(change("outside", "x", "Notes-old/Plan.md"))).toMatchObject({ kind: "approval" });
+        for (const [text, path] of [
+          ["instructions", "Notes/Agents.MD"],
+          ["outside", "Notes-old/Plan.md"],
+        ]) {
+          expect(await invoke(change(text, "x", path))).toEqual({ kind: "refused", code: "invalid" });
+        }
         expect(await invoke(change("Secret", "x", "Notes/Private.md"))).toEqual({
           kind: "refused",
           code: "unavailable",
@@ -388,7 +392,7 @@ describe.each(
         }
         for (const path of ["Notes/Agents.MD", "Notes-old/Plan.md"]) {
           expect(await invoke(read(path))).toMatchObject({ kind: "read" });
-          expect(await invoke(edit(`space:${path}`))).toEqual({ kind: "approval", path });
+          expect(await invoke(edit(`space:${path}`))).toMatchObject({ kind: "staged", receipt: { paths: [path] } });
         }
         expect(await invoke(read(library))).toMatchObject({ content: "library" });
         expect(await invoke(edit(library))).toEqual({ kind: "refused", code: "denied" });
@@ -399,7 +403,7 @@ describe.each(
       }),
     );
     await host.prompt(turn);
-    expect(backend.review(set).operations).toHaveLength(2);
+    expect(backend.review(set).operations).toHaveLength(4);
   });
 
   it("keeps privacy and scope checks across pending moves and extension changes", async () => {

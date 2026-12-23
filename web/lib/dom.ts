@@ -76,6 +76,16 @@ export function createEntryIcon(icon: EntryIcon): HTMLSpanElement {
   return element;
 }
 
+/** What a shut row wears while a file inside it has changes waiting, in the
+ * color of their one kind (web/styles/pending.css). */
+export function pendingDot(kind: string): HTMLSpanElement {
+  const dot = el("span", "node-pending");
+  dot.dataset.pending = kind;
+  dot.setAttribute("role", "img");
+  dot.setAttribute("aria-label", "Pending changes inside");
+  return dot;
+}
+
 /** A tree row's leading glyph. A real element, not the label's ::before,
  * because only an element can carry its own tooltip — and keeping the
  * tooltip on the glyph keeps it from firing on every row the pointer

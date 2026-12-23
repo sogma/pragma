@@ -8,6 +8,7 @@
 // happens on accept arrive as dependencies, so an accepted proposal lands
 // through the same tree refresh and open a hand-driven action would.
 import { agentModelOf, hasAgentModel } from "../../src/protocol/agentSetup.ts";
+import { formatSkillAddress } from "../../src/protocol/agentsAddress.ts";
 import type {
   AgentChatImage,
   ChatAttachment,
@@ -19,6 +20,7 @@ import type {
   CreateEntryResponse,
   LibraryRow,
   ProposedImage,
+  SkillEntry,
   ThreadAllowance,
   ThreadEntry,
   ThreadLogResponse,
@@ -30,6 +32,7 @@ import type {
 import { unansweredReason } from "../../src/protocol/chatUnanswered.ts";
 import { isLibraryPath, isLibraryRoot, type PathRoot, parseRootedPath } from "../../src/protocol/rootedPath.ts";
 import { setupNeedOf } from "../../src/protocol/setupNeed.ts";
+import { SKILL_FILE } from "../../src/protocol/skills.ts";
 import {
   ApiError,
   type ChatMessage,
@@ -101,7 +104,7 @@ import {
   type ThreadList,
   threadList,
 } from "../services/threadList.ts";
-import { createThreadReviewPanel } from "../services/threadReviewPanel.ts";
+import { createThreadReviewPanel, type ThreadReviewPanel } from "../services/threadReviewPanel.ts";
 import type { ThreadReviews } from "../services/threadReviews.ts";
 import { createWrittenChanges } from "../services/writtenChanges.ts";
 import type { ChatPick } from "./modelSelect.ts";
@@ -535,6 +538,7 @@ export function wireChat(deps: ChatDeps): Chat {
   let stopJuggle: (() => void) | undefined;
   messages.replaceChildren(showing.transcript, recent);
   knownThreads.setShowing(showing.id);
+  let reviewPanel: ThreadReviewPanel | undefined;
   if (deps.reviews) {
     // Review rows can arrive after the reply and shrink its viewport.
     // Follow the last message only if the reader was already there.
@@ -545,21 +549,22 @@ export function wireChat(deps: ChatDeps): Chat {
         height = messages.clientHeight;
       }).observe(messages);
     }
-    form.before(
-      createThreadReviewPanel({
-        reviews: deps.reviews,
-        turns: deps.turns,
-        agentName: () => agentName(showing.agent),
-        list: knownThreads,
-        dialog: deps.dialog,
-        flushPendingSave: deps.flushPendingSave,
-        async openThread(id) {
-          bringUp();
-          const scope = opened.get(id)?.scope ?? summaries?.find((summary) => summary.id === id)?.scope ?? "";
-          await openKept({ id, scope });
-        },
-      }),
-    );
+    reviewPanel = createThreadReviewPanel({
+      reviews: deps.reviews,
+      turns: deps.turns,
+      agentName: () => agentName(showing.agent),
+      list: knownThreads,
+      dialog: deps.dialog,
+      flushPendingSave: deps.flushPendingSave,
+      async openThread(id) {
+        bringUp();
+        const scope = opened.get(id)?.scope ?? summaries?.find((summary) => summary.id === id)?.scope ?? "";
+        await openKept({ id, scope });
+      },
+      allow: (folder) => allowIn(showing, folder),
+      readsOnlyItsFolders: () => !!showing.agent,
+    });
+    form.before(reviewPanel.element);
   }
   const status = must<HTMLElement>("#chat-messages-end");
   const progress = el("div", "caption chat-turn-progress");
@@ -567,7 +572,7 @@ export function wireChat(deps: ChatDeps): Chat {
   status.append(progress);
   progress.hidden = true;
   const scopeNotice = el("div", "thread-scope-notice");
-  const scopeText = el("span", "caption", "This thread can’t change the active tab.");
+  const scopeText = el("span", "caption", "The active tab is outside this thread’s context.");
   scopeText.setAttribute("role", "status");
   const newHere = el("button", "btn", "New thread");
   newHere.type = "button";
@@ -1187,7 +1192,7 @@ export function wireChat(deps: ChatDeps): Chat {
 
   async function allowIn(thread: Thread, folder: string): Promise<void> {
     thread.allowed = await postThreadAllow(thread.id, folder, true);
-    if (thread === showing) renderHeader();
+    showAllowed(thread);
   }
 
   async function takeBack(thread: Thread, folder: string): Promise<void> {
@@ -1197,7 +1202,13 @@ export function wireChat(deps: ChatDeps): Chat {
       window.alert(error instanceof Error ? error.message : "Couldn't take it back.");
       return;
     }
-    if (thread === showing) renderHeader();
+    showAllowed(thread);
+  }
+
+  function showAllowed(thread: Thread): void {
+    if (thread !== showing) return;
+    renderHeader();
+    reviewPanel?.reload();
   }
 
   // Where New thread starts one: the focused tab's scope, else the thread's
@@ -1798,7 +1809,13 @@ export function wireChat(deps: ChatDeps): Chat {
     input,
     {
       enabled: () => !showing.agent,
-      read: fetchSkills,
+      // A skill the user hasn't kept is listed, but no turn follows it.
+      async read() {
+        const listed = await fetchSkills();
+        const kept = ({ folder }: SkillEntry) =>
+          deps.reviews?.kind(formatSkillAddress(folder, SKILL_FILE)) !== "create";
+        return { ...listed, skills: listed.skills.filter(kept) };
+      },
       trust: () =>
         deps.spaceTrust.askForOpenSpace().catch((error: unknown) => {
           const message = error instanceof Error ? error.message : "Couldn't trust the space.";

@@ -20,6 +20,7 @@ import path from "node:path";
 import { LockBusyError, withFileLock } from "../../config/fileLock.ts";
 import { withHostStateLock, writeHostStateFile } from "../../config/hostStateFile.ts";
 import { globalCacheDir, globalConfigDir, globalSpaceStorageDir, globalThreadsDir } from "../../config/loadConfig.ts";
+import { entryNamesIn } from "../../protocol/agentsAddress.ts";
 import { isThreadId } from "../../protocol/api.ts";
 import { entryNameKey, newEntryNameProblem } from "../../protocol/entryName.ts";
 import { type ByteSource, byteHash, byteSize, copyBytes, type FileBytes, visitBytes } from "./byteSource.ts";
@@ -52,7 +53,7 @@ export function assertSandboxId(id: string): void {
 
 export function assertSandboxPath(name: string): void {
   check(typeof name === "string" && name.isWellFormed(), "invalid", "Unsafe sandbox path");
-  for (const part of name.split("/")) {
+  for (const part of entryNamesIn(name)) {
     check(!newEntryNameProblem(part) && !DEVICE.test(part) && !/[. ]$/.test(part), "invalid", "Unsafe sandbox path");
   }
 }

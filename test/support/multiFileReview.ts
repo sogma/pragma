@@ -98,7 +98,7 @@ export async function verifyMultiFileReview(
     });
   }
   async function decide({ id, setId, version }: ThreadReviewResponse, action: "keep" | "discard", status = 204) {
-    const response = await send("threads/review", { id, setId, version, action });
+    const response = await send("threads/review", { id, setId, version, action, outside: [] });
     assert.equal(response.status, status);
   }
   function checkDisk(expected: Record<string, string>) {
