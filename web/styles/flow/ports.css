@@ -333,14 +333,17 @@
 /* An unconnected pin: a widget input already has a value from its fallback
    control, and a plain optional input or output has nothing wired, so neither
    needs a connected pin's weight. Hover un-fades it, to keep signalling a
-   valid drop target. */
+   valid drop target.
+
+   The dot's color fades into the ring's, never opacity on the pin: that
+   fades the ring too, and the card's border shows through it. */
 .handle.unconnected {
-  opacity: 0.4;
-  transition: opacity 0.1s ease;
+  background: color-mix(in srgb, var(--type-color) 40%, var(--bg-primary));
+  transition: background-color 0.1s ease;
 }
 
 .handle.unconnected:hover {
-  opacity: 1;
+  background: var(--type-color);
 }
 
 /* A card hiding its unused pins drops each pin and emptied group nodeCard.ts
