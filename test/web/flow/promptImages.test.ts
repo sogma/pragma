@@ -24,6 +24,8 @@ describe("renderPromptText", () => {
       "From context, in Lina.md\nlib:studio/voice.mp3",
       "From the prompt\n/art/walk.mp4",
     ]);
+    // A clip's is in the color of its pin, as its typed mention is.
+    expect(chips.map((chip) => chip.dataset.clip)).toEqual(["audio", undefined, "video"]);
     for (const chip of chips) chip.click();
     expect(open.mock.calls).toEqual([["lib:studio/voice.mp3"], ["art/face.png"], ["art/walk.mp4"]]);
   });

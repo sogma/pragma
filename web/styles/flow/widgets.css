@@ -253,10 +253,8 @@
   gap: 4px;
   height: 19px;
   margin: 0 1px;
-  padding: 0 5px 0 1px;
-  border: 1px solid var(--border-color);
+  padding: 0 6px 0 2px;
   border-radius: var(--control-radius);
-  background: var(--bg-secondary);
   vertical-align: -4px;
   white-space: nowrap;
 }

@@ -132,6 +132,7 @@ function chipOf(mention: string, image: HeldImage, tooltip: string): HTMLElement
   chip.className = "flow-prompt-chip";
   chip.classList.toggle("missing", image.missing !== undefined);
   chip.dataset.tooltip = tooltip;
+  if (image.clip) chip.dataset.clip = image.clip;
   const { open } = image;
   if (open) {
     chip.classList.add("is-previewable");

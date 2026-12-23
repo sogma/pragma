@@ -349,7 +349,10 @@
    cursor-navigable text, each in the colour of the pin it names: @image_N
    amber as .handle.image's --color-warning, @video_N the video pins' pink,
    {{name}} the text port's blue. They colour only their own spans, which
-   CodeMirror's injected theme never styles, so a layer holds them. */
+   CodeMirror's injected theme never styles, so a layer holds them.
+
+   A mention drawn with its picture is the same name, so it takes the same
+   colour. */
 .cm-image-mention,
 .cm-video-mention,
 .cm-audio-mention,
@@ -358,13 +361,15 @@
   padding: 0 3px;
 }
 
-.cm-image-mention {
+.cm-image-mention,
+.flow-prompt-chip {
   color: var(--color-warning);
   background: var(--color-warning-bg);
 }
 
 .cm-video-mention,
-.cm-audio-mention {
+.cm-audio-mention,
+.flow-prompt-chip[data-clip] {
   color: var(--type-video);
   background: color-mix(in srgb, var(--type-video) 14%, transparent);
 }
