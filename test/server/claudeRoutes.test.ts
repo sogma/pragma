@@ -303,6 +303,20 @@ describe.each(agents)("$agent editor routes", ({ capability, agent }) => {
     );
   });
 
+  it("hands back what an unfinished turn had said, beside why it stopped", async () => {
+    const launcher = host();
+    const app = createSpaceApiRoutes(tempSpace(), undefined, { ...local, [capability]: launcher });
+    const message = "The agent stopped responding.";
+    launcher.run.mockRejectedValueOnce(new threads.UnfinishedReplyError(message, "Half of it"));
+    const partial = await post(app, turn);
+    expect(partial.status).toBe(409);
+    expect(await partial.json()).toEqual({ message, reply: "Half of it" });
+    launcher.run.mockRejectedValueOnce(new threads.UnfinishedReplyError(message, ""));
+    const nothing = await post(app, turn);
+    expect(nothing.status).toBe(409);
+    expect(await nothing.text()).toBe(message);
+  });
+
   it("runs a viewing turn without built-in setup and returns the public agent tag on list and open", async () => {
     const { app } = withStandIn();
     const models = vi.spyOn(providers, "textCallOf");

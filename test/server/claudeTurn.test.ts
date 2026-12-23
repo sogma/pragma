@@ -347,7 +347,15 @@ describe("a Claude Code thread", () => {
 
   it("keeps the review and binding after an agent exit and an unavailable session", async () => {
     const { send, host, thread, root, log, cwd } = fixture();
-    await expect(send("exit")).rejects.toThrow("connection failed");
+    await expect(send("exit")).rejects.toMatchObject({
+      message: expect.stringContaining("connection failed"),
+      reply: "First",
+    });
+    expect((await threadReader(root, thread)()).entries.at(-1)).toEqual({
+      kind: "failed",
+      message: expect.stringContaining("connection failed"),
+      reply: "First",
+    });
     expect((await log())?.some((event) => event.type === "agentSession")).toBe(true);
     const staged = await host().review(thread);
     expect(staged.changes.map((change) => change.path)).toEqual(["Draft.md"]);

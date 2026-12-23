@@ -2213,8 +2213,8 @@ export interface ChatImage {
 }
 
 /** What a reopened thread shows, in order: each message, each reply or why
- * there was none, each turn that failed, and each card in its last words,
- * with the images made from it. */
+ * there was none, each turn that failed, with any `reply` it had begun, and
+ * each card in its last words, with the images made from it. */
 export type ThreadEntry =
   | { kind: "asked"; text: string; attached?: ChatAttachment[]; interrupted?: true }
   | ({ kind: "answered" } & Pick<
@@ -2228,7 +2228,7 @@ export type ThreadEntry =
       | "readPages"
       | "askedToRead"
     >)
-  | { kind: "failed"; message: string; need?: SetupNeed }
+  | { kind: "failed"; message: string; need?: SetupNeed; reply?: string }
   | { kind: "card"; text: ChatSentence; failure?: true; rows?: ChatCardRow[]; images?: ChatImage[] };
 
 export interface ThreadListResponse {

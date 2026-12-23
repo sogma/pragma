@@ -52,7 +52,7 @@ export type ThreadEvent =
       | "readPages"
       | "askedToRead"
     >)
-  | { type: "failed"; at: number; message: string; need?: SetupNeed }
+  | { type: "failed"; at: number; message: string; need?: SetupNeed; reply?: string }
   | { type: "card"; at: number; card: string; text: ChatSentence; failure?: true; rows?: ChatCardRow[] }
   | { type: "noted"; at: number; note: string }
   | ({ type: "image"; at: number; card: string } & Omit<ChatImage, "saved">)
@@ -239,8 +239,14 @@ export function parseThreadEvent(line: string): ThreadEvent | undefined {
     }
     case "failed": {
       if (typeof value.message !== "string") return undefined;
-      const { need } = value;
-      return { type: "failed", at, message: value.message, ...(isSetupNeed(need) && { need }) };
+      const { need, reply } = value;
+      return {
+        type: "failed",
+        at,
+        message: value.message,
+        ...(isSetupNeed(need) && { need }),
+        ...(typeof reply === "string" && reply && { reply }),
+      };
     }
     case "card":
       if (typeof value.card !== "string" || !isChatSentence(value.text)) return undefined;
@@ -430,7 +436,12 @@ export function threadEntries(events: readonly ThreadEvent[]): ThreadEntry[] {
         break;
       }
       case "failed":
-        entries.push({ kind: "failed", message: event.message, ...(event.need && { need: event.need }) });
+        entries.push({
+          kind: "failed",
+          message: event.message,
+          ...(event.need && { need: event.need }),
+          ...(event.reply && { reply: event.reply }),
+        });
         break;
       case "card":
         place(event.card, {

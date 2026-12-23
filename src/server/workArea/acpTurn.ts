@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { type ChatRequestBody, isThreadId } from "../../protocol/api.ts";
 import { threadStore } from "../threadStore.ts";
-import { registeredSpaceId, requireThreadView, runChatTurn } from "../threads.ts";
+import { registeredSpaceId, requireThreadView, runChatTurn, UnfinishedReplyError } from "../threads.ts";
 import { type AcpAgent, type AcpLaunch, createAcpAdapter } from "./acpAdapter.ts";
 import { createAgentHost } from "./agentHost.ts";
 import type { AgentSnapshot } from "./agentImages.ts";
@@ -111,8 +111,8 @@ export async function runAcpTurn(
               },
             });
             check(outcome.status !== "cancelled", "closed", "The agent turn was cancelled.");
-            check(outcome.status === "completed", "conflict", outcome.reason ?? "The agent could not finish the turn.");
-            return { reply };
+            if (outcome.status === "completed") return { reply };
+            throw new UnfinishedReplyError(outcome.reason ?? "The agent could not finish the turn.", reply.trim());
           } catch (error) {
             check(!signal.aborted, "closed", "The agent turn was cancelled.");
             throw error;

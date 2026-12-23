@@ -1361,6 +1361,17 @@ describe("Claude Code turn progress", () => {
     expect(postAgentChat).toHaveBeenCalledOnce();
   });
 
+  it("shows what an unfinished turn had said before why it stopped", async () => {
+    const deps = setup("suggesting", { chatAgents: availableAgents("claude-code"), turns: createChatTurns() });
+    pickModel(deps);
+    const message = "The agent stopped responding.";
+    vi.mocked(postAgentChat).mockRejectedValueOnce(new ApiError(message, 409, { message, reply: "Half of it" }));
+    await say("edit once");
+    expect(transcript()).toEqual(["edit once", "Half of it"]);
+    const shown = [...document.querySelectorAll("#chat-messages .inline-error")].map((el) => el.textContent);
+    expect(shown).toEqual([message]);
+  });
+
   it("keeps juggling through local progress, shows only activity counts and ignores a late poll", async () => {
     const turns = createChatTurns();
     const deps = setup("suggesting", { chatAgents: availableAgents("claude-code"), turns });
@@ -3375,6 +3386,7 @@ describe("a kept thread", () => {
         },
         { kind: "failed", message: "No model selected.", need: { kind: "defaultModel", output: "text" } },
         { kind: "card", text: ["It failed."], failure: true },
+        { kind: "failed", message: "It stopped responding.", reply: "Half of it" },
       ],
     };
     vi.mocked(fetchThread).mockResolvedValue(log);
@@ -3387,12 +3399,13 @@ describe("a kept thread", () => {
         "Looked at:logo.png",
         "Create file a.md? Not decided.",
         "Applied 1 of the 2 changes.castCreatedoutline.mdNot applied",
+        "Half of it",
       ]),
     );
     expect(fetchThread).toHaveBeenCalledWith(latest.id);
     expect(cardButtons()).toHaveLength(0);
     const failures = [...document.querySelectorAll("#chat-messages .inline-error")].map((el) => el.textContent);
-    expect(failures).toEqual(["No model selected.Go to AI Models settings", "It failed."]);
+    expect(failures).toEqual(["No model selected.Go to AI Models settings", "It failed.", "It stopped responding."]);
 
     await say("more");
     expect(threadSent(0)).toBe(latest.id);

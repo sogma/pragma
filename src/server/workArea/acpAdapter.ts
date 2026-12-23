@@ -25,6 +25,23 @@ import { openPrivateMcp } from "./privateMcp.ts";
 
 export type AcpAgent = NonNullable<ChatRequestBody["agent"]>;
 
+// A model can think for minutes without sending anything.
+const SILENCE_MS = 5 * 60_000;
+
+/** Aborts once the agent has been silent for `ms`. A turn's whole length has
+ * no limit, since a long job that keeps working is not a stuck one. */
+function silenceLimit(ms: number) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), ms).unref();
+  return {
+    signal: controller.signal,
+    heard() {
+      if (!controller.signal.aborted) timer.refresh();
+    },
+    end: () => clearTimeout(timer),
+  };
+}
+
 /** Only the host supplies the launcher. A separate working directory and
  * ACP permissions do not confine a native process to editor tools. */
 export interface AcpLaunch {
@@ -36,6 +53,8 @@ export interface AcpLaunch {
   model?: string;
   onModels?(catalog: AgentModelCatalog): void;
   scope?: string;
+  /** How long the agent may stay silent. A model check is limited to this
+   * long in total. */
   timeoutMs?: number;
   mcpSocket?: string;
   bindFd?: number;
@@ -105,7 +124,7 @@ function validateLaunch(launch: AcpLaunch) {
     throw new Error("ACP requires absolute launcher and working paths.");
 }
 
-function connect(launch: AcpLaunch, app: ClientApp, revoke?: () => void) {
+function connect(launch: AcpLaunch, app: ClientApp, revoke?: () => void, heard?: () => void) {
   const child = spawn(launch.executable, launch.args, {
     cwd: launch.cwd,
     env: launch.env,
@@ -119,6 +138,7 @@ function connect(launch: AcpLaunch, app: ClientApp, revoke?: () => void) {
     throw new Error("The agent connection failed.");
   }
   const input = Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>;
+  if (heard) child.stdout.on("data", heard);
   const connection = app.connect(ndJsonStream(Writable.toWeb(child.stdin), input));
   const stop = () => {
     revoke?.();
@@ -243,9 +263,9 @@ async function run(
   let prompting = false;
   let loading = false;
   const failed = (reason: string): AgentOutcome => ({ status: "failed", sessionId, reason });
-  const timeout = AbortSignal.timeout(launch.timeoutMs ?? 120_000);
+  const silence = silenceLimit(launch.timeoutMs ?? SILENCE_MS);
   const forbidden = editor ? undefined : new AbortController();
-  const signal = AbortSignal.any(forbidden ? [turn.signal, timeout, forbidden.signal] : [turn.signal, timeout]);
+  const signal = AbortSignal.any([turn.signal, silence.signal, ...(forbidden ? [forbidden.signal] : [])]);
   if (turn.signal.aborted) return { status: "cancelled", sessionId };
   const command = isAgentCommand(turn.prompt);
   const images = turn.images ?? [];
@@ -260,7 +280,9 @@ async function run(
         scope: launch.scope,
         prompting: () => prompting,
         async invoke(command) {
+          silence.heard();
           const result = await editor.invoke(command);
+          silence.heard();
           if (prompting && !signal.aborted) launch.activity?.tool(result);
           return result;
         },
@@ -286,10 +308,11 @@ async function run(
         if (update.sessionUpdate === "agent_message_chunk" && update.content.type === "text")
           turn.progress(update.content.text);
       });
-    const { agent, stop, exited } = connect(launch, app, () => {
+    const revoke = () => {
       launch.prompting?.(false);
       editor?.revoke();
-    });
+    };
+    const { agent, stop, exited } = connect(launch, app, revoke, silence.heard);
     let grace: NodeJS.Timeout | undefined;
     const cancel = () => {
       launch.activity?.stopping();
@@ -406,8 +429,8 @@ async function run(
   } catch (error) {
     if (turn.signal.aborted) return { status: "cancelled", sessionId };
     if (forbidden?.signal.aborted) return failed(`${name} tried to use a tool during text generation.`);
-    if (timeout.aborted)
-      return failed(editor ? "The agent timed out. Review any pending edits." : `${name} timed out.`);
+    if (silence.signal.aborted)
+      return failed(editor ? "The agent stopped responding. Review any pending edits." : `${name} stopped responding.`);
     if (error instanceof RequestError && error.code === -32000) return failed("The agent requires authentication.");
     if (
       images.length &&
@@ -420,6 +443,7 @@ async function run(
     if (!editor && !sessionId) return failed(startup);
     return failed(editor ? "The agent connection failed. Review any pending edits." : `The ${name} connection failed.`);
   } finally {
+    silence.end();
     editor?.revoke();
     await tools?.close();
   }

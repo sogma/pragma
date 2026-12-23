@@ -82,6 +82,18 @@ export class ThreadBusyError extends Error {
 
 export class ChatUploadError extends Error {}
 
+/** A turn that failed partway through answering. `reply` is what had
+ * arrived, which the thread keeps beside the reason. */
+export class UnfinishedReplyError extends WorkAreaError {
+  readonly reply: string;
+
+  constructor(message: string, reply: string) {
+    super("conflict", message);
+    this.name = "UnfinishedReplyError";
+    this.reply = reply;
+  }
+}
+
 const threadKey = (spaceId: string, thread: string, sandboxId?: string) => `${spaceId}/${sandboxId ?? ""}/${thread}`;
 
 // Two turns at once would interleave in the log, each answering a
@@ -444,8 +456,9 @@ export async function runChatTurn(
     } catch (error) {
       const need = setupNeedOf(error);
       const failure = error instanceof Error ? error.message : "Chat request failed.";
+      const said = error instanceof UnfinishedReplyError ? error.reply : "";
       await store.append(spaceId, thread, [
-        { type: "failed", at: Date.now(), message: failure, ...(need && { need }) },
+        { type: "failed", at: Date.now(), message: failure, ...(need && { need }), ...(said && { reply: said }) },
       ]);
       throw error;
     }

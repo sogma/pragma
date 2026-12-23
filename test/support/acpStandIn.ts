@@ -314,6 +314,12 @@ for await (const line of createInterface({ input: process.stdin })) {
       continue;
     }
     if (mode === "stall" || mode === "cancel") continue;
+    if (mode === "slow") {
+      for (let part = 1; part <= 12; part++) {
+        await delay(200);
+        update(` ${part}`);
+      }
+    }
     if (mode === "twoWrites") {
       process.stdin.once("end", () => process.exit(0));
       assert(await stage("First.md"));

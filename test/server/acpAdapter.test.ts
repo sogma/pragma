@@ -28,7 +28,7 @@ function fixture(
     env: {},
     cwd,
     sessionCwd,
-    timeoutMs: mode === "stall" ? 500 : 3500,
+    timeoutMs: mode === "stall" ? 500 : mode === "slow" ? 2000 : 3500,
   };
   const adapter = createAcpAdapter(agent, launch, remember);
   const backend = createWorkingTree(new Map(), emptyTree("space"));
@@ -273,7 +273,7 @@ describe("Claude Code text generation", () => {
     ["partial", "stopped before completing"],
     ["empty", "returned no text"],
     ["failure", "connection failed"],
-    ["stall", "timed out"],
+    ["stall", "stopped responding"],
   ])("discards the reply for %s without retrying", async (mode, message) => {
     const { generate, events } = completion(mode);
     await expect(generate()).rejects.toThrow(message);
@@ -705,9 +705,17 @@ describe("Claude ACP over stdio", () => {
     expect(chunks).toEqual(["First"]);
   });
 
-  it("bounds a turn when the agent ignores cancellation", async () => {
+  it("stops an agent that goes silent, even one that ignores cancellation", async () => {
     const { send } = fixture("stall");
-    expect(await send()).toMatchObject({ status: "failed", reason: expect.stringMatching(/timed out/) });
+    expect(await send()).toMatchObject({ status: "failed", reason: expect.stringMatching(/stopped responding/) });
+  });
+
+  it("lets an agent that keeps answering run past the silence limit", async () => {
+    const { send, chunks, launch } = fixture("slow");
+    const started = performance.now();
+    expect(await send()).toEqual(completed);
+    expect(performance.now() - started).toBeGreaterThan(launch.timeoutMs ?? Number.POSITIVE_INFINITY);
+    expect(chunks.join("")).toBe("First 1 2 3 4 5 6 7 8 9 10 11 12");
   });
 
   it("returns a failure when the configured executable is absent", async () => {

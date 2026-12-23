@@ -91,6 +91,7 @@ import {
   ThreadBusyError,
   threadNamed,
   titleWith,
+  UnfinishedReplyError,
 } from "../threads.ts";
 import { type AgentSnapshot, agentSnapshots } from "../workArea/agentImages.ts";
 import { createAssistantTurn } from "../workArea/assistantTurn.ts";
@@ -401,6 +402,8 @@ async function acpTurn(c: Context, body: ChatRequestBody, routes: RouteContext) 
     if (error instanceof AgentModelUnavailableError)
       return c.json({ message: error.message, modelUnavailable: true }, 409);
     if (error instanceof ChatUploadError) return c.json({ message: error.message, imageRejected: true }, 500);
+    if (error instanceof UnfinishedReplyError && error.reply)
+      return c.json({ message: error.message, reply: error.reply }, 409);
     throw error;
   }
 }

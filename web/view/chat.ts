@@ -815,7 +815,7 @@ export function wireChat(deps: ChatDeps): Chat {
       case "answered":
         return answerElements(entry);
       case "failed":
-        return [createInlineError({ message: entry.message, need: entry.need })];
+        return failedElements(entry);
       case "card":
         if (entry.images)
           return [imageCards.kept({ thread: summary.id, scope: summary.scope }, entry.text, entry.images)];
@@ -1404,6 +1404,12 @@ export function wireChat(deps: ChatDeps): Chat {
     return elements;
   }
 
+  // What the turn had said before it failed, then why it did.
+  function failedElements({ message, need, reply }: Omit<Extract<ThreadEntry, { kind: "failed" }>, "kind">) {
+    const error = createInlineError({ message, need });
+    return reply ? [messageElement({ role: "assistant", content: reply }), error] : [error];
+  }
+
   // An asked-for link goes into the message as text, so once sent it is the
   // user's own words, which is what lets the assistant read it.
   function attachLink(link: string): void {
@@ -1673,7 +1679,9 @@ export function wireChat(deps: ChatDeps): Chat {
         return;
       }
       const message = error instanceof Error ? error.message : "Chat request failed.";
-      append(thread, createInlineError({ message, need: setupNeedOf(error) }));
+      const said = error instanceof ApiError ? error.body?.reply : undefined;
+      const reply = typeof said === "string" ? said : undefined;
+      for (const el of failedElements({ message, need: setupNeedOf(error), reply })) append(thread, el);
     } finally {
       if (ticket === view) {
         if (agentImages && attachedChips.hidden) attachments.clear();
