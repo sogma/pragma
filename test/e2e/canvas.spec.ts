@@ -1127,7 +1127,7 @@ test("draws shapes alike in the editor, from disk and as its PNG, a stroke along
   const folder = `canvas-${Date.now()}`;
   left = { folder };
   const canvasPath = `${folder}/shapes.canvas.html`;
-  await put(root, `${folder}/paper.png`, await solid("#ffffff", 300, 60));
+  await put(root, `${folder}/paper.png`, await solid("#ffffff", 360, 60));
   const shape = (name: CanvasShapeLayer["shape"], x: number, fields: Partial<CanvasShapeLayer> = {}) =>
     ({
       kind: "shape",
@@ -1147,16 +1147,19 @@ test("draws shapes alike in the editor, from disk and as its PNG, a stroke along
     shape("ellipse", 130, { color: "none", stroke: { width: 4, color: "#0000ff", position: "inside" } }),
     shape("rectangle", 190, { y: 25, height: 10, rotation: 90 }),
     shape("rectangle", 250, { cornerRadii: [40, 0, 20, 0] }),
+    shape("star", 310, { cornerRadius: 4 }),
     { name: "Paper", src: "paper.png", x: 0, y: 0, opacity: 1 },
   ];
-  await put(root, canvasPath, newCanvasHtml({ width: 300, height: 60, layers }, canvasPath));
-  // Each shape's fill and a corner of its box it leaves clear; the star's
-  // stroke past its top point; the ellipse's within its edge; the last one's
-  // four corners, each with its own radius.
-  const at = (x: number, y: number) => [(x + 0.5) / 300, (y + 0.5) / 60] as const;
+  await put(root, canvasPath, newCanvasHtml({ width: 360, height: 60, layers }, canvasPath));
+  // Each shape's fill and a corner of its box it leaves clear, clear of the
+  // selected triangle's handles too; the star's
+  // stroke past its top point; the ellipse's within its edge; the last
+  // rectangle's four corners, each with its own radius; the rounded star's top
+  // point, short of its box, and its middle.
+  const at = (x: number, y: number) => [(x + 0.5) / 360, (y + 0.5) / 60] as const;
   const points = [
     at(30, 45),
-    at(12, 12),
+    at(15, 15),
     at(90, 30),
     at(90, 7),
     at(72, 12),
@@ -1168,9 +1171,11 @@ test("draws shapes alike in the editor, from disk and as its PNG, a stroke along
     at(288, 13),
     at(288, 48),
     at(253, 47),
+    at(330, 14),
+    at(330, 30),
   ];
   const WHITE: Rgb = [255, 255, 255];
-  const wanted: Rgb[] = [RED, WHITE, RED, BLUE, WHITE, BLUE, WHITE, RED, WHITE, WHITE, RED, WHITE, RED];
+  const wanted: Rgb[] = [RED, WHITE, RED, BLUE, WHITE, BLUE, WHITE, RED, WHITE, WHITE, RED, WHITE, RED, WHITE, RED];
   expectNear(await asPng(request, canvasPath, points), wanted, "the PNG");
   await page.goto("/");
   await noteTabs(page);

@@ -980,7 +980,7 @@ describe("a shape layer", () => {
   };
   const SQUARE_HTML =
     '<li data-kind="shape" data-name="Square" data-shape="rectangle" data-x="20" data-y="30" data-width="100" data-height="80" data-color="#c0392b" style="left: 20px; top: 30px; z-index: 1">' +
-    '<svg width="100" height="80" aria-hidden="true" style="display: block; overflow: visible"><path d="M0 0H100V80H0Z" fill="#c0392b"/></svg></li>';
+    '<svg width="100" height="80" aria-hidden="true" style="display: block; overflow: visible"><path d="M0 0L100 0L100 80L0 80Z" fill="#c0392b"/></svg></li>';
 
   it("writes its box, color and drawing, reading back as written under the stylesheet every canvas has", () => {
     const html = newCanvasHtml({ ...SIZE, layers: [SQUARE] }, PATH);
@@ -996,6 +996,9 @@ describe("a shape layer", () => {
       { ...SQUARE, name: "Tab", cornerRadii: [12, 8, 0, 4] },
       { ...SQUARE, name: "Stop", shape: "polygon", sides: 8, rotation: 22.5 },
       { ...SQUARE, name: "Badge", shape: "star", points: 12, innerRadius: 80, color: "none" },
+      { ...SQUARE, name: "Play", shape: "triangle", cornerRadius: 6 },
+      { ...SQUARE, name: "Sign", shape: "polygon", sides: 8, cornerRadius: 7 },
+      { ...SQUARE, name: "Star", shape: "star", cornerRadius: 9 },
     ];
     const html = newCanvasHtml({ ...SIZE, layers }, PATH);
     for (const written of [
@@ -1005,6 +1008,9 @@ describe("a shape layer", () => {
       'data-points="12"',
       'data-inner-radius="80"',
       'data-color="none"',
+      'data-corner-radius="6"',
+      'data-corner-radius="7"',
+      'data-corner-radius="9"',
     ]) {
       expect(html).toContain(written);
     }
@@ -1061,6 +1067,9 @@ describe("a shape layer", () => {
     const box = 'data-width="4" data-height="4"';
     expect(refused(box)).toBe('Layer "S" names no shape.');
     expect(refused('data-shape="star" data-width="4"')).toBe('Layer "S" needs data-width and data-height.');
+    expect(refused(`data-shape="ellipse" ${box} data-corner-radius="5"`)).toBe(
+      'Layer "S" uses data-corner-radius, which this version of Pragma can\'t draw.',
+    );
     expect(refused(`data-shape="ellipse" ${box} data-sides="5"`)).toBe(
       'Layer "S" uses data-sides, which this version of Pragma can\'t draw.',
     );
@@ -1073,6 +1082,8 @@ describe("a shape layer", () => {
       ["rectangle", "data-corner-radius", "1 2 3 -4"],
       ["rectangle", "data-corner-radius", "1 2 3 4 5"],
       ["polygon", "data-sides", "5 5 5 5"],
+      ["star", "data-corner-radius", "1 2 3 4"],
+      ["triangle", "data-corner-radius", "-1"],
       ["polygon", "data-sides", "2"],
       ["polygon", "data-sides", "101"],
       ["star", "data-points", "2"],
@@ -1103,6 +1114,8 @@ describe("a shape layer", () => {
       ],
     ]);
     const read = parseCanvasFile(rounded) as ParsedCanvas;
+    const star = { ...read.layers[1], shape: "star", cornerRadii: undefined, cornerRadius: 4 } as CanvasLayer;
+    expect(writeCanvas(read, { ...SIZE, layers: [read.layers[0], star] }, PATH)).toContain('data-corner-radius="4"');
     const square = { ...read.layers[1], cornerRadii: undefined } as CanvasLayer;
     expect(writeCanvas(read, { ...SIZE, layers: [read.layers[0], square] }, PATH)).toBe(canvas.html);
   });
@@ -1111,7 +1124,9 @@ describe("a shape layer", () => {
     const stroke = { width: 4, color: "#ffffff", position: "outside" } as const;
     const html = newCanvasHtml({ ...SIZE, layers: [{ ...SQUARE, stroke }] }, PATH);
     expect(html).toContain('data-stroke="4 #ffffff outside"');
-    expect(html).toContain('stroke="#ffffff" stroke-width="8"/><path d="M0 0H100V80H0Z" fill="#c0392b"/></svg>');
+    expect(html).toContain(
+      'stroke="#ffffff" stroke-width="8"/><path d="M0 0L100 0L100 80L0 80Z" fill="#c0392b"/></svg>',
+    );
     expect(html).not.toContain('data-role="filters"');
     expect(html).not.toContain("filter:");
     const off = newCanvasHtml({ ...SIZE, layers: [{ ...SQUARE, stroke: { ...stroke, hidden: true } }] }, PATH);

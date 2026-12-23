@@ -41,10 +41,14 @@
   gap: 8px;
 }
 
-/* An adjustment's labels run longer, Saturation, and so do a shape's, Inner
-   radius. */
-.canvas-layer-settings-body:is(.adjustment, .shape) .canvas-field {
+/* An adjustment's labels run longer: Saturation. A shape's run longer still:
+   Corner radius. */
+.canvas-layer-settings-body.adjustment .canvas-field {
   grid-template-columns: 88px minmax(0, 1fr);
+}
+
+.canvas-layer-settings-body.shape .canvas-field {
+  grid-template-columns: 100px minmax(0, 1fr);
 }
 
 /* Brightness/Contrast's and Hue/Saturation's slider rows. */

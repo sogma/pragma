@@ -441,8 +441,12 @@ const SIZE_PRESETS = [8, 10, 12, 14, 18, 24, 30, 36, 48, 60, 72, 96, 120, 144, 2
 const LINE_HEIGHT_PRESETS = [1, 1.1, 1.2, 1.25, 1.3, 1.4, 1.5, 1.75, 2];
 const TRACKING_PRESETS = [-100, -75, -50, -25, -10, -5, 0, 5, 10, 25, 50, 75, 100, 200];
 
-// The longer side of a shape in its thumbnail, in pixels.
+// The longer side of a shape in its thumbnail, in pixels, the slot the
+// canvas's miniature fits (canvas-layer-thumbs.css) and the least room left
+// around the shape in it: a wide canvas's miniature is a thin strip.
 const SHAPE_THUMB = 18;
+const THUMB_SLOT = 34;
+const THUMB_ROOM = 1;
 // Each shape as the readout names it.
 const SHAPE_NOUNS: Record<ShapeName, string> = {
   rectangle: "a rectangle",
@@ -456,6 +460,7 @@ const SHAPE_FIELDS: Record<Exclude<ShapeSetting, "cornerRadii">, { label: string
   sides: { label: "Sides", glyph: "var(--icon-shape-polygon)" },
   points: { label: "Points", glyph: "var(--icon-star)" },
   innerRadius: { label: "Inner radius", glyph: "var(--icon-inner-radius)", unit: "%" },
+  cornerRadius: { label: "Corner radius", glyph: "var(--icon-corner-radius)", unit: " px" },
 };
 // A rectangle's corners as its panel lays them out, two to a row, each with
 // its place among the radii, which go clockwise.
@@ -3362,13 +3367,20 @@ export function createCanvasPane(
     if (layer.kind === "shape") {
       const thumb = el("span", "canvas-layer-thumb shape");
       const canvas = miniature();
-      const scale = SHAPE_THUMB / Math.max(layer.width, layer.height);
+      const { width, height } = canvasSize();
+      const room = (side: number) => (THUMB_SLOT * side) / Math.max(width, height) - 2 * THUMB_ROOM;
+      const scale = Math.min(
+        SHAPE_THUMB / Math.max(layer.width, layer.height),
+        Math.max(1, room(width)) / layer.width,
+        Math.max(1, room(height)) / layer.height,
+      );
       const filled = layer.color !== "none";
       canvas.innerHTML = shapeElement({
         ...layer,
         width: Math.max(1, layer.width * scale),
         height: Math.max(1, layer.height * scale),
         cornerRadii: layer.cornerRadii?.map((radius) => radius * scale) as CornerRadii | undefined,
+        cornerRadius: layer.cornerRadius && layer.cornerRadius * scale,
         color: filled ? layer.color : "transparent",
       });
       if (!filled) {

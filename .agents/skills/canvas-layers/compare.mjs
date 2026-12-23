@@ -119,6 +119,19 @@ function cases() {
       ...outlined(position),
     });
   }
+  for (const each of ["triangle", "polygon", "star"]) {
+    for (const position of STROKE_POSITIONS)
+      shape(`${each} rounded ${position}`, { shape: each, cornerRadius: 8, ...outlined(position) });
+    // As far as it fits, the arcs meeting with no edge between them.
+    shape(`${each} rounded full`, { shape: each, cornerRadius: 900, ...outlined("outside") });
+    shape(`${each} rounded unfilled turned`, {
+      shape: each,
+      cornerRadius: 8,
+      color: "none",
+      rotation: 30,
+      ...outlined("inside"),
+    });
+  }
   shape("polygon of 5", { shape: "polygon", sides: 5 });
   shape("star of 9", { shape: "star", points: 9, innerRadius: 70, ...outlined("center") });
   shape("star past the edge", { shape: "star", x: -40, y: 130, ...outlined("outside", 20) });

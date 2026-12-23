@@ -17,6 +17,9 @@ export interface CanvasShape {
   color: string;
   /** A rectangle's. */
   cornerRadii?: CornerRadii;
+  /** Every corner's on a triangle, a polygon or a star, whose inner corners
+   * count too, in pixels. */
+  cornerRadius?: number;
   /** A polygon's. */
   sides?: number;
   /** A star's. */
@@ -26,11 +29,12 @@ export interface CanvasShape {
   innerRadius?: number;
 }
 
-export type ShapeSetting = "cornerRadii" | "sides" | "points" | "innerRadius";
+export type ShapeSetting = "cornerRadii" | "cornerRadius" | "sides" | "points" | "innerRadius";
 
 export const SHAPE_DEFAULTS = {
   color: "#000000",
   cornerRadii: [0, 0, 0, 0],
+  cornerRadius: 0,
   sides: 6,
   points: 5,
   innerRadius: 38,
@@ -39,6 +43,7 @@ export const SHAPE_DEFAULTS = {
 /** The least and the most a setting takes, each corner's radius on its own. */
 export const SHAPE_LIMITS = {
   cornerRadii: { min: 0, max: Number.MAX_SAFE_INTEGER },
+  cornerRadius: { min: 0, max: Number.MAX_SAFE_INTEGER },
   sides: { min: 3, max: 100 },
   points: { min: 3, max: 100 },
   innerRadius: { min: 1, max: 100 },
@@ -48,9 +53,9 @@ export const SHAPE_LIMITS = {
 export const SHAPE_SETTINGS: Record<ShapeName, readonly ShapeSetting[]> = {
   rectangle: ["cornerRadii"],
   ellipse: [],
-  triangle: [],
-  polygon: ["sides"],
-  star: ["points", "innerRadius"],
+  triangle: ["cornerRadius"],
+  polygon: ["sides", "cornerRadius"],
+  star: ["points", "innerRadius", "cornerRadius"],
 };
 
 /** A stroke along a shape's outline. */
@@ -100,40 +105,41 @@ export function shapeProportion(shape: Omit<CanvasShape, "width" | "height" | "c
   return width / height;
 }
 
-// A rectangle's outline. Radii that don't fit along a side all shrink by the
-// same share. A square corner draws no arc and a side with no length no line,
-// or the stroke's join there is a renderer's guess.
-function rectanglePath({ width, height, cornerRadii }: Omit<CanvasShape, "color">): string {
-  const set = cornerRadii ?? SHAPE_DEFAULTS.cornerRadii;
-  const share = Math.min(
-    1,
-    width / (set[0] + set[1]),
-    width / (set[3] + set[2]),
-    height / (set[0] + set[3]),
-    height / (set[1] + set[2]),
-  );
-  const [topLeft, topRight, bottomRight, bottomLeft] = set.map((radius) => radius * share);
-  const [right, foot] = [width - bottomRight, height - bottomLeft];
-  const line = (axis: "H" | "V", from: number, to: number) =>
-    rounded(from) === rounded(to) ? "" : `${axis}${rounded(to)}`;
-  const arc = (radius: number, x: number, y: number) =>
-    radius ? `A${rounded(radius)} ${rounded(radius)} 0 0 1 ${rounded(x)} ${rounded(y)}` : "";
-  return [
-    `M${rounded(topLeft)} 0`,
-    line("H", topLeft, width - topRight),
-    arc(topRight, width, topRight),
-    line("V", topRight, height - bottomRight),
-    arc(bottomRight, right, height),
-    line("H", right, bottomLeft),
-    arc(bottomLeft, 0, foot),
-    // Up to a square corner the closing line draws the side.
-    topLeft ? line("V", foot, topLeft) : "",
-    arc(topLeft, topLeft, 0),
-    "Z",
-  ].join("");
+// An outline through `points`, each rounded by its radius with an arc that
+// meets both its edges. Corners that don't fit along an edge all shrink by the
+// same share. An arc or an edge with no length is left out, or the stroke's
+// join there is a renderer's guess.
+function roundedPath(points: readonly Point[], radii: readonly number[]): string {
+  const after = (i: number) => (i + 1) % points.length;
+  const edges = points.map((point, i) => {
+    const to = points[after(i)];
+    const length = Math.hypot(to.x - point.x, to.y - point.y);
+    return { length, x: (to.x - point.x) / length, y: (to.y - point.y) / length };
+  });
+  const turns = points.map((_, i) => {
+    const [into, out] = [edges[(i + points.length - 1) % points.length], edges[i]];
+    const turn = Math.atan2(into.x * out.y - into.y * out.x, into.x * out.x + into.y * out.y);
+    // How far from the corner along each edge its arc starts.
+    return { into, out, clockwise: turn > 0, cut: radii[i] * Math.tan(Math.abs(turn) / 2) };
+  });
+  const share = Math.min(1, ...edges.map(({ length }, i) => length / (turns[i].cut + turns[after(i)].cut)));
+  let path = "";
+  let last = "";
+  points.forEach(({ x, y }, i) => {
+    const { into, out, clockwise } = turns[i];
+    const cut = turns[i].cut * share;
+    const start = `${rounded(x - into.x * cut)} ${rounded(y - into.y * cut)}`;
+    const end = `${rounded(x + out.x * cut)} ${rounded(y + out.y * cut)}`;
+    const radius = rounded(radii[i] * share);
+    if (start !== last) path += `${path ? "L" : "M"}${start}`;
+    if (end !== start) path += `A${radius} ${radius} 0 0 ${clockwise ? 1 : 0} ${end}`;
+    last = end;
+  });
+  return `${path}Z`;
 }
 
-/** The outline as an SVG path, touching all four sides of its box. */
+/** The outline as an SVG path, touching all four sides of its box but where a
+ * rounded point ends short of one. */
 export function shapePath(shape: Omit<CanvasShape, "color">): string {
   const { width, height } = shape;
   if (shape.shape === "ellipse") {
@@ -141,15 +147,25 @@ export function shapePath(shape: Omit<CanvasShape, "color">): string {
     const middle = rounded(height / 2);
     return `M0 ${middle}${arc} ${rounded(width)} ${middle}${arc} 0 ${middle}Z`;
   }
-  if (shape.shape === "rectangle") return rectanglePath(shape);
+  if (shape.shape === "rectangle") {
+    const box = [
+      { x: 0, y: 0 },
+      { x: width, y: 0 },
+      { x: width, y: height },
+      { x: 0, y: height },
+    ];
+    return roundedPath(box, shape.cornerRadii ?? SHAPE_DEFAULTS.cornerRadii);
+  }
   const points = corners(shape);
   const bounds = boundsOf(points);
-  const placed = points.map(({ x, y }) => {
-    const across = ((x - bounds.left) / bounds.width) * width;
-    const down = ((y - bounds.top) / bounds.height) * height;
-    return `${rounded(across)} ${rounded(down)}`;
-  });
-  return `M${placed.join("L")}Z`;
+  const placed = points.map(({ x, y }) => ({
+    x: ((x - bounds.left) / bounds.width) * width,
+    y: ((y - bounds.top) / bounds.height) * height,
+  }));
+  return roundedPath(
+    placed,
+    placed.map(() => shape.cornerRadius ?? SHAPE_DEFAULTS.cornerRadius),
+  );
 }
 
 /** The farthest a stroke draws past the shape's box, in whole pixels. An SVG

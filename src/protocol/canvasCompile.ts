@@ -254,9 +254,9 @@ async function stackOf(
       continue;
     }
     if (layer.kind === "shape") {
-      const { shape, width, height, color, cornerRadii, sides, points, innerRadius } = layer;
+      const { shape, width, height, color, cornerRadii, cornerRadius, sides, points, innerRadius } = layer;
       if (width * height > MAX_CANVAS_PIXELS) throw tooLarge(layer, { width, height });
-      const drawn = { shape, width, height, color, cornerRadii, sides, points, innerRadius };
+      const drawn = { shape, width, height, color, cornerRadii, cornerRadius, sides, points, innerRadius };
       const changes = await changesOf(layer, assets);
       stack.push({ kind: "shape", ...drawn, x, y, rotation, opacity, blend, changes, effects: drawnEffects(layer) });
       continue;

@@ -5635,7 +5635,7 @@ describe("a shape layer's settings", () => {
   it("shows its box, rotation and what its own shape sets, at their defaults when unwritten", async () => {
     const { pane, info } = await opened([STAR, CARD]);
     const shared = { X: "10", Y: "20", "Layer width": "100 px", "Layer height": "50 px", Rotation: "0" };
-    expect(boxes(pane)).toEqual({ ...shared, Points: "5", "Inner radius": "38%" });
+    expect(boxes(pane)).toEqual({ ...shared, Points: "5", "Inner radius": "38%", "Corner radius": "0 px" });
     pressRow(pane, 1);
     expect(boxes(pane)).toEqual({ ...shared, ...corners(8, 8, 8, 8) });
     expect(info()).toContainEqual(["Layers", "0 images, 2 shapes"]);
@@ -5650,6 +5650,39 @@ describe("a shape layer's settings", () => {
     expect(saved()).not.toContain("data-points");
     enterNumber(pane, "Points", "500");
     expect(saved()).toContain('data-points="100"');
+  });
+
+  it("draws a shape's thumbnail within the canvas's miniature, however thin that is", async () => {
+    const thumb = async (width: number, height: number) => {
+      const setUp = setup(newCanvasHtml({ width, height, layers: [{ ...STAR, height: 100 }] }, PATH), BOTH);
+      await setUp.open();
+      const svg = setUp.pane.controls?.querySelector(".canvas-layer-thumb.shape svg");
+      return Number(svg?.getAttribute("height"));
+    };
+    expect(await thumb(300, 200)).toBe(18);
+    // 34 × 8.5 pixels, 1 of them left above and below.
+    expect(await thumb(400, 100)).toBeCloseTo(6.5);
+  });
+
+  it("rounds a star, a triangle and a polygon by one radius, with no link", async () => {
+    const { pane, saved, stage } = await opened([
+      STAR,
+      { ...STAR, name: "Play", shape: "triangle" as const },
+      { ...STAR, name: "Sign", shape: "polygon" as const },
+    ]);
+    for (const [row, corners] of [
+      [0, 10],
+      [1, 3],
+      [2, 6],
+    ]) {
+      pressRow(pane, row);
+      expect(cornerLink(pane)).toBeNull();
+      enterNumber(pane, "Corner radius", "2");
+      expect(stage()[row].querySelector("path")?.getAttribute("d")?.match(/A2 2/g)).toHaveLength(corners);
+    }
+    expect(saved()?.match(/data-corner-radius="2"/g)).toHaveLength(3);
+    enterNumber(pane, "Corner radius", "0");
+    expect(saved()?.match(/data-corner-radius="2"/g)).toHaveLength(2);
   });
 
   it("sets all four of a rectangle's corners while they are linked, and one alone while they aren't", async () => {

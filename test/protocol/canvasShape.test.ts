@@ -48,9 +48,9 @@ describe("a shape's outline", () => {
 
   it("rounds a rectangle's corners by no more than half its shorter side", () => {
     const rectangle = { ...box, shape: "rectangle" } as const;
-    expect(shapePath(rectangle)).toBe("M0 0H200V100H0Z");
+    expect(shapePath(rectangle)).toBe("M0 0L200 0L200 100L0 100Z");
     expect(shapePath({ ...rectangle, cornerRadii: [20, 20, 20, 20] })).toBe(
-      "M20 0H180A20 20 0 0 1 200 20V80A20 20 0 0 1 180 100H20A20 20 0 0 1 0 80V20A20 20 0 0 1 20 0Z",
+      "M0 20A20 20 0 0 1 20 0L180 0A20 20 0 0 1 200 20L200 80A20 20 0 0 1 180 100L20 100A20 20 0 0 1 0 80Z",
     );
     expect(shapePath({ ...rectangle, cornerRadii: [900, 900, 900, 900] })).toBe(
       shapePath({ ...rectangle, cornerRadii: [50, 50, 50, 50] }),
@@ -60,9 +60,11 @@ describe("a shape's outline", () => {
   it("rounds each corner by its own radius, clockwise from the top left, a square one by no arc", () => {
     const rectangle = { ...box, shape: "rectangle" } as const;
     expect(shapePath({ ...rectangle, cornerRadii: [10, 20, 30, 40] })).toBe(
-      "M10 0H180A20 20 0 0 1 200 20V70A30 30 0 0 1 170 100H40A40 40 0 0 1 0 60V10A10 10 0 0 1 10 0Z",
+      "M0 10A10 10 0 0 1 10 0L180 0A20 20 0 0 1 200 20L200 70A30 30 0 0 1 170 100L40 100A40 40 0 0 1 0 60Z",
     );
-    expect(shapePath({ ...rectangle, cornerRadii: [0, 0, 30, 0] })).toBe("M0 0H200V70A30 30 0 0 1 170 100H0Z");
+    expect(shapePath({ ...rectangle, cornerRadii: [0, 0, 30, 0] })).toBe(
+      "M0 0L200 0L200 70A30 30 0 0 1 170 100L0 100Z",
+    );
   });
 
   it("shrinks all four radii by the same share where two don't fit along a side", () => {
@@ -71,7 +73,40 @@ describe("a shape's outline", () => {
       shapePath({ ...rectangle, cornerRadii: [75, 10, 0, 25] }),
     );
     // The arc ends where the square corner starts: no side between them.
-    expect(shapePath({ ...rectangle, cornerRadii: [900, 0, 0, 0] })).toBe("M100 0H200V100H0A100 100 0 0 1 100 0Z");
+    expect(shapePath({ ...rectangle, cornerRadii: [900, 0, 0, 0] })).toBe(
+      "M0 100A100 100 0 0 1 100 0L200 0L200 100L0 100Z",
+    );
+  });
+
+  it("rounds every corner of a triangle, a polygon and a star by an arc that meets both its edges", () => {
+    // Its top corner is a right angle, so an arc of 10 starts 10 along each edge.
+    expect(shapePath({ ...box, shape: "triangle", cornerRadius: 10 })).toBe(
+      "M24.142 100A10 10 0 0 1 17.071 82.929L92.929 7.071A10 10 0 0 1 107.071 7.071L182.929 82.929A10 10 0 0 1 175.858 100Z",
+    );
+    const arcs = (shape: Omit<CanvasShape, "color" | "width" | "height">) =>
+      [...shapePath({ ...box, ...shape }).matchAll(/A5 5 0 0 ([01])/g)].map(([, sweep]) => sweep).join("");
+    expect(arcs({ shape: "polygon", sides: 8, cornerRadius: 5 })).toBe("11111111");
+    // A star's inner corners turn the other way.
+    expect(arcs({ shape: "star", cornerRadius: 5 })).toBe("1010101010");
+    // At this inner radius they lie straight between two points, with nothing to round.
+    expect(arcs({ shape: "star", points: 3, innerRadius: 50, cornerRadius: 5 })).toBe("111");
+  });
+
+  it("shrinks a radius that doesn't fit until two arcs meet on an edge, and stays within its box", () => {
+    for (const shape of [
+      { shape: "triangle" },
+      { shape: "polygon" },
+      { shape: "polygon", sides: 100 },
+      { shape: "star" },
+      { shape: "star", points: 100, innerRadius: 1 },
+    ] as const) {
+      const path = shapePath({ ...box, ...shape, cornerRadius: 900 });
+      expect(path).toBe(shapePath({ ...box, ...shape, cornerRadius: 90_000 }));
+      expect(path).toMatch(/^M[\d.]+ [\d.]+(?:L[\d.]+ [\d.]+|A[\d.]+ [\d.]+ 0 0 [01] [\d.]+ [\d.]+)*Z$/);
+      const ends = [...path.matchAll(/([\d.]+) ([\d.]+)(?=[LAZ])/g)].map(([, x, y]) => [Number(x), Number(y)]);
+      expect(Math.max(...ends.map(([x]) => x))).toBeLessThanOrEqual(200);
+      expect(Math.max(...ends.map(([, y]) => y))).toBeLessThanOrEqual(100);
+    }
   });
 
   it("is regular at its proportion: a square, a circle, a polygon of equal sides", () => {
@@ -126,6 +161,7 @@ describe("a shape's stroke", () => {
       idOf({ ...star, width: 201 }),
       card(1, 2, 3, 4),
       card(4, 3, 2, 1),
+      idOf({ ...star, cornerRadius: 3 }),
     ];
     expect(new Set(ids).size).toBe(ids.length);
     expect(card(1, 2, 3, 4)).toMatch(/^[\w-]+$/);

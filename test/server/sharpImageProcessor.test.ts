@@ -122,6 +122,13 @@ describe("a shape", () => {
     expect((await draw({ x: 40 }))(8, 8)).toEqual(clear);
   });
 
+  it("rounds every corner of a triangle, its top point drawn short of its box", async () => {
+    const flag = { shape: "triangle", x: 2, y: 2, width: 40, height: 20 } as const;
+    const sharp = await draw(flag, 44);
+    const round = await draw({ ...flag, cornerRadius: 6 }, 44);
+    expect([sharp(22, 3)[3] > 200, round(22, 3)[3], round(22, 8), round(22, 20)]).toEqual([true, 0, red, red]);
+  });
+
   it("rounds each of a rectangle's corners by its own radius", async () => {
     const leaf = await draw({ cornerRadii: [8, 0, 4, 0] });
     expect([leaf(4, 4), leaf(11, 5), leaf(11, 11)[3] < 128, leaf(5, 11)]).toEqual([clear, red, true, red]);

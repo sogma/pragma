@@ -488,9 +488,11 @@ const SHAPE_ATTRIBUTES = new Set([
   "data-shadow",
   "data-adjust",
 ]);
-// Each taken by the shapes that have the setting alone.
+// Each taken by the shapes that have the setting alone. No shape has both of
+// the corner settings, which share one attribute.
 const SHAPE_SETTING_ATTRIBUTES: Record<ShapeSetting, string> = {
   cornerRadii: "data-corner-radius",
+  cornerRadius: "data-corner-radius",
   sides: "data-sides",
   points: "data-points",
   innerRadius: "data-inner-radius",
@@ -2626,9 +2628,12 @@ function settingText(layer: CanvasShapeLayer, setting: ShapeSetting): string | u
 
 // What a shape layer's element says about its shape, as typeAttributes says
 // a text's type. A setting the shape has no use for is left out, or taken off
-// when another shape had it.
+// when another shape had it. By attribute, as two settings share one.
 function shapeAttributes(layer: CanvasShapeLayer, was?: CanvasShapeLayer): [string, string | undefined, boolean][] {
-  const settings = new Set(SHAPE_SETTINGS[layer.shape]);
+  const written = (of: CanvasShapeLayer) =>
+    new Map(SHAPE_SETTINGS[of.shape].map((setting) => [SHAPE_SETTING_ATTRIBUTES[setting], settingText(of, setting)]));
+  const now = written(layer);
+  const before = was && written(was);
   return [
     ["data-shape", layer.shape, layer.shape !== was?.shape],
     ["data-x", String(layer.x), layer.x !== was?.x],
@@ -2637,12 +2642,11 @@ function shapeAttributes(layer: CanvasShapeLayer, was?: CanvasShapeLayer): [stri
     ["data-height", String(layer.height), layer.height !== was?.height],
     ["data-rotation", layer.rotation ? String(layer.rotation) : undefined, layer.rotation !== was?.rotation],
     ["data-color", layer.color, layer.color !== was?.color],
-    ...(Object.keys(SHAPE_SETTING_ATTRIBUTES) as ShapeSetting[]).map(
-      (setting): [string, string | undefined, boolean] => {
-        const text = settings.has(setting) ? settingText(layer, setting) : undefined;
-        return [SHAPE_SETTING_ATTRIBUTES[setting], text, text !== (was && settingText(was, setting))];
-      },
-    ),
+    ...[...new Set(Object.values(SHAPE_SETTING_ATTRIBUTES))].map((name): [string, string | undefined, boolean] => [
+      name,
+      now.get(name),
+      now.get(name) !== before?.get(name),
+    ]),
   ];
 }
 
