@@ -6,7 +6,9 @@
 //
 // A question about one file is synchronous, like the tree walk that asks it:
 // a cold read of a folder of thousands is ten times faster than through the
-// thread pool. A question about a whole root first checks every file in it.
+// thread pool. A question about a whole root first checks every file in it,
+// but one about its Classes lists it and checks those alone: every note and
+// Table read asks it, and would slow with each note the space holds.
 //
 // A note's links are kept as written and filed by the path each names. Only
 // an answer resolves them, against the listing its check just read, since
@@ -124,8 +126,8 @@ export interface DocumentIndex {
    * links to a file outside the presets left out. A library file's come
    * from its library and the space, which may name it as `lib:<id>/…`. */
   backlinks(target: string, roots: readonly IndexRoot[], isPreset?: (path: string) => boolean): Promise<Backlink[]>;
-  /** Every Class under `root` whose file reads as one, after checking the
-   * root, in no set order. */
+  /** Every Class under `root` whose file reads as one, after listing the
+   * root afresh and checking its Classes alone, in no set order. */
   classes(root: IndexRoot): Promise<IndexedClass[]>;
   /** The tags a note writes in its text, in source order. */
   inlineTags(file: string): string[];
@@ -553,9 +555,10 @@ export function createDocumentIndex(snapshot?: IndexSnapshot): MemoryDocumentInd
       return answer.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
     },
     async classes(root) {
-      const state = await checked(root).state;
+      const state = stateFor(root);
+      const { files } = await scan.walk(state.dir);
       const found: IndexedClass[] = [];
-      for (const relative of state.files) {
+      for (const relative of files) {
         if (!isClassFile(relative)) continue;
         const file = fileAt(state, relative);
         const entry = entryFor(file);

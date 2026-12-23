@@ -1,4 +1,4 @@
-import { mkdir, symlink, unlink, writeFile } from "node:fs/promises";
+import { mkdir, rename, symlink, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { newCanvasHtml } from "../../src/protocol/canvasFile.ts";
@@ -329,6 +329,35 @@ describe("classes", () => {
     expect(names(await index.classes(spaceAt(space)))).toEqual(["Cast", "Shot list"]);
     await unlink(shots);
     expect(names(await index.classes(spaceAt(space)))).toEqual(["Cast"]);
+    await rename(path.join(space, "cast.class.html"), path.join(space, "crew.class.html"));
+    expect((await index.classes(spaceAt(space))).map(({ path }) => path)).toEqual(["crew.class.html"]);
+  });
+
+  it("checks no other file, and leaves the root's own check to ask about them", async () => {
+    const files = new Map([
+      ["shots.class.html", classFile("Shots")],
+      ["plan.md", "# Plan\n"],
+      ["notes/a.md", "[plan](../plan.md)\n"],
+      ["cast.table.html", "<table></table>"],
+    ]);
+    const asked: string[] = [];
+    const text = (file: string) => {
+      asked.push(file);
+      return files.get(file) ?? "";
+    };
+    const index = createDocumentIndex({
+      walk: () => ({ files: [...files.keys()], folders: ["notes"] }),
+      revision: (file) => (text(file) === "" ? undefined : text(file)),
+      readText: text,
+    });
+    const root: IndexRoot = { dir: "", root: "space" };
+    expect(names(await index.classes(root))).toEqual(["Shots"]);
+    expect(new Set(asked)).toEqual(new Set(["shots.class.html"]));
+
+    // One asked for while the whole root is being checked cuts nothing short.
+    const [backlinks, classes] = await Promise.all([index.backlinks("plan.md", [root]), index.classes(root)]);
+    expect(backlinks.map((backlink) => backlink.path)).toEqual(["notes/a.md"]);
+    expect(names(classes)).toEqual(["Shots"]);
   });
 });
 
