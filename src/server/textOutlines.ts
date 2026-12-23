@@ -11,6 +11,7 @@
 // tests in test/e2e/canvasText.spec.ts hold the two together for the cases
 // written.
 import type { Font, FontCollection } from "fontkit";
+import type { VignetteFrame } from "../protocol/vignette.ts";
 import type { StackText } from "./imageProcessor.ts";
 
 type Fontkit = typeof import("fontkit");
@@ -27,6 +28,10 @@ export interface TextOutlines {
   /** Empty space in the layout box counts toward the rotation center. */
   boxWidth: number;
   boxHeight: number;
+  /** What a browser takes a filter's box to be: the layout box, grown to hold
+   * each line at its font's height, and the ink with half the stroke drawn
+   * along it. */
+  frame: VignetteFrame;
   left: number;
   top: number;
   width: number;
@@ -131,11 +136,20 @@ function outlines(
   const lineHeight = size * setting.lineHeight;
   const shaped = lines.map(shape);
   const boxWidth = setting.width ?? Math.max(0, ...shaped.map((line) => line.width));
+  const boxHeight = lines.length * lineHeight;
+  // Twice an outside stroke's width is drawn along the outline, half of it
+  // on each side.
+  const lined = stroke ? (stroke.position === "outside" ? 2 * stroke.width : stroke.width) : 0;
+  const bounds = { left: 0, top: 0, right: boxWidth, bottom: boxHeight };
   const placed: Placed[] = [];
   shaped.forEach((line, index) => {
     const spare = boxWidth - line.width;
     let x = setting.align === "center" ? spare / 2 : setting.align === "right" ? spare : 0;
     const baseline = Math.floor(index * lineHeight + (lineHeight - (ascent + descent)) / 2) + ascent;
+    bounds.left = Math.min(bounds.left, x);
+    bounds.top = Math.min(bounds.top, baseline - ascent);
+    bounds.right = Math.max(bounds.right, x + line.width);
+    bounds.bottom = Math.max(bounds.bottom, baseline + descent);
     for (const run of line.runs) {
       const scale = size / run.font.unitsPerEm;
       run.glyphs.forEach((glyph, n) => {
@@ -164,14 +178,20 @@ function outlines(
     }
   });
   if (!placed.length) return undefined;
+  // The glyphs' ink and `reach` pixels around it, in whole pixels.
+  const inked = (reach: number) => ({
+    left: Math.floor(Math.min(...placed.map((glyph) => glyph.ink.left)) - reach),
+    top: Math.floor(Math.min(...placed.map((glyph) => glyph.ink.top)) - reach),
+    right: Math.ceil(Math.max(...placed.map((glyph) => glyph.ink.right)) + reach),
+    bottom: Math.ceil(Math.max(...placed.map((glyph) => glyph.ink.bottom)) + reach),
+  });
   // A miter reaches out to twice the stroke's width at a sharp corner, past
   // which its join is beveled.
-  const lined = stroke ? (stroke.position === "outside" ? 2 * stroke.width : stroke.width) : 0;
-  const reach = 2 * lined;
-  const left = Math.floor(Math.min(...placed.map((glyph) => glyph.ink.left)) - reach);
-  const top = Math.floor(Math.min(...placed.map((glyph) => glyph.ink.top)) - reach);
-  const width = Math.ceil(Math.max(...placed.map((glyph) => glyph.ink.right)) + reach) - left;
-  const height = Math.ceil(Math.max(...placed.map((glyph) => glyph.ink.bottom)) + reach) - top;
+  const { left, top, right, bottom } = inked(2 * lined);
+  const width = right - left;
+  const height = bottom - top;
+  const edge = inked(lined / 2);
+  const frame = { x: Math.min(bounds.left, edge.left), y: Math.min(bounds.top, edge.top) };
   const paths = (stroked: boolean) =>
     placed.map((glyph) => {
       const scale = size / glyph.font.unitsPerEm;
@@ -186,7 +206,12 @@ function outlines(
   const ink = !outline ? fill : stroke?.position === "outside" ? outline + fill : fill + outline;
   return {
     boxWidth,
-    boxHeight: lines.length * lineHeight,
+    boxHeight,
+    frame: {
+      ...frame,
+      width: Math.max(bounds.right, edge.right) - frame.x,
+      height: Math.max(bounds.bottom, edge.bottom) - frame.y,
+    },
     left,
     top,
     width,

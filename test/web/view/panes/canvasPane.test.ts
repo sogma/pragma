@@ -1588,6 +1588,7 @@ describe("scaling a text box", () => {
   const ink = (boxWidth: number, boxHeight: number) => ({
     boxWidth,
     boxHeight,
+    frame: { x: -4, y: 0, width: boxWidth + 10, height: boxHeight },
     width: boxWidth - 8,
     height: boxHeight - 4,
     top: 2,
@@ -1619,6 +1620,26 @@ describe("scaling a text box", () => {
     stage()[0].dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     expect(saved()).toContain(">Small sale</li>");
     expect(revoke).toHaveBeenCalledWith("blob:ink");
+    pane.dispose();
+  });
+
+  it("frames each of a text's vignettes by the box its layout names, scaled with the glyphs", async () => {
+    const look = { filter: "vignette", vignette: { amount: -50, size: 75, softness: 50 } } as const;
+    const adjustments = [look, { filter: "invert" as const, amount: 100 }, look, { ...look, hidden: true }];
+    const { open, pane, deps, saved, stage } = setup(withSale({ adjustments }), BOTH);
+    mockOutlines();
+    deps.fetchTextOutlines.mockResolvedValueOnce(ink(200, 48)).mockReturnValue(new Promise(() => {}));
+    await open();
+    await vi.waitFor(() => expect(stage()[0].style.height).toBe("48px"));
+    const framed = (id: string) => `url("#${id}") invert(100%) url("#${id}")`;
+    expect(stage()[0].style.filter).toBe(framed("vignette-m50-75-50--4_0_210_48"));
+    expect(pane.element.querySelectorAll('.canvas-filters filter[id="vignette-m50-75-50--4_0_210_48"]')).toHaveLength(
+      1,
+    );
+    drag(handle(pane, "bottom-right"), { x: 100, y: 0 });
+    expect(stage()[0].style.filter).toBe(framed("vignette-m50-75-50--6_0_315_72"));
+    expect(saved()).not.toContain("--6_0_315_72");
+    expect(saved()).toContain("filter: url('#vignette-m50-75-50') invert(100%) url('#vignette-m50-75-50')");
     pane.dispose();
   });
 
@@ -2431,6 +2452,7 @@ describe("adjustment layers", () => {
       "Levels",
       "Curves",
       "LUT",
+      "Vignette",
       "Solid color",
     ]);
     sepia.run();
@@ -2702,6 +2724,45 @@ describe("adjustment layers", () => {
     hue.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
     expect(saved()).toContain('data-hue-saturation="0 100 -10"');
     expect(rows()[1]).toEqual(["Hue/Saturation", ""]);
+  });
+
+  it("sets a vignette's Amount, Size and Softness on sliders, each change keeping the other two", async () => {
+    const { open, pane, deps, rows, saved, stage } = setup(
+      newCanvasHtml({ width: 4, height: 4, layers: [TOP, UNDER] }, PATH),
+      BOTH,
+    );
+    await open();
+    pick(pane, 1);
+    addAdjustment(pane, deps, "Vignette").run();
+    expect(saved()).toContain('data-name="Vignette" data-vignette="-50 75 50"');
+    expect(rows()[1]).toEqual(["Vignette", ""]);
+    expect(pane.controls?.querySelector(".canvas-layer-adjustment-glyph.vignette")).not.toBeNull();
+    const slider = (label: string) => {
+      const found = control(pane, label).parentElement?.querySelector<HTMLInputElement>("input[type=range]");
+      if (!found) throw new Error(`no ${label} slider`);
+      return found;
+    };
+    const ends = ["Amount", "Size", "Softness"].map((label) => [slider(label).min, slider(label).max]);
+    expect(ends).toEqual([
+      ["-100", "100"],
+      ["0", "100"],
+      ["1", "100"],
+    ]);
+
+    const before = saved();
+    slider("Amount").value = "30";
+    slider("Amount").dispatchEvent(new Event("input"));
+    const id = "adjustment-vignette-30-75-50-normal";
+    expect(stage()[1].getAttribute("style")).toContain(`backdrop-filter: url('#${id}')`);
+    expect(pane.element.querySelector(`.canvas-filters svg filter#${id}`)).not.toBeNull();
+    expect(saved()).toBe(before);
+    slider("Amount").dispatchEvent(new Event("change"));
+    expect(saved()).toContain('data-vignette="30 75 50"');
+    enter(control<HTMLInputElement>(pane, "Size"), "40");
+    enter(control<HTMLInputElement>(pane, "Softness"), "0");
+    expect(saved()).toContain('data-vignette="30 40 1"');
+    slider("Softness").dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    expect(saved()).toContain('data-vignette="30 40 50"');
   });
 
   it("lists its own amounts for a filter that runs to 100%", async () => {
@@ -4696,6 +4757,7 @@ describe("a layer's own adjustments", () => {
       ["Levels", "looks", false],
       ["Curves", "looks", false],
       ["LUT", "looks", false],
+      ["Vignette", "looks", false],
       ["Solid color", "fill", false],
     ]);
     expect(items[0].glyph).toBe("var(--icon-brightness)");

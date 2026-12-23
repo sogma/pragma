@@ -130,6 +130,30 @@ describe("a text layer's outlines", () => {
     expect(right.left - left.left).toBeCloseTo(400 - 146, 0);
   });
 
+  // Measured as the box a browser gives a filter on the same text.
+  it("frames a vignette by the text's box, grown to hold its lines, its ink and half the stroke drawn", async () => {
+    const boxed = await textOutlines(setting({ width: 600, lineHeight: 2 }));
+    expect(boxed?.frame).toEqual({ x: 0, y: 0, width: 600, height: 200 });
+    const free = await textOutlines(setting());
+    const spilled = await textOutlines(setting({ width: 10 }));
+    if (!free || !spilled) throw new Error("no ink");
+    expect(spilled.boxWidth).toBe(10);
+    expect(spilled.frame.width).toBeCloseTo(free.boxWidth, 3);
+    const tall = await textOutlines(setting({ text: "Å", lineHeight: 0.4 }));
+    if (!tall) throw new Error("no ink");
+    expect(tall.top).toBeLessThan(0);
+    expect(tall.frame.y).toBeLessThanOrEqual(tall.top);
+    expect(tall.frame.height).toBeGreaterThan(tall.boxHeight);
+    for (const [position, half] of [
+      ["outside", 30],
+      ["center", 15],
+    ] as const) {
+      const { frame } = (await textOutlines(setting(), { width: 30, color: "#00ff00", position })) ?? {};
+      expect(frame?.x).toBe(free.left - half);
+      expect(frame && frame.x + frame.width).toBe(free.left + free.width + half);
+    }
+  });
+
   it("draws nothing for text with no ink", async () => {
     expect(await textOutlines(setting({ text: "  \n " }))).toBeUndefined();
     expect(await textOutlines(setting({ text: "" }))).toBeUndefined();

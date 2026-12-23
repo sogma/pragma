@@ -12,6 +12,7 @@ import {
   type CanvasImageLayer,
   type CanvasLayer,
   type CanvasTextLayer,
+  drawsVignette,
   everyLayer,
   imageScaling,
   isImageLayer,
@@ -204,6 +205,7 @@ async function changeOf(
     const curves = adjustmentTables(look, blend);
     return curves && { curves };
   }
+  if (look.filter === "vignette") return drawsVignette(look, blend) ? { vignette: look.vignette } : undefined;
   if (look.filter === "brightness-contrast") return { curves: brightnessContrastTables(look) };
   const matrices = adjustmentMatrices(look);
   if (matrices) return { matrices };

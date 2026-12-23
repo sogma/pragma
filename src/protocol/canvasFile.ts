@@ -19,6 +19,7 @@ import { readStartTag, type StartTag } from "./startTag.ts";
 import { escapeHtml, metadataBlock } from "./tableHtml.ts";
 import { readMetadataBlock } from "./tableReader.ts";
 import { imageMediaTypeForPath, isLutFile, isNewerFormatVersion, type MetadataEntry } from "./types.ts";
+import { formatVignette, parseVignette, type Vignette, type VignetteFrame, vignetteSteps } from "./vignette.ts";
 
 /** The blend modes a layer composites with, by their W3C names: CSS's
  * `mix-blend-mode` keywords. `plus-lighter` adds. */
@@ -296,6 +297,14 @@ export interface CanvasSolidColorLayer extends LayerFields {
   color: string;
 }
 
+/** The one look that depends on where a pixel lies: how near the edge of its
+ * frame (docs/protocol.md's "Canvas layers"). */
+export interface CanvasVignetteLayer extends LayerFields {
+  kind: "adjustment";
+  filter: "vignette";
+  vignette: Vignette;
+}
+
 export type CanvasAdjustmentLayer =
   | CanvasFilterLayer
   | CanvasBrightnessContrastLayer
@@ -303,7 +312,8 @@ export type CanvasAdjustmentLayer =
   | CanvasLutLayer
   | CanvasCurvesLayer
   | CanvasLevelsLayer
-  | CanvasSolidColorLayer;
+  | CanvasSolidColorLayer
+  | CanvasVignetteLayer;
 
 type TableLook = Pick<CanvasCurvesLayer, "filter" | "curves"> | Pick<CanvasLevelsLayer, "filter" | "levels">;
 
@@ -312,6 +322,8 @@ export type FunctionLook =
   | Pick<CanvasFilterLayer, "filter" | "amount">
   | Pick<CanvasBrightnessContrastLayer, "filter" | "brightness" | "contrast">;
 
+type VignetteLook = Pick<CanvasVignetteLayer, "filter" | "vignette">;
+
 type HueSaturationLook = Pick<CanvasHueSaturationLayer, "filter" | "hue" | "saturation" | "lightness">;
 
 export type AdjustmentLook =
@@ -319,6 +331,7 @@ export type AdjustmentLook =
   | HueSaturationLook
   | Pick<CanvasLutLayer, "filter" | "lut">
   | Pick<CanvasSolidColorLayer, "filter" | "color">
+  | VignetteLook
   | TableLook;
 
 /** One of a layer's own adjustments: a look its pixels go through, as an
@@ -447,6 +460,7 @@ const ADJUSTMENT_ATTRIBUTES = new Set([
   "data-curves",
   "data-levels",
   "data-solid-color",
+  "data-vignette",
 ]);
 const GROUP_ATTRIBUTES = new Set([
   "data-id",
@@ -1078,6 +1092,7 @@ function readLook(entry: string): LayerAdjustment | undefined {
   const points = inside("curves");
   const settings = inside("levels");
   const color = inside("solid-color");
+  const oval = inside("vignette");
   const turned = inside("hue-saturation");
   const lut = inside("lut")
     ?.trim()
@@ -1090,6 +1105,9 @@ function readLook(entry: string): LayerAdjustment | undefined {
     look = levels && { filter: "levels", levels };
   } else if (color !== undefined) {
     look = readSolidColor(color);
+  } else if (oval !== undefined) {
+    const vignette = parseVignette(oval);
+    look = vignette && { filter: "vignette", vignette };
   } else if (turned !== undefined) {
     look = readHueSaturation(turned);
   } else if (lut !== undefined) {
@@ -1112,6 +1130,7 @@ function lookValue(look: AdjustmentLook): string {
   if (look.filter === "curves") return `curves(${formatCurves(look.curves)})`;
   if (look.filter === "levels") return `levels(${formatLevels(look.levels)})`;
   if (look.filter === "solid-color") return `solid-color(${look.color})`;
+  if (look.filter === "vignette") return `vignette(${formatVignette(look.vignette)})`;
   if (look.filter === "hue-saturation") return `hue-saturation(${hueSaturationValue(look)})`;
   if (look.filter !== "lut") return filterCss(look);
   const path = look.lut.replace(/[%();]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
@@ -1155,10 +1174,11 @@ function readAdjustment(
   const points = value(tag, "data-curves");
   const settings = value(tag, "data-levels");
   const color = value(tag, "data-solid-color");
+  const oval = value(tag, "data-vignette");
   const turned = value(tag, "data-hue-saturation");
-  if ([written, turned, lut, points, settings, color].filter((each) => each !== undefined).length > 1) {
+  if ([written, turned, lut, points, settings, color, oval].filter((each) => each !== undefined).length > 1) {
     return refuse(
-      `${label} sets more than one of data-filter, data-hue-saturation, data-lut, data-curves, data-levels and data-solid-color.`,
+      `${label} sets more than one of data-filter, data-hue-saturation, data-lut, data-curves, data-levels, data-solid-color and data-vignette.`,
     );
   }
   const fields = {
@@ -1191,13 +1211,18 @@ function readAdjustment(
     if (!look) return cant("data-solid-color");
     return { ...fields, ...look };
   }
+  if (oval !== undefined) {
+    const vignette = parseVignette(oval);
+    if (!vignette) return cant("data-vignette");
+    return { ...fields, filter: "vignette", vignette };
+  }
   if (turned !== undefined) {
     const look = readHueSaturation(turned);
     if (!look) return cant("data-hue-saturation");
     return { ...fields, ...look };
   }
   if (written === undefined) {
-    return refuse(`${label} sets no filter, hue and saturation, LUT, curves, levels or solid color.`);
+    return refuse(`${label} sets no filter, hue and saturation, LUT, curves, levels, solid color or vignette.`);
   }
   const filter = readFilter(written.trim());
   if (!filter) return cant("data-filter");
@@ -1475,11 +1500,16 @@ export function textStyle(
 // filter its id names in the filters block; then its shadow.
 //
 // `backdrop` asks for the filter that bounds an adjustment's backdrop,
-// which any filter already does.
-function effectStyle(layer: LayerEffects & LayerAdjustments, text: boolean, backdrop = false): string[] {
+// which any filter already does. `frame` is the canvas, for a group.
+function effectStyle(
+  layer: LayerEffects & LayerAdjustments,
+  text: boolean,
+  backdrop = false,
+  frame?: VignetteFrame,
+): string[] {
   const { blur, stroke, innerGlow, outerGlow, shadow } = shownEffects(layer) ?? {};
   const parts: string[] = [];
-  const filters: string[] = ownFilters(layer);
+  const filters: string[] = ownFilters(layer, frame);
   if (blur) filters.push(filtersBlur(blur) ? `url('#${blurId(blur)}')` : `blur(${blur.radius}px)`);
   if (innerGlow) filters.push(`url('#${glowId("inner", innerGlow)}')`);
   if (stroke && text && stroke.position !== "inside") {
@@ -1695,9 +1725,11 @@ export function groupStyle(
     "isolation" | "opacity" | "blend" | "hidden" | "layers" | keyof LayerEffects | "adjustments"
   >,
   stack: number | undefined,
+  canvas: Size,
 ): string {
   if (!isIsolated(group)) return group.hidden ? "visibility: hidden" : "";
-  return [...effectStyle(group, false, holdsAdjustment(group.layers)), ...drawing(group, stack)].join("; ");
+  const filters = effectStyle(group, false, holdsAdjustment(group.layers), canvasFrame(canvas));
+  return [...filters, ...drawing(group, stack)].join("; ");
 }
 
 // What stops an adjustment's backdrop at the canvas or an isolated group
@@ -1743,6 +1775,9 @@ function svgAdjustment(
   }
   if (layer.filter === "solid-color") return { id: `adjustment-solid-color-${layer.color.slice(1)}-${blend}` };
   if (layer.filter === "curves" || layer.filter === "levels") return svgTables(layer, blend);
+  if (layer.filter === "vignette") {
+    return drawsVignette(layer, blend) ? { id: `adjustment-${vignetteId(layer)}-${blend}` } : undefined;
+  }
   if (layer.filter === "hue-saturation") return { id: `adjustment-hue-saturation-${hueSaturationKey(layer)}-${blend}` };
   if (blend === "normal") return undefined;
   if (layer.filter === "brightness-contrast") {
@@ -1751,6 +1786,14 @@ function svgAdjustment(
   }
   return { id: `adjustment-${layer.filter}-${formatNumber(layer.amount).replace(".", "_")}-${blend}` };
 }
+
+/** Whether a vignette changes anything. One of no amount can, blended. */
+export function drawsVignette({ vignette }: VignetteLook, blend: BlendMode = "normal"): boolean {
+  return vignette.amount !== 0 || blend !== "normal";
+}
+
+const vignetteId = (look: VignetteLook) =>
+  `vignette-${formatVignette(look.vignette).replace("-", "m").replace(/ /g, "-")}`;
 
 const hueSaturationKey = (look: HueSaturationLook) => hueSaturationValue(look).replace(/-/g, "m").replace(/ /g, "-");
 
@@ -1790,18 +1833,30 @@ function svgTables(look: TableLook, blend?: BlendMode): { id: string; tables: Cu
 
 // A layer's own look doesn't blend. A CSS function needs no SVG filter,
 // and a browser draws no LUT file.
-function svgLook(look: AdjustmentLook): { id: string; tables?: CurveTables } | undefined {
+//
+// A vignette's id names a `frame` it is given, or two frames would share the
+// one filter.
+function svgLook(look: AdjustmentLook, frame?: VignetteFrame): { id: string; tables?: CurveTables } | undefined {
+  if (look.filter === "vignette") {
+    if (!drawsVignette(look)) return undefined;
+    const box = frame && [frame.x, frame.y, frame.width, frame.height].map(formatNumber).join("_");
+    return { id: box ? `${vignetteId(look)}-${box}` : vignetteId(look) };
+  }
   if (look.filter === "lut") return isBuiltInLook(look.lut) ? { id: `look-${look.lut}` } : undefined;
   if (look.filter === "solid-color") return { id: `solid-color-${look.color.slice(1)}` };
   if (look.filter === "hue-saturation") return { id: `hue-saturation-${hueSaturationKey(look)}` };
   return isFunctionLook(look) ? undefined : svgTables(look);
 }
 
-// A layer's shown adjustments as its `filter` lists them, in order.
-export function ownFilters(layer: LayerAdjustments): string[] {
+/** A group's vignette fills the canvas, since its element is an empty box. */
+export const canvasFrame = ({ width, height }: Size): VignetteFrame => ({ x: 0, y: 0, width, height });
+
+/** A layer's shown adjustments as its `filter` lists them, in order. `frame`
+ * is what a vignette fills where the element's box won't do. */
+export function ownFilters(layer: LayerAdjustments, frame?: VignetteFrame): string[] {
   return (layer.adjustments ?? []).flatMap((look) => {
     if (look.hidden) return [];
-    const svg = svgLook(look);
+    const svg = svgLook(look, frame);
     if (svg) return [`url('#${svg.id}')`];
     return isFunctionLook(look) ? [filterCss(look)] : [];
   });
@@ -1896,11 +1951,31 @@ function adjustmentTransfer(layer: AdjustmentLook, tables?: CurveTables, own = f
     .join("");
 }
 
+// A vignette's frame is the element it draws on.
+const BOX_UNITS = ' primitiveUnits="objectBoundingBox"';
+const OPAQUE_COPY =
+  '<feComponentTransfer in="SourceGraphic" result="opaque"><feFuncA type="linear" slope="0" intercept="1"/></feComponentTransfer>';
+
+/** The filter a layer's own look draws through, over a region spanning any
+ * layer; none for one CSS or no filter draws. */
+export function lookFilter(look: AdjustmentLook, frame?: VignetteFrame): { id: string; html: string } | undefined {
+  const svg = svgLook(look, frame);
+  if (!svg) return undefined;
+  const oval = look.filter === "vignette";
+  const steps = oval
+    ? vignetteSteps(look.vignette, "SourceGraphic", frame)
+    : adjustmentTransfer(look, svg.tables, true);
+  return {
+    id: svg.id,
+    html: `<filter id="${svg.id}" filterUnits="userSpaceOnUse" x="-100000" y="-100000" width="200000" height="200000"${oval && !frame ? BOX_UNITS : ""} color-interpolation-filters="sRGB">${steps}</filter>`,
+  };
+}
+
 /** The SVG filters derived from adjustments and effects. An adjustment
  * blends its result over what lies beneath and keeps the backdrop's
  * coverage, so its drawing composites as a layer's. A layer's own look
  * changes its pixels alone, over a region spanning any layer. */
-export function canvasFilters(layers: readonly CanvasLayer[]): string | undefined {
+export function canvasFilters(layers: readonly CanvasLayer[], canvas: Size): string | undefined {
   const filters = new Map<string, string>();
   for (const layer of everyLayer(layers)) {
     const stroke = filtersStroke(layer);
@@ -1909,21 +1984,23 @@ export function canvasFilters(layers: readonly CanvasLayer[]): string | undefine
     if (shown?.blur && filtersBlur(shown.blur)) filters.set(blurId(shown.blur), blurFilter(shown.blur));
     if (shown?.innerGlow) filters.set(glowId("inner", shown.innerGlow), glowFilter("inner", shown.innerGlow));
     if (shown?.outerGlow) filters.set(glowId("outer", shown.outerGlow), glowFilter("outer", shown.outerGlow));
+    const frame = layer.kind === "group" ? canvasFrame(canvas) : undefined;
     for (const look of layer.kind === "adjustment" ? [] : (layer.adjustments ?? [])) {
-      const svg = !look.hidden && svgLook(look);
-      if (!svg || filters.has(svg.id)) continue;
-      filters.set(
-        svg.id,
-        `<filter id="${svg.id}" filterUnits="userSpaceOnUse" x="-100000" y="-100000" width="200000" height="200000" color-interpolation-filters="sRGB">${adjustmentTransfer(look, svg.tables, true)}</filter>`,
-      );
+      const drawn = look.hidden ? undefined : lookFilter(look, frame);
+      if (drawn) filters.set(drawn.id, drawn.html);
     }
     if (layer.kind !== "adjustment") continue;
     const filter = svgAdjustment(layer);
     if (!filter || filters.has(filter.id)) continue;
     const { id, tables } = filter;
+    const boxed = layer.filter === "vignette" ? BOX_UNITS : "";
+    const steps =
+      layer.filter === "vignette"
+        ? `${OPAQUE_COPY}${vignetteSteps(layer.vignette, "opaque")}`
+        : adjustmentTransfer(layer, tables);
     filters.set(
       id,
-      `<filter id="${id}" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB">${adjustmentTransfer(layer, tables)}<feBlend in2="SourceGraphic" mode="${layer.blend ?? "normal"}"/><feComposite in2="SourceGraphic" operator="in"/></filter>`,
+      `<filter id="${id}" x="0" y="0" width="1" height="1"${boxed} color-interpolation-filters="sRGB">${steps}<feBlend in2="SourceGraphic" mode="${layer.blend ?? "normal"}"/><feComposite in2="SourceGraphic" operator="in"/></filter>`,
     );
   }
   if (!filters.size) return undefined;
@@ -2029,7 +2106,7 @@ export function writeCanvas(parsed: ParsedCanvas, edit: CanvasEdit, canvasPath: 
     edits.push({ start: source.headEnd, end: source.headEnd, text: `  ${sheet}\n` });
   }
   edits.push(...facesEdits(html, source, fontFaces(edit.layers, canvasPath)));
-  edits.push(...filtersEdits(html, source, canvasFilters(edit.layers)));
+  edits.push(...filtersEdits(html, source, canvasFilters(edit.layers, edit)));
   return applyEdits(html, edits);
 }
 
@@ -2170,6 +2247,7 @@ function adjustmentAttribute(layer: AdjustmentLook): [string, string] {
   if (layer.filter === "curves") return ["data-curves", formatCurves(layer.curves)];
   if (layer.filter === "levels") return ["data-levels", formatLevels(layer.levels)];
   if (layer.filter === "solid-color") return ["data-solid-color", layer.color];
+  if (layer.filter === "vignette") return ["data-vignette", formatVignette(layer.vignette)];
   if (layer.filter === "hue-saturation") return ["data-hue-saturation", hueSaturationValue(layer)];
   return ["data-filter", filterCss(layer)];
 }
@@ -2359,7 +2437,7 @@ function patchGroup(writing: Writing, from: LayerSource, was: CanvasGroup, group
   const { html } = writing;
   const element = html.slice(from.start, from.end);
   const at = (n: number) => n - from.start;
-  const style = groupStyle(group, writing.stacks.get(group));
+  const style = groupStyle(group, writing.stacks.get(group), writing.size);
   const tag = patchTag(html, from.tag, [
     ...drawingAttributes(group, was),
     ["data-isolation", group.isolation === "isolate" ? undefined : group.isolation, group.isolation !== was.isolation],
@@ -2589,7 +2667,7 @@ function newLayerHtml(
     const src = imageUrl(layer, derivedSrc(layer.src, canvasPath));
     return `${startTagHtml("li", attributes, indent)}${imageHtml(src, drawn)}</li>`;
   }
-  const style = groupStyle(layer, stacks.get(layer));
+  const style = groupStyle(layer, stacks.get(layer), context.size);
   if (style) attributes.push(["style", style]);
   return `${startTagHtml("li", attributes, indent)}${newListHtml(layer.layers, indent, child)}\n${indent}</li>`;
 }
@@ -2697,7 +2775,7 @@ export function newCanvasHtml(
     "  ",
   );
   const faces = fontFaces(canvas.layers, canvasPath);
-  const filters = canvasFilters(canvas.layers);
+  const filters = canvasFilters(canvas.layers, canvas);
   return `<!DOCTYPE html>
 <html data-format="canvas" data-format-version="1.0">
 <head>

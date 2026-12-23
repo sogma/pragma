@@ -50,6 +50,10 @@
   mask-image: var(--icon-curves);
 }
 
+.canvas-layer-adjustment-glyph.vignette {
+  mask-image: var(--icon-vignette);
+}
+
 .canvas-layer-thumb.text {
   font-size: var(--ui-font-size);
   line-height: 1;

@@ -1226,6 +1226,17 @@ test("draws a layer's own adjustments alike in the editor, from disk and as its 
       { filter: "lut", lut: "panchromatic" },
       { filter: "invert", amount: 100, hidden: true },
     ]),
+    // Hard ovals: the picture's own box puts its middle point past a small
+    // one, and the canvas the group's past a large one.
+    square("warm.png", 115, [{ filter: "vignette", vignette: { amount: -50, size: 0, softness: 1 } }]),
+    {
+      kind: "group",
+      name: "Darkened",
+      opacity: 1,
+      isolation: "pass-through",
+      adjustments: [{ filter: "vignette", vignette: { amount: -50, size: 50, softness: 1 } }],
+      layers: [square("red.png", 145, [])],
+    },
     {
       kind: "group",
       name: "Inverted",
@@ -1240,7 +1251,7 @@ test("draws a layer's own adjustments alike in the editor, from disk and as its 
   // The inverted square leaves its stroke blue. Reversed output levels
   // map the warm square's brightest and darkest channels to 15 and 225.
   const at = (x: number, y: number) => [(x + 0.5) / 160, (y + 0.5) / 40] as const;
-  const points = [8, 16, 32, 46, 61, 76, 91, 106, 136, 150].map((x) => at(x, 20));
+  const points = [8, 16, 32, 46, 61, 76, 91, 106, 121, 136, 143, 151].map((x) => at(x, 20));
   const wanted: Rgb[] = [
     BLUE,
     [0, 255, 255],
@@ -1250,8 +1261,10 @@ test("draws a layer's own adjustments alike in the editor, from disk and as its 
     [51, 102, 51],
     [188, 188, 188],
     [120, 120, 120],
+    [102, 51, 26],
     [0, 255, 255],
     [255, 255, 255],
+    [128, 0, 0],
   ];
   expectNear(await asPng(request, canvasPath, points), wanted, "the PNG");
   await page.goto("/");
@@ -1333,6 +1346,13 @@ test("draws every adjustment alike in the editor, from disk and as its PNG, as f
     color: "#55aaff",
     opacity: 1,
   };
+  const oval: CanvasAdjustmentLayer = {
+    kind: "adjustment",
+    name: "Vignette",
+    filter: "vignette",
+    vignette: { amount: -100, size: 50, softness: 50 },
+    opacity: 1,
+  };
   const cells = [
     pair(150, 100),
     pair(100, 160),
@@ -1364,6 +1384,8 @@ test("draws every adjustment alike in the editor, from disk and as its PNG, as f
     { ...color, blend: "multiply" as const, opacity: 0.5 },
     pair(150, 50),
     tone(0, 100, -50),
+    oval,
+    { ...oval, blend: "multiply" as const, opacity: 0.5 },
   ];
   const names = [
     ...cells.slice(0, 7).map((layer) => layer.name),
@@ -1381,6 +1403,8 @@ test("draws every adjustment alike in the editor, from disk and as its PNG, as f
     "solid color in multiply at half opacity",
     "brightness past white, then contrast",
     "saturation past white, then lightness",
+    "vignette of the canvas",
+    "vignette in multiply at half opacity",
   ];
   const layers = cells.map((above, index) => cell(index, above));
   const width = CELL * cells.length;
@@ -1403,6 +1427,8 @@ test("draws every adjustment alike in the editor, from disk and as its PNG, as f
   expect(png[19]).toEqual([191, 140, 102]);
   // Held at white before lightness reads it: 144 otherwise.
   expect(png[20]).toEqual([128, 42, 0]);
+  // Measured from the middle of the canvas, not of its group.
+  expect(png[21]).toEqual([29, 15, 7]);
   await page.goto("/");
   await noteTabs(page);
   const agree = (seen: readonly Rgb[], where: string) => {

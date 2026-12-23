@@ -355,6 +355,32 @@ describe("a canvas's solid colors", () => {
   });
 });
 
+describe("a canvas's vignettes", () => {
+  // Half of one shows at the middle of its frame.
+  const vignette = { amount: 100, size: 0, softness: 1 };
+
+  it("draws on an adjustment layer and on the image itself", async () => {
+    await put("art.png", await solid("#c84600", 1, 1));
+    const adjustment = { kind: "adjustment", name: "Oval", opacity: 1, filter: "vignette", vignette } as const;
+    const over = await pixel("poster.canvas.html", [adjustment, layer("art.png")]);
+    expect(over.data).toEqual([228, 163, 128, 255]);
+    const own = await pixel("poster.canvas.html", [
+      layer("art.png", { opacity: 0.5, adjustments: [{ filter: "vignette", vignette }] }),
+    ]);
+    expect(own.data).toEqual([228, 163, 128, 128]);
+  });
+
+  it("skips one of 0 over transparency unless the blend mode still changes the result", async () => {
+    await put("art.png", await solid("#666666", 1, 1));
+    const none = { filter: "vignette", vignette: { ...vignette, amount: 0 } } as const;
+    const adjustment = { kind: "adjustment", name: "None", opacity: 1, ...none } as const;
+    const normal = await pixel("poster.canvas.html", [adjustment, layer("art.png", { opacity: 0.5 })]);
+    expect(normal.data).toEqual([102, 102, 102, 128]);
+    const dark = await pixel("poster.canvas.html", [{ ...adjustment, blend: "multiply" }, layer("art.png")]);
+    expect(dark.data).toEqual([41, 41, 41, 255]);
+  });
+});
+
 describe("cached pictures of adjustments", () => {
   it("keeps a blurred layer's picture separate from one cached by a reader that omits it", async () => {
     const name = "poster.canvas.html";
@@ -368,6 +394,7 @@ describe("cached pictures of adjustments", () => {
   it.each([
     { filter: "levels", levels: {} },
     { filter: "solid-color", color: "#3366cc" },
+    { filter: "vignette", vignette: { amount: -50, size: 75, softness: 50 } },
   ] as const)("keeps both kinds of $filter separate from pictures cached by a reader that omits them", async (look) => {
     const name = "poster.canvas.html";
     const group = { kind: "group", name: "Color", isolation: "isolate", opacity: 1 } as const;

@@ -7,6 +7,7 @@ import type {
   CanvasTextOutlinesResponse,
   CanvasTextSetting,
 } from "../../src/protocol/api.ts";
+import type { VignetteFrame } from "../../src/protocol/vignette.ts";
 
 type FetchOutlines = (body: CanvasTextOutlinesRequestBody, signal: AbortSignal) => Promise<CanvasTextOutlinesResponse>;
 
@@ -28,7 +29,7 @@ interface Drawing {
 
 // A corner drag scales the existing paths immediately. The final size
 // gets fresh outlines since variable fonts can change with optical size.
-function place(item: HTMLElement, { image, layout, size }: Ink, layer: CanvasTextSetting): void {
+function place(item: HTMLElement, { image, layout, size }: Ink, layer: CanvasTextSetting): VignetteFrame {
   const scale = layer.size / size;
   item.style.width = `${layer.width ?? layout.boxWidth * scale}px`;
   item.style.height = `${layout.boxHeight * scale}px`;
@@ -37,6 +38,8 @@ function place(item: HTMLElement, { image, layout, size }: Ink, layer: CanvasTex
   image.style.width = `${layout.width * scale}px`;
   image.style.height = `${layout.height * scale}px`;
   if (image.parentElement !== item) item.replaceChildren(image);
+  const { x, y, width, height } = layout.frame;
+  return { x: x * scale, y: y * scale, width: width * scale, height: height * scale };
 }
 
 function release(drawing: Drawing, keep?: Ink): void {
@@ -81,6 +84,9 @@ export function createCanvasTextInk(fetchOutlines: FetchOutlines, settled: () =>
     if (!pending()) settled();
   }
 
+  /** Draws the layer's glyphs in `item`, or its text while they load. The
+   * glyphs' picture has blank margins a browser counts as painted, so the box
+   * a vignette fills comes back with them. */
   function draw(
     id: string,
     item: HTMLElement,
@@ -88,7 +94,7 @@ export function createCanvasTextInk(fetchOutlines: FetchOutlines, settled: () =>
     layer: CanvasTextSetting,
     file: CanvasLayerFont | undefined,
     preview: boolean,
-  ): void {
+  ): VignetteFrame | undefined {
     const { text, font, fontFamily, size, width, align, lineHeight, tracking, color, stroke } = layer;
     const style = {
       text,
@@ -118,8 +124,9 @@ export function createCanvasTextInk(fetchOutlines: FetchOutlines, settled: () =>
       }
     }
     drawing.item = item;
-    if (drawing.ink) place(item, drawing.ink, layer);
-    else item.textContent = text;
+    if (drawing.ink) return place(item, drawing.ink, layer);
+    item.textContent = text;
+    return undefined;
   }
 
   function prune(items?: ReadonlyMap<string, HTMLElement>): void {

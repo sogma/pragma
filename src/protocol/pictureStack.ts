@@ -3,6 +3,7 @@ import type { ImageScaling } from "./canvasTransform.ts";
 import type { CurveTables } from "./curves.ts";
 import type { Lut } from "./lutFile.ts";
 import type { RasterImageMediaType, VectorImageMediaType } from "./types.ts";
+import type { Vignette } from "./vignette.ts";
 
 /** A picture's bytes and their media type. */
 export interface Picture<T extends RasterImageMediaType = RasterImageMediaType> {
@@ -33,9 +34,14 @@ export interface Effects {
 
 /** Matrices with their last column added, each result held to [0, 1] before
  * the next and rounded to bytes after the last; a 3D LUT sampled between its
- * points; or three curves indexed directly by the red, green and blue bytes. */
+ * points; three curves indexed directly by the red, green and blue bytes; or
+ * a vignette, framed by an image's or text's unturned box, or by the stack for
+ * a group or an adjustment. */
 export type ColorChange =
-  { matrices: readonly (readonly (readonly number[])[])[] } | { lut: Lut } | { curves: CurveTables };
+  | { matrices: readonly (readonly (readonly number[])[])[] }
+  | { lut: Lut }
+  | { curves: CurveTables }
+  | { vignette: Vignette };
 
 /** An SVG's text, which a stack draws at the size its layer gives. */
 export interface VectorPicture {

@@ -9,6 +9,7 @@
 import { type BlendMode, glowParts, mixesBlur, rgbOf } from "../protocol/canvasFile.ts";
 import type { Lut } from "../protocol/lutFile.ts";
 import type { ColorChange, Effects, Glow } from "../protocol/pictureStack.ts";
+import { type Vignette, vignetteShare } from "../protocol/vignette.ts";
 
 export type { ColorChange, Effects, Glow } from "../protocol/pictureStack.ts";
 
@@ -29,6 +30,9 @@ export interface PixelLayer {
   opacity: number;
   blend?: BlendMode;
   changes?: readonly ColorChange[];
+  /** The layer's whole box, which frames a vignette: the pixels may be cut
+   * to the part a canvas shows. Absent, the pixels are all of it. */
+  frame?: Rect;
   effects?: Effects;
 }
 
@@ -73,7 +77,7 @@ export interface Rect {
 /** The layers, top first, drawn over transparency at `width` × `height`. */
 export async function composite(width: number, height: number, layers: readonly PixelNode[]): Promise<Uint8Array> {
   const surface = { width, height, left: 0, top: 0, data: new Uint8Array(width * height * 4) };
-  await paint(surface, layers);
+  await paint(surface, layers, surfaceRect(surface));
   return surface.data;
 }
 
@@ -83,21 +87,21 @@ export async function composite(width: number, height: number, layers: readonly 
 const SLICE = 1 << 20;
 const handBack = () => new Promise<void>((resolve) => setImmediate(resolve));
 
-async function paint(surface: Surface, layers: readonly PixelNode[]): Promise<void> {
+async function paint(surface: Surface, layers: readonly PixelNode[], canvas: Rect): Promise<void> {
   for (const node of layers.toReversed()) {
     if (node.opacity <= 0) continue;
     if (node.kind === "adjustment") {
-      await adjust(surface, node);
+      await adjust(surface, node, canvas);
       continue;
     }
     if (node.kind !== "group") {
-      const changed = node.changes ? await withChanges(node, node.changes) : node;
+      const changed = node.changes ? await withChanges(node, node.changes, node.frame ?? rectOf(node)) : node;
       const drawn = node.effects ? await withEffects(changed, node.effects, surfaceRect(surface)) : changed;
       if (drawn) await blendOnto(surface, drawn.pixels, drawn.x, drawn.y, node.opacity, node.blend ?? "normal");
       continue;
     }
     if (!node.isolated && !node.effects && !node.changes) {
-      await paint(surface, node.layers);
+      await paint(surface, node.layers, canvas);
       continue;
     }
     // Only as large as what the group draws, within what its effects read
@@ -108,9 +112,9 @@ async function paint(surface: Surface, layers: readonly PixelNode[]): Promise<vo
     const width = reach.right - reach.left;
     const height = reach.bottom - reach.top;
     const own = { width, height, left: reach.left, top: reach.top, data: new Uint8Array(width * height * 4) };
-    await paint(own, node.layers);
+    await paint(own, node.layers, canvas);
     const painted = { pixels: own, x: own.left, y: own.top };
-    const placed = node.changes ? await withChanges(painted, node.changes) : painted;
+    const placed = node.changes ? await withChanges(painted, node.changes, canvas) : painted;
     const drawn = node.effects ? await withEffects(placed, node.effects, surfaceRect(surface)) : placed;
     if (drawn) await blendOnto(surface, drawn.pixels, drawn.x, drawn.y, node.opacity, node.blend ?? "normal");
   }
@@ -385,8 +389,8 @@ async function blendOnto(
 // The surface's pixels changed, their coverage kept, drawn over it in the
 // adjustment's mode at its opacity: what lies beneath a part the surface
 // leaves clear stays clear.
-async function adjust(surface: Surface, node: PixelAdjustment): Promise<void> {
-  const recolor = recolorFor(node.change);
+async function adjust(surface: Surface, node: PixelAdjustment, canvas: Rect): Promise<void> {
+  const recolor = recolorFor(node.change, surfaceRect(surface), canvas);
   const from = surface.data;
   const data = new Uint8Array(from.length);
   for (let at = 0; at < from.length; at += 4) {
@@ -401,9 +405,10 @@ async function adjust(surface: Surface, node: PixelAdjustment): Promise<void> {
 }
 
 /** A layer's own pixels through each change in turn, each pixel's alpha
- * kept and its color rounded to bytes after each. */
-export async function withChanges(layer: Placed, changes: readonly ColorChange[]): Promise<Placed> {
-  const recolors = changes.map(recolorFor);
+ * kept and its color rounded to bytes after each. `frame` is what a vignette
+ * fills. */
+export async function withChanges(layer: Placed, changes: readonly ColorChange[], frame: Rect): Promise<Placed> {
+  const recolors = changes.map((change) => recolorFor(change, rectOf(layer), frame));
   const from = layer.pixels.data;
   const data = new Uint8Array(from.length);
   for (let at = 0; at < from.length; at += 4) {
@@ -421,7 +426,8 @@ export async function withChanges(layer: Placed, changes: readonly ColorChange[]
 // channel before reading those it needs, so `from` may be `to`.
 type Recolor = (from: Uint8Array, to: Uint8Array, at: number) => void;
 
-function recolorFor(change: ColorChange): Recolor {
+function recolorFor(change: ColorChange, pixels: Rect, frame: Rect): Recolor {
+  if ("vignette" in change) return darkenEdges(change.vignette, pixels, frame);
   if ("lut" in change) return lookUp(change.lut);
   if ("matrices" in change) return multiply(change.matrices);
   const [red, green, blue] = change.curves;
@@ -451,6 +457,24 @@ function multiply(matrices: readonly (readonly (readonly number[])[])[]): Recolo
     to[at] = Math.round(r * 255);
     to[at + 1] = Math.round(g * 255);
     to[at + 2] = Math.round(b * 255);
+  };
+}
+
+// Each pixel's center is measured from the middle of `frame`, both axes on
+// the scale that puts its corners at 1.
+function darkenEdges(vignette: Vignette, pixels: Rect, frame: Rect): Recolor {
+  const squares = (from: number, to: number, start: number, end: number) =>
+    Float64Array.from({ length: to - from }, (_, i) => ((from + i + 0.5 - (start + end) / 2) / (end - start)) ** 2 * 2);
+  const across = squares(pixels.left, pixels.right, frame.left, frame.right);
+  const down = squares(pixels.top, pixels.bottom, frame.top, frame.bottom);
+  const width = across.length;
+  const color = vignette.amount < 0 ? 0 : 255;
+  const amount = Math.abs(vignette.amount) / 100;
+  return (from, to, at) => {
+    const index = at / 4;
+    const row = Math.floor(index / width);
+    const share = amount * vignetteShare(vignette, Math.sqrt(across[index - row * width] + down[row]));
+    for (let c = 0; c < 3; c++) to[at + c] = Math.round(from[at + c] * (1 - share) + color * share);
   };
 }
 

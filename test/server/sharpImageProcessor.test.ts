@@ -575,6 +575,17 @@ describe("ratchet: image library", () => {
     expect(at(5, 1)).toEqual([0, 0, 255, 255]);
   });
 
+  it("turns a vignette with its layer, and frames one the canvas cuts by the whole layer", async () => {
+    const picture = { mediaType: "image/png" as const, data: await solid("#ffffff", 4, 2) };
+    const changes = [{ vignette: { amount: -100, size: 50, softness: 100 } }];
+    const layer = { picture, x: 0, y: 0, opacity: 1, changes };
+    const upright = await processor.flatten({ width: 4, height: 4, layers: [{ ...layer, y: 1, rotation: 90 }] });
+    const down = await pixelsOf(upright.data);
+    for (const x of [1, 2]) expect([0, 1, 2, 3].map((y) => down(x, y)[0])).toEqual([76, 167, 167, 76]);
+    const cut = await pixelsOf((await processor.flatten({ width: 2, height: 2, layers: [{ ...layer, x: -2 }] })).data);
+    expect([cut(0, 0)[0], cut(1, 0)[0]]).toEqual([167, 76]);
+  });
+
   it("blurs a turned layer as it would the layer unturned, keeping its edges or not", async () => {
     const halves = sharp({ create: { width: 8, height: 8, channels: 3, background: "#ff0000" } })
       .composite([{ input: await solid("#0000ff", 4, 8), left: 4, top: 0 }])

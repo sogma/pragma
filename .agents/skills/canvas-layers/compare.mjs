@@ -41,6 +41,7 @@ const LOOKS = {
   levels: { filter: "levels", levels: parseLevels("rgb(20 1.4 230 0 255) b(0 1 255 30 220)") },
   curves: { filter: "curves", curves: parseCurves("rgb(0 0, 64 40, 192 215, 255 255) r(0 20, 255 235)") },
   panchromatic: { filter: "lut", lut: "panchromatic" },
+  vignette: { filter: "vignette", vignette: { amount: -80, size: 60, softness: 40 } },
 };
 
 // Each case is the picture's own fields, or a layer laid over it. A new
@@ -64,6 +65,21 @@ function cases() {
     over(`layer ${name}`, { kind: "adjustment", name, opacity: 1, ...look });
     over(`layer ${name} multiply`, { kind: "adjustment", name, opacity: 0.6, blend: "multiply", ...look });
   }
+  const oval = (amount, size, softness) => ({ filter: "vignette", vignette: { amount, size, softness } });
+  const ovals = {
+    lighter: oval(70, 60, 40),
+    hard: oval(-100, 60, 1),
+    wide: oval(-80, 20, 100),
+    corners: oval(-100, 100, 60),
+  };
+  for (const [name, look] of Object.entries(ovals)) {
+    own(`own vignette ${name}`, { adjustments: [look] });
+    over(`layer vignette ${name}`, { kind: "adjustment", name, opacity: 1, ...look });
+  }
+  for (const blend of BLEND_MODES.filter((mode) => mode !== "plus-lighter"))
+    over(`layer vignette in ${blend}`, { kind: "adjustment", name: "Oval", opacity: 1, blend, ...oval(-60, 50, 50) });
+  own("own vignette cut", { x: -50, y: 90, adjustments: [oval(-90, 50, 50)] });
+  own("own vignette turned", { rotation: 90, adjustments: [oval(-90, 50, 50)] });
   return all;
 }
 

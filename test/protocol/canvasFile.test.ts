@@ -40,9 +40,11 @@ const PATH = "projects/poster.canvas.html";
 const newCanvasHtml = (...args: Parameters<typeof writeNewCanvas>) => withoutIds(writeNewCanvas(...args));
 const writeCanvas = (...args: Parameters<typeof patchCanvas>) => withoutIds(patchCanvas(...args));
 
+const SIZE = { width: 900, height: 1200 };
+
 // Each tag on one line, a layout a canvas may have: a save patches
 // either layout as written.
-function made(layers: CanvasLayer[], size = { width: 900, height: 1200 }): ParsedCanvas {
+function made(layers: CanvasLayer[], size = SIZE): ParsedCanvas {
   const parsed = parseCanvasFile(flatTags(newCanvasHtml({ name: "Poster", ...size, layers }, PATH)));
   if (!parsed) throw new Error("not a canvas");
   return parsed;
@@ -509,14 +511,14 @@ describe("groups and blend modes", () => {
 
   it("styles a pass-through group only to hide it, and an isolated one as a layer", () => {
     const layers: CanvasLayer[] = [];
-    expect(groupStyle({ isolation: "pass-through", opacity: 1, layers }, undefined)).toBe("");
-    expect(groupStyle({ isolation: "pass-through", opacity: 1, hidden: true, layers }, undefined)).toBe(
+    expect(groupStyle({ isolation: "pass-through", opacity: 1, layers }, undefined, SIZE)).toBe("");
+    expect(groupStyle({ isolation: "pass-through", opacity: 1, hidden: true, layers }, undefined, SIZE)).toBe(
       "visibility: hidden",
     );
-    expect(groupStyle({ isolation: "pass-through", opacity: 1, blend: "screen", layers }, 2)).toBe(
+    expect(groupStyle({ isolation: "pass-through", opacity: 1, blend: "screen", layers }, 2, SIZE)).toBe(
       "mix-blend-mode: screen; z-index: 2",
     );
-    expect(groupStyle({ isolation: "isolate", opacity: 0.25, hidden: true, layers }, 1)).toBe(
+    expect(groupStyle({ isolation: "isolate", opacity: 0.25, hidden: true, layers }, 1, SIZE)).toBe(
       "opacity: 0.25; visibility: hidden; z-index: 1",
     );
   });
@@ -1016,7 +1018,7 @@ describe("an adjustment layer", () => {
       );
     }
     expect(refused('<li data-kind="adjustment" data-name="A"></li>')).toBe(
-      'Layer "A" sets no filter, hue and saturation, LUT, curves, levels or solid color.',
+      'Layer "A" sets no filter, hue and saturation, LUT, curves, levels, solid color or vignette.',
     );
     expect(refused('<li data-kind="adjustment" data-name="A" data-filter="invert(1)" data-x="4"></li>')).toBe(
       'Layer "A" uses data-x, which this version of Pragma can\'t draw.',
@@ -1124,7 +1126,7 @@ describe("an adjustment layer", () => {
         page('<li data-kind="adjustment" data-name="A" data-filter="invert(1)" data-hue-saturation="0 0 0"></li>'),
       )?.readOnly,
     ).toBe(
-      'Layer "A" sets more than one of data-filter, data-hue-saturation, data-lut, data-curves, data-levels and data-solid-color.',
+      'Layer "A" sets more than one of data-filter, data-hue-saturation, data-lut, data-curves, data-levels, data-solid-color and data-vignette.',
     );
   });
 
@@ -1201,7 +1203,7 @@ describe("an adjustment layer", () => {
     expect(
       read('<li data-kind="adjustment" data-name="A" data-filter="invert(1)" data-lut="panchromatic"></li>')?.readOnly,
     ).toBe(
-      'Layer "A" sets more than one of data-filter, data-hue-saturation, data-lut, data-curves, data-levels and data-solid-color.',
+      'Layer "A" sets more than one of data-filter, data-hue-saturation, data-lut, data-curves, data-levels, data-solid-color and data-vignette.',
     );
   });
 
@@ -1352,6 +1354,57 @@ describe("an adjustment layer", () => {
     expect(html).toContain('<filter id="adjustment-solid-color-ff9900-normal"');
     expect(html).not.toContain("adjustment-solid-color-3366cc-normal");
     expect(parseCanvasFile(html)?.layers[0]).toEqual(changed);
+  });
+
+  const OVAL = { filter: "vignette", vignette: { amount: -50, size: 75, softness: 50 } } as const;
+
+  it("draws a vignette in the whole canvas for its own layer and a group, and in a picture's own box", () => {
+    const over: CanvasAdjustmentLayer = { kind: "adjustment", name: "Edges", opacity: 1, ...OVAL };
+    const image = { ...BEACH, adjustments: [OVAL, { ...OVAL, hidden: true }] };
+    const group: CanvasLayer = { kind: "group", name: "G", isolation: "isolate", opacity: 1, layers: [image] };
+    const canvas = made([over, { ...group, adjustments: [OVAL] }]);
+    expect(canvas.layers[0]).toEqual({ ...over, key: 0 });
+    expect(canvas.layers[1]).toMatchObject({ adjustments: [OVAL], layers: [{ adjustments: image.adjustments }] });
+    expect(canvas.html).toContain('data-vignette="-50 75 50"');
+    expect(canvas.html).toContain('data-adjust="vignette(-50 75 50); vignette(-50 75 50) hidden"');
+    expect(canvas.html).toContain("backdrop-filter: url('#adjustment-vignette-m50-75-50-normal')");
+    expect(canvas.html).toContain("filter: url('#vignette-m50-75-50')");
+    expect(canvas.html).toContain("filter: url('#vignette-m50-75-50-0_0_900_1200')");
+    expect(canvas.html.match(/<filter id=/g)).toHaveLength(3);
+    expect(canvas.html).toContain('x="-900" y="-1200" width="2700" height="3600" result="clear"');
+    // Its bytes stay as they are in a save of another layer.
+    const [first, second] = canvas.layers;
+    const renamed = writeCanvas(canvas, { ...canvas, layers: [{ ...first, name: "Corners" }, second] }, PATH);
+    expect(renamed.slice(renamed.indexOf("<li", renamed.indexOf("<li") + 1))).toBe(
+      canvas.html.slice(canvas.html.indexOf("<li", canvas.html.indexOf("<li") + 1)),
+    );
+  });
+
+  it("frames a group's vignette again when the canvas takes another size", () => {
+    const group: CanvasLayer = { kind: "group", name: "G", isolation: "isolate", opacity: 1, layers: [BEACH] };
+    const canvas = made([{ ...group, adjustments: [OVAL] }]);
+    const wider = writeCanvas(canvas, { ...canvas, width: 1000 }, PATH);
+    expect(wider).toContain("filter: url('#vignette-m50-75-50-0_0_1000_1200')");
+    expect(wider).toContain('<filter id="vignette-m50-75-50-0_0_1000_1200"');
+    expect(wider).not.toContain("0_0_900_1200");
+  });
+
+  it("draws no filter for a vignette of 0, unless its blend mode still changes what lies beneath", () => {
+    const none = { filter: "vignette", vignette: { ...OVAL.vignette, amount: 0 } } as const;
+    const layer: CanvasAdjustmentLayer = { kind: "adjustment", name: "None", opacity: 1, ...none };
+    const canvas = made([layer, { ...BEACH, adjustments: [none] }]);
+    expect(canvas.html).toContain('data-vignette="0 75 50"');
+    expect(canvas.html).not.toContain("<filter id=");
+    expect(canvas.html).not.toContain("url('#");
+    expect(made([{ ...layer, blend: "multiply" }]).html).toContain('<filter id="adjustment-vignette-0-75-50-multiply"');
+  });
+
+  it("refuses a vignette out of range and a second adjustment beside one", () => {
+    const read = (attrs: string) => parseCanvasFile(page(`<li data-kind="adjustment" data-name="A" ${attrs}></li>`));
+    for (const value of ["", "-50", "-50 75", "-101 75 50", "0 101 50", "0 75 0", "1.5 75 50", "0 75 50 1"]) {
+      expect(read(`data-vignette="${value}"`)?.readOnly).toContain('Layer "A" sets data-vignette');
+    }
+    expect(read('data-vignette="0 75 50" data-lut=""')?.readOnly).toContain('Layer "A" sets more than one');
   });
 
   it("takes only a six-digit hex color as a solid color and refuses a second adjustment", () => {
@@ -1754,12 +1807,12 @@ describe("a layer's effects", () => {
 
   it("isolates a group it draws on, whose filter bounds an adjustment's backdrop in place of opacity(1)", () => {
     const shaded = group([SHADE], { isolation: "pass-through", shadow: SHADOW });
-    expect(groupStyle(shaded, 2)).toBe("filter: drop-shadow(0px 8px 12px rgb(16 32 48 / 0.5)); z-index: 2");
-    expect(groupStyle({ ...shaded, shadow: { ...SHADOW, hidden: true } }, undefined)).toBe("");
+    expect(groupStyle(shaded, 2, SIZE)).toBe("filter: drop-shadow(0px 8px 12px rgb(16 32 48 / 0.5)); z-index: 2");
+    expect(groupStyle({ ...shaded, shadow: { ...SHADOW, hidden: true } }, undefined, SIZE)).toBe("");
     const adjusted = group([{ kind: "adjustment", name: "A", filter: "invert", amount: 100, opacity: 1 }, SHADE], {
       stroke: STROKE,
     });
-    expect(groupStyle(adjusted, 2)).toBe("filter: url('#stroke-outside-4-ffffff'); z-index: 2");
+    expect(groupStyle(adjusted, 2, SIZE)).toBe("filter: url('#stroke-outside-4-ffffff'); z-index: 2");
     expect(stackPositions([shaded, BEACH]).get(shaded)).toBe(2);
   });
 });
@@ -1863,6 +1916,8 @@ describe("a layer's own adjustments", () => {
       "saturate(120%)",
       "hue-saturation(0 0)",
       "hue-saturation(200 0 0)",
+      "vignette(-50 75)",
+      "vignette(0 75 0)",
     ]) {
       expect(parseCanvasFile(page(`<li data-name="L" data-src="a.png" data-adjust="${value}"></li>`))?.readOnly).toBe(
         `Layer "L" sets data-adjust to "${value}", which this version of Pragma can't draw.`,
@@ -1913,7 +1968,7 @@ describe("a layer's own adjustments", () => {
 
   it("isolates a group with one shown, even one the page can't draw", () => {
     const tinted = group([SHADE], { isolation: "pass-through", adjustments: [{ filter: "grayscale", amount: 100 }] });
-    expect(groupStyle(tinted, 2)).toBe("filter: grayscale(100%); z-index: 2");
+    expect(groupStyle(tinted, 2, SIZE)).toBe("filter: grayscale(100%); z-index: 2");
     const graded = { ...tinted, adjustments: [{ filter: "lut", lut: "looks/teal.cube" }] as LayerAdjustment[] };
     expect(isIsolated(graded)).toBe(true);
     expect(isIsolated({ ...tinted, adjustments: [{ filter: "grayscale", amount: 100, hidden: true }] })).toBe(false);

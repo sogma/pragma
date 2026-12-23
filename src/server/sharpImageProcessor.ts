@@ -41,6 +41,8 @@ interface Raster {
 
 interface Source {
   box: Rect;
+  /** What a vignette fills. */
+  frame: Rect;
   content: Raster | VectorPicture | TextOutlines;
   turn?: Turn;
   native?: { width: number; height: number };
@@ -102,8 +104,15 @@ export function createSharpImageProcessor(): ImageProcessor {
       const left = x + content.left;
       const top = y + content.top;
       const box = { left, top, right: left + content.width, bottom: top + content.height };
+      const framed = content.frame;
+      const frame = {
+        left: x + framed.x,
+        top: y + framed.y,
+        right: x + framed.x + framed.width,
+        bottom: y + framed.y + framed.height,
+      };
       const turn = rotation ? layerTurn(layer, content.boxWidth, content.boxHeight, rotation, false) : undefined;
-      return { box, content, turn };
+      return { box, frame, content, turn };
     }
     const content = layer.picture.mediaType === "image/svg+xml" ? layer.picture : await open(layer.picture);
     const native = {
@@ -115,7 +124,7 @@ export function createSharpImageProcessor(): ImageProcessor {
     const top = y + drawn.y;
     const box = { left, top, right: left + drawn.width, bottom: top + drawn.height };
     const turn = rotation ? layerTurn({ x: left, y: top }, drawn.width, drawn.height, rotation, true) : undefined;
-    return { box, content, turn, native: layer.frame && "mediaType" in content ? native : undefined };
+    return { box, frame: box, content, turn, native: layer.frame && "mediaType" in content ? native : undefined };
   };
 
   const draw = async ({ box, content, turn, native }: Source, within: Rect): Promise<Placed | undefined> => {
@@ -236,7 +245,7 @@ export function createSharpImageProcessor(): ImageProcessor {
         if (layer.kind === "adjustment") return layer;
         const source = await sourceOf(layer);
         if (!source) return undefined;
-        const { turn } = source;
+        const { turn, frame } = source;
         const { opacity, blend, changes } = layer;
         let effects = layer.kind === "text" ? outlinedApart(layer.effects) : layer.effects;
         // Blur, stroke and spread use a square aligned with the layer, and
@@ -244,7 +253,7 @@ export function createSharpImageProcessor(): ImageProcessor {
         if (turn && (changes || effects?.blur || effects?.stroke || effects?.innerGlow || effects?.outerGlow)) {
           const local = sourceBounds(within, turn);
           const base = await draw({ ...source, turn: undefined }, effects ? grow(local, effectNeeds(effects)) : local);
-          const changed = base && changes ? await withChanges(base, changes) : base;
+          const changed = base && changes ? await withChanges(base, changes, frame) : base;
           const drawn = changed && (effects ? await withEffects(changed, effects, local) : changed);
           const placed = drawn && (await rotatePixels(drawn, turn, within));
           return placed && { ...placed, opacity, blend };
@@ -254,7 +263,7 @@ export function createSharpImageProcessor(): ImageProcessor {
           effects = { ...effects, shadow: { ...effects.shadow, x: Math.round(x), y: Math.round(y) } };
         }
         const placed = await draw(source, effects ? grow(within, effectNeeds(effects)) : within);
-        return placed && { ...placed, opacity, blend, changes, effects };
+        return placed && { ...placed, opacity, blend, changes, frame, effects };
       };
       const canvas = { left: 0, top: 0, right: stack.width, bottom: stack.height };
       const layers: PixelNode[] = [];

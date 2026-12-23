@@ -43,6 +43,7 @@ import type {
   TableRow,
   TableShape,
 } from "./types.ts";
+import type { VignetteFrame } from "./vignette.ts";
 
 // ---- /api/space: identity, switching, tree, sites, libraries, layout
 
@@ -1203,11 +1204,13 @@ export interface CanvasTextOutlinesRequestBody {
   layer: CanvasTextSetting;
 }
 
-/** The unrotated layout box and its ink, offset from the box's top left.
+/** The unrotated layout box, what a vignette fills and its ink, both offset
+ * from the box's top left.
  * The SVG contains glyph paths and any outline stroke. Blank text has no ink. */
 export type CanvasTextOutlinesResponse = {
   boxWidth: number;
   boxHeight: number;
+  frame: VignetteFrame;
   left: number;
   top: number;
   width: number;

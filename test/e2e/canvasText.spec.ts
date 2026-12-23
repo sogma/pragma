@@ -197,6 +197,16 @@ const CASES: Record<string, CanvasTextLayer> = {
     align: "center",
     tracking: 150,
   }),
+  // White outside a hard oval, which cuts the ends off the line by where its
+  // frame lies: stroked, the editor's picture of the glyphs has wide margins.
+  ringed: text({
+    text: "HHHHHHHH",
+    font: "fonts/CourierPrime-Regular.woff2",
+    x: 80,
+    size: 90,
+    stroke: { width: 8, color: "#000000", position: "outside" },
+    adjustments: [{ filter: "vignette", vignette: { amount: 100, size: 55, softness: 1 } }],
+  }),
   squeezed: text({
     text: "Tight point text\nright aligned",
     font: "fonts/DINish-Regular.woff2",

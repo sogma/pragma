@@ -162,6 +162,36 @@ describe("an adjustment", () => {
     expect(await adjusted("invert", 30)).toEqual([141, 109, 96, 255]);
   });
 
+  // Black over white, each pixel by its place: 116 is the outer pixel's in a
+  // row of four and 234 the inner's.
+  const oval = { vignette: { amount: -100, size: 50, softness: 100 } } as const;
+  const reds = async (layers: Parameters<typeof composite>[2]) => {
+    const data = await composite(4, 1, layers);
+    return [0, 4, 8, 12].map((at) => (data[at + 3] ? data[at] : undefined));
+  };
+  const white = (width: number, fields: Partial<PixelLayer> = {}): PixelLayer => ({
+    ...image([255, 255, 255, 255], fields),
+    pixels: solid([255, 255, 255, 255], width),
+  });
+
+  it("frames a vignette by the canvas for an adjustment, in an isolated group too, and for a group", async () => {
+    const over: PixelAdjustment = { kind: "adjustment", change: oval, opacity: 1 };
+    expect(await reds([over, white(4)])).toEqual([116, 234, 234, 116]);
+    const group: PixelGroup = { kind: "group", isolated: true, opacity: 1, layers: [over, white(2, { x: 2 })] };
+    expect(await reds([group])).toEqual([undefined, undefined, 234, 116]);
+    const changed: PixelGroup = { ...group, layers: [white(2, { x: 2 })], changes: [oval] };
+    expect(await reds([changed])).toEqual([undefined, undefined, 234, 116]);
+  });
+
+  it("frames a layer's own vignette by its whole box, not the part drawn, and keeps its alpha", async () => {
+    expect(await reds([white(4, { changes: [oval] })])).toEqual([116, 234, 234, 116]);
+    const frame = { left: -2, top: 0, right: 2, bottom: 1 };
+    expect(await reds([white(2, { changes: [oval], frame })])).toEqual([234, 116, undefined, undefined]);
+    const light = { vignette: { ...oval.vignette, amount: 100 } };
+    const clear = image([0, 0, 0, 128], { changes: [light], frame: { left: 0, top: 0, right: 2, bottom: 2 } });
+    expect(await pixel([clear])).toEqual([128, 128, 128, 128]);
+  });
+
   it("holds brightness at white before contrast reads it", async () => {
     expect(await pixel([paired(150, 50), image([255, 200, 100, 255])])).toEqual([191, 191, 139, 255]);
   });

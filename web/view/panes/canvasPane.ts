@@ -33,6 +33,7 @@ import type {
   CanvasLutLayer,
   CanvasSolidColorLayer,
   CanvasTextLayer,
+  CanvasVignetteLayer,
   LayerAdjustment,
   LayerAdjustments,
   LayerEffects,
@@ -52,6 +53,7 @@ import {
   isLutFile,
   type MetadataEntry,
 } from "../../../src/protocol/types.ts";
+import { VIGNETTE_LIMITS, type Vignette, type VignetteFrame } from "../../../src/protocol/vignette.ts";
 import {
   type CanvasFontsResponse,
   type CanvasImagesResponse,
@@ -240,6 +242,7 @@ type LayerChange = Partial<
   Partial<Pick<CanvasLevelsLayer, "levels">> &
   Partial<Pick<CanvasCurvesLayer, "curves">> &
   Partial<Pick<CanvasLutLayer, "lut">> &
+  Partial<Pick<CanvasVignetteLayer, "vignette">> &
   LayerAdjustments &
   LayerEffects & {
     isolation?: CanvasGroup["isolation"];
@@ -322,6 +325,7 @@ const adjustmentOf = (filter: AdjustmentFilter) => ADJUSTMENTS.find((each) => ea
 
 type LookKind = AdjustmentLook["filter"];
 const SOLID_COLOR = "#000000";
+const VIGNETTE: Vignette = { amount: -50, size: 75, softness: 50 };
 const LOOKS = [
   { filter: "brightness-contrast", label: "Brightness/Contrast", glyph: "var(--icon-brightness)", group: "filters" },
   { filter: "hue-saturation", label: "Hue/Saturation", glyph: "var(--icon-hue)", group: "filters" },
@@ -329,6 +333,7 @@ const LOOKS = [
   { filter: "levels", label: "Levels", glyph: "var(--icon-levels)", group: "looks" },
   { filter: "curves", label: "Curves", glyph: "var(--icon-curves)", group: "looks" },
   { filter: "lut", label: "LUT", glyph: "var(--icon-cube)", group: "looks" },
+  { filter: "vignette", label: "Vignette", glyph: "var(--icon-vignette)", group: "looks" },
   { filter: "solid-color", label: "Solid color", glyph: "var(--icon-droplet)", group: "fill" },
 ] as const;
 const lookItem = (kind: LookKind) => LOOKS.find((each) => each.filter === kind) ?? LOOKS[0];
@@ -338,13 +343,14 @@ function newLook(kind: LookKind): AdjustmentLook {
   if (kind === "levels") return { filter: "levels", levels: {} };
   if (kind === "curves") return { filter: "curves", curves: {} };
   if (kind === "lut") return { filter: "lut", lut: "" };
+  if (kind === "vignette") return { filter: "vignette", vignette: VIGNETTE };
   if (kind === "brightness-contrast") return { filter: kind, brightness: 100, contrast: 100 };
   if (kind === "hue-saturation") return { filter: kind, hue: 0, saturation: 0, lightness: 0 };
   return { filter: kind, amount: adjustmentOf(kind).start };
 }
 
-// The looks set on sliders: each slider's range, unit and the value that
-// changes nothing, which a double click puts back.
+// The looks set on sliders: each slider's range, unit and the value a double
+// click puts back, which changes nothing where the slider has one.
 const SLIDERS = {
   "brightness-contrast": [
     { key: "brightness", label: "Brightness", min: 0, max: 200, neutral: 100, unit: "%" },
@@ -355,6 +361,11 @@ const SLIDERS = {
     { key: "saturation", label: "Saturation", min: -100, max: 100, neutral: 0, unit: "" },
     { key: "lightness", label: "Lightness", min: -100, max: 100, neutral: 0, unit: "" },
   ],
+  vignette: [
+    { key: "amount", label: "Amount", ...VIGNETTE_LIMITS.amount, neutral: 0, unit: "" },
+    { key: "size", label: "Size", ...VIGNETTE_LIMITS.size, neutral: VIGNETTE.size, unit: "%" },
+    { key: "softness", label: "Softness", ...VIGNETTE_LIMITS.softness, neutral: VIGNETTE.softness, unit: "%" },
+  ],
 } as const;
 
 // What a look's settings change, and where: an adjustment layer's own, or
@@ -364,6 +375,7 @@ type LookChange =
   | Partial<Pick<CanvasBrightnessContrastLayer, "brightness" | "contrast">>
   | Partial<Pick<CanvasHueSaturationLayer, "hue" | "saturation" | "lightness">>
   | Pick<CanvasSolidColorLayer, "color">
+  | Pick<CanvasVignetteLayer, "vignette">
   | Pick<CanvasLevelsLayer, "levels">
   | Pick<CanvasCurvesLayer, "curves">
   | Pick<CanvasLutLayer, "lut">;
@@ -1054,7 +1066,22 @@ export function createCanvasPane(
     }
     item.setAttribute("style", format.textStyle(layer, stack, stageFamily(layer)));
     if (path && item !== editing?.item) {
-      textInk.draw(pathKey(at), item, path, layer, fontOf(layer), dragging || staged !== layers);
+      const frame = textInk.draw(pathKey(at), item, path, layer, fontOf(layer), dragging || staged !== layers);
+      if (frame) frameVignettes(item, layer, frame);
+    }
+  }
+
+  // Swaps the vignettes in `item`'s filter for ones that name their frame. A
+  // filter read back from a style has its ids in double quotes.
+  function frameVignettes(item: HTMLElement, layer: CanvasTextLayer, frame: VignetteFrame): void {
+    for (const look of layer.adjustments ?? []) {
+      if (look.filter !== "vignette" || look.hidden) continue;
+      const boxed = format?.lookFilter(look);
+      const framed = format?.lookFilter(look, frame);
+      if (!boxed || !framed) continue;
+      const drawn = filters.firstElementChild;
+      if (!drawn?.querySelector(`[id="${framed.id}"]`)) drawn?.insertAdjacentHTML("beforeend", framed.html);
+      item.style.filter = item.style.filter.replace(`"#${boxed.id}"`, `"#${framed.id}"`);
     }
   }
 
@@ -1181,7 +1208,7 @@ export function createCanvasPane(
     checker.hidden = infinite;
     placeGuides(width, height);
     // Built from the parsed numbers and names, never from the file's text.
-    filters.innerHTML = drawn.canvasFilters(tree) ?? "";
+    filters.innerHTML = drawn.canvasFilters(tree, { width, height }) ?? "";
     element.classList.toggle("dot-grid", infinite);
     const stacks = drawn.stackPositions(tree);
     const uses = new Map<string, number>();
@@ -1195,7 +1222,7 @@ export function createCanvasPane(
         stageItems.set(pathKey(at), item);
         if (layer.kind === "group") {
           item.dataset.kind = "group";
-          const style = drawn.groupStyle(layer, stacks.get(layer));
+          const style = drawn.groupStyle(layer, stacks.get(layer), { width, height });
           if (style) item.setAttribute("style", style);
           const inner = el("ol");
           inner.append(...items(layer.layers, at));
@@ -3083,9 +3110,7 @@ export function createCanvasPane(
       if (layer.filter === "solid-color") canvas.style.backgroundColor = layer.color;
       else {
         const glyph = el("span", "canvas-layer-adjustment-glyph");
-        if (layer.filter === "lut" || layer.filter === "levels" || layer.filter === "curves") {
-          glyph.classList.add(layer.filter);
-        }
+        if (["lut", "levels", "curves", "vignette"].includes(layer.filter)) glyph.classList.add(layer.filter);
         canvas.append(glyph);
       }
       thumb.append(canvas);
@@ -3979,10 +4004,12 @@ export function createCanvasPane(
         editor.dispose,
       );
     }
-    if (filter === "brightness-contrast" || filter === "hue-saturation") {
+    if (filter === "brightness-contrast" || filter === "hue-saturation" || filter === "vignette") {
       const element = el("div", "canvas-sliders");
+      let shown: Vignette = VIGNETTE;
       const rows = SLIDERS[filter].map(({ key, label, min, max, neutral, unit }) => {
-        const set = (value: number) => ({ [key]: value }) as LookChange;
+        const set = (value: number) =>
+          (filter === "vignette" ? { vignette: { ...shown, [key]: value } } : { [key]: value }) as LookChange;
         const row = createSliderRow({
           label,
           min,
@@ -3998,8 +4025,10 @@ export function createCanvasPane(
       });
       return panel(element, (look) => {
         if (look.filter !== filter) return;
+        if (look.filter === "vignette") shown = look.vignette;
+        const values = look.filter === "vignette" ? look.vignette : look;
         for (const { key, row } of rows) {
-          row.show((look as unknown as Record<string, number>)[key]);
+          row.show((values as unknown as Record<string, number>)[key]);
           row.setDisabled(!canEditLayer(target.at));
         }
       });
@@ -4055,7 +4084,8 @@ export function createCanvasPane(
     const item = stageItems.get(pathKey(at));
     if (!item) return;
     const copy = item.cloneNode(true) as HTMLElement;
-    copy.style.filter = format.ownFilters({ adjustments: layer.adjustments?.slice(0, index) }).join(" ");
+    const frame = layer.kind === "group" ? format.canvasFrame({ width, height }) : undefined;
+    copy.style.filter = format.ownFilters({ adjustments: layer.adjustments?.slice(0, index) }, frame).join(" ");
     copy.style.opacity = copy.style.mixBlendMode = copy.style.visibility = "";
     return stageCopy([copy], width, height);
   }
