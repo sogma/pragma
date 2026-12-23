@@ -23,6 +23,7 @@ import { dirnameOf, formatRootedPath } from "../protocol/rootedPath.ts";
 import { parseTableFile } from "../protocol/tableFile.ts";
 import { serializeTableFile } from "../protocol/tableHtml.ts";
 import {
+  type AppletManifest,
   FIELD_VALUE_TYPES,
   type FlowGraph,
   type FlowNodeInstance,
@@ -35,9 +36,10 @@ import {
   newTableRow,
   type TableFile,
   type TableRow,
+  vectorImageMediaTypeForPath,
 } from "../protocol/types.ts";
 import { UPDATE_ROW_NODE_TYPE } from "../protocol/updateRowNode.ts";
-import { readAppletImports } from "./appletImports.ts";
+import { gatherAppletImports, type ImportReader, readAppletImports } from "./appletImports.ts";
 import { checkCanvas } from "./canvasChange.ts";
 import { contentFiles } from "./contentFiles.ts";
 import { readAppletFile } from "./readAppletFile.ts";
@@ -86,9 +88,11 @@ interface Lookup {
 }
 
 // A restricted view resolves every dependency itself. A miss must never
-// fall through to a physical file or an Applet's executable imports.
+// fall through to a physical file.
 export interface FlowReferences {
   at(address: string, access: Access): "folder" | { text: string } | undefined;
+  /** A file an Applet imports. */
+  readonly imported: ImportReader;
 }
 type FlowLookup = Lookup | FlowReferences;
 
@@ -109,12 +113,13 @@ export async function checkProposal(
     return { content: checked.content, problems: lines(checked.problems), needs };
   }
   const was = await checkKind({ ...lookup, needs: new Set() }, relativePath, before);
-  const had = new Set(was.problems.map((problem) => problem.key));
-  return {
-    content: checked.content,
-    problems: lines(checked.problems.filter((problem) => !had.has(problem.key))),
-    needs,
-  };
+  return { content: checked.content, problems: lines(addedProblems(checked.problems, was.problems)), needs };
+}
+
+// What an edit is to answer for.
+function addedProblems(found: readonly Found[], had: readonly Found[]): Found[] {
+  const old = new Set(had.map((problem) => problem.key));
+  return found.filter(({ key }) => !old.has(key));
 }
 
 // A blank file is a new, empty document of any kind, and passes. Over a canvas
@@ -126,7 +131,6 @@ async function checkKind(lookup: Lookup, relativePath: string, content: string, 
     const table = checkTable(content, before);
     return { content: table.content, problems: said(table.problems) };
   }
-  if (isClassFile(relativePath)) return { content, problems: said(classProblems(content)) };
   if (isCanvasFile(relativePath)) {
     const canvas = await checkCanvas(content, relativePath, before, async (address) => {
       const found = await findEntry(lookup, "", address, "read");
@@ -134,9 +138,32 @@ async function checkKind(lookup: Lookup, relativePath: string, content: string, 
     });
     return { content: canvas.content, problems: said(canvas.problems) };
   }
-  if (isAppletFile(relativePath))
-    return { content, problems: said(await appletProblems(lookup, relativePath, content)) };
-  return { content, problems: [] };
+  const read = (dir: string, manifest: AppletManifest) =>
+    readAppletImports(lookup.spaceRoot, dir, manifest, proposedSource(lookup));
+  return { content, problems: said(await sourceProblems(relativePath, content, read)) };
+}
+
+type Imports = (appletDir: string, manifest: AppletManifest) => ReturnType<typeof gatherAppletImports>;
+
+// What is wrong with a kind that passes as written.
+async function sourceProblems(relativePath: string, content: string, imports: Imports): Promise<string[]> {
+  if (isClassFile(relativePath)) return classProblems(content);
+  if (isAppletFile(relativePath)) return appletProblems(imports, relativePath, content);
+  return vectorImageMediaTypeForPath(relativePath) ? vectorProblems(content) : [];
+}
+
+/** The problems a change adds to a Class, an Applet or a vector image, read
+ * through a view that supplies what an Applet imports. */
+export async function checkSourceInView(
+  imported: ImportReader,
+  target: string,
+  content: string,
+  before?: string,
+): Promise<string[]> {
+  const imports: Imports = (dir, manifest) => gatherAppletImports(imported, dir, manifest);
+  const problems = await sourceProblems(target, content, imports);
+  if (!problems.length || before === undefined) return problems;
+  return lines(addedProblems(said(problems), said(await sourceProblems(target, before, imports))));
 }
 
 // A Flow is written as its editor writes one, filled in or not: a model's own
@@ -160,8 +187,7 @@ async function checkFlow(
   const graph = structuredClone(file.graph);
   const problems: string[] = [];
   for (const node of graph.nodes) {
-    if (node.type === APPLET_NODE_TYPE && "spaceRoot" in lookup)
-      problems.push(...(await fillAppletNode(lookup, flowDir, node)));
+    if (node.type === APPLET_NODE_TYPE) problems.push(...(await fillAppletNode(lookup, flowDir, node)));
     if (node.type === MAKE_OBJECT_NODE_TYPE) problems.push(...(await fillMakeObjectNode(lookup, flowDir, node)));
     if (Object.hasOwn(WRITES_TO, node.type)) problems.push(...(await fillRowWriter(lookup, flowDir, node, graph)));
     fillSlots(node, graph);
@@ -180,7 +206,15 @@ async function checkFlow(
   };
 }
 
-export async function checkFlowInView(files: FlowReferences, target: string, content: string, before?: string) {
+/** A Flow as a restricted view has it. `priorFiles` reads for `before` alone, so
+ * what only the old text named is never taken for a need of the new one. */
+export async function checkFlowInView(
+  files: FlowReferences,
+  target: string,
+  content: string,
+  before?: string,
+  priorFiles = files,
+) {
   const prior = before === undefined ? undefined : parseFlowFile(before);
   const file = parseFlowFile(content);
   const refuse = (reason: string) => ({ content, problems: [reason] });
@@ -201,14 +235,11 @@ export async function checkFlowInView(files: FlowReferences, target: string, con
     raw.edges.length !== file.graph.edges.length
   )
     return refuse("Include every node and wire with its required fields.");
-  for (const node of file.graph.nodes) {
-    if (node.type !== APPLET_NODE_TYPE) continue;
-    const source = prior?.graph.nodes.find((item) => item.type === node.type && item.id === node.id);
-    if (!source || JSON.stringify(source.config) !== JSON.stringify(node.config))
-      return refuse("Add or reconfigure Applets in the Flow editor.");
-  }
   const checked = await checkFlow(files, target, content, file);
-  return { content: checked.content, problems: lines(checked.problems) };
+  if (!checked.problems.length || !prior || before === undefined)
+    return { content: checked.content, problems: lines(checked.problems) };
+  const was = await checkFlow(priorFiles, target, before, prior);
+  return { content: checked.content, problems: lines(addedProblems(checked.problems, was.problems)) };
 }
 
 interface FoundEntry extends ResolvedRootedPath {
@@ -279,18 +310,24 @@ const proposedSource =
   };
 
 // What an Applet node records of its Applet: its hash and ports, and its name
-// for an untitled node.
-async function fillAppletNode(lookup: Lookup, flowDir: string, node: FlowNodeInstance): Promise<string[]> {
+// for an untitled node. One it can't read whole leaves the node as it is, or
+// the hash of part of its code would stand for it.
+async function fillAppletNode(lookup: FlowLookup, flowDir: string, node: FlowNodeInstance): Promise<string[]> {
   const name = nodeName(node, FLOW_NODE_REGISTRY[APPLET_NODE_TYPE]);
   const { appletPath } = appletNodeConfig(node.config);
   if (!appletPath) return [`${name}: it names no Applet; "appletPath" is the Applet it shows.`];
-  const found = await findEntry(lookup, flowDir, appletPath, "read");
+  const found = await flowEntry(lookup, flowDir, appletPath, "read");
   if (typeof found === "string") return [`${name}: ${found}`];
   if (found.isDirectory || !isAppletFile(found.filePath)) return [`${name}: "${appletPath}" isn't an Applet.`];
   const { manifest, html } =
     found.text === undefined ? await readAppletFile(found.filePath) : parseAppletFile(found.text);
-  const appletDir = dirnameOf(isSpaceTarget(found) ? found.rooted.path : appletPath);
-  const { imports, error } = await readAppletImports(lookup.spaceRoot, appletDir, manifest, proposedSource(lookup));
+  const at = "rooted" in found ? (isSpaceTarget(found) ? found.rooted.path : appletPath) : found.filePath;
+  const { imports, error } =
+    "spaceRoot" in lookup
+      ? await readAppletImports(lookup.spaceRoot, dirnameOf(at), manifest, proposedSource(lookup))
+      : await gatherAppletImports(lookup.imported, dirnameOf(at), manifest);
+  const problems = [error, appletNodeProblem(manifest)].filter((problem) => problem !== undefined);
+  if (problems.length) return problems.map((problem) => `${name}: ${problem}`);
   node.config.appletHash = contentHashFor(
     html,
     imports.map((entry) => entry.source),
@@ -298,7 +335,7 @@ async function fillAppletNode(lookup: Lookup, flowDir: string, node: FlowNodeIns
   node.config.ports = manifest.ports ?? { inputs: [], outputs: [] };
   const title = manifest.meta?.name?.trim();
   if (!node.label && title) node.label = title;
-  return [error, appletNodeProblem(manifest)].filter((problem) => problem !== undefined).map((p) => `${name}: ${p}`);
+  return [];
 }
 
 // A Make Object node's columns, from its Table as it is.
@@ -475,7 +512,7 @@ function fieldProblems(noun: "column" | "field", groups: HTMLElement[][]): strin
 }
 
 // What an Applet's reader would quietly drop, and what a Flow would refuse.
-async function appletProblems(lookup: Lookup, relativePath: string, content: string): Promise<string[]> {
+async function appletProblems(imports: Imports, relativePath: string, content: string): Promise<string[]> {
   const script = parse(content).querySelector('script[data-role="manifest"]');
   if (!script) return [];
   let declared: { ports?: Record<string, unknown> };
@@ -497,12 +534,15 @@ async function appletProblems(lookup: Lookup, relativePath: string, content: str
   }
   const nodeProblem = appletNodeProblem(manifest);
   if (nodeProblem) problems.push(nodeProblem);
-  const { error } = await readAppletImports(
-    lookup.spaceRoot,
-    dirnameOf(relativePath),
-    manifest,
-    proposedSource(lookup),
-  );
+  const { error } = await imports(dirnameOf(relativePath), manifest);
   if (error) problems.push(error);
   return problems;
+}
+
+// A browser draws nothing at all of an SVG file without its namespace.
+function vectorProblems(content: string): string[] {
+  const svg = parse(content).querySelector("svg");
+  if (!svg) return ["It isn't an SVG: it needs an <svg> element."];
+  if (svg.getAttribute("xmlns") === "http://www.w3.org/2000/svg") return [];
+  return ['Its <svg> needs xmlns="http://www.w3.org/2000/svg", or no picture shows.'];
 }

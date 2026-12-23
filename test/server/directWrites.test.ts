@@ -50,7 +50,7 @@ const change = (target: string, find: string, to: string): AgentCommand => ({
   name: "propose_edits",
   arguments: { path: target, changes: [{ find, replace: to }] },
 });
-const create = (target: string, content: string): AgentCommand => ({
+const create = (target: string, content?: string): AgentCommand => ({
   name: "propose_create_document",
   arguments: { path: target, content },
 });
@@ -484,6 +484,90 @@ describe("Undo", () => {
     });
     await turn("editing", async () => {}, B);
     await expect(undo(operation, B)).rejects.toMatchObject({ code: "unavailable" });
+  });
+});
+
+describe("the folders a change makes", () => {
+  const has = (root: string, name: string) => existsSync(path.join(root, name));
+
+  it("come with a new file, and go with the last file taken out of them", async () => {
+    const { root, turn, text, undo, log } = fixture();
+    const { written } = await turn("editing", async (invoke) => {
+      expect(await invoke(create("Notes/Film/Acts/One.md", "1"))).toMatchObject({ kind: "written" });
+      expect(await invoke(create("Notes/Film/Acts/Two.md", "2"))).toMatchObject({ kind: "written" });
+    });
+    assert(written);
+    expect([text("Notes/Film/Acts/One.md"), text("Notes/Film/Acts/Two.md")]).toEqual(["1", "2"]);
+    const [first, second] = [...spaceWrites(await log()).values()];
+    expect(first.folders).toEqual(["Notes/Film", "Notes/Film/Acts"]);
+    expect(second.folders).toBeUndefined();
+    // The one that brought the folders is undone first, with a file still in.
+    await undo(written[0].operation);
+    expect(has(root, "Notes/Film/Acts/Two.md")).toBe(true);
+    await undo(written[1].operation);
+    expect(has(root, "Notes/Film")).toBe(false);
+  });
+
+  it("stay when something else is in them", async () => {
+    const { root, turn, undo } = fixture();
+    const { written } = await turn(
+      "editing",
+      async (invoke) => void (await invoke(create("Notes/Film/Acts/One.md", "1"))),
+    );
+    assert(written);
+    writeFileSync(path.join(root, "Notes/Film/Mine.md"), "Mine");
+    await undo(written[0].operation);
+    expect([has(root, "Notes/Film/Acts"), has(root, "Notes/Film/Mine.md")]).toEqual([false, true]);
+  });
+
+  it("can be a change of their own, undone only while empty", async () => {
+    const { root, turn, undo, written: shown } = fixture();
+    const { written } = await turn("editing", async (invoke) => {
+      expect(await invoke(create("Notes/Film/Stills/"))).toEqual({
+        kind: "written",
+        path: "Notes/Film/Stills",
+        undo: true,
+      });
+      expect(await invoke(create("Notes/Film/Stills/One.md", "1"))).toMatchObject({ kind: "written" });
+    });
+    assert(written);
+    expect(written).toMatchObject([
+      { path: "Notes/Film/Stills", folder: true, created: true, state: "made", undo: true },
+      { path: "Notes/Film/Stills/One.md", created: true },
+    ]);
+    await expect(undo(written[0].operation)).rejects.toThrow("“Stills” isn't empty");
+    await undo(written[1].operation);
+    // Made for itself, it is no leftover of the file's.
+    expect(has(root, "Notes/Film/Stills")).toBe(true);
+    await undo(written[0].operation);
+    expect(has(root, "Notes/Film")).toBe(false);
+    expect(await shown()).toMatchObject([{ state: "undone" }, { state: "undone" }]);
+    // Undone twice is undone once, with a folder of the user's own there since.
+    mkdirSync(path.join(root, "Notes/Film/Stills"), { recursive: true });
+    await undo(written[0].operation);
+    expect(has(root, "Notes/Film/Stills")).toBe(true);
+  });
+
+  it("are told apart after a crash by whether they are there, and leave none for a file that never came", async () => {
+    const { root, spaceId, turn, written } = fixture();
+    await turn("editing", async () => {});
+    const last = (await threadStore().read(spaceId, A))?.findLast((event) => event.type === "asked");
+    assert(last?.type === "asked" && last.turn);
+    const line = { type: "writing", at: Date.now(), turn: last.turn } as const;
+    await threadStore().append(spaceId, A, [
+      { ...line, operation: "made", path: "Notes/Made", folders: ["Notes/Made"] },
+      { ...line, operation: "never", path: "Notes/Never", folders: ["Notes/Never"] },
+      {
+        ...line,
+        operation: "file",
+        path: "Notes/Film/Acts/One.md",
+        after: revisionOf("1"),
+        folders: ["Notes/Film", "Notes/Film/Acts"],
+      },
+    ]);
+    for (const name of ["Notes/Made", "Notes/Film/Acts"]) mkdirSync(path.join(root, name), { recursive: true });
+    expect(await written()).toMatchObject([{ operation: "made", folder: true, state: "made" }]);
+    expect([has(root, "Notes/Made"), has(root, "Notes/Film")]).toEqual([true, false]);
   });
 });
 

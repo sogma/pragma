@@ -77,7 +77,8 @@ export type ThreadEvent =
 
 /** One file the assistant wrote straight to the space. `before` is absent for
  * a file it made, `after` for one an Undo took away again, and `history` is
- * the version Undo puts back, absent when History kept none. */
+ * the version Undo puts back, absent when History kept none. A folder it made
+ * has neither text. */
 export interface DirectWrite {
   operation: string;
   turn: string;
@@ -85,6 +86,8 @@ export interface DirectWrite {
   before?: string;
   after?: string;
   history?: string;
+  /** The folders made for it, outermost first, a folder of its own last. */
+  folders?: string[];
   /** The operation this one takes back. */
   undoes?: string;
 }
@@ -101,13 +104,14 @@ const isHash = (value: unknown): value is string => typeof value === "string" &&
 const isId = (value: unknown): value is string => typeof value === "string" && value !== "";
 
 function directWrite(value: Record<string, unknown>): DirectWrite | undefined {
-  const { operation, turn, path, before, after, history, undoes } = value;
+  const { operation, turn, path, before, after, history, folders, undoes } = value;
   if (!isId(operation) || !isId(turn) || !isId(path)) return;
   if (before !== undefined && !isHash(before)) return;
   if (after !== undefined && !isHash(after)) return;
   if (history !== undefined && !isId(history)) return;
   if (undoes !== undefined && !isId(undoes)) return;
-  if (before === undefined && after === undefined) return;
+  if (folders !== undefined && !(isStrings(folders) && folders.length)) return;
+  if (before === undefined && after === undefined && folders?.at(-1) !== path) return;
   return {
     operation,
     turn,
@@ -115,6 +119,7 @@ function directWrite(value: Record<string, unknown>): DirectWrite | undefined {
     ...(before && { before }),
     ...(after && { after }),
     ...(history && { history }),
+    ...(folders && { folders }),
     ...(undoes && { undoes }),
   };
 }
@@ -480,6 +485,9 @@ export interface SpaceWrite extends DirectWrite {
   undone: boolean;
 }
 
+/** Whether a write made or took away a folder, which has no text. */
+export const isFolderWrite = ({ before, after }: Pick<DirectWrite, "before" | "after">) => !before && !after;
+
 /** Every write of the thread to the space, by operation, an Undo among them. */
 export function spaceWrites(events: readonly ThreadEvent[]): Map<string, SpaceWrite> {
   const writes = new Map<string, SpaceWrite>();
@@ -504,11 +512,12 @@ export function writtenIn(events: readonly ThreadEvent[], turn: string): Written
   return [...spaceWrites(events).values()].flatMap((write) => {
     if (write.turn !== turn || write.undoes || write.state === "unwritten") return [];
     const state = write.undone ? "undone" : write.state === "made" ? "made" : "unsure";
-    const { operation, path, before, history } = write;
+    const { operation, path, before, after, history } = write;
     return {
       operation,
       path,
       ...(!before && { created: true as const }),
+      ...(isFolderWrite({ before, after }) && { folder: true as const }),
       state,
       ...(state === "made" && (!before || history) && { undo: true as const }),
     };

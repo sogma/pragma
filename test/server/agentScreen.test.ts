@@ -319,10 +319,9 @@ describe("what is on screen, for a thread in the review sandbox", () => {
     for (const [at, kind] of Object.values(kinds).entries()) {
       const told = await context({ focused: files[at] });
       expect(told).toContain(`"focused":{"kind":"${kind}","path":"${files[at]}"`);
-      expect(told).toContain("This thread can't change it.");
+      expect(told).not.toContain("can't change it");
       await turn({ focused: files[at] }, async ({ invoke }) => {
         expect(await invoke(read(files[at]))).toMatchObject({ kind: "read" });
-        expect(await invoke(replace(files[at]))).toMatchObject({ code: "invalid", problems: [expect.any(String)] });
       });
     }
     for (const [name, kind] of Object.entries({ "Clip.mp4": "video", "Song.mp3": "audio file", "Paper.pdf": "PDF" })) {

@@ -114,7 +114,7 @@ export function createAppletPane(deps: AppletPaneDeps): AppletPane {
   function mount(file: AppletFileResponse): void {
     unmount();
     manifest = file.manifest;
-    const refusal = file.importError ?? appletRefusal(file.manifest);
+    const refusal = file.refusal ?? appletRefusal(file.manifest);
     if (refusal) {
       notice.textContent = refusal;
       notice.hidden = false;

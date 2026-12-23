@@ -397,10 +397,12 @@ export interface NodeCardDeps {
   fileLocked(): boolean;
   // A locked Flow takes no edits, so a missing pin offers none.
   locked(): boolean;
-  // A file a node names, read from the Flow's folder: an Applet node's, a
-  // Make Object's or an Add Row's Table. Then an Applet frame's markup with
-  // the node client.
+  // A file a node names, read from the Flow's folder: a Make Object's or an
+  // Add Row's Table.
   loadFile(stored: string): Promise<FileResponse>;
+  // An Applet node's file as kept, whatever change to it waits for review,
+  // and its frame's markup with the node client.
+  loadApplet(stored: string): Promise<FileResponse>;
   injectAppletRuntime(
     html: string,
     manifest: AppletManifest,
@@ -2497,7 +2499,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
     const picker = pickers.createAppletPicker(node, () => deps.remount(node.id));
     bindExposeToggle(node, "state", "object", picker.target, picker.el);
     const frame = createAppletFrame(node, {
-      loadFile: deps.loadFile,
+      loadFile: deps.loadApplet,
       injectRuntime: deps.injectAppletRuntime,
       persist: persistGraph,
       onLoaded: (file) => syncAppletNode(node, file),

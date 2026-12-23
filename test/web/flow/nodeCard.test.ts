@@ -67,6 +67,9 @@ function setup(edges: FlowEdgeInstance[] = []) {
     loadFile: vi.fn(async () => {
       throw new Error("no files in this test");
     }),
+    loadApplet: vi.fn(async () => {
+      throw new Error("no Applets in this test");
+    }),
     injectAppletRuntime: vi.fn(() => "<p>applet</p>"),
     remount: vi.fn(),
     fileMissing: vi.fn(),
@@ -1404,13 +1407,24 @@ describe("an Applet node's card", () => {
 
   async function mounted(config: Record<string, unknown>) {
     const { cards, deps } = setup();
-    deps.loadFile = vi.fn(async () => structuredClone(stage)) as unknown as NodeCardDeps["loadFile"];
+    deps.loadApplet = vi.fn(async () => structuredClone(stage)) as unknown as NodeCardDeps["loadApplet"];
     const applet = node("applet", config);
     const el = cards.build(applet);
     document.body.append(el);
     await vi.waitFor(() => expect(el.querySelector("iframe")).not.toBeNull());
     return { applet, el, deps, frame: el.querySelector("iframe") as HTMLIFrameElement };
   }
+
+  it("says why its Applet mustn't run, and never starts it", async () => {
+    const { cards, deps } = setup();
+    const refusal = "Two of its imports have the same name.";
+    deps.loadApplet = vi.fn(async () => ({ ...stage, refusal })) as unknown as NodeCardDeps["loadApplet"];
+    const el = cards.build(node("applet", { appletPath: "studio/stage.applet.html" }));
+    document.body.append(el);
+    await vi.waitFor(() => expect(el.querySelector(".flow-applet-status")?.textContent).toContain(refusal));
+    expect(el.querySelector("iframe")).toBeNull();
+    expect(deps.injectAppletRuntime).not.toHaveBeenCalled();
+  });
 
   it("shows its Applet's description over its title, and saves each port's for its pin", async () => {
     const { cards, deps } = setup();
@@ -1419,7 +1433,7 @@ describe("an Applet node's card", () => {
     };
     file.manifest.meta.description = "Block a shot: a camera, a figure and a light.";
     file.manifest.ports.outputs[1].description = "The camera's view.";
-    deps.loadFile = vi.fn(async () => file) as unknown as NodeCardDeps["loadFile"];
+    deps.loadApplet = vi.fn(async () => file) as unknown as NodeCardDeps["loadApplet"];
     const applet = node("applet", { appletPath: "studio/stage.applet.html" }, { label: "Blocking" });
     const el = cards.build(applet);
     document.body.append(el);

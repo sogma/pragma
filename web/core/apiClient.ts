@@ -1438,6 +1438,13 @@ export async function fetchFile(filePath: string): Promise<FileResponse> {
   return file;
 }
 
+/** The file as the space keeps it, whatever change to it waits for review. */
+export function fetchKeptFile(filePath: string): Promise<FileResponse> {
+  return request<FileResponse>(`/api/file?kept=1&path=${encodeURIComponent(filePath)}`, {
+    fallback: "Failed to load file",
+  });
+}
+
 // Thrown when the file no longer has the revision the save named:
 // something else wrote it since this copy was read, and nothing was written.
 // Unlike every other failure, retrying the same save can never succeed.

@@ -60,8 +60,6 @@ import {
   isMarkdownFile,
   pdfMediaTypeForPath,
   rasterImageMediaTypeForPath,
-  rowWithId,
-  type TableColumn,
   videoMediaTypeForPath,
 } from "../protocol/types.ts";
 import { CONTEXT_SECTION_LIMIT, type ContextSourceRegistry } from "./assistantContext.ts";
@@ -126,6 +124,7 @@ import {
 } from "./spaceFiles.ts";
 import { toolSet } from "./spaceReader.ts";
 import { readStructure } from "./structure.ts";
+import { columnIdChanges } from "./tableChange.ts";
 import type { ChatImages } from "./threads.ts";
 import type { ThumbnailStore } from "./thumbnailStore.ts";
 import { isPrivateFile, rootScopesOnDisk } from "./tree.ts";
@@ -358,8 +357,7 @@ function openPaneEdit(view: PaneBacked, mode: ChatMode): string {
 // What an open Flow's or Table's pane saves from its own copy, so a change
 // to it from chat would be lost: the name, metadata and format version, and
 // a Table's column ids, which the pane changes only after rewriting the
-// Flows that name them. A column whose cells reappear under a new id, or
-// whose label does, had its id changed.
+// Flows that name them.
 function heldByPane(relative: string, before: string, after: string): string[] {
   // A canvas's one held field, its title, is refused wherever it is changed.
   if (isCanvasFile(relative)) return [];
@@ -373,21 +371,7 @@ function heldByPane(relative: string, before: string, after: string): string[] {
     was.version !== wants.version ? "its format version" : "",
   ];
   if ("columns" in was && "columns" in wants) {
-    const kept = new Set(wants.columns.map((column) => column.id));
-    const old = new Set(was.columns.map((column) => column.id));
-    const added = wants.columns.filter((column) => !old.has(column.id));
-    const rows = was.rows.flatMap((row) => {
-      const now = row.id && rowWithId(was.rows, row.id) === row ? rowWithId(wants.rows, row.id) : undefined;
-      return now ? [[row, now] as const] : [];
-    });
-    for (const column of was.columns.filter((each) => !kept.has(each.id))) {
-      const moved = (to: TableColumn) =>
-        rows.some(([row]) => (row.values[column.id] ?? "") !== "") &&
-        rows.every(([row, now]) => (row.values[column.id] ?? "") === (now.values[to.id] ?? ""));
-      if (added.some((to) => to.label === column.label || moved(to))) {
-        held.push(`the \`${column.id}\` column's id (its \`data-field\`)`);
-      }
-    }
+    for (const id of columnIdChanges(was, wants)) held.push(`the \`${id}\` column's id (its \`data-field\`)`);
   }
   return held.filter(Boolean);
 }
@@ -1109,7 +1093,7 @@ export async function runChatOn(
     });
   }
   const systemSpec = spec
-    ? `${sandbox ? "Flows, Tables and canvases" : "Flows, Tables, canvases and Applets"} have exact file formats: read the kind's section with ` +
+    ? "Flows, Tables, Classes, canvases and Applets have exact file formats: read the kind's section with " +
       "read_pragma_spec, and for a Flow the section of each node type it uses, before proposing or " +
       "describing a change to one, rather than inferring the format from an existing file."
     : "";

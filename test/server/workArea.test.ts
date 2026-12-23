@@ -248,9 +248,10 @@ describe.each(workAreas)("$storage staging an operation", ({ create }) => {
         .list("Notes")
         .map((entry) => entry.path),
     ).toEqual([props]);
-    await expect(area.decide(area.review(a), "keep", allow)).rejects.toMatchObject({ code: "conflict" });
-    expect(area.working().readText(props)).toBe("Manual");
-    expect(area.kept().stat("Notes")).toBeUndefined();
+    // The folder is part of what the file needs, so it comes back with it.
+    await area.decide(area.review(a), "keep", allow);
+    expect(area.kept().readText(props)).toBe("Manual");
+    expect(area.kept().stat(cast)).toBeUndefined();
   });
 
   it("keeps a folder move without changing the snapshot used to validate it", async () => {
@@ -275,6 +276,50 @@ describe.each(workAreas)("$storage staging an operation", ({ create }) => {
     expect(area.kept().stat(path)?.sources).toBeUndefined();
     expect(area.kept().readText(path)).toBe("Mara");
     expect(area.kept().list("Notes")).toEqual([]);
+  });
+
+  it("brings a moved folder's own folders along, for what the operation puts there next", async () => {
+    const area = await create({ [cast]: "Mara" });
+    const a = area.begin(area.thread("A"));
+    const { revision: expected } = area.working().stat("Notes") ?? {};
+    assert(expected);
+    await area.stage(
+      call(a),
+      [
+        { kind: "move", path: "Notes", to: "Old/Drafts/Notes", expected },
+        { kind: "create", path: "Old/Drafts/Index.md", content: "Index" },
+      ],
+      allow,
+    );
+    await area.decide(area.review(a), "keep", allow);
+    expect(area.kept().readText("Old/Drafts/Notes/Cast.md")).toBe("Mara");
+    expect(area.kept().readText("Old/Drafts/Index.md")).toBe("Index");
+    expect(area.kept().stat("Notes")).toBeUndefined();
+    const b = area.begin(area.thread("B"));
+    const { revision: moved } = area.working().stat("Old") ?? {};
+    assert(moved);
+    const clash = [
+      { kind: "move", path: "Old", to: "Archive/Old", expected: moved },
+      { kind: "create", path: "ARCHIVE/Index.md", content: "Index" },
+    ] as const;
+    await expect(area.stage(call(b), clash, allow)).rejects.toMatchObject({ code: "conflict" });
+  });
+
+  it("brings a new file's folders with it, never one that reads as an entry already there", async () => {
+    const area = await create({ [cast]: "Mara", [budget]: "Draft" }, { sandboxIds: ["other"] });
+    const a = area.begin(area.thread("A"));
+    const make = (set: PendingSet, path: string) =>
+      area.stage(call(set, path), [{ kind: "create", path, content: "New" }], allow);
+    for (const path of ["notes/Props.md", "Budget.md/Props.md", "NOTES/Old/Props.md"]) {
+      await expect(make(a, path), path).rejects.toMatchObject({ code: "conflict" });
+    }
+    await make(a, "Story/Two.md");
+    const b = area.begin(area.thread("B", "other"));
+    await make(b, "story/One.md");
+    await area.decide(area.review(b), "keep", allow);
+    // The folder it brings is taken in another spelling since.
+    await expect(area.decide(area.review(a), "keep", allow)).rejects.toMatchObject({ code: "conflict" });
+    expect(area.kept().stat("Story/Two.md")).toBeUndefined();
   });
 
   it("pins immutable media ranges across a pending removal", async () => {

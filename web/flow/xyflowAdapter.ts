@@ -16,7 +16,7 @@ import type { GenerationSpend } from "../../src/protocol/flowExecutors.ts";
 import { newNodeId, nextIdSuffix, wireId } from "../../src/protocol/flowIds.ts";
 import { FLOW_NODE_REGISTRY, nodePorts } from "../../src/protocol/flowNodes.ts";
 import type { FlowEdgeInstance, FlowGraph, FlowNodeInstance, FlowPortType } from "../../src/protocol/types.ts";
-import { type FlowFileResponse, fetchFile, requestFlowGrant, requestFlowRevoke } from "../core/apiClient.ts";
+import { type FlowFileResponse, requestFlowGrant, requestFlowRevoke } from "../core/apiClient.ts";
 import { findDirectoryChildren } from "../core/spaceTree.ts";
 import { lockMessage } from "../lib/dom.ts";
 import { injectAppletNodeRuntime } from "../services/appletPage.ts";
@@ -428,7 +428,6 @@ export function createFlowView(elements: FlowElements, deps: FlowViewDeps & Flow
     modelFields: createModelFields(deps),
     contextMenu: deps.contextMenu,
     generate: (nodeId: string) => void flowRun.generate(nodeId),
-    loadFile: (stored: string) => fetchFile(flowTreePath(flowPath(), stored)),
     injectAppletRuntime: injectAppletNodeRuntime,
     previewResult: deps.previewResult,
     viewContext: deps.viewContext,

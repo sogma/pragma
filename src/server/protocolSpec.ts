@@ -88,7 +88,7 @@ function sectionMenu(spec: ProtocolSpec): string {
 export function specToolDescription(spec: ProtocolSpec): string {
   return (
     "Read one section of Pragma's spec: the exact file formats of Flows (.flow.html), Tables " +
-    "(.table.html) and Applets (.applet.html), the rules every space " +
+    "(.table.html), Classes (.class.html) and Applets (.applet.html), the rules every space " +
     "document follows, and each built-in Flow node type. Read the matching section before " +
     "writing or changing one of those files: an existing file is an example, not the format, and " +
     "shows only the node types and fields it happens to use. Sections link to each other by " +

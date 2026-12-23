@@ -2180,6 +2180,23 @@ describe("a page pending in the sandbox", () => {
     expect(controls.hidden).toBe(true);
   });
 
+  it("compares an Applet's code, its original colored as code", async () => {
+    const waiting = { ...applet(), html: "<html>\n<body>hello</body>\n</html>" };
+    const { pane, reviews } = setup("applet-source", waiting);
+    original.mockResolvedValue({ setId: "set", text: "<html>\n<body>hi</body>\n</html>", outdated: false });
+    await pane.setInput({ kind: "applet-source", path: waiting.path }, current);
+    reviews.update([{ ...PENDING, changes: [{ path: waiting.path, kind: "edit" }] }]);
+    const controls = q(pane.toolbarChange as HTMLElement, ".sandbox-diff-controls");
+    await vi.waitFor(() => expect(controls.hidden).toBe(false));
+    q<HTMLButtonElement>(controls, ".edit-proposal-show-changes").click();
+    const marked = (selector: string) => pane.view.dom.querySelector(selector)?.textContent;
+    expect([marked(".cm-proposal-insert"), marked(".sandbox-diff-removed")]).toEqual(["hello", "hi"]);
+    q<HTMLButtonElement>(controls, ".edit-proposal-show-original").click();
+    const copy = q(pane.element, ".editor-original .cm-editor");
+    expect(EditorView.findFromDOM(copy)?.state.doc.toString()).toBe("<html>\n<body>hi</body>\n</html>");
+    expect(copy.querySelectorAll(".cm-line span[class]").length).toBeGreaterThan(0);
+  });
+
   it("goes once the thread is decided, and starts from Edited for the thread's next changes", async () => {
     const { controls, show, reviews, added } = await open();
     await vi.waitFor(() => expect(controls.hidden).toBe(false));

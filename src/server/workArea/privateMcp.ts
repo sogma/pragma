@@ -24,6 +24,7 @@ import {
   agentInputs,
   type CommandResult,
   changeOutcome,
+  NEW_ENTRY_GUIDE,
   REFUSED_NEXT,
   RULES_NOT_IN_FORCE,
   workingPassages,
@@ -173,7 +174,7 @@ function tools(
     "read_space_file",
     {
       description:
-        "Read an entire working document by its exact space-relative path, or a file the user has on screen by the path it's named by. Classes, Applets and vector images can be read but not changed.",
+        "Read an entire working document by its exact space-relative path, or a file the user has on screen by the path it's named by.",
       inputSchema: inputs.read_space_file,
     },
     (args, { signal }) => run({ name: "read_space_file", arguments: args }, signal),
@@ -212,7 +213,7 @@ function tools(
     mcp.registerTool(
       "propose_create_document",
       {
-        description: `Create a complete new document at an unused space-relative path, ${place}. propose_edits says how a canvas is written.`,
+        description: `Create a new document at an unused space-relative path, ${place}. ${NEW_ENTRY_GUIDE} propose_edits says how a canvas is written.`,
         inputSchema: inputs.propose_create_document,
       },
       (args, { signal }) => run({ name: "propose_create_document", arguments: args }, signal),

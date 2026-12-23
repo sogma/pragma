@@ -200,7 +200,7 @@ describe("the built-in thread sandbox", () => {
   // The second Table sits outside the thread's folder, where the assistant
   // reads and never changes anything.
   it.each(["Notes/Cast.table.html", "Other/Cast.table.html"])(
-    "keeps a Flow that takes its pins from %s, unless that Table's columns change first",
+    "brings a Flow that takes its pins from %s up to date at Keep, for the user to look at again",
     async (tablePath) => {
       const { app, root } = fixture();
       const source = flow("prompt", { text: "before" });
@@ -211,15 +211,65 @@ describe("the built-in thread sandbox", () => {
       expect((await ask(app)).status).toBe(200);
       const stale = await details(app);
       writeFileSync(path.join(root, tablePath), table("different"));
-      expect((await decide(app, stale, "keep")).status).toBe(409);
-      expect((await decide(app, stale, "discard")).status).toBe(204);
+      const refused = await decide(app, stale, "keep");
+      expect(refused.status).toBe(409);
+      expect(await refused.text()).toContain("the Flow was brought up to date");
       expect(readFileSync(path.join(root, flowPath), "utf8")).toBe(source);
-      expect((await ask(app)).status).toBe(200);
+      // What it says now is a later version, which no screen has shown.
+      expect((await decide(app, stale, "keep")).status).toBe(409);
       expect((await decide(app, await details(app), "keep")).status).toBe(204);
       const kept = parseFlowFile(readFileSync(path.join(root, flowPath), "utf8"));
       expect(kept?.graph.nodes[0].config.columns).toMatchObject([{ id: "different" }]);
     },
   );
+
+  it("refuses to keep a Flow whose Table is gone, and says so", async () => {
+    const { app, root } = fixture();
+    writeFileSync(path.join(root, tablePath), table("name"));
+    model(async (tools) => {
+      const made = flow("makeObject", { tablePath: "Cast.table.html" });
+      await invoke(tools, "propose_create_document", { path: flowPath, content: made });
+    });
+    expect((await ask(app)).status).toBe(200);
+    rmSync(path.join(root, tablePath));
+    const refused = await decide(app, await details(app), "keep");
+    expect(refused.status).toBe(409);
+    expect(await refused.text()).toContain("“Story.flow.html” no longer fits the files it uses");
+    expect((await decide(app, await details(app), "discard")).status).toBe(204);
+  });
+
+  it("keeps a whole project in new folders at once, an empty one among them", async () => {
+    const { app, root } = fixture();
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg"/>';
+    const applet = "<p>Dials</p>";
+    model(async (tools) => {
+      for (const [name, content] of Object.entries({
+        "Notes/Film/Stills/": undefined,
+        "Notes/Film/Art/Logo.svg": svg,
+        "Notes/Film/Dials.applet.html": applet,
+        "Notes/Film/Cast.table.html": table("name"),
+        "Notes/Film/Story.flow.html": flow("makeObject", { tablePath: "Cast.table.html" }),
+      })) {
+        const said = await invoke(tools, "propose_create_document", { path: name, ...(content && { content }) });
+        expect(said).toContain("Staged");
+      }
+    });
+    expect((await ask(app)).status).toBe(200);
+    const review = await details(app);
+    expect(review.changes.map(({ path, kind }) => [path, kind])).toEqual([
+      ["Notes/Film/Stills", "folder"],
+      ["Notes/Film/Art/Logo.svg", "create"],
+      ["Notes/Film/Dials.applet.html", "create"],
+      ["Notes/Film/Cast.table.html", "create"],
+      ["Notes/Film/Story.flow.html", "create"],
+    ]);
+    expect(review.changes[1].after).toBe(svg);
+    expect(review.changes[2].after).toBe(applet);
+    expect(existsSync(path.join(root, "Notes/Film"))).toBe(false);
+    expect((await decide(app, review, "keep")).status).toBe(204);
+    expect(readFileSync(path.join(root, "Notes/Film/Art/Logo.svg"), "utf8")).toBe(svg);
+    expect(existsSync(path.join(root, "Notes/Film/Stills"))).toBe(true);
+  });
 
   it("uses one index for distinct views and refuses stale thread actions in either direction", async () => {
     const { root, spaceId, app, start, mount } = fixture();

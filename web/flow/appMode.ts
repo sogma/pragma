@@ -159,9 +159,9 @@ export interface AppModeDeps {
   run(): Promise<void>;
   // A Generate node's Generate.
   generate(nodeId: string): void;
-  // An Applet node's file, read from the Flow's folder, and its frame's
-  // markup with the node client.
-  loadFile(stored: string): Promise<FileResponse>;
+  // An Applet node's file as kept, read from the Flow's folder, and its
+  // frame's markup with the node client.
+  loadApplet(stored: string): Promise<FileResponse>;
   injectAppletRuntime(
     html: string,
     manifest: AppletManifest,
@@ -430,7 +430,7 @@ export function createAppMode(deps: AppModeDeps): AppMode {
     const wrap = document.createElement("div");
     wrap.className = "flow-app-field flow-app-applet";
     const frame = createAppletFrame(node, {
-      loadFile: deps.loadFile,
+      loadFile: deps.loadApplet,
       injectRuntime: deps.injectAppletRuntime,
       persist: () => persistAppModeEdit(node.id),
       fillsTile: true,

@@ -113,7 +113,7 @@ export function createAppletFrame(node: FlowNodeInstance, deps: AppletFrameDeps)
       showStatus(`${path} isn't an Applet`, true);
       return;
     }
-    const problem = file.importError ?? appletNodeProblem(file.manifest);
+    const problem = file.refusal ?? appletNodeProblem(file.manifest);
     if (problem) {
       showStatus(problem, true);
       return;

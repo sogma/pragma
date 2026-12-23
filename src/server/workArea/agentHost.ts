@@ -4,10 +4,11 @@ import { z } from "zod";
 import { entryNamesIn, isSpaceSkillAddress, parseSkillAddress } from "../../protocol/agentsAddress.ts";
 import type { PassageResults, SpaceTreeNode } from "../../protocol/api.ts";
 import { isAssistantRulesFile } from "../../protocol/assistantRules.ts";
-import { illegalEntryNameReason, isHiddenName } from "../../protocol/entryName.ts";
+import { parseClassFile } from "../../protocol/classFile.ts";
+import { illegalEntryNameReason, isHiddenName, isNamed } from "../../protocol/entryName.ts";
 import { isPresetPath, PRESETS_FILENAME, presetFolders } from "../../protocol/presets.ts";
 import { isPrivateContent } from "../../protocol/privacy.ts";
-import { isHiddenPath } from "../../protocol/relativeReference.ts";
+import { isHiddenPath, resolveFileReference } from "../../protocol/relativeReference.ts";
 import {
   basenameOf,
   dirnameOf,
@@ -17,12 +18,10 @@ import {
   parseRootedPath,
   type RootedPath,
 } from "../../protocol/rootedPath.ts";
-import { parseTableFile } from "../../protocol/tableFile.ts";
-import { serializeTableFile } from "../../protocol/tableHtml.ts";
 import {
-  emptyTable,
+  audioMediaTypeForPath,
   type GenerateImageInput,
-  holdsPath,
+  imageMediaTypeForPath,
   isAppletFile,
   isCanvasFile,
   isClassFile,
@@ -31,23 +30,28 @@ import {
   isMarkdownFile,
   isTableFile,
   mediaTypeForPath,
-  type TableColumn,
-  type TableFile,
-  type TableRow,
-  tableCell,
-  unusedRowId,
   vectorImageMediaTypeForPath,
+  videoMediaTypeForPath,
 } from "../../protocol/types.ts";
+import type { ImportReader } from "../appletImports.ts";
 import { checkCanvas } from "../canvasChange.ts";
-import { checkFlowInView } from "../checkProposal.ts";
+import { checkFlowInView, checkSourceInView, type FlowReferences } from "../checkProposal.ts";
 import { applyChanges, changesInput } from "../findReplace.ts";
 import { createPassageSearch, PASSAGE_DESCRIPTION, passageInput } from "../passageSearch.ts";
 import { isLookable, type LookItem, lookInputs, pictureName } from "../shownPictures.ts";
+import { checkTableChange, type NamedPath } from "../tableChange.ts";
 import type { WriteDocument } from "./directWrites.ts";
 import type { AgentScreen } from "./screen.ts";
 import { checkSkillFile, isOpenSkill } from "./skillChange.ts";
-import { type PendingSet, type SpaceFS, WorkAreaError, type WorkAreaFailure, type WorkThread } from "./spaceFS.ts";
-import type { Receipt, StagingBackend } from "./stagingBackend.ts";
+import {
+  type PendingSet,
+  type SpaceEntry,
+  type SpaceFS,
+  WorkAreaError,
+  type WorkAreaFailure,
+  type WorkThread,
+} from "./spaceFS.ts";
+import type { Mutation, Receipt, StagingBackend } from "./stagingBackend.ts";
 
 const path = z.string().min(1);
 export const agentInputs = {
@@ -55,7 +59,7 @@ export const agentInputs = {
   read_space_file: z.strictObject({ path }),
   search_space_passages: z.strictObject(passageInput),
   ...lookInputs,
-  propose_create_document: z.strictObject({ path, content: z.string() }),
+  propose_create_document: z.strictObject({ path, content: z.string().optional() }),
   propose_edits: z.strictObject({ path, changes: changesInput }),
   propose_edit_file: z.strictObject({ path, newContent: z.string() }),
 };
@@ -82,12 +86,19 @@ export type CommandResult =
   | { kind: "passages"; data: PassageResults & { folders: string[] } }
   | { kind: "pictures"; items: LookItem[] }
   /** `outside` marks one outside the folders the thread changes. */
-  | { kind: "staged"; callId: string; receipt: Receipt; outside?: true }
+  | { kind: "staged"; callId: string; receipt: Receipt; outside?: true; unfit?: UnfitFlow[] }
   /** Changed in the space itself. */
-  | { kind: "written"; path: string; undo: boolean }
+  | { kind: "written"; path: string; undo: boolean; unfit?: UnfitFlow[] }
   /** Another thread's waiting changes hold the path, or supply what it needs. */
   | { kind: "blocked"; path: string; thread: string; needs?: string[] }
   | { kind: "refused"; code: WorkAreaFailure; problems?: string[] };
+
+/** A waiting Flow a change left with problems, by the Table or Applet it
+ * uses. */
+export interface UnfitFlow {
+  path: string;
+  problems: string[];
+}
 
 export interface AgentImage extends GenerateImageInput {
   label: string;
@@ -164,6 +175,16 @@ export interface AgentHost {
 
 /** What became of a change, in words for the model that asked for it. */
 export function changeOutcome(result: Extract<CommandResult, { kind: "staged" | "written" | "blocked" }>): string {
+  const unfit = "unfit" in result ? result.unfit : undefined;
+  if (!unfit?.length) return outcomeOf(result);
+  const left = unfit.flatMap(({ path, problems }) => [
+    `This leaves the Flow ${JSON.stringify(path)}, which waits in this thread, with problems. Mend it, or the user can't keep these changes:`,
+    ...problems.map((problem) => `- ${problem}`),
+  ]);
+  return [outcomeOf(result), ...left].join("\n");
+}
+
+function outcomeOf(result: Parameters<typeof changeOutcome>[0]): string {
   if (result.kind === "staged") {
     const { paths } = result.receipt;
     return [
@@ -187,6 +208,11 @@ export function changeOutcome(result: Extract<CommandResult, { kind: "staged" | 
     : "has another thread's changes waiting for review";
   return `Nothing was changed at ${path}. ${needs} ${waits}. Tell the user, who can keep or discard them in that thread.`;
 }
+
+/** How the tool that creates is told of a path. */
+export const NEW_ENTRY_GUIDE =
+  "Include the file's extension and entire content. Folders in the path that aren't there are made with it. " +
+  "For an empty folder, end the path in `/` and give no content.";
 
 /** Follows a thread's own waiting rules wherever they are read. */
 export const RULES_NOT_IN_FORCE =
@@ -218,15 +244,15 @@ function within(folders: readonly string[], path: string): boolean {
   return folders.some((folder) => isWithinAddress(folder, path));
 }
 
-/** What a thread may change, each kind one its review can show and keep. */
+/** What a thread may read and change, each kind one its review can show and
+ * keep. */
 export function supportedDocument(path: string) {
-  return isMarkdownFile(path) || isFountainFile(path) || isTableFile(path) || isFlowFile(path) || isCanvasFile(path);
-}
-
-/** What a thread may read, wider than what it may change. */
-export function readableDocument(path: string) {
   return (
-    supportedDocument(path) ||
+    isMarkdownFile(path) ||
+    isFountainFile(path) ||
+    isTableFile(path) ||
+    isFlowFile(path) ||
+    isCanvasFile(path) ||
     isClassFile(path) ||
     isAppletFile(path) ||
     vectorImageMediaTypeForPath(path) !== undefined
@@ -238,13 +264,7 @@ function mayRead(access: AgentGrants, path: string) {
   return within(access.read, path) || !!access.shown?.includes(path);
 }
 
-function visibleFile(
-  view: SpaceFS,
-  kept: SpaceFS,
-  target: string,
-  access: AgentGrants,
-  readable: (path: string) => boolean = readableDocument,
-) {
+function visibleFile(view: SpaceFS, kept: SpaceFS, target: string, access: AgentGrants) {
   if (!mayRead(access, target)) throw new WorkAreaError("unavailable", "No such file");
   const file = view.stat(target, "literal");
   if (file?.kind !== "file" || file.sources?.some((path) => !mayRead(access, path))) {
@@ -253,7 +273,7 @@ function visibleFile(
   // A pending rename can change which parser checks privacy. Test the working
   // bytes under every spelling and preserve the restrictions of kept files.
   const paths = [target, ...(file.sources ?? [])];
-  if (!paths.every(readable)) throw new WorkAreaError("unavailable", "No such file");
+  if (!paths.every(supportedDocument)) throw new WorkAreaError("unavailable", "No such file");
   const content = view.readText(target);
   if (
     content.includes("\0") ||
@@ -284,7 +304,7 @@ function unlessUnavailable<T>(read: () => T): T | undefined {
 }
 
 function listedFile(view: SpaceFS, kept: SpaceFS, path: string, access: AgentGrants) {
-  if (!readableDocument(path) || isAssistantRulesFile(path)) return;
+  if (!supportedDocument(path) || isAssistantRulesFile(path)) return;
   return unlessUnavailable(() => visibleFile(view, kept, path, access));
 }
 
@@ -295,7 +315,7 @@ export function openedEntry(view: SpaceFS, kept: SpaceFS, target: string) {
   const entry = view.stat(target, "literal");
   if (entry?.kind === "directory") return { kind: "folder" as const };
   if (!entry) return;
-  if (!readableDocument(target)) return { kind: "file" as const };
+  if (!supportedDocument(target)) return { kind: "file" as const };
   const file = unlessUnavailable(() => visibleFile(view, kept, target, { read: [""] }));
   return file && { kind: "file" as const, content: file.content };
 }
@@ -406,132 +426,30 @@ export function flowAccess(access: AgentGrants, path: string): AgentGrants {
   return isOutside(access, path) ? { ...access, edit: access.read } : access;
 }
 
-// The first line of a Table written otherwise than Pragma writes it.
-function miswritten(text: string, table: TableFile): string | undefined {
-  const lines = text.trim().split("\n");
-  const exact = serializeTableFile(table).trim().split("\n");
-  const at = exact.findIndex((line, index) => line !== lines[index]);
-  if (at === -1 && lines.length === exact.length) return;
-  const quoted = (line: string | undefined) => (line === undefined ? "nothing" : `\`${line.slice(0, 300)}\``);
-  const index = at === -1 ? exact.length : at;
-  return `Line ${index + 1} is ${quoted(lines[index])} where Pragma writes ${quoted(exact[index])}.`;
-}
-
-// What in a Table keeps it from being staged at all, whatever its rows say.
-function unsupportedTable({ version, columns, links }: TableFile, added: boolean): string | undefined {
-  if (version !== emptyTable().version) return `its format version is ${JSON.stringify(version)}`;
-  if (!columns.length) return "it has no columns";
-  if (links?.length) return "it links Flows";
-  for (const { id, type, mediaFolder, unknownType, unknownAttributes } of columns) {
-    if (added && (holdsPath(type) || mediaFolder)) return `its column ${JSON.stringify(id)} holds paths`;
-    if (unknownType || unknownAttributes) {
-      return `its column ${JSON.stringify(id)} has a type or an attribute Pragma doesn't know`;
-    }
-  }
-}
-
-// Gives each added row an id, or says which path cell changed. Nothing here
-// checks what a path names, so only the user sets one: a row keeps its own.
-//
-// A row already there never gains an id. One without is told by its cells when
-// unchanged, else by its place or its paths, never by a value many rows share.
-// A row that lost only its path is that row still, not an added one.
-function settleRows({ columns, rows }: TableFile, prior: readonly TableRow[]): string | undefined {
-  const paths = columns.filter(({ type }) => holdsPath(type));
-  const others = columns.filter(({ type }) => !holdsPath(type));
-  const cell = (row: TableRow | undefined, { id }: TableColumn) => (row && tableCell(row.values, id)) ?? "";
-  const same = (row: TableRow, was: TableRow, among: readonly TableColumn[]) =>
-    among.every((each) => cell(row, each) === cell(was, each));
-  const filled = (row: TableRow, among: readonly TableColumn[]) => among.some((each) => cell(row, each));
-  const cells = (row: TableRow) => JSON.stringify(columns.map((each) => cell(row, each)));
-
-  const left = new Set(prior.filter(({ id }) => !id));
-  const byId = new Map(prior.map((row) => [row.id, row]));
-  const byCells = Map.groupBy(left, cells);
-  // Every unchanged row is claimed before a changed one looks for its own.
-  const claimed = rows.map((row) => (row.id ? byId.get(row.id) : byCells.get(cells(row))?.shift()));
-  for (const was of claimed) if (was) left.delete(was);
-  const changedRow = (row: TableRow, inPlace: TableRow | undefined) => {
-    if (inPlace && left.has(inPlace) && same(row, inPlace, paths)) return inPlace;
-    const among = filled(row, paths) ? paths : others;
-    return filled(row, among) ? [...left].find((was) => same(row, was, among)) : undefined;
-  };
-
-  const ids = new Set([...prior, ...rows].map(({ id }) => id));
-  let place = 0;
-  for (const [index, row] of rows.entries()) {
-    const was = claimed[index] ?? (row.id ? undefined : changedRow(row, prior[place]));
-    if (was) {
-      left.delete(was);
-      place = prior.indexOf(was) + 1;
-    }
-    const changed = paths.find((each) => cell(row, each) !== cell(was, each));
-    if (changed) {
-      return (
-        `A path can't be set, changed or cleared from here: row ${index + 1}, column ${JSON.stringify(changed.id)}. ` +
-        "Leave each row's paths and `data-id` as they are and a new row's paths empty. Tell the user, who can edit them."
-      );
-    }
-    if (row.id || was) continue;
-    row.id = unusedRowId(ids);
-    ids.add(row.id);
-  }
-}
-
-// The general reader tolerates markup it cannot preserve. Only accept tables
-// that round-trip, without linked actions, new paths or schema edits.
-// A refusal says why, since the model can fix its own text but not the file.
-function tableContent(text: string, before?: string): { text: string } | { problem: string } {
-  const prior = before === undefined ? undefined : parseTableFile(before);
-  if (before !== undefined) {
-    const why = !prior
-      ? "Pragma can't read it"
-      : (unsupportedTable(prior, false) ?? (miswritten(before, prior) && "it isn't written the way Pragma writes one"));
-    if (why) return { problem: `This Table can't be changed from here: ${why}. Tell the user, who can edit it.` };
-  }
-  const table = parseTableFile(text);
-  if (!table) return { problem: "This isn't a Table Pragma can read." };
-  const why = !prior && unsupportedTable(table, true);
-  if (why) return { problem: `This Table can't be made from here: ${why}.` };
-  if (prior && serializeTableFile({ ...table, rows: [] }) !== serializeTableFile({ ...prior, rows: [] })) {
-    return {
-      problem: "Only a Table's rows can change here. Leave its title, metadata, columns, layout and cards as they are.",
-    };
-  }
-  const line = miswritten(text, table);
-  if (line) return { problem: `The Table isn't in Pragma's exact format. ${line}` };
-  if (!prior && table.metadata?.length) return { problem: "Leave a new Table's metadata block empty." };
-  const fields = new Set(table.columns.map((column) => column.id));
-  if (fields.size < table.columns.length || table.columns.some((column) => !column.id.trim())) {
-    return { problem: "Each column needs a `data-field` of its own." };
-  }
-  if ([...(table.card ?? []), ...(table.smallCard ?? [])].some((tile) => "field" in tile && !fields.has(tile.field))) {
-    return { problem: "The Table's card names a column it doesn't have." };
-  }
-  const ids = new Set<string>();
-  for (const { id } of table.rows) {
-    if (!id) continue;
-    if (!id.trim() || ids.has(id)) {
-      return {
-        problem: `A row's \`data-id\` is blank or used twice: ${JSON.stringify(id)}. Omit it on a new row.`,
-      };
-    }
-    ids.add(id);
-  }
-  const problem = settleRows(table, prior?.rows ?? []);
-  return problem ? { problem } : { text: serializeTableFile(table) };
-}
-
-function checkedText(target: string, content: string, before?: string) {
-  if (
-    !supportedDocument(target) ||
-    content.includes("\0") ||
-    !content.isWellFormed() ||
-    isPrivateContent(target, content)
-  ) {
+function checkText(target: string, content: string) {
+  if (content.includes("\0") || !content.isWellFormed() || isPrivateContent(target, content)) {
     throw new WorkAreaError("invalid", "Unsupported document");
   }
-  return isTableFile(target) ? tableContent(content, before) : { text: content };
+}
+
+// The files a Class newly links, which its rows are given.
+function newLinks(target: string, content: string, before = ""): NamedPath[] {
+  if (!isClassFile(target)) return [];
+  const had = parseClassFile(before)?.links;
+  return (parseClassFile(content)?.links ?? [])
+    .filter((link) => !had?.includes(link))
+    .map((value) => ({ value, where: "The Class's links", wants: "file" }));
+}
+
+// What a thread reads of a file an Applet imports: one it may not read is
+// absent.
+function importsIn(view: SpaceFS, access: AgentGrants, found?: (entry: SpaceEntry) => void): ImportReader {
+  return async (path) => {
+    const entry = within(access.read, path) ? view.stat(path) : undefined;
+    if (entry?.kind !== "file" || entry.sources?.length) return;
+    found?.(entry);
+    return { path, bytes: view.readBytes(path) };
+  };
 }
 
 // Validation can yield before the stage or Keep lock is acquired. Pin the
@@ -544,29 +462,31 @@ export async function prepareFlow(
   content: string,
   before?: string,
 ) {
-  const dependencies = new Map<string, { revision?: string; write: boolean }>();
-  const checked = await checkFlowInView(
-    {
-      at(path, use) {
-        if (isLibraryPath(path) || !within(access.read, path) || isAssistantRulesFile(path)) return;
-        const write = use === "write" || !!dependencies.get(path)?.write;
-        if (write && !within(access.edit ?? [], path)) return;
-        const entry = view.stat(path);
-        if (!entry || entry.sources?.length) return;
-        const revision = entry.kind === "file" ? entry.revision : undefined;
-        dependencies.set(path, { revision, write });
-        if (entry.kind === "directory") return "folder";
-        if (mediaTypeForPath(path)) return { text: "" };
-        return { text: visibleFile(view, kept, path, access, supportedDocument).content };
-      },
+  type Dependencies = Map<string, { revision?: string; write: boolean }>;
+  const references = (found: Dependencies): FlowReferences => ({
+    at(path, use) {
+      if (isLibraryPath(path) || !within(access.read, path) || isAssistantRulesFile(path)) return;
+      const write = use === "write" || !!found.get(path)?.write;
+      if (write && !within(access.edit ?? [], path)) return;
+      const entry = view.stat(path);
+      if (!entry || entry.sources?.length) return;
+      const revision = entry.kind === "file" ? entry.revision : undefined;
+      found.set(path, { revision, write });
+      if (entry.kind === "directory") return "folder";
+      if (mediaTypeForPath(path)) return { text: "" };
+      return { text: visibleFile(view, kept, path, access).content };
     },
-    target,
-    content,
-    before,
-  );
+    imported: importsIn(view, access, ({ path, revision }) => found.set(path, { revision, write: false })),
+  });
+  const dependencies: Dependencies = new Map();
+  const checked = await checkFlowInView(references(dependencies), target, content, before, references(new Map()));
+  // A folder is a need only while it isn't in the space, whose own may gain
+  // and lose files freely.
+  const isNeed = ([path, { revision }]: [string, { revision?: string }]) =>
+    revision !== undefined || kept.stat(path)?.kind !== "directory";
   return {
     ...checked,
-    needs: [...dependencies].filter(([, entry]) => entry.revision).map(([path]) => path),
+    needs: [...dependencies].filter(isNeed).map(([path]) => path),
     verify(current: SpaceFS, grants?: AgentGrants) {
       for (const [path, { revision, write }] of dependencies) {
         if (!grants || !within(grants.read, path) || (write && !within(grants.edit ?? [], path)))
@@ -579,8 +499,61 @@ export async function prepareFlow(
   };
 }
 
+/** This thread's waiting Flows, each checked and filled in again over the
+ * files as its review has them. A Flow copies its Tables' columns and its
+ * Applets' ports, so a later change to one leaves the copy behind. */
+export async function waitingFlows(backend: StagingBackend, set: PendingSet, access: AgentGrants) {
+  const changed = backend.review(set).operations.flatMap(({ changes }) => changes.map(({ path }) => path));
+  const view = backend.reviewView(set);
+  const kept = backend.kept();
+  const flows = [];
+  for (const path of new Set(changed.filter(isFlowFile))) {
+    const file = view.stat(path);
+    if (file?.kind !== "file") continue;
+    const content = view.readText(path);
+    const before = kept.stat(path) ? kept.readText(path) : undefined;
+    const flow = await prepareFlow(view, kept, flowAccess(access, path), path, content, before);
+    flows.push({ path, revision: file.revision, flow, stale: !flow.problems.length && flow.content !== content });
+  }
+  return flows;
+}
+
+/** Stages a waiting Flow as `waitingFlows` filled it in again, as part of the
+ * turn that last changed it. */
+export async function refitFlow(
+  backend: StagingBackend,
+  set: PendingSet,
+  { path, revision, flow }: Awaited<ReturnType<typeof waitingFlows>>[number],
+  grants: () => AgentGrants | undefined,
+) {
+  const by = backend
+    .review(set)
+    .operations.findLast(
+      (each) => each.by.kind === "assistant" && each.changes.some((change) => change.path === path),
+    )?.by;
+  const turnId = by?.kind === "assistant" ? by.turn : randomUUID();
+  const change = { kind: "replace", path, expected: revision, content: flow.content, needs: flow.needs } as const;
+  await backend.stage({ set, turnId, callId: randomUUID() }, [change], () => {
+    const access = grants();
+    flow.verify(backend.reviewView(set), access && flowAccess(access, path));
+  });
+}
+
 const UNCHANGEABLE =
-  "Only notes, screenplays, Tables, Flows and canvases can change from this thread. Describe the change for the user to make.";
+  "Only notes, screenplays, Tables, Classes, Flows, canvases, Applets and vector images can change from this thread. Describe the change for the user to make.";
+
+// How a path a document names is written otherwise than what it leads to.
+function misnamed(path: string, value: string, kind: "file" | "folder", wants: NamedPath["wants"]) {
+  if (wants === "folder") return kind === "folder" ? undefined : "isn't a folder.";
+  if (wants === "entry") {
+    if (value.endsWith("/") === (kind === "folder")) return;
+    return kind === "folder" ? "is a folder, so its path ends in `/`." : "is a file, so its path doesn't end in `/`.";
+  }
+  if (kind === "folder") return "is a folder, not a file.";
+  if (wants === "flow") return isFlowFile(path) ? undefined : "isn't a Flow.";
+  const shows = imageMediaTypeForPath(path) ?? videoMediaTypeForPath(path) ?? audioMediaTypeForPath(path);
+  return wants === "file" || shows ? undefined : "isn't a picture, a video or a sound.";
+}
 
 /** The folder a gallery look shows: the first pane's that shows one of the
  * space. */
@@ -603,7 +576,10 @@ type Writing = Extract<AgentCommand, { name: `propose_${string}` }>;
 // The whole text a call asks for, over the file's own when it has one.
 function newText(request: Writing, before = "") {
   if (request.name === "propose_edits") return applyChanges(before, request.arguments.changes);
-  return { text: request.name === "propose_edit_file" ? request.arguments.newContent : request.arguments.content };
+  if (request.name === "propose_edit_file") return { text: request.arguments.newContent };
+  const { content } = request.arguments;
+  if (content !== undefined) return { text: content };
+  return { problem: "Give the file's entire content. A path ending in `/` makes an empty folder, with none." };
 }
 
 function editorTools(
@@ -715,6 +691,43 @@ function editorTools(
     }
   }
 
+  // Why nothing can be made at `target`, for the model to mend: its missing
+  // folders come with it, but never one that reads as an entry already there.
+  function placeProblem(target: string): string | undefined {
+    if (isSpaceSkillAddress(target)) return;
+    const { view } = current();
+    let folder = "";
+    for (const name of target.split("/").slice(0, -1)) {
+      const path = folder ? `${folder}/${name}` : name;
+      const entry = view.stat(path);
+      if (entry?.kind === "file") return `\`${path}\` is a file, not a folder.`;
+      if (!entry) {
+        const taken = view.list(folder).find((each) => isNamed(basenameOf(each.path), name));
+        return taken && `\`${taken.path}\` is already there, spelled that way: use that spelling.`;
+      }
+      folder = path;
+    }
+  }
+
+  // A cell shows the file it names, and a Flow reads it, so only one the
+  // thread may read will do, there now or waiting with it.
+  function checkNamed(target: string, named: readonly NamedPath[]) {
+    const { access, view, kept } = current();
+    const needs = new Set<string>();
+    const problems = named.flatMap(({ value, where, wants }) => {
+      const path = resolveFileReference(dirnameOf(target), value.trim());
+      if (path !== undefined && isLibraryPath(path))
+        return [`${where}: a library's file can't be named from this thread. Tell the user, who can set it.`];
+      const entry = path !== undefined && within(access.read, path) ? openedEntry(view, kept, path) : undefined;
+      if (path === undefined || !entry) return [`${where}: there's nothing at "${value}" this thread can use.`];
+      const problem = misnamed(path, value.trim(), entry.kind, wants);
+      if (problem) return [`${where}: "${value}" ${problem}`];
+      if (kept.stat(path)?.kind !== view.stat(path)?.kind) needs.add(path);
+      return [];
+    });
+    return { problems, needs: [...needs] };
+  }
+
   // A layer draws the file it names, and the thread can ask to see the
   // picture: naming one is reading it, so only a file it may read will do.
   async function canvasText(target: string, content: string, before: string | undefined) {
@@ -728,6 +741,18 @@ function editorTools(
       return undefined;
     });
     return { ...checked, needs: [...needs] };
+  }
+
+  // This thread's own Flows that wait, brought up to date with a Table or an
+  // Applet just changed. One it no longer fits is the model's to mend.
+  async function refit(target: string): Promise<{ unfit?: UnfitFlow[] }> {
+    if (!isTableFile(target) && !isAppletFile(target)) return {};
+    const unfit: UnfitFlow[] = [];
+    for (const waiting of await waitingFlows(backend, set, current().access)) {
+      if (waiting.stale) await refitFlow(backend, set, waiting, grants);
+      else if (waiting.flow.problems.length) unfit.push({ path: waiting.path, problems: waiting.flow.problems });
+    }
+    return unfit.length ? { unfit } : {};
   }
 
   // What of `needs` one view has otherwise than the other.
@@ -757,6 +782,42 @@ function editorTools(
           operation.by.turn === turnId &&
           operation.changes.some(({ path, after }) => path === target && after?.revision === revision),
       );
+  }
+
+  // Makes a checked change in the space, or stages it where it must wait. No
+  // content makes a folder.
+  async function make(
+    target: string,
+    file: { revision: string } | undefined,
+    change: { content?: string; needs?: string[]; waits?: boolean; verify?(): void },
+  ): Promise<Extract<CommandResult, { kind: "staged" | "written" }>> {
+    const { content, needs, verify } = change;
+    const recheck = (): undefined => {
+      if (file) replacement(target);
+      else creation(target);
+      verify?.();
+    };
+    const { access } = current();
+    const waits = change.waits || mustWait(access, target) || backend.owner(set.sandboxId, target);
+    if (write && !waits) {
+      // The user can take a folder back while the write waits its turn.
+      const authorize = (): undefined => {
+        recheck();
+        if (mustWait(current().access, target)) throw new WorkAreaError("denied", "This change must wait");
+      };
+      const { undo } = await write({ set, path: target, expected: file?.revision, content }, authorize);
+      left.set(target, backend.kept().stat(target)?.revision);
+      return { kind: "written", path: target, undo };
+    }
+    const callId = randomUUID();
+    const mutation: Mutation =
+      content === undefined
+        ? { kind: "mkdir", path: target }
+        : file
+          ? { kind: "replace", path: target, expected: file.revision, content, needs }
+          : { kind: "create", path: target, content, needs };
+    const receipt = await backend.stage({ set, turnId, callId }, [mutation], recheck);
+    return { kind: "staged", callId, receipt, ...(isOutside(access, target) && { outside: true }) };
   }
 
   async function invoke(input: AgentCommand, priorReads: ReadonlyMap<string, string>): Promise<CommandResult> {
@@ -789,7 +850,7 @@ function editorTools(
       if (request.name === "read_space_file") {
         const { access } = current();
         if (isLibraryPath(target) && !within(access.read, target)) {
-          if (!readableDocument(target)) throw new WorkAreaError("unavailable", "No such file");
+          if (!supportedDocument(target)) throw new WorkAreaError("unavailable", "No such file");
           const content = await onScreenLibrary(target)
             .readLibrary(target)
             .catch(() => {
@@ -802,69 +863,62 @@ function editorTools(
         const waiting = typeof waitingRules(target) === "string";
         return { kind: "read", path: target, content: file.content, ...(waiting && { waiting }) };
       }
+      const refused = (problems: string[]): CommandResult => ({ kind: "refused", code: "invalid", problems });
+      const folder = request.name === "propose_create_document" && request.arguments.path.endsWith("/");
       // Told by the name alone, so it says nothing of what is there.
-      if (readableDocument(target) && !supportedDocument(target)) {
-        return { kind: "refused", code: "invalid", problems: [UNCHANGEABLE] };
-      }
+      if (folder && isSpaceSkillAddress(target)) return refused(["A skill's folders come with its files."]);
+      if (folder && request.arguments.content) return refused(["A folder has no content: name a file in it instead."]);
+      if (!folder && !supportedDocument(target)) return refused([UNCHANGEABLE]);
       const file = request.name === "propose_create_document" ? undefined : replacement(target);
-      if (!file) creation(target);
-      else if (request.name !== "propose_edits" || !leftByTurn(target, file.revision)) {
+      if (!file) {
+        creation(target);
+        const problem = placeProblem(target);
+        if (problem) return refused([problem]);
+      } else if (request.name !== "propose_edits" || !leftByTurn(target, file.revision)) {
         const expected = priorReads.get(target);
         if (expected === undefined) return { kind: "refused", code: "invalid" };
         if (expected !== file.revision) return { kind: "refused", code: "conflict" };
       }
+      if (folder) return await make(target, undefined, {});
       const written = newText(request, file?.content);
-      if ("problem" in written) return { kind: "refused", code: "invalid", problems: [written.problem] };
+      if ("problem" in written) return refused([written.problem]);
       const misfit = isSpaceSkillAddress(target)
         ? checkSkillFile(backend.reviewView(set), backend.kept(), target, written.text, file?.content)
         : [];
-      if (misfit.length) return { kind: "refused", code: "invalid", problems: [...misfit] };
-      const checked = checkedText(target, written.text, file?.content);
-      if ("problem" in checked) return { kind: "refused", code: "invalid", problems: [checked.problem] };
-      const canvas = isCanvasFile(target) ? await canvasText(target, checked.text, file?.content) : undefined;
-      if (canvas?.problems.length) return { kind: "refused", code: "invalid", problems: canvas.problems };
-      const text = canvas?.content ?? checked.text;
+      if (misfit.length) return refused([...misfit]);
+      checkText(target, written.text);
+      const table = isTableFile(target) ? checkTableChange(written.text, file?.content) : undefined;
+      if (table && "problem" in table) return refused([table.problem]);
+      const canvas = isCanvasFile(target) ? await canvasText(target, written.text, file?.content) : undefined;
+      if (canvas?.problems.length) return refused(canvas.problems);
+      const text = table?.text ?? canvas?.content ?? written.text;
       const { view, kept, access } = current();
+      const source = await checkSourceInView(importsIn(view, access), target, text, file?.content);
+      if (source.length) return refused(source);
+      const named = checkNamed(target, table?.named ?? newLinks(target, text, file?.content));
+      if (named.problems.length) return refused(named.problems);
       let flow: Awaited<ReturnType<typeof prepareFlow>> | undefined;
       if (isFlowFile(target)) {
         flow = await prepareFlow(view, kept, flowAccess(access, target), target, text, file?.content);
-        if (flow.problems.length) return { kind: "refused", code: "invalid", problems: flow.problems };
+        if (flow.problems.length) return refused(flow.problems);
       }
+      const shown = canvas?.needs ?? named.needs;
       // What Keep will check it against: the space and this thread's changes.
       // Another thread's could be discarded, and leave this one broken.
       const own = backend.reviewView(set);
-      const foreign = differing(flow?.needs ?? canvas?.needs ?? [], view, own);
+      const foreign = differing(flow?.needs ?? shown, view, own);
       if (foreign.length) {
         flow &&= await prepareFlow(own, kept, flowAccess(access, target), target, text, file?.content);
         if (!flow || flow.problems.length) return blocked(target, foreign);
       }
-      const needs = flow?.needs ?? canvas?.needs ?? [];
-      const change = { path: target, content: flow?.content ?? text, needs: flow?.needs };
-      const recheck = (): undefined => {
-        if (file) replacement(target);
-        else creation(target);
-        flow?.verify(backend.reviewView(set), flowAccess(current().access, target));
-      };
-      const waits =
-        mustWait(access, target) || backend.owner(set.sandboxId, target) || differing(needs, own, kept).length;
-      if (write && !waits) {
-        // The user can take a folder back while the write waits its turn.
-        const authorize = (): undefined => {
-          recheck();
-          if (mustWait(current().access, target)) throw new WorkAreaError("denied", "This change must wait");
-        };
-        const document = { set, path: target, expected: file?.revision, content: change.content };
-        const { undo } = await write(document, authorize);
-        left.set(target, backend.kept().stat(target)?.revision);
-        return { kind: "written", path: target, undo };
-      }
-      const callId = randomUUID();
-      const receipt = await backend.stage(
-        { set, turnId, callId },
-        [file ? { kind: "replace", expected: file.revision, ...change } : { kind: "create", ...change }],
-        recheck,
-      );
-      return { kind: "staged", callId, receipt, ...(isOutside(access, target) && { outside: true }) };
+      const change = { content: flow?.content ?? text, needs: flow?.needs };
+      const made = await make(target, file, {
+        ...change,
+        waits: differing(flow?.needs ?? shown, own, kept).length > 0,
+        verify: () => flow?.verify(backend.reviewView(set), flowAccess(current().access, target)),
+      });
+      // The change is made whatever becomes of this, and Keep does it again.
+      return { ...made, ...(await refit(target).catch(() => undefined)) };
     } catch (error) {
       const code = error instanceof WorkAreaError ? error.code : "storage";
       if (code === "owned") return blocked(target);

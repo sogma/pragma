@@ -168,6 +168,8 @@ export function createEditorSandbox(spaceRoot: string) {
       return next();
     if (!query && (route === "file" || route.startsWith("file/")) && isLibraryPath(c.req.query("path") ?? ""))
       return next();
+    // What a kept Flow runs, which is never what waits for review.
+    if (route === "file" && c.req.query("kept") !== undefined) return next();
     const { current, pending } = await projection();
     requests.set(c, current);
     return pending ? withContentView(pending.view, next) : next();
@@ -268,7 +270,8 @@ export function createEditorSandbox(spaceRoot: string) {
         "Refresh the pending file before saving",
       );
       check(
-        ["note", "screenplay", "table", "class", "canvas"].includes(fileKindForPath(path) ?? "") && !body.source,
+        ["note", "screenplay", "table", "class", "canvas", "applet"].includes(fileKindForPath(path) ?? "") &&
+          !body.source,
         "conflict",
         "Only manual document edits can join this review",
       );

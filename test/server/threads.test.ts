@@ -146,9 +146,18 @@ describe("a thread's turns", () => {
       { ...write, operation: "undo", before: after, after: before, undoes: "o" },
       { ...write, operation: "made", after },
       { ...write, operation: "unmade", before: after, undoes: "made" },
+      { ...write, operation: "folder", path: "New/Empty", folders: ["New", "New/Empty"] },
     ];
     expect(parseThreadLog(formatThreadEvents(events))).toEqual(events);
-    const bad = [{}, { before: "short", after }, { after: "short" }, { after, path: "" }, { after, operation: 1 }];
+    const bad = [
+      {},
+      { before: "short", after },
+      { after: "short" },
+      { after, path: "" },
+      { after, operation: 1 },
+      { path: "New/a.md", folders: ["New"] },
+      { after, folders: [] },
+    ];
     for (const fields of bad) expect(parseThreadLog(JSON.stringify({ ...write, ...fields }))).toEqual([]);
   });
 

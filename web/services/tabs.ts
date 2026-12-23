@@ -10,8 +10,9 @@
 import { isSkillAddress, parseSkillAddress } from "../../src/protocol/agentsAddress.ts";
 import { readTabPlace, readTabViewport } from "../../src/protocol/api.ts";
 import { dirnameOf, isLibraryPath } from "../../src/protocol/rootedPath.ts";
-import { documentTypeFor, hasKnownKind, isAppletFile, isTableFile } from "../../src/protocol/types.ts";
+import { documentTypeFor, hasKnownKind, isAppletFile, isFlowFile, isTableFile } from "../../src/protocol/types.ts";
 import {
+  ApiError,
   type FileResponse,
   type fetchFile,
   type fetchLayout,
@@ -599,12 +600,22 @@ export function createTabs(deps: TabsDeps): Tabs {
   ): Promise<void> {
     await deps.flush();
 
-    const file = await deps.loadFile(filePath);
+    const file = await deps.loadFile(filePath).catch((error: unknown) => {
+      // The server never hands over a Flow that waits for review: its tab
+      // opens on the pane's own word for that.
+      if (isFlowFile(filePath) && error instanceof ApiError && error.status === 409) return undefined;
+      throw error;
+    });
     if (!isCurrent(group, token)) return; // a newer open has since started — this response lost the race
 
-    if (file.kind === "table" || file.kind === "flow") {
-      if (file.kind === "table") activate(group, { kind: "table", path: file.path }, beside, arrival);
-      else activate(group, { kind: "flow", path: file.path }, beside, arrival);
+    if (!file || file.kind === "flow") {
+      activate(group, { kind: "flow", path: file?.path ?? filePath }, beside, arrival);
+      await deps.mount(group, activeTabOf(group), file);
+      return;
+    }
+
+    if (file.kind === "table") {
+      activate(group, { kind: "table", path: file.path }, beside, arrival);
       await deps.mount(group, activeTabOf(group), file);
       return;
     }

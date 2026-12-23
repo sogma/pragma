@@ -783,6 +783,23 @@ describe("an open's view", () => {
 });
 
 describe("openEntry", () => {
+  it("opens a Flow that waits for review on its pane's own notice, and says why any other file won't open", async () => {
+    const { tabs, deps, workspace } = await setup();
+    const { ApiError } = await import("../../../web/core/apiClient.ts");
+    vi.mocked(deps.loadFile).mockRejectedValue(new ApiError("Review this file", 409));
+    await tabs.openEntry("Log.flow.html");
+    expect(workspace.activeTab()).toMatchObject({ kind: "flow", path: "Log.flow.html" });
+    expect(deps.mount).toHaveBeenLastCalledWith(expect.anything(), workspace.activeTab(), undefined);
+    expect(deps.notify).not.toHaveBeenCalled();
+
+    await tabs.openEntry("Shots.table.html");
+    expect(deps.notify).toHaveBeenCalledExactlyOnceWith("Review this file");
+    vi.mocked(deps.loadFile).mockRejectedValue(new ApiError("Not found", 404));
+    await tabs.openEntry("Gone.flow.html");
+    expect(deps.notify).toHaveBeenLastCalledWith("Not found");
+    expect(workspace.activeTab()).toMatchObject({ path: "Log.flow.html" });
+  });
+
   it("adopts the model, announces before mounting, and hands the pane the fetched file", async () => {
     const { tabs, deps, workspace, log } = await setup();
     await tabs.openEntry("notes/a.md");

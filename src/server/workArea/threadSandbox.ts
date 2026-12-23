@@ -5,15 +5,16 @@ import { isAssistantRulesFile } from "../../protocol/assistantRules.ts";
 import { copyName, entryNameKey } from "../../protocol/entryName.ts";
 import { basenameOf, formatRootedPath, isLibraryPath, isWithinAddress } from "../../protocol/rootedPath.ts";
 import { rootedScopeOf } from "../../protocol/scopes.ts";
-import { isFlowFile, rasterImageMediaTypeForPath, splitDocumentName } from "../../protocol/types.ts";
+import { rasterImageMediaTypeForPath, splitDocumentName } from "../../protocol/types.ts";
 import { contentFiles } from "../contentFiles.ts";
 import { libraryRows, readableLibraries } from "../libraries.ts";
 import { resolveRootedPath } from "../rootedFiles.ts";
 import { chatImageNames, type ThreadEvent, threadAllowances, threadScope } from "../threadLog.ts";
 import { isChatImageName, readThreadInView, threadStore } from "../threadStore.ts";
 import { rootScopesOnDisk } from "../tree.ts";
-import { type AgentGrants, flowAccess, isOutside, prepareFlow, supportedDocument } from "./agentHost.ts";
+import { type AgentGrants, flowAccess, isOutside, refitFlow, supportedDocument, waitingFlows } from "./agentHost.ts";
 import type { EditorSandbox } from "./editorSandbox.ts";
+import type { PendingSet } from "./spaceFS.ts";
 import { check } from "./spaceSnapshot.ts";
 import type { Review, StagingBackend } from "./stagingBackend.ts";
 
@@ -133,32 +134,36 @@ function validateChanges(review: Review, access: AgentGrants | undefined, shown:
         "This space isn't trusted, so its skills can't change from a thread.",
       );
       const typed = operation.by.kind === "assistant" || operation.by.kind === "user";
-      const permitted = typed ? supportedDocument(path) : !!rasterImageMediaTypeForPath(path);
-      check(permitted && !from && after?.kind === "file", "denied", "This change requires a different review.");
+      const permitted =
+        after?.kind === "directory" || (typed ? supportedDocument(path) : !!rasterImageMediaTypeForPath(path));
+      check(permitted && !from && after, "denied", "This change requires a different review.");
     }
   }
 }
 
 // Rebuild pins from the review's own files. Another thread can supply
 // a dependency in the shared working view that this Keep cannot publish.
-async function reviewFlows(backend: StagingBackend, review: Review, access?: AgentGrants) {
-  const paths = new Set(review.operations.flatMap((op) => op.changes.map((change) => change.path)).filter(isFlowFile));
-  if (!paths.size) return [];
+//
+// The user keeps the text they saw. A Flow whose Table changed under it, by
+// their own edit or outside the thread, is brought up to date for them to
+// look at again: refused alone, it could never be kept.
+async function reviewFlows(backend: StagingBackend, set: PendingSet, grants: () => AgentGrants | undefined) {
+  const access = grants();
   check(access, "denied", "The thread no longer has access.");
-  const view = backend.reviewView(review.set);
-  const kept = backend.kept();
-  const flows = [];
-  for (const path of paths) {
-    const content = view.readText(path);
-    const before = kept.stat(path) ? kept.readText(path) : undefined;
-    const flow = await prepareFlow(view, kept, flowAccess(access, path), path, content, before);
-    check(
-      !flow.problems.length && flow.content === content,
-      "conflict",
-      "The Flow or its dependencies changed. Review it again.",
-    );
-    flows.push({ path, flow });
-  }
+  const flows = await waitingFlows(backend, set, access);
+  const unfit = flows.find(({ flow }) => flow.problems.length);
+  check(
+    !unfit,
+    "conflict",
+    `“${basenameOf(unfit?.path ?? "")}” no longer fits the files it uses: ${unfit?.flow.problems[0]} Ask the assistant to fix it.`,
+  );
+  const stale = flows.filter((each) => each.stale);
+  for (const each of stale) await refitFlow(backend, set, each, grants);
+  check(
+    !stale.length,
+    "conflict",
+    `A file “${basenameOf(stale[0]?.path ?? "")}” uses has changed, so the Flow was brought up to date. Review it again.`,
+  );
   return flows;
 }
 
@@ -176,7 +181,7 @@ export async function decideThread(
       "This thread changed. Review its latest edits.",
     );
     if (action === "keep") validateChanges(review, grants(), outside);
-    const flows = action === "keep" ? await reviewFlows(backend, review, grants()) : [];
+    const flows = action === "keep" ? await reviewFlows(backend, review.set, grants) : [];
     return backend.decide(review, action, (result) => {
       const access = grants();
       validateChanges(review, access, outside);

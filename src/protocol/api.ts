@@ -1067,10 +1067,11 @@ export interface AppletFileResponse {
   html: string;
   // The file's and its imports' hash, which an Applet node records.
   contentHash: string;
-  // The manifest's imports, read for the frame, in manifest order. When one
-  // can't be, `importError` says why and the Applet doesn't run.
+  // The manifest's imports, read for the frame, in manifest order.
   imports: AppletImportSource[];
-  importError?: string;
+  // Why the Applet mustn't run, its code still here to read: an import can't
+  // be read, or its changes wait for the user's review.
+  refusal?: string;
 }
 
 export interface AppletImportSource {
@@ -2069,8 +2070,10 @@ export interface ChatResponse {
 export interface WrittenChange {
   operation: string;
   path: string;
-  /** The assistant made the file. */
+  /** The assistant made it. */
   created?: true;
+  /** It is a folder. */
+  folder?: true;
   state: "made" | "undone" | "unsure";
   /** Undo can still put back what it replaced. */
   undo?: true;

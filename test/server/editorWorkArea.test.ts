@@ -17,6 +17,9 @@ import {
   type SpaceTreeNode,
   type TextFileResponse,
 } from "../../src/protocol/api.ts";
+import { serializeClassFile } from "../../src/protocol/classHtml.ts";
+import { serializeTableFile } from "../../src/protocol/tableHtml.ts";
+import { emptyClass } from "../../src/protocol/types.ts";
 import { historyVersion, historyVersions } from "../../src/server/history.ts";
 import { createSpaceApiRoutes, type SpaceApp, spaceRoutes } from "../../src/server/routes.ts";
 import { createServedSpace } from "../../src/server/servedSpace.ts";
@@ -388,10 +391,9 @@ describe("editor listings and previews", () => {
     expect((await json<SpaceTagsResponse>(kept, "/api/space/tags")).tags).toHaveLength(1);
   });
 
-  it("blocks pending executable documents and loads only kept imports for an existing Applet", async () => {
+  it("never hands over a pending Flow, and loads only kept imports for an existing Applet", async () => {
     const launcher = "Launch.applet.html";
     const module = "helper.js";
-    const applet = "Pending.applet.html";
     const flow = "Pending.flow.html";
     const { app, kept, revision, stage } = await fixture({
       [launcher]: '<script type="application/json" data-role="manifest">{"imports":{"lib":"helper.js"}}</script>',
@@ -400,19 +402,72 @@ describe("editor listings and previews", () => {
     });
     await stage(
       { kind: "replace", path: module, expected: revision(module), content: "export default 2" },
-      { kind: "create", path: applet, content: "<html></html>" },
       { kind: "replace", path: flow, expected: revision(flow), content: "<html></html>" },
     );
-    const versions = await changes(app, applet, flow);
-    for (const name of [applet, flow]) {
-      expect((await app.request(fileUrl(name))).status).toBe(409);
-      const pending = versions.files?.[name];
-      assert(pending);
-      expect((await write(app, name, "changed", pending)).status).toBe(409);
-    }
+    expect((await app.request(fileUrl(flow))).status).toBe(409);
+    const pending = (await changes(app, flow)).files?.[flow];
+    assert(pending);
+    expect((await write(app, flow, "changed", pending)).status).toBe(409);
     const frame = await json<AppletFileResponse>(app, fileUrl(launcher));
     expect(frame.imports).toEqual([{ specifier: "lib", path: module, source: "export default 1" }]);
     expect(frame).toEqual(await json<AppletFileResponse>(kept, fileUrl(launcher)));
+  });
+
+  it("shows a pending Applet's code with why it mustn't run, takes an edit to it, and runs the kept one", async () => {
+    const applet = "Clock.applet.html";
+    const added = "Added.applet.html";
+    const kept = '<script type="application/json" data-role="manifest">{"imports":{"lib":"helper.js"}}</script>';
+    const {
+      app,
+      kept: plain,
+      revision,
+      stage,
+      backend,
+      set,
+    } = await fixture({
+      [applet]: kept,
+      "helper.js": "export default 1",
+    });
+    const keptUrl = (name: string) => `${fileUrl(name)}&kept=1`;
+    await stage(
+      { kind: "replace", path: applet, expected: revision(applet), content: `${kept}\n<p>waiting</p>` },
+      { kind: "create", path: added, content: "<p>new</p>" },
+    );
+    const refusal = "Keep or discard the assistant’s changes before running this Applet.";
+    const waiting = await json<AppletFileResponse>(app, fileUrl(applet));
+    expect(waiting).toMatchObject({ html: `${kept}\n<p>waiting</p>`, imports: [], refusal });
+    expect(await json<AppletFileResponse>(app, fileUrl(added))).toMatchObject({ html: "<p>new</p>", refusal });
+
+    const running = await json<AppletFileResponse>(app, keptUrl(applet));
+    expect(running).toMatchObject({ html: kept, imports: [{ source: "export default 1" }] });
+    expect(running).toEqual(await json<AppletFileResponse>(plain, fileUrl(applet)));
+    expect(running.refusal).toBeUndefined();
+    const missing = await app.request(keptUrl(added));
+    expect([missing.status, await missing.text()]).toEqual([404, expect.stringContaining("waiting for your review")]);
+
+    expect((await write(app, applet, `${kept}\n<p>mine</p>`, waiting.revision)).status).toBe(200);
+    expect(await json<AppletFileResponse>(app, fileUrl(applet))).toMatchObject({
+      html: `${kept}\n<p>mine</p>`,
+      refusal,
+    });
+    await backend.refresh();
+    await backend.decide(backend.review(set), "keep", () => undefined);
+    const decided = await json<AppletFileResponse>(app, fileUrl(applet));
+    expect(decided).toMatchObject({ html: `${kept}\n<p>mine</p>`, imports: [{ specifier: "lib" }] });
+    expect(decided.refusal).toBeUndefined();
+  });
+
+  it("opens a new file no Class can list yet, in a folder that waits with it too", async () => {
+    const { app, stage } = await fixture({
+      "All.class.html": serializeClassFile({ ...emptyClass(), fields: [{ id: "role", type: "text", label: "Role" }] }),
+    });
+    const files = {
+      "Story/Cast.md": "Mara",
+      "Story/Scene.fountain": "INT. TOWER",
+      "Story/Shots.table.html": serializeTableFile({ version: "1.0", columns: [], rows: [] }),
+    };
+    await stage(...Object.entries(files).map(([path, content]) => ({ kind: "create" as const, path, content })));
+    for (const name of Object.keys(files)) expect((await app.request(fileUrl(name))).status, name).toBe(200);
   });
 
   it("ranks the draft text against other working notes, including private ones in the chosen folder", async () => {

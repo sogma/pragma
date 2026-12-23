@@ -37,20 +37,35 @@ export function overlaps(left: string, right: string) {
   return isWithinAddress(key(left), key(right)) || isWithinAddress(key(right), key(left));
 }
 
-// A skill's folders come with its files. Staged as folders of their own, the
-// first thread to propose a skill would hold every other one's. Its SKILL.md
-// stands for them: without it, a file would make a skill nobody can use.
-function inFolder(path: string, folder: SpaceEntry | undefined, entries: Entries) {
-  if (!isSpaceSkillAddress(path)) return folder?.kind === "directory";
-  const head = formatSkillAddress(parseSkillAddress(path).skill, SKILL_FILE);
-  return folder?.kind !== "file" && (path === head || entries.has(head));
+// A file's missing folders come with it. Staged as entries of their own, the
+// first thread to put a file in a new folder would hold every other one's.
+// Undefined where one of them would take a file's place.
+function missingFolders(find: (path: string) => SpaceEntry | undefined, path: string): string[] | undefined {
+  const missing: string[] = [];
+  for (let at = dirnameOf(path); ; at = dirnameOf(at)) {
+    const kind = find(at)?.kind;
+    if (kind === "directory") return missing;
+    if (kind === "file") return;
+    missing.unshift(at);
+  }
 }
 
-function canAdd(entries: Entries, path: string) {
-  check(inFolder(path, entries.get(dirnameOf(path)), entries), "conflict", "Missing parent folder");
-  for (const name of entries.keys()) {
-    check(key(path) !== key(name), "conflict", "Name already taken");
-  }
+// A skill's SKILL.md stands for its folders: without it, a file would make a
+// skill nobody can use.
+function hasSkill(path: string, entries: Entries) {
+  if (!isSpaceSkillAddress(path)) return true;
+  const head = formatSkillAddress(parseSkillAddress(path).skill, SKILL_FILE);
+  return path === head || entries.has(head);
+}
+
+/** The folders a new entry brings with it, outermost first. Refuses one with
+ * no place to go, or whose name or folder reads as one already there. */
+function checkNew(entries: Entries, path: string): string[] {
+  const folders = missingFolders((at) => entries.get(at), path);
+  check(folders && hasSkill(path, entries), "conflict", "Missing parent folder");
+  const names = new Set([...folders, path].map(key));
+  for (const name of entries.keys()) check(!names.has(key(name)), "conflict", "Name already taken");
+  return folders;
 }
 
 function sameThread(left: WorkThread | undefined, right: WorkThread) {
@@ -202,8 +217,8 @@ export function createWorkingTree(initial: ReadonlyMap<string, Content | null>, 
       }
       for (const [path, change] of changes) {
         if (!change.after) continue;
-        // A different sandbox can remove the kept parent. Keep the pending
-        // file reachable through listings until its owner resolves the conflict.
+        // The folders a file brings are no change of their own, and the space
+        // can lose one since: listings reach the file either way.
         for (let parent = dirnameOf(path); parent; parent = dirnameOf(parent)) {
           if (result.get(parent)?.kind === "directory") break;
           result.set(parent, directory(parent));
@@ -244,11 +259,16 @@ export function createWorkingTree(initial: ReadonlyMap<string, Content | null>, 
       else entries.delete(path);
     }
 
+    // Later changes of the operation find the folders an earlier one brought.
+    const bring = (path: string) => {
+      for (const folder of checkNew(entries, path)) entries.set(folder, directory(folder));
+    };
+
     for (const mutation of mutations) {
       const path = address(mutation.path, true);
       const needs = mutation.needs?.map((need) => address(need));
       if (mutation.kind === "create" || mutation.kind === "mkdir") {
-        canAdd(entries, path);
+        bring(path);
         change(
           path,
           mutation.kind === "mkdir" ? directory(path) : files.file(path, mutation.content, tree.sequence + 1),
@@ -270,7 +290,7 @@ export function createWorkingTree(initial: ReadonlyMap<string, Content | null>, 
         check(!isWithinAddress(path, to), "invalid", "Cannot move inside the source");
         for (const entry of removed.sort((a, b) => a.path.length - b.path.length)) {
           const target = to + entry.path.slice(path.length);
-          canAdd(entries, target);
+          bring(target);
           const sources = Object.freeze([...(entry.sources ?? []), entry.path]);
           change(target, Object.freeze({ ...entry, path: target, sources }), needs, entry.path);
         }
@@ -395,7 +415,7 @@ export function createWorkingTree(initial: ReadonlyMap<string, Content | null>, 
       checkReservations(state, path);
       const holder = owner(state.set.sandboxId, path);
       check(!holder || holder === state, "owned", "Another thread owns this path");
-      canAdd(project(sharing(state.set.sandboxId)), path);
+      checkNew(project(sharing(state.set.sandboxId)), path);
       state.jobs.set(job.jobId, structuredClone(job));
       bump(state);
     },
@@ -417,18 +437,23 @@ export function createWorkingTree(initial: ReadonlyMap<string, Content | null>, 
       if (action === "keep") {
         check(!state.jobs.size, "busy", "A job can still change this set");
         const result = project([state]);
+        const spellings = Map.groupBy(result.keys(), key);
+        const own = (path: string) => {
+          const change = state.changes.get(path);
+          return change ? change.after : kept.get(path);
+        };
         for (const { path, base, after, needs } of state.changes.values()) {
           const current = kept.get(path);
           check(current?.kind === base?.kind && current?.revision === base?.revision, "conflict", "Kept entry changed");
           if (after) {
-            const parent = dirnameOf(path);
-            const folder = state.changes.has(parent) ? state.changes.get(parent)?.after : kept.get(parent);
-            check(inFolder(path, folder, result), "conflict", "Parent folder changed");
-            for (const other of result.keys()) {
-              check(path === other || key(path) !== key(other), "conflict", "Name already taken");
+            const folders = missingFolders(own, path);
+            check(folders && hasSkill(path, result), "conflict", "Parent folder changed");
+            for (const name of [...folders, path]) {
+              check(spellings.get(key(name))?.length === 1, "conflict", "Name already taken");
             }
             for (const need of needs) {
-              const dependency = owner(state.set.sandboxId, need);
+              // A folder is the same one whoever else has a file waiting in it.
+              const dependency = result.get(need)?.kind === "directory" ? undefined : owner(state.set.sandboxId, need);
               check(
                 result.has(need) && (!dependency || dependency === state),
                 "conflict",

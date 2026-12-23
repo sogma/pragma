@@ -60,7 +60,15 @@ describe("writeDocument", () => {
   });
 
   it("keeps the versions of every kind Pragma edits, a Canvas among them", async () => {
-    const kinds = ["n.fountain", "t.table.html", "c.class.html", "f.flow.html", "a.applet.html", "p.canvas.html"];
+    const kinds = [
+      "n.fountain",
+      "t.table.html",
+      "c.class.html",
+      "f.flow.html",
+      "a.applet.html",
+      "p.canvas.html",
+      "logo.svg",
+    ];
     const root = await space(Object.fromEntries(kinds.map((name) => [name, "first"])));
     for (const name of kinds) await writeDocument(root, path.join(root, name), "second", { source: "edit" });
     expect((await historyFiles(root)).map((file) => file.path).sort()).toEqual([...kinds].sort());

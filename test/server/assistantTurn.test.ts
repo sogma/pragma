@@ -375,13 +375,15 @@ describe("the built-in assistant on a host-selected sandbox", () => {
     };
     const { run, backend, set } = await assistantFixture({ [name]: serializeTableFile(table) });
     const refused: [content: string, why: string][] = [
-      ['<html data-format="table"></html>', "it has no columns"],
+      ['<html data-format="table"></html>', "where Pragma writes `<!DOCTYPE html>`"],
       [serializeTableFile({ ...table, version: "2.0" }), 'its format version is "2.0"'],
       [serializeTableFile({ ...table, columns: [...table.columns, ...table.columns] }), "a `data-field` of its own"],
-      [serializeTableFile({ ...table, links: ["Run.flow.html"] }), "it links Flows"],
-      [serializeTableFile({ ...table, columns: [{ ...table.columns[0], type: "media" }] }), '"task" holds paths'],
+      [serializeTableFile({ ...table, links: ["Run.flow.html"] }), 'links: there\'s nothing at "Run.flow.html"'],
+      [
+        serializeTableFile({ ...table, columns: [{ ...table.columns[0], type: "media" }] }),
+        'Row 1, column "task": there\'s nothing at "first"',
+      ],
       [serializeTableFile({ ...table, card: [{ field: "gone" }] }), "names a column it doesn't have"],
-      [serializeTableFile({ ...table, metadata: [{ key: "description", values: ["x"] }] }), "metadata block empty"],
       [serializeTableFile({ ...table, rows: [...table.rows, ...table.rows] }), 'blank or used twice: "old"'],
       [serializeTableFile(table).replace("<body>", "<body><script></script>"), "Line 7 is `<body><script></script>`"],
       [
@@ -402,7 +404,7 @@ describe("the built-in assistant on a host-selected sandbox", () => {
       create("Notes/New.table.html", serializeTableFile({ ...table, rows: [] })),
     ]);
     for (const [index, [, why]] of refused.entries()) expect(answers[index]).toContain(why);
-    expect(answers.at(-3)).toContain("Only a Table's rows can change here.");
+    expect(answers.at(-3)).toContain("Leave the Table's title, metadata and format version as they are.");
     expect(backend.review(set).operations).toHaveLength(2);
     expect(parseTableFile(backend.working().readText(name))?.rows).toEqual([
       { id: "old", values: { task: "revised" } },
@@ -435,7 +437,7 @@ describe("the built-in assistant on a host-selected sandbox", () => {
       change("2026-08-19", "2026-08-20"),
       change("<td>first</td></tr>\n", "<td>last</td></tr>\n      <tr><td>new</td></tr>\n"),
     ]);
-    expect(answers[1]).toContain("Only a Table's rows can change here.");
+    expect(answers[1]).toContain("Leave the Table's title, metadata and format version as they are.");
     expect(answers[2]).toContain("Staged for thread review");
     expect(parseTableFile(backend.working().readText(name))).toMatchObject({
       name: "Tasks",
@@ -444,7 +446,8 @@ describe("the built-in assistant on a host-selected sandbox", () => {
     });
   });
 
-  // Relative and library addresses alike: the sandbox checks neither.
+  // None of the files the cells name is there, so a cell left alone may stay
+  // and none may be set.
   const shots = (rows: TableFile["rows"]) =>
     serializeTableFile({
       version: "1.0",
@@ -458,18 +461,17 @@ describe("the built-in assistant on a host-selected sandbox", () => {
     });
   const shot = (still: string, line: string, state = "todo", scene = "") => ({ still, scene, line, state });
 
-  it("changes, moves, adds and drops the rows of a Table with paths, never a path", async () => {
+  it("changes, moves, adds and drops the rows of a Table with paths, setting none to what it can't use", async () => {
     const name = "Notes/Shots.table.html";
     const first = { id: "one", values: shot("Stills/a.png", "Open", "todo", "Scene.md") };
     const second = { id: "two", values: shot("lib:stock/b.png", "Close") };
     const third = { id: "three", values: shot("", "Cut") };
     const { run, backend } = await assistantFixture({ [name]: shots([first, second, third]) });
     const refused: [rows: TableFile["rows"], where: string][] = [
-      [[{ ...first, values: { ...first.values, still: "Stills/z.png" } }, second, third], 'row 1, column "still"'],
-      [[{ ...first, values: { ...first.values, scene: "" } }, second, third], 'row 1, column "scene"'],
-      [[first, second, { ...third, values: shot("Stills/a.png", "Cut") }], 'row 3, column "still"'],
-      [[first, second, third, { values: shot("Stills/a.png", "New") }], 'row 4, column "still"'],
-      [[first, { values: second.values }, third], 'row 2, column "still"'],
+      [[{ ...first, values: { ...first.values, still: "Stills/z.png" } }, second, third], 'Row 1, column "still"'],
+      [[first, second, { ...third, values: shot("Stills/a.png", "Cut") }], 'Row 3, column "still"'],
+      [[first, second, third, { values: shot("Stills/a.png", "New") }], 'Row 4, column "still"'],
+      [[first, { values: second.values }, third], 'Row 2, column "still"'],
     ];
     const edited = { ...second, values: { ...second.values, line: "Close on the door" } };
     const { answers } = await run([
@@ -477,10 +479,7 @@ describe("the built-in assistant on a host-selected sandbox", () => {
       ...refused.map(([rows]) => edit(name, shots(rows))),
       edit(name, shots([edited, first, { values: shot("", "New") }])),
     ]);
-    for (const [index, [, where]] of refused.entries()) {
-      expect(answers[index + 1]).toContain("A path can't be set, changed or cleared from here:");
-      expect(answers[index + 1]).toContain(where);
-    }
+    for (const [index, [, where]] of refused.entries()) expect(answers[index + 1]).toContain(where);
     expect(parseTableFile(backend.working().readText(name))?.rows).toEqual([
       edited,
       first,
@@ -501,6 +500,7 @@ describe("the built-in assistant on a host-selected sandbox", () => {
       ["changed where they are", [open, revised, { values: shot("", "Cut to black") }]],
       ["changed below an added one", [open, added, revised, cut]],
       ["moved, one changed, above and below an added one", [revised, added, cut, open]],
+      ["with a path cleared", [open, { values: { ...close.values, still: "" } }, cut]],
     ])("keeps its rows without one: %s", async (_, rows) => {
       const { run, backend } = await assistantFixture({ [name]: shots([open, close, cut]) });
       await run([read(name), edit(name, shots(rows))]);
@@ -509,41 +509,32 @@ describe("the built-in assistant on a host-selected sandbox", () => {
       );
     });
 
-    it.each([
-      ["changed", { ...close.values, still: "Stills/z.png" }],
-      ["cleared", { ...close.values, still: "" }],
-    ])("refuses a path %s in one", async (_, values) => {
+    it("refuses one a path to nothing", async () => {
       const { run, backend, set } = await assistantFixture({ [name]: shots([open, close, cut]) });
-      const { answers } = await run([read(name), edit(name, shots([open, { values }, cut]))]);
-      expect(answers[1]).toContain('row 2, column "still"');
+      const lost = { values: { ...close.values, still: "Stills/z.png" } };
+      const { answers } = await run([read(name), edit(name, shots([open, lost, cut]))]);
+      expect(answers[1]).toContain('Row 2, column "still"');
       expect(backend.review(set).operations).toHaveLength(0);
     });
   });
 
-  it.each([
-    [
-      "links Flows",
-      (text: string) =>
-        text.replace("</body>", '  <ul data-role="links">\n    <li>A.flow.html</li>\n  </ul>\n\n</body>'),
-      "it links Flows",
-    ],
-    [
-      "holds markup of its own",
-      (text: string) => text.replace("<body>", "<body><!-- mine -->"),
-      "written the way Pragma",
-    ],
-  ])("tells the model to hand back an existing Table that %s", async (_, spoil, why) => {
-    const name = "Notes/Tasks.table.html";
-    const text = serializeTableFile({
+  it("tells the model to hand back a Table that holds markup of its own, and changes one that links Flows", async () => {
+    const names = ["Notes/Mine.table.html", "Notes/Tasks.table.html"];
+    const table: TableFile = {
       version: "1.0",
       columns: [{ id: "task", label: "Task", type: "text" }],
       rows: [{ id: "old", values: { task: "first" } }],
-    });
-    const { run, backend, set } = await assistantFixture({ [name]: spoil(text) });
-    const { answers } = await run([read(name), edit(name, spoil(text).replace("first", "last"))]);
+    };
+    const mine = serializeTableFile(table).replace("<body>", "<body><!-- mine -->");
+    const linked = serializeTableFile({ ...table, links: ["A.flow.html"] });
+    const { run, backend } = await assistantFixture({ [names[0]]: mine, [names[1]]: linked });
+    const { answers } = await run(
+      [mine, linked].flatMap((text, at) => [read(names[at]), edit(names[at], text.replace("first", "last"))]),
+    );
     expect(answers[1]).toContain("This Table can't be changed from here:");
-    expect(answers[1]).toContain(why);
+    expect(answers[1]).toContain("written the way Pragma");
     expect(answers[1]).toContain("Tell the user");
-    expect(backend.review(set).operations).toHaveLength(0);
+    expect(backend.working().readText(names[0])).toBe(mine);
+    expect(backend.working().readText(names[1])).toBe(linked.replace("first", "last"));
   });
 });

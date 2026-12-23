@@ -450,7 +450,7 @@ export async function openSandboxBackend(options: SandboxOptions): Promise<Sandb
         const entry = current.backend.kept().stat(path, expected === undefined ? "as-spelled" : "literal");
         check(entry?.revision === expected, "conflict", "The file changed");
         try {
-          return await write(entry && fileHash(entry));
+          return await write(entry?.kind === "file" ? fileHash(entry) : undefined);
         } finally {
           current = await load(false);
         }

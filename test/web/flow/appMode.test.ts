@@ -57,7 +57,7 @@ function setup(nodes: FlowNodeInstance[], overrides: Partial<AppModeDeps> = {}) 
     run: vi.fn(async () => undefined),
     showRuns: vi.fn(),
     remountNodes: vi.fn(),
-    loadFile: vi.fn(async () => {
+    loadApplet: vi.fn(async () => {
       throw new Error("no files in this test");
     }),
     injectAppletRuntime: vi.fn(() => ""),
@@ -106,6 +106,14 @@ describe("appMode", () => {
     appMode.setActive(true);
     appMode.setActive(false);
     expect(deps.remountNodes).toHaveBeenCalledTimes(1); // nothing edited the second time
+  });
+
+  it("an exposed Applet is loaded as the space keeps it, and says why when it can't be", async () => {
+    const { appMode, deps, elements } = setup([node("applet", { appletPath: "Dials.applet.html" }, ["state"])]);
+    appMode.setActive(true);
+    await tick();
+    expect(deps.loadApplet).toHaveBeenCalledWith("Dials.applet.html");
+    expect(elements.appModePane.querySelector(".flow-app-applet")?.textContent).toContain("no files in this test");
   });
 
   it("a model input is a text-model picker, and a text widget edits in place", async () => {

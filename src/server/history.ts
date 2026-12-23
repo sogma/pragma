@@ -17,6 +17,7 @@ import {
   isFountainFile,
   isMarkdownFile,
   isTableFile,
+  vectorImageMediaTypeForPath,
 } from "../protocol/types.ts";
 import { canvasCompanion } from "./canvasCompanion.ts";
 import { contentFiles } from "./contentFiles.ts";
@@ -201,9 +202,16 @@ function spacePathOf(spaceRoot: string, filePath: string): string | undefined {
 }
 
 function keepsVersionsOf(spacePath: string): boolean {
-  return [isMarkdownFile, isFountainFile, isTableFile, isClassFile, isFlowFile, isAppletFile, isCanvasFile].some((is) =>
-    is(spacePath),
-  );
+  return [
+    isMarkdownFile,
+    isFountainFile,
+    isTableFile,
+    isClassFile,
+    isFlowFile,
+    isAppletFile,
+    isCanvasFile,
+    vectorImageMediaTypeForPath,
+  ].some((is) => is(spacePath));
 }
 
 // A key no file has, so a writer already holding the file's own lock can

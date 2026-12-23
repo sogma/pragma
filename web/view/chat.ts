@@ -1455,7 +1455,7 @@ export function wireChat(deps: ChatDeps): Chat {
           deps.reviews?.refresh();
           return left;
         },
-        open: (path) => void deps.tabs.openEntryBeside(path),
+        open: (path, folder) => void (folder ? deps.tabs.openFolder(path, "tab") : deps.tabs.openEntryBeside(path)),
       },
       changes,
     );

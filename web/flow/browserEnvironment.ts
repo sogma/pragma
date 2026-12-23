@@ -24,7 +24,9 @@ import { setupNeedOf } from "../../src/protocol/setupNeed.ts";
 import type { FlowCapabilityDeclaration } from "../../src/protocol/types.ts";
 import {
   fetchCanvasLayers,
+  fetchFile,
   fetchFileRaw,
+  fetchKeptFile,
   requestFlowAddRow,
   requestFlowAddToNote,
   requestFlowCanvasPicture,
@@ -48,6 +50,7 @@ import { bytesToBase64 } from "../lib/base64.ts";
 import { randomId } from "../lib/randomId.ts";
 import type { DialogService } from "../services/dialog.ts";
 import type { LlmCallOutcome } from "../services/modelConsole.ts";
+import { flowTreePath } from "./flowPaths.ts";
 import { jobsFeed } from "./jobsFeed.ts";
 import { fitImagesForModel } from "./modelImages.ts";
 
@@ -276,9 +279,12 @@ export function createFlowContext(
 }
 
 /** The capability-gated reads a run makes, made as the open Flow for the
- * editor's own pickers; nothing while no Flow is open. */
+ * editor's own pickers; nothing while no Flow is open. Then the files its
+ * nodes name, read from its folder: an Applet as kept, since it runs. */
 export function editorReads(flowPath: () => string | undefined) {
   return {
+    loadFile: (stored: string) => fetchFile(flowTreePath(flowPath() ?? "", stored)),
+    loadApplet: (stored: string) => fetchKeptFile(flowTreePath(flowPath() ?? "", stored)),
     read: async (targetPath: string) => {
       const path = flowPath();
       return path === undefined ? undefined : requestFlowRead("flow", path, targetPath);

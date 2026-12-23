@@ -1,11 +1,18 @@
 import { randomUUID } from "node:crypto";
 import type { WrittenChange } from "../../protocol/api.ts";
-import { basenameOf } from "../../protocol/rootedPath.ts";
+import { basenameOf, dirnameOf, isWithinAddress } from "../../protocol/rootedPath.ts";
 import { contentFiles } from "../contentFiles.ts";
 import { type HistoryChange, historyVersion, keepVersion, noteKnown } from "../history.ts";
 import { carryingGrants } from "../saveDocument.ts";
 import { currentRevision, moveEntryToTrash, revisionOf } from "../spaceFiles.ts";
-import { type DirectWrite, type SpaceWrite, spaceWrites, type ThreadEvent, writtenIn } from "../threadLog.ts";
+import {
+  type DirectWrite,
+  isFolderWrite,
+  type SpaceWrite,
+  spaceWrites,
+  type ThreadEvent,
+  writtenIn,
+} from "../threadLog.ts";
 import { threadStore } from "../threadStore.ts";
 import type { EditorSandbox } from "./editorSandbox.ts";
 import { applyStep } from "./keptTree.ts";
@@ -22,22 +29,58 @@ interface Space {
 }
 
 /** One checked document for the space. `expected` is the revision the agent
- * read, absent for a new file. */
+ * read, absent for a new file, and `content` is absent for a new folder. */
 export interface SpaceDocument {
   readonly set: PendingSet;
   readonly path: string;
   readonly expected?: string;
-  readonly content: string;
+  readonly content?: string;
 }
 
 export type WriteDocument = (document: SpaceDocument, authorize: () => undefined) => Promise<{ undo: boolean }>;
 
+// The innermost goes first. What someone else has put in one keeps it there.
+function removeEmpty(root: string, folders: readonly string[]) {
+  for (const path of folders.toReversed()) {
+    try {
+      removeFolder(root, path);
+    } catch {
+      // Not empty, or gone already.
+    }
+  }
+}
+
+const removeFolder = (root: string, path: string) =>
+  applyStep(root, { path, before: "directory", after: null }, () => Buffer.alloc(0));
+
+function makeFolders(root: string, folders: readonly string[]) {
+  for (const path of folders) applyStep(root, { path, before: null, after: "directory" }, () => Buffer.alloc(0));
+}
+
+const isFolder = (root: string, path: string) =>
+  !!contentFiles.statSync(contentFiles.path(root, path), { throwIfNoEntry: false })?.isDirectory();
+
+// The folders to make before `path` can be, outermost first.
+function missingAbove(root: string, path: string): string[] {
+  const missing: string[] = [];
+  for (let at = dirnameOf(path); at && !isFolder(root, at); at = dirnameOf(at)) missing.unshift(at);
+  return missing;
+}
+
 // How a write ended, by what its file holds now: undefined for a file that
-// holds neither of its two texts.
-async function ending(root: string, { operation, path, before, after }: DirectWrite) {
+// holds neither of its two texts. A folder is there or it isn't.
+async function endOf(root: string, write: DirectWrite): Promise<"wrote" | "unwritten" | undefined> {
+  const { path, before, after, undoes } = write;
+  if (isFolderWrite(write)) return isFolder(root, path) === !undoes ? "wrote" : "unwritten";
   const now = await currentRevision(contentFiles.path(root, path));
-  const type = now === after ? "wrote" : now === before ? "unwritten" : undefined;
-  return type && ({ type, at: Date.now(), operation } as const);
+  return now === after ? "wrote" : now === before ? "unwritten" : undefined;
+}
+
+async function ending(root: string, write: DirectWrite) {
+  const type = await endOf(root, write);
+  // Folders made for a file that never came.
+  if (type === "unwritten" && !write.undoes) removeEmpty(root, write.folders ?? []);
+  return type && ({ type, at: Date.now(), operation: write.operation } as const);
 }
 
 // The line goes in before the file is touched: after a crash it says which
@@ -71,14 +114,22 @@ async function writeText(
   const { path, before } = write;
   const file = contentFiles.path(root, path);
   const after = revisionOf(content);
+  const folders = before ? [] : missingAbove(root, path);
   const history = before ? await keepVersion(root, file, content, change) : undefined;
-  await recorded(space, { ...write, after, ...(history && { history }) }, () =>
+  await recorded(space, { ...write, after, ...(history && { history }), ...(folders.length && { folders }) }, () =>
     carryingGrants(root, file, async () => {
+      makeFolders(root, folders);
       noteKnown(root, file, content);
       applyStep(root, { path, before: before ?? null, after }, () => Buffer.from(content));
     }),
   );
   return { undo: !before || history !== undefined };
+}
+
+async function writeFolder(space: Space, write: Pick<DirectWrite, "operation" | "turn" | "path">) {
+  const folders = [...missingAbove(space.root, write.path), write.path];
+  await recorded(space, { ...write, folders }, async () => makeFolders(space.root, folders));
+  return { undo: true };
 }
 
 export interface DocumentWriterDeps {
@@ -105,6 +156,7 @@ export function documentWriter(deps: DocumentWriterDeps): WriteDocument {
     const operation = randomUUID();
     const write = <T>(made: (before: string | undefined) => Promise<T>) =>
       backend.writeKept({ set, path, expected }, authorize, made);
+    if (content === undefined) return write(() => writeFolder(space, { operation, turn, path }));
     const save = (text: string) => write((before) => writeText(space, { operation, turn, path, before }, text, change));
     // A new file is open nowhere.
     const file = expected === undefined ? undefined : backend.kept().stat(path, "literal");
@@ -132,26 +184,51 @@ export async function settleWrites(root: string, spaceId: string, thread: string
   return settled;
 }
 
+// The folders the thread made for its files, down to the one `path` is in. The
+// file that brought a folder need not be the last one taken out of it.
+function foldersFor(events: readonly ThreadEvent[], path: string): string[] {
+  const made = [...spaceWrites(events).values()].flatMap((write) =>
+    isFolderWrite(write) ? [] : (write.folders ?? []),
+  );
+  return [...new Set(made)].filter((folder) => isWithinAddress(folder, path)).sort((a, b) => a.length - b.length);
+}
+
 const hasChanged = (path: string) => `“${basenameOf(path)}” has changed since, so this can't be undone.`;
 
 async function undoing(
   root: string,
   host: EditorSandbox,
   thread: string,
-  { operation, turn, path, after, before, history }: SpaceWrite,
+  { operation, turn, path, after, before, history, folders }: SpaceWrite,
+  made: readonly string[],
 ): Promise<void> {
   const { spaceId } = host;
   const space = { root, spaceId, thread };
   const { backend, thread: bound } = await openThreadSandbox(root, host, thread);
   const set = backend.begin(bound);
   const expected = backend.kept().stat(path, "literal");
-  check(after && expected?.hash === after, "conflict", hasChanged(path));
   const undo = { operation: randomUUID(), turn, path, before: after, undoes: operation };
+  if (isFolderWrite({ before, after })) {
+    check(expected?.kind === "directory", "conflict", hasChanged(path));
+    check(!backend.kept().list(path).length, "conflict", `“${basenameOf(path)}” isn't empty, so this can't be undone.`);
+    return backend.writeKept(
+      { set, path, expected: expected.revision },
+      () => undefined,
+      async () => {
+        await recorded(space, { ...undo, folders: [path] }, async () => removeFolder(root, path));
+        removeEmpty(root, folders?.slice(0, -1) ?? []);
+      },
+    );
+  }
+  check(after && expected?.hash === after, "conflict", hasChanged(path));
   await backend.writeKept(
     { set, path, expected: expected.revision },
     () => undefined,
     async () => {
-      if (!before) return recorded(space, undo, () => moveEntryToTrash(root, contentFiles.path(root, path)));
+      if (!before) {
+        await recorded(space, undo, () => moveEntryToTrash(root, contentFiles.path(root, path)));
+        return removeEmpty(root, made);
+      }
       const kept = history && (await historyVersion(root, path, history));
       check(
         kept && revisionOf(kept.content) === before,
@@ -179,7 +256,7 @@ export async function undoWrite(
     check(write && !write.undoes, "unavailable", "No such change in this thread");
     if (!write.undone) {
       check(write.state === "made", "conflict", hasChanged(write.path));
-      await undoing(root, host, thread, write);
+      await undoing(root, host, thread, write, foldersFor(events, write.path));
       events = await read();
     }
     return writtenIn(events, write.turn);

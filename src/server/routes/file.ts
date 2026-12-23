@@ -660,8 +660,7 @@ export function mountFileRoutes(
     if (c.req.method === "GET") {
       const pending = inSpace ? editorSelection(c)?.revision(rooted.path) : undefined;
       if (pending === null) return c.text("Not found", 404);
-      if (pending && (isAppletFile(filePath) || isFlowFile(filePath)))
-        return c.text("Review this file before opening it for execution", 409);
+      if (pending && isFlowFile(filePath)) return c.text("Review this file before opening it for execution", 409);
       // Media never comes back through this route. An image or a PDF
       // decoded as utf8 is mangled, and a video decoded as utf8 is a
       // gigabyte-scale string built to be thrown away — each has a pane
@@ -678,6 +677,9 @@ export function mountFileRoutes(
         if (error.code === "ENOENT") return undefined;
         throw error;
       });
+      if (bytes === undefined && c.req.query("kept") !== undefined) {
+        return c.text("it isn't in the space, or it's waiting for your review", 404);
+      }
       const revision = pending ?? revisionOf(bytes ?? "");
       const text = bytes?.toString("utf8") ?? "";
       // The text this window now holds, kept if something outside Pragma
@@ -695,16 +697,19 @@ export function mountFileRoutes(
         return { propertyTypes: metadataTypes(types), typedIn, context };
       };
 
+      // A document the space doesn't hold yet, new or waiting for review, is
+      // no Class's row.
+      const classesOf = () =>
+        withoutContentView(async () =>
+          inSpace && contentFiles.exists(filePath) ? classesHolding(spaceRoot, { path: rooted.path, filePath }) : [],
+        );
+
       if (isTableFile(filePath)) {
         const parsed = parseTableFile(text);
         const table = parsed ?? emptyTable();
         const localLayout = (await readTableLayouts(spaceRoot))[formatWithinRoot(resolved, filePath)];
         const links = table.links ?? [];
-        // A Table not yet on disk is no Class's row.
-        const held = inSpace && bytes !== undefined;
-        const classes = held
-          ? await withoutContentView(() => classesHolding(spaceRoot, { path: rooted.path, filePath }))
-          : [];
+        const classes = await classesOf();
         const toolkits =
           inSpace && !pending
             ? await withoutContentView(() => toolkitsOf(spaceRoot, [{ classPath: rooted.path, links }, ...classes]))
@@ -755,9 +760,11 @@ export function mountFileRoutes(
         // From the resolved path, not the request's spelling: an Applet
         // opened as `space:a/x.applet.html` imports from `a`.
         // A kept applet must never execute a staged import under a kept grant.
-        const { imports, error: importError } = await withoutContentView(() =>
-          readAppletImports(spaceRoot, dirnameOf(inSpace ? rooted.path : relativePath), manifest),
-        );
+        const { imports, error: refusal } = pending
+          ? { imports: [], error: "Keep or discard the assistant’s changes before running this Applet." }
+          : await withoutContentView(() =>
+              readAppletImports(spaceRoot, dirnameOf(inSpace ? rooted.path : relativePath), manifest),
+            );
         return c.json<AppletFileResponse>({
           kind: "applet",
           path: relativePath,
@@ -769,7 +776,7 @@ export function mountFileRoutes(
             imports.map((entry) => entry.source),
           ),
           imports,
-          ...(importError ? { importError } : {}),
+          ...(refusal ? { refusal } : {}),
         });
       }
 
@@ -833,9 +840,7 @@ export function mountFileRoutes(
       // Toolkits are space machinery: resolution reads the space's own
       // Classes, and a library document has none, nor any use for buttons
       // that would write to a root it can't write to.
-      const classes = inSpace
-        ? await withoutContentView(() => classesHolding(spaceRoot, { path: rooted.path, filePath }))
-        : [];
+      const classes = await classesOf();
       const toolkits = pending ? [] : await withoutContentView(() => toolkitsOf(spaceRoot, classes));
       const here = place();
 

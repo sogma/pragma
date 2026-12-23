@@ -4,14 +4,7 @@ import { isLibraryPath, isWithinAddress } from "../../protocol/rootedPath.ts";
 import { type FileKind, fileKindForPath, vectorImageMediaTypeForPath } from "../../protocol/types.ts";
 import { describeSandboxSelection } from "../chatSelection.ts";
 import { isLookable } from "../shownPictures.ts";
-import {
-  type AgentGrants,
-  isOutside,
-  listedInGallery,
-  openedEntry,
-  readableDocument,
-  supportedDocument,
-} from "./agentHost.ts";
+import { type AgentGrants, isOutside, listedInGallery, openedEntry, supportedDocument } from "./agentHost.ts";
 import type { SandboxBackend } from "./sandboxBackend.ts";
 import type { AgentScreen } from "./screen.ts";
 import { WorkAreaError, type WorkThread } from "./spaceFS.ts";
@@ -112,7 +105,7 @@ export async function readEditorContext(
     if (!isLibraryPath(path)) return openedEntry(isAssistantRulesFile(path) ? rules : view, kept, path);
     if (screen.closed(path)) return;
     const kind = await screen.libraryEntry(path);
-    if (kind !== "file" || !readableDocument(path)) return kind && { kind };
+    if (kind !== "file" || !supportedDocument(path)) return kind && { kind };
     // A library's file says it's private only by its text.
     const content = await screen.readLibrary(path).catch(() => undefined);
     return content === undefined ? undefined : { kind, content };

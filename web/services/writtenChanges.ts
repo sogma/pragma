@@ -9,8 +9,8 @@ export interface WrittenChangesDeps {
   /** Takes back one change, once the user's own edits are saved. Answers with
    * where the turn's changes stand. */
   undo(operation: string): Promise<WrittenChange[]>;
-  /** Shows a file beside the tab on screen. */
-  open(path: string): void;
+  /** Shows a file or folder beside the tab on screen. */
+  open(path: string, folder: boolean): void;
 }
 
 // A file the turn changed, its changes in the order they were made.
@@ -29,11 +29,14 @@ const standing = ({ changes }: WrittenFile) => changes.filter(({ state }) => sta
 const isUndone = (file: WrittenFile) => standing(file).length === 0;
 const isUnsure = (file: WrittenFile) => standing(file).at(-1)?.state === "unsure";
 const isCreated = ({ changes }: WrittenFile) => changes[0].created === true;
+const isFolder = ({ changes }: WrittenFile) => changes[0].folder === true;
+// Only an empty folder is taken back, so there is nothing in it for the Trash.
+const goesToTrash = (file: WrittenFile) => isCreated(file) && !isFolder(file);
 // The last change is the one the file holds, so it goes first.
 const canUndo = (file: WrittenFile) => standing(file).at(-1)?.undo === true;
 
 function saidOf(file: WrittenFile) {
-  if (isUndone(file)) return { said: isCreated(file) ? "In the Trash" : "Undone", state: "declined" } as const;
+  if (isUndone(file)) return { said: goesToTrash(file) ? "In the Trash" : "Undone", state: "declined" } as const;
   if (isUnsure(file)) return { said: "Check this file", state: "changed" } as const;
   return { said: isCreated(file) ? "Created" : "Edited", state: "applied" } as const;
 }
@@ -68,17 +71,18 @@ export function createWrittenChanges(deps: WrittenChangesDeps, written: readonly
     const undone = isUndone(file);
     const button = changeButton(
       "chat-change-undo",
-      isCreated(file) ? "Move to the Trash" : "Undo",
+      goesToTrash(file) ? "Move to the Trash" : "Undo",
       () => void undo([file]),
     );
     button.disabled = busy;
     const item = changeRow({
       path: file.path,
+      folder: isFolder(file),
       ...saidOf(file),
       open: {
         hint: "Show in the editor",
         disabled: undone && isCreated(file),
-        run: () => deps.open(file.path),
+        run: () => deps.open(file.path, isFolder(file)),
       },
       actions: canUndo(file) ? [button] : [],
     });

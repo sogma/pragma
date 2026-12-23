@@ -2,7 +2,6 @@
 // owns the record, including manual versions retained after Discard.
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { isSpaceSkillAddress } from "../../protocol/agentsAddress.ts";
 import { isWithinAddress } from "../../protocol/rootedPath.ts";
 import type { KeepStep } from "./keptTree.ts";
 import { assertSandboxId, type createSandboxStore, type LogMark } from "./sandboxStore.ts";
@@ -186,10 +185,9 @@ function targetOf(entry: SpaceEntry | undefined) {
   return entry.kind === "directory" ? "directory" : fileHash(entry);
 }
 
-// The folders a new skill's files bring with them, which no change names.
-function isSkillFolder({ path, before, after }: KeepStep, changes: ReadonlyMap<string, EntryChange>) {
-  const within = (change: EntryChange) =>
-    change.after?.kind === "file" && isSpaceSkillAddress(change.path) && isWithinAddress(path, change.path);
+// The folders a new file brings with it, which no change names.
+function isImpliedFolder({ path, before, after }: KeepStep, changes: ReadonlyMap<string, EntryChange>) {
+  const within = (change: EntryChange) => !!change.after && isWithinAddress(path, change.path);
   return before === null && after === "directory" && [...changes.values()].some(within);
 }
 
@@ -197,7 +195,7 @@ function verifySteps(steps: readonly KeepStep[], changes: ReadonlyMap<string, En
   const targets = new Map<string, string | null>();
   for (const step of steps) {
     const change = changes.get(step.path);
-    if (!change && isSkillFolder(step, changes)) continue;
+    if (!change && isImpliedFolder(step, changes)) continue;
     valid(change);
     const before = targets.has(step.path) ? targets.get(step.path) : targetOf(change.base);
     valid(before === step.before && (step.after === null || step.after === targetOf(change.after)));

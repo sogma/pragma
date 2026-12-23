@@ -432,7 +432,9 @@ describe.each(
         for (const path of ["Notes/Second.txt", "Notes/Draft.txt", "Notes/Other.md"]) {
           expect(backend.working().stat(path)?.kind).toBe("file");
           expect(await invoke(read(path))).toEqual({ kind: "refused", code: "unavailable" });
-          expect(await invoke(edit(path))).toEqual({ kind: "refused", code: "unavailable" });
+          // A kind no thread changes is told by its name alone.
+          const code = path.endsWith(".txt") ? "invalid" : "unavailable";
+          expect(await invoke(edit(path))).toMatchObject({ kind: "refused", code });
         }
       }),
     );

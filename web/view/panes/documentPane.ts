@@ -739,8 +739,6 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
   // skill's file, or nothing for raw code.
   const shownFormat = (model: DocumentModel | undefined): TextFormat | undefined =>
     model ? formatOf(model) : kind === "skill" ? deps.formats.get("note") : undefined;
-  // Raw code shows no comparison with the space's copy.
-  const compares = kind !== "applet-source";
 
   const formatContext: FormatContext = {
     path: () => current?.path,
@@ -969,16 +967,14 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
       highlighting,
       imageInputHandlers,
       editProposal({ controls: proposalControls }),
-      compares
-        ? sandboxDiff({
-            controls: sandboxControls,
-            leaveReadingView: () => deps.leaveReadingView(),
-            page: cm,
-            original: originalCm,
-            look: originalLook,
-            scrollerOf,
-          })
-        : [],
+      sandboxDiff({
+        controls: sandboxControls,
+        leaveReadingView: () => deps.leaveReadingView(),
+        page: cm,
+        original: originalCm,
+        look: originalLook,
+        scrollerOf,
+      }),
       editorFlash,
       EditorView.lineWrapping,
       language,
@@ -1043,10 +1039,10 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
       highlightSelectionMatches(),
       findPanel(findHost),
       keymap.of(DOCUMENT_KEYMAP),
-      syntaxHighlighting(markdownLinkHighlightStyle),
       EditorView.lineWrapping,
-      format?.extensions(formatContext) ?? [],
-      noteViewFor(format),
+      format
+        ? [syntaxHighlighting(markdownLinkHighlightStyle), format.extensions(formatContext), noteViewFor(format)]
+        : [codeHighlighting, htmlLang()],
       EditorView.updateListener.of((update) => {
         if (update.selectionSet) reportWordCount();
       }),
@@ -1320,13 +1316,13 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
 
   // The space's copy of the open page, which marks what a pending set changes.
   const original = createPendingOriginal(deps.reviews, {
-    shown: () => (compares ? current?.key : undefined),
+    shown: () => current?.key,
     clear(setId) {
       if (setId === undefined || comparedSet(view.state) !== setId) compareWithSpace(view, undefined);
     },
     compare({ setId, text, outdated }) {
-      const model = current?.model;
-      if (!model && kind !== "skill") return;
+      if (!current) return;
+      const { model } = current;
       // A page the set adds has nothing to be compared with.
       if (text === null) {
         compareWithSpace(view, undefined);
@@ -1345,7 +1341,7 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
       });
     },
   });
-  if (compares) store.add(deps.reviews.subscribe(() => original.sync()));
+  store.add(deps.reviews.subscribe(() => original.sync()));
 
   function fillTitleBar(value: string, options: { editable: boolean; placeholder?: string }): void {
     titleBar.hidden = false;

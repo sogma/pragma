@@ -98,7 +98,7 @@ describe("appletPane", () => {
     expect(notice().textContent).toMatch(/declares capabilities.*Rebuild it as a Flow/);
     expect(frameOf(pane).getAttribute("srcdoc")).toBeNull();
 
-    await pane.setInput(tab, current, file({ importError: 'Import "three" isn\'t there.' }));
+    await pane.setInput(tab, current, file({ refusal: 'Import "three" isn\'t there.' }));
     expect(notice().textContent).toBe('Import "three" isn\'t there.');
     expect(frameOf(pane).getAttribute("srcdoc")).toBeNull();
     expect(deps.onRendered).toHaveBeenCalledTimes(2);
@@ -120,7 +120,7 @@ describe("appletPane", () => {
     await pane.setInput(tab, current, file({ revision: "r2" }));
     expect(noteRevision).toHaveBeenLastCalledWith("tools/hello.applet.html", "r2");
 
-    await pane.setInput(tab, current, file({ revision: "r3", importError: 'Import "three" isn\'t there.' }));
+    await pane.setInput(tab, current, file({ revision: "r3", refusal: 'Import "three" isn\'t there.' }));
     expect(noteRevision).toHaveBeenLastCalledWith("tools/hello.applet.html", "r3");
     expect(noteRevision).toHaveBeenCalledTimes(3);
   });

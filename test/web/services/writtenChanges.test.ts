@@ -92,7 +92,17 @@ describe("the changes a turn made in the space", () => {
     ]);
     const [a, b] = card.querySelectorAll<HTMLButtonElement>(".chat-change-open");
     a.click();
-    expect(open).toHaveBeenCalledExactlyOnceWith("A.md");
+    expect(open).toHaveBeenCalledExactlyOnceWith("A.md", false);
     expect(b.disabled).toBe(true);
+  });
+
+  it("shows a new folder as one, and takes it back without the Trash", async () => {
+    const { card, open, rows, button, head } = setup([change("one", "Story/Cast", { created: true, folder: true })]);
+    expect([head(), rows(), button("Move to the Trash")]).toEqual(["Made 1 change.", ["Created"], undefined]);
+    card.querySelector<HTMLButtonElement>(".chat-change-open")?.click();
+    expect(open).toHaveBeenCalledExactlyOnceWith("Story/Cast", true);
+    button("Undo")?.click();
+    await vi.waitFor(() => expect(rows()).toEqual(["Undone"]));
+    expect(card.querySelector<HTMLButtonElement>(".chat-change-open")?.disabled).toBe(true);
   });
 });

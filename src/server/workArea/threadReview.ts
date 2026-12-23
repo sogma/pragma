@@ -5,15 +5,17 @@ import {
   type ThreadReviewResponse,
   type ThreadReviewSummary,
 } from "../../protocol/api.ts";
-import { fileKindForPath } from "../../protocol/types.ts";
+import { fileKindForPath, vectorImageMediaTypeForPath } from "../../protocol/types.ts";
 import type { Journal } from "./sandboxJournal.ts";
 import { DEFAULT_SANDBOX, type SpaceEntry } from "./spaceFS.ts";
 import { check } from "./spaceSnapshot.ts";
 import type { EntryChange } from "./stagingBackend.ts";
 import type { Pending } from "./workingTree.ts";
 
+const TEXT_KINDS = ["note", "screenplay", "table", "flow", "class", "canvas", "applet"];
+
 function isTextDocument(path: string): boolean {
-  return ["note", "screenplay", "table", "flow", "class", "canvas"].includes(fileKindForPath(path) ?? "");
+  return TEXT_KINDS.includes(fileKindForPath(path) ?? "") || vectorImageMediaTypeForPath(path) !== undefined;
 }
 
 function changeKind({ base, after }: EntryChange): ThreadReviewChangeKind {
