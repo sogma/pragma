@@ -38,6 +38,7 @@ import {
   layerAddress,
   type ParsedCanvas,
   parseCanvasFile,
+  takesEffects,
 } from "../protocol/canvasFile.ts";
 import { entryNameKey } from "../protocol/entryName.ts";
 import { type Lut, readLutFile } from "../protocol/lutFile.ts";
@@ -212,12 +213,15 @@ export async function findCanvasInText(
     digest.update("\0curves:1");
   }
   if (all.some((layer) => layer.kind === "shape")) digest.update("\0shape:1");
-  if (all.some((layer) => layer.kind !== "adjustment" && layer.adjustments)) digest.update("\0adjust:1");
-  if (all.some((layer) => layer.kind !== "adjustment" && layer.blur)) digest.update("\0blur:1");
+  if (all.some((layer) => (layer.kind === "shape" || layer.kind === "gradient") && layer.gradient)) {
+    digest.update("\0gradient:1");
+  }
+  if (all.some((layer) => takesEffects(layer) && layer.adjustments)) digest.update("\0adjust:1");
+  if (all.some((layer) => takesEffects(layer) && layer.blur)) digest.update("\0blur:1");
   for (const filter of ["levels", "solid-color", "vignette"]) {
     const used = all.some((layer) => {
       if (layer.kind === "adjustment") return layer.filter === filter;
-      return layer.adjustments?.some((look) => look.filter === filter);
+      return takesEffects(layer) && layer.adjustments?.some((look) => look.filter === filter);
     });
     if (used) digest.update(`\0${filter}:1`);
   }

@@ -1061,6 +1061,29 @@ describe("a shape layer", () => {
     expect(edited({ cornerRadii: [3, 3, 3, 3] })).toContain('data-corner-radius="3"');
   });
 
+  it("writes a gradient beside its color, and patches or takes off that alone", () => {
+    const gradient = {
+      type: "linear",
+      from: { x: 50, y: 0 },
+      to: { x: 50, y: 100 },
+      stops: [
+        { color: "#000000", opacity: 0, place: 0 },
+        { color: "#000000", opacity: 0.8, place: 100 },
+      ],
+    } as const;
+    const canvas = made([{ ...SQUARE, gradient }]);
+    expect(canvas.html).toContain('data-gradient="linear 50 0 50 100, #000000 0 0, #000000 0.8 100"');
+    expect(canvas.html).toContain('x1="50" y1="0" x2="50" y2="80"');
+    expect(canvas.layers).toEqual([{ ...SQUARE, gradient, key: 0 }]);
+    const edit = (from: ParsedCanvas, change: Partial<CanvasShapeLayer>) =>
+      writeCanvas(from, { ...SIZE, layers: [{ ...from.layers[0], ...change } as CanvasLayer] }, PATH);
+    expect(edit(canvas, { gradient: { ...gradient, type: "radial" } })).toContain('data-gradient="radial 50 0');
+    expect(edit(canvas, { gradient: undefined })).toBe(made([SQUARE]).html);
+    // Written by hand, its bytes outlast a change to anything else.
+    const byHand = canvas.html.replace("#000000 0.8 100", "#000000 .80 100");
+    expect(edit(parseCanvasFile(byHand) as ParsedCanvas, { x: 21 })).toContain("#000000 .80 100");
+  });
+
   it("opens read-only for a shape, a value or a setting it can't draw", () => {
     const refused = (attributes: string) =>
       parseCanvasFile(page(`<li data-kind="shape" data-name="S" ${attributes}></li>`))?.readOnly;
@@ -1076,6 +1099,8 @@ describe("a shape layer", () => {
     for (const [shape, attribute, value] of [
       ["heart", "data-shape", "heart"],
       ["ellipse", "data-color", "red"],
+      ["ellipse", "data-gradient", ""],
+      ["ellipse", "data-gradient", "conic 50 0 50 100, #000000 0 0, #000000 1 100"],
       ["rectangle", "data-corner-radius", "-1"],
       ["rectangle", "data-corner-radius", "1.5"],
       ["rectangle", "data-corner-radius", "1 2"],
@@ -1141,6 +1166,73 @@ describe("a shape layer", () => {
     expect(framed).toBeDefined();
     expect(framed).not.toBe(filterOf({ ...BEACH, adjustments: [vignette] }));
     expect(framed).not.toBe(filterOf({ ...SQUARE, width: 101, adjustments: [vignette] }));
+  });
+});
+
+describe("a gradient layer", () => {
+  const page = (li: string) =>
+    `<html data-format="canvas"><body><ol data-role="layers" data-width="10" data-height="10">${li}</ol></body></html>`;
+  const stop = (opacity: number, place: number) => ({ color: "#000000", opacity, place });
+  const FADE = {
+    kind: "gradient",
+    name: "Fade",
+    opacity: 0.5,
+    blend: "multiply",
+    gradient: { type: "linear", from: { x: 50, y: 0 }, to: { x: 50, y: 100 }, stops: [stop(0, 0), stop(1, 100)] },
+  } as const satisfies CanvasLayer;
+  const TEXT = "linear 50 0 50 100, #000000 0 0, #000000 1 100";
+  const written = (canvas: ParsedCanvas, layers: readonly CanvasLayer[], size = SIZE) =>
+    writeCanvas(canvas, { ...size, layers: [...layers] }, PATH);
+
+  it("writes its line and stops with no box, drawn over the whole canvas, and reads back as written", () => {
+    const html = newCanvasHtml({ ...SIZE, layers: [FADE] }, PATH);
+    const { width, height } = SIZE;
+    expect(flatTags(html)).toContain(
+      `<li data-kind="gradient" data-name="Fade" data-gradient="${TEXT}" data-opacity="0.5" data-blend="multiply" style="opacity: 0.5; mix-blend-mode: multiply; z-index: 1"><svg width="${width}" height="${height}"`,
+    );
+    expect(html).toContain(`<path d="M0 0L${width} 0L${width} ${height}L0 ${height}Z" fill="url(#gradient-`);
+    expect(parseCanvasFile(html)?.layers).toEqual([{ ...FADE, key: 0 }]);
+    const marked = { ...FADE, hidden: true, locked: true, labelColor: "#e5484d" };
+    expect(parseCanvasFile(newCanvasHtml({ ...SIZE, layers: [marked] }, PATH))?.layers).toEqual([
+      { ...marked, key: 0 },
+    ]);
+  });
+
+  it("redraws at a new size its attributes don't say, and patches only what changed", () => {
+    const canvas = parseCanvasFile(newCanvasHtml({ ...SIZE, layers: [FADE, BEACH] }, PATH)) as ParsedCanvas;
+    expect(written(canvas, canvas.layers)).toBe(canvas.html);
+    const wide = written(canvas, canvas.layers, { width: 900, height: 30 });
+    expect(wide).toContain('<svg width="900" height="30"');
+    expect(wide).toContain('x1="450" y1="0" x2="450" y2="30"');
+    expect(wide).toContain(`data-gradient="${TEXT}"`);
+    const [fade, beach] = canvas.layers;
+    const turned = { ...fade, gradient: { ...FADE.gradient, to: { x: 100, y: 0 } } } as CanvasLayer;
+    expect(written(canvas, [turned, beach])).toContain('data-gradient="linear 50 0 100 0, ');
+    expect(written(canvas, [{ ...fade, name: "Dusk" }, beach])).toBe(
+      canvas.html.replace('data-name="Fade"', 'data-name="Dusk"'),
+    );
+  });
+
+  it("opens read-only for a gradient it can't draw, and for a box, an adjustment or an effect", () => {
+    const refused = (attributes: string) =>
+      parseCanvasFile(page(`<li data-kind="gradient" data-name="G" ${attributes}></li>`))?.readOnly;
+    expect(refused(`data-gradient="${TEXT}"`)).toBeUndefined();
+    expect(refused("")).toBe('Layer "G" names no gradient.');
+    for (const [attribute, value] of [
+      ["data-gradient", "conic 50 0 50 100, #000000 0 0, #000000 1 100"],
+      ["data-opacity", "2"],
+      ["data-blend", "glow"],
+    ]) {
+      const rest = attribute === "data-gradient" ? "" : ` data-gradient="${TEXT}"`;
+      expect(refused(`${attribute}="${value}"${rest}`)).toBe(
+        `Layer "G" sets ${attribute} to "${value}", which this version of Pragma can't draw.`,
+      );
+    }
+    for (const attribute of ["data-x", "data-width", "data-rotation", "data-color", "data-stroke", "data-adjust"]) {
+      expect(refused(`data-gradient="${TEXT}" ${attribute}="1"`)).toBe(
+        `Layer "G" uses ${attribute}, which this version of Pragma can't draw.`,
+      );
+    }
   });
 });
 

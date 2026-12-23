@@ -34,6 +34,9 @@ const LIMITS = { mean: 0.75, over: 0.002 };
 // The hardest edge of a vignette, and a shape's, is about a pixel wide here,
 // so a third of a pixel off counts as far apart.
 const HARD_EDGE_OVER = 0.015;
+// A layer over the whole canvas rounds at every pixel, a shape at under a third
+// of them.
+const WHOLE_CANVAS_MEAN = 1;
 const hardEdged = (name) => name.endsWith("vignette hard") || name.startsWith("shape ");
 
 const LOOKS = {
@@ -134,6 +137,36 @@ function cases() {
   }
   shape("polygon of 5", { shape: "polygon", sides: 5 });
   shape("star of 9", { shape: "star", points: 9, innerRadius: 70, ...outlined("center") });
+  const stop = (color, opacity, place) => ({ color, opacity, place });
+  const fades = {
+    solid: [stop("#e04020", 1, 0), stop("#2050d0", 1, 100)],
+    clear: [stop("#ff8000", 1, 0), stop("#0040ff", 0, 100)],
+    stops: [stop("#ff8000", 1, 10), stop("#ffffff", 0.4, 40), stop("#0040ff", 1, 40), stop("#20c060", 0.8, 90)],
+  };
+  const lines = {
+    linear: { from: { x: 10, y: 0 }, to: { x: 80, y: 100 } },
+    radial: { from: { x: 40, y: 50 }, to: { x: 100, y: 20 } },
+  };
+  for (const [type, line] of Object.entries(lines)) {
+    for (const [fade, stops] of Object.entries(fades)) {
+      const gradient = { type, ...line, stops };
+      shape(`gradient ${type} ${fade}`, { shape: "rectangle", gradient });
+      shape(`gradient ${type} ${fade} turned`, { shape: "ellipse", rotation: 30, gradient });
+      for (const position of STROKE_POSITIONS)
+        shape(`gradient ${type} ${fade} stroke ${position}`, { shape: "star", gradient, ...outlined(position) });
+      over(`gradient layer ${type} ${fade}`, { kind: "gradient", name: "Fade", opacity: 1, gradient });
+    }
+    const gradient = { type, ...line, stops: fades.clear };
+    for (const blend of BLEND_MODES)
+      shape(`gradient ${type} ${blend}`, { shape: "rectangle", gradient, blend, opacity: 0.8 });
+    for (const blend of BLEND_MODES)
+      over(`gradient layer ${type} ${blend}`, { kind: "gradient", name: "Fade", opacity: 0.8, blend, gradient });
+  }
+  // Its line past the shape, both ends out of sight.
+  shape("gradient past the edge", {
+    shape: "rectangle",
+    gradient: { type: "linear", from: { x: -80, y: 50 }, to: { x: 230, y: 50 }, stops: fades.solid },
+  });
   shape("star past the edge", { shape: "star", x: -40, y: 130, ...outlined("outside", 20) });
   const effects = {
     blur: { radius: 4, edges: "soft" },
@@ -143,6 +176,8 @@ function cases() {
   shape("star effects", { shape: "star", ...outlined("outside"), ...effects });
   shape("star effects unfilled", { shape: "star", color: "none", ...outlined("center"), ...effects });
   shape("star effects turned", { shape: "star", rotation: 30, ...outlined("outside"), ...effects });
+  const fading = { type: "linear", ...lines.linear, stops: fades.clear };
+  shape("gradient effects", { shape: "star", gradient: fading, ...outlined("outside"), ...effects });
   // A steeper vignette is off in Firefox on an image of one color too.
   for (const position of STROKE_POSITIONS)
     shape(`own vignette stroke ${position}`, {
@@ -214,7 +249,8 @@ async function main() {
       const apart = ours.map((value, i) => Math.abs(value - theirs[i]));
       const mean = apart.reduce((sum, each) => sum + each, 0) / apart.length;
       const over = apart.filter((each) => each > 6).length / apart.length;
-      const bad = mean > LIMITS.mean || over > (hardEdged(name) ? HARD_EDGE_OVER : LIMITS.over);
+      const limit = layer?.kind === "gradient" ? WHOLE_CANVAS_MEAN : LIMITS.mean;
+      const bad = mean > limit || over > (hardEdged(name) ? HARD_EDGE_OVER : LIMITS.over);
       if (bad) {
         failed++;
         await writeFile(file.replace(/\.canvas\.html$/, ".png"), png);

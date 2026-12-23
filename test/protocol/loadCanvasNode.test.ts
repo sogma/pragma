@@ -50,6 +50,21 @@ const shape = (name: string, id?: string): CanvasLayer => ({
   ...(id ? { id } : {}),
 });
 
+const FADE: CanvasLayer = {
+  kind: "gradient",
+  name: "Fade",
+  opacity: 1,
+  gradient: {
+    type: "linear",
+    from: { x: 0, y: 0 },
+    to: { x: 100, y: 0 },
+    stops: [
+      { color: "#000000", opacity: 1, place: 0 },
+      { color: "#000000", opacity: 0, place: 100 },
+    ],
+  },
+};
+
 // The template poster's layers, top first.
 const POSTER: CanvasLayer[] = [
   { kind: "adjustment", name: "Black and white", filter: "lut", lut: "panchromatic", opacity: 1, id: "l_0000000a" },
@@ -90,10 +105,11 @@ const loadCanvas = (layers: unknown) => ({
 });
 
 describe("a Load Canvas's pins", () => {
-  it("are the image and text layers with an id, in groups too, top first, never a shape, an adjustment or a group", () => {
+  it("are the image and text layers with an id, in groups too, top first, never a shape, a gradient, an adjustment or a group", () => {
     expect(canvasPinLayers(POSTER)).toEqual(RECORDED);
     expect(canvasPinLayers([shape("Badge", "l_0000000e"), ...POSTER])).toEqual(RECORDED);
-    expect(describePinlessLayers(pinlessLayers([shape("Badge")]))).toBe("");
+    expect(canvasPinLayers([{ ...FADE, id: "l_0000000f" }, ...POSTER])).toEqual(RECORDED);
+    expect(describePinlessLayers(pinlessLayers([shape("Badge"), FADE]))).toBe("");
     expect(nodePorts(loadCanvas(RECORDED)).inputs).toEqual([
       { id: "l_5c0e8a13.text", type: "text", label: "Morning light", required: false },
       { id: "l_3b96e4f0.image", type: "image", label: "Sun", required: false },

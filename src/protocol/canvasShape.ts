@@ -1,6 +1,7 @@
 // A canvas shape layer's outline and the SVG that draws it: the same markup
 // in the file, on the stage and in the server's picture, so a stroke lies
 // alike in all three (docs/protocol.md's "Canvas layers").
+import { gradientId, gradientMarkup, type LayerGradient } from "./canvasGradient.ts";
 
 export const SHAPES = ["rectangle", "ellipse", "triangle", "polygon", "star"] as const;
 export type ShapeName = (typeof SHAPES)[number];
@@ -15,6 +16,8 @@ export interface CanvasShape {
   height: number;
   /** `#rrggbb`, or `none` for a shape with no fill. */
   color: string;
+  /** Fills it in place of `color`, which stays for when it is taken off. */
+  gradient?: LayerGradient;
   /** A rectangle's. */
   cornerRadii?: CornerRadii;
   /** Every corner's on a triangle, a polygon or a star, whose inner corners
@@ -94,6 +97,10 @@ function boundsOf(points: readonly Point[]) {
   const top = Math.min(...ys);
   return { left, top, width: Math.max(...xs) - left, height: Math.max(...ys) - top };
 }
+
+/** Whether anything but a stroke is drawn. */
+export const isFilled = ({ color, gradient }: Pick<CanvasShape, "color" | "gradient">) =>
+  gradient !== undefined || color !== "none";
 
 const hasCorners = (shape: ShapeName) => shape !== "rectangle" && shape !== "ellipse";
 
@@ -185,17 +192,24 @@ function clipId(shape: CanvasShape, { position, width }: ShapeStroke): string {
 
 /** The SVG elements that draw the shape and a stroke along its outline, from
  * the box's top left corner. A line is centered on its path, so one outside
- * or inside is drawn twice as wide with the other half covered or cut off. */
+ * or inside is drawn twice as wide with the other half covered or cut off.
+ *
+ * The cut leaves a hairline of what lies beneath along the fill's edge, so an
+ * outside line is cut only where the fill wouldn't hide it: none, or a
+ * gradient with a clear stop. */
 export function shapeMarkup(shape: CanvasShape, stroke?: ShapeStroke): string {
+  const { gradient } = shape;
   const path = shapePath(shape);
-  const filled = shape.color !== "none";
-  const fill = filled ? `<path d="${path}" fill="${shape.color}"/>` : "";
+  const paint = gradient ? `url(#${gradientId(gradient, shape)})` : shape.color;
+  const filled = isFilled(shape) ? `<path d="${path}" fill="${paint}"/>` : "";
+  const fill = gradient ? gradientMarkup(gradient, shape) + filled : filled;
   if (!stroke) return fill;
   const { width, color, position } = stroke;
   const line = (wide: number, clip = "") =>
     `<path d="${path}" fill="none" stroke="${color}" stroke-width="${wide}"${clip}/>`;
   if (position === "center") return fill + line(width);
-  if (position === "outside" && filled) return line(2 * width) + fill;
+  const opaque = gradient ? gradient.stops.every(({ opacity }) => opacity === 1) : filled;
+  if (position === "outside" && opaque) return line(2 * width) + fill;
   const id = clipId(shape, stroke);
   const by = shapeReach(shape, stroke);
   const around = `M${-by} ${-by}H${shape.width + by}V${shape.height + by}H${-by}Z`;

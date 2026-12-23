@@ -23,6 +23,7 @@ import {
   layerWithId,
   shadowOffset,
   shownEffects,
+  takesEffects,
 } from "./canvasFile.ts";
 import type { Lut } from "./lutFile.ts";
 import type {
@@ -140,7 +141,7 @@ export function canvasSources({ canvas, replaced }: PreparedCanvas): CanvasSourc
   function visit(layers: readonly CanvasLayer[], shown: boolean): void {
     for (const layer of layers) {
       const drawn = shown && !layer.hidden;
-      for (const look of layer.kind === "adjustment" ? [layer] : (layer.adjustments ?? [])) {
+      for (const look of layer.kind === "adjustment" ? [layer] : (takesEffects(layer) && layer.adjustments) || []) {
         if (look.filter === "lut" && isLutPath(look.lut)) {
           sources.luts.push({ layer, lut: look.lut, drawn: drawn && !look.hidden });
         }
@@ -245,6 +246,23 @@ async function stackOf(
       if (change) stack.push({ kind: "adjustment", change, opacity, blend });
       continue;
     }
+    if (layer.kind === "gradient") {
+      const { width, height } = canvas;
+      const { gradient } = layer;
+      stack.push({
+        kind: "shape",
+        shape: "rectangle",
+        x: 0,
+        y: 0,
+        width,
+        height,
+        color: "none",
+        gradient,
+        opacity,
+        blend,
+      });
+      continue;
+    }
     const swap = replaced.get(layer);
     const { x, y, rotation } = layer;
     if (layer.kind === "text") {
@@ -254,9 +272,9 @@ async function stackOf(
       continue;
     }
     if (layer.kind === "shape") {
-      const { shape, width, height, color, cornerRadii, cornerRadius, sides, points, innerRadius } = layer;
+      const { shape, width, height, color, gradient, cornerRadii, cornerRadius, sides, points, innerRadius } = layer;
       if (width * height > MAX_CANVAS_PIXELS) throw tooLarge(layer, { width, height });
-      const drawn = { shape, width, height, color, cornerRadii, cornerRadius, sides, points, innerRadius };
+      const drawn = { shape, width, height, color, gradient, cornerRadii, cornerRadius, sides, points, innerRadius };
       const changes = await changesOf(layer, assets);
       stack.push({ kind: "shape", ...drawn, x, y, rotation, opacity, blend, changes, effects: drawnEffects(layer) });
       continue;

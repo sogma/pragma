@@ -9,6 +9,7 @@
 // stylesheet and the font faces) are ever rewritten.
 import { decodeHTML } from "entities/decode";
 import { type HTMLElement, parse } from "node-html-parser";
+import { gradientText, type LayerGradient, parseGradient } from "./canvasGradient.ts";
 import {
   type CanvasShape,
   SHAPE_DEFAULTS,
@@ -249,6 +250,13 @@ export interface CanvasShapeLayer extends LayerFields, LayerEffects, LayerAdjust
   rotation?: number;
 }
 
+/** A gradient over the whole canvas. It has no box: it follows the canvas's
+ * size, and never sets an infinite one's. */
+export interface CanvasGradientLayer extends LayerFields {
+  kind: "gradient";
+  gradient: LayerGradient;
+}
+
 /** The filter functions an adjustment applies alone, by their CSS names. */
 export const ADJUSTMENT_FILTERS = ["grayscale", "sepia", "invert"] as const;
 export type AdjustmentFilter = (typeof ADJUSTMENT_FILTERS)[number];
@@ -364,7 +372,8 @@ export interface LayerAdjustments {
   adjustments?: LayerAdjustment[];
 }
 
-export type CanvasLayer = CanvasImageLayer | CanvasTextLayer | CanvasShapeLayer | CanvasGroup | CanvasAdjustmentLayer;
+export type CanvasLayer =
+  CanvasImageLayer | CanvasTextLayer | CanvasShapeLayer | CanvasGradientLayer | CanvasGroup | CanvasAdjustmentLayer;
 
 export interface CanvasFile {
   version: string;
@@ -408,7 +417,7 @@ export const CANVAS_STYLESHEET = [
   'ol[data-role="layers"] li[data-kind="text"] { white-space: pre-line; font-weight: 400; font-style: normal; font-synthesis: none; font-feature-settings: normal; font-variation-settings: normal; letter-spacing: normal; word-spacing: normal; text-transform: none; text-indent: 0; }',
 ].join("\n");
 
-const KINDS = new Set(["image", "text", "shape", "adjustment", "group"]);
+const KINDS = new Set(["image", "text", "shape", "gradient", "adjustment", "group"]);
 const LIST_ATTRIBUTES = new Set(["data-role", "data-width", "data-height", "data-ppi", "data-extent"]);
 const EXTENTS = new Set(["fixed", "infinite"]);
 const LAYER_ATTRIBUTES = new Set([
@@ -476,6 +485,7 @@ const SHAPE_ATTRIBUTES = new Set([
   "data-height",
   "data-rotation",
   "data-color",
+  "data-gradient",
   "data-opacity",
   "data-visibility",
   "data-lock",
@@ -497,6 +507,17 @@ const SHAPE_SETTING_ATTRIBUTES: Record<ShapeSetting, string> = {
   points: "data-points",
   innerRadius: "data-inner-radius",
 };
+const GRADIENT_ATTRIBUTES = new Set([
+  "data-id",
+  "data-kind",
+  "data-name",
+  "data-gradient",
+  "data-opacity",
+  "data-visibility",
+  "data-lock",
+  "data-label-color",
+  "data-blend",
+]);
 const ADJUSTMENT_ATTRIBUTES = new Set([
   "data-id",
   "data-kind",
@@ -777,6 +798,7 @@ function readLayer(
     return refuse(`${label} sets data-id to "${id}", which this version of Pragma can't read.`);
   }
   if (kind === "adjustment") return readAdjustment(tag, key, { name, label, refuse, marked });
+  if (kind === "gradient") return readGradient(tag, key, { name, label, refuse });
   const angle = value(tag, "data-rotation") ?? "0";
   const rotation = Number(angle);
   if (!DECIMAL.test(angle.trim()) || rotation >= 360) {
@@ -1030,6 +1052,9 @@ function readShape(
     if (!valid.test(text) || (attribute === "data-opacity" && Number(text) > 1)) return cant(attribute);
     fields[attribute] = text;
   }
+  const filling = value(tag, "data-gradient");
+  const gradient = filling === undefined ? undefined : parseGradient(filling);
+  if (filling !== undefined && !gradient) return cant("data-gradient");
   const set: { -readonly [setting in ShapeSetting]?: CanvasShape[setting] } = {};
   for (const setting of settings) {
     const text = value(tag, SHAPE_SETTING_ATTRIBUTES[setting])?.trim();
@@ -1067,6 +1092,7 @@ function readShape(
     height: Number(fields["data-height"]),
     ...(read.rotation ? { rotation: read.rotation } : {}),
     color: fields["data-color"].toLowerCase(),
+    ...(gradient ? { gradient } : {}),
     ...set,
     ...adjustments,
     ...effects,
@@ -1300,6 +1326,57 @@ export function drawsAdjustments(layer: LayerAdjustments): boolean {
   return layer.adjustments?.some((each) => !each.hidden) ?? false;
 }
 
+// What a layer the canvas's size says besides what it draws, as an adjustment
+// and a gradient do, or why the host can't draw it. `known` is what its kind
+// takes.
+function readUnboxed(
+  tag: StartTag,
+  key: number,
+  read: { name: string; label: string; refuse: (problem: string) => { problem: string; name: string } },
+  known: ReadonlySet<string>,
+): LayerFields | { problem: string; name: string } {
+  const { name, label, refuse } = read;
+  const unknown = tag.attributes.find((a) => a.name.startsWith("data-") && !known.has(a.name));
+  if (unknown) return refuse(`${label} uses ${unknown.name}, which this version of Pragma can't draw.`);
+  const opacity = (value(tag, "data-opacity") ?? "1").trim();
+  const visibility = (value(tag, "data-visibility") ?? "visible").trim();
+  const lock = (value(tag, "data-lock") ?? "unlocked").trim();
+  const blend = (value(tag, "data-blend") ?? "normal").trim();
+  const cant = (attribute: string) =>
+    refuse(`${label} sets ${attribute} to "${value(tag, attribute)}", which this version of Pragma can't draw.`);
+  if (!OPACITY.test(opacity) || Number(opacity) > 1) return cant("data-opacity");
+  if (!VISIBILITY.test(visibility)) return cant("data-visibility");
+  if (!LOCK.test(lock)) return cant("data-lock");
+  const labelColor = value(tag, "data-label-color");
+  if (labelColor !== undefined && !COLOR.test(labelColor.trim())) return cant("data-label-color");
+  if (!BLEND.test(blend)) return cant("data-blend");
+  return {
+    name,
+    opacity: Number(opacity),
+    ...(blend === "normal" ? {} : { blend: blend as BlendMode }),
+    ...(visibility === "hidden" ? { hidden: true } : {}),
+    ...(lock === "locked" ? { locked: true } : {}),
+    ...labelColorField(tag),
+    key,
+  };
+}
+
+// A gradient layer's element as one, or why the host can't draw it.
+function readGradient(
+  tag: StartTag,
+  key: number,
+  read: { name: string; label: string; refuse: (problem: string) => { problem: string; name: string } },
+): CanvasGradientLayer | { problem: string; name: string } {
+  const { label, refuse } = read;
+  const unboxed = readUnboxed(tag, key, read, GRADIENT_ATTRIBUTES);
+  if ("problem" in unboxed) return unboxed;
+  const written = value(tag, "data-gradient");
+  if (written === undefined) return refuse(`${label} names no gradient.`);
+  const gradient = parseGradient(written);
+  if (!gradient) return refuse(`${label} sets data-gradient to "${written}", which this version of Pragma can't draw.`);
+  return { kind: "gradient", ...unboxed, gradient };
+}
+
 // An adjustment layer's element as one, or why the host can't draw it.
 function readAdjustment(
   tag: StartTag,
@@ -1312,21 +1389,12 @@ function readAdjustment(
   },
 ): CanvasAdjustmentLayer | { problem: string; name: string } {
   const { label, refuse } = read;
-  const unknown = tag.attributes.find((a) => a.name.startsWith("data-") && !ADJUSTMENT_ATTRIBUTES.has(a.name));
-  if (unknown) return refuse(`${label} uses ${unknown.name}, which this version of Pragma can't draw.`);
+  const unboxed = readUnboxed(tag, key, read, ADJUSTMENT_ATTRIBUTES);
+  if ("problem" in unboxed) return unboxed;
   if (read.marked) return refuse(`${label} holds markup, which this version of Pragma can't draw.`);
-  const opacity = (value(tag, "data-opacity") ?? "1").trim();
-  const visibility = (value(tag, "data-visibility") ?? "visible").trim();
-  const lock = (value(tag, "data-lock") ?? "unlocked").trim();
-  const blend = (value(tag, "data-blend") ?? "normal").trim();
   const cant = (attribute: string) =>
     refuse(`${label} sets ${attribute} to "${value(tag, attribute)}", which this version of Pragma can't draw.`);
-  if (!OPACITY.test(opacity) || Number(opacity) > 1) return cant("data-opacity");
-  if (!VISIBILITY.test(visibility)) return cant("data-visibility");
-  if (!LOCK.test(lock)) return cant("data-lock");
-  const labelColor = value(tag, "data-label-color");
-  if (labelColor !== undefined && !COLOR.test(labelColor.trim())) return cant("data-label-color");
-  if (!BLEND.test(blend) || blend === "plus-lighter") return cant("data-blend");
+  if (unboxed.blend === "plus-lighter") return cant("data-blend");
   const written = value(tag, "data-filter");
   const lut = value(tag, "data-lut");
   const points = value(tag, "data-curves");
@@ -1339,16 +1407,7 @@ function readAdjustment(
       `${label} sets more than one of data-filter, data-hue-saturation, data-lut, data-curves, data-levels, data-solid-color and data-vignette.`,
     );
   }
-  const fields = {
-    kind: "adjustment" as const,
-    name: read.name,
-    opacity: Number(opacity),
-    ...(blend === "normal" ? {} : { blend: blend as BlendMode }),
-    ...(visibility === "hidden" ? { hidden: true } : {}),
-    ...(lock === "locked" ? { locked: true } : {}),
-    ...labelColorField(tag),
-    key,
-  };
+  const fields = { kind: "adjustment" as const, ...unboxed };
   if (lut !== undefined) {
     const named = lut.trim();
     if (named !== "" && !isBuiltInLook(named) && !isLutFile(named)) return cant("data-lut");
@@ -1467,7 +1526,7 @@ export function everyLayer(layers: readonly CanvasLayer[]): CanvasLayer[] {
  * each shown, in groups that are shown. */
 export function drawnLeaves(layers: readonly CanvasLayer[]): (CanvasImageLayer | CanvasTextLayer | CanvasShapeLayer)[] {
   return layers.flatMap((layer) => {
-    if (layer.hidden || layer.kind === "adjustment") return [];
+    if (layer.hidden || layer.kind === "adjustment" || layer.kind === "gradient") return [];
     return layer.kind === "group" ? drawnLeaves(layer.layers) : [layer];
   });
 }
@@ -1479,6 +1538,14 @@ export function drawnImages(layers: readonly CanvasLayer[]): CanvasImageLayer[] 
 
 export function isImageLayer(layer: CanvasLayer): layer is CanvasImageLayer {
   return layer.kind === undefined || layer.kind === "image";
+}
+
+/** Whether a layer carries effects and adjustments of its own: every kind but
+ * the two that cover the canvas. */
+export function takesEffects(
+  layer: CanvasLayer,
+): layer is Exclude<CanvasLayer, CanvasAdjustmentLayer | CanvasGradientLayer> {
+  return layer.kind !== "adjustment" && layer.kind !== "gradient";
 }
 
 /** Whether an adjustment among `layers` reaches what lies beneath them: one
@@ -1502,6 +1569,7 @@ export function mapLayerPaths(layers: readonly CanvasLayer[], next: (path: strin
   const own = (layer: LayerAdjustments) => (layer.adjustments ? { adjustments: layer.adjustments.map(nextLut) } : {});
   return layers.map((layer) => {
     if (layer.kind === "adjustment") return nextLut(layer);
+    if (layer.kind === "gradient") return layer;
     if (layer.kind === "group") return { ...layer, ...own(layer), layers: mapLayerPaths(layer.layers, next) };
     if (layer.kind === "text")
       return { ...layer, ...own(layer), ...(layer.font === undefined ? {} : { font: next(layer.font) }) };
@@ -1641,6 +1709,17 @@ export function shapeStyle(layer: Omit<CanvasShapeLayer, "kind" | "name">, stack
   ].join("; ");
 }
 
+/** A gradient layer's inline `style`. */
+export function gradientStyle(layer: Pick<LayerFields, "opacity" | "blend" | "hidden">, stack: number): string {
+  return drawing(layer, stack).join("; ");
+}
+
+/** The `<svg>` a gradient layer's element holds: a rectangle the size of the
+ * canvas, filled as a shape's is. */
+export function gradientHtml(gradient: LayerGradient, { width, height }: Size): string {
+  return shapeElement({ shape: "rectangle", width, height, color: "none", gradient });
+}
+
 /** The `<svg>` a shape layer's element holds, with the stroke it shows. */
 export function shapeHtml(layer: CanvasShape & LayerEffects): string {
   return shapeElement(layer, shownEffects(layer)?.stroke);
@@ -1723,7 +1802,7 @@ export function rgbOf(color: string): [number, number, number] {
 // Whether the stroke draws through a filter in the filters block: every
 // stroke but a shape's and a text layer's outside or centered one.
 function filtersStroke(layer: CanvasLayer): LayerStroke | undefined {
-  if (layer.kind === "adjustment" || layer.kind === "shape" || !layer.stroke || layer.stroke.hidden) return undefined;
+  if (!takesEffects(layer) || layer.kind === "shape" || !layer.stroke || layer.stroke.hidden) return undefined;
   return layer.kind === "text" && layer.stroke.position !== "inside" ? undefined : layer.stroke;
 }
 
@@ -2167,12 +2246,12 @@ export function canvasFilters(layers: readonly CanvasLayer[], canvas: Size): str
   for (const layer of everyLayer(layers)) {
     const stroke = filtersStroke(layer);
     if (stroke) filters.set(strokeId(stroke), strokeFilter(stroke));
-    const shown = layer.kind === "adjustment" ? undefined : shownEffects(layer);
+    const shown = takesEffects(layer) ? shownEffects(layer) : undefined;
     if (shown?.blur && filtersBlur(shown.blur)) filters.set(blurId(shown.blur), blurFilter(shown.blur));
     if (shown?.innerGlow) filters.set(glowId("inner", shown.innerGlow), glowFilter("inner", shown.innerGlow));
     if (shown?.outerGlow) filters.set(glowId("outer", shown.outerGlow), glowFilter("outer", shown.outerGlow));
     const frame = vignetteFrame(layer, canvas);
-    for (const look of layer.kind === "adjustment" ? [] : (layer.adjustments ?? [])) {
+    for (const look of (takesEffects(layer) && layer.adjustments) || []) {
       const drawn = look.hidden ? undefined : lookFilter(look, frame);
       if (drawn) filters.set(drawn.id, drawn.html);
     }
@@ -2425,6 +2504,10 @@ function writeLayer(writing: Writing, layer: CanvasLayer, indent: string): strin
     if (was.kind !== "shape") throw new Error(`Layer ${layer.key} isn't a shape`);
     return patchShape(writing, from, was, layer);
   }
+  if (layer.kind === "gradient") {
+    if (was.kind !== "gradient") throw new Error(`Layer ${layer.key} isn't a gradient`);
+    return patchGradient(writing, from, was, layer);
+  }
   if (layer.kind === "adjustment") {
     if (was.kind !== "adjustment") throw new Error(`Layer ${layer.key} isn't an adjustment`);
     return patchAdjustment(writing, from, was, layer);
@@ -2634,6 +2717,7 @@ function shapeAttributes(layer: CanvasShapeLayer, was?: CanvasShapeLayer): [stri
     new Map(SHAPE_SETTINGS[of.shape].map((setting) => [SHAPE_SETTING_ATTRIBUTES[setting], settingText(of, setting)]));
   const now = written(layer);
   const before = was && written(was);
+  const filling = (of?: CanvasShapeLayer) => of?.gradient && gradientText(of.gradient);
   return [
     ["data-shape", layer.shape, layer.shape !== was?.shape],
     ["data-x", String(layer.x), layer.x !== was?.x],
@@ -2642,6 +2726,7 @@ function shapeAttributes(layer: CanvasShapeLayer, was?: CanvasShapeLayer): [stri
     ["data-height", String(layer.height), layer.height !== was?.height],
     ["data-rotation", layer.rotation ? String(layer.rotation) : undefined, layer.rotation !== was?.rotation],
     ["data-color", layer.color, layer.color !== was?.color],
+    ["data-gradient", filling(layer), filling(layer) !== filling(was)],
     ...[...new Set(Object.values(SHAPE_SETTING_ATTRIBUTES))].map((name): [string, string | undefined, boolean] => [
       name,
       now.get(name),
@@ -2651,19 +2736,38 @@ function shapeAttributes(layer: CanvasShapeLayer, was?: CanvasShapeLayer): [stri
 }
 
 function patchShape(writing: Writing, from: LayerSource, was: CanvasShapeLayer, layer: CanvasShapeLayer): string {
-  const { html } = writing;
-  const element = html.slice(from.start, from.end);
-  const at = (n: number) => n - from.start;
-  const tag = patchTag(html, from.tag, [
+  const tag = patchTag(writing.html, from.tag, [
     ...drawingAttributes(layer, was),
     ...shapeAttributes(layer, was),
     ...effectAttributes(layer, was),
     ["style", shapeStyle(layer, writing.stacks.get(layer) ?? 1), true],
   ]);
+  return patchDrawn(writing.html, from, tag, shapeHtml(layer));
+}
+
+function patchGradient(
+  writing: Writing,
+  from: LayerSource,
+  was: CanvasGradientLayer,
+  layer: CanvasGradientLayer,
+): string {
+  const written = gradientText(layer.gradient);
+  const tag = patchTag(writing.html, from.tag, [
+    ...drawingAttributes(layer, was),
+    ["data-gradient", written, written !== gradientText(was.gradient)],
+    ["style", gradientStyle(layer, writing.stacks.get(layer) ?? 1), true],
+  ]);
+  return patchDrawn(writing.html, from, tag, gradientHtml(layer.gradient, writing.size));
+}
+
+// A layer's element with `tag` for its start tag and `svg` in place of the
+// `<svg>` it holds, or added where it holds none.
+function patchDrawn(html: string, from: LayerSource, tag: string, svg: string): string {
+  const at = (n: number) => n - from.start;
   const drawn = from.svg ?? { start: from.contentEnd, end: from.contentEnd };
-  return applyEdits(element, [
+  return applyEdits(html.slice(from.start, from.end), [
     { start: at(from.tag.start), end: at(from.tag.end), text: tag },
-    { start: at(drawn.start), end: at(drawn.end), text: shapeHtml(layer) },
+    { start: at(drawn.start), end: at(drawn.end), text: svg },
   ]);
 }
 
@@ -2879,6 +2983,7 @@ function newLayerHtml(
   const { stacks, canvasPath } = context;
   if (layer.kind === "text") return newTextHtml(layer, context, indent);
   if (layer.kind === "shape") return newShapeHtml(layer, context, indent);
+  if (layer.kind === "gradient") return newGradientHtml(layer, context, indent);
   if (layer.kind === "adjustment") return newAdjustmentHtml(layer, context, indent);
   const attributes: [string, string][] = [["data-id", context.newId()]];
   if (layer.kind === "group") attributes.push(["data-kind", "group"]);
@@ -2900,10 +3005,7 @@ function newLayerHtml(
   }
   attributes.push(...drawingPairs(layer));
   if (layer.kind === "group" && layer.isolation !== "isolate") attributes.push(["data-isolation", layer.isolation]);
-  if (layer.hidden) attributes.push(["data-visibility", "hidden"]);
-  if (layer.locked) attributes.push(["data-lock", "locked"]);
-  if (layer.labelColor) attributes.push(["data-label-color", layer.labelColor]);
-  attributes.push(...newEffectAttributes(layer));
+  attributes.push(...statePairs(layer), ...newEffectAttributes(layer));
   if (layer.kind !== "group") {
     const drawn = imageDrawing(layer, context.size);
     attributes.push(["style", layerStyle(drawn, stacks.get(layer) ?? 1)]);
@@ -2923,6 +3025,15 @@ function drawingPairs(layer: Pick<CanvasLayer, "opacity" | "blend">): [string, s
   return pairs;
 }
 
+// Whether a new layer is hidden or locked, and its label color.
+function statePairs(layer: Pick<CanvasLayer, "hidden" | "locked" | "labelColor">): [string, string][] {
+  const pairs: [string, string][] = [];
+  if (layer.hidden) pairs.push(["data-visibility", "hidden"]);
+  if (layer.locked) pairs.push(["data-lock", "locked"]);
+  if (layer.labelColor) pairs.push(["data-label-color", layer.labelColor]);
+  return pairs;
+}
+
 function newAdjustmentHtml(layer: CanvasAdjustmentLayer, { stacks, size, newId }: NewLayers, indent: string): string {
   const attributes: [string, string][] = [
     ["data-id", newId()],
@@ -2930,12 +3041,23 @@ function newAdjustmentHtml(layer: CanvasAdjustmentLayer, { stacks, size, newId }
     ["data-name", layer.name],
     adjustmentAttribute(layer),
     ...drawingPairs(layer),
+    ...statePairs(layer),
+    ["style", adjustmentStyle(layer, stacks.get(layer) ?? 1, size.width, size.height)],
   ];
-  if (layer.hidden) attributes.push(["data-visibility", "hidden"]);
-  if (layer.locked) attributes.push(["data-lock", "locked"]);
-  if (layer.labelColor) attributes.push(["data-label-color", layer.labelColor]);
-  attributes.push(["style", adjustmentStyle(layer, stacks.get(layer) ?? 1, size.width, size.height)]);
   return `${startTagHtml("li", attributes, indent)}</li>`;
+}
+
+function newGradientHtml(layer: CanvasGradientLayer, { stacks, size, newId }: NewLayers, indent: string): string {
+  const attributes: [string, string][] = [
+    ["data-id", newId()],
+    ["data-kind", "gradient"],
+    ["data-name", layer.name],
+    ["data-gradient", gradientText(layer.gradient)],
+    ...drawingPairs(layer),
+    ...statePairs(layer),
+    ["style", gradientStyle(layer, stacks.get(layer) ?? 1)],
+  ];
+  return `${startTagHtml("li", attributes, indent)}${gradientHtml(layer.gradient, size)}</li>`;
 }
 
 function newTextHtml(layer: CanvasTextLayer, { stacks, newId }: NewLayers, indent: string): string {
@@ -2971,11 +3093,7 @@ function placedPairs(
       written === undefined || (name === "data-x" && layer.x === 0) || (name === "data-y" && layer.y === 0);
     return skipped ? [] : [[name, written]];
   });
-  pairs.push(...drawingPairs(layer));
-  if (layer.hidden) pairs.push(["data-visibility", "hidden"]);
-  if (layer.locked) pairs.push(["data-lock", "locked"]);
-  if (layer.labelColor) pairs.push(["data-label-color", layer.labelColor]);
-  return [...pairs, ...newEffectAttributes(layer)];
+  return [...pairs, ...drawingPairs(layer), ...statePairs(layer), ...newEffectAttributes(layer)];
 }
 
 // A group's new list, on the lines after its element's start at `indent`.

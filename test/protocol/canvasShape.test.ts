@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   type CanvasShape,
+  isFilled,
   SHAPES,
   shapeMarkup,
   shapePath,
@@ -147,6 +148,24 @@ describe("a shape's stroke", () => {
     expect(outside).toContain('clip-rule="evenodd"');
     expect(outside).not.toContain('fill="none"/>');
     expect(outside).toContain('stroke-width="12" clip-path="url(#');
+  });
+
+  it("fills with a gradient over any color, an outside stroke beneath it cut off only where it is clear", () => {
+    const stop = (opacity: number, place: number) => ({ color: "#ff8000", opacity, place });
+    const fading = (opacity: number): CanvasShape => ({
+      ...star,
+      color: "none",
+      gradient: { type: "linear", from: { x: 0, y: 0 }, to: { x: 100, y: 0 }, stops: [stop(1, 0), stop(opacity, 100)] },
+    });
+    const drawn = shapeMarkup(fading(1));
+    const id = drawn.match(/^<linearGradient id="([^"]+)"/)?.[1];
+    expect(drawn).toContain(`</linearGradient><path d="${shapePath(star)}" fill="url(#${id})"/>`);
+    expect([isFilled(fading(1)), isFilled(star), isFilled({ ...star, color: "none" })]).toEqual([true, true, false]);
+    const outside = { ...stroke, position: "outside" } as const;
+    expect(shapeMarkup(fading(1), outside)).toMatch(/^<path [^>]*stroke-width="12"\/><linearGradient/);
+    const cut = shapeMarkup(fading(0.99), outside);
+    expect(cut).toContain('clip-rule="evenodd"');
+    expect(cut).toMatch(/stroke-width="12" clip-path="url\(#[\w-]+\)"\/>$/);
   });
 
   it("clips by an id of its own for each shape, size and stroke", () => {

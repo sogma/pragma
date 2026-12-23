@@ -1,8 +1,9 @@
 // A canvas's Tools column (web/lib/toolbarColumn.ts): what a press on the
 // stage does. Move picks and drags layers, Marquee and Lasso select an area,
-// Type places text, Shape draws one and Hand pans. A tool with more than one
-// shape holds them in a menu, which a click on the tool in use opens, or a
-// right-click on it any time.
+// Type places text, Shape draws one, Gradient fills one and Hand pans. A tool
+// with more than one shape holds them in a menu, which a click on the tool in
+// use opens, or a right-click on it any time.
+import type { GradientType } from "../../src/protocol/canvasGradient.ts";
 import type { ShapeName } from "../../src/protocol/canvasShape.ts";
 import type { MenuItem } from "../services/menus.ts";
 import type { PickerMenus } from "./picker.ts";
@@ -15,7 +16,7 @@ import {
   showColumn,
 } from "./toolbarColumn.ts";
 
-export type CanvasTool = "move" | "marquee" | "lasso" | "type" | "shape" | "hand";
+export type CanvasTool = "move" | "marquee" | "lasso" | "type" | "shape" | "gradient" | "hand";
 export type MarqueeShape = "rectangle" | "ellipse";
 export type LassoShape = "freehand" | "polygon";
 
@@ -24,6 +25,7 @@ export interface CanvasToolState {
   marquee: MarqueeShape;
   lasso: LassoShape;
   shape: ShapeName;
+  gradient: GradientType;
 }
 
 interface Shape {
@@ -41,7 +43,7 @@ interface ToolEntry {
   key: string;
   shapes: readonly Shape[];
   // Where a tool with shapes keeps the one in use.
-  shapeOf?: "marquee" | "lasso" | "shape";
+  shapeOf?: "marquee" | "lasso" | "shape" | "gradient";
   menuLabel?: string;
   // Adds a layer, so it needs a canvas that can change.
   adds?: true;
@@ -101,6 +103,20 @@ export const CANVAS_TOOLS: readonly ToolEntry[] = [
       { id: "triangle", name: "Triangle", glyph: "shape-triangle" },
       { id: "polygon", name: "Polygon", glyph: "shape-polygon" },
       { id: "star", name: "Star", glyph: "star" },
+    ],
+  },
+  {
+    tool: "gradient",
+    command: "canvas.gradientTool",
+    label: "Gradient tool",
+    // G alone shows and hides the guides, as on a still and a video.
+    key: "Shift+G",
+    adds: true,
+    shapeOf: "gradient",
+    menuLabel: "Gradient tools",
+    shapes: [
+      { id: "linear", name: "Linear gradient", glyph: "gradient-linear" },
+      { id: "radial", name: "Radial gradient", glyph: "gradient-radial" },
     ],
   },
   {

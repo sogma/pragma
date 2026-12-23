@@ -24,6 +24,7 @@ import type {
   CanvasBrightnessContrastLayer,
   CanvasCurvesLayer,
   CanvasFilterLayer,
+  CanvasGradientLayer,
   CanvasGroup,
   CanvasHueSaturationLayer,
   CanvasImageLayer,
@@ -42,9 +43,11 @@ import type {
   ReplacementFit,
   TextAlign,
 } from "../../../src/protocol/canvasFile.ts";
+import { GRADIENT_STOPS, type GradientType, type LayerGradient } from "../../../src/protocol/canvasGradient.ts";
 import { matchLayers } from "../../../src/protocol/canvasMerge.ts";
 import {
   type CornerRadii,
+  isFilled,
   SHAPE_DEFAULTS,
   SHAPE_LIMITS,
   SHAPE_SETTINGS,
@@ -126,6 +129,17 @@ import {
   effectList,
   joinNames,
 } from "../../lib/canvasEffects.ts";
+import { addStop, createGradientEditor, type GradientEditor, gradientAs, moveStop } from "../../lib/canvasGradient.ts";
+import {
+  alongLine,
+  boxToCanvas,
+  canvasToBox,
+  createGradientLine,
+  type GradientLine,
+  type LineEnd,
+  snapLine,
+  type TurnedBox,
+} from "../../lib/canvasGradientLine.ts";
 import {
   adjustmentOf,
   LOOKS,
@@ -263,7 +277,7 @@ type LayerChange = Partial<
   Partial<
     Pick<CanvasTextLayer, "text" | "font" | "fontFamily" | "size" | "lineHeight" | "tracking" | "color" | "align">
   > &
-  Partial<Pick<CanvasShapeLayer, ShapeSetting>> &
+  Partial<Pick<CanvasShapeLayer, ShapeSetting | "gradient">> &
   Partial<Pick<CanvasFilterLayer, "amount">> &
   Partial<Pick<CanvasBrightnessContrastLayer, "brightness" | "contrast">> &
   Partial<Pick<CanvasHueSaturationLayer, "hue" | "saturation" | "lightness">> &
@@ -296,6 +310,17 @@ const isImage = (layer: CanvasLayer | undefined): layer is CanvasImageLayer =>
 type PlacedLayer = CanvasImageLayer | CanvasTextLayer | CanvasShapeLayer;
 const isPlaced = (layer: CanvasLayer | undefined): layer is PlacedLayer =>
   isImage(layer) || layer?.kind === "text" || layer?.kind === "shape";
+// A layer that takes adjustments and effects of its own: every kind but the two
+// that cover the canvas.
+type EffectedLayer = PlacedLayer | CanvasGroup;
+const takesEffects = (layer: CanvasLayer | undefined): layer is EffectedLayer =>
+  isPlaced(layer) || layer?.kind === "group";
+// A layer whose gradient's line the Gradient tool moves.
+type GradientHolder = CanvasGradientLayer | (CanvasShapeLayer & { gradient: LayerGradient });
+const holdsGradient = (layer: CanvasLayer | undefined): layer is GradientHolder =>
+  layer?.kind === "gradient" || (layer?.kind === "shape" && layer.gradient !== undefined);
+// How far off its line a stop is pulled to remove it, in screen pixels.
+const STOP_PULL = 40;
 // Whether a quarter turn lands on whole pixels: every placed layer but text,
 // whose box follows its lines.
 const turnsWhole = (layer: PlacedLayer) => layer.kind !== "text";
@@ -351,11 +376,11 @@ interface LookTarget {
 
 function lookOf(layer: CanvasLayer | undefined, index?: number): AdjustmentLook | undefined {
   if (layer?.kind === "adjustment") return index === undefined ? layer : undefined;
-  return index === undefined ? undefined : layer?.adjustments?.[index];
+  return index === undefined || !takesEffects(layer) ? undefined : layer.adjustments?.[index];
 }
 
 function lookFields(layer: CanvasLayer, index: number | undefined, change: LookChange): LayerChange {
-  if (index === undefined || layer.kind === "adjustment") return change;
+  if (index === undefined || !takesEffects(layer)) return change;
   return {
     adjustments: layer.adjustments?.map((look, at) =>
       at === index ? ({ ...look, ...change } as LayerAdjustment) : look,
@@ -813,7 +838,13 @@ export function createCanvasPane(
   let editing: { at: LayerPath; item: HTMLElement } | undefined;
   // What a press on the stage does, and each tool's shape. Move while the
   // Tools column is shut.
-  const tools: CanvasToolState = { tool: "move", marquee: "rectangle", lasso: "freehand", shape: "rectangle" };
+  const tools: CanvasToolState = {
+    tool: "move",
+    marquee: "rectangle",
+    lasso: "freehand",
+    shape: "rectangle",
+    gradient: "linear",
+  };
   // The settings section shows the canvas's own, not a layer's.
   let showingCanvas = false;
   // Canvas Size's anchor, kept as the pane shows another canvas: where the
@@ -896,7 +927,8 @@ export function createCanvasPane(
   const guides = createGuidesOverlay(picks.guides);
   guidesBox.append(guides.element);
   const changeMarks = createCanvasChangeMarks();
-  viewport.append(checker, box, guidesBox, outline, changeMarks.element);
+  const gradientLine = createGradientLine();
+  viewport.append(checker, box, guidesBox, outline, gradientLine.element, changeMarks.element);
   const area = createCanvasArea({
     toCanvas: canvasPoint,
     toStage: (point) => {
@@ -920,9 +952,10 @@ export function createCanvasPane(
   stage.dataset.tool = tools.tool;
   stage.tabIndex = -1;
   // G hides the guides or shows them again while the stage holds the
-  // keyboard, as on a still. Text being typed in on the stage keeps it.
+  // keyboard, as on a still. Text being typed in on the stage keeps it, and
+  // with Shift it is the Gradient tool's.
   stage.addEventListener("keydown", (event) => {
-    if (event.target !== stage || event.metaKey || event.ctrlKey || event.altKey || !parsed) return;
+    if (event.target !== stage || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || !parsed) return;
     if (event.key !== "g" && event.key !== "G") return;
     event.preventDefault();
     toggleGuides(picks.guides);
@@ -1093,8 +1126,13 @@ export function createCanvasPane(
 
   // A layer's derived style, as the file writes it but for a text layer's
   // faces.
-  function placeLayer(item: HTMLElement, layer: PlacedLayer, at: LayerPath, stack: number): void {
+  function placeLayer(item: HTMLElement, layer: PlacedLayer | CanvasGradientLayer, at: LayerPath, stack: number): void {
     if (!format) return;
+    if (layer.kind === "gradient") {
+      item.setAttribute("style", format.gradientStyle(layer, stack));
+      item.innerHTML = format.gradientHtml(layer.gradient, canvasSize());
+      return;
+    }
     if (layer.kind === "shape") {
       item.setAttribute("style", format.shapeStyle(layer, stack));
       // Built from the parsed numbers and colors, never from the file's text.
@@ -1301,8 +1339,10 @@ export function createCanvasPane(
           stageItems.set(pathKey(at), text);
           return text;
         }
-        if (layer.kind === "shape") {
-          item.dataset.kind = "shape";
+        if (layer.kind === "shape" || layer.kind === "gradient") {
+          item.dataset.kind = layer.kind;
+          // A gradient covers the canvas but takes no press, as an adjustment.
+          if (layer.kind === "gradient") item.classList.remove("nopan");
           placeLayer(item, layer, at, stacks.get(layer) ?? 1);
           return item;
         }
@@ -1499,9 +1539,7 @@ export function createCanvasPane(
 
   function currentPart(): LayerPart | undefined {
     const layer = selectedLayer();
-    if (!selectedPart || !layer || layer.kind === "adjustment" || !samePath(selectedPart.at, selected)) {
-      return undefined;
-    }
+    if (!selectedPart || !takesEffects(layer) || !samePath(selectedPart.at, selected)) return undefined;
     const { part } = selectedPart;
     return ("effect" in part ? layer[part.effect] : layer.adjustments?.[part.adjust]) ? part : undefined;
   }
@@ -1530,7 +1568,7 @@ export function createCanvasPane(
 
   // A group surrounds the rotated bounds of everything it draws.
   function boundsOf(layer: CanvasLayer, where: LayerPath): DOMRect | undefined {
-    if (layer.hidden || layer.kind === "adjustment") return undefined;
+    if (layer.hidden || !takesEffects(layer)) return undefined;
     if (layer.kind !== "group") {
       const size = sizeOf(layer, where);
       return size && DOMRect.fromRect(extent(placed(layer), size));
@@ -1544,12 +1582,12 @@ export function createCanvasPane(
     return new DOMRect(left, top, right - left, bottom - top);
   }
 
-  // Whether an image or a filled rectangle, the layer itself or one in a
-  // group, reaches every edge of the canvas.
+  // Whether an image, a filled rectangle or a gradient layer, the layer itself
+  // or one in a group, reaches every edge of the canvas.
   function coversCanvas(layer: CanvasLayer, where: LayerPath): boolean {
     if (layer.kind === "group") return layer.layers.some((each, index) => coversCanvas(each, [...where, index]));
-    const filled =
-      layer.kind === "shape" && layer.shape === "rectangle" && layer.color !== "none" && !layer.cornerRadii;
+    if (layer.kind === "gradient") return !layer.hidden;
+    const filled = layer.kind === "shape" && layer.shape === "rectangle" && isFilled(layer) && !layer.cornerRadii;
     const box = isImage(layer) || filled ? boundsOf(layer, where) : undefined;
     const { width, height } = canvasSize();
     return !!box && box.left <= 0 && box.top <= 0 && box.right >= width && box.bottom >= height;
@@ -1593,6 +1631,7 @@ export function createCanvasPane(
     } else if (shown && selected && layer?.kind === "group") reach = rect = boundsOf(layer, selected);
     if (dragging && preview && reach) reachOver(reach);
     scrollbars.setContent(contentBox(reach));
+    showGradientLine(shown && canEditLayer(selected) ? layer : undefined);
     // The outline and its handles are Move's, and typing's: another tool's
     // press never reaches them.
     if (tools.tool !== "move" && !editing) rect = undefined;
@@ -1627,6 +1666,28 @@ export function createCanvasPane(
     selectionNameText.textContent = layer.name;
     paintLabel(selectionName, layer.labelColor);
     showSelectionName();
+  }
+
+  // The box whose percents a gradient's line is kept in: the canvas, or a
+  // shape's as it is drawn.
+  function gradientBox(layer: GradientHolder): TurnedBox {
+    if (layer.kind === "gradient") return { x: 0, y: 0, ...canvasSize() };
+    const { width, height, rotation } = layer;
+    const offset = offsetOf(layer, { width, height });
+    return { x: layer.x + offset.x, y: layer.y + offset.y, width, height, rotation };
+  }
+
+  function gradientLineOf(layer: GradientHolder): GradientLine {
+    const drawnBox = gradientBox(layer);
+    const { from, to } = layer.gradient;
+    return { from: boxToCanvas(drawnBox, from), to: boxToCanvas(drawnBox, to) };
+  }
+
+  // The line, its handles and its stops show while the Gradient tool can move
+  // them. The stop marked is the one the settings show.
+  function showGradientLine(layer: CanvasLayer | undefined, stop = layerPanel?.stops?.current()): void {
+    if (tools.tool !== "gradient" || !holdsGradient(layer)) gradientLine.show();
+    else gradientLine.show(gradientLineOf(layer), layer.gradient, stop);
   }
 
   function boxOf(layer: PlacedLayer, size: Size): MarkBox {
@@ -1786,6 +1847,7 @@ export function createCanvasPane(
       if (tools.tool === "marquee") area.press(event, tools.marquee);
       else if (tools.tool === "lasso") area.press(event, tools.lasso);
       else if (tools.tool === "shape") drawShape(event);
+      else if (tools.tool === "gradient") drawGradient(event);
       // The pan takes the press itself; this holds its cursor past the edge.
       else if (tools.tool === "hand") stage.setPointerCapture(event.pointerId);
     },
@@ -1829,9 +1891,10 @@ export function createCanvasPane(
   });
 
   // Groups have no position of their own. Move even hidden descendants
-  // so showing them again keeps the layout. Adjustments span the canvas.
+  // so showing them again keeps the layout. Adjustments and gradients span the
+  // canvas.
   function translated(layer: CanvasLayer, dx: number, dy: number, previewAt?: LayerPath): CanvasLayer {
-    if (layer.kind === "adjustment") return layer;
+    if (!takesEffects(layer)) return layer;
     if (layer.kind === "group") {
       return {
         ...layer,
@@ -1858,7 +1921,7 @@ export function createCanvasPane(
     const at = pressedLayer(event, "drag");
     if (!at) return;
     const layer = layerAtPath(layers, at);
-    if (!layer || layer.kind === "adjustment") return;
+    if (!takesEffects(layer)) return;
     const locked = layer.kind === "group" && format.everyLayer(layer.layers).find((child) => child.locked);
     dragging = true;
     const opened = path;
@@ -1910,17 +1973,82 @@ export function createCanvasPane(
   // Ends the layer's or the handle's drag under way, keeping nothing of it.
   let dropDrag: (() => void) | undefined;
 
-  // ---- Drawing a shape ----
+  // ---- Drawing a shape or a gradient ----
 
-  // Drops the shape a press is drawing.
-  let dropShape: (() => void) | undefined;
+  // Drops what a press is drawing.
+  let dropDrawn: (() => void) | undefined;
   // The box of the shape being drawn, for the readout.
   let drawingShape: Size | undefined;
 
   function dropDrawing(): void {
-    dropShape?.();
+    dropDrawn?.();
     if (area.drawing()) area.clear();
   }
+
+  // Follows a press that draws until it lets go, or is dropped. `show` hears
+  // where the pointer is once it has moved 4 pixels, and whether Shift is down,
+  // which counts as it is pressed or let go with the pointer at rest. `end`
+  // hears whether to keep it, while the canvas is still the one open.
+  function followDrawing(
+    event: PointerEvent,
+    show: (to: { x: number; y: number }, shift: boolean) => void,
+    end: (keep: boolean) => void,
+  ): void {
+    const opened = path;
+    const start = { x: event.clientX, y: event.clientY };
+    let to = start;
+    let moved = false;
+    const step = (shift: boolean) => {
+      moved ||= Math.hypot(to.x - start.x, to.y - start.y) >= 4;
+      if (moved) show(canvasPoint(to.x, to.y), shift);
+    };
+    const move = (moveEvent: PointerEvent) => {
+      to = { x: moveEvent.clientX, y: moveEvent.clientY };
+      step(moveEvent.shiftKey);
+    };
+    const key = (keyEvent: KeyboardEvent) => {
+      if (keyEvent.key === "Shift") step(keyEvent.type === "keydown");
+    };
+    const stop = (keep: boolean) => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", cancel);
+      window.removeEventListener("keydown", key);
+      window.removeEventListener("keyup", key);
+      dropDrawn = undefined;
+      drawingShape = undefined;
+      const current = dragging ? endDrag(opened) : opened === path;
+      // The click this press ends in is the drawing's, not a layer's to select.
+      dragEnded = true;
+      window.setTimeout(() => {
+        dragEnded = false;
+      });
+      if (current) end(keep);
+    };
+    const up = () => stop(true);
+    const cancel = () => stop(false);
+    dropDrawn = cancel;
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", cancel);
+    window.addEventListener("keydown", key);
+    window.addEventListener("keyup", key);
+  }
+
+  // Draws `tree` and holds the stage for the shape at `at` in it, which the
+  // press goes on drawing.
+  function startDrawing(tree: readonly CanvasLayer[], at: LayerPath): { item: HTMLElement; stack: number } | undefined {
+    proof.clear();
+    if (tree !== staged) drawStage(tree);
+    const item = stageItems.get(pathKey(at));
+    const layer = layerAtPath(tree, at);
+    if (!item || !layer) return undefined;
+    dragging = true;
+    return { item, stack: format?.stackPositions(tree).get(layer) ?? 1 };
+  }
+
+  // Where a tool adds a layer: above the selected one.
+  const above = (): LayerPath => (selected && selectedLayer() ? selected : [0]);
 
   // A fixed canvas takes a new layer only where it shows.
   function onCanvas({ x, y }: { x: number; y: number }): boolean {
@@ -1957,10 +2085,7 @@ export function createCanvasPane(
   // picked.
   function drawShape(event: PointerEvent): void {
     if (!format || !canEdit() || dragging) return;
-    const drawn = format;
     const { shape } = tools;
-    const opened = path;
-    const start = { x: event.clientX, y: event.clientY };
     const from = canvasPoint(event.clientX, event.clientY);
     const newLayer = (box: { x: number; y: number } & Size): CanvasShapeLayer => ({
       kind: "shape",
@@ -1972,53 +2097,24 @@ export function createCanvasPane(
       ...box,
       opacity: 1,
     });
-    const above = () => (selected && selectedLayer() ? selected : [0]);
-    let live: { at: LayerPath; item: HTMLElement; layer: CanvasShapeLayer; stack: number } | undefined;
-    let to = start;
-    const show = (regular: boolean) => {
-      if (!live && Math.hypot(to.x - start.x, to.y - start.y) < 4) return;
-      const box = shapeBox(shape, from, canvasPoint(to.x, to.y), regular);
+    let live: { at: LayerPath; layer: CanvasShapeLayer; item: HTMLElement; stack: number } | undefined;
+    const show = (to: { x: number; y: number }, regular: boolean) => {
+      const box = shapeBox(shape, from, to, regular);
       drawingShape = box;
       if (live) {
         live.layer = { ...live.layer, ...box };
         placeLayer(live.item, live.layer, live.at, live.stack);
       } else {
-        proof.clear();
         const at = above();
         const layer = newLayer(box);
-        const tree = insertAt(layers, at, layer);
-        drawStage(tree);
-        const item = stageItems.get(pathKey(at));
-        if (!item) return;
-        live = { at, item, layer, stack: drawn.stackPositions(tree).get(layer) ?? 1 };
-        dragging = true;
+        const started = startDrawing(insertAt(layers, at, layer), at);
+        if (!started) return;
+        live = { at, layer, ...started };
       }
       reachOver(box);
       drawReadout();
     };
-    const move = (moveEvent: PointerEvent) => {
-      to = { x: moveEvent.clientX, y: moveEvent.clientY };
-      show(moveEvent.shiftKey);
-    };
-    // Shift counts as it is pressed or let go, with the pointer at rest.
-    const key = (keyEvent: KeyboardEvent) => {
-      if (keyEvent.key === "Shift" && live) show(keyEvent.type === "keydown");
-    };
-    const stop = (keep: boolean) => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-      window.removeEventListener("pointercancel", cancel);
-      window.removeEventListener("keydown", key);
-      window.removeEventListener("keyup", key);
-      dropShape = undefined;
-      drawingShape = undefined;
-      const current = live ? endDrag(opened) : opened === path;
-      // The click this press ends in is the shape's, not a layer's to select.
-      dragEnded = true;
-      window.setTimeout(() => {
-        dragEnded = false;
-      });
-      if (!current) return;
+    const end = (keep: boolean) => {
       const layer = live ? live.layer : keep && onCanvas(from) ? newLayer(clickedBox(shape, from)) : undefined;
       const { width, height } = canvasSize();
       const shows =
@@ -2036,14 +2132,124 @@ export function createCanvasPane(
       pickTool("move");
       select(at);
     };
-    const up = () => stop(true);
-    const cancel = () => stop(false);
-    dropShape = cancel;
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-    window.addEventListener("pointercancel", cancel);
-    window.addEventListener("keydown", key);
-    window.addEventListener("keyup", key);
+    followDrawing(event, show, end);
+  }
+
+  // A drag redraws the selected layer's gradient along its line, or adds a
+  // gradient layer above it where it has none; one from the line's own handles
+  // moves an end or a stop. The tool stays picked for the next.
+  function drawGradient(event: PointerEvent): void {
+    if (!format || !canEdit() || dragging) return;
+    // A stop's number still being typed is kept before the layer is read.
+    stage.focus({ preventScroll: true });
+    const layer = selectedLayer();
+    const holder = holdsGradient(layer) ? layer : undefined;
+    const at = above();
+    if (!holder) {
+      const added: GradientHolder = {
+        kind: "gradient",
+        name: freeName("Gradient"),
+        opacity: 1,
+        gradient: gradientAs(tools.gradient),
+      };
+      drawLine(event, at, added, true);
+      return;
+    }
+    const around = at.map((_, depth) => layerAtPath(layers, at.slice(0, depth + 1)));
+    const locked = around.find((each) => each?.locked);
+    const held = locked ?? around.find((each) => each?.hidden);
+    if (held) {
+      const what = held === holder ? "it" : `“${holder.name}”`;
+      group.announce(`${locked ? "Unlock" : "Show"} “${held.name}” to change ${what}.`);
+      return;
+    }
+    const grip = gradientLine.gripAt(event.target);
+    if (grip === "line") pullStop(event, at, holder);
+    else if (grip && "stop" in grip) pullStop(event, at, holder, grip.stop);
+    else drawLine(event, at, holder, false, grip?.end);
+  }
+
+  // Draws `holder` with each gradient a press makes, `added` when the layers
+  // don't hold it yet.
+  function gradientPreview(at: LayerPath, holder: GradientHolder, added: boolean) {
+    let live: { item: HTMLElement; stack: number } | undefined;
+    return (gradient: LayerGradient, stop?: number) => {
+      const preview: GradientHolder = { ...holder, gradient };
+      live ??= startDrawing(added ? insertAt(layers, at, preview) : layers, at);
+      if (live) placeLayer(live.item, preview, at, live.stack);
+      showGradientLine(preview, stop);
+    };
+  }
+
+  // The line from the press to the pointer, or the holder's own with `end`
+  // moved.
+  function drawLine(event: PointerEvent, at: LayerPath, holder: GradientHolder, added: boolean, end?: LineEnd): void {
+    const from = canvasPoint(event.clientX, event.clientY);
+    const moving = end ?? "to";
+    const gradient = end ? holder.gradient : gradientAs(tools.gradient, holder);
+    const line = end ? gradientLineOf(holder) : { from, to: from };
+    const fixed = line[moving === "from" ? "to" : "from"];
+    const drawnBox = gradientBox(holder);
+    const preview = gradientPreview(at, holder, added);
+    let next: LayerGradient | undefined;
+    const show = (to: { x: number; y: number }, snap: boolean) => {
+      const point = { x: line[moving].x + to.x - from.x, y: line[moving].y + to.y - from.y };
+      const ends = { ...line, [moving]: snap ? snapLine(fixed, point) : point };
+      const [start, stop] = [canvasToBox(drawnBox, ends.from), canvasToBox(drawnBox, ends.to)];
+      // A line of no length has no direction, and a file can't hold one.
+      if (start.x === stop.x && start.y === stop.y) return;
+      next = { ...gradient, from: start, to: stop };
+      preview(next);
+    };
+    followDrawing(event, show, (keep) => {
+      if (!keep || !next || !canEdit()) {
+        if (next) drawStage();
+        return;
+      }
+      if (!added) {
+        changeLater(at, holder, { gradient: next });
+        return;
+      }
+      commit(insertAt(layers, at, { ...holder, gradient: next }));
+      select(at);
+    });
+  }
+
+  // Moves the stop pressed along the line, or one added where the line was
+  // pressed. Pulled off the line it is removed, while two are left.
+  function pullStop(event: PointerEvent, at: LayerPath, holder: GradientHolder, pressed?: number): void {
+    const { gradient } = holder;
+    const line = gradientLineOf(holder);
+    const start = alongLine(line, canvasPoint(event.clientX, event.clientY)).place;
+    const place = Math.min(100, Math.max(0, Math.round(start)));
+    const { stops, index } =
+      pressed === undefined ? addStop(gradient.stops, place) : { stops: gradient.stops, index: pressed };
+    const preview = gradientPreview(at, holder, false);
+    let next = stops;
+    let moved = false;
+    const show = (to: { x: number; y: number }) => {
+      const pointer = alongLine(line, to);
+      moved = true;
+      next =
+        pointer.beside * view.zoom > STOP_PULL && stops.length > GRADIENT_STOPS.min
+          ? stops.toSpliced(index, 1)
+          : moveStop(stops, index, stops[index].place + pointer.place - start);
+      preview({ ...gradient, stops: next }, next.length < stops.length ? -1 : index);
+    };
+    if (pressed !== undefined) selectStop(at, pressed);
+    followDrawing(event, show, (keep) => {
+      if (keep && canEdit() && JSON.stringify(next) !== JSON.stringify(gradient.stops)) {
+        changeLater(at, holder, { gradient: { ...gradient, stops: next } });
+        selectStop(at, Math.min(index, next.length - 1));
+      } else if (moved) drawStage();
+    });
+  }
+
+  // Shows the stop in the settings, and marks it on the line.
+  function selectStop(at: LayerPath, index: number): void {
+    if (!layerPanel?.stops) select(at);
+    layerPanel?.stops?.select(index);
+    drawSelection();
   }
 
   // Prefer the selection even through an overlapping layer. Only a drag
@@ -2076,8 +2282,9 @@ export function createCanvasPane(
   }
 
   // A layer dragged past an infinite canvas's edge shows there before the
-  // canvas grows to it, and an adjustment covers only the canvas's size, as
-  // the file draws it: each stretches over the layer meanwhile.
+  // canvas grows to it, and an adjustment or a gradient covers only the
+  // canvas's size, as the file draws it: each stretches over the layer
+  // meanwhile.
   function reachOver(rect: { x: number; y: number; width: number; height: number }): void {
     if (!isInfinite()) return;
     const { width, height } = canvasSize();
@@ -2092,8 +2299,10 @@ export function createCanvasPane(
     const was = reach ?? { x: 0, y: 0, width, height };
     if (next.x === was.x && next.y === was.y && next.width === was.width && next.height === was.height) return;
     reach = next;
-    for (const item of stageItems.values()) {
-      if (item.dataset.kind !== "adjustment") continue;
+    for (const { path: at, layer } of layerNodes(staged)) {
+      const item = stageItems.get(pathKey(at));
+      if (!item || takesEffects(layer)) continue;
+      if (layer.kind === "gradient") item.innerHTML = format?.gradientHtml(layer.gradient, next) ?? "";
       item.style.left = `${next.x}px`;
       item.style.top = `${next.y}px`;
       item.style.width = `${next.width}px`;
@@ -2614,7 +2823,7 @@ export function createCanvasPane(
     const canvas = canvasSize();
     return list.map((layer) => {
       if (layer.kind === "group") return { ...layer, layers: shiftLayers(layer.layers, dx, dy, refitting) };
-      if (layer.kind === "adjustment") return layer;
+      if (!takesEffects(layer)) return layer;
       if (!isImage(layer) || !layer.replacementFit) return { ...layer, x: layer.x + dx, y: layer.y + dy };
       if (refitting) return { ...layer, x: layer.x + dx, y: layer.y + dy, scaleCanvas: layer.scaleCanvas ?? canvas };
       if (!layer.scaleCanvas || !format) return layer;
@@ -2646,8 +2855,7 @@ export function createCanvasPane(
     const walk = (list: readonly CanvasLayer[], parent: LayerPath): void => {
       list.forEach((layer, index) => {
         const at = [...parent, index];
-        if (layer.hidden || (isImage(layer) && layer !== imported && !imageOf(layer)) || layer.kind === "adjustment")
-          return;
+        if (layer.hidden || (isImage(layer) && layer !== imported && !imageOf(layer)) || !takesEffects(layer)) return;
         if (layer.kind === "group") {
           walk(layer.layers, at);
           return;
@@ -2702,6 +2910,8 @@ export function createCanvasPane(
     drawList();
     drawSettings();
     drawSelection();
+    // The Gradient tool's says whether it redraws the selected layer's.
+    drawReadout();
   }
 
   function openGroupsTo(at: LayerPath | undefined): void {
@@ -3061,13 +3271,13 @@ export function createCanvasPane(
 
   interface EffectsTarget {
     at: LayerPath;
-    layer: PlacedLayer | CanvasGroup;
+    layer: EffectedLayer;
   }
 
   // The layer at `at`, when it takes adjustments and effects of its own.
   function effectsTarget(at: LayerPath): EffectsTarget | undefined {
     const layer = layerAtPath(layers, at);
-    return layer && layer.kind !== "adjustment" ? { at, layer } : undefined;
+    return takesEffects(layer) ? { at, layer } : undefined;
   }
 
   // The looks an adjustment applies, as + › Adjustment and a layer's menu
@@ -3113,7 +3323,7 @@ export function createCanvasPane(
   // Removing an adjustment or effect selects its layer.
   function removePart(at = selected, part = currentPart()): void {
     const layer = at && layerAtPath(layers, at);
-    if (!at || !layer || layer.kind === "adjustment" || !part) return;
+    if (!at || !takesEffects(layer) || !part) return;
     if ("effect" in part) changeLayer(at, { [part.effect]: undefined });
     else {
       const adjustments = layer.adjustments?.filter((_, index) => index !== part.adjust);
@@ -3167,9 +3377,10 @@ export function createCanvasPane(
   // A row's mark, which folds the adjustments and effects listed under it
   // and names them; faint while none of them draws.
   function fxButton(at: LayerPath, layer: CanvasLayer): HTMLElement[] {
-    const looks = layer.kind === "adjustment" ? [] : (layer.adjustments ?? []);
+    if (!format || !takesEffects(layer)) return [];
+    const looks = layer.adjustments ?? [];
     const keys = effectsOf(layer);
-    if ((!looks.length && !keys.length) || !format || layer.kind === "adjustment") return [];
+    if (!looks.length && !keys.length) return [];
     const open = !isFxFolded(layer);
     const what = [looks.length ? "adjustments" : "", keys.length ? "effects" : ""].filter(Boolean).join(" and ");
     const button = iconButton("canvas-layer-fx", `${open ? "Hide" : "Show"} the ${what} of ${layer.name}`);
@@ -3185,11 +3396,11 @@ export function createCanvasPane(
   }
 
   function effectsOf(layer: CanvasLayer): EffectKey[] {
-    return layer.kind === "adjustment" ? [] : EFFECT_ORDER.filter((key) => layer[key] !== undefined);
+    return takesEffects(layer) ? EFFECT_ORDER.filter((key) => layer[key] !== undefined) : [];
   }
 
   function partsOf(layer: CanvasLayer): LayerPart[] {
-    if (layer.kind === "adjustment") return [];
+    if (!takesEffects(layer)) return [];
     const looks = (layer.adjustments ?? []).map((_, adjust) => ({ adjust }));
     return [...looks, ...effectsOf(layer).map((effect) => ({ effect }))];
   }
@@ -3225,7 +3436,7 @@ export function createCanvasPane(
     row.dataset.path = pathKey(at);
     row.dataset.part = partKey(part);
     row.style.setProperty("--indent", `${depth * INDENT}px`);
-    if (layer.kind === "adjustment") return row;
+    if (!takesEffects(layer)) return row;
     const glyph = el("span", "canvas-layer-part-glyph");
     let name: string;
     let hidden: boolean;
@@ -3418,6 +3629,15 @@ export function createCanvasPane(
       thumb.append(canvas);
       return thumb;
     }
+    if (layer.kind === "gradient") {
+      const thumb = el("span", "canvas-layer-thumb");
+      const canvas = miniature();
+      const { width, height } = canvasSize();
+      const scale = THUMB_SLOT / Math.max(width, height);
+      canvas.innerHTML = format?.gradientHtml(layer.gradient, { width: width * scale, height: height * scale }) ?? "";
+      thumb.append(canvas);
+      return thumb;
+    }
     if (layer.kind === "group") {
       const thumb = el("span", "canvas-layer-thumb group");
       thumb.append(el("span", "canvas-layer-group-glyph"));
@@ -3443,7 +3663,7 @@ export function createCanvasPane(
         Math.max(1, room(width)) / layer.width,
         Math.max(1, room(height)) / layer.height,
       );
-      const filled = layer.color !== "none";
+      const filled = isFilled(layer);
       canvas.innerHTML = shapeElement({
         ...layer,
         width: Math.max(1, layer.width * scale),
@@ -4119,7 +4339,7 @@ export function createCanvasPane(
         blended: (value) => blendChange(layer, value),
       };
     }
-    const blur = layer.kind !== "adjustment" && "effect" in part && part.effect === "blur" ? layer.blur : undefined;
+    const blur = takesEffects(layer) && "effect" in part && part.effect === "blur" ? layer.blur : undefined;
     if (!blur) return undefined;
     return {
       at,
@@ -4454,7 +4674,7 @@ export function createCanvasPane(
       return copyBeneath(scope, stacks, stacks.get(layer) ?? 1, width, height);
     }
     const item = stageItems.get(pathKey(at));
-    if (!item) return;
+    if (!item || !takesEffects(layer)) return;
     const copy = item.cloneNode(true) as HTMLElement;
     const frame = format.vignetteFrame(layer, { width, height });
     copy.style.filter = format.ownFilters({ adjustments: layer.adjustments?.slice(0, index) }, frame).join(" ");
@@ -4726,24 +4946,26 @@ export function createCanvasPane(
       limits,
       preview: (effects) => {
         const layer = layerAtPath(layers, at);
-        if (layer && layer.kind !== "adjustment") drawStage(replaceAt(layers, at, { ...layer, ...effects }));
+        if (takesEffects(layer)) drawStage(replaceAt(layers, at, { ...layer, ...effects }));
       },
       change: (effects) => changeLayer(at, effects),
       cancel: () => drawStage(),
     });
   }
 
-  // The settings a layer has: text's, or those of one shape.
-  type PanelFields = "text" | ShapeName;
+  // The settings a layer has: text's, a gradient's, or those of one shape.
+  type PanelFields = "text" | "gradient" | ShapeName;
   function panelFields(layer: CanvasLayer | undefined): PanelFields | undefined {
     if (layer?.kind === "shape") return layer.shape;
-    return layer?.kind === "text" ? "text" : undefined;
+    return layer?.kind === "text" || layer?.kind === "gradient" ? layer.kind : undefined;
   }
 
   interface LayerPanel {
     at: LayerPath;
     fields: PanelFields;
     nodes: HTMLElement[];
+    // The editor of a gradient's stops, which picks the one marked on the line.
+    stops?: GradientEditor;
     // Sets each field to what the layer holds now.
     show(): void;
   }
@@ -4754,7 +4976,7 @@ export function createCanvasPane(
 
   // What a layer's panel is made of: the layer as it is, a change drawn and not
   // kept, a box for one of its numbers, and X and Y.
-  function panelParts<Layer extends PlacedLayer>(at: LayerPath, isIts: (layer: CanvasLayer) => layer is Layer) {
+  function panelParts<Layer extends CanvasLayer>(at: LayerPath, isIts: (layer: CanvasLayer) => layer is Layer) {
     const current = (): Layer | undefined => {
       const layer = layerAtPath(layers, at);
       return layer && isIts(layer) ? layer : undefined;
@@ -4849,6 +5071,67 @@ export function createCanvasPane(
     };
   }
 
+  // What a layer is filled with, a shape's plain color among the choices, and
+  // the editor of its gradient's stops.
+  function fillFields(
+    { at, role, plain }: { at: LayerPath; role: string; plain?: PickerChoice },
+    current: () => CanvasShapeLayer | CanvasGradientLayer | undefined,
+    preview: (change: LayerChange) => void,
+  ) {
+    const filledAs = (value: string): LayerChange => {
+      const layer = current();
+      return layer ? { gradient: value === plain?.value ? undefined : gradientAs(value as GradientType, layer) } : {};
+    };
+    const button = pickerButton();
+    const picker = wireChoicePicker(
+      button,
+      [...(plain ? [plain] : []), { value: "linear", label: "Linear" }, { value: "radial", label: "Radial" }],
+      {
+        role,
+        contextMenu: deps.contextMenu,
+        align: "end",
+        pick(value) {
+          // A drag with the tool then draws the same type again.
+          if (value !== plain?.value) tools.gradient = value as GradientType;
+          changeLayer(at, filledAs(value));
+        },
+        preview: { show: (value) => preview(filledAs(value)), end: () => drawStage() },
+      },
+    );
+    const withStops = (stops: LayerGradient["stops"]): LayerChange => {
+      const gradient = current()?.gradient;
+      return gradient ? { gradient: { ...gradient, stops } } : {};
+    };
+    const stops = createGradientEditor({
+      preview: (next) => preview(withStops(next)),
+      change: (next) => changeLayer(at, withStops(next)),
+      cancel: () => drawStage(),
+      selected: () => drawSelection(),
+    });
+    return {
+      button,
+      stops,
+      show(gradient: LayerGradient | undefined, disabled: boolean): void {
+        picker.show(gradient?.type ?? plain?.value ?? "");
+        button.disabled = disabled;
+        if (gradient) stops.show(gradient.stops, !disabled);
+      },
+    };
+  }
+
+  const isGradient = (layer: CanvasLayer): layer is CanvasGradientLayer => layer.kind === "gradient";
+  function gradientSettings(at: LayerPath): LayerPanel {
+    const { current, preview } = panelParts(at, isGradient);
+    const fill = fillFields({ at, role: "Type" }, current, preview);
+    return {
+      at,
+      fields: "gradient",
+      nodes: [field("Type", fill.button), fill.stops.element],
+      stops: fill.stops,
+      show: () => fill.show(current()?.gradient, !canEditLayer(at)),
+    };
+  }
+
   function shapeSettings(at: LayerPath, shape: ShapeName): LayerPanel {
     const { current, preview, number, x, y } = panelParts(at, isShape);
     const color = createCanvasSwatch({
@@ -4858,6 +5141,10 @@ export function createCanvasPane(
       change: (color) => changeLayer(at, { color }),
       cancel: () => drawStage(),
     });
+    const fill = fillFields({ at, role: "Fill", plain: { value: "color", label: "Color" } }, current, preview);
+    const filling = el("div", "canvas-fill-field");
+    filling.append(color.element, fill.button);
+    const fillRow = field("Color", filling);
     const side = (name: "width" | "height", letter: string) =>
       number(`Layer ${name}`, { letter }, { min: 1, max: MAX_LAYER_SIDE, step: 1, unit: " px" }, (next) => {
         const layer = current();
@@ -4889,8 +5176,9 @@ export function createCanvasPane(
     return {
       at,
       fields: shape,
+      stops: fill.stops,
       nodes: [
-        field("Color", color.element),
+        fillRow,
         place,
         field("Rotation", rotation.element),
         ...(corners ? [corners.element] : []),
@@ -4901,6 +5189,10 @@ export function createCanvasPane(
         if (!layer) return;
         const disabled = !canEditLayer(at);
         color.show(layer.color, !disabled);
+        color.element.hidden = !!layer.gradient;
+        fill.show(layer.gradient, disabled);
+        if (!layer.gradient) fill.stops.element.remove();
+        else if (!fill.stops.element.isConnected) fillRow.after(fill.stops.element);
         for (const [box, value] of [
           [x, layer.x],
           [y, layer.y],
@@ -5060,7 +5352,7 @@ export function createCanvasPane(
     settings.hidden = !parsed;
     if (!parsed) return;
     if (effectPanel && (!effect || !samePath(effectPanel.at, selected))) effectPanel = undefined;
-    if (effect && selected && layer && layer.kind !== "adjustment" && format) {
+    if (effect && selected && takesEffects(layer) && format) {
       settingsBody.classList.remove("adjustment", "shape");
       settingsHeading.textContent = EFFECT_NAMES[effect];
       removeEffectButton.setAttribute("aria-label", `Remove the ${EFFECT_NAMES[effect].toLowerCase()}`);
@@ -5091,7 +5383,14 @@ export function createCanvasPane(
       settingsBody.replaceChildren();
       return;
     }
-    const headings = { group: "Group", text: "Text", shape: "Shape", adjustment: "Adjustment", image: "Layer" };
+    const headings = {
+      group: "Group",
+      text: "Text",
+      shape: "Shape",
+      gradient: "Gradient",
+      adjustment: "Adjustment",
+      image: "Layer",
+    };
     settingsHeading.textContent = headings[layer.kind ?? "image"];
     // A group has Blend and Opacity alone.
     if (layer.kind === "group") {
@@ -5099,13 +5398,15 @@ export function createCanvasPane(
       return;
     }
     const at = selected;
-    if (layer.kind === "text" || layer.kind === "shape") {
+    if (layer.kind === "text" || layer.kind === "shape" || layer.kind === "gradient") {
       if (!format) return;
       if (!layerPanel || settingsBody.firstChild !== layerPanel.nodes[0]) {
         layerPanel =
           layer.kind === "text"
             ? textSettings(at, format.TEXT_DEFAULTS, format.TEXT_LIMITS)
-            : shapeSettings(at, layer.shape);
+            : layer.kind === "shape"
+              ? shapeSettings(at, layer.shape)
+              : gradientSettings(at);
         settingsBody.replaceChildren(...layerPanel.nodes);
       }
       layerPanel.show();
@@ -5326,17 +5627,19 @@ export function createCanvasPane(
       appendMetaRow(info.body, "Print size", `${printSize(width, height, parsed.ppi)} at ${parsed.ppi} ppi`);
     const undrawn = parsed.undrawn.length;
     const nodes = keptNodes();
-    const count = (kind: "image" | "text" | "shape" | "group" | "adjustment") =>
+    const count = (kind: "image" | "text" | "shape" | "gradient" | "group" | "adjustment") =>
       nodes.filter(({ layer }) => (kind === "image" ? isImage(layer) : layer.kind === kind)).length;
     const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
     const texts = count("text");
     const shapes = count("shape");
+    const gradients = count("gradient");
     const adjustments = count("adjustment");
     const groups = count("group");
     const drawn = [
       plural(count("image"), "image", "images"),
       ...(texts ? [plural(texts, "text", "texts")] : []),
       ...(shapes ? [plural(shapes, "shape", "shapes")] : []),
+      ...(gradients ? [plural(gradients, "gradient", "gradients")] : []),
       ...(adjustments ? [plural(adjustments, "adjustment", "adjustments")] : []),
       ...(groups ? [plural(groups, "group", "groups")] : []),
     ].join(", ");
@@ -5452,6 +5755,14 @@ export function createCanvasPane(
       group.reportReadout(`Drag to draw ${SHAPE_NOUNS[tools.shape]}, or click to place one`);
       return;
     }
+    if (tools.tool === "gradient" && canEdit()) {
+      group.reportReadout(
+        holdsGradient(selectedLayer())
+          ? "Drag to redraw, or click the line to add a stop"
+          : `Drag to add a ${tools.gradient} gradient`,
+      );
+      return;
+    }
     if (tools.tool === "type" && canEdit() && !editing) {
       group.reportReadout("Click to place text, or click a text layer to edit it");
       return;
@@ -5492,12 +5803,13 @@ export function createCanvasPane(
   // Each LUT layer's file path, in groups too.
   // Each LUT a layer names, a LUT layer's or one in a layer's own list.
   function looksOf(layer: CanvasLayer): AdjustmentLook[] {
-    return layer.kind === "adjustment" ? [layer] : (layer.adjustments ?? []).filter((look) => !look.hidden);
+    if (layer.kind === "adjustment") return [layer];
+    return takesEffects(layer) ? (layer.adjustments ?? []).filter((look) => !look.hidden) : [];
   }
 
   function lutPaths(): string[] {
     return layerNodes(layers).flatMap(({ layer }) => {
-      const named = layer.kind === "adjustment" ? [layer] : (layer.adjustments ?? []);
+      const named = layer.kind === "adjustment" ? [layer] : (takesEffects(layer) && layer.adjustments) || [];
       return named.flatMap((look) => (look.filter === "lut" && isLutFile(look.lut) ? [look.lut] : []));
     });
   }
@@ -5831,8 +6143,8 @@ export function createCanvasPane(
     },
     toolbarChange: proposals.controls,
     toolbarBelow: toolColumn.element,
-    hasTransient: () => dropShape !== undefined || area.drawing() || area.current() !== undefined,
-    dismissTransient: () => (dropShape ? dropShape() : void area.clear()),
+    hasTransient: () => dropDrawn !== undefined || area.drawing() || area.current() !== undefined,
+    dismissTransient: () => (dropDrawn ? dropDrawn() : void area.clear()),
     selectedFile() {
       const layer = selectedLayer();
       const image = layer && imageOf(layer);

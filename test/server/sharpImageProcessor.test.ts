@@ -134,6 +134,26 @@ describe("a shape", () => {
     expect([leaf(4, 4), leaf(11, 5), leaf(11, 11)[3] < 128, leaf(5, 11)]).toEqual([clear, red, true, red]);
   });
 
+  it("fills along its gradient's line, turned with it, and draws no stroke through a clear stop", async () => {
+    const halves = (opacity: number): StackShape["gradient"] => ({
+      type: "linear",
+      from: { x: 0, y: 50 },
+      to: { x: 100, y: 50 },
+      stops: [
+        { color: "#ff0000", opacity: 1, place: 50 },
+        { color: "#0000ff", opacity, place: 50 },
+      ],
+    });
+    const blue = [0, 0, 255, 255];
+    const flat = await draw({ gradient: halves(1) });
+    expect([flat(3, 8), flat(4, 8), flat(7, 8), flat(8, 8), flat(11, 8)]).toEqual([clear, red, red, blue, blue]);
+    const turned = await draw({ gradient: halves(1), rotation: 90 });
+    expect([turned(8, 4), turned(5, 7), turned(5, 8), turned(8, 11)]).toEqual([red, red, blue, blue]);
+    const stroke = { width: 2, color: "#ffffff", position: "outside" } as const;
+    const faded = await draw({ gradient: halves(0), effects: { stroke } });
+    expect([faded(3, 8), faded(6, 8), faded(9, 8)[3], faded(13, 8)]).toEqual([white, red, 0, white]);
+  });
+
   it("draws its stroke along its outline, past its box outside and within it inside", async () => {
     const stroke = { width: 2, color: "#ffffff" } as const;
     const outside = await draw({ effects: { stroke: { ...stroke, position: "outside" } } });

@@ -56,8 +56,9 @@
   box-shadow: none;
 }
 
-/* An adjustment covers the canvas; a press goes to the layers under it. */
-.canvas-box li[data-kind="adjustment"] {
+/* An adjustment or a gradient covers the canvas; a press goes to the layers
+   under it. */
+.canvas-box li:is([data-kind="adjustment"], [data-kind="gradient"]) {
   pointer-events: none;
 }
 
@@ -299,9 +300,9 @@
   max-width: calc(100% - 24px);
 }
 
-/* The Marquee, Lasso and Shape tools aim at a point, the Type tool places
-   text and the Hand tool drags the view. */
-.canvas-stage:is([data-tool="marquee"], [data-tool="lasso"], [data-tool="shape"]) {
+/* The Marquee, Lasso, Shape and Gradient tools aim at a point, the Type tool
+   places text and the Hand tool drags the view. */
+.canvas-stage:is([data-tool="marquee"], [data-tool="lasso"], [data-tool="shape"], [data-tool="gradient"]) {
   cursor: crosshair;
 }
 

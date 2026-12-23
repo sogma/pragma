@@ -24,6 +24,7 @@ import { stillFileUrl } from "../../../../web/core/apiClient.ts";
 import { setLibraryPermissions } from "../../../../web/core/libraries.ts";
 import { noteDragInFlight, writeEntryDrag } from "../../../../web/core/paths.ts";
 import { setPresets } from "../../../../web/core/presets.ts";
+import { gradientAs } from "../../../../web/lib/canvasGradient.ts";
 import { FILE_CHIP_MENU } from "../../../../web/lib/fileChip.ts";
 import type { PanZoomSetup } from "../../../../web/lib/panZoom.ts";
 import { TOOLTIP_DELAY_MS, TOOLTIP_WARM_MS } from "../../../../web/lib/tooltip.ts";
@@ -196,6 +197,7 @@ function setup(
         "canvas.lassoTool": "L",
         "canvas.typeTool": "T",
         "canvas.shapeTool": "U",
+        "canvas.gradientTool": "Shift+G",
         "canvas.handTool": "H",
       })[command],
   } satisfies CanvasPaneDeps;
@@ -337,9 +339,12 @@ function changedLines(before: string, after: string): string[] {
   return after.split("\n").filter((line, index) => line !== old[index]);
 }
 
+const numberField = (pane: { controls?: HTMLElement }, label: string) =>
+  pane.controls?.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
+
 // Types a number into the layer setting's box of that name and applies it.
 function enterNumber(pane: { controls?: HTMLElement }, label: string, value: string): void {
-  const input = pane.controls?.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
+  const input = numberField(pane, label);
   if (!input) throw new Error(`no ${label}`);
   input.value = value;
   input.dispatchEvent(new Event("input"));
@@ -3878,7 +3883,7 @@ describe("a locked layer", () => {
 
     pressRow(setUp.pane, 0);
     expect(selectedRow(setUp)).toBe("Over");
-    const handles = [...setUp.pane.element.querySelectorAll<HTMLElement>(".canvas-handle")];
+    const handles = [...setUp.pane.element.querySelectorAll<HTMLElement>(".canvas-selection .canvas-handle")];
     expect(handles.length).toBeGreaterThan(0);
     expect(handles.filter((handle) => !handle.hidden)).toEqual([]);
 
@@ -5333,6 +5338,7 @@ describe("guides", () => {
     expect(overlay(pane)?.hidden).toBe(false);
 
     press(stage, "g", { ctrlKey: true });
+    press(stage, "G", { shiftKey: true });
     press(pane.element.querySelector(".canvas-box > li"), "g");
     expect(guides.get().shown).toBe(true);
   });
@@ -5357,6 +5363,7 @@ describe("the Tools column", () => {
       "Lasso tool",
       "Type tool",
       "Rectangle tool",
+      "Linear gradient tool",
       "Hand tool",
       "Close",
     ]);
@@ -5677,6 +5684,285 @@ describe("the Shape tool", () => {
   });
 });
 
+describe("the Gradient tool", () => {
+  const SIZE = { width: 400, height: 200 };
+  const CARD: CanvasShapeLayer = {
+    kind: "shape",
+    name: "Card",
+    shape: "rectangle",
+    x: 100,
+    y: 50,
+    width: 200,
+    height: 100,
+    color: "#c0392b",
+    opacity: 1,
+  };
+  const stageOf = (pane: CanvasPane) => pane.element.querySelector<HTMLElement>(".canvas-stage");
+  const at = (type: string, x: number, y: number, more: PointerEventInit = {}) =>
+    new PointerEvent(type, { pointerId: 1, bubbles: true, button: 0, clientX: x, clientY: y, ...more });
+  // The canvas lies at the window's corner at 100%, so its pixels are the
+  // pointer's.
+  const press = (pane: CanvasPane, x: number, y: number, on: Element | null = stageOf(pane)) =>
+    on?.dispatchEvent(at("pointerdown", x, y));
+  const moveTo = (x: number, y: number, more?: PointerEventInit) => window.dispatchEvent(at("pointermove", x, y, more));
+  const letGo = (pane: CanvasPane, x: number, y: number) => {
+    window.dispatchEvent(at("pointerup", x, y));
+    stageOf(pane)?.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: x, clientY: y }));
+  };
+  const drag = (pane: CanvasPane, [fromX, fromY]: number[], [x, y]: number[], more?: PointerEventInit) => {
+    press(pane, fromX, fromY);
+    moveTo(x, y, more);
+    letGo(pane, x, y);
+  };
+  const line = (pane: CanvasPane) => pane.element.querySelector<HTMLElement>(".canvas-gradient-line");
+  const end = (pane: CanvasPane, name: string) => line(pane)?.querySelector(`[data-end="${name}"]`) ?? null;
+  const opened = async (layers: CanvasLayer[], type = "linear") => {
+    const setUp = setup(newCanvasHtml({ ...SIZE, layers }, PATH), BOTH);
+    await setUp.open();
+    setUp.pane.pickTool("gradient", type);
+    const gradients = () => setUp.saved()?.match(/(?<=data-gradient=")[^"]*/g) ?? [];
+    return { ...setUp, gradients };
+  };
+
+  const FADE = {
+    kind: "gradient",
+    name: "Fade",
+    opacity: 1,
+    gradient: { ...gradientAs("linear"), from: { x: 0, y: 50 }, to: { x: 100, y: 50 } },
+  } as const satisfies CanvasLayer;
+  const stops = (pane: CanvasPane) => [...(line(pane)?.querySelectorAll<HTMLElement>(".canvas-gradient-stop") ?? [])];
+  const marked = (pane: CanvasPane) => stops(pane).findIndex((stop) => stop.classList.contains("current"));
+
+  it("adds a layer over the canvas above the selected one, stays picked, and draws its line again", async () => {
+    const { pane, stage, rows, group, deps, saved, gradients } = await opened([UNDER]);
+    expect(group.reportReadout).toHaveBeenLastCalledWith("Drag to add a linear gradient");
+    press(pane, 100, 20);
+    moveTo(102, 20);
+    expect(stage()).toHaveLength(1);
+    moveTo(100, 120);
+    expect(stage()[0].querySelector("linearGradient")?.getAttribute("y2")).toBe("120");
+    expect(line(pane)?.hidden).toBe(false);
+    expect(deps.scheduleSave).not.toHaveBeenCalled();
+    moveTo(200, 200);
+    letGo(pane, 200, 200);
+    expect(deps.scheduleSave).toHaveBeenCalledTimes(1);
+    const { from, to } = { from: { x: 25, y: 10 }, to: { x: 50, y: 100 } };
+    expect(parseCanvasFile(saved() ?? "")?.layers[0]).toEqual({
+      ...{ kind: "gradient", name: "Gradient", opacity: 1, key: 0 },
+      gradient: { ...gradientAs("linear"), from, to },
+    });
+    expect(gradients()).toEqual(["linear 25 10 50 100, #000000 1 0, #000000 0 100"]);
+    expect(stageOf(pane)?.dataset.tool).toBe("gradient");
+    expect(group.reportReadout).toHaveBeenLastCalledWith("Drag to redraw, or click the line to add a stop");
+
+    drag(pane, [0, 100], [400, 100]);
+    expect(rows().map(([name]) => name)).toEqual(["Gradient", "Under"]);
+    expect(gradients()).toEqual(["linear 0 50 100 50, #000000 1 0, #000000 0 100"]);
+    stageOf(pane)?.focus();
+    pane.keyEdit("undo");
+    expect(gradients()).toEqual(["linear 25 10 50 100, #000000 1 0, #000000 0 100"]);
+    pane.keyEdit("undo");
+    expect(rows().map(([name]) => name)).toEqual(["Under"]);
+  });
+
+  it("adds a layer above a shape with a color, and redraws the line of one with a gradient, in percent of its box", async () => {
+    const { pane, gradients, rows } = await opened([{ ...CARD, rotation: 90 }], "radial");
+    drag(pane, [200, 100], [200, 50]);
+    expect(rows().map(([name]) => name)).toEqual(["Gradient", "Card"]);
+    expect(gradients()).toEqual(["radial 50 50 50 25, #000000 1 0, #000000 0 100"]);
+
+    const filled = await opened([{ ...CARD, rotation: 90, gradient: gradientAs("linear", CARD) }], "radial");
+    // The box's middle, then a place straight above it: its left on the page
+    // before the turn.
+    drag(filled.pane, [200, 100], [200, 50]);
+    expect(filled.gradients()).toEqual(["radial 50 50 25 50, #c0392b 1 0, #c0392b 0 100"]);
+    expect(filled.rows()).toHaveLength(1);
+    expect(line(filled.pane)?.querySelector("line")?.getAttribute("y2")).toBe("50");
+  });
+
+  it("moves one end by its handle, and lays the line on an eighth of a turn with Shift", async () => {
+    const { pane, gradients } = await opened([FADE]);
+    drag(pane, [0, 0], [400, 20], { shiftKey: true });
+    expect(gradients()[0]).toMatch(/^linear 0 0 100 0,/);
+    press(pane, 402, 2, end(pane, "to"));
+    moveTo(202, 202);
+    letGo(pane, 202, 202);
+    expect(gradients()[0]).toMatch(/^linear 0 0 50 100,/);
+    press(pane, 0, 0, end(pane, "from"));
+    moveTo(195, 20);
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Shift" }));
+    letGo(pane, 195, 20);
+    expect(gradients()[0]).toMatch(/^linear 50 10 50 100,/);
+  });
+
+  it("adds a stop where the line is clicked, moves it along the line, and removes it pulled off", async () => {
+    const { pane, gradients, deps, stage } = await opened([FADE]);
+    const between = line(pane)?.querySelector(".canvas-gradient-press") ?? null;
+    expect([stops(pane).length, marked(pane)]).toEqual([2, 0]);
+    press(pane, 100, 100, between);
+    letGo(pane, 100, 100);
+    expect(gradients()).toEqual(["linear 0 50 100 50, #000000 1 0, #000000 0.75 25, #000000 0 100"]);
+    // The settings show the stop added.
+    expect([marked(pane), numberField(pane, "Stop position")?.value]).toEqual([1, "25%"]);
+
+    // Held by what it was pressed at, and by the stops on either side.
+    press(pane, 104, 117, stops(pane)[1]);
+    moveTo(304, 130);
+    expect(stage()[0].querySelectorAll("stop")[1].getAttribute("offset")).toBe("0.75");
+    expect(deps.scheduleSave).toHaveBeenCalledTimes(1);
+    letGo(pane, 304, 130);
+    expect(gradients()[0]).toContain("#000000 0.75 75");
+    press(pane, 300, 117, stops(pane)[1]);
+    moveTo(900, 110);
+    letGo(pane, 900, 110);
+    expect(gradients()[0]).toContain("#000000 0.75 100, #000000 0 100");
+
+    press(pane, 400, 117, stops(pane)[1]);
+    moveTo(380, 141);
+    expect(stops(pane)).toHaveLength(2);
+    // Brought back to the line, it stays.
+    moveTo(300, 110);
+    expect(stops(pane)).toHaveLength(3);
+    moveTo(300, 50);
+    letGo(pane, 300, 50);
+    expect(gradients()).toEqual(["linear 0 50 100 50, #000000 1 0, #000000 0 100"]);
+    stageOf(pane)?.focus();
+    pane.keyEdit("undo");
+    expect(stops(pane)).toHaveLength(3);
+  });
+
+  it("keeps the last two stops however far one is pulled, and only selects one pressed", async () => {
+    const { pane, gradients, deps } = await opened([FADE]);
+    press(pane, 400, 117, stops(pane)[1]);
+    letGo(pane, 400, 117);
+    expect(marked(pane)).toBe(1);
+    expect(deps.scheduleSave).not.toHaveBeenCalled();
+    expect(numberField(pane, "Stop position")?.value).toBe("100%");
+    press(pane, 400, 117, stops(pane)[1]);
+    moveTo(200, 10);
+    letGo(pane, 200, 10);
+    expect(gradients()).toEqual(["linear 0 50 100 50, #000000 1 0, #000000 0 50"]);
+    // A stop picked in the settings is the one marked on the line.
+    pane.controls?.querySelector<HTMLElement>('[aria-label="Stop 1"]')?.focus();
+    expect(marked(pane)).toBe(0);
+  });
+
+  it("keeps a stop's number still being typed when a press on the canvas ends it", async () => {
+    const { pane, gradients } = await opened([FADE]);
+    const field = numberField(pane, "Stop opacity") as HTMLInputElement;
+    field.focus();
+    field.value = "40";
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    drag(pane, [0, 0], [400, 200]);
+    expect(gradients()).toEqual(["linear 0 0 100 100, #000000 0.4 0, #000000 0 100"]);
+  });
+
+  it("drops what it is drawing on Escape, and leaves the canvas alone on a click", async () => {
+    const { pane, stage, deps } = await opened([UNDER]);
+    press(pane, 20, 20);
+    moveTo(80, 80);
+    expect(stage()).toHaveLength(2);
+    expect(pane.hasTransient?.()).toBe(true);
+    pane.dismissTransient?.();
+    expect(stage()).toHaveLength(1);
+    expect(line(pane)?.hidden).toBe(true);
+    letGo(pane, 80, 80);
+    press(pane, 50, 50);
+    letGo(pane, 50, 50);
+    expect(stage()).toHaveLength(1);
+    expect(deps.scheduleSave).not.toHaveBeenCalled();
+    expect(stageOf(pane)?.dataset.tool).toBe("gradient");
+  });
+
+  it("leaves a locked or hidden gradient as it is and says what to do, by the group's name where that holds it", async () => {
+    const box = { kind: "group" as const, name: "Box", opacity: 1, isolation: "isolate" as const };
+    for (const [layers, said] of [
+      [[{ ...FADE, locked: true }], "Unlock “Fade” to change it."],
+      [[{ ...FADE, hidden: true }], "Show “Fade” to change it."],
+      [[{ ...box, locked: true, layers: [FADE] }], "Unlock “Box” to change “Fade”."],
+    ] as [CanvasLayer[], string][]) {
+      const { pane, group, deps } = await opened(layers);
+      pressRow(pane, layers[0].kind === "group" ? 1 : 0);
+      drag(pane, [120, 60], [280, 140]);
+      expect(group.announce).toHaveBeenLastCalledWith(said);
+      expect(deps.scheduleSave).not.toHaveBeenCalled();
+      expect(line(pane)?.hidden).toBe(true);
+    }
+  });
+
+  it("shows its line only while picked, and offers linear and radial", async () => {
+    const { pane, deps, group } = await opened([UNDER]);
+    drag(pane, [100, 50], [300, 150]);
+    expect(line(pane)?.hidden).toBe(false);
+    pane.pickTool("move");
+    expect(line(pane)?.hidden).toBe(true);
+    pressRow(pane, 1);
+    pane.pickTool("gradient");
+    const button = (pane.toolbarBelow as HTMLElement).querySelector<HTMLButtonElement>('button[data-tool="gradient"]');
+    expect(button?.dataset.tooltip).toBe("Linear gradient tool (Shift+G)");
+    button?.click();
+    const menu = deps.contextMenu.open.mock.calls.at(-1)?.[0] as { items: Row[]; ariaLabel: string };
+    expect(menu.ariaLabel).toBe("Gradient tools");
+    expect(menu.items.map((item) => item.label)).toEqual(["Linear gradient", "Radial gradient"]);
+    menu.items[1].run();
+    expect(button?.getAttribute("aria-label")).toBe("Radial gradient tool");
+    expect(group.reportReadout).toHaveBeenLastCalledWith("Drag to add a radial gradient");
+  });
+
+  it("is a layer with no box: no outline, no place or rotation to set, and a press goes to what lies beneath", async () => {
+    const { pane, saved, deps } = await opened([FADE, CARD]);
+    pane.pickTool("move");
+    pressRow(pane, 0);
+    expect(pane.element.querySelector<HTMLElement>(".canvas-selection")?.hidden).toBe(true);
+    const labels = [...(pane.controls?.querySelectorAll(".canvas-layer-settings input") ?? [])].map((input) =>
+      input.getAttribute("aria-label"),
+    );
+    expect(labels).toEqual(["Opacity", "Stop opacity", "Stop position"]);
+    row(menu(deps, picker(pane, "Type")), "Radial").run();
+    expect(saved()).toContain('data-gradient="radial 0 50 100 50,');
+
+    press(pane, 200, 100, stageOf(pane)?.querySelector('li[data-kind="shape"]') ?? null);
+    moveTo(210, 100);
+    letGo(pane, 210, 100);
+    expect(pane.controls?.querySelector('.canvas-layer-row[aria-selected="true"]')?.textContent).toContain("Card");
+    expect(parseCanvasFile(saved() ?? "")?.layers[1]).toMatchObject({ x: 110 });
+  });
+
+  it("follows an infinite canvas's size and adds nothing to it", async () => {
+    const card = { ...CARD, x: 0, y: 0 };
+    const { width, height } = card;
+    const html = newCanvasHtml({ width, height, infinite: true, layers: [card] }, PATH);
+    const { open, pane, saved, stage } = setup(html, BOTH);
+    await open();
+    pane.pickTool("gradient");
+    drag(pane, [0, 0], [400, 0]);
+    const read = () => parseCanvasFile(saved() ?? "");
+    expect(read()?.layers[0]).toMatchObject({ kind: "gradient", gradient: { to: { x: 200, y: 0 } } });
+    expect(read()).toMatchObject({ width: 200, height: 100 });
+
+    // Stretched over a layer dragged past the edge, before the canvas grows.
+    pane.pickTool("move");
+    press(pane, 50, 50, stageOf(pane)?.querySelector('li[data-kind="shape"]') ?? null);
+    moveTo(50, 90);
+    expect(stage()[0].querySelector("svg")?.getAttribute("height")).toBe("140");
+    letGo(pane, 50, 50);
+  });
+
+  it("adds nothing to a canvas that can't change, its button off", async () => {
+    const newer = newCanvasHtml({ ...SIZE, layers: [CARD] }, PATH).replace(
+      'data-format-version="1.0"',
+      'data-format-version="2.0"',
+    );
+    const { open, pane, deps } = setup(newer, BOTH);
+    await open();
+    pane.pickTool("gradient");
+    const button = (pane.toolbarBelow as HTMLElement).querySelector<HTMLButtonElement>('button[data-tool="gradient"]');
+    expect(button?.disabled).toBe(true);
+    drag(pane, [20, 20], [80, 80]);
+    expect(deps.scheduleSave).not.toHaveBeenCalled();
+  });
+});
+
 describe("a shape layer's settings", () => {
   const STAR: CanvasShapeLayer = {
     kind: "shape",
@@ -5840,8 +6126,42 @@ describe("a shape layer's settings", () => {
     expect(saved()).toContain('data-color="#00ff00"');
   });
 
+  it("fills with a color or a gradient, whose stops show only while it has one", async () => {
+    const { pane, deps, saved, stage } = await opened([STAR]);
+    const editor = () => pane.controls?.querySelector(".canvas-gradient");
+    const rows = () => menu(deps, picker(pane, "Fill"));
+    expect(picker(pane, "Fill").getAttribute("aria-label")).toBe("Fill: Color");
+    expect([swatch(pane)?.hidden, editor()]).toEqual([false, null]);
+
+    // Looked at, it draws and saves nothing.
+    row(rows(), "Radial").preview?.show();
+    expect(stage()[0].querySelector("radialGradient")).not.toBeNull();
+    row(rows(), "Radial").preview?.end();
+    expect(stage()[0].querySelector("radialGradient")).toBeNull();
+    expect(deps.scheduleSave).not.toHaveBeenCalled();
+
+    row(rows(), "Linear").run();
+    expect(saved()).toContain('data-gradient="linear 50 0 50 100, #c0392b 1 0, #c0392b 0 100"');
+    expect(saved()).toContain('data-color="#c0392b"');
+    expect([swatch(pane)?.hidden, editor()?.querySelectorAll('[role="slider"]').length]).toEqual([true, 2]);
+    enterNumber(pane, "Stop opacity", "50");
+    expect(saved()).toContain("#c0392b 0.5 0, #c0392b 0 100");
+    // The tool draws the type picked here.
+    row(rows(), "Radial").run();
+    expect(saved()).toContain('data-gradient="radial 50 50 100 50, #c0392b 0.5 0, #c0392b 0 100"');
+    pane.pickTool("gradient");
+    expect(stage()).toHaveLength(1);
+    expect(pane.toolbarBelow?.querySelector('[data-tool="gradient"]')?.getAttribute("aria-label")).toBe(
+      "Radial gradient tool",
+    );
+
+    row(rows(), "Color").run();
+    expect(saved()).not.toContain("data-gradient");
+    expect([swatch(pane)?.hidden, editor()]).toEqual([false, null]);
+  });
+
   it("holds a locked shape as it is", async () => {
-    const { pane } = await opened([{ ...STAR, locked: true }]);
+    const { pane } = await opened([{ ...STAR, locked: true, gradient: gradientAs("linear", STAR) }]);
     const controls = pane.controls?.querySelectorAll<HTMLInputElement | HTMLButtonElement>(
       ".canvas-layer-settings-body :is(input, button)",
     );

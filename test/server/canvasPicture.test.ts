@@ -99,6 +99,74 @@ describe("a canvas's picture version", () => {
     ]);
   });
 
+  it("keeps a canvas with a gradient separate from a picture cached by a reader that leaves that shape out", async () => {
+    const dot = {
+      kind: "shape",
+      shape: "rectangle",
+      x: 0,
+      y: 0,
+      width: 4,
+      height: 4,
+      color: "#ff0000",
+      opacity: 1,
+    } as const;
+    const line = { from: { x: 0, y: 0 }, to: { x: 100, y: 0 } };
+    const stops = [
+      { color: "#0000ff", opacity: 1, place: 50 },
+      { color: "#00ff00", opacity: 0, place: 50 },
+    ];
+    const name = "poster.canvas.html";
+    const file = await canvasAt(name, [
+      { ...dot, name: "Fade", gradient: { type: "linear" as const, ...line, stops } },
+      { ...dot, name: "Dot" },
+    ]);
+    const found = await findCanvas(root, name, file);
+    if (!found) throw new Error("no canvas");
+    const omitted = createHash("sha256").update(readFileSync(file)).update("\0shape:1").digest("hex").slice(0, 32);
+    expect(found.version).not.toBe(omitted);
+    const store = createDiskCanvasPictureStore(tempDir("pragma-canvas-store-"));
+    const data = await sharp(await canvasPicture(found, root, file, store))
+      .ensureAlpha()
+      .raw()
+      .toBuffer();
+    expect([[...data.subarray(0, 4)], [...data.subarray(12, 16)]]).toEqual([
+      [0, 0, 255, 255],
+      [255, 0, 0, 255],
+    ]);
+  });
+
+  it("fills the whole canvas with a gradient layer, apart from a picture cached without it", async () => {
+    const stops = [
+      { color: "#0000ff", opacity: 1, place: 50 },
+      { color: "#00ff00", opacity: 1, place: 50 },
+    ];
+    const name = "poster.canvas.html";
+    const file = await canvasAt(name, [
+      {
+        kind: "gradient",
+        name: "Fade",
+        opacity: 0.5,
+        gradient: { type: "linear", from: { x: 0, y: 0 }, to: { x: 100, y: 0 }, stops },
+      },
+    ]);
+    const found = await findCanvas(root, name, file);
+    if (!found) throw new Error("no canvas");
+    const omitted = createHash("sha256").update(readFileSync(file)).digest("hex").slice(0, 32);
+    expect(found.version).not.toBe(omitted);
+    const store = createDiskCanvasPictureStore(tempDir("pragma-canvas-store-"));
+    const { data, info } = await sharp(await canvasPicture(found, root, file, store))
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    const pixel = (x: number, y: number) => [...data.subarray((y * info.width + x) * 4, (y * info.width + x) * 4 + 4)];
+    const [right, bottom] = [info.width - 1, info.height - 1];
+    expect([pixel(0, 0), pixel(right, 0), pixel(0, bottom), pixel(right, bottom)]).toEqual([
+      [0, 0, 255, 128],
+      [0, 255, 0, 128],
+      [0, 0, 255, 128],
+      [0, 255, 0, 128],
+    ]);
+  });
+
   it("changes when the canvas does, and when an image it links does in another folder", async () => {
     await put("art/beach.png", await solid("#ff0000"));
     const file = await canvasAt("projects/poster.canvas.html", [layer("../art/beach.png")]);
