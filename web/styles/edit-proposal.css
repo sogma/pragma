@@ -220,10 +220,11 @@
   --segmented-ink: var(--color-danger);
 }
 
+/* The full yellow is lost on the light themes' pale fill: darkened there. */
 .edit-proposal-show-changes {
   --segmented-icon: var(--icon-diff);
   --segmented-tint: var(--showing-tint);
-  --segmented-ink: color-mix(in srgb, var(--pragma-yellow) 65%, var(--text-primary));
+  --segmented-ink: light-dark(color-mix(in srgb, var(--pragma-yellow) 65%, var(--text-primary)), var(--pragma-yellow));
 }
 
 /* No check mark and no green: beside a green Accept either reads as one more
