@@ -111,7 +111,7 @@
   height: 4px;
 }
 
-/* Result: a changed line reads as the note will, with a bar in its margin
+/* Edited: a changed line reads as the note will, with a bar in its margin
    that opens its changes in place, on a card while open. The card widens by
    shadows, not padding, so opening a line never moves its text; sideways
    only, since a positioned line paints over the lines around it. */
@@ -127,7 +127,7 @@
     8px 0 0 var(--bg-secondary);
 }
 
-.cm-proposal-result {
+.cm-proposal-edited {
   white-space: pre-wrap;
 }
 
@@ -177,8 +177,7 @@
 /* Shorter than the bar's 28px row, whose height its margin keeps. That sets
    its border clear of the bar's own, by the same 5px on each side. */
 .change-bar .segmented {
-  margin-block: 2px;
-  margin-inline-start: 2px;
+  margin: 2px;
 }
 
 .change-bar .segmented-option {
@@ -197,17 +196,28 @@
   display: none;
 }
 
+.edit-proposal-show-original {
+  --segmented-icon: var(--icon-sheets-back);
+  --segmented-tint: var(--color-danger-bg);
+  --segmented-ink: var(--color-danger);
+}
+
 .edit-proposal-show-changes {
   --segmented-icon: var(--icon-diff);
+  --segmented-tint: var(--diff-change-bg);
+  --segmented-ink: color-mix(in srgb, var(--pragma-yellow) 65%, var(--text-primary));
 }
 
-.edit-proposal-show-result {
-  --segmented-icon: var(--icon-file-check);
+/* No check mark and no green: beside a green Accept either reads as one more
+   way to accept. Chosen, it takes the switch's own color, as the pencil does
+   while editing. */
+.edit-proposal-show-edited {
+  --segmented-icon: var(--icon-sheets-front);
 }
 
-/* What is left to decide. A long lifted title is cut, whole in its
-   tooltip. From no width up, or its own would wrap the bar before it is
-   cut. */
+/* What is left to decide beside the text's own changes. A long lifted title
+   is cut, whole in its tooltip. From no width up, or its own would wrap the
+   bar before it is cut. */
 .edit-proposal-summary {
   flex: 1 1 0;
   min-width: 0;
@@ -218,6 +228,10 @@
   white-space: nowrap;
   color: var(--text-muted);
   font-size: var(--control-font-size);
+}
+
+.edit-proposal-summary:empty {
+  display: none;
 }
 
 .edit-proposal-step::before {
@@ -234,6 +248,16 @@
 
 .edit-proposal-next {
   --step-icon: var(--icon-chevron-right);
+}
+
+/* The space's copy of a pending page, which takes no edit: no text caret, as
+   in reading view. */
+.editor-original .cm-content {
+  cursor: default;
+}
+
+.editor-original .cm-cursorLayer {
+  display: none;
 }
 
 /* Lines a pending page removes, on rows of their own between the text's. */

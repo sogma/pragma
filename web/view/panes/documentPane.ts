@@ -158,7 +158,18 @@ import { diffWords, reviewHunks } from "../../lineDiff.ts";
 import { renderFrontmatter } from "../../markdownRender.ts";
 import { installLinkPreview } from "../../notePreview.ts";
 import { selectedText } from "../../pageFind.ts";
-import { comparedSet, compareWithSpace, sandboxDiff } from "../../sandboxDiff.ts";
+import {
+  comparedSet,
+  compareWithSpace,
+  leaveOriginal,
+  picksOriginal,
+  placeAtTop,
+  type SpaceCopy,
+  sandboxDiff,
+  scrollToPlace,
+  shownEditor,
+  shownOriginal,
+} from "../../sandboxDiff.ts";
 import { contextSettingsCard, settingId } from "../../services/contextSettings.ts";
 import { type DialogService, dialogsOver } from "../../services/dialog.ts";
 import type { DocumentEvent, DocumentModel, DocumentsService } from "../../services/documents.ts";
@@ -551,6 +562,8 @@ function splitForProposal(content: string, model: DocumentModel | undefined): Sp
   return splitDocumentProperties({ documentType: model.documentType, content: text });
 }
 
+const linesIn = (text: string) => text.split(/\r\n?|\n/).length;
+
 // The properties whose values differ, in the order they first show.
 function changedProperties(was: Record<string, unknown>, next: Record<string, unknown>): string[] {
   return [...new Set([...Object.keys(was), ...Object.keys(next)])].filter(
@@ -617,8 +630,11 @@ function foldMarker(open: boolean): HTMLElement {
 // gutter plugin, whose element must be in place when this is built.
 function gutterWidthOn(host: HTMLElement): Extension {
   return ViewPlugin.define((view) => {
+    // A hidden editor's gutter measures nothing, and leaves the width of the
+    // one on screen.
     const resizes = new ResizeObserver(([entry]) => {
-      host.style.setProperty("--gutter-width", `${entry.borderBoxSize[0].inlineSize}px`);
+      const width = entry.borderBoxSize[0].inlineSize;
+      if (width) host.style.setProperty("--gutter-width", `${width}px`);
     });
     const gutters = view.scrollDOM.querySelector(".cm-gutters");
     if (gutters) resizes.observe(gutters);
@@ -678,6 +694,8 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
     }),
   );
   const cm = el("div", "editor-cm");
+  // Where a page pending in the sandbox shows the space's copy as Original.
+  const originalCm = el("div", "editor-cm editor-original");
   editSurface.append(cm);
   const reading = el("div", "editor-reading");
   reading.hidden = true;
@@ -736,7 +754,7 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
 
   function editableModel(): DocumentModel | undefined {
     const model = current?.model;
-    return model && !editSurface.hidden && !view.state.readOnly ? model : undefined;
+    return model && !editSurface.hidden && !shownEditor(view).state.readOnly ? model : undefined;
   }
 
   function formatActions(): FormatActions | undefined {
@@ -936,7 +954,14 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
       imageInputHandlers,
       editProposal({ controls: proposalControls }),
       kind === "document"
-        ? sandboxDiff({ controls: sandboxControls, leaveReadingView: () => deps.leaveReadingView() })
+        ? sandboxDiff({
+            controls: sandboxControls,
+            leaveReadingView: () => deps.leaveReadingView(),
+            page: cm,
+            original: originalCm,
+            look: originalLook,
+            scrollerOf,
+          })
         : [],
       editorFlash,
       EditorView.lineWrapping,
@@ -945,6 +970,11 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
       readingViewCompartment.of(readingViewExtensions(readingActive)),
       spellcheckCompartment.of(spellcheckFor(format)),
       EditorView.updateListener.of((update) => {
+        if (shownOriginal(update.startState) !== shownOriginal(update.state)) {
+          landing = undefined;
+          refreshTitle();
+          drawColumn();
+        }
         if (update.docChanged && current) {
           const model = current.model;
           if (model) {
@@ -979,6 +1009,28 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
           noteScroll("reflow");
         }
       }),
+    ];
+  }
+
+  // The space's copy of a page, drawn as extensionsFor draws the page, less
+  // what serves typing.
+  function originalLook(copy: SpaceCopy): Extension {
+    const format = shownFormat(current?.model);
+    return [
+      gutters({ fixed: false }),
+      lineNumbersExtension(copy.lineOffset),
+      highlightSpecialChars(),
+      foldGutter({ markerDOM: foldMarker }),
+      gutterWidthOn(element),
+      drawSelection(),
+      selectedTextMark,
+      highlightSelectionMatches(),
+      findPanel(findHost),
+      keymap.of(DOCUMENT_KEYMAP),
+      syntaxHighlighting(markdownLinkHighlightStyle),
+      EditorView.lineWrapping,
+      format?.extensions(formatContext) ?? [],
+      noteViewFor(format),
     ];
   }
 
@@ -1017,6 +1069,7 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
   }
 
   function revealLine(line: number, text?: string, at?: number): void {
+    leaveOriginal(view);
     const offset = lineOffset();
     const target = view.state.doc.line(Math.min(Math.max(1, line - offset), view.state.doc.lines));
     let found = -1;
@@ -1111,7 +1164,7 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
     if (!current) return;
     current.tab.state = view.state;
     if (!reading.hidden && current.tab.kind === "document") current.tab.readingScrollTop = reading.scrollTop;
-    else current.tab.scrollTop = Math.max(view.scrollDOM.scrollTop, editSurface.scrollTop);
+    else current.tab.scrollTop = Math.max(shownEditor(view).scrollDOM.scrollTop, editSurface.scrollTop);
     if (current.tab.kind === "document") current.tab.place = placeOf() ?? current.tab.place;
   }
 
@@ -1269,6 +1322,9 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
     compareWithSpace(view, {
       setId: original.setId,
       text: before.body,
+      title: before.title,
+      lineOffset: linesIn(original.text) - linesIn(before.body),
+      asWritten: !lifting,
       outside: lifting ? outsideChanges(before, splitForProposal(model.content(), lifting)) : [],
       outdated: original.outdated,
     });
@@ -1278,8 +1334,11 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
 
   function fillTitleBar(value: string, options: { editable: boolean; placeholder?: string }): void {
     titleBar.hidden = false;
-    // Never clobber the field while the user is typing in it.
-    if (document.activeElement !== titleInput) titleInput.value = value;
+    // Never clobber the field while the user is typing in it. One that was or
+    // becomes read-only takes no typing, and left as it was would put another
+    // text's title in the field the next keystroke saves.
+    const typing = document.activeElement === titleInput && !titleInput.readOnly && options.editable;
+    if (!typing) titleInput.value = value;
     titleInput.placeholder = options.placeholder ?? "";
     titleInput.readOnly = !options.editable;
   }
@@ -1315,8 +1374,9 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
       return;
     }
     const title = model.title();
-    fillTitleBar(title?.text ?? "", {
-      editable: !readingActive,
+    const copy = shownOriginal(view.state);
+    fillTitleBar(copy ? (copy.title ?? "") : (title?.text ?? ""), {
+      editable: !readingActive && !copy,
       placeholder: title?.placeholder ?? filename(current.key),
     });
     mountTitleBar(readingActive ? reading : editSurface);
@@ -1443,15 +1503,20 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
       format !== undefined &&
       format.renderReading === undefined &&
       view.state.facet(EditorView.editable) === readingActive &&
-      view.scrollDOM.scrollTop < 1;
+      shownEditor(view).scrollDOM.scrollTop < 1;
     const shown = viewOf(format);
     const switching = shown !== view.state.facet(noteView);
     const swap = switching && model ? headSwap(model, shown === "whole") : undefined;
     const place = switching && !options.restoringTab && !showRendered ? keptPlace(swap) : [];
     // A switch between the page and the editor lands the one showing on the
     // file line the other had at its top. Each keeps its own scroll in
-    // pixels, which don't map onto the other's, and a hidden one loses it.
-    const landOn = !options.restoringTab && reading.hidden === showRendered ? topLine() : undefined;
+    // pixels, which don't map onto the other's, and a hidden one loses it. A
+    // page coming out of Original, or back into it, switches editors.
+    //
+    // Read for a switch alone: it has the editor measure itself, which in any
+    // other refresh moves the place being kept.
+    const [editor, turning] = [shownEditor(view), reading.hidden === showRendered];
+    const top = !options.restoringTab && (turning || picksOriginal(view.state)) ? topLine() : undefined;
     element.classList.toggle("reading-view", readingActive);
     reading.hidden = !showRendered;
     editSurface.hidden = showRendered;
@@ -1480,9 +1545,12 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
     refreshTitle();
     drawColumn();
     // After the title bar moves over: it sits above the first line on both.
+    const landOn = turning || shownEditor(view) !== editor ? top : undefined;
     if (landOn !== undefined) scrollToLine(landOn);
     landing =
-      landOn !== undefined && reading.hidden ? { line: landOn, scrollTop: editScroller().scrollTop } : undefined;
+      landOn !== undefined && reading.hidden && shownEditor(view) === view
+        ? { line: landOn, scrollTop: editScroller().scrollTop }
+        : undefined;
     noteScroll("view");
   }
 
@@ -1501,7 +1569,7 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
   // and the very top stays the very top, title bar and all.
   function keptPlace(swap: ChangeSet | undefined): StateEffect<unknown>[] {
     const scroller = editScroller();
-    if (!scroller.clientHeight) return [];
+    if (!scroller.clientHeight || shownEditor(view) !== view) return [];
     if (scroller.scrollTop < 1) return [EditorView.scrollIntoView(0, { y: "start", yMargin: scroller.clientHeight })];
     const top = view.lineBlockAtHeight(scroller.scrollTop - documentTopIn(scroller)).from;
     return [EditorView.scrollIntoView(swap ? swap.mapPos(top, 1) : top, { y: "start", yMargin: 0 })];
@@ -1544,8 +1612,12 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
 
   // What scrolls while the editor shows: the edit surface, title bar and
   // all, or CodeMirror's own scroller where there is no title (codemirror.css).
+  function scrollerOf(editor: EditorView): HTMLElement {
+    return editSurface.classList.contains("has-title") ? editSurface : editor.scrollDOM;
+  }
+
   function editScroller(): HTMLElement {
-    return editSurface.classList.contains("has-title") ? editSurface : view.scrollDOM;
+    return scrollerOf(shownEditor(view));
   }
 
   // Where the first line starts in `scroller`'s content. The padding is read
@@ -1570,10 +1642,14 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
     ];
   }
 
+  // Where a file line starts in the editor's text, or the nearest it holds.
+  function lineStart(line: number): number {
+    const { doc } = view.state;
+    return doc.line(Math.min(Math.max(1, Math.floor(line) - lineOffset()), doc.lines)).from;
+  }
+
   function editorHeightAt(line: number, scroller: HTMLElement): number {
-    const doc = view.state.doc;
-    const at = Math.min(Math.max(1, Math.floor(line) - lineOffset()), doc.lines);
-    return heightAtLine(blockAnchors(view.lineBlockAt(doc.line(at).from), documentTopIn(scroller)), line);
+    return heightAtLine(blockAnchors(view.lineBlockAt(lineStart(line)), documentTopIn(scroller)), line);
   }
 
   function editorScrollTo(line: number): void {
@@ -1606,6 +1682,10 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
     }
     const scroller = editScroller();
     if (!scroller.clientHeight) return undefined;
+    if (shownEditor(view) !== view) {
+      const place = placeAtTop(view, scroller);
+      return place && view.state.doc.lineAt(place.at).number + lineOffset();
+    }
     const documentTop = documentTopIn(scroller);
     const block = view.lineBlockAtHeight(scroller.scrollTop - documentTop);
     return lineAtHeight(blockAnchors(block, documentTop), scroller.scrollTop);
@@ -1619,7 +1699,8 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
         const at = Math.min(Math.max(1, Math.ceil(line) - lineOffset()), doc.lines);
         view.dispatch({ selection: { anchor: doc.line(at).from } });
       }
-      editorScrollTo(line);
+      if (shownEditor(view) === view) editorScrollTo(line);
+      else scrollToPlace(view, { at: lineStart(line), below: 0 });
       return;
     }
     const anchors = pageAnchors();
@@ -1730,7 +1811,7 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
     syncOriginal(true);
     renderLinks(true);
     if (tab.scrollTop !== undefined) {
-      view.scrollDOM.scrollTop = tab.scrollTop;
+      shownEditor(view).scrollDOM.scrollTop = tab.scrollTop;
       editSurface.scrollTop = tab.scrollTop;
     }
     // One reading element serves every note this pane shows, so a note with
@@ -1788,7 +1869,7 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
   // embeds, the image's. Left uncancelled for the text menu to open.
   const linkAt = (target: EventTarget | null): HTMLElement | undefined => {
     const link = target instanceof Element ? target.closest<HTMLElement>("[data-space-path]") : null;
-    return link && (cm.contains(link) || readingContent.contains(link)) ? link : undefined;
+    return link && (editSurface.contains(link) || readingContent.contains(link)) ? link : undefined;
   };
   store.add(
     listen(element, "contextmenu", (event) => {
@@ -1806,7 +1887,7 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
   // Its press leaves the caret where it was: a caret put in the link would
   // unfold the link's syntax under its menu.
   store.add(
-    listen(cm, "mousedown", (event) => {
+    listen(editSurface, "mousedown", (event) => {
       if ((event as MouseEvent).button === 2 && linkAt(event.target)) event.preventDefault();
     }),
   );
@@ -1867,7 +1948,7 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
     path: () => current?.path,
     selectedRange() {
       const { from, to } = view.state.selection.main;
-      if (from === to) return undefined;
+      if (from === to || shownEditor(view) !== view) return undefined;
       // The main range only, like a toolkit run's selection — not the union
       // the word count reports, which has no single range.
       const { doc } = view.state;
@@ -1953,7 +2034,7 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
     refresh,
     spaceChanged() {
       const model = current?.model;
-      if (model) formatOf(model).spaceChanged?.(view);
+      if (model) for (const editor of new Set([view, shownEditor(view)])) formatOf(model).spaceChanged?.(editor);
       // Only when a link leads somewhere new: the space changes with every
       // save, and drawing the page again drops its selection and stops a
       // video playing in it.
@@ -1972,6 +2053,7 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
       const { from, to } = view.state.selection.main;
       const on = mentions.findIndex((mention) => mention.from <= from && to <= mention.to);
       const next = mentions[(on + 1) % mentions.length];
+      leaveOriginal(view);
       view.dispatch({
         selection: { anchor: next.from, head: next.to },
         effects: [EditorView.scrollIntoView(next.from, { y: "center" }), flashRange(next.from, next.to)],
@@ -1986,7 +2068,7 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
     },
     findable() {
       if (!current) return undefined;
-      return view.state.readOnly ? "find" : "replace";
+      return shownEditor(view).state.readOnly ? "find" : "replace";
     },
     hasSourceMode() {
       const model = current?.model;
@@ -1998,8 +2080,8 @@ export function createDocumentPane(kind: DocumentPaneKind, deps: DocumentPaneDep
     },
     openFind(replace) {
       if (!reading.hidden) openFindOnPage(view, selectedText(readingContent));
-      else if (replace) openReplace(view);
-      else openSearchPanel(view);
+      else if (replace) openReplace(shownEditor(view));
+      else openSearchPanel(shownEditor(view));
     },
     // Find's card over a rendered page, which Escape on the page closes as
     // it does from the editor.

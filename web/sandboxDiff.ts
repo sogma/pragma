@@ -3,8 +3,20 @@
 // text, so the marks run opposite to a proposal's: what was added is text of
 // the document, and what was removed is drawn, never typed into or saved.
 //
+// Original shows the space's copy itself, in a read-only editor of its own in
+// the page's place: put in the page's own, it would save over the page.
+//
 // Nothing is decided here: Keep and Discard act on the whole thread.
-import { EditorState, type Extension, type Range, StateEffect, StateField, type Text } from "@codemirror/state";
+import { closeSearchPanel } from "@codemirror/search";
+import {
+  ChangeSet,
+  EditorState,
+  type Extension,
+  type Range,
+  StateEffect,
+  StateField,
+  type Text,
+} from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, type ViewUpdate, WidgetType } from "@codemirror/view";
 import {
   createShowSwitch,
@@ -17,14 +29,21 @@ import {
   proposalInsertLook,
   stacksUnder,
 } from "./editProposal.ts";
-import { countText, el } from "./lib/dom.ts";
+import { openFindWith, openQuery } from "./findPanel.ts";
+import { el } from "./lib/dom.ts";
 import { reviewHunks, type TextHunk } from "./lineDiff.ts";
 
 /** The space's copy of the open page, cut as the editor holds the page. */
 export interface SpaceCopy {
-  /** The thread's pending set. A new one starts from Result again. */
+  /** The thread's pending set. A new one starts from Edited again. */
   setId: string;
   text: string;
+  /** Its title, where the page shows one above the text. */
+  title: string | undefined;
+  /** How many of its file's lines sit above the text. */
+  lineOffset: number;
+  /** Shown as written, its whole file, as the page is in Source mode. */
+  asWritten: boolean;
   /** Changes outside the editor's text, the title's and the properties'. */
   outside: readonly string[];
   /** The space's copy has changed since the thread first changed it. */
@@ -55,11 +74,14 @@ const comparisonField = StateField.define<Comparison | null>({
         const copy = effect.value;
         const held = copy && next?.setId === copy.setId ? next : undefined;
         compare ||= held?.text !== copy?.text;
-        next = copy ? { ...copy, showing: held?.showing ?? "result", hunks: held?.hunks ?? [] } : null;
+        next = copy ? { ...copy, showing: held?.showing ?? "edited", hunks: held?.hunks ?? [] } : null;
       } else if (effect.is(showAs) && next) next = { ...next, showing: effect.value };
       else if (effect.is(compareAgain)) compare = true;
     }
     if (!next) return next;
+    // Once decided, a proposal leaves the page it changed on screen, not the
+    // copy from before it.
+    if (next.showing === "original" && hasProposal(tr.state)) next = { ...next, showing: "edited" };
     if (compare) return { ...next, hunks: reviewHunks(tr.newDoc.toString(), next.text) };
     if (!tr.docChanged) return next;
     // Text typed at the edge of an addition is part of it.
@@ -84,8 +106,19 @@ export function comparedSet(state: EditorState): string | undefined {
 
 const NONE: readonly TextHunk[] = [];
 
-/** The changes marked over the text, in document order: none in Result, in a
- * read-only editor, or while a proposal draws its own. */
+/** Whether the page shows as Original out of reading view. */
+export function picksOriginal(state: EditorState): boolean {
+  return state.field(comparisonField, false)?.showing === "original";
+}
+
+/** The space's copy while Original shows it in the page's place, which it
+ * never does in reading view. */
+export function shownOriginal(state: EditorState): SpaceCopy | undefined {
+  return picksOriginal(state) && !state.readOnly ? (state.field(comparisonField, false) ?? undefined) : undefined;
+}
+
+/** The changes marked over the text, in document order: only in Changes, and
+ * none in a read-only editor, or while a proposal draws its own. */
 export function markedChanges(state: EditorState): readonly TextHunk[] {
   const comparison = state.field(comparisonField, false);
   if (comparison?.showing !== "changes" || state.readOnly || hasProposal(state)) return NONE;
@@ -185,23 +218,124 @@ const settledComparison = ViewPlugin.define((view) => {
 const OUTDATED =
   "The space's copy of this file has changed since the thread first edited it, so Keep will refuse the thread's changes.";
 
+// What the switch's count leaves out.
 function summarize({ hunks, outside }: Comparison): string {
-  const parts = [...(hunks.length ? [countText(hunks.length, "change")] : []), ...outside];
-  return parts.join(" · ") || "No changes";
+  return outside.join(" · ") || (hunks.length ? "" : "No changes");
 }
 
 interface SandboxDiffOptions {
   /** The change bar its switch fills. */
   controls: HTMLElement;
-  /** Takes the group out of reading view, which marks nothing. */
+  /** Takes the group out of reading view, which shows the page as edited. */
   leaveReadingView(): void;
+  /** What holds the page's editor. */
+  page: HTMLElement;
+  /** What takes its place in Original, in the document only then: one editor
+   * is found where the page is, whichever shows. */
+  original: HTMLElement;
+  /** What draws the space's copy as the page's editor draws the page. */
+  look(copy: SpaceCopy): Extension;
+  /** What scrolls `editor`. */
+  scrollerOf(editor: EditorView): HTMLElement;
 }
 
-function diffControls({ controls, leaveReadingView }: SandboxDiffOptions): Extension {
+// The editor with the space's copy, by the page's, while Original shows it.
+const originals = new WeakMap<EditorView, EditorView>();
+
+/** The editor on screen for the page in `view`: its own, or in Original the
+ * one with the space's copy. */
+export function shownEditor(view: EditorView): EditorView {
+  return originals.get(view) ?? view;
+}
+
+/** Takes the page out of Original, for something of its own to be shown. */
+export function leaveOriginal(view: EditorView): void {
+  if (shownOriginal(view.state)) view.dispatch({ effects: showAs.of("edited") });
+}
+
+const sameLook = (a: SpaceCopy, b: SpaceCopy) =>
+  a.text === b.text && a.lineOffset === b.lineOffset && a.asWritten === b.asWritten;
+
+function originalEditor({ page, original, look }: SandboxDiffOptions): Extension {
+  const shown = ViewPlugin.define((view) => {
+    let drawn: { copy: SpaceCopy; editor: EditorView } | undefined;
+    const draw = (copy: SpaceCopy | undefined) => {
+      if (drawn && !(copy && sameLook(drawn.copy, copy))) {
+        drawn.editor.destroy();
+        drawn = undefined;
+        originals.delete(view);
+      }
+      page.hidden = !!copy;
+      if (!copy) original.remove();
+      if (!copy || drawn) return;
+      page.after(original);
+      const extensions = [look(copy), EditorState.readOnly.of(true), EditorState.changeFilter.of(() => false)];
+      const state = EditorState.create({ doc: copy.text, extensions });
+      drawn = { copy, editor: new EditorView({ parent: original, state }) };
+      originals.set(view, drawn.editor);
+    };
+    draw(shownOriginal(view.state));
+    return { update: (update: ViewUpdate) => draw(shownOriginal(update.state)), destroy: () => draw(undefined) };
+  });
+  // An open find card goes on over the text now on screen.
+  const findFollows = EditorView.updateListener.of(({ view, startState, state }) => {
+    const query = shownOriginal(state) && !shownOriginal(startState) ? openQuery(view) : undefined;
+    if (!query) return;
+    closeSearchPanel(view);
+    openFindWith(shownEditor(view), query);
+  });
+  return [shown, findFollows];
+}
+
+interface Place {
+  /** The start of a line of the page's text. */
+  at: number;
+  /** How far below the top of what scrolls the line sits, in pixels. */
+  below: number;
+}
+
+// A position in the page's text moved to the space's copy, or back.
+function moved(state: EditorState, at: number, to: "copy" | "page"): number {
+  const hunks = state.field(comparisonField, false)?.hunks ?? NONE;
+  const changes = ChangeSet.of(
+    hunks.map(({ from, to, insert }) => ({ from, to, insert })),
+    state.doc.length,
+  );
+  const map = to === "copy" ? changes : changes.invertedDesc;
+  return map.mapPos(Math.min(at, map.length), -1);
+}
+
+/** The line at the top of `scroller`, by the page's text, whichever of the
+ * two it shows. */
+export function placeAtTop(view: EditorView, scroller: HTMLElement): Place | undefined {
+  if (!scroller.clientHeight) return undefined;
+  const editor = shownEditor(view);
+  const { top } = scroller.getBoundingClientRect();
+  const { from } = editor.lineBlockAtHeight(top - editor.documentTop);
+  const line = editor.coordsAtPos(from, 1);
+  return { at: editor === view ? from : moved(view.state, from, "page"), below: line ? line.top - top : 0 };
+}
+
+/** Scrolls the text on screen to `place`. */
+export function scrollToPlace(view: EditorView, { at, below }: Place): void {
+  const editor = shownEditor(view);
+  const to = Math.min(editor === view ? at : moved(view.state, at, "copy"), editor.state.doc.length);
+  editor.dispatch({ effects: EditorView.scrollIntoView(to, { y: "start", yMargin: below }) });
+}
+
+function diffControls({ controls, leaveReadingView, page, original, scrollerOf }: SandboxDiffOptions): Extension {
   return ViewPlugin.define((view) => {
     const show = createShowSwitch((showing) => {
-      if (showing === "changes" && view.state.readOnly) leaveReadingView();
+      if (showing !== "edited" && view.state.readOnly) leaveReadingView();
+      const was = shownEditor(view);
+      const place = placeAtTop(view, scrollerOf(was));
+      const [focused, query] = [was.hasFocus, openQuery(was)];
       view.dispatch({ effects: showAs.of(showing) });
+      const now = shownEditor(view);
+      if (now === was) return;
+      if (place) scrollToPlace(view, place);
+      if (focused) now.focus();
+      if (query && now === view) openFindWith(view, query);
     });
     const summary = el("span", "edit-proposal-summary");
     summary.dataset.tooltipOverflow = "";
@@ -216,22 +350,25 @@ function diffControls({ controls, leaveReadingView }: SandboxDiffOptions): Exten
     const keepFocus = (event: Event) => event.preventDefault();
     controls.addEventListener("mousedown", keepFocus);
 
-    const fitWidth = (width: number) => {
+    // By whichever editor shows: a hidden one measures 0, which would read as
+    // narrow. In reading view neither shows, and the text stays as it was.
+    const fit = () => {
+      const width = page.clientWidth || original.clientWidth;
+      if (!width) return;
       const narrow = width < NARROW_WIDTH;
-      show.setCompact(narrow);
       summary.hidden = narrow;
       outdatedText.hidden = narrow;
     };
     // jsdom has no ResizeObserver.
-    const resizes =
-      typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(() => fitWidth(view.dom.clientWidth));
-    resizes?.observe(view.dom);
+    const resizes = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(fit);
+    for (const editor of [page, original]) resizes?.observe(editor);
 
     const render = (state: EditorState) => {
       const comparison = state.field(comparisonField, false);
       controls.hidden = !comparison || hasProposal(state);
       if (!comparison || controls.hidden) return;
-      show.select(state.readOnly ? "result" : comparison.showing);
+      show.select(state.readOnly ? "edited" : comparison.showing);
+      show.setCount(comparison.hunks.length);
       summary.textContent = summarize(comparison);
       outdated.hidden = !comparison.outdated;
     };
@@ -250,5 +387,5 @@ function diffControls({ controls, leaveReadingView }: SandboxDiffOptions): Exten
 
 /** Everything an editor needs to compare its page with the space's copy. */
 export function sandboxDiff(options: SandboxDiffOptions): Extension {
-  return [comparisonField, marks, settledComparison, diffControls(options)];
+  return [comparisonField, marks, settledComparison, originalEditor(options), diffControls(options)];
 }

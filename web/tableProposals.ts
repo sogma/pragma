@@ -31,14 +31,14 @@ export interface TableProposalsDeps {
   view: TableReviewView;
   // The Table shown, by space path.
   shown(): string | undefined;
-  // The pane's box, which the controls fit.
-  sizedBy: HTMLElement;
+  // The pane's box, which holds the drawn rows.
+  frame: HTMLElement;
   announce(text: string): void;
 }
 
 export interface TableProposals {
-  /** A drawn change's Changes and Result, Accept and Reject, for the
-   * group's toolbar. */
+  /** A drawn change's Original, Changes and Edited, Accept and Reject, for
+   * the group's toolbar. */
   readonly controls: HTMLElement;
   /** As a document pane's: undefined when the edit isn't for the Table
    * shown. Suggesting's change is drawn until it is decided, and a newer one
@@ -149,7 +149,6 @@ export function createTableProposals(deps: TableProposalsDeps): TableProposals {
   let current = 0;
   let drawn = false;
   const controls = wholeChangeControls({
-    sizedBy: deps.sizedBy,
     show(picked) {
       showing = picked;
       const was = shownWaiting();
@@ -225,7 +224,7 @@ export function createTableProposals(deps: TableProposalsDeps): TableProposals {
     }
     controls.open();
     controls.select(showing);
-    const shownLine = deps.sizedBy.querySelector(".table-review-current");
+    const shownLine = deps.frame.querySelector(".table-review-current");
     shownLine?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
     return drawing.lines.length;
   }

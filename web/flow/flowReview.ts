@@ -1,7 +1,8 @@
 // An assistant change drawn on the graph, for the user to take or leave
-// whole: Changes marks what it adds, removes and changes over the live graph,
-// Result shows the graph Accept leaves. The graph takes no edit while the
-// change waits, so what is drawn is what Accept lands.
+// whole: Original shows the live graph, Changes marks what the change adds,
+// removes and changes over it, and Edited shows the graph Accept leaves. The
+// graph takes no edit while the change waits, so what is drawn is what Accept
+// lands.
 
 import { nodeLabel } from "../../src/protocol/flowInputs.ts";
 import { type FlowMerge, mergeFlowChange, type NodeValue } from "../../src/protocol/flowMerge.ts";
@@ -52,8 +53,8 @@ export interface FlowReviewDeps {
 }
 
 export interface FlowReview {
-  /** Changes and Result, Accept and Reject, for the group's toolbar: hidden
-   * while nothing is drawn. */
+  /** Original, Changes and Edited, Accept and Reject, for the group's
+   * toolbar: hidden while nothing is drawn. */
   readonly controls: HTMLElement;
   /** Draws the change from `base` to `theirs` over the live graph: gives the
    * merge and how many lines it makes, or none on a locked Flow.
@@ -246,7 +247,6 @@ export function createFlowReview(deps: FlowReviewDeps): FlowReview {
   let stamp = 0;
 
   const controls = wholeChangeControls({
-    sizedBy: elements.root,
     show(picked) {
       showing = picked;
       redraw();
@@ -322,7 +322,7 @@ export function createFlowReview(deps: FlowReviewDeps): FlowReview {
   function redraw(): void {
     const shown = drawing;
     if (!shown) return;
-    deps.view.review(() => (showing === "changes" ? shown.changes : shown.merge.graph));
+    deps.view.review((live) => ({ original: live, changes: shown.changes, edited: shown.merge.graph })[showing]);
     stamp++;
     markAll();
     controls.select(showing);

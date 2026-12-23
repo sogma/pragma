@@ -89,9 +89,10 @@ interface Choice {
   index: number;
 }
 
-/** Changes marks each change over the text; Result draws the text as if
- * every change were accepted, a bar beside each changed line. */
-export type ProposalShowing = "changes" | "result";
+/** Original draws the text with nothing marked; Changes marks each change
+ * over it; Edited draws the text as if every change were accepted, a bar
+ * beside each changed line. */
+export type ProposalShowing = "original" | "changes" | "edited";
 
 interface Proposal {
   serial: number;
@@ -103,7 +104,7 @@ interface Proposal {
   choice?: Choice;
   by?: ProposedBy;
   showing: ProposalShowing;
-  // In Result, the start of the line whose changes are drawn as changes.
+  // In Edited, the start of the line whose changes are drawn as changes.
   opened?: number;
 }
 
@@ -122,7 +123,7 @@ const resolveChanges = StateEffect.define<Resolution>();
 // Steps the candidate showing by this many, wrapping at either end.
 const stepChoice = StateEffect.define<number>();
 const showAs = StateEffect.define<ProposalShowing>();
-// Opens a changed line in Result, by its start, or closes the one open.
+// Opens a changed line in Edited, by its start, or closes the one open.
 const openLine = StateEffect.define<number | undefined>();
 let nextSerial = 1;
 
@@ -306,7 +307,8 @@ export function pendingChanges(state: EditorState): readonly TextHunk[] {
 }
 
 // Every change is drawn as a change in Changes and in a read-only editor,
-// which decides none and so offers no switch; in Result, the opened line's.
+// which decides none and so offers no switch; in Edited, the opened line's;
+// in Original, none.
 function drawnAsChange(state: EditorState, proposal: Proposal, from: number): boolean {
   return proposal.showing === "changes" || state.readOnly || state.doc.lineAt(from).from === proposal.opened;
 }
@@ -316,7 +318,7 @@ function drawnAsChange(state: EditorState, proposal: Proposal, from: number): bo
 const drawnCache = new WeakMap<Proposal, { readOnly: boolean; hunks: readonly TextHunk[] }>();
 
 /** The changes drawn over the text, removed and inserted, in document order:
- * each one pending, or in Result only the opened line's. */
+ * each one pending, in Edited only the opened line's, or in Original none. */
 export function drawnChanges(state: EditorState): readonly TextHunk[] {
   const proposal = state.field(proposalField, false);
   if (!proposal) return [];
@@ -380,8 +382,13 @@ export function rejectAll(view: EditorView): void {
   view.dispatch({ effects: resolveChanges.of({ ids: "all", accept: false }) });
 }
 
+// Original shows no alternative, so a step there goes to Changes, or it would
+// change nothing on screen.
 function stepAlternative(view: EditorView, by: number): void {
-  if (view.state.field(proposalField, false)?.choice) view.dispatch({ effects: stepChoice.of(by) });
+  const proposal = view.state.field(proposalField, false);
+  if (!proposal?.choice) return;
+  const step = stepChoice.of(by);
+  view.dispatch({ effects: proposal.showing === "original" ? [step, showAs.of("changes")] : step });
 }
 
 function showProposalAs(view: EditorView, showing: ProposalShowing): void {
@@ -462,8 +469,8 @@ class ChangeWidget extends WidgetType {
   }
 }
 
-// In Result, what a change inserts, as plain text of the line.
-class ResultWidget extends WidgetType {
+// In Edited, what a change inserts, as plain text of the line.
+class EditedWidget extends WidgetType {
   constructor(
     readonly insert: string,
     readonly look: InsertLook | undefined,
@@ -471,19 +478,19 @@ class ResultWidget extends WidgetType {
     super();
   }
 
-  eq(other: ResultWidget): boolean {
+  eq(other: EditedWidget): boolean {
     return other.insert === this.insert && other.look === this.look;
   }
 
   toDOM(view: EditorView): HTMLElement {
     const span = document.createElement("span");
-    span.className = "cm-proposal-result";
+    span.className = "cm-proposal-edited";
     span.append(drawInserted(this.insert, view.state, this.look, false));
     return span;
   }
 }
 
-// In Result, the mark in the margin of a changed line, which opens its
+// In Edited, the mark in the margin of a changed line, which opens its
 // changes in place. Where it sits is read from the DOM when clicked, so a
 // widget drawn for one line never acts on another.
 class BarWidget extends WidgetType {
@@ -555,12 +562,13 @@ export function stacksUnder(old: string, hunk: TextHunk): boolean {
 const changedLine = Decoration.line({ class: "cm-proposal-changed" });
 const openedLine = Decoration.line({ class: "cm-proposal-changed cm-proposal-opened" });
 
-// Direct, not from a plugin: a change in Result may replace a line break.
+// Direct, not from a plugin: a change in Edited may replace a line break.
 const proposalDecorations = EditorView.decorations.compute(
   [proposalField, proposalInsertLook, EditorState.readOnly],
   (state) => {
     const proposal = state.field(proposalField, false);
     if (!pendingCount(proposal) || !proposal) return Decoration.none;
+    if (proposal.showing === "original" && !state.readOnly) return Decoration.none;
     const { choice } = proposal;
     const look = state.facet(proposalInsertLook);
     const drawn = new Set(drawnChanges(state));
@@ -580,7 +588,7 @@ const proposalDecorations = EditorView.decorations.compute(
         continue;
       }
       changedLines.add(state.doc.lineAt(hunk.from).from);
-      const widget = hunk.insert ? new ResultWidget(hunk.insert, look) : undefined;
+      const widget = hunk.insert ? new EditedWidget(hunk.insert, look) : undefined;
       if (hunk.to > hunk.from) ranges.push(Decoration.replace({ widget }).range(hunk.from, hunk.to));
       else if (widget) ranges.push(Decoration.widget({ widget, side: 1 }).range(hunk.from));
     }
@@ -589,8 +597,8 @@ const proposalDecorations = EditorView.decorations.compute(
       const widget = new ChoiceWidget(choice.index, choice.texts.length);
       ranges.push(Decoration.widget({ widget, side: 2 }).range(choice.to));
     } else if (choice) changedLines.add(state.doc.lineAt(choice.from).from);
-    if (proposal.showing === "result" && !state.readOnly) {
-      // In Result only the opened line's changes are drawn, so any drawn are its.
+    if (proposal.showing === "edited" && !state.readOnly) {
+      // In Edited only the opened line's changes are drawn, so any drawn are its.
       if (proposal.opened !== undefined && (choiceDrawn || drawn.size)) changedLines.add(proposal.opened);
       for (const at of changedLines) {
         const open = at === proposal.opened;
@@ -602,14 +610,10 @@ const proposalDecorations = EditorView.decorations.compute(
   },
 );
 
+// What the switch's count leaves out.
 function summarize(proposal: Proposal): string {
   const { choice } = proposal;
-  const count = proposal.hunks.length;
-  const parts = choice
-    ? [`Alternative ${choice.index + 1} of ${choice.texts.length}`]
-    : count
-      ? [countText(count, "change")]
-      : [];
+  const parts = choice ? [`Alternative ${choice.index + 1} of ${choice.texts.length}`] : [];
   return [...parts, ...proposal.extras.map((extra) => extra.label)].join(" · ");
 }
 
@@ -633,7 +637,7 @@ export function createChangeBar(className: string): HTMLElement {
   return element;
 }
 
-// Below this editor width the switch shows glyphs alone and the count goes.
+// Below this editor width the text beside the switch goes.
 export const NARROW_WIDTH = 600;
 
 /** The rule between two groups of a change's controls. */
@@ -663,28 +667,38 @@ export function shortValue(value: unknown): string {
 }
 
 const SHOWING = [
+  { value: "original" as const, label: "Original", className: "edit-proposal-show-original" },
   { value: "changes" as const, label: "Changes", className: "edit-proposal-show-changes" },
-  { value: "result" as const, label: "Result", className: "edit-proposal-show-result" },
+  { value: "edited" as const, label: "Edited", className: "edit-proposal-show-edited" },
 ];
 
-/** The switch between a change's marks and the text it leaves. */
-export function createShowSwitch(onPick: (showing: ProposalShowing) => void): Segmented<ProposalShowing> {
-  return createSegmented("Show", SHOWING, onPick);
+export interface ShowSwitch extends Pick<Segmented<ProposalShowing>, "element" | "select"> {
+  /** How many changes are marked, said in Changes' tooltip. */
+  setCount(count: number): void;
 }
 
-/** Changes and Result, Accept and Reject, for a change a pane draws for the
- * user to take or leave whole. Hidden until opened. */
+/** The switch between the text before a change, its marks and the text it
+ * leaves. */
+export function createShowSwitch(onPick: (showing: ProposalShowing) => void): ShowSwitch {
+  const { element, select, setCompact, setTooltip } = createSegmented("Show", SHOWING, onPick);
+  setCompact(true);
+  return {
+    element,
+    select,
+    setCount: (count) => setTooltip("changes", count ? countText(count, "change") : "Changes"),
+  };
+}
+
+/** Original, Changes and Edited, Accept and Reject, for a change a pane draws
+ * for the user to take or leave whole. Hidden until opened. */
 export interface WholeChangeControls {
   readonly element: HTMLElement;
-  /** Shows them, fitted to the width of the element they were made for. */
   open(): void;
   select(showing: ProposalShowing): void;
   close(): void;
 }
 
 export function wholeChangeControls(options: {
-  // Below NARROW_WIDTH of it, the switch shows glyphs alone.
-  sizedBy: HTMLElement;
   show(showing: ProposalShowing): void;
   decide(accept: boolean): void;
 }): WholeChangeControls {
@@ -695,19 +709,14 @@ export function wholeChangeControls(options: {
   accept.addEventListener("click", () => options.decide(true));
   reject.addEventListener("click", () => options.decide(false));
   element.append(show.element, lineBetween(), accept, reject);
-  const fitWidth = () => show.setCompact(options.sizedBy.clientWidth < NARROW_WIDTH);
-  const fits = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(fitWidth);
   return {
     element,
     open() {
       element.hidden = false;
-      fits?.observe(options.sizedBy);
-      fitWidth();
     },
-    select: (showing) => show.select(showing),
+    select: show.select,
     close() {
       element.hidden = true;
-      fits?.disconnect();
     },
   };
 }
@@ -734,9 +743,7 @@ function proposalControls(controls: HTMLElement): Extension {
     controls.addEventListener("mousedown", keepFocus);
 
     const fitWidth = (width: number) => {
-      const narrow = width < NARROW_WIDTH;
-      show.setCompact(narrow);
-      summary.hidden = narrow;
+      summary.hidden = width < NARROW_WIDTH;
     };
     // jsdom has no ResizeObserver.
     const resizes =
@@ -748,6 +755,7 @@ function proposalControls(controls: HTMLElement): Extension {
       controls.hidden = !proposal || !pendingCount(proposal) || state.readOnly;
       if (!proposal || controls.hidden) return;
       show.select(proposal.showing);
+      show.setCount(proposal.hunks.length);
       summary.textContent = summarize(proposal);
       // One choice and nothing else is a single decision, not an "all".
       const single = proposal.choice && !proposal.extras.length;

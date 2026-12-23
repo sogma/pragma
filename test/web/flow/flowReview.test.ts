@@ -163,20 +163,32 @@ describe("flowReview", () => {
     });
   });
 
-  it("shows the graph Accept leaves under Result, unmarked", () => {
+  it("shows the graph Accept leaves under Edited, unmarked", () => {
     const { button, cards, hovers, review, tags, wires } = setup();
     review.draw(base, theirs);
-    button("Result")?.click();
+    button("Edited")?.click();
     expect(cards()).toEqual(["joinText-1", "joinText-3"]);
     expect(tags("joinText-1")).toEqual([]);
     expect(hovers("joinText-1")).toEqual([]);
     expect(wires()).toEqual([]);
   });
 
+  it("shows the live graph under Original, unmarked", () => {
+    const { button, card, cards, hovers, review, tags, wires } = setup();
+    review.draw(base, theirs);
+    button("Original")?.click();
+    expect(cards()).toEqual(["joinText-1", "showText-2"]);
+    expect([tags("joinText-1"), tags("showText-2"), hovers("joinText-1")]).toEqual([[], [], []]);
+    expect(wires()).toEqual([["e1", []]]);
+    expect([...(card("joinText-1")?.children ?? [])].every((each) => (each as HTMLElement).inert)).toBe(true);
+    button("Changes")?.click();
+    expect(tags("showText-2")).toEqual(["Removed"]);
+  });
+
   it("steps to the change a card line shows, back in Changes", () => {
     const { button, card, review, tags } = setup();
     review.draw(base, theirs);
-    button("Result")?.click();
+    button("Edited")?.click();
     expect(review.show(1)).toBe(true);
     expect(tags("joinText-3")).toEqual(["Added"]);
     expect(card("joinText-3")?.classList.contains("flow-review-current")).toBe(true);
@@ -224,7 +236,7 @@ describe("flowReview", () => {
     });
     review.show(1);
     expect(shown.mock.lastCall?.[0].current).toBe(1);
-    button("Result")?.click();
+    button("Edited")?.click();
     expect(shown.mock.lastCall?.[0].current).toBe(-1);
     expect(review.show(2)).toBe(true);
     expect(shown.mock.lastCall?.[0].current).toBe(2);

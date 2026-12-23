@@ -171,6 +171,18 @@ export function openFindOnPage(view: EditorView, seed: string | undefined): void
   panel?.focusFind();
 }
 
+/** The query of the card open over `view`: none with it closed. */
+export function openQuery(view: EditorView): SearchQuery | undefined {
+  return searchPanelOpen(view.state) ? getSearchQuery(view.state) : undefined;
+}
+
+/** Opens the panel holding `query`, for an editor taking the place of the
+ * one it was open over. */
+export function openFindWith(view: EditorView, query: SearchQuery): void {
+  openSearchPanel(view);
+  view.dispatch({ effects: setSearchQuery.of(query) });
+}
+
 // Every match selected and the editor focused, to type over all of them.
 function selectAllMatches(view: EditorView): boolean {
   if (view.state.facet(findOnPage) || !selectMatches(view)) return false;

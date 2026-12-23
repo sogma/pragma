@@ -1,7 +1,8 @@
 // An assistant change drawn on the Table shown, for the user to take or leave
-// whole: Changes marks what it adds, removes and changes over the live rows,
-// Result shows the Table Accept leaves, what it adds in green. Drawn as a
-// list that takes no edit, so what is drawn is what Accept lands.
+// whole: Original shows the live rows, Changes marks what the change adds,
+// removes and changes over them, and Edited shows the Table Accept leaves,
+// what it adds in green. Drawn as a list that takes no edit, so what is drawn
+// is what Accept lands.
 import type { CellChange, TableMerge } from "../src/protocol/tableMerge.ts";
 import type { TableColumn, TableFile, TableRow } from "../src/protocol/types.ts";
 import { inWords, type ProposalLine, type ProposalShowing, shortValue } from "./editProposal.ts";
@@ -168,6 +169,16 @@ export function tableDrawing(merge: TableMerge, live: TableFile, showing: Propos
     targets.push({ row });
   });
   lines.push(...others);
+  if (showing === "original") {
+    return {
+      columns: live.columns,
+      rows: live.rows,
+      lines,
+      cell: (_column, _row, content) => content,
+      header: (_column, content) => content,
+      rowMark: () => el("span", "table-review-mark"),
+    };
+  }
   const at = showingChanges ? targets[current] : undefined;
 
   const placed = showingChanges ? changesRows : merge.table.rows;
@@ -179,7 +190,7 @@ export function tableDrawing(merge: TableMerge, live: TableFile, showing: Propos
     return drawn;
   });
 
-  // Result marks what the change adds alone: added entries and columns, and
+  // Edited marks what the change adds alone: added entries and columns, and
   // the cells it sets, with no tooltip.
   const cellMark = (marks: EntryMarks | undefined, column: string): Mark | undefined => {
     if (!marks) return undefined;

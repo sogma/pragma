@@ -1,8 +1,10 @@
 /* One choice among a few (lib/segmented.ts): segments on a grey track, the
    chosen one filled out to the track's border. The track is an icon button's
-   28px, so it sits in a floating toolbar's row. A caller's class on each
-   segment sets --segmented-icon, the glyph its compact form shows in place of
-   the name. */
+   28px, so it sits in a floating toolbar's row.
+
+   A caller's class on each segment sets --segmented-icon, the glyph its
+   compact form shows in place of the name, and may set --segmented-tint and
+   --segmented-ink, its colors while chosen. */
 .segmented {
   display: flex;
   flex: none;
@@ -46,8 +48,8 @@
 }
 
 .segmented-option[aria-pressed="true"] {
-  background: var(--color-accent-bg);
-  color: var(--color-accent);
+  background: var(--segmented-tint, var(--color-accent-bg));
+  color: var(--segmented-ink, var(--color-accent));
   border-color: var(--border-color);
 }
 

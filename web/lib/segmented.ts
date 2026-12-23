@@ -1,8 +1,8 @@
 // One choice among a few, as segments on a grey track with the chosen one
-// filled: a proposal's Changes and Result. Its looks are segmented.css's.
-// Compact, a segment shows its glyph alone, and its name moves to the
-// segment's accessible name and tooltip, where it would otherwise repeat the
-// visible word.
+// filled: a proposal's Original, Changes and Edited. Its looks are
+// segmented.css's. Compact, a segment shows its glyph alone, and its name
+// moves to the segment's accessible name and tooltip, where it would
+// otherwise repeat the visible word.
 import { el } from "./dom.ts";
 
 export interface SegmentedOption<T extends string> {
@@ -18,6 +18,8 @@ export interface Segmented<T extends string> {
   select(value: T): void;
   /** Glyphs alone, for a narrow place. */
   setCompact(compact: boolean): void;
+  /** Says more than the name in `value`'s tooltip. Its accessible name stays. */
+  setTooltip(value: T, tooltip: string): void;
 }
 
 /** A group named `label` of `options`; a click on one calls `onPick` with
@@ -54,12 +56,15 @@ export function createSegmented<T extends string>(
         const button = buttons[index];
         if (compact) {
           button.setAttribute("aria-label", option.label);
-          button.dataset.tooltip = option.label;
+          button.dataset.tooltip ??= option.label;
         } else {
           button.removeAttribute("aria-label");
           delete button.dataset.tooltip;
         }
       });
+    },
+    setTooltip(value, tooltip) {
+      buttons[options.findIndex((option) => option.value === value)].dataset.tooltip = tooltip;
     },
   };
 }

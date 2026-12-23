@@ -259,6 +259,8 @@
   --diff-add-fg: #16a34a;
   --diff-del-bg: #f9c9cf;
   --diff-del-fg: var(--color-danger);
+  /* The view that marks both, while it is the one chosen. */
+  --diff-change-bg: #f8e39c;
   /* The changed words inside a line diff's added and removed lines. In dark
      the deeper fills are lighter, so their text goes white to keep 4.5:1. */
   --diff-add-mark: #8fd1a8;
@@ -378,6 +380,7 @@ html[data-theme="dark"] [data-color-theme] {
   --diff-add-bg: #265f3b;
   --diff-add-fg: #4ade80;
   --diff-del-bg: #73272a;
+  --diff-change-bg: #66500f;
   --diff-add-mark: #317d4d;
   --diff-del-mark: #a3383e;
   --diff-mark-fg: #fff;

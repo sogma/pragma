@@ -1308,7 +1308,7 @@ export function createTablePane(deps: TablePaneDeps): TablePane {
   const proposals = createTableProposals({
     view,
     shown: () => shown?.path,
-    sizedBy: frame,
+    frame,
     announce: deps.announce,
   });
 

@@ -2,7 +2,7 @@
 import { undo, undoDepth } from "@codemirror/commands";
 import { openSearchPanel, searchPanelOpen } from "@codemirror/search";
 import { EditorView, keymap } from "@codemirror/view";
-import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, type Mock, onTestFinished, vi } from "vitest";
 import {
   type AppletFileResponse,
   type Backlink,
@@ -1604,6 +1604,9 @@ describe("documentPane gutter width", () => {
     expect(note.targets).toEqual([q(pane.element, ".cm-gutters")]);
     note.report([{ borderBoxSize: [{ inlineSize: 42.5 }] }] as unknown as ResizeObserverEntry[], {} as ResizeObserver);
     expect(pane.element.style.getPropertyValue("--gutter-width")).toBe("42.5px");
+    // Hidden, as while the space's copy stands in its place.
+    note.report([{ borderBoxSize: [{ inlineSize: 0 }] }] as unknown as ResizeObserverEntry[], {} as ResizeObserver);
+    expect(pane.element.style.getPropertyValue("--gutter-width")).toBe("42.5px");
 
     await pane.setInput({ kind: "document", path: "scene.fountain", documentType: "screenplay" }, current);
     expect(note.connected).toBe(false);
@@ -2027,24 +2030,34 @@ describe("a page pending in the sandbox", () => {
     await pane.setInput(tab, current);
     reviews.update([PENDING]);
     const controls = q(pane.toolbarChange as HTMLElement, ".sandbox-diff-controls");
-    const show = (as: "changes" | "result") => q<HTMLButtonElement>(controls, `.edit-proposal-show-${as}`).click();
+    const show = (as: "original" | "changes" | "edited") =>
+      q<HTMLButtonElement>(controls, `.edit-proposal-show-${as}`).click();
+    const title = q<HTMLInputElement>(pane.element, ".editor-title-input");
     const texts = (selector: string) => [...pane.view.dom.querySelectorAll(selector)].map((each) => each.textContent);
     return {
       ...all,
       tab,
       controls,
       show,
+      title,
+      // The editor with the space's copy, while Original shows it.
+      copy: () => {
+        const shown = pane.element.querySelector<HTMLElement>(".editor-original .cm-editor");
+        return shown ? (EditorView.findFromDOM(shown) ?? undefined) : undefined;
+      },
+      count: () => q(controls, ".edit-proposal-show-changes").dataset.tooltip,
       summary: () => controls.querySelector(".edit-proposal-summary")?.textContent,
       added: () => texts(".cm-proposal-insert"),
       removed: () => texts(".sandbox-diff-removed"),
     };
   }
 
-  it("offers Changes against the space's copy, opening as Result, and takes edits that save as typed", async () => {
-    const { pane, documents, controls, show, summary, added, removed, queue } = await open("\nsecond line\n");
+  it("offers Changes against the space's copy, opening as Edited, and takes edits that save as typed", async () => {
+    const { pane, documents, controls, show, count, summary, added, removed, queue } = await open("\nsecond line\n");
     await vi.waitFor(() => expect(controls.hidden).toBe(false));
     expect(original).toHaveBeenCalledWith("thread", "notes/song.md");
-    expect(summary()).toBe('1 change · Title was "Ballad" · Properties: mood');
+    expect(count()).toBe("1 change");
+    expect(summary()).toBe('Title was "Ballad" · Properties: mood');
     expect(added()).toEqual([]);
 
     show("changes");
@@ -2055,14 +2068,14 @@ describe("a page pending in the sandbox", () => {
 
     typeAtEnd(pane.view, "and more\n");
     expect(documents.get("notes/song.md")?.body()).toBe("first line\n\nsecond line\nand more\n");
-    await vi.waitFor(() => expect(summary()).toMatch(/^2 changes/));
+    await vi.waitFor(() => expect(count()).toBe("2 changes"));
     expect(added()).toEqual(["line", "and more"]);
 
     documents.get("notes/song.md")?.setTitleText("Ballad");
-    expect(summary()).toBe("2 changes · Properties: mood");
+    expect(summary()).toBe("Properties: mood");
   });
 
-  it("goes once the thread is decided, and starts from Result for the thread's next changes", async () => {
+  it("goes once the thread is decided, and starts from Edited for the thread's next changes", async () => {
     const { controls, show, reviews, added } = await open();
     await vi.waitFor(() => expect(controls.hidden).toBe(false));
     show("changes");
@@ -2099,7 +2112,7 @@ describe("a page pending in the sandbox", () => {
   });
 
   it("leaves reading view for Changes, and compares the whole file in Source mode", async () => {
-    const { pane, deps, setReadingView, setSourceMode, controls, show, summary, added, removed } = await open();
+    const { pane, deps, setReadingView, setSourceMode, controls, show, count, summary, added, removed } = await open();
     await vi.waitFor(() => expect(controls.hidden).toBe(false));
     setReadingView(true);
     pane.refresh();
@@ -2110,7 +2123,8 @@ describe("a page pending in the sandbox", () => {
 
     setSourceMode(true);
     pane.refresh();
-    expect(summary()).toBe("3 changes");
+    expect(count()).toBe("3 changes");
+    expect(summary()).toBe("");
     // A line removed whole stands on a row of its own.
     expect(removed()).toEqual(["mood: low", "Ballad", "verse"]);
     expect(q(pane.view.dom, ".sandbox-diff-removed").classList.contains("cm-line")).toBe(true);
@@ -2125,6 +2139,165 @@ describe("a page pending in the sandbox", () => {
     expect(controls.hidden).toBe(true);
     await pane.setInput(tab, current);
     expect(added()).toEqual(["line"]);
+  });
+
+  describe("Original", () => {
+    async function openOriginal(rest = "") {
+      const all = await open(rest);
+      await vi.waitFor(() => expect(all.controls.hidden).toBe(false));
+      all.show("original");
+      return all;
+    }
+
+    it("shows the space's copy under its old title, takes no edit, and never saves it", async () => {
+      const { pane, documents, show, copy, title, queue } = await openOriginal();
+      const page = () => q(pane.element, ".editor-cm:not(.editor-original)");
+      const editors = () => pane.element.querySelectorAll(".editor-cm").length;
+      const content = documents.get("notes/song.md")?.content();
+      expect(copy()?.state.doc.toString()).toBe("first verse\n");
+      expect(page().hidden).toBe(true);
+      expect([title.value, title.readOnly]).toEqual(["Ballad", true]);
+      expect(pane.findable()).toBe("find");
+      expect(pane.formatActions()).toBeUndefined();
+
+      copy()?.dispatch({ changes: { from: 0, insert: "typed " } });
+      expect(copy()?.state.doc.toString()).toBe("first verse\n");
+
+      show("edited");
+      expect(copy()).toBeUndefined();
+      expect([editors(), page().hidden]).toEqual([1, false]);
+      expect([title.value, title.readOnly]).toEqual(["Song", false]);
+      expect(pane.view.state.doc.toString()).toBe("first line\n");
+      expect(documents.get("notes/song.md")?.content()).toBe(content);
+      expect(queue.schedule).not.toHaveBeenCalled();
+    });
+
+    it("never leaves the old title in a title field that had focus", async () => {
+      const { controls, show, title } = await open();
+      await vi.waitFor(() => expect(controls.hidden).toBe(false));
+      title.focus();
+      show("original");
+      expect(title.value).toBe("Ballad");
+      show("changes");
+      expect(document.activeElement).toBe(title);
+      expect(title.value).toBe("Song");
+    });
+
+    it("numbers the copy's lines by its own file, and shows that file whole in Source mode", async () => {
+      const { pane, setSourceMode, copy } = await openOriginal();
+      const firstLine = () => copy()?.dom.querySelectorAll(".cm-lineNumbers .cm-gutterElement")[1]?.textContent;
+      expect(firstLine()).toBe("9");
+      setSourceMode(true);
+      pane.refresh();
+      expect(copy()?.state.doc.toString()).toBe(WAS);
+      expect(firstLine()).toBe("1");
+      setSourceMode(false);
+      pane.refresh();
+      expect(copy()?.state.doc.toString()).toBe("first verse\n");
+    });
+
+    it("leaves reading view to show it, and gives reading view the page as edited", async () => {
+      const { pane, deps, setReadingView, controls, show, copy, title } = await open();
+      await vi.waitFor(() => expect(controls.hidden).toBe(false));
+      setReadingView(true);
+      pane.refresh();
+      show("original");
+      expect(deps.leaveReadingView).toHaveBeenCalledOnce();
+      expect(copy()).toBeDefined();
+
+      setReadingView(true);
+      pane.refresh();
+      expect(copy()).toBeUndefined();
+      expect(title.value).toBe("Song");
+      expect(q(controls, ".edit-proposal-show-edited").getAttribute("aria-pressed")).toBe("true");
+    });
+
+    it("stays for a tab left and come back to, and goes with the thread's changes", async () => {
+      const { pane, tab, documents, reviews, copy, title } = await openOriginal();
+      documents.adopt(noteFile({ path: "notes/other.md" }));
+      await pane.setInput({ kind: "document", path: "notes/other.md", documentType: "note" }, current);
+      expect(copy()).toBeUndefined();
+      expect([title.value, title.readOnly]).toEqual(["Song", false]);
+      await pane.setInput(tab, current);
+      expect(copy()?.state.doc.toString()).toBe("first verse\n");
+      expect(title.value).toBe("Ballad");
+
+      reviews.update([]);
+      expect(copy()).toBeUndefined();
+      expect([title.value, title.readOnly]).toEqual(["Song", false]);
+    });
+
+    it("gives way to a proposal, and to a line of the page to be shown", async () => {
+      const { pane, show, copy } = await openOriginal();
+      proposeReplacement(pane.view, { base: "first line\n", from: 0, to: 5 }, ["last"]);
+      expect(copy()).toBeUndefined();
+      expect(pane.view.dom.querySelector(".cm-proposal-insert")?.textContent).toBe("last");
+      acceptAll(pane.view);
+      expect(copy()).toBeUndefined();
+      expect(pane.view.state.doc.toString()).toBe("last line\n");
+
+      show("original");
+      expect(copy()?.state.doc.toString()).toBe("first verse\n");
+      pane.revealLine(9);
+      expect(copy()).toBeUndefined();
+    });
+
+    // jsdom lays nothing out, so each editor's box is given a width it has
+    // only while it shows.
+    it("keeps the bar's text beside the switch, by the width of the editor on screen", async () => {
+      const reports: (() => void)[] = [];
+      const real = globalThis.ResizeObserver;
+      onTestFinished(() => {
+        globalThis.ResizeObserver = real;
+      });
+      globalThis.ResizeObserver = class {
+        constructor(report: ResizeObserverCallback) {
+          reports.push(() => report([{ borderBoxSize: [{ inlineSize: 0 }] }] as never, this as never));
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      };
+      const { pane, controls, show } = await openOriginal();
+      let width = 900;
+      for (const box of pane.element.querySelectorAll<HTMLElement>(".editor-cm")) {
+        Object.defineProperty(box, "clientWidth", { get: () => (box.hidden ? 0 : width) });
+      }
+      const text = q(controls, ".edit-proposal-summary");
+      const resized = () => {
+        for (const report of reports) report();
+      };
+      for (const as of ["edited", "original", "changes"] as const) {
+        show(as);
+        resized();
+        expect(text.hidden, as).toBe(false);
+      }
+      show("original");
+      width = 400;
+      resized();
+      expect(text.hidden).toBe(true);
+    });
+
+    it("moves an open find card to the text on screen, query and all", async () => {
+      const { pane, controls, show, copy } = await open();
+      await vi.waitFor(() => expect(controls.hidden).toBe(false));
+      const card = () => q(pane.toolbarAside as HTMLElement, ".find-card:not(.is-closing)");
+      const count = () => q(card(), ".find-card-count").textContent;
+      pane.openFind(false);
+      const input = q<HTMLInputElement>(card(), ".find-card-input");
+      input.value = "verse";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      expect(count()).toContain("No");
+
+      show("original");
+      expect(searchPanelOpen(pane.view.state)).toBe(false);
+      expect(q<HTMLInputElement>(card(), ".find-card-input").value).toBe("verse");
+      expect(count()).toContain("1");
+      show("changes");
+      expect(copy()).toBeUndefined();
+      expect(searchPanelOpen(pane.view.state)).toBe(true);
+      expect(count()).toContain("No");
+    });
   });
 
   it("gives way to a proposal, which has a switch of its own", async () => {

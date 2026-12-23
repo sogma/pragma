@@ -25,8 +25,8 @@ export interface FlowProposalsDeps {
 }
 
 export interface FlowProposals {
-  /** A drawn change's Changes and Result, Accept and Reject, for the
-   * group's toolbar. */
+  /** A drawn change's Original, Changes and Edited, Accept and Reject, for
+   * the group's toolbar. */
   readonly controls: HTMLElement;
   /** As a document pane's: undefined when the edit isn't for the Flow
    * shown. Suggesting's change is drawn until it is decided, and a newer one

@@ -1,8 +1,8 @@
 // Where a format's formatted view shows the syntax it otherwise hides, one
 // rule for every format: each selection range while the editor has focus,
 // changes marked as changes, a proposal's or a pending page's, so a removed
-// `**` reads as removed (Result marks none), and find's matches while its
-// card is open, so a match inside hidden syntax shows.
+// `**` reads as removed (Original and Edited mark none), and find's matches
+// while its card is open, so a match inside hidden syntax shows.
 import { getSearchQuery, searchPanelOpen } from "@codemirror/search";
 import type { EditorState } from "@codemirror/state";
 import { Decoration, type EditorView, type ViewUpdate } from "@codemirror/view";
@@ -38,10 +38,11 @@ export function revealedSpans(state: EditorState, ranges: readonly Span[]): Span
 }
 
 /** Where syntax shows on screen, the selection left out when `selection`
- * is false. */
+ * is false and in a read-only editor, where no selection edits it. */
 export function shownSpans(view: EditorView, selection = true): Span[] {
   const { state } = view;
-  const selected = selection && view.hasFocus ? state.selection.ranges.map(({ from, to }) => ({ from, to })) : [];
+  const selected =
+    selection && view.hasFocus && !state.readOnly ? state.selection.ranges.map(({ from, to }) => ({ from, to })) : [];
   return [...selected, ...revealedSpans(state, view.visibleRanges)];
 }
 

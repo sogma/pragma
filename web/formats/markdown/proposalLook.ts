@@ -1,7 +1,7 @@
 // Text a proposal would insert into a note, drawn as the formatted view
 // draws the note: a run's look on its text, a link's label alone, an escape
 // without its backslash. The syntax shows faint beside a change, as the
-// removed text's does, and hides in Result. Block syntax, a list's or a
+// removed text's does, and hides in Edited. Block syntax, a list's or a
 // heading's mark, stays as written: the line it lands in has its own look.
 import { language } from "@codemirror/language";
 import type { EditorState, Extension } from "@codemirror/state";

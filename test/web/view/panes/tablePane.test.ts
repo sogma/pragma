@@ -1051,10 +1051,10 @@ describe("an assistant's change to the Table", () => {
     expect(settled).not.toHaveBeenCalled();
   });
 
-  it("shows the Table Accept leaves in Result, what the change adds in green", async () => {
+  it("shows the Table Accept leaves in Edited, what the change adds in green", async () => {
     const { pane, controls } = await open();
     pane.propose(edit(), vi.fn());
-    controls()?.querySelector<HTMLButtonElement>(".edit-proposal-show-result")?.click();
+    controls()?.querySelector<HTMLButtonElement>(".edit-proposal-show-edited")?.click();
 
     expect(rowsShown(pane)).toEqual([
       ["", "1A", "Scheduled", "35mm"],
@@ -1064,6 +1064,20 @@ describe("an assistant's change to the Table", () => {
     const changed = pane.element.querySelector<HTMLElement>(".table-review-cell.changed");
     expect(changed?.textContent).toBe("Scheduled");
     expect(changed?.dataset.tooltip).toBeUndefined();
+  });
+
+  it("shows the live Table in Original, unmarked and taking no edit", async () => {
+    const { pane, controls } = await open();
+    pane.propose(edit(tableOf(THEIRS.rows, SHOTS.columns.slice(0, 2))), vi.fn());
+    controls()?.querySelector<HTMLButtonElement>(".edit-proposal-show-original")?.click();
+
+    expect(rowsShown(pane)).toEqual([
+      ["", "1A", "Draft", "35mm"],
+      ["", "1B", "Draft", "50mm"],
+      ["", "2A", "Scheduled", "24mm"],
+    ]);
+    expect(pane.element.querySelector(".table-review-cell, .table-review-column, .table-review-current")).toBeNull();
+    expect(pane.element.querySelector("input, select, textarea, .row-open, .data-table-add-row")).toBeNull();
   });
 
   it("lands an accepted change as the assistant's save, its entries flashed", async () => {
@@ -1204,11 +1218,11 @@ describe("an assistant's change to the Table", () => {
     expect(pane.showProposalLine("other.table.html", 0)).toBe(false);
   });
 
-  it("marks no line in Result, and shows Changes again for a line picked there", async () => {
+  it("marks no line in Edited, and shows Changes again for a line picked there", async () => {
     const { pane, controls } = await open();
     const onLines = vi.fn();
     pane.propose(edit(), vi.fn(), false, onLines);
-    controls()?.querySelector<HTMLButtonElement>(".edit-proposal-show-result")?.click();
+    controls()?.querySelector<HTMLButtonElement>(".edit-proposal-show-edited")?.click();
     expect(onLines.mock.lastCall?.[0].current).toBe(-1);
     expect(pane.element.querySelector(".table-review-current")).toBeNull();
 
@@ -1263,7 +1277,7 @@ describe("an assistant's change to the Table", () => {
     const struck = [...pane.element.querySelectorAll(".table-review-cell.removed")].map((cell) => cell.textContent);
     expect(struck).toEqual(["35mm", "50mm", "24mm"]);
 
-    controls()?.querySelector<HTMLButtonElement>(".edit-proposal-show-result")?.click();
+    controls()?.querySelector<HTMLButtonElement>(".edit-proposal-show-edited")?.click();
     expect(headers()).toEqual(["Shot", "Status"]);
   });
 });
