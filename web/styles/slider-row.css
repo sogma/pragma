@@ -27,3 +27,49 @@
   grid-column: 1 / -1;
   width: 100%;
 }
+
+/* A track in colors: each scale sets --slider-track, its first and last
+   colors where the knob's center stops, so the knob sits on its value's
+   color. The ring keeps a white or a black end visible on the panel.
+
+   The two engines' parts stay in rules of their own: a browser drops a whole
+   rule over one selector it doesn't know. */
+.slider-row-slider[data-track] {
+  --track-start: calc(var(--slider-knob-width) / 2);
+  --track-end: calc(100% - var(--slider-knob-width) / 2);
+}
+
+.slider-row-slider[data-track="hue"] {
+  --slider-track: linear-gradient(
+    90deg,
+    red var(--track-start),
+    yellow,
+    lime,
+    cyan,
+    blue,
+    magenta,
+    red var(--track-end)
+  );
+}
+
+.slider-row-slider[data-track="gray-color"] {
+  --slider-track: linear-gradient(90deg, gray var(--track-start), red var(--track-end));
+}
+
+.slider-row-slider[data-track="black-white"] {
+  --slider-track: linear-gradient(90deg, black var(--track-start), white var(--track-end));
+}
+
+.slider-row-slider[data-track]::-webkit-slider-runnable-track {
+  background: var(--slider-track);
+  box-shadow: inset 0 0 0 1px var(--swatch-ring);
+}
+
+.slider-row-slider[data-track]::-moz-range-track {
+  background: var(--slider-track);
+  box-shadow: inset 0 0 0 1px var(--swatch-ring);
+}
+
+.slider-row-slider[data-track]::-moz-range-progress {
+  background: none;
+}

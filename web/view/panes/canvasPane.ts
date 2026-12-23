@@ -147,7 +147,7 @@ import {
   wireChoicePicker,
 } from "../../lib/picker.ts";
 import { createSegmented, type SegmentedOption } from "../../lib/segmented.ts";
-import { createSliderRow } from "../../lib/sliderRow.ts";
+import { createSliderRow, type SliderTrack } from "../../lib/sliderRow.ts";
 import { type ContentBox, createStageScrollbars } from "../../lib/stageScrollbars.ts";
 import { TOOLTIP_DELAY_MS, TOOLTIP_WARM_MS } from "../../lib/tooltip.ts";
 import { createGuidesOverlay, toggleGuides } from "../../lib/videoGuides.ts";
@@ -351,15 +351,24 @@ function newLook(kind: LookKind): AdjustmentLook {
 
 // The looks set on sliders: each slider's range, unit and the value a double
 // click puts back, which changes nothing where the slider has one.
-const SLIDERS = {
+interface LookSlider {
+  key: string;
+  label: string;
+  min: number;
+  max: number;
+  neutral: number;
+  unit: string;
+  track?: SliderTrack;
+}
+const SLIDERS: Record<"brightness-contrast" | "hue-saturation" | "vignette", readonly LookSlider[]> = {
   "brightness-contrast": [
     { key: "brightness", label: "Brightness", min: 0, max: 200, neutral: 100, unit: "%" },
     { key: "contrast", label: "Contrast", min: 0, max: 200, neutral: 100, unit: "%" },
   ],
   "hue-saturation": [
-    { key: "hue", label: "Hue", min: -180, max: 180, neutral: 0, unit: "°" },
-    { key: "saturation", label: "Saturation", min: -100, max: 100, neutral: 0, unit: "" },
-    { key: "lightness", label: "Lightness", min: -100, max: 100, neutral: 0, unit: "" },
+    { key: "hue", label: "Hue", min: -180, max: 180, neutral: 0, unit: "°", track: "hue" },
+    { key: "saturation", label: "Saturation", min: -100, max: 100, neutral: 0, unit: "", track: "gray-color" },
+    { key: "lightness", label: "Lightness", min: -100, max: 100, neutral: 0, unit: "", track: "black-white" },
   ],
   vignette: [
     { key: "amount", label: "Amount", ...VIGNETTE_LIMITS.amount, neutral: 0, unit: "" },
@@ -367,7 +376,7 @@ const SLIDERS = {
     { key: "roundness", label: "Roundness", ...VIGNETTE_LIMITS.roundness, neutral: 0, unit: "" },
     { key: "softness", label: "Softness", ...VIGNETTE_LIMITS.softness, neutral: VIGNETTE.softness, unit: "%" },
   ],
-} as const;
+};
 
 // What a look's settings change, and where: an adjustment layer's own, or
 // the one at `index` in a layer's list.
@@ -4008,7 +4017,7 @@ export function createCanvasPane(
     if (filter === "brightness-contrast" || filter === "hue-saturation" || filter === "vignette") {
       const element = el("div", "canvas-sliders");
       let shown: Vignette = VIGNETTE;
-      const rows = SLIDERS[filter].map(({ key, label, min, max, neutral, unit }) => {
+      const rows = SLIDERS[filter].map(({ key, label, min, max, neutral, unit, track }) => {
         const set = (value: number) =>
           (filter === "vignette"
             ? { vignette: plainVignette({ ...shown, [key]: value }) }
@@ -4019,6 +4028,7 @@ export function createCanvasPane(
           max,
           reset: neutral,
           unit,
+          track,
           preview: (value) => edits.preview(set(value)),
           change: (value) => edits.change(set(value)),
           cancel: () => drawStage(),

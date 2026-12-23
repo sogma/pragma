@@ -2699,6 +2699,8 @@ describe("adjustment layers", () => {
     if (!hue) throw new Error("no Hue slider");
     expect([hue.min, hue.max, hue.value]).toEqual(["-180", "180", "0"]);
     expect(["min", "max"].map((end) => slider("Lightness")?.getAttribute(end))).toEqual(["-100", "100"]);
+    const tracks = ["Hue", "Saturation", "Lightness"].map((label) => slider(label)?.dataset.track);
+    expect(tracks).toEqual(["hue", "gray-color", "black-white"]);
 
     const neutral = saved();
     hue.value = "-16";

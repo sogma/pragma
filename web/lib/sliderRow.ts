@@ -4,6 +4,10 @@
 // .settings-slider, so it moves and looks as every other one does.
 import { el, selectOnFocus } from "./dom.ts";
 
+/** The colors a slider's track can run through, each drawn by name in
+ * slider-row.css. */
+export type SliderTrack = "hue" | "gray-color" | "black-white";
+
 export interface SliderRowOptions {
   /** What the slider sets, as its name reads: "Brightness". */
   label: string;
@@ -14,6 +18,8 @@ export interface SliderRowOptions {
   reset: number;
   /** Written after the number: "%" by default, "°", or "" for none. */
   unit?: string;
+  /** Colors the track in place of the accent's fill. */
+  track?: SliderTrack;
   /** The slider moves: draw it, keep nothing. */
   preview(value: number): void;
   /** A value is applied: the slider let go, a number entered or stepped, a
@@ -32,7 +38,7 @@ export interface SliderRow {
 }
 
 export function createSliderRow(options: SliderRowOptions): SliderRow {
-  const { label, min, max, reset, unit = "%" } = options;
+  const { label, min, max, reset, unit = "%", track } = options;
   // Below zero with a minus sign, which typing takes as a hyphen does.
   const valueText = (value: number) => {
     const shown = Math.round(value);
@@ -60,6 +66,7 @@ export function createSliderRow(options: SliderRowOptions): SliderRow {
   slider.max = String(max);
   slider.step = "1";
   slider.setAttribute("aria-label", label);
+  if (track) slider.dataset.track = track;
   element.append(name, input, slider);
 
   // The number written, held to the ends, or undefined while it isn't one.
