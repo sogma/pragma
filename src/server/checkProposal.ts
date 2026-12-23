@@ -117,9 +117,10 @@ export async function checkProposal(
   };
 }
 
-// A blank file is a new, empty document of any kind, and passes.
+// A blank file is a new, empty document of any kind, and passes. Over a canvas
+// it would take the locked layers with the rest.
 async function checkKind(lookup: Lookup, relativePath: string, content: string, before?: string): Promise<Checked> {
-  if (!content.trim()) return { content, problems: [] };
+  if (!content.trim() && !(isCanvasFile(relativePath) && before?.trim())) return { content, problems: [] };
   if (isFlowFile(relativePath)) return checkFlow(lookup, relativePath, content);
   if (isTableFile(relativePath)) {
     const table = checkTable(content, before);

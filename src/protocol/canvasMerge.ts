@@ -4,7 +4,8 @@
 //
 // The live canvas's later edit wins. A value both changed keeps the live one;
 // a layer the live canvas touched since the read stays, though `theirs`
-// removed it; one the live canvas removed stays removed.
+// removed it; one the live canvas removed stays removed. One it locked since
+// takes nothing of the change.
 //
 // A layer is known by its id. One without an id of its own (none, or one
 // another layer repeats) is known by its kind and name, in order.
@@ -205,27 +206,98 @@ function movedLayers(
   return moved;
 }
 
+// ---- Locks ----
+
+// Each layer a lock holds, and the outermost locked one around it or itself:
+// a group's lock holds every layer in it.
+function lockHolders(layers: readonly CanvasLayer[]): Map<CanvasLayer, CanvasLayer> {
+  const holders = new Map<CanvasLayer, CanvasLayer>();
+  const walk = (list: readonly CanvasLayer[], around?: CanvasLayer) => {
+    for (const layer of list) {
+      const holder = around ?? (layer.locked ? layer : undefined);
+      if (holder) holders.set(layer, holder);
+      if (layer.kind === "group") walk(layer.layers, holder);
+    }
+  };
+  walk(layers);
+  return holders;
+}
+
+/** The locked layers and groups of `was` that `now` doesn't leave as they
+ * were, its lock, its group and whether it shows included. Other layers may
+ * be added, or moved past a locked one, but none into a locked group. */
+export function brokenLocks(was: readonly CanvasLayer[], now: readonly CanvasLayer[]): CanvasLayer[] {
+  const holders = lockHolders(was);
+  if (holders.size === 0) return [];
+  const nowOf = matchLayers(was, now);
+  const wasOf = inverse(nowOf);
+  const [wasParents, nowParents] = [parentsOf(was), parentsOf(now)];
+  const order = new Map(everyLayer(now).map((layer, at) => [layer, at]));
+  const hides = (layer: CanvasLayer | undefined, parents: ReadonlyMap<CanvasLayer, CanvasGroup | undefined>): boolean =>
+    layer !== undefined && (layer.hidden === true || hides(parents.get(layer), parents));
+  // How far down each list its locked layers reach so far.
+  const reached = new Map<CanvasGroup | undefined, number>();
+  const broken = new Set<CanvasLayer>();
+  for (const [layer, holder] of holders) {
+    const after = nowOf.get(layer);
+    const home = wasParents.get(layer);
+    const at = after ? (order.get(after) ?? 0) : 0;
+    const stays =
+      after !== undefined &&
+      changedKeys(layer, after).length === 0 &&
+      (home === undefined || nowOf.has(home)) &&
+      nowParents.get(after) === (home && nowOf.get(home)) &&
+      hides(layer, wasParents) === hides(after, nowParents) &&
+      at >= (reached.get(home) ?? 0);
+    if (!stays) broken.add(holder);
+    reached.set(home, Math.max(at, reached.get(home) ?? 0));
+  }
+  for (const [layer, parent] of nowParents) {
+    const home = parent && wasOf.get(parent);
+    const holder = home && holders.get(home);
+    const before = wasOf.get(layer);
+    if (holder && !(before && wasParents.get(before) === home)) broken.add(holder);
+  }
+  return [...broken];
+}
+
+// ---- An infinite canvas's frame ----
+
 const isPlaced = (layer: CanvasLayer): layer is Extract<CanvasLayer, { x: number }> => "x" in layer;
 
+interface Shift {
+  x: number;
+  y: number;
+}
+
+function mostOf(shifts: readonly Shift[]): Shift | undefined {
+  const counts = new Map<string, { shift: Shift; count: number }>();
+  for (const shift of shifts) {
+    const key = `${shift.x},${shift.y}`;
+    counts.set(key, { shift, count: (counts.get(key)?.count ?? 0) + 1 });
+  }
+  return [...counts.values()].find(({ count }) => count * 2 > shifts.length)?.shift;
+}
+
 // How far most layers moved alike, on canvases whose bounds start at 0, 0
-// wherever their layers lie.
+// wherever their layers lie. `anchored` goes by the locked layers first: an
+// assistant never moves one, so where it moved most of the others alike, the
+// locked ones still tell that the canvas stayed.
 function shiftBetween(
   was: CanvasContent,
   now: CanvasContent,
   nowOf: ReadonlyMap<CanvasLayer, CanvasLayer>,
-): { x: number; y: number } {
-  const still = { x: 0, y: 0 };
-  if (!was.infinite || !now.infinite) return still;
-  const counts = new Map<string, { shift: { x: number; y: number }; count: number }>();
-  let total = 0;
-  for (const [before, after] of nowOf) {
-    if (!isPlaced(before) || !isPlaced(after)) continue;
-    total++;
-    const shift = { x: after.x - before.x, y: after.y - before.y };
-    const key = `${shift.x},${shift.y}`;
-    counts.set(key, { shift, count: (counts.get(key)?.count ?? 0) + 1 });
-  }
-  return [...counts.values()].find(({ count }) => count * 2 > total)?.shift ?? still;
+  anchored: boolean,
+): Shift {
+  if (!was.infinite || !now.infinite) return { x: 0, y: 0 };
+  const [wasHeld, nowHeld] = [lockHolders(was.layers), lockHolders(now.layers)];
+  const moves = [...nowOf].flatMap(([before, after]) =>
+    isPlaced(before) && isPlaced(after)
+      ? [{ x: after.x - before.x, y: after.y - before.y, held: wasHeld.has(before) && nowHeld.has(after) }]
+      : [],
+  );
+  const { x, y } = (anchored && mostOf(moves.filter(({ held }) => held))) || mostOf(moves) || { x: 0, y: 0 };
+  return { x, y };
 }
 
 /** The layers moved by `x`, `y`, those in groups too. */
@@ -256,7 +328,7 @@ export function compareCanvases(
 ): CanvasComparison {
   const wasOf = inverse(nowOf);
   const moved = movedLayers(was.layers, now.layers, nowOf);
-  const shift = shiftBetween(was, now, nowOf);
+  const shift = shiftBetween(was, now, nowOf, true);
   const changes: CanvasChange[] = [];
   for (const layer of everyLayer(now.layers)) {
     const before = wasOf.get(layer);
@@ -295,8 +367,8 @@ const isInside = (place: Place | undefined, within: Place): boolean =>
 
 export function mergeCanvasChange(read: CanvasContent, changed: CanvasContent, live: CanvasContent): CanvasMerge {
   // On an infinite canvas all three are read in the live one's own frame.
-  const moves = shiftBetween(read, live, matchLayers(read.layers, live.layers));
-  const own = shiftBetween(read, changed, matchLayers(read.layers, changed.layers));
+  const moves = shiftBetween(read, live, matchLayers(read.layers, live.layers), false);
+  const own = shiftBetween(read, changed, matchLayers(read.layers, changed.layers), true);
   const base = { ...read, layers: shifted(read.layers, moves) };
   const theirs = { ...changed, layers: shifted(changed.layers, { x: moves.x - own.x, y: moves.y - own.y }) };
 
@@ -305,6 +377,12 @@ export function mergeCanvasChange(read: CanvasContent, changed: CanvasContent, l
   const theirMoves = movedLayers(base.layers, theirs.layers, theirOf);
   const liveMoves = movedLayers(base.layers, live.layers, liveOf);
   const kept: KeptCanvasEdit[] = [];
+  const [baseHeld, liveHeld] = [lockHolders(base.layers), lockHolders(live.layers)];
+  // Locked since the read. One locked at the read is the change's own to undo.
+  const isHeld = (layer: CanvasLayer): boolean => {
+    const before = baseOfLive.get(layer);
+    return liveHeld.has(layer) && !(before && baseHeld.has(before));
+  };
 
   // The live canvas's layers in their places, then the change's moves,
   // additions and removals over them.
@@ -330,6 +408,15 @@ export function mergeCanvasChange(read: CanvasContent, changed: CanvasContent, l
     const siblings = siblingsIn(parent);
     siblings.splice(after ? siblings.indexOf(after) + 1 : 0, 0, place);
   };
+  // A group locked since takes no new layer: it lies right above, past every
+  // locked group around.
+  const putAbove = (place: Place, group: Place) => {
+    let outer = group;
+    while (outer.parent?.live && isHeld(outer.parent.layer)) outer = outer.parent;
+    place.parent = outer.parent;
+    const siblings = siblingsIn(outer.parent);
+    siblings.splice(siblings.indexOf(outer), 0, place);
+  };
 
   // A layer the live canvas added the same way is there already.
   const liveIds = soleIds(everyLayer(live.layers).filter((layer) => !baseOfLive.has(layer)));
@@ -351,13 +438,16 @@ export function mergeCanvasChange(read: CanvasContent, changed: CanvasContent, l
         if (layer.kind === "group") after = settle(layer.layers, parent, after);
         continue;
       }
+      const shut = parent?.live && isHeld(parent.layer);
       if (!place) {
         place = { layer, live: false, children: [] };
-        put(place, parent, after);
+        if (shut) putAbove(place, parent);
+        else put(place, parent, after);
       } else if (theirMoves.has(layer) && !isInside(parent, place)) {
         const siblings = siblingsIn(parent);
         const there = place.parent === parent && siblings[siblings.indexOf(place) - 1] === after;
-        if (!there && liveMoves.has(place.layer)) kept.push({ kind: "place", layer: place.layer });
+        const stays = liveMoves.has(place.layer) || shut || (place.parent !== parent && isHeld(place.layer));
+        if (!there && stays) kept.push({ kind: "place", layer: place.layer });
         else if (!there) {
           detach(place);
           put(place, parent, after);
@@ -374,7 +464,7 @@ export function mergeCanvasChange(read: CanvasContent, changed: CanvasContent, l
   for (const place of all.toReversed()) {
     const before = baseOfLive.get(place.layer);
     if (!before || theirOf.has(before)) continue;
-    if (place.children.length > 0 || changedKeys(before, place.layer).length > 0) {
+    if (place.children.length > 0 || isHeld(place.layer) || changedKeys(before, place.layer).length > 0) {
       kept.push({ kind: "layer", layer: place.layer });
     } else detach(place);
   }
@@ -387,7 +477,10 @@ export function mergeCanvasChange(read: CanvasContent, changed: CanvasContent, l
     const taken: Fields = {};
     const dropped: string[] = [];
     for (const keys of units([before, wants, layer])) {
-      const decision = decide(pick(before, keys), pick(wants, keys), pick(layer, keys));
+      let decision = decide(pick(before, keys), pick(wants, keys), pick(layer, keys));
+      // Hiding a group hides the locked layers in it.
+      const held = isHeld(layer) || (keys.includes("hidden") && everyLayer([layer]).some(isHeld));
+      if (decision === "take" && held) decision = "kept";
       if (decision === "take") Object.assign(taken, pick(wants, keys));
       if (decision === "kept") dropped.push(...changedKeys(before, wants).filter((key) => keys.includes(key)));
     }

@@ -194,6 +194,30 @@ describe("what is on screen, for a thread in the review sandbox", () => {
     expect(backend.kept().readText(CANVAS)).toContain("left: 0px");
   });
 
+  it("leaves a locked layer of a canvas as it is, one it locked itself included", async () => {
+    const { chat, grants, backend } = await fixture();
+    grants.current = { read: ["Art"], edit: ["Art"] };
+    const change = (find: string, replace: string) => ({
+      name: "propose_edits",
+      input: { path: CANVAS, changes: [{ find, replace }] },
+    });
+    const { last } = await chat(
+      [
+        { name: "read_space_file", input: { path: CANVAS } },
+        change('data-src="sun.png"', 'data-src="sun.png" data-lock="locked"'),
+        change('data-lock="locked"', 'data-lock="unlocked"'),
+        change('data-lock="locked"', 'data-lock="locked" data-x="2"'),
+      ],
+      { view: "none" },
+    );
+    expect(last(2)).toMatchObject({ value: expect.stringContaining("Staged") });
+    for (const call of [3, 4]) {
+      expect(last(call)).toMatchObject({ value: expect.stringContaining('The layer "Sun" is locked') });
+    }
+    expect(backend.working().readText(CANVAS)).toContain('data-lock="locked"');
+    expect(backend.working().readText(CANVAS)).toContain("left: 0px");
+  });
+
   it("shows a pending canvas as it stands in the review", async () => {
     const { backend, thread, turn, put } = await fixture();
     put("Art/moon.png", await png("#0000ff"));

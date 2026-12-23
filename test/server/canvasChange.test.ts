@@ -88,6 +88,17 @@ describe("a canvas the assistant writes", () => {
     expect((await checkCanvas(asked, PATH, BEFORE, there)).problems).toEqual([expect.stringContaining(`"${id}"`)]);
   });
 
+  it("refuses a change to a locked layer, by its name, and takes one to the others", async () => {
+    const locked = BEFORE.replace('data-name="Sky"', 'data-name="Sky" data-lock="locked"');
+    const problems = async (asked: string) => (await checkCanvas(asked, PATH, locked, there)).problems;
+    const refused = ['The layer "Sky" is locked: leave it exactly as it was, or ask the user to unlock it.'];
+    expect(await problems(locked.replace('data-lock="locked"', 'data-lock="locked" data-opacity="0.4"'))).toEqual(
+      refused,
+    );
+    expect(await problems(BEFORE)).toEqual(refused);
+    expect(await problems(locked.replace('data-size="44"', 'data-size="56"'))).toEqual([]);
+  });
+
   it("asks only after the files a change names, by their address", async () => {
     const asked: string[] = [];
     const missing = (address: string) => {

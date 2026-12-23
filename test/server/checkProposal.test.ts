@@ -2,6 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import { contentHashFor } from "../../src/protocol/appletFile.ts";
+import { newCanvasHtml } from "../../src/protocol/canvasFile.ts";
 import { parseFlowFile } from "../../src/protocol/flowFile.ts";
 import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
 import { serializeTableFile } from "../../src/protocol/tableHtml.ts";
@@ -71,6 +72,13 @@ describe("checkProposal", () => {
       needs: [],
     });
     expect(await checkProposal(space, "new.flow.html", "")).toEqual({ content: "", problems: [], needs: [] });
+  });
+
+  // Its locked layers would go with it.
+  it("refuses a blank text over a canvas", async () => {
+    const canvas = newCanvasHtml({ width: 10, height: 10, layers: [] }, "a.canvas.html");
+    expect((await checkProposal(space, "a.canvas.html", "", canvas)).problems).toHaveLength(1);
+    expect((await checkProposal(space, "a.canvas.html", "", "")).problems).toEqual([]);
   });
 
   it("refuses a Flow it can't read", async () => {

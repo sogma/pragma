@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CanvasGroup, CanvasLayer, CanvasTextLayer } from "../../src/protocol/canvasFile.ts";
-import { type CanvasContent, compareCanvases, mergeCanvasChange } from "../../src/protocol/canvasMerge.ts";
+import { brokenLocks, type CanvasContent, compareCanvases, mergeCanvasChange } from "../../src/protocol/canvasMerge.ts";
 
 const text = (id: string | undefined, name: string, extra: Partial<CanvasTextLayer> = {}): CanvasTextLayer => ({
   kind: "text",
@@ -272,5 +272,90 @@ describe("two canvases compared", () => {
         { infinite: true },
       );
     expect(compareCanvases(spread(0), spread(40))).toEqual({ changes: [], shift: { x: 40, y: 0 } });
+  });
+});
+
+describe("a locked layer", () => {
+  const lock = <T extends CanvasLayer>(layer: T): T => ({ ...layer, locked: true });
+  const held = lock(sky);
+  const box = lock(light);
+  const inner = group("g", "Light", [lock(sun)]);
+  const broken = (was: CanvasLayer[], now: CanvasLayer[]) => brokenLocks(was, now).map(({ name }) => name);
+
+  it("is left alone by a change to the layers around it", () => {
+    const now = [text("d", "Date"), image("b", "Birds", { x: 5 }), held, title];
+    expect(broken([title, birds, held], now)).toEqual([]);
+    expect(broken([title, inner], [{ ...inner, name: "Glow", opacity: 0.5 }, title])).toEqual([]);
+  });
+
+  it.each<[string, CanvasLayer[], CanvasLayer[], string]>([
+    ["a value of it", [title, held], [title, { ...held, opacity: 0.5 }], "Sky"],
+    ["its name", [held], [{ ...held, name: "Night" }], "Sky"],
+    ["its lock", [held], [sky], "Sky"],
+    ["whether it shows", [held], [{ ...held, hidden: true }], "Sky"],
+    ["whether the group around it shows", [inner], [{ ...inner, hidden: true }], "Sun"],
+    ["that it is there", [title, held], [title], "Sky"],
+    ["the group it is in", [title, held], [title, group("n", "New", [held])], "Sky"],
+    ["that it has a group", [title, inner], [title, lock(sun)], "Sun"],
+    ["its order among the locked", [held, lock(title)], [lock(title), held], "Title"],
+    ["a layer in a locked group", [box], [{ ...box, layers: [image("s", "Sun")] }], "Light"],
+    ["what a locked group holds", [box], [{ ...box, layers: [birds, sun] }], "Light"],
+    ["what a locked group held", [box, title], [{ ...box, layers: [sun, title] }], "Light"],
+  ])("is broken by a change to %s", (_what, was, now, name) => {
+    expect(broken(was, now)).toEqual([name]);
+  });
+
+  it("tells an infinite canvas's frame, so moving every other layer moves none of it", () => {
+    const was = canvas([title, birds, held], { infinite: true });
+    const now = canvas([{ ...title, x: 20 }, image("b", "Birds", { x: 20 }), held], { infinite: true });
+    const merged = mergeCanvasChange(was, now, was);
+    expect(merged.canvas.layers).toEqual(now.layers);
+    expect(merged.changes.map((change) => (change.kind === "changed" ? change.layer.name : change.kind))).toEqual([
+      "Title",
+      "Birds",
+    ]);
+  });
+
+  describe("since the change was read", () => {
+    const land = (read: CanvasLayer[], changed: CanvasLayer[], live: CanvasLayer[]) =>
+      mergeCanvasChange(canvas(read), canvas(changed), canvas(live));
+
+    it("stays as it is, and the rest of the change lands", () => {
+      const { canvas: now, kept } = land(
+        [title, sky],
+        [
+          { ...title, size: 60 },
+          { ...sky, opacity: 0.5 },
+        ],
+        [title, held],
+      );
+      expect(now.layers).toEqual([{ ...title, size: 60 }, held]);
+      expect(kept).toEqual([{ kind: "value", layer: held, keys: ["opacity"] }]);
+    });
+
+    it("isn't removed, hidden with its group or taken out of it", () => {
+      const live = [title, inner];
+      expect(names(land([title, light], [title], live).canvas.layers)).toBe("Title Light[Sun]");
+      expect(land([title, light], [title, { ...light, hidden: true }], live).canvas.layers).toEqual(live);
+      const out = land([title, light], [title, sun, group("g", "Light", [])], live);
+      expect([names(out.canvas.layers), out.kept]).toEqual([
+        "Title Light[Sun]",
+        [{ kind: "place", layer: inner.layers[0] }],
+      ]);
+    });
+
+    it("takes no layer into a locked group: a new one lies right above it, in order", () => {
+      const more = [text("d", "Date"), text("e", "Time"), sun];
+      const { canvas: now } = land([title, light], [title, { ...light, layers: more }], [title, box]);
+      expect(names(now.layers)).toBe("Title Date Time Light[Sun]");
+      const moved = land([title, light], [{ ...light, layers: [title, sun] }], [title, box]);
+      expect(names(moved.canvas.layers)).toBe("Title Light[Sun]");
+    });
+
+    // Undo merges the same way, with the change itself as what was read.
+    it("goes as any other when the lock came with the change being undone", () => {
+      const now = land([title, held], [title], [{ ...title, x: 3 }, held]).canvas;
+      expect(names(now.layers)).toBe("Title");
+    });
   });
 });

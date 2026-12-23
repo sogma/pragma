@@ -3,6 +3,7 @@
 // is Pragma's to fill in, so the model never has to get it right. An edit is
 // laid over the text it was made from, which keeps every other byte.
 import {
+  type CanvasLayer,
   canvasPaths,
   everyLayer,
   layerAddress,
@@ -12,7 +13,7 @@ import {
   writeCanvas,
   writeCanvasMetadata,
 } from "../protocol/canvasFile.ts";
-import { mergeCanvasChange } from "../protocol/canvasMerge.ts";
+import { brokenLocks, mergeCanvasChange } from "../protocol/canvasMerge.ts";
 import { formatRootedPath } from "../protocol/rootedPath.ts";
 import { fontMediaTypeForPath, imageMediaTypeForPath, isLutFile } from "../protocol/types.ts";
 
@@ -28,7 +29,9 @@ export const CANVAS_GUIDE =
   "`ellipse`, `triangle`, `polygon` or `star`), `data-width`, `data-height` and `data-color`. These sit at `data-x` " +
   "and `data-y`, whole pixels from the canvas's top left, turned by `data-rotation`. A group is " +
   '`data-kind="group"` holding an `<ol>` of its own. An adjustment is `data-kind="adjustment"` with one look, such ' +
-  'as `data-filter="grayscale(100%)"`, over everything beneath it. The list\'s `data-width` and `data-height` are ' +
+  'as `data-filter="grayscale(100%)"`, over everything beneath it. The user locks a layer with `data-lock="locked"` ' +
+  "to hold it: leave one, and everything in a locked group, exactly as it is, and if the request needs it changed, " +
+  "ask them to unlock it. The list's `data-width` and `data-height` are " +
   "the canvas's size. Effects, the other looks and what else a layer takes are in read_pragma_spec's Canvas layers " +
   "section; an attribute it doesn't define is refused.";
 
@@ -64,12 +67,19 @@ export async function checkCanvas(
   const ids = everyLayer(wants.layers).flatMap(({ id }) => (id === undefined ? [] : [id]));
   const twice = ids.find((id, index) => ids.indexOf(id) !== index);
   if (twice !== undefined) return refuse(`Two layers have the data-id "${twice}". Leave it out of the new one.`);
+  const locked = was ? brokenLocks(was.layers, wants.layers) : [];
+  if (locked.length) return refuse(...locked.map(lockedProblem));
   const problems = await fileProblems(wants, canvasPath, new Set(was ? canvasPaths(was) : []), missing);
   if (problems.length) return refuse(...problems);
 
   const written = was?.source ? laidOver(was, wants, canvasPath) : newCanvasHtml(wants, canvasPath);
   const unread = parseCanvasFile(written)?.readOnly;
   return unread ? refuse(unread) : { content: written, problems: [] };
+}
+
+function lockedProblem({ kind, name }: CanvasLayer): string {
+  const [what, holds] = kind === "group" ? ["group", "it and every layer in it"] : ["layer", "it"];
+  return `The ${what} "${name}" is locked: leave ${holds} exactly as it was, or ask the user to unlock it.`;
 }
 
 // What the layers' own files come to, but for the ones the canvas already
