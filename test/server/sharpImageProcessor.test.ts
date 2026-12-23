@@ -165,6 +165,58 @@ describe("a shape", () => {
   });
 });
 
+describe("a shape's stroke wider than the shape", () => {
+  const SIDE = 60;
+  const OFF = 40;
+  const curved: Partial<StackShape>[] = [
+    { shape: "ellipse" },
+    { shape: "ellipse", height: 20 },
+    { shape: "rectangle", cornerRadii: [30, 30, 30, 30] },
+    { shape: "rectangle", cornerRadii: [8, 8, 8, 8] },
+    { shape: "triangle", cornerRadius: 12 },
+    { shape: "polygon", cornerRadius: 12 },
+    { shape: "star", cornerRadius: 6 },
+  ];
+  const draw = async (fields: Partial<StackShape>, width: number, position: "inside" | "outside" | "center") => {
+    const size = SIDE + 2 * OFF;
+    const box = { shape: "ellipse", x: OFF, y: OFF, width: SIDE, height: SIDE, color: "#ff0000", opacity: 1 } as const;
+    const stroke = { width, color: "#0000ff", position } as const;
+    const layer = { kind: "shape", ...box, ...fields, effects: { stroke } } as const;
+    const { data } = await sharp((await processor.flatten({ width: size, height: size, layers: [layer] })).data)
+      .ensureAlpha()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    let [red, blue, clear] = [0, 0, 0];
+    for (let at = 0; at < data.length; at += 4) {
+      if (data[at + 3] < 128) clear++;
+      else if (data[at] > 128) red++;
+      else blue++;
+    }
+    return { red, blue, clear };
+  };
+
+  it("covers all of a curved shape inside it or centered, with no hole", async () => {
+    for (const each of curved) {
+      for (const [width, position] of [
+        [45, "inside"],
+        [100, "inside"],
+        [250, "inside"],
+        [250, "center"],
+      ] as const) {
+        const { red, blue } = await draw(each, width, position);
+        expect([red, blue > 0], `${JSON.stringify(each)} ${width} ${position}`).toEqual([0, true]);
+      }
+    }
+  });
+
+  it("starts at the shape's edge outside it, with no gap around it", async () => {
+    for (const each of curved) {
+      const { red, clear } = await draw(each, 250, "outside");
+      expect([red > 0, clear], JSON.stringify(each)).toEqual([true, 0]);
+    }
+  });
+});
+
 describe("the image processor on sharp", () => {
   it("cuts a region at full resolution, in the picture's own format", async () => {
     const crop = await processor.crop({ mediaType: "image/jpeg", data: await still("jpeg") }, [0.55, 0.62, 0.25, 0.18]);

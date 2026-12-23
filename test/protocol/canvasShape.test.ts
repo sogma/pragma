@@ -3,6 +3,7 @@ import {
   type CanvasShape,
   isFilled,
   SHAPES,
+  type ShapeStroke,
   shapeMarkup,
   shapePath,
   shapeProportion,
@@ -166,6 +167,52 @@ describe("a shape's stroke", () => {
     const cut = shapeMarkup(fading(0.99), outside);
     expect(cut).toContain('clip-rule="evenodd"');
     expect(cut).toMatch(/stroke-width="12" clip-path="url\(#[\w-]+\)"\/>$/);
+  });
+
+  it("follows an outline's arcs in straight steps once it is wider than the outline, whose fill and clip keep them", () => {
+    const lineOf = (shape: CanvasShape, width: number, position: ShapeStroke["position"]) =>
+      shapeMarkup(shape, { ...stroke, width, position }).match(/<path d="([^"]+)" fill="none"/)?.[1] ?? "";
+    const disc: CanvasShape = { ...box, width: 100, shape: "ellipse" };
+    for (const [position, most] of [
+      ["inside", 50],
+      ["outside", 50],
+      ["center", 100],
+    ] as const) {
+      expect(lineOf(disc, most, position)).toBe(shapePath(disc));
+      expect(lineOf(disc, most + 1, position)).toMatch(/^M[\d.]+ [\d.]+(?:L[\d.]+ [\d.]+)+Z$/);
+    }
+    expect(shapeMarkup(disc, { ...stroke, width: 60, position: "inside" }).split(shapePath(disc))).toHaveLength(3);
+    // Its own size counts, which rounding takes far below its box's.
+    const pebble: CanvasShape = { ...box, width: 100, shape: "triangle", cornerRadius: 30 };
+    expect([lineOf(pebble, 30, "inside"), lineOf(pebble, 40, "inside")].map((path) => path.includes("A"))).toEqual([
+      true,
+      false,
+    ]);
+    expect(lineOf(star, 250, "inside")).toBe(shapePath(star));
+  });
+
+  it("steps along the arcs themselves, never turning far at once, at a flat ellipse's ends too", () => {
+    const stepsOf = (shape: Partial<CanvasShape>) => {
+      const markup = shapeMarkup({ ...box, shape: "ellipse", ...shape }, { ...stroke, width: 250, position: "inside" });
+      return cornersOf(markup.match(/<path d="([^"]+)" fill="none"/)?.[1] ?? "");
+    };
+    const turnsOf = (steps: { x: number; y: number }[]) =>
+      steps.map((point, i) => {
+        const [before, next] = [steps.at(i - 1) ?? point, steps[(i + 1) % steps.length]];
+        const turn =
+          Math.atan2(next.y - point.y, next.x - point.x) - Math.atan2(point.y - before.y, point.x - before.x);
+        return Math.abs(Math.atan2(Math.sin(turn), Math.cos(turn))) * (180 / Math.PI);
+      });
+    for (const height of [200, 100, 10]) {
+      const steps = stepsOf({ height });
+      for (const { x, y } of steps) expect(Math.hypot(x / 100 - 1, (2 * y) / height - 1)).toBeCloseTo(1, 3);
+      expect(steps).toHaveLength(120);
+      expect(Math.max(...turnsOf(steps))).toBeLessThan(6);
+    }
+    const card = stepsOf({ shape: "rectangle", cornerRadii: [40, 40, 40, 40] });
+    for (const { x, y } of card.filter((point) => point.x < 40 && point.y < 40))
+      expect(Math.hypot(x - 40, y - 40)).toBeCloseTo(40, 2);
+    expect(Math.max(...turnsOf(card))).toBeLessThan(4);
   });
 
   it("clips by an id of its own for each shape, size and stroke", () => {

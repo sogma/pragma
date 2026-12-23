@@ -112,11 +112,19 @@ export function shapeProportion(shape: Omit<CanvasShape, "width" | "height" | "c
   return width / height;
 }
 
-// An outline through `points`, each rounded by its radius with an arc that
-// meets both its edges. Corners that don't fit along an edge all shrink by the
-// same share. An arc or an edge with no length is left out, or the stroke's
-// join there is a renderer's guess.
-function roundedPath(points: readonly Point[], radii: readonly number[]): string {
+// A corner's arc: around `middle` from `start` by `turn` radians, clockwise
+// above 0. A square corner's starts and ends at the corner.
+interface Arc {
+  start: Point;
+  end: Point;
+  middle: Point;
+  radius: number;
+  turn: number;
+}
+
+// The arcs that round each of `points` by its radius, each meeting both its
+// edges. Corners that don't fit along an edge all shrink by the same share.
+function roundedCorners(points: readonly Point[], radii: readonly number[]): Arc[] {
   const after = (i: number) => (i + 1) % points.length;
   const edges = points.map((point, i) => {
     const to = points[after(i)];
@@ -127,33 +135,45 @@ function roundedPath(points: readonly Point[], radii: readonly number[]): string
     const [into, out] = [edges[(i + points.length - 1) % points.length], edges[i]];
     const turn = Math.atan2(into.x * out.y - into.y * out.x, into.x * out.x + into.y * out.y);
     // How far from the corner along each edge its arc starts.
-    return { into, out, clockwise: turn > 0, cut: radii[i] * Math.tan(Math.abs(turn) / 2) };
+    return { into, out, turn, cut: radii[i] * Math.tan(Math.abs(turn) / 2) };
   });
   const share = Math.min(1, ...edges.map(({ length }, i) => length / (turns[i].cut + turns[after(i)].cut)));
+  return points.map(({ x, y }, i) => {
+    const { into, out, turn } = turns[i];
+    const cut = turns[i].cut * share;
+    const radius = radii[i] * share;
+    const start = { x: x - into.x * cut, y: y - into.y * cut };
+    const side = Math.sign(turn) * radius;
+    return {
+      start,
+      end: { x: x + out.x * cut, y: y + out.y * cut },
+      middle: { x: start.x - into.y * side, y: start.y + into.x * side },
+      radius,
+      turn,
+    };
+  });
+}
+
+const placeOf = ({ x, y }: Point) => `${rounded(x)} ${rounded(y)}`;
+
+// An arc or an edge with no length is left out, or the stroke's join there is
+// a renderer's guess.
+function arcsPath(arcs: readonly Arc[]): string {
   let path = "";
   let last = "";
-  points.forEach(({ x, y }, i) => {
-    const { into, out, clockwise } = turns[i];
-    const cut = turns[i].cut * share;
-    const start = `${rounded(x - into.x * cut)} ${rounded(y - into.y * cut)}`;
-    const end = `${rounded(x + out.x * cut)} ${rounded(y + out.y * cut)}`;
-    const radius = rounded(radii[i] * share);
+  for (const arc of arcs) {
+    const start = placeOf(arc.start);
+    const end = placeOf(arc.end);
+    const radius = rounded(arc.radius);
     if (start !== last) path += `${path ? "L" : "M"}${start}`;
-    if (end !== start) path += `A${radius} ${radius} 0 0 ${clockwise ? 1 : 0} ${end}`;
+    if (end !== start) path += `A${radius} ${radius} 0 0 ${arc.turn > 0 ? 1 : 0} ${end}`;
     last = end;
-  });
+  }
   return `${path}Z`;
 }
 
-/** The outline as an SVG path, touching all four sides of its box but where a
- * rounded point ends short of one. */
-export function shapePath(shape: Omit<CanvasShape, "color">): string {
+function cornerArcs(shape: Omit<CanvasShape, "color">): Arc[] {
   const { width, height } = shape;
-  if (shape.shape === "ellipse") {
-    const arc = `A${rounded(width / 2)} ${rounded(height / 2)} 0 1 1`;
-    const middle = rounded(height / 2);
-    return `M0 ${middle}${arc} ${rounded(width)} ${middle}${arc} 0 ${middle}Z`;
-  }
   if (shape.shape === "rectangle") {
     const box = [
       { x: 0, y: 0 },
@@ -161,7 +181,7 @@ export function shapePath(shape: Omit<CanvasShape, "color">): string {
       { x: width, y: height },
       { x: 0, y: height },
     ];
-    return roundedPath(box, shape.cornerRadii ?? SHAPE_DEFAULTS.cornerRadii);
+    return roundedCorners(box, shape.cornerRadii ?? SHAPE_DEFAULTS.cornerRadii);
   }
   const points = corners(shape);
   const bounds = boundsOf(points);
@@ -169,10 +189,63 @@ export function shapePath(shape: Omit<CanvasShape, "color">): string {
     x: ((x - bounds.left) / bounds.width) * width,
     y: ((y - bounds.top) / bounds.height) * height,
   }));
-  return roundedPath(
+  return roundedCorners(
     placed,
     placed.map(() => shape.cornerRadius ?? SHAPE_DEFAULTS.cornerRadius),
   );
+}
+
+/** The outline as an SVG path, touching all four sides of its box but where a
+ * rounded point ends short of one. */
+export function shapePath(shape: Omit<CanvasShape, "color">): string {
+  const { width, height } = shape;
+  if (shape.shape !== "ellipse") return arcsPath(cornerArcs(shape));
+  const arc = `A${rounded(width / 2)} ${rounded(height / 2)} 0 1 1`;
+  const middle = rounded(height / 2);
+  return `M0 ${middle}${arc} ${rounded(width)} ${middle}${arc} 0 ${middle}Z`;
+}
+
+// How far an outline turns from one straight step to the next. The widest
+// stroke's far edge then strays from a true arc by a fraction of a pixel.
+const STEP = Math.PI / 60;
+
+function arcSteps({ start, middle, turn }: Arc): Point[] {
+  const count = Math.ceil(Math.abs(turn) / STEP) || 1;
+  const from = { x: start.x - middle.x, y: start.y - middle.y };
+  return Array.from({ length: count + 1 }, (_, i) => {
+    const cos = Math.cos((turn * i) / count);
+    const sin = Math.sin((turn * i) / count);
+    return { x: middle.x + from.x * cos - from.y * sin, y: middle.y + from.x * sin + from.y * cos };
+  });
+}
+
+// Each step's point is where the edge faces its angle, so a flat ellipse has
+// as many of them around its two tight ends as it needs there.
+function ellipseSteps(width: number, height: number): Point[] {
+  const [a, b] = [width / 2, height / 2];
+  return Array.from({ length: Math.round((2 * Math.PI) / STEP) }, (_, i) => {
+    const [cos, sin] = [Math.cos(i * STEP), Math.sin(i * STEP)];
+    const reach = Math.hypot(a * cos, b * sin);
+    return { x: a - (a * a * cos) / reach, y: b - (b * b * sin) / reach };
+  });
+}
+
+// The outline as a line reaching `half` to each side follows it. Once that is
+// over half the outline's own size, some browsers and the server turn the
+// inner edge of an arc's line inside out and leave a hole. Short straight
+// steps have joins that fill it. A narrower line keeps the arcs, which take
+// far less of the file.
+function strokePath(shape: CanvasShape, half: number): string {
+  const path = shapePath(shape);
+  if (!path.includes("A")) return path;
+  const steps =
+    shape.shape === "ellipse" ? ellipseSteps(shape.width, shape.height) : cornerArcs(shape).flatMap(arcSteps);
+  const { width, height } = boundsOf(steps);
+  if (2 * half <= Math.max(width, height)) return path;
+  // Steps can be a hundredth of a pixel long, whose direction needs more
+  // decimals than a place does.
+  const places = steps.map(({ x, y }) => `${Number(x.toFixed(5))} ${Number(y.toFixed(5))}`);
+  return `M${places.filter((place, i) => place !== places.at(i - 1)).join("L")}Z`;
 }
 
 /** The farthest a stroke draws past the shape's box, in whole pixels. An SVG
@@ -206,7 +279,7 @@ export function shapeMarkup(shape: CanvasShape, stroke?: ShapeStroke): string {
   if (!stroke) return fill;
   const { width, color, position } = stroke;
   const line = (wide: number, clip = "") =>
-    `<path d="${path}" fill="none" stroke="${color}" stroke-width="${wide}"${clip}/>`;
+    `<path d="${strokePath(shape, wide / 2)}" fill="none" stroke="${color}" stroke-width="${wide}"${clip}/>`;
   if (position === "center") return fill + line(width);
   const opaque = gradient ? gradient.stops.every(({ opacity }) => opacity === 1) : filled;
   if (position === "outside" && opaque) return line(2 * width) + fill;

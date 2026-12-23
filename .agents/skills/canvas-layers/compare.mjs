@@ -135,6 +135,16 @@ function cases() {
       ...outlined("inside"),
     });
   }
+  // Wider than the shape it strokes, where an arc's inner edge turns over.
+  const curved = {
+    ellipse: { shape: "ellipse" },
+    "flat ellipse": { shape: "ellipse", y: 80, height: 12 },
+    "rounded rectangle": { shape: "rectangle", cornerRadii: [40, 0, 12, 90] },
+    "rounded triangle": { shape: "triangle", cornerRadius: 24 },
+    "rounded star": { shape: "star", cornerRadius: 12 },
+  };
+  for (const [name, each] of Object.entries(curved))
+    for (const position of STROKE_POSITIONS) shape(`${name} wide ${position}`, { ...each, ...outlined(position, 160) });
   shape("polygon of 5", { shape: "polygon", sides: 5 });
   shape("star of 9", { shape: "star", points: 9, innerRadius: 70, ...outlined("center") });
   const stop = (color, opacity, place) => ({ color, opacity, place });

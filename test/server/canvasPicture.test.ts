@@ -99,6 +99,16 @@ describe("a canvas's picture version", () => {
     ]);
   });
 
+  it("keeps a canvas with a stroked shape separate from a picture cached with a hole in a wide stroke", async () => {
+    const dot = { kind: "shape", name: "Dot", shape: "ellipse", x: 0, y: 0, width: 4, height: 4 } as const;
+    const stroke = { width: 9, color: "#0000ff", position: "inside" } as const;
+    const file = await canvasAt("poster.canvas.html", [{ ...dot, color: "#ff0000", opacity: 1, stroke }]);
+    const found = await findCanvas(root, "poster.canvas.html", file);
+    if (!found) throw new Error("no canvas");
+    const holed = createHash("sha256").update(readFileSync(file)).update("\0shape:1").digest("hex").slice(0, 32);
+    expect(found.version).not.toBe(holed);
+  });
+
   it("keeps a canvas with a gradient separate from a picture cached by a reader that leaves that shape out", async () => {
     const dot = {
       kind: "shape",

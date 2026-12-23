@@ -1260,7 +1260,7 @@ test("draws shapes alike in the editor, from disk and as its PNG, a stroke along
   const folder = `canvas-${Date.now()}`;
   left = { folder };
   const canvasPath = `${folder}/shapes.canvas.html`;
-  await put(root, `${folder}/paper.png`, await solid("#ffffff", 480, 60));
+  await put(root, `${folder}/paper.png`, await solid("#ffffff", 540, 60));
   const shape = (name: CanvasShapeLayer["shape"], x: number, fields: Partial<CanvasShapeLayer> = {}) =>
     ({
       kind: "shape",
@@ -1288,9 +1288,10 @@ test("draws shapes alike in the editor, from disk and as its PNG, a stroke along
     shape("star", 310, { cornerRadius: 4 }),
     shape("rectangle", 370, { rotation: 90, gradient: gradient("linear 0 50 100 50, #ff0000 1 0, #0000ff 1 100") }),
     shape("ellipse", 430, { gradient: gradient("radial 50 50 100 50, #ff0000 1 0, #ff0000 0 100") }),
+    shape("ellipse", 490, { stroke: { width: 40, color: "#0000ff", position: "inside" } }),
     { name: "Paper", src: "paper.png", x: 0, y: 0, opacity: 1 },
   ];
-  await put(root, canvasPath, newCanvasHtml({ width: 480, height: 60, layers }, canvasPath));
+  await put(root, canvasPath, newCanvasHtml({ width: 540, height: 60, layers }, canvasPath));
   // Each shape's fill and a corner of its box it leaves clear, clear of the
   // selected triangle's handles too; the star's stroke past its top point; the
   // ellipse's within its edge.
@@ -1299,8 +1300,9 @@ test("draws shapes alike in the editor, from disk and as its PNG, a stroke along
   // rounded star's top point, short of its box, and its middle.
   //
   // A quarter and three quarters down the turned linear gradient; the radial
-  // one's middle and halfway out.
-  const at = (x: number, y: number) => [(x + 0.5) / 480, (y + 0.5) / 60] as const;
+  // one's middle and halfway out. The last ellipse's middle and near its edge,
+  // both within a stroke as wide as it is.
+  const at = (x: number, y: number) => [(x + 0.5) / 540, (y + 0.5) / 60] as const;
   const points = [
     at(30, 45),
     at(15, 15),
@@ -1321,6 +1323,8 @@ test("draws shapes alike in the editor, from disk and as its PNG, a stroke along
     at(390, 39),
     at(450, 30),
     at(460, 30),
+    at(510, 30),
+    at(494, 30),
   ];
   const WHITE: Rgb = [255, 255, 255];
   const wanted: Rgb[] = [
@@ -1329,6 +1333,7 @@ test("draws shapes alike in the editor, from disk and as its PNG, a stroke along
     [65, 0, 190],
     [255, 6, 6],
     [255, 134, 134],
+    ...[BLUE, BLUE],
   ];
   expectNear(await asPng(request, canvasPath, points), wanted, "the PNG");
   await page.goto("/");
