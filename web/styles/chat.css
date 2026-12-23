@@ -209,6 +209,26 @@
   white-space: nowrap;
 }
 
+/* A band of the text color crosses the counts from left to right, then rests
+   before the next pass. No hue: colored balls mean an image is being made.
+   At rest it waits outside the text, so reduced motion leaves plain gray. */
+.chat-turn-progress.is-live {
+  --band: 5em;
+  color: transparent;
+  background:
+    linear-gradient(90deg, transparent, var(--text-primary), transparent) calc(-1 * var(--band)) 0 / var(--band) 100%
+    no-repeat var(--text-muted);
+  background-clip: text;
+  animation: chat-turn-sweep 2.6s linear infinite;
+}
+
+@keyframes chat-turn-sweep {
+  77%,
+  to {
+    background-position-x: calc(100% + var(--band));
+  }
+}
+
 .chat-turn-stop {
   flex: none;
   margin-inline-start: auto;

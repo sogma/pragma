@@ -1073,10 +1073,11 @@ export function wireChat(deps: ChatDeps): Chat {
     const stop = observed && stops.get(observed.turn);
     const stopping = stop === "pending" || turn?.phase === "stopping";
     syncObserverStop(observed, stopping);
+    const counts = turn && turnCounts(turn);
     const text = [
       stopping && `Stopping ${agentName(showing.agent)}`,
       stop === "failed" && !stopping && "Could not stop the turn. Try again.",
-      turn && turnCounts(turn),
+      counts,
       !turn && !local && threadBusy() && "This thread is busy in another window.",
     ]
       .filter(Boolean)
@@ -1084,6 +1085,8 @@ export function wireChat(deps: ChatDeps): Chat {
     if (progress.textContent !== text) progress.textContent = text;
     progress.hidden = !text;
     typing.hidden = (!local && !turn) || !!stopped || stopping;
+    // Only bare counts sweep: beside a failed stop's message it would read as progress.
+    progress.classList.toggle("is-live", !typing.hidden && text === counts);
     if (typing.hidden) {
       stopJuggle?.();
       stopJuggle = undefined;

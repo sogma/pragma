@@ -283,6 +283,7 @@ function press(init: KeyboardEventInit): KeyboardEvent {
 const availableAgents = (...agents: ChatAgent[]) => new Emitter<readonly ChatAgent[]>(agents);
 const dots = () => document.querySelector("#chat-typing") as HTMLElement;
 const turnProgress = () => document.querySelector(".chat-turn-progress") as HTMLElement;
+const sweeping = () => turnProgress().classList.contains("is-live");
 const observerStop = () =>
   [
     ...document.querySelectorAll<HTMLButtonElement>('#right-sidebar-chat button[aria-label^="Stop "]:not(#chat-send)'),
@@ -1149,12 +1150,14 @@ describe("reopening an agent thread", () => {
     turns.beginPoll()([working(thread.id)]);
     expect(dots().hidden).toBe(false);
     expect(turnProgress().textContent).toBe("1 listing · 2 reads · 1 staged change");
+    expect(sweeping()).toBe(true);
     expect(fetchThread).toHaveBeenCalledOnce();
     turns.beginPoll()([]);
     await vi.waitFor(() => expect(transcript()).toEqual([question.text]));
     expect(fetchThread).toHaveBeenCalledTimes(2);
     expect(dots().hidden).toBe(true);
     expect(turnProgress().textContent).toBe("This thread is busy in another window.");
+    expect(sweeping()).toBe(false);
     turns.beginPoll()([]);
     await vi.waitFor(() => expect(transcript()).toEqual([question.text, "Here it is."]));
     turns.beginPoll()([]);
@@ -1241,7 +1244,9 @@ describe("stopping an observed turn", () => {
     expect(dots().hidden).toBe(true);
     expect(turnProgress().textContent).toContain(`Stopping ${label}`);
     expect(postChatStop).toHaveBeenCalledWith({ thread: thread.id, turn: progress.turn });
-    turns.beginPoll()([progress]);
+    turns.beginPoll()([{ ...progress, read: 2 }]);
+    expect(turnProgress().textContent).toBe(`Stopping ${label} · 2 reads`);
+    expect(sweeping()).toBe(false);
     expect(observerStop()?.disabled).toBe(true);
     expect(dots().hidden).toBe(true);
     observerStop()?.click();
@@ -1308,6 +1313,8 @@ describe("stopping an observed turn", () => {
     );
     turns.beginPoll()([{ ...progress, read: 12 }]);
     expect(turnProgress().textContent).toBe("Could not stop the turn. Try again. · 12 reads");
+    expect(dots().hidden).toBe(false);
+    expect(sweeping()).toBe(false);
     expect(observerStop()?.disabled).toBe(false);
     observerStop()?.click();
     expect(postChatStop).toHaveBeenCalledTimes(2);
