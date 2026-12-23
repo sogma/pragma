@@ -90,7 +90,7 @@ describe.each(agents)("$agent editor routes", ({ capability, agent }) => {
     expect(launcher.run).toHaveBeenCalledWith(
       other,
       expect.objectContaining({ spaceId: threads.registeredSpaceId(other), sandboxId: "default" }),
-      { ...input, stop: expect.any(Function) },
+      { ...input, pictures: expect.any(Object), stop: expect.any(Function) },
       expect.any(AbortSignal),
     );
   });

@@ -1,6 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { ChatViewContext, Tab } from "../../../web/core/apiClient.ts";
-import { chatScreen, chatViewContext, outsideThreadFolders, threadScopeFor } from "../../../web/core/chatContext.ts";
+import {
+  agentEditorHint,
+  chatScreen,
+  chatViewContext,
+  outsideThreadFolders,
+  threadScopeFor,
+} from "../../../web/core/chatContext.ts";
 import * as spaceTree from "../../../web/core/spaceTree.ts";
 import type { EditorGroup } from "../../../web/core/workspace.ts";
 
@@ -66,7 +72,15 @@ describe("chatViewContext", () => {
     });
   });
 
-  // A Class tab is named as no file open, and its preview still counts.
+  it("names an audio file or a LUT by its own view", () => {
+    for (const tab of [
+      { kind: "audio", path: "Song.mp3" },
+      { kind: "lut", path: "Film.cube" },
+    ] as const) {
+      expect(chatViewContext(tab, undefined, undefined)).toEqual({ view: tab.kind, path: tab.path });
+    }
+  });
+
   it("carries the file the pane points at with any view, a library's gallery and a Class's included", () => {
     const file = { path: "stills/a.png", previewing: true };
     expect(chatViewContext({ kind: "gallery", path: "stills" }, undefined, { file })).toEqual({
@@ -81,7 +95,8 @@ describe("chatViewContext", () => {
       file: shot,
     });
     expect(chatViewContext({ kind: "class", path: "cast.class.html" }, undefined, { file })).toEqual({
-      view: "none",
+      view: "class",
+      path: "cast.class.html",
       file,
     });
     expect(chatViewContext({ kind: "flow", path: "a.flow.html" }, undefined, { node: "gen-1", file })).toEqual({
@@ -211,6 +226,25 @@ describe("chatScreen", () => {
     }
   });
 
+  // Every tab the user has open is named once, wherever it is told of.
+  it("lists the tabs open behind those on screen in both groups, each once", () => {
+    const [screen, activePath] = screenOf(note("projects/a/x.md"), { kind: "canvas", path: "art/poster.canvas.html" });
+    const [first, second] = screen.groups();
+    const version = { kind: "version", path: "projects/b/z.md", version: {} } as unknown as Tab;
+    const user: Tab = { kind: "skill", address: "user:.agents/skills/outline/SKILL.md" };
+    first.tabs.push({ kind: "image", path: "a.png" }, { kind: "empty" }, version, user);
+    second.tabs.push(note("projects/a/x.md"), { kind: "image", path: "a.png" }, { kind: "gallery", path: "" });
+    expect(chatScreen(screen, activePath, undefined).tabs).toEqual(["a.png", ""]);
+  });
+
+  it("tells of a file beside that the assistant can't read as on screen, never among the others", () => {
+    const [screen, activePath] = screenOf(note("projects/a/x.md"), { kind: "audio", path: "Song.mp3" });
+    const shown = chatScreen(screen, activePath, undefined);
+    expect(shown.beside).toEqual({ view: "audio", path: "Song.mp3" });
+    expect(shown.tabs).toEqual([]);
+    expect(agentEditorHint(shown)).toEqual({ focused: "projects/a/x.md", beside: "Song.mp3" });
+  });
+
   it("names a library's file beside, by its address", () => {
     const [screen, activePath] = screenOf(note("projects/a/x.md"), { kind: "image", path: "lib:footage/still.png" });
     expect(chatScreen(screen, activePath, undefined).beside).toEqual({ view: "image", path: "lib:footage/still.png" });
@@ -246,7 +280,7 @@ describe("outsideThreadFolders", () => {
     expect(outsideThreadFolders({ view: "folder", path: "" }, "Shows", [])).toBe(true);
   });
 
-  it("doesn't suggest changing threads for entries a sandbox can't open", () => {
+  it("doesn't suggest changing threads for entries no thread can change", () => {
     for (const tab of [
       { view: "document", path: "AGENTS.md" },
       { view: "document", path: "Demo.applet.html" },

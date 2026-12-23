@@ -1,12 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { setImmediate } from "node:timers/promises";
 import { z } from "zod";
-import type { PassageResults } from "../../protocol/api.ts";
+import type { PassageResults, SpaceTreeNode } from "../../protocol/api.ts";
 import { isAssistantRulesFile } from "../../protocol/assistantRules.ts";
 import { illegalEntryNameReason } from "../../protocol/entryName.ts";
 import { isPresetPath, PRESETS_FILENAME, presetFolders } from "../../protocol/presets.ts";
 import { isPrivateContent } from "../../protocol/privacy.ts";
 import {
+  dirnameOf,
   formatRootedPath,
   isLibraryPath,
   isWithinAddress,
@@ -19,6 +20,9 @@ import {
   emptyTable,
   type GenerateImageInput,
   holdsPath,
+  isAppletFile,
+  isCanvasFile,
+  isClassFile,
   isFlowFile,
   isFountainFile,
   isMarkdownFile,
@@ -29,10 +33,13 @@ import {
   type TableRow,
   tableCell,
   unusedRowId,
+  vectorImageMediaTypeForPath,
 } from "../../protocol/types.ts";
 import { checkFlowInView } from "../checkProposal.ts";
 import { applyChanges, changesInput } from "../findReplace.ts";
 import { createPassageSearch, PASSAGE_DESCRIPTION, passageInput } from "../passageSearch.ts";
+import { isLookable, type LookItem, lookInputs, pictureName } from "../shownPictures.ts";
+import type { AgentScreen } from "./screen.ts";
 import { type PendingSet, type SpaceFS, WorkAreaError, type WorkAreaFailure, type WorkThread } from "./spaceFS.ts";
 import type { Receipt, StagingBackend } from "./stagingBackend.ts";
 
@@ -41,6 +48,7 @@ export const agentInputs = {
   list_space_files: z.strictObject({ path: z.string() }),
   read_space_file: z.strictObject({ path }),
   search_space_passages: z.strictObject(passageInput),
+  ...lookInputs,
   propose_create_document: z.strictObject({ path, content: z.string() }),
   propose_edits: z.strictObject({ path, changes: changesInput }),
   propose_edit_file: z.strictObject({ path, newContent: z.string() }),
@@ -53,6 +61,8 @@ const command = z.discriminatedUnion("name", [
   z.strictObject({ name: z.literal("list_space_files"), arguments: agentInputs.list_space_files }),
   z.strictObject({ name: z.literal("read_space_file"), arguments: agentInputs.read_space_file }),
   z.strictObject({ name: z.literal("search_space_passages"), arguments: agentInputs.search_space_passages }),
+  z.strictObject({ name: z.literal("look_at_image"), arguments: agentInputs.look_at_image }),
+  z.strictObject({ name: z.literal("look_at_gallery"), arguments: agentInputs.look_at_gallery }),
   z.strictObject({ name: z.literal("propose_create_document"), arguments: agentInputs.propose_create_document }),
   z.strictObject({ name: z.literal("propose_edits"), arguments: agentInputs.propose_edits }),
   z.strictObject({ name: z.literal("propose_edit_file"), arguments: agentInputs.propose_edit_file }),
@@ -63,6 +73,7 @@ export type CommandResult =
   | { kind: "list"; paths: string[]; more: boolean }
   | { kind: "read"; path: string; content: string }
   | { kind: "passages"; data: PassageResults & { folders: string[] } }
+  | { kind: "pictures"; items: LookItem[] }
   | { kind: "staged"; callId: string; receipt: Receipt }
   | { kind: "approval"; path: string }
   | { kind: "refused"; code: Exclude<WorkAreaFailure, "approval">; problems?: string[] };
@@ -77,6 +88,11 @@ export interface AgentRequest {
   readonly sessionId?: string;
   readonly signal: AbortSignal;
   readonly writable: boolean;
+  /** The addresses on screen, a library's among them only while the
+   * assistant may see it. */
+  readonly shown: readonly string[];
+  /** The looks this turn has something to look at with. */
+  readonly looks: { image: boolean; gallery: boolean };
   revoke(): void;
   progress(text: string): void;
   invoke(command: AgentCommand): Promise<CommandResult>;
@@ -97,6 +113,9 @@ export interface AgentAdapter {
 export interface AgentGrants {
   readonly read: readonly string[];
   readonly edit?: readonly string[];
+  /** Files on screen, each readable wherever it sits and never changed for
+   * being there. */
+  readonly shown?: readonly string[];
 }
 
 export interface AgentHost {
@@ -105,6 +124,7 @@ export interface AgentHost {
     prompt: string;
     images?: readonly AgentImage[];
     signal: AbortSignal;
+    screen?: AgentScreen;
     grants(thread: WorkThread): AgentGrants | undefined;
     progress?(text: string): void;
   }): Promise<AgentOutcome>;
@@ -127,20 +147,42 @@ function within(folders: readonly string[], path: string): boolean {
   return folders.some((folder) => isWithinAddress(folder, path));
 }
 
+/** What a thread may change, each kind one its review can show and keep. */
 export function supportedDocument(path: string) {
   return isMarkdownFile(path) || isFountainFile(path) || isTableFile(path) || isFlowFile(path);
 }
 
-function visibleFile(view: SpaceFS, kept: SpaceFS, target: string, access: AgentGrants) {
-  if (!within(access.read, target)) throw new WorkAreaError("unavailable", "No such file");
+/** What a thread may read, wider than what it may change. */
+export function readableDocument(path: string) {
+  return (
+    supportedDocument(path) ||
+    isClassFile(path) ||
+    isAppletFile(path) ||
+    isCanvasFile(path) ||
+    vectorImageMediaTypeForPath(path) !== undefined
+  );
+}
+
+function mayRead(access: AgentGrants, path: string) {
+  return within(access.read, path) || !!access.shown?.includes(path);
+}
+
+function visibleFile(
+  view: SpaceFS,
+  kept: SpaceFS,
+  target: string,
+  access: AgentGrants,
+  readable: (path: string) => boolean = readableDocument,
+) {
+  if (!mayRead(access, target)) throw new WorkAreaError("unavailable", "No such file");
   const file = view.stat(target, "literal");
-  if (file?.kind !== "file" || file.sources?.some((path) => !within(access.read, path))) {
+  if (file?.kind !== "file" || file.sources?.some((path) => !mayRead(access, path))) {
     throw new WorkAreaError("unavailable", "No such file");
   }
   // A pending rename can change which parser checks privacy. Test the working
   // bytes under every spelling and preserve the restrictions of kept files.
   const paths = [target, ...(file.sources ?? [])];
-  if (!paths.every(supportedDocument)) throw new WorkAreaError("unavailable", "No such file");
+  if (!paths.every(readable)) throw new WorkAreaError("unavailable", "No such file");
   const content = view.readText(target);
   if (
     content.includes("\0") ||
@@ -156,26 +198,42 @@ function visibleFile(view: SpaceFS, kept: SpaceFS, target: string, access: Agent
   return { content, revision: file.revision, paths };
 }
 
-function listedFile(view: SpaceFS, kept: SpaceFS, path: string, access: AgentGrants) {
-  if (!supportedDocument(path) || isAssistantRulesFile(path)) return;
+function unlessUnavailable<T>(read: () => T): T | undefined {
   try {
-    return visibleFile(view, kept, path, access);
+    return read();
   } catch (error) {
     if (error instanceof WorkAreaError && error.code === "unavailable") return;
     throw error;
   }
 }
 
-export function openedEntry(view: SpaceFS, kept: SpaceFS, target: string, access: AgentGrants) {
-  try {
-    if (address(target, true) !== target || isLibraryPath(target) || !within(access.read, target)) return;
-    if (view.stat(target)?.kind === "directory") return { kind: "folder" as const };
-    const file = listedFile(view, kept, target, access);
-    if (file) return { kind: "file" as const, content: file.content };
-  } catch (error) {
-    if (error instanceof WorkAreaError && (error.code === "invalid" || error.code === "unavailable")) return;
-    throw error;
+function listedFile(view: SpaceFS, kept: SpaceFS, path: string, access: AgentGrants) {
+  if (!readableDocument(path) || isAssistantRulesFile(path)) return;
+  return unlessUnavailable(() => visibleFile(view, kept, path, access));
+}
+
+/** An entry of the space on screen or open behind it, for the assistant to be
+ * told of wherever it sits: a folder, a file whose text it can read, or one
+ * of another kind. Undefined for a private file, and for nothing there. */
+export function openedEntry(view: SpaceFS, kept: SpaceFS, target: string) {
+  const entry = view.stat(target, "literal");
+  if (entry?.kind === "directory") return { kind: "folder" as const };
+  if (!entry) return;
+  if (!readableDocument(target)) return { kind: "file" as const };
+  const file = unlessUnavailable(() => visibleFile(view, kept, target, { read: [""] }));
+  return file && { kind: "file" as const, content: file.content };
+}
+
+/** Drops the private files from a gallery's listing, by the kept copy of each
+ * as well as the pending one. */
+export async function listedInGallery(view: SpaceFS, kept: SpaceFS, entries: SpaceTreeNode[]) {
+  const listed: SpaceTreeNode[] = [];
+  for (const [index, entry] of entries.entries()) {
+    // Reads are synchronous, and a folder can hold thousands of files.
+    if (index % 64 === 63) await setImmediate();
+    if (openedEntry(view, kept, entry.path)) listed.push(entry);
   }
+  return listed;
 }
 
 function listing(view: SpaceFS, kept: SpaceFS, target: string, access: AgentGrants): CommandResult {
@@ -403,7 +461,7 @@ export async function prepareFlow(
         dependencies.set(path, { revision, write });
         if (entry.kind === "directory") return "folder";
         if (mediaTypeForPath(path)) return { text: "" };
-        return { text: visibleFile(view, kept, path, access).content };
+        return { text: visibleFile(view, kept, path, access, supportedDocument).content };
       },
     },
     target,
@@ -425,6 +483,25 @@ export async function prepareFlow(
   };
 }
 
+const UNCHANGEABLE =
+  "Only notes, screenplays, Tables and Flows can change from this thread. Describe the change for the user to make.";
+
+/** The folder a gallery look shows: the first pane's that shows one of the
+ * space. */
+function shownGallery(view: SpaceFS, screen: AgentScreen | undefined): string | undefined {
+  return screen?.panes.find((path) => !isLibraryPath(path) && view.stat(path)?.kind === "directory");
+}
+
+// What a turn could look at as it starts. A tool with nothing to show is
+// never offered.
+function looksOffered(view: SpaceFS, screen: AgentScreen | undefined): AgentRequest["looks"] {
+  const gallery = shownGallery(view, screen) !== undefined;
+  return {
+    image: gallery || !!screen?.shown.some(isLookable),
+    gallery: gallery && !!screen?.thumbnails,
+  };
+}
+
 type Writing = Extract<AgentCommand, { name: `propose_${string}` }>;
 
 // The whole text a call asks for, over the file's own when it has one.
@@ -438,13 +515,58 @@ function editorTools(
   set: PendingSet,
   turnId: string,
   grants: () => AgentGrants | undefined,
+  screen: AgentScreen | undefined,
 ): AgentRequest["invoke"] {
   const reads = new Map<string, string>();
   function current() {
     const access = grants();
     if (!access) throw new WorkAreaError("denied", "Tool access revoked");
     backend.review(set);
-    return { access, view: backend.working(set.sandboxId), kept: backend.kept() };
+    return {
+      access: { ...access, shown: screen?.shown },
+      view: backend.working(set.sandboxId),
+      kept: backend.kept(),
+    };
+  }
+
+  // The library a file on screen comes from can be closed to the assistant
+  // while the turn runs, so its setting is read again each time.
+  function onScreenLibrary(target: string) {
+    if (!screen?.shown.includes(target) || screen.closed(target))
+      throw new WorkAreaError("unavailable", "No such file");
+    return screen;
+  }
+
+  async function lookAt(target: string): Promise<CommandResult> {
+    const missing = () => new WorkAreaError("unavailable", "No picture of that name on screen");
+    if (!screen || !isLookable(target)) throw missing();
+    if (isLibraryPath(target)) onScreenLibrary(target);
+    else {
+      const { view, kept } = current();
+      if (!screen.shown.includes(target) && !screen.panes.includes(dirnameOf(target))) throw missing();
+      const entry = openedEntry(view, kept, target);
+      if (entry?.kind !== "file") throw missing();
+    }
+    try {
+      const image = await screen.picture(target);
+      current();
+      return { kind: "pictures", items: [{ text: `The ${pictureName(target)}:`, image }] };
+    } catch (error) {
+      if (error instanceof WorkAreaError) throw error;
+      // A disk error's words hold the file's place on this computer.
+      const { code, message } = error as NodeJS.ErrnoException;
+      const why = code === undefined ? message : `The ${pictureName(target)} can't be read.`;
+      return { kind: "refused", code: "unavailable", problems: [why] };
+    }
+  }
+
+  async function lookAtGallery(from: number): Promise<CommandResult> {
+    const { view, kept } = current();
+    const folder = shownGallery(view, screen);
+    if (folder === undefined || !screen?.thumbnails) throw new WorkAreaError("unavailable", "No gallery on screen");
+    const items = await screen.thumbnails(folder, from, (entries) => listedInGallery(view, kept, entries));
+    current();
+    return { kind: "pictures", items };
   }
 
   function replacement(target: string) {
@@ -497,16 +619,31 @@ function editorTools(
           folder === undefined ? undefined : address(folder, true),
         );
       }
+      if (request.name === "look_at_gallery") return await lookAtGallery(request.arguments.from ?? 1);
       target = address(request.arguments.path, request.name === "list_space_files");
+      if (request.name === "look_at_image") return await lookAt(target);
       if (request.name === "list_space_files") {
         const { access, view, kept } = current();
         return listing(view, kept, target, access);
       }
       if (request.name === "read_space_file") {
         const { access, view, kept } = current();
+        if (isLibraryPath(target) && !within(access.read, target)) {
+          if (!readableDocument(target)) throw new WorkAreaError("unavailable", "No such file");
+          const content = await onScreenLibrary(target)
+            .readLibrary(target)
+            .catch(() => {
+              throw new WorkAreaError("unavailable", "No such file");
+            });
+          return { kind: "read", path: target, content };
+        }
         const file = visibleFile(view, kept, target, access);
         reads.set(target, file.revision);
         return { kind: "read", path: target, content: file.content };
+      }
+      // Told by the name alone, so it says nothing of what is there.
+      if (readableDocument(target) && !supportedDocument(target)) {
+        return { kind: "refused", code: "invalid", problems: [UNCHANGEABLE] };
       }
       const file = request.name === "propose_create_document" ? undefined : replacement(target);
       if (!file) creation(target);
@@ -565,14 +702,14 @@ function editorTools(
 /** Bind one provider session to one Pragma thread. Each turn gets fresh
  * authority and full reads, even when the provider resumes a conversation. */
 export function createAgentHost(
-  backend: StagingBackend,
+  backend: StagingBackend & { refresh?(): Promise<void> },
   thread: WorkThread,
   adapter: AgentAdapter,
   sessionId?: string,
 ): AgentHost {
   let running = false;
   return {
-    async prompt({ turnId, prompt, images, signal, grants, progress }) {
+    async prompt({ turnId, prompt, images, signal, screen, grants, progress }) {
       if (running) throw new WorkAreaError("busy", "A turn is running");
       if (signal.aborted) return { status: "cancelled" };
       let active = true;
@@ -588,19 +725,23 @@ export function createAgentHost(
       const set = backend.begin(thread);
       running = true;
       try {
+        // The folder on screen can be one made since the last read.
+        if (screen?.shown.length) await backend.refresh?.();
         const outcome = await adapter.run({
           prompt,
           images,
           sessionId,
           signal,
           writable: !!initial.edit?.length,
+          shown: screen?.shown ?? [],
+          looks: looksOffered(backend.working(set.sandboxId), screen),
           revoke() {
             active = false;
           },
           progress(text) {
             if (live()) progress?.(text);
           },
-          invoke: editorTools(backend, set, turnId, access),
+          invoke: editorTools(backend, set, turnId, access, screen),
         });
         sessionId = outcome.sessionId ?? sessionId;
         return signal.aborted ? { status: "cancelled", sessionId } : outcome;

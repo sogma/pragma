@@ -10,8 +10,10 @@ import type { MetadataEntry, TableFile } from "../../src/protocol/types.ts";
 import { type EditorContext, runChatOn } from "../../src/server/chatHandler.ts";
 import type { AgentGrants } from "../../src/server/workArea/agentHost.ts";
 import { createAssistantTurn } from "../../src/server/workArea/assistantTurn.ts";
-import { readEditorContext } from "../../src/server/workArea/editorContext.ts";
+import { readEditorContext, type SandboxEditor } from "../../src/server/workArea/editorContext.ts";
+import { createEditorSandbox } from "../../src/server/workArea/editorSandbox.ts";
 import { openSandboxBackend } from "../../src/server/workArea/sandboxBackend.ts";
+import { openScreen } from "../../src/server/workArea/screen.ts";
 import { isolateConfig, tempSpace } from "../support/isolation.ts";
 
 import { type AssistantCall, scriptedAssistant } from "../support/scriptedAssistant.ts";
@@ -59,7 +61,10 @@ async function fixture(files: Record<string, string> = {}) {
   const controller = new AbortController();
   const grants: { current?: AgentGrants } = { current: { read: [""], edit: ["Notes"] } };
   const activity = { tool: vi.fn() };
-  const sandbox = createAssistantTurn(backend, thread, controller.signal, () => grants.current, activity);
+  const host = createEditorSandbox(spaceRoot);
+  assert(host);
+  const screen = (editor: SandboxEditor) => openScreen(spaceRoot, host, editor);
+  const sandbox = createAssistantTurn(backend, thread, controller.signal, () => grants.current, screen, activity);
   const connect = vi.fn(async () => ({ tools: {}, close: async () => undefined }));
   const counted = vi.fn();
   async function run(
@@ -104,7 +109,7 @@ async function fixture(files: Record<string, string> = {}) {
       () => undefined,
     );
   }
-  return { run, stage, options, spaceRoot, backend, set, grants, controller, connect, counted, activity };
+  return { run, stage, options, spaceRoot, backend, set, grants, screen, controller, connect, counted, activity };
 }
 
 describe("the built-in assistant on a host-selected sandbox", () => {
@@ -249,7 +254,7 @@ describe("the built-in assistant on a host-selected sandbox", () => {
 
   it("checks every editor path independently and drops stale or oversized node details", async () => {
     const graph = "Notes/Test.flow.html";
-    const { backend, grants, set, stage } = await fixture({
+    const { backend, grants, set, screen, stage } = await fixture({
       [graph]: flow("node contents", "Test", [], "Z".repeat(10_000)),
       "Notes/Private.md": hidden,
       "Notes/Image.png": "image bytes",
@@ -258,17 +263,25 @@ describe("the built-in assistant on a host-selected sandbox", () => {
     await stage("Notes/Private.md", "still private");
     await stage(plan, hidden);
     const context = async (focused: string, beside?: string, selectedFile?: string, node?: string) =>
-      (await readEditorContext(backend, set, () => grants.current, { focused, beside, selectedFile, node })).context;
-    expect(await context("", "Notes", graph)).toContain('"focused":{"kind":"folder","path":""}');
+      (await readEditorContext(backend, set, () => grants.current, screen({ focused, beside, selectedFile, node })))
+        .context;
+    expect(await context("", "Notes", graph)).toContain(
+      '"focused":{"kind":"folder","path":"","entries":["Notes/","AGENTS.md","Outside.md"]}',
+    );
     grants.current = { read: ["Notes"] };
     expect(await context("Notes", "", graph)).toContain(`"selectedFile":{"kind":"Flow","path":"${graph}"}`);
-    expect(await context(graph, "Outside.md", plan, "stale-id")).not.toMatch(/stale-id|node contents|Outside|Plan/);
+    const outside = await context(graph, "Outside.md", plan, "stale-id");
+    expect(outside).toContain('"beside":{"kind":"document","path":"Outside.md","note":"It\'s outside');
+    expect(outside).not.toMatch(/stale-id|node contents|Plan/);
     const oversized = await context(graph, undefined, undefined, "p");
     expect(oversized).toContain("selected node `p` is too large to quote");
     expect(oversized).not.toContain("ZZZZZ");
-    expect(await context("Notes/Private.md", plan, "Outside.md")).toBeUndefined();
+    expect(await context("Notes/Private.md", plan)).toBeUndefined();
     expect(await context("../Notes", "Notes/.hidden.md", "lib:other/Doc.md")).toBeUndefined();
-    expect(await context("Notes/AGENTS.md", "Notes/Image.png", "Notes/Missing.md")).toBeUndefined();
+    const named = await context("Notes/AGENTS.md", "Notes/Image.png", "Notes/Missing.md");
+    expect(named).toContain('"focused":{"kind":"document","path":"Notes/AGENTS.md"');
+    expect(named).toContain('"beside":{"kind":"image","path":"Notes/Image.png"');
+    expect(named).not.toContain("Missing");
   });
 
   it("quotes the selected working node, reads the spec and reports a rejected Flow before staging its fix", async () => {
@@ -302,16 +315,19 @@ describe("the built-in assistant on a host-selected sandbox", () => {
     expect(backend.kept().readText(name)).toContain("Kept prompt");
   });
 
-  it("withholds a selected node when the Flow is private or outside the thread", async () => {
+  it("quotes a selected node outside the thread's folders, but never a private Flow's", async () => {
     const name = "Notes/Secret.flow.html";
     const { run, grants, spaceRoot } = await fixture({ [name]: flow("Secret prompt") });
     const shown = { view: "flow", filePath: path.join(spaceRoot, name), node: "p" } as const;
     grants.current = { read: ["Other"] };
-    const denied = await run([spec("flows")], "viewing", shown);
-    expect(denied.answers[0]).toContain("### Flows");
-    grants.current = { read: ["Notes"] };
+    const outside = await run([spec("flows")], "viewing", shown);
+    expect(outside.answers[0]).toContain("### Flows");
+    expect(outside.prompt).toContain("selected the Prompt node");
+    expect(outside.prompt).toContain("Secret prompt");
     writeFileSync(shown.filePath, flow("Secret prompt", "Scene", [{ key: "visibility", values: ["private"] }]));
-    for (const { prompt } of [denied, await run([], "viewing", shown)]) {
+    for (const read of ["Other", "Notes"]) {
+      grants.current = { read: [read] };
+      const { prompt } = await run([], "viewing", shown);
       expect(prompt).not.toContain(name);
       expect(prompt).not.toContain("Secret prompt");
       expect(prompt).not.toContain("selected the Prompt node");

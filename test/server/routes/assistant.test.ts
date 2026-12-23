@@ -412,6 +412,43 @@ describe("the chat route", () => {
     }
   });
 
+  it("names an open Class, and the other tabs open but for private and missing ones", async () => {
+    writeFileSync(path.join(spaceRoot, "Cast.class.html"), "");
+    writeFileSync(path.join(spaceRoot, "Poster.canvas.html"), "");
+    writeFileSync(path.join(spaceRoot, "Diary.md"), "---\nvisibility: private\n---\nmine\n");
+    mkdirSync(path.join(spaceRoot, "stills"));
+    const closed = tempDir("pragma-assistant-closed-");
+    writeFileSync(path.join(closed, "still.png"), "");
+    giveSpaceLibraries(configDir, spaceRoot, [{ id: "closed", label: "Closed", path: closed, access: "read-only" }]);
+    const app = createSpaceApiRoutes(spaceRoot, undefined, { ownMachine: true });
+    const promptFor = async (query: string, tabs: unknown) => {
+      const model = answering("ok");
+      resolvedTo.model = model;
+      const res = await app.request(`/api/chat?${query}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ thread: newThreadId(), scope: "", message: "hi", model: "mock/model", tabs }),
+      });
+      expect(res.status).toBe(200);
+      return String(model.doStreamCalls[0].prompt[0].content);
+    };
+
+    const tabs = ["Poster.canvas.html", "Diary.md", "Gone.md", "lib:closed/still.png", "../outside.md", 7, "stills"];
+    const prompt = await promptFor("classPath=Cast.class.html", tabs);
+    expect(prompt).toContain("The user currently has the Class `Cast.class.html` open as its notes");
+    expect(prompt).toContain("- `Poster.canvas.html`. Its link is [[Poster.canvas.html]].\n- `stills`. Its link is ");
+    expect(prompt).not.toMatch(/Diary|Gone|closed\/still|outside/);
+    expect(await promptFor("besideClassPath=Cast.class.html", undefined)).toContain(
+      "other editor group shows the Class `Cast.class.html` as its notes",
+    );
+    writeFileSync(path.join(spaceRoot, "Song.mp3"), "");
+    writeFileSync(path.join(spaceRoot, "Film.cube"), "");
+    const unread = await promptFor("lutPath=Film.cube&besideAudioPath=Song.mp3", undefined);
+    expect(unread).toContain("the LUT `Film.cube` open in a read-only preview, which you can't read");
+    expect(unread).toContain("other editor group shows the audio file `Song.mp3`, which you can't read");
+    expect(await promptFor("path=Diary.md", "Poster.canvas.html")).not.toContain("Poster");
+  });
+
   // None means none: a library the assistant may not see puts nothing of its
   // own on screen, its images included.
   it("names a library's file in its own view only where the assistant may read the library", async () => {

@@ -18,6 +18,8 @@ const call = z.strictObject({
       "list_space_files",
       "read_space_file",
       "search_space_passages",
+      "look_at_image",
+      "look_at_gallery",
       "read_pragma_spec",
       "propose_create_document",
       "propose_edits",

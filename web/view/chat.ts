@@ -561,7 +561,7 @@ export function wireChat(deps: ChatDeps): Chat {
   status.append(progress);
   progress.hidden = true;
   const scopeNotice = el("div", "thread-scope-notice");
-  const scopeText = el("span", "caption", "This thread can’t access the active tab.");
+  const scopeText = el("span", "caption", "This thread can’t change the active tab.");
   scopeText.setAttribute("role", "status");
   const newHere = el("button", "btn", "New thread");
   newHere.type = "button";
@@ -1646,6 +1646,7 @@ export function wireChat(deps: ChatDeps): Chat {
           thread: thread.id,
           scope: thread.scope,
           message: text,
+          ...(turn.screen.tabs.length > 0 && { tabs: [...turn.screen.tabs] }),
           ...(attached.length > 0 && { attached }),
           ...(turn.keepModel && { keepModel: true }),
         },

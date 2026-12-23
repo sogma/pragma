@@ -278,6 +278,8 @@ async function run(
       {
         signal,
         scope: launch.scope,
+        shown: editor.shown,
+        looks: editor.looks,
         prompting: () => prompting,
         async invoke(command) {
           silence.heard();

@@ -77,7 +77,7 @@ const read = (app: SpaceApp, name = note) => get<TextFileResponse>(app, `file?pa
 function model(run: (tools: ToolSet) => Promise<void>, reply = "Changes ready for review.") {
   return vi.spyOn(chat, "runChat").mockImplementation(async (_root, _shown, _history, message, _model, options) => {
     assert(options?.sandbox);
-    return options.sandbox.run({ message, mode: options.mode ?? "suggesting" }, async (_instructions, tools) => {
+    return options.sandbox.run({ message, mode: options.mode ?? "suggesting" }, async ({ tools }) => {
       await run(tools);
       return { reply };
     });

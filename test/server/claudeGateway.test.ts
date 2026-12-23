@@ -169,6 +169,33 @@ describe("isolated Claude model traffic", () => {
     expect(send).not.toHaveBeenCalled();
   });
 
+  it("carries a picture a tool answered with, by its bytes alone", async () => {
+    const send = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ ok: true }));
+    const { status } = await fixture(send);
+    const looks = Object.keys(privateToolInputs(false, true, { image: true, gallery: true })).map((name) => ({
+      name: `mcp__pragma__${name}`,
+      input_schema: { type: "object" },
+    }));
+    const answered = (...content: unknown[]) => ({
+      ...body,
+      tools: looks,
+      messages: [{ role: "user", content: [{ type: "tool_result", tool_use_id: "look", content }] }],
+    });
+    const image = (source: object) => ({ type: "image", source });
+    const bytes = { type: "base64", media_type: "image/png", data: "iVBORw0KGgo=" };
+    expect(await status({}, answered({ type: "text", text: "The canvas:" }, image(bytes)))).toBe(200);
+    expect(send).toHaveBeenCalledOnce();
+    for (const source of [
+      { type: "url", url: "https://example.com/a.png" },
+      { type: "file", file_id: "file_1" },
+      { ...bytes, media_type: "image/svg+xml" },
+      { ...bytes, data: "https://example.com/a.png" },
+    ])
+      expect(await status({}, answered(image(source)))).toBe(400);
+    expect(await status({}, answered(null))).toBe(400);
+    expect(send).toHaveBeenCalledOnce();
+  });
+
   it("never forwards upstream redirects, credentials or failure details", async () => {
     const send = vi
       .fn<typeof fetch>()

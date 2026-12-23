@@ -44,6 +44,17 @@ describe("Codex private MCP permission requests", () => {
     }
   });
 
+  it.each([
+    ["look_at_image", { path: "Poster.canvas.html" }],
+    ["look_at_gallery", { from: 21 }],
+  ] as const)("allows %s only in a turn with something to look at", (tool, args) => {
+    for (const shown of [false, true]) {
+      const gate = createCodexPermissions(privateToolInputs(false, true, { image: shown, gallery: shown }));
+      gate.observe({ ...call, title: `pragma: ${tool}`, rawInput: { ...input, tool, arguments: args } });
+      expect(gate.request(request)).toEqual(shown ? selected : cancelled);
+    }
+  });
+
   it("denies a spec request if the host did not offer the spec", () => {
     const gate = createCodexPermissions(privateToolInputs(true, false));
     const tool = "read_pragma_spec";

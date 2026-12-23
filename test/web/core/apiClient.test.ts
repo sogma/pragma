@@ -455,7 +455,13 @@ describe("postChat", () => {
     async (agent) => {
       const { signal } = new AbortController();
       const body = { ...turn("Read this"), agent, mode: "viewing" as const };
-      const editor = { focused: "a b.flow.html", node: "gen text&1", beside: "rows.table.html", selectedFile: "a.md" };
+      const editor = {
+        focused: "a b.flow.html",
+        node: "gen text&1",
+        beside: "rows.table.html",
+        selectedFile: "a.md",
+        tabs: ["Poster.canvas.html"],
+      };
       const extra = { scopes: ["secret"], text: "file contents", previewing: true };
       fetchMock.mockImplementation(async () => jsonResponse({ reply: "Done." }));
       await postAgentChat({ ...body, editor: { ...editor, ...extra } }, signal);

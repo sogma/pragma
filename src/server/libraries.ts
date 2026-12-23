@@ -7,7 +7,7 @@ import { existsSync } from "node:fs";
 import { findSpaceId, type LibraryLocation, loadGlobalConfig } from "../config/loadConfig.ts";
 import type { Access, AssistantAccess, LibraryEntry, LibraryRow, SpaceLibrariesResponse } from "../protocol/api.ts";
 import { LIBRARIES_FILENAME, libraryDeclarations, serializeLibrariesFile } from "../protocol/libraries.ts";
-import { isLibraryId } from "../protocol/rootedPath.ts";
+import { isLibraryId, isLibraryRoot, parseRootedPath } from "../protocol/rootedPath.ts";
 import { type EntryListFileKind, readEntryListFile } from "./entryListFile.ts";
 import { namedEntryPath } from "./entryOnDisk.ts";
 import { withoutContentView } from "./workArea/contentView.ts";
@@ -56,6 +56,21 @@ export function readLibraries(spaceRoot: string): LibraryEntry[] {
       ? []
       : [{ ...declared, path, access: location.access, assistant: assistantAccess(location) }];
   });
+}
+
+/** Whether a path names a file of a library the assistant may not read, or
+ * one that doesn't parse. Such a library puts nothing of its own on screen for
+ * the assistant, its images included: None means none. */
+export function isClosedLibraryPath(spaceRoot: string, named: string): boolean {
+  let root: ReturnType<typeof parseRootedPath>["root"];
+  try {
+    ({ root } = parseRootedPath(named));
+  } catch {
+    return true;
+  }
+  if (!isLibraryRoot(root)) return false;
+  const library = readLibraries(spaceRoot).find((entry) => entry.id === root.library);
+  return library === undefined || library.assistant === "none";
 }
 
 /** Every library the space declares, for the Libraries panel. One this host

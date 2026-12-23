@@ -9,11 +9,14 @@ import { type ChatActivity, startChatActivity } from "./chatProgress.ts";
 import { readEditorContext, type SandboxEditor } from "./editorContext.ts";
 import type { EditorSandbox } from "./editorSandbox.ts";
 import { withSandboxRecords } from "./sandboxStore.ts";
+import { openScreen, type ScreenPictures } from "./screen.ts";
 import { check } from "./spaceSnapshot.ts";
 import { boundThread, openThreadSandbox } from "./threadSandbox.ts";
 
 export type AcpTurnInput = Pick<ChatRequestBody, "thread" | "scope" | "message" | "mode" | "agentModel"> & {
   editor?: SandboxEditor;
+  /** Where the pictures on screen are kept once drawn. */
+  pictures?: ScreenPictures;
   images?: AgentSnapshot[];
   stop?: () => void;
 };
@@ -39,7 +42,7 @@ export async function runAcpTurn(
   root: string,
   host: EditorSandbox,
   launch: AcpLaunch | (() => Promise<AcpLaunch>),
-  { thread, scope, message, mode, agentModel, images, editor, stop }: AcpTurnInput,
+  { thread, scope, message, mode, agentModel, images, editor, pictures, stop }: AcpTurnInput,
   signal: AbortSignal,
   agent: AcpAgent,
 ) {
@@ -78,10 +81,11 @@ export async function runAcpTurn(
             const ready = typeof prepared === "function" ? await prepared() : prepared;
             signal.throwIfAborted();
             check(ready.account === account, "denied", "Unexpected agent account.");
+            const screen = editor && openScreen(root, host, editor, pictures);
             const editorContext =
-              editor &&
+              screen &&
               (async () => {
-                const result = await readEditorContext(active.backend, active.thread, active.grants, editor);
+                const result = await readEditorContext(active.backend, active.thread, active.grants, screen);
                 return result.context;
               });
             const adapter = createAcpAdapter(
@@ -101,6 +105,7 @@ export async function runAcpTurn(
               prompt: message,
               images: images?.map(({ image }) => image),
               signal,
+              screen,
               grants() {
                 const current = active.grants();
                 return current && mode === "viewing" ? { read: current.read } : current;
@@ -111,7 +116,7 @@ export async function runAcpTurn(
               },
             });
             check(outcome.status !== "cancelled", "closed", "The agent turn was cancelled.");
-            if (outcome.status === "completed") return { reply };
+            if (outcome.status === "completed") return { reply, ...screen?.sent() };
             throw new UnfinishedReplyError(outcome.reason ?? "The agent could not finish the turn.", reply.trim());
           } catch (error) {
             check(!signal.aborted, "closed", "The agent turn was cancelled.");

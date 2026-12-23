@@ -1,5 +1,5 @@
 import path from "node:path";
-import { APICallError, isStepCount, type ModelMessage, streamText, type ToolSet, tool } from "ai";
+import { isStepCount, type ModelMessage, streamText, type ToolSet, tool } from "ai";
 import { z } from "zod";
 import {
   keepsGenerationLog,
@@ -16,7 +16,6 @@ import {
 } from "../protocol/agentsAddress.ts";
 import type {
   AssistantAccess,
-  CanvasLayerRead,
   ChatAttachment,
   ChatImageReference,
   ChatMessage,
@@ -59,12 +58,12 @@ import {
   isAppletFile,
   isCanvasFile,
   isFlowFile,
+  isLutFile,
   isMarkdownFile,
   pdfMediaTypeForPath,
   rasterImageMediaTypeForPath,
   rowWithId,
   type TableColumn,
-  thumbnailKindForPath,
   videoMediaTypeForPath,
 } from "../protocol/types.ts";
 import { wikilinkFromRoot } from "../protocol/wikilink.ts";
@@ -76,21 +75,13 @@ import {
   readSkillForAssistant,
   skillsSection,
 } from "./assistantSkills.ts";
-import { drawCanvasFor } from "./canvasPicture.ts";
 import { type CanvasPictureStore, createDiskCanvasPictureStore } from "./canvasPictureStore.ts";
 import { describeSelectedNode, describeSelection, sliceLines } from "./chatSelection.ts";
 import { checkProposal, type ProposedEntries } from "./checkProposal.ts";
 import { contentFiles } from "./contentFiles.ts";
 import { applyChanges, CHANGES_DESCRIPTION, changesInput, type TextChange } from "./findReplace.ts";
 import { generationsTool } from "./generationsTool.ts";
-import {
-  type InlinePicture,
-  imageProcessor,
-  inlinePicture,
-  type NamedBox,
-  type Picture,
-  pictureForModel,
-} from "./imageProcessor.ts";
+import { type InlinePicture, imageProcessor, type NamedBox, type Picture, pictureForModel } from "./imageProcessor.ts";
 import { libraryRows } from "./libraries.ts";
 import { collectMcpTools, type McpConnector } from "./mcpTools.ts";
 import { type PlaceTypes, placeTypes } from "./propertyTypes.ts";
@@ -104,6 +95,20 @@ import {
   resolveWithinSpace,
   spaceSkillsFolder,
 } from "./rootedFiles.ts";
+import {
+  createLooks,
+  folderEntries,
+  isLookable,
+  isSpaceCanvas,
+  LOOK_AT_GALLERY_DESCRIPTION,
+  LOW_DETAIL,
+  type LookItem,
+  lookAtImageDescription,
+  lookInputs,
+  namingPictures,
+  pictureName,
+  unshown,
+} from "./shownPictures.ts";
 import { skillFilePath } from "./skills.ts";
 import {
   findNameCollision,
@@ -120,8 +125,8 @@ import { createSpaceReader, toolSet } from "./spaceReader.ts";
 import { readStructure } from "./structure.ts";
 import { attachedPdf, attachedText, inTheMessage, REGION_BOXES, regionsInWords } from "./threadLog.ts";
 import type { ChatImages } from "./threads.ts";
-import { fileVersion, type ThumbnailFacts, type ThumbnailStore, thumbnailMediaType } from "./thumbnailStore.ts";
-import { buildTree, filterPrivateNodes, isPrivateFile, rootScopesOnDisk, scopesOnDisk, spaceListing } from "./tree.ts";
+import type { ThumbnailStore } from "./thumbnailStore.ts";
+import { isPrivateFile, rootScopesOnDisk, scopesOnDisk } from "./tree.ts";
 import type { AssistantTurn } from "./workArea/assistantTurn.ts";
 import type { ChatActivity } from "./workArea/chatProgress.ts";
 import { withoutContentView } from "./workArea/contentView.ts";
@@ -218,25 +223,8 @@ async function howToSeeCanvas(filePath: string, address: string): Promise<string
   );
 }
 
-/** Whether an address names a canvas in the space, which the model is shown
- * as its flattened picture. */
-function isSpaceCanvas(address: string): boolean {
-  try {
-    const target = parseRootedPath(address);
-    return target.root === "space" && isCanvasFile(target.path);
-  } catch {
-    return false;
-  }
-}
-
 // Said of an open canvas: its pane saves the file it holds over any other write.
 const CANVAS_HELD = "It can't be changed from chat while it's open: describe any change for the user to make there.";
-
-// A model that takes no images, or none this large, refuses the request that
-// carries one; a rate limit or an outage says nothing about the image.
-function refusedRequest(error: unknown): error is APICallError {
-  return APICallError.isInstance(error) && [400, 413, 415, 422].includes(error.statusCode ?? 0);
-}
 
 // The ceiling on model ↔ tool round-trips in one turn. A turn rarely
 // exceeds a handful of steps (read, search, read, edit); the ceiling exists
@@ -259,17 +247,6 @@ const REASONING_OUTPUT_TOKENS = 64_000;
 const CHAT_ANSWER_LIMIT = 20_000;
 const CHAT_SEARCH_MATCHES = 50;
 const CHAT_LINE_CHARS = 200;
-
-// How many thumbnails one look at a gallery sends, and one turn at most.
-// Each rides along with every later step of the turn, and a provider may
-// refuse a request carrying more than 100 images.
-const GALLERY_LOOK_IMAGES = 20;
-const GALLERY_TURN_IMAGES = 40;
-
-// Asks for a thumbnail at low detail, a flat charge per image, of the one
-// provider that takes it per image. Another sets a resolution for a whole
-// request only, which would blur a full image looked at in the same turn.
-const LOW_DETAIL = { openai: { imageDetail: "low" } };
 
 // Ends a stretch of a request that the next one repeats, for the provider
 // that rereads it at a lower price only when asked to. Set on the blocks
@@ -298,6 +275,13 @@ type ShownPicture = { filePath: string; path: string };
  * a library's raster image can be one. */
 export type SelectedFile = { filePath: string; path: string; previewing: boolean };
 
+/** A tab open behind another, by its file and the path it's named by. */
+export type OpenTab = { filePath: string; path: string };
+
+/** The most background tabs a turn names: past it the list says little about
+ * what the user is doing, and every turn pays for it. */
+export const OPEN_TABS_NAMED = 50;
+
 /** What the editor's center pane is showing, down to no file at all. The
  * assistant's context and tools key off this rather than a bare file path, so
  * a stale `filePath` can't make `edit_current_document` overwrite an open
@@ -310,10 +294,13 @@ export type EditorContext =
   | { view: "folder"; dirPath: string; path?: string }
   | ImageView
   | { view: "video"; filePath: string; path?: string }
+  | { view: "audio"; filePath: string; path?: string }
+  | { view: "lut"; filePath: string; path?: string }
   | { view: "pdf"; filePath: string; path?: string }
   | { view: "applet"; filePath: string; path?: string }
   | { view: "flow"; filePath: string; path?: string; node?: string }
   | { view: "table"; filePath: string; path?: string }
+  | { view: "class"; filePath: string; path?: string }
   | { view: "canvas"; filePath: string; path?: string }
   | { view: "none" };
 
@@ -451,16 +438,6 @@ function heldByPane(relative: string, before: string, after: string): string[] {
  * every tree a model is handed.
  *
  * A library's folder, under the library's `rootDir`, keeps no order. */
-// A folder's entries as the assistant is told them: the folder's own order,
-// private files left out. A gallery look numbers them the same way, so a
-// position it gives is the one in this listing.
-async function folderEntries(rootDir: string, dirPath: string, library = false) {
-  return filterPrivateNodes(
-    rootDir,
-    await buildTree(dirPath, rootDir, library ? "library" : "space", { depth: 1, ...(library ? {} : spaceListing()) }),
-  );
-}
-
 async function describeFolder(rootDir: string, dirPath: string, library = false): Promise<string> {
   const entries = await folderEntries(rootDir, dirPath, library);
   if (entries.length === 0) return "The folder is empty.";
@@ -475,77 +452,37 @@ async function describeFolder(rootDir: string, dirPath: string, library = false)
   return `It has no \`_structure.json\`, so its entries come in the folder's own order: ${names}.`;
 }
 
-/** One entry a gallery look names: its line, and its thumbnail when it has one. */
-type GalleryItem = { text: string; image?: { mediaType: string; data: Uint8Array } };
-
-// A clip's length as the player shows it: 0:05, 1:02:03.
-function clipLength(seconds: number): string {
-  const whole = Math.round(seconds);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  const [hours, minutes] = [Math.floor(whole / 3600), Math.floor((whole % 3600) / 60)];
-  return hours > 0 ? `${hours}:${pad(minutes)}:${pad(whole % 60)}` : `${minutes}:${pad(whole % 60)}`;
+// A gallery on screen, its folder in the space or a library.
+function describeShownFolder(
+  spaceRoot: string,
+  dirPath: string,
+  address: string,
+  libraries: readonly LibraryRow[],
+): Promise<string> {
+  const library = libraryRowOf(libraries, address);
+  return library?.path ? describeFolder(library.path, dirPath, true) : describeFolder(spaceRoot, dirPath);
 }
 
-function describeThumbnail(kind: "image" | "video", { width, height, duration }: ThumbnailFacts): string {
-  return kind === "video" && duration !== undefined
-    ? `video, ${width} × ${height}, ${clipLength(duration)}`
-    : `${kind}, ${width} × ${height}`;
-}
-
-/** A look at a space gallery from position `from`: the next images and clips,
- * each with the thumbnail the gallery made of it, sending at most `room`.
- * One with no thumbnail yet is named as not seen, so the model doesn't take
- * the gap for the folder's end. */
-async function lookAtGallery(
-  folder: ResolvedRootedPath,
-  store: ThumbnailStore,
-  from: number,
-  room: number,
-): Promise<GalleryItem[]> {
-  const turnLimit =
-    `That's the ${GALLERY_TURN_IMAGES} thumbnails one turn may see. Answer from those; the rest can be ` +
-    "seen in a later turn.";
-  if (room <= 0) return [{ text: turnLimit }];
-  const entries = await folderEntries(folder.rootDir, folder.filePath);
-  const items: GalleryItem[] = [];
-  let walked = 0;
-  let sent = 0;
-  for (let index = from - 1; index < entries.length; index++) {
-    const node = entries[index];
-    if (node.type !== "file") continue;
-    const file = contentFiles.path(folder.filePath, node.name);
-    const named = `${index + 1}. \`${formatWithinRoot(folder, file)}\``;
-    const kind = thumbnailKindForPath(node.name);
-    if (!kind) {
-      if (imageMediaTypeForPath(node.name)) {
-        items.push({ text: `${named}: a vector image; read_space_file reads its source.` });
-      } else if (isCanvasFile(node.name)) {
-        items.push({ text: `${named}: a canvas, not seen here; look_at_image sees its flattened picture.` });
-      }
-      continue;
-    }
-    if (sent === room) return [...items, { text: turnLimit }];
-    if (walked === GALLERY_LOOK_IMAGES) {
-      const next = `More follow: call look_at_gallery with from ${index + 1} for the next ${GALLERY_LOOK_IMAGES}.`;
-      return [...items, { text: next }];
-    }
-    walked++;
-    const stats = await contentFiles.stat(file).catch(() => undefined);
-    if (!stats) continue;
-    const key = { root: folder.rootDir, file, version: fileVersion(stats) };
-    const facts = await store.facts(key);
-    const data = facts && facts.thumbnail !== false ? await store.read(key) : undefined;
-    const mediaType = data && thumbnailMediaType(data);
-    if (!facts) {
-      items.push({ text: `${named}: ${kind}, not seen: it has no thumbnail until the gallery shows its tile.` });
-    } else if (!data || !mediaType) {
-      items.push({ text: `${named}: ${describeThumbnail(kind, facts)}, not seen: the browser couldn't draw it.` });
-    } else {
-      items.push({ text: `${named}: ${describeThumbnail(kind, facts)}`, image: { mediaType, data } });
-      sent++;
-    }
-  }
-  return items.length > 0 ? items : [{ text: `There are no images or clips from position ${from} on.` }];
+/** The other tabs open in the editor, named and never read here: a private
+ * one, or one that isn't there to open, is left out. */
+async function describeOpenTabs(tabs: readonly OpenTab[], linkTo: LinkTo): Promise<string | undefined> {
+  const named = await Promise.all(
+    tabs.map(async ({ filePath, path: address }) => {
+      const entry = await contentFiles.stat(filePath).catch(() => undefined);
+      if (!entry || (await isPrivateFile(filePath))) return [];
+      return [`- \`${address || "."}\`.${itsLink(linkTo, address, entry.isDirectory())}`];
+    }),
+  );
+  const lines = named.flat();
+  if (lines.length === 0) return undefined;
+  const more = lines.length - OPEN_TABS_NAMED;
+  return [
+    "The user also has these open in tabs they aren't looking at. They're named only so you know what's open: " +
+      "read one when they ask about it.",
+    "",
+    ...lines.slice(0, OPEN_TABS_NAMED),
+    ...(more > 0 ? [`- And ${more} more.`] : []),
+  ].join("\n");
 }
 
 /** The tab the user's other editor group shows. Named, never quoted: the
@@ -556,6 +493,7 @@ async function describeBeside(
   beside: EditorContext,
   linkTo: LinkTo,
   mode: ChatMode,
+  libraries: readonly LibraryRow[],
 ): Promise<string | undefined> {
   if (beside.view === "none") return undefined;
   const relative = addressOf(spaceRoot, beside);
@@ -565,18 +503,24 @@ async function describeBeside(
     folder: `the folder ${named} in the gallery`,
     image: `the image ${named}`,
     video: `the video ${named}, which you can't read`,
+    audio: `the audio file ${named}, which you can't read`,
+    lut: `the LUT ${named}, which you can't read`,
     pdf: `the PDF ${named}, ${PDF_UNREAD}`,
     applet: `the applet ${named}, running`,
     flow: `the Flow ${named} as its node graph`,
     table: `the Table ${named} as rows and columns`,
+    class: `the Class ${named} as its notes`,
     canvas: `the canvas ${named}`,
   }[beside.view];
   const sentences = [
     `The user's other editor group shows ${surface}.${itsLink(linkTo, relative, beside.view === "folder")}`,
   ];
+  if (beside.view === "folder")
+    sentences.push(await describeShownFolder(spaceRoot, beside.dirPath, relative, libraries));
   if (beside.view === "image") sentences.push(howToSee(beside));
   if (beside.view === "canvas") sentences.push(await howToSeeCanvas(beside.filePath, relative), CANVAS_HELD);
-  const hidden = beside.view === "document" || beside.view === "applet" || isPaneBackedView(beside);
+  const hidden =
+    beside.view === "document" || beside.view === "applet" || beside.view === "class" || isPaneBackedView(beside);
   const isPrivate = hidden && (await isPrivateFile(beside.filePath));
   if (hidden) {
     sentences.push(
@@ -609,7 +553,9 @@ async function describeSelectedFile(selected: SelectedFile & { folder: boolean }
       ? "audio file"
       : pdfMediaTypeForPath(filePath)
         ? "PDF"
-        : undefined;
+        : isLutFile(filePath)
+          ? "LUT"
+          : undefined;
   const surface = folder
     ? `the folder ${named}`
     : image
@@ -735,6 +681,7 @@ async function buildSpaceContext(
   skills: readonly AssistantSkill[],
   scopedRules: readonly ScopeRules[],
   outside: (address: string) => boolean,
+  tabs: readonly OpenTab[],
 ): Promise<string> {
   const sections: string[] = [];
   let startDir: string;
@@ -758,10 +705,7 @@ async function buildSpaceContext(
     startDir = placed(address, path.dirname(context.filePath));
   } else if (context.view === "folder") {
     const address = addressOf(spaceRoot, context);
-    const library = libraryRowOf(libraries, address);
-    const description = library?.path
-      ? await describeFolder(library.path, context.dirPath, true)
-      : await describeFolder(spaceRoot, context.dirPath);
+    const description = await describeShownFolder(spaceRoot, context.dirPath, address, libraries);
     sections.push(
       `The user is currently viewing the folder \`${address || "."}\` in the gallery, as tiles or cards, ` +
         `not a single document — there is no "current document" open, so read_current_document and ` +
@@ -769,14 +713,21 @@ async function buildSpaceContext(
         libraryNote(libraries, address),
     );
     startDir = placed(address, context.dirPath);
-  } else if (context.view === "image" || context.view === "video" || context.view === "pdf") {
+  } else if (
+    context.view === "image" ||
+    context.view === "video" ||
+    context.view === "audio" ||
+    context.view === "lut" ||
+    context.view === "pdf"
+  ) {
     const address = addressOf(spaceRoot, context);
-    const surface =
-      context.view === "image"
-        ? `the image \`${address}\` open in a read-only preview`
-        : context.view === "video"
-          ? `the video \`${address}\` open in a player`
-          : `the PDF \`${address}\` open in a read-only viewer, ${PDF_UNREAD}`;
+    const surface = {
+      image: `the image \`${address}\` open in a read-only preview`,
+      video: `the video \`${address}\` open in a player`,
+      audio: `the audio file \`${address}\` open in a player, which you can't read`,
+      lut: `the LUT \`${address}\` open in a read-only preview, which you can't read`,
+      pdf: `the PDF \`${address}\` open in a read-only viewer, ${PDF_UNREAD}`,
+    }[context.view];
     sections.push(
       `The user currently has ${surface}, not a text ` +
         `document — there is no "current document" open, so read_current_document and ` +
@@ -834,6 +785,18 @@ async function buildSpaceContext(
     );
     if (node) sections.push(node);
     startDir = placed(address, path.dirname(context.filePath));
+  } else if (context.view === "class") {
+    const address = addressOf(spaceRoot, context);
+    const read = (await isPrivateFile(context.filePath))
+      ? "It's marked `visibility: private`, so its content must never reach you, and read_space_file refuses it."
+      : "Its file holds which notes it takes and how it shows them: read it with read_space_file when answering " +
+        "needs that.";
+    sections.push(
+      `The user currently has the Class \`${address}\` open as its notes, not a text document: there is no ` +
+        `"current document" open, so read_current_document and edit_current_document aren't available this ` +
+        `turn.${itsLink(linkTo, address)} ${read}${libraryNote(libraries, address)}`,
+    );
+    startDir = placed(address, path.dirname(context.filePath));
   } else if (context.view === "applet") {
     const address = addressOf(spaceRoot, context);
     sections.push(
@@ -852,8 +815,11 @@ async function buildSpaceContext(
 
   if (selected) sections.push(await describeSelectedFile(selected, linkTo));
 
-  const besideDescription = beside && (await describeBeside(spaceRoot, beside, linkTo, paneMode(beside)));
+  const besideDescription = beside && (await describeBeside(spaceRoot, beside, linkTo, paneMode(beside), libraries));
   if (besideDescription) sections.push(besideDescription);
+
+  const openTabs = await describeOpenTabs(tabs, linkTo);
+  if (openTabs) sections.push(openTabs);
 
   const rules = await readSpaceRulesFile(spaceRoot);
   if (rules) sections.push(`## This space's operating rules (AGENTS.md)\n\n${rules}`);
@@ -947,6 +913,14 @@ export interface ExternalTools {
   connect?: McpConnector;
 }
 
+/** What a turn may look at on screen: a picture there by the path it's named
+ * by, refused by throwing, and a gallery's thumbnails when one is shown. */
+export interface ScreenLooks {
+  gallery: boolean;
+  image(path: string): Promise<{ path: string; mediaType: string; data: Uint8Array }>;
+  thumbnails?(from: number): Promise<LookItem[]> | LookItem[];
+}
+
 /** How one turn runs: the model's effort, what the assistant may change
  * (absent is "suggesting"), the folder whose thread it is (absent is the
  * space's) and the folders the user let it change besides, what the other
@@ -970,6 +944,8 @@ export interface ChatTurn {
   allowed?: readonly string[];
   beside?: EditorContext;
   selected?: SelectedFile;
+  /** The tabs open behind the ones on screen. */
+  tabs?: readonly OpenTab[];
   chatImages?: ChatImages;
   addedPictures?: readonly string[];
   attached?: readonly ChatAttachment[];
@@ -1060,6 +1036,7 @@ export async function runChatOn(
     allowed: allowances = [],
     beside: shownBeside,
     selected,
+    tabs = [],
     chatImages,
     addedPictures = [],
     attached = [],
@@ -1103,19 +1080,85 @@ export async function runChatOn(
       "describing a change to one, rather than inferring the format from an existing file."
     : "";
 
+  // Both looks, for a turn in the sandbox and one outside it. A provider
+  // whose tool results carry text only gets the pictures in a message after.
+  const lookTools = (looks: ScreenLooks): ToolSet => {
+    const follows = (caption: string) => ({ type: "text" as const, value: `${caption} follows, in the next message.` });
+    const tools: ToolSet = {
+      look_at_image: tool({
+        description: lookAtImageDescription(looks.gallery),
+        inputSchema: lookInputs.look_at_image,
+        execute: async (input) => {
+          const shown = await looks.image(input.path);
+          if (!imagesInToolResults) {
+            imagesForNextStep.push({ caption: `The ${pictureName(shown.path)} you asked to look at:`, ...shown });
+          }
+          return shown;
+        },
+        toModelOutput: ({ output }) =>
+          imagesInToolResults
+            ? {
+                type: "content",
+                value: [
+                  { type: "text", text: `The ${pictureName(output.path)}:` },
+                  { type: "file", data: { type: "data", data: output.data }, mediaType: output.mediaType },
+                ],
+              }
+            : follows(`The ${pictureName(output.path)}`),
+      }),
+    };
+    const { thumbnails } = looks;
+    if (!thumbnails) return tools;
+    tools.look_at_gallery = tool({
+      description: LOOK_AT_GALLERY_DESCRIPTION,
+      inputSchema: lookInputs.look_at_gallery,
+      execute: async ({ from = 1 }) => {
+        const items = await thumbnails(from);
+        if (!imagesInToolResults) {
+          for (const { text, image } of items) {
+            if (image) imagesForNextStep.push({ caption: text, ...image, low: true });
+          }
+        }
+        return items;
+      },
+      toModelOutput: ({ output }) => {
+        if (!imagesInToolResults) {
+          const shown = output.filter((item) => item.image).length;
+          const follow = shown > 0 ? [`The ${shown} thumbnails follow, in the next message.`] : [];
+          return { type: "text", value: [...output.map((item) => item.text), ...follow].join("\n") };
+        }
+        return {
+          type: "content",
+          value: output.flatMap((item) => [
+            { type: "text" as const, text: item.text },
+            ...(item.image
+              ? [
+                  {
+                    type: "file" as const,
+                    data: { type: "data" as const, data: item.image.data },
+                    mediaType: item.image.mediaType,
+                    providerOptions: LOW_DETAIL,
+                  },
+                ]
+              : []),
+          ]),
+        };
+      },
+    });
+    return tools;
+  };
+
   if (sandbox) {
-    const tabPath = (tab?: EditorContext) =>
-      tab && (tab.view === "document" || tab.view === "folder" || isPaneBackedView(tab))
-        ? addressOf(spaceRoot, tab)
-        : undefined;
+    const tabPath = (tab?: EditorContext) => (tab && tab.view !== "none" ? addressOf(spaceRoot, tab) : undefined);
     const editor = {
       focused: tabPath(shown),
       beside: tabPath(shownBeside),
       selectedFile: selected?.path,
       selection: shown.view === "document" ? shown.selection : undefined,
       node: shown.view === "flow" ? shown.node : undefined,
+      tabs: tabs.map((tab) => tab.path),
     };
-    return sandbox.run({ message, mode, editor }, async (instructions, tools, signal, readable, context) => {
+    return sandbox.run({ message, mode, editor }, async ({ instructions, tools, signal, readable, context, looks }) => {
       const [rules, scoped] = await withoutContentView(() =>
         Promise.all([
           readSpaceRulesFile(spaceRoot),
@@ -1134,7 +1177,13 @@ export async function runChatOn(
       ]
         .filter(Boolean)
         .join("\n\n");
-      return streamReply(prompt, { ...tools, ...specTools }, [...history, { role: "user", content: message }], signal);
+      const shownTools = looks ? lookTools(looks) : {};
+      return streamReply(
+        prompt,
+        { ...tools, ...shownTools, ...specTools },
+        [...history, { role: "user", content: message }],
+        signal,
+      );
     });
   }
 
@@ -1376,151 +1425,52 @@ export async function runChatOn(
       () => undefined,
     ));
 
-  // An image reaches the model only through this tool: one the user has on
+  // An image reaches the model only through these looks: one the user has on
   // screen, for the turn that asks, since history carries text alone. A
-  // provider whose tool results carry text only gets it in a message after.
-  // A canvas in the space on screen counts as its picture.
-  const onScreenImages: ShownPicture[] = [context, ...(beside ? [beside] : [])].flatMap((view) => {
-    if (view.view === "image") return rasterImageMediaTypeForPath(view.filePath) ? [view] : [];
-    if (view.view !== "canvas") return [];
-    const address = addressOf(spaceRoot, view);
-    return isSpaceCanvas(address) ? [{ filePath: view.filePath, path: address }] : [];
+  // canvas in the space on screen counts as its picture.
+  const looks = createLooks(spaceRoot, {
+    closed: (address) => assistantAccessOf(libraries, address) === "none",
+    thumbnails,
+    canvasPictures,
   });
-  if (
-    selectedOnDisk &&
-    !selectedOnDisk.folder &&
-    (rasterImageMediaTypeForPath(selectedOnDisk.filePath) || isSpaceCanvas(selectedOnDisk.path))
-  ) {
+  const onScreenImages: ShownPicture[] = [context, ...(beside ? [beside] : [])].flatMap((view) => {
+    if (view.view !== "image" && view.view !== "canvas") return [];
+    const address = addressOf(spaceRoot, view);
+    return isLookable(address) ? [{ filePath: view.filePath, path: address }] : [];
+  });
+  if (selectedOnDisk && !selectedOnDisk.folder && isLookable(selectedOnDisk.path)) {
     onScreenImages.push({ filePath: selectedOnDisk.filePath, path: selectedOnDisk.path });
   }
   // A gallery of the space shows its folder's images: each counts as on
-  // screen for look_at_image, and look_at_gallery shows their thumbnails.
-  const gallery =
-    context.view === "folder" && !isLibraryPath(addressOf(spaceRoot, context))
-      ? resolveRootedPath(spaceRoot, addressOf(spaceRoot, context), "read")
-      : undefined;
-  const inGallery = (filePath: string): ShownPicture | undefined =>
-    gallery &&
-    path.dirname(filePath) === gallery.filePath &&
-    (rasterImageMediaTypeForPath(filePath) || isCanvasFile(filePath))
-      ? { filePath, path: formatWithinRoot(gallery, filePath) }
-      : undefined;
-  // A canvas reaches the model as its flattened picture, drawn only from
-  // images the assistant may see: a layer from a library set to None refuses
-  // the whole picture, which would show that library's pixels.
-  const canvasForModel = async (address: string): Promise<InlinePicture> => {
-    const allow = (layer: CanvasLayerRead) => {
-      if (assistantAccessOf(libraries, layer.path) !== "none") return;
-      throw new Error(`its layer "${layer.name}" draws from a library the assistant can't see`);
-    };
-    const drawn = await drawCanvasFor(spaceRoot, address, allow, canvasPictures).catch((error: Error) => {
-      throw (error as NodeJS.ErrnoException).code === "ENOENT" ? new Error("it isn't there") : error;
-    });
-    if (!drawn) throw new Error("this version of Pragma can't read it as a canvas");
-    return inlinePicture({ mediaType: "image/png", data: drawn.data });
+  // screen for look_at_image. look_at_gallery shows the thumbnails of one,
+  // the focused group's first.
+  const galleries = [context, ...(beside ? [beside] : [])].flatMap((view) => {
+    if (view.view !== "folder" || isLibraryPath(addressOf(spaceRoot, view))) return [];
+    return [resolveRootedPath(spaceRoot, addressOf(spaceRoot, view), "read")];
+  });
+  const inGallery = (filePath: string): ShownPicture | undefined => {
+    const gallery = galleries.find((each) => path.dirname(filePath) === each.filePath);
+    const address = gallery && formatWithinRoot(gallery, filePath);
+    return address !== undefined && isLookable(address) ? { filePath, path: address } : undefined;
   };
-  // Why a canvas can't be shown, to end a sentence of the caller's.
-  const unshown = (error: Error) => error.message.replace(/\.$/, "");
-  const pictureNamed = (address: string) => `${isSpaceCanvas(address) ? "canvas" : "image"} \`${address}\``;
-  const lookedAt: string[] = [];
-  let lookedAtGallery: ChatResponse["lookedAtGallery"];
+  const seesThumbnails = galleries.length > 0 && thumbnails !== undefined;
   const imageTools: ToolSet = {};
-  if (onScreenImages.length > 0 || gallery) {
-    imageTools.look_at_image = tool({
-      description:
-        "See an image the user has on screen, or a canvas as its flattened picture, by the path it's named by " +
-        "above. Each call " +
-        "sends you the whole image, so call it only when the answer depends on what the image depicts: " +
-        "never for what you're already told, such as its name or folder, nor for a task its content " +
-        "doesn't change. You see it for this turn alone: for a later question about what it depicts, " +
-        "look again." +
-        (gallery ? " Every image in the gallery the user is viewing counts as on screen." : ""),
-      inputSchema: z.object({
-        path: z.string().describe("Path of an image or canvas the user has on screen, as it's named above"),
+  if (onScreenImages.length > 0 || galleries.length > 0) {
+    Object.assign(
+      imageTools,
+      lookTools({
+        gallery: galleries.length > 0,
+        async image(named) {
+          const { filePath } = resolveRootedPath(spaceRoot, named, "read");
+          const shown = onScreenImages.find((view) => view.filePath === filePath) ?? inGallery(filePath);
+          if (!shown) throw new Error(`\`${named}\` isn't an image or canvas the user has on screen.`);
+          return { path: shown.path, ...(await looks.image(shown.path)) };
+        },
+        // Never the files, and numbered as the folder's listing above is: this
+        // install's sort stays the gallery's own (localSorts.ts).
+        thumbnails: looks.gallery && galleries[0] && ((from) => looks.gallery?.(galleries[0], from) ?? []),
       }),
-      execute: async (input) => {
-        const { filePath } = resolveRootedPath(spaceRoot, input.path, "read");
-        const shown = onScreenImages.find((view) => view.filePath === filePath) ?? inGallery(filePath);
-        if (!shown) throw new Error(`\`${input.path}\` isn't an image or canvas the user has on screen.`);
-        const picture = isSpaceCanvas(shown.path)
-          ? await canvasForModel(shown.path).catch((error: Error) => {
-              throw new Error(`The canvas \`${shown.path}\` can't be shown: ${unshown(error)}.`);
-            })
-          : await readRasterImage(spaceRoot, shown.path);
-        const image = await pictureForModel(picture);
-        if (!lookedAt.includes(shown.path)) lookedAt.push(shown.path);
-        if (!imagesInToolResults) {
-          imagesForNextStep.push({ caption: `The ${pictureNamed(shown.path)} you asked to look at:`, ...image });
-        }
-        return { path: shown.path, ...image };
-      },
-      toModelOutput: ({ output }) =>
-        imagesInToolResults
-          ? {
-              type: "content",
-              value: [
-                { type: "text", text: `The ${pictureNamed(output.path)}:` },
-                { type: "file", data: { type: "data", data: output.data }, mediaType: output.mediaType },
-              ],
-            }
-          : { type: "text", value: `The ${pictureNamed(output.path)} follows, in the next message.` },
-    });
-  }
-
-  // A gallery's images reach the model as the thumbnails the gallery made,
-  // never the files, numbered as the folder's listing above is: this
-  // install's sort stays the gallery's own (localSorts.ts).
-  if (gallery && thumbnails) {
-    const store = thumbnails;
-    let sentThisTurn = 0;
-    imageTools.look_at_gallery = tool({
-      description:
-        "See the images and clips in the gallery the user is viewing, as its thumbnails (at most 512 px), " +
-        `${GALLERY_LOOK_IMAGES} at a time in the folder's order, each after its position and path. Call it ` +
-        "only when the answer depends on what they depict, and then without asking first. One turn sees at " +
-        `most ${GALLERY_TURN_IMAGES}. For one image in full detail, use look_at_image.`,
-      inputSchema: z.object({
-        from: z
-          .number()
-          .int()
-          .min(1)
-          .optional()
-          .describe("The position to start from, as the folder's listing numbers its entries; 1 when omitted"),
-      }),
-      execute: async ({ from = 1 }) => {
-        const items = await lookAtGallery(gallery, store, from, GALLERY_TURN_IMAGES - sentThisTurn);
-        const seen = items.flatMap((item) => (item.image ? [{ caption: item.text, ...item.image }] : []));
-        sentThisTurn += seen.length;
-        if (sentThisTurn > 0) {
-          lookedAtGallery = { folder: formatWithinRoot(gallery, gallery.filePath), images: sentThisTurn };
-        }
-        if (!imagesInToolResults) imagesForNextStep.push(...seen.map((image) => ({ ...image, low: true })));
-        return items;
-      },
-      toModelOutput: ({ output }) => {
-        const shown = output.filter((item) => item.image).length;
-        if (!imagesInToolResults) {
-          const follow = shown > 0 ? [`The ${shown} thumbnails follow, in the next message.`] : [];
-          return { type: "text", value: [...output.map((item) => item.text), ...follow].join("\n") };
-        }
-        return {
-          type: "content",
-          value: output.flatMap((item) => [
-            { type: "text" as const, text: item.text },
-            ...(item.image
-              ? [
-                  {
-                    type: "file" as const,
-                    data: { type: "data" as const, data: item.image.data },
-                    mediaType: item.image.mediaType,
-                    providerOptions: LOW_DETAIL,
-                  },
-                ]
-              : []),
-          ]),
-        };
-      },
-    });
+    );
   }
 
   // An image made in this thread is the thread's, not the space's, so it is
@@ -2192,7 +2142,7 @@ export async function runChatOn(
       throw new Error(
         `\`${reference.path}\` isn't an image the user has on screen or added to this thread.` +
           (passable.length ? ` Pass one of these exactly as written: ${pathList(passable)}.` : "") +
-          (gallery ? " Any image in the gallery the user is viewing counts as on screen." : ""),
+          (galleries.length > 0 ? " Any image in the gallery the user is viewing counts as on screen." : ""),
       );
     }
     return { path: shown.path };
@@ -2313,14 +2263,14 @@ export async function runChatOn(
       const heading = `The user attached the folder \`${each.path}\`.${link} It holds:`;
       added.push(attachedText(heading, await reader.list(each.path)));
     } else if (isSpaceCanvas(each.path)) {
-      const picture = await canvasForModel(each.path).catch((error: Error) => error);
+      const picture = await looks.canvas(each.path).catch((error: Error) => error);
       if (picture instanceof Error) {
         added.push(
           `(The user attached the canvas \`${each.path}\`${inMessage}, which can't be shown: ${unshown(picture)}.)`,
         );
         continue;
       }
-      if (!lookedAt.includes(each.path)) lookedAt.push(each.path);
+      looks.add(each.path);
       const caption = `The user attached the canvas \`${each.path}\`${inMessage}, as its flattened picture.${link}`;
       await addImage(`${caption} Its file lists its layers, which read_space_file reads.`, picture);
     } else if (rasterImageMediaTypeForPath(each.path) && assistantAccessOf(libraries, each.path) !== "none") {
@@ -2330,7 +2280,7 @@ export async function runChatOn(
         added.push(`(The user attached the image \`${each.path}\`${inMessage}, ${why}.)`);
         continue;
       }
-      if (!lookedAt.includes(each.path)) lookedAt.push(each.path);
+      looks.add(each.path);
       await addImage(`The user attached the image \`${each.path}\`${inMessage}.${link}`, image);
     } else if (readTool) {
       const heading = `The user attached \`${each.path}\`.${link}`;
@@ -2368,6 +2318,7 @@ export async function runChatOn(
     skills,
     promptRules,
     (address) => outsideOf(address) !== undefined,
+    tabs,
   );
 
   const systemForView =
@@ -2405,7 +2356,7 @@ export async function runChatOn(
           "edit right now. Use list_space_files, search_space_files, and read_space_file to look " +
           "at its entries (or anything else in the space) when answering needs more than the " +
           "entries and descriptions already given to you below." +
-          (imageTools.look_at_gallery
+          (seesThumbnails
             ? " You know its images' names, not what they depict: call look_at_gallery when the answer " +
               "depends on what they show, and then without asking first."
             : "")
@@ -2523,18 +2474,7 @@ export async function runChatOn(
         messages,
       );
     } catch (error) {
-      const images = [...lookedAt, ...lookedAtChatImages];
-      if ((images.length > 0 || lookedAtGallery) && refusedRequest(error)) {
-        const named = [
-          ...images.map((looked) => `"${looked}"`),
-          ...(lookedAtGallery ? [`the thumbnails in "${lookedAtGallery.folder || "."}"`] : []),
-        ].join(" and ");
-        const which = images.length === 1 && !lookedAtGallery ? "the image" : images.length > 0 ? "the images" : "";
-        throw new Error(`This model couldn't take ${which ? `${which} ` : ""}${named}: ${error.message}`, {
-          cause: error,
-        });
-      }
-      throw error;
+      throw namingPictures(error, { ...looks.sent(), lookedAtChatImages });
     } finally {
       await mcp.close();
     }
@@ -2545,8 +2485,7 @@ export async function runChatOn(
     ...result,
     changes: proposed.length > 0 ? proposed : undefined,
     proposedImage,
-    lookedAt: lookedAt.length > 0 ? lookedAt : undefined,
-    lookedAtGallery,
+    ...looks.sent(),
     lookedAtChatImages: lookedAtChatImages.length > 0 ? lookedAtChatImages : undefined,
     usedSkills: usedSkills.length > 0 ? usedSkills : undefined,
     readPages: web?.readPages.length ? web.readPages : undefined,

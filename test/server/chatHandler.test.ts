@@ -1188,6 +1188,28 @@ describe("runChatOn", () => {
       expect(offeredTools(onDocument)).not.toContain("look_at_gallery");
     });
 
+    it("shows the gallery beside the focused tab as it shows the focused one", async () => {
+      await writeFile(path.join(shots, "a.png"), PNG);
+      await keep("shots/a.png", { width: 300, height: 200 });
+      const model = scripted([
+        { toolCall: { name: "look_at_gallery", input: {} } },
+        { toolCall: { name: "look_at_image", input: { path: "shots/a.png" } } },
+        { text: "One landscape." },
+      ]);
+
+      const result = await runChatOn(model, spaceRoot, { view: "document", filePath: notePath }, [], "what's beside?", {
+        beside: gallery(),
+        thumbnails: store,
+        imagesInToolResults: true,
+      });
+
+      const system = String(model.doStreamCalls[0].prompt[0].content);
+      expect(system).toContain("other editor group shows the folder `shots` in the gallery");
+      expect(system).toContain("entries come in the folder's own order: a.png.");
+      expect(result.lookedAtGallery).toEqual({ folder: "shots", images: 1 });
+      expect(result.lookedAt).toEqual(["shots/a.png"]);
+    });
+
     it("leaves a library's gallery out", async () => {
       const model = scripted([{ text: "ok" }]);
       await runChatOn(model, spaceRoot, { view: "folder", dirPath: shots, path: "lib:footage/shots" }, [], "hi", {

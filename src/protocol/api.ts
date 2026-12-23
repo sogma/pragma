@@ -3362,6 +3362,8 @@ export interface ChatEditorHint {
   selectedFile?: string;
   selection?: string;
   node?: string;
+  // The tabs open behind those on screen, which the assistant is told by name.
+  tabs?: string[];
 }
 
 /** Image bytes travel with the agent turn so a draft upload can never
@@ -3378,6 +3380,9 @@ export interface ChatRequestBody {
   // An ACP option value, scoped to this agent. Omit to follow its default.
   agentModel?: string;
   editor?: ChatEditorHint;
+  // What `editor` names in a turn of an agent's, for built-in chat: the tabs
+  // open behind the ones the query names, by path.
+  tabs?: string[];
   // The thread the turn belongs to, started by its first turn in `scope`, the
   // folder whose thread it is ("" for the space's own). The host keeps the
   // thread, so a turn sends only its own message.

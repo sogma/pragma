@@ -15,10 +15,12 @@ import {
   specToolDescription,
 } from "../protocolSpec.ts";
 import { readRequestBody } from "../requestBody.ts";
+import { LOOK_AT_GALLERY_DESCRIPTION, lookAtImageDescription } from "../shownPictures.ts";
 import { pragmaVersion } from "../version.ts";
 import { type AgentCommand, type AgentRequest, agentInputs, type CommandResult, workingPassages } from "./agentHost.ts";
 
-type Turn = Pick<AgentRequest, "invoke" | "signal"> & { scope?: string; prompting?(): boolean };
+type Turn = Pick<AgentRequest, "invoke" | "signal"> &
+  Partial<Pick<AgentRequest, "shown" | "looks">> & { scope?: string; prompting?(): boolean };
 const loopback = "127.0.0.1";
 export const PRIVATE_MCP_PORT = 45679;
 const route = "/mcp";
@@ -37,14 +39,31 @@ function relative(name: string): boolean {
 
 // A receipt carries the host's operation and call IDs. The model only needs
 // the logical paths and whether the change is waiting for review.
-function answer(result: CommandResult) {
+function answer(result: CommandResult, shown: readonly string[]) {
   switch (result.kind) {
     case "list":
       return result.paths.every(relative)
         ? text(JSON.stringify({ paths: result.paths, truncated: result.more }))
         : failed();
     case "read":
-      return relative(result.path) ? text(JSON.stringify({ path: result.path, content: result.content })) : failed();
+      return relative(result.path) || shown.includes(result.path)
+        ? text(JSON.stringify({ path: result.path, content: result.content }))
+        : failed();
+    case "pictures":
+      return {
+        content: result.items.flatMap(({ text, image }) => [
+          { type: "text" as const, text },
+          ...(image
+            ? [
+                {
+                  type: "image" as const,
+                  mimeType: image.mediaType,
+                  data: Buffer.from(image.data).toString("base64"),
+                },
+              ]
+            : []),
+        ]),
+      };
     case "passages": {
       const { folders, matches, references } = result.data;
       const visible = [...matches, ...references].every(
@@ -71,13 +90,19 @@ function answer(result: CommandResult) {
 const specInput = z.strictObject({ section: specSectionInput });
 
 // Use the same offers for MCP registration and both adapters' permissions.
-export function privateToolInputs(writable: boolean, hasSpec: boolean) {
-  const { list_space_files, read_space_file, search_space_passages } = agentInputs;
+export function privateToolInputs(
+  writable: boolean,
+  hasSpec: boolean,
+  looks: AgentRequest["looks"] = { image: false, gallery: false },
+) {
+  const { list_space_files, read_space_file, search_space_passages, look_at_image, look_at_gallery } = agentInputs;
   const { propose_create_document, propose_edits, propose_edit_file } = agentInputs;
   return {
     list_space_files,
     read_space_file,
     search_space_passages,
+    ...(looks.image && { look_at_image }),
+    ...(looks.gallery && { look_at_gallery }),
     ...(hasSpec && { read_pragma_spec: specInput }),
     ...(writable && { propose_create_document, propose_edits, propose_edit_file }),
   };
@@ -92,12 +117,26 @@ function tools(
   const mcp = new McpServer({ name: "pragma", version: pragmaVersion });
   const active = (signal: AbortSignal) =>
     !closed() && !turn.signal.aborted && !signal.aborted && turn.prompting?.() !== false;
+  const shown = turn.shown ?? [];
+  // A library's file is named only while it is on screen, to read or look at.
+  function named(command: AgentCommand) {
+    switch (command.name) {
+      case "look_at_gallery":
+        return true;
+      case "search_space_passages":
+        return relative(command.arguments.folder ?? "");
+      case "read_space_file":
+      case "look_at_image":
+        return relative(command.arguments.path) || shown.includes(command.arguments.path);
+      default:
+        return relative(command.arguments.path);
+    }
+  }
   async function run(command: AgentCommand, signal: AbortSignal) {
-    const path = command.name === "search_space_passages" ? (command.arguments.folder ?? "") : command.arguments.path;
-    if (!active(signal) || !relative(path)) return refuse("This request is unavailable.");
+    if (!active(signal) || !named(command)) return refuse("This request is unavailable.");
     try {
       const result = await turn.invoke(command);
-      return active(signal) ? answer(result) : failed();
+      return active(signal) ? answer(result, shown) : failed();
     } catch {
       return failed();
     }
@@ -116,7 +155,8 @@ function tools(
   mcp.registerTool(
     "read_space_file",
     {
-      description: "Read an entire working document by its exact space-relative path.",
+      description:
+        "Read an entire working document by its exact space-relative path, or a file the user has on screen by the path it's named by. Classes, Applets, canvases and vector images can be read but not changed.",
       inputSchema: inputs.read_space_file,
     },
     (args, { signal }) => run({ name: "read_space_file", arguments: args }, signal),
@@ -124,6 +164,20 @@ function tools(
   mcp.registerTool("search_space_passages", workingPassages, (args, { signal }) =>
     run({ name: "search_space_passages", arguments: args }, signal),
   );
+  if (inputs.look_at_image) {
+    mcp.registerTool(
+      "look_at_image",
+      { description: lookAtImageDescription(!!inputs.look_at_gallery), inputSchema: inputs.look_at_image },
+      (args, { signal }) => run({ name: "look_at_image", arguments: args }, signal),
+    );
+  }
+  if (inputs.look_at_gallery) {
+    mcp.registerTool(
+      "look_at_gallery",
+      { description: LOOK_AT_GALLERY_DESCRIPTION, inputSchema: inputs.look_at_gallery },
+      (args, { signal }) => run({ name: "look_at_gallery", arguments: args }, signal),
+    );
+  }
   if (spec && inputs.read_pragma_spec) {
     mcp.registerTool(
       "read_pragma_spec",
@@ -186,7 +240,7 @@ export async function openPrivateMcp(request: Turn, writable: boolean, socket?: 
   request.signal.throwIfAborted();
   const spec = await loadProtocolSpec();
   request.signal.throwIfAborted();
-  const inputs = privateToolInputs(writable, !!spec);
+  const inputs = privateToolInputs(writable, !!spec, request.looks);
   const value = `Bearer ${randomBytes(32).toString("base64url")}`;
   const authorization = Buffer.from(value);
   let closing: Promise<void> | undefined;

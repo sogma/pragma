@@ -45,19 +45,14 @@ import {
 import { uploadedFileName } from "../../protocol/entryName.ts";
 import { textCallOf, UnresolvedModelError } from "../../protocol/modelProvider.ts";
 import { isHiddenPath } from "../../protocol/relativeReference.ts";
-import {
-  basenameOf,
-  formatRootedPath,
-  hasPathScheme,
-  isLibraryRoot,
-  parseRootedPath,
-} from "../../protocol/rootedPath.ts";
+import { basenameOf, formatRootedPath, hasPathScheme } from "../../protocol/rootedPath.ts";
 import { parseSelectedRange } from "../../protocol/selectedRange.ts";
 import { setupNeedOf } from "../../protocol/setupNeed.ts";
 import {
   type EditorContext,
   EffortLevelError,
   linksFrom,
+  type OpenTab,
   runChat,
   type SelectedFile,
   type TurnCounts,
@@ -66,7 +61,7 @@ import { ChatImageError, makeChatImage } from "../chatImages.ts";
 import { keepChatPdf, UnreadablePdf } from "../chatPdfs.ts";
 import { contentFiles } from "../contentFiles.ts";
 import { type CallFacts, recordCall, spaceIdOf } from "../generationLog.ts";
-import { readLibraries } from "../libraries.ts";
+import { isClosedLibraryPath } from "../libraries.ts";
 import { distillerOn } from "../readWebpage.ts";
 import { PathAccessError, resolveRootedPath, resolveWithinSpace } from "../rootedFiles.ts";
 import { isChatAttachments, isChatImageReferences } from "../threadLog.ts";
@@ -97,6 +92,7 @@ import { type AgentSnapshot, agentSnapshots } from "../workArea/agentImages.ts";
 import { createAssistantTurn } from "../workArea/assistantTurn.ts";
 import { type ChatActivity, startChatActivity, stopAcpActivity } from "../workArea/chatProgress.ts";
 import { AgentTurnBusyError } from "../workArea/sandboxStore.ts";
+import { openScreen } from "../workArea/screen.ts";
 import { WorkAreaError } from "../workArea/spaceFS.ts";
 import { address } from "../workArea/spaceSnapshot.ts";
 import { openThreadSandbox, stageChatImage } from "../workArea/threadSandbox.ts";
@@ -115,27 +111,15 @@ function parseSelection(value: string | undefined): SelectedRange | undefined {
 const FILE_VIEW_PARAMS = [
   ["imagePath", "image"],
   ["videoPath", "video"],
+  ["audioPath", "audio"],
+  ["lutPath", "lut"],
   ["pdfPath", "pdf"],
   ["appletPath", "applet"],
   ["flowPath", "flow"],
   ["tablePath", "table"],
+  ["classPath", "class"],
   ["canvasPath", "canvas"],
 ] as const;
-
-// Whether a path names a file of a library the assistant may not read, or one
-// that doesn't parse. Such a library puts nothing of its own on screen, its
-// images included: None means none.
-function isClosedLibraryPath(spaceRoot: string, named: string): boolean {
-  let root: ReturnType<typeof parseRootedPath>["root"];
-  try {
-    ({ root } = parseRootedPath(named));
-  } catch {
-    return true;
-  }
-  if (!isLibraryRoot(root)) return false;
-  const library = readLibraries(spaceRoot).find((entry) => entry.id === root.library);
-  return library === undefined || library.assistant === "none";
-}
 
 // A path the editor sent, against whichever root it names, as its pane
 // resolves it, with the address the assistant names it by. One that isn't
@@ -164,6 +148,23 @@ function parseSelectedFile(spaceRoot: string, query: (name: string) => string | 
   } catch {
     return undefined;
   }
+}
+
+// Each tab named costs a look at its file, to leave a private one out.
+const TABS_CHECKED = 200;
+
+// The tabs open behind those on screen: hints, so one that doesn't resolve is
+// dropped rather than failing the turn.
+function parseOpenTabs(spaceRoot: string, named: unknown): OpenTab[] {
+  if (!Array.isArray(named)) return [];
+  return named.slice(0, TABS_CHECKED).flatMap((tab) => {
+    if (typeof tab !== "string") return [];
+    try {
+      return shownFile(spaceRoot, tab) ?? [];
+    } catch {
+      return [];
+    }
+  });
 }
 
 // The editor pane shows one thing at a time, so every view's own parameter
@@ -332,6 +333,10 @@ const editorHint = z
     selectedFile: hintText.optional(),
     selection: hintText.transform(parseSelectedRange).optional(),
     node: hintText.optional(),
+    tabs: z
+      .array(hintText)
+      .transform((tabs) => tabs.slice(0, TABS_CHECKED))
+      .optional(),
   })
   .optional();
 
@@ -339,7 +344,7 @@ const editorHint = z
 // attachments are snapshots and grant no access to their original files.
 async function acpTurn(c: Context, body: ChatRequestBody, routes: RouteContext) {
   if (!isChatAgent(body.agent)) return c.text("Unknown agent.", 400);
-  const { spaceRoot, editorSandbox } = routes;
+  const { spaceRoot, editorSandbox, thumbnails, canvasPictures } = routes;
   const label = body.agent === "codex" ? "Codex" : "Claude Code";
   const rejected = checkAgentRequest(c, `A ${label} turn`);
   if (rejected) return rejected;
@@ -390,6 +395,7 @@ async function acpTurn(c: Context, body: ChatRequestBody, routes: RouteContext) 
       agentModel,
       images,
       editor: editor.data,
+      pictures: { thumbnails, canvasPictures },
       stop: () => controller.abort(),
     };
     const result = await host.run(spaceRoot, editorSandbox, input, signal);
@@ -483,9 +489,17 @@ export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
           activity = startChatActivity(spaceRoot, editorSandbox, body.thread, c.req.raw.signal);
           let counts: TurnCounts | undefined;
           const turn = runChat(spaceRoot, context, history, body.message, model, {
-            ...(managed && {
-              sandbox: createAssistantTurn(managed.backend, managed.thread, c.req.raw.signal, managed.grants, activity),
-            }),
+            ...(managed &&
+              editorSandbox && {
+                sandbox: createAssistantTurn(
+                  managed.backend,
+                  managed.thread,
+                  c.req.raw.signal,
+                  managed.grants,
+                  (editor) => openScreen(spaceRoot, editorSandbox, editor, { thumbnails, canvasPictures }),
+                  activity,
+                ),
+              }),
             activity,
             effort,
             mode: body.mode,
@@ -493,6 +507,7 @@ export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
             allowed,
             beside: beside.view === "none" ? undefined : beside,
             selected,
+            tabs: parseOpenTabs(spaceRoot, body.tabs),
             chatImages: images,
             addedPictures,
             attached,

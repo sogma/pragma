@@ -2017,17 +2017,19 @@ export interface SelectedFile {
 // possibly-stale active path, which would let an open image's bytes (or a
 // file a pane renders) be handed to edit_current_document.
 //
-// `file` goes with any view, "none" included: a Class's preview shows over a
-// tab the assistant is told no file of.
+// `file` goes with any view: the file a gallery has selected, or previews.
 export type ChatViewContext = (
   | { view: "document"; path: string; selection?: SelectedRange }
   | { view: "folder"; path: string }
   | { view: "image"; path: string }
   | { view: "video"; path: string }
+  | { view: "audio"; path: string }
+  | { view: "lut"; path: string }
   | { view: "pdf"; path: string }
   | { view: "applet"; path: string }
   | { view: "flow"; path: string; node?: string }
   | { view: "table"; path: string }
+  | { view: "class"; path: string }
   | { view: "canvas"; path: string }
   | { view: "none" }
 ) & { file?: SelectedFile };
@@ -2038,10 +2040,13 @@ const CHAT_VIEW_QUERY_PARAM: Record<Exclude<ChatViewContext["view"], "none">, st
   folder: "folderPath",
   image: "imagePath",
   video: "videoPath",
+  audio: "audioPath",
+  lut: "lutPath",
   pdf: "pdfPath",
   applet: "appletPath",
   flow: "flowPath",
   table: "tablePath",
+  class: "classPath",
   canvas: "canvasPath",
 };
 
@@ -2073,7 +2078,7 @@ function chatViewQuery(context: ChatViewContext, beside: ChatViewContext | undef
 /** `beside` is the tab the other editor group shows, when it names a file. */
 export async function postChat(
   context: ChatViewContext,
-  turn: Pick<ChatRequestBody, "thread" | "scope" | "message" | "attached" | "keepModel">,
+  turn: Pick<ChatRequestBody, "thread" | "scope" | "message" | "tabs" | "attached" | "keepModel">,
   models: Pick<ChatRequestBody, "model" | "effort" | "mode"> = {},
   beside?: ChatViewContext,
 ): Promise<ChatResponse> {
@@ -2100,8 +2105,8 @@ export function postAgentChat(
     Pick<ChatRequestBody, "editor" | "agentModel" | "agentImages">,
   signal: AbortSignal,
 ): Promise<ChatResponse> {
-  const { focused, beside, selection, node, selectedFile } = editor ?? {};
-  const hasPath = focused !== undefined || beside !== undefined || selectedFile !== undefined;
+  const { focused, beside, selection, node, selectedFile, tabs } = editor ?? {};
+  const hasPath = [focused, beside, selectedFile, tabs].some((named) => named !== undefined);
   return request("/api/chat", {
     method: "POST",
     body: {
@@ -2112,7 +2117,7 @@ export function postAgentChat(
       agent,
       agentModel,
       agentImages: agentImages?.map(({ name, data, regions }) => ({ name, data, regions })),
-      editor: hasPath ? { focused, beside, selection, node, selectedFile } : undefined,
+      editor: hasPath ? { focused, beside, selection, node, selectedFile, tabs } : undefined,
     } satisfies ChatRequestBody,
     signal,
     fallback: `${agentName(agent)} failed`,

@@ -2,13 +2,16 @@ import type { IncomingMessage, RequestListener, ServerResponse } from "node:http
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { ReadableStream as NodeReadableStream } from "node:stream/web";
+import { isInlineImage } from "../../protocol/types.ts";
 import { readRequestBody } from "../requestBody.ts";
 
 export const CLAUDE_GATEWAY_PORT = 45678;
 
 const origin = "https://api.anthropic.com";
 const version = "2023-06-01";
-const maxBytes = 8 * 1024 * 1024;
+// As much as the provider takes. A turn that looks at pictures sends them
+// again with each later step.
+const maxBytes = 32 * 1024 * 1024;
 const routes = new Set([
   "/v1/messages",
   "/v1/messages?beta=true",
@@ -71,13 +74,24 @@ function object(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
+// Pictures travel as their bytes. The provider would fetch one given as a
+// link, or open one given as a file it keeps.
+function picture(value: Record<string, unknown>) {
+  const { source } = value;
+  return object(source) && source.type === "base64" && isInlineImage(source.media_type, source.data);
+}
+
 function block(value: unknown) {
   if (!object(value)) return false;
   if (value.type === "tool_result") {
     return (
       typeof value.content === "string" ||
       (Array.isArray(value.content) &&
-        value.content.every((item) => item?.type === "text" || item?.type === "tool_reference"))
+        value.content.every(
+          (item) =>
+            object(item) &&
+            (item.type === "text" || item.type === "tool_reference" || (item.type === "image" && picture(item))),
+        ))
     );
   }
   return (
@@ -89,7 +103,7 @@ function block(value: unknown) {
 }
 
 // Server tools and files can reach resources outside the isolated process.
-// Relay only text conversations with client tools and omit account metadata.
+// Relay only conversations with client tools and omit account metadata.
 const fields = new Set([
   "model",
   "messages",
@@ -115,6 +129,8 @@ const toolNames = new Set([
   "mcp__pragma__list_space_files",
   "mcp__pragma__read_space_file",
   "mcp__pragma__search_space_passages",
+  "mcp__pragma__look_at_image",
+  "mcp__pragma__look_at_gallery",
   "mcp__pragma__read_pragma_spec",
   "mcp__pragma__propose_edits",
   "mcp__pragma__propose_edit_file",

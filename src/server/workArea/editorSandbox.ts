@@ -122,6 +122,28 @@ export function createEditorSandbox(spaceRoot: string) {
   );
   let cached: { stamp: string; view: ContentView } | undefined;
   const journal = () => readJournal(spaceId, rootIdentity(spaceRoot), [], store.readLog());
+  // The pending files as they stand, with no view when none are. Read with
+  // the staging lock held.
+  function projection() {
+    const log = journal();
+    const entries = selection(log.tree);
+    const current = readSelection(log, entries);
+    if (!entries.size) {
+      cached = undefined;
+      return { current };
+    }
+    const paths = new Map<string, string | null>();
+    for (const [path, state] of entries) {
+      const entry = state.changes.get(path)?.after;
+      paths.set(
+        path,
+        !entry ? null : entry.kind === "directory" ? "directory" : store.versionPath(selected, fileHash(entry)),
+      );
+    }
+    const stamp = current.stamp("");
+    if (cached?.stamp !== stamp) cached = { stamp, view: createContentView(spaceRoot, paths) };
+    return { current, view: cached.view };
+  }
   const read: MiddlewareHandler = async (c, next) => {
     const route = c.req.path.slice("/api/".length);
     const cacheWrite =
@@ -134,28 +156,19 @@ export function createEditorSandbox(spaceRoot: string) {
     if (!query && (route === "file" || route.startsWith("file/")) && isLibraryPath(c.req.query("path") ?? ""))
       return next();
     const snapshot = await store.locked(async () => {
-      const log = journal();
-      const entries = selection(log.tree);
-      const current = readSelection(log, entries);
+      const { current, view } = projection();
       requests.set(c, current);
-      if (!entries.size) {
-        cached = undefined;
-        return;
-      }
-      const paths = new Map<string, string | null>();
-      for (const [path, state] of entries) {
-        const entry = state.changes.get(path)?.after;
-        paths.set(
-          path,
-          !entry ? null : entry.kind === "directory" ? "directory" : store.versionPath(selected, fileHash(entry)),
-        );
-      }
-      const stamp = current.stamp("");
-      if (cached?.stamp !== stamp) cached = { stamp, view: createContentView(spaceRoot, paths) };
-      return cached.view;
+      return view;
     });
     return snapshot ? withContentView(snapshot, next) : next();
   };
+
+  /** Runs reads that see each pending file in place of its kept one, as the
+   * editor's own requests do. */
+  async function viewing<T>(run: () => Promise<T>): Promise<T> {
+    const view = await store.locked(async () => projection().view);
+    return view ? withContentView(view, run) : run();
+  }
 
   function checkDestination(tree: TreeState, name: string) {
     if (!tree.pending.size) return;
@@ -230,6 +243,7 @@ export function createEditorSandbox(spaceRoot: string) {
   }
   return {
     read,
+    viewing,
     save,
     writeKept,
     spaceId,

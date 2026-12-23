@@ -158,7 +158,7 @@ function setup(mode: ChatMode = "suggesting", overrides: Partial<ChatDeps> & { t
   const host = document.createElement("div");
   host.id = "pane-host";
   document.body.replaceChildren(panel, host);
-  screen = { focused: { view: "none" }, scopes: { focused: undefined, shown: [] } };
+  screen = { focused: { view: "none" }, tabs: [], scopes: { focused: undefined, shown: [] } };
   const deps: ChatDeps = {
     promptSuggestions: new Emitter(true),
     chatPick: testChatPick(mode),
@@ -2497,7 +2497,11 @@ describe("a library's thread", () => {
     const run = vi.fn(async () => true);
     setup("suggesting", { commands: { run } });
     setLibraryPermissions([{ ...footage, assistant: "none" }]);
-    screen = { focused: { view: "none" }, scopes: { focused: "lib:footage/day1", shown: ["lib:footage/day1"] } };
+    screen = {
+      focused: { view: "none" },
+      tabs: [],
+      scopes: { focused: "lib:footage/day1", shown: ["lib:footage/day1"] },
+    };
     chat.follow();
     const unseen = document.querySelector<HTMLElement>(".chat-unseen");
     expect(unseen?.hidden).toBe(false);
@@ -2703,6 +2707,13 @@ describe("a turn about the screen", () => {
     await sendTurn();
     expect(vi.mocked(postChat).mock.calls[0]?.[0]).toEqual({ view: "document", path: "a.md" });
     expect(vi.mocked(postChat).mock.calls[0]?.[3]).toEqual({ view: "flow", path: "b.flow.html" });
+    expect(vi.mocked(postChat).mock.calls[0]?.[1]).not.toHaveProperty("tabs");
+  });
+
+  it("names the tabs open behind those", async () => {
+    screen = { ...screen, focused: { view: "document", path: "a.md" }, tabs: ["b.canvas.html", "lib:footage/c.png"] };
+    await sendTurn();
+    expect(vi.mocked(postChat).mock.calls[0]?.[1]).toMatchObject({ tabs: ["b.canvas.html", "lib:footage/c.png"] });
   });
 
   it.each([
@@ -2722,6 +2733,7 @@ describe("a turn about the screen", () => {
         node: "not-focused",
         file: { path: "other.md", previewing: true },
       },
+      tabs: ["space:notes/two.md", "art/poster.canvas.html", "../outside.md"],
       scopes: { focused: "notes", shown: ["notes", ""] },
     };
     type("Read the selection");
@@ -2737,7 +2749,12 @@ describe("a turn about the screen", () => {
       message: "Read the selection",
       agent,
       mode: "suggesting",
-      editor: { focused: "notes/one.md", selection: "3:7-4:2", beside: "make.flow.html" },
+      editor: {
+        focused: "notes/one.md",
+        selection: "3:7-4:2",
+        beside: "make.flow.html",
+        tabs: ["notes/two.md", "art/poster.canvas.html"],
+      },
     });
     expect(deps.loadFile).not.toHaveBeenCalled();
     expect(postChat).not.toHaveBeenCalled();
@@ -2746,18 +2763,19 @@ describe("a turn about the screen", () => {
   it("takes the focused Flow node, table, folder or selected file afresh on each agent turn", async () => {
     const deps = setup("editing", { chatAgents: availableAgents("codex") });
     pickModel(deps, "Codex");
-    const { scopes } = screen;
+    const { tabs, scopes } = screen;
     screen = {
+      tabs,
       scopes,
       focused: { view: "flow", path: "make.flow.html", node: "gen text&1" },
       beside: { view: "table", path: "rows.table.html" },
     };
     await sendTurn();
-    screen = { scopes, focused: { view: "folder", path: "", file: { path: "draft.md", previewing: true } } };
+    screen = { tabs, scopes, focused: { view: "folder", path: "", file: { path: "draft.md", previewing: true } } };
     await sendTurn();
-    screen = { scopes, focused: { view: "none", file: { path: "notes/selected.md", previewing: false } } };
+    screen = { tabs, scopes, focused: { view: "none", file: { path: "notes/selected.md", previewing: false } } };
     await sendTurn();
-    screen = { scopes, focused: { view: "none" } };
+    screen = { tabs, scopes, focused: { view: "none" } };
     await sendTurn();
     const requests = vi.mocked(postAgentChat).mock.calls.map(([body]) => body);
     expect(requests.map((body) => body.editor)).toStrictEqual([
@@ -2769,12 +2787,14 @@ describe("a turn about the screen", () => {
     expect(requests[3]).not.toHaveProperty("editor");
   });
 
-  it("drops unavailable paths and their selections independently from an agent's other tab", async () => {
+  // The host drops a library's file the assistant may not see.
+  it("names every kind of tab to an agent, and drops a path that names nothing with its selection", async () => {
     const deps = setup("viewing", { chatAgents: availableAgents("claude-subscription") });
     pickModel(deps);
-    const { scopes } = screen;
+    const { tabs, scopes } = screen;
     const selection = { startLine: 1, startColumn: 1, endLine: 1, endColumn: 8 };
     screen = {
+      tabs,
       scopes,
       focused: {
         view: "document",
@@ -2786,6 +2806,7 @@ describe("a turn about the screen", () => {
     };
     await sendTurn();
     screen = {
+      tabs,
       scopes,
       focused: {
         view: "flow",
@@ -2796,19 +2817,25 @@ describe("a turn about the screen", () => {
       beside: { view: "document", path: ".agents/skills/example/SKILL.md" },
     };
     await sendTurn();
-    screen = { scopes, focused: { view: "image", path: "image.png" }, beside: { view: "pdf", path: "book.pdf" } };
+    screen = { tabs, scopes, focused: { view: "image", path: "image.png" }, beside: { view: "pdf", path: "book.pdf" } };
     await sendTurn();
     screen = {
+      tabs,
       scopes,
       focused: { view: "table", path: "rows.table.html" },
       beside: { view: "folder", path: "lib:private" },
     };
     await sendTurn();
     const requests = vi.mocked(postAgentChat).mock.calls.map(([body]) => body);
-    expect(requests[0].editor).toStrictEqual({ beside: "beside.flow.html" });
+    expect(requests[0].editor).toStrictEqual({
+      focused: "lib:private/note.md",
+      selection: "1:1-1:8",
+      beside: "beside.flow.html",
+      selectedFile: "lib:private/a.md",
+    });
     expect(requests[1]).not.toHaveProperty("editor");
-    expect(requests[2]).not.toHaveProperty("editor");
-    expect(requests[3].editor).toStrictEqual({ focused: "rows.table.html" });
+    expect(requests[2].editor).toStrictEqual({ focused: "image.png", beside: "book.pdf" });
+    expect(requests[3].editor).toStrictEqual({ focused: "rows.table.html", beside: "lib:private" });
   });
 
   it("says under the reply which images the assistant looked at", async () => {
@@ -3061,7 +3088,7 @@ describe("a thread per scope", () => {
       focusFlow();
       expect(scopeName()).toBe("b");
       expect(scopeNotice()?.hidden).toBe(false);
-      expect(scopeNotice()?.textContent).toContain("can’t access the active tab");
+      expect(scopeNotice()?.textContent).toContain("can’t change the active tab");
       expect(input().disabled).toBe(false);
       expect(postThreadAllow).not.toHaveBeenCalled();
       expect(newThreadButton().getAttribute("aria-label")).toBe("New thread in a");
