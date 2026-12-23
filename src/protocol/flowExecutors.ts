@@ -1096,7 +1096,7 @@ const resolveReferences: NodeExecutor = async (node, inputs, context) => {
     context.signal?.throwIfAborted();
     const file = await context.access.read("flow", context.flowPath, needs[index].path);
     if (file.kind !== type) throw new Error(`"${path}" isn't a ${type} reference`);
-    const from = note ? { path, note } : { path };
+    const from = note && note !== path ? { path, note } : { path };
     if (file.kind === "image") media.images.push({ ...from, data: file.data, mediaType: file.mediaType });
     else {
       const key = file.kind === "video" ? "videos" : "audio";
@@ -1110,7 +1110,9 @@ const resolveReferences: NodeExecutor = async (node, inputs, context) => {
     inputs.format || configString(node, "format") ? resolveTextInput(inputs, node, "format", context) : MEDIA_FORMAT;
   const values = referenceValues(query, notes, references, mediaFormat);
   const dates = dateFill(context.clock);
-  const text = fillPlaceholders(template ?? REFERENCE_TEMPLATE, (name, format) => {
+  // The default heads nothing with "Entities" when there are none to list.
+  const written = template ?? (values.entities.trim() ? REFERENCE_TEMPLATE : "{{prompt}}");
+  const text = fillPlaceholders(written, (name, format) => {
     if (name === "notes" && format) return referenceProse(query, prose, format);
     return format === undefined && Object.hasOwn(values, name) ? values[name] : dates(name, format);
   });

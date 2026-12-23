@@ -111,12 +111,14 @@ describe("what a box offers", () => {
       ],
     };
     const fields = (id: string) => promptChoices(graph, id, NOW).map((item) => item.text);
-    expect(fields("movie")).toEqual(expect.arrayContaining(["{{shots}}", "{{media}}", "{{notes:Look}}"]));
+    expect(fields("movie")).toEqual(
+      expect.arrayContaining(["{{shots}}", "{{entities}}", "{{prompt}}", "{{notes:Look}}"]),
+    );
     expect(fields("movie")).not.toContain("{{at}}");
     expect(fields("movie")).not.toContain("{{filename}}");
     expect(fields("line")).toEqual(expect.arrayContaining(["{{filename}}", "{{description}}", "{{caption}}"]));
     expect(fields("line")).not.toContain("{{state}}");
-    expect(fields("line")).not.toContain("{{media}}");
+    expect(fields("line")).not.toContain("{{entities}}");
     expect(promptChoices(graph, "action", NOW)).toEqual(dateChoices(NOW));
   });
 

@@ -661,7 +661,7 @@ const matchDocuments = withPathInput(
 const resolveReferences: FlowNodeTypeDefinition = {
   type: RESOLVE_REFERENCES_NODE_TYPE,
   label: "Resolve References",
-  description: "The notes and media files a text names, with selected child notes, in one prompt.",
+  description: "The media and notes of the entities a text names, with chosen variants, in one prompt.",
   category: "Data",
   keywords: [
     "world",
@@ -671,6 +671,8 @@ const resolveReferences: FlowNodeTypeDefinition = {
     "audio",
     "video",
     "ledger",
+    "entities",
+    "variants",
     "class",
     "folder",
     "match",
@@ -686,22 +688,22 @@ const resolveReferences: FlowNodeTypeDefinition = {
     {
       ...textPort(
         "template",
-        "Whole prompt, including {{media}} and {{notes:Heading}}. Its media paths become labels too. Right-click the unwired pin for the default. Type {{ in Text for more fields.",
+        "Whole prompt, including {{entities}} and {{prompt}}. Its media paths become labels too. Right-click the unwired pin for the default. Type {{ in Text for more fields.",
       ),
       required: false,
     },
     textPort(
       "format",
-      "How each media file is listed in {{media}}. Add {{filename}} to include filenames. Type {{ for more fields.",
+      "How each media file is listed in {{entities}}. Add {{filename}} to include filenames. Type {{ for more fields.",
     ),
   ],
   outputs: [
     promptPort("prompt", "The filled template with its numbered images, audio and video."),
     objectPort(
       "media",
-      "One record per distinct media file, in prompt order: paths in the text, then the template, then the notes.",
+      "One record per distinct media file, in prompt order: paths in the text, then the template, then entities, then variants.",
     ),
-    objectPort("notes", "One record per name with the main note and its selected child notes."),
+    objectPort("notes", "One record per entity with its note and its chosen variants."),
   ],
   configFields: [],
   configKeys: ["folderPath", "classPath", "includeChildren", "filters", "sortBy", "sortOrder", "limit"],

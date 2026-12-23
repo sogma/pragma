@@ -54,14 +54,15 @@ function* textTargets(
 }
 
 const promptFields = {
-  text: "Text to match",
-  media: "Formatted media ledger",
+  entities: "Each entity's media, one line per file",
+  prompt: "The text, its media as labels",
+  media: "Every media file, the text's included",
   "notes:Look": "Prose under a heading",
   notes: "Full notes and paths",
 };
 const mediaFields = {
   label: "Reference label, e.g. @audio_1",
-  description: "Name and caption",
+  description: "Name, then caption or description",
   name: "Entity name",
   caption: "Original caption or link label",
   filename: "Media filename",

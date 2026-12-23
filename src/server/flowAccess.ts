@@ -91,6 +91,7 @@ import {
   type ReferenceQuery,
   type ReferenceSelection,
   type ReferenceSource,
+  referenceKind,
   referenceSource,
 } from "../protocol/resolveReferencesNode.ts";
 import {
@@ -812,8 +813,9 @@ export async function performFlowReferenceNotes(
     const spaceId = spaceIdOf(spaceRoot);
     if (typeof collection !== "string") await recordRead(spaceId, { flow: doc.path, run, path: collection.path });
     for (const note of result.notes) {
+      // A media file is only listed here. Its own read records it.
       for (const { path } of [note, ...note.children]) {
-        await recordRead(spaceId, { flow: doc.path, run, path: path.slice(1) });
+        if (!referenceKind(path)) await recordRead(spaceId, { flow: doc.path, run, path: path.slice(1) });
       }
     }
   }

@@ -23,8 +23,8 @@ import {
 
 export const RESOLVE_REFERENCES_NODE_TYPE = "resolveReferences";
 export const DEFAULT_CHILD_LIMIT = "1";
-export const REFERENCE_TEMPLATE = "GENERATION GOAL: {{text}}\n\nREFERENCE LEDGER\n\n{{media}}\n\n{{notes:Look}}";
-export const MEDIA_FORMAT = "{{label}} = {{description}}";
+export const REFERENCE_TEMPLATE = "# Entities\n\n{{entities}}\n\n# Prompt\n\n{{prompt}}";
+export const MEDIA_FORMAT = "- {{label}}: {{description}}";
 
 export type ReferenceSource = FlowReadClassCapability | FlowReadDocumentsCapability;
 
@@ -44,8 +44,12 @@ interface NoteContent {
   name: string;
   path: string;
   body: string;
+  /** The note's own one-line description, when it has one. */
+  description?: string;
 }
 
+/** A variant of an entity: a note in the entity's folder, or a media file
+ * there, which has no body. */
 export interface ReferenceChild extends NoteContent {
   properties: Record<string, string>;
 }
@@ -62,8 +66,9 @@ export interface MediaReference {
   type: MentionKind;
   index: number;
   label: string;
-  /** The entity whose note shows the file, and that note's path. Both are
-   * empty for a file only a path in the text or template names. */
+  /** The entity the file shows, and the path of the note showing it, or the
+   * file's own path for one that is a variant by itself. Both are empty for
+   * a file only a path in the text or template names. */
   name: string;
   note: string;
   path: string;
@@ -83,13 +88,15 @@ function childSortValue(value: unknown) {
 
 // Separate children before matching. A rejected child must never enter as
 // a second entity. Private homonyms still count when resolving a name.
+// Only a note is an entity: a media file counts only in an entity's folder.
 export function referenceMatches(
   rows: readonly ClassRow[],
   query: ReferenceQuery,
   visible: (row: ClassRow) => boolean,
   place?: ClassPlace,
 ): { main: ClassRow; children: ClassRow[] }[] {
-  const folders = query.children && new Set(rows.map((row) => entryNameKey(folderOf(row.path))));
+  const notes = rows.filter((row) => row.kind === "note");
+  const folders = query.children && new Set(notes.map((row) => entryNameKey(folderOf(row.path))));
   const candidates = new Map<string, ClassRow[]>();
   const entities = new Map<string, ClassRow>();
   for (const row of rows) {
@@ -99,7 +106,7 @@ export function referenceMatches(
       const group = candidates.get(parent) ?? [];
       group.push(row);
       candidates.set(parent, group);
-    } else {
+    } else if (row.kind === "note") {
       entities.set(row.path, row);
     }
   }
@@ -164,7 +171,8 @@ export function createMediaList(): MediaList {
 }
 
 /** Adds the media `notes` show to `media`, and gives the notes with each
- * clip's link left out of their prose. */
+ * clip's link left out of their prose. Every entity's own media come before
+ * any variant's, so turning variants on or off renumbers no default. */
 export function collectNoteMedia(notes: readonly ReferenceNote[], media: MediaList): ReferenceNote[] {
   function collect(name: string, path: string, body: string): string {
     const edits = [];
@@ -182,10 +190,16 @@ export function collectNoteMedia(notes: readonly ReferenceNote[], media: MediaLi
     }
     return edits.length ? applyReferenceEdits(body, edits) : body;
   }
-  return notes.map((note) => ({
+  const bodies = notes.map((note) => collect(note.name, note.path, note.body));
+  return notes.map((note, index) => ({
     ...note,
-    body: collect(note.name, note.path, note.body),
-    children: note.children.map((child) => ({ ...child, body: collect(note.name, child.path, child.body) })),
+    body: bodies[index],
+    children: note.children.map((child) => {
+      if (!referenceKind(child.path)) return { ...child, body: collect(note.name, child.path, child.body) };
+      const target = { root: "space" as const, path: child.path.slice(1) };
+      media.add(target, { name: note.name, note: child.path, caption: "" });
+      return child;
+    }),
   }));
 }
 
@@ -198,13 +212,16 @@ export function referenceChildLabel(child: ReferenceChild, sort?: ClassQuery["so
   return isNamed(child.name, value) || isNamed(child.name, detail) ? detail : `${child.name} (${detail})`;
 }
 
+// A media file has nothing to write out.
+const writtenChildren = (note: ReferenceNote) => note.children.filter((child) => !referenceKind(child.path));
+
 export function referenceProse(query: ReferenceQuery, notes: readonly ReferenceNote[], heading: string): string {
   return notes
     .map((note) =>
       [
         note.name,
         noteProse(note.body, heading),
-        ...note.children.flatMap((child) => [
+        ...writtenChildren(note).flatMap((child) => [
           `${note.name} · ${referenceChildLabel(child, query.children?.sort)}`,
           noteProse(child.body),
         ]),
@@ -215,11 +232,17 @@ export function referenceProse(query: ReferenceQuery, notes: readonly ReferenceN
     .join("\n\n");
 }
 
-function referenceDescription(item: MediaReference): string {
+// What a picture shows, by its caption: that says what the picture is for,
+// such as a face or a costume. One with no caption of its own takes what
+// `sources` has for the note showing it.
+function referenceDescription(item: MediaReference, sources: ReadonlyMap<string, string>): string {
   const { name } = item;
-  const caption = ownCaption(item);
-  if (!name || !caption || isNamed(caption, name)) return name || caption;
-  return entryNameKey(caption).startsWith(entryNameKey(`${name},`)) ? caption : `${name} — ${caption}`;
+  const detail = (ownCaption(item) || sources.get(item.note) || "").replace(/\s+/g, " ");
+  if (!name || !detail || isNamed(detail, name)) return name || detail;
+  const rest = entryNameKey(detail).startsWith(entryNameKey(name))
+    ? entryNameKey(detail).slice(entryNameKey(name).length)
+    : undefined;
+  return rest !== undefined && !/^[\p{L}\p{N}]/u.test(rest) ? detail : `${name}, ${detail}`;
 }
 
 export function referenceValues(
@@ -231,24 +254,33 @@ export function referenceValues(
   // Only the label follows Generate's renumbering into the model's own
   // words, so the line offers no type or index to build one from by hand.
   // A bare path gets no line: only the text around it says what it shows.
+  const sources = new Map<string, string>();
+  for (const note of notes) {
+    sources.set(note.path, note.description ?? "");
+    for (const child of note.children)
+      sources.set(child.path, child.description ?? referenceChildLabel(child, query.children?.sort));
+  }
   const ledger = media.flatMap((item) => {
-    const description = referenceDescription(item);
+    const description = referenceDescription(item, sources);
     if (!description) return [];
     const { label, name, caption, filename } = item;
     const fields: Record<string, string> = { label, description, name, caption, filename };
-    return fillPlaceholders(mediaFormat, (key, format) =>
+    const line = fillPlaceholders(mediaFormat, (key, format) =>
       format === undefined && Object.hasOwn(fields, key) ? fields[key] : undefined,
     );
+    return { name, line };
   });
   return {
+    prompt: query.text,
     text: query.text,
-    media: ledger.join("\n\n"),
+    entities: ledger.flatMap(({ name, line }) => (name ? [line] : [])).join("\n"),
+    media: ledger.map(({ line }) => line).join("\n\n"),
     notes: notes
       .map((note) =>
         [
           `${note.name} [${note.path}]`,
           note.body.trim(),
-          ...note.children.flatMap((child) => [
+          ...writtenChildren(note).flatMap((child) => [
             `${note.name} · ${referenceChildLabel(child, query.children?.sort)} [${child.path}]`,
             child.body.trim(),
           ]),

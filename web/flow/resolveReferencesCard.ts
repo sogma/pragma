@@ -1,3 +1,7 @@
+// A Resolve References card, one section per step: what the text itself
+// attaches, the entities it names, then their variants. Each section shows
+// the media its step found on the last run.
+
 import type { PortValue } from "../../src/protocol/flowExecutors.ts";
 import { type ClassQueryFields, classQueryOf } from "../../src/protocol/loadClassNode.ts";
 import {
@@ -8,8 +12,8 @@ import {
   referenceSource,
 } from "../../src/protocol/resolveReferencesNode.ts";
 import type { FlowCapabilityDeclaration, FlowNodeInstance } from "../../src/protocol/types.ts";
-import { iconButton, textButton } from "../lib/classFilterLines.ts";
 import { countText, el } from "../lib/dom.ts";
+import { createSwitch } from "../lib/toggleRow.ts";
 import { createQueryControls, type QueryControlDeps } from "./loadClassCard.ts";
 import { createMediaThumb } from "./mediaThumb.ts";
 import { type ClassPicker, isMissingFile } from "./pickers.ts";
@@ -21,21 +25,36 @@ interface ReferenceCardDeps extends QueryControlDeps {
   fields(node: string): Promise<ClassQueryFields | undefined>;
 }
 
-function childControls(node: FlowNodeInstance, picker: ClassPicker, deps: ReferenceCardDeps): HTMLElement {
+/** Where a step's media show, or the line saying why it found none. Out of
+ * the layout while it holds nothing. */
+function createFound(className = "") {
+  const box = el("div", `flow-reference-found ${className}`.trim());
+  box.hidden = true;
+  return {
+    el: box,
+    show(thumbs: readonly HTMLElement[], none = ""): void {
+      box.classList.toggle("is-empty", thumbs.length === 0);
+      box.replaceChildren(...(thumbs.length ? thumbs : [none]));
+      box.hidden = thumbs.length === 0 && !none;
+    },
+  };
+}
+
+function section(title: string, ...controls: HTMLElement[]): HTMLElement {
+  const box = el("div", "flow-reference-section");
+  const heading = el("div", "flow-reference-heading");
+  heading.append(el("span", undefined, title), ...controls);
+  box.append(heading);
+  return box;
+}
+
+function variantControls(node: FlowNodeInstance, picker: ClassPicker, deps: ReferenceCardDeps): HTMLElement {
   const query = createQueryControls(node, deps, {
-    hint: "Filters apply to each entity's child notes.",
+    hint: "Filters choose from the notes and media in each entity's folder.",
     unsorted: "Source order",
     defaultLimit: DEFAULT_CHILD_LIMIT,
+    limitUnit: "per entity",
   });
-  const header = el("div", "flow-reference-children");
-  const remove = iconButton("Stop including child notes", "x");
-  remove.classList.add("nodrag");
-  remove.addEventListener("click", () => {
-    for (const key of ["includeChildren", "filters", "sortBy", "sortOrder", "limit"]) delete node.config[key];
-    deps.pinsChanged();
-  });
-  header.append(el("span", "flow-config-label", "Child notes per entity"), remove);
-  query.el.prepend(header);
 
   async function refresh() {
     const source = referenceSource(node.config);
@@ -55,20 +74,30 @@ function childControls(node: FlowNodeInstance, picker: ClassPicker, deps: Refere
 
 export function createReferenceCard(node: FlowNodeInstance, picker: ClassPicker, deps: ReferenceCardDeps) {
   const content = el("div", "flow-reference-content");
-  picker.el.append(picker.detail);
-  content.append(picker.el);
-  const includeChildren = node.config.includeChildren === true;
-  if (includeChildren) {
-    content.append(childControls(node, picker, deps));
-  } else {
-    const add = textButton("+ Include child notes", "class-popover-add nodrag");
-    add.addEventListener("click", () => {
+  const hasSource = referenceSource(node.config) !== undefined;
+  const hasVariants = node.config.includeChildren === true;
+
+  const inText = createFound("flow-reference-in-text");
+  deps.pins.get("text")?.row.after(inText.el);
+
+  const inEntities = createFound();
+  const entities = section("Entities");
+  entities.append(picker.el, picker.detail, inEntities.el);
+
+  // Off keeps the filters, sort and limit for when it is on again. Left on
+  // with the entities cleared, it still shows them: their pins may be wired.
+  const toggle = createSwitch("Variants", hasVariants, (on) => {
+    if (on) {
       node.config.includeChildren = true;
-      node.config.limit = DEFAULT_CHILD_LIMIT;
-      deps.pinsChanged();
-    });
-    picker.el.append(add);
-  }
+      node.config.limit ??= DEFAULT_CHILD_LIMIT;
+    } else delete node.config.includeChildren;
+    deps.pinsChanged();
+  });
+  toggle.classList.add("nodrag");
+  toggle.disabled = !hasSource && !hasVariants;
+  const inVariants = createFound();
+  const variants = section("Variants", toggle);
+  if (hasVariants) variants.append(variantControls(node, picker, deps), inVariants.el);
 
   const inputs = el("div", "flow-node-inputs");
   for (const id of ["template", "format"]) {
@@ -78,35 +107,28 @@ export function createReferenceCard(node: FlowNodeInstance, picker: ClassPicker,
   const body = el("div", "flow-node-body");
   body.append(inputs);
 
-  const preview = el("div", "flow-reference-preview nodrag");
-  preview.hidden = true;
-  content.append(body, preview);
+  const summary = el("div", "flow-reference-summary");
+  summary.hidden = true;
+  content.append(entities, variants, body, summary);
 
   function show(outputs?: Record<string, PortValue | undefined>) {
-    preview.replaceChildren();
-    preview.hidden = true;
+    for (const found of [inText, inEntities, inVariants]) found.show([]);
+    summary.hidden = true;
     const { prompt, media, notes } = outputs ?? {};
     if (prompt?.type === "prompt" && media?.type === "object" && notes?.type === "object") {
-      const entities = notes.value as ReferenceNote[];
+      const named = notes.value as ReferenceNote[];
       const items = media.value as MediaReference[];
       const { sort } = classQueryOf(node.config);
       const places = new Map<string, string>();
-      for (const entity of entities) {
+      const chosen = new Set<string>();
+      for (const entity of named) {
         places.set(entity.path, entity.name);
         for (const child of entity.children) {
+          chosen.add(child.path);
           places.set(child.path, `${entity.name} › ${referenceChildLabel(child, sort)}`);
         }
       }
-      const counts = [entities.length === 1 ? "1 entity" : `${entities.length} entities`];
-      if (includeChildren) {
-        const children = entities.reduce((sum, entity) => sum + entity.children.length, 0);
-        counts.push(countText(children, "child note"));
-      }
-      counts.push(countText(items.length, "media file"));
-      preview.append(el("div", "flow-config-label", counts.join(" · ")));
-      // Prompt order, not grouped by note: each tooltip names the note.
-      const row = el("div", "flow-reference-media");
-      for (const item of items) {
+      const thumb = (item: MediaReference): HTMLElement => {
         const picture = item.type === "image" ? prompt.images[item.index - 1] : undefined;
         const frame = createMediaThumb({
           kind: item.type,
@@ -118,10 +140,20 @@ export function createReferenceCard(node: FlowNodeInstance, picker: ClassPicker,
         frame.dataset.tooltip = [`${item.label} · ${item.filename}`, places.get(item.note), item.caption]
           .filter(Boolean)
           .join("\n");
-        row.append(frame);
-      }
-      if (items.length) preview.append(row);
-      preview.hidden = false;
+        return frame;
+      };
+      inText.show(items.filter((item) => !item.note).map(thumb));
+      inEntities.show(
+        items.filter((item) => item.note && !chosen.has(item.note)).map(thumb),
+        hasSource && !named.length ? "No name in the text matches" : "",
+      );
+      const none = chosen.size ? "No new media in the files that match" : "No file in an entity’s folder matches";
+      inVariants.show(items.filter((item) => chosen.has(item.note)).map(thumb), named.length ? none : "");
+      const counts = [countText(items.length, "media file")];
+      if (hasSource && hasVariants) counts.unshift(countText(chosen.size, "variant"));
+      if (hasSource) counts.unshift(named.length === 1 ? "1 entity" : `${named.length} entities`);
+      summary.textContent = counts.join(" · ");
+      summary.hidden = false;
     }
     deps.layoutChanged();
   }

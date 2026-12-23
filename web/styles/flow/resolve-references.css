@@ -1,3 +1,5 @@
+/* A Resolve References card: a section per step, each with the media it
+   found under its own controls (web/flow/resolveReferencesCard.ts). */
 .flow-node[data-node-type="resolveReferences"] .flow-node-outputs {
   flex: none;
 }
@@ -8,33 +10,98 @@
   flex-direction: column;
 }
 
-.flow-reference-content .flow-node-config {
-  margin-top: 0;
-  padding-block: 8px 4px;
+.flow-reference-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-top: 1px solid var(--border-muted);
 }
 
-/* The template and format rows below add their own 6px, as under the picker. */
-.flow-reference-content > .flow-class-query {
-  padding-bottom: 4px;
+.flow-reference-content > .flow-node-body {
+  border-top: 1px solid var(--border-muted);
 }
 
-.flow-reference-children {
+.flow-reference-heading {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  min-height: 20px;
+  font-size: var(--control-font-size);
+  font-weight: 600;
 }
 
-.flow-reference-preview {
-  border-top: 1px solid var(--border-muted);
-  padding: 8px 10px;
-  margin-top: 4px;
-  max-height: 260px;
-  overflow: auto;
+.flow-reference-heading:has(> :disabled) {
+  color: var(--text-muted);
 }
 
-.flow-reference-media {
+/* The section has its own inset. */
+.flow-reference-section > .flow-class-query {
+  padding: 0;
+}
+
+/* The chip, with its buttons laid over its right end. */
+.flow-reference-source {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.flow-reference-source > .flow-dropzone {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+
+.flow-reference-source > .flow-dropzone.loaded {
+  padding-right: 56px;
+}
+
+.flow-reference-source > .icon-button {
+  position: absolute;
+  right: 4px;
+  width: 24px;
+  height: 24px;
+}
+
+.flow-reference-source > .flow-reference-choose:not(:last-child) {
+  right: 28px;
+}
+
+/* Nothing chosen: the button is the whole target, whose words say what it
+   does. No background, which on hover would cover them. */
+.flow-reference-source > .flow-reference-choose:last-child {
+  inset: 0;
+  width: auto;
+  height: auto;
+  background: none;
+}
+
+.flow-reference-choose:last-child > .class-icon {
+  display: none;
+}
+
+.flow-reference-found {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
-  margin-top: 6px;
+  max-height: 152px;
+  overflow: auto;
+}
+
+.flow-reference-found.is-empty,
+.flow-reference-summary {
+  font-size: var(--small-font-size);
+  color: var(--text-muted);
+}
+
+.flow-reference-in-text {
+  margin: 4px 0 4px 10px;
+}
+
+.flow-reference-summary {
+  margin-top: auto;
+  padding: 7px 10px 8px;
+  border-top: 1px solid var(--border-muted);
 }

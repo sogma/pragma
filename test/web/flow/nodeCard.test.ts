@@ -3227,8 +3227,10 @@ describe("a Resolve References card", () => {
   };
   const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
   const limit = (card: HTMLElement) => card.querySelector('input[aria-label="Limit"]') as HTMLInputElement;
+  const variants = (card: HTMLElement) =>
+    card.querySelector('[role="switch"][aria-label="Variants"]') as HTMLButtonElement;
 
-  it("includes children on request, starting with one in source order and keeping an explicit All", async () => {
+  it("includes variants on request, starting with one in source order and keeping an explicit All", async () => {
     const { cards, deps, graph } = setup();
     const refs = node("resolveReferences", { classPath: "cast.class.html" });
     graph.nodes.push(refs);
@@ -3236,16 +3238,16 @@ describe("a Resolve References card", () => {
     const first = cards.build(refs);
     expect(first.querySelector(".flow-class-query")).toBeNull();
     expect(deps.ensureCapability).not.toHaveBeenCalled();
-    const add = first.querySelector(".class-popover-add") as HTMLButtonElement;
-    expect(add.textContent).toBe("+ Include child notes");
-    add.click();
+    expect(variants(first).getAttribute("aria-checked")).toBe("false");
+    variants(first).click();
     expect(refs.config).toMatchObject({ includeChildren: true, limit: "1" });
     expect(deps.remount).toHaveBeenCalledWith(refs.id);
     const next = cards.build(refs);
     await flush();
     expect(deps.ensureCapability).toHaveBeenCalledWith({ type: "readClass", path: "cast.class.html" });
     expect(deps.referenceFields).toHaveBeenCalledWith(refs.id);
-    expect(next.textContent).toContain("Child notes per entity");
+    expect(variants(next).getAttribute("aria-checked")).toBe("true");
+    expect(limit(next).parentElement?.textContent).toContain("per entity");
     const sort = next.querySelector('select[aria-label="Sort by"]') as HTMLSelectElement;
     const order = next.querySelector('select[aria-label="Order"]') as HTMLSelectElement;
     expect(sort.selectedOptions[0].textContent).toBe("Source order");
@@ -3262,7 +3264,7 @@ describe("a Resolve References card", () => {
     expect(limit(cards.build(refs)).value).toBe("");
   });
 
-  it("keeps the template wire when a filter changes type or child notes are turned off", async () => {
+  it("keeps the template wire when a filter changes type, and the filters when variants are turned off", async () => {
     const { cards, deps, graph } = setup();
     const refs = node("resolveReferences", {
       folderPath: "world/",
@@ -3305,9 +3307,14 @@ describe("a Resolve References card", () => {
     const next = cards.build(refs);
     await flush();
     expect(next.querySelector(".flow-class-filter")?.textContent).toBe("due is on or before from Text");
-    (next.querySelector('[aria-label="Stop including child notes"]') as HTMLButtonElement).click();
-    expect(refs.config).toEqual({ folderPath: "world/" });
+    const { includeChildren: _on, ...kept } = refs.config;
+    variants(next).click();
+    expect(refs.config).toEqual(kept);
     expect(graph.edges).toEqual([wire]);
+    const off = cards.build(refs);
+    expect(off.querySelector(".flow-class-query")).toBeNull();
+    variants(off).click();
+    expect(refs.config).toEqual({ ...kept, includeChildren: true });
   });
 
   it("keeps a date pin wired when adding a numeric filter without source metadata", async () => {
@@ -3342,107 +3349,156 @@ describe("a Resolve References card", () => {
     card.remove();
   });
 
-  it("offers both optional template pins without child notes", () => {
+  it("offers both optional template pins without variants", () => {
     const { cards } = setup();
     const card = cards.build(node("resolveReferences", { folderPath: "world/" }));
     const labels = [...card.querySelectorAll<HTMLElement>(".flow-node-inputs .flow-port-label")];
     expect(labels.map((label) => label.textContent)).toEqual(["text", "template", "format"]);
-    expect(labels[1].dataset.tooltip).toContain("{{media}}");
+    expect(labels[1].dataset.tooltip).toContain("{{entities}}");
     expect(labels[2].dataset.tooltip).toContain("{{filename}}");
     const format = card.querySelector<HTMLInputElement>('[data-config-key="format"] input');
     expect([format?.value, format?.placeholder]).toEqual(["", MEDIA_FORMAT]);
     expect(card.querySelector('textarea, input[type="checkbox"]')).toBeNull();
   });
 
-  it("previews results from the run and clears them without persisting any pictures", () => {
+  it("offers variants only with entities to have them, and never strands variants left on", () => {
+    const { cards } = setup();
+    expect(variants(cards.build(node("resolveReferences"))).disabled).toBe(true);
+    expect(variants(cards.build(node("resolveReferences", { folderPath: "world/" }))).disabled).toBe(false);
+    expect(variants(cards.build(node("resolveReferences", { includeChildren: true }))).disabled).toBe(false);
+  });
+
+  it("lets nothing on it change in a locked Flow", () => {
     const { cards, deps } = setup();
-    const refs = node("resolveReferences", { folderPath: "world/", includeChildren: true, sortBy: "scene", limit: "" });
-    const el = cards.build(refs);
-    const preview = el.querySelector(".flow-reference-preview") as HTMLElement;
-    expect(preview.hidden).toBe(true);
+    deps.fileLocked = () => true;
+    const card = cards.build(node("resolveReferences", { folderPath: "world/", includeChildren: true }));
+    expect(variants(card).disabled).toBe(true);
+    for (const name of ["Choose a folder or Class", "Clear"])
+      expect(card.querySelector<HTMLButtonElement>(`[aria-label="${name}"]`)?.disabled).toBe(true);
+  });
+
+  const image = { type: "image", index: 1, label: "@image_1", filename: "hall.png", path: "/hall.png", caption: "" };
+  const showRun = (cards: ReturnType<typeof setup>["cards"], id: string, notes: unknown[], media: unknown[]) =>
     cards.showRunResult({
       errors: new Map(),
       outputs: new Map([
         [
-          refs.id,
+          id,
           {
-            prompt: { type: "prompt", text: "@image_1", images: [{ data: "YQ==", mediaType: "image/png" }] },
-            notes: {
-              type: "object",
-              value: [
-                {
-                  name: "Lina",
-                  path: "/Lina.md",
-                  children: [
-                    { name: "Walk", path: "/Lina/walk.md", properties: { scene: "150" } },
-                    { name: "Costume", path: "/Lina/coat.md", properties: { scene: "90" } },
-                  ],
-                },
-                { name: "Kai", path: "/Kai.md", children: [] },
-              ],
-            },
-            media: {
-              type: "object",
-              value: [
-                {
-                  type: "audio",
-                  index: 1,
-                  label: "@audio_1",
-                  filename: "voice.mp3",
-                  path: "lib:studio/voice.mp3",
-                  note: "/Lina.md",
-                  caption: "Speech",
-                },
-                {
-                  type: "video",
-                  index: 1,
-                  label: "@video_1",
-                  filename: "walk.mp4",
-                  path: "/Lina/walk.mp4",
-                  note: "/Lina/walk.md",
-                  caption: "Walk",
-                },
-                {
-                  type: "image",
-                  index: 1,
-                  label: "@image_1",
-                  filename: "coat.png",
-                  path: "/Lina/coat.png",
-                  note: "/Lina/coat.md",
-                  caption: "Coat",
-                },
-              ],
-            },
+            prompt: { type: "prompt", text: "", images: Array(2).fill({ data: "YQ==", mediaType: "image/png" }) },
+            notes: { type: "object", value: notes },
+            media: { type: "object", value: media },
           },
         ],
       ]),
     });
-    expect(preview.hidden).toBe(false);
-    expect(preview.querySelector(".flow-config-label")?.textContent).toBe("2 entities · 2 child notes · 3 media files");
-    const buttons = [...preview.querySelectorAll<HTMLButtonElement>(".flow-reference-media > .flow-media-thumb")];
-    expect(buttons.map((button) => button.dataset.tooltip)).toEqual([
-      "@audio_1 · voice.mp3\nLina\nSpeech",
-      "@video_1 · walk.mp4\nLina › Walk (Scene 150)\nWalk",
-      "@image_1 · coat.png\nLina › Costume (Scene 90)\nCoat",
+  const found = (card: HTMLElement) => [...card.querySelectorAll<HTMLElement>(".flow-reference-found")];
+  const summary = (card: HTMLElement) => card.querySelector(".flow-reference-summary") as HTMLElement;
+
+  it("shows each step's media in its own section and clears them without persisting any pictures", () => {
+    const { cards, deps } = setup();
+    const refs = node("resolveReferences", { folderPath: "world/", includeChildren: true, sortBy: "scene", limit: "" });
+    const el = cards.build(refs);
+    expect(found(el).map((box) => box.hidden)).toEqual([true, true, true]);
+    expect(summary(el).hidden).toBe(true);
+    const notes = [
+      {
+        name: "Lina",
+        path: "/Lina.md",
+        children: [
+          { name: "Walk", path: "/Lina/walk.md", properties: { scene: "150" } },
+          { name: "coat", path: "/Lina/coat.png", properties: { scene: "90" } },
+        ],
+      },
+      { name: "Kai", path: "/Kai.md", children: [] },
+    ];
+    showRun(cards, refs.id, notes, [
+      { ...image, name: "", note: "" },
+      {
+        type: "audio",
+        index: 1,
+        label: "@audio_1",
+        filename: "voice.mp3",
+        path: "lib:studio/voice.mp3",
+        note: "/Lina.md",
+        caption: "Speech",
+      },
+      {
+        type: "video",
+        index: 1,
+        label: "@video_1",
+        filename: "walk.mp4",
+        path: "/Lina/walk.mp4",
+        note: "/Lina/walk.md",
+        caption: "Walk",
+      },
+      {
+        type: "image",
+        index: 2,
+        label: "@image_2",
+        filename: "coat.png",
+        path: "/Lina/coat.png",
+        note: "/Lina/coat.png",
+        caption: "",
+      },
     ]);
+    const thumbs = found(el).map((box) => [...box.querySelectorAll<HTMLButtonElement>(".flow-media-thumb")]);
+    expect(thumbs.map((buttons) => buttons.map((button) => button.dataset.tooltip))).toEqual([
+      ["@image_1 · hall.png"],
+      ["@audio_1 · voice.mp3\nLina\nSpeech"],
+      ["@video_1 · walk.mp4\nLina › Walk (Scene 150)\nWalk", "@image_2 · coat.png\nLina › coat (Scene 90)"],
+    ]);
+    expect(summary(el).textContent).toBe("2 entities · 2 variants · 4 media files");
+    const buttons = thumbs.flat();
     expect(buttons.map((button) => button.querySelector<HTMLElement>(".flow-media-thumb-icon")?.dataset.kind)).toEqual([
+      undefined,
       "audio",
       "video",
       undefined,
     ]);
-    expect(buttons.map((button) => button.textContent)).toEqual(["1", "1", "1"]);
-    expect(buttons[2].querySelector("img")).not.toBeNull();
-    expect(buttons[2].getAttribute("aria-label")).toBe("Preview @image_1 · Coat");
+    expect(buttons.map((button) => button.textContent)).toEqual(["1", "1", "1", "2"]);
+    expect(buttons[0].querySelector("img")).not.toBeNull();
+    expect(buttons[0].getAttribute("aria-label")).toBe("Preview @image_1 · hall.png");
     for (const button of buttons) button.click();
     expect(vi.mocked(deps.previewResult).mock.calls).toEqual([
+      ["hall.png"],
       ["lib:studio/voice.mp3"],
       ["Lina/walk.mp4"],
       ["Lina/coat.png"],
     ]);
     cards.clearRunState();
-    expect(preview.querySelector("img")).toBeNull();
-    expect(preview.hidden).toBe(true);
+    expect(el.querySelector("img")).toBeNull();
+    expect(found(el).every((box) => box.hidden)).toBe(true);
+    expect(summary(el).hidden).toBe(true);
     expect(deps.persistGraph).not.toHaveBeenCalled();
+  });
+
+  it("says why a section found nothing, and counts only the steps that are on", () => {
+    const { cards } = setup();
+    const refs = node("resolveReferences", { folderPath: "world/", includeChildren: true });
+    const lines = (card: HTMLElement) => found(card).map((box) => (box.hidden ? null : box.textContent));
+    const card = cards.build(refs);
+    showRun(cards, refs.id, [], []);
+    expect(lines(card)).toEqual([null, "No name in the text matches", null]);
+    expect(summary(card).textContent).toBe("0 entities · 0 variants · 0 media files");
+    const lina = { name: "Lina", path: "/Lina.md", children: [] as unknown[] };
+    showRun(cards, refs.id, [lina], []);
+    expect(lines(card)).toEqual([null, null, "No file in an entity’s folder matches"]);
+    // Its variant shows a picture the entity's own note has attached.
+    showRun(
+      cards,
+      refs.id,
+      [{ ...lina, children: [{ name: "Walk", path: "/Lina/walk.md", properties: {} }] }],
+      [{ ...image, name: "Lina", note: "/Lina.md" }],
+    );
+    expect(lines(card)).toEqual([null, "1", "No new media in the files that match"]);
+    expect(summary(card).textContent).toBe("1 entity · 1 variant · 1 media file");
+
+    const plain = node("resolveReferences");
+    const bare = cards.build(plain);
+    showRun(cards, plain.id, [], [{ ...image, name: "", note: "" }]);
+    expect(lines(bare)).toEqual(["1", null]);
+    expect(summary(bare).textContent).toBe("1 media file");
   });
 });
 

@@ -2993,6 +2993,7 @@ export function createNodeCards(deps: NodeCardDeps): NodeCards {
         ensureCapability: deps.ensureCapability,
         fields: deps.referenceFields,
       });
+      if (deps.fileLocked()) lockFieldControls(card.el);
       outputPreviews.set(flowNode.id, card.show);
       contentEl.appendChild(card.el);
     } else if (flowNode.type === WRITE_TABLE_NODE_TYPE) {

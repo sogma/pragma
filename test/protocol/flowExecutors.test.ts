@@ -1195,7 +1195,7 @@ describe("Load Table and Chart", () => {
       ]);
       expect(result.prompt).toMatchObject({
         type: "prompt",
-        text: "2026-11-09 · {{at}} · Lina {{notes}}\n@image_1 = Lina — Face\n\n@image_2 = Lina — Outfit",
+        text: "2026-11-09 · {{at}} · Lina {{notes}}\n- @image_1: Lina, Face\n\n- @image_2: Lina, Outfit",
       });
       expect(requestFlowRead).toHaveBeenCalledTimes(2);
     });
@@ -1216,9 +1216,9 @@ describe("Load Table and Chart", () => {
       );
       expect(clean.prompt).toMatchObject({
         type: "prompt",
-        text: "@image_1 = Lina, now: face\n\n@image_2 = Lina — Costume\n\n@image_3 = Lina\n\n@image_4 = Lina",
+        text: "- @image_1: Lina, now: face\n\n- @image_2: Lina, Costume\n\n- @image_3: Lina\n\n- @image_4: Lina",
       });
-      expect(labeled.prompt).toMatchObject({ text: expect.stringContaining("@image_2 = [a.jpg] Lina — Costume") });
+      expect(labeled.prompt).toMatchObject({ text: expect.stringContaining("@image_2 = [a.jpg] Lina, Costume") });
       expect(clean.media).toEqual(labeled.media);
       expect(clean.media).toMatchObject({
         value: expect.arrayContaining([expect.objectContaining({ filename: "IMG_4042.png", caption: "IMG_4042" })]),
@@ -1242,7 +1242,7 @@ describe("Load Table and Chart", () => {
         ctx,
       );
       expect(prompt).toMatchObject({
-        text: ["@audio_1 Lina — Voice", "@video_1 Lina — Turn", "@audio_2 Lina — Song", "@image_1 Lina — Face"].join(
+        text: ["@audio_1 Lina, Voice", "@video_1 Lina, Turn", "@audio_2 Lina, Song", "@image_1 Lina, Face"].join(
           "\n\n",
         ),
       });
@@ -1262,11 +1262,11 @@ describe("Load Table and Chart", () => {
       expect((await run({ format: "{{label}}: {{filename}}" })).prompt).toMatchObject({
         text: "@image_1: a.png",
       });
-      expect((await run({ format: "" })).prompt).toMatchObject({ text: "@image_1 = Lina — Face" });
+      expect((await run({ format: "" })).prompt).toMatchObject({ text: "- @image_1: Lina, Face" });
       expect((await run({ format: "{{label}}" }, "")).prompt).toMatchObject({ text: "" });
     });
 
-    it("orders media by entity then child, keeping the first use of each path and the original notes", async () => {
+    it("numbers every entity's own media before any variant's, once per path, keeping the original notes", async () => {
       const { ctx, referenceNotes } = setup("");
       const notes = [
         {
@@ -1299,25 +1299,28 @@ describe("Load Table and Chart", () => {
       expect(media).toMatchObject({
         value: [
           { note: "/Lina.md", path: "/face.jpg" },
+          { note: "/Rory.md", path: "/sheet.jpg" },
           { note: "/Lina/150.md", path: "/Lina/look.jpg" },
           { note: "/Lina/90.md", path: "/Lina/hat.jpg" },
-          { note: "/Rory.md", path: "/sheet.jpg" },
         ],
       });
       expect(prompt).toMatchObject({
-        text: expect.stringContaining(
-          [
-            "REFERENCE LEDGER",
-            "@image_1 Lina (Face {{text}}) face.jpg | {{type}} {{index}} {{state}} {{path}} {{note}}",
-            "@image_2 Lina (Coat) look.jpg | {{type}} {{index}} {{state}} {{path}} {{note}}",
-            "@image_3 Lina (Hat) hat.jpg | {{type}} {{index}} {{state}} {{path}} {{note}}",
-            "@image_4 Rory () sheet.jpg | {{type}} {{index}} {{state}} {{path}} {{note}}",
-          ].join("\n\n"),
-        ),
+        text: [
+          "# Entities",
+          "",
+          "@image_1 Lina (Face {{text}}) face.jpg | {{type}} {{index}} {{state}} {{path}} {{note}}",
+          "@image_2 Rory () sheet.jpg | {{type}} {{index}} {{state}} {{path}} {{note}}",
+          "@image_3 Lina (Coat) look.jpg | {{type}} {{index}} {{state}} {{path}} {{note}}",
+          "@image_4 Lina (Hat) hat.jpg | {{type}} {{index}} {{state}} {{path}} {{note}}",
+          "",
+          "# Prompt",
+          "",
+          "Lina and Rory",
+        ].join("\n"),
       });
     });
 
-    it("uses the first Look section for the movie template and lets another workflow name its own heading", async () => {
+    it("lists entities above the prompt by default, and lets a template name a heading of their notes", async () => {
       const body = [
         "![Lina, now: face](a.png)",
         "## Look (present day)",
@@ -1336,8 +1339,14 @@ describe("Load Table and Chart", () => {
       expect(referenceNotes).toHaveBeenCalledWith("flow", "picture.flow.html", "refs", { text: "Lina" });
       expect(prompt).toMatchObject({
         type: "prompt",
-        text: "GENERATION GOAL: Lina\n\nREFERENCE LEDGER\n\n@image_1 = Lina, now: face\n\nLina\nLook (present day)\nHair: red",
+        text: "# Entities\n\n- @image_1: Lina, now: face\n\n# Prompt\n\nLina",
       });
+      const look = await NODE_EXECUTORS.resolveReferences(
+        node(),
+        { template: { type: "text", value: "{{notes:Look}}" } },
+        ctx,
+      );
+      expect(look.prompt).toMatchObject({ type: "prompt", text: "Lina\nLook (present day)\nHair: red" });
       const custom = await NODE_EXECUTORS.resolveReferences(
         node(),
         { template: { type: "text", value: "{{notes:Materials}}" } },
@@ -1430,7 +1439,7 @@ describe("Load Table and Chart", () => {
       expect(prompt).toMatchObject({
         text: [
           "Open on @image_3",
-          "@image_3 = 160C, last frame\n\n@image_4 = Lina — Close-up\n\n@image_5 = Lina — Costume",
+          "- @image_3: 160C, last frame\n\n- @image_4: Lina, Close-up\n\n- @image_5: Lina, Costume",
           text,
         ].join("\n"),
         images: [
@@ -1465,7 +1474,7 @@ describe("Load Table and Chart", () => {
       expect(prompt).toMatchObject({
         text: [
           "Lina: @image_1 @image_2 @image_3",
-          "@image_1 = Lina — Red boots\n\n@image_2 = Lina — Costume\n\n@image_3 = Lina — Close-up",
+          "- @image_1: Lina, Red boots\n\n- @image_2: Lina, Costume\n\n- @image_3: Lina, Close-up",
         ].join("\n"),
         images: [{ path: "/world/boots.png" }, { path: "/world/coat.png" }, { path: "/world/face.png" }],
       });
@@ -1488,6 +1497,71 @@ describe("Load Table and Chart", () => {
       expect(await run("Lina: ")).toMatchObject({ prompt: { text: "Lina:", images: [] }, media: { value: [] } });
       expect(ensureCapabilities).not.toHaveBeenCalled();
       expect(referenceNotes).not.toHaveBeenCalled();
+    });
+
+    it("describes a picture by its caption, else by its note's description, else by its variant", async () => {
+      const { ctx, referenceNotes } = setup("");
+      const properties = {};
+      referenceNotes.mockResolvedValue({
+        fields: [],
+        types: [],
+        keys: [],
+        notes: [
+          {
+            name: "Lina",
+            path: "/Lina.md",
+            description: "A courier,\nlate twenties",
+            body: "![Face](lina-1.png) ![](sheet.png)",
+            children: [
+              { name: "Winter", path: "/Lina/Winter.md", description: "Red parka", body: "![](parka.png)", properties },
+              { name: "Summer", path: "/Lina/Summer.md", body: "![](dress.png) ![Shoes](IMG_1.png)", properties },
+              { name: "Autumn", path: "/Lina/Autumn.png", body: "", properties },
+            ],
+          },
+        ],
+      });
+      const run = (template?: string) =>
+        NODE_EXECUTORS.resolveReferences(
+          node({ includeChildren: true, limit: "" }),
+          template === undefined ? {} : { template: { type: "text", value: template } },
+          ctx,
+        );
+      const { prompt, media } = await run();
+      expect(prompt).toMatchObject({
+        text: [
+          "# Entities",
+          "",
+          "- @image_1: Lina, Face",
+          "- @image_2: Lina, A courier, late twenties",
+          "- @image_3: Lina, Red parka",
+          "- @image_4: Lina, Summer",
+          "- @image_5: Lina, Shoes",
+          "- @image_6: Lina, Autumn",
+          "",
+          "# Prompt",
+          "",
+          "Lina",
+        ].join("\n"),
+      });
+      // A file that is a variant by itself has no note to name or write out.
+      if (media.type !== "object" || prompt.type !== "prompt") throw new Error("Expected media");
+      expect((media.value as unknown[])[5]).toMatchObject({ name: "Lina", note: "/Lina/Autumn.png", caption: "" });
+      expect(prompt.images[5]).toEqual({ path: "/Lina/Autumn.png", data: expect.any(String), mediaType: "image/png" });
+      expect((await run("{{notes}}")).prompt).toMatchObject({ text: expect.not.stringContaining("Autumn") });
+    });
+
+    it("lists only an entity's media under Entities, and gives the text alone when it names none", async () => {
+      const { ctx, referenceNotes } = setup("![Red coat](coat.png)");
+      const run = (value: string) => NODE_EXECUTORS.resolveReferences(node(), { text: { type: "text", value } }, ctx);
+      expect((await run("Lina in ![the hall](/hall.png) with /world/coat.png")).prompt).toMatchObject({
+        text: "# Entities\n\n- @image_2: Lina, Red coat\n\n# Prompt\n\nLina in @image_1 with @image_2",
+        images: [{ path: "/hall.png" }, { path: "/world/coat.png" }],
+      });
+      referenceNotes.mockResolvedValueOnce({ fields: [], types: [], keys: [], notes: [] });
+      expect((await run("Nobody in ![the hall](/hall.png)")).prompt).toMatchObject({
+        text: "Nobody in @image_1",
+        images: [{ path: "/hall.png" }],
+      });
     });
 
     it("reads no media after a denial or when the prompt can't hold them all", async () => {

@@ -61,7 +61,7 @@ const ORDERS = [
 export function createQueryControls(
   node: FlowNodeInstance,
   deps: QueryControlDeps,
-  options: { hint: string; unsorted: string; defaultLimit?: string; changed?(): void },
+  options: { hint: string; unsorted: string; defaultLimit?: string; limitUnit?: string; changed?(): void },
 ) {
   const wrap = el("div", "flow-class-query");
   const filters = el("div", "flow-class-filters");
@@ -217,6 +217,7 @@ export function createQueryControls(
   });
   const limitRow = el("div", "flow-config-field flow-class-query-row");
   limitRow.append(el("span", "flow-config-label", "Limit"), limit);
+  if (options.limitUnit) limitRow.append(el("span", "flow-class-limit-unit", options.limitUnit));
 
   wrap.append(filters, sortRow, limitRow);
   fillSortKeys();

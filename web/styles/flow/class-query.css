@@ -67,3 +67,14 @@
 .flow-config-field.flow-class-query-row > .flow-class-order {
   flex: 0 0 auto;
 }
+
+/* A limit counted per something says so after its field, which then needs
+   room for a number alone. */
+.flow-class-query-row > input:has(+ .flow-class-limit-unit) {
+  flex: 0 0 60px;
+}
+
+.flow-class-limit-unit {
+  font-size: var(--small-font-size);
+  color: var(--text-muted);
+}

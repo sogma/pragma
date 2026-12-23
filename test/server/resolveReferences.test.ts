@@ -3,7 +3,9 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { beforeEach, expect, it } from "vitest";
 import { serializeClassFile } from "../../src/protocol/classHtml.ts";
+import type { PortValue } from "../../src/protocol/flowExecutors.ts";
 import { serializeFlowFile } from "../../src/protocol/flowHtml.ts";
+import type { FlowEdgeInstance, FlowNodeInstance } from "../../src/protocol/types.ts";
 import {
   declaresCapability,
   performFlowRead,
@@ -40,16 +42,20 @@ function write(file: string, content: string) {
   writeFileSync(path.join(space, file), content);
 }
 
-function flow(config: Record<string, unknown>) {
-  write(
-    flowPath,
-    serializeFlowFile({
-      version: "1.0",
-      graph: { nodes: [{ id: "refs", type: "resolveReferences", position: { x: 0, y: 0 }, config }], edges: [] },
-    }),
-  );
+function flow(config: Record<string, unknown>, template?: string) {
+  const position = { x: 0, y: 0 };
+  const nodes: FlowNodeInstance[] = [{ id: "refs", type: "resolveReferences", position, config }];
+  const edges: FlowEdgeInstance[] = [];
+  if (template !== undefined) {
+    nodes.push({ id: "template", type: "text", position, config: { text: template } });
+    edges.push({ id: "e", source: "template", sourcePort: "text", target: "refs", targetPort: "template" });
+  }
+  write(flowPath, serializeFlowFile({ version: "1.0", graph: { nodes, edges } }));
   return readFlowDocument(space, "flow", flowPath);
 }
+
+const refsIn = (run: Awaited<ReturnType<typeof runFlowHeadless>>) =>
+  run.outputs.find(({ nodeId }) => nodeId === "refs")?.values as Record<string, PortValue>;
 
 beforeEach(() => {
   const configDir = isolateConfig();
@@ -193,6 +199,41 @@ it("checks the child query at the route and records every selected note as a rea
   ]);
 });
 
+it("takes the media in an entity's folder as variants, each read under its own grant", async () => {
+  write("world/Kai.png", "not an entity");
+  write("world/Lina.md", "---\ndescription: A courier\n---\n![](face%20photo%23.png)");
+  write("world/Lina/more/deep.png", "deeper");
+  const config = {
+    folderPath: "../world/",
+    text: "Lina and Kai",
+    includeChildren: true,
+    filters: [{ id: 1, property: "file.kind", test: "is", values: ["image"], pin: "text" }],
+    limit: "",
+  };
+  const doc = await flow(config);
+  await grantCapability(space, doc.subject, "readDocuments:space:world");
+  await grantCapability(space, doc.subject, "readFile:space:world/face photo#.png");
+  expect((await runFlowHeadless(space, flowPath)).errors[0].message).toContain("world/Lina/coat.png");
+  expect(declaresCapability(doc, "readFile:space:world/Lina/coat.png")).toBe(true);
+  await grantCapability(space, doc.subject, "readFile:space:world/Lina/coat.png");
+  const result = await runFlowHeadless(space, flowPath);
+  expect(result.errors).toEqual([]);
+  const { notes, prompt } = refsIn(result);
+  expect(notes).toMatchObject({
+    value: [
+      { name: "Lina", description: "A courier", children: [{ name: "coat", path: "/world/Lina/coat.png", body: "" }] },
+      { name: "Kai", path: "/world/Kai.md", children: [] },
+    ],
+  });
+  expect(prompt).toMatchObject({
+    text: "# Entities\n\n- @image_1: Lina, A courier\n- @image_2: Lina, coat\n\n# Prompt\n\nLina and Kai",
+    images: [{ path: "/world/face photo#.png", note: "/world/Lina.md" }, { path: "/world/Lina/coat.png" }],
+  });
+  const lines = await generationStore().read(spaceIdOf(space) as string, 0);
+  const reads = lines.filter((line) => line.kind === "read").map((line) => line.path);
+  expect(reads.filter((path) => path === "world/Lina/coat.png")).toHaveLength(1);
+});
+
 it("names a folder by its index note and keeps the last child on the day", async () => {
   write("world/High Street/index.md", "Main location");
   write("world/High Street/one.md", "---\nchanged: '2026-11-26'\n---\nDry");
@@ -261,7 +302,7 @@ it("reads media in main and selected child order with separate file grants and p
   write("world/Lina/laugh.wav", "laugh");
   const video = isoVideo({ tkhd: trackHeader(640, 480), movie: [600, 1200] });
   writeFileSync(path.join(space, "world/Lina/walk.mp4"), video);
-  const doc = await flow({ ...config, text: "Lina" });
+  const doc = await flow({ ...config, text: "Lina" }, "{{entities}}\n\n{{notes:Look}}");
   await grantCapability(space, doc.subject, "readDocuments:space:world");
   await expect(performFlowRead(space, doc, "lib:studio/voice%20%231.mp3")).rejects.toMatchObject({ status: 403 });
   await expect(performFlowRead(space, doc, "/world/Lina/walk.mp4")).rejects.toMatchObject({ status: 403 });
@@ -280,7 +321,7 @@ it("reads media in main and selected child order with separate file grants and p
   expect(declaresCapability(doc, "readFile:space:world/copy.pdf")).toBe(false);
   const result = await runFlowHeadless(space, flowPath);
   expect(result.errors).toEqual([]);
-  const { media, prompt } = result.outputs[0].values;
+  const { media, prompt } = refsIn(result);
   expect(media).toMatchObject({
     value: [
       { type: "audio", label: "@audio_1", caption: "Voice", filename: "voice #1.mp3", note: "/world/Lina.md" },
@@ -327,7 +368,7 @@ it("runs unwatched on a folder and a library allowed whole, pictures added later
 });
 
 it("checks each image separately and passes the ledger and pictures on in the same order", async () => {
-  const doc = await flow(config);
+  const doc = await flow(config, "{{entities}}\n\n{{notes:Look}}");
   await grantCapability(space, doc.subject, "readDocuments:space:world");
   expect(declaresCapability(doc, "readFile:space:elsewhere/Kai.md")).toBe(false);
   expect(declaresCapability(doc, "readFile:space:.hidden/x.png")).toBe(false);
@@ -340,7 +381,7 @@ it("checks each image separately and passes the ledger and pictures on in the sa
   }
   const result = await runFlowHeadless(space, flowPath);
   expect(result.errors).toEqual([]);
-  const { media, prompt } = result.outputs[0].values;
+  const { media, prompt } = refsIn(result);
   expect(media).toMatchObject({
     type: "object",
     value: [
@@ -358,7 +399,7 @@ it("checks each image separately and passes the ledger and pictures on in the sa
   });
   if (prompt.type !== "prompt") throw new Error("Expected a prompt");
   expect(prompt.images.map((image) => Buffer.from(image.data, "base64").toString())).toEqual(["sheet", "face", "coat"]);
-  expect(prompt.text).toContain("@image_3 = Lina — Costume");
+  expect(prompt.text).toContain("- @image_3: Lina, Costume");
   expect(prompt.text).not.toContain(".png");
   expect(prompt.text).toContain("Red coat");
   expect(prompt.text).not.toMatch(/Earlier|Later|Secret|A draft/);
