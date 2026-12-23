@@ -425,17 +425,13 @@ export function createSandboxStore(
   // Take the lease before the first log read. Removal checks it under
   // the same space lock, which we release before running a prompt so
   // unrelated threads, tools and permission changes can still proceed.
-  async function withAgentTurn<T>(
-    thread: string,
-    run: () => Promise<T>,
-    needsLease?: () => Promise<boolean>,
-  ): Promise<T> {
+  async function withAgentTurn<T>(thread: string, run: () => Promise<T>, verify?: () => Promise<unknown>): Promise<T> {
     check(isThreadId(thread), "invalid", "Invalid thread ID");
     const release = Promise.withResolvers<void>();
     const lease = await locked(async () => {
       // A review must check its binding under the removal lock so it
       // cannot recreate a lease for a thread that was just deleted.
-      if (needsLease && !(await needsLease())) return;
+      await verify?.();
       const file = storage(() => {
         const file = path.join(directory(path.join(root, ".turns"), true), thread);
         regular(file);
@@ -449,7 +445,6 @@ export function createSandboxStore(
       await Promise.race([started.promise, done]);
       return { done };
     });
-    if (!lease) return run();
     try {
       return await run();
     } finally {

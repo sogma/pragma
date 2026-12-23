@@ -113,10 +113,6 @@ export async function decideThread(
   host: EditorSandbox,
   { id, setId, version, action }: ThreadReviewRequestBody,
 ) {
-  async function needsLease() {
-    const events = await boundThread(host, id);
-    return events.find((event) => event.type === "created")?.agent !== undefined;
-  }
   async function decide() {
     const { backend, authorize, grants } = await openThreadSandbox(root, host, id, action);
     const review = backend.pendingReview(id);
@@ -132,7 +128,7 @@ export async function decideThread(
       for (const flow of flows) flow.verify(result, grants());
     });
   }
-  return host.withAgentTurn(id, decide, needsLease);
+  return host.withAgentTurn(id, decide, () => boundThread(host, id));
 }
 
 // The original stays in thread storage. Only images recorded in the thread

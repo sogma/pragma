@@ -19,6 +19,7 @@ import { createSpaceApiRoutes, type SpaceApp } from "../../src/server/routes.ts"
 import { threadStore } from "../../src/server/threadStore.ts";
 import { keepChatImage, runChatTurn } from "../../src/server/threads.ts";
 import { agentSnapshots } from "../../src/server/workArea/agentImages.ts";
+import { createEditorSandbox } from "../../src/server/workArea/editorSandbox.ts";
 import { openSandboxBackend } from "../../src/server/workArea/sandboxBackend.ts";
 import { avif, decoded } from "../support/avif.ts";
 import { isolateConfig, tempSpace } from "../support/isolation.ts";
@@ -313,6 +314,45 @@ describe("the built-in thread sandbox", () => {
     expect((await decide(app, review, "discard")).status).toBe(409);
     expect((await read(app, other)).content).toBe("Mira");
     expect(existsSync(path.join(root, other))).toBe(false);
+  });
+
+  it.each(["keep", "discard"] as const)(
+    "refuses to %s from another window until the assistant has finished its turn",
+    async (action) => {
+      const { app, root, mount } = fixture();
+      const other = mount();
+      const scene = "Notes/Scene.fountain";
+      writeFileSync(path.join(root, scene), "Mara");
+      model(async (tools) => {
+        await edit(tools);
+        const refused = await decide(other, await details(other), action);
+        expect([refused.status, await refused.text()]).toEqual([409, "This thread is still answering."]);
+        await edit(tools, scene);
+      });
+      expect((await ask(app)).status).toBe(200);
+      const review = await details(other);
+      expect(review.changes.map((change) => change.path)).toEqual([note, scene]);
+      expect((await decide(other, review, action)).status).toBe(204);
+      for (const name of [note, scene])
+        expect(readFileSync(path.join(root, name), "utf8")).toBe(action === "keep" ? "Mira" : "Mara");
+    },
+  );
+
+  it("lets a failed turn's edits be decided, and refuses a turn while another process answers", async () => {
+    const { app, root } = fixture();
+    model(async (tools) => {
+      await edit(tools);
+      throw new Error("The provider hung up");
+    });
+    expect((await ask(app)).status).toBe(500);
+    const elsewhere = createEditorSandbox(root);
+    assert(elsewhere);
+    await elsewhere.withAgentTurn(A, async () => {
+      const refused = await ask(app);
+      expect([refused.status, await refused.text()]).toEqual([409, "This thread is still answering."]);
+    });
+    expect((await decide(app, await details(app), "keep")).status).toBe(204);
+    expect(readFileSync(path.join(root, note), "utf8")).toBe("Mira");
   });
 
   it("serves a pending document as the thread first found it, and says once the space's copy moves on", async () => {

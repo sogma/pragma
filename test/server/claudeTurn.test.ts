@@ -1,6 +1,6 @@
 import { fork } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { assert, describe, expect, it, onTestFinished, vi } from "vitest";
 import { globalSpaceStorageDir } from "../../src/config/loadConfig.ts";
@@ -234,7 +234,7 @@ describe("a Claude Code thread", () => {
     },
   );
 
-  it("does not create an agent lease for ordinary threads or decisions on deleted threads", async () => {
+  it("does not call a built-in thread busy, or leave a lease behind for a deleted one", async () => {
     const { root, thread, host, builtin } = fixture();
     const leases = join(globalSpaceStorageDir(host().spaceId), "sandboxes", ".turns");
     const decide = () => decideThread(root, host(), { id: thread, setId: "missing", version: 1, action: "discard" });
@@ -245,10 +245,10 @@ describe("a Claude Code thread", () => {
     expect(opened.agentBusy).toBeUndefined();
     expect(opened.entries.at(-1)).toEqual({ kind: "asked", text: "Second" });
     await expect(decide()).rejects.toMatchObject({ code: "conflict" });
-    expect(existsSync(leases)).toBe(false);
+    expect(readdirSync(leases)).toEqual([thread]);
     await deleteThread(root, thread, host().sandboxId);
     await expect(decide()).rejects.toMatchObject({ code: "unavailable" });
-    expect(existsSync(leases)).toBe(false);
+    expect(readdirSync(leases)).toEqual([]);
   });
 
   it("keeps the session private and reloads it after reopening the host", async () => {

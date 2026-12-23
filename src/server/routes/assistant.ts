@@ -481,53 +481,60 @@ export function mountAssistantRoutes(app: Hono, routes: RouteContext): void {
         return links(rootedPath);
       };
       let activity: ChatActivity | undefined;
-      const result = await runChatTurn(
-        spaceRoot,
-        { ...body, attached },
-        async ({ history, images, addedPictures, fileText, pages, scope, allowed }) => {
-          const managed = editorSandbox ? await openThreadSandbox(spaceRoot, editorSandbox, body.thread) : undefined;
-          activity = startChatActivity(spaceRoot, editorSandbox, body.thread, c.req.raw.signal);
-          let counts: TurnCounts | undefined;
-          const turn = runChat(spaceRoot, context, history, body.message, model, {
-            ...(managed &&
-              editorSandbox && {
-                sandbox: createAssistantTurn(
-                  managed.backend,
-                  managed.thread,
-                  c.req.raw.signal,
-                  managed.grants,
-                  (editor) => openScreen(spaceRoot, editorSandbox, editor, { thumbnails, canvasPictures }),
-                  activity,
-                ),
+      const answer = () =>
+        runChatTurn(
+          spaceRoot,
+          { ...body, attached },
+          async ({ history, images, addedPictures, fileText, pages, scope, allowed }) => {
+            const managed = editorSandbox ? await openThreadSandbox(spaceRoot, editorSandbox, body.thread) : undefined;
+            activity = startChatActivity(spaceRoot, editorSandbox, body.thread, c.req.raw.signal);
+            let counts: TurnCounts | undefined;
+            const turn = runChat(spaceRoot, context, history, body.message, model, {
+              ...(managed &&
+                editorSandbox && {
+                  sandbox: createAssistantTurn(
+                    managed.backend,
+                    managed.thread,
+                    c.req.raw.signal,
+                    managed.grants,
+                    (editor) => openScreen(spaceRoot, editorSandbox, editor, { thumbnails, canvasPictures }),
+                    activity,
+                  ),
+                }),
+              activity,
+              effort,
+              mode: body.mode,
+              scope,
+              allowed,
+              beside: beside.view === "none" ? undefined : beside,
+              selected,
+              tabs: parseOpenTabs(spaceRoot, body.tabs),
+              chatImages: images,
+              addedPictures,
+              attached,
+              fileText,
+              ...(model && {
+                pages: { ...pages, distill: distillerOn(model, { spaceRoot, thread: body.thread, scope }) },
               }),
-            activity,
-            effort,
-            mode: body.mode,
-            scope,
-            allowed,
-            beside: beside.view === "none" ? undefined : beside,
-            selected,
-            tabs: parseOpenTabs(spaceRoot, body.tabs),
-            chatImages: images,
-            addedPictures,
-            attached,
-            fileText,
-            ...(model && {
-              pages: { ...pages, distill: distillerOn(model, { spaceRoot, thread: body.thread, scope }) },
-            }),
-            contextSources,
-            thumbnails,
-            canvasPictures,
-            counted: (given) => {
-              counts = given;
-            },
-          });
-          return model === undefined
-            ? turn
-            : loggedTurn(spaceRoot, turn, () => counts, { thread: body.thread, scope, model, effort });
-        },
-        { title: titleWith(model), linkTo, suggestionModel: model, sandboxId },
-      ).finally(() => activity?.finish());
+              contextSources,
+              thumbnails,
+              canvasPictures,
+              counted: (given) => {
+                counts = given;
+              },
+            });
+            return model === undefined
+              ? turn
+              : loggedTurn(spaceRoot, turn, () => counts, { thread: body.thread, scope, model, effort });
+          },
+          { title: titleWith(model), linkTo, suggestionModel: model, sandboxId },
+        );
+      // The lease keeps a Keep or a Discard, from any window, out of a turn that
+      // is still editing. A tool of the turn takes the space lock itself, so the
+      // turn can't hold that one.
+      const result = await (editorSandbox ? editorSandbox.withAgentTurn(body.thread, answer) : answer()).finally(() =>
+        activity?.finish(),
+      );
       return c.json<ChatResponse>(result);
     } catch (error) {
       const setup = setupRefusal(c, error);
