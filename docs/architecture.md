@@ -296,17 +296,17 @@ Publishers have separate configuration and credentials. Publishing is a native h
 
 ## Visual system
 
-Colors, text sizes, radii and stacking order use shared tokens. Dark mode redefines tokens in one block, and a theme redefines only tokens, for light, dark or both; the color scheme and theme resolve before first paint. New surfaces introduce no color literals. Semantic levels and value types retain their colors across surfaces; type colors are not user data.
+Colors, text sizes, radii and stacking order use shared tokens. Dark mode redefines them in one block, and a theme redefines only tokens, for light, dark or both; the two resolve before first paint. New surfaces add no color literals. Semantic levels and value types keep their colors across surfaces; type colors are not user data.
 
-Three blues by role: `--color-accent`, per theme, marks selection and on-states, except a tree's open file and selected rows, which wear the grey `--bg-selected`; `--color-primary` fills a toolbar action and, under Focus, the menu row under the pointer or keys, and `--color-badge` a count, both one value in both themes. A default button, the one main action of a dialog or form, is never blue: it wears the text colors inverted. A message takes its level's color: an error `--color-danger`, a warning `--color-warning`, a confirmation `--color-success`, a notice `--color-accent`.
+Three blues by role: `--color-accent`, per theme, marks selection and on-states, except a tree's open file and selected rows, in grey `--bg-selected`; `--color-primary` fills a toolbar action and, under Focus, the menu row under the pointer or keys, and `--color-badge` a count, both one value in both themes. A default button, the one main action of a dialog or form, wears the text colors inverted, never blue. A message takes its level's color: an error `--color-danger`, a warning `--color-warning`, a confirmation `--color-success`, a notice `--color-accent`.
 
-Emphasis steps back in two named levels, *muted* then *faint*, and an accent's quieter form is its `-muted` token; a pale wash behind content is a *tint*, never a muted color. Pragma's logo palette, `--pragma-*`, clears 3:1 on the background tokens in each theme and is read only by stylesheets, through aliases such as a sidebar view's `--view-<id>`; a document never sees it.
+Emphasis steps back in two levels, *muted* then *faint*; an accent's quieter form is its `-muted` token, and a pale wash behind content a *tint*, never muted. The logo palette, `--pragma-*`, clears 3:1 on each theme's background tokens and is read only by stylesheets, through aliases such as a sidebar view's `--view-<id>`, never by a document.
 
-Styles use four cascade layers: `base`, `primitives`, `components`, `utilities`. Controls adopt primitive CSS classes; components express only differences. CodeMirror styles stay unlayered to override its runtime styles.
+Styles use four cascade layers: `base`, `primitives`, `components`, `utilities`. Controls use primitive CSS classes; components express only differences. CodeMirror styles stay unlayered to override its runtime styles.
 
 UI and document text sizes are independent. Prose shares a text-column width across editing and reading views, excluding insets. Screenplays use page zoom and character/line geometry. UI text does not select; content opts in, and single-token values select whole.
 
-App icons are centralized monochrome SVG line art at stroke 1.5 in a 24-unit box, except vendor and designated Pragma marks. Entry icons share a primitive; surfaces control layout, not paint. These rules govern chrome, not document or Applet content.
+App icons are centralized monochrome SVG line art at stroke 1.5 in a 24-unit box, except vendor marks, designated Pragma marks and the few glyphs filled to stand out, such as the warning sign and a canvas. Entry icons share a primitive; surfaces control layout, not paint. These rules govern chrome, not document or Applet content.
 
 ## Compatibility
 
