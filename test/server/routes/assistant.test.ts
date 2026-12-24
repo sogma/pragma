@@ -10,6 +10,7 @@ import type {
   ThreadReviewResponse,
 } from "../../../src/protocol/api.ts";
 import { serializeFlowFile } from "../../../src/protocol/flowHtml.ts";
+import type { ModelProvider } from "../../../src/protocol/modelProvider.ts";
 import { suggestNextPrompt } from "../../../src/server/chatSuggestion.ts";
 import { type ImageProcessor, installImageProcessor } from "../../../src/server/imageProcessor.ts";
 import { createSpaceApiRoutes, type SpaceApp } from "../../../src/server/routes.ts";
@@ -23,6 +24,7 @@ import { scriptedAssistant } from "../../support/scriptedAssistant.ts";
 // provider configured.
 const resolvedTo = vi.hoisted(() => ({
   model: undefined as unknown,
+  provider: undefined as ModelProvider | undefined,
   effortLevels: [] as string[],
   maxTokens: undefined as number | undefined,
 }));
@@ -30,6 +32,7 @@ vi.mock("../../../src/protocol/modelProvider.ts", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   resolveModel: () => ({
     languageModel: resolvedTo.model,
+    provider: resolvedTo.provider,
     effortLevels: resolvedTo.effortLevels,
     wireModel: "mock",
     connection: { maxTokens: resolvedTo.maxTokens },
@@ -45,6 +48,7 @@ let configDir: string;
 beforeEach(() => {
   configDir = isolateConfig();
   spaceRoot = tempSpace("pragma-assistant-");
+  resolvedTo.provider = undefined;
   resolvedTo.effortLevels = [];
   resolvedTo.maxTokens = undefined;
 });
@@ -415,6 +419,43 @@ describe("reading earlier chat attachments", () => {
       expect(history).not.toContain("Orchard");
     },
   );
+
+  it("reuses a saved page answer without downloading it or charging for another distillation", async () => {
+    const thread = newThreadId();
+    const url = "https://site.example/prices";
+    const query = "What does Pro cost?";
+    const answer = "Pro costs $9 a month.";
+    const markdown = `## Prices\n\n${answer}\n\n${"Terms. ".repeat(2_000)}`;
+    const download = vi
+      .spyOn(webPages, "fetchWebpage")
+      .mockResolvedValue({ url, title: "Prices", markdown, cut: false });
+    onTestFinished(() => download.mockRestore());
+    const distill = vi.fn(async () => ({ text: answer, usage: { input: 100, output: 7 } }));
+    resolvedTo.provider = {
+      complete: async ({ content }) =>
+        typeof content === "string" && content.includes(markdown) ? distill() : { text: "Plan prices" },
+    };
+
+    const readPage = async (message: string) => {
+      const app = createSpaceApiRoutes(spaceRoot, undefined, { ownMachine: true });
+      const model = scriptedAssistant([{ name: "read_webpage", input: { urls: [url], query } }]);
+      const response = await ask(app, thread, message, model);
+      expect(model.doStreamCalls[1].prompt.at(-1)).toMatchObject({
+        role: "tool",
+        content: [{ output: { type: "text", value: expect.stringContaining(answer) } }],
+      });
+      return response;
+    };
+
+    const first = await readPage(`${query} See ${url}`);
+    expect(first.readPages).toMatchObject([{ url, file: "Prices.md", query, answer }]);
+    expect(first.usage).toEqual({ input: 102, output: 9 });
+    const again = await readPage("Check that price again.");
+    expect(again.readPages).toEqual(first.readPages);
+    expect(again.usage).toEqual({ input: 2, output: 2 });
+    expect(distill).toHaveBeenCalledTimes(1);
+    expect(download).toHaveBeenCalledTimes(1);
+  });
 
   it("refuses another thread's attachment, an unsent upload and a saved web page", async () => {
     const app = createSpaceApiRoutes(spaceRoot, undefined, { ownMachine: true });

@@ -2124,6 +2124,8 @@ export interface ReadPage {
   readAt: number;
   query?: string;
   answer?: string;
+  /** Only reuse an answer while the kept Markdown matches this revision. */
+  markdownRevision?: string;
 }
 
 /** An image the assistant proposes: the prompt for an image model, and the

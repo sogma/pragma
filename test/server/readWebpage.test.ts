@@ -182,6 +182,89 @@ describe("read_webpage", () => {
     expect(distilled).toHaveLength(4);
     expect(distilled[3].content).toContain("Part 1:\n\nSummary: one part.");
     expect(summary).toContain("Summary: the whole page.");
+    expect(await read(web, { urls: ["https://site.example/huge"], query: "Summarize it" })).toBe(summary);
+    expect(distilled).toHaveLength(4);
+    expect(web.readPages).toHaveLength(2);
+  });
+
+  it("reuses an exact query after other questions, only for a link the user supplied", async () => {
+    const url = "https://site.example/pricing";
+    const { pages, distilled, answerWith } = thread([url]);
+    const { fetchPage, fetched } = site({ [url]: { title: "Plans", markdown: longPage(12_000) } });
+    const web = readWebpageTool(pages, fetchPage);
+    const input = { urls: [url], query: "price" };
+    const first = await read(web, input);
+    answerWith(() => "Another answer.");
+    await read(web, { urls: [url], query: "Price" });
+    expect(distilled).toHaveLength(2);
+
+    const next = readWebpageTool({ ...pages, read: web.readPages }, fetchPage);
+    expect(await read(next, { ...input, urls: [`${url}#plans`] })).toBe(first);
+    expect(next.readPages).toEqual([web.readPages[0]]);
+    const denied = readWebpageTool({ ...pages, read: web.readPages, userTexts: [] }, fetchPage);
+    expect(await read(denied, input)).toContain("Pragma didn't read");
+    expect(denied.askedToRead).toEqual([url]);
+    expect(denied.readPages).toEqual([]);
+    expect(fetched).toEqual([url]);
+    expect(distilled).toHaveLength(2);
+  });
+
+  it("analyzes a refreshed, replaced or missing copy again, even when the name or length matches", async () => {
+    const url = "https://site.example/plans";
+    const { pages, files, distilled, answerWith } = thread([url]);
+    const markdown = longPage(12_000);
+    const { fetchPage, fetched } = site({ [url]: { title: "Plans", markdown } });
+    const web = readWebpageTool(pages, fetchPage);
+    const input = { urls: [url], query: "price" };
+    await read(web, input);
+    answerWith(() => "Refreshed.");
+    expect(await read(web, { ...input, fresh: true })).toContain("Refreshed.");
+    const next = readWebpageTool({ ...pages, read: web.readPages }, fetchPage);
+    expect(await read(next, input)).toContain("Refreshed.");
+    expect(distilled).toHaveLength(2);
+
+    files.set("Plans 2.md", markdown.replace("$9", "$7"));
+    answerWith(() => "Replaced.");
+    expect(await read(next, input)).toContain("Replaced.");
+    expect(distilled).toHaveLength(3);
+    files.delete("Plans 2.md");
+    answerWith(() => "Downloaded again.");
+    expect(await read(next, input)).toContain("Downloaded again.");
+    expect(fetched).toEqual([url, url, url]);
+    expect(distilled).toHaveLength(4);
+  });
+
+  it("retries failed and empty analyses of a kept copy", async () => {
+    const url = "https://site.example/plans";
+    const { pages, distilled, answerWith } = thread([url]);
+    const { fetchPage, fetched } = site({ [url]: { markdown: longPage(12_000) } });
+    const web = readWebpageTool(pages, fetchPage);
+    const input = { urls: [url], query: "price" };
+    answerWith(() => {
+      throw new Error("Try later.");
+    });
+    expect(await read(web, input)).toContain("Try later.");
+    answerWith(() => "  ");
+    expect(await read(web, input)).toContain("empty answer");
+    expect(web.readPages).toEqual([]);
+    answerWith(() => "Recovered.");
+    expect(await read(web, input)).toContain("Recovered.");
+    expect(await read(web, input)).toContain("Recovered.");
+    expect(fetched).toEqual([url]);
+    expect(distilled).toHaveLength(3);
+  });
+
+  it("shares one analysis between simultaneous requests for the same saved text", async () => {
+    const url = "https://site.example/plans";
+    const kept = { url, file: "Plans.md", title: "Plans", readAt: 1, query: "price", answer: "Unverified." };
+    const { pages, distilled } = thread([url], [kept], new Map([[kept.file, longPage(12_000)]]));
+    const web = readWebpageTool(pages, site({}).fetchPage);
+    const input = { urls: [url], query: "price" };
+    const [first, second] = await Promise.all([read(web, input), read(web, input)]);
+    expect(second).toBe(first);
+    expect(first).toContain("Pro is $9");
+    expect(distilled).toHaveLength(1);
+    expect(web.readPages).toHaveLength(1);
   });
 
   it("asks again of the copy the thread keeps, and downloads again only when fresh", async () => {

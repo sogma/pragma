@@ -23,6 +23,7 @@ export function isReadPages(value: unknown): value is ReadPage[] {
         typeof page.url === "string" &&
         typeof page.title === "string" &&
         typeof page.readAt === "number" &&
+        (page.markdownRevision === undefined || typeof page.markdownRevision === "string") &&
         (page.query === undefined) === (page.answer === undefined) &&
         (page.query === undefined || (typeof page.query === "string" && typeof page.answer === "string")),
     )

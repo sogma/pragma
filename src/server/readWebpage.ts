@@ -10,6 +10,7 @@ import { openModel, resolveModel } from "../protocol/modelProvider.ts";
 import { type TokenUsage, usageOf } from "../protocol/tokenUsage.ts";
 import { recordCall, spaceIdOf } from "./generationLog.ts";
 import { pageAnswerText, WHOLE_PAGE_CHARS, wholePageText } from "./readPages.ts";
+import { revisionOf } from "./spaceFiles.ts";
 import { fetchWebpage, UnreadablePage } from "./webPages.ts";
 
 /** One tool-less model call: `about` says what it is for, as the generation
@@ -59,6 +60,12 @@ const JOIN_SYSTEM = [
   `Stay within about ${ANSWER_CHARS.toLocaleString("en-US")} characters, and write nothing else.`,
 ].join("\n");
 
+// A file can change in place. Match both its saved identity and the
+// revision of the Markdown that went to the model.
+function answerKey({ url, file, readAt, title, markdownRevision, query }: ReadPage): string {
+  return JSON.stringify([url, file, readAt, title, markdownRevision, query]);
+}
+
 /** The tool, and what it read and was refused this turn, filled in as it
  * runs. */
 export function readWebpageTool(pages: ChatPages, fetchPage = fetchWebpage) {
@@ -67,7 +74,11 @@ export function readWebpageTool(pages: ChatPages, fetchPage = fetchWebpage) {
   const links = userLinks(pages.userTexts);
   // The newest copy the thread keeps of each page, by its link.
   const copies = new Map<string, ReadPage>();
-  for (const page of pages.read) copies.set(page.url, page);
+  const pageAnswers = new Map<string, string | Promise<string>>();
+  for (const page of pages.read) {
+    copies.set(page.url, page);
+    if (page.markdownRevision && page.answer?.trim()) pageAnswers.set(answerKey(page), page.answer);
+  }
 
   async function readOne(asked: string, query: string, fresh: boolean, signal?: AbortSignal): Promise<string> {
     const link = asked.trim();
@@ -103,16 +114,28 @@ export function readWebpageTool(pages: ChatPages, fetchPage = fetchWebpage) {
       if (!readPages.some((each) => each.file === page.file && each.answer === undefined)) readPages.push(page);
       return wholePageText(page, markdown);
     }
+
+    // Share work on a kept copy, even between parallel calls. A fresh
+    // download always starts a new analysis, and failures can be retried.
+    signal?.throwIfAborted();
+    const request = { ...page, query, markdownRevision: revisionOf(markdown) };
+    const key = answerKey(request);
+    const saved = kept === undefined ? undefined : pageAnswers.get(key);
+    const result = saved ?? distilled(pages.distill, page, markdown, query, signal);
+    if (saved === undefined) pageAnswers.set(key, result);
     let answer: string;
     try {
-      answer = await distilled(pages.distill, page, markdown, query, signal);
+      answer = await result;
+      signal?.throwIfAborted();
+      if (!answer.trim()) throw new Error("The model returned an empty answer.");
     } catch (error) {
+      if (saved === undefined && pageAnswers.get(key) === result) pageAnswers.delete(key);
       if (signal?.aborted) throw error;
       const why = error instanceof Error ? error.message : String(error);
       return `Pragma read ${link} but couldn't draw an answer from it: ${why}`;
     }
-    const answered: ReadPage = { ...page, query, answer };
-    readPages.push(answered);
+    const answered: ReadPage = { ...request, answer };
+    if (!readPages.some((each) => answerKey(each) === key)) readPages.push(answered);
     const cutNote = cut ? "\n(The page was longer than a thread keeps: Pragma kept its first 2 MB.)" : "";
     return `${pageAnswerText(answered, markdown)}${cutNote}`;
   }
