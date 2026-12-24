@@ -50,3 +50,40 @@ test("lists the pages opened before a reload over the bar's path, and opens one 
   await group.getByRole("button", { name: "Back", exact: true }).click();
   await expect(path).toHaveText(second);
 });
+
+// A fade that stayed, or room kept for it, shows as a gap over a short list.
+test("fades the list's top edge only while older pages lie above it", async ({ page, request }) => {
+  const names = Array.from({ length: 12 }, (_, index) => `recent-fade-${Date.now()}-${index}.md`);
+  for (const name of names) {
+    const created = await request.post("/api/space/create", {
+      data: { parentPath: "", name, type: "file", content: "# Page\n" },
+    });
+    expect(created.ok()).toBe(true);
+  }
+  const { groups, focusedGroup } = await (await request.get("/api/space/layout")).json();
+  const openWith = async (count: number) => {
+    const recent = names.slice(0, count).map((path, index) => ({ path, type: "file", openedAt: Date.now() - index }));
+    const saved = await request.post("/api/space/layout", { data: { groups, focusedGroup, recent } });
+    expect(saved.ok()).toBe(true);
+    await page.goto("/");
+    await page.getByRole("button", { name: "Recently opened" }).first().click();
+    await expect(page.locator(".recent-row").first()).toBeVisible();
+  };
+  const fade = () =>
+    page.locator(".recent-list-rows").evaluate((rows) => Number(getComputedStyle(rows, "::after").opacity));
+  const gapOverOldest = () =>
+    page.locator(".recent-list").evaluate((list) => {
+      const oldest = list.querySelector(".recent-row:last-child");
+      return (oldest?.getBoundingClientRect().top ?? 0) - list.getBoundingClientRect().top;
+    });
+
+  await openWith(3);
+  expect(await fade()).toBe(0);
+  expect(await gapOverOldest()).toBeLessThan(6);
+
+  await openWith(names.length);
+  await expect.poll(fade).toBe(1);
+  await page.locator(".recent-row").last().focus();
+  await expect.poll(fade).toBe(0);
+  expect(await gapOverOldest()).toBeLessThan(6);
+});

@@ -50,7 +50,7 @@ export function openRecentList(anchor: HTMLElement, spec: RecentListSpec): Flyou
   list.setAttribute("aria-label", "Recently opened");
   // A row's hint opens over the row under it, so it waits, as a tree's does.
   list.dataset.tooltipWait = "";
-  const scroller = el("div", "recent-list-rows");
+  const scroller = el("div", "recent-list-rows scroll-end-fade");
   const rows = spec.entries.map(createRow);
   scroller.append(...rows.map((row) => row.element));
   list.append(scroller);

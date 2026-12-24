@@ -24,19 +24,24 @@
 }
 
 /* The newest first in the document and lowest on screen, next to the path it
-   came before, which is also where the scroll starts. Older rows fade out
-   under the top edge; the room above the last one keeps it out of the fade. */
+   came before, which is also where the scroll starts. The scroll ends at the
+   top, so the shared end fade is turned over to lie there. */
 .recent-list-rows {
+  --scroll-end-fade-height: 24px;
   flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column-reverse;
-  box-sizing: border-box;
   max-height: 240px;
-  padding-top: 16px;
-  scroll-padding-top: 24px;
+  scroll-padding: var(--scroll-end-fade-height) 0 0;
   overflow-y: auto;
-  mask: linear-gradient(to bottom, transparent, black 24px);
+}
+
+.recent-list-rows::after {
+  top: 0;
+  bottom: auto;
+  margin: 0 0 calc(-1 * var(--scroll-end-fade-height));
+  rotate: 180deg;
 }
 
 .recent-row {
