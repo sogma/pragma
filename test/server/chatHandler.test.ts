@@ -2213,6 +2213,80 @@ describe("runChatOn", () => {
     expect(String(model.doStreamCalls[0].prompt[0].content)).toContain("`down` couldn't be reached");
   });
 
+  describe("loading connected tools during a turn", () => {
+    const external = (ids = ["issues"]) => ({
+      servers: ids.map((id) => ({ id, label: `Team (${id})`, url: "http://x", assistant: true, flows: false })),
+      connect: async () => {
+        const action = tool({
+          description: "Private schema details",
+          inputSchema: z.object({}),
+          execute: async () => "Action ran.",
+        });
+        return { tools: { search: action, list: action, view: action }, close: async () => {} };
+      },
+    });
+    const load = (...names: string[]) => ({ toolCall: { name: "load_mcp_tools", input: { names } } });
+    const connected = (model: MockLanguageModelV4, step: number) =>
+      offeredTools(model, step).filter((name) => name.startsWith("mcp_"));
+
+    it.each([true, false])("loads native and external tools independently, native first %s", async (nativeFirst) => {
+      const native = { toolCall: { name: "load_more_tools", input: {} } };
+      const search = load("mcp_issues_search");
+      const model = scripted([
+        ...(nativeFirst ? [native, search] : [search, native]),
+        { toolCall: { name: "mcp_issues_search", input: {} } },
+        load("mcp_issues_view", "mcp_issues_list"),
+        { text: "Done." },
+      ]);
+      const result = await runChatOn(model, spaceRoot, { view: "none" }, [], "Review this draft.", {
+        external: external(),
+      });
+
+      expect(connected(model, 0)).toEqual([]);
+      expect(offeredTools(model)).toContain("load_mcp_tools");
+      expect(JSON.stringify(model.doStreamCalls[0])).not.toContain("Private schema details");
+      expect(connected(model, 1)).toEqual(nativeFirst ? [] : ["mcp_issues_search"]);
+      expect(offeredTools(model, 1).includes("read_pragma_spec")).toBe(nativeFirst);
+      expect(connected(model, 2)).toEqual(["mcp_issues_search"]);
+      expect(offeredTools(model, 2)).toContain("read_pragma_spec");
+      expect(offeredTools(model, 2)).not.toContain("load_more_tools");
+      expect(model.doStreamCalls[3].tools).toEqual(model.doStreamCalls[2].tools);
+      expect(toolOutput(model, 3)).toBe("Action ran.");
+      expect(connected(model, 4)).toEqual(["mcp_issues_search", "mcp_issues_list", "mcp_issues_view"]);
+      expect(offeredTools(model, 4)).not.toContain("load_mcp_tools");
+      for (const { prompt } of model.doStreamCalls) {
+        expect(prompt[0].content).toContain("Server `issues` offers `mcp_issues_search`");
+        expect(prompt[0].content).toContain("Never send space file contents unless the user explicitly asks");
+      }
+      expect(result.usage).toEqual({ input: 5, output: 5 });
+    });
+
+    it("recognizes literal labels and complete IDs and bounds the combined set of named tools", async () => {
+      const servers = external(["ac", "ac_box", "tasks", "news"]);
+      servers.servers[1].label = "Work (US)";
+      const initial = async (message: string) => {
+        const model = scripted([{ text: "OK" }]);
+        await runChatOn(model, spaceRoot, { view: "none" }, [], message, { external: servers });
+        return connected(model, 0);
+      };
+      const box = ["mcp_ac_box_search", "mcp_ac_box_list", "mcp_ac_box_view"];
+      expect(await initial("Search AC_BOX.")).toEqual(box);
+      expect(await initial("Find a record in Work (US).")).toEqual(box);
+      expect(await initial("Search Work US for a newscast.")).toEqual([]);
+      expect(await initial("Read ac, ac_box, tasks and news.")).toEqual([]);
+    });
+
+    it("keeps the last offer unchanged when a load would only affect the final answer", async () => {
+      const reads = Array.from({ length: 23 }, () => ({ toolCall: { name: "list_space_files", input: {} } }));
+      const model = scripted([...reads, load("mcp_issues_search"), { text: "Done." }]);
+      await runChatOn(model, spaceRoot, { view: "none" }, [], "Review my notes.", { external: external() });
+      const [before, last] = model.doStreamCalls.slice(23);
+      expect(last.toolChoice).toEqual({ type: "none" });
+      expect(last.tools).toEqual(before.tools);
+      expect(connected(model, 24)).toEqual([]);
+    });
+  });
+
   it("closes MCP connections when the provider call throws", async () => {
     const close = vi.fn(async () => {});
     const connect: McpConnector = async () => ({ tools: {}, close });

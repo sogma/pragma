@@ -90,7 +90,7 @@ import { attachmentPassage, characterBoundary, PASSAGE_CHARS, sectionIndex } fro
 import { compactHistory, replyPassage } from "./chatHistory.ts";
 import { describeSelectedNode, describeSelection } from "./chatSelection.ts";
 import { compactToolResults } from "./chatToolResults.ts";
-import { deferredChatTools } from "./chatToolSelection.ts";
+import { chatToolSelection } from "./chatToolSelection.ts";
 import { checkProposal, type ProposedEntries, RECORDED_GUIDE } from "./checkProposal.ts";
 import { contentFiles } from "./contentFiles.ts";
 import { hasLineBounds, lineInputs, sliceLines } from "./fileLines.ts";
@@ -98,7 +98,7 @@ import { applyChanges, CHANGES_DESCRIPTION, changesInput, type TextChange } from
 import { generationsTool } from "./generationsTool.ts";
 import { pictureForModel } from "./imageProcessor.ts";
 import { libraryRows } from "./libraries.ts";
-import { collectMcpTools, type McpConnector } from "./mcpTools.ts";
+import { collectMcpTools, type McpConnector, type McpToolSurface } from "./mcpTools.ts";
 import { type PlaceTypes, placeTypes } from "./propertyTypes.ts";
 import { addressKey, changeAddress, createStagedChanges } from "./proposedChanges.ts";
 import { loadProtocolSpec, noSuchSection, specSectionInput, specToolDescription } from "./protocolSpec.ts";
@@ -2425,8 +2425,8 @@ export async function runChatOn(
           ...specTools,
           ...(web && { read_webpage: web.read_webpage }),
           ...writing,
-          ...mcp.tools,
         },
+        mcp,
         messages,
         signal,
       );
@@ -2447,7 +2447,8 @@ export async function runChatOn(
 
   async function streamReply(
     prompt: (offered: readonly string[]) => ChatInstructions,
-    tools: ToolSet,
+    native: ToolSet,
+    mcp: McpToolSurface,
     messages: ModelMessage[],
     signal?: AbortSignal,
   ): Promise<ChatResponse> {
@@ -2455,12 +2456,13 @@ export async function runChatOn(
       "A note from Pragma, not from the user: this is the turn's last step, so no tool can run now. " +
       "Answer the user: say what you did this turn and what's left to do.";
 
-    // Filter the tools this turn already permits. Loading more can never
-    // expose an absent write tool or bypass the sandbox's checks.
-    const permitted = Object.keys(tools);
-    const deferred = deferredChatTools(message, history, { shown, beside: shownBeside, selected, attached });
-    const missing = permitted.flatMap((name) => deferred.get(name) ?? []);
-    const initial = permitted.filter((name) => !deferred.has(name));
+    const { tools, initial, expand } = chatToolSelection(native, mcp, message, history, {
+      shown,
+      beside: shownBeside,
+      selected,
+      attached,
+      servers: external.servers,
+    });
     const anthropic =
       languageModel.provider === "anthropic.messages" ||
       (languageModel.provider === "gateway" && languageModel.modelId.startsWith("anthropic/"));
@@ -2469,14 +2471,6 @@ export async function runChatOn(
       instructions: cachedInstructions(prompt(activeTools), anthropic),
     });
     let expanded: ReturnType<typeof offer> | undefined;
-    if (missing.length) {
-      tools.load_more_tools = tool({
-        description: `Call if you need tools for ${missing.join(", ")}.`,
-        inputSchema: z.object({}),
-        execute: async () => "The additional tools are available for the rest of this turn.",
-      });
-      initial.push("load_more_tools");
-    }
 
     // A long unstreamed response can hit the host's idle timeout and cause
     // the SDK to repeat a call. Drain the stream even for a single reply.
@@ -2505,9 +2499,8 @@ export async function runChatOn(
         ]);
         const next: ModelMessage[] = content.length > 0 ? [...stepMessages, { role: "user", content }] : stepMessages;
         if (stepNumber < MAX_CHAT_STEPS - 1) {
-          if (steps.at(-1)?.toolResults.some((result) => result.toolName === "load_more_tools")) {
-            expanded = offer(permitted);
-          }
+          const loaded = expand(steps.at(-1)?.toolResults ?? []);
+          if (loaded) expanded = offer(loaded);
           return { ...expanded, messages: cachedToLast(next, anthropic ? previous.lastPreview : undefined) };
         }
         // The note goes after the conversation, never into the instructions:

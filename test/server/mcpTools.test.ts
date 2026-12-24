@@ -50,6 +50,18 @@ describe("collectMcpTools", () => {
     expect(surface.failures).toEqual([{ server: "down", message: "ECONNREFUSED" }]);
   });
 
+  it("lists only the owner of the callable tool when two names fold to the same key", async () => {
+    const connect: McpConnector = async ({ id }) => ({
+      tools: { [id === "my" ? "work_search" : "search"]: search },
+      close: async () => {},
+    });
+    const surface = await collectMcpTools([server("my"), server("my_work")], connect);
+    expect(surface.described).toEqual([
+      { name: "mcp_my_work_search", server: "my_work", description: "Search things" },
+    ]);
+    await surface.close();
+  });
+
   it("close() closes every connection that opened, even if one close throws", async () => {
     const closes = [vi.fn(async () => {}), vi.fn(async () => {}), vi.fn(async () => {})];
     closes[1].mockRejectedValueOnce(new Error("already gone"));

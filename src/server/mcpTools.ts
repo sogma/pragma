@@ -154,7 +154,7 @@ export async function collectMcpTools(
   const settled = await Promise.allSettled(servers.map((server) => connect(server)));
 
   const tools: ToolSet = {};
-  const described: McpToolSurface["described"] = [];
+  const described = new Map<string, McpToolSurface["described"][number]>();
   const failures: McpToolSurface["failures"] = [];
   const connections: McpConnection[] = [];
 
@@ -170,9 +170,9 @@ export async function collectMcpTools(
       if (readOnly && !claimsReadOnly(tool)) continue;
       const name = mcpToolName(server.id, toolName);
       tools[name] = tool;
-      // A tool's description can also be a function of the runtime context
-      // (a dynamic tool); only a plain string is worth relaying.
-      described.push({
+      // Two names can fold to the same provider key. Only the server whose
+      // tool is callable may advertise it or trigger its inclusion by name.
+      described.set(name, {
         name,
         server: server.id,
         description: typeof tool.description === "string" ? tool.description : undefined,
@@ -182,7 +182,7 @@ export async function collectMcpTools(
 
   return {
     tools,
-    described,
+    described: [...described.values()],
     failures,
     close: async () => {
       await Promise.allSettled(connections.map((connection) => connection.close()));

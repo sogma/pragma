@@ -93,7 +93,9 @@ For focused questions, chat can read a section by heading or just the lines arou
 
 If the assistant repeats a file read, search or listing during one reply, Pragma runs it again. When the same request returns identical text of at least 1,024 characters, chat points the model to the earlier result. Changed text still goes to the model in full.
 
-To save input tokens, built-in chat uses your request, recent conversation and open or attached files to decide when to include tools for Pragma file formats, generation history and image proposals. When the request is unclear, it includes all permitted tools. The assistant can load omitted tools during the reply, which can add a model call.
+To save input tokens, built-in chat uses your request, recent conversation and open or attached files to decide when to include tools for Pragma file formats, generation history and image proposals. When the request is unclear, it includes all permitted built-in tools. The assistant can load omitted tools during the reply, which can add a model call.
+
+Chat connects to enabled MCP servers each turn and lists permitted tool names. With more than two tools, it loads definitions on demand. Naming a server by ID or label in your message can save a model call. Chat includes the definitions up front when the servers you name offer up to ten permitted tools in total. Loading definitions runs no external actions.
 
 In long threads, built-in chat sends previews of older, longer replies. It keeps every user message, at least the four most recent replies and all notes about your decisions in full. The assistant can search earlier replies for exact text or read a passage, which can add a model call. The saved conversation stays complete.
 

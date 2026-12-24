@@ -1,6 +1,10 @@
+import { type ToolSet, type TypedToolResult, tool } from "ai";
+import { z } from "zod";
+import type { ResolvedMcpServer } from "../config/loadConfig.ts";
 import type { ChatAttachment, ChatMessage } from "../protocol/api.ts";
 import { fileKindForPath } from "../protocol/types.ts";
 import type { EditorContext, SelectedFile } from "./chatHandler.ts";
+import type { McpToolSurface } from "./mcpTools.ts";
 
 const subjects = {
   read_pragma_spec:
@@ -45,8 +49,8 @@ function topic(message: string, history: readonly ChatMessage[]): string {
 }
 
 // Narrow only on positive evidence. Unrecognized requests, including
-// unfamiliar languages and ambiguous follow-ups, retain all allowed tools.
-export function deferredChatTools(
+// unfamiliar languages and ambiguous follow-ups, retain all allowed native tools.
+function deferredChatTools(
   message: string,
   history: readonly ChatMessage[],
   { shown, beside, selected, attached }: TurnContext,
@@ -83,4 +87,90 @@ export function deferredChatTools(
     if (!wanted.has(name)) deferred.set(name, subjects[name]);
   }
   return deferred;
+}
+
+// For one or two external tools the loader itself can cost as much as the
+// definitions, and using one would require another model call.
+const DIRECT_MCP_TOOLS = 2;
+const NAMED_MCP_TOOLS = 10;
+
+// Match the user's words locally. Server labels need not be sent to the
+// model, and a partial match inside another server's ID is not a request.
+function mentions(message: string, name: string) {
+  const literal = name.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return literal.length > 0 && new RegExp(`(?<![\\p{L}\\p{N}_-])${literal}(?![\\p{L}\\p{N}_-])`, "iu").test(message);
+}
+
+export function chatToolSelection(
+  native: ToolSet,
+  mcp: McpToolSurface,
+  message: string,
+  history: readonly ChatMessage[],
+  context: TurnContext & { servers: readonly ResolvedMcpServer[] },
+) {
+  const tools = { ...native, ...mcp.tools };
+  const permitted = Object.keys(tools);
+  const deferred = deferredChatTools(message, history, context);
+  const missing = Object.keys(native).flatMap((name) => deferred.get(name) ?? []);
+  let nativePending = missing.length > 0;
+  if (nativePending) {
+    tools.load_more_tools = tool({
+      description: `Call if you need tools for ${missing.join(", ")}.`,
+      inputSchema: z.object({}),
+      execute: async () => "The additional tools are available for the rest of this turn.",
+    });
+  }
+
+  // A small service the user names can cost less to include than to fetch
+  // with another model call. Count only tools this mode permits.
+  const connected = new Set(Object.keys(mcp.tools));
+  const pending = new Set(connected.size > DIRECT_MCP_TOOLS ? connected : []);
+  if (pending.size) {
+    const named = new Set(
+      context.servers.filter(({ id, label }) => mentions(message, id) || mentions(message, label)).map(({ id }) => id),
+    );
+    const requested = mcp.described.filter(({ server }) => named.has(server));
+    if (requested.length <= NAMED_MCP_TOOLS) {
+      for (const { name } of requested) pending.delete(name);
+    }
+  }
+
+  // Validate the entire batch before releasing any tool, including in Viewing.
+  if (pending.size) {
+    tools.load_mcp_tools = tool({
+      description:
+        "Before using missing MCP tools, load their exact names from the server list. Runs no external action.",
+      inputSchema: z.strictObject({ names: z.array(z.string()).min(1) }),
+      execute: async ({ names }) => {
+        if (!names.every((name) => connected.has(name)))
+          throw new Error("Use only MCP tool names from the server list.");
+        return names;
+      },
+      toModelOutput: () => ({ type: "text", value: "Requested MCP tools loaded for this turn. No action taken." }),
+    });
+  }
+
+  function active() {
+    const names = permitted.filter((name) => !pending.has(name) && !(nativePending && deferred.has(name)));
+    if (nativePending) names.push("load_more_tools");
+    if (pending.size) names.push("load_mcp_tools");
+    return names;
+  }
+
+  // Apply successful local loads together on the following step. A parallel
+  // action must not execute just because another call requested its schema.
+  function expand(results: readonly TypedToolResult<ToolSet>[]) {
+    const before = pending.size;
+    const hadNativePending = nativePending;
+    for (const result of results) {
+      if (result.providerExecuted) continue;
+      if (result.toolName === "load_more_tools") nativePending = false;
+      if (result.toolName === "load_mcp_tools" && Array.isArray(result.output)) {
+        for (const name of result.output) pending.delete(name);
+      }
+    }
+    if (hadNativePending !== nativePending || before !== pending.size) return active();
+  }
+
+  return { tools, initial: active(), expand };
 }

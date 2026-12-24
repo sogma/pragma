@@ -394,6 +394,7 @@ describe("what lies outside the space's files", () => {
     for (const mode of ["suggesting", "editing"] as const) {
       const { offered, instructions } = await ask(fixture, [], { mode, external });
       expect(connected(offered)).toEqual(["mcp_web_post", "mcp_web_search"]);
+      expect(offered).not.toContain("load_mcp_tools");
       expect(instructions).toContain("mcp_web_");
     }
     await expect(ask(fixture, [call("stream failure")], { external })).rejects.toThrow("provider failure");
@@ -404,6 +405,51 @@ describe("what lies outside the space's files", () => {
     expect(without.response.reply).toBe("Ready for review.");
     expect(without.instructions).toContain("`web` couldn't be reached");
     expect(connected(without.offered)).toEqual([]);
+    expect(without.offered).not.toContain("load_mcp_tools");
+  });
+
+  it("loads only the requested permitted MCP tools in Viewing", async () => {
+    const fixture = await assistantFixture();
+    const close = vi.fn(async () => undefined);
+    const inputSchema = z.object({});
+    const read = tool({
+      inputSchema,
+      metadata: { annotations: { readOnlyHint: true } },
+      execute: async () => "Search results",
+    });
+    const write = vi.fn(async () => "posted");
+    const connect: McpConnector = async () => ({
+      tools: {
+        search: read,
+        list: read,
+        inspect: read,
+        post: tool({ inputSchema, execute: write }),
+        publish: tool({ inputSchema, metadata: { annotations: { readOnlyHint: false } }, execute: write }),
+      },
+      close,
+    });
+    const servers = [{ id: "web", label: "Web", url: "http://x", assistant: true, flows: false }];
+    const { instructions, model, answers, offered } = await ask(
+      fixture,
+      [
+        call("load_mcp_tools", { names: ["mcp_web_post", "mcp_web_publish", "propose_edit_file", "read_generations"] }),
+        call("mcp_web_post"),
+        call("load_mcp_tools", { names: ["mcp_web_search"] }),
+        call("mcp_web_search"),
+      ],
+      { mode: "viewing", message: "Summarize the document.", external: { servers, connect } },
+    );
+    expect(offered).toContain("load_mcp_tools");
+    expect(instructions).not.toMatch(/mcp_web_post|mcp_web_publish/);
+    const actions = model.doStreamCalls.map(({ tools }) =>
+      tools
+        ?.map(({ name }) => name)
+        .filter((name) => name.startsWith("mcp_") || name === "propose_edit_file" || name === "read_generations"),
+    );
+    expect(actions).toEqual([[], [], [], ["mcp_web_search"], ["mcp_web_search"]]);
+    expect(answers[3]).toBe("Search results");
+    expect(write).not.toHaveBeenCalled();
+    expect(close).toHaveBeenCalledTimes(1);
   });
 
   it("reads past generations, but none of a Flow private in either version", async () => {
