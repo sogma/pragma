@@ -1287,6 +1287,24 @@ describe("runChatOn", () => {
     expect(result.changes).toBeUndefined();
   });
 
+  it("matches a spec heading, anchor and link while keeping lookup failures distinct", async () => {
+    const read = (section: string) => ({ toolCall: { name: "read_pragma_spec", input: { section } } });
+    const model = scripted([
+      read("Document kinds"),
+      read("#document-kinds"),
+      read("protocol.md#document-kinds"),
+      read("Missing section"),
+      read("#missing-section"),
+      { text: "Done." },
+    ]);
+    await runChatOn(model, spaceRoot, { view: "none" }, [], "Check Pragma's spec.");
+    expect(toolOutput(model, 1)).toMatch(/^#+ Document kinds\b/);
+    for (const step of [2, 3])
+      expect(toolOutput(model, step)).toMatch(/same text.*read_pragma_spec.*for this section/i);
+    expect(toolOutput(model, 4)).toContain('No section "Missing section"');
+    expect(toolOutput(model, 5)).toContain('No section "#missing-section"');
+  });
+
   it("reads Pragma's spec a section at a time, and is told to before writing a format", async () => {
     const model = scripted([
       { toolCall: { name: "read_pragma_spec", input: { section: "templateVariables" } } },

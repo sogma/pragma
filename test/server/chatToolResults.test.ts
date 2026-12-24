@@ -80,6 +80,28 @@ it("matches parallel space-file section aliases only for the same path and headi
   expect(messages).toEqual(original);
 });
 
+it("keeps identically worded spec sections distinct by numbered heading in parallel reads", () => {
+  const calls: ToolCallPart[] = ["Storage", "storage-1", "protocol.md#storage", "#storage-1"].map((section, i) => ({
+    type: "tool-call",
+    toolCallId: String(i),
+    toolName: "read_pragma_spec",
+    input: { section },
+  }));
+  const results = calls.map(result);
+  const messages: ModelMessage[] = [
+    { role: "assistant", content: calls },
+    { role: "tool", content: results },
+  ];
+  const [, reply] = compactToolResults(messages, messages);
+  const reference = { type: "text", value: expect.stringMatching(/same text.*for this section/i) };
+  expect(reply.content).toEqual([
+    results[0],
+    results[1],
+    { ...results[2], output: reference },
+    { ...results[3], output: reference },
+  ]);
+});
+
 it("matches only the default range for the same source and literal query", () => {
   const file = { name: "notes.md", section: "Prices" };
   const search = { ...file, query: "An exact" };

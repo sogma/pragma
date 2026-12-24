@@ -11,17 +11,17 @@ export const minRepeatChars = (name: string) =>
   name === "search_space_files" || name === "search_space_passages" ? 256 : 1_024;
 const MCP_PREVIEW_LIMIT = 20_000;
 const PASSAGE_READS = new Set(["read_chat_attachment", "read_chat_reply", "read_mcp_result", "read_web_result"]);
+const SECTION_READS = new Set(["read_space_file", "read_pragma_spec"]);
 const READS = new Set([
   ...PASSAGE_READS,
+  ...SECTION_READS,
   "read_current_document",
-  "read_space_file",
   "list_space_files",
   "list_open_folder",
   "list_space_file_links",
   "search_space_files",
   "search_space_passages",
   "read_skill",
-  "read_pragma_spec",
   "read_generations",
   "read_webpage",
 ]);
@@ -29,7 +29,7 @@ const READS = new Set([
 function readKey(name: string, input: unknown) {
   if (!input || typeof input !== "object" || Array.isArray(input)) return JSON.stringify([name, input]);
   const args = PASSAGE_READS.has(name) ? passageWithDefaults(input) : input;
-  const byHeading = name === "read_chat_attachment" || name === "read_space_file";
+  const byHeading = name === "read_chat_attachment" || SECTION_READS.has(name);
   if (byHeading && "section" in args && typeof args.section === "string") {
     const { section, ...source } = args;
     const anchor = requestedAnchor(section);
@@ -134,7 +134,7 @@ export function compactToolResults(
     if (documents.attached.get(key) === output.value) {
       text = "Same text as the complete attachment for this file in the user's message.";
     } else if (source === part.toolName) {
-      const target = part.toolName === "read_space_file" ? "section" : "passage";
+      const target = SECTION_READS.has(part.toolName) ? "section" : "passage";
       const request = differentInput ? `for this ${target}` : "with these arguments";
       text = `Same text as the last full response to ${part.toolName} ${request}.`;
     } else if (source) {
